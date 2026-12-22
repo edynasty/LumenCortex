@@ -1,0 +1,282 @@
+/* Probe chrome. Every colour, radius and size comes from ../../src/styles/tokens.css. */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-window);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  overflow: hidden;
+}
+
+#lc-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+  /* Vs Code part CSS and its theme custom properties are scoped to .monaco-workbench; the shell is
+     the ancestor working as the workbench root for the probe (see src/workbench.ts). */
+}
+
+#lc-title-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--toolbar-h);
+  padding: 0 var(--sp-2);
+  background: var(--bg-window);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+
+#lc-traffic-space {
+  width: 68px;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
+
+#lc-title-project {
+  font-size: var(--text-sm);
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#lc-title-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--sp-2);
+  -webkit-app-region: no-drag;
+}
+
+#lc-title-actions button {
+  height: var(--ctl-title);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-control);
+  color: var(--fg);
+  font-size: var(--text-xs);
+  font-family: inherit;
+}
+
+#lc-title-actions button:hover {
+  background: var(--surface-control-hover);
+}
+
+#lc-title-actions button:disabled {
+  color: var(--fg-4);
+}
+
+#lc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--pane-gap);
+  padding: var(--pane-gap) var(--pane-gap) 0;
+  background: var(--bg-ground);
+}
+
+#lc-main-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pane-gap);
+}
+
+.lc-slot {
+  position: relative;
+  border-radius: var(--r-pane);
+  background: var(--surface-content-solid);
+  box-shadow: var(--shadow-pane);
+  overflow: hidden;
+}
+
+#host-activity {
+  flex: none;
+  width: var(--rail-w);
+  padding: 0;
+}
+
+#host-sidebar {
+  flex: none;
+  width: var(--sidebar-w);
+}
+
+#host-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+#host-panel {
+  flex: none;
+  height: 208px;
+}
+
+#host-status {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 24px;
+  margin: var(--pane-gap);
+  border-radius: var(--r-sm);
+  background: var(--surface-content-solid);
+  box-shadow: var(--shadow-pane);
+}
+
+#lc-agent-slot {
+  flex: none;
+  width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-pane);
+  background: var(--surface-content);
+  box-shadow: var(--shadow-pane);
+  overflow: hidden;
+}
+
+.lc-agent-title {
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+}
+
+.lc-agent-card p {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--fg-3);
+  line-height: var(--leading-read);
+}
+
+.lc-agent-note {
+  color: var(--fg-4);
+}
+
+/* Slot tags: dashed outline + corner badge, so a snapshot proves the slot mapping. */
+.lc-slot-tag {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  z-index: 5;
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--bg-window) 82%, transparent);
+  color: var(--fg-4);
+  font-size: 9px;
+  font-family: var(--font-mono);
+  pointer-events: none;
+  opacity: 0.9;
+}
+
+html[data-slot-labels="off"] .lc-slot-tag {
+  display: none;
+}
+
+html[data-slot-labels="on"] .lc-slot {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+  outline-offset: -1px;
+}
+
+/* Probe HUD */
+#probe-hud {
+  position: fixed;
+  inset: auto 8px 8px 8px;
+  z-index: var(--z-modal);
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-sheet);
+  background: var(--surface-float-solid);
+  box-shadow: var(--shadow-sheet);
+  color: var(--fg);
+  font-size: var(--text-2xs);
+  overflow: hidden;
+}
+
+#probe-hud[hidden] {
+  display: none;
+}
+
+#probe-hud-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-ui);
+}
+
+#probe-hud-head strong {
+  font-size: var(--text-sm);
+}
+
+#probe-hud-head span {
+  color: var(--fg-3);
+}
+
+#btn-hud-close {
+  margin-left: auto;
+}
+
+#probe-hud-body {
+  overflow: auto;
+  padding: var(--sp-2) var(--sp-3);
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: var(--sp-3);
+}
+
+#probe-hud-body section {
+  min-width: 0;
+}
+
+#probe-hud-body h4 {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--text-2xs);
+  color: var(--fg-2);
+  font-weight: var(--weight-medium);
+}
+
+#probe-hud-body pre {
+  margin: 0;
+  max-height: 26vh;
+  overflow: auto;
+  padding: var(--sp-2);
+  border-radius: var(--r-inset);
+  background: var(--surface-code);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+#probe-ledger {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+#probe-ledger th,
+#probe-ledger td {
+  padding: 1px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+#probe-ledger td:nth-child(3) {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

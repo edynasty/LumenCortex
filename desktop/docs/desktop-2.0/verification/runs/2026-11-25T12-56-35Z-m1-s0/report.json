@@ -1,0 +1,509 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s0",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z",
+  "startedAt": "2026-11-25T12:56:35.623Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-home",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "lang": "zh-CN",
+        "theme": "dark",
+        "workspace": "/private/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/project",
+        "paneOpacity": "1",
+        "railButton": {
+          "x": 8,
+          "y": 44,
+          "width": 36,
+          "height": 36
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/02-home-zh-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/02-home-zh-dark-1440.web.png",
+        "bytes": 1740795
+      }
+    },
+    {
+      "id": "03-thread-a",
+      "ok": true,
+      "durationMs": 314,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "reply": "probe reply done.",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/03-thread-a.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/03-thread-a.web.png",
+        "bytes": 1777158
+      }
+    },
+    {
+      "id": "04-thread-b",
+      "ok": true,
+      "durationMs": 305,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "probe thread A, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "leftover": "",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-refocus-a",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "06-close-active",
+      "ok": true,
+      "durationMs": 306,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "statusBefore": "completed",
+        "statusAfter": "completed",
+        "messages": 2,
+        "listed": true,
+        "dialogs": 1,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/06-closed-a.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/06-closed-a.web.png",
+        "bytes": 1794380
+      }
+    },
+    {
+      "id": "07-reopen",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "prevented": false,
+        "afterKey": 2,
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t4",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "08-back-forward",
+      "ok": true,
+      "durationMs": 410,
+      "value": {
+        "start": {
+          "view": 0,
+          "nav": [
+            true,
+            true
+          ]
+        },
+        "onChanges": {
+          "view": 1,
+          "nav": [
+            false,
+            true
+          ]
+        },
+        "afterBack": {
+          "view": 0,
+          "nav": [
+            true,
+            false
+          ]
+        },
+        "afterForward": {
+          "view": 1,
+          "nav": [
+            false,
+            true
+          ]
+        },
+        "onB": {
+          "view": 0,
+          "nav": [
+            true,
+            true
+          ]
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/08-changes-view.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/08-changes-view.web.png",
+        "bytes": 1795823
+      }
+    },
+    {
+      "id": "09-page-keys",
+      "ok": true,
+      "durationMs": 724,
+      "value": {
+        "cmd2": true,
+        "cmd9": true,
+        "prev": true,
+        "next": true,
+        "ctrlTab": true,
+        "afterCycle": 1,
+        "back": true,
+        "cmd7": false,
+        "unbound": false,
+        "inInput": false,
+        "afterInput": 0,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "10-menu-commands",
+      "ok": true,
+      "durationMs": 977,
+      "value": {
+        "tabsBefore": 3,
+        "panelOpened": true,
+        "panelClosed": true,
+        "newTab": true,
+        "tabsBehindPalette": 3,
+        "pageKeyBehindPalette": false,
+        "selectedBehindPalette": 1,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/10-palette-open.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/10-palette-open.web.png",
+        "bytes": 1279620
+      }
+    },
+    {
+      "id": "11-palette-close",
+      "ok": true,
+      "durationMs": 236,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t5",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "12-pin-close-all",
+      "ok": true,
+      "durationMs": 514,
+      "value": {
+        "firstTabMenu": [
+          "关闭其它标签页",
+          "关闭右侧标签页",
+          "关闭全部标签页"
+        ],
+        "afterPin": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束, 已固定",
+            "selected": false,
+            "pinned": true
+          },
+          {
+            "id": "tab-t5",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "afterCloseAll": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束, 已固定",
+            "selected": false,
+            "pinned": true
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/12-pinned.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/12-pinned.web.png",
+        "bytes": 1777378
+      }
+    },
+    {
+      "id": "13-unpin-restore",
+      "ok": true,
+      "durationMs": 214,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "probe thread B, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t6",
+            "title": "probe thread A, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "14-terminal-focus",
+      "ok": true,
+      "durationMs": 509,
+      "value": {
+        "focusInTerminal": true,
+        "cmd2": false,
+        "back": false,
+        "before": 2,
+        "afterKeys": 2,
+        "toggle": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/14-terminal-open.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/14-terminal-open.web.png",
+        "bytes": 1799669
+      }
+    },
+    {
+      "id": "15-running-close-reopen",
+      "ok": false,
+      "durationMs": 11289,
+      "value": {
+        "runningMark": true,
+        "rings": [
+          49,
+          50,
+          50
+        ],
+        "ringsLater": [
+          95,
+          95,
+          95
+        ],
+        "reducedMotion": false,
+        "dialogs": 0,
+        "stillRunning": true,
+        "rowWhileRunning": "[slow] probe long run · 运行中",
+        "finished": "completed",
+        "replyTail": " part 37 part 38 part 39",
+        "pass": false
+      },
+      "screenshot": null,
+      "error": "step returned pass: false",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l49302 /tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/15-running-close-reopen-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/artifacts/15-running-close-reopen-failure.web.png",
+        "bytes": 1868266
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-25T12:56:41.969Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-25T12-56-35-613Z/project2",
+  "fakeModelPort": 61662,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "819409751e21f71d66c9b7f3cb8830aec7a1ff6b-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-25T12:46:15Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked"
+  },
+  "appPid": 52202,
+  "restarts": [],
+  "error": "step returned pass: false",
+  "finishedAt": "2026-11-25T12:57:08.488Z"
+}

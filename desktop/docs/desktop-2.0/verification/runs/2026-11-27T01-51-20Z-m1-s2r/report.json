@@ -1,0 +1,1038 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s2r",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z",
+  "startedAt": "2026-11-27T01:51:20.248Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-cmd-comma",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "railPages": [
+          "对话",
+          "上下文",
+          "源代码管理"
+        ],
+        "retired": [],
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-settings-tab",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "comma": {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        },
+        "settingsTab": {
+          "id": "tab-t2",
+          "title": "设置",
+          "selected": true,
+          "pinned": false
+        },
+        "panes": [
+          "通用",
+          "模型与提供商",
+          "智能体",
+          "工具权限",
+          "MCP 服务器",
+          "技能",
+          "插件",
+          "工作区信任",
+          "快捷键",
+          "关于"
+        ],
+        "groups": 3,
+        "native": [
+          {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/03-settings-tab.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/03-settings-tab.web.png",
+        "bytes": 561566
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "f",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-search",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "find": {
+          "request": {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "f",
+          "ok": true
+        },
+        "focused": true,
+        "results": [
+          "模型与提供商",
+          "默认模型",
+          "MCP 服务器"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "return"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/04-search-results.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/04-search-results.web.png",
+        "bytes": 533188
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": true,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-located",
+      "ok": true,
+      "durationMs": 1720,
+      "value": {
+        "keys": [
+          {
+            "request": {
+              "action": "key",
+              "key": "down"
+            },
+            "active": true,
+            "flags": "",
+            "key": "down",
+            "ok": true
+          },
+          {
+            "request": {
+              "action": "key",
+              "key": "return"
+            },
+            "active": true,
+            "flags": "",
+            "key": "return",
+            "ok": true
+          }
+        ],
+        "located": [
+          {
+            "anchor": "general.defaultModel"
+          }
+        ],
+        "focusInside": true,
+        "pane": "通用",
+        "clearedQuery": true,
+        "fade": {
+          "frames": 103,
+          "max": 0.14,
+          "hold380": 1,
+          "mid800": 0.7,
+          "end1250": 0,
+          "markRemovedAt": 1503,
+          "curve": [
+            {
+              "t": 0,
+              "a": 0.14
+            },
+            {
+              "t": 201,
+              "a": 0.14
+            },
+            {
+              "t": 384,
+              "a": 0.14
+            },
+            {
+              "t": 500,
+              "a": 0.137
+            },
+            {
+              "t": 701,
+              "a": 0.114
+            },
+            {
+              "t": 900,
+              "a": 0.075
+            },
+            {
+              "t": 1101,
+              "a": 0.027
+            },
+            {
+              "t": 1200,
+              "a": 0
+            },
+            {
+              "t": 1301,
+              "a": 0
+            }
+          ]
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/05-located.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/05-located.web.png",
+        "bytes": 562624
+      }
+    },
+    {
+      "id": "06-query",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "results": [
+          "主题"
+        ],
+        "clicked": {
+          "pane": "通用",
+          "focusInside": true,
+          "clearedQuery": true
+        },
+        "english": [
+          "主题"
+        ],
+        "focused": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-escape",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "escape": {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        "query": "",
+        "focused": true,
+        "results": 0,
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-agents-pane",
+      "ok": true,
+      "durationMs": 506,
+      "value": {
+        "escape": {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        "stillOpen": true,
+        "rows": [
+          "问答",
+          "代理",
+          "探查",
+          "执行"
+        ],
+        "core": [
+          {
+            "id": "ask",
+            "name": "Ask"
+          },
+          {
+            "id": "agent",
+            "name": "Agent"
+          },
+          {
+            "id": "explore",
+            "name": "Explore"
+          },
+          {
+            "id": "worker",
+            "name": "Worker"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/08-agents-pane.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/08-agents-pane.web.png",
+        "bytes": 557960
+      }
+    },
+    {
+      "id": "09-plugins-pane",
+      "ok": true,
+      "durationMs": 201,
+      "value": {
+        "rows": [
+          "OMP session import"
+        ],
+        "core": [
+          "OMP session import"
+        ],
+        "switches": 2,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/09-plugins-pane.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/09-plugins-pane.web.png",
+        "bytes": 566250
+      }
+    },
+    {
+      "id": "10-dark",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "theme": "dark",
+        "scopeTags": [
+          "本机",
+          "全局"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/10-general-dark.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/10-general-dark.web.png",
+        "bytes": 561934
+      }
+    },
+    {
+      "id": "11-narrow",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "nav": {
+          "x": 0,
+          "y": 40,
+          "width": 64,
+          "height": 720
+        },
+        "field": {
+          "x": 368,
+          "y": 53,
+          "width": 180,
+          "height": 30
+        },
+        "head": {
+          "x": 64,
+          "y": 40,
+          "width": 496,
+          "height": 56
+        },
+        "overflow": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/11-narrow-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/11-narrow-560.web.png",
+        "bytes": 223035
+      }
+    },
+    {
+      "id": "12-draft",
+      "ok": true,
+      "durationMs": 405,
+      "value": {
+        "saved": "4",
+        "value": "9",
+        "marks": {
+          "nav": [
+            "通用"
+          ],
+          "tabName": "设置, 未保存的修改",
+          "tabDot": true,
+          "bar": "未保存的修改"
+        },
+        "native": [
+          {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/12-draft-unsaved.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/12-draft-unsaved.web.png",
+        "bytes": 564236
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "13-closed",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "close": {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        },
+        "visibility": "visible",
+        "tabs": [
+          "新对话"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "14-reopened",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "comma": {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        },
+        "pane": "通用",
+        "value": "9",
+        "nav": [
+          "通用"
+        ],
+        "tabName": "设置, 未保存的修改",
+        "bar": "未保存的修改",
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/14-draft-reopened.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/14-draft-reopened.web.png",
+        "bytes": 564192
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "15-ide",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        },
+        "checked": "ide",
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "16-ide-settings",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "comma": {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        },
+        "value": "9",
+        "nav": [
+          "通用"
+        ],
+        "tabName": "设置, 未保存的修改",
+        "tabDot": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/16-draft-ide.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/16-draft-ide.web.png",
+        "bytes": 569486
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "17-discard",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        },
+        "discarded": {
+          "value": "4",
+          "marks": 0,
+          "tabName": "设置"
+        },
+        "other": "新对话",
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "18-pane-kept",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "comma": {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        },
+        "pane": "快捷键",
+        "settingsTabs": 1,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/18-pane-kept.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/18-pane-kept.web.png",
+        "bytes": 572774
+      }
+    },
+    {
+      "id": "19-model-draft",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "before": "Probe",
+        "value": "Probe EU",
+        "marks": [
+          "模型与提供商"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "20-model-closed",
+      "ok": true,
+      "durationMs": 201,
+      "value": {
+        "close": {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        },
+        "dialogs": [
+          {
+            "className": "modal omp-import-sheet",
+            "label": "从 OMP 导入会话",
+            "shown": false
+          }
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "21-model-reopened",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "comma": {
+          "request": {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "comma",
+          "ok": true
+        },
+        "reopened": {
+          "pane": "通用",
+          "marks": [
+            "模型与提供商"
+          ],
+          "tabName": "设置, 未保存的修改"
+        },
+        "value": "Probe EU",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l4857 /tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/21-model-reopened.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/artifacts/21-model-reopened.web.png",
+        "bytes": 584075
+      }
+    },
+    {
+      "id": "22-model-cancel",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "marks": 0,
+        "tabName": "设置",
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T01:51:23.437Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T01-51-20-245Z/project2",
+  "fakeModelPort": 57213,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "c88501f0e2194daed37f5c0e2ecd2d25f6731771-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T01:50:47Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 99518,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T01:51:36.824Z"
+}

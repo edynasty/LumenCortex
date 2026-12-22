@@ -1,0 +1,87 @@
+
+> lumencortex-desktop-ui@0.1.0 visual:test
+> playwright test visual-tests/app.spec.ts visual-tests/inspector-pin.spec.ts -g a run that fell back names|the header keeps its tabs whole --workers=1
+
+[WebServer] (node:29032) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 2 tests using 1 worker
+
+(node:29034) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 visual-tests/app.spec.ts:844:3 › Core-backed interactions › a run that fell back names the model that answered; task cards name their agent (8.0s)
+(node:29122) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 visual-tests/inspector-pin.spec.ts:73:1 › at its narrowest, the header keeps its tabs whole and the strip keeps its tag and pin, in both languages (30.3s)
+
+
+  1) visual-tests/app.spec.ts:844:3 › Core-backed interactions › a run that fell back names the model that answered; task cards name their agent 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('status').filter({ hasText: 'Answered by' })
+    Expected: "Answered by deepseek/deepseek-v4: openai/gpt-5.6 was unavailable, so the agent's model list moved on. The next turn starts with openai/gpt-5.6 again."
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" getByRole('status').filter({ hasText: 'Answered by' }) with timeout 5000ms
+      - waiting for getByRole('status').filter({ hasText: 'Answered by' })
+
+
+      845 |     await open(page, "", 1180);
+      846 |     await openThread(page, "Provider settings in tasks");
+    > 847 |     await expect(page.getByRole("status").filter({ hasText: "Answered by" })).toHaveText(
+          |                                                                               ^
+      848 |       "Answered by deepseek/deepseek-v4: openai/gpt-5.6 was unavailable, so the agent's model list moved on. The next turn starts with openai/gpt-5.6 again.",
+      849 |     );
+      850 |     const tasks = page.getByRole("region", { name: "Execution tasks" });
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/app-Core-backed-interactio-05c5e-task-cards-name-their-agent/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/app-Core-backed-interactio-05c5e-task-cards-name-their-agent/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-Core-backed-interactio-05c5e-task-cards-name-their-agent/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-Core-backed-interactio-05c5e-task-cards-name-their-agent/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) visual-tests/inspector-pin.spec.ts:73:1 › at its narrowest, the header keeps its tabs whole and the strip keeps its tag and pin, in both languages 
+
+    Test timeout of 30000ms exceeded.
+
+    Error: locator.click: Test timeout of 30000ms exceeded.
+    Call log:
+      - waiting for locator('.sidebar').getByText('Refactor the provider configuration loader so that project scopes resolve first', { exact: true }).first()
+
+
+      14 |
+      15 | async function openThread(page: Page, title: string) {
+    > 16 |   await page.locator(".sidebar").getByText(title, { exact: true }).first().click();
+         |                                                                            ^
+      17 |   await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
+      18 | }
+      19 |
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/inspector-pin-at-its-narro-87b0e-g-and-pin-in-both-languages/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/inspector-pin-at-its-narro-87b0e-g-and-pin-in-both-languages/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/inspector-pin-at-its-narro-87b0e-g-and-pin-in-both-languages/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/inspector-pin-at-its-narro-87b0e-g-and-pin-in-both-languages/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2 failed
+    visual-tests/app.spec.ts:844:3 › Core-backed interactions › a run that fell back names the model that answered; task cards name their agent 
+    visual-tests/inspector-pin.spec.ts:73:1 › at its narrowest, the header keeps its tabs whole and the strip keeps its tag and pin, in both languages 

@@ -1,0 +1,128 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m3-editor-memory",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-16-09Z-m3-editor-memory",
+  "startedAt": "2026-11-28T03:16:09.669Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-start",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-ide-no-file",
+      "ok": true,
+      "durationMs": 8223,
+      "value": {
+        "from": 1795835776944,
+        "to": 1795835784946,
+        "monacoEnvironment": "undefined",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "04-file-open",
+      "ok": true,
+      "durationMs": 8841,
+      "value": {
+        "from": 1795835785743,
+        "to": 1795835793743,
+        "tokens": 7,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-second-file",
+      "ok": true,
+      "durationMs": 8221,
+      "value": {
+        "from": 1795835794018,
+        "to": 1795835802019,
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:16:16.219Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-16-09Z-m3-editor-memory/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-16-09Z-m3-editor-memory/project2",
+  "fakeModelPort": 63510,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "6f6a0f05890f2ee2a74acea6376d4d450eedfb0d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:03:35Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 47404,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T03:16:42.031Z"
+}

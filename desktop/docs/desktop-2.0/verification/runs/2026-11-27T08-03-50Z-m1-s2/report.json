@@ -1,0 +1,211 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s2",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z",
+  "startedAt": "2026-11-27T08:03:50.825Z",
+  "steps": [
+    {
+      "id": "01-welcome-settings-sheet",
+      "ok": true,
+      "durationMs": 503,
+      "value": {
+        "before": {
+          "tabStrip": false,
+          "welcome": true
+        },
+        "sheetShown": true,
+        "tabsAfterOpen": false,
+        "modelsPane": [
+          "模型与提供商"
+        ],
+        "tabsAfterClose": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/01-welcome-settings-sheet.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/01-welcome-settings-sheet.web.png",
+        "bytes": 607667
+      }
+    },
+    {
+      "id": "02-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-project-open",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/03-project-open.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/03-project-open.web.png",
+        "bytes": 509672
+      }
+    },
+    {
+      "id": "04-settings-tab",
+      "ok": true,
+      "durationMs": 204,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "设置",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "settingsSelected": true,
+        "dialogs": [],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/04-settings-tab.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/04-settings-tab.web.png",
+        "bytes": 563074
+      }
+    },
+    {
+      "id": "05-pane-history",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "afterBack": "通用",
+        "backEnabled": true,
+        "region": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/05-models-then-back.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/05-models-then-back.web.png",
+        "bytes": 563107
+      }
+    },
+    {
+      "id": "06-shortcuts-pane",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "keys": "⌘W",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/06-shortcuts-pane.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/06-shortcuts-pane.web.png",
+        "bytes": 574197
+      }
+    },
+    {
+      "id": "07-close-reopen",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "closed": true,
+        "reopened": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/07-reopened.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/07-reopened.web.png",
+        "bytes": 563074
+      }
+    },
+    {
+      "id": "08-narrow",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "navWidth": 64,
+        "overflow": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6682 /tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/08-narrow-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/artifacts/08-narrow-560.web.png",
+        "bytes": 223013
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T08:03:55.365Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T08-03-50-822Z/project2",
+  "fakeModelPort": 51581,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "5665869b8c19a9f604b86796b4810d2795dd7a50-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T08:01:18Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 73036,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T08:03:58.956Z"
+}

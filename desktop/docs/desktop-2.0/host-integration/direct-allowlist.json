@@ -1,0 +1,3318 @@
+{
+  "schema": 1,
+  "note": "DT-04 §16 Host register, DT-08 end state: Desktop runs only the managed external daemon session. coreCalls/hostCalls/ruleCalls are computed from the source by host_allowlist_test.go against the pinned Core module; classification and reasons are reviewed. ruleCalls are Core config rules run in process (coreRules in the test, each with its reason); no entry has a transition call, and every coreCalls list is empty.",
+  "entries": [
+    {
+      "binding": "AcceptCheck",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).AcceptCheckResult",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "checks.acceptResult through hostclient (DT04-CR-10, Q4): submits the rendered check id, specDigest, approvalEpoch and fingerprint; the Host supplies the actor (no Desktop literal).",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "AddExecutionCell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellAdd",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.add at the caller's expectedVersion and index (one compare-and-set step; a conflict is Core's refusal and leaves the concurrent edit intact)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ApplyMCPConfigChange",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPConfigRecordDelete",
+        "(*hostclient.Client).MCPConfigRecordUpsert",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ApplySessionWorktree",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WorktreesApply"
+      ],
+      "reason": "WorktreesApply through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "ApproveWorkflowGate",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ApproveWorkflowGate",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "DT-04c: workflow.approveGate bound to the workflow/action/revision/run of the summary the page showed; stale view refused (nothing written, page re-reads); RUN_HELD returned as Core's ErrRunHeld; approver is the Host principal desktop-user",
+      "precondition": "Host handshake advertises the capability; refusals returned unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "AttachManagedTerminal",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TerminalOutput",
+        "(*hostclient.TerminalOutputStream).Close",
+        "(*hostclient.TerminalOutputStream).Next"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "CancelSubtree",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).PreviewStopSubtree",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StopSubtree"
+      ],
+      "reason": "DT-04c: execution.previewStopSubtree then execution.stopSubtree on the active_here targets; returns the requested ids; a refusal is returned unchanged, no supervisor fallback",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "CloseEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelLifecycle",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.lifecycle close of exactly the named kernel",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "CloseExecutionKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksKernelControl",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control close of one language's kernel, only on the explicit action (closing the view closes nothing)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ConfigureHub",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubConfigure",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "HubConfigure through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "ConfirmSessionMembership",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ConfirmSessionMembership",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "session.membership.confirm through hostclient (PD-03, OPUS-P3A-N01-HOST-GAP): bounded 1..50 unique non-empty IDs (<=128 UTF-8 bytes), pinned by workspace generation; the whole answer (workspaceId, count, order, state domain, present-only non-empty resourceRevision) is validated before any entry is exposed. All Sessions removes a row only on an explicit absent.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / PD-03)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "ContinueAgent",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).DebugAgentStart",
+        "(*hostclient.Client).GetExecution",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StartIntent"
+      ],
+      "ruleCalls": [
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
+    },
+    {
+      "binding": "ControlAgentDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DebugAgentControl",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ControlAndWaitProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPControlAndWait",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ControlHub",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubControl",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "HubControl through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "CreateEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelCreate",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.create: exactly one kernel per explicit action; the accepted kernel is the command's own answer",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "CreateExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCreate",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.create with title and language, then the notebook is read at a version no older than the command produced; nothing executes",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "CreateSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CreateSession",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.create through hostclient over the daemon IPC; a Host refusal is returned unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1 (v1.0)",
+      "retireSlice": "DT-04b (done)"
+    },
+    {
+      "binding": "CreateSessionWithRuntime",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionCreateWithContext",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesAttach",
+        "(*hostclient.Client).WorktreesPreflight"
+      ],
+      "reason": "GetSessionRow, SessionCreateWithContext, WorktreesAttach, WorktreesPreflight through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "DeleteAgent",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(config.AgentInfo).ForConversation",
+        "(config.Effective).Agent",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent"
+      ],
+      "reason": "config.get + config.patch (global scope, CAS on the digest the page read; DT-08 P2 settlement): removes a custom agent; a built-in or workspace agent is refused before the patch",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "DeleteExecutionCell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellDelete",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.delete of the named cell at expectedVersion",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "DeleteExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksDelete",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.delete of exactly the named notebook",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "DeleteMCPConfigScope",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPConfigRecordDelete",
+        "(*hostclient.Client).MCPConfigRecordUpsert",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "DeleteSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DeleteSession",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect"
+      ],
+      "reason": "Host session.delete only. The Host worktrees.inspect witness (checkoutIdentity, head, status digest) is rechecked immediately before dispatch and mapped directly into Expect (Q3); requires the 1.3 confirmation capability. Ambiguous outcomes are not success and are not replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "DeleteSkill",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsDelete",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "skills.delete through hostclient (DT-08, BIND-31): global and project scope forwarded through the attached workspace; Desktop deletes no skill file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "DetachManagedTerminal",
+      "classification": "DESKTOP_ONLY",
+      "domain": "",
+      "coreCalls": [],
+      "reason": "releases this window's observer of a daemon terminal output stream; sends nothing to the Host and never closes the terminal (LIFE-01/02)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "DiscoverProviderModels",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): listing a provider's models needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
+    },
+    {
+      "binding": "DismissAgentImport",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the one-time agents.json import record is a local Core file with no Host API 1.7 write; Desktop writes no local file",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
+    },
+    {
+      "binding": "DrainDaemon",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DaemonDrain",
+        "(*hostclient.Client).Handshake",
+        "hostclient.WithCommand"
+      ],
+      "reason": "daemon.health / daemon.drain (quiesce, cancel_quiesce, stop) and workspace.list in the daemon session: Unconfirmed and the active inventory are shown before a stop",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "EditTaskNote",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
+      ],
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "EditTaskReference",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
+      ],
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "EvalKernels",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelsList",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernels.list in the daemon session; read only, never starts a kernel",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "EvaluateProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPEvaluate",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ExecuteEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelExecute",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.execute bound to (session, kernel, inputs, expectedGeneration); partial effects, the limit that fired, output truncation and omission are kept",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionArtifact",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksArtifactLive",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.live from a live kernel, bytes checked against the recorded size and SHA-256",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionKernels",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksKernels",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernels, read only (never starts a kernel)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.get, and notebooks.export only when the reply dropped its document copy for size",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionNotebookRuns",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksRuns",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.runs, the in-flight runs Core reports",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionNotebooks",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksList",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); list only, no document read",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionResources",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksResources",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.resources: kernel state, enforcement and per-generation usage; the daemon reports no configured budget, so limits stay absent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExecutionRuntimes",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksRuntimes",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "notebooks.runtimes: the languages the daemon resolved under its own opt-in, never this process's environment",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ExportExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.export written to the picked path with the .ipynb suffix",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "FindFiles",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (find, workspace scope) through hostclient (WP8, Host API 1.5): keeps Desktop's result cap and reports partial results as truncated.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetAgentDebugSnapshot",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DebugAgentSnapshot",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetAgentPresets",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "config.OMPConfigPath",
+        "config.ResolveAgentPresets"
+      ],
+      "reason": "config.get (DT-08 P2 settlement) plus Core's preset table and the model roles of the user's oh-my-pi config (read-only, not LumenCortex state)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetAgents",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(config.AgentInfo).ForConversation",
+        "config.GlobalDir"
+      ],
+      "reason": "config.get (DT-08 P2 settlement): the merged agent catalog the daemon reads, with the global digest the page writes against",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetBuildInfo",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "GetCheckArtifact",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ChecksArtifactGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "ChecksArtifactGet through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetCheckResults",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ChecksResultsList",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "ChecksResultsList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetConfigState",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetContextGraph",
+      "classification": "MIGRATED_HOST",
+      "domain": "cognitive",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionContextGraph"
+      ],
+      "reason": "session.contextGraph through hostclient (WP6 16b, Q5): includeExperience only when the negotiated grant allows it; a NOT_SUPPORTED/PERMISSION_DENIED experience refusal is retried once in the Host with includeExperience:false; never Engine.GetContextGraph.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetDaemonStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).WorkspaceList"
+      ],
+      "reason": "daemon.health / daemon.drain (quiesce, cancel_quiesce, stop) and workspace.list in the daemon session: Unconfirmed and the active inventory are shown before a stop",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetEditDiff",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8FilesEditDiff",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.editDiff through hostclient (WP8, Host API 1.5): returns the Host patch or its typed refusal (including unknown_rev).",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetEffectivePrompt",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).AgentEffectivePrompt",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "AgentEffectivePrompt through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetEvalConfig",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalConfig",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "eval.config: the daemon's own opt-in and resolved runtimes (enabled false = not opted in; enabled with no runtimes = opted in, nothing to run)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "GetEventsHistory",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "DT-04c CR-13: the timeline's durable history, page by page through events.history; the Host's cursor is opaque (rows keep the read's order), CURSOR_EXPIRED is a reset with its reason and the read starts again from the beginning; a refusal is shown, never answered from the search entry",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "GetFileRevision",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8FilesRevision",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.revision through hostclient (WP8, Host API 1.5): returns the Host-authorized revision only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetHealth",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8WorkspaceStorageHealth",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "workspace.storageHealth through hostclient (DT04-CR-14, Q7): resource budget and symbolic database kind (workspace_store / unavailable), no physical path.",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetHubView",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8HubView"
+      ],
+      "reason": "hub.view through hostclient (WP8, Host API 1.5): projected agent/task state and the opaque, possibly withheld event cursor.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetLSPDiagnosticsStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).LSPDiagnostics",
+        "(*hostclient.Client).LSPStatus",
+        "(*hostclient.Client).LSPSyncDisk",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetLSPStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).LSPStatus",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetMCPConfigsScope",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).MCPConfigScopeGet",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetMCPStatuses",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).MCPLiveStatuses",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetMCPTools",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).MCPLiveTools",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetProgramDebugHost",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DebugDAPHost",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetProgramDebugState",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPState",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetProviderCatalogScope",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetProviderCredentialStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).CredentialsStatus",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "GetReasoningEfforts",
+      "classification": "CORE_RULES",
+      "domain": "configuration",
+      "coreCalls": [],
+      "ruleCalls": [
+        "config.EffortLevels",
+        "config.ReasoningEfforts",
+        "config.ReasoningFormats"
+      ],
+      "reason": "Core rules only (DT-08 P2 settlement): the schema's effort levels and the efforts each format accepts, from Core's static tables in process; no Engine, file, credential or Host call",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetReasoningFormats",
+      "classification": "CORE_RULES",
+      "domain": "configuration",
+      "coreCalls": [],
+      "ruleCalls": [
+        "config.ReasoningFormats"
+      ],
+      "reason": "Core rules only (DT-08 P2 settlement): the reasoning formats a provider package accepts, from Core's static tables in process; no Engine, file, credential or Host call",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetRuntimeEventDetails",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).EventDetail",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "DT-04c: events.detail: the arguments and result Core resolves from the transcript, byte for byte; a part over MaxEventDetailBytes (64 KiB) is left out with its size and the detail says so; an unknown status is 'unavailable' and is never shown as complete",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "GetSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow"
+      ],
+      "reason": "session.rows.get through hostclient (DT04-CR-01, Host API 1.2 sessions.read.v1)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
+    },
+    {
+      "binding": "GetSessionCheckpoints",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionCheckpointsList"
+      ],
+      "reason": "SessionCheckpointsList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GetSessionChecks",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8ChecksSessionDetail"
+      ],
+      "reason": "checks.sessionDetail through hostclient (DT04-CR-10, Host API 1.5): redacted check view plus the acceptance target the panel renders (opaque fingerprints, Q4).",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetSessionContextWindow",
+      "classification": "MIGRATED_HOST",
+      "domain": "cognitive",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionContextWindow"
+      ],
+      "reason": "session.contextWindow through hostclient (WP6 16a): the latest answered main request's four-segment window with exact/estimated/unknown quality; no storage or memory bytes.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetSessionRuntime",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "worktrees.inspect (runtime) through hostclient (WP8, Host API 1.5): runtime metadata without a physical path.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetSkillContent",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8SkillsContent",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "skills.content through hostclient (WP8, Host API 1.5): read by catalog scope, skill scope, source, id and basis; stale or shadowed identities are refused.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetSkills",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).WP8SkillsList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "skills.list through hostclient (WP8, Host API 1.5): paginated under one owner; every item carries its catalog basis.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetState",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "workspace.describe + session.rows.list (first page) + workspace.activeRuns through hostclient; any refusal fails the whole state, nothing is filled in from the Engine. Storage health moved to GetHealth (DT04-CR-14)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
+    },
+    {
+      "binding": "GetSubagentTree",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8SubagentsTreeDetail"
+      ],
+      "reason": "subagents.tree.detail through hostclient (DT04-CR-03, Host API 1.5): recursive child projections, withdrawn nodes and an explicit incomplete flag.",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetTaskState",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8TaskContextView"
+      ],
+      "reason": "task.contextView through hostclient (DT04-CR-12, Host API 1.5): windowStartSeq, paged references and evidence/state unavailable flags.",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetToolPermissions",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ToolPolicy",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "DT-04c: tools.policy.get; Core is the only writer of the workspace policy (imports the retired Desktop file once); no Desktop file read/write and no fallback",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "GetVerification",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).VerificationGet"
+      ],
+      "reason": "verification.get through hostclient (WP6 16c): read-only authority verdict, record freshness and claim coverage.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP6)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetWorkerMessages",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8HubMessages"
+      ],
+      "reason": "hub.messages through hostclient (WP8, Host API 1.5): side-effect-free read, opaque cursors passed through unchanged; the tail page is re-read to pick up in-place acknowledgements without duplicate rows.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GetWorkflowSummary",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).WorkflowSummary"
+      ],
+      "reason": "DT-04c: workflow.summary mapped onto the page's summary plus its approval basis (revision, run id/epoch); null when no workflow; facts are not in the Host view and unused",
+      "precondition": "Host handshake advertises the capability; refusals returned unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "GitCommit",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitCommit",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitCommit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GitDiff",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitPatch",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.patch (workspace scope) through hostclient (WP8, Host API 1.5): preserves path, staged state and truncation.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GitPush",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitPush",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitPush through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GitRevert",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitRevert",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitRevert through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GitStage",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitStage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitStage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "GitStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitStatus",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.status (workspace scope) through hostclient (WP8, Host API 1.5): exhausts pages and keeps complete:false as not clean.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GitUnstage",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitUnstage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitUnstage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "HideWindow",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "ImportExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).NotebooksImport",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); the native picker's file is refused over the notebook limit before it is read, then notebooks.import; an import never executes a cell",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ImportSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SessionImportCommit",
+        "(*hostclient.Client).SessionImportPreview",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ImportSources",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).SessionImportSources",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "InspectEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelInspect",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.inspect: bounded names and types, no evaluation",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "InspectProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPInspect",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "InspectSessionWorktree",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect"
+      ],
+      "reason": "worktrees.inspect (inspection) through hostclient (WP8, Host API 1.5, Q3): confirmation tokens are issued only from Host witnesses; inspection.checkoutIdentity binds the cleanup target.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "InspectWorktreeVault",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).QuarantineInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Read-only Host 1.3 Vault metadata scoped to the current Desktop workspace owner.",
+      "embeddedOnly": false,
+      "targetPhase": "Wave 0 (Host 1.3)",
+      "retireSlice": "DESK-W0 (done)"
+    },
+    {
+      "binding": "InterruptEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelInterrupt",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.interrupt bound to requestId and generation; a late interrupt never stops a newer cell",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "InterruptExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksInterrupt",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.interrupt of the named notebook's run",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ListDir",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (list, workspace scope) through hostclient (WP8, Host API 1.5): paginated authorized entries; an incomplete listing is reported as truncated, never as an empty directory; refusals are returned, never answered from the Engine or the filesystem.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "ListImportSessions",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).SessionImportList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ListManagedTerminals",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TerminalList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ListSessions",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "session.rows.list through hostclient (DT04-CR-01, Host API 1.2 sessions.read.v1): opaque page token, a refused page is an error, never a shorter list",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-01 (done)"
+    },
+    {
+      "binding": "ListWorktreeVault",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).QuarantineList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Read-only Host 1.3 Vault listing scoped to the current Desktop workspace owner.",
+      "embeddedOnly": false,
+      "targetPhase": "Wave 0 (Host 1.3)",
+      "retireSlice": "DESK-W0 (done)"
+    },
+    {
+      "binding": "MCPConfigScopeView",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).MCPConfigScopeGet",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "MessagePage",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).MessageViews",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "DT-04c: session.messages (v1.0 raw page): each carried row is Core's stored row; a row over MaxMessageContentBytes arrives as contentOmitted + contentBytes and the thread shows a notice; Host pages are bounded by rows and bytes and continue from the oldest seq",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "MigrateSubagentModel",
+      "classification": "DEFERRED_P2",
+      "domain": "agent",
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): the subagentModel migration rewrites the configuration file with no dedicated Host API 1.7 RPC; Desktop writes no local file",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
+    },
+    {
+      "binding": "MissingDirectories",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "MoveExecutionCell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellMove",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.move of the named cell at expectedVersion",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "OpenWorkspace",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "workspace.open / workspace.release on the managed external daemon (DT-08, LIFE-01/02): one attachment per project, an open of the attached project keeps it, a switch releases the previous attachment after the new one is installed; the Desktop process holds no Engine or RunSupervisor and reads no local Core file",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "PickContextDirectory",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "ActiveRuns, DescribeWorkspace, ListSessionRows through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "PickContextFiles",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "ActiveRuns, DescribeWorkspace, ListSessionRows through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "PickNotebookExportPath",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "PickNotebookFile",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "PickWorkspace",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "the native folder dialog, then the same daemon attach as OpenWorkspace (workspace.open / workspace.release, DT-08); no Engine or RunSupervisor in the Desktop process",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "PluginDeclarativeAction",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).PluginsDeclarativeAction",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "plugins.declarative.{catalog,data,action} in the daemon session: trusted renderer only, cancellable paging",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "PluginDeclarativeCatalog",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).PluginsDeclarativeCatalog",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "plugins.declarative.{catalog,data,action} in the daemon session: trusted renderer only, cancellable paging",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "PluginDeclarativeData",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).PluginsDeclarativeData",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "plugins.declarative.{catalog,data,action} in the daemon session: trusted renderer only, cancellable paging",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "Plugins",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).PluginsRuntimeStatus",
+        "(*hostclient.Client).WP8PluginsCatalogInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "plugins.catalog.inspect through hostclient (DT04-CR-04, Host API 1.5): redacted registry projection (at most 256 rows and 256 KiB), symbolic statePath {kind: global_plugins_file}, closed codes PLUGIN_FAILURE_RECORDED / PLUGIN_STATE_UNREADABLE localized by the page, importSource {id, name, converter} without defaultRoot; refusals returned as-is with no Engine fallback.",
+      "precondition": "read-only; requires plugins.catalog.detail.v1 and plugins.catalog.v1; classification confirmed only after the non-author redacted functional parity review passes",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP3 (candidate, pending independent redacted parity review)"
+    },
+    {
+      "binding": "PreviewImport",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).SessionImportPreview",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "sessions.import.{sources,list,preview,commit} in the daemon session: preview is read-only, commit carries one command id and its receipt is reconciled, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ProcessCensus",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ProcessesCensus",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "processes.census: the daemon's supervised-process registry for the authorized session only; never a host process scan and never proof of daemon drain",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ReadProgramDebugOutput",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPOutput",
+        "(*hostclient.Client).Session",
+        "(*hostclient.DebugDAPOutputStream).Close",
+        "(*hostclient.DebugDAPOutputStream).Next"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ReadWorkspaceFile",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ReadFile",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.read through hostclient over the daemon IPC; stable codes classify the editor's reasons; PERMISSION_DENIED is one generic refusal (DT04-CR-06) and PAYLOAD_TOO_LARGE carries no size, nothing is read after the Host answered (DT04-CR-07)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1 (v1.0)",
+      "retireSlice": "DT-04b (done)"
+    },
+    {
+      "binding": "RecoveryChildAuthorizeCommand",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildAuthorize",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RecoveryChildCapabilityStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Handshake"
+      ],
+      "reason": "Reports from the negotiated handshake/capabilities why each daemon-only recovery.child command is unavailable (D-10); dispatches nothing.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildDecision",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildDecision",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.decision through hostclient (D-10): looks up an original command reference without reissuing it.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildEffects",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildEffects"
+      ],
+      "reason": "recovery.child.effects through hostclient (D-10): effects for the exact Host-issued subject, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildInspectCommand",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildInspect",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RecoveryChildInspection",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildInspection"
+      ],
+      "reason": "recovery.child.inspection through hostclient (D-10): one record and its current effect state, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildInspections",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildInspections"
+      ],
+      "reason": "recovery.child.inspections through hostclient (D-10): inspection and review records, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildPlan",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildPlan",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.plan through hostclient (D-10): the parent session's Host-authorized recovery plan, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildReadObservation",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildReadObservation"
+      ],
+      "reason": "recovery.child.readObservation through hostclient (D-10): lookup by request and tool-call ID, read-only.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RecoveryChildReconcileCommand",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildReconcile",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RecoveryChildRecoverCommand",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildRecover",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RecoveryChildReviewCommand",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).RecoveryChildReview",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "recovery.child.{inspect,review,reconcile,authorize,recover} (daemon-only D-10 writes): one user click, one command ref, the receipt is returned and an unknown outcome is checked with the same ref, never resent",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / D-10)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RefreshMCPTools",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPLiveRefreshTools",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "ReleaseWriteLease",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ReleaseWriteFileLease",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "files.write.lease.release through hostclient (Host API 1.4, Q6): releases by {sessionId, leaseId} under the authenticated Host owner, never by path.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.4)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RemoveProviderCredential",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).CredentialsDelete",
+        "(*hostclient.Client).CredentialsStatus",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "RemoveSessionWorktree",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).WorktreesRemove"
+      ],
+      "reason": "WP8WorktreesInspect, WorktreesRemove through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "ResetContext",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskContextReset"
+      ],
+      "reason": "TaskContextReset through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "ResetEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelLifecycle",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.lifecycle reset: new generation, live state and workspace cleared",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ResetExecutionKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksKernelControl",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.kernel.control reset of one language's kernel, only on the explicit action",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ResolveThread",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskThreadResolve"
+      ],
+      "reason": "task.thread.resolve through hostclient (DT-08, Host API 1.7): the actor is the daemon principal of this client, Desktop sends none (M-11, last actor literal removed); refusals returned as Core's typed Host errors",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "RestartEvalKernel",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EvalKernelRestart",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "eval.kernel.restart: new generation, kernel workspace files kept",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "ResumeRuntimeEvents",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8EventsHistorySearch"
+      ],
+      "reason": "events.history.search through hostclient (DT04-CR-13, Host API 1.5): opaque filter-bound cursors, history reset and structured refusals; unknown required events reject the page. No Engine fallback after a refusal.",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RevealInFinder",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).FilesLocalTarget",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (list, workspace scope) authorizes every target, the workspace root included, under the Runtime lock that pins the open workspace; only after Host success is that workspace's own path revealed. A Host refusal never reaches open (NEON-SUBWP2-F01).",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "RunExecutionCell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellRun",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.run of exactly the named cell with a fresh durable identity; no run on read or refresh, and a reconnect never re-sends the command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "RunExecutionNotebook",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).NotebooksRun",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.run, replay only when the caller set it explicitly; a lost answer is reconciled by reading the notebook, never by running again",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "RunShell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ExecutionRunShell",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "ExecutionRunShell through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SaveAgent",
+      "classification": "MIGRATED_HOST",
+      "domain": "agent",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(config.AgentInfo).ForConversation",
+        "(config.Effective).Agent",
+        "(config.Effort).IsLevel",
+        "(config.ModelRef).Split",
+        "config.GlobalDir",
+        "config.IsBuiltinAgent"
+      ],
+      "reason": "config.get + config.patch (global scope, CAS on the digest the page read; DT-08 P2 settlement): built-in overrides and custom agents; a workspace agent is read-only; a reference to a model no file defines is refused before the patch; redacted header values go back unchanged and Core restores them",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SaveConcurrency",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SaveMCPConfigScope",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPConfigRecordDelete",
+        "(*hostclient.Client).MCPConfigRecordUpsert",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.config.scope.get / mcp.config.record.{upsert,delete} in the daemon session: masked fields stay masked and \"[redacted]\" is never written back over a real secret (preserve-existing), include/inheritance kept, a stale digest is refused",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SaveProviderCatalogScope",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir",
+        "config.NormalizePackage",
+        "config.ValidateProviderReasoning"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SaveProviderCredential",
+      "classification": "MIGRATED_HOST",
+      "domain": "configuration",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigPatch",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).CredentialsDelete",
+        "(*hostclient.Client).CredentialsSet",
+        "(*hostclient.Client).CredentialsStatus",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.EnvName",
+        "config.GlobalDir",
+        "config.SecretName"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SaveSkill",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsSave",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "skills.save through hostclient (DT-08, BIND-30): global and project scope forwarded through the attached workspace; Desktop writes no skill file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SaveToolPermissions",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).UpdateToolPolicy",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "DT-04c: tools.policy.update; Core is the only writer of the workspace policy (imports the retired Desktop file once); no Desktop file read/write and no fallback",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "SearchText",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (searchText, workspace scope) through hostclient (WP8, Host API 1.5): Host-owned scanning and authorization; an incomplete scan is reported, an expired cursor is a refusal rather than mixed snapshots.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SendWorkerMessage",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).HubMessagesSend",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "HubMessagesSend through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionFindFiles",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (find, session scope) through hostclient (WP8, Host API 1.5): matches names only in the session's checkout.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionGitCommit",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitCommit",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitCommit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionGitDiff",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitPatch",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.patch (session scope) through hostclient (WP8, Host API 1.5): preserves path, staged state and truncation.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionGitPush",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitPush",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitPush through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionGitRevert",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitRevert",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitRevert through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionGitStage",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitStage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitStage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionGitStatus",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8GitStatus",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.status (session scope) through hostclient (WP8, Host API 1.5): exhausts pages and keeps complete:false as not clean.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionGitUnstage",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitUnstage",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "GitUnstage through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SessionListDir",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (list, session scope) through hostclient (WP8, Host API 1.5): lists only the session's own checkout; refusals are returned without a project-checkout fallback.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionReadWorkspaceFile",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8ReadScoped"
+      ],
+      "reason": "files.readScoped through hostclient (DT04-CR-05, Host API 1.5): PRECONDITION_FAILED reasons worktree_missing / worktree_not_ready / worktree_unavailable map to distinct problems, separate from a missing file; zero fallback to the main checkout.",
+      "precondition": null,
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionRevealInFinder",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).FilesLocalTarget",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Session-scoped files.inventory (list) authorizes the target first (Q3); only after Host success is the session checkout mapped to a local path for the OS reveal. A Host refusal never reaches open -R.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionSearchText",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8FilesInventory",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "files.inventory (searchText, session scope) through hostclient (WP8, Host API 1.5): searches only the session's checkout.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "SessionTerminalStart",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TerminalStart"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetDaemonProgramDebugDiscovery",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DebugDAPDiscoverySet",
+        "(*hostclient.Client).DebugDAPHost",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetMenuLocale",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "SetPluginEnabled",
+      "classification": "MIGRATED_HOST",
+      "domain": "plugins",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).PluginsDesiredUpdate",
+        "(*hostclient.Client).PluginsRuntimeStatus",
+        "(*hostclient.Client).Workspace",
+        "hostclient.WithCommand"
+      ],
+      "reason": "plugins.desired.update + plugins.runtime.status in the daemon session (draining, faults and convergence shown)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetProgramBreakpoints",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPSetBreakpoints",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetProgramDebugGrant",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPGrantSet",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetProgramExceptionBreakpoints",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPSetExceptionBreakpoints",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "SetSkillEnabled",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).SkillsSetEnabled",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "skills.setEnabled through hostclient (DT-08, BIND-32): the daemon writes the enabled state; Desktop writes no file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "SetTaskBrief",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskStateEdit"
+      ],
+      "reason": "TaskStateEdit through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "StartAgent",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).DebugAgentStart",
+        "(*hostclient.Client).GetExecution",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StartIntent"
+      ],
+      "ruleCalls": [
+        "(config.Effort).IsLevel"
+      ],
+      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
+    },
+    {
+      "binding": "StartHubEvents",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SubscribeEventsScoped",
+        "(*hostclient.ScopedSubscription).Close",
+        "(*hostclient.ScopedSubscription).Next",
+        "(*hostclient.ScopedSubscription).Open",
+        "(*hostclient.Tracker).After",
+        "(*hostclient.Tracker).HandleQueryError",
+        "(*hostclient.Tracker).HistoryDone",
+        "(*hostclient.Tracker).MarkApplied",
+        "(*hostclient.Tracker).ObserveHistory",
+        "(*hostclient.Tracker).ObserveHistoryPage",
+        "(*hostclient.Tracker).ObserveScopedStream",
+        "hostclient.NewTracker"
+      ],
+      "reason": "DT-04c CR-13: the Hub stream is events.subscribeScoped (wake-ups, live output) plus events.history (the events), fed into one hostclient.Tracker: the stream's instance/filter/schema binding, received vs applied cursor, gap repair from history, cursor reset, revocation and a stop at any event this Desktop cannot prove it may ignore (a required or unclassified type outside its families, a newer schema); the panel's state stays Core's Hub view, which it re-reads",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DT-04c (done)"
+    },
+    {
+      "binding": "StartLSP",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).LSPStart",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StartMCP",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPLiveStart",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StartProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPStart",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StartProposedTask",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskProposedStart"
+      ],
+      "reason": "TaskProposedStart through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "StopHubEvents",
+      "classification": "DESKTOP_ONLY",
+      "domain": "events",
+      "coreCalls": [],
+      "reason": "stops the window's Host event subscription (a Desktop-owned goroutine and stream); calls neither Core nor the Host",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "none"
+    },
+    {
+      "binding": "StopLSP",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).LSPStatus",
+        "(*hostclient.Client).LSPStop",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "lsp.{status,start,stop,syncDisk,diagnostics} in the daemon session: reads never start a server; not-running, not-published, clean and stale are told apart; releasing a view leaves other observers alone",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StopMCP",
+      "classification": "MIGRATED_HOST",
+      "domain": "tools",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).MCPLiveStop",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "mcp.live.{statuses,tools,refreshTools,start,stop} in the daemon session; reads never start a server",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StopProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPStop",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StoredExecutionArtifact",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).NotebooksArtifactStored",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.artifact.stored, the durable artifact independent of any live kernel, bytes checked against the recorded size and SHA-256",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "TakeoverProgramDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "debug",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).DebugDAPTakeover",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "debug.dap.* in the daemon session, bound to DebugDAPRef(serverInstanceId, debugId, controlEpoch) and stopEpoch; an accepted command and a wait timeout are reported apart; no evaluate, resume or stop happens on detach or panel close",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "TerminalClose",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).TerminalClose",
+        "(*hostclient.Client).TerminalControl",
+        "(*hostclient.Client).TerminalList"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "TerminalResize",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).TerminalControl",
+        "(*hostclient.Client).TerminalList",
+        "(*hostclient.Client).TerminalResize"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "TerminalStart",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TerminalStart"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "TerminalWrite",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).TerminalControl",
+        "(*hostclient.Client).TerminalList"
+      ],
+      "reason": "terminal.{list,start,control,write,resize,close,output} in the daemon session: the daemon owns the PTY (desktopOwnedPTYs == 0 there); closing a tab or the window detaches the observer only, an explicit tab close sends terminal.close; outputGap is shown, a lost write is never replayed.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "TestProviderConnection",
+      "classification": "DEFERRED_P2",
+      "domain": "configuration",
+      "coreCalls": [],
+      "reason": "returns NOT_SUPPORTED (DT-08 P2 settlement): a connection test needs the resolved key, and Host API 1.7 has no provider-probe RPC; Desktop reads no local configuration or credential file and the page says so",
+      "embeddedOnly": false,
+      "targetPhase": "a Host provider/import RPC (not in 1.7)",
+      "retireSlice": "when Core adds the RPC",
+      "precondition": null
+    },
+    {
+      "binding": "ThreadNotes",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).TaskThreadNotes"
+      ],
+      "reason": "TaskThreadNotes through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "TitleBarDoubleClick",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "native window, menu, dialog or local check; not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
+      "binding": "TrustWorkspace",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ConfigGet",
+        "(*hostclient.Client).ConfigSchema",
+        "(*hostclient.Client).ConfigTrustSet",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport"
+      ],
+      "ruleCalls": [
+        "(*config.Concurrency).Limits",
+        "config.GlobalDir"
+      ],
+      "reason": "config.{schema,get,patch,trust.set} and credentials.{status,set,delete} in the daemon session through the global control client (works on Welcome with no workspace open); secrets are never echoed, a stale digest is refused unchanged",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P2 (Host API 1.3)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "UpdateExecutionCell",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).NotebooksCellUpdate",
+        "(*hostclient.Client).NotebooksExport",
+        "(*hostclient.Client).NotebooksGet",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "notebooks.* in the daemon session, scoped to the authorized session (a fenced or withdrawn session answers NOT_FOUND; visibility is never inferred from creation time); notebooks.cell.update of the named cell at expectedVersion; other cells are preserved, no whole-document save",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
+      "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "UpdateSessionUI",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).PatchPresentation",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "session.presentation.patch through hostclient for title/pin/archive (DT04-CR-02): omitted fields unchanged, a refusal is the answer; the row after the write is read through session.rows.get. A patch carrying a delegation is refused NOT_SUPPORTED before any write (Core has no stored-delegation write; the delegation is granted with each run); presentation writes are serialized by presentationMu",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DT-04 CR-02 (done); delegation write with Core V12-01"
+    },
+    {
+      "binding": "WatchAgentDebug",
+      "classification": "MIGRATED_HOST",
+      "domain": "",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DebugAgentWatch",
+        "(*hostclient.Client).Session",
+        "(*hostclient.DebugAgentWatchStream).Close",
+        "(*hostclient.DebugAgentWatchStream).Next"
+      ],
+      "reason": "debug.agent.{snapshot,control,watch} in the daemon session, bound to (runId, revision); closing the watch sends no control",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
+      "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "WatchSessionEvents",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).EventsHistory",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SubscribeEventsScoped",
+        "(*hostclient.ScopedSubscription).Close",
+        "(*hostclient.ScopedSubscription).Next",
+        "(*hostclient.ScopedSubscription).Open",
+        "(*hostclient.Tracker).After",
+        "(*hostclient.Tracker).HandleQueryError",
+        "(*hostclient.Tracker).HistoryDone",
+        "(*hostclient.Tracker).MarkApplied",
+        "(*hostclient.Tracker).ObserveHistory",
+        "(*hostclient.Tracker).ObserveHistoryPage",
+        "(*hostclient.Tracker).ObserveScopedStream",
+        "hostclient.NewTracker"
+      ],
+      "reason": "events.watch through hostclient (DT-08): the window watches the selected thread's Host event stream from the end of its history and forwards it as runtime:event; \"\" or a switch stops the stream; a read stream, it sends no command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    },
+    {
+      "binding": "WorktreeConflicts",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "worktrees.inspect (conflicts) through hostclient (WP8, Host API 1.5): exhausts pages and returns {conflicts, incomplete}; an empty incomplete report is unknown, never 'no conflicts'.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "WorktreeHandoffPlan",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WP8WorktreesInspect",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "worktrees.inspect (plan) through hostclient (WP8, Host API 1.5): preserves the blocked and incomplete states.",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
+      "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "WriteLeases",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).FilesWriteLeasesList",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "FilesWriteLeasesList through hostclient (DT-08, Host API 1.7) in the daemon session; refusals are returned as Core's typed Host errors, nothing is answered from a local Engine or file",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
+      "retireSlice": "DESK-W3-SubWP3",
+      "precondition": null
+    }
+  ]
+}

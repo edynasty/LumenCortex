@@ -1,0 +1,648 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m3-editor",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor",
+  "startedAt": "2026-11-28T03:15:50.981Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-before",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "theme": "dark",
+        "engine": [],
+        "monacoEnvironment": "undefined",
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-open-file",
+      "ok": true,
+      "durationMs": 919,
+      "value": {
+        "firstOpenMs": 453,
+        "colouredMs": 656,
+        "shown": "export const add = (a: number, b: number) => a + b;",
+        "coreRevision": "tw4ezu3d",
+        "tokenClasses": [
+          "mtk12",
+          "mtk1",
+          "mtk6",
+          "mtk17",
+          "mtk3",
+          "mtk10",
+          "mtk18"
+        ],
+        "editorClass": "monaco-editor no-minimap-shadow enable-user-select mac standalone  showUnused showDeprecated vs-dark",
+        "inputLabel": "src/lib/util.ts（只读）",
+        "badge": "只读",
+        "loaded": {
+          "engine": [
+            "engine-C5yt48W0.js",
+            "engine-Dm-QKgHc.css"
+          ],
+          "monacoEnvironment": "object"
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/03-editor-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/03-editor-dark-1440.web.png",
+        "bytes": 1317621
+      }
+    },
+    {
+      "id": "04-change-on-disk",
+      "ok": true,
+      "durationMs": 204,
+      "value": {
+        "tabs": [
+          "util.ts, src/lib",
+          "README.md",
+          "新对话"
+        ],
+        "revision": "yccfmbbx",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-fresh",
+      "ok": true,
+      "durationMs": 208,
+      "value": {
+        "shown": "export const add = (a: number, b: number) => a + b; // changed on disk\n",
+        "native": [
+          {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 521,
+            "y": 126
+          },
+          {
+            "action": "key",
+            "key": "x"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 521,
+            "y": 126
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 865,
+            "y": 189
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "x"
+          },
+          "active": true,
+          "flags": "",
+          "key": "x",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-read-only",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "hint": "编辑与保存需要 Core 的宿主写入，尚未授权。",
+        "first": "export const add = (a: number, b: number) => a + b; // changed on disk",
+        "nativeResults": [
+          {
+            "request": {
+              "action": "click",
+              "x": 1177.5,
+              "y": 20
+            },
+            "activeAfter": false,
+            "activeBefore": false,
+            "at": {
+              "x": 1521.5,
+              "y": 83
+            },
+            "ok": true
+          },
+          {
+            "request": {
+              "action": "click",
+              "x": 521,
+              "y": 126
+            },
+            "activeAfter": true,
+            "activeBefore": true,
+            "at": {
+              "x": 865,
+              "y": 189
+            },
+            "ok": true
+          },
+          {
+            "request": {
+              "action": "key",
+              "key": "x"
+            },
+            "active": true,
+            "flags": "",
+            "key": "x",
+            "ok": true
+          }
+        ],
+        "focus": "inputarea monaco-mouse-cursor-text",
+        "focusInEditor": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/06-read-only-hint.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/06-read-only-hint.web.png",
+        "bytes": 1328603
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "f",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-find",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "inFind": true,
+        "nativeResults": [
+          {
+            "request": {
+              "action": "key",
+              "key": "f",
+              "modifiers": [
+                "cmd"
+              ]
+            },
+            "active": true,
+            "flags": "cmd",
+            "key": "f",
+            "ok": true
+          }
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          },
+          {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/07-find.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/07-find.web.png",
+        "bytes": 1336639
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "l",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "l",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-ask",
+      "ok": true,
+      "durationMs": 206,
+      "value": {
+        "composer": "向 Agent 提问或布置任务",
+        "editorTabs": 2,
+        "native": [
+          {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 521,
+            "y": 126
+          },
+          {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 521,
+            "y": 126
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 865,
+            "y": 189
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-close",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "tabs": [
+          "README.md"
+        ],
+        "visible": "visible",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "10-problems",
+      "ok": true,
+      "durationMs": 511,
+      "value": {
+        "answers": {
+          "big.txt": "too_large",
+          "bin.dat": "binary",
+          ".lumencortex/backups/old.sql": "protected",
+          ".lumencortex/mcp.json": "text",
+          "src": "not_regular",
+          "missing.txt": "not_found",
+          "../outside.txt": "error: Error: path escapes workspace: ../outside.txt"
+        },
+        "focusInEditor": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "p",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "11-too-large",
+      "ok": true,
+      "durationMs": 306,
+      "value": {
+        "palette": "转到文件",
+        "nativeResults": [
+          {
+            "request": {
+              "action": "key",
+              "key": "p",
+              "modifiers": [
+                "cmd"
+              ]
+            },
+            "active": true,
+            "flags": "cmd",
+            "key": "p",
+            "ok": true
+          }
+        ],
+        "note": "文件太大，不在编辑器中显示大小 4.8 MB；超过 4 MiB 的文件不读入编辑器。可以在 Finder 中打开它。",
+        "native": [
+          {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/11-too-large.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/11-too-large.web.png",
+        "bytes": 1339894
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "p",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "12-binary",
+      "ok": true,
+      "durationMs": 407,
+      "value": {
+        "note": "二进制文件，不显示内容大小 6 B。",
+        "hostHidden": "true",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/12-binary.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/12-binary.web.png",
+        "bytes": 1325485
+      }
+    },
+    {
+      "id": "13-light",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "14-light-check",
+      "ok": true,
+      "durationMs": 308,
+      "value": {
+        "theme": "light",
+        "editorClass": "monaco-editor no-minimap-shadow enable-user-select mac standalone  showUnused showDeprecated vs",
+        "bg": "rgb(255, 255, 255)",
+        "tabs": [
+          "README.md",
+          "big.txt",
+          "bin.dat"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/14-editor-light-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/14-editor-light-1440.web.png",
+        "bytes": 1288436
+      }
+    },
+    {
+      "id": "15-narrow",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "group": {
+          "left": 0,
+          "right": 560
+        },
+        "head": [
+          {
+            "sel": ".ide-editor-scope",
+            "rect": {
+              "x": 426,
+              "y": 83,
+              "width": 32,
+              "height": 18
+            }
+          },
+          {
+            "sel": ".ide-editor-actions",
+            "rect": {
+              "x": 466,
+              "y": 79,
+              "width": 86,
+              "height": 26
+            }
+          }
+        ],
+        "iframes": [],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9067 /tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/15-editor-light-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/artifacts/15-editor-light-560.web.png",
+        "bytes": 184753
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:16:07.868Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-15-50Z-m3-editor/project2",
+  "fakeModelPort": 63307,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "6f6a0f05890f2ee2a74acea6376d4d450eedfb0d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:03:35Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 46961,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T03:16:09.308Z"
+}

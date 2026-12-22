@@ -1,0 +1,206 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useSessionRuntimeState } from "./useSessionRuntimeState";
+
+const mocks = vi.hoisted(() => ({
+  messagePage: vi.fn(),
+  workflowSummary: vi.fn(),
+  subagentTree: vi.fn(),
+  sessionCheckpoints: vi.fn(),
+  getSession: vi.fn(),
+}));
+
+vi.mock("../../lib/bridge", () => ({
+  bridge: mocks,
+}));
+
+const page = {
+  messages: [{ sessionId: "session-1", seq: 4, role: "assistant", json: { content: "ready" } }],
+};
+
+describe("useSessionRuntimeState", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) fn.mockReset();
+    mocks.messagePage.mockResolvedValue(page);
+    mocks.workflowSummary.mockResolvedValue({ currentAction: "verify" });
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
+    mocks.sessionCheckpoints.mockResolvedValue([]);
+    mocks.getSession.mockResolvedValue({
+      id: "session-1",
+      status: "running",
+      goal: "test",
+    });
+  });
+
+  it("loads bounded runtime state for the selected session", async () => {
+    const setWorkspaceState = vi.fn();
+    const setError = vi.fn();
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1",
+      setWorkspaceState,
+      setError,
+    }));
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+
+    expect(mocks.messagePage).toHaveBeenCalledWith("session-1", -1, 100);
+    expect(mocks.workflowSummary).toHaveBeenCalledWith("session-1");
+    expect(mocks.subagentTree).toHaveBeenCalledWith("session-1");
+    expect(mocks.sessionCheckpoints).toHaveBeenCalledWith("session-1", 20);
+    expect(result.current.atLatest).toBe(true);
+  });
+
+  it("refreshes timeline and subagent state from runtime events", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1",
+      setWorkspaceState: vi.fn(),
+      setError: vi.fn(),
+    }));
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    mocks.messagePage.mockClear();
+    mocks.workflowSummary.mockClear();
+    mocks.subagentTree.mockClear();
+    mocks.sessionCheckpoints.mockClear();
+
+    act(() => {
+      result.current.handleRuntimeEvent({
+        seq: 1,
+        type: "tool.end",
+        sessionId: "session-1",
+        at: "2026-09-22T03:00:00Z",
+        data: {},
+      });
+      result.current.handleRuntimeEvent({
+        seq: 2,
+        type: "subagent.spawned",
+        sessionId: "session-1",
+        at: "2026-09-22T03:00:01Z",
+        data: {},
+      });
+    });
+
+    await waitFor(() => expect(mocks.messagePage).toHaveBeenCalledWith("session-1", -1, 100));
+    await waitFor(() => expect(mocks.subagentTree).toHaveBeenCalledWith("session-1"));
+    expect(mocks.workflowSummary).toHaveBeenCalledWith("session-1");
+    expect(mocks.sessionCheckpoints).toHaveBeenCalledWith("session-1", 20);
+  });
+
+  it("shows no messages of the previous thread while the newly selected one loads", async () => {
+    const pageB = { messages: [{ sessionId: "session-2", seq: 9, role: "assistant", json: { content: "thread B" } }] };
+    let resolveB: (value: typeof pageB) => void = () => undefined;
+    const { result, rerender } = renderHook(
+      ({ selectedSessionId }) => useSessionRuntimeState({ selectedSessionId, setWorkspaceState: vi.fn(), setError: vi.fn() }),
+      { initialProps: { selectedSessionId: "session-1" } },
+    );
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+
+    mocks.messagePage.mockImplementation((sessionId: string) =>
+      sessionId === "session-2" ? new Promise((resolve) => { resolveB = resolve; }) : Promise.resolve(page),
+    );
+    rerender({ selectedSessionId: "session-2" });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.workflowSummary).toBeNull();
+
+    await act(async () => {
+      resolveB(pageB);
+    });
+    await waitFor(() => expect(result.current.messages).toEqual(pageB.messages));
+  });
+});
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe("useSessionRuntimeState across a thread switch", () => {
+  const pageA = { messages: [{ sessionId: "session-1", seq: 4, role: "assistant", json: { content: "A latest" } }] };
+  const olderA = { messages: [{ sessionId: "session-1", seq: 2, role: "user", json: { content: "A older" } }] };
+  const pageB = { messages: [{ sessionId: "session-2", seq: 9, role: "assistant", json: { content: "B" } }] };
+
+  beforeEach(() => {
+    for (const fn of Object.values(mocks)) fn.mockReset();
+    mocks.workflowSummary.mockResolvedValue({ currentAction: "verify" });
+    mocks.subagentTree.mockResolvedValue({ nodes: [], incomplete: false });
+    mocks.sessionCheckpoints.mockResolvedValue([]);
+    mocks.getSession.mockImplementation(async (id: string) => ({ id, status: "completed", goal: id }));
+  });
+
+  // Loads thread A, then leaves A's read in flight for `pending` and gives B its own page.
+  async function arrange(pending: ReturnType<typeof deferred<typeof pageA>>) {
+    mocks.messagePage.mockResolvedValue(pageA);
+    const setError = vi.fn();
+    const hook = renderHook(
+      ({ selectedSessionId }) => useSessionRuntimeState({ selectedSessionId, setWorkspaceState: vi.fn(), setError }),
+      { initialProps: { selectedSessionId: "session-1" } },
+    );
+    await waitFor(() => expect(hook.result.current.messages).toHaveLength(1));
+    mocks.messagePage.mockImplementation((sessionId: string) =>
+      sessionId === "session-1" ? pending.promise : Promise.resolve(pageB),
+    );
+    return { ...hook, setError };
+  }
+
+  it("keeps the new thread's messages when a refresh of the previous thread resolves late", async () => {
+    const pending = deferred<typeof pageA>();
+    const { result, rerender } = await arrange(pending);
+    let refresh: Promise<void> = Promise.resolve();
+    act(() => {
+      refresh = result.current.refreshCurrent("session-1");
+    });
+
+    rerender({ selectedSessionId: "session-2" });
+    await waitFor(() => expect(result.current.messages).toEqual(pageB.messages));
+
+    await act(async () => {
+      pending.resolve(pageA);
+      await refresh;
+    });
+    expect(result.current.messages).toEqual(pageB.messages);
+    expect(result.current.workflowSummary).toEqual({ currentAction: "verify" });
+  });
+
+  it("does not merge an older page of the previous thread into the new one", async () => {
+    const pending = deferred<typeof pageA>();
+    const { result, rerender } = await arrange(pending);
+    let older: Promise<void> = Promise.resolve();
+    act(() => {
+      older = result.current.loadOlder();
+    });
+    expect(result.current.loadingOlder).toBe(true);
+
+    rerender({ selectedSessionId: "session-2" });
+    await waitFor(() => expect(result.current.messages).toEqual(pageB.messages));
+    expect(result.current.loadingOlder).toBe(false);
+
+    await act(async () => {
+      pending.resolve(olderA);
+      await older;
+    });
+    expect(result.current.messages).toEqual(pageB.messages);
+    expect(result.current.loadingOlder).toBe(false);
+  });
+
+  it("does not replace the new thread's messages with the previous thread's latest page", async () => {
+    const pending = deferred<typeof pageA>();
+    const { result, rerender } = await arrange(pending);
+    let jump: Promise<void> = Promise.resolve();
+    act(() => {
+      jump = result.current.jumpToLatest();
+    });
+
+    rerender({ selectedSessionId: "session-2" });
+    await waitFor(() => expect(result.current.messages).toEqual(pageB.messages));
+
+    await act(async () => {
+      pending.resolve({ messages: [{ sessionId: "session-1", seq: 7, role: "assistant", json: { content: "A jump" } }] });
+      await jump;
+    });
+    expect(result.current.messages).toEqual(pageB.messages);
+    expect(result.current.loadingOlder).toBe(false);
+  });
+});

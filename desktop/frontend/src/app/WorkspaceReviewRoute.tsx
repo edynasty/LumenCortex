@@ -1,0 +1,37 @@
+import { ReviewWorkspace } from "../components/review/ReviewWorkspace";
+import type { ReviewInstructionOutcome } from "./hooks/useAgentActions";
+import type { AppCopy } from "../lib/i18n/app-copy";
+import type { Session, SessionRuntimeView } from "../types";
+
+type Props = {
+  session: Session;
+  runtime: SessionRuntimeView;
+  busy: boolean;
+  running: boolean;
+  labels: AppCopy;
+  onSendInstruction: (path: string, instruction: string) => Promise<ReviewInstructionOutcome>;
+  onOpenInIde?: (path: string) => void;
+};
+
+export function WorkspaceReviewRoute({
+  session,
+  runtime,
+  busy,
+  running,
+  labels,
+  onSendInstruction,
+  onOpenInIde,
+}: Props) {
+  return (
+    <ReviewWorkspace
+      sessionId={session.id}
+      sessionStatus={session.status}
+      runtime={runtime}
+      agentBusy={busy}
+      agentRunning={running}
+      onSendInstruction={onSendInstruction}
+      onOpenInIde={onOpenInIde}
+      labels={labels}
+    />
+  );
+}

@@ -1,0 +1,10 @@
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Darwin arm64
+go version go1.26.5 darwin/arm64
+v24.20.0
+11.19.0
+v2.16.0
+ ♥   If Wails is useful to you or your company, please consider sponsoring the project:
+https://github.com/sponsors/leaanthony

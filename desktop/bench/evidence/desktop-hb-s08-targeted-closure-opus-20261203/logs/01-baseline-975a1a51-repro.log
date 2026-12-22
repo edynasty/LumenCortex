@@ -1,0 +1,94 @@
+# 2026-12-03T08:29:29Z baseline reproduction on frozen 975a1a51 (tree 094a7f7ea516328849d321050b7c7be18fbb9c55), Core 9ccc20075de0f07d472e2d250348a4cb66df616c; original Opus probes unmodified
+## D01 Go probe (go test -overlay, -race)
+=== RUN   TestOpusR5DeleteKeepBranchIgnoredFileAfterInspection
+    z_opus_r5_delete_keepbranch_test.go:65: observable before dispatch: statusDigest changed=true ignored=[.env] head same=true path same=true
+    z_opus_r5_delete_keepbranch_test.go:70: delete outcome: err=<nil> refusal=<nil> result=&{SessionID:session_f6f52bc4fa7b585c182f9e65 Worktree:{Action:removed Path: Branch: DirectoryRemoved:true BranchDeleted:false BranchKept:true Discarded:false Commits:[] IgnoredFiles:[]} DeletedChildren:[]} dispatch=1
+    z_opus_r5_delete_keepbranch_test.go:71: after delete: checkout exists=false .env exists=false branch kept=true
+    z_opus_r5_delete_keepbranch_test.go:73: DELETE: the KeepBranch confirmation for inspection without ignored files reached Core (dispatch=1) and removed /private/var/folders/cq/047kqj3x70bg9s6c6vpv4wxh0000gn/T/TestOpusR5DeleteKeepBranchIgnoredFileAfterInspection30639154/.002.lumencortex-worktrees/session_f6f52bc4fa7b585c182f9e65/.env, an ignored file the dialog never showed
+--- FAIL: TestOpusR5DeleteKeepBranchIgnoredFileAfterInspection (1.11s)
+=== RUN   TestOpusR5RemoveKeepBranchIgnoredFileAfterInspection
+    z_opus_r5_delete_keepbranch_test.go:84: remove outcome: err=<nil> refusal=&{Code:stale Message:delete/remove target no longer matches active workspace or inspected checkout: checkout status changed after inspection Inspection:<nil> Dependents:[]} result=<nil> dispatch=0 .env exists=true
+--- PASS: TestOpusR5RemoveKeepBranchIgnoredFileAfterInspection (0.74s)
+=== RUN   TestOpusR5DeleteDefaultIgnoredFileAfterInspectionIsRefusedByCore
+    z_opus_r5_delete_keepbranch_test.go:107: default delete outcome: err=<nil> refusal=&{Code:refused Message:PRECONDITION_FAILED: the state changed since it was read Inspection:<nil> Dependents:[]} result=<nil> dispatch=1 .env exists=true
+--- PASS: TestOpusR5DeleteDefaultIgnoredFileAfterInspectionIsRefusedByCore (0.71s)
+=== RUN   TestOpusR5DeleteKeepBranchUntrackedFileAfterInspectionIsRefusedByCore
+    z_opus_r5_delete_keepbranch_test.go:122: untracked delete outcome: err=<nil> refusal=&{Code:refused Message:PRECONDITION_FAILED: the state changed since it was read Inspection:<nil> Dependents:[]} result=<nil> dispatch=1 draft exists=true
+--- PASS: TestOpusR5DeleteKeepBranchUntrackedFileAfterInspectionIsRefusedByCore (0.78s)
+FAIL
+FAIL	github.com/edynasty/LumenCortex-Desktop/internal/backend	4.742s
+FAIL
+BASELINE_D01_EXIT=1
+## A01 TS probe
+
+ RUN  v4.1.11 /Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-hb-s08-targeted-closure-opus/frontend
+
+stdout | test-results/opus-r5-workspace-commit.review.test.tsx > Stop: post-stop State reads are not discarded because the thread's one-row patch finished first
+state calls=4; shown status=interrupted activeRuns=[{"sessionId":"s1","runId":"r1","sessionEpoch":"1"}] liveRevision=5
+
+stdout | test-results/opus-r5-workspace-commit.review.test.tsx > Stop: reconcileAuthoritative's own State read survives its sibling refreshCurrent finishing first
+minimal: shown status=interrupted activeRuns=[{"sessionId":"s1","runId":"r1","sessionEpoch":"1"}]
+
+ ❯ test-results/opus-r5-workspace-commit.review.test.tsx (3 tests | 2 failed) 182ms
+   × Stop: post-stop State reads are not discarded because the thread's one-row patch finished first 69ms
+   × Stop: reconcileAuthoritative's own State read survives its sibling refreshCurrent finishing first 56ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test-results/opus-r5-workspace-commit.review.test.tsx > Stop: post-stop State reads are not discarded because the thread's one-row patch finished first
+AssertionError: expected [ { sessionId: 's1', …(2) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "runId": "r1",
++     "sessionEpoch": "1",
++     "sessionId": "s1",
++   },
++ ]
+
+ ❯ test-results/opus-r5-workspace-commit.review.test.tsx:91:28
+     89|   const shown = result.current.ctrl.state;
+     90|   console.log(`state calls=${m.state.mock.calls.length}; shown status=…
+     91|   expect(shown.activeRuns).toEqual([]);
+       |                            ^
+     92| });
+     93|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test-results/opus-r5-workspace-commit.review.test.tsx > Stop: reconcileAuthoritative's own State read survives its sibling refreshCurrent finishing first
+AssertionError: expected [ { sessionId: 's1', …(2) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "runId": "r1",
++     "sessionEpoch": "1",
++     "sessionId": "s1",
++   },
++ ]
+
+ ❯ test-results/opus-r5-workspace-commit.review.test.tsx:108:28
+    106|   const shown = result.current.ctrl.state;
+    107|   console.log(`minimal: shown status=${shown.sessions[0]?.status} acti…
+    108|   expect(shown.activeRuns).toEqual([]);
+       |                            ^
+    109| });
+    110|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 1 passed (3)
+   Start at  16:29:38
+   Duration  1.14s (transform 190ms, setup 91ms, import 316ms, tests 182ms, environment 439ms)
+
+BASELINE_A01_EXIT=1

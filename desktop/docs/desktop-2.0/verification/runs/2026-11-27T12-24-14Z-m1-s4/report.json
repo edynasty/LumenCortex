@@ -1,0 +1,1476 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s4",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z",
+  "startedAt": "2026-11-27T12:24:14.048Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 107,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-threads",
+      "ok": true,
+      "durationMs": 911,
+      "value": {
+        "tabs": [
+          "新对话",
+          "Alpha provider settings, 本轮已结束",
+          "Bravo sqlite driver, 本轮已结束",
+          "Charlie session tags, 本轮已结束",
+          "Delta review diff, 本轮已结束",
+          "Echo migration notes, 本轮已结束"
+        ],
+        "focused": "tab-t6",
+        "native": [
+          {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "k",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-palette",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "k",
+          "ok": true
+        },
+        "title": "命令面板",
+        "focused": true,
+        "groups": [
+          "命令"
+        ],
+        "hints": [
+          "/",
+          ">"
+        ],
+        "found": [
+          "重置布局"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/03-palette-query.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/03-palette-query.web.png",
+        "bytes": 1290659
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-palette-closed",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "escape": {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": false,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        "focused": "tab-t6",
+        "expected": "tab-t6",
+        "native": [
+          {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "p",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-go-to-file",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "p",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "p",
+          "ok": true
+        },
+        "title": "转到文件",
+        "empty": true,
+        "focused": true,
+        "rows": [
+          {
+            "label": "util.ts",
+            "detail": "src/lib"
+          }
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "return"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/05-go-to-file.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/05-go-to-file.web.png",
+        "bytes": 1293898
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": false,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-ide-editor",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "enter": {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": false,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        },
+        "regions": [
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "auxiliary"
+        ],
+        "start": "main",
+        "expected": [
+          "auxiliary",
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "sidebar"
+        ],
+        "editors": [
+          "util.ts"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn",
+              "shift"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/06-ide-editor.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/06-ide-editor.web.png",
+        "bytes": 1852411
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f6",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f6",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f6",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f6",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn"
+            ]
+          },
+          "active": false,
+          "flags": "fn",
+          "key": "f6",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "f6",
+            "modifiers": [
+              "fn",
+              "shift"
+            ]
+          },
+          "active": false,
+          "flags": "fn,shift",
+          "key": "f6",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-f6",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "presses": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "regions": [
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "auxiliary"
+        ],
+        "start": "main",
+        "expected": [
+          "auxiliary",
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "sidebar"
+        ],
+        "log": [
+          "auxiliary",
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "sidebar"
+        ],
+        "steps": [
+          "auxiliary",
+          "titlebar",
+          "rail",
+          "sidebar",
+          "main",
+          "sidebar"
+        ],
+        "sidebar": 264,
+        "native": [
+          {
+            "action": "click",
+            "x": 1186.5,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 313,
+            "y": 467,
+            "dx": 80,
+            "dy": 0
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1186.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1530.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 313,
+            "y": 467,
+            "dx": 80,
+            "dy": 0
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "at": {
+            "x": 657,
+            "y": 530
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": 0,
+            "dy": 0
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-reset-layout",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "drag": {
+          "ok": true,
+          "moved": {
+            "dx": 0,
+            "dy": 0
+          },
+          "activeBefore": true,
+          "activeAfter": true
+        },
+        "activated": false,
+        "received": {
+          "sequence": [
+            "pointerdown@313/1",
+            "pointerup@393/0",
+            "lostpointercapture@0/0"
+          ],
+          "moves": 25,
+          "firstMoveX": 313,
+          "lastMoveX": 393
+        },
+        "before": 264,
+        "dragged": 344,
+        "reset": 264,
+        "editors": [
+          "util.ts"
+        ],
+        "mode": "ide",
+        "native": [
+          {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/08-reset-layout.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/08-reset-layout.web.png",
+        "bytes": 1852411
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-agents-820",
+      "ok": true,
+      "durationMs": 405,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        },
+        "label": "全部标签页",
+        "overflow": 240,
+        "native": [
+          {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 648,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1654,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 648,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1612,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "10-all-tabs",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "click": true,
+        "focused": true,
+        "rows": 6,
+        "stripTabs": 6,
+        "filtered": [
+          "Charlie session tags"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "return"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/10-all-tabs-820.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/10-all-tabs-820.web.png",
+        "bytes": 1019197
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": true,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "11-all-tabs-picked",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "enter": {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": true,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        },
+        "selected": "Charlie session tags, 本轮已结束",
+        "native": [
+          {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 648,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1654,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 648,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1612,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "12-all-tabs-again",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "click": true,
+        "value": "",
+        "focused": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "13-width-lock",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "escape": {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        "focusBack": true,
+        "point": {
+          "x": 484,
+          "y": 20
+        },
+        "before": {
+          "tabs": 6,
+          "scrollLeft": 240,
+          "overflow": 240,
+          "plus": 602,
+          "locked": false,
+          "under": "Delta review diff"
+        },
+        "after": {
+          "tabs": 5,
+          "scrollLeft": 240,
+          "overflow": 240,
+          "plus": 602,
+          "locked": true,
+          "under": "Echo migration notes"
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 484,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/13-width-lock-820.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/13-width-lock-820.web.png",
+        "bytes": 1031255
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 690,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1654,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 484,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1448,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "14-width-lock-real",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "activate": true,
+        "click": true,
+        "before": {
+          "tabs": 5,
+          "scrollLeft": 240,
+          "overflow": 240,
+          "plus": 602,
+          "locked": true,
+          "under": "Echo migration notes"
+        },
+        "now": {
+          "tabs": 4,
+          "scrollLeft": 40,
+          "plus": 602,
+          "locked": false,
+          "under": "Bravo sqlite driver"
+        },
+        "held": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/14-width-lock-real.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/14-width-lock-real.web.png",
+        "bytes": 1027385
+      }
+    },
+    {
+      "id": "15-all-tabs-running",
+      "ok": true,
+      "durationMs": 1316,
+      "value": {
+        "tabs": 5,
+        "button": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 422,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 422,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1646,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "16-all-tabs-arrows",
+      "ok": true,
+      "durationMs": 1223,
+      "value": {
+        "click": true,
+        "focused": true,
+        "rows": 5,
+        "native": [
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "17-all-tabs-rerender",
+      "ok": true,
+      "durationMs": 7068,
+      "value": {
+        "presses": [
+          true,
+          true
+        ],
+        "before": {
+          "index": 2,
+          "title": "Bravo sqlite driver"
+        },
+        "after": {
+          "index": 2,
+          "title": "Bravo sqlite driver"
+        },
+        "grew": 616,
+        "running": 0,
+        "native": [
+          {
+            "action": "key",
+            "key": "return"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/17-all-tabs-running.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/17-all-tabs-running.web.png",
+        "bytes": 754643
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "return"
+          },
+          "active": true,
+          "flags": "",
+          "key": "return",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "18-all-tabs-running-picked",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "enter": true,
+        "wanted": "Bravo sqlite driver",
+        "selected": "Bravo sqlite driver, 本轮已结束",
+        "zone": 56,
+        "native": [
+          {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "k",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "19-palette-all-commands",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "k",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "k",
+          "ok": true
+        },
+        "commands": 16,
+        "groups": [
+          "命令",
+          "对话",
+          "设置"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          },
+          {
+            "action": "key",
+            "key": "down"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "down"
+          },
+          "active": true,
+          "flags": "",
+          "key": "down",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "20-palette-last-command",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "presses": 15,
+        "active": "palette-15",
+        "lastRow": "模型与提供商",
+        "inView": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          },
+          {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 422,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7319 /tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/20-palette-last-command.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/artifacts/20-palette-last-command.web.png",
+        "bytes": 424337
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 422,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1646,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "21-all-tabs-f6",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "escape": true,
+        "click": true,
+        "focused": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "f6"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f6"
+          },
+          "active": true,
+          "flags": "",
+          "key": "f6",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "22-all-tabs-f6-closed",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "f6": true,
+        "region": "main",
+        "focus": "is-on",
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T12:24:17.278Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T12-24-14-046Z/project2",
+  "fakeModelPort": 50667,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "56f218c19c2fae9f17959413ce15a1c54c88a36a",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T12:21:45Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 560,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 16088,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T12:24:52.394Z"
+}

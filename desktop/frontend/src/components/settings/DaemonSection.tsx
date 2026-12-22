@@ -1,0 +1,133 @@
+/*
+ * Settings → About: the Host this window talks to (DT-08). In the daemon session it shows the daemon's
+ * health and the projects it keeps open, and offers the explicit lifecycle controls: pause new work
+ * (quiesce), resume (cancel_quiesce) and stop. Closing a window or quitting never sends any of them
+ * (LIFE-01/02): runs, terminals and servers keep going in the daemon. A stop with work still active
+ * comes back unconfirmed with that work listed; only a second, explicit confirmation forces it.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { bridge } from "../../lib/bridge";
+import { activeResources, type DaemonDrainAction, type DaemonDrainOutcome, type DaemonManagedWorkspace, type DaemonStatus } from "../../lib/daemon-types";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
+import { Button } from "../primitives/Button";
+
+const KNOWN_STATES: Record<string, true> = { ready: true, degraded: true, quiescing: true, stopping: true };
+
+export function daemonStateLabel(labels: AppCopy, state: string): string {
+  switch (state) {
+    case "ready": return labels.daemonStateReady;
+    case "degraded": return labels.daemonStateDegraded;
+    case "quiescing": return labels.daemonStateQuiescing;
+    case "stopping": return labels.daemonStateStopping;
+    default: return fill(labels.daemonStateOther, { state: state || "—" });
+  }
+}
+
+function newCommandId(action: DaemonDrainAction): string {
+  return `desk-drain-${action}-${crypto.randomUUID()}`;
+}
+
+export function DaemonSection({ labels }: { labels: AppCopy }) {
+  const [status, setStatus] = useState<DaemonStatus | null>(null);
+  const [outcome, setOutcome] = useState<DaemonDrainOutcome | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const mine = ++seq.current;
+    try {
+      const next = await bridge.daemonStatus();
+      if (mine === seq.current) setStatus(next);
+    } catch (cause) {
+      if (mine === seq.current) setError(String(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    return () => { seq.current++; };
+  }, [refresh]);
+
+  // One user click is one daemon.drain with its own command id; a failure is shown, never re-sent.
+  const drain = async (action: DaemonDrainAction, confirm: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await bridge.drainDaemon(action, confirm, newCommandId(action));
+      setOutcome(result);
+      if (action !== "stop") await refresh();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!status) return null;
+  if (status.mode === "embedded") {
+    return (
+      <section className="pane-section" data-testid="daemon-section">
+        <h4>{labels.daemonTitle}</h4>
+        <p className="pane-intro">{labels.daemonEmbedded}</p>
+      </section>
+    );
+  }
+  const health = status.connected ? status.health : undefined;
+  const state = outcome?.state ?? health?.state ?? "";
+  const active = (outcome?.workspaces ?? status.workspaces).filter((w) => activeResources(w.inventory) > 0);
+  const stopUnconfirmed = outcome?.unconfirmed === true && outcome.state !== "stopping";
+  return (
+    <section className="pane-section" data-testid="daemon-section">
+      <h4>{labels.daemonTitle}</h4>
+      <p className="pane-intro">{labels.daemonDetachNote}</p>
+      {!status.connected && !status.error && <p className="pane-intro" role="status" data-testid="daemon-disconnected">{labels.daemonNotConnected}</p>}
+      {status.error && <p className="pane-intro" role="alert">{fill(labels.daemonReadFailed, { error: status.error })}</p>}
+      {status.lastReleaseError && <p className="pane-intro" role="alert" data-testid="daemon-release-failed">{fill(labels.daemonReleaseFailed, { error: status.lastReleaseError })}</p>}
+      {health && (
+        <>
+          <div className="setting-row"><span>{labels.daemonState}</span><span className="mono muted" data-known={KNOWN_STATES[state] === true}>{daemonStateLabel(labels, state)}</span></div>
+          <div className="setting-row"><span>{labels.daemonInstance}</span><span className="mono muted">{health.serverInstanceId}</span></div>
+          <div className="setting-row"><span>{labels.daemonHostApi}</span><span className="mono muted">{health.hostApi} · {health.productVersion}</span></div>
+          <div className="setting-row"><span>{labels.daemonWorkspaces}</span><span className="mono muted">{health.workspaceCount}</span></div>
+        </>
+      )}
+      {status.workspaces.map((w) => <WorkspaceRow key={w.workspace.workspaceId} labels={labels} row={w} />)}
+      {outcome?.unconfirmed && (
+        <p className="pane-intro" role="status" data-testid="daemon-unconfirmed">
+          {outcome.state === "stopping" ? labels.daemonStopUnconfirmed : fill(labels.daemonActiveInventory, { count: String(active.length) })}
+        </p>
+      )}
+      {error && <p className="pane-intro" role="alert">{error}</p>}
+      <div className="editor-actions">
+        {state === "quiescing"
+          ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void drain("cancel_quiesce", false)}>{labels.daemonResume}</Button>
+          : <Button size="sm" variant="ghost" disabled={busy || !health || state === "stopping"} onClick={() => void drain("quiesce", false)}>{labels.daemonQuiesce}</Button>}
+        {stopUnconfirmed
+          ? <Button size="sm" variant="danger" disabled={busy} onClick={() => void drain("stop", true)}>{labels.daemonStopConfirm}</Button>
+          : <Button size="sm" variant="secondary" disabled={busy || !health || state === "stopping"} onClick={() => void drain("stop", false)}>{labels.daemonStop}</Button>}
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setOutcome(null); void refresh(); }}>{labels.daemonRefresh}</Button>
+      </div>
+    </section>
+  );
+}
+
+function WorkspaceRow({ labels, row }: { labels: AppCopy; row: DaemonManagedWorkspace }) {
+  const inv = row.inventory;
+  const parts = [
+    inv.activeRunSessions.length ? fill(labels.daemonRuns, { count: String(inv.activeRunSessions.length) }) : "",
+    inv.activeJobs + inv.admittingJobs ? fill(labels.daemonJobs, { count: String(inv.activeJobs + inv.admittingJobs) }) : "",
+    inv.lspServers + inv.mcpServers + inv.runningPlugins ? fill(labels.daemonServers, { count: String(inv.lspServers + inv.mcpServers + inv.runningPlugins) }) : "",
+    inv.activeDebugSessions ? fill(labels.daemonDebug, { count: String(inv.activeDebugSessions) }) : "",
+  ].filter(Boolean);
+  return (
+    <div className="setting-row" data-testid="daemon-workspace">
+      <span className="mono">{row.workspace.displayName || row.workspace.path}</span>
+      <span className="mono muted">
+        {fill(labels.daemonAttachments, { count: String(row.attachments) })}
+        {parts.length ? ` · ${parts.join(" · ")}` : ` · ${labels.daemonIdle}`}
+      </span>
+    </div>
+  );
+}

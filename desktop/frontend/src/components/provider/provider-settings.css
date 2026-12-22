@@ -1,0 +1,65 @@
+/*
+ * Provider pane specifics beyond the shared settings classes in styles/overlays.css
+ * (.pane-toolbar, .provider-layout, .provider-list/.provider-row, .provider-editor,
+ * .form-grid/.span-2, .subhead, .provider-model-list/.provider-model-row). New tokens only.
+ */
+
+.provider-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.provider-presets > span { margin-right: 2px; font-size: var(--text-2xs); color: var(--fg-3); }
+
+.provider-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.provider-editor-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.provider-editor-id strong { font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--fg); overflow-wrap: anywhere; }
+.provider-editor-id span { font-size: var(--text-2xs); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-editor-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.provider-editor-actions .btn.is-danger:hover:not(:disabled) { color: var(--bad); }
+
+.provider-action-notice { padding: 7px 12px; border-radius: var(--r-md); background: var(--ok-soft); color: var(--ok); font-size: var(--text-2xs); }
+
+.provider-empty { display: flex; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-3); text-align: center; padding: 24px; }
+.provider-empty > svg { color: var(--fg-4); }
+.provider-empty strong { color: var(--fg); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.provider-empty p { max-width: 330px; margin: 0 0 8px; font-size: var(--text-xs); line-height: 1.55; }
+.provider-empty .btn { margin-top: 6px; }
+
+.provider-no-models { padding: 18px; color: var(--fg-3); text-align: center; font-size: var(--text-xs); border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); }
+
+.provider-add-model { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-sm); margin-top: 8px; padding: 0 8px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg-3); font-size: var(--text-xs); cursor: pointer; }
+.provider-add-model:hover { background: var(--state-hover); color: var(--fg); }
+
+/* Inline forms inside the editor column (creation, edits); fields use base.css .field/.input. */
+.provider-form, .provider-model-form { --draft-bar-bg: linear-gradient(var(--surface-sunken), var(--surface-sunken)), var(--surface-content-solid); display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-sunken); }
+.provider-model-list .provider-model-form { box-shadow: none; background: transparent; }
+
+/* A model's accepted effort levels: a checkbox per Core level, in Core's order. */
+.provider-efforts { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.provider-effort { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--fg-2); cursor: pointer; }
+.provider-effort input { width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.provider-effort input:disabled { cursor: not-allowed; }
+.provider-effort:has(input:disabled) { color: var(--fg-4); cursor: not-allowed; }
+
+.provider-advanced { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+.provider-advanced-toggle { display: flex; align-items: center; gap: 6px; min-height: 34px; width: 100%; padding: 0 7px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-3); font-size: var(--text-xs); text-align: left; cursor: pointer; }
+.provider-advanced-toggle:hover { background: var(--state-hover); color: var(--fg); }
+.provider-advanced-body { display: flex; flex-direction: column; gap: 8px; padding: 9px 4px 0; }
+.provider-advanced-body p { margin: 0; color: var(--fg-3); font-size: var(--text-2xs); line-height: 1.5; }
+.provider-advanced-body textarea { width: 100%; min-height: 240px; padding: 10px 11px; resize: vertical; border: none; border-radius: var(--r-md); outline: 0; background: var(--surface-code); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.55; tab-size: 2; }
+.provider-advanced-body textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft); }
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-add-model, .provider-advanced-toggle { transition: none; }
+}
+
+/* API key section: {env:NAME} status plus the direct-input flow, per selected provider. */
+.provider-credential { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; border-radius: var(--r-md); background: var(--surface-sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.provider-credential-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.provider-credential-head .subhead { margin: 0; }
+.provider-credential-status { margin: 0; font-size: var(--text-2xs); color: var(--fg-2); }
+.provider-credential-hint { margin: 0; font-size: var(--text-2xs); color: var(--fg-3); line-height: 1.5; }
+.provider-credential-body { display: flex; flex-direction: column; gap: 8px; }
+.provider-credential-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.provider-credential-confirm { font-size: var(--text-2xs); color: var(--fg-2); }
+.provider-credential-error { margin: 0; font-size: var(--text-2xs); color: var(--bad); }
+.field-help.is-error { color: var(--bad); }
+.provider-form .input.is-invalid { box-shadow: inset 0 0 0 1px var(--bad); }
+.provider-form .input.is-invalid:focus { box-shadow: inset 0 0 0 1px var(--bad), 0 0 0 3px var(--bad-soft); }

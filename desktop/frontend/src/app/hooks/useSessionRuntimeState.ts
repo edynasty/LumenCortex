@@ -1,0 +1,448 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { bridge } from "../../lib/bridge";
+import { beginWorkspaceUpdate } from "./useWorkspaceController";
+import type {
+  Message,
+  RuntimeEvent,
+  SessionCheckpoint,
+  SubagentTreeView,
+  WorkflowSummary,
+  WorkspaceState,
+} from "../../types";
+
+const MESSAGE_PAGE_SIZE = 100;
+const MAX_LOADED_MESSAGES = 500;
+const NO_MESSAGES: Message[] = [];
+const NO_SUBAGENTS: SubagentTreeView = { nodes: [], incomplete: false };
+const NO_CHECKPOINTS: SessionCheckpoint[] = [];
+
+export type SliceStatus = "idle" | "ready" | "error";
+
+export type ThreadDomainOwner = {
+  workspace: string;
+  workspaceGeneration: number;
+  sessionId: string;
+  selectionEpoch: number;
+};
+
+type OwnedSlice<T> = {
+  owner: ThreadDomainOwner | null;
+  status: SliceStatus;
+  value: T;
+  seq: number;
+};
+
+function ownerMatches(a: ThreadDomainOwner | null, b: ThreadDomainOwner): boolean {
+  return (
+    a !== null &&
+    a.workspace === b.workspace &&
+    a.workspaceGeneration === b.workspaceGeneration &&
+    a.sessionId === b.sessionId &&
+    a.selectionEpoch === b.selectionEpoch
+  );
+}
+
+function sameWorkspaceOwner(a: ThreadDomainOwner, b: ThreadDomainOwner): boolean {
+  return a.workspace === b.workspace && a.workspaceGeneration === b.workspaceGeneration;
+}
+
+function emptyMessagesSlice(): OwnedSlice<{ messages: Message[]; atLatest: boolean }> {
+  return { owner: null, status: "idle", value: { messages: NO_MESSAGES, atLatest: true }, seq: 0 };
+}
+
+function emptyWorkflowSlice(): OwnedSlice<WorkflowSummary | null> {
+  return { owner: null, status: "idle", value: null, seq: 0 };
+}
+
+function emptySubagentsSlice(): OwnedSlice<SubagentTreeView> {
+  return { owner: null, status: "idle", value: NO_SUBAGENTS, seq: 0 };
+}
+
+function emptyCheckpointsSlice(): OwnedSlice<SessionCheckpoint[]> {
+  return { owner: null, status: "idle", value: NO_CHECKPOINTS, seq: 0 };
+}
+
+function mergeMessages(current: Message[], incoming: Message[]): Message[] {
+  const bySeq = new Map<number, Message>();
+  for (const message of current) bySeq.set(message.seq, message);
+  for (const message of incoming) bySeq.set(message.seq, message);
+  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+}
+
+type Options = {
+  selectedSessionId: string;
+  workspace?: string;
+  workspaceGeneration?: number;
+  setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
+  setError: Dispatch<SetStateAction<string>>;
+};
+
+/**
+ * Authoritative per-thread data domains (messages, workflowSummary, subagents, checkpoints).
+ *
+ * R3-SOL-02: Each domain owns its own immutable `(workspace, workspaceGeneration, sessionId, selectionEpoch)`
+ * stamp and independent status (`idle | ready | error`). A partial authoritative readback (e.g. B's
+ * workflowSummary succeeds while B's messagePage fails) updates ONLY the fulfilled domain and NEVER
+ * exposes or relabels another thread's or another workspace's transcript.
+ */
+export function useSessionRuntimeState({
+  selectedSessionId,
+  workspace = "",
+  workspaceGeneration = 0,
+  setWorkspaceState,
+  setError,
+}: Options) {
+  const activeOwnerRef = useRef<ThreadDomainOwner>({
+    workspace,
+    workspaceGeneration,
+    sessionId: selectedSessionId,
+    selectionEpoch: 1,
+  });
+  if (
+    activeOwnerRef.current.workspace !== workspace ||
+    activeOwnerRef.current.workspaceGeneration !== workspaceGeneration ||
+    activeOwnerRef.current.sessionId !== selectedSessionId
+  ) {
+    activeOwnerRef.current = {
+      workspace,
+      workspaceGeneration,
+      sessionId: selectedSessionId,
+      selectionEpoch: activeOwnerRef.current.selectionEpoch + 1,
+    };
+  }
+  const activeOwner = activeOwnerRef.current;
+
+  const [messagesSlice, setMessagesSlice] = useState(emptyMessagesSlice);
+  const [workflowSlice, setWorkflowSlice] = useState(emptyWorkflowSlice);
+  const [subagentsSlice, setSubagentsSlice] = useState(emptySubagentsSlice);
+  const [checkpointsSlice, setCheckpointsSlice] = useState(emptyCheckpointsSlice);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  const opSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Commit helper: each domain commits strictly when still owned by reqOwner and monotonic in seq.
+  const commitMessages = useCallback(
+    (reqOwner: ThreadDomainOwner, seq: number, next: { messages: Message[]; atLatest: boolean }) => {
+      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      setMessagesSlice((prev) => {
+        if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+        return { owner: reqOwner, status: "ready", value: next, seq };
+      });
+    },
+    [],
+  );
+
+  const failMessages = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setMessagesSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      // Preserve previously confirmed messages of the EXACT same owner as stale/error if already loaded,
+      // but NEVER retain or reveal another thread's / workspace's messages.
+      const keepOwn = ownerMatches(prev.owner, reqOwner) && prev.status === "ready";
+      return {
+        owner: reqOwner,
+        status: "error",
+        value: keepOwn ? prev.value : { messages: NO_MESSAGES, atLatest: true },
+        seq,
+      };
+    });
+  }, []);
+
+  const commitWorkflow = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: WorkflowSummary | null) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setWorkflowSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "ready", value, seq };
+    });
+  }, []);
+
+  const failWorkflow = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setWorkflowSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "error", value: null, seq };
+    });
+  }, []);
+
+  const commitSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SubagentTreeView) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setSubagentsSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "ready", value, seq };
+    });
+  }, []);
+
+  const failSubagents = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setSubagentsSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "error", value: NO_SUBAGENTS, seq };
+    });
+  }, []);
+
+  const commitCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SessionCheckpoint[]) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setCheckpointsSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "ready", value, seq };
+    });
+  }, []);
+
+  const failCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
+    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+    setCheckpointsSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      return { owner: reqOwner, status: "error", value: NO_CHECKPOINTS, seq };
+    });
+  }, []);
+
+  useEffect(() => {
+    // Immediately evict previous thread/workspace slices so no stale data survives across switches.
+    setLoadingOlder(false);
+    setMessagesSlice(emptyMessagesSlice());
+    setWorkflowSlice(emptyWorkflowSlice());
+    setSubagentsSlice(emptySubagentsSlice());
+    setCheckpointsSlice(emptyCheckpointsSlice());
+
+    if (!selectedSessionId) return;
+
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    const seq = ++opSeqRef.current;
+    let cancelled = false;
+
+    void Promise.allSettled([
+      bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE),
+      bridge.workflowSummary(selectedSessionId),
+      bridge.subagentTree(selectedSessionId),
+      bridge.sessionCheckpoints(selectedSessionId, 20),
+    ]).then(([pageRes, summaryRes, subagentsRes, checkpointsRes]) => {
+      if (cancelled || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
+      else failMessages(reqOwner, seq);
+
+      if (summaryRes.status === "fulfilled") commitWorkflow(reqOwner, seq, summaryRes.value);
+      else failWorkflow(reqOwner, seq);
+
+      if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
+      else failSubagents(reqOwner, seq);
+
+      if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
+      else failCheckpoints(reqOwner, seq);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedSessionId,
+    workspace,
+    workspaceGeneration,
+    commitMessages,
+    failMessages,
+    commitWorkflow,
+    failWorkflow,
+    commitSubagents,
+    failSubagents,
+    commitCheckpoints,
+    failCheckpoints,
+  ]);
+
+  const reset = useCallback(() => {
+    setLoadingOlder(false);
+    setMessagesSlice(emptyMessagesSlice());
+    setWorkflowSlice(emptyWorkflowSlice());
+    setSubagentsSlice(emptySubagentsSlice());
+    setCheckpointsSlice(emptyCheckpointsSlice());
+  }, []);
+
+  const replaceWorkflowSummary = useCallback((summary: WorkflowSummary | null) => {
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    const seq = ++opSeqRef.current;
+    commitWorkflow(reqOwner, seq, summary);
+  }, [commitWorkflow]);
+
+  const refreshCurrent = useCallback(async (sessionId = selectedSessionId) => {
+    if (!sessionId) return;
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    const targetsActiveThread = reqOwner.sessionId === sessionId;
+    const seq = ++opSeqRef.current;
+    const commitWorkspace = beginWorkspaceUpdate(setWorkspaceState);
+    // R3-D2 + R3-SOL-02: Read each authoritative domain independently and commit ONLY fulfilled
+    // slices whose owner still matches `(workspace, workspaceGeneration, sessionId, selectionEpoch)`.
+    const [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes] = await Promise.allSettled([
+      bridge.getSession(sessionId),
+      bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE),
+      bridge.workflowSummary(sessionId),
+      bridge.subagentTree(sessionId),
+      bridge.sessionCheckpoints(sessionId, 20),
+    ]);
+    if (targetsActiveThread && ownerMatches(activeOwnerRef.current, reqOwner)) {
+      if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
+      else failMessages(reqOwner, seq);
+
+      if (summaryRes.status === "fulfilled") commitWorkflow(reqOwner, seq, summaryRes.value);
+      else failWorkflow(reqOwner, seq);
+
+      if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
+      else failSubagents(reqOwner, seq);
+
+      if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
+      else failCheckpoints(reqOwner, seq);
+    }
+    if (sessionRes.status === "fulfilled" && sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) {
+      const session = sessionRes.value;
+      commitWorkspace((current) => ({
+        ...current,
+        sessions: current.sessions.map((item) => item.id === session.id ? session : item),
+      }));
+    }
+    const firstFailure = [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes].find(
+      (res): res is PromiseRejectedResult => res.status === "rejected",
+    );
+    if (firstFailure) throw firstFailure.reason;
+  }, [
+    selectedSessionId,
+    setWorkspaceState,
+    commitMessages,
+    failMessages,
+    commitWorkflow,
+    failWorkflow,
+    commitSubagents,
+    failSubagents,
+    commitCheckpoints,
+    failCheckpoints,
+  ]);
+
+  const ownMessagesReady = ownerMatches(messagesSlice.owner, activeOwner) && messagesSlice.status === "ready";
+  const currentMessages = ownMessagesReady ? messagesSlice.value.messages : NO_MESSAGES;
+  const currentAtLatest = ownMessagesReady ? messagesSlice.value.atLatest : true;
+
+  const loadOlder = useCallback(async () => {
+    if (!selectedSessionId || loadingOlder || !ownMessagesReady || currentMessages.length === 0) return;
+    const before = currentMessages[0].seq;
+    if (before <= 0) return;
+
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    const seq = ++opSeqRef.current;
+    setLoadingOlder(true);
+    try {
+      const page = await bridge.messagePage(selectedSessionId, before, MESSAGE_PAGE_SIZE);
+      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      setMessagesSlice((prev) => {
+        if (!ownerMatches(prev.owner, reqOwner)) return prev;
+        const merged = mergeMessages(page.messages, prev.value.messages);
+        if (merged.length > MAX_LOADED_MESSAGES) {
+          return { owner: reqOwner, status: "ready", value: { messages: merged.slice(0, MAX_LOADED_MESSAGES), atLatest: false }, seq };
+        }
+        return { owner: reqOwner, status: "ready", value: { messages: merged, atLatest: prev.value.atLatest }, seq };
+      });
+    } catch (err) {
+      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setError(String(err));
+    } finally {
+      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setLoadingOlder(false);
+    }
+  }, [currentMessages, loadingOlder, ownMessagesReady, selectedSessionId, setError]);
+
+  const jumpToLatest = useCallback(async () => {
+    if (!selectedSessionId) return;
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    const seq = ++opSeqRef.current;
+    setLoadingOlder(true);
+    try {
+      const page = await bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE);
+      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      commitMessages(reqOwner, seq, { messages: page.messages, atLatest: true });
+    } catch (err) {
+      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setError(String(err));
+    } finally {
+      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) setLoadingOlder(false);
+    }
+  }, [commitMessages, selectedSessionId, setError]);
+
+  const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    if (!reqOwner.sessionId || event.sessionId !== reqOwner.sessionId) return;
+
+    if (
+      event.type === "subagent.spawned" ||
+      event.type === "subagent.event" ||
+      event.type === "subagent.stopped"
+    ) {
+      const seq = ++opSeqRef.current;
+      void Promise.allSettled([
+        bridge.subagentTree(reqOwner.sessionId),
+        bridge.sessionCheckpoints(reqOwner.sessionId, 20),
+      ]).then(([subagentsRes, checkpointsRes]) => {
+        if (!ownerMatches(activeOwnerRef.current, reqOwner)) return;
+        if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
+        else failSubagents(reqOwner, seq);
+        if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
+      });
+    }
+
+    if (
+      event.type === "session.complete" ||
+      event.type === "session.interrupted" ||
+      event.type === "tool.end" ||
+      event.type === "workflow.transition" ||
+      event.type === "workflow.gate_waiting" ||
+      event.type === "workflow.approved"
+    ) {
+      const seq = ++opSeqRef.current;
+      const shouldFetchMessages = currentAtLatest;
+      void Promise.allSettled([
+        shouldFetchMessages ? bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE) : Promise.resolve(null),
+        bridge.workflowSummary(reqOwner.sessionId),
+      ]).then(([pageRes, summaryRes]) => {
+        if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+        if (pageRes.status === "fulfilled" && pageRes.value) {
+          const incoming = pageRes.value.messages;
+          setMessagesSlice((prev) => {
+            if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+            const base = ownerMatches(prev.owner, reqOwner) && prev.status === "ready" ? prev.value.messages : NO_MESSAGES;
+            return {
+              owner: reqOwner,
+              status: "ready",
+              value: { messages: mergeMessages(base, incoming).slice(-MAX_LOADED_MESSAGES), atLatest: true },
+              seq,
+            };
+          });
+        }
+        if (summaryRes.status === "fulfilled") {
+          commitWorkflow(reqOwner, seq, summaryRes.value);
+        }
+      });
+    }
+  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, failSubagents]);
+
+  const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
+  const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
+  const ownCheckpoints = ownerMatches(checkpointsSlice.owner, activeOwner) && checkpointsSlice.status === "ready";
+
+  return {
+    messages: currentMessages,
+    atLatest: currentAtLatest,
+    loadingOlder,
+    workflowSummary: ownWorkflow ? workflowSlice.value : null,
+    subagents: (ownSubagents ? subagentsSlice.value : NO_SUBAGENTS).nodes,
+    subagentsIncomplete: ownerMatches(subagentsSlice.owner, activeOwner) && (subagentsSlice.value.incomplete || subagentsSlice.status === "error"),
+    checkpoints: ownCheckpoints ? checkpointsSlice.value : NO_CHECKPOINTS,
+    sliceStatus: {
+      messages: ownerMatches(messagesSlice.owner, activeOwner) ? messagesSlice.status : "idle",
+      workflow: ownerMatches(workflowSlice.owner, activeOwner) ? workflowSlice.status : "idle",
+      subagents: ownerMatches(subagentsSlice.owner, activeOwner) ? subagentsSlice.status : "idle",
+      checkpoints: ownerMatches(checkpointsSlice.owner, activeOwner) ? checkpointsSlice.status : "idle",
+    } as Record<"messages" | "workflow" | "subagents" | "checkpoints", SliceStatus>,
+    refreshCurrent,
+    loadOlder,
+    jumpToLatest,
+    handleRuntimeEvent,
+    reset,
+    replaceWorkflowSummary,
+  };
+}

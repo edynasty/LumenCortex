@@ -1,0 +1,47 @@
+[0;92mWails CLI[0m [0;31mv2.16.0[0m
+
+
+# Build Options
+
+Platform(s)        | darwin/arm64                                                                                                                     
+Compiler           | /opt/homebrew/bin/go                                                                                                             
+Skip Bindings      | false                                                                                                                            
+Build Mode         | production                                                                                                                       
+Devtools           | false                                                                                                                            
+Frontend Directory | <worktree>/frontend                                      
+Obfuscated         | false                                                                                                                            
+Install Scope      | machine                                                                                                                          
+Skip Frontend      | false                                                                                                                            
+Compress           | false                                                                                                                            
+Package            | true                                                                                                                             
+Clean Bin Dir      | false                                                                                                                            
+LDFlags            | -X main.appVersion=0.1.0 -X main.appCommit=5b6d7995c5831752c2a55bfd34fddecd71d4c311-dirty -X main.appBuiltAt=2026-12-06T13:31:35Z
+Tags               | []                                                                                                                               
+Race Detector      | false                                                                                                                            
+
+
+# Building target: darwin/arm64
+
+teSessionResult	runtime.EffectivePromptResult	runtime.EventStats	runtime.ExecutionKernel	runtime.ExecutionNotebook	runtime.ExecutionNotebookInfo	runtime.ExecutionNotebookRun	runtime.ExecutionRuntime	runtime.ExecutionTask	runtime.Health	runtime.HubAgent	runtime.HubCommand	runtime.HubSpend	runtime.HubTask	runtime.HubTaskSpec	runtime.HubTool	runtime.HubView	runtime.ImportChildPreview	runtime.ImportListOptions	runtime.ImportPreview	runtime.ImportRef	runtime.ImportResult	runtime.ImportSessionSummary	runtime.JobInfo	runtime.Message	runtime.PluginCatalog	runtime.PluginInfo	runtime.ProcessInfo	runtime.PromptLayer	runtime.PromptTool	runtime.ReviewView	runtime.RunSnapshot	runtime.RuntimeOwner	runtime.SessionDependent	runtime.SessionInfo	runtime.SessionRuntime	runtime.SessionUIPatch	runtime.ShellResult	runtime.StreamSnapshot	runtime.SubagentNode	runtime.TaskStateInfo	runtime.WorkerTree	runtime.WorkspaceFile	runtime.WorktreeApplyResult	runtime.WorktreeCleanupResult	runtime.WorktreeConflict	runtime.WorktreeDiscard	runtime.WorktreeHandoffPlan	runtime.WriteLeaseRequest	session.Checkpoint	session.RunPause	session.RuntimeEventPage	session.RuntimeEventQuery	session.TaskLease	session.WorkerMessage	session.WorkerMessagePage	skills.Skill	taskstate.ChildEffortInputs	taskstate.Cite	taskstate.ConstraintDeviationAcceptance	taskstate.ConstraintUse	taskstate.DeliveryContract	taskstate.DeliveryFile	taskstate.DeliveryFileEvidence	taskstate.DeliveryIssue	taskstate.DeliveryResult	taskstate.DeliverySnapshot	taskstate.EvidenceRef	taskstate.Note	taskstate.Progress	taskstate.Reference	taskstate.Resolution	taskstate.ReviewRecord	taskstate.State	taskstate.Task	taskstate.TaskBounds	taskstate.TaskMark	taskstate.UnitCheck	taskstate.VerificationRecord	taskstate.WorkUnit	taskstate.WorkUnitState	threadctx.CiteView	threadctx.NoteHit	verify.Attempt	verify.Claim	verify.ClaimEvent	verify.ClaimSource	verify.ReviewFinding	workflow.Action	workflow.Definition	workflow.Gate	workflow.Outcome	workflow.Route	workflow.Snapshot
+[0m
+Done.
+  • Compiling frontend: Done.
+  • Compiling application: Done.
+  • Packaging application: Done.
+  • Self-signing application: Done.
+Built '<worktree>/build/bin/LumenCortex Desktop.app/Contents/MacOS/LumenCortex' in 54.086s.
+
+ ♥   If Wails is useful to you or your company, please consider sponsoring the project:
+https://github.com/sponsors/leaanthony
+build/bin/LumenCortex Desktop.app: replacing existing signature
+OK: build/bin/LumenCortex Desktop.app
+    identifier: com.wails.lumencortex-desktop
+    version: 0.1.0 (0.1.0)
+    executable: Contents/MacOS/LumenCortex
+    architecture: arm64
+    commit: 5b6d7995c5831752c2a55bfd34fddecd71d4c311-dirty
+    core: v0.0.0-20261206022407-4f3acecd5004 (runtime 0.1.4-preview)
+    build: normal
+    self-check: ok
+Local build (not a release): build/local/LumenCortex Desktop.app
+    version 0.1.0, commit 5b6d7995c5831752c2a55bfd34fddecd71d4c311-dirty

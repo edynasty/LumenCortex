@@ -1,0 +1,151 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/smoke",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z",
+  "startedAt": "2026-11-26T08:23:34.989Z",
+  "steps": [
+    {
+      "id": "01-ready",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "info": {
+          "dir": "/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/probe",
+          "pid": 5008,
+          "probe": true,
+          "titlebarStyle": 1
+        },
+        "build": {
+          "app": "LumenCortex Desktop",
+          "appVersion": "0.1.0",
+          "commit": "48eec47ef93573812c5ebc819f12a27ac80dc231",
+          "commitSource": "ldflags",
+          "builtAt": "2026-11-26T08:22:56Z",
+          "coreModule": "github.com/edynasty/LumenCortex",
+          "coreVersion": "v0.1.4",
+          "coreLocal": false,
+          "coreRuntimeVersion": "0.1.4-preview",
+          "goVersion": "go1.26.5",
+          "goos": "darwin",
+          "goarch": "arm64",
+          "probe": true
+        },
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) wails.io"
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-open-project",
+      "ok": true,
+      "durationMs": 100,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-project-open",
+      "ok": true,
+      "durationMs": 211,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "workspace": "/private/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/project",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l3581 /tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/artifacts/03-project-open.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/artifacts/03-project-open.web.png",
+        "bytes": 508278
+      }
+    },
+    {
+      "id": "04-isolation",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "models": [
+          {
+            "ref": "probe/model",
+            "providerName": "Probe",
+            "apiKeySet": true
+          }
+        ],
+        "globalPath": "/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/home/.config/lumencortex/lumencortex.json",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-main-pane",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "opacity": "1",
+        "rendered": {
+          "visibility": "visible",
+          "raf": true
+        },
+        "composer": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l3581 /tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/artifacts/05-new-thread.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/artifacts/05-new-thread.web.png",
+        "bytes": 508278
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-26T08:23:38.344Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-26T08-23-34-987Z/project2",
+  "fakeModelPort": 58862,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "48eec47ef93573812c5ebc819f12a27ac80dc231",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-26T08:22:56Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 5008,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-26T08:23:39.869Z"
+}

@@ -1,0 +1,433 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m2-a5",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5",
+  "startedAt": "2026-11-28T03:14:31.037Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 507,
+      "value": {
+        "w": "session_282c722c623fc73e82301b22",
+        "l": "session_e2277c49ce034dc83beff779",
+        "commitExit": 0,
+        "worktree": {
+          "exists": true,
+          "role": "owner",
+          "dirty": [
+            "src/app.ts"
+          ],
+          "unapplied": [
+            "c14de612d1a950870e5e62d84015a878a40f6a79"
+          ]
+        },
+        "reloading": true,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-blocked",
+      "ok": true,
+      "durationMs": 617,
+      "value": {
+        "ids": {
+          "w": "session_282c722c623fc73e82301b22",
+          "l": "session_e2277c49ce034dc83beff779"
+        },
+        "counts": "未满足 3 · 不适用 2",
+        "items": [
+          {
+            "label": "修改都已提交",
+            "conclusion": "is-unmet",
+            "text": "1 个文件未提交",
+            "source": "Core 工作树检查",
+            "details": []
+          },
+          {
+            "label": "没有冲突",
+            "conclusion": "is-unmet",
+            "text": "1 个文件在别的检出里也有未提交修改",
+            "source": "Core 冲突检测",
+            "details": [
+              "src/app.ts本地"
+            ]
+          },
+          {
+            "label": "可以应用到主工作区",
+            "conclusion": "is-unmet",
+            "text": "Worktree 还有未提交更改，请先提交或还原。",
+            "source": "Core 交接计划",
+            "details": [
+              "c14de61"
+            ]
+          },
+          {
+            "label": "必需的检查都满足",
+            "conclusion": "is-na",
+            "text": "没有必需的检查",
+            "source": "Core 检查结果 · HEAD c14de61",
+            "details": []
+          },
+          {
+            "label": "没有剩余义务",
+            "conclusion": "is-na",
+            "text": "还没有运行",
+            "source": "Core 任务状态",
+            "details": []
+          }
+        ],
+        "files": [
+          "Msrc/app.ts"
+        ],
+        "applyDisabled": true,
+        "verifiedWord": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9043 /tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/03-delivery-blocked.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/03-delivery-blocked.web.png",
+        "bytes": 1981915
+      }
+    },
+    {
+      "id": "04-clean-checkout",
+      "ok": true,
+      "durationMs": 308,
+      "value": {
+        "worktreeExit": 0,
+        "checkoutExit": 0,
+        "refreshLabel": "刷新交付清单",
+        "stillBlocked": true,
+        "topAtRefresh": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          {
+            "action": "click",
+            "x": 1405,
+            "y": 97
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 706,
+            "y": 160
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1405,
+            "y": 97
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1749,
+            "y": 160
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-ready",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 706,
+            "y": 160
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1405,
+            "y": 97
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1749,
+            "y": 160
+          },
+          "ok": true
+        },
+        "counts": "满足 3 · 不适用 2",
+        "handoff": "1 个提交可以应用到 main",
+        "applyDisabled": false,
+        "filesEmpty": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          {
+            "action": "click",
+            "x": 1334,
+            "y": 189
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9043 /tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/05-delivery-ready.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/05-delivery-ready.web.png",
+        "bytes": 1867810
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 706,
+            "y": 160
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1334,
+            "y": 189
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1678,
+            "y": 252
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-confirm",
+      "ok": true,
+      "durationMs": 309,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 362,
+            "y": 97
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 706,
+            "y": 160
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1334,
+            "y": 189
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1678,
+            "y": 252
+          },
+          "ok": true
+        },
+        "title": "应用这些提交？",
+        "unapplied": 1,
+        "native": [
+          {
+            "action": "click",
+            "x": 508,
+            "y": 428
+          },
+          {
+            "action": "click",
+            "x": 883,
+            "y": 528
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9043 /tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/06-delivery-confirm.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/06-delivery-confirm.web.png",
+        "bytes": 1410090
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 508,
+            "y": 428
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 852,
+            "y": 491
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 883,
+            "y": 528
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1227,
+            "y": 591
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-applied",
+      "ok": true,
+      "durationMs": 409,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 508,
+            "y": 428
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 852,
+            "y": 491
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 883,
+            "y": 528
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1227,
+            "y": 591
+          },
+          "ok": true
+        },
+        "headExit": 0,
+        "counts": "满足 2 · 不适用 3",
+        "handoff": "没有待应用的提交",
+        "note": "已应用: [main 47b72b1] Deliver probe change\n Date: Sat Nov 28 11:14:35 2026 +0800\n 1 file changed, 1 insertion(+)",
+        "dialogGone": true,
+        "applyButton": false,
+        "verifiedWord": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9043 /tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/07-delivery-applied.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/artifacts/07-delivery-applied.web.png",
+        "bytes": 1880568
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:14:36.196Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-14-30Z-m2-a5/project2",
+  "fakeModelPort": 62478,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "6f6a0f05890f2ee2a74acea6376d4d450eedfb0d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:03:35Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 44631,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T03:14:46.545Z"
+}

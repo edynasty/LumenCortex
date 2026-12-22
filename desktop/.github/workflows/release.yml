@@ -1,0 +1,75 @@
+name: macOS release
+
+# A Desktop tag vX.Y.Z publishes a tested, isolated build of that exact commit. The same scripts
+# run locally, so CI cannot drift from the documented procedure. Core must be released and pinned
+# first; scripts/release-check.sh --mode release refuses a pseudo-version or a local replace.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    # OD-NEW-05 ad-hoc Universal release path (no Developer ID or notarization credentials).
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind exact checkout and stable tag
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" == "$GITHUB_SHA" ]]
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
+      - name: Install frontend dependencies and Playwright browser
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Check exact tag with visual QA, package and verify (ad-hoc Universal)
+        run: scripts/release-candidate.sh --mode release --signing ad-hoc --arch universal
+      - name: Validate the exact ad-hoc publication set
+        shell: bash
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          cd "build/releases/$VERSION"
+          shasum -a 256 -c SHA256SUMS
+          /usr/bin/python3 -I -B ../../../scripts/release-signing.py publish-adhoc "$VERSION" "$GITHUB_SHA"
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.dmg
+            build/releases/${{ steps.source.outputs.version }}/LumenCortex-Desktop-${{ steps.source.outputs.version }}-macos-universal.zip
+            build/releases/${{ steps.source.outputs.version }}/SHA256SUMS
+            build/releases/${{ steps.source.outputs.version }}/manifest.json
+            build/releases/${{ steps.source.outputs.version }}/RELEASE_NOTES.md

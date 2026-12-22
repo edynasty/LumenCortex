@@ -1,0 +1,14 @@
+/* The inbox (PulseInbox; module-2-agents DESIGN §5): the popover material and padding of every menu,
+   400 wide (or the window less its margins), the home page's rows. The list scrolls past 360. */
+.pulse-inbox { width: min(400px, calc(100vw - 16px)); max-width: none; padding: 6px; }
+.pulse-inbox-head { display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 var(--sp-2); }
+.pulse-inbox-title { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--warn); }
+.pulse-inbox-count { color: var(--fg-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.pulse-inbox-rows { display: flex; flex-direction: column; max-height: 360px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.pulse-inbox-foot { display: flex; justify-content: flex-end; margin-top: 4px; padding-top: 4px; border-top: 0.5px solid var(--line); }
+.pulse-inbox-all {
+  display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 8px;
+  border: none; border-radius: var(--r-xs); background: transparent; color: var(--fg-3); font-size: var(--text-xs);
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.pulse-inbox-all:hover { background: var(--state-hover); color: var(--fg-2); }

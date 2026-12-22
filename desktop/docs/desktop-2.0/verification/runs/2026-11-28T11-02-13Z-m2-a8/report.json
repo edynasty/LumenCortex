@@ -1,0 +1,323 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m2-a8",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z",
+  "startedAt": "2026-11-28T11:02:13.156Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-session",
+      "ok": true,
+      "durationMs": 710,
+      "value": {
+        "config": {
+          "enabled": true,
+          "python": "",
+          "javascript": "",
+          "pythonExplicit": false,
+          "javascriptExplicit": false
+        },
+        "runtimes": [
+          {
+            "id": "javascript",
+            "language": "javascript",
+            "version": "1.0.0",
+            "runtimeVersion": ""
+          },
+          {
+            "id": "python",
+            "language": "python",
+            "version": "1.0.0",
+            "runtimeVersion": ""
+          }
+        ],
+        "views": [
+          "对话",
+          "变更",
+          "时间线",
+          "Notebook"
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-run-cell",
+      "ok": true,
+      "durationMs": 815,
+      "value": {
+        "notebook": {
+          "id": "241fa585659d0e1e5b452eed8c24caa3",
+          "version": 4,
+          "defaultLanguage": "python"
+        },
+        "cellLanguage": "python",
+        "cell": {
+          "source": "print(6 * 7)",
+          "language": "python",
+          "status": "ok",
+          "outputs": [
+            {
+              "name": "stdout",
+              "output_type": "stream",
+              "text": "42\n"
+            }
+          ]
+        },
+        "kernels": [
+          {
+            "language": "python",
+            "runtimeId": "python",
+            "sessionId": "ae362140423cda94192459dac1433b79",
+            "state": "IDLE",
+            "generation": 1,
+            "alive": true,
+            "createdAt": "2026-11-28T11:02:21.16761Z"
+          }
+        ],
+        "kernelRow": "javascript未启动重置关闭pythonIDLE第 1 代重置关闭",
+        "inspectorFollowed": true,
+        "inspector": "资源检查\n重新读取\n\n配置上限不是实时用量。以下用量仅属于最近一个 Cell；0 内存峰值表示未测得。\n\npython · IDLE · 1\nSession ID\nae362140423cda94192459dac1433b79\n探测健康状态\n存活 · 19:02:21\n配置限额\n内存 2048.00 MiB (supervised) · CPU 120s (hard) · 墙钟时间 120s · 输出 1.00 MiB · 单文件限制 512.00 MiB (hard)\n最近 Cell 用量\n墙钟时间 13ms · CPU 0ms · 内存 未知 · 输出 3 B · Artifact 0 B\n限额执行方式与测量边界\n受控进程 1\n#8482 eval\nrunning\n内存 supervised (2048.00 MiB) · 轮询间隔 200ms · CPU hard · 磁盘 hard",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10310 /tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/artifacts/03-notebook-run.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/artifacts/03-notebook-run.web.png",
+        "bytes": 1924024
+      }
+    },
+    {
+      "id": "04-type-unsaved",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "version": 4,
+        "focused": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "leftbracket",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "leftbracket",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "leftbracket",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-left",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "shown": "对话",
+        "version": 4,
+        "source": "print(6 * 7)",
+        "native": [
+          {
+            "action": "key",
+            "key": "rightbracket",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "rightbracket",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "cmd",
+          "key": "rightbracket",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-restored",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "shown": "Notebook",
+        "value": "print(6 * 7)\nprint('not saved')",
+        "dirty": "未保存",
+        "output": "42\n",
+        "version": 4,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l10310 /tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/artifacts/06-notebook-restored.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/artifacts/06-notebook-restored.web.png",
+        "bytes": 1933849
+      }
+    },
+    {
+      "id": "07-mouse-leave",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "native": [
+          {
+            "action": "click",
+            "x": 1037.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 372,
+            "y": 224
+          },
+          {
+            "action": "click",
+            "x": 1223,
+            "y": 58
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1037.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1381.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 372,
+            "y": 224
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 716,
+            "y": 287
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 1223,
+            "y": 58
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1567,
+            "y": 121
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-saved",
+      "ok": true,
+      "durationMs": 205,
+      "value": {
+        "shown": "对话",
+        "version": 5,
+        "source": "print(6 * 7)\nprint('not saved')",
+        "value": "print(6 * 7)\nprint('not saved')",
+        "dirty": false,
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T11:02:20.078Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-28T11-02-13-149Z/project2",
+  "setup": {
+    "appEnv": {
+      "LCX_EVAL_ENABLED": "1"
+    },
+    "pythonOnPath": "Python 3.11.9"
+  },
+  "fakeModelPort": 51136,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "32c2fc65359f01958d2995dd77ac5bdb84236e55-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T11:01:13Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 8448,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T11:02:27.554Z"
+}

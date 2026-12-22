@@ -1,0 +1,497 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// useCatalogDir gives the test its own global configuration directory holding a two-model catalog,
+// and returns the path of its lumencortex.json.
+func useCatalogDir(t *testing.T) string {
+	t.Helper()
+	path := useConfigDir(t)
+	writeTestCatalog(t, path, "http://127.0.0.1:1/v1", "test/a")
+	return path
+}
+
+func agentIDs(catalog AgentCatalog) []string {
+	out := make([]string, len(catalog.Agents))
+	for i, agent := range catalog.Agents {
+		out[i] = agent.ID
+	}
+	return out
+}
+
+func findAgent(t *testing.T, catalog AgentCatalog, id string) AgentEntry {
+	t.Helper()
+	for _, agent := range catalog.Agents {
+		if agent.ID == id {
+			return agent
+		}
+	}
+	t.Fatalf("agent %q not in %v", id, agentIDs(catalog))
+	return AgentEntry{}
+}
+
+// The page reads Core's merged catalog: four built-ins first, each with its fixed ceilings, its
+// eligibility for a conversation and the digest that identifies its definition.
+func TestAgentsListsTheCoreCatalog(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agentIDs(catalog); len(got) != 4 || got[0] != "ask" || got[1] != "agent" || got[2] != "explore" || got[3] != "worker" {
+		t.Fatalf("catalog = %v", got)
+	}
+	ask := findAgent(t, catalog, "ask")
+	if !ask.Builtin || ask.Source != "builtin" || ask.Policy != "read-only" || ask.Delegation != "none" ||
+		!ask.ForConversation || ask.Digest == "" || !ask.Editable {
+		t.Fatalf("ask = %+v", ask)
+	}
+	explore := findAgent(t, catalog, "explore")
+	if explore.ForConversation || explore.Policy != "read-only" || explore.Models != nil {
+		t.Fatalf("explore = %+v", explore)
+	}
+	if catalog.Limits.MaxCustom != 16 || catalog.Limits.Instructions != 16<<10 || catalog.Limits.Models != 8 {
+		t.Fatalf("limits = %+v", catalog.Limits)
+	}
+	if catalog.GlobalDigest == "" || catalog.GlobalPath == "" {
+		t.Fatalf("digest/path = %q %q", catalog.GlobalDigest, catalog.GlobalPath)
+	}
+}
+
+// A custom agent is written whole; a built-in accepts only instructions, effort and models.
+func TestSaveAgentCreatesAndUpdates(t *testing.T) {
+	configPath := useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := r.SaveAgent(catalog.GlobalDigest, AgentEntry{
+		Name: "Code reviewer", Description: "Reads diffs.", Use: "conversation",
+		Policy: "read-only", Delegation: "none", Instructions: "Lead with the risk.",
+		Effort: "high", Models: []AgentModelItem{{Model: "test/a", Effort: "low"}, {Model: "test/b"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Agents) != 5 {
+		t.Fatalf("catalog = %v", agentIDs(created))
+	}
+	custom := findAgent(t, created, "code-reviewer")
+	if custom.Builtin || custom.Source != "global" || custom.Name != "Code reviewer" || custom.Effort != "high" ||
+		len(custom.Models) != 2 || custom.Models[0].Model != "test/a" || custom.Models[0].Effort != "low" {
+		t.Fatalf("custom = %+v", custom)
+	}
+
+	// The catalog is the file: a second Runtime sees it.
+	reopened := newTestRuntime(t)
+	t.Cleanup(func() { reopened.Close() })
+	other, err := reopened.Agents()
+	if err != nil || len(other.Agents) != 5 || findAgent(t, other, "code-reviewer").Instructions != "Lead with the risk." {
+		t.Fatalf("reopened = %v err=%v", agentIDs(other), err)
+	}
+
+	custom.Name = "Diff reviewer"
+	updated, err := r.SaveAgent(created.GlobalDigest, custom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findAgent(t, updated, "code-reviewer"); got.Name != "Diff reviewer" || got.ID != "code-reviewer" {
+		t.Fatalf("updated = %+v", got)
+	}
+
+	// A built-in keeps its identity; instructions, effort and models are written.
+	ask := findAgent(t, updated, "ask")
+	ask.Instructions = "Answer in one paragraph."
+	ask.Models = []AgentModelItem{{Model: "test/b"}}
+	edited, err := r.SaveAgent(updated.GlobalDigest, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := findAgent(t, edited, "ask")
+	if got.Instructions != "Answer in one paragraph." || len(got.Models) != 1 || got.Policy != "read-only" || got.Name != "Ask" {
+		t.Fatalf("edited built-in = %+v", got)
+	}
+	saved, err := config.ReadDocument(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := saved.File.Agents["ask"]; entry.Policy != "" || entry.Name != "" || len(entry.Models) != 1 {
+		t.Fatalf("file entry for ask = %+v", entry)
+	}
+}
+
+func TestSaveAgentRefusesBuiltinFixedFields(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]AgentEntry{
+		"name":        {ID: "ask", Name: "Questions"},
+		"description": {ID: "ask", Description: "Something else"},
+		"use":         {ID: "ask", Use: "delegation"},
+		"policy":      {ID: "ask", Policy: "full"},
+		"delegation":  {ID: "ask", Delegation: "isolated"},
+	}
+	for field, entry := range cases {
+		t.Run(field, func(t *testing.T) {
+			if _, err := r.SaveAgent(catalog.GlobalDigest, entry); !errors.Is(err, ErrBuiltinAgent) {
+				t.Fatalf("err = %v, want ErrBuiltinAgent", err)
+			}
+		})
+	}
+	if _, err := r.DeleteAgent(catalog.GlobalDigest, "ask"); !errors.Is(err, ErrBuiltinAgent) {
+		t.Fatalf("delete built-in err = %v", err)
+	}
+}
+
+// Nothing is written on a stale digest or an invalid agent: the file keeps its exact bytes.
+func TestSaveAgentWritesNothingOnStaleDigestOrInvalidAgent(t *testing.T) {
+	configPath := useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, configPath)
+
+	if _, err := r.SaveAgent("sha256:stale", AgentEntry{Name: "Nope"}); !errors.Is(err, config.ErrConflict) {
+		t.Fatalf("stale digest err = %v, want ErrConflict", err)
+	}
+	if _, err := r.DeleteAgent("sha256:stale", "worker-custom"); !errors.Is(err, config.ErrConflict) {
+		t.Fatalf("delete stale digest err = %v, want ErrConflict", err)
+	}
+
+	invalid := []AgentEntry{
+		{Name: ""},
+		{Name: strings.Repeat("n", config.MaxAgentNameChars+1)},
+		{Name: "Long instructions", Instructions: strings.Repeat("x", config.MaxAgentInstructions+1)},
+		{Name: "Bad model", Models: []AgentModelItem{{Model: "nope"}}},
+		{Name: "Bad effort", Effort: "extreme"},
+		{Name: "Bad policy", Policy: "root"},
+		{Name: "Bad delegation", Delegation: "always"},
+		{Name: "Delegation without description", Use: "delegation", Policy: "read-only"},
+		{Name: "Delegation without a ceiling", Use: "delegation", Description: "Reads."},
+		{Name: "Duplicate models", Models: []AgentModelItem{{Model: "test/a"}, {Model: "test/a"}}},
+	}
+	for _, entry := range invalid {
+		if _, err := r.SaveAgent(catalog.GlobalDigest, entry); err == nil {
+			t.Errorf("Save(%q) succeeded", entry.Name)
+		}
+	}
+	if after := readFile(t, configPath); after != before {
+		t.Fatalf("a refused save changed the file:\n%s", after)
+	}
+}
+
+// Core refuses a model the merged catalog does not have, so a save naming one is refused too.
+func TestSaveAgentRefusesUnknownCatalogModel(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "Ghost", Models: []AgentModelItem{{Model: "ghost/model"}}})
+	if !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+	// Nothing was written: the daemon still reads the same catalog.
+	again, err := r.Agents()
+	if err != nil || again.GlobalDigest != catalog.GlobalDigest {
+		t.Fatalf("after the refusal: digest %q -> %q, %v", catalog.GlobalDigest, again.GlobalDigest, err)
+	}
+}
+
+func TestSaveAgentEnforcesTheCustomLimit(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range config.MaxCustomAgents {
+		catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "Agent " + string(rune('a'+i))})
+		if err != nil {
+			t.Fatalf("create %d: %v", i, err)
+		}
+	}
+	if _, err := r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "One too many"}); !errors.Is(err, ErrAgentLimit) {
+		t.Fatalf("limit err = %v", err)
+	}
+}
+
+func TestDeleteAgentRemovesOnlyCustomAgents(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "Temporary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := r.DeleteAgent(catalog.GlobalDigest, "temporary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Agents) != 4 {
+		t.Fatalf("catalog = %v", agentIDs(next))
+	}
+	if _, err := r.DeleteAgent(next.GlobalDigest, "temporary"); !errors.Is(err, ErrAgentNotFound) {
+		t.Fatalf("second delete err = %v", err)
+	}
+}
+
+// A workspace definition is not the global file's to change; the page shows it read-only.
+func TestAgentsMarksWorkspaceDefinitionsReadOnly(t *testing.T) {
+	useCatalogDir(t)
+	workspace := canonicalDir(t)
+	writeFile(t, filepath.Join(workspace, config.FileName), `{"agents": {"local-helper": {"name": "Local helper", "instructions": "Read only."}}}`)
+	r := openRuntime(t, workspace)
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The workspace is not trusted, so Core dropped the entry with a warning instead of merging it.
+	if _, ok := findAgentOpt(catalog, "local-helper"); ok {
+		t.Fatalf("an untrusted workspace agent was merged: %v", agentIDs(catalog))
+	}
+}
+
+func findAgentOpt(catalog AgentCatalog, id string) (AgentEntry, bool) {
+	for _, agent := range catalog.Agents {
+		if agent.ID == id {
+			return agent, true
+		}
+	}
+	return AgentEntry{}, false
+}
+
+// Legacy agent import, dismissal, subagent-model migration, and provider model discovery/test
+// have no Host RPC in the daemon-only backend and return typed NOT_SUPPORTED.
+func TestDaemonUnsupportedAgentAndProviderBindings(t *testing.T) {
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := r.DismissAgentImport(); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("DismissAgentImport: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.MigrateSubagentModel(); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("MigrateSubagentModel: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.DiscoverProviderModels("test"); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("DiscoverProviderModels: %v, want NOT_SUPPORTED", err)
+	}
+	if _, err := r.TestProviderConnection("test"); !isHostCode(err, hostapi.CodeNotSupported) {
+		t.Fatalf("TestProviderConnection: %v, want NOT_SUPPORTED", err)
+	}
+}
+
+// "Use: both" is a delegation agent to Core: it never delegates further, caps its policy at
+// read-only or workspace, and needs a description. A save round-trips.
+func TestSaveAgentBothUseClearsDelegation(t *testing.T) {
+	configPath := useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := r.SaveAgent(catalog.GlobalDigest, AgentEntry{
+		Name: "Hybrid", Description: "Runs a thread or a child.", Use: "both",
+		Policy: "read-only", Delegation: "isolated", Instructions: "Be brief.",
+	})
+	if err != nil {
+		t.Fatalf("a both agent could not be saved: %v", err)
+	}
+	hybrid := findAgent(t, saved, "hybrid")
+	if hybrid.Delegation != "none" || !hybrid.ForConversation || hybrid.Policy != "read-only" {
+		t.Fatalf("hybrid = %+v", hybrid)
+	}
+	document, err := config.ReadDocument(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := document.File.Agents["hybrid"]; entry.Delegation != "" || entry.Use != config.AgentUseBoth {
+		t.Fatalf("file entry = %+v", entry)
+	}
+
+	// Saving the loaded entry again (what the editor does) also succeeds.
+	if _, err := r.SaveAgent(saved.GlobalDigest, hybrid); err != nil {
+		t.Fatalf("re-save: %v", err)
+	}
+
+	// Core refuses these, so the page refuses them before writing.
+	for _, entry := range []AgentEntry{
+		{Name: "Hybrid full", Description: "Runs both.", Use: "both", Policy: "full"},
+		{Name: "Hybrid bare", Use: "both", Policy: "read-only"},
+	} {
+		if _, err := r.SaveAgent(saved.GlobalDigest, entry); !errors.Is(err, ErrInvalidAgent) {
+			t.Fatalf("%q err = %v, want ErrInvalidAgent", entry.Name, err)
+		}
+	}
+}
+
+// Core refuses an unknown agent and a delegation-only agent before anything is written, with the typed
+// reasons the page maps to "pick another agent".
+func TestStartAgentRefusesUnknownAndDelegationOnlyAgents(t *testing.T) {
+	configPath := useCatalogDir(t)
+	r := openRuntime(t, canonicalDir(t))
+	session, err := r.CreateSession(context.Background(), "pick an agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *StartRefusal
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "missing"}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartUnknownAgent {
+		t.Fatalf("unknown agent err = %v, want the unknown_agent refusal", err)
+	}
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: "explore"}); !errors.As(err, &refusal) || refusal.Reason != hostapi.StartAgentIneligible {
+		t.Fatalf("delegation-only err = %v, want the agent_ineligible refusal", err)
+	}
+	current, err := r.GetSession(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status == "running" {
+		t.Fatal("a rejected Start changed the session state")
+	}
+	_ = configPath
+}
+
+// A saved custom agent is what a run pins: the thread reports it back in SessionInfo.Agent.
+func TestStartAgentPinsTheCatalogAgent(t *testing.T) {
+	configPath := useCatalogDir(t)
+	r := openRuntime(t, canonicalDir(t))
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{
+		Name: "Reader", Policy: "read-only", Delegation: "none", Instructions: "Read only.",
+		Models: []AgentModelItem{{Model: "test/a"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := findAgent(t, catalog, "reader")
+	session, err := r.CreateSession(context.Background(), "read something")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartAgent(context.Background(), session.ID, AgentConfig{Agent: reader.ID, Policy: "read-only", MaxSteps: 1}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := r.GetSession(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Agent != "reader" {
+		t.Fatalf("session agent = %q, want reader", current.Agent)
+	}
+	if current.ModelRef != "test/a" {
+		t.Fatalf("session model = %q, want the agent's first model", current.ModelRef)
+	}
+	_ = configPath
+}
+
+// The presets are Core's compiled-in specialists, and their model lists come from the oh-my-pi
+// model roles of this machine, filtered to the merged catalog. Nothing is written to the catalog.
+func TestAgentPresetsUseCoreDefinitionsAndOMPRoles(t *testing.T) {
+	useCatalogDir(t)
+	ompDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", ompDir)
+	writeFile(t, filepath.Join(ompDir, "config.yml"), `modelRoles:
+  slow:
+    - test/a:high
+    - test/b:xhigh
+  smol: test/b:low
+`)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+
+	presets, err := r.AgentPresets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(presets) != 4 {
+		t.Fatalf("presets = %d, want 4", len(presets))
+	}
+	byID := map[string]AgentEntry{}
+	for _, preset := range presets {
+		byID[preset.ID] = preset
+		if preset.Builtin || preset.Source != "preset" || !preset.Editable || preset.Digest != "" {
+			t.Fatalf("preset %q is not an unsaved draft: %+v", preset.ID, preset)
+		}
+		if preset.Instructions == "" || preset.Description == "" {
+			t.Fatalf("preset %q has no text: %+v", preset.ID, preset)
+		}
+	}
+	reviewer := byID["reviewer"]
+	if reviewer.Use != "both" || reviewer.Policy != "read-only" || reviewer.Effort != "high" || reviewer.OMPRole != "slow" {
+		t.Fatalf("reviewer = %+v", reviewer)
+	}
+	wantReviewer := []AgentModelItem{{Model: "test/a", Effort: "high"}, {Model: "test/b", Effort: "xhigh"}}
+	if !slices.Equal(reviewer.Models, wantReviewer) {
+		t.Fatalf("reviewer models = %v, want %v", reviewer.Models, wantReviewer)
+	}
+	if sonic := byID["sonic"]; sonic.Use != "delegation" || sonic.Policy != "workspace" || sonic.Effort != "low" ||
+		!slices.Equal(sonic.Models, []AgentModelItem{{Model: "test/b", Effort: "low"}}) {
+		t.Fatalf("sonic = %+v", sonic)
+	}
+	if security := byID["security-reviewer"]; security.Models != nil || security.OMPRole != "" {
+		t.Fatalf("security-reviewer has no OMP role but got %+v", security)
+	}
+	if historian := byID["thread-historian"]; historian.Use != "delegation" || historian.Policy != "read-only" ||
+		historian.ForConversation || historian.Delegation != "none" {
+		t.Fatalf("thread-historian = %+v", historian)
+	}
+	// The presets are drafts, not entries: reading them writes no lumencortex.json.
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Agents) != 4 {
+		t.Fatalf("reading presets changed the catalog: %v", agentIDs(catalog))
+	}
+}
+
+// Without an oh-my-pi config every preset inherits the default model list.
+func TestAgentPresetsWithoutOMPConfigInheritModels(t *testing.T) {
+	useCatalogDir(t)
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	r := newTestRuntime(t)
+	t.Cleanup(func() { r.Close() })
+
+	presets, err := r.AgentPresets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preset := range presets {
+		if preset.Models != nil {
+			t.Fatalf("preset %q has models without an OMP config: %v", preset.ID, preset.Models)
+		}
+	}
+}

@@ -1,0 +1,61 @@
+
+> lumencortex-desktop-ui@0.1.0 test
+> vitest run --reporter=verbose src/app/hooks/useWorkspaceController.a01.test.ts src/app/hooks/workspaceCommit.a01.composition.test.tsx src/components/worktree/WorktreeCleanupDialog.test.tsx
+
+
+ RUN  v4.1.12 <worktree>/frontend
+
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > installs a snapshot that completes after a newer one-row patch, with the patch applied on top 69ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > never replaces a session row with one Core reports as older, in either completion order 55ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > keeps at most 64 patches to apply again; an older snapshot is rejected rather than installed without one 57ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > shows what would be lost and offers no safe removal over uncommitted changes 63ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > reconciles cleanup_pending without offering replay 33ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > Stop shows Core's post-stop state when the thread read completes first, and Continue, Retry and Review are allowed again 91ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: inside one millisecond 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: last nanosecond digit 55ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > reconciles OUTCOME_UNKNOWN without offering replay 22ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > reconciles RECONCILIATION_REQUIRED without offering replay 26ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > requires a new inspection after local registration resolution 23ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > after a stale refusal, shows Core's fresh state and binds the next discard to it 30ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: whole second to first nanosecond 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: variable fraction width 53ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > Stop shows Core's post-stop state when the State read completes first, and Continue, Retry and Review are allowed again 79ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > after the Host's generic refusal of a deletion, reads Core's state again and binds the next choice to it 31ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > never lets a late inspection of the previous session fill another session's dialog 33ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > reads Core's inspection again before a delete, and deletes nothing when that read fails 26ms
+ ✓ src/components/worktree/WorktreeCleanupDialog.test.tsx > WorktreeCleanupDialog > after a stale refusal of a delete, shows the newly read files and requires a new confirmation 30ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: second roll-over 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: minute roll-over 55ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > Stop racing the lifecycle notices: every post-stop State read counts though the thread patch finished first 71ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > two reads of the open thread completing in reverse order never replace Core's newer row with the older one 76ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: date roll-over 55ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: opposite offsets crossing UTC midnight 55ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > an older State read completing after a newer one never brings back the run the newer one ended 76ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > compares newer and older rows in both directions: negative epoch 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > keeps the patch for equal instants: identical timestamps 55ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > State read succeeds and the thread read fails: the snapshot stands and the failure is shown 60ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > State read fails and the thread read succeeds: the row is patched, no run state is made up, and the next State read settles it 70ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > keeps the patch for equal instants: trailing fractional zeros 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > keeps the patch for equal instants: offset and fraction spelling 53ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > a confirmed deletion stays applied when a State read issued before it completes before the deletion's own read 69ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > a confirmed deletion stays applied when a State read issued before it completes after the deletion's own read 71ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > A -> B with the same session id: A's late State failure, thread patch and queued notice never touch B 87ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > keeps the patch for equal instants: explicit zero offset 52ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: missing 55ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: empty 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: malformed 53ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > an ordinary State read answered by another workspace never moves the window's owner; Open does 79ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: no offset 52ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: invalid calendar date 54ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > A -> B -> A: reads issued under A's first generation never write A's third 85ms
+ ✓ src/app/hooks/workspaceCommit.a01.composition.test.tsx > OPUS-R5-A01: one ordering rule for every WorkspaceState writer > approval: the State read after approve-and-start shows the new run though the thread reads finished first 69ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: 24:00 rolls into the next day in Date.parse 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: invalid offset minutes 54ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: invalid offset hours 53ms
+ ✓ src/app/hooks/useWorkspaceController.a01.test.ts > preserves patch fallback for unordered timestamps: fraction beyond Go DTO precision 55ms
+
+ Test Files  3 passed (3)
+      Tests  48 passed (48)
+   Start at  21:32:43
+   Duration  1.98s (transform 500ms, setup 162ms, import 839ms, tests 2.67s, environment 928ms)
+

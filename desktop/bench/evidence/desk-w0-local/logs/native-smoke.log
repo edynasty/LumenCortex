@@ -1,0 +1,8 @@
+[probe 4.4s] launched LumenCortex Desktop Probe.app
+[probe 8.1s] ready pid 38223 rendering ok
+[probe 8.2s] step 01-ready ok
+[probe 9.2s] step 02-open-project ok
+[probe 10.2s] step 03-project-open ok
+[probe 10.3s] step 04-isolation ok
+[probe 11.2s] step 05-main-pane ok
+[probe 11.4s] run passed artifacts: <worktree>/build/wave0/native-smoke/artifacts

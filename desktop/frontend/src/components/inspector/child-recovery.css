@@ -1,0 +1,30 @@
+.child-recovery {
+  margin-inline-start: calc(23px + var(--subagent-depth, 0) * 12px);
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.child-recovery summary {
+  min-height: 28px;
+  padding: 5px 6px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.child-recovery summary:hover { background: var(--state-hover); color: var(--fg); }
+.child-recovery-body, .child-recovery-group, .child-recovery-field,
+.child-recovery-list, .child-recovery-actions, .child-recovery-record {
+  min-width: 0;
+  display: grid;
+  align-items: start;
+  justify-items: start;
+  gap: var(--sp-2);
+}
+.child-recovery-body { padding: 4px 6px 10px; gap: var(--sp-3); }
+.child-recovery-group { width: 100%; border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.child-recovery-group h5 { margin: 0; font-size: inherit; color: var(--fg); }
+.child-recovery-list, .child-recovery-actions { margin: 0; padding: 0; list-style: none; }
+.child-recovery-actions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.child-recovery-record { gap: 2px; padding-block: 3px; }
+.child-recovery-record code, .child-recovery-record time { color: var(--fg-3); }
+.child-recovery-field { width: 100%; gap: 4px; }
+.child-recovery-field input { width: 100%; min-width: 0; }

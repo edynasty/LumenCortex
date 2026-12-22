@@ -1,0 +1,24 @@
+/*
+ * Settings → Debugging (module-4-debug DESIGN §3.1). Reuses the pane's .pane/.pane-section/.setting-row
+ * and base.css's .badge and .switch; adds the switch's two-line label, the "opens with the next open"
+ * callout and the debugger list (one row per debugger: name, language, availability, Core's reason).
+ */
+
+.debug-setting-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--text-sm); color: var(--fg); }
+.debug-setting-text small { font-size: var(--text-2xs); color: var(--fg-3); line-height: 1.45; }
+
+.debug-pane-pending {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 6px; padding: 8px 10px;
+  border-radius: var(--r-md); background: var(--warn-soft); color: var(--fg-2); font-size: var(--text-xs);
+}
+
+.debug-adapters { list-style: none; margin: 0 0 6px; padding: 0; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); }
+.debug-adapter {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px;
+  padding: 8px 12px; border-bottom: 1px solid var(--line);
+}
+.debug-adapter:last-child { border-bottom: none; }
+.debug-adapter-name { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg); overflow-wrap: anywhere; }
+.debug-adapter-language { font-size: var(--text-2xs); color: var(--fg-3); }
+.debug-adapter-reason { grid-column: 1 / -1; margin: 0; font-size: var(--text-2xs); color: var(--fg-3); overflow-wrap: anywhere; }

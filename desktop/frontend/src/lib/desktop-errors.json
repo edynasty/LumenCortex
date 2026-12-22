@@ -1,0 +1,4 @@
+{
+  "archiveActive": "cannot archive an active agent run",
+  "goalTooLarge": "the message is larger than Core accepts"
+}

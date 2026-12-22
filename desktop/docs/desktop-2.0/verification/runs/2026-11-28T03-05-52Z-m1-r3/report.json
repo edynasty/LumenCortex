@@ -1,0 +1,891 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m1-r3",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3",
+  "startedAt": "2026-11-28T03:05:52.988Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-threads",
+      "ok": true,
+      "durationMs": 1520,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "R3 thread one, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "R3 thread two, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t4",
+            "title": "R3 thread three with a deliberately long title for truncation, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t5",
+            "title": "R3 thread four, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t6",
+            "title": "R3 thread five, 本轮已结束",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-geometry-dark-1440",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 104,
+            "x": 1286,
+            "y": 20
+          }
+        },
+        "rail": {
+          "x": 8,
+          "y": 44,
+          "width": 36,
+          "height": 36
+        },
+        "navLeft": 316,
+        "tabLeft": 378,
+        "paneLeft": 316,
+        "titlebarStyle": 1,
+        "inner": [
+          1440,
+          900
+        ],
+        "native": [
+          {
+            "action": "bounds"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8930 /tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/03-r3-zh-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/03-r3-zh-dark-1440.web.png",
+        "bytes": 1844736
+      },
+      "native": [
+        {
+          "request": {
+            "action": "bounds"
+          },
+          "active": false,
+          "ok": true,
+          "window": {
+            "height": 900,
+            "width": 1440,
+            "x": 1784,
+            "y": 63
+          }
+        }
+      ]
+    },
+    {
+      "id": "04-drag-zone",
+      "ok": true,
+      "durationMs": 106,
+      "value": {
+        "win": {
+          "height": 900,
+          "width": 1440,
+          "x": 1784,
+          "y": 63
+        },
+        "inner": [
+          1440,
+          900
+        ],
+        "drag": {
+          "length": 104,
+          "x": 1286,
+          "y": 20
+        },
+        "native": [
+          {
+            "action": "drag",
+            "x": 1286,
+            "y": 20,
+            "dx": -160,
+            "dy": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "drag",
+            "x": 1286,
+            "y": 20,
+            "dx": -160,
+            "dy": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 184,
+            "y": 83
+          },
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": -160,
+            "dy": 20
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-drag-inactive",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "inactive": {
+          "moved": {
+            "dx": -160,
+            "dy": 20
+          },
+          "activeBefore": false,
+          "activeAfter": false,
+          "events": []
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 1286,
+            "y": 20,
+            "dx": -160,
+            "dy": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 1286,
+            "y": 20,
+            "dx": -160,
+            "dy": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 184,
+            "y": 83
+          },
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": -160,
+            "dy": 20
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-drag-active",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "ok": true
+        },
+        "moved": {
+          "dx": -160,
+          "dy": 20
+        },
+        "activeBefore": true,
+        "events": [
+          {
+            "type": "pointerdown",
+            "detail": 1,
+            "buttons": 1,
+            "x": 1286,
+            "y": 20,
+            "drag": "drag",
+            "at": 7142
+          },
+          {
+            "type": "mousedown",
+            "detail": 1,
+            "buttons": 1,
+            "x": 1286,
+            "y": 20,
+            "drag": "drag",
+            "at": 7142
+          },
+          {
+            "type": "mouseup",
+            "detail": 1,
+            "buttons": 0,
+            "x": 1286,
+            "y": 20,
+            "drag": "drag",
+            "at": 7934
+          }
+        ],
+        "tabsSame": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 544.015625,
+            "y": 20,
+            "dx": -120,
+            "dy": 70
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 544.015625,
+            "y": 20,
+            "dx": -120,
+            "dy": 70
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "at": {
+            "x": 888.015625,
+            "y": 83
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": 0,
+            "dy": 0
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-tab-press",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "moved": {
+          "dx": 0,
+          "dy": 0
+        },
+        "activeBefore": true,
+        "pressed": "tab-t2",
+        "selected": {
+          "id": "tab-t2",
+          "title": "R3 thread one, 本轮已结束",
+          "selected": true,
+          "pinned": false
+        },
+        "events": [
+          {
+            "type": "pointerdown",
+            "detail": 1,
+            "buttons": 1,
+            "x": 544.015625,
+            "y": 20,
+            "drag": "no-drag",
+            "at": 10034
+          },
+          {
+            "type": "mousedown",
+            "detail": 1,
+            "buttons": 1,
+            "x": 544,
+            "y": 20,
+            "drag": "no-drag",
+            "at": 10040
+          },
+          {
+            "type": "mouseup",
+            "detail": 1,
+            "buttons": 0,
+            "x": 424,
+            "y": 90,
+            "drag": "no-drag",
+            "at": 10838
+          }
+        ],
+        "native": [
+          {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 681.390625,
+            "y": 20,
+            "dx": 171,
+            "dy": 0
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1286,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1630,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 681.390625,
+            "y": 20,
+            "dx": 171,
+            "dy": 0
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "at": {
+            "x": 1025.390625,
+            "y": 83
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": 0,
+            "dy": 0
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-tab-reorder",
+      "ok": true,
+      "durationMs": 100,
+      "value": {
+        "moved": {
+          "dx": 0,
+          "dy": 0
+        },
+        "order": [
+          "tab-t1",
+          "tab-t2",
+          "tab-t4",
+          "tab-t3",
+          "tab-t5",
+          "tab-t6"
+        ],
+        "expected": [
+          "tab-t1",
+          "tab-t2",
+          "tab-t4",
+          "tab-t3",
+          "tab-t5",
+          "tab-t6"
+        ],
+        "residue": false,
+        "native": [
+          {
+            "action": "key",
+            "key": "t",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "t",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "t",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-cmd-t",
+      "ok": true,
+      "durationMs": 203,
+      "value": {
+        "home": true,
+        "appActive": true,
+        "closing": "tab-t4",
+        "count": 6,
+        "native": [
+          {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "10-cmd-w",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "closed": true,
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          },
+          {
+            "id": "tab-t2",
+            "title": "R3 thread one, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t3",
+            "title": "R3 thread two, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t5",
+            "title": "R3 thread four, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          },
+          {
+            "id": "tab-t6",
+            "title": "R3 thread five, 本轮已结束",
+            "selected": false,
+            "pinned": false
+          }
+        ],
+        "visibility": "visible",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "11-narrow-560",
+      "ok": true,
+      "durationMs": 307,
+      "value": {
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 56,
+            "x": 464,
+            "y": 20
+          }
+        },
+        "overflow": false,
+        "inner": [
+          560,
+          760
+        ],
+        "native": [
+          {
+            "action": "bounds"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8930 /tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/11-r3-zh-dark-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/11-r3-zh-dark-560.web.png",
+        "bytes": 667124
+      },
+      "native": [
+        {
+          "request": {
+            "action": "bounds"
+          },
+          "active": true,
+          "ok": true,
+          "window": {
+            "height": 760,
+            "width": 560,
+            "x": 1784,
+            "y": 63
+          }
+        }
+      ]
+    },
+    {
+      "id": "12-narrow-drag",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "win": {
+          "height": 760,
+          "width": 560,
+          "x": 1784,
+          "y": 63
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 464,
+            "y": 20,
+            "dx": -120,
+            "dy": 60
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 464,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 464,
+            "y": 20,
+            "dx": -120,
+            "dy": 60
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 760,
+            "width": 560,
+            "x": 1104,
+            "y": 123
+          },
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "before": {
+            "height": 760,
+            "width": 560,
+            "x": 1224,
+            "y": 63
+          },
+          "moved": {
+            "dx": -120,
+            "dy": 60
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "13-narrow-moved",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "moved": {
+          "dx": -120,
+          "dy": 60
+        },
+        "activeBefore": true,
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "14-light-theme",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "15-light-1440",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "theme": "light",
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 213,
+            "x": 1231.5,
+            "y": 20
+          }
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8930 /tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/15-r3-zh-light-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/15-r3-zh-light-1440.web.png",
+        "bytes": 1719754
+      }
+    },
+    {
+      "id": "16-light-collapsed",
+      "ok": true,
+      "durationMs": 307,
+      "value": {
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 265,
+            "x": 1205.5,
+            "y": 20
+          }
+        },
+        "gap": 4,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8930 /tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/16-r3-zh-light-1440-collapsed.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/artifacts/16-r3-zh-light-1440-collapsed.web.png",
+        "bytes": 1492826
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:06:16.415Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-05-52Z-m1-r3/project2",
+  "fakeModelPort": 57336,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "6f6a0f05890f2ee2a74acea6376d4d450eedfb0d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:03:35Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 33963,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T03:06:17.869Z"
+}

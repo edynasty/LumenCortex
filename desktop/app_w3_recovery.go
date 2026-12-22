@@ -1,0 +1,62 @@
+package main
+
+import (
+	"context"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// The five D-10 child recovery writes (recovery.child.{inspect,review,reconcile,authorize,recover}),
+// daemon session only. Each is one user click carrying the command ref the page minted for it; the
+// receipt comes back with the result so an unknown outcome can be checked with that same ref, never
+// resent. Wails binds at most one value and an error, hence the result/receipt pairs.
+
+type RecoveryInspectCommandResult struct {
+	Result  hostapi.RecoveryChildInspectResult `json:"result"`
+	Receipt *hostapi.CommandReceipt            `json:"receipt"`
+}
+
+type RecoveryReviewCommandResult struct {
+	Result  hostapi.RecoveryChildReviewResult `json:"result"`
+	Receipt *hostapi.CommandReceipt           `json:"receipt"`
+}
+
+type RecoveryReconcileCommandResult struct {
+	Result  hostapi.RecoveryChildReconcileResult `json:"result"`
+	Receipt *hostapi.CommandReceipt              `json:"receipt"`
+}
+
+type RecoveryAuthorizeCommandResult struct {
+	Result  hostapi.RecoveryChildAuthorizeResult `json:"result"`
+	Receipt *hostapi.CommandReceipt              `json:"receipt"`
+}
+
+type RecoveryRecoverCommandResult struct {
+	Result  hostapi.RecoveryChildRecoverResult `json:"result"`
+	Receipt *hostapi.CommandReceipt            `json:"receipt"`
+}
+
+func (a *App) RecoveryChildInspectCommand(generation uint64, ref hostapi.RecoveryCommandRef, req hostapi.RecoveryChildInspectRequest) (RecoveryInspectCommandResult, error) {
+	result, receipt, err := a.backend.RecoveryChildInspectCommand(context.Background(), generation, ref, req)
+	return RecoveryInspectCommandResult{result, receipt}, err
+}
+
+func (a *App) RecoveryChildReviewCommand(generation uint64, ref hostapi.RecoveryCommandRef, req hostapi.RecoveryChildReviewRequest) (RecoveryReviewCommandResult, error) {
+	result, receipt, err := a.backend.RecoveryChildReviewCommand(context.Background(), generation, ref, req)
+	return RecoveryReviewCommandResult{result, receipt}, err
+}
+
+func (a *App) RecoveryChildReconcileCommand(generation uint64, ref hostapi.RecoveryCommandRef, req hostapi.RecoveryChildReconcileRequest) (RecoveryReconcileCommandResult, error) {
+	result, receipt, err := a.backend.RecoveryChildReconcileCommand(context.Background(), generation, ref, req)
+	return RecoveryReconcileCommandResult{result, receipt}, err
+}
+
+func (a *App) RecoveryChildAuthorizeCommand(generation uint64, ref hostapi.RecoveryCommandRef, req hostapi.RecoveryChildAuthorizeRequest) (RecoveryAuthorizeCommandResult, error) {
+	result, receipt, err := a.backend.RecoveryChildAuthorizeCommand(context.Background(), generation, ref, req)
+	return RecoveryAuthorizeCommandResult{result, receipt}, err
+}
+
+func (a *App) RecoveryChildRecoverCommand(generation uint64, ref hostapi.RecoveryCommandRef, req hostapi.RecoveryChildRecoverRequest) (RecoveryRecoverCommandResult, error) {
+	result, receipt, err := a.backend.RecoveryChildRecoverCommand(context.Background(), generation, ref, req)
+	return RecoveryRecoverCommandResult{result, receipt}, err
+}

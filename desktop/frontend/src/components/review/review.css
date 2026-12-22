@@ -1,0 +1,205 @@
+/* Changes (review) view: file list + diff, shared by a thread's Changes tab and Source Control. */
+
+.changes-view { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
+.changes-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 16px; flex: none; border-bottom: 1px solid var(--line); }
+.changes-toolbar .btn { flex: none; white-space: nowrap; }
+.changes-summary { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--text-xs); color: var(--fg-2); font-weight: var(--weight-medium); white-space: nowrap; overflow: hidden; }
+.changes-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.changes-summary .diff-count { flex: none; }
+.review-toolbar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+/* A destructive toolbar action is quiet until pointed at; its dialog still asks first. */
+.review-toolbar-actions .is-destructive:hover:not(:disabled), .review-toolbar-actions .is-destructive:focus-visible { background: var(--bad-soft); color: var(--bad); }
+.is-compact .changes-toolbar { padding: 0 10px; gap: 6px; }
+.is-compact .changes-summary .diff-count { display: none; }
+
+/* Handoff strip (Demo .handoff): what applies where, and whether it can. */
+.handoff {
+  display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 10px 12px 10px 14px; flex: none;
+  border-radius: var(--r-lg); background: var(--accent-soft); box-shadow: inset 0 0 0 .5px var(--accent-line);
+}
+.handoff > svg { color: var(--accent-fg); flex: none; }
+.handoff-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: var(--text-xs); }
+.handoff-text span { color: var(--fg-2); }
+.handoff-text strong { color: var(--fg); font-weight: var(--weight-semibold); }
+.handoff-text code { font-family: var(--font-mono); font-size: var(--text-2xs); }
+.handoff-text .is-ready { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
+.handoff-text .is-blocked { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.handoff-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.handoff-files code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.handoff-notice { color: var(--ok); white-space: pre-wrap; }
+.handoff-error { color: var(--bad); white-space: pre-wrap; }
+.is-compact .handoff { flex-wrap: wrap; margin: 10px 10px 0; }
+.is-compact .handoff .btn { flex: none; }
+
+.changes-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.is-compact .changes-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+.file-list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; border-right: 1px solid var(--line); }
+.is-compact .file-list { max-height: 148px; border-right: none; border-bottom: 1px solid var(--line); }
+.file-row { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; padding: 0 4px 0 8px; border-radius: var(--r-sm); cursor: default; font-size: var(--text-sm); transition: background var(--dur-fast) var(--ease-standard); }
+.file-row:hover { background: var(--state-hover); }
+.file-row.is-selected { background: var(--state-selected); }
+.file-row .path { flex: 1; min-width: 0; }
+.file-row .diff-count { flex: none; }
+.file-row-revert { width: var(--ctl-icon); height: var(--ctl-icon); flex: none; opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.file-row:hover .file-row-revert, .file-row:focus-within .file-row-revert, .file-row-revert:focus-visible { opacity: 1; }
+
+.changes-empty { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px; color: var(--fg-3); font-size: var(--text-sm); }
+.changes-empty > svg { color: var(--fg-4); }
+
+/* Notices between the toolbar and the body. */
+.review-warning, .review-error, .review-notice { padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); }
+.review-warning { background: var(--warn-soft); color: var(--warn); }
+.review-error { background: var(--bad-soft); color: var(--bad); }
+.review-notice { background: var(--ok-soft); color: var(--ok); }
+
+/* Conflicts (ADR-0005): the paths Core will not let two runtimes touch at once. */
+.review-conflicts { display: flex; flex-direction: column; gap: 5px; padding: 8px 16px; border-bottom: 1px solid var(--warn-line); background: var(--warn-soft); flex: none; }
+.review-conflicts strong { color: var(--warn); font-size: var(--text-xs); }
+.review-conflicts > span { color: var(--fg-3); font-size: var(--text-2xs); line-height: 1.45; }
+.review-conflicts > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-conflicts code { padding: 2px 5px; border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg-2); font-family: var(--font-mono); font-size: var(--text-3xs); }
+
+/* Delivery checklist (module-2-agents DESIGN §7): one condition per row, its conclusion word always
+   written, the colour only repeating it; each row names the Core report it comes from. */
+/* At most 40% of the view's height, scrolling on its own: the file list and the diff keep their room. */
+.delivery { container: delivery / inline-size; flex: none; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; padding: 6px 16px 8px; border-bottom: 1px solid var(--line); }
+.delivery-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 30px; color: var(--fg-3); }
+/* Folded (CP-F04): the summary line alone, with Apply on it. */
+.delivery.is-folded { padding-block: 3px; }
+.delivery-list[hidden] { display: none; }
+.delivery-head .btn { flex: none; white-space: nowrap; }
+.delivery-head > svg { flex: none; color: var(--accent-fg); }
+.delivery-head h2 { margin: 0; color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-semibold); white-space: nowrap; }
+.delivery-counts { min-width: 0; overflow: hidden; font-size: var(--text-2xs); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.delivery-running { flex: none; color: var(--accent-fg); font-size: var(--text-2xs); white-space: nowrap; }
+.delivery-spacer { flex: 1; }
+.delivery-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.delivery-row { --tone: var(--fg-4); border-radius: var(--r-sm); }
+.delivery-row.is-met { --tone: var(--ok); }
+.delivery-row.is-unmet { --tone: var(--bad); }
+.delivery-row.is-unknown { --tone: var(--warn); }
+.delivery-row.is-na { --tone: var(--fg-3); }
+.delivery-line {
+  display: grid; grid-template-columns: 16px minmax(96px, 168px) minmax(0, 1fr) minmax(0, max-content) auto;
+  align-items: center; gap: 8px; min-height: 30px; padding: 0 2px 0 6px; font-size: var(--text-xs);
+}
+.delivery-row:hover { background: var(--state-hover); }
+.delivery-glyph { display: inline-flex; color: var(--tone); }
+.delivery-label { overflow: hidden; color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-verdict { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.delivery-verdict strong { flex: none; color: var(--tone); font-weight: var(--weight-semibold); }
+.delivery-text { min-width: 0; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-row.is-loading .delivery-text { color: var(--fg-3); }
+.delivery-source { max-width: 260px; overflow: hidden; color: var(--fg-3); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.delivery-actions .btn { flex: none; white-space: nowrap; }
+.delivery-note { margin: 0 0 4px; padding: 0 6px 0 30px; color: var(--ok); font-size: var(--text-2xs); white-space: pre-wrap; }
+.delivery-note.is-error { color: var(--bad); }
+.delivery-details { display: grid; gap: 2px; margin: 0 0 6px; padding: 0 6px 0 30px; list-style: none; }
+.delivery-details li { --dot: var(--fg-4); display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 20px; font-size: var(--text-2xs); }
+.delivery-details .tone-ok { --dot: var(--ok); }
+.delivery-details .tone-bad { --dot: var(--bad); }
+.delivery-details .tone-warn { --dot: var(--warn); }
+.delivery-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--dot); }
+.delivery-detail-text { min-width: 0; overflow: hidden; color: var(--fg-2); text-overflow: ellipsis; white-space: nowrap; }
+.delivery-detail-text.mono { font-family: var(--font-mono); }
+.delivery-meta { flex: none; max-width: 60%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+/* Narrow main area: the source moves under the conclusion instead of squeezing it. */
+@container delivery (max-width: 559px) {
+  .delivery-line { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "glyph label actions" ". verdict verdict" ". source source"; row-gap: 0; padding-block: 4px; }
+  .delivery-glyph { grid-area: glyph; }
+  .delivery-label { grid-area: label; }
+  .delivery-verdict { grid-area: verdict; }
+  .delivery-source { grid-area: source; max-width: none; }
+  .delivery-actions { grid-area: actions; }
+  .delivery-note, .delivery-details { padding-left: 24px; }
+}
+
+/* Diff: file head + table-shaped rows. Numbers gutter marks add/delete rows. */
+.diff-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.diff-file-head { display: flex; align-items: center; gap: 10px; min-width: 0; height: 38px; padding: 0 16px; flex: none; border-bottom: 1px solid var(--line); }
+.diff-file-head .path { flex: 1; min-width: 0; }
+.diff-file-head .diff-count { flex: none; }
+.is-compact .diff-file-head { padding: 0 10px; }
+
+.review-diff { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.diff-scroll { flex: 1; min-height: 0; overflow: auto; }
+/* One column as wide as the longest line (and at least the pane), so every row shares one background
+   width and the scroller, not an ellipsis, carries long lines. */
+.review-unified, .review-split { display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start; }
+.review-unified { padding: 4px 0 40px; tab-size: 4; }
+.review-split { padding-bottom: 40px; }
+
+.diff-line {
+  min-height: 20px; display: grid; grid-template-columns: 46px 46px minmax(0, 1fr); align-items: start;
+  font-family: var(--font-mono); font-size: var(--mono-size); line-height: 20px; table-layout: fixed;
+}
+.diff-num { padding: 0 8px; text-align: right; color: var(--fg-3); user-select: none; vertical-align: top; font-variant-numeric: tabular-nums; }
+.diff-line code { padding: 0 12px; white-space: pre; color: var(--fg); }
+.diff-line.k-add { background: var(--diff-add-bg); }
+.diff-line.k-add .diff-num:last-of-type { background: var(--diff-add-mark); color: var(--fg-3); }
+.diff-line.k-delete { background: var(--diff-del-bg); }
+.diff-line.k-delete .diff-num:first-of-type { background: var(--diff-del-mark); color: var(--fg-3); }
+.diff-line.k-meta { background: var(--accent-soft); color: var(--accent-fg); font-size: var(--text-2xs); }
+.diff-line.k-meta code { padding: 5px 12px; }
+
+.split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.split-cell {
+  min-height: 20px; display: grid; grid-template-columns: 46px minmax(0, 1fr);
+  font-family: var(--font-mono); font-size: var(--mono-size); line-height: 20px;
+  border-right: 1px solid var(--line);
+}
+.split-row .split-cell:last-child { border-right: none; }
+.split-cell code { padding: 0 12px; white-space: pre; color: var(--fg); }
+.split-cell.k-add { background: var(--diff-add-bg); }
+.split-cell.k-add .diff-num { background: var(--diff-add-mark); color: var(--fg-3); }
+.split-cell.k-delete { background: var(--diff-del-bg); }
+.split-cell.k-delete .diff-num { background: var(--diff-del-mark); color: var(--fg-3); }
+.split-cell.k-meta { background: var(--accent-soft); color: var(--accent-fg); font-size: var(--text-2xs); }
+
+/* A changed word inside a single-line edit (wordChanges): the side's mark colour, no layout shift. */
+.diff-word { padding: 0; border-radius: 2px; color: inherit; }
+.k-add .diff-word { background: var(--diff-add-mark); }
+.k-delete .diff-word { background: var(--diff-del-mark); }
+/* A line number that starts a review note (INN-04): the number itself, a ring on hover and focus. */
+.diff-num-btn {
+  display: inline; padding: 0; border: none; border-radius: var(--r-xs); background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.diff-num-btn:hover { color: var(--accent-fg); text-decoration: underline; }
+.diff-num-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.diff-prefix { display: inline-block; width: 10px; color: var(--fg-3); user-select: none; }
+
+.review-diff-more {
+  position: sticky; left: 0; bottom: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface-content-solid); flex: none;
+}
+.review-diff-progress { color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs); }
+
+/* Instruction to the agent + commit footer. */
+.review-feedback { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding: 9px 16px; border-top: 1px solid var(--line); flex: none; }
+.review-feedback-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--text-2xs); }
+.review-feedback textarea {
+  min-width: 0; resize: vertical; max-height: 140px; padding: 7px 9px;
+  border: none; border-radius: var(--r-inset); box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--surface-control); outline: 0; color: var(--fg);
+  font-size: var(--text-xs); line-height: 1.5;
+}
+.review-feedback textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+.review-footer { display: flex; gap: 7px; align-items: center; padding: 9px 16px; border-top: 1px solid var(--line); flex: none; }
+.review-footer input {
+  min-width: 0; flex: 1; height: var(--ctl-field); padding: 0 9px;
+  border: none; border-radius: var(--r-inset); box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--surface-control); outline: 0; color: var(--fg); font-size: var(--text-xs);
+}
+.review-footer input:focus { box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+.is-compact .review-feedback, .is-compact .review-footer { padding: 8px 10px; }
+.is-compact .review-feedback { grid-template-columns: 1fr; }
+.is-compact .review-footer { flex-wrap: wrap; }
+.is-compact .review-footer input { flex-basis: 100%; }
+
+.runtime-identity .runtime-path { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.is-compact .runtime-identity .runtime-path { max-width: 180px; }

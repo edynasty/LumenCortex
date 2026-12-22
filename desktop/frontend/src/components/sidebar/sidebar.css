@@ -1,0 +1,52 @@
+/* Threads sidebar additions to the shell's sidebar rules (app-shell/shell.css). */
+/* A row is a block, so every row spans the list whatever its title's length and the selection fills it;
+   the wrapper positions the row's "…" button. */
+.thread-row-wrap { position: relative; display: block; }
+.thread-row-wrap .thread-row { width: 100%; }
+/* The row menu appears on hover/focus and replaces the time, so the title never loses width. */
+.thread-row-menu { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--surface-content-solid); box-shadow: var(--shadow-control); }
+.thread-row-wrap:hover .thread-row-menu,
+.thread-row-wrap:focus-within .thread-row-menu,
+.thread-row-wrap.is-menu-open .thread-row-menu { opacity: 1; }
+.thread-row-wrap:hover .thread-row-time,
+.thread-row-wrap:focus-within .thread-row-time,
+.thread-row-wrap.is-menu-open .thread-row-time { visibility: hidden; }
+/* The menu's subject keeps the hover tint (the focus is in the menu); a selected row keeps its own. */
+.thread-row-wrap.is-menu-open .thread-row:not(.is-selected) { background: var(--state-hover); }
+.group-attention .section-label { color: var(--warn); }
+
+/* — Project switcher menu: portaled to the body (ProjectMenu), so the sidebar cannot clip it.
+     Width follows content (never the trigger); names wrap, paths middle-ellipsize with the
+     full text in the item's hover tooltip. — */
+.project-menu-popover {
+  position: fixed; z-index: var(--z-popover); display: flex; flex-direction: column; gap: 1px;
+  width: max-content; min-width: 280px; max-width: min(480px, calc(100vw - 16px));
+  max-height: min(440px, calc(100vh - 16px)); overflow-y: auto;
+  padding: 6px; background: var(--surface-float); border-radius: var(--r-float); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
+  animation: pop-in var(--dur-base) var(--ease-out);
+}
+.project-menu-row { display: flex; align-items: stretch; gap: 2px; flex: none; }
+.project-menu-row .menu-item { flex: 1; min-width: 0; }
+.project-menu-popover .project-menu-row .menu-item-body .project-menu-name {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+}
+.project-menu-action {
+  flex: none; display: grid; place-items: center; width: 30px; min-height: 30px; margin: 1px 0;
+  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-3);
+}
+.project-menu-action:hover, .project-menu-action:focus-visible { background: var(--state-hover); color: var(--fg); }
+.project-menu-action.is-copied { color: var(--accent-fg); }
+/* Remove (×) shows on the row's hover or keyboard focus, like IntelliJ's recent list; a missing
+   entry keeps it visible, since removing it is the only thing left to do. Only :focus-visible
+   counts: after a mouse removal the menu moves focus to the row that takes the removed row's
+   place, and a plain :focus-within there would leave that row's × showing with no hover. */
+.project-menu-remove { opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.project-menu-row:hover .project-menu-remove, .project-menu-row:has(:focus-visible) .project-menu-remove,
+.project-menu-row.is-missing .project-menu-remove { opacity: 1; }
+/* A recent entry whose folder is gone: greyed and inert; the path stays readable for reference. */
+.project-menu-row.is-missing .menu-item { color: var(--fg-4); cursor: default; }
+.project-menu-row.is-missing .menu-item:hover { background: transparent; }
+.project-menu-row.is-missing .menu-item svg, .project-menu-row.is-missing .project-menu-name { color: var(--fg-4); }
+.project-menu-missing { color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .project-menu-remove { transition: none; } }

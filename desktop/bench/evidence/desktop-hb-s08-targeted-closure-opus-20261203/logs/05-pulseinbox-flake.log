@@ -1,0 +1,13 @@
+# 2026-12-03T08:48:44Z PulseInbox.test.tsx (not touched by this change) repeated 5x on unmodified 975a1a51 frontend/src (review worktree wt/desktop-2.0-hb-s08-opus-round5, src identical to 975a1a51) and on candidate 3170af81d405e6759393d28a1433185f511e779c
+## desktop-2.0-hb-s08-opus-round5 src diff vs 975a1a51: 
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+## desktop-2.0-hb-s08-targeted-closure-opus src diff vs 975a1a51: 
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)
+      Tests  11 passed (11)

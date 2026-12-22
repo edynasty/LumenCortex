@@ -1,0 +1,28 @@
+{
+  "menus": [
+    {
+      "id": "file",
+      "labels": { "zh-CN": "文件", "en": "File" },
+      "items": [
+        { "id": "new-thread", "command": "session.new", "accelerator": "mod+n", "labels": { "zh-CN": "新建对话", "en": "New Thread" } },
+        { "id": "new-tab", "command": "workbench.tab.new", "accelerator": "mod+t", "labels": { "zh-CN": "新建标签页", "en": "New Tab" } },
+        { "id": "close-tab", "command": "workbench.tab.close", "accelerator": "mod+w", "labels": { "zh-CN": "关闭标签页", "en": "Close Tab" }, "separatorBefore": true },
+        { "id": "reopen-tab", "command": "workbench.tab.reopenClosed", "accelerator": "shift+mod+t", "labels": { "zh-CN": "重新打开已关闭的标签页", "en": "Reopen Closed Tab" } },
+        { "id": "settings", "command": "app.settings", "accelerator": "mod+,", "labels": { "zh-CN": "设置…", "en": "Settings…" }, "separatorBefore": true }
+      ]
+    },
+    {
+      "id": "view",
+      "labels": { "zh-CN": "视图", "en": "View" },
+      "items": [
+        { "id": "mode-agents", "command": "workbench.mode.agents", "accelerator": "ctrl+cmd+1", "labels": { "zh-CN": "Agents 视图", "en": "Agents View" } },
+        { "id": "mode-ide", "command": "workbench.mode.ide", "accelerator": "ctrl+cmd+2", "labels": { "zh-CN": "IDE 视图", "en": "IDE View" } },
+        { "id": "palette", "command": "workbench.palette.commands", "accelerator": "mod+k", "labels": { "zh-CN": "命令面板", "en": "Command Palette" }, "separatorBefore": true },
+        { "id": "quick-open", "command": "ide.quickOpen", "accelerator": "mod+p", "labels": { "zh-CN": "转到文件…", "en": "Go to File…" } },
+        { "id": "toggle-sidebar", "command": "workbench.view.toggleSidebar", "accelerator": "mod+b", "labels": { "zh-CN": "切换侧栏", "en": "Toggle Sidebar" }, "separatorBefore": true },
+        { "id": "toggle-panel", "command": "workbench.view.togglePanel", "accelerator": "mod+j", "labels": { "zh-CN": "切换面板", "en": "Toggle Panel" } },
+        { "id": "reset-layout", "command": "workbench.view.resetLayout", "accelerator": null, "labels": { "zh-CN": "重置布局", "en": "Reset Layout" }, "separatorBefore": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,324 @@
+/*
+ * Conversation (Lumen Glass): transcript ledger, message rows, work groups, decision blocks,
+ * progress, history paging and the composer dock. Ported from the approved Demo thread /
+ * work-group / composer styles; every value comes from tokens.css.
+ */
+
+/* —— Core layout —— */
+.thread-view { display: flex; flex-direction: column; flex: 1; min-height: 0; position: relative; }
+.ledger-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.ledger { max-width: var(--reading-w); margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 18px; }
+
+/* The composer dock fades the ledger out with the pane's own surface colour (not the window
+   colour), so there is no dark band between the scroller and the glass. */
+.composer-dock {
+  flex: none; position: relative; padding: 0 24px 16px;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--surface-content-solid) 72%, transparent) 28px);
+}
+.composer-dock .composer { max-width: calc(var(--reading-w) - 48px); margin: 0 auto; }
+
+/* —— Thread header —— */
+.task-intro { padding: 8px 0 4px; }
+.task-intro h1 {
+  color: var(--fg); font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
+}
+.task-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px; color: var(--fg-3); font-size: var(--text-xs); }
+.task-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The thread's status: the phase's glyph and word in their DESIGN §2 tones (PhaseMark, PHASE_HINT) on a
+   neutral chip, so it reads the same as the sidebar row and the All Sessions list beside it. */
+.status-pill {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 2px 8px 2px 6px; border: none; border-radius: var(--r-pill);
+  background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
+}
+
+/* —— Messages —— */
+.msg-user, .msg-assistant { display: flex; flex-direction: column; gap: 12px; animation: rise-in var(--dur-base) var(--ease-out); }
+/* History drawn again (a tab switched back to) stays still; only arrivals rise in (ThreadWorkspace). */
+.msg-user.is-settled, .msg-assistant.is-settled, .work-group.is-settled { animation: none; }
+/* The user's turn: a quiet tinted bubble. No blur — it already sits on the pane's glass. */
+.msg-user-bubble {
+  position: relative; align-self: flex-end; max-width: min(580px, 88%); padding: 10px 36px 10px 14px;
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--fg);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-md); line-height: var(--leading-read);
+}
+.msg-assistant { color: var(--fg-2); position: relative; }
+.msg-system { color: var(--fg-3); font-size: var(--text-sm); }
+/* Copy affordance: quiet, present on hover and for keyboard focus. */
+.msg-actions { display: flex; min-height: 22px; margin-top: -6px; }
+.msg-actions:empty { display: none; }
+.msg-action {
+  display: inline-grid; place-items: center; width: var(--ctl-sm); height: var(--ctl-sm);
+  border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg-4);
+  opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.msg-user-bubble .msg-action { position: absolute; right: 4px; top: 4px; background: var(--surface-sunken); }
+/* ⌘L excerpts sent with a message: folded under their header, read as Markdown when open (CP-F02). */
+.msg-user-quotes { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--accent-line); white-space: normal; }
+.msg-user-quotes > summary {
+  display: inline-flex; align-items: center; gap: 5px; color: var(--fg-2); font-size: var(--text-xs); cursor: pointer; list-style: none;
+}
+.msg-user-quotes > summary::-webkit-details-marker { display: none; }
+.msg-user-quotes > summary::after { content: "▸"; color: var(--fg-3); font-size: 10px; }
+.msg-user-quotes[open] > summary::after { content: "▾"; }
+.msg-user-quotes-header { margin: 6px 0; color: var(--fg-3); font-size: var(--text-2xs); }
+.msg-user-quotes .thread-markdown { font-size: var(--text-xs); }
+.msg-assistant:hover .msg-action, .msg-user:hover .msg-action, .msg-action:focus-visible { opacity: 1; }
+.msg-action:hover { background: var(--state-hover); color: var(--fg); }
+/* The user's turn: actions under the bubble, right-aligned like it. */
+.msg-user > .msg-actions { align-self: flex-end; }
+/* "Remember": the note editor opens under the message it was made from. */
+.remember-edit { align-self: stretch; max-width: min(640px, 100%); margin-top: -4px; }
+.msg-user > .remember-edit { align-self: flex-end; width: min(580px, 88%); }
+.notice-line { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-xs); color: var(--fg-3); line-height: 1.55; }
+.notice-line > svg { margin-top: 2px; flex: none; }
+.notice-line.tone-warn { color: var(--fg-2); }
+.notice-line.tone-warn > svg { color: var(--warn); }
+.notice-line-body { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.notice-line-body strong { color: var(--fg-2); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.notice-line-body p { overflow-wrap: anywhere; }
+
+/* —— Blocks: decisions that need the reader —— */
+/* One card material for every block; tone variants only change the edge and the tint. */
+.block {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+  border-radius: var(--r-card); background: var(--surface-card); box-shadow: var(--shadow-card);
+}
+.block-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.block-icon { align-self: center; flex: none; }
+.block-kicker { font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--fg-3); }
+.block-head h3 { font-family: var(--font-display); font-size: var(--text-md); font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.block-meta { color: var(--fg-3); font-size: var(--text-xs); display: inline-flex; align-items: center; gap: 6px; }
+.block-head .block-meta { margin-left: auto; }
+.block-body { font-size: var(--text-sm); color: var(--fg-2); line-height: 1.6; }
+.block-text { font-size: var(--text-sm); line-height: var(--leading-read); color: var(--fg-2); overflow-wrap: anywhere; }
+.block-code {
+  margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--surface-code);
+  font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.55;
+  white-space: pre-wrap; color: var(--fg-2); overflow-wrap: anywhere;
+}
+.block-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.block-resolution { display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--text-xs); }
+
+.gate-block { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.gate-block .block-icon, .gate-block .block-kicker { color: var(--warn); }
+.failure-block { background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); }
+.failure-block .block-icon, .failure-block .block-kicker { color: var(--bad); }
+.result-block .block-icon { color: var(--ok); }
+.result-block:not(.is-settled) .block-icon { color: var(--fg-3); }
+
+/* —— Work groups (tool narration) —— */
+.work-group { display: flex; flex-direction: column; gap: 2px; animation: rise-in var(--dur-base) var(--ease-out); }
+.work-head-row { display: flex; margin: 0 -10px; }
+.work-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 30px; padding: 0 10px;
+  border: none; border-radius: var(--r-md); background: transparent; text-align: left; font-size: var(--text-xs);
+  color: var(--fg-2); transition: background var(--dur-fast) var(--ease-standard);
+}
+.work-head:hover { background: var(--state-hover); }
+.work-head:active { background: var(--state-pressed); }
+.work-head-icon { flex: none; display: inline-flex; color: var(--fg-3); }
+.work-head-title { flex: none; font-weight: var(--weight-medium); color: var(--fg-2); }
+.work-group.is-live .work-head-title { color: var(--accent-fg); }
+.work-head-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); }
+
+.tool-list {
+  list-style: none; display: flex; flex-direction: column; margin: 2px 0 4px 6px; padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--line); animation: fade-in var(--dur-base) var(--ease-out);
+}
+.tool-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; padding: 3px 0; font-size: var(--text-xs); color: var(--fg-2); }
+.tool-icon { display: inline-flex; align-items: center; height: 22px; color: var(--fg-3); }
+.tool-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tool-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; }
+.tool-verb { flex: none; color: var(--fg-3); }
+.tool-target { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-2xs); color: var(--fg); }
+.tool-target .path { font-size: var(--text-2xs); }
+code.tool-target { padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-code); }
+.tool-detail { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); }
+.tool-detail.is-bad { flex: none; color: var(--bad); }
+.tool-spacer { flex: 1 0 0; }
+.tool-output-toggle {
+  flex: none; height: 20px; padding: 0 7px; border: none; border-radius: var(--r-sm); background: transparent;
+  color: var(--fg-3); font-size: var(--text-2xs); transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.tool-output-toggle:hover, .tool-output-toggle[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }
+.tool-output {
+  max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: var(--r-md); background: var(--surface-code);
+  font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1.6; color: var(--fg-2);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.tool-row.is-error .tool-icon { color: var(--bad); }
+.tool-row.is-error .tool-target { color: var(--fg-3); text-decoration: line-through; text-decoration-color: var(--fg-4); }
+
+/* —— Thread progress —— */
+.thread-progress { display: grid; gap: 6px; padding: 9px 12px; border-radius: var(--r-card); background: var(--surface-card); box-shadow: var(--shadow-card); }
+.thread-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.thread-progress-head > span, .thread-progress-state, .thread-progress-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.thread-progress-head strong { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--fg-2); }
+.thread-progress-state { color: var(--accent-fg); font-size: var(--text-2xs); }
+.thread-progress.waiting .thread-progress-state { color: var(--warn); }
+.thread-progress-action { overflow: hidden; color: var(--fg-2); font-size: var(--text-sm); font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; }
+.thread-progress-agents {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; margin: 0 -4px;
+  border: none; border-radius: var(--r-sm); background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.thread-progress-agents:hover, .thread-progress-agents[aria-expanded="true"] { background: var(--state-hover); color: var(--fg-2); }
+.thread-progress-agents:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.thread-agents-menu { width: 280px; max-height: 320px; overflow: auto; }
+.thread-progress-meta { display: flex; flex-wrap: wrap; gap: 7px; color: var(--fg-3); font-size: var(--text-2xs); }
+
+/* —— History paging —— */
+.thread-history-controls { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 2px 0; color: var(--fg-3); font-size: var(--text-2xs); }
+.thread-history-controls > div { display: flex; align-items: center; gap: 5px; }
+
+/* Interrupted retry row: a plain action on the ledger's edge. */
+.ledger-action { display: flex; justify-content: flex-end; }
+/* A child offers no Retry here: why, in place of the action (HB-D08). */
+.thread-outcome-hint { margin: 0; color: var(--fg-3); font-size: var(--text-2xs); }
+.composer-readonly-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
+
+/* Inline action (final-result copy): a quiet text button. */
+.thread-inline-action {
+  display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl-sm); padding: 0 6px;
+  border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg-3);
+  font-size: var(--text-2xs); cursor: pointer;
+}
+.thread-inline-action:hover { background: var(--state-hover); color: var(--fg); }
+
+/* The delivery tail (CP-F01, INN-06): one line under a final reply already on screen, never a second copy. */
+.delivery-tail {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-height: 32px; padding: 2px 4px 2px 8px;
+  border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-3); font-size: var(--text-2xs);
+}
+.delivery-tail.is-inline { padding: 0; box-shadow: none; min-height: 0; }
+.delivery-tail-state { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--fg-2); font-weight: var(--weight-medium, 500); }
+.delivery-tail-state > svg { color: var(--fg-3); }
+.delivery-tail.is-settled .delivery-tail-state > svg { color: var(--ok); }
+.outcome-checks { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; }
+.outcome-checks.is-ok > svg { color: var(--ok); }
+.outcome-checks.is-open > svg { color: var(--warn); }
+
+/* —— Markdown —— */
+.thread-markdown { color: var(--fg-2); font-size: var(--text-md); line-height: var(--leading-read); overflow-wrap: anywhere; }
+.thread-markdown > :first-child { margin-top: 0; }
+.thread-markdown > :last-child { margin-bottom: 0; }
+.thread-markdown p { margin: 0 0 10px; }
+.thread-markdown h1, .thread-markdown h2, .thread-markdown h3, .thread-markdown h4 { margin: 16px 0 7px; color: var(--fg); line-height: 1.35; }
+.thread-markdown h1 { font-size: var(--text-lg); }
+.thread-markdown h2 { font-size: var(--text-md); }
+.thread-markdown h3, .thread-markdown h4 { font-size: var(--text-sm); }
+.thread-markdown ul, .thread-markdown ol { margin: 6px 0 12px; padding-left: 22px; }
+.thread-markdown li { margin: 3px 0; }
+.thread-markdown li > ul, .thread-markdown li > ol { margin: 3px 0 4px; }
+.thread-markdown li > p { margin: 0 0 6px; }
+.thread-markdown li.is-task { list-style: none; margin-left: -18px; }
+.thread-markdown li.is-task > input { margin: 0 6px 0 0; vertical-align: -2px; }
+.thread-markdown blockquote { margin: 6px 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); color: var(--fg-3); }
+.thread-markdown blockquote > :last-child { margin-bottom: 0; }
+.thread-markdown hr { margin: 14px 0; border: none; border-top: 1px solid var(--line); }
+.thread-markdown em { font-style: italic; }
+.thread-markdown del { color: var(--fg-3); }
+.thread-link { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.thread-link:hover { text-decoration-color: currentColor; }
+.thread-image-alt { color: var(--fg-3); font-style: italic; }
+.thread-raw-html { font-family: var(--font-mono); font-size: var(--mono-size); color: var(--fg-3); white-space: pre-wrap; }
+/* A GFM table scrolls sideways inside the column instead of squeezing its cells (CP-F02). */
+.thread-table-scroll { max-width: 100%; margin: 6px 0 12px; overflow-x: auto; border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); }
+.thread-table-scroll table { border-collapse: collapse; min-width: 100%; font-size: var(--text-xs); line-height: 1.45; }
+.thread-table-scroll th, .thread-table-scroll td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; white-space: nowrap; }
+.thread-table-scroll td { white-space: normal; min-width: 80px; max-width: 360px; }
+.thread-table-scroll th { color: var(--fg); font-weight: var(--weight-semibold); background: var(--surface-sunken); }
+.thread-table-scroll tbody tr:last-child td { border-bottom: none; }
+.msg-system .thread-markdown { color: var(--fg-3); }
+
+.thread-inline-code {
+  padding: 1px 4px; border: none; border-radius: var(--r-xs); background: var(--surface-code);
+  color: var(--fg); font-family: var(--font-mono); font-size: var(--text-xs);
+}
+
+.thread-code-block { overflow: hidden; margin: 11px 0; border-radius: var(--r-lg); background: var(--surface-code); box-shadow: inset 0 0 0 0.5px var(--line); }
+.thread-code-head {
+  min-height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--line); color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs);
+}
+/* Copy says what it does and, for a moment, that it did (CP-F11). */
+.thread-code-head button {
+  min-height: var(--ctl-icon); display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0; border-radius: var(--r-inset);
+  background: transparent; color: var(--fg-3); font: inherit; font-family: var(--font-ui); cursor: pointer;
+}
+.thread-code-head button:hover { background: var(--state-hover); color: var(--fg); }
+/* No height cap (CP-F11): a long block folds to its first lines instead of trapping the wheel. */
+.thread-code-block pre { overflow-x: auto; margin: 0; padding: 11px 12px 11px 0; white-space: pre; }
+.thread-code-block code { color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.65; }
+.thread-code-line { display: block; min-height: 1.65em; }
+/* Line numbers: a gutter the selection skips, as wide as the last number. */
+.thread-code-line::before {
+  content: attr(data-line); display: inline-block; width: var(--gutter, 2ch); margin-right: 12px; padding: 0 0 0 12px;
+  box-sizing: content-box; color: var(--fg-3); text-align: right; user-select: none; font-variant-numeric: tabular-nums;
+}
+.thread-code-block.is-folded pre { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.thread-code-fold {
+  display: block; width: 100%; min-height: 28px; padding: 0 12px; border: 0; border-top: 1px solid var(--line);
+  background: transparent; color: var(--fg-3); font: inherit; font-size: var(--text-2xs); text-align: left; cursor: pointer;
+}
+.thread-code-fold:hover { background: var(--state-hover); color: var(--fg); }
+
+/* Shiki tokens (lib/highlight.ts): VS Code's Dark+ by default, Light+ under the light theme. */
+.hl.has-color { color: var(--hl-dark, inherit); }
+:root[data-theme="light"] .hl.has-color { color: var(--hl-light, inherit); }
+.hl.is-italic { font-style: italic; }
+.hl.is-bold { font-weight: var(--weight-semibold); }
+
+/* —— Responsive —— */
+@media (max-width: 820px) {
+  .ledger { padding: 18px 14px 40px; gap: 14px; }
+  .composer-dock { padding: 0 12px 12px; }
+  .msg-actions { margin-top: 0; }
+}
+@media (max-width: 560px) {
+  .ledger { padding: 14px 10px 32px; }
+  .composer-dock { padding: 0 8px 10px; }
+  .task-intro h1 { font-size: var(--text-lg); }
+  /* No hover on a narrow (often touch) window: the actions stay, quiet, instead of vanishing (CP-F11). */
+  .msg-assistant .msg-action { opacity: 0.7; }
+}
+
+/* —— Status signals (ThreadSignals, DT-02a) ——
+   The thread view is a size container: narrower columns drop the usage chip and a quiet context
+   whisper, then the checks chip; a warning whisper, the status word and the attention line's button stay. */
+.thread-view { container: thread / inline-size; }
+.signal-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 1px 7px; border: none; border-radius: var(--r-pill);
+  background: var(--surface-sunken); color: var(--fg-3); font: inherit; font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+button.signal-chip { cursor: pointer; }
+button.signal-chip:hover { background: var(--state-hover); color: var(--fg-2); }
+button.signal-chip:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.signal-chip.is-ok { color: var(--ok); }
+.signal-chip.is-context.is-warn { color: var(--warn); }
+.thread-attention {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  padding: 6px 8px 6px 10px; border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-xs);
+}
+.thread-attention > svg { flex: none; }
+.thread-attention-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-attention.is-gate { background: var(--warn-soft); }
+.thread-attention.is-gate > svg { color: var(--warn); }
+.thread-attention.is-failed, .thread-attention.is-interrupted { background: var(--bad-soft); }
+.thread-attention.is-failed > svg, .thread-attention.is-interrupted > svg { color: var(--bad); }
+.thread-attention.is-unknown { color: var(--fg-3); }
+.thread-progress-now { color: var(--fg-2); font-family: var(--font-mono); }
+.thread-actions { display: contents; }
+@container thread (max-width: 679px) {
+  .signal-chip.is-usage, .signal-chip.is-context.is-quiet { display: none; }
+}
+@container thread (max-width: 479px) {
+  .signal-chip.is-checks { display: none; }
+}
+
+/* The IDE Agent panel is a narrow column: its reading size stays one step smaller (DESIGN_SYSTEM §7). */
+.agent-panel-conversation .thread-markdown { font-size: var(--text-sm); }

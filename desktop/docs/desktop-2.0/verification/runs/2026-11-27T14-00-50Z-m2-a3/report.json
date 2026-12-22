@@ -1,0 +1,346 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a3",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z",
+  "startedAt": "2026-11-27T14:00:50.696Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-gated-session",
+      "ok": true,
+      "durationMs": 205,
+      "value": {
+        "startedStatus": "running",
+        "status": "waiting_gate",
+        "summary": {
+          "id": "probe-gate",
+          "title": "Probe migration",
+          "currentAction": "apply",
+          "currentTitle": "Apply migration",
+          "terminal": true,
+          "status": "waiting_gate",
+          "allowedTools": null,
+          "canFinish": false,
+          "pendingGates": [
+            {
+              "id": "apply-0007",
+              "type": "human",
+              "title": "Apply migration 0007_session_tags",
+              "description": ""
+            }
+          ],
+          "facts": {
+            "ready": true
+          }
+        },
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-board-gate",
+      "ok": true,
+      "durationMs": 303,
+      "value": {
+        "column": "is-attention",
+        "phase": "gate",
+        "title": "Echo apply the session tags migration",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7625 /tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/03-board-gate.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/03-board-gate.web.png",
+        "bytes": 1689701
+      }
+    },
+    {
+      "id": "04-ide-badge",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "count": "1",
+        "label": "Agents，1 项待处理：1 个待审批。打开收件箱",
+        "expanded": "false",
+        "inGroup": false,
+        "covers": true,
+        "topAtCentre": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 1186.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 207,
+            "y": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7625 /tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/04-ide-badge.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/04-ide-badge.web.png",
+        "bytes": 1809277
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1186.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1530.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 207,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 551,
+            "y": 83
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-inbox-open",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1186.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1530.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 207,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 551,
+            "y": 83
+          },
+          "ok": true
+        },
+        "rows": [
+          "Echo apply the session tags migration · 等待确认 · Apply migration 0007_session_tags"
+        ],
+        "button": "确认并继续：Apply migration 0007_session_tags",
+        "expanded": "true",
+        "ide": "true",
+        "below": 6,
+        "inside": true,
+        "status": "waiting_gate",
+        "native": [
+          {
+            "action": "click",
+            "x": 204,
+            "y": 54
+          },
+          {
+            "action": "click",
+            "x": 519,
+            "y": 100
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7625 /tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/05-inbox-open.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/05-inbox-open.web.png",
+        "bytes": 1767914
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 204,
+            "y": 54
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 548,
+            "y": 117
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 519,
+            "y": 100
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 863,
+            "y": 163
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-approved",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 204,
+            "y": 54
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 548,
+            "y": 117
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 519,
+            "y": 100
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 863,
+            "y": 163
+          },
+          "ok": true
+        },
+        "events": [
+          "6255 pointerdown button.btn.btn-secondary.btn-sm d1",
+          "6255 mousedown button.btn.btn-secondary.btn-sm d1",
+          "6256 focusout button.brief-row d0",
+          "6320 pointerup button.btn.btn-secondary.btn-sm d1",
+          "6320 mouseup button.btn.btn-secondary.btn-sm d1",
+          "6320 click button.btn.btn-secondary.btn-sm d1",
+          "6323 focusin button.brief-row d0",
+          "6336 focusin button.pulse-inbox-all d0"
+        ],
+        "status": "completed",
+        "empty": "没有需要你处理的事项",
+        "focus": "pulse-inbox-all",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7625 /tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/06-inbox-approved.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/06-inbox-approved.web.png",
+        "bytes": 1749724
+      }
+    },
+    {
+      "id": "07-agents-agree",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "board": {
+          "column": "is-completed",
+          "phase": "completed"
+        },
+        "sidebarAttention": 0,
+        "homeNeedsYou": false,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l7625 /tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/07-agents-after.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/artifacts/07-agents-after.web.png",
+        "bytes": 1748729
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T14:00:56.589Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T14-00-50-693Z/project2",
+  "fakeModelPort": 54014,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "4482b498a6695a6286452ef8c4f0798ffe74ce61-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T13:55:32Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 33457,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T14:01:04.367Z"
+}

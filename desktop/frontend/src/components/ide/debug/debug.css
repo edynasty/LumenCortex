@@ -1,0 +1,261 @@
+/*
+ * Run and Debug (module-4-debug DESIGN §3). The IDE side bar's furniture (ide.css): the uppercase view
+ * head, 24px rows at --r-sm, hairlines between parts rather than boxes. A session's state is a dot plus
+ * a word, never a tone alone; values and paths are monospace. Notes that explain why the view cannot
+ * debug yet are text first, one action under them.
+ */
+
+.rd-view { min-height: 0; }
+.rd-body { flex: 1; min-height: 0; overflow: auto; padding: 0 0 12px; scrollbar-gutter: stable; display: flex; flex-direction: column; }
+
+/* —— Why there is nothing to debug yet (§3.14), and the grant card (§3.3) —— */
+.rd-note, .rd-grant {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2);
+  margin: var(--sp-2) 4px; padding: var(--sp-3) var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line);
+}
+.rd-note h3, .rd-grant h3 { color: var(--fg); font-size: var(--text-sm); font-weight: var(--weight-semibold); line-height: 1.4; overflow-wrap: anywhere; }
+.rd-note p, .rd-grant p { color: var(--fg-3); font-size: var(--text-xs); line-height: 1.55; overflow-wrap: anywhere; }
+.rd-note-glyph, .rd-grant-glyph { color: var(--fg-4); }
+.rd-note.is-error { box-shadow: inset 0 0 0 1px var(--bad-soft); }
+.rd-note.is-error .rd-note-glyph { color: var(--bad); }
+.rd-grant-glyph { color: var(--accent-fg); }
+.rd-note > .btn, .rd-grant > .btn { margin-top: var(--sp-1); }
+
+.rd-check { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--fg-2); font-size: var(--text-xs); line-height: 1.45; cursor: default; }
+.rd-check input { flex: none; width: auto; margin: 2px 0 0; }
+.rd-permissions { display: flex; flex-direction: column; gap: var(--sp-2); padding: 4px 8px 8px 22px; }
+
+/* —— The host conversation line and the small print —— */
+.rd-host { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0 8px 6px; color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-host-link, .rd-inline-link {
+  min-width: 0; padding: 0; border: 0; background: none; color: var(--accent-fg); font: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.rd-host-link:hover, .rd-inline-link:hover { text-decoration: underline; }
+.rd-host-link:focus-visible, .rd-inline-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); border-radius: var(--r-xs); }
+.rd-inline-link { white-space: normal; }
+.rd-hint { padding: 2px 8px; color: var(--fg-3); font-size: var(--text-2xs); line-height: 1.5; overflow-wrap: anywhere; }
+.rd-hint.is-warning { color: var(--warn); }
+.rd-hint.is-error { color: var(--bad); }
+.rd-empty { padding: 4px 8px 4px 22px; color: var(--fg-3); font-size: var(--text-xs); line-height: 1.5; }
+.rd-empty.is-error { color: var(--bad); }
+
+.rd-callout {
+  display: flex; align-items: flex-start; gap: 6px; margin: 2px 4px 6px; padding: 6px 8px;
+  border-radius: var(--r-sm); font-size: var(--text-xs); line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere;
+}
+.rd-callout > svg { flex: none; margin-top: 2px; }
+.rd-callout > span { flex: 1; min-width: 0; }
+.rd-callout.is-info { background: var(--accent-soft); }
+.rd-callout.is-warning { background: var(--warn-soft); }
+.rd-callout.is-warning > svg { color: var(--warn); }
+.rd-callout.is-error { background: var(--bad-soft); }
+.rd-callout.is-error > svg { color: var(--bad); }
+.rd-callout-close { flex: none; margin: -3px -4px -3px 0; }
+
+/* —— Collapsible parts: VS Code's section head —— */
+.rd-section { display: flex; flex-direction: column; min-width: 0; border-top: 1px solid var(--line); }
+.rd-section-head { display: flex; align-items: center; gap: 2px; height: 26px; flex: none; }
+.rd-section-toggle {
+  display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 100%; padding: 0 6px 0 4px;
+  border: 0; background: none; color: var(--fg-2); cursor: default;
+  font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: 0.04em; text-transform: uppercase;
+}
+.rd-section-toggle > span:not(.ide-count) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-section-toggle:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--focus-ring); border-radius: var(--r-sm); }
+.rd-section-chevron { flex: none; color: var(--fg-4); }
+.rd-section-actions { display: flex; align-items: center; gap: 2px; flex: none; padding-right: 2px; }
+.rd-section-body { padding-bottom: 6px; }
+
+/* —— Launch form (§3.4): single column; the side bar is narrow —— */
+.rd-launch { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2); padding: 2px 8px 4px 22px; }
+.rd-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rd-label { color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-input { width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); }
+.rd-field .rd-hint { padding: 0; }
+.rd-launch > .btn { align-self: flex-start; }
+
+/* —— Session status and controls (§3.5, §3.7, §3.8) —— */
+.rd-session { display: flex; flex-direction: column; gap: 4px; padding: 0 4px 6px; }
+.rd-sessions { display: flex; flex-direction: column; gap: 1px; padding-bottom: 2px; }
+.rd-session-row {
+  display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--fg-2); font-size: var(--text-xs); text-align: left; cursor: default;
+}
+.rd-session-row:hover { background: var(--state-hover); }
+.rd-session-row.is-active { background: var(--state-selected); color: var(--fg); }
+.rd-session-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.rd-session-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.rd-session-state { flex: none; color: var(--fg-3); font-size: var(--text-2xs); }
+
+.rd-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-4); }
+.rd-dot.is-stopped { background: var(--warn); }
+.rd-dot.is-running { background: var(--ok); }
+.rd-dot.is-starting { background: var(--accent); }
+.rd-dot.is-broken { background: var(--bad); }
+
+/* The state word never truncates; on a narrow side bar the owner moves to its own line. */
+.rd-status { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; padding: 2px 6px; font-size: var(--text-xs); }
+.rd-status-text { color: var(--fg); font-weight: var(--weight-medium); }
+.rd-owner { margin-left: auto; color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-meta { padding: 0 6px; color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+
+.rd-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 2px 2px 0; }
+.rd-controls-gap { flex: 1; min-width: 8px; }
+.rd-controls .rd-stop:not(:disabled) { color: var(--bad); }
+.rd-dialog-note { color: var(--fg-3); font-size: var(--text-xs); line-height: 1.5; }
+
+/* —— Call stack and variables (§3.6): greyed and inert while the program runs —— */
+.rd-stack, .rd-vars { display: flex; flex-direction: column; min-width: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.rd-stack.is-frozen .rd-frames, .rd-vars.is-frozen > div { opacity: .55; }
+.rd-thread { display: flex; flex-direction: column; }
+.rd-thread-head, .rd-scope, .rd-var, .rd-frame, .rd-more {
+  display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px 0 4px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--fg-2); font-size: var(--text-xs); text-align: left; white-space: nowrap; cursor: default;
+}
+.rd-thread-head:hover:not(:disabled), .rd-scope:hover:not(:disabled), .rd-var:hover:not([aria-disabled=true]), .rd-frame:hover:not(:disabled), .rd-more:hover:not(:disabled) { background: var(--state-hover); }
+.rd-thread-head:focus-visible, .rd-scope:focus-visible, .rd-var:focus-visible, .rd-frame:focus-visible, .rd-more:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.rd-thread-head:disabled, .rd-scope:disabled, .rd-var[aria-disabled=true], .rd-more:disabled { color: var(--fg-3); }
+.rd-thread-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rd-thread-tag { flex: none; padding: 0 5px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-size: var(--text-3xs); line-height: 15px; }
+.rd-frames { list-style: none; margin: 0; padding: 0; }
+.rd-frame { width: 100%; padding-left: 22px; }
+.rd-frame.is-outside { color: var(--fg-4); }
+.rd-frame.is-selected { background: var(--state-selected); color: var(--fg); }
+/* The function name gives way first: a frame's file:line is what the person reads to know where it is. */
+.rd-frame-name { flex: 1 1 auto; min-width: 24px; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
+.rd-frame-where { flex: 0 0 auto; max-width: 65%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--fg-3); font-size: var(--text-2xs); text-align: right; }
+.rd-more { padding-left: 22px; color: var(--accent-fg); }
+
+.rd-scope { width: 100%; font-weight: var(--weight-medium); }
+.rd-var { width: 100%; font-family: var(--font-mono); font-size: var(--text-2xs); }
+.rd-var-pad { flex: none; width: 12px; }
+.rd-var-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: var(--accent-fg); }
+.rd-var-name::after { content: ":"; color: var(--fg-3); }
+.rd-var-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+
+/* —— Breakpoints (§3.9): grouped by file; the dot means what the gutter's does —— */
+.rd-filters { display: flex; flex-direction: column; gap: 4px; padding: 2px 8px 8px 22px; }
+.rd-filter-id { font-family: var(--font-mono); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.rd-bp-file { display: flex; flex-direction: column; min-width: 0; }
+.rd-bp-file-head { display: flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px 0 8px; font-size: var(--text-xs); }
+.rd-bp-file-glyph { flex: none; color: var(--fg-4); }
+.rd-bp-file-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: var(--weight-medium); }
+.rd-bp-file-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-4); font-size: var(--text-2xs); }
+.rd-bp-file .rd-hint { padding-left: 25px; }
+.rd-bps { list-style: none; margin: 0; padding: 0; }
+.rd-bp { display: flex; align-items: center; gap: 6px; min-width: 0; height: 24px; padding: 0 2px 0 22px; border-radius: var(--r-sm); font-size: var(--text-xs); }
+.rd-bp:hover, .rd-bp:focus-within { background: var(--state-hover); }
+.rd-bp-toggle { flex: none; width: auto; margin: 0; }
+.rd-bp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+.rd-bp-dot.is-unverified { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+.rd-bp-dot.is-disabled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-4); }
+.rd-bp-where {
+  flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--fg-2); text-align: left; cursor: default;
+  font-family: var(--font-mono); font-size: var(--text-2xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rd-bp-where:hover { color: var(--fg); text-decoration: underline; }
+.rd-bp-where:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); border-radius: var(--r-xs); }
+.rd-bp.is-disabled .rd-bp-where { color: var(--fg-3); }
+.rd-bp-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-bp.is-unverified .rd-bp-note { color: var(--warn); }
+/* Remove shows on the row the pointer or the keyboard is on, as VS Code's row actions do. */
+.rd-bp-remove { flex: none; margin-left: auto; opacity: 0; }
+.rd-bp:hover .rd-bp-remove, .rd-bp:focus-within .rd-bp-remove { opacity: 1; }
+
+/* —— Agents held at a boundary (§3.13): who on the first line, where and why on the second. The
+   glyph says "paused" with the words, not by colour alone. —— */
+.rd-agents { list-style: none; margin: 0; padding: 0; }
+.rd-agent {
+  display: flex; align-items: flex-start; gap: 7px; width: 100%; min-width: 0; padding: 4px 6px 4px 8px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--fg-2); text-align: left; font: inherit; cursor: default;
+}
+.rd-agent:hover { background: var(--state-hover); }
+.rd-agent:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.rd-agent-glyph { flex: none; margin-top: 2px; color: var(--warn); }
+.rd-agent-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rd-agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: var(--text-xs); }
+/* Text, so --fg-3: --fg-4 is non-text only and fails 4.5:1 (DESIGN_SYSTEM §3). The space before it is
+   in the markup, so the words are separated for a copy or a speech synthesiser too. */
+.rd-agent-in { color: var(--fg-3); font-size: var(--text-2xs); }
+.rd-agent-where { color: var(--fg-3); font-size: var(--text-2xs); overflow-wrap: anywhere; }
+
+/* —— The debug toolbar (§3.11): in the rightmost group's tab row, after the scrolling tabs, as tall
+   as a tab. It takes its room from the tabs (they scroll) and covers nothing. It fades in; it does
+   not slide, since the tabs beside it have already given way. —— */
+.rd-toolbar {
+  display: flex; align-items: center; flex: none; gap: 1px; height: var(--tab-h); margin-left: var(--sp-2); padding: 0 2px;
+  border-radius: var(--r-md); background: var(--surface-sunken);
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+.rd-toolbar-state { display: flex; align-items: center; gap: 6px; padding: 0 6px; color: var(--fg-2); font-size: var(--text-2xs); white-space: nowrap; }
+.rd-toolbar-sep { flex: none; width: 1px; height: 14px; margin: 0 2px; background: var(--line); }
+.rd-toolbar .rd-stop:not(:disabled) { color: var(--bad); }
+.rd-toolbar-note { padding: 0 4px; color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap; }
+/* The rightmost group has no editor: a row of the tab row's height holds the toolbar alone. */
+.ide-tabs.is-bare { justify-content: flex-end; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-stack, .rd-vars { transition: none; }
+  .rd-toolbar { animation: none; }
+}
+
+/* —— The Debug Console (§3.12): the IDE panel's second view. A record that reads like a terminal
+   (monospace, one line per event, the time in the gutter) over one input row; nothing moves when a
+   line arrives except the scroll, and only while the reader is at the end. —— */
+.dc-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.dc-head .segmented { flex: none; }
+.dc-session, .dc-session-select {
+  min-width: 0; max-width: 36ch; margin-left: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--fg-3); font-size: var(--text-2xs);
+}
+.dc-session-select {
+  height: 22px; padding: 0 6px; border: none; border-radius: var(--r-sm); background: transparent; font-family: inherit;
+}
+.dc-session-select:hover { background: var(--surface-control); color: var(--fg); }
+.dc-session-select:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.dc-note { padding: 8px var(--sp-4); }
+.dc-log {
+  flex: 1; min-height: 0; margin: 0; padding: 6px 0; overflow: auto; list-style: none;
+  background: var(--bg-window); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 18px;
+  overscroll-behavior: contain;
+}
+.dc-log:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.dc-line { display: flex; align-items: flex-start; gap: 6px; padding: 0 var(--sp-4) 0 10px; color: var(--fg-2); }
+.dc-line > svg { flex: none; margin-top: 3px; }
+.dc-time { flex: none; width: 8ch; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.dc-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dc-prompt { flex: none; color: var(--accent-fg); }
+/* The standing note sits in the record's own column, its icon where the time would be. */
+.dc-line.is-note { padding-bottom: 4px; color: var(--fg-3); }
+.dc-line.is-note > svg { margin-right: calc(9ch - 6px); }
+.dc-line.is-input { color: var(--fg); }
+.dc-line.is-value .dc-text { padding-left: calc(1ch + 6px); color: var(--fg); }
+.dc-line.is-refused { color: var(--warn); }
+.dc-line.is-error { color: var(--bad); }
+.dc-tag {
+  flex: none; padding: 0 5px; border-radius: var(--r-xs); background: var(--warn-soft); color: var(--warn);
+  font-family: var(--font-ui); font-size: var(--text-3xs); line-height: 16px;
+}
+.dc-blocked { margin: 0; padding: 4px var(--sp-4) 0 10px; background: var(--bg-window); color: var(--fg-3); font-size: var(--text-2xs); }
+.dc-input-row {
+  display: flex; align-items: center; flex: none; gap: 6px; min-height: 30px; padding: 0 var(--sp-3) 0 10px;
+  border-top: 1px solid var(--line); background: var(--bg-window); font-family: var(--font-mono); font-size: var(--text-2xs);
+}
+.dc-input {
+  flex: 1; min-width: 0; height: 28px; padding: 0; border: none; background: transparent; color: var(--fg);
+  font: inherit; outline: none;
+}
+.dc-input::placeholder { color: var(--fg-3); }
+.dc-input:disabled { cursor: not-allowed; }
+/* The row is the field: one ring around it, as the record's own; the input draws none of its own. */
+.dc-input:focus-visible { outline: none; }
+.dc-input-row:has(.dc-input:focus) { box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.dc-code {
+  display: inline-flex; align-items: center; flex: none; gap: 5px; color: var(--fg-2);
+  font-family: var(--font-ui); font-size: var(--text-2xs); white-space: nowrap; cursor: pointer;
+}
+.dc-code.is-disabled { color: var(--fg-3); cursor: not-allowed; }
+.dc-code input { margin: 0; accent-color: var(--warn); }
+.dc-grant-note { color: var(--fg-3); }

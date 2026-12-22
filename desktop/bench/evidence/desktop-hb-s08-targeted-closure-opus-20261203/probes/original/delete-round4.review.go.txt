@@ -1,0 +1,40 @@
+package backend
+
+import (
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+)
+
+// The grant is withheld deliberately so both the correct and incorrect Desktop dispatch paths
+// leave even the temporary fixture untouched. The dispatch seam precedes the actual Host request.
+func TestSolR4BoundDeleteRefusesChangedCheckoutBeforeDispatch(t *testing.T) {
+	useConfigDir(t)
+	r, _ := worktreeRuntime(t)
+	ctx := t.Context()
+	session, err := r.CreateSession(ctx, "isolated checkout change")
+	if err != nil { t.Fatal(err) }
+	id := session.ID
+	old, err := r.InspectSessionWorktree(ctx, id)
+	if err != nil || old.Path != "" { t.Fatalf("old inspection path=%q err=%v", old.Path, err) }
+	// A legitimate public Core worktree change under the same workspace owner. Do not perform a
+	// second Desktop inspection, because that would invalidate the old token through another path.
+	identity, err := r.engine.AttachWorktree(ctx, id, "HEAD")
+	if err != nil || identity.Path == "" { t.Fatalf("attach path=%q err=%v", identity.Path, err) }
+	var sent atomic.Int32
+	r.deleteDispatchHook = func(string, string, uint64, string) { sent.Add(1) }
+	r.host.embedded.SetGrants([]string{hostapi.CapSessionsRead})
+	if _, err := r.DeleteSessionBound(ctx, id, boundCleanupFromInspection(old, "delete")); !errors.Is(err, ErrDeleteTargetStale) || sent.Load() != 0 {
+		t.Errorf("changed checkout: want stale before dispatch, got err=%v dispatch=%d", err, sent.Load())
+	}
+	if _, err := r.GetSession(ctx, id); err != nil || !exists(identity.Path) { t.Fatalf("fixture changed: session=%v checkout=%v", err, exists(identity.Path)) }
+	fresh, err := r.InspectSessionWorktree(ctx, id)
+	if err != nil || fresh.Path != identity.Path { t.Fatalf("read after refusal: inspection=%+v err=%v", fresh, err) }
+	before := sent.Load()
+	if out, err := r.DeleteSessionBound(ctx, id, boundCleanupFromInspection(fresh, "delete")); hostCode(err) != hostapi.CodePermissionDenied || out.Result != nil || out.Refusal != nil || sent.Load() != before+1 {
+		t.Fatalf("current target reaches granted boundary exactly once: outcome=%+v err=%v dispatch=%d", out, err, sent.Load()-before)
+	}
+	if _, err := r.GetSession(ctx, id); err != nil || !exists(identity.Path) { t.Fatalf("grant refusal changed fixture: session=%v checkout=%v", err, exists(identity.Path)) }
+}

@@ -1,0 +1,646 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m2-a1",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z",
+  "startedAt": "2026-11-27T17:44:57.990Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-sessions",
+      "ok": true,
+      "durationMs": 3435,
+      "value": {
+        "statuses": {
+          "alpha": "completed",
+          "bravo": "failed",
+          "created": "created",
+          "delta": "running"
+        },
+        "lang": "zh-CN",
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-list",
+      "ok": true,
+      "durationMs": 1117,
+      "value": {
+        "ids": {
+          "alpha": "session_66b3c2644ed04e1ca77a095f",
+          "bravo": "session_e7ebb55f89910a38db15a5c1",
+          "created": "session_844d4dafd2571d02c46cc1da",
+          "delta": "session_71dc2091ae29f33822f67df2"
+        },
+        "phases": {
+          "alpha": "completed",
+          "bravo": "failed",
+          "created": "created",
+          "delta": "running"
+        },
+        "counts": {
+          "all": 4,
+          "attention": 1,
+          "running": 1,
+          "created": 1,
+          "completed": 1,
+          "archived": 0
+        },
+        "railLabel": "对话 (1)",
+        "bravoSituation": "提供商拒绝了请求 · model probe/model: provider HTTP 400: 400 Bad Request: {\"error\":{\"message\":\"probe failure\",\"type\":\"invalidrequesterror\",\"code\":\"probefail\"}}",
+        "visibleHead": 6,
+        "tab": "全部会话",
+        "summary": "4 个会话",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/03-sessions-list-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/03-sessions-list-1440.web.png",
+        "bytes": 1808491
+      }
+    },
+    {
+      "id": "04-board",
+      "ok": true,
+      "durationMs": 1218,
+      "value": {
+        "columns": {
+          "attention": [
+            "[fail] Bravo provider error"
+          ],
+          "running": [
+            "[slow] Delta long run"
+          ],
+          "created": [
+            "Charlie not started"
+          ],
+          "completed": [
+            "Alpha turn ends"
+          ]
+        },
+        "order": [
+          "is-attention",
+          "is-running",
+          "is-created",
+          "is-completed"
+        ],
+        "widths": [
+          265,
+          265,
+          265,
+          265
+        ],
+        "checked": "true",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/04-sessions-board-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/04-sessions-board-1440.web.png",
+        "bytes": 1643926
+      }
+    },
+    {
+      "id": "05-run-ends",
+      "ok": true,
+      "durationMs": 7189,
+      "value": {
+        "listReads": 0,
+        "runningCount": 0,
+        "counts": {
+          "all": 4,
+          "attention": 1,
+          "running": 0,
+          "created": 1,
+          "completed": 2,
+          "archived": 0
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 1277.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 460,
+            "y": 169
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/05-sessions-board-run-ended.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/05-sessions-board-run-ended.web.png",
+        "bytes": 1665437
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1277.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1621.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 460,
+            "y": 169
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 804,
+            "y": 232
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-open-card",
+      "ok": true,
+      "durationMs": 105,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1277.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1621.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 460,
+            "y": 169
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 804,
+            "y": 232
+          },
+          "ok": true
+        },
+        "opened": "[fail] Bravo provider error",
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/06-sessions-opened-thread.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/06-sessions-opened-thread.web.png",
+        "bytes": 1884476
+      }
+    },
+    {
+      "id": "07-back-to-board",
+      "ok": true,
+      "durationMs": 304,
+      "value": {
+        "back": "全部会话",
+        "native": [
+          {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "f",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-find-narrow",
+      "ok": true,
+      "durationMs": 504,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "f",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "f",
+          "ok": true
+        },
+        "focused": true,
+        "match": "[fail] Bravo provider error",
+        "head": [
+          "status",
+          "title",
+          "runtime",
+          "time"
+        ],
+        "page": 642,
+        "overflow": 0,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/08-sessions-list-700.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/08-sessions-list-700.web.png",
+        "bytes": 969633
+      }
+    },
+    {
+      "id": "09-row-menu",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "native": [
+          {
+            "action": "click",
+            "x": 604,
+            "y": 20
+          },
+          {
+            "action": "rightClick",
+            "x": 296,
+            "y": 234
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 604,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "rightClick",
+            "x": 296,
+            "y": 234
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1380,
+            "y": 297
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "10-menu-open",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 604,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1688,
+            "y": 83
+          },
+          "ok": true
+        },
+        "secondary": {
+          "request": {
+            "action": "rightClick",
+            "x": 296,
+            "y": 234
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1380,
+            "y": 297
+          },
+          "ok": true
+        },
+        "labels": [
+          "重命名",
+          "固定",
+          "归档",
+          "删除…"
+        ],
+        "marked": "Charlie not started",
+        "tinted": true,
+        "focused": true,
+        "at": {
+          "x": 296,
+          "y": 234
+        },
+        "inside": true,
+        "native": [
+          {
+            "action": "click",
+            "x": 396,
+            "y": 339
+          },
+          {
+            "action": "click",
+            "x": 396,
+            "y": 317
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/10-sessions-row-menu-700.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/10-sessions-row-menu-700.web.png",
+        "bytes": 969378
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 396,
+            "y": 339
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1480,
+            "y": 402
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 396,
+            "y": 317
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1480,
+            "y": 380
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "11-archived",
+      "ok": true,
+      "durationMs": 404,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 396,
+            "y": 339
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1480,
+            "y": 402
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 396,
+            "y": 317
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1480,
+            "y": 380
+          },
+          "ok": true
+        },
+        "listed": [
+          "[slow] Delta long run",
+          "[fail] Bravo provider error",
+          "Alpha turn ends"
+        ],
+        "counts": {
+          "all": 3,
+          "created": 0,
+          "archived": 1
+        },
+        "coreArchived": true,
+        "menuClosed": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "f10",
+            "modifiers": [
+              "shift",
+              "fn"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8241 /tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/11-sessions-archived-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/artifacts/11-sessions-archived-1440.web.png",
+        "bytes": 1803109
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "f10",
+            "modifiers": [
+              "shift",
+              "fn"
+            ]
+          },
+          "active": true,
+          "flags": "shift,fn",
+          "key": "f10",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "12-key-menu",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "f10",
+            "modifiers": [
+              "shift",
+              "fn"
+            ]
+          },
+          "active": true,
+          "flags": "shift,fn",
+          "key": "f10",
+          "ok": true
+        },
+        "labels": [
+          "重命名",
+          "固定",
+          "归档",
+          "删除…"
+        ],
+        "focused": true,
+        "marked": "Alpha turn ends",
+        "placed": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "escape"
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "13-escape",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "escape"
+          },
+          "active": true,
+          "flags": "",
+          "key": "escape",
+          "ok": true
+        },
+        "focused": "Alpha turn ends",
+        "pass": true
+      },
+      "screenshot": null
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T17:45:01.659Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T17-44-57-987Z/project2",
+  "fakeModelPort": 50610,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "c1873513fb41b2b51fcd1a807cb9ed8d44579731-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T17:44:07Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 760,
+    "width": 700,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 54412,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-27T17:45:26.142Z"
+}

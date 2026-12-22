@@ -1,0 +1,296 @@
+/*
+ * Lumen Glass design tokens — the single source of truth for LumenCortex Desktop.
+ *
+ * Every colour, radius, size, shadow and duration used by a component comes from here.
+ * Theme switches on `html[data-theme]` (set from the user's preference by lib/theme.ts), never
+ * on `prefers-color-scheme` directly, so the in-app appearance setting is authoritative.
+ *
+ * Material hierarchy (back to front):
+ *   window ground  → chrome (toolbar, rail, sidebar sit directly on it, no fill of their own)
+ *   content        → the main pane and inspector: one quiet glass sheet each
+ *   card           → blocks inside content (tasks, gates, notes)
+ *   float          → popovers, menus, sheets, the composer
+ */
+
+:root {
+  /* —— Type —— */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-display: 24px;
+  --mono-size: 12px;
+  --leading-ui: 1.4;
+  --leading-read: 1.62;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* —— Space (4px grid) —— */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* —— Radii: by control height, then by layer (docs/desktop-2.0/DESIGN_SYSTEM.md §4) —— */
+  --r-xs: 4px;    /* checkboxes, inline marks, 22px close glyphs */
+  --r-sm: 6px;    /* buttons and menu rows up to 24px */
+  --r-md: 8px;    /* 28–32px controls: tabs, buttons, fields, list rows */
+  --r-lg: 12px;   /* cards, floating surfaces, panes */
+  --r-xl: 16px;   /* composer, sheets, dialogs */
+  --r-pane: var(--r-lg);
+  --r-sheet: var(--r-xl);
+  --r-pill: 999px;
+
+  /* —— Control heights —— */
+  /* Semantic shape: a card is --r-card, a menu, popover or toast is --r-float, a row or control
+     inside one is --r-inset; a side-by-side field (input, select) is --ctl-field tall; an icon-only
+     button is --ctl-icon, or --ctl-icon-lg in the rail, or --ctl-title in the title row. Pick these,
+     not the raw scale. */
+  --r-card: var(--r-lg);
+  --r-float: var(--r-lg);
+  --r-inset: var(--r-sm);
+  --ctl-field: var(--ctl-md);
+  --ctl-icon: var(--ctl-sm);
+  --ctl-icon-lg: var(--ctl-md);
+  --ctl-xs: 22px;
+  --ctl-sm: 26px;
+  --ctl-md: 30px;
+
+  /* —— Layout —— */
+  /* The title row is 40: on macOS the compact unified toolbar centres the traffic lights at y = 20
+     (titlebar_darwin.go). Everything in it is --ctl-title tall, so it shares one centre line. */
+  --toolbar-h: 40px;
+  --ctl-title: 28px;
+  /* Activity bar (rail) buttons; their icons are 18px. */
+  --ctl-rail: 36px;
+  /* The title row always keeps this much empty, draggable space; tabs scroll before it shrinks. */
+  --drag-reserve: 96px;
+  --page-bar-h: 36px;
+  --tab-h: var(--ctl-title);
+  --tab-min-w: 96px;
+  --tab-max-w: 200px;
+  --rail-w: 52px;
+  --sidebar-w: 264px;
+  --inspector-w: 320px;
+  /* The main pane is a framed sheet on the window's ground, this far from the right and bottom edges
+     and from the inspector and bottom panel beside it. */
+  --pane-gap: 6px;
+  --reading-w: 760px;
+
+  /* —— Motion —— */
+  /* docs/motion-design.md section 2; nothing in the product transitions longer than --dur-page. */
+  --dur-instant: 80ms;   /* press, toggle */
+  --dur-fast: 120ms;     /* hover, focus, state colour */
+  --dur-base: 160ms;     /* row selection, popover, dialog, toast, content reveal */
+  --dur-panel: 200ms;    /* sidebar, inspector, drawer */
+  --dur-page: 220ms;     /* major workspace content */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  /* —— Layers: window-level stacking only. Local order inside one component (1-6) stays a literal. —— */
+  --z-scrim: 20;
+  --z-drawer: 30;
+  --z-popover: 40;    /* menus, selects, the project switcher */
+  --z-modal: 60;      /* dialogs, palette, settings, welcome */
+  --z-toast: 80;
+  --z-tooltip: 100;
+
+  /* —— Blur —— */
+  --blur-float: 28px;
+}
+
+/* ================================ Dark ================================ */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Ground: deep navy with a soft light source upper-centre, as in the approved board. */
+  --bg-window: #0b111c;
+  --bg-ground:
+    radial-gradient(1200px 520px at 38% -10%, rgba(54, 118, 232, 0.20), transparent 70%),
+    radial-gradient(900px 600px at 100% 110%, rgba(36, 86, 190, 0.10), transparent 70%),
+    linear-gradient(180deg, #0d1422 0%, #0a0f19 100%);
+
+  --surface-content: rgba(22, 31, 48, 0.72);
+  --surface-content-solid: #141c2b;
+  --surface-card: rgba(255, 255, 255, 0.035);
+  --surface-card-hover: rgba(255, 255, 255, 0.055);
+  --surface-float: rgba(28, 38, 58, 0.88);
+  --surface-float-solid: #1a2437;   /* drawer and toast: they sit over a scrim or live seconds, so no blur */
+  --surface-sunken: rgba(0, 0, 0, 0.22);
+  --surface-control: rgba(255, 255, 255, 0.06);
+  --surface-control-hover: rgba(255, 255, 255, 0.10);
+  --surface-code: rgba(0, 0, 0, 0.26);
+  --surface-scrim: rgba(4, 8, 16, 0.52);
+
+  --state-hover: rgba(148, 186, 255, 0.07);
+  --state-pressed: rgba(148, 186, 255, 0.12);
+  --state-selected: rgba(84, 150, 255, 0.16);
+  --state-selected-strong: rgba(84, 150, 255, 0.24);
+
+  --fg: #e9eef7;
+  --fg-2: #b6c0d1;
+  --fg-3: #98a4b9;   /* lightest readable text: >= 4.5:1 on content, card hover, control, selected, float */
+  --fg-4: #6f7b94;   /* non-text only (icons, separators, dots, strike lines): >= 3:1 */
+  --fg-on-accent: #ffffff;
+
+  --line: rgba(160, 190, 240, 0.09);
+  --line-strong: rgba(160, 190, 240, 0.16);
+  --edge-highlight: rgba(255, 255, 255, 0.06);
+  --focus-ring: rgba(102, 168, 255, 0.70);
+
+  --accent: #4d97ff;
+  --accent-hover: #67a7ff;
+  --accent-pressed: #3d84ec;
+  --accent-fg: #8cbcff;
+  --accent-soft: rgba(77, 151, 255, 0.14);
+  /* Where a dragged item will land: a 2px line. */
+  --drop-indicator: var(--accent);
+  --accent-line: rgba(102, 168, 255, 0.36);
+  --accent-gradient: linear-gradient(180deg, #3172de 0%, #2563cc 100%);
+
+  --ok: #4fd1a1;
+  --ok-soft: rgba(79, 209, 161, 0.13);
+  --ok-line: rgba(79, 209, 161, 0.32);
+  --warn: #f2bd5c;
+  --on-warn: #1d1300;   /* label on a solid --warn fill (rail count) */
+  --warn-soft: rgba(242, 189, 92, 0.13);
+  --warn-line: rgba(242, 189, 92, 0.32);
+  --bad: #ff7a7a;
+  --bad-soft: rgba(255, 122, 122, 0.13);
+  --bad-line: rgba(255, 122, 122, 0.32);
+  --info: var(--accent-fg);
+
+  --diff-add-bg: rgba(79, 209, 161, 0.09);
+  --diff-add-mark: rgba(79, 209, 161, 0.22);
+  --diff-del-bg: rgba(255, 122, 122, 0.09);
+  --diff-del-mark: rgba(255, 122, 122, 0.22);
+
+  /* Graph / series palette (Context, Git log lanes). */
+  --c1: #5aa2ff;
+  --c2: #4fd1a1;
+  --c3: #b493ff;
+  --c4: #f2bd5c;
+  --c5: #5fd0e6;
+  --c6: #ff8fb1;
+
+
+  /* Elevation: soft and low-contrast; no coloured glow. */
+  --shadow-control: 0 0.5px 0 rgba(255, 255, 255, 0.05) inset, 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-pane: 0 0 0 0.5px rgba(160, 190, 240, 0.10), 0 1px 2px rgba(0, 0, 0, 0.20), 0 8px 24px -12px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 0 0 0.5px rgba(160, 190, 240, 0.09);
+  --shadow-float: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 10px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-composer: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 6px 20px -10px rgba(0, 0, 0, 0.50);
+  --shadow-sheet: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 24px 64px -16px rgba(0, 0, 0, 0.65);
+}
+
+/* ================================ Light ================================ */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-window: #eef2f8;
+  --bg-ground:
+    radial-gradient(1200px 520px at 38% -10%, rgba(96, 156, 255, 0.16), transparent 70%),
+    radial-gradient(900px 600px at 100% 110%, rgba(120, 160, 230, 0.10), transparent 70%),
+    linear-gradient(180deg, #f2f5fa 0%, #e9eef6 100%);
+
+  --surface-content: rgba(255, 255, 255, 0.80);
+  --surface-content-solid: #ffffff;
+  --surface-card: rgba(246, 249, 253, 0.85);
+  --surface-card-hover: rgba(240, 245, 252, 0.95);
+  --surface-float: rgba(255, 255, 255, 0.92);
+  --surface-float-solid: #ffffff;
+  --surface-sunken: rgba(20, 40, 80, 0.045);
+  --surface-control: rgba(20, 40, 80, 0.05);
+  --surface-control-hover: rgba(20, 40, 80, 0.08);
+  --surface-code: rgba(20, 40, 80, 0.045);
+  --surface-scrim: rgba(30, 40, 60, 0.22);
+
+  --state-hover: rgba(30, 80, 170, 0.055);
+  --state-pressed: rgba(30, 80, 170, 0.09);
+  --state-selected: rgba(36, 110, 230, 0.11);
+  --state-selected-strong: rgba(36, 110, 230, 0.17);
+
+  --fg: #17202e;
+  --fg-2: #3f4b5e;
+  --fg-3: #505b72;   /* >= 4.5:1 also on the bare ground under the radial light (sidebar selected row, search field) */
+  --fg-4: #7a8597;
+  --fg-on-accent: #ffffff;
+
+  --line: rgba(30, 50, 90, 0.09);
+  --line-strong: rgba(30, 50, 90, 0.15);
+  --edge-highlight: rgba(255, 255, 255, 0.9);
+  --focus-ring: rgba(36, 110, 230, 0.55);
+
+  --accent: #2370e6;
+  --accent-hover: #1a63d4;
+  --accent-pressed: #1556bb;
+  --accent-fg: #1857c0;
+  --accent-soft: rgba(35, 112, 230, 0.10);
+  --drop-indicator: var(--accent);
+  --accent-line: rgba(35, 112, 230, 0.30);
+  --accent-gradient: linear-gradient(180deg, #2f6fd9 0%, #1d5fd0 100%);
+
+  --ok: #0a7050;
+  --ok-soft: rgba(17, 148, 106, 0.10);
+  --ok-line: rgba(17, 148, 106, 0.30);
+  --warn: #8a4f00;
+  --on-warn: #ffffff;
+  --warn-soft: rgba(214, 140, 20, 0.12);
+  --warn-line: rgba(178, 107, 0, 0.30);
+  --bad: #b02a2a;
+  --bad-soft: rgba(210, 60, 60, 0.09);
+  --bad-line: rgba(210, 60, 60, 0.28);
+
+  --diff-add-bg: rgba(17, 148, 106, 0.08);
+  --diff-add-mark: rgba(17, 148, 106, 0.20);
+  --diff-del-bg: rgba(210, 60, 60, 0.07);
+  --diff-del-mark: rgba(210, 60, 60, 0.18);
+
+  --c1: #2370e6;
+  --c2: #11946a;
+  --c3: #7c4fe0;
+  --c4: #c27a00;
+  --c5: #0f8fb0;
+  --c6: #d1477a;
+
+
+  --shadow-control: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 1px 2px rgba(20, 40, 80, 0.06);
+  --shadow-pane: 0 0 0 0.5px rgba(20, 40, 80, 0.08), 0 1px 2px rgba(20, 40, 80, 0.04), 0 8px 24px -14px rgba(20, 40, 80, 0.18);
+  --shadow-card: 0 0 0 0.5px rgba(20, 40, 80, 0.08);
+  --shadow-float: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 10px 30px -10px rgba(20, 40, 80, 0.22), 0 2px 6px rgba(20, 40, 80, 0.06);
+  --shadow-composer: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 6px 18px -10px rgba(20, 40, 80, 0.20);
+  --shadow-sheet: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 24px 60px -18px rgba(20, 40, 80, 0.30);
+}
+
+/* Reduce motion: every state change lands at once. Transitions are cut to 0s, not 1ms: the catch-all
+   also reaches elements with no transition of their own, whose transition-property is the initial
+   `all`, so a 1ms duration would give each of them a one-frame transition on every property,
+   `visibility` too, and a view shown and focused in the same frame (a workspace switch) would still be
+   hidden when focus() runs, leaving the keyboard on <body>. Delays (the token durations, 1ms) still
+   order a hide after its fade. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-instant: 1ms; --dur-fast: 1ms; --dur-base: 1ms; --dur-panel: 1ms; --dur-page: 1ms; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
+
+/* macOS Accessibility > Display > Increase contrast: solid surfaces and stronger lines, nothing else. */
+@media (prefers-contrast: more) {
+  /* :root[data-theme] matches the theme blocks' specificity; later in the file, so it wins. */
+  :root, :root[data-theme] {
+    --surface-content: var(--surface-content-solid);
+    --surface-float: var(--surface-float-solid);
+    --line: var(--line-strong);
+    --fg-4: var(--fg-3);
+  }
+}

@@ -1,0 +1,38 @@
+package backend
+
+// Opus targeted-closure probe (DT04-CR-19 supplemental evidence). Real embedded Core 9ccc2007, temporary
+// Git repository, no model, no user workspace. Injected with `go test -overlay`; not part of the candidate.
+// Uses the candidate's own test fixtures (keepBranchFixture, keepBranchDelete, rereadForDelete).
+//
+// Question: with OPUS-R5-D01 closed on the Desktop side (the dialog re-reads and the Delete accepts only
+// a confirmation that re-read found unchanged), does a change made AFTER every Desktop check, i.e. in
+// the window between the re-read and Core's own lease, still reach Core and lose data? Desktop's
+// deleteDispatchHook runs after all Desktop checks and immediately before the Host request, so writing
+// the ignored file there is the latest point Desktop can observe. hostapi.DeleteSessionRequest carries
+// only KeepBranch and an optional Discard head/digest; a KeepBranch delete gives Core nothing to compare.
+//
+// Expected on Core 9ccc2007: FAIL (the residual window is Core's; this is CR-19's acceptance condition).
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestOpusTCResidualWindowAfterRereadIsCoreCR19(t *testing.T) {
+	r, root, session, identity, insp := keepBranchFixture(t)
+	ctx := context.Background()
+	rereadForDelete(t, r, session.ID)
+	secret := filepath.Join(identity.Path, ".env")
+	r.deleteDispatchHook = func(op, _ string, _ uint64, _ string) {
+		if op == "delete" {
+			writeFile(t, secret, "LOCAL_SECRET=written-after-every-desktop-check\n")
+		}
+	}
+	out, err := r.DeleteSessionBound(ctx, session.ID, keepBranchDelete(insp))
+	t.Logf("delete outcome: err=%v refusal=%+v result=%+v", err, out.Refusal, out.Result)
+	t.Logf("after delete: checkout exists=%v .env exists=%v branch kept=%v", exists(identity.Path), exists(secret), hasBranch(root, identity.Branch))
+	if out.Result != nil && !exists(secret) {
+		t.Errorf("CR-19 residual: an ignored file written after Desktop's last check reached Core with the KeepBranch confirmation and was removed; Core must compare the confirmed head/status digest (ignored entries included) under its own lease for every destructive cleanup, not only Discard")
+	}
+}

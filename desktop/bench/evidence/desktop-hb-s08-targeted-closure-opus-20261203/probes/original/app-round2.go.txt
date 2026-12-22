@@ -1,0 +1,59 @@
+package main
+
+import (
+ "context"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "sync"
+ "testing"
+ "time"
+)
+
+func TestSolR2_NewOwnerResourcesSurviveOldCleanup(t *testing.T) {
+ p := newScriptedProvider(t, "fixture reply")
+ baselineHome(t,p.catalog())
+ a,_ := baselineApp(t,canonicalTempDir(t))
+ quietTerminals(t,a)
+ b:=canonicalTempDir(t)
+ entered, release:=make(chan struct{}),make(chan struct{})
+ var once sync.Once
+ releaseOpen:=func(){once.Do(func(){close(release)})}
+ defer releaseOpen()
+ a.afterBackendOpenHook=func(path string){ if path==b {close(entered); <-release} }
+ opened:=make(chan error,1)
+ go func(){ _,err:=a.OpenWorkspace(b); opened<-err }()
+ select {case <-entered: case <-time.After(5*time.Second): t.Fatal("no post-swap barrier")}
+ row,err:=a.CreateSession("B session")
+ if err!=nil {t.Fatal(err)}
+ if _,err:=a.StartHubEvents(row.ID, "");err!=nil {t.Fatal(err)}
+ term,err:=a.TerminalStart("",80,24)
+ if err!=nil {t.Fatal(err)}
+ if state,err:=a.GetState();err!=nil || state.Workspace!=b || !hubStreamRunning(a) {t.Fatalf("new owner not available before cleanup: %q, %v",state.Workspace,err)}
+ releaseOpen()
+ select {case err:=<-opened: if err!=nil {t.Fatal(err)}; case <-time.After(5*time.Second):t.Fatal("open did not finish")}
+ live:=hubStreamRunning(a)
+ resize:=a.TerminalResize(term,100,30)
+ t.Logf("new generation B published; registered B Hub and PTY before old cleanup; stream kept=%v resize=%v model requests=%d",live,resize,p.requests.Load())
+ if !live || resize!=nil {t.Fatal("workspace cleanup closed resources already opened on its new owner")}
+}
+
+func TestSolR2_RealGitAttachFailureReturnsOneCreatedIdentity(t *testing.T) {
+ p:=newScriptedProvider(t,"unused")
+ baselineHome(t,p.catalog())
+ root:=filepath.Join(canonicalTempDir(t),"project")
+ if err:=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+ for _,args:= range [][]string{{"init","-q"},{"-c","user.name=Fixture","-c","user.email=fixture@example.test","commit","--allow-empty","-qm","seed"}} {
+  cmd:=exec.CommandContext(context.Background(),"git",args...);cmd.Dir=root
+  if out,err:=cmd.CombinedOutput();err!=nil{t.Fatalf("git %v: %v %s",args,err,out)}
+ }
+ a,_:=baselineApp(t,root)
+ // After open, a plain file at the fixture's managed worktrees directory makes real Git provisioning fail.
+ obstruct:=filepath.Join(filepath.Dir(root),".project.lumencortex-worktrees")
+ if err:=os.WriteFile(obstruct,[]byte("not a directory"),0600);err!=nil{t.Fatal(err)}
+ row,err:=a.CreateSessionWithRuntime("real attach failure",nil,"worktree","HEAD")
+ if err!=nil||row.ID==""||row.WorktreeError==""{t.Fatalf("created id=%q provision error=%q binding error=%v",row.ID,row.WorktreeError,err)}
+ state,err:=a.GetState()
+ if err!=nil||len(state.Sessions)!=1||state.Sessions[0].ID!=row.ID||p.requests.Load()!=0{t.Fatalf("rows=%d err=%v model requests=%d",len(state.Sessions),err,p.requests.Load())}
+ t.Logf("returned persisted ID; one authoritative row; worktreeError present; zero model requests")
+}

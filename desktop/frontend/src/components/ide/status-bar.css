@@ -1,0 +1,22 @@
+/* The IDE status bar (DT-01e): one 24px row under the window body, on the window's ground. */
+.ide-status-bar {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px;
+  height: 24px; min-width: 0; padding: 0 var(--pane-gap) 0 calc(var(--pane-gap) + 2px);
+  color: var(--fg-3); font-size: var(--text-2xs); line-height: 1;
+}
+.ide-status-start, .ide-status-end { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ide-status-start { flex: 0 1 auto; }
+.ide-status-end { flex: 0 1 auto; justify-content: flex-end; }
+.ide-status-item {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 260px; height: 20px; padding: 0 6px;
+  border: none; border-radius: var(--r-xs); background: transparent; color: inherit; font: inherit; white-space: nowrap;
+}
+.ide-status-item > svg { flex: none; }
+.ide-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+button.ide-status-item:hover { background: var(--state-hover); color: var(--fg); }
+button.ide-status-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ide-status-item.is-warn > svg { color: var(--warn); }
+.ide-status-item.is-static { font-variant-numeric: tabular-nums; }
+@container window (max-width: 879px) {
+  .ide-status-item { max-width: 160px; }
+}

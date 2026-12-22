@@ -1,0 +1,113 @@
+/*
+ * Select, Popover, Tooltip, TextField, EmptyState, LoadingState and Status primitives.
+ * Metrics follow the Lumen Glass menus (`.popover` / `.menu-item` in styles/base.css):
+ * float glass, 30px rows, accent check, quiet secondary text.
+ */
+.desktop-popover { position: relative; min-width: 0; }
+/* A menu placed at a point in the viewport (ContextMenu), rather than under its anchor. */
+.popover.is-fixed-menu { position: fixed; z-index: var(--z-popover); min-width: 200px; }
+.desktop-popover-content {
+  position: absolute; z-index: var(--z-popover); left: 0; min-width: 220px; max-width: min(360px, 82vw); overflow: hidden;
+  border-radius: var(--r-float); background: var(--surface-float); box-shadow: var(--shadow-float);
+  backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
+  animation: pop-in var(--dur-base) var(--ease-out);
+}
+.desktop-popover-content.place-top { bottom: calc(100% + 6px); animation-name: pop-in-up; }
+.desktop-popover-content.place-bottom { top: calc(100% + 6px); }
+
+/* —— Select —— */
+/* An inline-flex box is never narrower than its min-content, here the whole nowrap value and
+   description, so min-width: 0 alone lets a long description push the trigger past its container
+   (M4-L17). max-width keeps it inside; the description then gives way, then the value. */
+.desktop-select-trigger {
+  min-width: 0; max-width: 100%; min-height: var(--ctl-md); display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 0 8px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-2); font-size: var(--text-sm);
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+.desktop-select-trigger > svg { flex: none; color: var(--fg-3); }
+.desktop-select-trigger:hover, .desktop-select-trigger[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }
+.desktop-select-trigger:disabled { opacity: .5; }
+.desktop-select-trigger-copy { min-width: 0; display: flex; align-items: center; gap: 6px; }
+/* The value is what the trigger is for: when the row is short of room the description gives way first
+   (a shrink weight far above the value's), and the value clips only once the description is gone. */
+.desktop-select-trigger-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-select-trigger-copy small {
+  flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  color: var(--fg-3); font-size: var(--text-2xs); white-space: nowrap;
+}
+.desktop-select-trigger-copy em, .desktop-select-option-title em {
+  flex: none; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-control); color: var(--fg-3);
+  font-size: var(--text-2xs); font-style: normal; font-weight: var(--weight-medium); line-height: 16px;
+}
+.desktop-select-trigger-copy em.warning, .desktop-select-option-title em.warning { background: var(--warn-soft); color: var(--warn); }
+
+.desktop-select-popover.searchable { min-width: min(320px, 82vw); }
+.desktop-select-search {
+  display: flex; align-items: center; gap: 6px; height: var(--ctl-md); margin: 6px 6px 0; padding: 0 8px;
+  border-radius: var(--r-md); background: var(--surface-control); color: var(--fg-3);
+}
+.desktop-select-search:focus-within { box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft); }
+.desktop-select-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--fg); font-size: var(--text-sm); }
+.desktop-select-search input:focus { outline: none; }
+.desktop-select-search input::placeholder { color: var(--fg-3); }
+.desktop-select-list { max-height: 320px; overflow: auto; padding: 6px; }
+.desktop-select-group { padding: 8px 8px 4px; color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-semibold); }
+.desktop-select-option {
+  width: 100%; min-height: 30px; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 8px;
+  padding: 5px 8px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--fg); text-align: left;
+}
+.desktop-select-option:hover, .desktop-select-option:focus-visible { background: var(--state-hover); }
+.desktop-select-option.selected { background: var(--state-selected); }
+.desktop-select-option:disabled { opacity: .5; }
+.desktop-select-check { display: grid; place-items: center; color: var(--accent-fg); }
+.desktop-select-option-copy { min-width: 0; }
+.desktop-select-option-title { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.desktop-select-option-copy strong, .desktop-select-option-copy small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-select-option-copy strong { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.desktop-select-option-copy small { margin-top: 1px; color: var(--fg-3); font-size: var(--text-2xs); }
+.desktop-select-option-copy .desktop-select-option-reason { color: var(--warn); }
+.desktop-select-empty { padding: 16px 8px; color: var(--fg-3); text-align: center; font-size: var(--text-xs); }
+
+/* —— TextField —— */
+.desktop-text-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--fg-2); font-size: var(--text-xs); font-weight: var(--weight-medium); }
+.desktop-text-field input {
+  height: var(--ctl-field); padding: 0 10px; border: none; border-radius: var(--r-md); background: var(--surface-control);
+  color: var(--fg); font-size: var(--text-sm); font-weight: normal;
+}
+.desktop-text-field input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-line), 0 0 0 3px var(--accent-soft); }
+.desktop-text-field small { color: var(--fg-3); font-size: var(--text-2xs); font-weight: normal; }
+.desktop-text-field small.error { color: var(--bad); }
+
+/* —— Empty and loading states —— */
+.desktop-empty-state, .desktop-loading-state {
+  min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 24px; color: var(--fg-3); text-align: center; font-size: var(--text-sm);
+}
+.desktop-loading-state { flex-direction: row; gap: 8px; }
+.desktop-empty-state.compact, .desktop-loading-state.compact { min-height: 96px; padding: 16px; }
+.desktop-empty-icon { color: var(--fg-4); margin-bottom: 2px; }
+.desktop-empty-state strong { color: var(--fg-2); font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.desktop-empty-state p { max-width: 380px; margin: 0; font-size: var(--text-xs); line-height: 1.55; }
+
+/* —— Tooltip —— */
+.desktop-tooltip { position: relative; display: inline-flex; }
+.desktop-tooltip-content {
+  position: absolute; z-index: var(--z-tooltip); left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  min-width: max-content; max-width: 240px; padding: 4px 8px; border-radius: var(--r-sm);
+  background: var(--fg); color: var(--surface-content-solid); font-size: var(--text-2xs); line-height: 1.4;
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out);
+}
+.desktop-tooltip:hover .desktop-tooltip-content, .desktop-tooltip:focus-within .desktop-tooltip-content { opacity: 1; }
+/* To the right of a control on the rail: vertically centred, 8px away, and it does not take the layout. */
+.desktop-tooltip.is-right { display: flex; }
+.desktop-tooltip.is-right > .desktop-tooltip-content {
+  top: 50%; bottom: auto; left: calc(100% + 8px); transform: translateY(-50%); white-space: nowrap;
+}
+
+/* —— Status dot —— */
+.desktop-status { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--text-xs); }
+.desktop-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-4); }
+.desktop-status.success i { background: var(--ok); }
+.desktop-status.warning i { background: var(--warn); }
+.desktop-status.danger i { background: var(--bad); }
+.desktop-status.info i { background: var(--accent); }

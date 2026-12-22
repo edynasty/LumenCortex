@@ -1,0 +1,144 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/scripts/ui-probe/scenarios/dt07-thread",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z",
+  "startedAt": "2026-12-02T04:06:45.537Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 209,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-delivery-tail",
+      "ok": true,
+      "durationMs": 3152,
+      "value": {
+        "status": "completed",
+        "codeBlocks": 5,
+        "resultBlocks": 0,
+        "deliveryTails": 1,
+        "tailText": "本轮已完成查看变更与交付清单在 IDE 中审阅复制最终答复",
+        "copyLabels": [
+          "复制"
+        ],
+        "firstLines": [
+          "1"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/02-delivery-tail.png",
+        "bytes": 505982
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/02-delivery-tail.web.png",
+        "bytes": 578230
+      }
+    },
+    {
+      "id": "03-changes-line-review",
+      "ok": true,
+      "durationMs": 605,
+      "value": {
+        "marks": [
+          {
+            "side": "new",
+            "text": " changed"
+          }
+        ],
+        "lineButtons": [
+          "对第 1 行写审阅意见",
+          "对第 1 行写审阅意见"
+        ],
+        "instruction": "第 1 行 `export const app = () => 'probe changed';`: ",
+        "focused": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/03-changes-line-review.png",
+        "bytes": 524319
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/03-changes-line-review.web.png",
+        "bytes": 583363
+      }
+    },
+    {
+      "id": "04-open-in-ide-stage-all",
+      "ok": true,
+      "durationMs": 1018,
+      "value": {
+        "ideRadio": "IDE",
+        "rowsBefore": [
+          "src/app.ts",
+          "打开文件",
+          "还原",
+          "暂存",
+          "scratch.txt",
+          "打开文件",
+          "还原",
+          "暂存"
+        ],
+        "staged": [
+          "A  scratch.txt",
+          "M  src/app.ts"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/04-ide-scm-stage-all.png",
+        "bytes": 355910
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/artifacts/04-ide-scm-stage-all.web.png",
+        "bytes": 413743
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-12-02T04:06:57.024Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-12-02T04-06-45-533Z/project2",
+  "fakeModelPort": 61092,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "b9c4eb1f54989d1783eac1f1f419a1cbcb7ef554-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-12-02T04:05:47Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 32935,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-12-02T04:07:04.507Z"
+}

@@ -1,0 +1,26 @@
+
+> lumencortex-desktop-ui@0.1.0 visual:test
+> playwright test visual-tests/home.spec.ts visual-tests/ide-agent-panel.spec.ts
+
+[WebServer] (node:35625) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 13 tests using 1 worker
+
+(node:35701) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 visual-tests/home.spec.ts:100:1 › @1440: an unshared title takes the room it needs instead of being capped at 60% (3.4s)
+  ✓   2 visual-tests/home.spec.ts:110:1 › @1440: the situation gives way before the title (740ms)
+  ✓   3 visual-tests/home.spec.ts:122:3 › @1180: the row stays one 36px line, with the status word and the time whole (835ms)
+  ✓   4 visual-tests/home.spec.ts:122:3 › @820: the row stays one 36px line, with the status word and the time whole (609ms)
+  ✓   5 visual-tests/home.spec.ts:122:3 › @560: the row stays one 36px line, with the status word and the time whole (794ms)
+  ✓   6 visual-tests/ide-agent-panel.spec.ts:40:1 › the IDE opens with the Agent panel beside the editors, and a conversation chosen there stays in the IDE (1.2s)
+  ✓   7 visual-tests/ide-agent-panel.spec.ts:58:1 › the terminal opens under the editors and grows there: the panel keeps its height and its composer at the bottom (1.7s)
+  ✓   8 visual-tests/ide-agent-panel.spec.ts:85:1 › a switch leaves the panel's conversation as it was: no Core reads, the same tabs, the draft (2.1s)
+  ✓   9 visual-tests/ide-agent-panel.spec.ts:106:1 › ⌘L puts the caret in the panel's composer; Escape in an empty composer hands it back to the editor (904ms)
+  ✓  10 visual-tests/ide-agent-panel.spec.ts:122:1 › ⌘I and ⌥⌘B close and reopen the panel, and the IDE remembers it closed (1.6s)
+  ✓  11 visual-tests/ide-agent-panel.spec.ts:140:1 › a window too narrow to dock keeps the panel closed until ⌘L opens it as a drawer (791ms)
+  ✓  12 visual-tests/ide-agent-panel.spec.ts:154:1 › a closed Agent panel drawer keeps the unsent draft for when ⌘L opens it again (885ms)
+  ✓  13 visual-tests/ide-agent-panel.spec.ts:166:1 › ⌘L in the editor quotes the selection into the panel's composer as an excerpt, and sends it as message text (6.3s)
+
+  13 passed (25.6s)

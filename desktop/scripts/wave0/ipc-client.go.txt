@@ -1,0 +1,70 @@
+// Build with a separate Go module so the frozen client never inherits a newer SDK.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/hostclient"
+)
+
+func run() error {
+	if len(os.Args) != 4 {
+		return fmt.Errorf("usage: client socket workspaceID sessionID")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: os.Args[1], Token: os.Getenv("LCX_WAVE0_TOKEN")})
+	if err != nil {
+		return err
+	}
+	defer t.Close()
+	c, err := hostclient.Dial(ctx, t, "frozen-desktop-compat", "1")
+	if err != nil {
+		return err
+	}
+	scope := hostapi.Scope{WorkspaceID: os.Args[2]}
+	read := func() error {
+		p, e := c.ListSessions(ctx, hostapi.ListSessionsRequest{Scope: scope})
+		if e != nil {
+			return e
+		}
+		for _, s := range p.Sessions {
+			if s.SessionID == os.Args[3] {
+				return nil
+			}
+		}
+		return fmt.Errorf("session missing from scoped page")
+	}
+	if err = read(); err != nil {
+		return err
+	}
+	if err = read(); err != nil {
+		return err
+	}
+	t.Close()
+	if err = read(); err != nil {
+		return err
+	}
+	scope.SessionID = os.Args[3]
+	stream, err := c.SubscribeEventsScoped(ctx, hostapi.SubscribeEventsScopedRequest{Scope: scope})
+	if err != nil {
+		return err
+	}
+	defer stream.Close()
+	if _, err = stream.Open(ctx); err != nil {
+		return err
+	}
+	fmt.Printf("frozen IPC SDK offered %s, selected %s; pooled/reconnected queries and scoped stream passed\n", hostapi.APIVersion, c.Handshake().HostAPI)
+	return nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

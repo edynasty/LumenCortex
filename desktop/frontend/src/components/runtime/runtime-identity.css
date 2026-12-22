@@ -1,0 +1,38 @@
+/* Runtime identity chip (local checkout / worktree). */
+
+.runtime-identity {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-3);
+}
+
+.runtime-identity code {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--fg-2);
+  font: var(--text-3xs)/1.3 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runtime-identity small {
+  color: var(--fg-3);
+  font-size: var(--text-3xs);
+  white-space: nowrap;
+}
+
+.runtime-identity.worktree {
+  color: var(--accent-fg);
+}
+
+.runtime-identity.compact {
+  gap: 3px;
+  font-size: inherit;
+}
+
+.runtime-identity.compact code {
+  max-width: 150px;
+  font-size: inherit;
+}

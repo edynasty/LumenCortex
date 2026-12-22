@@ -1,0 +1,148 @@
+/*
+ * Composer: one glass surface (Lumen Glass). Run strip, reference chips, the input and the
+ * control bar all live inside the same rounded container, so it reads as a single object;
+ * nothing inside draws its own border. Shared by the new-thread card and the thread dock.
+ */
+
+/*
+ * The glass lives on ::before, not on .composer itself: backdrop-filter on an ancestor makes it
+ * the backdrop root, so the pickers' popovers (children) could only blur the composer's own
+ * pixels and would look see-through. Nothing here clips, so popovers can escape upward.
+ */
+.composer {
+  container: composer / inline-size;
+  position: relative; isolation: isolate; display: flex; flex-direction: column; width: 100%;
+  border-radius: var(--r-xl); box-shadow: var(--shadow-composer); cursor: text;
+  transition: box-shadow var(--dur-base) var(--ease-standard);
+}
+.composer::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--surface-float);
+  backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
+}
+.composer:focus-within { box-shadow: var(--shadow-composer), 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft); }
+
+/* Reference chips above the input. */
+.composer-context { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px 0; }
+.context-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 4px 0 8px; border-radius: var(--r-sm);
+  background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-2xs); cursor: default;
+}
+.context-chip > svg { flex: none; color: var(--fg-3); }
+.context-chip .path { min-width: 0; font-size: var(--text-2xs); }
+.context-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-chip button { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border: none; border-radius: var(--r-xs); background: transparent; color: var(--fg-3); }
+.context-chip button:hover { background: var(--state-hover); color: var(--fg); }
+
+/* ⌘L excerpts (DT-D12, CP-F03): a chip opens its read-only preview; another checkout's waits for a confirmation. */
+.composer-quote-area { display: flex; flex-direction: column; min-width: 0; }
+.context-chip.is-quote { padding-left: 2px; background: var(--surface-card); box-shadow: inset 0 0 0 1px var(--line); }
+.context-chip.is-quote .quote-chip-open {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; min-width: 0; max-width: 260px; padding: 0 4px; color: inherit; font: inherit;
+}
+.context-chip.is-quote .quote-chip-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.context-chip.is-quote .quote-chip-open[aria-expanded="true"] { background: var(--state-selected); color: var(--fg); }
+.context-chip.is-mismatch, .context-chip.is-foreign { box-shadow: inset 0 0 0 1px var(--warn); color: var(--fg); }
+.context-chip.is-mismatch > button > svg, .context-chip.is-foreign > button > svg { color: var(--warn); }
+.composer-quote-pending { margin: 4px 12px 0; color: var(--fg-3); font-size: var(--text-2xs); }
+.composer-quote-preview {
+  display: flex; flex-direction: column; gap: 6px; margin: 6px 12px 0; padding: 8px 10px; border-radius: var(--r-sm);
+  background: var(--surface-sunken); font-size: var(--text-2xs); color: var(--fg-2);
+}
+.composer-quote-preview header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.quote-preview-path { color: var(--fg); font-family: var(--font-mono); }
+.quote-preview-source { color: var(--fg-3); }
+.quote-preview-warning { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: var(--r-xs); background: var(--warn-soft); color: var(--fg); }
+.quote-preview-warning p { margin: 0; }
+.quote-preview-hint { margin: 0; color: var(--fg-3); }
+.quote-preview-code {
+  max-height: 180px; margin: 0; padding: 6px 8px; overflow: auto; border-radius: var(--r-xs);
+  background: var(--surface-code); color: var(--fg); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1.5; white-space: pre;
+}
+.composer-quote-preview footer { display: flex; justify-content: flex-end; }
+.composer-quote-preview button, .quote-preview-confirm {
+  align-self: flex-start; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--surface-control); color: var(--fg); font-size: var(--text-2xs);
+}
+.composer-quote-preview button:hover { background: var(--state-hover); }
+
+.composer textarea {
+  display: block; width: 100%; min-height: 46px; max-height: 220px; padding: 12px 16px 4px; border: none; resize: none;
+  background: transparent; color: var(--fg); font-size: var(--text-md); line-height: 1.5; overflow-y: auto;
+}
+.composer.is-new textarea { min-height: 92px; padding-top: 14px; }
+.composer textarea::placeholder { color: var(--fg-3); }
+.composer textarea:focus, .composer textarea:focus-visible { outline: none; }
+.composer textarea:disabled { color: var(--fg-3); }
+
+/* Control bar: pickers left, hint + send right. Labels never wrap; chips keep their intrinsic
+   width and collapse to icon-only instead of shrinking to unreadable fragments. */
+.composer-bar { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: var(--sp-1) var(--sp-2) var(--sp-2); cursor: default; }
+.composer-bar .chip { flex: none; min-width: 0; }
+.composer-bar .chip .chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-spacer { flex: 1 1 auto; min-width: var(--sp-1); }
+.composer-hint { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px; overflow: hidden; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+.composer-hint > svg { flex: none; }
+.composer-hint-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The keyboard hint is a nicety: show it whole or not at all. It needs ~160px beyond the chips,
+   which the composer's 712px reading width never has, so it stays hidden rather than squeezing
+   the controls. */
+@container composer (max-width: 780px) { .composer-hint { display: none; } }
+/* The model is the primary choice: it keeps its label and ellipsizes only as a last resort. */
+.composer-bar .model-chip { flex: 0 1 auto; min-width: 112px; max-width: 220px; }
+.composer-bar .model-chip .chip-label { text-overflow: ellipsis; }
+/* Full access is the one policy that warrants a warning colour on the permission chip. */
+.composer-policy { display: inline-flex; flex: none; min-width: 0; }
+.composer-policy.is-full .chip, .composer-policy.is-full .chip > svg { color: var(--warn); }
+/* Narrow composers keep the model readable: secondary chips fall back to their icon. The label
+   stays in the accessibility tree; the title shows it on hover. All labels need ~600px, so the
+   collapse threshold is set just above that, measured against the composer's real width. */
+@container composer (max-width: 620px) {
+  .composer-bar .chip.is-collapsible { padding-inline: var(--sp-1); }
+  .composer-bar .chip.is-collapsible .chip-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .composer-bar .chip.is-collapsible .chip-caret { display: none; }
+  .composer-bar .model-chip { min-width: 100px; max-width: 180px; }
+}
+
+.send-btn {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px; border: none; border-radius: var(--r-pill);
+  background: var(--accent-gradient); color: var(--fg-on-accent); box-shadow: var(--shadow-control);
+  transition: transform var(--dur-instant) var(--ease-standard), opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+}
+.send-btn:hover:not(:disabled) { transform: scale(1.04); }
+.send-btn:active:not(:disabled) { transform: scale(.96); }
+.send-btn:disabled { background: var(--surface-sunken); color: var(--fg-4); box-shadow: none; }
+.send-btn.is-stop { background: var(--fg); color: var(--surface-content-solid); }
+
+/* Model popover: search, provider groups, footer link. */
+.model-popover { display: flex; flex-direction: column; width: min(360px, 86vw); max-height: min(460px, 70vh); padding: 0; }
+.model-search { height: 40px; margin: 0; padding: 0 12px; border-bottom: 1px solid var(--line); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.model-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 6px; }
+.model-group + .model-group { margin-top: 2px; }
+.model-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 16px; align-items: center; column-gap: 10px;
+  width: 100%; padding: 6px 8px; border: none; border-radius: var(--r-md);
+  background: transparent; text-align: left; transition: background var(--dur-fast) var(--ease-standard);
+}
+.model-row:hover { background: var(--state-hover); }
+.model-row.is-selected { background: var(--state-selected); }
+.model-row-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.model-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-row-name .tag { flex: none; }
+.model-row-name .tag.is-warn { color: var(--warn); background: var(--warn-soft); }
+.model-row-ref { font-size: var(--text-2xs); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-row .menu-check { grid-column: 2; }
+.popover-footer-link {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; flex: none; border: none; border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-lg) var(--r-lg); background: transparent; color: var(--fg-2); font-size: var(--text-xs); text-align: left;
+}
+.popover-footer-link:hover { background: var(--state-hover); color: var(--fg); }
+.popover-footer-link > svg { color: var(--fg-3); }
+
+/* Pending model choice: sent on the next turn, not yet what the session is pinned to. */
+.tag.is-pending { background: var(--warn-soft); color: var(--warn); }
+
+/* A refused model row keeps its reason visible under the ref. */
+.model-row:disabled { opacity: .55; cursor: not-allowed; }
+.model-row:disabled:hover { background: transparent; }
+.model-row-reason { display: flex; align-items: center; gap: 4px; font-size: var(--text-2xs); color: var(--warn); }
+.model-row.is-active { box-shadow: inset 0 0 0 1px var(--accent-line); }

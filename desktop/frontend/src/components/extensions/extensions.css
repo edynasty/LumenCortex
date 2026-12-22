@@ -1,0 +1,78 @@
+/*
+ * Extensions panes (MCP / Skills / Permissions) beyond the shared settings classes in
+ * styles/overlays.css (.pane, .pane-toolbar, .provider-layout, .provider-row, .form-grid,
+ * .setting-list, .run-dot, .subhead, .empty-state) and base.css (.field, .input, .badge,
+ * .switch, .toolbar-spacer). New tokens only.
+ */
+
+/* Runtime context line under the pane title. */
+.extensions-runtime { display: flex; align-items: center; gap: 8px; font-size: var(--text-2xs); color: var(--fg-3); }
+.extensions-runtime > span { color: var(--fg-3); }
+
+/* List + editor column (same geometry as the Providers pane). */
+.extensions-editor { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.extensions-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.extensions-editor-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.extensions-editor-id strong { font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--fg); overflow-wrap: anywhere; }
+.extensions-editor-id span { font-size: var(--text-2xs); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extensions-editor-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.extensions-editor-actions .btn.is-danger:hover:not(:disabled) { color: var(--bad); }
+
+/* Protocol / start / stop strip for a selected MCP server. */
+.extensions-runtime-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.extensions-runtime-row .badge { font-weight: var(--weight-medium); }
+
+/* Runtime stats for a selected MCP server. */
+.extensions-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: var(--text-2xs); color: var(--fg-3); }
+.extensions-stats > div { display: flex; gap: 6px; min-width: 0; }
+.extensions-stats dt { white-space: nowrap; }
+.extensions-stats dd { margin: 0; min-width: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+
+/* Load/runtime failures (skill error, MCP last error). */
+.extensions-error { display: flex; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); color: var(--bad); font-size: var(--text-2xs); line-height: 1.5; overflow-wrap: anywhere; }
+.extensions-error > svg { flex: none; margin-top: 2px; }
+
+/* A statement about what Core does or does not use (untrusted workspace, inactive override). */
+.extensions-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--r-md); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); color: var(--fg-2); font-size: var(--text-2xs); line-height: 1.5; overflow-wrap: anywhere; }
+.extensions-note > svg { flex: none; color: var(--warn); }
+/* Why a conflicting skill never reaches a run (broken link, shadowed duplicate). */
+.extensions-note.is-error { align-items: flex-start; background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad-line); }
+.extensions-note.is-error > svg { margin-top: 2px; color: var(--bad); }
+.skill-note-detail { display: block; margin-top: 2px; color: var(--fg-3); }
+
+/* Skill markdown body editor. */
+.extensions-content { min-height: 300px; font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.55; }
+/* A foreign or linked skill: Core's content, not the user's to change here. */
+.extensions-content.is-readonly { background: var(--surface-sunken); color: var(--fg-2); }
+
+/* Skills: the effective summary above the list. */
+.skill-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 0 12px; font-size: var(--text-2xs); color: var(--fg-3); }
+.skill-summary strong { color: var(--fg); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.skill-summary-hint { min-width: 0; }
+
+/* Skills: the list needs room for a source badge and a conflict line. */
+.provider-layout.skill-layout { grid-template-columns: 220px minmax(0, 1fr); }
+.skill-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-row-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; line-height: 1.5; }
+.skill-badge { height: 16px; padding: 0 6px; font-size: var(--text-3xs); gap: 3px; }
+.skill-row-desc { display: block; font-size: var(--text-2xs); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-row-conflict, .skill-row-error { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.skill-row-conflict { color: var(--fg-3); }
+.skill-row-error { color: var(--bad); }
+.skill-row-error > svg { flex: none; }
+/* A shadowed duplicate or a broken link: dimmed in the list, opens for its details only. */
+.skill-row.is-blocked { opacity: 0.62; }
+.skill-row.is-blocked.is-selected, .skill-row.is-blocked:hover { opacity: 0.85; }
+.skill-row.is-blocked .run-dot { background: var(--fg-4); }
+
+.skill-description { margin: 0; font-size: var(--text-xs); color: var(--fg-2); line-height: 1.5; }
+
+/* Fields and the select fill their form column. */
+.extensions-editor .input, .extensions-editor .desktop-select-trigger { width: 100%; }
+.extensions-editor .desktop-select-trigger { min-height: var(--ctl-field); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-sunken); }
+
+/* Tool rows in the MCP tools and permissions lists: name, quiet description, badge, switch. */
+.extensions-tool-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extensions-tool-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); }
+/* Where a tool's permission came from: quiet, next to the badge, never shrunk. */
+.extensions-tool-source { flex: none; white-space: nowrap; font-size: var(--text-3xs); }

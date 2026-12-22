@@ -1,0 +1,133 @@
+/*
+ * Workbench tabs in the window's title row. Colours, radii, spacing, type and durations come from
+ * tokens; the tab's height and width bounds are tokens too (styles/tokens.css). The list scrolls; the
+ * "+" and the all-tabs button stay outside it. docs/desktop-2.0/DESIGN_SYSTEM.md §6 has the states.
+ */
+.tabstrip {
+  display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; height: 100%;
+}
+.tabstrip > .icon-btn { flex: none; }
+.tabstrip-list, .tabstrip > .icon-btn { --wails-draggable: no-drag; }
+
+.tabstrip-list {
+  position: relative; display: flex; align-items: center; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; height: 100%;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  /* How far the edge fade reaches. TabStrip reveals the active tab clear of it (revealOffset). */
+  --tab-fade: var(--sp-6);
+}
+.tabstrip-list::-webkit-scrollbar { display: none; }
+/* A scrolled list fades out at the edge that has more tabs beyond it, so a cut tab reads as "more". */
+.tabstrip-list.is-clipped-start { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade)); mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade)); }
+.tabstrip-list.is-clipped-end { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--tab-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--tab-fade)); }
+.tabstrip-list.is-clipped-start.is-clipped-end {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent);
+}
+
+/* A tab is as wide as its icon, title and close glyph, within the token bounds. When the row runs out of
+   room every tab shrinks toward the minimum, and the list scrolls only once they are all there; the
+   active tab keeps enough of its title to read. The minimum is a plain length, so a tab with a very
+   short title is widened to it: min(…, max-content) is invalid (math functions take no intrinsic
+   sizes; WebKit has no calc-size()), and a dropped min-width leaves min-width: auto, the whole title,
+   which kept every inactive tab from shrinking and squeezed only the active one. */
+.tab {
+  position: relative; display: flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto;
+  min-width: var(--tab-min-w); max-width: var(--tab-max-w); height: var(--tab-h);
+  --wails-draggable: no-drag;
+  padding: 0 var(--sp-2); border-radius: var(--r-md);
+  color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default; user-select: none;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+  animation: fade-in var(--dur-fast) var(--ease-out);
+}
+/* The close glyph (22px in a 28px tab) sits 3px in from the end, the same 3px as above and below
+   it, so its hover square is concentric with the tab. */
+.tab.is-closable { padding-right: 3px; }
+.tab.is-pinned { flex: none; }
+/* The active tab sizes to its title but never drops below icon + about four characters + close. */
+.tab.is-active { min-width: 104px; }
+/* Compact window: the tab minimum drops to 80px, the design's compact bound. */
+.is-compact .tabstrip { --tab-min-w: 80px; }
+.tab:hover { background: var(--state-hover); color: var(--fg-2); }
+.tab:active:not(.is-active) { background: var(--state-pressed); }
+/* Active: the page's own material, raised by a hairline and the control shadow, so it reads as the
+   top of the sheet below it. Hover does not change it: hover and active never look alike. */
+.tab.is-active, .tab.is-active:hover {
+  background: var(--surface-content-solid); color: var(--fg); font-weight: var(--weight-medium);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong), var(--shadow-control);
+}
+.tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.tab-icon { position: relative; display: inline-flex; flex: none; }
+/* Appears once (motion spec §3.3), then stays still: no pulse, the colour and the tab's name carry it. */
+.tab-dot {
+  position: absolute; top: 0; right: 0; width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-pill);
+  box-shadow: 0 0 0 1px var(--surface-content-solid);
+  animation: fade-in var(--dur-base) var(--ease-out);
+}
+.tab-dot.is-warning { background: var(--warn); }
+.tab-dot.is-danger { background: var(--bad); }
+
+.tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab-pin { flex: none; color: var(--fg-3); }
+
+/* Reordering (useTabReorder.ts). The dragged tab (always the active one: the press activated it) follows
+   the pointer along the strip at 0.9 opacity, its own slot left empty; a 2px line marks where it lands.
+   No larger shadow: the list clips vertically and the row leaves 6px below a tab. Nothing else animates
+   while it moves. */
+.tabstrip-list.is-reordering .tab { transition: none; animation: none; }
+.tab.is-dragging { z-index: 1; opacity: 0.9; }
+/* Shown (`hidden` lifted) when a drag starts, in the instant of §3.5; it then follows the pointer with
+   no transition. */
+.tab-drop {
+  position: absolute; top: calc(50% - var(--sp-2) - var(--sp-1) / 2); left: -1px; width: 2px; height: calc(var(--tab-h) - var(--sp-2));
+  border-radius: var(--r-pill); background: var(--drop-indicator); pointer-events: none;
+  animation: fade-in var(--dur-instant) var(--ease-out);
+}
+
+/* While the width lock holds, the end of a scrolled strip keeps the extent the close took away, so the
+   scroll position is not clamped (useCloseWidthLock.ts). A flex item, not padding: scrollable overflow
+   counts an item in every engine. The negative margin cancels the list's gap, so at 0px it adds nothing. */
+.tabstrip-list.is-width-locked::after {
+  content: ""; flex: none; align-self: stretch; width: var(--tab-lock-pad, 0px); margin-inline-start: calc(-1 * var(--sp-1));
+}
+
+/* The close-time width lock lifting (useCloseWidthLock.ts, module-1-shell DESIGN §8.6): the list and the
+   tabs that took a closed tab's width ease back to their titles. Only while it lifts; a locked tab never
+   animates into its lock, so nothing moves under the pointer. */
+.tabstrip-list.is-unlocking { transition: width var(--dur-base) var(--ease-standard); }
+.tabstrip-list.is-unlocking .tab {
+  transition: width var(--dur-base) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
+}
+
+/* All tabs (AllTabsPopover.tsx): the filter, then the list; the popover's own entrance. */
+.all-tabs { display: flex; flex-direction: column; gap: var(--sp-1); width: 300px; max-height: min(440px, calc(100vh - 80px)); }
+.all-tabs-filter { flex: none; margin-bottom: 2px; }
+.all-tabs-list { display: flex; flex-direction: column; gap: 1px; overflow-y: auto; min-height: 0; }
+.all-tabs-list .menu-item.is-cursor { background: var(--state-hover); }
+.all-tabs-list .menu-item > svg:first-child, .all-tabs-list .menu-item > .lumen-indicator { flex: none; }
+.all-tabs-list .menu-item-body > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-tabs-pin { flex: none; color: var(--fg-3); }
+.all-tabs-active { flex: none; color: var(--accent-fg); }
+
+/* The close glyph is a pointer target only: keyboard users close with Delete. */
+.tab-close {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  width: var(--ctl-xs); height: var(--ctl-xs); border-radius: var(--r-xs); color: var(--fg-3); opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+}
+.tab:hover .tab-close,
+.tab:focus-visible .tab-close,
+.tab.is-active .tab-close { opacity: 1; }
+.tab-close:hover { background: var(--state-pressed); color: var(--fg); }
+/* Unsaved edits (module-1-shell DESIGN §7.5): the dot stands in for the close glyph until hover or
+   keyboard focus, as in editors; a pinned tab shows it in the pin's place. */
+.tab-close.is-unsaved { opacity: 1; }
+.tab-close.is-unsaved > svg, .tab:is(:hover, :focus-visible) .tab-close.is-unsaved > .draft-mark { display: none; }
+.tab:is(:hover, :focus-visible) .tab-close.is-unsaved > svg { display: block; }
+.tab-unsaved { margin: 0; }
+
+@media (prefers-contrast: more) {
+  .tab { color: var(--fg-2); }
+  .tab.is-active, .tab.is-active:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+}

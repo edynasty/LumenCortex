@@ -1,0 +1,635 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { bridge } from "../../lib/bridge";
+import { coreErrorKey } from "../../lib/core-errors";
+import type {
+  ProviderCatalog,
+  ProviderCatalogDocument,
+  ProviderCatalogScope,
+  ProviderModel,
+  ReasoningEffortChoices,
+} from "../../types";
+import { draftStore, sameDraft, useDraft, type PendingSwitch } from "../settings/draft-store";
+import { providerCopy, type ProviderLocale } from "./provider-copy";
+import { useProviderRuntimeActions } from "./useProviderRuntimeActions";
+import type { ProviderPreset } from "./provider-presets";
+import {
+  cloneCatalog,
+  emptyModel,
+  emptyProvider,
+  envNameValid,
+  envReference,
+  modelFromDraft,
+  modelToDraft,
+  providerToDraft,
+  type DeleteTarget,
+  type ModelDraft,
+  type ProviderDraft,
+} from "./provider-settings-model";
+
+const NO_EFFORTS: ReasoningEffortChoices = { levels: [], accepted: {} };
+const EMPTY_CATALOG: ProviderCatalog = { providers: {} };
+
+const scopeStorageKey = (workspace: string) => `lcx-provider-scope:${workspace || "__global__"}`;
+
+function initialScope(workspace: string): ProviderCatalogScope {
+  if (!workspace) return "global";
+  return localStorage.getItem(scopeStorageKey(workspace)) === "workspace" ? "workspace" : "global";
+}
+
+/** The advanced JSON draft: the text, and the digest of the file it was written against. */
+export type AdvancedDraft = { text: string; digest: string };
+const sameAdvanced = (a: AdvancedDraft, b: AdvancedDraft) => a.text === b.text;
+
+/** The pane's three draft editors; a question about dropping one is asked in its own bar. */
+export type ProviderFormEditor = "provider" | "model" | "advanced";
+
+/** "new" while a provider is being added, else the id of the one edited. */
+export type ProviderEditing = string | "new" | null;
+export type ModelEditing = { providerId: string; modelId?: string } | null;
+
+// Draft targets are JSON arrays, so no character in an id can make two targets equal.
+const providerTarget = (scope: ProviderCatalogScope, editing: ProviderEditing) => JSON.stringify([scope, editing]);
+const modelTarget = (scope: ProviderCatalogScope, editing: ModelEditing) =>
+  JSON.stringify([scope, editing?.providerId ?? null, editing?.modelId ?? null]);
+
+const isScope = (value: unknown): value is ProviderCatalogScope => value === "global" || value === "workspace";
+
+function parseTarget(target: string | undefined): unknown[] | undefined {
+  if (target === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(target);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The forms a remounted pane reopens: those whose unsaved edits are in the drafts. */
+function restoredForms(workspace: string) {
+  const provider = parseTarget(draftStore.get(workspace, "provider")?.target);
+  const model = parseTarget(draftStore.get(workspace, "model")?.target);
+  const advanced = draftStore.get(workspace, "advanced")?.target;
+  const editingProvider: ProviderEditing = provider && typeof provider[1] === "string" ? provider[1] : null;
+  const editingModel: ModelEditing = model && typeof model[1] === "string"
+    ? { providerId: model[1], modelId: typeof model[2] === "string" ? model[2] : undefined }
+    : null;
+  return {
+    scope: [provider?.[0], model?.[0], advanced].find(isScope),
+    editingProvider,
+    editingModel,
+    advanced: isScope(advanced),
+  };
+}
+
+function presetDraft(preset: ProviderPreset): ProviderDraft {
+  return {
+    id: preset.id,
+    name: preset.name,
+    package: preset.package,
+    baseURL: preset.baseURL,
+    endpoint: "",
+    apiKey: preset.envVar,
+    secretRef: "",
+  };
+}
+
+type Options = {
+  locale: ProviderLocale;
+  workspace: string;
+  onConfigChanged: () => void;
+  onError: (message: string) => void;
+};
+
+/**
+ * The provider panes' shared controller: scope, catalog, the three drafts (provider form, model form,
+ * advanced JSON) and runtime actions. A draft lives in the draft store (docs/desktop-2.0/module-1-shell/
+ * DESIGN.md §7.3), so a remounted pane reopens the form it belongs to; a switch that would drop one asks
+ * first in that form's save bar.
+ */
+export type ProviderSettingsController = {
+  scope: ProviderCatalogScope;
+  setScope: (next: ProviderCatalogScope) => void;
+  catalog: ProviderCatalog;
+  loading: boolean;
+  saving: boolean;
+  providers: [string, ProviderCatalog["providers"][string]][];
+  /** The provider shown; the list's first one when none was picked. */
+  selectedProvider: string | null;
+  selectProvider: (providerId: string) => void;
+  editingProvider: ProviderEditing;
+  providerDraft: ProviderDraft;
+  setProviderDraft: (draft: ProviderDraft) => void;
+  providerDirty: boolean;
+  /** Why the provider form cannot be saved. */
+  providerProblem: string | undefined;
+  closeProvider: () => void;
+  editingModel: ModelEditing;
+  modelDraft: ModelDraft;
+  setModelDraft: (draft: ModelDraft) => void;
+  modelDirty: boolean;
+  modelProblem: string | undefined;
+  closeModel: () => void;
+  // Core's reasoning.format values for the package being edited, and Core's effort levels with
+  // the ones each format accepts. Both come from the backend so the form never carries its own
+  // copy of the vocabulary or of the rules.
+  reasoningFormats: string[];
+  reasoningEfforts: ReasoningEffortChoices;
+  // The refusal of the last model save, shown in the form it came from.
+  modelError: string;
+  advancedOpen: boolean;
+  setAdvancedOpen: (value: boolean | ((current: boolean) => boolean)) => void;
+  advancedText: string;
+  setAdvancedText: (text: string) => void;
+  advancedDirty: boolean;
+  /** The file changed after the advanced edit began: saving it would overwrite that change. */
+  advancedStale: boolean;
+  discardAdvanced: () => void;
+  deleteTarget: DeleteTarget | null;
+  setDeleteTarget: (value: DeleteTarget | null) => void;
+  providerAction: string | null;
+  providerNotice: Record<string, string>;
+  /** A switch waiting for the user, and the form whose bar asks. */
+  pending: PendingSwitch | null;
+  pendingIn: ProviderFormEditor | null;
+  /** The form the user last opened (Edit, Add), and a count that grows with every opening. */
+  reveal: { form: ProviderFormEditor; seq: number } | null;
+  startAddProvider: (preset?: ProviderPreset) => void;
+  startEditProvider: (providerId: string) => void;
+  commitProvider: () => Promise<boolean>;
+  removeProvider: (providerId: string) => Promise<void>;
+  startAddModel: (providerId: string) => void;
+  startEditModel: (providerId: string, modelId: string) => void;
+  commitModel: () => Promise<boolean>;
+  removeModel: (providerId: string, modelId: string) => Promise<void>;
+  setDefaultModel: (providerId: string, modelId: string) => Promise<void>;
+  testConnection: (providerId: string) => Promise<void>;
+  discoverModels: (providerId: string) => Promise<void>;
+  reloadCatalog: () => Promise<void>;
+  saveAdvancedJSON: () => Promise<boolean>;
+};
+
+export function useProviderSettingsController({
+  locale,
+  workspace,
+  onConfigChanged,
+  onError,
+}: Options): ProviderSettingsController {
+  const t = providerCopy[locale];
+  const [restored] = useState(() => restoredForms(workspace));
+  const [scope, setScopeState] = useState<ProviderCatalogScope>(() => restored.scope ?? initialScope(workspace));
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  // The file as it was read, with the scope it was read for. Its digest travels with every save, so a
+  // file that changed on disk since is a conflict instead of being overwritten.
+  const [loaded, setLoaded] = useState<{ scope: ProviderCatalogScope; file: ProviderCatalogDocument } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(
+    () => restored.editingModel?.providerId ?? (restored.editingProvider !== "new" ? restored.editingProvider : null),
+  );
+  const [editingProvider, setEditingProvider] = useState<ProviderEditing>(restored.editingProvider);
+  const [editingModel, setEditingModel] = useState<ModelEditing>(restored.editingModel);
+  const [modelError, setModelError] = useState("");
+  // Bumped by the user's openings only: a form shown again on a remount (its draft restored) is left
+  // where it is, while one opened by a click is brought into view (ProviderForms useReveal).
+  const [reveal, setReveal] = useState<ProviderSettingsController["reveal"]>(null);
+  const opened = (form: ProviderFormEditor) => setReveal((current) => ({ form, seq: (current?.seq ?? 0) + 1 }));
+  const [reasoningFormats, setReasoningFormats] = useState<string[]>([]);
+  const [reasoningEfforts, setReasoningEfforts] = useState<ReasoningEffortChoices>(NO_EFFORTS);
+  const [advancedOpen, setAdvancedOpen] = useState(restored.advanced);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+
+  const catalog = loaded?.file.catalog ?? EMPTY_CATALOG;
+  // Until the scope shown has been read, no draft is compared with a placeholder baseline.
+  const ready = !loading && loaded?.scope === scope;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    bridge.providerCatalogScope(scope)
+      .then((file) => {
+        if (!cancelled) setLoaded({ scope, file });
+      })
+      .catch((err) => {
+        if (!cancelled) onError(String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, onError]);
+
+  const providers = useMemo(
+    () => Object.entries(catalog.providers || {}).sort(([a], [b]) => a.localeCompare(b)),
+    [catalog],
+  );
+
+  const providerBaseline = useMemo(() => {
+    const entry = editingProvider && editingProvider !== "new" ? catalog.providers[editingProvider] : undefined;
+    return entry && editingProvider ? providerToDraft(editingProvider, entry) : emptyProvider;
+  }, [catalog, editingProvider]);
+  const shownProvider = providerTarget(scope, editingProvider);
+  const provider = useDraft({
+    project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready,
+  });
+
+  const modelBaseline = useMemo(() => {
+    const modelId = editingModel?.modelId;
+    const entry = modelId ? catalog.providers[editingModel.providerId]?.models?.[modelId] : undefined;
+    return entry && modelId ? modelToDraft(modelId, entry) : emptyModel;
+  }, [catalog, editingModel]);
+  const shownModel = modelTarget(scope, editingModel);
+  const model = useDraft({
+    project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready,
+  });
+
+  const advancedBaseline = useMemo<AdvancedDraft>(
+    () => ({ text: JSON.stringify(catalog, null, 2), digest: loaded?.file.digest ?? "" }),
+    [catalog, loaded],
+  );
+  const advanced = useDraft({
+    project: workspace, editor: "advanced", target: scope, baseline: advancedBaseline, equals: sameAdvanced, ready,
+  });
+
+  // A switch that would drop a form's unsaved edits waits for the user, asked in that form's bar.
+  const [queued, setQueued] = useState<{ drop: ProviderFormEditor[]; run: () => void } | null>(null);
+  const drafts = { provider, model, advanced };
+  function guard(drop: { editor: ProviderFormEditor; keep?: string }[], run: () => void) {
+    const lost = drop
+      .filter(({ editor, keep }) => drafts[editor].dirty && drafts[editor].target !== keep)
+      .map(({ editor }) => editor);
+    if (!lost.length) {
+      run();
+      return;
+    }
+    // The advanced section may be folded; the question has to be seen.
+    if (lost[0] === "advanced") setAdvancedOpen(true);
+    setQueued({ drop: lost, run });
+  }
+  const pending: PendingSwitch | null = queued && {
+    onConfirm: () => {
+      for (const editor of queued.drop) draftStore.clear(workspace, editor);
+      setQueued(null);
+      queued.run();
+    },
+    onCancel: () => setQueued(null),
+  };
+
+  function setScope(next: ProviderCatalogScope) {
+    const safeScope = !workspace && next === "workspace" ? "global" : next;
+    if (safeScope === scope) return;
+    guard([{ editor: "provider" }, { editor: "model" }, { editor: "advanced" }], () => {
+      setEditingProvider(null);
+      setEditingModel(null);
+      setSelectedProvider(null);
+      setScopeState(safeScope);
+      if (workspace) localStorage.setItem(scopeStorageKey(workspace), safeScope);
+    });
+  }
+
+  // The format choices, and the levels each format accepts, follow the package of the provider
+  // whose model is open.
+  const editingPackage = editingModel
+    ? catalog.providers[editingModel.providerId]?.package ?? "openai-compatible"
+    : "";
+  useEffect(() => {
+    if (!editingPackage) {
+      setReasoningFormats([]);
+      setReasoningEfforts(NO_EFFORTS);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([bridge.reasoningFormats(editingPackage), bridge.reasoningEfforts(editingPackage)])
+      .then(([formats, efforts]) => {
+        if (cancelled) return;
+        setReasoningFormats(formats);
+        setReasoningEfforts(efforts);
+      })
+      .catch((err) => {
+        if (!cancelled) onError(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingPackage, onError]);
+
+  // A file read for a scope the pane has since left is not shown under the new one.
+  function adopt(forScope: ProviderCatalogScope, file: ProviderCatalogDocument) {
+    if (scopeRef.current === forScope) setLoaded({ scope: forScope, file });
+  }
+
+  // onFailure receives a refusal where the edit happened (the model form); a file-level problem
+  // such as a conflict still goes to the app's notice, because it is not about that field. `digest`
+  // is the version the edit was made against when it is not the file shown (the advanced JSON).
+  async function saveCatalog(next: ProviderCatalog, onFailure?: (message: string) => void, digest?: string): Promise<boolean> {
+    if (!loaded || loaded.scope !== scope) return false;
+    const forScope = scope;
+    setSaving(true);
+    try {
+      adopt(forScope, await bridge.saveProviderCatalogScope(forScope, { ...loaded.file, digest: digest ?? loaded.file.digest, catalog: next }));
+      onConfigChanged();
+      return true;
+    } catch (err) {
+      const message = String(err);
+      // The file changed under the editor and Core wrote nothing: show what is on disk now.
+      if (coreErrorKey(message) === "conflict") {
+        try {
+          adopt(forScope, await bridge.providerCatalogScope(forScope));
+          onConfigChanged();
+        } catch (reloadErr) {
+          onError(String(reloadErr));
+          return false;
+        }
+      }
+      if (onFailure) onFailure(message);
+      else onError(message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // The credential section writes the file behind the panel's back (direct-input save/remove);
+  // this re-reads it so the digest and advanced JSON stay current. No draft is in flight:
+  // the section is only rendered while no provider edit is open.
+  async function reloadCatalog() {
+    const forScope = scope;
+    try {
+      adopt(forScope, await bridge.providerCatalogScope(forScope));
+      onConfigChanged();
+    } catch (err) {
+      onError(String(err));
+    }
+  }
+
+  function selectProvider(providerId: string) {
+    guard([
+      { editor: "provider", keep: providerTarget(scope, providerId) },
+      { editor: "model", keep: editingModel?.providerId === providerId ? shownModel : undefined },
+    ], () => {
+      setSelectedProvider(providerId);
+      if (editingProvider !== providerId) setEditingProvider(null);
+      if (editingModel?.providerId !== providerId) setEditingModel(null);
+    });
+  }
+
+  // "Add provider" reopens a new provider's unsaved form; a preset replaces it, so that asks first.
+  function startAddProvider(preset?: ProviderPreset) {
+    const target = providerTarget(scope, "new");
+    guard([{ editor: "provider", keep: preset ? undefined : target }, { editor: "model" }], () => {
+      setEditingProvider("new");
+      setEditingModel(null);
+      opened("provider");
+      if (preset) draftStore.set(workspace, "provider", { target, value: presetDraft(preset) });
+    });
+  }
+
+  function startEditProvider(providerId: string) {
+    guard([{ editor: "provider", keep: providerTarget(scope, providerId) }, { editor: "model" }], () => {
+      setEditingProvider(providerId);
+      setSelectedProvider(providerId);
+      setEditingModel(null);
+      opened("provider");
+    });
+  }
+
+  function providerProblemOf(draft: ProviderDraft): string | undefined {
+    const id = draft.id.trim();
+    if (!id || id.includes("/")) return t.invalidProviderId;
+    // A literal key pasted into the env-name field is refused here (Core's schema would
+    // reject it on save anyway); only the variable-name shape may travel into the file.
+    if (!envNameValid(draft.apiKey)) return t.invalidEnvName;
+    const previousId = editingProvider && editingProvider !== "new" ? editingProvider : null;
+    if (catalog.providers[id] && previousId !== id) return t.providerIdConflict;
+    return undefined;
+  }
+
+  async function commitProvider(): Promise<boolean> {
+    const draft = provider.value;
+    const problem = providerProblemOf(draft);
+    if (problem) {
+      onError(problem);
+      return false;
+    }
+    const id = draft.id.trim();
+    const previousId = editingProvider && editingProvider !== "new" ? editingProvider : null;
+    const next = cloneCatalog(catalog);
+    const previous = previousId ? next.providers[previousId] : undefined;
+
+    if (previousId && previousId !== id) {
+      delete next.providers[previousId];
+      if (next.model?.startsWith(previousId + "/")) {
+        next.model = id + next.model.slice(previousId.length);
+      }
+    }
+
+    next.providers[id] = {
+      name: draft.name.trim() || id,
+      package: draft.package,
+      settings: {
+        baseURL: draft.baseURL.trim() || undefined,
+        endpoint: draft.endpoint.trim() || undefined,
+        // An env name wins; otherwise a loaded {secret:NAME} reference is kept as-is.
+        apiKey: envReference(draft.apiKey) ?? (draft.secretRef || undefined),
+      },
+      models: previous?.models || {},
+      // The backend keeps the fields the panel does not edit (headers, timeouts, ...) only if it
+      // knows which entry they belong to.
+      renamedFrom: previousId && previousId !== id ? previousId : undefined,
+    };
+
+    if (!(await saveCatalog(next))) return false;
+    provider.discard();
+    setEditingProvider(null);
+    setSelectedProvider(id);
+    return true;
+  }
+
+  function closeProvider() {
+    provider.discard();
+    setEditingProvider(null);
+  }
+
+  async function removeProvider(providerId: string) {
+    const next = cloneCatalog(catalog);
+    delete next.providers[providerId];
+    if (next.model?.startsWith(providerId + "/")) {
+      next.model = undefined;
+    }
+    if (!(await saveCatalog(next))) return;
+    if (selectedProvider === providerId) setSelectedProvider(null);
+    if (editingProvider === providerId) closeProvider();
+    if (editingModel?.providerId === providerId) closeModel();
+  }
+
+  function startAddModel(providerId: string) {
+    guard([{ editor: "provider" }, { editor: "model", keep: modelTarget(scope, { providerId }) }], () => {
+      setSelectedProvider(providerId);
+      setEditingModel({ providerId });
+      setModelError("");
+      opened("model");
+    });
+  }
+
+  function startEditModel(providerId: string, modelId: string) {
+    guard([{ editor: "provider" }, { editor: "model", keep: modelTarget(scope, { providerId, modelId }) }], () => {
+      setSelectedProvider(providerId);
+      setEditingModel({ providerId, modelId });
+      setModelError("");
+      opened("model");
+    });
+  }
+
+  function modelProblemOf(draft: ModelDraft): string | undefined {
+    if (!editingModel) return undefined;
+    const modelId = draft.id.trim();
+    if (!modelId || modelId.includes("/")) return t.invalidModelId;
+    const currentProvider = catalog.providers[editingModel.providerId];
+    if (currentProvider?.models?.[modelId] && editingModel.modelId !== modelId) return t.modelIdConflict;
+    return undefined;
+  }
+
+  async function commitModel(): Promise<boolean> {
+    if (!editingModel) return false;
+    const draft = model.value;
+    const problem = modelProblemOf(draft);
+    if (problem) {
+      onError(problem);
+      return false;
+    }
+    const modelId = draft.id.trim();
+    setModelError("");
+    const next = cloneCatalog(catalog);
+    const target = next.providers[editingModel.providerId];
+    if (!target) return false;
+    target.models ||= {};
+
+    const oldModelId = editingModel.modelId;
+    if (oldModelId && oldModelId !== modelId) {
+      delete target.models[oldModelId];
+      if (next.model === editingModel.providerId + "/" + oldModelId) {
+        next.model = editingModel.providerId + "/" + modelId;
+      }
+    }
+
+    target.models[modelId] = {
+      ...modelFromDraft(draft),
+      renamedFrom: oldModelId && oldModelId !== modelId ? oldModelId : undefined,
+    } satisfies ProviderModel;
+    if (!(await saveCatalog(next, setModelError))) return false;
+    model.discard();
+    setEditingModel(null);
+    return true;
+  }
+
+  function closeModel() {
+    model.discard();
+    setEditingModel(null);
+    setModelError("");
+  }
+
+  async function removeModel(providerId: string, modelId: string) {
+    const next = cloneCatalog(catalog);
+    const target = next.providers[providerId];
+    if (!target?.models) return;
+    delete target.models[modelId];
+    if (next.model === providerId + "/" + modelId) {
+      next.model = undefined;
+    }
+    if (!(await saveCatalog(next))) return;
+    if (editingModel?.providerId === providerId && editingModel.modelId === modelId) closeModel();
+  }
+
+  async function setDefaultModel(providerId: string, modelId: string) {
+    const next = cloneCatalog(catalog);
+    const ref = providerId + "/" + modelId;
+    next.model = next.model === ref ? undefined : ref;
+    await saveCatalog(next);
+  }
+
+  const {
+    providerAction,
+    providerNotice,
+    testConnection,
+    discoverModels,
+  } = useProviderRuntimeActions({
+    catalog,
+    discoveredModelsLabel: t.discoveredModels,
+    onError,
+    onSaveCatalog: saveCatalog,
+    onExpandedProvider: setSelectedProvider,
+  });
+
+  // The edit is saved against the version it began from: Core refuses it as a conflict when the file
+  // changed since, instead of the whole-file replacement dropping that change.
+  async function saveAdvancedJSON(): Promise<boolean> {
+    let parsed: ProviderCatalog;
+    try {
+      parsed = JSON.parse(advanced.value.text) as ProviderCatalog;
+      parsed.providers ||= {};
+    } catch (err) {
+      onError(String(err));
+      return false;
+    }
+    if (!(await saveCatalog(parsed, undefined, advanced.value.digest))) return false;
+    advanced.discard();
+    return true;
+  }
+
+  const providerDirty = provider.dirty && provider.target === shownProvider;
+  const modelDirty = model.dirty && model.target === shownModel;
+  return {
+    scope,
+    setScope,
+    catalog,
+    loading: !ready,
+    saving,
+    providers,
+    selectedProvider,
+    selectProvider,
+    editingProvider,
+    providerDraft: provider.value,
+    setProviderDraft: provider.set,
+    providerDirty,
+    providerProblem: providerDirty ? providerProblemOf(provider.value) : undefined,
+    closeProvider,
+    editingModel,
+    modelDraft: model.value,
+    setModelDraft: model.set,
+    modelDirty,
+    modelProblem: modelDirty ? modelProblemOf(model.value) : undefined,
+    closeModel,
+    reasoningFormats,
+    reasoningEfforts,
+    modelError,
+    advancedOpen,
+    setAdvancedOpen,
+    advancedText: advanced.value.text,
+    setAdvancedText: (text) => advanced.set((current) => ({ ...current, text })),
+    advancedDirty: advanced.dirty,
+    advancedStale: advanced.dirty && Boolean(loaded) && advanced.value.digest !== loaded?.file.digest,
+    discardAdvanced: advanced.discard,
+    deleteTarget,
+    setDeleteTarget,
+    providerAction,
+    providerNotice,
+    pending,
+    pendingIn: queued?.drop[0] ?? null,
+    reveal,
+    startAddProvider,
+    startEditProvider,
+    commitProvider,
+    removeProvider,
+    startAddModel,
+    startEditModel,
+    commitModel,
+    removeModel,
+    setDefaultModel,
+    testConnection,
+    discoverModels,
+    reloadCatalog,
+    saveAdvancedJSON,
+  };
+}

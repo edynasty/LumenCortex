@@ -1,0 +1,213 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/scripts/ui-probe/scenarios/m3-shiki",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-dt-implementation/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z",
+  "startedAt": "2026-12-02T02:18:17.570Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 101,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-regexp-features",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) wails.io",
+        "features": {
+          "vFlag": true,
+          "unicodeProperty": true,
+          "lookbehind": true,
+          "negativeLookbehind": true,
+          "namedGroups": true,
+          "dFlag": true
+        },
+        "pass": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "03-highlight-dark",
+      "ok": true,
+      "durationMs": 2978,
+      "value": {
+        "theme": "dark",
+        "blocks": [
+          {
+            "visible": true,
+            "container": "",
+            "language": "tsx",
+            "highlighted": true,
+            "colouredTokens": 50,
+            "colours": 10,
+            "minContrast": 4.99
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "go",
+            "highlighted": true,
+            "colouredTokens": 25,
+            "colours": 7,
+            "minContrast": 6.41
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "css",
+            "highlighted": true,
+            "colouredTokens": 10,
+            "colours": 5,
+            "minContrast": 7.15
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "python",
+            "highlighted": true,
+            "colouredTokens": 15,
+            "colours": 7,
+            "minContrast": 5.67
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "shellscript",
+            "highlighted": true,
+            "colouredTokens": 2,
+            "colours": 1,
+            "minContrast": 13.37
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/artifacts/03-shiki-dark.png",
+        "bytes": 506223
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/artifacts/03-shiki-dark.web.png",
+        "bytes": 578023
+      }
+    },
+    {
+      "id": "04-light-theme",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "05-highlight-light",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "theme": "light",
+        "blocks": [
+          {
+            "visible": true,
+            "container": "",
+            "language": "tsx",
+            "highlighted": true,
+            "colouredTokens": 50,
+            "colours": 11,
+            "minContrast": 4.67
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "go",
+            "highlighted": true,
+            "colouredTokens": 25,
+            "colours": 7,
+            "minContrast": 4.67
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "css",
+            "highlighted": true,
+            "colouredTokens": 10,
+            "colours": 5,
+            "minContrast": 4.84
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "python",
+            "highlighted": true,
+            "colouredTokens": 15,
+            "colours": 7,
+            "minContrast": 4.67
+          },
+          {
+            "visible": true,
+            "container": "",
+            "language": "shellscript",
+            "highlighted": true,
+            "colouredTokens": 2,
+            "colours": 1,
+            "minContrast": 5.43
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/artifacts/05-shiki-light.png",
+        "bytes": 458701
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/artifacts/05-shiki-light.web.png",
+        "bytes": 519914
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-12-02T02:18:27.464Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-12-02T02-18-17-565Z/project2",
+  "fakeModelPort": 65531,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "a357cd6cb96f9e6220da707846ca60bb4cb5e073-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-12-02T02:17:02Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 94873,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-12-02T02:18:28.123Z"
+}

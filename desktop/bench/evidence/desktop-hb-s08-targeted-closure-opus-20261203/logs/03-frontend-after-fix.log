@@ -1,0 +1,36 @@
+# 2026-12-03T08:43:26Z frontend after fix; Desktop base 975a1a511c2420198286374a3168296fa3e19a2b + closure diff; Node v24.20.0; probes are unmodified byte copies under ignored frontend/test-results
+## probe byte identity (evidence copy vs test-results copy)
+8b71ec6958e952237d565fb5cefe0de15e8a55c952042707073c72b8744feca1  original/frontend-state.review.test.ts
+0f6e6bae06ebe961db887a970ee11b299320c2ff1548162e1ade6bdb6d35cc3e  original/hub-round4.review.test.ts
+12afe28a18268727c1ca7c4bde4a81c3b5ac852b7daccbb11bfdc3221dc2653d  original/projection-round4.review.test.tsx
+512884c2fe1c372caf94b8ab1a39e10f5548c3eac713f4fa759e39e7115c9ea1  original/reconnect-reset.review.test.ts
+7bfdc2f4e0ec374b0dcabd99d1c7de9bda05ea274b690f7db3ebeea491b9a423  original/round3-boundaries.review.test.ts
+c3fa3db39bfd434c6850a8fcff1097def6c2e130cbade30097c412984a467286  original/state-round2.review.test.ts
+12cc630b60986ed2183b54f6af3bb2768e42619a8505ff95343807b464261c9e  opus-original/opus-r5-workspace-commit.review.test.tsx
+8b71ec6958e952237d565fb5cefe0de15e8a55c952042707073c72b8744feca1  opus-hist-frontend-state.review.test.ts
+512884c2fe1c372caf94b8ab1a39e10f5548c3eac713f4fa759e39e7115c9ea1  opus-hist-reconnect-reset.review.test.ts
+7bfdc2f4e0ec374b0dcabd99d1c7de9bda05ea274b690f7db3ebeea491b9a423  opus-hist-round3-boundaries.review.test.ts
+c3fa3db39bfd434c6850a8fcff1097def6c2e130cbade30097c412984a467286  opus-hist-state-round2.review.test.ts
+0f6e6bae06ebe961db887a970ee11b299320c2ff1548162e1ade6bdb6d35cc3e  opus-r4-hub-round4.review.test.ts
+12afe28a18268727c1ca7c4bde4a81c3b5ac852b7daccbb11bfdc3221dc2653d  opus-r4-projection-round4.review.test.tsx
+12cc630b60986ed2183b54f6af3bb2768e42619a8505ff95343807b464261c9e  opus-r5-workspace-commit.review.test.tsx
+$ npx tsc --noEmit -p .
+TSC_EXIT=0
+$ npx vitest run src/app src/components/sessions src/components/thread src/components/worktree src/components/review src/components/scm src/components/ide/checkout-endpoint.test.ts src/lib
+ Test Files  104 passed (104)
+      Tests  733 passed (733)
+SUITES_EXIT=0
+$ npx vitest run test-results/opus-r5-workspace-commit.review.test.tsx  (Opus A01 original)
+      Tests  3 passed (3)
+A01_PROBE_EXIT=0
+$ npx vitest run test-results/opus-hist-*  (historical originals)
+ Test Files  4 passed (4)
+      Tests  15 passed (15)
+HIST_FRONTEND_EXIT=0
+$ npx vitest run test-results/opus-r4-*  (Round 4 originals)
+   × recognizes the Host NOT_SUPPORTED code with its standard message as terminal 9ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: expected { reads: 6, lost: false } to deeply equal { reads: 1, lost: true }
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 10 passed (11)
+R4_FRONTEND_EXIT=1

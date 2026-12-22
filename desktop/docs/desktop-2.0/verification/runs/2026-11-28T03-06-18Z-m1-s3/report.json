@@ -1,0 +1,93 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m1-s3",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-06-18Z-m1-s3",
+  "startedAt": "2026-11-28T03:06:18.188Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-runs",
+      "ok": false,
+      "durationMs": 205,
+      "value": {
+        "slow": "session_7b5202c9be3f24a4068983ef",
+        "failing": "session_5ace3d88c349ffa8ba9e8eb2",
+        "tabs": [
+          "tab-t1",
+          "tab-t2"
+        ],
+        "focusInComposer": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": false
+      },
+      "screenshot": null,
+      "error": "step returned pass: false",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l8939 /tmp/lcx-a7-reg/2026-11-28T03-06-18Z-m1-s3/artifacts/02-runs-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-06-18Z-m1-s3/artifacts/02-runs-failure.web.png",
+        "bytes": 1787366
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:06:22.159Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-06-18Z-m1-s3/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-06-18Z-m1-s3/project2",
+  "fakeModelPort": 57589,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "6f6a0f05890f2ee2a74acea6376d4d450eedfb0d-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:03:35Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 34451,
+  "restarts": [],
+  "error": "step returned pass: false",
+  "finishedAt": "2026-11-28T03:06:23.206Z"
+}

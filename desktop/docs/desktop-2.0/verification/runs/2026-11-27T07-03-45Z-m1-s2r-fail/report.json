@@ -1,0 +1,99 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/scripts/ui-probe/scenarios/m1-s2r",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-workbench/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-27T07-03-45-667Z",
+  "startedAt": "2026-11-27T07:03:45.670Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-cmd-comma",
+      "ok": false,
+      "durationMs": 102,
+      "value": {
+        "tabs": [
+          {
+            "id": "tab-t1",
+            "title": "新对话",
+            "selected": true,
+            "pinned": false
+          }
+        ],
+        "railPages": [
+          "对话",
+          "全部会话",
+          "上下文",
+          "源代码管理"
+        ],
+        "retired": [],
+        "native": [
+          {
+            "action": "key",
+            "key": "comma",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": false
+      },
+      "screenshot": null,
+      "error": "step returned pass: false",
+      "failureScreenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l6178 /tmp/lcx-ui-probe/2026-11-27T07-03-45-667Z/artifacts/02-cmd-comma-failure.png"
+      },
+      "failureSnapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-27T07-03-45-667Z/artifacts/02-cmd-comma-failure.web.png",
+        "bytes": 509672
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-27T07:03:48.905Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-27T07-03-45-667Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-27T07-03-45-667Z/project2",
+  "fakeModelPort": 55928,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "e5fe07880455824d5df28f3e914c90735e6bcf8b",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-27T07:02:31Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "v0.1.4",
+    "coreLocal": false,
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 2,
+    "height": 900,
+    "width": 1440,
+    "x": 3704,
+    "y": -44,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 35593,
+  "restarts": [],
+  "error": "step returned pass: false",
+  "finishedAt": "2026-11-27T07:03:49.480Z"
+}

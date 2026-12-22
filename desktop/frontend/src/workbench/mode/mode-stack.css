@@ -1,0 +1,10 @@
+/* ModeStack.tsx: both workspaces share one box; the one away is hidden but keeps its layout. */
+.mode-stack { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+.mode-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mode-view.is-away { visibility: hidden; pointer-events: none; }
+/* After the first switch, the workspace coming forward fades in over the furniture that stays put
+   (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md §3.2). The one going away is hidden at once, so two dense
+   layouts never show through each other; opacity only, so nothing is laid out again. */
+.mode-stack.is-switched > .mode-view:not(.is-away) { animation: fade-in var(--dur-base) var(--ease-out); }
+/* Focus lands on a whole workspace only when a switch has nothing better; it is not a control. */
+.mode-view:focus { outline: none; }

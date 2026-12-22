@@ -1,0 +1,604 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/edynasty/LumenCortex/main/docs/lumencortex.schema.json",
+  "title": "LumenCortex configuration",
+  "description": "One file format for the global catalog (~/.config/lumencortex/lumencortex.json) and the workspace override (<workspace>/lumencortex.json), read by core and edited by Desktop. Unknown keys are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "Editor hint only; core ignores the value.",
+      "type": "string"
+    },
+    "model": {
+      "description": "Default model for new sessions as provider/model; resolved against providers after the workspace file is merged over the global file.",
+      "$ref": "#/$defs/modelRef"
+    },
+    "failover": {
+      "description": "Model refs tried, in order, after the session model within one request. Availability errors (408, 409, 429, 5xx, transport errors, idle timeout) move to the next entry; a context-length error moves only to an entry with a larger limit.context; auth and other 4xx errors never move. Models without tool calling or too small for the request are skipped. Absent → no failover.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/modelRef" },
+      "uniqueItems": true,
+      "maxItems": 8
+    },
+    "effort": {
+      "description": "Reasoning effort policy. Absent → no reasoning parameter is sent (provider default).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "description": "Effort requested unless overridden for a run. Absent → provider default. Auto resolves one concrete level before the first request. Tool failure counts never change it. Each model fits the level to reasoning.efforts and encodes it with reasoning.format.",
+          "$ref": "#/$defs/effortRequest"
+        },
+        "subagentMax": {
+          "description": "Maximum reasoning effort for native children. A workspace may lower the global limit. Omission adds no limit and never raises the selected effort.",
+          "$ref": "#/$defs/effort"
+        },
+        "auto": {
+          "description": "Auto effort resolver, used when effort.default or a run's effort is \"auto\". A judge model classifies each user turn (new input plus the previous request and last reply, truncated) into none|low|medium|high|max; a judge failure, timeout, unusable answer or absent model falls back to a deterministic heuristic. The result is capped at max, then lowered to the highest level at or below it that the candidate's reasoning.efforts and adapter both carry; a candidate with no such level sends no reasoning parameter (rule effort.auto_unavailable). An explicit effort the candidate does not carry is refused, not fitted upward.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "description": "Judge model as provider/model. Absent → the heuristic classifier only. The judge call is one non-streaming request with no tools; it is not added to the transcript.",
+              "$ref": "#/$defs/modelRef"
+            },
+            "max": {
+              "description": "Ceiling for the classified level. Absent → xhigh (the highest level the default ceiling allows).",
+              "$ref": "#/$defs/effort"
+            },
+            "timeoutSeconds": {
+              "description": "Bound on one judge request. Absent → 8.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60
+            }
+          }
+        }
+      }
+    },
+    "agents": {
+      "description": "Agent catalog (ADR-0009). An agent is a named run preset: instructions, an ordered list of model candidates with their effort, and an authority ceiling. Built-ins: ask (conversation, read-only, no delegation), agent (conversation, the default, no cap), explore (spawn_subagent default, read-only) and worker (start_task default, workspace); a built-in accepts only instructions, effort and models. Up to 16 custom agents. A trusted workspace may add or replace custom agents and override built-ins; any other workspace may set only models and effort of an existing agent, to models of global providers.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+      "maxProperties": 20,
+      "additionalProperties": { "$ref": "#/$defs/agent" }
+    },
+    "concurrency": {
+      "description": "Agent concurrency of one LumenCortex process. Read from the global file only (ignored with a warning in a workspace file): it bounds the machine's resources, not one project's. Read at every run start, so a change applies to the next run; running agents are never stopped by a lower limit. A start beyond a limit is refused at once, never queued.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAgents": {
+          "description": "Agent runs executing at once in this process: conversation threads and their child agents together. Absent → 4.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "maxChildrenPerParent": {
+          "description": "Child agents (read-only subagents and execution tasks together) one session may have running at once. Children also count against maxAgents. Absent → 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        }
+      }
+    },
+    "execution": {
+      "description": "Tool execution limits of one LumenCortex process: the foreground shell timeout, the background job queue and the diagnostics log. Read from the global file only (ignored with a warning in a workspace file). Read at every run start and job submission.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shellTimeoutSeconds": {
+          "description": "Timeout of a foreground shell call that names none: its process group is terminated and the call reports timedOut. Absent → 120. Clamped to shellMaxTimeoutSeconds.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "shellMaxTimeoutSeconds": {
+          "description": "Upper bound of every foreground shell call, including one whose timeout_sec names more; the run's deadline still bounds the call. A lower value also lowers the effective default. Absent → 1800.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "maxConcurrentJobs": {
+          "description": "Background jobs running at once in this process. Absent → 2.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "maxQueuedJobs": {
+          "description": "Jobs waiting to run. A submission beyond it is refused, never dropped. Absent → 32.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "jobOutputBytes": {
+          "description": "Output kept per job and stream (stdout, stderr): the head and the tail, the middle cut. Absent → 4194304.",
+          "type": "integer",
+          "minimum": 65536,
+          "maximum": 67108864
+        },
+        "jobRetentionDays": {
+          "description": "Days a finished job's record and output are kept. Absent → 7.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "logLevel": {
+          "description": "Level of the diagnostics log under the state directory. Secrets are redacted at every level. Absent → info.",
+          "enum": ["error", "warn", "info", "debug"]
+        },
+        "budget": {
+          "description": "Default budget of every agent run of this process (ADR-0019 §6); a run's own budget overrides it field by field. Every limit is checked before a new model request or tool call is admitted: a request already sent is settled whatever it costs, so the last one may overshoot tokenBudget and costLimitUsd by its reply. Absent field → no limit. A run's runtime limit is its deadline.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxToolCalls": {
+              "description": "Tool calls a run may execute. Reached → the run ends interrupted with kind budget:tool_calls before its next model request.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxModelRequests": {
+              "description": "Model requests a run may send, retries and failovers included. Reached → interrupted, kind budget:model_requests.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "tokenBudget": {
+              "description": "Tokens a run may use: provider-reported usage, or the request's estimate when a response carried none or a request failed after it was sent. A request whose estimated input would pass it is not sent → interrupted, kind budget:tokens.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "costWarningUsd": {
+              "description": "US dollars of known and estimated cost at which the run reports budget.warning once; a request to a model with no cost also reports it.",
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "costLimitUsd": {
+              "description": "US dollars of known and estimated cost a run may reach. A request whose input would pass it, and every request to a model with no cost (its cost is unknown, never zero), is not sent → interrupted, kind budget:cost.",
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "retry": {
+          "description": "Availability recovery is shared across steps, candidates and same-contract Resume. Initial candidate sweeps and bounded protocol adaptation are separate. Every send is admitted and metered. Retry-After, deadline, cancellation and an optional outage window still apply; a wait longer than five minutes interrupts without an early retry.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "disabled": {
+              "description": "End the run at the first availability failure no failover candidate answered. Absent → false.",
+              "type": "boolean"
+            },
+            "maxRetries": {
+              "description": "Additional availability recovery dispatches shared by an execution contract after its initial sweeps. Absent or zero uses six; positive values tighten that ceiling. No-input Resume cannot replenish it. disabled prevents availability recovery, not bounded protocol negotiation.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "baseDelayMs": {
+              "description": "First backoff in milliseconds; each further one doubles up to maxDelayMs. Absent → 1000.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 600000
+            },
+            "maxDelayMs": {
+              "description": "Cap of the computed backoff in milliseconds; a provider's Retry-After may ask for longer and is honoured. Absent → 30000.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600000
+            },
+            "maxOutageSeconds": {
+              "description": "Optional continuous-outage time window (first failed request to next send). Absent means no extra window; finite maxRetries, Deadline and cancellation still apply.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            }
+          }
+        }
+      }
+    },
+    "worktreeQuarantine": {
+      "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx-go worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxEntries": {
+          "description": "Retained vault items, interrupted and unrecognized ones included. Absent -> 64.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "maxBytes": {
+          "description": "Regular-file bytes the vault may hold, measured on disk at each admission. Absent -> 17179869184 (16 GiB).",
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 17592186044416
+        },
+        "reminderDays": {
+          "description": "Age after which an item is reported as due for disposition. Reporting only: nothing is deleted. Absent -> 7.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        }
+      }
+    },
+    "lsp": {
+      "description": "Language servers of one LumenCortex process. Read from the global file only (ignored with a warning in a workspace file): a server is a process on this machine and a project file must not name a command that gets executed. A server starts on the first lsp_* call for its language, is reused for the same workspace and language, and is stopped after lsp.idleTimeoutSeconds unused. Nothing is bundled: a server runs only when its command is on PATH. A workspace with no usable server gets no lsp_* tools, and a call that cannot reach a server tells the model to use search_text or find_files.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idleTimeoutSeconds": {
+          "description": "Seconds a language server may stay unused before it is stopped. Absent → 600.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "maxServers": {
+          "description": "Language servers running at once in this process. Starting another stops the least recently used idle server; when every server is busy the call is refused, never queued. Absent → 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "startTimeoutSeconds": {
+          "description": "Seconds one start may take, from the spawn to the initialize answer. Absent → 20.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "requestTimeoutSeconds": {
+          "description": "Seconds one language-server request may take; the run's tool deadline bounds it too. Absent → 20.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "servers": {
+          "description": "Language server catalog keyed by language id, merged over the built-in one (go: gopls, typescript: typescript-language-server, python: pyright-langserver, rust: rust-analyzer). An entry with no extensions or markers keeps the built-in ones of its language.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9+-]{0,39}$" },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command"],
+            "properties": {
+              "command": {
+                "description": "Executable to run: a name on PATH or an absolute path. Nothing is installed.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "args": {
+                "description": "Arguments passed to the command.",
+                "type": "array",
+                "maxItems": 32,
+                "items": { "type": "string", "maxLength": 1024 }
+              },
+              "extensions": {
+                "description": "File extensions this server serves, with the leading dot. A request for another extension does not reach it.",
+                "type": "array",
+                "maxItems": 64,
+                "items": { "type": "string", "pattern": "^\\.[A-Za-z0-9.+-]{1,16}$" }
+              },
+              "markers": {
+                "description": "File names at the workspace root that show the workspace holds this language (go.mod, Cargo.toml).",
+                "type": "array",
+                "maxItems": 64,
+                "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "providers": {
+      "description": "Provider catalog keyed by provider id (the part before '/' in a model ref). In a workspace file this key is honoured only when the workspace is listed in the global trustedWorkspaces; entries then merge field by field over the global entry with the same id, and an entry that changes a global provider's baseURL or endpoint must set its own apiKey. Untrusted workspace entries are ignored with a warning.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[^/\\s]+$", "maxLength": 64 },
+      "additionalProperties": { "$ref": "#/$defs/provider" }
+    },
+    "checks": {
+      "description": "Evaluator checks keyed by check id; core runs them and records eval_results with provenance 'runtime'. Global and workspace checks merge by id (workspace wins); workspace checks are honoured only for trusted workspaces and ignored with a warning otherwise.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/check" }
+    },
+    "trustedWorkspaces": {
+      "description": "Read from the global file only (ignored with a warning in a workspace file). A listed workspace (absolute path, compared after symlink resolution) may define providers, checks and agents in its own lumencortex.json; any other workspace may only set model, failover, effort (including effort.auto.model, which must name a model of a global provider) and the models and effort of existing agents, and only to models of global providers.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(/|[A-Za-z]:[\\\\/])"
+      },
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "modelRef": {
+      "description": "provider/model: provider id (at most 64 UTF-8 bytes) and model key (at most 192 UTF-8 bytes), exactly one '/'.",
+      "type": "string",
+      "pattern": "^[^/]{1,64}/[^/]{1,192}$",
+      "maxLength": 257
+    },
+    "effort": {
+      "description": "Provider-neutral reasoning effort level.",
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    "agent": {
+      "description": "One agent. Absent fields keep the built-in's fixed value or the custom default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Display name, unique regardless of case. Absent → the id.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "description": {
+          "description": "When to use the agent. The model selects delegation agents by this text, so it is required for them. At most 280 bytes.",
+          "type": "string",
+          "maxLength": 280
+        },
+        "use": {
+          "description": "conversation: runs threads the user starts; delegation: runs only as a child (spawn_subagent when policy is read-only, start_task when workspace); both. Absent → conversation.",
+          "enum": ["conversation", "delegation", "both"]
+        },
+        "policy": {
+          "description": "Ceiling of the run's tool policy: the run gets the lower of the grant and this. Absent → full (no cap). An agent used for delegation must set read-only or workspace.",
+          "enum": ["read-only", "workspace", "full"]
+        },
+        "delegation": {
+          "description": "Ceiling of a conversation's start_task grant: none, propose or isolated. Absent → isolated (no cap). Not allowed for delegation-only agents: children never delegate.",
+          "enum": ["none", "propose", "isolated"]
+        },
+        "instructions": {
+          "description": "Plain text appended as the last system message of every request the agent makes. It cannot change tools, policy or delegation. At most 16 KiB.",
+          "type": "string",
+          "maxLength": 16384
+        },
+        "effort": {
+          "description": "Default effort of every candidate without its own. A child uses its own profile before falling back to the parent's dispatched effort. The parent and host ceilings still apply.",
+          "$ref": "#/$defs/effortRequest"
+        },
+        "models": {
+          "description": "Ordered model candidates: the first is the model a new session pins, the rest are tried in order after the pinned model under the failover rules. Absent → inherit: a conversation pins model and falls back through failover; a child uses its parent's effective list.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/agentModel" }
+        }
+      }
+    },
+    "agentModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model"],
+      "properties": {
+        "model": { "$ref": "#/$defs/modelRef" },
+        "effort": {
+          "description": "Effort for this candidate. Absent → the agent's effort, then effort.default.",
+          "$ref": "#/$defs/effortRequest"
+        }
+      }
+    },
+    "effortRequest": {
+      "description": "Effort request: a concrete level, or \"auto\" to classify each user turn before the first request.",
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Display name. Absent → the provider id is shown.",
+          "type": "string"
+        },
+        "package": {
+          "description": "Wire protocol. openai-compatible (absent, empty and the legacy ids included) selects the chat-completions client; anthropic-messages selects the Anthropic Messages client.",
+          "enum": ["", "openai-compatible", "anthropic-messages", "@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"]
+        },
+        "settings": {
+          "description": "Connection settings for the provider client.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "baseURL": {
+              "description": "API base URL; core appends the package's path when endpoint is absent (/chat/completions for openai-compatible, /v1/messages for anthropic-messages). Either baseURL or endpoint is required to run a model: there is no default URL, and a model whose provider has neither is refused before any request.",
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "endpoint": {
+              "description": "Full chat completions URL; when set it wins over baseURL.",
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "apiKey": {
+              "description": "Credential reference: {env:VAR_NAME} reads the process environment, {secret:NAME} is resolved by the host's credential store (Core's CredentialResolver); core resolves it when a provider client is built. Literal keys are invalid.",
+              "type": "string",
+              "pattern": "^\\{(env:[A-Za-z_][A-Za-z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9._-]{0,127})\\}$"
+            },
+            "headers": {
+              "description": "Extra HTTP headers sent with every request (e.g. OpenRouter HTTP-Referer/X-Title).",
+              "type": "object",
+              "maxProperties": 16,
+              "additionalProperties": { "type": "string" }
+            },
+            "timeoutSeconds": {
+              "description": "Whole-request cap in seconds. Absent → no cap; the idle timeout and run cancellation bound the request.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "idleTimeoutSeconds": {
+              "description": "Abort when no response bytes arrive for this many seconds (waiting for headers or between stream chunks); counts as an availability error. Absent → 120.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 600
+            }
+          }
+        },
+        "models": {
+          "description": "Models keyed by model key (the part after '/' in a model ref).",
+          "type": "object",
+          "propertyNames": { "pattern": "^[^/]+$", "maxLength": 192 },
+          "additionalProperties": { "$ref": "#/$defs/model" }
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Display name. Absent → the model key is shown.",
+          "type": "string"
+        },
+        "modelID": {
+          "description": "Upstream model id sent in the request 'model' field. Absent → the model key is sent.",
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "description": "Execution profile: how this model's tool catalog and failure feedback are presented, and the run limits its sessions default to. It never changes policy, permissions, checks or tool authority.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "toolDescriptions": {
+              "description": "compact trims each tool description to its first sentence; detailed keeps the full text. Permission, parameters and the mutating flag never change.",
+              "enum": ["", "compact", "detailed"]
+            },
+            "feedback": {
+              "description": "compact shortens a blocked completion's feedback to one line per item; detailed keeps diagnostics and output tails.",
+              "enum": ["", "compact", "detailed"]
+            },
+            "maxSteps": {
+              "description": "Run step limit a session on this model starts with when the host sets none.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "maxToolCallsPerStep": {
+              "description": "Per-step tool call limit a session on this model starts with when the host sets none.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "budget": { "$ref": "#/properties/execution/properties/budget" }
+          }
+        },
+        "limit": {
+          "description": "Token limits used by the context window builder. Absent → runtime uses context 32768 / output 4096 and logs a warning.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "context": {
+              "description": "Context window in tokens. Absent → 32768 with a warning.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "output": {
+              "description": "Maximum output tokens reserved per request. Absent → 4096 with a warning.",
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "reasoning": {
+          "description": "How effort is sent and how reasoning output is handled. Absent → the provider package's default format: none for openai-compatible (no reasoning parameter is sent) and the budget encoding for anthropic-messages.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "format": {
+              "description": "Request encoding of effort. The value must be one the provider package implements: none (never sent), reasoning-object ({reasoning:{effort}}), reasoning-effort (reasoning_effort field) and deepseek (DeepSeek thinking parameters) for openai-compatible; adaptive (thinking type adaptive with output_config.effort, for models that refuse the budget encoding) for anthropic-messages. Empty or absent selects the package default. A value the package does not implement is a configuration error; config.ReasoningFormats lists them per package.",
+              "enum": ["", "none", "reasoning-object", "reasoning-effort", "deepseek", "adaptive"]
+            },
+            "efforts": {
+              "description": "Effort levels the model accepts. A requested effort is raised to the lowest listed level not below it, or lowered to the highest listed level when the request is above all of them. Absent → the effort is passed to reasoning.format unchanged. With format adaptive the list may hold only low, medium, high, xhigh and max: adaptive thinking cannot be turned off and has no minimal.",
+              "type": "array",
+              "items": { "$ref": "#/$defs/effort" },
+              "uniqueItems": true
+            },
+            "echo": {
+              "description": "reasoning_content: the adapter keeps the reasoning_content the model returns in run memory and sends it back with that model's assistant messages of the current tool turn (required by DeepSeek thinking mode with tools). It is never stored. none: the field is never sent back, for providers that reject it. Absent → reasoning_content when format is deepseek, otherwise none.",
+              "enum": ["none", "reasoning_content"]
+            }
+          }
+        },
+        "promptCache": {
+          "description": "Explicit Anthropic prompt-cache capability opt-in for this declared model or endpoint. Absent or off sends no cache markers. 5m uses Anthropic's default ephemeral TTL; 1h requests the premium one-hour TTL. No endpoint hostname is inferred.",
+          "type": "string",
+          "enum": ["off", "5m", "1h"]
+        },
+        "toolCalling": {
+          "description": "Whether the model accepts tool specs. Agent runs always send tools, so models with false are never chosen as session, subagent or failover model. Default true.",
+          "type": "boolean"
+        },
+        "modalities": {
+          "description": "Accepted input modalities. Absent → text only. Core never sends image parts to a model that does not list image.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "description": "Input modalities the model accepts.",
+              "type": "array",
+              "items": { "enum": ["text", "image"] },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          }
+        },
+        "cost": {
+          "description": "Effective list rates in US dollars per million tokens for this configured model and cache TTL, used by run budgets (ADR-0019 §6). Each configured cacheRead or cacheWrite value is the single effective rate for that model/TTL. If this object is absent, all model cost is unknown; if an optional cache rate is absent, that reported cache category is unpriced and estimated.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input", "output"],
+          "properties": {
+            "input": { "description": "USD per million ordinary input (prompt) tokens.", "type": "number", "minimum": 0 },
+            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 },
+            "cacheRead": { "description": "Optional effective USD per million cached input tokens read for this model and configured cache TTL.", "type": "number", "minimum": 0 },
+            "cacheWrite": { "description": "Optional effective USD per million input tokens written to cache for this model and configured cache TTL.", "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "description": "test/build/semantic run command in the workspace and pass on exit 0; a semantic check decides the semantic verification level and never counts as execution evidence alone; schema validates files against schema.",
+          "enum": ["test", "build", "schema", "semantic"]
+        },
+        "command": {
+          "description": "Shell command run from the workspace root (test/build).",
+          "type": "string",
+          "minLength": 1
+        },
+        "schema": {
+          "description": "Workspace-relative path of the JSON Schema used by a schema check.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Workspace-relative files the definition depends on, approved by content. A schema check lists the files it validates. A semantic check MUST name the expected-truth files its command reads (a committed oracle, a fixture, a data table), including one the program opens from inside itself; the runtime never infers an oracle from the command text, and a semantic check that does not declare them decides nothing. A semantic command that carries its own expectation (grep -q '42' answer.txt, an inline script with the expected values) declares the self-contained mode explicitly as \"files\": [].",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "timeoutSeconds": {
+          "description": "Kill the check after this many seconds and record status error. Default 600.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "required": {
+          "description": "Whether a failing result blocks completion of the work unit. Default true.",
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": { "kind": { "const": "schema" } }
+      },
+      "then": { "properties": { "schema": true, "files": true }, "required": ["schema", "files"] },
+      "else": { "properties": { "command": true }, "required": ["command"] }
+    }
+  }
+}

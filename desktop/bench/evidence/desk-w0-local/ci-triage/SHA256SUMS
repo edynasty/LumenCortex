@@ -1,0 +1,4 @@
+2aabfdcd4b137a6f10fc50765c2d89fa09589e8979095700ff7ae2baa39861ac  ./baseline-visual.log
+71c495e2dbf8348ab8162de317db7a6deb36657c58cb915d101929d61237402e  ./followup-race.log
+2570b9c140c1ee0552ebc51b793b66629b4fadacefa691f22f9d4e4700e55cdc  ./hosted-backend-failures.log
+f40708a45c2eb719fef2c785fd6937ba0157b6ea16668061163989aa3e7ad3f2  ./hosted-visual-failures.log

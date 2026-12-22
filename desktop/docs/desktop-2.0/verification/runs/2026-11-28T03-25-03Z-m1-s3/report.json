@@ -1,0 +1,858 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/scripts/ui-probe/scenarios/m1-s3",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-ide-editor/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3",
+  "startedAt": "2026-11-28T03:25:03.205Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 102,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-runs",
+      "ok": true,
+      "durationMs": 406,
+      "value": {
+        "slow": "session_0eb81a26c0e07ecd2edb6994",
+        "failing": "session_c24fe4292f0f269d7710ed63",
+        "tabs": [
+          "tab-t1",
+          "tab-t2",
+          "tab-t3"
+        ],
+        "focusInComposer": true,
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "03-ide-front",
+      "ok": true,
+      "durationMs": 1221,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": false,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        },
+        "checked": "ide",
+        "agentsAway": true,
+        "slowRunning": true,
+        "files": [
+          "docs",
+          "src",
+          "README.md",
+          "scratch.txt"
+        ],
+        "centre": "project⌘P项目检出",
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 321,
+            "x": 1177.5,
+            "y": 20
+          }
+        },
+        "spoken": [
+          "IDE 视图"
+        ],
+        "native": [
+          {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          {
+            "action": "drag",
+            "x": 1177.5,
+            "y": 20,
+            "dx": -140,
+            "dy": 20
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9143 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/03-s3-ide-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/03-s3-ide-dark-1440.web.png",
+        "bytes": 1816679
+      },
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "drag",
+            "x": 1177.5,
+            "y": 20,
+            "dx": -140,
+            "dy": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "after": {
+            "height": 900,
+            "width": 1440,
+            "x": 204,
+            "y": 83
+          },
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "before": {
+            "height": 900,
+            "width": 1440,
+            "x": 344,
+            "y": 63
+          },
+          "moved": {
+            "dx": -140,
+            "dy": 20
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-ide-drag",
+      "ok": true,
+      "durationMs": 1119,
+      "value": {
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        "moved": {
+          "dx": -140,
+          "dy": 20
+        },
+        "activeBefore": true,
+        "checked": "ide",
+        "editors": 0,
+        "native": [
+          {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 173.5,
+            "y": 132
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 173.5,
+            "y": 132
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 517.5,
+            "y": 195
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "05-editor",
+      "ok": true,
+      "durationMs": 1225,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1177.5,
+            "y": 20
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1521.5,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 173.5,
+            "y": 132
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 517.5,
+            "y": 195
+          },
+          "ok": true
+        },
+        "title": "README.md",
+        "preview": true,
+        "crumbs": "README.md",
+        "shown": "# Fixture project\n\nDeterministic content for the UI probe.",
+        "inputLabel": "README.md（只读）",
+        "native": [
+          {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "06-cmd-w",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "w",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "w",
+          "ok": true
+        },
+        "visibility": "visible",
+        "native": [
+          {
+            "action": "key",
+            "key": "t",
+            "modifiers": [
+              "cmd",
+              "shift"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "t",
+            "modifiers": [
+              "cmd",
+              "shift"
+            ]
+          },
+          "active": true,
+          "flags": "cmd,shift",
+          "key": "t",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "07-reopen",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "t",
+            "modifiers": [
+              "cmd",
+              "shift"
+            ]
+          },
+          "active": true,
+          "flags": "cmd,shift",
+          "key": "t",
+          "ok": true
+        },
+        "native": [
+          {
+            "action": "click",
+            "x": 662,
+            "y": 864
+          },
+          {
+            "action": "key",
+            "key": "g",
+            "modifiers": [
+              "ctrl",
+              "shift"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 662,
+            "y": 864
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1006,
+            "y": 927
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "key",
+            "key": "g",
+            "modifiers": [
+              "ctrl",
+              "shift"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,shift",
+          "key": "g",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "08-scm",
+      "ok": true,
+      "durationMs": 1218,
+      "value": {
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 662,
+            "y": 864
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1006,
+            "y": 927
+          },
+          "ok": true
+        },
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "g",
+            "modifiers": [
+              "ctrl",
+              "shift"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,shift",
+          "key": "g",
+          "ok": true
+        },
+        "rows": [
+          {
+            "path": "src/app.ts",
+            "tone": "is-modified"
+          },
+          {
+            "path": "scratch.txt",
+            "tone": "is-untracked"
+          }
+        ],
+        "badge": "2",
+        "native": [
+          {
+            "action": "key",
+            "key": "j",
+            "modifiers": [
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9143 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/08-s3-ide-scm-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/08-s3-ide-scm-dark-1440.web.png",
+        "bytes": 1764749
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "j",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "j",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "09-terminal",
+      "ok": true,
+      "durationMs": 2433,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "j",
+            "modifiers": [
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "cmd",
+          "key": "j",
+          "ok": true
+        },
+        "focusInTerminal": true,
+        "starts": 1,
+        "failed": true,
+        "agentsLabel": "Agents, 1 项待处理：1 个失败",
+        "badge": "mode-pulse is-failed",
+        "badgeText": "1",
+        "pulseLog": [
+          {
+            "at": 2633,
+            "label": "Agents",
+            "badge": null
+          },
+          {
+            "at": 5857,
+            "label": "Agents, 1 项待处理：1 个失败",
+            "badge": "mode-pulse is-failed"
+          },
+          {
+            "at": 5859,
+            "label": "Agents, 1 项待处理：1 个失败",
+            "badge": "mode-pulse is-failed is-fresh"
+          },
+          {
+            "at": 6259,
+            "label": "Agents, 1 项待处理：1 个失败",
+            "badge": "mode-pulse is-failed"
+          }
+        ],
+        "labels": [
+          "Agents",
+          "Agents, 1 项待处理：1 个失败"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9143 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/09-s3-ide-terminal-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/09-s3-ide-terminal-dark-1440.web.png",
+        "bytes": 1666944
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "10-agents-back",
+      "ok": true,
+      "durationMs": 202,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "1",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "1",
+          "ok": true
+        },
+        "draft": "S3 draft that survives the switch",
+        "focusInComposer": true,
+        "tabs": [
+          "tab-t1",
+          "tab-t2",
+          "tab-t3"
+        ],
+        "tabsBefore": [
+          "tab-t1",
+          "tab-t2",
+          "tab-t3"
+        ],
+        "sameTerminal": true,
+        "starts": 1,
+        "slow": "completed",
+        "failing": "failed",
+        "pulseOnSwitch": 0,
+        "attention": 1,
+        "spoken": [
+          "IDE 视图",
+          "",
+          "Agents 视图"
+        ],
+        "native": [
+          {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9143 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/10-s3-agents-back-dark-1440.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/10-s3-agents-back-dark-1440.web.png",
+        "bytes": 1806633
+      },
+      "native": [
+        {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "11-ide-narrow",
+      "ok": true,
+      "durationMs": 307,
+      "value": {
+        "key": {
+          "request": {
+            "action": "key",
+            "key": "2",
+            "modifiers": [
+              "ctrl",
+              "cmd"
+            ]
+          },
+          "active": true,
+          "flags": "ctrl,cmd",
+          "key": "2",
+          "ok": true
+        },
+        "editors": [
+          "README.md",
+          "app.ts（工作区）"
+        ],
+        "scm": true,
+        "panel": true,
+        "sameTerminal": true,
+        "starts": 1,
+        "compact": true,
+        "overflow": false,
+        "row": {
+          "height": 40,
+          "maxCentreOffset": 0,
+          "controlHeights": [
+            28
+          ],
+          "drag": {
+            "length": 56,
+            "x": 430,
+            "y": 20
+          }
+        },
+        "inner": [
+          560,
+          760
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9143 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/11-s3-ide-dark-560.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/11-s3-ide-dark-560.web.png",
+        "bytes": 461627
+      }
+    },
+    {
+      "id": "12-before-restart",
+      "ok": true,
+      "durationMs": 811,
+      "value": {
+        "expect": {
+          "mode": "ide",
+          "editors": [
+            {
+              "title": "README.md",
+              "active": false
+            },
+            {
+              "title": "app.ts（工作区）",
+              "active": true
+            }
+          ],
+          "view": "源代码管理"
+        },
+        "keys": [
+          "lcx-workbench:v2:/private/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/project"
+        ]
+      },
+      "screenshot": null
+    },
+    {
+      "id": "13-after-restart",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "expect": {
+          "mode": "ide",
+          "editors": [
+            {
+              "title": "README.md",
+              "active": false
+            },
+            {
+              "title": "app.ts（工作区）",
+              "active": true
+            }
+          ],
+          "view": "源代码管理"
+        },
+        "got": {
+          "mode": "ide",
+          "editors": [
+            {
+              "title": "README.md",
+              "active": false
+            },
+            {
+              "title": "app.ts（工作区）",
+              "active": true
+            }
+          ],
+          "view": "源代码管理"
+        },
+        "theme": "light",
+        "panel": false,
+        "terminal": false,
+        "keys": [
+          "lcx-workbench:v2:/private/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/project"
+        ],
+        "storedChars": 940,
+        "leaks": [],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9150 /tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/13-s3-ide-light-1440-restored.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/artifacts/13-s3-ide-light-1440-restored.web.png",
+        "bytes": 1656049
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T03:25:30.177Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/project",
+  "project2Path": "/private/tmp/lcx-a7-reg/2026-11-28T03-25-03Z-m1-s3/project2",
+  "fakeModelPort": 52496,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "5389396f39525c3d74bce73307d9faa8dbc51ad1-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T03:23:52Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 56287,
+  "restarts": [
+    {
+      "fromPid": 56287,
+      "toPid": 56614,
+      "seconds": 3.353,
+      "afterStep": "12-before-restart"
+    }
+  ],
+  "result": "pass",
+  "finishedAt": "2026-11-28T03:25:30.794Z"
+}

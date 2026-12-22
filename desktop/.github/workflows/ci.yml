@@ -1,0 +1,133 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['*.md', 'docs/**/*.md', 'bench/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['*.md', 'docs/**/*.md', 'bench/**']
+  workflow_dispatch:
+    inputs:
+      run_visual_qa:
+        description: Run Playwright visual QA
+        type: boolean
+        default: true
+      run_macos_build:
+        description: Build universal macOS Wails bundle
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: node --check tools/figma/finalize-lumencortex.mjs
+      - working-directory: frontend
+        run: npm ci && npm audit --audit-level=high && npm test && npm run build
+
+  visual-qa:
+    if: github.event_name != 'workflow_dispatch' || inputs.run_visual_qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium && npm run visual:test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-qa
+          path: |
+            frontend/test-results/**/*.png
+            frontend/test-results/**/error-context.md
+          retention-days: 14
+
+  # The fetchable go.mod pin is the Core integration job: no unpublished replace and no moving main.
+  backend:
+    runs-on: macos-latest
+    # Real-daemon suites (DT-08): ~4 min plain and ~4.5 min under -race on an M-series machine.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # Use a known Node distribution rather than a VM's preinstalled Homebrew interpreter.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bash scripts/verify-core-dev-pin.sh
+      - run: go mod tidy && git diff --exit-code -- go.mod go.sum
+      # The backend is daemon-only (DT-08): every Go test reaches Core through the lcx-go daemon of the
+      # locked Core module. Build it once and inject it explicitly into all later steps (the test
+      # binaries would otherwise build their own when LCX_WAVE0_DAEMON is unset).
+      - name: Build the pinned lcx-go daemon
+        run: |
+          go build -mod=readonly -trimpath -o build/wave0/bin/lcx-go github.com/edynasty/LumenCortex/cmd/lcx-go
+          echo "LCX_WAVE0_DAEMON=${GITHUB_WORKSPACE}/build/wave0/bin/lcx-go" >> "$GITHUB_ENV"
+      - run: go test -count=1 -timeout=15m ./... && go vet ./...
+      - name: Build the exact-pin IPC acceptance fixtures
+        run: bash scripts/wave0/freeze-ipc.sh
+      - name: Run the real daemon consumer and frozen clients
+        env:
+          LCX_WAVE0_DAEMON: ${{ github.workspace }}/build/wave0/bin/lcx-go
+          LCX_WAVE0_PRIOR_IPC: ${{ github.workspace }}/build/wave0/bin/prior-ipc
+          LCX_WAVE0_SUPPORTED_IPC: ${{ github.workspace }}/build/wave0/bin/supported-ipc
+        run: go test -race -v -count=1 -timeout=2m ./internal/hostipc
+      - run: go test -race -count=1 -timeout=15m ./internal/backend .
+
+  macos-build:
+    if: github.event_name != 'workflow_dispatch' || inputs.run_macos_build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      LCX_BUILD_ARCH: universal
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash scripts/verify-core-dev-pin.sh
+      - run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.16.0
+      - run: bash scripts/build-macos.sh -clean
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LumenCortex-macOS-universal
+          path: build/local/*.app
+          if-no-files-found: error

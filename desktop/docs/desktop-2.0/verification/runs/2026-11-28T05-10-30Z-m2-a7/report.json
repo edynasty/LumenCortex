@@ -1,0 +1,343 @@
+{
+  "scenario": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-1/scripts/ui-probe/scenarios/m2-a7",
+  "bundle": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/desktop-2.0-review-d4-1/build/probe/LumenCortex Desktop Probe.app",
+  "runDir": "/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z",
+  "startedAt": "2026-11-28T05:10:30.060Z",
+  "steps": [
+    {
+      "id": "01-open-project",
+      "ok": true,
+      "durationMs": 105,
+      "value": {
+        "reloading": true
+      },
+      "screenshot": null
+    },
+    {
+      "id": "02-tool-run",
+      "ok": true,
+      "durationMs": 655,
+      "value": {
+        "status": "completed",
+        "layout": "wide",
+        "groups": [
+          "运行 · 13:10:36 · 已结束 · 270 毫秒"
+        ],
+        "rows": [
+          {
+            "title": "本轮开始",
+            "detail": "",
+            "end": ""
+          },
+          {
+            "title": "运行开始",
+            "detail": "",
+            "end": ""
+          },
+          {
+            "title": "模型请求 · 第 1 步",
+            "detail": "probe-model",
+            "end": "3 条消息"
+          },
+          {
+            "title": "模型回复 · 第 1 步",
+            "detail": "probe-model",
+            "end": "13 毫秒"
+          },
+          {
+            "title": "read_file",
+            "detail": "第 1 步",
+            "end": "3 毫秒 · 成功"
+          },
+          {
+            "title": "已保存检查点",
+            "detail": "",
+            "end": ""
+          },
+          {
+            "title": "已保存检查点",
+            "detail": "",
+            "end": ""
+          },
+          {
+            "title": "模型请求 · 第 2 步",
+            "detail": "probe-model",
+            "end": "5 条消息"
+          },
+          {
+            "title": "模型回复 · 第 2 步",
+            "detail": "probe-model",
+            "end": "2 毫秒"
+          },
+          {
+            "title": "本轮已结束",
+            "detail": "第 2 步",
+            "end": ""
+          },
+          {
+            "title": "用量",
+            "detail": "≈12,539 Token · 2 次请求",
+            "end": ""
+          },
+          {
+            "title": "调试控制",
+            "detail": "BeforeDelivery · 第 2 步",
+            "end": "已结束"
+          },
+          {
+            "title": "运行结束",
+            "detail": "",
+            "end": ""
+          }
+        ],
+        "types": [
+          "session.start",
+          "run.started",
+          "llm.request",
+          "llm.complete",
+          "tool.start",
+          "tool.end",
+          "checkpoint.saved",
+          "checkpoint.saved",
+          "llm.request",
+          "llm.complete",
+          "session.complete",
+          "budget.spend",
+          "debug.agent.state",
+          "run.stopped"
+        ],
+        "toolStart": {
+          "name": "read_file",
+          "step": 1,
+          "toolCallId": "call_probe_1795842636445"
+        },
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9396 /tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/02-timeline-run.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/02-timeline-run.web.png",
+        "bytes": 1777736
+      }
+    },
+    {
+      "id": "03-tool-detail",
+      "ok": true,
+      "durationMs": 100,
+      "value": {
+        "native": [
+          {
+            "action": "click",
+            "x": 1035,
+            "y": 20
+          },
+          {
+            "action": "click",
+            "x": 815,
+            "y": 283
+          }
+        ]
+      },
+      "screenshot": null,
+      "native": [
+        {
+          "request": {
+            "action": "click",
+            "x": 1035,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1379,
+            "y": 83
+          },
+          "ok": true
+        },
+        {
+          "request": {
+            "action": "click",
+            "x": 815,
+            "y": 283
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1159,
+            "y": 346
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "04-tool-detail",
+      "ok": true,
+      "durationMs": 103,
+      "value": {
+        "activate": {
+          "request": {
+            "action": "click",
+            "x": 1035,
+            "y": 20
+          },
+          "activeAfter": false,
+          "activeBefore": false,
+          "at": {
+            "x": 1379,
+            "y": 83
+          },
+          "ok": true
+        },
+        "click": {
+          "request": {
+            "action": "click",
+            "x": 815,
+            "y": 283
+          },
+          "activeAfter": true,
+          "activeBefore": true,
+          "at": {
+            "x": 1159,
+            "y": 346
+          },
+          "ok": true
+        },
+        "facts": {
+          "类型": "tool.start → tool.end",
+          "运行": "5b97e8fda1d220908b473eeba5a54dcd",
+          "步骤": "1",
+          "工具调用": "call_probe_1795842636445",
+          "会话": "session_ab84cd768ac3d1ad49ae0a7d",
+          "游标": "6",
+          "可靠性": "持久"
+        },
+        "contentStatus": "bounded_transcript",
+        "shownArgs": "{\n  \"path\": \"README.md\"\n}",
+        "shownResult": "{\n  \"content\": \"{\\\"bytes\\\":59,\\\"content\\\":\\\"# Fixture project\\\\n\\\\nDeterministic content for the UI probe.\\\\n\\\",\\\"path\\\":\\\"README.md\\\",\\\"rev\\\":\\\"hm2j59uv\\\",\\\"tr",
+        "listFocused": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9396 /tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/04-timeline-detail.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/04-timeline-detail.web.png",
+        "bytes": 1774487
+      }
+    },
+    {
+      "id": "05-pause",
+      "ok": true,
+      "durationMs": 14005,
+      "value": {
+        "boundary": {
+          "event": "AfterModelCall",
+          "step": 1,
+          "agent": "agent"
+        },
+        "requests": {
+          "before": 1,
+          "pausedAt": 1,
+          "after": 1
+        },
+        "stillPaused": true,
+        "running": true,
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9396 /tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/05-timeline-paused.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/05-timeline-paused.web.png",
+        "bytes": 1775834
+      }
+    },
+    {
+      "id": "06-resume",
+      "ok": true,
+      "durationMs": 507,
+      "value": {
+        "status": "completed",
+        "live": [],
+        "word": "本轮已结束",
+        "titles": [
+          "本轮开始",
+          "运行开始",
+          "模型请求 · 第 1 步",
+          "调试控制",
+          "Hub 命令",
+          "模型回复 · 第 1 步",
+          "调试控制",
+          "已暂停",
+          "调试控制",
+          "read_file",
+          "已继续",
+          "Hub 命令",
+          "已保存检查点",
+          "已保存检查点",
+          "模型请求 · 第 2 步",
+          "模型回复 · 第 2 步",
+          "本轮已结束",
+          "用量",
+          "调试控制",
+          "运行结束"
+        ],
+        "pass": true
+      },
+      "screenshot": {
+        "path": null,
+        "note": "capture failed: Command failed: /usr/sbin/screencapture -x -o -l9396 /tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/06-timeline-resumed.png"
+      },
+      "snapshot": {
+        "path": "/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/artifacts/06-timeline-resumed.web.png",
+        "bytes": 1862055
+      }
+    }
+  ],
+  "screenshots": "unknown",
+  "rendering": {
+    "ok": true,
+    "visibility": "visible",
+    "raf": true,
+    "at": "2026-11-28T05:10:36.310Z"
+  },
+  "hasFocus": false,
+  "projectPath": "/private/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/project",
+  "project2Path": "/private/tmp/lcx-ui-probe/2026-11-28T05-10-30-056Z/project2",
+  "fakeModelPort": 54594,
+  "bundleVersion": {
+    "app": "LumenCortex Desktop",
+    "appVersion": "0.1.0",
+    "commit": "14591be8e898e14e0da8feaac7569f356e8b95d9-dirty",
+    "commitSource": "ldflags",
+    "builtAt": "2026-11-28T05:08:10Z",
+    "coreModule": "github.com/edynasty/LumenCortex",
+    "coreVersion": "(devel)",
+    "coreLocal": true,
+    "coreLocalPath": "/Users/tangxingpeng/IdeaProjects/me/LumenCortex/wt/core-req-02-host-file-read",
+    "coreRuntimeVersion": "0.1.4-preview",
+    "goVersion": "go1.26.5",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "probe": true
+  },
+  "macos": "27.0.1",
+  "window": {
+    "displays": 1,
+    "height": 900,
+    "width": 1440,
+    "x": 1784,
+    "y": 63,
+    "mode": "parked",
+    "display": 0
+  },
+  "appPid": 62920,
+  "restarts": [],
+  "result": "pass",
+  "finishedAt": "2026-11-28T05:10:56.277Z"
+}
