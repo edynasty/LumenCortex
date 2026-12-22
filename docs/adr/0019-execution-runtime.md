@@ -328,8 +328,11 @@ reports or bills. Neither local token estimates nor `max_tokens` guarantees an u
 provider accounting (for example hidden reasoning tokens, gateway/provider-side billing differences, or
 internal retries inside one attempt are not bounded by client-side `max_tokens`). The last admitted
 request may therefore take spend past `tokenBudget` or `costLimitUsd`; the limits govern **subsequent
-admission**, not an invoice or a guarantee against an in-flight response exceeding a limit. Budgets are
-per run and in memory: a resumed run starts a new allowance.
+admission**, not an invoice or a guarantee against an in-flight response exceeding a limit. Ordinary
+runs start with a new allowance. Native `ChildResume` instead carries forward the original contract's
+remaining budget across runs (ADR-0025). Proven unsent requests consume no allowance. Unknown delivery
+or uncertain usage blocks further requests under either hard token or cost limit; missing prices alone
+block only the cost limit.
 
 A proposal records the effective limits of the run that proposed it, with its absolute time until approval. When the
 user starts it, the child's budget is the tighter of the current child budget and the recorded limits, field by

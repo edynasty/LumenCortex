@@ -18,7 +18,7 @@ import (
 //
 //	admitted ──► answered   (main: AppendAnswered; other purposes: SettleRequest)
 //	admitted ──► unknown    (the request may have been sent and no answer was stored)
-//	admitted ──► failed     (certainly never sent: Client.Complete was not called)
+//	admitted ──► failed     (certainly never sent, including proven local pre-send refusals)
 //
 // answered, failed and unknown are terminal. unknown counts as possibly delivered in every exposure
 // report; it is never rewritten to failed because a provider error does not prove non-delivery.
@@ -409,7 +409,7 @@ type Settlement struct {
 }
 
 // SettleRequest ends an admitted request. The allowed moves are admitted -> unknown, admitted -> failed
-// (only when Client.Complete certainly was not called) and, for a purpose other than main,
+// (only with proof of non-transmission) and, for a purpose other than main,
 // admitted -> answered. Everything else is ErrInvalidTransition, in particular any move out of a
 // terminal state and any move to answered of a main request, which AppendAnswered owns.
 func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settlement) error {

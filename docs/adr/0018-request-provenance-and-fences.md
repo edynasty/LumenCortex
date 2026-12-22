@@ -52,7 +52,7 @@ Four new tables and six new `eval_results` columns. No fifth table.
 ```text
 admitted ──► answered      main: AppendAnswered;  other purposes: SettleRequest (+ bounded decision)
 admitted ──► unknown       the request may have been sent and no answer was stored
-admitted ──► failed        certainly never sent (Client.Complete not called), including "fenced"
+admitted ──► failed        certainly never sent, including "fenced" and proven local pre-send refusals
 ```
 
 `prepared` exists only in memory (the CHECK excludes it). `answered`, `failed` and `unknown` are terminal;

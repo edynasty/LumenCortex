@@ -457,7 +457,7 @@ func (l *Loop) settle(sessionID, requestID, reason string) {
 	}
 }
 
-// settleFailed ends an admitted envelope that was certainly never passed to Client.Complete.
+// settleFailed ends an admitted envelope that was certainly never transmitted.
 func (l *Loop) settleFailed(sessionID, requestID, reason string) {
 	if err := l.settleWithin(context.Background(), requestID, session.Settlement{To: session.RequestFailed, Reason: reason}); err != nil {
 		l.emit("request.settle_failed", sessionID, map[string]any{"requestId": requestID, "reason": reason})

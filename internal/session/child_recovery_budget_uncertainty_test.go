@@ -103,6 +103,35 @@ func TestChildRecoveryBudgetUncertaintyMatrix(t *testing.T) {
 	}
 }
 
+func TestChildRecoveryPreSendRefusalPreservesBudget(t *testing.T) {
+	ctx := context.Background()
+	budget := config.Budget{MaxModelRequests: 1, TokenBudget: 10000, CostLimitUSD: 2}
+	s, c := recoveryTree(t, budget, nil)
+	a := mainAdmission(c.ChildID, "not-sent")
+	a.RunID = c.RunID
+	admit(t, s, a)
+	if err := s.SettleRequest(ctx, a.RequestID, Settlement{To: RequestFailed, Reason: "provider_error"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordChildSpend(ctx, RunOwner{c.ChildID, c.RunID, c.Epoch}, ChildSpend{}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := s.NativeChildRecoveryPlan(ctx, c.ParentID, "")
+	if err != nil || len(plan) != 1 || plan[0].Subject == nil || plan[0].Resources == nil || *plan[0].Resources != budget {
+		t.Fatalf("pre-send refusal changed the recovery plan: %+v, %v", plan, err)
+	}
+	bound := WithRecoveryRevision(WithHostRecovery(ctx, c), c, plan[0].Subject.Revision)
+	admission, remaining, err := s.AdmitChildRecovery(bound, c, "next")
+	if err != nil || remaining != budget {
+		t.Fatalf("remaining budget = %+v, want %+v, err=%v", remaining, budget, err)
+	}
+	row, _, err := s.BeginRun(bound, c.ChildID, RunStart{RunID: "next", Admission: &admission, Recovery: &c})
+	if err != nil || row.RunEpoch != c.Epoch+1 {
+		t.Fatalf("resume after local refusal: epoch=%d, err=%v", row.RunEpoch, err)
+	}
+}
+
 // Verify AuthorizeChildRecovery and multi-Run summation also honor UncertainUsage.
 func TestChildRecoveryUncertaintyBlocksGrantAndMultiRunSum(t *testing.T) {
 	ctx := context.Background()

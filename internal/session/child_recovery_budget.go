@@ -47,10 +47,14 @@ func remainingChildBudget(ctx context.Context, q rowQuerier, id string, b config
 	var v ChildSpend
 	var incomplete bool
 	// Group per Run: a receipt on one Run cannot cover a missing receipt on a
-	// different Run. All admitted requests count, including unanswered exposure.
+	// different Run. Only 'failed' proves non-transmission. A local refusal
+	// must not turn zero spend into an unaccounted request on resume.
 	// Any envelope settled to 'unknown' also forces usage uncertainty, covering
 	// pre-0033 child_run_spend rows upgraded with uncertain_usage = 0.
-	err := q.QueryRowContext(ctx, `WITH env AS (SELECT run_id,count(*) n,sum(CASE WHEN state='unknown' THEN 1 ELSE 0 END) unk FROM request_envelopes WHERE session_id=? GROUP BY run_id),
+	err := q.QueryRowContext(ctx, `WITH env AS (
+	 SELECT run_id, count(*) n, sum(state='unknown') unk FROM request_envelopes
+	 WHERE session_id=? AND state<>'failed' GROUP BY run_id
+	),
  ids AS (SELECT run_id FROM env UNION SELECT run_id FROM child_run_spend WHERE session_id=?)
  SELECT COALESCE(sum(max(COALESCE(e.n,0),COALESCE(s.requests,0))),0),COALESCE(sum(s.tools),0),COALESCE(sum(s.tokens),0),COALESCE(sum(s.cost),0),COALESCE(sum(s.unpriced),0),COALESCE(sum(max(COALESCE(e.unk,0),COALESCE(s.uncertain_usage,0))),0),COALESCE(max(COALESCE(e.n,0)>COALESCE(s.requests,0)),0)
  FROM ids LEFT JOIN env e ON e.run_id IS ids.run_id LEFT JOIN child_run_spend s ON s.session_id=? AND s.run_id=ids.run_id`, id, id, id).Scan(&v.Requests, &v.Tools, &v.Tokens, &v.Cost, &v.Unpriced, &v.UncertainUsage, &incomplete)
