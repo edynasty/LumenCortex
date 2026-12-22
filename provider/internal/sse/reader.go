@@ -58,6 +58,7 @@ type Reader struct {
 
 	buf        [4096]byte
 	r, w       int
+	readErr    error // delivered only after all bytes from the same Read
 	bomChecked bool
 	bomBuf     [3]byte
 	bomLen     int
@@ -135,24 +136,15 @@ func (rd *Reader) Drain(maxBytes int64) error {
 	if rd.eof {
 		return nil
 	}
-	var consumed int64
-	if buffered := int64(rd.w - rd.r); buffered > 0 {
+	for {
+		buffered := int64(rd.w - rd.r)
 		if buffered > maxBytes {
 			rd.r += int(maxBytes)
 			return ErrByteLimitExceeded
 		}
-		consumed += buffered
+		maxBytes -= buffered
 		rd.r = rd.w
-	}
-	for {
-		n, err := rd.src.Read(rd.buf[:])
-		if n > 0 {
-			consumed += int64(n)
-			if consumed > maxBytes {
-				return ErrByteLimitExceeded
-			}
-		}
-		if err != nil {
+		if err := rd.fill(); err != nil {
 			if errors.Is(err, io.EOF) {
 				rd.eof = true
 				return nil
@@ -213,20 +205,13 @@ func (rd *Reader) consumeByteBudget(n int64) error {
 
 func (rd *Reader) fill() error {
 	rd.r, rd.w = 0, 0
-	for {
-		n, err := rd.src.Read(rd.buf[:])
-		if n > 0 {
-			rd.w = n
-			if err != nil && errors.Is(err, io.EOF) {
-				// Deliver bytes first; next fill will see EOF.
-				return nil
-			}
+	for rd.readErr == nil {
+		rd.w, rd.readErr = rd.src.Read(rd.buf[:])
+		if rd.w > 0 {
 			return nil
 		}
-		if err != nil {
-			return err
-		}
 	}
+	return rd.readErr
 }
 
 func (rd *Reader) stripLeadingBOM() error {

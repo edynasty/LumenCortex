@@ -23,6 +23,45 @@ func (r *oneByteReader) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
+// Return the terminal error with the last bytes, then EOF on subsequent reads.
+type finalRead struct {
+	*strings.Reader
+	err error
+}
+
+func (r finalRead) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && r.Len() == 0 {
+		return n, r.err
+	}
+	return n, err
+}
+
+func TestSSEReaderTerminalErrorWithData(t *testing.T) {
+	const payload = "data: complete\n\ndata: [DONE]\n"
+	for _, terminal := range []error{io.ErrUnexpectedEOF, io.EOF} {
+		rd := NewReader(finalRead{strings.NewReader(payload), terminal}, Config{})
+		if ev, err := rd.Next(); err != nil || ev.Data != "complete" || !ev.HadTerminatingBlankLine {
+			t.Fatalf("lost complete frame before %v: %+v, %v", terminal, ev, err)
+		}
+		ev, err := rd.Next()
+		if terminal == io.EOF {
+			if err != nil || ev.Data != "[DONE]" || ev.HadTerminatingBlankLine {
+				t.Fatalf("clean EOF lost final frame: %+v, %v", ev, err)
+			}
+		} else if !errors.Is(err, terminal) || ev.Data != "" {
+			t.Fatalf("truncated terminal frame dispatched: %+v, %v", ev, err)
+		}
+	}
+	rd := NewReader(finalRead{strings.NewReader("data: [DONE]\n\n:tail"), io.ErrUnexpectedEOF}, Config{})
+	if ev, err := rd.Next(); err != nil || ev.Data != "[DONE]" {
+		t.Fatalf("complete terminator: %+v, %v", ev, err)
+	}
+	if err := rd.Drain(5); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("drain hid a buffered transport error: %v", err)
+	}
+}
+
 func TestSSEReaderConformance(t *testing.T) {
 	t.Run("SSE-01_UTF8_BOM_stripped_once", func(t *testing.T) {
 		input := "\xEF\xBB\xBFdata: {\"a\":1}\n\ndata: \xEF\xBB\xBFkept\n\n"
