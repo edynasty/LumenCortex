@@ -2,13 +2,102 @@ package main
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// The inspector's shell starts in the workspace and nowhere else: a cwd outside it (a relative
+// escape or an absolute path) is refused before any pty exists.
+func TestTerminalStartConfinesToTheWorkspace(t *testing.T) {
+	root := t.TempDir()
+	app := newTestApp(t)
+	app.terminals.shell = "/bin/sh"
+	if _, err := app.OpenWorkspace(root); err != nil {
+		t.Fatal(err)
+	}
+	trust(t, app)
+	defer app.shutdown(context.Background())
+
+	for _, cwd := range []string{"..", filepath.Dir(root), "/etc", "missing-dir"} {
+		if _, err := app.TerminalStart(cwd, 80, 24); err == nil {
+			t.Fatalf("TerminalStart(%q) should be refused", cwd)
+		}
+	}
+	id := attached(t, app, func() (string, error) { return app.TerminalStart("", 80, 24) })
+	if err := app.TerminalResize(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.TerminalWrite(id, "echo ready\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.TerminalClose(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTerminalStartNeedsAWorkspace(t *testing.T) {
+	app := newTestApp(t)
+	if _, err := app.TerminalStart("", 80, 24); err == nil {
+		t.Fatal("a terminal without a workspace should be refused")
+	}
+}
+
+// A terminal for the IDE tethered to a worktree starts in the worktree, which is outside the
+// workspace; the page names a session, never a directory.
+func TestSessionTerminalStartsInTheSessionCheckout(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"config", "user.email", "t@example.com"}, {"config", "user.name", "T"}, {"commit", "--allow-empty", "-m", "initial"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	sink := newEventSink()
+	app := newTestApp(t)
+	app.terminals = newTerminalManager(sink.emit)
+	app.terminals.shell = "/bin/sh"
+	if _, err := app.OpenWorkspace(root); err != nil {
+		t.Fatal(err)
+	}
+	trust(t, app)
+	defer app.shutdown(context.Background())
+	session, err := app.CreateSessionWithRuntime("isolated", nil, string(backend.RuntimeWorktree), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := sessionCheckout(t, app, session.ID)
+	worktree, err := filepath.EvalSymlinks(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worktree == root {
+		t.Fatal("the worktree must be another directory")
+	}
+	id := attached(t, app, func() (string, error) { return app.SessionTerminalStart(session.ID, 80, 24) })
+	if err := app.TerminalWrite(id, "pwd\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "pwd in the worktree", func() bool { return strings.Contains(sink.output(id), worktree) })
+	if _, err := app.SessionTerminalStart("no-such-session", 80, 24); err == nil {
+		t.Fatal("an unknown session has no checkout to start in")
+	}
+}
 
 // The watched thread's run reaches the page as runtime:event, stamped with the owning generation; a
 // workspace switch stops the stream so nothing of the departed project reaches the page.
@@ -239,4 +328,121 @@ func TestWatchSessionEventsStopSupersedesAnInFlightSwitch(t *testing.T) {
 	if got := events(); len(got) != 0 {
 		t.Fatalf("forwarded %d events after the stop, first %+v", len(got), got[0])
 	}
+}
+
+// The context pickers are native modal dialogs; the workspace can be switched while one is open.
+// Paths chosen for workspace A must not be attached once B (or a newer generation of A) owns the
+// window: they are refused instead of being resolved against whatever is open on return.
+func TestW1SubWP1ContextPickersRefuseAnOwnerChangedWhileTheDialogWasOpen(t *testing.T) {
+	a := pickerWorkspace(t, "a.txt")
+	b := pickerWorkspace(t, "b.txt")
+	app := newTestApp(t)
+	defer app.shutdown(context.Background())
+	open := func(path string) {
+		t.Helper()
+		if _, err := app.OpenWorkspace(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pick := func(during func(), file string) ([]string, []string, error, error) {
+		t.Helper()
+		app.openFilesDialog = func(context.Context, wailsruntime.OpenDialogOptions) ([]string, error) {
+			during()
+			return []string{filepath.Join(app.backend.WorkspacePath(), file)}, nil
+		}
+		app.openDirectoryDialog = func(context.Context, wailsruntime.OpenDialogOptions) (string, error) {
+			during()
+			return filepath.Join(app.backend.WorkspacePath(), "notes"), nil
+		}
+		files, filesErr := app.PickContextFiles()
+		dirs, dirsErr := app.PickContextDirectory()
+		return files, dirs, filesErr, dirsErr
+	}
+
+	open(a)
+	files, dirs, filesErr, dirsErr := pick(func() {}, "a.txt")
+	if filesErr != nil || dirsErr != nil || len(files) != 1 || files[0] != "a.txt" || len(dirs) != 1 || dirs[0] != "notes" {
+		t.Fatalf("unchanged owner: files=%v %v dirs=%v %v", files, filesErr, dirs, dirsErr)
+	}
+
+	cases := []struct {
+		name   string
+		during func()
+		file   string
+	}{
+		{"A -> B", func() { open(b) }, "b.txt"},
+		{"A -> B -> A", func() { open(b); open(a) }, "a.txt"},
+	}
+	for _, c := range cases {
+		open(a)
+		before := app.backend.Owner()
+		// Each picker opens once per call; reopen A between the two pickers so both start from A.
+		app.openFilesDialog = func(context.Context, wailsruntime.OpenDialogOptions) ([]string, error) {
+			c.during()
+			return []string{filepath.Join(app.backend.WorkspacePath(), c.file)}, nil
+		}
+		if paths, err := app.PickContextFiles(); !errors.Is(err, backend.ErrWorkspaceChanged) {
+			t.Fatalf("%s files: want ErrWorkspaceChanged, got %v %v", c.name, paths, err)
+		}
+		open(a)
+		app.openDirectoryDialog = func(context.Context, wailsruntime.OpenDialogOptions) (string, error) {
+			c.during()
+			return filepath.Join(app.backend.WorkspacePath(), "notes"), nil
+		}
+		if paths, err := app.PickContextDirectory(); !errors.Is(err, backend.ErrWorkspaceChanged) {
+			t.Fatalf("%s directory: want ErrWorkspaceChanged, got %v %v", c.name, paths, err)
+		}
+		if after := app.backend.Owner(); after.Generation == before.Generation {
+			t.Fatalf("%s: the switch did not install a new generation", c.name)
+		}
+	}
+}
+
+// NEON-W1-N04: with no workspace open the pickers refuse before any dialog opens, from the one Owner
+// snapshot that would also give the dialog its folder.
+func TestW1SubWP1bContextPickersRefuseWithoutAnOwnerBeforeTheDialog(t *testing.T) {
+	app := newTestApp(t)
+	defer app.shutdown(context.Background())
+	app.openFilesDialog = func(context.Context, wailsruntime.OpenDialogOptions) ([]string, error) {
+		t.Fatal("the files dialog opened without a workspace")
+		return nil, nil
+	}
+	app.openDirectoryDialog = func(context.Context, wailsruntime.OpenDialogOptions) (string, error) {
+		t.Fatal("the directory dialog opened without a workspace")
+		return "", nil
+	}
+	if _, err := app.PickContextFiles(); !errors.Is(err, backend.ErrNoWorkspace) {
+		t.Fatalf("files: want ErrNoWorkspace, got %v", err)
+	}
+	if _, err := app.PickContextDirectory(); !errors.Is(err, backend.ErrNoWorkspace) {
+		t.Fatalf("directory: want ErrNoWorkspace, got %v", err)
+	}
+	// The dialog opens at the snapshot's workspace.
+	ws := pickerWorkspace(t, "a.txt")
+	if _, err := app.OpenWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	var folder string
+	app.openFilesDialog = func(_ context.Context, options wailsruntime.OpenDialogOptions) ([]string, error) {
+		folder = options.DefaultDirectory
+		return nil, nil
+	}
+	if _, err := app.PickContextFiles(); err != nil || folder != app.backend.Owner().Workspace {
+		t.Fatalf("dialog folder %q (owner %q), err %v", folder, app.backend.Owner().Workspace, err)
+	}
+}
+
+func pickerWorkspace(t *testing.T, file string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, file), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }

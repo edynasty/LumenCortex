@@ -1,0 +1,465 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+// SR-06 (Sol exact creation.review.go.txt reproducer): calling CreateSessionWithRuntime("...", nil,
+// "worktree", "HEAD") on a non-Git workspace must NOT persist an orphan session while returning an
+// empty Session.ID and error, and must trigger zero model requests.
+func TestSR06_SolProbe_WorktreeCreateFailureLeavesNoHiddenSession(t *testing.T) {
+	var modelCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		modelCalls.Add(1)
+		http.Error(w, "no model call expected", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"settings": {"baseURL": "`+server.URL+`/v1"}, "models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+
+	before, err := app.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Sessions) != 0 {
+		t.Fatalf("unexpected initial sessions: %d", len(before.Sessions))
+	}
+
+	// isolatedApp opens a plain non-git t.TempDir(); worktree provisioning must fail cleanly before
+	// creating any session!
+	row, createErr := app.CreateSessionWithRuntime("ordinary worktree task", nil, "worktree", "HEAD")
+	if createErr == nil {
+		t.Fatal("fixture did not exercise worktree provision failure")
+	}
+
+	after, err := app.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.ID == "" && len(after.Sessions) != 0 {
+		t.Fatalf("failed create persisted %d session(s) (first=%q) without returning identity; err=%v",
+			len(after.Sessions), after.Sessions[0].ID, createErr)
+	}
+	if modelCalls.Load() != 0 {
+		t.Fatalf("unexpected model requests: %d", modelCalls.Load())
+	}
+	_ = context.Background()
+}
+
+// wantStale asserts the Wails boundary's pre-dispatch stale stop: no result, no error, and the typed
+// refusal the cleanup dialog acts on (backend.WorktreeRefusalStale).
+func wantStale(t *testing.T, what string, refusal *backend.WorktreeRefusal, hasResult bool, err error) {
+	t.Helper()
+	if err != nil || refusal == nil || refusal.Code != backend.WorktreeRefusalStale || hasResult {
+		t.Fatalf("%s = refusal %+v hasResult=%v err=%v; want a stale refusal, no result, no error", what, refusal, hasResult, err)
+	}
+}
+
+// R3-SOL-07: Wails App boundary MUST enforce mandatory owner binding on DeleteSession and
+// RemoveSessionWorktree (fail-closed on unbound calls AND stale workspace/generation/token calls,
+// even when Workspace A and Workspace B contain the exact same sessionId).
+func TestR4AppBoundaryEnforcesDeleteRemoveBinding(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+
+	app := newTestApp(t)
+	t.Cleanup(func() { app.shutdown(t.Context()) })
+
+	// 1. Open A and create session S.
+	stateA, err := app.OpenWorkspace(wsA)
+	if err != nil {
+		t.Fatalf("OpenWorkspace A: %v", err)
+	}
+	if stateA.WorkspaceGeneration == 0 {
+		t.Fatalf("expected non-zero WorkspaceGeneration from App.OpenWorkspace")
+	}
+	sessA, err := app.CreateSession("app-A-session")
+	if err != nil {
+		t.Fatalf("CreateSession A: %v", err)
+	}
+
+	// 2. Unbound DeleteSession / RemoveSessionWorktree at the Wails App boundary MUST fail closed!
+	{
+		out, err := app.DeleteSession(sessA.ID, backend.WorktreeCleanup{})
+		wantStale(t, "unbound App.DeleteSession", out.Refusal, out.Result != nil, err)
+	}
+	{
+		out, err := app.RemoveSessionWorktree(sessA.ID, backend.WorktreeCleanup{})
+		wantStale(t, "unbound App.RemoveSessionWorktree", out.Refusal, out.Result != nil, err)
+	}
+
+	// 3. Seed B with the EXACT SAME sessionId.
+	if _, err := app.OpenWorkspace(wsB); err != nil {
+		t.Fatalf("OpenWorkspace B (seed): %v", err)
+	}
+	sessB, err := app.CreateSession("app-B-precious")
+	if err != nil {
+		t.Fatalf("CreateSession B: %v", err)
+	}
+	// Close B before asking the test fixture Engine for its state location and rekeying the row.
+	if _, err := app.OpenWorkspace(wsA); err != nil {
+		t.Fatalf("reopen A: %v", err)
+	}
+	probe, err := lcx.Open(lcx.Options{Workspace: wsB, DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbB := filepath.Join(probe.StateInfo().Path, "lumencortex.db")
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sql := "PRAGMA foreign_keys = OFF; " +
+		"UPDATE sessions SET id = '" + sessA.ID + "' WHERE id = '" + sessB.ID + "';"
+	if out, err := exec.Command("sqlite3", dbB, sql).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 rekey B: %v\n%s", err, string(out))
+	}
+
+	// 4. Inspect S while on A, then switch App to B -> submitting A's bound Delete/Remove MUST refuse!
+	inspA, err := app.InspectSessionWorktree(sessA.ID)
+	if err != nil {
+		t.Fatalf("App.InspectSessionWorktree A: %v", err)
+	}
+	if _, err := app.OpenWorkspace(wsB); err != nil {
+		t.Fatalf("OpenWorkspace B: %v", err)
+	}
+	gotB, err := app.GetSession(sessA.ID)
+	if err != nil || gotB.Goal != "app-B-precious" {
+		t.Fatalf("expected B to hold shared sessionId %s: got=%+v err=%v", sessA.ID, gotB, err)
+	}
+
+	staleDelete := backend.WorktreeCleanup{
+		ExpectedWorkspace:           inspA.Workspace,
+		ExpectedWorkspaceGeneration: inspA.WorkspaceGeneration,
+		ExpectedCheckoutIdentity:    inspA.CheckoutIdentity,
+		ExpectedOperation:           "delete",
+		InspectionToken:             inspA.InspectionToken,
+	}
+	{
+		out, err := app.DeleteSession(sessA.ID, staleDelete)
+		wantStale(t, "stale A App.DeleteSession on B", out.Refusal, out.Result != nil, err)
+	}
+	staleRemove := staleDelete
+	staleRemove.ExpectedOperation = "remove"
+	{
+		out, err := app.RemoveSessionWorktree(sessA.ID, staleRemove)
+		wantStale(t, "stale A App.RemoveSessionWorktree on B", out.Refusal, out.Result != nil, err)
+	}
+
+	// B's session is still completely intact!
+	stillB, err := app.GetSession(sessA.ID)
+	if err != nil || stillB.Goal != "app-B-precious" {
+		t.Fatalf("B session was modified after stale A call: %+v, %v", stillB, err)
+	}
+
+	// 5. Properly inspected & bound DeleteSession on active B succeeds!
+	inspB, err := app.InspectSessionWorktree(sessA.ID)
+	if err != nil {
+		t.Fatalf("App.InspectSessionWorktree B: %v", err)
+	}
+	validDelete := backend.WorktreeCleanup{
+		ExpectedWorkspace:           inspB.Workspace,
+		ExpectedWorkspaceGeneration: inspB.WorkspaceGeneration,
+		ExpectedCheckoutIdentity:    inspB.CheckoutIdentity,
+		ExpectedOperation:           "delete",
+		InspectionToken:             inspB.InspectionToken,
+	}
+	if _, err := app.InspectSessionWorktree(sessA.ID); err != nil { // the dialog's re-read (OPUS-R5-D01)
+		t.Fatal(err)
+	}
+	out, err := app.DeleteSession(sessA.ID, validDelete)
+	if err != nil || out.Result == nil {
+		t.Fatalf("valid bound App.DeleteSession on B failed: outcome=%+v err=%v", out, err)
+	}
+}
+
+// Round 5 Workpack B3: a refused history read crosses the Wails bridge as structure, not prose.
+// GetEventsHistory answers a HostEventsHistoryResult whose Refusal carries the Host contract's Code,
+// Retry, Message and Details (hostapi.Error), so the page decides from Code/Retry and never from a
+// message. A refusal is an answer, not a failed call: the error channel (which Wails reduces to
+// error.Error()) stays empty.
+func TestR5HistoryRefusalCarriesTheContractsCodeAndRetry(t *testing.T) {
+	cases := []struct {
+		name  string
+		err   error
+		code  string
+		retry string
+	}{
+		{
+			name:  "unknown required event type",
+			err:   hostapi.NewError(hostapi.CodeNotSupported, `event e2 has required/unpublished type "session.frobnicated"`),
+			code:  "NOT_SUPPORTED",
+			retry: "never",
+		},
+		{
+			name:  "newer envelope schema",
+			err:   hostapi.NewError(hostapi.CodeSchemaTooNew, "event e1 has schema 2, this Desktop reads up to 1"),
+			code:  "SCHEMA_TOO_NEW",
+			retry: "never",
+		},
+		{
+			// The transient refusal whose prose happens to name a permission denial: the page must
+			// retry it from the preserved cursor, which only the code/retry class can say.
+			name:  "transient service refusal",
+			err:   hostapi.NewError(hostapi.CodeUnavailable, "recovering after a permission denied response from storage"),
+			code:  "UNAVAILABLE",
+			retry: "after_reconcile",
+		},
+		{
+			// Not a Host error: the contract's rule for an unknown failure is INTERNAL, which is
+			// retried after a reconcile — the same class the page gave it before this change.
+			name:  "an error that is not a Host error",
+			err:   errors.New("no workspace is open"),
+			code:  "INTERNAL",
+			retry: "after_reconcile",
+		},
+		{
+			// The read's own deadline: retried from the preserved cursor, never failed closed.
+			name:  "the read's deadline",
+			err:   context.DeadlineExceeded,
+			code:  "DEADLINE_EXCEEDED",
+			retry: "after_reconcile",
+		},
+	}
+	for _, tc := range cases {
+		refusal := hostEventsHistoryRefusal(tc.err)
+		if refusal.Code != tc.code {
+			t.Errorf("%s: code = %q, want %q", tc.name, refusal.Code, tc.code)
+		}
+		if refusal.Retry != tc.retry {
+			t.Errorf("%s: retry = %q, want %q", tc.name, refusal.Retry, tc.retry)
+		}
+		if refusal.Message == "" {
+			t.Errorf("%s: the refusal carries no readable message", tc.name)
+		}
+		// The message is the text the page shows, never a second classification: it does not repeat
+		// the code the DTO already carries.
+		if len(refusal.Message) > len(refusal.Code)+2 && refusal.Message[:len(refusal.Code)+2] == refusal.Code+": " {
+			t.Errorf("%s: message %q repeats the code", tc.name, refusal.Message)
+		}
+	}
+}
+
+func TestR5HistoryRefusalKeepsTheHostsDetails(t *testing.T) {
+	refusal := hostEventsHistoryRefusal(hostapi.NewError(hostapi.CodeCursorScopeMismatch, "").
+		WithDetails(hostapi.CursorResetDetails{Reason: hostapi.CursorResetRetention}))
+	if len(refusal.Details) == 0 {
+		t.Fatalf("refusal %+v dropped the Host's details", refusal)
+	}
+	var details hostapi.CursorResetDetails
+	if err := json.Unmarshal(refusal.Details, &details); err != nil {
+		t.Fatalf("details %s: %v", refusal.Details, err)
+	}
+	if details.Reason != hostapi.CursorResetRetention {
+		t.Fatalf("details reason = %q, want %q", details.Reason, hostapi.CursorResetRetention)
+	}
+}
+
+// The page's own fields are embedded, so a successful read is the JSON it always was; a refusal adds
+// one member and still answers `events` as an array, which is what the TypeScript wire type declares.
+func TestR5HistoryResultWireShape(t *testing.T) {
+	fields := func(t *testing.T, result HostEventsHistoryResult) map[string]json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]json.RawMessage{}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	page := fields(t, HostEventsHistoryResult{HostEventsPage: backend.HostEventsPage{
+		Events: []backend.HostEvent{{ID: "e1", Type: "session.complete"}}, NextCursor: "c2", HasMore: true,
+	}})
+	for _, key := range []string{"events", "nextCursor", "hasMore"} {
+		if _, ok := page[key]; !ok {
+			t.Errorf("a successful read has no %q: %v", key, page)
+		}
+	}
+	for _, absent := range []string{"refusal", "page", "HostEventsPage"} {
+		if _, ok := page[absent]; ok {
+			t.Errorf("a successful read nests %q instead of embedding the page: %v", absent, page)
+		}
+	}
+
+	refused := fields(t, HostEventsHistoryResult{
+		HostEventsPage: backend.HostEventsPage{Events: []backend.HostEvent{}},
+		Refusal:        &HostEventsHistoryRefusal{Code: "NOT_SUPPORTED", Retry: "never", Message: "event type unsupported by this Desktop"},
+	})
+	var events []backend.HostEvent
+	if err := json.Unmarshal(refused["events"], &events); err != nil {
+		t.Fatalf("a refusal's events is not an array: %s", refused["events"])
+	}
+	var refusal HostEventsHistoryRefusal
+	if err := json.Unmarshal(refused["refusal"], &refusal); err != nil {
+		t.Fatalf("a refusal has no readable refusal member: %v (%s)", err, refused["refusal"])
+	}
+	if refusal.Code != "NOT_SUPPORTED" || refusal.Retry != "never" {
+		t.Fatalf("refusal = %+v, want NOT_SUPPORTED/never", refusal)
+	}
+}
+
+// End to end through the real App and Host: a refused read answers, with the Host's code and retry
+// class, instead of rejecting with a message the page would have to parse.
+func TestR5GetEventsHistoryAnswersARefusalInsteadOfAnError(t *testing.T) {
+	provider := newScriptedProvider(t, "done")
+	baselineHome(t, provider.catalog())
+	app := baselineApp(t, canonicalTempDir(t))
+
+	result, err := app.GetEventsHistory("session-under-test", "not-a-cursor-of-this-server", 10)
+	if err != nil {
+		t.Fatalf("the refusal came back as a Wails error, which carries only its text: %v", err)
+	}
+	if result.Refusal == nil {
+		t.Fatalf("result %+v carries neither a page nor a refusal", result)
+	}
+	if result.Refusal.Code != string(hostapi.CodeInvalidArgument) {
+		t.Errorf("code = %q, want %q", result.Refusal.Code, hostapi.CodeInvalidArgument)
+	}
+	if result.Refusal.Retry != string(hostapi.RetryNever) {
+		t.Errorf("retry = %q, want %q", result.Refusal.Retry, hostapi.RetryNever)
+	}
+	if result.Refusal.Message == "" {
+		t.Error("the refusal carries no readable message")
+	}
+	if result.Events == nil || len(result.Events) != 0 {
+		t.Errorf("a refusal answered events %v, want an empty page", result.Events)
+	}
+	if result.HasMore || result.NextCursor != "" || result.Reset != "" {
+		t.Errorf("a refusal answered a page: %+v", result.HostEventsPage)
+	}
+}
+
+// HB-S08 Round 5, Workpack D at the Wails boundary: an owner checkout is only removed when the
+// confirmation names the HEAD and status digest Desktop inspected, and a discard is only sent for a
+// target Core would honor it for. Both are Desktop's own refusals before dispatch (Core 9ccc200 has no
+// identity compare-and-swap for a non-discard cleanup); Core's lease and matrix stay the authority.
+func newAppWorktreeFixture(t *testing.T) (*App, string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "README.md")
+	git("commit", "-m", "initial")
+
+	app := newTestApp(t)
+	t.Cleanup(func() { app.shutdown(t.Context()) })
+	if _, err := app.OpenWorkspace(root); err != nil {
+		t.Fatal(err)
+	}
+	trust(t, app)
+	return app, root
+}
+
+func TestR5AppRefusesOwnerRemovalWithoutInspectedIdentity(t *testing.T) {
+	app, _ := newAppWorktreeFixture(t)
+	session, err := app.CreateSessionWithRuntime("owner removal at the boundary", nil, backend.RuntimeWorktree, "HEAD")
+	if err != nil || session.ID == "" || session.WorktreeError != "" {
+		t.Fatalf("create worktree session: %+v, %v", session, err)
+	}
+	insp, err := app.InspectSessionWorktree(session.ID)
+	if err != nil || insp.Role != "owner" || !insp.Exists || insp.Head == "" || insp.CheckoutIdentity == "" || insp.Path != "" {
+		t.Fatalf("inspection = %+v, %v", insp, err)
+	}
+
+	checkout := sessionCheckout(t, app, session.ID)
+	base := backend.WorktreeCleanup{
+		ExpectedWorkspace:           insp.Workspace,
+		ExpectedWorkspaceGeneration: insp.WorkspaceGeneration,
+		ExpectedCheckoutIdentity:    insp.CheckoutIdentity,
+		ExpectedOperation:           "delete",
+		InspectionToken:             insp.InspectionToken,
+	}
+	if out, err := app.DeleteSession(session.ID, base); err != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalStale || out.Result != nil {
+		t.Fatalf("owner removal without head/digest = %+v, %v; want a stale refusal", out, err)
+	}
+	other := base
+	other.ExpectedHead = insp.Head
+	other.ExpectedStatusDigest = "sha256:another"
+	if out, err := app.DeleteSession(session.ID, other); err != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalStale || out.Result != nil {
+		t.Fatalf("owner removal with another digest = %+v, %v; want a stale refusal", out, err)
+	}
+	if _, err := os.Stat(checkout); err != nil {
+		t.Fatalf("refused removals changed the checkout: %v", err)
+	}
+	if _, err := app.GetSession(session.ID); err != nil {
+		t.Fatalf("refused removals changed the session: %v", err)
+	}
+
+	valid := base
+	valid.ExpectedHead = insp.Head
+	valid.ExpectedStatusDigest = insp.StatusDigest
+	if _, err := app.InspectSessionWorktree(session.ID); err != nil { // the dialog's re-read (OPUS-R5-D01)
+		t.Fatal(err)
+	}
+	out, err := app.DeleteSession(session.ID, valid)
+	if err != nil || out.Result != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalAutoMoveUnsupported {
+		t.Fatalf("valid bound delete = %+v, %v", out, err)
+	}
+	if _, err := os.Stat(checkout); err != nil {
+		t.Fatalf("Core changed the checkout despite refusal: %v", err)
+	}
+}
+
+func TestR5AppRefusesDiscardForLocalSession(t *testing.T) {
+	app, _ := newAppWorktreeFixture(t)
+	session, err := app.CreateSession("local target at the boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	insp, err := app.InspectSessionWorktree(session.ID)
+	if err != nil || insp.Role != "" || insp.CheckoutIdentity != "" {
+		t.Fatalf("local inspection = %+v, %v", insp, err)
+	}
+	cleanup := backend.WorktreeCleanup{
+		ExpectedWorkspace:           insp.Workspace,
+		ExpectedWorkspaceGeneration: insp.WorkspaceGeneration,
+		ExpectedOperation:           "delete",
+		InspectionToken:             insp.InspectionToken,
+		Discard:                     &backend.WorktreeDiscard{ExpectHead: "head", ExpectStatusDigest: "digest"},
+	}
+	if out, err := app.DeleteSession(session.ID, cleanup); err != nil || out.Refusal == nil || out.Refusal.Code != backend.WorktreeRefusalStale || out.Result != nil {
+		t.Fatalf("discard for a local target = %+v, %v; want a stale refusal", out, err)
+	}
+	if _, err := app.GetSession(session.ID); err != nil {
+		t.Fatalf("refused discard changed the session: %v", err)
+	}
+}

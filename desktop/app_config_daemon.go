@@ -4,7 +4,16 @@ import (
 	"context"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/hostapi"
 )
+
+func (a *App) ListWorktreeVault(generation uint64) (hostapi.QuarantineVaultView, error) {
+	return a.backend.ListWorktreeVault(context.Background(), generation)
+}
+
+func (a *App) InspectWorktreeVault(generation uint64, id string) (hostapi.QuarantineItemView, error) {
+	return a.backend.InspectWorktreeVault(context.Background(), generation, id)
+}
 
 // GetDaemonStatus reads the Host this window talks to: "embedded", or the daemon's health and managed
 // workspaces (daemon.health, workspace.list). It never opens or releases a workspace (DT-08).

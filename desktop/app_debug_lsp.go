@@ -1,6 +1,19 @@
 package main
 
-import "github.com/edynasty/LumenCortex/desktop/internal/backend"
+import (
+	"context"
+	"time"
+
+	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+)
+
+// GetLSPDiagnosticsStatus returns the classified shared-disk diagnostics view
+// (not-running, not-published, stale, clean, or published) without starting a language server.
+// When syncDisk is true and the mapped server is already live and ready in daemon mode, it
+// explicitly synchronizes the file from disk before reading diagnostics.
+func (a *App) GetLSPDiagnosticsStatus(sessionID, path, language string, syncDisk bool) (backend.LSPDiagnosticsResult, error) {
+	return a.backend.LSPDiagnosticsStatus(context.Background(), sessionID, path, language, syncDisk)
+}
 
 // GetProgramDebugHost reports the debugger configuration and the open project's adapters; it needs
 // no session, so Settings can show it.
@@ -75,4 +88,40 @@ func (a *App) EvaluateProgramDebug(c backend.ProgramDebugControl, frame int, exp
 	ctx, cancel := a.inspectionContext()
 	defer cancel()
 	return a.backend.ProgramDebugEvaluate(ctx, c, frame, expression, sideEffects)
+}
+
+func (a *App) SetDaemonProgramDebugDiscovery(on bool, expectedRevision string) (backend.ProgramDebugHost, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.SetDaemonProgramDebugDiscovery(ctx, on, expectedRevision)
+}
+
+func (a *App) ReadProgramDebugOutput(control backend.ProgramDebugControl, offset string) (backend.ProgramDebugOutputBatch, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.ReadProgramDebugOutput(ctx, control, offset)
+}
+
+func (a *App) GetAgentDebugSnapshot(id string) (backend.AgentDebugSnapshot, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.AgentDebugSnapshot(ctx, id)
+}
+func (a *App) ControlAgentDebug(command backend.AgentDebugCommand) (backend.AgentDebugSnapshot, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.ControlAgentDebug(ctx, command)
+}
+
+// WatchAgentDebug returns the next bounded batch of debug.agent.watch frames for one run (DESK-W3,
+// C29): the backend waits up to 20s for a frame, so the call's own deadline sits above that. Closing
+// the page only stops calling; nothing here sends a control or cancel.
+func (a *App) WatchAgentDebug(sessionID, runID, afterRevision string) (backend.AgentDebugWatchBatch, error) {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	return a.backend.WatchAgentDebug(ctx, sessionID, runID, afterRevision)
 }

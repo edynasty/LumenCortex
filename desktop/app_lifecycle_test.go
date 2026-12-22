@@ -1,10 +1,5 @@
 package main
 
-// These tests drive the Wails-bound App methods, not the backend beneath them: the binding chooses the
-// context a call runs under, and a context the binding cancels on return must not end work Core is meant
-// to keep running (DFR-01, DFR-02). They use the real Engine, a scripted provider (no model request leaves
-// the process) and the host's python3.
-
 import (
 	"context"
 	"encoding/json"
@@ -26,6 +21,10 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
+// These tests drive the Wails-bound App methods, not the backend beneath them: the binding chooses the
+// context a call runs under, and a context the binding cancels on return must not end work Core is meant
+// to keep running (DFR-01, DFR-02). They use the real Engine, a scripted provider (no model request leaves
+// the process) and the host's python3.
 // isolatedApp gives the App a private HOME and global catalog plus env, opens a workspace in a temporary
 // directory, and stands in for Wails' OnStartup context, which is never cancelled before shutdown.
 func isolatedApp(t *testing.T, catalog string, env map[string]string) *App {
@@ -453,4 +452,420 @@ func TestUndeliverableNoticeFromTheStreamStopsIt(t *testing.T) {
 		buf := make([]byte, 1<<20)
 		return !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "backend.(*hubFeed).run")
 	})
+}
+
+// R2-SOL-01 / Workpack A1 & A2:
+// When OpenWorkspace switches from Workspace A to Workspace B, Runtime publishes B before App runs
+// its teardown of A's resources. If B's Hub stream and PTY register before A's cleanup runs, A's
+// cleanup MUST close ONLY A's resources (A's old PTY must be closed and not survive across projects)
+// and MUST preserve B's Hub stream and B's PTY intact.
+func TestR3A1_NewOwnerResourcesSurviveOldCleanupAndOldTerminalCloses(t *testing.T) {
+	p := newScriptedProvider(t, "fixture reply")
+	baselineHome(t, p.catalog())
+
+	wsA := canonicalTempDir(t)
+	wsB := canonicalTempDir(t)
+	a := baselineApp(t, wsA)
+	quietTerminals(t, a)
+
+	// Open resources owned by Workspace A (generation 1).
+	sessA, err := a.CreateSession("A session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.StartHubEvents(sessA.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	termA := attached(t, a, func() (string, error) { return a.TerminalStart("", 80, 24) })
+	if err := a.TerminalResize(termA, 90, 25); err != nil {
+		t.Fatalf("termA should be alive on A: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var released bool
+	releaseOpen := func() {
+		if !released {
+			released = true
+			close(release)
+		}
+	}
+	defer releaseOpen()
+
+	a.afterBackendOpenHook = func(path string) {
+		if path == wsB {
+			close(entered)
+			<-release
+		}
+	}
+
+	opened := make(chan error, 1)
+	go func() {
+		_, err := a.OpenWorkspace(wsB)
+		opened <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OpenWorkspace(B) did not reach post-backend-open barrier")
+	}
+
+	// Register B's Hub stream and B's PTY after Runtime published B, before A's cleanup runs.
+	sessB, err := a.CreateSession("B session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.StartHubEvents(sessB.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	trust(t, a)
+	termB := attached(t, a, func() (string, error) { return a.TerminalStart("", 80, 24) })
+	if state, err := a.GetState(); err != nil || state.Workspace != wsB || !hubStreamRunning(a) {
+		t.Fatalf("B not active before cleanup: ws=%q err=%v hub=%v", state.Workspace, err, hubStreamRunning(a))
+	}
+
+	releaseOpen()
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatalf("OpenWorkspace(B): %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OpenWorkspace(B) did not complete")
+	}
+
+	if !hubStreamRunning(a) {
+		t.Fatal("old workspace cleanup closed B's active Hub stream")
+	}
+	if err := a.TerminalResize(termB, 100, 30); err != nil {
+		t.Fatalf("old workspace cleanup closed B's PTY (%s): %v", termB, err)
+	}
+	if err := a.TerminalResize(termA, 100, 30); err == nil {
+		t.Fatalf("old workspace A's PTY (%s) survived cross-workspace switch to B", termA)
+	}
+}
+
+// Workpack A5:
+// If StopHubEvents() runs while an earlier StartHubEvents() is still in flight after SubscribeHubEventsOwned
+// returned, the late-returning subscribe MUST NOT become the active Hub stream owner (must close cleanly),
+// and MUST NOT disturb a newer generation's active stream.
+func TestR3A5_LateSubscribeAfterStopDoesNotRegisterOrDisturbNewOwner(t *testing.T) {
+	p := newScriptedProvider(t, "fixture reply")
+	baselineHome(t, p.catalog())
+
+	wsA := canonicalTempDir(t)
+	wsB := canonicalTempDir(t)
+	a := baselineApp(t, wsA)
+	quietTerminals(t, a)
+
+	sessA, err := a.CreateSession("A late sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: StopHubEvents runs while StartHubEvents is in flight -> late subscribe must NOT install.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce bool
+	unlock := func() {
+		if !releaseOnce {
+			releaseOnce = true
+			close(release)
+		}
+	}
+	defer unlock()
+	a.afterHubSubscribeHook = func(stream int64) {
+		if stream == 1 {
+			close(entered)
+			<-release
+		}
+	}
+
+	type startRes struct {
+		id  int64
+		err error
+	}
+	subDone := make(chan startRes, 1)
+	go func() {
+		id, err := a.StartHubEvents(sessA.ID, "")
+		subDone <- startRes{id: id, err: err}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("StartHubEvents did not reach afterHubSubscribeHook")
+	}
+
+	a.StopHubEvents()
+	unlock()
+
+	res := <-subDone
+	if res.err == nil || res.id != 0 {
+		t.Fatalf("late subscribe installed after StopHubEvents: id=%d err=%v", res.id, res.err)
+	}
+	if hubStreamRunning(a) {
+		t.Fatal("hub stream active after StopHubEvents + late subscribe")
+	}
+
+	// Case 2: Late subscribe from generation A finishes after switching to B and opening B's stream ->
+	// must NOT register and must NOT stop B's stream.
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	var rel2Once bool
+	unlock2 := func() {
+		if !rel2Once {
+			rel2Once = true
+			close(release2)
+		}
+	}
+	defer unlock2()
+	a.afterHubSubscribeHook = func(stream int64) {
+		if stream == 2 {
+			close(entered2)
+			<-release2
+		}
+	}
+
+	subADone := make(chan startRes, 1)
+	go func() {
+		id, err := a.StartHubEvents(sessA.ID, "")
+		subADone <- startRes{id: id, err: err}
+	}()
+
+	select {
+	case <-entered2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second StartHubEvents did not reach hook")
+	}
+
+	if _, err := a.OpenWorkspace(wsB); err != nil {
+		unlock2()
+		t.Fatalf("OpenWorkspace(wsB): %v", err)
+	}
+	sessB, err := a.CreateSession("B owner stream")
+	if err != nil {
+		unlock2()
+		t.Fatal(err)
+	}
+	streamB, err := a.StartHubEvents(sessB.ID, "")
+	if err != nil || streamB == 0 {
+		unlock2()
+		t.Fatalf("B StartHubEvents: stream=%d err=%v", streamB, err)
+	}
+
+	unlock2()
+	resA := <-subADone
+	if resA.err == nil || resA.id != 0 {
+		t.Fatalf("late gen-A subscribe succeeded after switch to B: id=%d err=%v", resA.id, resA.err)
+	}
+	if !hubStreamRunning(a) {
+		t.Fatal("late gen-A subscribe stopped gen-B active Hub stream")
+	}
+	a.hubMu.Lock()
+	activeStream := a.hubActiveStream
+	activeGen := a.hubOwnerGen
+	a.hubMu.Unlock()
+	if activeStream != streamB || activeGen != a.backend.Generation() {
+		t.Fatalf("active stream/gen corrupted: stream=%d (want %d), gen=%d (want %d)", activeStream, streamB, activeGen, a.backend.Generation())
+	}
+}
+
+// SR-01: App.OpenWorkspace must serialize workspace-generation ownership across reading previous/generation,
+// calling backend.OpenWorkspace, and tearing down / restarting Hub streams, terminals, and the event
+// forwarder. Without App-level serialization, an earlier OpenWorkspace(A) that pauses after
+// backend.OpenWorkspace can wake up after OpenWorkspace(B) has completed and tear down B's Hub stream
+// and terminals.
+func TestSR01_AppOpenWorkspaceSerializesCleanupAcrossConcurrentOpens(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+
+	hookEntered := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseHook) }) }
+	t.Cleanup(release)
+
+	var hookOnce sync.Once
+	app.afterBackendOpenHook = func(path string) {
+		if path == wsA {
+			hookOnce.Do(func() {
+				close(hookEntered)
+				<-releaseHook
+			})
+		}
+	}
+
+	openADone := make(chan error, 1)
+	go func() {
+		_, err := app.OpenWorkspace(wsA)
+		openADone <- err
+	}()
+
+	select {
+	case <-hookEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("OpenWorkspace(A) did not reach post-backend hook")
+	}
+
+	openBDone := make(chan error, 1)
+	go func() {
+		_, err := app.OpenWorkspace(wsB)
+		openBDone <- err
+	}()
+
+	// If OpenWorkspace is NOT serialized at App level, OpenWorkspace(B) completes while OpenWorkspace(A)
+	// is still paused before its cleanup; B opens a Hub stream, and releasing A kills B's Hub stream!
+	// If OpenWorkspace IS serialized at App level, OpenWorkspace(B) blocks until A finishes cleanup, then
+	// runs cleanly and owns the active workspace and Hub stream.
+	select {
+	case err := <-openBDone:
+		if err != nil {
+			release()
+			t.Fatalf("OpenWorkspace(B): %v", err)
+		}
+		// B completed concurrently while A was paused before cleanup! Install a Hub stream on B, then
+		// let A resume its stale cleanup to prove the exact race defect.
+		sessB, err := app.CreateSession("B stream")
+		if err != nil {
+			release()
+			t.Fatal(err)
+		}
+		if _, err := app.StartHubEvents(sessB.ID, ""); err != nil {
+			release()
+			t.Fatal(err)
+		}
+		if !hubStreamRunning(app) {
+			release()
+			t.Fatal("B Hub stream not installed")
+		}
+		release()
+		if err := <-openADone; err != nil {
+			t.Fatalf("OpenWorkspace(A): %v", err)
+		}
+		if !hubStreamRunning(app) {
+			t.Fatal("stale OpenWorkspace(A) tore down OpenWorkspace(B)'s Hub stream")
+		}
+		t.Fatal("OpenWorkspace(B) ran concurrently with OpenWorkspace(A)'s uncommitted App cleanup")
+	case <-time.After(150 * time.Millisecond):
+		// B is properly serialized behind A's lifecycle lock; let A finish, then B completes cleanly.
+		release()
+		select {
+		case err := <-openADone:
+			if err != nil {
+				t.Fatalf("OpenWorkspace(A): %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("OpenWorkspace(A) did not finish")
+		}
+		select {
+		case err := <-openBDone:
+			if err != nil {
+				t.Fatalf("OpenWorkspace(B): %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("OpenWorkspace(B) did not finish")
+		}
+	}
+
+	// Now start a Hub stream on B (the final active workspace) and verify B owns the workspace cleanly.
+	sessB, err := app.CreateSession("B active session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartHubEvents(sessB.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !hubStreamRunning(app) {
+		t.Fatal("B Hub stream should be running")
+	}
+	state, err := app.GetState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Sessions) != 1 || state.Sessions[0].ID != sessB.ID {
+		t.Fatalf("unexpected final workspace state: %+v", state.Sessions)
+	}
+}
+
+// SR-01: App.shutdown must serialize against in-flight OpenWorkspace so shutdown never leaves a leaked
+// event forwarder, Hub stream, terminal, or reopened Engine, and any OpenWorkspace arriving after
+// shutdown is rejected cleanly.
+func TestSR01_AppShutdownSerializesWithOpenWorkspaceAndRejectsLateOpen(t *testing.T) {
+	app := isolatedApp(t, `{"model": "test/a", "providers": {"test": {"models": {"a": {"modelID": "upstream-a"}}}}}`, nil)
+	wsA := t.TempDir()
+
+	hookEntered := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseHook) }) }
+	t.Cleanup(release)
+
+	app.afterBackendOpenHook = func(path string) {
+		if path == wsA {
+			close(hookEntered)
+			<-releaseHook
+		}
+	}
+
+	openDone := make(chan error, 1)
+	go func() {
+		_, err := app.OpenWorkspace(wsA)
+		openDone <- err
+	}()
+
+	select {
+	case <-hookEntered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("OpenWorkspace did not reach hook")
+	}
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		app.shutdown(context.Background())
+		close(shutdownDone)
+	}()
+
+	// Before SR-01 fix, shutdown does not wait for OpenWorkspace's App-level lifecycle lock and returns
+	// immediately, after which OpenWorkspace resumes and leaks forwarder/state or runs on a closed app.
+	select {
+	case <-shutdownDone:
+		release()
+		<-openDone
+		t.Fatal("shutdown returned while OpenWorkspace was still inside App lifecycle transition")
+	case <-time.After(150 * time.Millisecond):
+		release()
+		select {
+		case <-openDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("OpenWorkspace did not complete")
+		}
+		select {
+		case <-shutdownDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("shutdown did not complete after OpenWorkspace finished")
+		}
+	}
+
+	// Verify everything is torn down after shutdown.
+	if app.backend.WorkspacePath() != "" {
+		t.Fatalf("backend workspace still open after shutdown: %q", app.backend.WorkspacePath())
+	}
+	if hubStreamRunning(app) {
+		t.Fatal("Hub stream still running after shutdown")
+	}
+	// A late OpenWorkspace after shutdown must be refused cleanly without opening an Engine.
+	if _, err := app.OpenWorkspace(t.TempDir()); err == nil {
+		t.Fatal("OpenWorkspace succeeded after shutdown")
+	}
+	if app.backend.WorkspacePath() != "" {
+		t.Fatalf("late OpenWorkspace opened workspace after shutdown: %q", app.backend.WorkspacePath())
+	}
+	// Ensure StartHubEvents also refuses cleanly after shutdown.
+	if started, err := app.StartHubEvents("any", ""); err == nil || started != 0 {
+		t.Fatalf("StartHubEvents succeeded after shutdown: started=%d err=%v", started, err)
+	}
+	_ = backend.ErrNoWorkspace
 }

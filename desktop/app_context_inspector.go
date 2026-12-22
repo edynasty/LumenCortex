@@ -11,6 +11,29 @@ import (
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+func (a *App) GetContextGraph(id string) (backend.ContextGraphView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.GetContextGraph(ctx, id)
+}
+func (a *App) ExecutionResources(id string) ([]backend.ExecutionResource, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.ExecutionResources(ctx, id)
+}
+
+func (a *App) GetSessionContextWindow(id string) (hostapi.ContextWindowView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.GetSessionContextWindow(ctx, id)
+}
+
+func (a *App) GetVerification(id string) (hostapi.VerificationView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.GetVerification(ctx, id)
+}
+
 // Inspector surfaces that are Desktop integration rather than Core runtime: the workspace tree
 // and the Finder reveal go through Core's listing; the terminal is a daemon-managed shell.
 
@@ -119,4 +142,30 @@ func (a *App) emitTerminal(event string, payload any) {
 		return
 	}
 	wailsruntime.EventsEmit(a.ctx, event, payload)
+}
+
+// Editing surfaces for the Desktop inspector: write leases, live edit revisions and the diff of a
+// committed change. Core owns the revision store and the leases; these methods only forward.
+func (a *App) WriteLeases() ([]backend.WriteLease, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.WriteLeases(ctx)
+}
+
+func (a *App) ReleaseWriteLease(request backend.ReleaseWriteLeaseRequest) error {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.ReleaseWriteLease(ctx, request)
+}
+
+func (a *App) GetFileRevision(path string) (string, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.FileRevision(ctx, path)
+}
+
+func (a *App) GetEditDiff(path, beforeRev, afterRev string) (string, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.EditDiff(ctx, path, beforeRev, afterRev)
 }

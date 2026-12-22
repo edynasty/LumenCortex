@@ -175,8 +175,8 @@ type bindingBaseline struct {
 	Types    map[string]wireType `json:"types"`
 }
 
-// emittedEvents are the events App sends with EventsEmit (app.go, app_hub.go, app_session_events.go,
-// terminal.go, menu.go).
+// emittedEvents are the events App sends with EventsEmit (app.go, app_agents_hub.go, app_events.go,
+// app_terminal.go, menu.go).
 // Reflection cannot see a send, so TestHostBaselineEmitSites reads the sources for them.
 var emittedEvents = []struct {
 	event   string
@@ -502,14 +502,14 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 // name). A new pushed event, or an existing one sent from a new place, must be added here and to
 // emittedEvents (and so to the baseline) on purpose.
 var emitSites = map[string][]string{
-	"app.go":                {"via emitTerminal", "via emitHubEvent", "hubEventName"},
-	"app_hub.go":            {"via emitHubEvent"},
-	"app_inspector.go":      {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by terminal.go
-	"app_session_events.go": {"runtimeEventName"},
-	"menu.go":               {"menuCommandEvent"},
+	"app.go":                   {"via emitTerminal", "via emitHubEvent", "hubEventName"},
+	"app_agents_hub.go":        {"via emitHubEvent"},
+	"app_context_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by app_terminal.go
+	"app_events.go":            {"runtimeEventName"},
+	"menu.go":                  {"menuCommandEvent"},
 	// The daemon session's managed terminals (DESK-W3 PTY) reuse the same two events: output, gap and
 	// exit of a terminal.output stream, then its own exit.
-	"terminal.go": {"terminalOutputEvent", "terminalOutputEvent", "terminalExitEvent", "terminalOutputEvent",
+	"app_terminal.go": {"terminalOutputEvent", "terminalOutputEvent", "terminalExitEvent", "terminalOutputEvent",
 		"terminalExitEvent"},
 }
 
