@@ -56,7 +56,7 @@ func TestP5WorkspaceManagerBlocksFutureSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if from, to, err := migrate.Downgrade(ctx, dir, set, 31); err != nil || from != 32 || to != 31 {
+	if from, to, err := migrate.Downgrade(ctx, dir, set, 31); err != nil || from != set.Latest() || to != 31 {
 		t.Fatalf("prepare supported backup: %d->%d: %v", from, to, err)
 	}
 	store, err := session.OpenBound(ctx, dir, binding)
