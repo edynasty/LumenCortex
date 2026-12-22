@@ -261,8 +261,10 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 		observedOut = obs.observedOutEst
 	}
 	if ctx.Err() != nil {
+		var bad *badRequestError
 		return &protocol.ProviderError{
 			Class:                        protocol.ClassCancelled,
+			PreSend:                      errors.As(err, &bad) && bad.preSend,
 			ObservedOutputTokensEstimate: observedOut,
 			Err:                          err,
 		}
@@ -575,34 +577,26 @@ func (c *Client) validateContentType(resp *http.Response) error {
 	mediaType, _, err := mime.ParseMediaType(rawCT)
 	if err != nil {
 		return &malformedError{
-			err:        fmt.Errorf("provider 2xx response malformed Content-Type header %q: %w", c.redact(rawCT), err),
+			err:        errors.New("provider 2xx response malformed Content-Type header"),
 			diagnostic: protocol.DiagnosticMalformedContentTypeHeader,
 		}
 	}
-	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
-	if c.stream {
-		if mediaType == "text/event-stream" {
-			return nil
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		snippet := c.redact(strings.TrimSpace(string(raw)))
-		if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
-			if se := c.parseJSONErrorEnvelope(raw, protocol.DiagnosticWrongContentTypeJSONError); se != nil {
-				return se
-			}
-			return &malformedError{
-				err:        fmt.Errorf("provider returned non-streaming JSON Content-Type %q for streaming request", mediaType),
-				diagnostic: protocol.DiagnosticWrongContentTypeNonStreamJSON,
-			}
-		}
-		return c.classifyNonSSEBody(snippet, mediaType, protocol.DiagnosticWrongContentType)
-	}
-	if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") {
+	// ParseMediaType lowercases the type. Never echo it: case folding defeats exact credential redaction.
+	isJSON := mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
+	if c.stream && mediaType == "text/event-stream" || !c.stream && isJSON {
 		return nil
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	snippet := c.redact(strings.TrimSpace(string(raw)))
-	return c.classifyNonSSEBody(snippet, mediaType, protocol.DiagnosticWrongContentType)
+	if isJSON {
+		if se := c.parseJSONErrorEnvelope(raw, protocol.DiagnosticWrongContentTypeJSONError); se != nil {
+			return se
+		}
+		return &malformedError{
+			err:        errors.New("provider returned non-streaming JSON for streaming request"),
+			diagnostic: protocol.DiagnosticWrongContentTypeNonStreamJSON,
+		}
+	}
+	return c.classifyNonSSEBody(string(raw), mediaType, protocol.DiagnosticWrongContentType)
 }
 
 func (c *Client) parseJSONErrorEnvelope(raw []byte, diagnostic string) *streamError {
@@ -637,9 +631,6 @@ func (c *Client) classifyNonSSEBody(snippet, mediaType, diagnostic string) error
 		reason = protocol.ReasonServerError
 	}
 	msg := fmt.Sprintf("provider returned unexpected %s body", diagnostic)
-	if mediaType != "" {
-		msg = fmt.Sprintf("provider returned unexpected Content-Type %q (%s)", mediaType, diagnostic)
-	}
 	if redacted != "" {
 		msg += ": " + redacted
 	}

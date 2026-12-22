@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,79 @@ func TestFromModelSelectsByPackage(t *testing.T) {
 	m.Package = "carrier-pigeon"
 	if _, err := provider.FromModel(m, provider.Options{}); err == nil || !contains(err.Error(), "carrier-pigeon") {
 		t.Fatalf("unknown package: %v", err)
+	}
+}
+
+func TestProviderContentTypeDoesNotEchoCredentials(t *testing.T) {
+	const key = "MixedCase-Test-Credential"
+	t.Setenv("PROBE_ENV_KEY", key)
+	for _, tc := range []struct {
+		name, suffix, diagnostic string
+		disableStreaming         bool
+	}{
+		{"stream", "", protocol.DiagnosticWrongContentType, false},
+		{"json", "", protocol.DiagnosticWrongContentType, true},
+		{"stream_json_suffix", "+json", protocol.DiagnosticWrongContentTypeNonStreamJSON, false},
+		{"malformed", "; charset=", protocol.DiagnosticMalformedContentTypeHeader, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				credential := r.Header.Get("x-api-key")
+				if credential == "" {
+					credential = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				}
+				if credential != key {
+					t.Error("missing test credential")
+				}
+				w.Header().Set("Content-Type", "application/"+credential+tc.suffix)
+				fmt.Fprint(w, `{}`)
+			}))
+			defer srv.Close()
+			for _, pkg := range []string{config.PackageOpenAICompatible, config.PackageAnthropicMessages} {
+				m := config.ResolvedModel{Package: pkg, ModelID: "m", BaseURL: srv.URL, APIKeyRef: "{env:PROBE_ENV_KEY}", Output: 512}
+				p, err := provider.FromModel(m, provider.Options{DisableStreaming: tc.disableStreaming})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = p.Complete(t.Context(), probeRequest())
+				var pe *protocol.ProviderError
+				if !errors.As(err, &pe) || pe.Diagnostic != tc.diagnostic || strings.Contains(strings.ToLower(err.Error()), strings.ToLower(key)) {
+					t.Errorf("%s: expected credential-free %s diagnostic", pkg, tc.diagnostic)
+				}
+			}
+		})
+	}
+}
+
+type cancelDuringMarshal struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (v cancelDuringMarshal) MarshalJSON() ([]byte, error) {
+	v.cancel()
+	return nil, v.err
+}
+
+func TestProviderCancellationDuringLocalEncodingPreservesPreSend(t *testing.T) {
+	for _, pkg := range []string{config.PackageOpenAICompatible, config.PackageAnthropicMessages} {
+		t.Run(pkg, func(t *testing.T) {
+			m := config.ResolvedModel{Package: pkg, ModelID: "m", BaseURL: "http://127.0.0.1:9", Output: 512}
+			p, err := provider.FromModel(m, provider.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			encodeErr := errors.New("local schema error")
+			req := probeRequest()
+			req.Tools = []protocol.ToolSpec{{Name: "probe", Parameters: map[string]any{"type": cancelDuringMarshal{cancel, encodeErr}}}}
+			_, err = p.Complete(ctx, req)
+			var pe *protocol.ProviderError
+			if !errors.As(err, &pe) || !errors.Is(err, encodeErr) || pe.Class != protocol.ClassCancelled || !pe.PreSend {
+				t.Fatalf("local encoding failure must remain cancelled and unsent: %+v", pe)
+			}
+		})
 	}
 }
 
