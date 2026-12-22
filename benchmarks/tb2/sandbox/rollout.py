@@ -233,7 +233,8 @@ class SecureScheduler:
                 raise ValueError('formal configuration differs from authorized cohort scope')
             validate_core_binding(ws, self.config.job_name, self.config.agents[0].kwargs['binary_path'],
                                   self.metadata['runtime_core'], plan=plan, slots=slots)
-            if (self.config.job_name in STRICT_COGNITIVE_COHORTS
+            if ((self.config.job_name in STRICT_COGNITIVE_COHORTS
+                    or self.config.job_name == CORE_2_0_TB2_W13_COHORT)
                     and any(slot.get('adapter_commit') != self.metadata['adapter_commit'] for slot in slots)):
                 raise ValueError('new cohort Slot Harness commit mismatch')
             if plan.get('max_inflight') != concurrency:
@@ -247,7 +248,8 @@ class SecureScheduler:
             )
             self.metadata['environment_inputs'].update({str(ws/'bench/evidence'/name):
                 sha(ws/'bench/evidence'/name) for name in consumed})
-            if self.config.job_name in STRICT_COGNITIVE_COHORTS:
+            if (self.config.job_name in STRICT_COGNITIVE_COHORTS
+                    or self.config.job_name == CORE_2_0_TB2_W13_COHORT):
                 assets = json.loads((root/'ENVIRONMENT_ASSET_BINDING.json').read_text())
                 if assets.get('cohort_id') != self.config.job_name or not isinstance(assets.get('files'), dict):
                     raise ValueError('new cohort environment asset binding mismatch')
@@ -257,6 +259,9 @@ class SecureScheduler:
                 self.metadata['environment_inputs'].update(assets['files'])
             if self.config.job_name in MINIMAL_PROFILE_COHORTS:
                 validate_minimal_profile_slots(slots, plan, sha_json(self.config.model_dump(mode='json')))
+                inspected_images = {row['task']: row['image_id'] for row in self.metadata['task_images']}
+                if plan.get('task_images') != inspected_images:
+                    raise ValueError('Minimal cohort plan task_images differ from inspected local images')
             if self.config.job_name == COGNITIVE_V1_MINIMAL_COHORT:
                 release = self.metadata['verifier_release']
                 validate_minimal_slot_bindings(

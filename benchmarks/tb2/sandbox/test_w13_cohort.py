@@ -108,6 +108,12 @@ class W13CohortRegistrationTests(unittest.TestCase):
         self.assertNotIn(CORE_2_0_TB2_W13_COHORT, pipeline.SUBSET_COHORTS)
         self.assertEqual(pipeline.ENV_FIXED_COHORTS[CORE_2_0_TB2_W13_COHORT], 1)
         self.assertEqual(pipeline.security_profile_for_cohort(CORE_2_0_TB2_W13_COHORT), 'tb2-minimal')
+        self.assertEqual(pipeline.CORE_2_0_TB2_W13_CORE, '48a681ec816f8f8b895b2364db32977d157cc034')
+        self.assertEqual(
+            pipeline.CORE_2_0_TB2_W13_BINARY_SHA256,
+            'f0bb4747ef8df40036e4ea99ca7c2643538633923bb23c04128811915c5cbcbe',
+        )
+        self.assertEqual(concurrency_for_cohort(CORE_2_0_TB2_W13_COHORT), 2)
 
     def test_w13_required_inputs_include_hf_mirror_manifest(self):
         doc = required_inputs_document(CORE_2_0_TB2_W13_COHORT, workspace='/tmp/fake-ws')
@@ -165,7 +171,15 @@ class W13CohortRegistrationTests(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text('{"shared": "fixture"}')
             for rel in W13_PER_COHORT_INPUTS:
-                (cohort_dir / rel).write_text('fixture-' + rel)
+                if rel != 'ENVIRONMENT_ASSET_BINDING.json':
+                    (cohort_dir / rel).write_text('fixture-' + rel)
+            extra_asset = cohort_dir / 'agent-apt-prefetch' / 'sample.deb'
+            extra_asset.write_bytes(b'sample-deb-payload')
+            extra_asset_sha = hashlib.sha256(extra_asset.read_bytes()).hexdigest()
+            (cohort_dir / 'ENVIRONMENT_ASSET_BINDING.json').write_text(json.dumps({
+                'cohort_id': CORE_2_0_TB2_W13_COHORT,
+                'files': {str(extra_asset): extra_asset_sha},
+            }, indent=2))
             binary = cohort_dir / 'build/lcx-go-core2'
             binary.write_bytes(b'core-2.0-fixture-binary')
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -224,8 +238,10 @@ class W13CohortRegistrationTests(unittest.TestCase):
                 expected_inputs = (
                     {str(cohort_dir / rel) for rel in W13_PER_COHORT_INPUTS}
                     | {str(ws / 'bench/evidence' / rel) for rel in SHARED_INPUTS}
+                    | {str(extra_asset)}
                 )
                 self.assertEqual(set(scheduler.metadata['environment_inputs']), expected_inputs)
+                self.assertEqual(scheduler.metadata['environment_inputs'][str(extra_asset)], extra_asset_sha)
                 self.assertEqual(scheduler.metadata['cohort_id'], CORE_2_0_TB2_W13_COHORT)
                 self.assertEqual(scheduler.metadata['runtime_core'], core_sha)
                 job = asyncio.run(scheduler.create())
@@ -233,6 +249,65 @@ class W13CohortRegistrationTests(unittest.TestCase):
                 self.assertEqual([Path(t.task.path).name for t in job._trial_configs], list(W13_TASKS))
                 self.assertEqual(job.config.n_concurrent_trials, conc)
                 self.assertEqual(job.config.n_attempts, 1)
+
+                # P1-2: Tampered asset referenced in ENVIRONMENT_ASSET_BINDING.json fails closed.
+                extra_asset.write_bytes(b'tampered-deb-payload')
+                with patch('sys.argv', [str(entry)]), patch('rollout.subprocess.run', side_effect=fake_run):
+                    with self.assertRaisesRegex(ValueError, 'environment asset SHA-256 mismatch'):
+                        rollout.SecureScheduler(source, workspace=ws)
+                extra_asset.write_bytes(b'sample-deb-payload')
+
+                # P2-1: Local image drift from plan['task_images'] fails closed.
+                drifted = dict(images)
+                drifted['fix-git'] = 'sha256:' + 'f' * 64
+                def fake_run_drifted(cmd, *args, **kwargs):
+                    if cmd[:3] == ['docker', 'image', 'inspect']:
+                        task_name = cmd[3].split('/')[-1].split(':')[0]
+                        return SimpleNamespace(
+                            stdout=json.dumps([{'Id': drifted[task_name], 'RepoDigests': [], 'Architecture': 'amd64'}]),
+                            stderr='', returncode=0,
+                        )
+                    return real_run(cmd, *args, **kwargs)
+                with patch('sys.argv', [str(entry)]), patch('rollout.subprocess.run', side_effect=fake_run_drifted):
+                    with self.assertRaisesRegex(ValueError, 'task_images differ'):
+                        rollout.SecureScheduler(source, workspace=ws)
+
+                # P1-3: Slot adapter_commit mismatch vs HEAD fails closed.
+                stale_plan = json.loads((cohort_dir / 'COHORT_PLAN.yaml').read_text())
+                for s in stale_plan['slots']:
+                    s['adapter_commit'] = '0' * 40
+                (cohort_dir / 'COHORT_PLAN.yaml').write_text(json.dumps(stale_plan, indent=2))
+                (cohort_dir / 'PLANNED_SLOT_LEDGER.jsonl').write_text(
+                    ''.join(json.dumps(s) + '\n' for s in stale_plan['slots'])
+                )
+                with patch('sys.argv', [str(entry)]), patch('rollout.subprocess.run', side_effect=fake_run):
+                    with self.assertRaisesRegex(ValueError, 'Slot Harness commit mismatch'):
+                        rollout.SecureScheduler(source, workspace=ws)
+
+    def test_certify_trial_for_task_marks_non_dig_w13_tasks_not_applicable(self):
+        with tempfile.TemporaryDirectory() as root:
+            trial_dir = Path(root) / 'hf-trial'
+            trial_dir.mkdir()
+            non_dig_data = {
+                'trial_name': 'hf-trial',
+                'config': {'task': {'path': '/bench/tb2/terminal-bench/hf-model-inference'}},
+                'verifier_result': {'rewards': {'reward': 1.0}},
+            }
+            in_scope, cert = pipeline.certify_trial_for_task(trial_dir, non_dig_data, dig.admission_binding())
+            self.assertFalse(in_scope)
+            self.assertEqual(cert['outcome'], 'NOT_APPLICABLE')
+            self.assertEqual(cert['reason'], 'TASK_OUTSIDE_DIG_SCOPE')
+            self.assertEqual(cert['raw_reward'], 1.0)
+
+            dig_data = {
+                'trial_name': 'cgw-trial',
+                'config': {'task': {'path': '/bench/tb2/terminal-bench/configure-git-webserver'}},
+                'verifier_result': {'rewards': {'reward': 1.0}},
+            }
+            in_scope_dig, cert_dig = pipeline.certify_trial_for_task(trial_dir, dig_data, dig.admission_binding())
+            self.assertTrue(in_scope_dig)
+            self.assertEqual(cert_dig['outcome'], 'INTEGRITY_UNKNOWN')
+            self.assertEqual(cert_dig['reason'], 'NO_DIG_RECORD')
 
 
 class SecureDockerW13MinimalTransitionTests(unittest.TestCase):

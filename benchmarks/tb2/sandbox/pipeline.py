@@ -59,10 +59,10 @@ W13_TASKS = (
 # posture, integrated as 185b7d9 (main first parent); offline double build byte-identical.
 COGNITIVE_CORE_R5_CORE = '185b7d91e2c760ebac537df20aac8a3b2c6ac920'
 COGNITIVE_CORE_R5_BINARY_SHA256 = '071b62828324874137a9fec318718c9fa4e9eec24b3b3269a6655c558d39957a'
-# Core 2.0 W13 subject (2026-12-22): bound in step 3 after reproducible double build & concurrency probe.
-CORE_2_0_TB2_W13_CORE = '45844550d3ff23066aea4ec37fd63a3b015ba92a'
-CORE_2_0_TB2_W13_BINARY_SHA256 = None
-CORE_2_0_TB2_W13_CONCURRENCY = 1
+# Core 2.0 W13 subject (2026-12-22): 48a681ec (identical Go tree to 45844550), reproducible alpine musl static double build, conc=2 memory-probed.
+CORE_2_0_TB2_W13_CORE = '48a681ec816f8f8b895b2364db32977d157cc034'
+CORE_2_0_TB2_W13_BINARY_SHA256 = 'f0bb4747ef8df40036e4ea99ca7c2643538633923bb23c04128811915c5cbcbe'
+CORE_2_0_TB2_W13_CONCURRENCY = 2
 COHORT_RUNTIME_CORES = {
     COGNITIVE_V1_FORMAL_COHORT: COGNITIVE_CORE_V1,
     COGNITIVE_V1_SOL_COHORT: COGNITIVE_V1_SOL_CORE,
@@ -578,6 +578,35 @@ def bind_configs(configs, plan, contracts, admission, ledger):
     return bindings
 
 
+def task_in_dig_scope(data):
+    """Return True iff the trial's task is covered by DIG (verifier_integrity.TASKS)."""
+    import verifier_integrity
+    data = data or {}
+    task_name = Path(((data.get('config') or {}).get('task') or {}).get('path') or '').name
+    return task_name in verifier_integrity.TASKS
+
+
+def non_dig_certification(data):
+    """Structured DIG record for W13 tasks outside the 4-task DIG scope without altering Raw Reward."""
+    import verifier_integrity
+    data = data or {}
+    raw_reward = ((data.get('verifier_result') or {}).get('rewards') or {}).get('reward')
+    return {
+        'outcome': 'NOT_APPLICABLE',
+        'reason': 'TASK_OUTSIDE_DIG_SCOPE',
+        'raw_reward': raw_reward,
+        'rule_version': verifier_integrity.RULE_VERSION,
+    }
+
+
+def certify_trial_for_task(trial_dir, data, admitted):
+    """Run DIG certification for DIG-scoped tasks; return NOT_APPLICABLE for non-DIG tasks without altering Raw Reward."""
+    import verifier_integrity
+    if task_in_dig_scope(data):
+        return True, verifier_integrity.certify_trial(trial_dir, data, admitted)
+    return False, non_dig_certification(data)
+
+
 async def execute(scheduler, workspace, *, unstarted_only=False):
     if unstarted_only and scheduler.config.job_name == COGNITIVE_V1_MINIMAL_COHORT:
         raise ValueError('minimal cohort is a fresh run; continuation is not authorized')
@@ -666,6 +695,7 @@ async def execute(scheduler, workspace, *, unstarted_only=False):
         bind_configs(job._trial_configs, plan, contracts, admission, ledger)
         import verifier_integrity
         certifications = {}
+        non_dig_trials = []
         infrastructure = {}
         # Harbor names are the wire X-Bench-Trial IDs. Result UUIDs are recorded at START.
         async def event_hook(event):
@@ -684,7 +714,12 @@ async def execute(scheduler, workspace, *, unstarted_only=False):
                          for p in sorted(trial_dir.rglob('*')) if p.is_file() and not p.is_symlink()}
                 data['artifact_sha256'] = files
                 # DIG certification is a separate record; Harbor's Raw Reward above is never rewritten.
-                certification = verifier_integrity.certify_trial(trial_dir, data, scheduler.metadata.get('dig'))
+                # Only DIG-scoped tasks (verifier_integrity.TASKS) enter the DIG denominator.
+                in_dig_scope = task_in_dig_scope(data)
+                if in_dig_scope:
+                    certification = verifier_integrity.certify_trial(trial_dir, data, scheduler.metadata.get('dig'))
+                else:
+                    certification = non_dig_certification(data)
                 invalid = infrastructure_invalid(trial_dir)
                 if invalid is not None:
                     # R2 e: an OOM is infrastructure, not a model outcome: it stays out of the DIG
@@ -692,8 +727,10 @@ async def execute(scheduler, workspace, *, unstarted_only=False):
                     infrastructure[trial] = {'reason': invalid.get('reason'), 'marker': invalid,
                                              'dig_outcome': certification.get('outcome'),
                                              'raw_reward': certification.get('raw_reward')}
-                else:
+                elif in_dig_scope:
                     certifications[trial] = certification['outcome']
+                else:
+                    non_dig_trials.append(trial)
                 try:
                     ledger.append('reward', slot, trial, status='RECORDED', result=data)
                     ledger.append('dig_certification', slot, trial,
@@ -728,6 +765,8 @@ async def execute(scheduler, workspace, *, unstarted_only=False):
             except Exception as exc:
                 ledger.append('official_costs', status='FAILED', error_type=type(exc).__name__, error=str(exc)[:500])
             ledger.append('dig_summary', status='RECORDED', **verifier_integrity.summarize(certifications),
+                          non_dig_trials=sorted(non_dig_trials),
+                          non_dig_trial_count=len(non_dig_trials),
                           infrastructure_invalid=sorted(infrastructure),
                           infrastructure_invalid_count=len(infrastructure))
             ledger.append('cohort_end', status='COMPLETED')
