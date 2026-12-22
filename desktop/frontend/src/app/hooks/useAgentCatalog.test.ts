@@ -234,7 +234,8 @@ describe("one catalog, a choice per composer", () => {
   it("keeps each composer's pick its own", async () => {
     mocks.agents.mockResolvedValue(catalog(agents));
     const { result } = renderHook(useTwoComposers);
-    await waitFor(() => expect(result.current.thread.agentId).toBe("ask"));
+    // "ask" is a built-in, shown before the catalog is read: only a finished read offers "reviewer".
+    await waitFor(() => expect(result.current.shared.loading).toBe(false));
     act(() => result.current.panel.select("reviewer"));
     expect(result.current.panel.agentId).toBe("reviewer");
     expect(result.current.thread.agentId).toBe("ask");

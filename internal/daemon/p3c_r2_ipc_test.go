@@ -36,12 +36,22 @@ func TestP3CR2DaemonExplicitMembershipAndRecovery(t *testing.T) {
 	defer cancel()
 	t.Setenv("LCX_COGNITION", "0")
 	spawned := false
+	// The runtime cancels the children of a parent run that ends (parent_ended), so the parent's model
+	// answers its last turn only once the test has seen the child settle.
+	childSettled := make(chan struct{})
 	d, base, _ := newTestDaemonWithConfig(t, func(cfg *Config) {
 		cfg.ProviderFactory = func(m config.ResolvedModel) (protocol.Provider, error) {
 			return p3cR2Provider{model: string(m.Ref), complete: func(_ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 				if m.Ref == "test/parent" && !spawned {
 					spawned = true
 					return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "fixture-spawn", Name: "spawn_subagent", Arguments: json.RawMessage(`{"goal":"describe the fixture"}`)}}}, FinishReason: "tool_calls"}, nil
+				}
+				if m.Ref == "test/parent" {
+					select {
+					case <-childSettled:
+					case <-ctx.Done():
+						return protocol.ProviderResponse{}, ctx.Err()
+					}
 				}
 				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "fixture completed"}, FinishReason: "stop"}, nil
 			}}, nil
@@ -113,13 +123,21 @@ func TestP3CR2DaemonExplicitMembershipAndRecovery(t *testing.T) {
 			if err != nil || len(nodes) > 1 {
 				t.Fatalf("expected one synthetic child: %+v %v", nodes, err)
 			}
-			if len(nodes) == 1 && nodes[0].Status == "completed" && !workspace.supervisor.Active(parent.ID) && !workspace.supervisor.Active(nodes[0].SessionID) {
+			if len(nodes) == 1 && nodes[0].Status == "completed" && !workspace.supervisor.Active(nodes[0].SessionID) {
 				childID = nodes[0].SessionID
 				break
 			}
 			select {
 			case <-ctx.Done():
 				t.Fatalf("first child did not settle: %+v", nodes)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		close(childSettled)
+		for workspace.supervisor.Active(parent.ID) {
+			select {
+			case <-ctx.Done():
+				t.Fatal("parent did not settle after its child")
 			case <-time.After(5 * time.Millisecond):
 			}
 		}
