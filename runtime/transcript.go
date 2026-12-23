@@ -448,6 +448,10 @@ func projectMessageForReader(r session.Message, maxBytes int, redactGoverned boo
 		}
 		m = decoded
 		out.ToolCallID, out.Origin = m.ToolCallID, m.Origin
+		if session.IsContextDelta(m) {
+			out.Cut = true
+			return out
+		}
 		isAssistantRow = m.Role == "assistant"
 		if m.Role == "tool" {
 			// Positive identification for tool results: never trust a tool result's self-declared

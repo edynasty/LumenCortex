@@ -361,7 +361,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		currentState := taskstate.RenderBlock(state.Goal, r.ts, r.wf)
-		renderedState, err := l.epochInput(ctx, sessionID, r, currentState)
+		renderedState, err := l.epochInput(ctx, sessionID, state.Goal, r, currentState)
 		if err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
@@ -374,12 +374,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			Layers:        opts.SystemLayers,
 			Instructions:  opts.Instructions,
 			State:         protocol.Message{Role: "user", Content: renderedState.Text},
-			ReceiptBase:   renderedState.ReceiptBase,
 			StateRefs:     renderedState.ItemRefs,
 			IncludedTools: includedTools,
 		}
 		if r.epoch != nil && r.epoch.deltaSeq >= 0 {
 			canonical.epochSeq = r.epoch.deltaSeq + 1
+			canonical.receiptNotes = len(r.epoch.own) > 0
 			canonical.current = currentState
 		}
 		candidateOpts := opts
@@ -428,6 +428,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
+		r.bindEcho(seq, answered.Prefix, answered.StaleEcho)
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}

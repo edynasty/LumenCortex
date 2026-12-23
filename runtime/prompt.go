@@ -625,9 +625,8 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 			Name: tool.Spec.Name, Permission: tool.Spec.Permission, Source: tool.Source,
 			Included: tool.Included, Reason: tool.Reason,
 		})
-		if sessionID != "" && !req.Interactive && wf == nil && tool.Included &&
-			tool.Source == "task" && tool.Spec.Name == "note_write" {
-			result.Warnings = append(result.Warnings, "Task State is the canonical view. A full task request may reference matching agent notes in note_write results instead of repeating them in that layer.")
+		if sessionID != "" && tool.Included && tool.Source == "task" && tool.Spec.Name == "note_write" {
+			result.Warnings = append(result.Warnings, "Task State is the canonical view. A request shows notes its run wrote in their note_write results instead of repeating them in that layer.")
 		}
 	}
 	return result, nil

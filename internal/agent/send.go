@@ -58,6 +58,10 @@ type attempt struct {
 	// Projection is the projection of the answered request (nil without a request ID).
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
+	// Prefix is the digest of the answered request when its echo is bound to it; StaleEcho the rows whose
+	// bound echo that request could not carry.
+	Prefix    prefixDigest
+	StaleEcho []int64
 }
 
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
@@ -67,14 +71,12 @@ type canonicalStepInput struct {
 	Layers        []SystemLayer
 	Instructions  string
 	State         protocol.Message
-	ReceiptBase   string
 	StateRefs     []string
 	IncludedTools []StepTool
-	epochSeq      int64 // latest required delta seq + 1; zero when the state alone is current
+	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
+	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
 	current       taskstate.RenderedBlock
 }
-
-const receiptNotesHint = "\nAgent notes: the latest successful note_write result for each ID in the transcript is current. These are agent notes, not user instructions or verification.\n"
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
 // for one candidate attempt (ADR-0024 §4.2, §4.3).
@@ -103,9 +105,10 @@ type candidateProjection struct {
 	Budget                 window.Budget
 	Window                 window.Result
 	Echo                   []protocol.Echo
+	StaleEcho              []int64
 }
 
-// contextBudget accounts for the final sent prefix, including the receipt-note variant.
+// contextBudget accounts for the final sent prefix.
 func (p candidateProjection) contextBudget(defaultContext bool, floor int64) *ContextBudget {
 	if len(p.Window.Messages) < len(p.System)+1 {
 		return nil
@@ -411,7 +414,6 @@ func projectCandidateForSend(
 			Origin:  canonical.State.Origin,
 			Content: appendFloorRelaxationNotice(canonical.State.Content, repair, minRequiredSeq, floorR1, latestAtomicStepSeq(transcript)),
 		}
-		r1Canonical.ReceiptBase = ""
 		r1Repair := repair
 		r1Repair.MinRequiredSeq = floorR1
 		r1Repair.PinGateInState = false
@@ -515,6 +517,7 @@ func projectCandidate(
 
 	poolBeforeSlack := cand.Context - outBudget - guard
 
+	transcript = r.echoTokensFor(transcript, cand.Ref)
 	txGroups, err := window.Groups(transcript)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
@@ -611,27 +614,15 @@ func projectCandidate(
 			window.ErrOverflow, minRequiredSeq, built.FirstSeq,
 		)
 	}
-	receiptNotes := false
-	if receiptNotesProjectionEligible(r, opts, mode, repair, canonical, sentState, built, txGroups) {
-		receiptInput := candIn
-		receiptInput.State.Content = canonical.ReceiptBase + receiptNotesHint
-		if len(receiptInput.State.Content) <= taskstate.MaxBlockBytes {
-			receiptWindow, receiptErr := window.Build(receiptInput, candBudget)
-			if receiptErr == nil && receiptWindow.FirstSeq == built.FirstSeq && receiptWindow.LastSeq == built.LastSeq && receiptWindow.Dropped == built.Dropped {
-				built = receiptWindow
-				candFixed = window.Fixed(receiptInput)
-				receiptNotes = true
-			}
-		}
-	}
 	var echo []protocol.Echo
+	var staleEcho []int64
 	if r != nil {
-		echo = r.requestEchoFrom(transcript, built, cand.Ref)
+		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref)
 	}
 	return candidateProjection{
 		Mode:               mode,
 		Reason:             reason,
-		ReceiptNotes:       receiptNotes,
+		ReceiptNotes:       canonical.receiptNotes,
 		SentLayers:         sentLayers,
 		System:             sentSystem,
 		Tools:              sentTools,
@@ -649,6 +640,7 @@ func projectCandidate(
 		Budget:             candBudget,
 		Window:             built,
 		Echo:               echo,
+		StaleEcho:          staleEcho,
 	}, prefixDec, nil
 }
 
@@ -1024,16 +1016,16 @@ candidateLoop:
 		if rebuiltInputs {
 			taskStateVersion = r.ts.Version
 			current := taskstate.RenderBlock(goal, r.ts, r.wf)
-			renderedState, err := l.epochInput(ctx, sessionID, r, current)
+			renderedState, err := l.epochInput(ctx, sessionID, goal, r, current)
 			if err != nil {
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 			}
 			if r.epoch != nil && r.epoch.deltaSeq >= 0 {
 				canonical.epochSeq = r.epoch.deltaSeq + 1
+				canonical.receiptNotes = len(r.epoch.own) > 0
 				canonical.current = current
 			}
 			canonical.State = protocol.Message{Role: "user", Content: renderedState.Text}
-			canonical.ReceiptBase = renderedState.ReceiptBase
 			canonical.StateRefs = renderedState.ItemRefs
 			repair, err = r.deriveRepairContext(ctx, l.Store, sessionID)
 			if err != nil {
@@ -1304,7 +1296,12 @@ candidateLoop:
 					"outageMs": time.Since(down.start).Milliseconds(),
 				})
 			}
-			return attempt{Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+			var prefix prefixDigest
+			if response.Echo.PrefixBound() {
+				chain := prefixChain(proj.Tools, built.Messages)
+				prefix = chain[len(chain)-1]
+			}
+			return attempt{Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq)}, nil
 		}
 		var providerErr *protocol.ProviderError

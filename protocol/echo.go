@@ -17,6 +17,7 @@ import (
 type Echo struct {
 	format string
 	tokens int
+	bound  bool
 	data   *echoData
 }
 
@@ -33,6 +34,16 @@ func NewEcho(format string, data []byte, tokens int) Echo {
 	}
 	return Echo{format: format, tokens: max(tokens, 0), data: &echoData{b: bytes.Clone(data)}}
 }
+
+// BoundToPrefix returns e marked as valid only while the tools and every message before its row are what
+// they were when it was produced (signed thinking of a model that checks them).
+func (e Echo) BoundToPrefix() Echo {
+	e.bound = !e.IsZero()
+	return e
+}
+
+// PrefixBound reports that the provider refuses the echo behind any other prefix.
+func (e Echo) PrefixBound() bool { return e.bound }
 
 // IsZero reports whether the echo holds nothing.
 func (e Echo) IsZero() bool { return e.data == nil }

@@ -18,7 +18,7 @@ type runtimeNoticeStore interface {
 
 func runtimeNoticeRefs(refs []string, built window.Result, basis *session.NoticeBasis) []string {
 	for i, m := range built.Messages {
-		if m.Role != "user" || m.Origin != protocol.OriginRuntimeNotice || m.Content == window.WithheldContent {
+		if m.Role != "user" || m.Origin != protocol.OriginRuntimeNotice || m.Content == window.WithheldContent || m.Content == session.RetiredContextDelta {
 			continue
 		}
 		// Window.Build selects a contiguous transcript suffix after the system and state.

@@ -350,7 +350,7 @@ func TestEffectivePromptReportsWithheldTools(t *testing.T) {
 }
 
 func TestEffectivePromptWarnsWhenTaskNotesMayUseVisibleReceipts(t *testing.T) {
-	const warning = "Task State is the canonical view. A full task request may reference matching agent notes in note_write results instead of repeating them in that layer."
+	const warning = "Task State is the canonical view. A request shows notes its run wrote in their note_write results instead of repeating them in that layer."
 	f := newPromptFixture(t, true)
 	handle := newTestSession(t, f.engine, "continue the task")
 
@@ -370,8 +370,8 @@ func TestEffectivePromptWarnsWhenTaskNotesMayUseVisibleReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(report.Warnings, warning) {
-		t.Fatalf("conversation prompt unexpectedly warns: %v", report.Warnings)
+	if !slices.Contains(report.Warnings, warning) {
+		t.Fatalf("conversation prompt warnings=%v, want %q", report.Warnings, warning)
 	}
 
 	report, err = f.engine.EffectivePrompt(context.Background(), EffectivePromptRequest{

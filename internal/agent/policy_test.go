@@ -403,6 +403,7 @@ func TestDecisionReplay(t *testing.T) {
 func TestNeedsTurnBoundary(t *testing.T) {
 	const a, b config.ModelRef = "p/a", "p/b"
 	u, tl := TurnRow{Role: "user"}, TurnRow{Role: "tool"}
+	in := TurnRow{Role: "user", Internal: true} // a notice or gate feedback the runtime wrote
 	asst := func(m config.ModelRef) TurnRow { return TurnRow{Role: "assistant", Producer: m} }
 	cases := []struct {
 		name   string
@@ -418,6 +419,11 @@ func TestNeedsTurnBoundary(t *testing.T) {
 		{"resume after a final answer", []TurnRow{u, asst("")}, a, true},
 		{"other model only in an earlier turn", []TurnRow{u, asst(b), u, asst(a), tl}, a, false},
 		{"boundary already appended", []TurnRow{u, asst(a), tl, u}, b, false},
+		{"failover behind a runtime row", []TurnRow{u, asst(a), tl, in}, b, true},
+		{"failover past a runtime row", []TurnRow{u, asst(a), in, asst(b), tl}, b, true},
+		{"same model behind a runtime row", []TurnRow{u, asst(a), tl, in}, a, false},
+		{"runtime rows after a boundary", []TurnRow{u, asst(a), tl, u, in}, b, false},
+		{"only runtime rows", []TurnRow{in, in}, a, false},
 	}
 	for _, c := range cases {
 		if got := NeedsTurnBoundary(c.rows, c.target); got != c.want {
@@ -431,6 +437,16 @@ func TestNeedsTurnBoundary(t *testing.T) {
 		t.Fatal("failover mid-turn: no boundary")
 	}
 	if err := ReplayDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	due, behindNotice := TurnBoundary([]TurnRow{asst(a), tl, in}, b)
+	if !due || ReplayDecision(behindNotice) != nil {
+		t.Fatalf("the boundary behind a runtime row does not replay: %+v", behindNotice)
+	}
+	// A decision logged before Internal existed.
+	old := d
+	old.Inputs = json.RawMessage(`{"rows":[{"role":"assistant","producer":"p/a"},{"role":"tool"}],"target":"p/b"}`)
+	if err := ReplayDecision(old); err != nil {
 		t.Fatal(err)
 	}
 	forged := d
@@ -475,7 +491,11 @@ func TestRunMemoryEchoScope(t *testing.T) {
 	}
 
 	r.appendRow(4, protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "not done"})
-	if got := r.requestEcho(built(6, 1), a); got != nil {
+	if echo := r.requestEcho(built(6, 1), a); len(echo) != 6 || string(echo[3].Data()) != "E" {
+		t.Fatalf("a row the runtime wrote ended the turn's echo: %v", echo)
+	}
+	r.appendRow(5, protocol.Message{Role: "user", Content: "next"})
+	if got := r.requestEcho(built(7, 1), a); got != nil {
 		t.Fatalf("a request after a user row carries the previous turn's echo: %v", got)
 	}
 	if r.transcript[1].EchoTokens != 0 {

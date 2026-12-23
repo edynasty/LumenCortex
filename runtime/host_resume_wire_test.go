@@ -273,17 +273,14 @@ func TestHostResumeWireRoleNotesAndThreeSteps(t *testing.T) {
 		if err != nil || len(ts.Notes) != 2 || ts.Notes[0].Text != before || ts.Notes[1].Text != after {
 			t.Fatalf("durable notes %+v: %v", ts.Notes, err)
 		}
-		if !envs[1].Prefix.Shape.ReceiptNotes || !strings.Contains(frames[1].text, fableReceiptHint) {
-			t.Fatal("receipt mode was not active before recovery")
-		}
 		for _, i := range []int{4, 7} {
 			v := envs[i]
-			if v.Prefix.Shape.ReceiptNotes || v.ProjectionVersion != 2 || !slices.Contains(v.Refs, "origin:runtime_notice") || *v.FirstSeq > pos[1] || *v.LastSeq < pos[1] {
+			if v.Prefix.Shape.ReceiptNotes || v.ProjectionVersion != map[int]int{4: 2, 7: 3}[i] || !slices.Contains(v.Refs, "origin:runtime_notice") || *v.FirstSeq > pos[1] || *v.LastSeq < pos[1] {
 				t.Fatalf("recovery notice not bound to canonical envelope %s: %+v", v.RequestID, v)
 			}
 		}
-		if canonical := taskstate.Render(now.Goal, ts, nil); last.text != canonical {
-			t.Fatalf("last sent Task State differs from durable canonical state\nsent: %s\nwant: %s", last.text, canonical)
+		if last.text != frames[4].text || !strings.Contains(last.text, before) || strings.Contains(last.text, after) {
+			t.Fatalf("the resumed run rewrote its Task State message: %s", last.text)
 		}
 		if !slices.Contains(envs[7].Refs, "ts:note:"+ts.Notes[0].ID) || !slices.Contains(envs[7].Refs, "ts:note:"+ts.Notes[1].ID) {
 			t.Fatal("missing canonical note refs")

@@ -75,27 +75,34 @@ func TestCandidateProjectionReceiptDescribesEachSentMode(t *testing.T) {
 		}
 		rendered := taskstate.RenderBlock("goal", taskstate.State{Notes: []taskstate.Note{note}}, nil)
 		canonical := canonicalStepInput{
-			SystemPrompt:  "You are an agent.",
-			State:         protocol.Message{Role: "user", Content: rendered.Text},
-			ReceiptBase:   rendered.ReceiptBase,
-			StateRefs:     rendered.ItemRefs,
-			IncludedTools: []StepTool{{Source: "task", Spec: protocol.ToolSpec{Name: toolNoteWrite}}},
+			SystemPrompt: "You are an agent.",
+			State:        protocol.Message{Role: "user", Content: taskstate.RenderBlock("goal", taskstate.State{}, nil).Text},
+			StateRefs:    rendered.ItemRefs,
+			epochSeq:     2,
+			receiptNotes: true,
+			current:      rendered,
 		}
 		r := &run{ts: taskstate.State{Notes: []taskstate.Note{note}, NoteSeq: 1}}
 		transcript := []window.Entry{
 			{Seq: 0, Msg: protocol.Message{Role: "user", Content: "goal"}},
 			{Seq: 1, Msg: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("c1", toolNoteWrite, `{}`)}}},
-			{Seq: 2, Msg: protocol.Message{Role: "tool", ToolCallID: "c1", Name: toolNoteWrite, Content: noteReceiptForTest(t, note)}},
+			{Seq: 2, Msg: protocol.Message{Role: "tool", ToolCallID: "c1", Name: toolNoteWrite, Content: `{"note":{"id":"n1"}}`}},
+			{Seq: 3, Msg: protocol.Message{Role: "assistant", Content: "noted"}},
 		}
 		proj, _, err := projectCandidate(r, cand200, m200, Options{}, canonical, transcript, deriveRepairContext(transcript, nil), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if proj.Mode != ModeFull || !proj.ReceiptNotes {
-			t.Fatalf("proj = {Mode:%s ReceiptNotes:%v}, want the full receipt projection", proj.Mode, proj.ReceiptNotes)
+		if got := proj.Window.Messages[len(proj.System)].Content; !proj.ReceiptNotes || got != canonical.State.Content {
+			t.Fatalf("ReceiptNotes=%v; the State message changed although the window shows the note: %q", proj.ReceiptNotes, got)
 		}
-		if got := proj.Window.Messages[len(proj.System)].Content; got != canonical.ReceiptBase+receiptNotesHint {
-			t.Fatalf("sent State message is not the receipt projection: %q", got)
+		// Without the row that wrote it, the note goes back into the State message.
+		evicted, _, err := projectCandidate(r, cand200, m200, Options{}, canonical, transcript[3:], deriveRepairContext(transcript, nil), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := evicted.Window.Messages[len(evicted.System)].Content; evicted.ReceiptNotes || got != rendered.Text {
+			t.Fatalf("ReceiptNotes=%v; the evicted note is not in the State message: %q", evicted.ReceiptNotes, got)
 		}
 		assertReceiptDescribesSent(t, proj, proj.receipt("req-receipt"))
 	})

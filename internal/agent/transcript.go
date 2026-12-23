@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -111,6 +113,47 @@ type runTranscript struct {
 type turnEntry struct {
 	model config.ModelRef
 	echo  protocol.Echo
+	// prefix is the digest of the request the row answered; a prefix-bound echo is sent only behind it.
+	prefix prefixDigest
+}
+
+type prefixDigest [sha256.Size]byte
+
+// prefixChain returns the digest of what a request sends before each of its messages and, last, of the
+// whole request: the tools, then the messages. Echo is not part of it.
+func prefixChain(tools []protocol.ToolSpec, messages []protocol.Message) []prefixDigest {
+	raw, _ := json.Marshal(tools)
+	sum := prefixDigest(sha256.Sum256(raw))
+	chain := make([]prefixDigest, 1, len(messages)+1)
+	chain[0] = sum
+	for _, m := range messages {
+		raw, _ := json.Marshal(m)
+		h := sha256.New()
+		h.Write(sum[:])
+		h.Write(raw)
+		h.Sum(sum[:0])
+		chain = append(chain, sum)
+	}
+	return chain
+}
+
+// bindEcho records the request the row at seq answered and forgets the echoes that request could not
+// carry: what came before them changed, so no later request can carry them either.
+func (r *run) bindEcho(seq int64, prefix prefixDigest, stale []int64) {
+	if e, ok := r.turn[seq]; ok {
+		e.prefix = prefix
+		r.turn[seq] = e
+	}
+	if len(stale) == 0 {
+		return
+	}
+	for i := range r.transcript {
+		row := &r.transcript[i]
+		if e, ok := r.turn[row.Seq]; ok && slices.Contains(stale, row.Seq) {
+			row.EchoTokens, e.echo = 0, protocol.Echo{} // the producer stays: the turn rule reads it
+			r.turn[row.Seq] = e
+		}
+	}
 }
 
 // load streams the transcript from the run's windowStartSeq, trims full-body entries to maxContext on
@@ -147,6 +190,7 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 	}); err != nil {
 		return err
 	}
+	r.retireDeltas()
 	if maxContext > 0 && !r.hasOpenTranscriptToolGroup() {
 		if _, err := r.groups(maxContext); err != nil {
 			return err
@@ -550,11 +594,11 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 	}
 }
 
-// appendRow records a row, read at load or written by the run, so the next window sees it. A user row
-// opens a new turn: the previous turn's echo is dropped and no longer counts toward its rows.
+// appendRow records a row, read at load or written by the run, so the next window sees it. A row that
+// opens a new turn (endsEcho) drops the previous turn's echo, which no longer counts toward its rows.
 func (r *run) appendRow(seq int64, m protocol.Message) {
-	if m.Role == "user" && len(r.turn) > 0 {
-		for i := len(r.transcript) - 1; i >= 0 && r.transcript[i].Msg.Role != "user"; i-- {
+	if endsEcho(m) && len(r.turn) > 0 {
+		for i := len(r.transcript) - 1; i >= 0 && !endsEcho(r.transcript[i].Msg); i-- {
 			r.transcript[i].EchoTokens = 0
 		}
 		clear(r.turn)
@@ -573,11 +617,12 @@ func (r *run) appendAssistant(seq int64, m protocol.Message, model config.ModelR
 	r.recordHistoryRow(seq, m)
 }
 
-// turnRows is what the turn rule reads: the rows after the last user row, each assistant row with
-// the model that produced it in this run, or "" when this run did not.
+// turnRows is what the turn rule reads: the rows after the last one that ends a turn (endsEcho), each
+// assistant row with the model that produced it in this run, or "" when this run did not. A user row
+// among them is one the runtime wrote inside the turn.
 func (r *run) turnRows() []TurnRow {
 	start := len(r.transcript)
-	for start > 0 && r.transcript[start-1].Msg.Role != "user" {
+	for start > 0 && !endsEcho(r.transcript[start-1].Msg) {
 		start--
 	}
 	if start == len(r.transcript) {
@@ -585,7 +630,7 @@ func (r *run) turnRows() []TurnRow {
 	}
 	rows := make([]TurnRow, 0, len(r.transcript)-start)
 	for _, e := range r.transcript[start:] {
-		row := TurnRow{Role: e.Msg.Role}
+		row := TurnRow{Role: e.Msg.Role, Internal: e.Msg.Role == "user"}
 		if e.Msg.Role == "assistant" {
 			row.Producer = r.turn[e.Seq].model
 		}
@@ -599,16 +644,18 @@ func (r *run) turnRows() []TurnRow {
 // window's transcript rows are the contiguous suffix from built.FirstSeq and end its messages (I4).
 // nil when there is none.
 func (r *run) requestEcho(built window.Result, target config.ModelRef) []protocol.Echo {
-	return r.requestEchoFrom(r.transcript, built, target)
+	echo, _ := r.requestEchoFrom(r.transcript, built, nil, target)
+	return echo
 }
 
-func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, target config.ModelRef) []protocol.Echo {
+// stale names the rows whose echo is bound to a prefix this request no longer has.
+func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, tools []protocol.ToolSpec, target config.ModelRef) (out []protocol.Echo, stale []int64) {
 	if len(r.turn) == 0 || built.FirstSeq < 0 {
-		return nil
+		return nil, nil
 	}
 	lastUser := -1
 	for i := len(transcript) - 1; i >= 0; i-- {
-		if transcript[i].Msg.Role == "user" {
+		if endsEcho(transcript[i].Msg) {
 			lastUser = i
 			break
 		}
@@ -619,9 +666,9 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, ta
 	}
 	offset := len(built.Messages) - (len(transcript) - first)
 	if offset < 0 {
-		return nil
+		return nil, nil
 	}
-	var out []protocol.Echo
+	var chain []prefixDigest
 	for k, e := range transcript[first:] {
 		if first+k <= lastUser {
 			continue
@@ -630,10 +677,57 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, ta
 		if !ok || t.model != target || t.echo.IsZero() {
 			continue
 		}
+		if t.echo.PrefixBound() {
+			if chain == nil {
+				chain = prefixChain(tools, built.Messages)
+			}
+			if chain[offset+k] != t.prefix {
+				stale = append(stale, e.Seq)
+				continue
+			}
+		}
 		if out == nil {
 			out = make([]protocol.Echo, len(built.Messages))
 		}
 		out[offset+k] = t.echo
+	}
+	return out, stale
+}
+
+// endsEcho reports whether m ends a turn and with it the life of the reasoning echo in run memory: a
+// message a person wrote, an imported user row, or the row a new run or a model switch appends. Rows the
+// runtime writes (deadline, notices, gate feedback, state deltas) belong to the turn they interrupt.
+func endsEcho(m protocol.Message) bool {
+	if m.Role != "user" {
+		return false
+	}
+	switch m.Origin {
+	case "", protocol.OriginSteer, protocol.OriginResume, protocol.OriginTurn,
+		protocol.OriginImported, protocol.OriginImportedNotice, protocol.OriginImportedMarker:
+		return true
+	}
+	return false
+}
+
+// echoTokensFor returns transcript counting only the echo a request to target carries: a row another
+// model produced before a user row keeps its entry in run memory but is never sent to target.
+func (r *run) echoTokensFor(transcript []window.Entry, target config.ModelRef) []window.Entry {
+	if r == nil {
+		return transcript
+	}
+	var out []window.Entry
+	for i, e := range transcript {
+		t, known := r.turn[e.Seq]
+		if e.EchoTokens == 0 || !known || t.model == target {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(transcript)
+		}
+		out[i].EchoTokens = 0
+	}
+	if out == nil {
+		return transcript
 	}
 	return out
 }
@@ -689,7 +783,7 @@ func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 	return window.Groups(r.transcript)
 }
 
-// cloneForTurnPreview constructs an in-memory preview transcript with trailing non-user EchoTokens
+// cloneForTurnPreview constructs an in-memory preview transcript with the current turn's EchoTokens
 // zeroed and a synthetic OriginTurn appended, returning the cloned transcript and the Minimum Progress
 // Guard floor seq (the first seq of the newest pre-turn group, or -1 if none) without touching SQLite.
 func (r *run) cloneForTurnPreview() ([]window.Entry, int64) {
@@ -700,7 +794,7 @@ func (r *run) cloneForTurnPreview() ([]window.Entry, int64) {
 	}
 	clone := make([]window.Entry, len(r.transcript), len(r.transcript)+1)
 	copy(clone, r.transcript)
-	for i := len(clone) - 1; i >= 0 && clone[i].Msg.Role != "user"; i-- {
+	for i := len(clone) - 1; i >= 0 && !endsEcho(clone[i].Msg); i-- {
 		clone[i].EchoTokens = 0
 	}
 	nextSeq := int64(0)

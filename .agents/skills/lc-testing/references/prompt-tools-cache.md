@@ -49,16 +49,18 @@ Known gap (EVO-07, `OPUS_CORE_EVOLUTION_MASTER_PLAN.md` §4.1): no test pins the
 
 ## 4. Prompt cache and request layout
 
-Request order today: System → Task State → transcript (`internal/window/window.go`). A Task State change invalidates the transcript prefix after it; this is the dominant cache constraint (master plan §4.3).
+Request order today: System → Task State → transcript (`internal/window/window.go`). A run sends the Task State block it started with unchanged and appends what changed (ADR-0010 decision 1), so a request differs from the previous one only by new rows until the window drops some.
 
 Offline prefix regression (the default method):
 
 1. Run a scripted multi-step session with the capturing provider.
 2. Serialize consecutive requests; assert (a) system and tools bytes identical across steps, (b) every earlier transcript message is byte-identical and in order in the next request, (c) where the first difference is, and that it is the intended one (new user/tool message, Task State slot).
 3. For Anthropic `cache_control`: assert the marker positions (≤ 4: last tool, last non-empty system block, last two user messages) and that the body is byte-identical with caching off.
-4. Resume: the first request after resume shares the same system+tools bytes; record whether the transcript prefix is preserved (today a resumed run is cold by design: receipt projection is off on resume, `internal/agent/receipt_notes.go` *(candidate)*).
+4. Resume: the first request after resume shares the same system+tools bytes; record whether the transcript prefix is preserved (a resumed run renders a new Task State block, so the transcript behind it is cold when the state changed).
 
-Candidate anchors *(candidate `7c032ae`)*: `internal/agent/receipt_notes_test.go` `TestReceiptNotesProjectionUsesTypedHistory`, `TestReceiptsMatchNotesAndFailClosed`, `TestReceiptNotesProjectionRequiresCompleteFullTaskContext`; `internal/agent/receipt_notes_fable_*_test.go`; `internal/agent/cache_fallback_test.go` `TestStage2CacheFallback*`; `provider/anthropic/cache_test.go` `TestStage2CachePolicy*`, `TestStage2CacheDisabledBodyIsByteIdentical`; `internal/agent/cache_accounting_test.go`; reproduction and acceptance matrix in `docs/reports/r5-cache/CACHE_REGRESSION_TESTS.md`. On `main` these files do not exist; the ADR-0024 Context Space suite (`context-cognitive.md`) is the in-repo coverage.
+Candidate anchors *(candidate `7c032ae`)*: `internal/agent/cache_fallback_test.go` `TestStage2CacheFallback*`; `provider/anthropic/cache_test.go` `TestStage2CachePolicy*`, `TestStage2CacheDisabledBodyIsByteIdentical`; `internal/agent/cache_accounting_test.go`; reproduction and acceptance matrix in `docs/reports/r5-cache/CACHE_REGRESSION_TESTS.md`. On `main` these files do not exist; the ADR-0024 Context Space suite (`context-cognitive.md`) is the in-repo coverage.
+
+In-repo anchors: `runtime/stable_prefix_test.go` (sent messages never change; prefix-checked thinking), `runtime/state_expression_test.go` (every request expresses the durable Task State), `internal/agent/echo_boundary_test.go`.
 
 For the historical 103-request replay or a successor, use the task-supplied trace, tokenizer and replay overlay, recording input hashes. No particular workspace path is required. Missing inputs are `NOT_RUN(evidence-missing)`, never PASS. Offline tests prove byte prefixes, not provider cache reads.
 

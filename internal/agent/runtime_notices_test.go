@@ -22,7 +22,4 @@ func TestRuntimeNoticeRefsRejectTextImpersonationAndWithholding(t *testing.T) {
 	if got := runtimeNoticeRefs(nil, window.Result{Messages: []protocol.Message{msg, msg}}, &session.NoticeBasis{}); !slices.Equal(got, []string{"origin:runtime_notice", "notice:id:" + id}) {
 		t.Fatal(got)
 	}
-	if !receiptBoundaryOrigin(msg.Origin) || receiptBoundaryOrigin("") {
-		t.Fatal("receipt boundary is not typed")
-	}
 }

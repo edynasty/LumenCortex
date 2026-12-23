@@ -112,7 +112,9 @@ adapter, all inside the adapter:
 - thinking and redacted_thinking blocks come back as an opaque `protocol.Echo` (kind
   `anthropic-thinking`) and are resent byte for byte on the current turn's assistant rows, only
   within the active tool flow. They are run memory: never a row, step record, event, log line or
-  recovery state (design §4.6);
+  recovery state (design §4.6). Rows the runtime writes inside a turn (notices, gate feedback) do not end
+  it. A block produced without a thinking budget is sent only while the tools and every message before it
+  are unchanged, because the service refuses it behind any other prefix (ADR-0024 §5);
 - errors map to the same classes as the chat-completions adapter: 401/403 auth, 400 with a capacity
   marker or 413 capacity, 408/409/429/5xx/529 availability, anything else bad request; a mid-stream
   `error` event classifies by its error type; no credential the adapter sends appears in an error text

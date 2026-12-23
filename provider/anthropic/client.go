@@ -563,6 +563,11 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)
 	}
+	// Models that check a thinking block against what precedes it take no thinking budget. A budgeted
+	// model has no such check and needs the blocks of an open tool loop back whatever precedes them.
+	if wireReq.Thinking == nil || wireReq.Thinking.Type != "enabled" {
+		out.Echo = out.Echo.BoundToPrefix()
+	}
 	return out, nil
 }
 

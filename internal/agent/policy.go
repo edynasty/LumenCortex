@@ -1067,23 +1067,23 @@ func CapacityRetryDecision(ref config.ModelRef, b window.Budget, fixed, rejected
 		capacityRetryOutput{Margin: retry.Margin})
 }
 
-// TurnRow is what the turn rule reads from one row after the last user row.
+// TurnRow is what the turn rule reads from one row of the current turn.
 type TurnRow struct {
 	Role string `json:"role"`
+	// Internal marks a user row the runtime wrote inside the turn (a notice, gate feedback): it opens no
+	// new one. Decisions logged before the field existed hold no such row.
+	Internal bool `json:"internal,omitempty"`
 	// Producer is the model that produced an assistant row in this run; "" when this run did not.
 	Producer config.ModelRef `json:"producer,omitempty"`
 }
 
 // NeedsTurnBoundary is the turn rule of design §4.6: a turn never spans runs or models. Before a
-// request to target it holds when the newest row is not a user row and an assistant row after the
-// last user row was not produced by target in this run. rows are the rows after the last user row.
+// request to target it holds when an assistant row after the last row that opens a turn was not produced
+// by target in this run. Such a row is a user row that is not Internal.
 // Once a boundary row is appended, every current-turn assistant message was produced by target in
 // this run, so its echo, if the adapter returned one, is in run memory.
 func NeedsTurnBoundary(rows []TurnRow, target config.ModelRef) bool {
-	if len(rows) == 0 || rows[len(rows)-1].Role == "user" {
-		return false
-	}
-	for i := len(rows) - 1; i >= 0 && rows[i].Role != "user"; i-- {
+	for i := len(rows) - 1; i >= 0 && (rows[i].Role != "user" || rows[i].Internal); i-- {
 		if rows[i].Role == "assistant" && rows[i].Producer != target {
 			return true
 		}

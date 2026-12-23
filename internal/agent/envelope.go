@@ -28,8 +28,8 @@ import (
 // projectionVersion identifies the rule that turns a candidate projection into refs.
 // Version 2 records terminal-sealed lossless ModelRef chunks first, proj:mode, transmitted system
 // layers, ts:v<version>, and rendered-only Task State ItemRefs (ADR-0024 §10). Version 3 marks a
-// full-task request whose notes suffix is represented by validated note_write receipts, without an
-// additional reference slot.
+// request in which notes the run wrote reach the model as its note_write results, without an additional
+// reference slot.
 const (
 	projectionVersion        = 2
 	receiptProjectionVersion = 3
@@ -420,7 +420,7 @@ func (l *Loop) admit(
 		route = digestOf(identity)
 	}
 	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
-		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode), ReceiptNotes: proj.ReceiptNotes,
+		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
 		FirstSeq: first, Effort: string(effort.Effective), DisableCache: disableCache}
 	version := projectionVersion
 	if proj.ReceiptNotes {

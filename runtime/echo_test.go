@@ -366,3 +366,55 @@ func TestFailoverMidTurnAppendsOneTurnRow(t *testing.T) {
 		t.Fatalf("step 2 decisions %v, want turn.boundary", rules(trace[1]))
 	}
 }
+
+// A row the runtime writes does not end the turn: the model that wrote the turn keeps its echo behind
+// it, and a failover behind it still appends the turn row, so the next model gets none of that echo.
+func TestFailoverBehindARuntimeRowAppendsTheTurnRow(t *testing.T) {
+	useGlobalConfig(t, modelConfig(`"failover": ["test/b"]`))
+	engine, err := Open(Options{Workspace: echoWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	refused := 0
+	if err := engine.RegisterLifecycleHook(&platformHook{id: "refuse", events: []LifecycleEvent{LifecycleStop}, fn: func(context.Context, LifecycleRequest) (LifecycleResult, error) {
+		if refused++; refused <= 2 {
+			return LifecycleResult{Decision: HookDeny, Reason: "unfinished", Feedback: "not done yet"}, nil
+		}
+		return LifecycleResult{Decision: HookContinue}, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	pa := &echoProvider{script: []echoStep{
+		{final: "draft one", echo: echoSentinel + "-a1"},
+		{final: "draft two", echo: echoSentinel + "-a2"},
+		{err: classed(protocol.ClassAvailability)},
+	}}
+	pb := &echoProvider{script: []echoStep{{call: "b1", echo: echoSentinel + "-b"}, {final: "done"}}}
+	bindRef(engine, "a", pa)
+	bindRef(engine, "b", pb)
+	handle := newTestSession(t, engine, "failover behind a runtime row")
+	if r := run(t, engine, handle.ID, AgentOptions{MaxSteps: 8}); r.Status != "completed" || r.Final != "done" {
+		t.Fatalf("run %+v", r)
+	}
+	var roles []string
+	for _, m := range transcript(t, handle) {
+		roles = append(roles, m.Role+":"+m.Origin)
+	}
+	if want := "user: assistant: user:completion_blocked assistant: user:completion_blocked user:turn assistant: tool: assistant:"; strings.Join(roles, " ") != want {
+		t.Fatalf("transcript %v, want %s", roles, want)
+	}
+	if len(pa.seen) != 3 || len(pb.seen) != 2 {
+		t.Fatalf("requests a=%d b=%d", len(pa.seen), len(pb.seen))
+	}
+	if got := pa.seen[2].echoAt(); len(got) != 2 {
+		t.Fatalf("model a's third request echo %v, want both of its steps", got)
+	}
+	if got := pb.seen[0].echoAt(); len(got) != 0 {
+		t.Fatalf("model b received echo %v right after the failover", got)
+	}
+	if got := pb.seen[1].echoAt(); len(got) != 1 || !strings.HasSuffix(fmt.Sprint(got), "-b]") {
+		t.Fatalf("model b's second request echo %v, want its own", got)
+	}
+	verifyTrace(t, steps(t, engine, handle.ID))
+}

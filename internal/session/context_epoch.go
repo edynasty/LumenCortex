@@ -148,6 +148,17 @@ func recoveryNotice(ctx context.Context, conn *sql.Conn, id string, removed remo
 	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: header + string(raw)}, true, err
 }
 
+const contextDeltaHeader = "[runtime] Task State update for run epoch "
+
+// IsContextDelta reports whether m is a Task State update row. It restates the thread's governed items
+// (notes), so a reader of another thread gets them from that thread's Task State, never from the row.
+func IsContextDelta(m protocol.Message) bool {
+	return m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, contextDeltaHeader)
+}
+
+// RetiredContextDelta replaces the text of an earlier run's Task State update in a later run.
+const RetiredContextDelta = "[runtime] A Task State update of an earlier run. The Task State block already includes it."
+
 // ContextDelta is relative to the fixed baseline, never to another delta. A later notice
 // therefore needs no earlier notice to interpret it. Keep unchanged surrounding lines out of storage.
 func ContextDelta(base, current string, epoch int64) protocol.Message {
@@ -161,6 +172,6 @@ func ContextDelta(base, current string, epoch int64) protocol.Message {
 		b--
 		a--
 	}
-	text := fmt.Sprintf("[runtime] Task State update for run epoch %d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with:\n%s", epoch, prefix, b-prefix, strings.Join(after[prefix:a], "\n"))
+	text := fmt.Sprintf(contextDeltaHeader+"%d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with:\n%s", epoch, prefix, b-prefix, strings.Join(after[prefix:a], "\n"))
 	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: text}
 }

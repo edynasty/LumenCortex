@@ -659,7 +659,7 @@ func ExtractWithLimits(sessionID string, msgs []protocol.Message, seqs []int64, 
 			}
 			continue
 		}
-		if m.Origin == OriginCognitiveHint {
+		if m.Origin == OriginCognitiveHint || session.IsContextDelta(m) {
 			continue
 		}
 		if m.Content == session.RemovedContent {
