@@ -1,0 +1,72 @@
+package openai
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+func serveReply(t *testing.T, body []byte, echo string) protocol.ProviderResponse {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	c, err := New(Config{BaseURL: srv.URL, Model: "m", ReasoningEcho: echo, DisableStreaming: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Complete(context.Background(), protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: "q"}}, Tools: []protocol.ToolSpec{{Name: "bash", Parameters: map[string]any{"type": "object"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Reasoning a gateway leaves at the head of a tool-call step's text is reasoning, not text.
+func TestLeakedReasoningMovesToTheEcho(t *testing.T) {
+	const open, shut = "<thinking>", "</thinking>"
+	for name, tc := range map[string]struct {
+		content, reasoning string
+		calls              bool
+		wantText, wantEcho string
+	}{
+		"closed":              {open + "plan" + shut, "", true, "", "plan"},
+		"closed twice":        {open + "plan" + shut + shut, "", true, "", "plan"},
+		"unclosed":            {open + "plan", "", true, "", "plan"},
+		"damaged opening tag": {"<thinkingplan", "", true, "", "plan"},
+		"short form":          {"<think>plan</think>", "", true, "", "plan"},
+		"beside reasoning":    {open + "plan" + shut, "R", true, "", "R\nplan"},
+		"text after it":       {open + "plan" + shut + "\nRunning it.", "", true, "Running it.", "plan"},
+		"inside the text":     {"Use the " + open + " tag.", "R", true, "Use the " + open + " tag.", "R"},
+		"final answer":        {open + "plan" + shut + "answer", "R", false, open + "plan" + shut + "answer", "R"},
+	} {
+		msg := map[string]any{"role": "assistant", "content": tc.content}
+		finish := "stop"
+		if tc.reasoning != "" {
+			msg["reasoning_content"] = tc.reasoning
+		}
+		if tc.calls {
+			finish = "tool_calls"
+			msg["tool_calls"] = []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "bash", "arguments": "{}"}}}
+		}
+		body, _ := json.Marshal(map[string]any{"id": "r", "model": "m", "choices": []any{map[string]any{"message": msg, "finish_reason": finish}}, "usage": map[string]any{"prompt_tokens": 9, "completion_tokens": 7, "total_tokens": 16}})
+		out := serveReply(t, body, "reasoning_content")
+		if out.Message.Content != tc.wantText || string(out.Echo.Data()) != tc.wantEcho || out.Usage.CompletionTokens != 7 {
+			t.Errorf("%s: text=%q echo=%q usage=%+v", name, out.Message.Content, out.Echo.Data(), out.Usage)
+		}
+		// The code counts the relocated steps and says nothing about their text.
+		if moved := tc.calls && tc.wantText != tc.content; slices.Contains(out.Meta.Diagnostics, protocol.DiagnosticPrefixThinkingCandidate) != moved || len(out.Meta.Diagnostics) > 2 {
+			t.Errorf("%s: diagnostics %q, want the candidate code=%v", name, out.Meta.Diagnostics, moved)
+		}
+		if none := serveReply(t, body, ""); none.Message.Content != tc.wantText || !none.Echo.IsZero() {
+			t.Errorf("%s without echo: text=%q echo=%q", name, none.Message.Content, none.Echo.Data())
+		}
+	}
+}

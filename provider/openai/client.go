@@ -562,7 +562,41 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if malformedDSMLToolStop(out, req) {
 		return protocol.ProviderResponse{}, errMalformedDSMLToolStop
 	}
+	c.reclassifyLeakedReasoning(&out)
 	return out, nil
+}
+
+// leakedReasoningTags delimit reasoning a gateway failed to split off. The first opening tag has no
+// closing bracket: gateways also send it damaged.
+var leakedReasoningTags = []struct{ open, close string }{
+	{"<thinking", "</thinking>"},
+	{"<think>", "</think>"},
+}
+
+// reclassifyLeakedReasoning moves reasoning a gateway left at the head of a tool-call step's text into
+// the step's reasoning echo, before anything stores or publishes the step: reasoning is never persisted
+// (design §4.6). An unclosed block is reasoning to its end. A reply without tool calls is the
+// deliverable, which may legitimately hold such tags, and stays as it is.
+func (c *Client) reclassifyLeakedReasoning(out *protocol.ProviderResponse) {
+	if len(out.Message.ToolCalls) == 0 {
+		return
+	}
+	for _, tag := range leakedReasoningTags {
+		body, found := strings.CutPrefix(strings.TrimSpace(out.Message.Content), tag.open)
+		if !found {
+			continue
+		}
+		leaked, rest, _ := strings.Cut(strings.TrimPrefix(body, ">"), tag.close)
+		for rest = strings.TrimSpace(rest); strings.HasPrefix(rest, tag.close); {
+			rest = strings.TrimSpace(rest[len(tag.close):])
+		}
+		if prior := out.Echo.Data(); len(prior) > 0 {
+			leaked = string(prior) + "\n" + leaked
+		}
+		out.Message.Content, out.Echo = rest, responseEcho(c.echo, leaked)
+		out.Meta.AppendDiagnostic(protocol.DiagnosticPrefixThinkingCandidate)
+		return
+	}
 }
 
 func (c *Client) validateContentType(resp *http.Response) error {

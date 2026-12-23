@@ -48,6 +48,8 @@ const (
 	DiagnosticMalformedToolCallMissingName             = "MALFORMED_TOOL_CALL_MISSING_NAME"
 	DiagnosticMalformedToolCallDelta                   = "MALFORMED_TOOL_CALL_DELTA"
 	DiagnosticPostFinishNonEmptyChoices                = "POST_FINISH_NON_EMPTY_CHOICES"
+	// DiagnosticPrefixThinkingCandidate counts tool-call steps whose text began with a thinking tag.
+	DiagnosticPrefixThinkingCandidate = "PREFIX_THINKING_CANDIDATE"
 )
 
 // OutputUsage captures normalized output-token sub-buckets. Reasoning tokens are
