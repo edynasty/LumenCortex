@@ -232,7 +232,7 @@ A turn never spans runs or models (design §4.6). A Start without `Input` whose 
 
 Reasoning echo: with `reasoning.echo: reasoning_content` (the default for `reasoning.format: deepseek`, otherwise `none`) the OpenAI-compatible adapter returns the response's `reasoning_content` as an opaque `protocol.Echo` and sends it back on the current turn's assistant messages, only to the model that produced it. Echo lives in run memory only: it has no JSON, text or log form, is never written to a row, step record, event or checkpoint, and is gone when the run returns. A resumed run therefore starts a new turn and sends none.
 
-Leaked reasoning: some gateways leave reasoning in the text instead of `reasoning_content`. When a response has tool calls and its text begins with a `thinking` or `think` tag, the adapter moves that block into the echo before the step is stored or published, or drops it when `reasoning.echo` is `none`. It then records the diagnostic `PREFIX_THINKING_CANDIDATE`, which holds no text and no length. A response without tool calls is the answer and is never changed.
+Leaked reasoning: some gateways leave reasoning in the text instead of `reasoning_content`. When a response has tool calls and its text begins with a `thinking` or `think` tag, the adapter moves every such block, and any text between them, into the echo before the step is stored or published, or drops it when `reasoning.echo` is `none`. It then records the diagnostic `PREFIX_THINKING_CANDIDATE`, which holds no text and no length. A response without tool calls is the answer and is never changed.
 
 For non-standard providers, prefer setting `Endpoint` to the exact chat-completions URL. `BaseURL` is also supported and appends `/chat/completions`.
 

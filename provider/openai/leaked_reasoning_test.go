@@ -44,6 +44,10 @@ func TestLeakedReasoningMovesToTheEcho(t *testing.T) {
 		"short form":          {"<think>plan</think>", "", true, "", "plan"},
 		"beside reasoning":    {open + "plan" + shut, "R", true, "", "R\nplan"},
 		"text after it":       {open + "plan" + shut + "\nRunning it.", "", true, "Running it.", "plan"},
+		"two blocks":          {open + "plan" + shut + "\n" + open + "more" + shut + "Go.", "", true, "Go.", "plan\nmore"},
+		"mixed forms":         {"<think>plan</think>" + open + "more" + shut, "", true, "", "planmore"},
+		"reopened, unclosed":  {open + "plan" + shut + "Go." + open + "more", "", true, "Go.", "planmore"},
+		"text between blocks": {open + "plan" + shut + "Go." + open + "more" + shut, "", true, "", "planGo.more"},
 		"inside the text":     {"Use the " + open + " tag.", "R", true, "Use the " + open + " tag.", "R"},
 		"final answer":        {open + "plan" + shut + "answer", "R", false, open + "plan" + shut + "answer", "R"},
 	} {
