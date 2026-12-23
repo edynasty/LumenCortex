@@ -83,6 +83,7 @@ type canonicalStepInput struct {
 type candidateProjection struct {
 	Mode                   ProjectionMode
 	Reason                 string
+	StateRefs              []string // items the sent Task State expresses
 	ReceiptNotes           bool
 	SentLayers             []SystemLayer
 	System                 []protocol.Message
@@ -414,6 +415,7 @@ func projectCandidateForSend(
 			Origin:  canonical.State.Origin,
 			Content: appendFloorRelaxationNotice(canonical.State.Content, repair, minRequiredSeq, floorR1, latestAtomicStepSeq(transcript)),
 		}
+		r1Canonical.current.Text = appendFloorRelaxationNotice(canonical.current.Text, repair, minRequiredSeq, floorR1, latestAtomicStepSeq(transcript))
 		r1Repair := repair
 		r1Repair.MinRequiredSeq = floorR1
 		r1Repair.PinGateInState = false
@@ -603,10 +605,25 @@ func projectCandidate(
 	}
 	built, err := window.Build(candIn, candBudget)
 	if err != nil {
+		// The provider takes the request without a prefix-bound echo, so none keeps the newest group out.
+		if r != nil && errors.Is(err, window.ErrOverflow) {
+			if cleared := dropEchoTokens(transcript, r.boundEchoRows()); cleared != nil {
+				return projectCandidate(r, cand, m, opts, canonical, cleared, repair, minRequiredSeq)
+			}
+		}
 		return candidateProjection{}, Decision{}, err
 	}
+	var echo []protocol.Echo
+	var staleEcho []int64
+	if r != nil {
+		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref)
+		// An echo that is not sent takes no room. Each pass drops at least one, so this ends.
+		if cleared := dropEchoTokens(transcript, staleEcho); cleared != nil {
+			return projectCandidate(r, cand, m, opts, canonical, cleared, repair, minRequiredSeq)
+		}
+	}
 	if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
-		return projectCandidate(r, cand, m, opts, epochFallback(canonical, canonical.current), transcript, repair, minRequiredSeq)
+		return projectCandidate(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
 	}
 	if minRequiredSeq >= 0 && (built.FirstSeq < 0 || built.FirstSeq > minRequiredSeq) {
 		return candidateProjection{}, Decision{}, fmt.Errorf(
@@ -614,15 +631,11 @@ func projectCandidate(
 			window.ErrOverflow, minRequiredSeq, built.FirstSeq,
 		)
 	}
-	var echo []protocol.Echo
-	var staleEcho []int64
-	if r != nil {
-		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref)
-	}
 	return candidateProjection{
 		Mode:               mode,
 		Reason:             reason,
 		ReceiptNotes:       canonical.receiptNotes,
+		StateRefs:          canonical.StateRefs,
 		SentLayers:         sentLayers,
 		System:             sentSystem,
 		Tools:              sentTools,
@@ -1100,10 +1113,6 @@ candidateLoop:
 		var receipt session.RequestEffort
 		for noticeAttempt := 0; ; noticeAttempt++ {
 			built := proj.Window
-			renderedRefs := canonical.StateRefs
-			if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
-				renderedRefs = canonical.current.ItemRefs
-			}
 			if built.Dropped > 0 && !compactHookFired {
 				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
 				if pre.Denied() {
@@ -1180,7 +1189,7 @@ candidateLoop:
 					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 				}
 			}
-			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, renderedRefs, &proj, req.DisablePromptCache, r.notices)
+			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, proj.StateRefs, &proj, req.DisablePromptCache, r.notices)
 			if cause == nil {
 				break
 			}

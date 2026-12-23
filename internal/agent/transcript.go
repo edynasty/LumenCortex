@@ -178,6 +178,9 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 		if _, found := slices.BinarySearch(withheld, seq); found {
 			m = window.Withhold(m)
 		}
+		if session.IsContextDelta(m) {
+			m.Content = session.RetiredContextDelta // it amends the block of an earlier run
+		}
 		r.appendRow(seq, m)
 		rowsSinceTrim++
 		if maxContext > 0 && rowsSinceTrim >= 128 && !r.hasOpenTranscriptToolGroup() {
@@ -190,7 +193,6 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 	}); err != nil {
 		return err
 	}
-	r.retireDeltas()
 	if maxContext > 0 && !r.hasOpenTranscriptToolGroup() {
 		if _, err := r.groups(maxContext); err != nil {
 			return err
@@ -648,7 +650,8 @@ func (r *run) requestEcho(built window.Result, target config.ModelRef) []protoco
 	return echo
 }
 
-// stale names the rows whose echo is bound to a prefix this request no longer has.
+// stale names the rows whose echo is bound to a prefix this request no longer has. A bound echo without
+// tokens was already found stale (dropEchoTokens).
 func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, tools []protocol.ToolSpec, target config.ModelRef) (out []protocol.Echo, stale []int64) {
 	if len(r.turn) == 0 || built.FirstSeq < 0 {
 		return nil, nil
@@ -681,7 +684,7 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 			if chain == nil {
 				chain = prefixChain(tools, built.Messages)
 			}
-			if chain[offset+k] != t.prefix {
+			if e.EchoTokens == 0 || chain[offset+k] != t.prefix {
 				stale = append(stale, e.Seq)
 				continue
 			}
@@ -692,6 +695,31 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 		out[offset+k] = t.echo
 	}
 	return out, stale
+}
+
+// boundEchoRows names the rows that hold a prefix-bound echo.
+func (r *run) boundEchoRows() (seqs []int64) {
+	for seq, t := range r.turn {
+		if t.echo.PrefixBound() {
+			seqs = append(seqs, seq)
+		}
+	}
+	return seqs
+}
+
+// dropEchoTokens returns transcript without the echo tokens of the rows at seqs, nil when they have none.
+func dropEchoTokens(transcript []window.Entry, seqs []int64) []window.Entry {
+	var out []window.Entry
+	for i, e := range transcript {
+		if e.EchoTokens == 0 || !slices.Contains(seqs, e.Seq) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(transcript)
+		}
+		out[i].EchoTokens = 0
+	}
+	return out
 }
 
 // endsEcho reports whether m ends a turn and with it the life of the reasoning echo in run memory: a

@@ -156,8 +156,8 @@ func IsContextDelta(m protocol.Message) bool {
 	return m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, contextDeltaHeader)
 }
 
-// RetiredContextDelta replaces the text of an earlier run's Task State update in a later run.
-const RetiredContextDelta = "[runtime] A Task State update of an earlier run. The Task State block already includes it."
+// RetiredContextDelta replaces the text of a Task State update behind a block that already includes it.
+const RetiredContextDelta = "[runtime] An earlier Task State update. The Task State block already includes it."
 
 // ContextDelta is relative to the fixed baseline, never to another delta. A later notice
 // therefore needs no earlier notice to interpret it. Keep unchanged surrounding lines out of storage.

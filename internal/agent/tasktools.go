@@ -322,6 +322,7 @@ func (l *Loop) writeNote(ctx context.Context, r *run, args map[string]any, at ti
 	if err != nil {
 		return nil, err
 	}
+	r.epoch.wrote(note.ID)
 	return map[string]any{"note": note, "notes": len(r.ts.Notes), "max": taskstate.MaxNotes}, nil
 }
 

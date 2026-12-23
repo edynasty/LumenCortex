@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"slices"
+
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
-	"slices"
 )
 
 type contextEpochReader interface {
@@ -70,6 +72,14 @@ func (l *Loop) epochInput(ctx context.Context, id, goal string, r *run, current 
 	return taskstate.RenderedBlock{Text: e.baseline.Text, ItemRefs: combinedEpochRefs(e.baseline.ItemRefs, current.ItemRefs)}, nil
 }
 
+// wrote records a note the run just wrote. Its result stays in the transcript, so a note gone before the
+// next request (a host edit removed or displaced it) still needs an update row.
+func (e *runContextEpoch) wrote(id string) {
+	if e != nil && !slices.Contains(e.shown, id) && !slices.Contains(e.own, id) {
+		e.own = append(e.own, id)
+	}
+}
+
 // ownNotes returns the notes the run wrote since the state was last expressed: its transcript shows them
 // as results of note_write. ok is false when anything else changed, a removed or rewritten note included.
 func (e *runContextEpoch) ownNotes(goal string, r *run, current taskstate.RenderedBlock) (own []string, ok bool) {
@@ -101,14 +111,20 @@ func noteIDs(notes []taskstate.Note) []string {
 	return ids
 }
 
-// retireDeltas hides the Task State updates of earlier runs from this one: they amend an older block
-// and would follow, and contradict, the current one.
-func (r *run) retireDeltas() {
-	for i := range r.transcript {
-		if m := &r.transcript[i].Msg; session.IsContextDelta(*m) {
-			m.Content = session.RetiredContextDelta
+// retireDeltas returns transcript with its Task State updates retired: they amend another block than the
+// one they would now follow, and contradict it.
+func retireDeltas(transcript []window.Entry) []window.Entry {
+	out := transcript
+	for i, row := range transcript {
+		if !session.IsContextDelta(row.Msg) {
+			continue
 		}
+		if &out[0] == &transcript[0] {
+			out = slices.Clone(transcript)
+		}
+		out[i].Msg.Content = session.RetiredContextDelta
 	}
+	return out
 }
 
 func combinedEpochRefs(base, now []string) []string {
@@ -124,11 +140,11 @@ func combinedEpochRefs(base, now []string) []string {
 	return out
 }
 
-// Use the current canonical state if pressure evicts the durable change. The baseline alone
-// is not a faithful projection. Repair and failover then run the same candidate budget checks.
-func epochFallback(c canonicalStepInput, current taskstate.RenderedBlock) canonicalStepInput {
-	c.State = protocol.Message{Role: "user", Content: current.Text}
-	c.StateRefs = current.ItemRefs
+// epochFallback is the input of a request whose window lost the rows its state needs: the current block,
+// as the baseline alone is not a faithful projection. Its transcript must be retired (retireDeltas).
+func epochFallback(c canonicalStepInput) canonicalStepInput {
+	c.State = protocol.Message{Role: "user", Content: c.current.Text}
+	c.StateRefs = c.current.ItemRefs
 	c.epochSeq, c.receiptNotes = 0, false
 	return c
 }

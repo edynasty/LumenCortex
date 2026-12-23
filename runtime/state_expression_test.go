@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -55,7 +56,7 @@ func effectiveState(t *testing.T, ms []protocol.Message) (string, bool) {
 func writtenNotes(ms []protocol.Message, since int) map[string]string {
 	notes := map[string]string{}
 	for _, m := range ms {
-		if m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, "[runtime] Task State update") {
+		if m.Origin == protocol.OriginRuntimeNotice && (strings.HasPrefix(m.Content, "[runtime] Task State update") || m.Content == session.RetiredContextDelta) {
 			clear(notes)
 		}
 		n, _ := strconv.Atoi(strings.TrimPrefix(m.ToolCallID, "c"))
@@ -157,6 +158,9 @@ func TestRequestsExpressTheDurableState(t *testing.T) {
 					edit.Brief = &brief
 				case 1:
 					edit.Note = &taskstate.NoteEdit{Text: fmt.Sprint("user note ", rng.Intn(100))}
+				case 2:
+					// Also the note this step writes: the edit applies before the next request.
+					edit.Note = &taskstate.NoteEdit{ID: fmt.Sprint("n", 1+rng.Intn(notes+2)), Remove: true}
 				default:
 					return
 				}
@@ -237,6 +241,7 @@ func TestRebuiltRequestsExpressTheDurableState(t *testing.T) {
 		feedback bool
 		before   func(e *Engine, id, runID string) error // at the boundary before request 3
 		class    protocol.ErrorClass                     // of the refusal of request 4
+		during   *taskstate.NoteEdit                     // queued while request 1 runs, applied after its calls
 	}{
 		"several writes in one step": {first: []protocol.ToolCall{note, tc("c2", "note_write", `{"text":"host is a"}`), tc("c3", "note_write", `{"id":"n1","text":"port is 9090"}`)}},
 		"hook feedback":              {first: []protocol.ToolCall{note}, feedback: true},
@@ -246,6 +251,8 @@ func TestRebuiltRequestsExpressTheDurableState(t *testing.T) {
 		"user removes the note": {first: []protocol.ToolCall{note}, before: func(e *Engine, id, _ string) error {
 			return edit(e, id, TaskStateEdit{Note: &taskstate.NoteEdit{ID: "n1", Remove: true}})
 		}},
+		"user removes a new note at once": {first: []protocol.ToolCall{note}, during: &taskstate.NoteEdit{ID: "n1", Remove: true}},
+		"user removes one of two at once": {first: []protocol.ToolCall{note, tc("c2", "note_write", `{"text":"host is a"}`)}, during: &taskstate.NoteEdit{ID: "n1", Remove: true}},
 		"user edits the brief": {first: []protocol.ToolCall{note}, before: func(e *Engine, id, _ string) error {
 			return edit(e, id, TaskStateEdit{Brief: &brief})
 		}},
@@ -263,7 +270,13 @@ func TestRebuiltRequestsExpressTheDurableState(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := newTestSession(t, e, "Check the files")
-			p := &stateOracle{t: t, e: e, id: h.ID, goal: "Check the files", edit: func(int) {}}
+			p := &stateOracle{t: t, e: e, id: h.ID, goal: "Check the files", edit: func(n int) {
+				if n == 1 && sc.during != nil {
+					if err := edit(e, h.ID, TaskStateEdit{Note: sc.during}); err != nil {
+						t.Error(err)
+					}
+				}
+			}}
 			p.next = func(n int) protocol.ProviderResponse {
 				switch {
 				case n == 1:

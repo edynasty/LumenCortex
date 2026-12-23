@@ -448,10 +448,6 @@ func projectMessageForReader(r session.Message, maxBytes int, redactGoverned boo
 		}
 		m = decoded
 		out.ToolCallID, out.Origin = m.ToolCallID, m.Origin
-		if session.IsContextDelta(m) {
-			out.Cut = true
-			return out
-		}
 		isAssistantRow = m.Role == "assistant"
 		if m.Role == "tool" {
 			// Positive identification for tool results: never trust a tool result's self-declared
@@ -481,6 +477,11 @@ func projectMessageForReader(r session.Message, maxBytes int, redactGoverned boo
 		}
 		out.ToolCallID, out.Origin = m.ToolCallID, m.Origin
 		isAssistantRow = r.Role == "assistant"
+	}
+	// Every reader takes notes from the thread's Task State, where their applicability is decided.
+	if session.IsContextDelta(m) {
+		out.Cut = true
+		return out
 	}
 	out.Content = threadctx.Cut(m.Content, maxBytes)
 	out.Cut = len(out.Content) != len(m.Content)

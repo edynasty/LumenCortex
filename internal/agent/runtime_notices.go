@@ -28,7 +28,7 @@ func runtimeNoticeRefs(refs []string, built window.Result, basis *session.Notice
 			refs = append(refs, "origin:runtime_notice")
 		}
 		_, body, ok := strings.Cut(m.Content, "\n")
-		if !ok {
+		if !ok || session.IsContextDelta(m) { // an update's body is Task State text, never a notice
 			continue
 		}
 		var notice struct {

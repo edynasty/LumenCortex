@@ -297,7 +297,8 @@ func projectHostRow(row session.Message, maxText int) HostMessage {
 			Generation     int64  `json:"generation"`
 			Pull           string `json:"pull"`
 		}
-		if i := strings.IndexByte(m.Content, '\n'); i >= 0 {
+		// The body of a Task State update is Task State text, never a notice.
+		if i := strings.IndexByte(m.Content, '\n'); i >= 0 && !session.IsContextDelta(protocol.Message{Origin: m.Origin, Content: m.Content}) {
 			if err := json.Unmarshal([]byte(m.Content[i+1:]), &body); err != nil || body.NotificationID == "" {
 				entry.ContentState, entry.Omitted = HostContentOmitted, "not_public_text"
 				return entry
