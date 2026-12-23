@@ -41,7 +41,7 @@ func (s *Set) searchText(ctx context.Context, args map[string]any, _ func(protoc
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	raw, _ := json.Marshal(result)
+	raw := textJSON(result)
 	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
 }
 

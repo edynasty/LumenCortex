@@ -332,16 +332,23 @@ func (s *Set) jobContent(ctx context.Context, job JobInfo) (string, error) {
 	if job.Error != "" {
 		content["error"] = job.Error
 	}
-	raw, _ := json.Marshal(content)
-	return string(raw), nil
+	return string(textJSON(content)), nil
 }
 
 func jobStream(stream JobStream) map[string]any {
-	return map[string]any{
-		"head":      stream.Head,
-		"tail":      stream.Tail,
-		"total":     stream.Total,
-		"truncated": stream.Truncated,
-		"omitted":   stream.Omitted,
+	view := streamView(stream.Head, stream.Tail, stream.Total, stream.Truncated)
+	view["omitted"] = stream.Omitted
+	return view
+}
+
+// streamView is one captured stream as a tool result carries it. The capture's head and tail overlap
+// when the whole output fits in them; the view then holds the output once, in head. A capture whose
+// parts do not prove an overlap (a stale total, a gap) is returned as it is.
+func streamView(head, tail string, total int64, truncated bool) map[string]any {
+	overlap := int64(len(head)+len(tail)) - total
+	if tail != "" && overlap >= 0 && total >= int64(max(len(head), len(tail))) &&
+		head[int64(len(head))-overlap:] == tail[:overlap] {
+		head, tail, truncated = head+tail[overlap:], "", false
 	}
+	return map[string]any{"head": head, "tail": tail, "total": total, "truncated": truncated}
 }

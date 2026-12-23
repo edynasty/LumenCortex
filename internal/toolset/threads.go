@@ -1,6 +1,7 @@
 package toolset
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,6 +112,16 @@ func (s *Set) readThread(ctx context.Context, args map[string]any, _ func(protoc
 		return protocol.ToolResult{}, err
 	}
 	return jsonResult(result)
+}
+
+// textJSON encodes a result that carries source or command text. The model reads these bytes, so <, >
+// and & stay themselves instead of becoming \u003c escapes.
+func textJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
 func jsonResult(v any) (protocol.ToolResult, error) {

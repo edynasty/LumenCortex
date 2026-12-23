@@ -260,7 +260,7 @@ export function ThreadWorkspace({
               entry.kind === "work" ? (
                 <WorkGroup
                   key={`work-${entry.messages[0].seq}`}
-                  messages={entry.messages} live={entry.live}
+                  messages={entry.messages} commands={entry.commands} live={entry.live}
                   settled={entry.messages[0].seq <= settledThrough} labels={labels}
                 />
               ) : (

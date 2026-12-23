@@ -7,6 +7,19 @@ import (
 
 type toolCallKey struct{}
 type toolDeadlineKey struct{}
+type replacedArgsKey struct{}
+
+// WithReplacedArgs returns ctx carrying that a lifecycle hook replaced the arguments the model wrote,
+// so a tool reports what it ran instead of relying on the call the model can see.
+func WithReplacedArgs(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replacedArgsKey{}, true)
+}
+
+// ReplacedArgs reports whether WithReplacedArgs marked ctx.
+func ReplacedArgs(ctx context.Context) bool {
+	replaced, _ := ctx.Value(replacedArgsKey{}).(bool)
+	return replaced
+}
 
 // WithToolCallID returns ctx carrying the id of the tool call being executed, so a tool that records
 // what it started (a background job) can name the call that started it.

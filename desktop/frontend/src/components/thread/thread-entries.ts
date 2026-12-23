@@ -19,7 +19,27 @@ export function messagePayload(value: unknown): Record<string, unknown> {
   return {};
 }
 
-export type Entry = { kind: "message"; message: Message } | { kind: "work"; messages: Message[]; live: boolean };
+/**
+ * The command of every bash call, by call id. A result does not repeat the command its call already
+ * shows; it carries one only when the runtime ran something else (a hook replaced the arguments).
+ */
+function callCommands(messages: Message[]): ReadonlyMap<string, string> {
+  const commands = new Map<string, string>();
+  for (const message of messages) {
+    const calls = message.role === "assistant" ? messagePayload(message.json).tool_calls : undefined;
+    if (!Array.isArray(calls)) continue;
+    for (const call of calls) {
+      const { id, arguments: args } = messagePayload(call);
+      const { command } = messagePayload(args);
+      if (typeof id === "string" && typeof command === "string") commands.set(id, command);
+    }
+  }
+  return commands;
+}
+
+export type Entry =
+  | { kind: "message"; message: Message }
+  | { kind: "work"; messages: Message[]; commands: ReadonlyMap<string, string>; live: boolean };
 
 function messageOrigin(message: Message): string {
   const value = message.json;
@@ -34,9 +54,10 @@ function messageOrigin(message: Message): string {
 // transcript while the run is live stays open and carries the running indicator.
 export function groupEntries(messages: Message[], running: boolean, overrides: Map<Message, ReactNode>): Entry[] {
   const entries: Entry[] = [];
+  const commands = callCommands(messages);
   let work: Message[] = [];
   const flush = (live: boolean) => {
-    if (work.length) entries.push({ kind: "work", messages: work, live });
+    if (work.length) entries.push({ kind: "work", messages: work, commands, live });
     work = [];
   };
   for (const message of messages) {

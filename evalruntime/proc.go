@@ -798,11 +798,10 @@ func (p *process) residual() []int {
 
 // stderrText returns the bounded tail of the worker's stderr.
 func (p *process) stderrText() string {
-	if p == nil || p.stderrTail == nil {
+	if p == nil {
 		return ""
 	}
-	snap := p.stderrTail.Snapshot()
-	text := string(snap.Head) + string(snap.Tail)
+	text, _ := snapshotText(p.stderrTail)
 	return strings.TrimSpace(text)
 }
 

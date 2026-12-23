@@ -2,7 +2,6 @@ package toolset
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -90,11 +89,11 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		return protocol.ToolResult{}, err
 	}
 	if !left {
-		content, _ := json.Marshal(map[string]any{
-			"command": command,
-			"error":   "not run: the run has no time left before its deadline reserve; stop starting work and deliver your answer now",
-		})
-		return protocol.ToolResult{OK: false, Content: string(content)}, nil
+		out := map[string]any{"error": "not run: the run has no time left before its deadline reserve; stop starting work and deliver your answer now"}
+		if protocol.ReplacedArgs(ctx) {
+			out["command"] = command
+		}
+		return protocol.ToolResult{OK: false, Content: string(textJSON(out))}, nil
 	}
 	if s.jobs != nil {
 		if mode, _ := args["mode"].(string); mode == "background" {
@@ -139,27 +138,19 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		return protocol.ToolResult{}, err
 	}
 	out := map[string]any{
-		"command":       command,
 		"exitCode":      result.ExitCode,
 		"cancelled":     result.Cancelled,
 		"durationNanos": result.Duration.Nanoseconds(),
-		"stdout": map[string]any{
-			"head":      string(result.Stdout.Head),
-			"tail":      string(result.Stdout.Tail),
-			"total":     result.Stdout.Total,
-			"truncated": result.Stdout.Truncated,
-		},
-		"stderr": map[string]any{
-			"head":      string(result.Stderr.Head),
-			"tail":      string(result.Stderr.Tail),
-			"total":     result.Stderr.Total,
-			"truncated": result.Stderr.Truncated,
-		},
+		"stdout":        streamView(string(result.Stdout.Head), string(result.Stdout.Tail), result.Stdout.Total, result.Stdout.Truncated),
+		"stderr":        streamView(string(result.Stderr.Head), string(result.Stderr.Tail), result.Stderr.Total, result.Stderr.Truncated),
+	}
+	if protocol.ReplacedArgs(ctx) {
+		out["command"] = command // Otherwise the call right above the result shows it.
 	}
 	if id != "" {
 		delete(out, "exitCode") // The command has not reported an exit status.
 		out["jobId"], out["backgrounded"], out["mode"], out["state"] = id, true, "background", "running"
-		content, _ := json.Marshal(out)
+		content := textJSON(out)
 		return protocol.ToolResult{OK: true, Content: string(content), MutatesWorkspace: true}, nil
 	}
 	if errors.Is(err, shell.ErrPromotion) {
@@ -167,7 +158,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		if result.CleanupError != "" {
 			out["cleanupError"] = result.CleanupError
 		}
-		content, _ := json.Marshal(out)
+		content := textJSON(out)
 		return protocol.ToolResult{Interrupted: true, Content: string(content), MutatesWorkspace: true}, nil
 	}
 	if result.CleanupError != "" {
@@ -188,7 +179,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}
 		out["error"] = reason + " while the command was running; its process group was terminated (SIGTERM, then SIGKILL). The output is partial."
 	}
-	content, _ := json.Marshal(out)
+	content := textJSON(out)
 	changed := true
 	if known {
 		after, ok := s.repository.WorkspaceState(ctx)

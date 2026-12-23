@@ -494,7 +494,9 @@ func snapshotText(buf *streambuf.HeadTail) (string, bool) {
 	if snap.Truncated {
 		return string(snap.Head) + fmt.Sprintf("\n... [truncated %d bytes] ...\n", snap.Total-int64(len(snap.Head)+len(snap.Tail))) + string(snap.Tail), true
 	}
-	return string(snap.Head) + string(snap.Tail), false
+	// Each end is captured on its own, so the two overlap when nothing was cut.
+	overlap := int64(len(snap.Head)+len(snap.Tail)) - snap.Total
+	return string(snap.Head) + string(snap.Tail[overlap:]), false
 }
 
 var errNoWorker = errors.New("eval: worker is not running")

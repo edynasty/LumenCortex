@@ -349,6 +349,9 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		entry.ExecutionID = x.id
 	}
 	toolCtx := protocol.WithToolCallID(ctx, callID)
+	if pre.Args != nil {
+		toolCtx = protocol.WithReplacedArgs(toolCtx)
+	}
 	if until, ok := protocol.ToolDeadline(ctx); ok {
 		toolCtx = protocol.WithToolDeadline(toolCtx, until)
 	}

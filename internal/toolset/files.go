@@ -68,7 +68,7 @@ func (s *Set) readFile(_ context.Context, args map[string]any, _ func(protocol.T
 			s.edit.RegisterRead(s.actor(), file, rev)
 			body["rev"] = rev
 		}
-		out, _ := json.Marshal(body)
+		out := textJSON(body)
 		return protocol.ToolResult{OK: true, Content: string(out)}, nil
 	}
 	if !complete {

@@ -20,21 +20,21 @@ type ToolMetadata = {
   failed: boolean;
 };
 
-function parseCall(message: Message): { name: string; content: string } {
+function parseCall(message: Message, commands?: ReadonlyMap<string, string>): { name: string; content: string; command: string } {
   const payload =
     message.json && typeof message.json === "object" && !Array.isArray(message.json)
       ? (message.json as Record<string, unknown>)
       : {};
   const content = typeof payload.content === "string" ? payload.content : JSON.stringify(payload);
   const name = typeof payload.name === "string" ? payload.name : "";
-  return { name, content };
+  return { name, content, command: commands?.get(String(payload.tool_call_id)) ?? "" };
 }
 
-function metadata(name: string, content: string): ToolMetadata {
+function metadata(content: string, called: string): ToolMetadata {
   try {
     const parsed = JSON.parse(content) as Record<string, unknown>;
     const path = typeof parsed.path === "string" ? parsed.path : "";
-    const command = typeof parsed.command === "string" ? parsed.command : "";
+    const command = typeof parsed.command === "string" ? parsed.command : called;
     const error = typeof parsed.error === "string" ? parsed.error : "";
     const exitCode = typeof parsed.exitCode === "number" ? parsed.exitCode : undefined;
     const truncated =
@@ -49,7 +49,7 @@ function metadata(name: string, content: string): ToolMetadata {
       failed: Boolean(error) || (exitCode !== undefined && exitCode !== 0) || parsed.ok === false,
     };
   } catch {
-    return { target: content, isPath: false, detail: "", failed: false };
+    return { target: called || content, isPath: false, detail: "", failed: false };
   }
 }
 
@@ -69,9 +69,9 @@ function kindIcon(name: string): IconName {
   return "tool";
 }
 
-function ToolRow({ name, content, labels }: { name: string; content: string; labels: WorkLabels }) {
+function ToolRow({ name, content, command, labels }: { name: string; content: string; command: string; labels: WorkLabels }) {
   const [open, setOpen] = useState(false);
-  const meta = metadata(name, content);
+  const meta = metadata(content, command);
   const hasOutput = Boolean(content.trim());
 
   return (
@@ -105,18 +105,18 @@ function ToolRow({ name, content, labels }: { name: string; content: string; lab
  * an indented timeline of calls when open. A group that is still live stays open and carries
  * the running indicator.
  */
-export function WorkGroup({ messages, live, settled = false, labels }: { messages: Message[]; live?: boolean; settled?: boolean; labels: WorkLabels }) {
+export function WorkGroup({ messages, commands, live, settled = false, labels }: { messages: Message[]; commands?: ReadonlyMap<string, string>; live?: boolean; settled?: boolean; labels: WorkLabels }) {
   const [expanded, setExpanded] = useState(Boolean(live));
   const [touched, setTouched] = useState(false);
   useEffect(() => {
     if (!touched) setExpanded(Boolean(live));
   }, [live, touched]);
 
-  const calls = messages.map(parseCall).filter((call) => call.name || call.content);
+  const calls = messages.map((message) => parseCall(message, commands)).filter((call) => call.name || call.content);
   if (!calls.length) return null;
 
   const first = calls[0];
-  const firstMeta = metadata(first.name, first.content);
+  const firstMeta = metadata(first.content, first.command);
   const summary =
     calls.length === 1
       ? `${first.name} ${firstMeta.target.replace(/\\/g, "/").split("/").pop() ?? ""}`.trim()
@@ -144,7 +144,7 @@ export function WorkGroup({ messages, live, settled = false, labels }: { message
       {expanded && (
         <ol className="tool-list">
           {calls.map((call, index) => (
-            <ToolRow key={index} name={call.name} content={call.content} labels={labels} />
+            <ToolRow key={index} name={call.name} content={call.content} command={call.command} labels={labels} />
           ))}
         </ol>
       )}
