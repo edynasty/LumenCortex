@@ -118,7 +118,9 @@ left only decreases. It:
   object): `remainingSec`, `reserveSec` and `usedSec {model, tools, wait}` — time in model requests
   (retries included), in tools, and in `job_wait`. Results are new transcript rows, so the cached prefix is
   not disturbed: no dynamic text enters the fixed system prompt. The stall detector reads the result
-  before the report is added;
+  before the report is added. When one more request 1.5× as long as the longest so far would leave no time
+  for tools, the member also holds `toolWindowSec` (the time left before tools are stopped) and
+  `longStepRisk: true`. Both only inform: they move no deadline and stop no work;
 - appends one user row (origin `deadline`) when a run with a deadline starts, stating its budget, and one
   when the remaining time first falls within the reserve, asking the model to deliver. Neither stops
   work: within the reserve the model may still run short commands, bounded by the margin;

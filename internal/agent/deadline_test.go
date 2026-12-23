@@ -279,3 +279,68 @@ func TestRunClockReserveAndMargin(t *testing.T) {
 		}
 	}
 }
+
+// A result says how long tools may still work only when one more request as long as the longest so far
+// would use that time up. The hint moves no deadline and is the first thing a full commit receipt drops.
+func TestRunClockReportsTheLongStepRisk(t *testing.T) {
+	now := time.Now()
+	report := func(c *runClock, content string, at time.Time) (map[string]json.RawMessage, string) {
+		t.Helper()
+		got := c.annotate(content, at)
+		var body struct{ Deadline map[string]json.RawMessage }
+		if err := json.Unmarshal([]byte(got), &body); err != nil {
+			t.Fatalf("%q: %v", got, err)
+		}
+		return body.Deadline, got
+	}
+	newClock := func(longest time.Duration) *runClock {
+		c := newRunClock(now.Add(900*time.Second), 0, now) // a 90 s reserve
+		c.observeModel(longest, longest)
+		return &c
+	}
+	// A 40 s request: tools stop 60 s before the deadline, and another such step takes up to 60 s.
+	for name, tc := range map[string]struct {
+		longest, left time.Duration
+		window        string // "" when the result says nothing
+	}{
+		"no request observed": {0, 5 * time.Second, ""},
+		"outside":             {40 * time.Second, 121 * time.Second, ""},
+		"just outside":        {40 * time.Second, 120*time.Second + time.Millisecond, ""},
+		"at the threshold":    {40 * time.Second, 120 * time.Second, "60"},
+		"rounded down":        {40 * time.Second, 61*time.Second + 900*time.Millisecond, "1"},
+		"under a second":      {40 * time.Second, 60*time.Second + 900*time.Millisecond, "0"},
+		"tools stopped":       {40 * time.Second, 30 * time.Second, "0"},
+		"bounded margin":      {175 * time.Second, 352 * time.Second, "262"},
+	} {
+		c := newClock(tc.longest)
+		before, _ := c.toolDeadline()
+		d, got := report(c, `{"ok":true}`, now.Add(900*time.Second-tc.left))
+		if string(d["toolWindowSec"]) != tc.window || (string(d["longStepRisk"]) == "true") != (tc.window != "") {
+			t.Errorf("%s: %s, want toolWindowSec=%q", name, got, tc.window)
+		}
+		if after, _ := c.toolDeadline(); !after.Equal(before) || d["remainingSec"] == nil || d["reserveSec"] == nil || d["usedSec"] == nil {
+			t.Errorf("%s: the hint changed the clock or its report: %s", name, got)
+		}
+	}
+	if got := newClock(40*time.Second).annotate("plain", now.Add(850*time.Second)); !strings.Contains(got, `"longStepRisk":true`) {
+		t.Errorf("plain text result without the hint: %q", got)
+	}
+	// A receipt near its limit keeps its content first, then the time left, then the hint.
+	c, at := newClock(40*time.Second), now.Add(850*time.Second)
+	_, bare := report(c, `{}`, now)
+	member := len(bare) - len(`{}`)
+	receipt := func(n int) string {
+		head, tail := `{"commitState":"published","pad":"`, `"}`
+		return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+	}
+	for _, tc := range []struct {
+		size       int
+		time, hint bool
+	}{{4000, true, true}, {maxPreservedToolErrorBytes - member - 8, true, false}, {maxPreservedToolErrorBytes - 20, false, false}} {
+		content := receipt(tc.size)
+		d, got := report(c, content, at)
+		if (d["remainingSec"] != nil) != tc.time || (d["longStepRisk"] != nil) != tc.hint || !strings.HasPrefix(got, content[:len(content)-1]) || (tc.size > 4000 && len(got) > maxPreservedToolErrorBytes) {
+			t.Errorf("receipt of %d bytes: %d bytes, deadline %v", tc.size, len(got), d)
+		}
+	}
+}

@@ -125,6 +125,10 @@ type deadlineReport struct {
 		Tools int64 `json:"tools"`
 		Wait  int64 `json:"wait"`
 	} `json:"usedSec"`
+	// ToolWindowSec and LongStepRisk appear only when one more model request as long as the longest so
+	// far would leave no time for tools: the time left before tools are stopped. They schedule nothing.
+	ToolWindowSec *int64 `json:"toolWindowSec,omitempty"`
+	LongStepRisk  bool   `json:"longStepRisk,omitempty"`
 }
 
 func seconds(d time.Duration) int64 { return int64(math.Floor(d.Seconds())) }
@@ -138,13 +142,21 @@ func (c *runClock) annotate(content string, now time.Time) string {
 	}
 	report := deadlineReport{RemainingSec: seconds(c.remaining(now)), ReserveSec: seconds(c.reserve)}
 	report.UsedSec.Model, report.UsedSec.Tools, report.UsedSec.Wait = seconds(c.model), seconds(c.tools), seconds(c.wait)
-	raw, _ := json.Marshal(report)
+	plain, _ := json.Marshal(report)
+	raw := plain
+	if margin := c.answerMargin(); c.longestModel > 0 && c.remaining(now) <= margin+c.longestModel*3/2 {
+		toolWindow := max(0, seconds(c.remaining(now)-margin))
+		report.ToolWindowSec, report.LongStepRisk = &toolWindow, true
+		raw, _ = json.Marshal(report)
+	}
 	trimmed := bytes.TrimSpace([]byte(content))
 	if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && json.Valid(trimmed) {
 		if len(trimmed)+len(raw)+12 > maxPreservedToolErrorBytes {
 			var obj map[string]json.RawMessage
 			if json.Unmarshal(trimmed, &obj) == nil && isCommitDisplay(obj) {
-				return content // The receipt takes precedence over optional timing metadata.
+				if raw = plain; len(trimmed)+len(raw)+12 > maxPreservedToolErrorBytes {
+					return content // The receipt takes precedence over optional timing metadata.
+				}
 			}
 		}
 		body := bytes.TrimSpace(trimmed[:len(trimmed)-1])
