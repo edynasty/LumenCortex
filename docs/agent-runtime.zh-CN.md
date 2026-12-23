@@ -58,6 +58,8 @@ Host 可以提供明确的交付合同，指定文件、分支或提交要求。
 
 交付检查不是 Agent Loop 的完成门禁，也不等于语义正确性证明。执行状态与交付状态分开记录。只有 `verified` 才表示合同要求已被检查满足。
 
+Host 可以主动要求模型补齐交付。设置 `LCX_DELIVERY_STOP_HOOK=1`（默认关闭）后，CLI 注册 `cli.delivery` Stop Hook：运行即将完成而合同状态为 `failed` 时，它驳回结束并列出缺少的内容。验证不可用、Hook 自身失败，或距 `LCX_DEADLINE` 不足 120 秒时，它放行；驳回次数受 Hook 上限约束。它通过 `Engine.ObserveDelivery` 读取合同，不加锁，也不写入任何记录。`delivery` 仍由运行结束后的检查决定。
+
 ## 数据存储
 
 默认使用工作区状态目录中的 SQLite 数据库，保存 Session、消息、步骤、知识图、事件、索引和笔记。SQLite WAL 支持独立读取者。

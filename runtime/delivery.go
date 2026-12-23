@@ -76,6 +76,28 @@ func (e *Engine) VerifyDelivery(ctx context.Context, sessionID string) (*Deliver
 	return e.settleDelivery(ctx, sessionID, runID), nil
 }
 
+// ObserveDelivery checks the session's contract against its workspace now. It records nothing, takes no
+// lock and changes no status, so a host hook can ask while the run is active; only the settlement after
+// the run decides the delivery.
+func (e *Engine) ObserveDelivery(ctx context.Context, sessionID string) (DeliveryResult, error) {
+	state, err := e.loadTaskState(ctx, sessionID)
+	if err != nil {
+		return DeliveryResult{}, err
+	}
+	if state.Delivery == nil {
+		return DeliveryResult{}, ErrNoDeliveryContract
+	}
+	workspace, err := e.agentWorkspace(ctx, sessionID)
+	if err != nil {
+		return DeliveryResult{}, err
+	}
+	repo, err := repository.New(workspace)
+	if err != nil {
+		return DeliveryResult{}, err
+	}
+	return inspectDelivery(func() DeliveryResult { return repo.VerifyDelivery(ctx, state.Delivery) }), nil
+}
+
 // deliveryReason is the Task State version reason of a delivery record outside a Start.
 const deliveryReason = "delivery"
 

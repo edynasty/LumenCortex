@@ -144,6 +144,11 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 		ctx, cancel = context.WithDeadline(ctx, *agentOpts.Deadline)
 		defer cancel()
 	}
+	if envBool("LCX_DELIVERY_STOP_HOOK") {
+		if err := engine.RegisterLifecycleHook(deliveryStopHook{engine: engine, deadline: agentOpts.Deadline}); err != nil {
+			return err
+		}
+	}
 	result, err := engine.RunAgent(ctx, sessionID, agentOpts)
 	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
 		err = cognitionPostureError(engine, command, cfg, err)

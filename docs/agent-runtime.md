@@ -83,6 +83,13 @@ execution controls and finite provider recovery retain their existing semantics.
 commits `completed` and owned work stops, the runtime verifies delivery independently. It never sends
 a delivery correction to the model or replays a successful tool to repair verification infrastructure.
 
+A host may ask for one. With `LCX_DELIVERY_STOP_HOOK=1` (off by default) the CLI registers the
+`cli.delivery` Stop hook: when the run is about to complete and the contract is `failed`, the hook refuses
+the stop and names what is missing. It lets the run end when verification is unavailable, when the hook
+itself fails, and when less than 120 s remain before `LCX_DEADLINE`; the hook limits bound the refusals.
+It reads the contract with `Engine.ObserveDelivery(ctx, sessionID)`, which takes no lock and records
+nothing. The settlement after the run still decides `delivery`.
+
 `AgentResult.status` is execution status. `AgentResult.delivery` and durable
 `TaskState.state.deliveryResult` independently report `pending`, `verified`, `failed`, or
 `verification_unavailable`, with run ID, per-path before/after evidence, observed changes, missing
