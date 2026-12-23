@@ -197,6 +197,14 @@ func TestShellBackgroundModeSubmitsAndReports(t *testing.T) {
 		t.Fatalf("result=%+v", result)
 	}
 	out := decode(t, result)
+	if _, echoed := out["command"]; echoed {
+		t.Fatalf("the result repeats the command its call shows: %v", out)
+	}
+	// A hook replaced the command, so the call no longer shows what runs.
+	replaced, err := set.Execute(protocol.WithReplacedArgs(context.Background()), "bash", map[string]any{"command": "echo <replaced>", "mode": "background"}, nil)
+	if err != nil || decode(t, replaced)["command"] != "echo <replaced>" {
+		t.Fatalf("result=%+v err=%v", replaced, err)
+	}
 	if out["mode"] != "background" || out["state"] != session.JobQueued || out["jobId"] == "" {
 		t.Fatalf("background submit=%v", out)
 	}

@@ -141,14 +141,13 @@ func (s *Set) runShellBackground(ctx context.Context, command string, args map[s
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	content, _ := json.Marshal(map[string]any{
-		"jobId": job.ID,
-		"state": job.State,
-		"mode":  "background",
-	})
+	out := map[string]any{"jobId": job.ID, "state": job.State, "mode": "background"}
+	if protocol.ReplacedArgs(ctx) {
+		out["command"] = command
+	}
 	return protocol.ToolResult{
 		OK:               true,
-		Content:          string(content),
+		Content:          string(textJSON(out)),
 		MutatesWorkspace: true,
 	}, nil
 }

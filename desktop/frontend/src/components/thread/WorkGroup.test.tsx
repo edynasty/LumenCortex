@@ -31,4 +31,15 @@ describe("WorkGroup command line", () => {
     expect(screen.queryByText("rm -rf /")).toBeNull();
     expect(screen.getByText(/no call in this window/)).toBeInTheDocument();
   });
+
+  it("pairs a result with the call before it when a later call reuses the id", () => {
+    const step = (seq: number, command: string) => [
+      row(seq, "assistant", { role: "assistant", tool_calls: [call("a", { command })] }),
+      result(seq + 1, "a", '{"exitCode":0}'),
+    ];
+    const work = groupEntries([...step(1, "first"), ...step(3, "second")], false, new Map()).flatMap((entry) =>
+      entry.kind === "work" ? [entry.commands.get("a")] : [],
+    );
+    expect(work).toEqual(["first", "second"]);
+  });
 });
