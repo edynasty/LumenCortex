@@ -3,7 +3,10 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,17 +28,52 @@ type ValidityIndex = validity.Index
 const maxJoinInspections = 64
 
 // ValidityIndex derives the session's validity index from its Task State, its check results and
-// approvals, its executions, its children and its workspace as they are now. It is a host diagnostic: no
-// run calls it, no request carries it, and it runs no check, takes no lock and writes nothing. A
+// approvals, its executions, its children and its workspace as they are now. The full index is a host
+// diagnostic. Runs share its reader, not the full child scan. It runs no check and writes nothing. A
 // session whose fence no Start projected yet is refused (session.ErrFenced), and a withdrawn child is
 // left out as if it did not exist. Records or files that change while it reads are
 // ErrContextObservationDrift.
 func (e *Engine) ValidityIndex(ctx context.Context, sessionID string) (ValidityIndex, error) {
-	r := validityReader{engine: e, sessionID: sessionID, units: map[string]string{}, targets: map[string]checkTarget{},
-		evals: map[int64]evalFact{}, checks: map[string]validity.Node{}, versions: map[string]bool{}}
+	r := validityReader{engine: e, sessionID: sessionID}
+	return r.index(ctx)
+}
+
+// observeValidity is the request reader. Limit the input before decoding Task State or opening
+// worktrees, not just the size of the result. An older child is outside this partial observation.
+func (e *Engine) observeValidity(ctx context.Context, id string, version int64) (validity.Observation, error) {
+	ctx, _ = withWP8Read(ctx)
+	r := validityReader{engine: e, sessionID: id, request: &requestEvidence{failed: make(map[string]string)}}
+	x, err := r.index(ctx)
+	if err != nil {
+		return validity.Observation{}, err
+	}
+	if x.Cut.StateVersion != version {
+		return validity.Observation{}, ErrContextObservationDrift
+	}
+	o := validity.Observe(x, r.request.failed)
+	o.Fence = r.request.fence
+	if o.Text != "" {
+		for _, c := range r.children {
+			if i := slices.Index(o.Refs, "v:session:"+c.ID); i >= 0 {
+				o.Refs[i] += "@" + strconv.FormatInt(c.last, 10)
+			}
+		}
+		raw, _ := json.Marshal(x.Cut)
+		o.Refs = append(o.Refs, fmt.Sprintf("v:cut:%x", sha256.Sum256(raw)))
+	}
+	return o, nil
+}
+
+func (r *validityReader) index(ctx context.Context) (ValidityIndex, error) {
+	e, sessionID := r.engine, r.sessionID
+	r.units, r.targets = map[string]string{}, map[string]checkTarget{}
+	r.evals, r.checks, r.versions = map[int64]evalFact{}, map[string]validity.Node{}, map[string]bool{}
 	cut, err := r.open(ctx)
 	if err != nil {
 		return ValidityIndex{}, err
+	}
+	if cut.empty {
+		return ValidityIndex{Cut: cut.Cut}, nil
 	}
 	for _, read := range []func(context.Context) error{r.checkFacts, r.claimFacts, r.verificationFact, r.deliveryFact, r.noteFacts, r.joins} {
 		if err := read(ctx); err != nil {
@@ -51,7 +89,7 @@ func (e *Engine) ValidityIndex(ctx context.Context, sessionID string) (ValidityI
 	} else if !slices.Equal(children, r.children) {
 		return ValidityIndex{}, ErrContextObservationDrift
 	}
-	after := validityReader{engine: e, sessionID: sessionID}
+	after := validityReader{engine: e, sessionID: sessionID, request: r.request}
 	if now, err := after.open(ctx); err != nil {
 		return ValidityIndex{}, err
 	} else if now != cut {
@@ -61,6 +99,9 @@ func (e *Engine) ValidityIndex(ctx context.Context, sessionID string) (ValidityI
 		return ValidityIndex{}, err
 	} else if fence != cut.fence {
 		return ValidityIndex{}, ErrContextObservationDrift
+	}
+	if r.request != nil {
+		r.request.fence = cut.fence
 	}
 	return validity.Project(r.out), ctx.Err()
 }
@@ -72,6 +113,14 @@ type validityCut struct {
 	fence     int64
 	root      string
 	setDigest string
+	empty     bool
+}
+
+// Only the bounded request reader needs a fence token and the deciding negative locators.
+// Neither is a new host API or a second durable evidence log.
+type requestEvidence struct {
+	fence  int64
+	failed map[string]string
 }
 
 // validityReader classifies the records of one session. Its rules are the owners' own: evaluator.Satisfies
@@ -100,11 +149,12 @@ type validityReader struct {
 	checks  map[string]validity.Node
 	// children are the sessions the index names.
 	children []childRead
+	request  *requestEvidence
 }
 
 type childRead struct {
 	ID, Status, Kind string
-	RunEpoch         int64
+	RunEpoch, last   int64
 	// A child can be edited or replaced without a new run. Compare its binding and content
 	// witness, not the potentially large file lists and not just its durable status.
 	binding                SessionRuntime
@@ -137,9 +187,23 @@ func (r *validityReader) open(ctx context.Context) (cut validityCut, err error) 
 	if cut.EndedEvals, err = e.store.EndedEvals(ctx, r.sessionID); err != nil {
 		return cut, err
 	}
+	// A long plain conversation can roll many times without ever acquiring a proof or a product.
+	// A negative preflight sends nothing; do not fingerprint the repository to confirm an absence.
+	cut.StateVersion = r.state.Version
+	if r.request != nil && cut.EndedEvals == 0 && r.state.WorkUnits == nil && r.state.Verification == nil &&
+		r.state.Delivery == nil && len(r.state.Claims) == 0 && len(r.state.Notes) == 0 {
+		products, err := e.store.RecentProducts(ctx, r.sessionID)
+		if err != nil || len(products) == 0 {
+			cut.empty = true
+			return cut, err
+		}
+	}
 	specs, approval, _, err := e.approvedChecks(ctx)
 	if err != nil {
 		return cut, err
+	}
+	if r.request != nil && (len(specs) > validity.MaxFindings || r.state.WorkUnits != nil && len(r.state.WorkUnits.Items) > validity.MaxFindings) {
+		return cut, ErrContextProjectionTooLarge
 	}
 	if r.effect, err = e.store.UnknownEffectAt(ctx, r.sessionID); err != nil {
 		return cut, err
@@ -148,7 +212,7 @@ func (r *validityReader) open(ctx context.Context) (cut validityCut, err error) 
 		return cut, err
 	}
 	r.specs = specs
-	cut.StateVersion, cut.ApprovalEpoch, cut.UnknownEffectAt = r.state.Version, approval.epoch, r.effect
+	cut.ApprovalEpoch, cut.UnknownEffectAt = approval.epoch, r.effect
 	cut.Workspace, cut.root = evaluator.OpaqueFingerprint(r.fingerprint), r.root
 	cut.setDigest = approval.setDigest
 	return cut, nil
@@ -175,7 +239,15 @@ func (r *validityReader) workspace(ctx context.Context) error {
 		return err
 	}
 	r.root = ev.Workspace
-	env, err := ev.Environment(ctx)
+	var env evaluator.Env
+	if r.request != nil {
+		env, err = ev.ObservationEnvironment(ctx)
+		if err != nil && !errors.Is(err, evaluator.ErrNoFingerprint) {
+			return err // no partial fingerprint, not even for a negative verdict
+		}
+	} else {
+		env, err = ev.Environment(ctx)
+	}
 	if err != nil {
 		return ctx.Err() // unreadable: nothing compares to it
 	}
@@ -389,6 +461,9 @@ func (r *validityReader) checkFact(ctx context.Context, id string, needed bool, 
 	case newest != nil:
 		check.Execution, check.Basis = newest.Status, evalBasis(*newest)
 		check.Validity, check.Reason = r.decided(*newest)
+		if r.request != nil && deciding(*newest) && newest.Status == evaluator.StatusFailed {
+			r.request.failed[check.ID] = evalNode(newest.Seq)
+		}
 	case !evaluator.Approved(spec):
 		check.Reason = "check_not_approved"
 	}
@@ -699,6 +774,23 @@ func (r *validityReader) joins(ctx context.Context) error {
 
 func (r *validityReader) readChildren(ctx context.Context) ([]childRead, error) {
 	store := r.engine.store
+	if r.request != nil {
+		rows, err := store.RecentProducts(ctx, r.sessionID)
+		if err != nil {
+			return nil, err
+		}
+		children := make([]childRead, len(rows))
+		for i, row := range rows {
+			c := childRead{ID: row.ID, Status: row.Status, RunEpoch: row.Epoch, last: row.Last, Kind: RelationExecution}
+			if r.repo == nil {
+				c.unavailable = "workspace_unavailable"
+			} else if err := r.readCheckout(ctx, &c); err != nil {
+				return nil, err
+			}
+			children[i] = c
+		}
+		return children, nil
+	}
 	relations, err := store.AllChildRelations(ctx, r.sessionID)
 	if err != nil {
 		return nil, err

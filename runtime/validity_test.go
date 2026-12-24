@@ -322,6 +322,10 @@ func TestValidityIndexWithholdsRevisedUnitName(t *testing.T) {
 	if raw, _ := json.Marshal(x); strings.Contains(string(raw), "private-name") || !isOwed(x, "withheld-unit:1") {
 		t.Fatalf("a later update exposed the withdrawn creator's name: %s", raw)
 	}
+	o, err := e.observeValidity(t.Context(), h.ID, x.Cut.StateVersion)
+	if err != nil || strings.Contains(o.Text+strings.Join(o.Refs, " "), "private-name") {
+		t.Fatalf("request exposed a withdrawn name: %+v %v", o, err)
+	}
 }
 
 // A unit named after, and a note citing, what a withdrawn call wrote show neither.
@@ -378,6 +382,15 @@ func TestValidityIndexWithholdsWhatAWithdrawnCallWrote(t *testing.T) {
 	next := x.Owed[slices.IndexFunc(x.Owed, func(o validity.Owed) bool { return o.Node == "unit:next" })]
 	if !slices.Equal(next.BlockedBy, []string{"withheld-unit:1"}) {
 		t.Fatalf("next=%+v", next)
+	}
+	o, err := engine.observeValidity(ctx, h.ID, x.Cut.StateVersion)
+	if err != nil || !strings.Contains(o.Text, "note:"+notes[1].ID+" self_report stale") {
+		t.Fatalf("lost visible stale note: %+v %v", o, err)
+	}
+	for _, hidden := range []string{"secret-name", "withheld-unit", "note:" + notes[0].ID, later} {
+		if strings.Contains(o.Text+strings.Join(o.Refs, " "), hidden) {
+			t.Fatalf("withdrawn source in request: %+v", o)
+		}
 	}
 }
 

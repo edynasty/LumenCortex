@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -31,7 +32,7 @@ type WorktreeTreeWitness struct {
 // opaque root identity, entry count, regular-file byte tally, and any unbindable reason.
 func ComputeWorktreeTreeWitness(root string) (WorktreeTreeWitness, error) {
 	h := sha256.New()
-	stats, reason, err := writeTreeWitnessStats(root, h)
+	stats, reason, err := writeTreeWitnessStats(context.Background(), root, h)
 	if err != nil {
 		return WorktreeTreeWitness{}, err
 	}
@@ -78,7 +79,7 @@ type treeWitnessStats struct {
 // the same after a rename (the quarantine), while a nested edit, a replaced file or a replaced directory does not.
 // It returns a non-empty reason when the tree cannot be bound (too large or too deep).
 func writeTreeWitness(root string, h io.Writer) (string, error) {
-	_, reason, err := writeTreeWitnessStats(root, h)
+	_, reason, err := writeTreeWitnessStats(context.Background(), root, h)
 	return reason, err
 }
 
@@ -90,11 +91,14 @@ const checkoutIdentityUnavailable = "the platform provides no reliable checkout 
 // checkoutRootIdentity is rootEntryIdentity; a test replaces it to model a platform without directory identity.
 var checkoutRootIdentity = rootEntryIdentity
 
-func writeTreeWitnessStats(root string, h io.Writer) (treeWitnessStats, string, error) {
+func writeTreeWitnessStats(ctx context.Context, root string, h io.Writer) (treeWitnessStats, string, error) {
 	rootID := checkoutRootIdentity(root)
 	fmt.Fprintf(h, "\x00tree\x00root=%s\x00", rootID)
 	var stats treeWitnessStats
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return err
 		}

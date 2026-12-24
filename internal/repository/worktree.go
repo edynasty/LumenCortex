@@ -181,7 +181,7 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 		}
 	}
 	treeHash := sha256.New()
-	stats, reason, err := writeTreeWitnessStats(s.workspace, io.MultiWriter(hash, treeHash))
+	stats, reason, err := writeTreeWitnessStats(ctx, s.workspace, io.MultiWriter(hash, treeHash))
 	if err != nil {
 		return WorktreeStatus{}, err
 	}

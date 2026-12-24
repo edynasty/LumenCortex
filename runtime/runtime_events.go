@@ -84,7 +84,7 @@ func (e *Engine) runtimeEventAccess(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("runtime events require a session")
 	}
-	if _, err := e.store.Get(ctx, id); err != nil {
+	if _, err := e.store.RunStatus(ctx, id); err != nil {
 		return err
 	}
 	fenced, err := e.store.SessionFenced(ctx, id)

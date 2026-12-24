@@ -1094,6 +1094,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			InspectionSnapshots: inspection,
 			Jobs:                e.jobGate(),
 			Evidence:            e.runEvidence(sessionID, checks),
+			ObserveValidity:     e.observeValidity,
 			Checks:              checks,
 			Tasks:               taskStarterFor(delegation, opts.tasks),
 			Cite:                citeIn(agentWorkspace),

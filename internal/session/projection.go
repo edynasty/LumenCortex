@@ -212,6 +212,17 @@ func withheldRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]
 	}
 	withheld := map[int64]int64{}
 	for _, e := range edges {
+		if request, ok := strings.CutPrefix(e.target, "view:"); e.kind == "artifact" && ok {
+			// The snapshot was never a transcript row. Only a stored answer can carry it forward.
+			var state string
+			if err := tx.QueryRowContext(ctx, `SELECT state FROM request_envelopes WHERE session_id=? AND request_id=?`, sessionID, request).Scan(&state); err != nil {
+				return nil, "", err
+			}
+			if state == string(RequestAnswered) {
+				return nil, IsolatedExposed, nil
+			}
+			continue
+		}
 		if e.kind != "message" {
 			return nil, IsolatedUnmapped, nil
 		}

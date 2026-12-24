@@ -4,11 +4,92 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
-// The reads of the validity index (internal/validity). Each reads rows of one session through an index
-// and writes nothing.
+// ErrValidityChanged asks the loop to omit an optional observation. It must never send a previously
+// read snapshot through a revocation, including one that has not yet reached the parent.
+var ErrValidityChanged = errors.New("validity observation crossed a fence")
+
+// A join cites a child even when the transcript no longer does. Put its reverse edge in the same
+// writer as the envelope. The target is the request, not a transcript seq or a terminal notification.
+func admitValidity(ctx context.Context, conn *sql.Conn, a RequestAdmission, env *RequestEnvelope) error {
+	if a.Purpose != PurposeMain || len(a.Refs) > MaxEnvelopeRefs {
+		return invalid("incomplete validity projection")
+	}
+	var fence int64
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM source_fences`).Scan(&fence); err != nil {
+		return err
+	}
+	if fence != *a.ValidityFence {
+		return ErrValidityChanged
+	}
+	var edges []DerivedEdge
+	for _, ref := range a.Refs {
+		child, ok := strings.CutPrefix(ref, "v:session:")
+		if !ok {
+			continue
+		}
+		id, _, ok := strings.Cut(child, "@")
+		if !ok || id == a.SessionID || checkID("child", id) != nil || len(edges) == MaxEdgesPerCommit {
+			return invalid("invalid validity source")
+		}
+		if fenced, err := sourceFenced(ctx, conn, SourceSession, id); err != nil {
+			return err
+		} else if fenced {
+			return ErrValidityChanged
+		}
+		edges = append(edges, DerivedEdge{Kind: "artifact", TargetRef: "view:" + a.RequestID, SourceKind: SourceSession,
+			SourceRef: id, OriginClass: OriginHostCheck, DerivedFrom: "session:" + child, LineageComplete: true})
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+	if err := insertEdges(ctx, conn, a.SessionID, a.RunID, "", edges); err != nil {
+		return err
+	}
+	// insertEdges inherits the source request's lineage, including missing pre-provenance history.
+	var incomplete bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM derived_origins WHERE
+		session_id=? AND kind='artifact' AND target_ref=? AND lineage_complete=0)`, a.SessionID, "view:"+a.RequestID).Scan(&incomplete); err != nil {
+		return err
+	}
+	env.LineageComplete = env.LineageComplete && !incomplete
+	return nil
+}
+
+// Product identifies a terminal execution child at one transcript and run frontier. Never read a
+// child's final response, goal or relation metadata to produce a request observation.
+type Product struct {
+	ID, Status  string
+	Epoch, Last int64
+}
+
+// RecentProducts bounds both memory and git fanout. Filter before LIMIT: even displacing another
+// child from the page would reveal a withdrawal.
+func (s *Store) RecentProducts(ctx context.Context, id string) ([]Product, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.status, s.run_epoch,
+		(SELECT COALESCE(MAX(seq), -1) FROM session_messages WHERE session_id=s.id)
+		FROM session_relations r JOIN sessions s ON s.id=r.child_session_id
+		WHERE r.parent_session_id=? AND r.kind='execution' AND s.status IN ('completed','failed','interrupted','waiting_gate')
+		AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=s.id)
+		AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref='session:'||s.id)
+		ORDER BY r.created_at DESC, s.id LIMIT 4`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var products []Product
+	for rows.Next() {
+		var p Product
+		if err := rows.Scan(&p.ID, &p.Status, &p.Epoch, &p.Last); err != nil {
+			return nil, err
+		}
+		products = append(products, p)
+	}
+	return products, rows.Err()
+}
 
 // EndedEvals is how many of the session's check results have ended their episode. A result still open
 // decides nothing and an ended one never changes, so results decide the same while the count stands.

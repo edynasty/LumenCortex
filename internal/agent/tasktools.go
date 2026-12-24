@@ -255,6 +255,7 @@ func (l *Loop) runTaskTool(ctx context.Context, r *run, name string, args map[st
 		if err := r.ts.RemoveNote(strings.TrimSpace(id)); err != nil {
 			return nil, err
 		}
+		r.view.revisedNote(strings.TrimSpace(id))
 		return map[string]any{"removed": id, "notes": len(r.ts.Notes)}, nil
 	case toolClaimWrite:
 		kind, _ := args["kind"].(string)
@@ -323,6 +324,10 @@ func (l *Loop) writeNote(ctx context.Context, r *run, args map[string]any, at ti
 		return nil, err
 	}
 	r.epoch.wrote(note.ID)
+	r.view.revisedNote(note.ID)
+	if len(note.Sources()) > 0 {
+		r.view.watch = true
+	}
 	return map[string]any{"note": note, "notes": len(r.ts.Notes), "max": taskstate.MaxNotes}, nil
 }
 
@@ -396,6 +401,7 @@ func updateWorkUnit(ctx context.Context, checks Checks, r *run, args map[string]
 			return nil, &checkFailure{err: err}
 		}
 		verdicts = verdictViews(decided)
+		r.view.changed = true
 		results := unitChecks(decided)
 		patch.CheckResults = &results
 		if len(failing(decided)) > 0 {
@@ -417,9 +423,11 @@ func updateWorkUnit(ctx context.Context, checks Checks, r *run, args map[string]
 	if err != nil {
 		return nil, err
 	}
-	switch unit.Status {
-	case taskstate.WorkCancelled:
+	if unit.Status == taskstate.WorkCancelled {
 		r.ts.NoteCancelled(unit.ID)
+	}
+	if len(r.view.items) != 0 && current.Status != unit.Status {
+		r.view.changed = true
 	}
 	active, _ := r.units.EnsureActive()
 	r.ts.SetUnits(r.units)

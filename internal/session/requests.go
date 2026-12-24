@@ -70,6 +70,7 @@ type RequestAdmission struct {
 	Effort            *RequestEffort
 	Prefix            *PrefixShape // final projection of a main request, nil for an unmeasured request
 	Notices           NoticeBasis  `json:"-"` // ephemeral; the envelope stores only provenance refs
+	ValidityFence     *int64       `json:"-"` // oldest fence cursor of any request-only observations
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -272,7 +273,12 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		if fenced {
 			env.State, env.Reason = RequestFailed, ReasonFenced
 			reason = ReasonFenced
-		} else if a.Prefix != nil {
+		} else if a.ValidityFence != nil {
+			if err := admitValidity(ctx, conn, a, &env); err != nil {
+				return err
+			}
+		}
+		if !fenced && a.Prefix != nil {
 			env.Prefix, err = prefixForAdmission(ctx, conn, a.SessionID, *a.Prefix)
 			if err != nil {
 				return err
@@ -289,7 +295,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.RequestID, a.SessionID, nullString(a.RunID), a.Step, a.Attempt, a.Purpose, string(env.State),
 			nullInt(a.FirstSeq), nullInt(a.LastSeq), nullInt(a.PrevUserSeq), nullInt(a.LastAssistantSeq),
-			nullString(a.PendingInputDigest), string(raw), nullString(a.ToolSpecsDigest), a.ProjectionVersion, boolInt(complete), epoch,
+			nullString(a.PendingInputDigest), string(raw), nullString(a.ToolSpecsDigest), a.ProjectionVersion, boolInt(env.LineageComplete), epoch,
 			effort, prefix, reason, at, at); err != nil {
 			return err
 		}
@@ -475,6 +481,12 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 			return err
 		}
 		if st.To == RequestFailed {
+			// Proven non-delivery: a request-only dependency must not fence this consumer
+			// or its other children later. An unknown request may have been transmitted.
+			if _, err := conn.ExecContext(ctx, `DELETE FROM derived_origins WHERE session_id=? AND
+				kind='artifact' AND target_ref=? AND source_kind='session'`, sessionID, "view:"+requestID); err != nil {
+				return err
+			}
 			return clearNoticeAckForRequest(ctx, conn, sessionID, requestID)
 		}
 		return nil

@@ -56,27 +56,34 @@ func (e *Engine) SessionRuntime(ctx context.Context, sessionID string) (SessionR
 // recordedRuntime decodes the binding the session row records, including a planned one. Only descriptive or guarded
 // cleanup readers may use it.
 func (e *Engine) recordedRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
-	current, err := e.store.Get(ctx, sessionID)
-	if err != nil {
-		return SessionRuntime{}, err
-	}
-	metadata := map[string]any{}
-	if len(current.Metadata) > 0 {
-		if err := json.Unmarshal(current.Metadata, &metadata); err != nil {
+	var raw json.RawMessage
+	if wp8Marked(ctx) {
+		binding, large, err := e.store.RuntimeBindingBounded(ctx, sessionID, MaxHostTaskStateBytes)
+		if err != nil {
 			return SessionRuntime{}, err
 		}
-	}
-	rawRuntime, ok := metadata["runtime"]
-	if !ok {
-		return SessionRuntime{Kind: RuntimeLocal, Path: e.workspace}, nil
-	}
-	raw, err := json.Marshal(rawRuntime)
-	if err != nil {
-		return SessionRuntime{}, err
+		if large {
+			return SessionRuntime{}, ErrContextProjectionTooLarge
+		}
+		raw = binding
+	} else {
+		current, err := e.store.Get(ctx, sessionID)
+		if err != nil {
+			return SessionRuntime{}, err
+		}
+		var metadata map[string]json.RawMessage
+		if len(current.Metadata) > 0 {
+			if err := json.Unmarshal(current.Metadata, &metadata); err != nil {
+				return SessionRuntime{}, err
+			}
+		}
+		raw = metadata[session.MetadataKeyRuntime]
 	}
 	var identity SessionRuntime
-	if err := json.Unmarshal(raw, &identity); err != nil {
-		return SessionRuntime{}, err
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &identity); err != nil {
+			return SessionRuntime{}, err
+		}
 	}
 	pending := identity.Kind == runtimeWorktreeProvisioning
 	if pending != identity.Provisioning {

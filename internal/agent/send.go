@@ -65,6 +65,7 @@ type attempt struct {
 	// bound echo that request could not carry.
 	Prefix    prefixDigest
 	StaleEcho []int64
+	view      runView
 }
 
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
@@ -80,6 +81,7 @@ type canonicalStepInput struct {
 	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
 	current       taskstate.RenderedBlock
 	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
+	omitView      bool // retry the physical projection alone, including its own echo bindings
 }
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
@@ -111,6 +113,7 @@ type candidateProjection struct {
 	Window                 window.Result
 	Echo                   []protocol.Echo
 	StaleEcho              []int64
+	view                   runView
 }
 
 // contextBudget accounts for the final sent prefix.
@@ -123,7 +126,7 @@ func (p candidateProjection) contextBudget(defaultContext bool, floor int64) *Co
 		system += window.Estimate(msg)
 	}
 	state := window.Estimate(p.Window.Messages[len(p.System)])
-	history := p.Window.Tokens - p.Fixed
+	history := p.Window.Tokens - p.Fixed + p.view.tokens
 	if history < 0 || system+state+p.ToolTokens != p.Fixed {
 		return nil // never persist a fabricated residual
 	}
@@ -694,8 +697,14 @@ func projectRows(
 	}
 	var echo []protocol.Echo
 	var staleEcho []int64
+	var view runView
 	if r != nil {
-		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref)
+		if canonical.omitView {
+			view = runView{first: built.FirstSeq, answered: true, tip: r.notices.TerminalID}
+		} else {
+			view = r.view.at(built.FirstSeq)
+		}
+		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref, view)
 	}
 	if minRequiredSeq >= 0 && (built.FirstSeq < 0 || built.FirstSeq > minRequiredSeq) {
 		return candidateProjection{}, Decision{}, fmt.Errorf(
@@ -726,6 +735,7 @@ func projectRows(
 		Window:             built,
 		Echo:               echo,
 		StaleEcho:          staleEcho,
+		view:               view,
 	}, prefixDec, nil
 }
 
@@ -1192,7 +1202,28 @@ candidateLoop:
 		var lineage bool
 		var req protocol.ProviderRequest
 		var receipt session.RequestEffort
-		for noticeAttempt := 0; ; noticeAttempt++ {
+		// Removing carried messages changes the prefix to which echoes are bound. Re-solve only
+		// the physical projection, never the input boundary, hooks or the reader. On overflow a
+		// fresh observation can still fit by itself after the last group.
+		dropView := func(keepLatest bool) *ExitCause {
+			previous := proj.view
+			canonical.omitView = true
+			if len(r.view.items) == 0 || r.view.first != proj.Window.FirstSeq {
+				// Nothing had been spliced into the prefix when echoes were selected.
+				proj.view = runView{first: proj.Window.FirstSeq, answered: true, tip: r.notices.TerminalID}
+				return nil
+			}
+			var err error
+			proj, prefixDec, err = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+			if err != nil {
+				return storeExit(err)
+			}
+			if keepLatest {
+				proj.tryLatest(previous, r, opts, m)
+			}
+			return nil
+		}
+		for noticeAttempt := 0; ; {
 			built := proj.Window
 			dropped := built.Dropped + r.trimmed
 			if dropped > 0 && !compactHookFired {
@@ -1203,6 +1234,23 @@ candidateLoop:
 				compactHookFired = true
 				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
 			}
+			if !canonical.omitView {
+				err := l.observeView(ctx, sessionID, r, &proj)
+				if err != nil && !errors.Is(err, session.ErrValidityChanged) {
+					if ctx.Err() != nil {
+						cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
+						return attempt{}, &cancelled
+					}
+					return attempt{}, storeExit(err)
+				}
+				if err != nil || !proj.fitsView(r, opts, m) {
+					if failure := dropView(err == nil); failure != nil {
+						return attempt{}, failure
+					}
+					continue
+				}
+			}
+			built.Tokens += proj.view.tokens
 			if m.DefaultContext {
 				*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
 			}
@@ -1240,10 +1288,10 @@ candidateLoop:
 				return attempt{}, cause
 			}
 			*decisions = append(*decisions, effortDecision)
+			messages, echo := proj.view.wire(built, proj.Echo)
 			req = protocol.ProviderRequest{
-				Messages: built.Messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
-				MaxTokens: reserved, ReasoningEffort: string(sent),
-				Echo: proj.Echo,
+				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
+				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo,
 			}
 			req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
 				(opts.Budget.CostLimitUSD > 0 &&
@@ -1276,6 +1324,13 @@ candidateLoop:
 				break
 			}
 
+			if len(proj.view.items) != 0 && errors.Is(cause.Err, session.ErrValidityChanged) {
+				*decisions = (*decisions)[:decisionBase]
+				if failure := dropView(false); failure != nil {
+					return attempt{}, failure
+				}
+				continue
+			}
 			var adv *session.TerminalNoticeAdvanceError
 			store, ok := l.Store.(runtimeNoticeStore)
 			if !errors.As(cause.Err, &adv) || noticeAttempt >= maxSameStepNoticeAdvances ||
@@ -1299,6 +1354,7 @@ candidateLoop:
 			if newBasis.Epoch != prevEpoch || newBasis.TerminalID == "" || newBasis.TerminalID == prevTerminalID {
 				return attempt{}, cause
 			}
+			noticeAttempt++
 			lastAdvanceSeq = adv.CurrSeq
 			r.notices = newBasis
 			for _, row := range rows {
@@ -1330,11 +1386,12 @@ candidateLoop:
 			}
 		}
 		built := proj.Window
+		built.Tokens += proj.view.tokens
 		requestID := projection.RequestID
 		attempts++
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
-			"messages": len(built.Messages), "tools": toolNames(proj.Tools), "reasoningEffort": req.ReasoningEffort,
+			"messages": len(req.Messages), "tools": toolNames(proj.Tools), "reasoningEffort": req.ReasoningEffort,
 			"requestId": requestID, "effort": receipt,
 			"candidateIndex": i, "windowFirstSeq": built.FirstSeq, "windowTokens": built.Tokens,
 			"projectionMode": string(proj.Mode), "projectionReason": proj.Reason,
@@ -1389,7 +1446,7 @@ candidateLoop:
 			}
 			var prefix prefixDigest
 			if response.Echo.PrefixBound() {
-				chain := prefixChain(proj.Tools, built.Messages)
+				chain := prefixChain(proj.Tools, req.Messages)
 				prefix = chain[len(chain)-1]
 			}
 			var base windowBase
@@ -1397,7 +1454,7 @@ candidateLoop:
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
-				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq)}, nil
+				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
 		var providerErr *protocol.ProviderError
 		hasProviderErr := errors.As(err, &providerErr)
@@ -1475,7 +1532,10 @@ candidateLoop:
 					largest = proj.Fixed + (most.Window.Tokens - most.Fixed)
 				}
 			}
-			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, built.Tokens, largest)
+			// A retry shrinks actual history, not the optional appendix. Do not put it back
+			// on this step after the provider refused the larger request.
+			canonical.omitView = true
+			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, proj.Window.Tokens, largest)
 			r.capTranscript(cand.Ref, retry, proj.Fixed)
 			*decisions = append(*decisions, decision)
 			l.emit("window.capacity_retry", sessionID, map[string]any{

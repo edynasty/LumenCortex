@@ -367,6 +367,13 @@ func (e *Evaluator) Environment(ctx context.Context) (Env, error) {
 	return snap.env, err
 }
 
+// ObservationEnvironment uses the same bytes and ordering as Environment, but refuses an
+// oversized workspace rather than weakening a fingerprint or blocking the request on a full scan.
+func (e *Evaluator) ObservationEnvironment(ctx context.Context) (Env, error) {
+	snap, err := e.readSnapshot(ctx, false, true)
+	return snap.env, err
+}
+
 // ErrFingerprintChanged reports an acceptance prepared for a workspace state that is no longer the
 // current one: the person confirmed content that has since changed.
 var ErrFingerprintChanged = errors.New("the workspace fingerprint changed since the acceptance was prepared")
@@ -722,10 +729,18 @@ type snapshot struct {
 // instead: the environment then has no Head and no fingerprint, but its digest still moves when the
 // workspace content does.
 func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, error) {
-	head, err := git(ctx, e.Workspace, "rev-parse", "--verify", "-q", "HEAD")
+	return e.readSnapshot(ctx, wantDiff, false)
+}
+
+func (e *Evaluator) readSnapshot(ctx context.Context, wantDiff, bounded bool) (snapshot, error) {
+	head, err := git(ctx, e.Workspace, bounded, "rev-parse", "--verify", "-q", "HEAD")
 	if err != nil {
 		if ctx.Err() != nil {
 			return snapshot{}, ctx.Err()
+		}
+		if bounded {
+			// No comparable Git version. Do not walk the entire directory merely for a hint.
+			return snapshot{}, ErrNoFingerprint
 		}
 		// No git history: the fingerprint is unavailable, but a claim confirmation is tied to the
 		// content of the workspace, so the digest covers every file, not a constant.
@@ -748,13 +763,19 @@ func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, erro
 	cmd.Stdout = sink
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	var files *observationWriter
+	if bounded {
+		cmd.Stdout = &observationWriter{ctx, sink, fingerprintMaxBytes}
+		cmd.Stderr = &observationWriter{ctx, &stderr, TailBytes}
+		files = &observationWriter{ctx: ctx, left: fingerprintMaxBytes}
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return snapshot{}, ctx.Err()
 		}
 		return snapshot{}, fmt.Errorf("git diff: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	untracked, err := git(ctx, e.Workspace, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := git(ctx, e.Workspace, bounded, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		if ctx.Err() != nil {
 			return snapshot{}, ctx.Err()
@@ -762,11 +783,11 @@ func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, erro
 		return snapshot{}, fmt.Errorf("git ls-files: %w", err)
 	}
 	var listing bytes.Buffer
-	for _, rel := range strings.Split(untracked, "\x00") {
+	for rel := range strings.SplitSeq(untracked, "\x00") {
 		if rel == "" {
 			continue
 		}
-		sum, err := fileHash(filepath.Join(e.Workspace, rel))
+		sum, err := fileHash(filepath.Join(e.Workspace, rel), files)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -774,13 +795,15 @@ func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, erro
 			return snapshot{}, err
 		}
 		fmt.Fprintf(written, "\x00untracked\x00%s\x00%s", rel, sum)
-		fmt.Fprintf(&listing, "untracked %s %s\n", rel, sum)
+		if wantDiff {
+			fmt.Fprintf(&listing, "untracked %s %s\n", rel, sum)
+		}
 	}
 	// A file git ignores is still workspace content a claim may be about: a deliverable under out/ or
 	// a generated report is exactly what a confirmation must stop counting when it changes. It is not
 	// part of the diff artifact, and it is not part of the episode's scope, which keeps its meaning
 	// (what the run changed in git's view); a check that writes ignored output still closes its episode.
-	ignored, err := git(ctx, e.Workspace, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	ignored, err := git(ctx, e.Workspace, bounded, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
 	if err != nil {
 		if ctx.Err() != nil {
 			return snapshot{}, ctx.Err()
@@ -788,9 +811,12 @@ func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, erro
 		return snapshot{}, fmt.Errorf("git ls-files --ignored: %w", err)
 	}
 	ignoredDigest := sha256.New()
-	ignoredTruncated, err := hashIgnored(ctx, e.Workspace, ignored, ignoredDigest)
+	ignoredTruncated, err := hashIgnored(ctx, e.Workspace, ignored, ignoredDigest, files)
 	if err != nil {
 		return snapshot{}, err
+	}
+	if bounded && ignoredTruncated {
+		return snapshot{}, errObservationLimit
 	}
 	snap := snapshot{env: Env{Head: head, WorktreeID: e.WorktreeID}}
 	if written.n > 0 {
@@ -821,7 +847,7 @@ var (
 // hashIgnored adds the content of the files git ignores in root to h, bounded, in path order so the
 // same tree always yields the same digest. A file past the caps contributes its path, size and
 // modification time instead of its content.
-func hashIgnored(ctx context.Context, root, list string, h io.Writer) (bool, error) {
+func hashIgnored(ctx context.Context, root, list string, h io.Writer, budget *observationWriter) (bool, error) {
 	rels := strings.Split(list, "\x00")
 	slices.Sort(rels)
 	files := 0
@@ -844,7 +870,7 @@ func hashIgnored(ctx context.Context, root, list string, h io.Writer) (bool, err
 			// reports a truncated environment instead.
 			return true, nil
 		}
-		sum, err := fileHash(path)
+		sum, err := fileHash(path, budget)
 		if err != nil {
 			return false, err
 		}
@@ -895,7 +921,7 @@ func treeDigest(ctx context.Context, root string) (string, bool, error) {
 			truncated = true
 			return filepath.SkipAll
 		}
-		sum, sumErr := fileHash(path)
+		sum, sumErr := fileHash(path, nil)
 		if sumErr != nil {
 			truncated = true
 			return filepath.SkipAll
@@ -921,7 +947,31 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func fileHash(path string) (string, error) {
+var errObservationLimit = errors.New("workspace exceeds observation limit")
+
+// Git writes stdout and stderr concurrently; use a separate counter for each. For files one
+// counter spans both untracked and ignored paths. Count actual bytes even if a file grows.
+type observationWriter struct {
+	ctx  context.Context
+	dst  io.Writer
+	left int64
+}
+
+func (w *observationWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if int64(len(p)) > w.left {
+		return 0, errObservationLimit
+	}
+	w.left -= int64(len(p))
+	return w.dst.Write(p)
+}
+
+func fileHash(path string, budget *observationWriter) (string, error) {
+	if budget != nil && budget.ctx.Err() != nil {
+		return "", budget.ctx.Err()
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err
@@ -934,26 +984,41 @@ func fileHash(path string) (string, error) {
 		}
 		io.WriteString(h, "symlink\x00"+target)
 	} else {
+		var dst io.Writer = h
+		if budget != nil {
+			if !info.Mode().IsRegular() || info.Size() > budget.left {
+				return "", errObservationLimit
+			}
+			budget.dst, dst = h, budget
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			return "", err
 		}
 		defer f.Close()
-		if _, err := io.Copy(h, f); err != nil {
+		if _, err := io.Copy(dst, f); err != nil {
 			return "", err
 		}
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func git(ctx context.Context, dir string, args ...string) (string, error) {
+func git(ctx context.Context, dir string, bounded bool, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if bounded {
+		cmd.Stdout = &observationWriter{ctx, &stdout, MaxArtifactBytes}
+		cmd.Stderr = &observationWriter{ctx, &stderr, TailBytes}
+	}
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimRight(stdout.String(), "\n"), nil
+	out := strings.TrimRight(stdout.String(), "\n")
+	if bounded && strings.Count(out, "\x00") > fingerprintMaxFiles {
+		return "", errObservationLimit
+	}
+	return out, nil
 }
 
 func writeStream(b *bytes.Buffer, name string, s streambuf.Snapshot) {

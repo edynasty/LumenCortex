@@ -14,7 +14,7 @@
 
 ## Validity index
 
-`Engine.ValidityIndex(ctx, sessionID)` derives which of a session's obligations and conclusions still hold. It is a Go host diagnostic: it is not part of the Host API, no run calls it and no provider request carries it. It has no table; every call reads Task State, check results and approvals, execution records, child relations and the workspace, runs no check and writes nothing.
+`Engine.ValidityIndex(ctx, sessionID)` derives which of a session's obligations and conclusions still hold. The full index is a Go host diagnostic, not part of the Host API. Main runs share its reader for a smaller observation, not the full index. It has no table; every call reads Task State, check results and approvals, execution records, child relations and the workspace, runs no check and writes nothing.
 
 It answers three questions:
 
@@ -48,6 +48,17 @@ The child's own passing checks prove its worktree only; `verified` needs the par
 
 `valid` is not permission to skip a check: the completion gate still decides a runtime check again in each run (ADR-0017). `cut` names the Task State version, number of ended check results, approval epoch, unknown-effect time and workspace digest the index was read at. Two reads at the same cut with the same children are equal; a source that moves during the read returns `ErrContextObservationDrift`. The index returns at most 512 nodes, 1024 edges, 256 entries per list and 64 `affects` per entry, and inspects the 64 newest child worktrees. `truncated` says that a list was cut; `totals` always count everything.
 
+### What survives a window cut
+
+A live completion correction has priority. It carries the new gate verdict itself, so it does not start a second explanation. If a cut or an older observation requires an update, insert it immediately **before** the correction. The gate keeps the last word.
+
+Task State still owns the open work; a `ContextDelta` still amends the run's fixed block. A main request can also show a **partial observation as of a particular workspace**: e.g. `eval:1 runtime stale (workspace_changed) affects check:api,unit:a`, a deciding failed check and its locator, or where a child product stands in the parent. An old failure on different inputs is historical, not a reason to forbid a retry. A later pass retires it. Tool errors and model summaries are not verdicts. Checks covering a replacement do not verify the child's original work.
+
+- Read on a new run of an existing thread, a real window roll (not a repeated dropped count), a new terminal frontier or verdict, and when a state edit may retire a visible finding. A fresh observation of current evidence arms **one** more read on a possible mutation, not a Git poll on every repair step. No read in candidate previews. An empty evidence preflight skips fingerprinting. The request reader has a two-second deadline, bounded Task State, at most 256 check definitions and units each, and at most four recent, non-withdrawn execution children. Drift, timeout or oversized input omits the observation; a consumer fence stops the run.
+- A request reads the checkout binding, not a child's answer. Each Git listing is limited to 1 MiB and 8192 paths; binary diff and combined untracked/ignored content each have a 16 MiB limit per fingerprint. A partial hash never counts as a version. These limits do not change check execution or approval.
+- First select a contiguous physical window, including whole tool groups, repair floors and required receipts. Insert at most three observations of at most 1280 bytes each, only in residual room. Count their estimated message tokens as history and input. On an unchanged held window retain positions after the original groups; append changes, never rewrite the fixed block. The latest observation supersedes earlier ones, not the underlying evidence. On pressure recompute prefix-bound echoes without the old observations; keep only a fresh tail if it fits. Rebuild at the next cut. Provider capacity retries shrink real history without the optional text.
+- No synthetic transcript row, task notice, new model call, production experiment switch or history pruning. Removing interior rows would break contiguous exposure and tool pairing. A projection-v5 request records printed locators, cut and text digests and insertion seqs after existing refs. Only physically visible notice rows can be acknowledged. Admission compares the fence cursor and links cited children to the request in the same transaction. Proven non-delivery removes those links; uncertain delivery retains them. Revocation after a stored answer isolates the consumer; an unanswered observation is not a row to replay or withhold.
+
 ## Attention
 
 Deterministic selection prioritizes unresolved verification/delivery, recent tool failures, accepted references, worker results and workflow constraints. Each item includes its selection reason, source reference, validation and freshness. At most eight items and 4096 serialized bytes are selected. There is no automatic full-log injection, propagation algorithm, or model call.
@@ -57,6 +68,8 @@ The existing `read_thread` tool includes only this bounded attention view, not t
 ## Verification
 
 `internal/validity/validity_test.go` covers propagation, cycles, bounds and determinism of the validity index; `runtime/validity_test.go` covers edits, approvals, unknown effects, workspaces outside Git, notes, delivery, child joins and withdrawal through a real Engine.
+
+`TestValidityLongRun` and `TestValidityParentRequests` inspect actual provider requests after old tool results leave the window. `TestValidityHeldWindowControl` compares the same trace with and without the reader, including signed echoes and physical boundaries. `TestValidityExposure` and `TestValidityJoinIsNotDeliveryOfAnEvictedNotice` exercise the SQLite send, answer, withdrawal and acknowledgement boundaries.
 
 `runtime/context_graph_test.go` covers real Engine tool success/denial, forged candidates, stale verification, excluded/suggested references, bounds, state non-mutation and revocation. `internal/agent/context_provenance_test.go` covers source tracking for evidence workers outside the display window. Workspace evidence `raw/cognitive-public-smoke.*` exercises public APIs, actual file output, Engine close/reopen and grounded execution identity with a deterministic local provider (zero external model requests).
 

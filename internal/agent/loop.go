@@ -17,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
+	"github.com/edynasty/LumenCortex/internal/validity"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/internal/workflow"
@@ -65,6 +66,8 @@ type Loop struct {
 	// refs a resolution would rest on. The loop fills in the workflow's verdicts. nil means nothing
 	// pending, no checks and no refs.
 	Evidence func(context.Context) (taskstate.Evidence, error)
+	// ObserveValidity reads a bounded, consistent cut for a main request, never for a preview.
+	ObserveValidity func(context.Context, string, int64) (validity.Observation, error)
 	// Checks decides configured checks: the completion gate's required checks and a completing unit's
 	// checks (design §4.7). nil means no checks are configured.
 	Checks Checks
@@ -106,6 +109,7 @@ type run struct {
 	resumeRecovery bool
 	ts             taskstate.State
 	epoch          *runContextEpoch
+	view           runView
 	notices        session.NoticeBasis
 	wf             *workflow.Runtime
 	units          *taskstate.WorkUnitManager
@@ -286,6 +290,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	if err != nil {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
+	r.view.changed = startStep > 1 || opts.Resumed || r.ts.WindowStartSeq > 0
 	if opts.Resumed {
 		l.checkpoint(sessionID, "agent.resume", map[string]any{
 			"nextStep": startStep,
@@ -431,6 +436,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)
 		r.holdWindow(answered.Base, answered.Window)
+		r.view = answered.view
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}
@@ -572,6 +578,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 				}
 				r.appendRow(seq, blocked)
+				if len(decided) > 0 && len(r.view.items) != 0 {
+					r.view.changed = true
+				}
 				if err := l.Store.Update(ctx, sessionID, SessionPatch{Usage: &usage}); err != nil {
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 				}
@@ -820,6 +829,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 							// A change to the workspace is a new obligation, whether or not the call succeeded.
 							r.ts.Reopen(time.Now().UTC())
 							r.mutated = true
+							r.view.mutation() // eval cells may have no associated execution rows
 						}
 					}
 					clock.observeTool(call.Name, time.Since(toolStarted))
@@ -932,6 +942,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if err := r.refreshGroupMutation(ctx, l.Store, sessionID, seq); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
+		if r.mutations[seq] != MutationNone {
+			r.view.mutation()
+		}
 		if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
@@ -979,6 +992,9 @@ func (l *Loop) applyInbox(ctx context.Context, sessionID string, r *run) (bool, 
 	change := &TaskStateChange{Reason: taskstate.ReasonUser, Next: r.ts, InboxThrough: edits[len(edits)-1].Seq, Edges: HostStateEdges(before, r.ts)}
 	if err := l.putTaskState(ctx, sessionID, r, change); err != nil {
 		return false, err
+	}
+	if len(r.view.items) != 0 {
+		r.view.changed = true // an inbox edit can retire a previously cited entry
 	}
 	l.emit("task_state.edits_applied", sessionID, map[string]any{"version": r.ts.Version, "edits": len(edits)})
 	return true, nil

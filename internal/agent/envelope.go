@@ -31,11 +31,13 @@ import (
 // Version 2 records terminal-sealed lossless ModelRef chunks first, proj:mode, transmitted system
 // layers, ts:v<version>, and rendered-only Task State ItemRefs (ADR-0024 §10). Version 3 marks a
 // request in which notes the run wrote reach the model as its note_write results, without an additional
-// reference slot. Version 4 extends P4 only when a live receipt has no rendered ref.
+// reference slot. Version 4 extends P4 only when a live receipt has no rendered ref. Version 5 adds
+// request-only observations after all existing refs, never at the cost of dropping one.
 const (
 	projectionVersion                = 2
 	receiptProjectionVersion         = 3
 	extendedReceiptProjectionVersion = 4
+	validityProjectionVersion        = 5
 )
 
 // MaxModelRefChunks is the proven upper bound on chunks produced by EncodeEnvelopeModelRef for any
@@ -440,10 +442,21 @@ func (l *Loop) admit(
 		}
 	}
 	refs = runtimeNoticeRefs(refs, proj.Window, &basis)
+	var fence *int64
+	if len(proj.view.items) != 0 {
+		version = validityProjectionVersion
+		fence = &proj.view.items[0].fence
+		for _, item := range proj.view.items {
+			refs = append(refs, item.refs...)
+		}
+		if len(refs) > session.MaxEnvelopeRefs {
+			return nil, false, storeExit(session.ErrValidityChanged)
+		}
+	}
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs: refs, Notices: basis,
+		Refs: refs, Notices: basis, ValidityFence: fence,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,

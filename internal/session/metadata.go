@@ -60,6 +60,21 @@ func CheckHostMetadata(raw json.RawMessage) error {
 	return nil
 }
 
+// RuntimeBindingBounded reads just the core binding. Bound the JSON input before extraction;
+// the goal, response, error and usage columns are not inputs to a workspace observation.
+func (s *Store) RuntimeBindingBounded(ctx context.Context, id string, limit int) (json.RawMessage, bool, error) {
+	var raw sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN length(CAST(metadata_json AS BLOB)) <= ?
+		THEN COALESCE(metadata_json -> '$.runtime', 'null') END FROM sessions WHERE id=?`, limit, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, ErrNotFound
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return json.RawMessage(raw.String), !raw.Valid, nil
+}
+
 // SetHostMetadataKey sets one top-level host-owned metadata key. value must be valid JSON.
 func (s *Store) SetHostMetadataKey(ctx context.Context, sessionID, key string, value json.RawMessage) error {
 	if err := checkMetadataKey(key); err != nil {

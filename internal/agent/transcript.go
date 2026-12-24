@@ -692,13 +692,13 @@ func (r *run) turnRows() []TurnRow {
 // window's transcript rows are the contiguous suffix from built.FirstSeq and end its messages (I4).
 // nil when there is none.
 func (r *run) requestEcho(built window.Result, target config.ModelRef) []protocol.Echo {
-	echo, _ := r.requestEchoFrom(r.transcript, built, nil, target)
+	echo, _ := r.requestEchoFrom(r.transcript, built, nil, target, r.view.at(built.FirstSeq))
 	return echo
 }
 
 // stale names the rows whose echo is bound to a prefix this request no longer has. A bound echo without
 // tokens was left out of the window (projectWithEcho).
-func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, tools []protocol.ToolSpec, target config.ModelRef) (out []protocol.Echo, stale []int64) {
+func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, tools []protocol.ToolSpec, target config.ModelRef, view runView) (out []protocol.Echo, stale []int64) {
 	if len(r.turn) == 0 || built.FirstSeq < 0 {
 		return nil, nil
 	}
@@ -728,9 +728,17 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 		}
 		if t.echo.PrefixBound() {
 			if chain == nil {
-				chain = prefixChain(tools, built.Messages)
+				messages, _ := view.wire(built, nil)
+				chain = prefixChain(tools, messages)
 			}
-			if e.EchoTokens == 0 || chain[offset+k] != t.prefix {
+			// Echo stays aligned with physical rows until wire expands both arrays together.
+			pos := offset + k
+			for _, item := range view.items {
+				if item.after < e.Seq {
+					pos++
+				}
+			}
+			if e.EchoTokens == 0 || chain[pos] != t.prefix {
 				stale = append(stale, e.Seq)
 				continue
 			}
