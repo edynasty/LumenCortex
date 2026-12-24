@@ -99,6 +99,33 @@ func TestPagesReturnEveryKeptByteOnce(t *testing.T) {
 	}
 }
 
+// The first page is binary, the next text. A rune across the boundary must not be
+// returned first as part of the base64 data and again as text.
+func TestBinaryToTextPagesDoNotRepeatBytes(t *testing.T) {
+	out := []byte("\x00界y")
+	for limit := 2; limit <= 3; limit++ {
+		var got []byte
+		for at := int64(0); at < int64(len(out)); {
+			p, err := readPage(bytes.NewReader(out), int64(len(out)), int64(len(out)), Query{Offset: at, Limit: limit})
+			if err != nil || p.Offset != at || p.Next <= at {
+				t.Fatalf("limit %d, requested %d: got %d..%d, %v", limit, at, p.Offset, p.Next, err)
+			}
+			data := []byte(p.Data)
+			if p.Binary {
+				data, err = base64.StdEncoding.DecodeString(p.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got = append(got, data...)
+			at = p.Next
+		}
+		if !bytes.Equal(got, out) {
+			t.Fatalf("limit %d: reconstructed %x, want %x", limit, got, out)
+		}
+	}
+}
+
 // An offset inside a character returns the page from the character's first byte.
 func TestPageStartsAtACharacter(t *testing.T) {
 	s := testStore(t, DefaultLimits)
@@ -329,6 +356,54 @@ func TestAHandleOpensOnlyItsSessionsFinishedCopy(t *testing.T) {
 				t.Fatalf("%s: %v %v, want %v", path, info.Mode(), err, want)
 			}
 		}
+	}
+}
+
+func TestDeletionCoversUnpublishedMentions(t *testing.T) {
+	s := testStore(t, DefaultLimits)
+	other := New(s.dir, DefaultLimits)
+	live := other.Capture("session_b")
+	_, _ = live.Writer("stdout").Write([]byte("session_a private"))
+	_, _ = live.Writer("stderr").Write([]byte("unrelated"))
+	if err := s.Remove([]string{"session_a"}); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := live.Publish("stdout", 17, 0); h != "" {
+		t.Error("a cross-session copy naming the deleted session was published after cleanup")
+	}
+	h, _ := live.Publish("stderr", 9, 0)
+	if p, err := s.Read("session_b", h, Query{Limit: 10}); err != nil || p.Data != "unrelated" {
+		t.Fatalf("unrelated output: %q, %v", p.Data, err)
+	}
+	_ = live.Close()
+	if files := names(t, s); len(files) != 1 {
+		t.Fatalf("%d files after deletion; wanted only the unrelated stream", len(files))
+	}
+}
+
+func TestKeptOutputDirectoryMustNotBeALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating links may require additional privileges")
+	}
+	out := testStore(t, DefaultLimits)
+	h, _ := keep(t, out, "session_a", []byte("outside"), rand.New(rand.NewPCG(1, 0)))
+	s := testStore(t, DefaultLimits)
+	if err := os.Symlink(out.dir, s.dir); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Read("session_a", h, Query{Limit: 20}); err == nil || p.Data != "" {
+		t.Error("read through a linked output directory")
+	}
+	c := s.Capture("session_b")
+	_, _ = c.Writer("stdout").Write([]byte("private"))
+	if h, _ := c.Publish("stdout", 7, 0); h != "" || c.Close() == nil {
+		t.Error("stored a private copy through a linked output directory")
+	}
+	if err := s.Remove([]string{"session_a"}); err == nil {
+		t.Error("deletion followed a linked output directory")
+	}
+	if p, err := out.Read("session_a", h, Query{Limit: 20}); err != nil || p.Data != "outside" || len(names(t, out)) != 1 {
+		t.Fatalf("foreign directory modified: %v", err)
 	}
 }
 

@@ -115,19 +115,16 @@ func fill(f io.ReaderAt, page Page, limit int) (Page, error) {
 	}
 	at := int(before)
 	if raw := buf[at:min(at+limit, len(buf))]; bytes.IndexByte(raw, 0) >= 0 {
+		// The next page may be text. Leave it a whole rune; the NUL itself always fits.
+		raw = buf[at:runeStart(buf, at+len(raw))]
 		page.Binary, page.Data = true, base64.StdEncoding.EncodeToString(raw)
 		page.Next = page.Offset + int64(len(raw))
 		return page, nil
 	}
 	// A page that would begin inside a character begins at its first byte instead: no byte is skipped.
-	for back := 1; back <= int(before); back++ {
-		if _, size := utf8.DecodeRune(buf[at-back:]); size > back {
-			at -= back
-			page.Offset -= int64(back)
-			break
-		}
-	}
-	text := buf[at:]
+	start := runeStart(buf, at)
+	page.Offset -= int64(at - start)
+	text := buf[start:]
 	end := 0
 	// Text that JSON escapes heavily (control bytes) ends the page early: it takes at most twice limit.
 	for cost := 0; end < len(text); {
@@ -144,6 +141,16 @@ func fill(f io.ReaderAt, page Page, limit int) (Page, error) {
 	page.Data = strings.ToValidUTF8(string(text[:end]), string(utf8.RuneError))
 	page.Next = page.Offset + int64(end)
 	return page, nil
+}
+
+// runeStart backs up only when at is strictly inside a valid UTF-8 character.
+func runeStart(buf []byte, at int) int {
+	for back := 1; back <= min(at, utf8.UTFMax-1); back++ {
+		if _, size := utf8.DecodeRune(buf[at-back:]); size > back {
+			return at - back
+		}
+	}
+	return at
 }
 
 // jsonSize is what a character of size bytes takes inside a JSON string.

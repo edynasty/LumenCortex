@@ -70,10 +70,17 @@ type entry struct {
 
 // list returns the copies of one session, or of all when session is "".
 func (s *Store) list(session string) ([]entry, error) {
-	files, err := os.ReadDir(s.dir)
+	dir, err := os.Lstat(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	if !dir.IsDir() {
+		return nil, errors.New("the kept output path is not a directory")
+	}
+	files, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, err
 	}
@@ -117,22 +124,35 @@ func (s *Store) Files(sessions []string) ([]string, error) {
 	return out, err
 }
 
-// Remove deletes every copy of the sessions, and each finished copy of another that names one of them: the
-// mention marks a copy of the deleted content there, as it does in a transcript (session.PurgeStep).
+// Remove deletes every copy of the sessions, and each copy of another that names one of them, as in
+// a transcript (session.PurgeStep). A concurrent command may still be writing the latter. Unlink its
+// part before looking for finished copies: publication is a rename, so it either fails or is seen by
+// the second listing, including when the part disappeared between ReadDir and Info.
 func (s *Store) Remove(sessions []string) error {
-	entries, err := s.list("")
-	for _, e := range entries {
-		drop := slices.Contains(sessions, e.session)
-		if !drop && e.total >= 0 {
-			var readErr error
-			drop, readErr = e.names(sessions)
-			err = errors.Join(err, readErr)
+	for _, parts := range []bool{true, false} {
+		entries, err := s.list("")
+		if err != nil {
+			return err
 		}
-		if drop {
-			err = errors.Join(err, remove(e.path))
+		for _, e := range entries {
+			if (e.total < 0) != parts {
+				continue
+			}
+			if !slices.Contains(sessions, e.session) {
+				drop, err := e.names(sessions)
+				if err != nil {
+					return err
+				}
+				if !drop {
+					continue
+				}
+			}
+			if err := remove(e.path); err != nil {
+				return err
+			}
 		}
 	}
-	return err
+	return nil
 }
 
 // names reports whether the copy holds one of ids.

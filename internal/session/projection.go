@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // MaxProjectionEdges bounds the edges of one session a projection examines. A session with more edges
@@ -245,21 +247,27 @@ func withheldRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]
 // content holds fragment. They may not when there is no such row, when a revocation withdrew it, or while
 // the session has a fence no Start projected.
 func (s *Store) VisibleToolResult(ctx context.Context, sessionID, tool, fragment string) (bool, error) {
-	// The content is a string of the stored row, so the row holds the fragment in its escaped form. That
-	// also tells a member of a JSON result from the same text quoted inside one of its strings.
-	raw, err := json.Marshal(fragment)
-	if err != nil {
-		return false, err
-	}
+	// Match content only, never the caller-chosen tool_call_id or other row metadata.
 	var seq int64
-	err = s.db.QueryRowContext(ctx, `SELECT seq FROM session_messages
-		WHERE session_id = ? AND role = 'tool' AND instr(json, ?) > 0 AND json_extract(json, '$.name') = ? ORDER BY seq LIMIT 1`,
-		sessionID, string(raw[1:len(raw)-1]), tool).Scan(&seq)
+	var content string
+	err := s.db.QueryRowContext(ctx, `SELECT seq, json_extract(json, '$.content') AS body FROM session_messages
+		WHERE session_id = ? AND role = 'tool' AND json_extract(json, '$.name') = ?
+		AND instr(body, ?) > 0 ORDER BY seq LIMIT 1`, sessionID, tool, fragment).Scan(&seq, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if tool == protocol.ToolBash {
+		// Only a middle receipt issues a handle. A quotation or appended hook feedback does not.
+		var receipt struct {
+			Stdout, Stderr struct{ Middle struct{ Handle string } }
+		}
+		if json.NewDecoder(strings.NewReader(content)).Decode(&receipt) != nil ||
+			fragment != `"handle":"`+receipt.Stdout.Middle.Handle+`"` && fragment != `"handle":"`+receipt.Stderr.Middle.Handle+`"` {
+			return false, nil
+		}
 	}
 	p, err := s.Projection(ctx, sessionID)
 	return err == nil && !p.Open && p.Isolated == "" && !slices.Contains(p.Withheld, seq), err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
@@ -48,19 +49,35 @@ func (s *Set) registerOutputTool() {
 }
 
 func (s *Set) readOutput(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	offset, ok := wholeArg(args, "offset", 0)
+	for key := range args {
+		switch key {
+		case "handle", "offset", "limit", "find":
+		default:
+			return protocol.ToolResult{}, errors.New("unexpected read_output argument")
+		}
+	}
+	handle, ok := args["handle"].(string)
+	if !ok {
+		return protocol.ToolResult{}, outputs.ErrUnavailable
+	}
+	offset, ok := wholeArg(args["offset"])
 	if !ok || offset < 0 {
 		return protocol.ToolResult{}, errors.New("offset must be a whole number of bytes, 0 or more")
 	}
-	limit, ok := wholeArg(args, "limit", outputs.DefaultPage)
-	if !ok || limit < 1 || limit > outputs.MaxPage {
-		return protocol.ToolResult{}, fmt.Errorf("limit must be a whole number of bytes from 1 to %d", outputs.MaxPage)
+	q := outputs.Query{Offset: offset, Limit: outputs.DefaultPage}
+	if value, set := args["limit"]; set {
+		limit, ok := wholeArg(value)
+		if !ok || limit < 1 || limit > outputs.MaxPage {
+			return protocol.ToolResult{}, fmt.Errorf("limit must be a whole number of bytes from 1 to %d", outputs.MaxPage)
+		}
+		q.Limit = int(limit)
 	}
-	q := outputs.Query{Offset: offset, Limit: int(limit), Find: stringArg(args, "find")}
-	if len(q.Find) > outputs.MaxFind {
-		return protocol.ToolResult{}, fmt.Errorf("find must be at most %d bytes", outputs.MaxFind)
+	if value, set := args["find"]; set {
+		if q.Find, ok = value.(string); !ok || len(q.Find) > outputs.MaxFind {
+			return protocol.ToolResult{}, fmt.Errorf("find must be a string of at most %d bytes", outputs.MaxFind)
+		}
 	}
-	page, err := s.outputs.Read(ctx, stringArg(args, "handle"), q)
+	page, err := s.outputs.Read(ctx, handle, q)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
@@ -85,11 +102,8 @@ func (s *Set) readOutput(ctx context.Context, args map[string]any, _ func(protoc
 	return protocol.ToolResult{OK: true, Content: string(textJSON(out))}, nil
 }
 
-// wholeArg is an integer argument, or fallback when the call leaves it out.
-func wholeArg(args map[string]any, key string, fallback int64) (int64, bool) {
-	switch n := args[key].(type) {
-	case nil:
-		return fallback, true
+func wholeArg(value any) (int64, bool) {
+	switch n := value.(type) {
 	case float64:
 		return int64(n), n == math.Trunc(n) && math.Abs(n) < 1<<53
 	case int:
@@ -102,6 +116,21 @@ func wholeArg(args map[string]any, key string, fallback int64) (int64, bool) {
 // foregroundView is streamView plus, for a stream that lost its middle, what became of the bytes between
 // head and tail: middle names the range read_output can return, lost the range that was not kept.
 func foregroundView(stream streambuf.Snapshot, kept *outputs.Capture, name string) map[string]any {
+	if kept != nil && stream.Truncated && int64(len(stream.Head)+len(stream.Tail)) < stream.Total {
+		// Move partial characters into the middle before JSON turns their fragments into U+FFFD.
+		for n := 1; n <= min(len(stream.Head), utf8.UTFMax-1); n++ {
+			if !utf8.FullRune(stream.Head[len(stream.Head)-n:]) {
+				stream.Head = stream.Head[:len(stream.Head)-n]
+				break
+			}
+		}
+		for range min(len(stream.Tail), utf8.UTFMax-1) {
+			if utf8.RuneStart(stream.Tail[0]) {
+				break
+			}
+			stream.Tail = stream.Tail[1:]
+		}
+	}
 	view := streamView(string(stream.Head), string(stream.Tail), stream.Total, stream.Truncated)
 	if kept == nil || view["truncated"] != true {
 		return view

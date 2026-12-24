@@ -377,6 +377,60 @@ func TestSessionDeletionRemovesItsKeptOutput(t *testing.T) {
 	}
 }
 
+// The page is another transcript copy even when its stream bytes are binary.
+func TestDeletionErasesBinaryOutputMentions(t *testing.T) {
+	skipWithoutSh(t)
+	e, _ := gitEngine(t)
+	victim, owner := newTestSession(t, e, "delete"), newTestSession(t, e, "keep")
+	p := (&scriptedTools{}).call("binary", "bash", fixed(bashArgs(`printf '%12000s\000%s\n' x `+victim.ID+`; `+bigCommand))).
+		call("page", "read_output", func(req protocol.ProviderRequest) string {
+			handle := stdoutOf(t, lastToolResult(req, "binary")).Middle.Handle
+			return `{"handle":"` + handle + `","offset":12000,"limit":64}`
+		})
+	runTools(t, e, owner.ID, p, AgentOptions{})
+	if got := lastToolResult(p.requests[2], "page"); !strings.Contains(got, `"encoding":"base64"`) {
+		t.Fatalf("not a binary page: %q", got)
+	}
+	if preview, err := e.DeletionPreview(t.Context(), victim.ID); err != nil || preview.Copies != 1 {
+		t.Errorf("preview counted %d copies, want the binary page: %v", preview.Copies, err)
+	}
+	if _, err := e.DeleteSession(t.Context(), victim.ID, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, e, `SELECT count(*) FROM session_messages WHERE session_id=? AND role='tool'
+		AND json_extract(json,'$.tool_call_id')='page' AND json_extract(json,'$.content')=?`, owner.ID, session.RemovedContent); n != 1 {
+		t.Fatal("the base64 page naming the deleted session survived")
+	}
+}
+
+// The bash result names a deleted source on stderr, not in its retained stdout.
+// A different call's metadata cannot stand in for the emptied issuing result.
+func TestEmptiedBashResultCannotBeReissuedByCallID(t *testing.T) {
+	skipWithoutSh(t)
+	engine, _ := gitEngine(t)
+	ctx := context.Background()
+	victim, owner := newTestSession(t, engine, "delete"), newTestSession(t, engine, "keep")
+	var handle string
+	p := (&scriptedTools{}).call("big", "bash", fixed(bashArgs("echo "+victim.ID+" >&2; "+bigCommand)))
+	p.steps = append(p.steps, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		handle = stdoutOf(t, lastToolResult(req, "big")).Middle.Handle
+		return toolCalls(tc(`"handle":"`+handle+`"`, "bash", bashArgs("true")))
+	})
+	runTools(t, engine, owner.ID, p, AgentOptions{})
+	read := func() (outputs.Page, error) {
+		return engine.runOutputs(owner.ID).Read(ctx, handle, outputs.Query{Limit: 64, Find: "needle"})
+	}
+	if page, err := read(); err != nil || !strings.Contains(page.Data, "needle") {
+		t.Fatalf("before deletion: %v", err)
+	}
+	if _, err := engine.DeleteSession(ctx, victim.ID, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := read(); !errors.Is(err, outputs.ErrUnavailable) || page.Data != "" {
+		t.Fatalf("after deletion: page bytes=%d, err=%v", len(page.Data), err)
+	}
+}
+
 // The job sweep, which every Open runs, applies the retention to kept output and removes that of a
 // session whose row is gone.
 func TestSweepRemovesExpiredAndOrphanedKeptOutput(t *testing.T) {

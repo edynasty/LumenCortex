@@ -150,6 +150,27 @@ func TestBashKeepsExactlyWhatItsResultCuts(t *testing.T) {
 	}
 }
 
+func TestBashMiddleOwnsCharactersCutAtBothEnds(t *testing.T) {
+	s, ws, _ := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	// One byte of each three-byte character would be shown inline on the two ends.
+	out := strings.Repeat("a", 8<<10-1) + "界中" + strings.Repeat("b", 24<<10-1)
+	if err := os.WriteFile(filepath.Join(ws, "big"), []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("bash: %v", err)
+	}
+	view := decode(t, res)["stdout"].(map[string]any)
+	h, from, to := span(t, view, "middle")
+	if from != 8<<10-1 || to-from != int64(len("界中")) {
+		t.Fatalf("middle %d..%d splits characters, want 8191..8197", from, to)
+	}
+	if view["head"].(string)+string(readSpan(t, s, h, from, to))+view["tail"].(string) != out {
+		t.Fatal("head, middle and tail did not reproduce valid UTF-8")
+	}
+}
+
 // Past the stream limit the result says which bytes are gone, and read_output stops there.
 func TestBashReportsWhatWasNotKept(t *testing.T) {
 	limits := outputs.Limits{StreamBytes: 40_000, SessionBytes: 1 << 20, SessionFiles: 64, Files: 512}
@@ -282,13 +303,15 @@ func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
 	}
 	handle, _, _ := span(t, decode(t, res)["stdout"].(map[string]any), "middle")
 	for _, bad := range []map[string]any{
+		{}, {"offset": nil}, {"offset": 0, "limit": nil}, {"offset": 0, "find": 1}, {"offset": 0, "find": nil},
+		{"offset": 0, "unexpected": true},
 		{"offset": float64(-1)}, {"offset": 1.5}, {"offset": "0"}, {"offset": float64(40_000)}, {"offset": 1e300},
 		{"offset": float64(0), "limit": float64(0)}, {"offset": float64(0), "limit": float64(outputs.MaxPage + 1)},
 		{"offset": float64(0), "find": strings.Repeat("x", outputs.MaxFind+1)},
 	} {
 		bad["handle"] = handle
 		if res, err := s.Execute(offered, ToolReadOutput, bad, nil); err == nil {
-			t.Errorf("%v: %s", bad, res.Content)
+			t.Errorf("%v: returned %d bytes", bad, len(res.Content))
 		}
 	}
 	found, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(10_000), "find": "cde\n", "limit": float64(40)}, nil)

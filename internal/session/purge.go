@@ -1,11 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -523,14 +525,53 @@ func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string
 	return append(ids, candidates...), nil
 }
 
-// copyFilter selects other sessions' tool results, task results and Core-generated
-// knowledge indexes that name deleted content. A knowledge locator's cited paths
-// can contain private text too. User- and model-authored rows are not rewritten.
-func copyFilter(ids []string) (string, []any) {
+// scanCopies selects other sessions' tool results, task results and Core-generated indexes that
+// name deleted content. User- and model-authored rows are not rewritten. Preview (visit == nil)
+// and purge must agree, including when read_output encoded the bytes of a page as base64.
+func scanCopies(ctx context.Context, conn *sql.Conn, ids []string, after, through int64, visit func(int64, string) error) (int64, error) {
 	in, args := idList(ids)
 	match := strings.TrimSuffix(strings.Repeat("instr(json, ?) > 0 OR ", len(ids)), " OR ")
-	return `session_id NOT IN (` + in + `) AND (role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge','runtime_notice')))
-		AND (` + match + `)`, append(args, args...)
+	rows, err := conn.QueryContext(ctx, `SELECT rowid, json, (`+match+`) AS mentioned FROM session_messages
+		WHERE rowid > ? AND rowid <= ? AND session_id NOT IN (`+in+`)
+		AND (role = 'tool' OR (role = 'user' AND json_extract(json, '$.origin') IN ('task_result','knowledge','runtime_notice')))
+		AND (mentioned OR (instr(json, 'base64') > 0 AND json_extract(json, '$.name') = 'read_output'))`,
+		append(append(slices.Clip(args), after, through), args...)...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var count int64
+	for rows.Next() {
+		var rowid int64
+		var raw string
+		var mentioned bool
+		if err := rows.Scan(&rowid, &raw, &mentioned); err != nil {
+			return 0, err
+		}
+		if !mentioned && !binaryPageMentions(raw, ids) {
+			continue
+		}
+		count++
+		if visit != nil {
+			if err := visit(rowid, raw); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return count, rows.Err()
+}
+
+func binaryPageMentions(raw string, ids []string) bool {
+	var result struct{ Content string }
+	var page struct {
+		Encoding string
+		Data     []byte // encoding/json decodes a base64 string
+	}
+	// Optional hook feedback follows the JSON object.
+	if json.Unmarshal([]byte(raw), &result) != nil || json.NewDecoder(strings.NewReader(result.Content)).Decode(&page) != nil || page.Encoding != "base64" {
+		return false
+	}
+	return slices.ContainsFunc(ids, func(id string) bool { return bytes.Contains(page.Data, []byte(id)) })
 }
 
 // removeCopies rewrites the copies among the transcript rows with rowid in (after, through]: a tool
@@ -538,34 +579,19 @@ func copyFilter(ids []string) (string, []any) {
 // marked withdrawn, so the edge of its delivery still names the row (projection). Rewriting twice
 // writes nothing.
 func removeCopies(ctx context.Context, conn *sql.Conn, ids []string, after, through int64) error {
-	filter, args := copyFilter(ids)
-	rows, err := conn.QueryContext(ctx, `SELECT rowid, json FROM session_messages WHERE rowid > ? AND rowid <= ? AND `+filter,
-		append([]any{after, through}, args...)...)
-	if err != nil {
-		return err
-	}
 	type rewrite struct {
 		rowid int64
 		json  string
 	}
 	var rewrites []rewrite
-	for rows.Next() {
-		var rowid int64
-		var raw string
-		if err := rows.Scan(&rowid, &raw); err != nil {
-			rows.Close()
-			return err
-		}
+	_, err := scanCopies(ctx, conn, ids, after, through, func(rowid int64, raw string) error {
 		next, err := withoutContent(raw)
-		if err != nil {
-			rows.Close()
-			return err
-		}
-		if next != raw {
+		if err == nil && next != raw {
 			rewrites = append(rewrites, rewrite{rowid, next})
 		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	for _, r := range rewrites {
@@ -767,8 +793,7 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 			p.Readers = appendCapped(p.Readers, id)
 		}
 	}
-	filter, fargs := copyFilter(ids)
-	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM session_messages WHERE `+filter, fargs...).Scan(&p.Copies); err != nil {
+	if p.Copies, err = scanCopies(ctx, conn, ids, 0, math.MaxInt64, nil); err != nil {
 		return DeletionPreview{}, err
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM session_checkpoints

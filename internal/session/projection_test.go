@@ -314,6 +314,7 @@ func TestVisibleToolResultFollowsTheProjection(t *testing.T) {
 	first := toolRow("c0", "bash", `{"stdout":{"middle":{"from":1,`+issued+`}}}`)
 	toolRow("c1", "bash", `{"stdout":{"head":"{\"handle\":\"out_1\"}"}}`)
 	toolRow("c2", "mcp__x__echo", `{`+issued+`}`)
+	toolRow("hook", "bash", `{"stdout":{}}`+"\n\n[hook] "+issued)
 	readSource(t, store, "s", "r1", "c3", "x") // holds "SECRET of x"
 	toolRow("c4", "read_thread", "SECRET of x, again")
 	check := func(when string, clean, withdrawn bool) {
