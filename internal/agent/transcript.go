@@ -113,8 +113,10 @@ type runTranscript struct {
 type turnEntry struct {
 	model config.ModelRef
 	echo  protocol.Echo
-	// prefix is the digest of the request the row answered; a prefix-bound echo is sent only behind it.
+	// prefix is the digest of the request the row answered and first the oldest row of its window; a
+	// prefix-bound echo is sent only behind it.
 	prefix prefixDigest
+	first  int64
 }
 
 type prefixDigest [sha256.Size]byte
@@ -139,9 +141,9 @@ func prefixChain(tools []protocol.ToolSpec, messages []protocol.Message) []prefi
 
 // bindEcho records the request the row at seq answered and forgets the echoes that request could not
 // carry: what came before them changed, so no later request can carry them either.
-func (r *run) bindEcho(seq int64, prefix prefixDigest, stale []int64) {
+func (r *run) bindEcho(seq int64, prefix prefixDigest, first int64, stale []int64) {
 	if e, ok := r.turn[seq]; ok {
-		e.prefix = prefix
+		e.prefix, e.first = prefix, first
 		r.turn[seq] = e
 	}
 	if len(stale) == 0 {
@@ -651,7 +653,7 @@ func (r *run) requestEcho(built window.Result, target config.ModelRef) []protoco
 }
 
 // stale names the rows whose echo is bound to a prefix this request no longer has. A bound echo without
-// tokens was already found stale (dropEchoTokens).
+// tokens was left out of the window (projectWithEcho).
 func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, tools []protocol.ToolSpec, target config.ModelRef) (out []protocol.Echo, stale []int64) {
 	if len(r.turn) == 0 || built.FirstSeq < 0 {
 		return nil, nil
@@ -697,29 +699,43 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 	return out, stale
 }
 
-// boundEchoRows names the rows that hold a prefix-bound echo.
-func (r *run) boundEchoRows() (seqs []int64) {
-	for seq, t := range r.turn {
-		if t.echo.PrefixBound() {
-			seqs = append(seqs, seq)
-		}
+// boundEcho reports whether the row at seq holds a prefix-bound echo, and the first row of the window that
+// request had.
+func (r *run) boundEcho(seq int64) (first int64, ok bool) {
+	if r == nil {
+		return 0, false
 	}
-	return seqs
+	t := r.turn[seq]
+	return t.first, t.echo.PrefixBound()
 }
 
-// dropEchoTokens returns transcript without the echo tokens of the rows at seqs, nil when they have none.
-func dropEchoTokens(transcript []window.Entry, seqs []int64) []window.Entry {
-	var out []window.Entry
-	for i, e := range transcript {
-		if e.EchoTokens == 0 || !slices.Contains(seqs, e.Seq) {
+// boundEchoStarts lists the first rows of the windows the prefix-bound echoes counted in transcript belong
+// to, that of the newest echo first.
+func (r *run) boundEchoStarts(transcript []window.Entry) (starts []int64) {
+	for i := len(transcript) - 1; i >= 0; i-- {
+		if transcript[i].EchoTokens == 0 {
 			continue
 		}
-		if out == nil {
-			out = slices.Clone(transcript)
+		if first, ok := r.boundEcho(transcript[i].Seq); ok && !slices.Contains(starts, first) {
+			starts = append(starts, first)
+		}
+	}
+	return starts
+}
+
+// clearEcho returns transcript without the echo tokens of the rows drop names, itself when there are none.
+func clearEcho(transcript []window.Entry, drop func(seq int64) bool) (out []window.Entry, cleared bool) {
+	out = transcript
+	for i, e := range transcript {
+		if e.EchoTokens == 0 || !drop(e.Seq) {
+			continue
+		}
+		if !cleared {
+			out, cleared = slices.Clone(transcript), true
 		}
 		out[i].EchoTokens = 0
 	}
-	return out
+	return out, cleared
 }
 
 // endsEcho reports whether m ends a turn and with it the life of the reasoning echo in run memory: a

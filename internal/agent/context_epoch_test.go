@@ -2,7 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math/rand"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +122,183 @@ func TestStaleEchoTakesNoRoom(t *testing.T) {
 	kept, _ := project(protocol.NewEcho("k", []byte("E"), 500))
 	if kept.Window.Tokens != none.Window.Tokens+500 || kept.Echo == nil {
 		t.Fatalf("a sent echo is not counted: %d", kept.Window.Tokens)
+	}
+}
+
+// A stale echo takes no room in a row the window did not reach either: the row a repair needs stays, and
+// nothing relaxes its floor. An echo the provider may demand still counts.
+func TestStaleEchoBeyondTheWindowTakesNoRoom(t *testing.T) {
+	cand, m := epochModel(16000)
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	oldTools := prefixChain([]protocol.ToolSpec{{Name: "list_dir"}}, nil)[0]
+	project := func(echo protocol.Echo, relax bool) (candidateProjection, *run, error) {
+		r := &run{}
+		r.appendRow(0, protocol.Message{Role: "user", Content: "goal"})
+		r.appendAssistant(1, protocol.Message{Role: "assistant", Content: "done"}, epochRef, echo)
+		r.bindEcho(1, oldTools, 0, nil)
+		r.appendRow(2, protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "a job is still running"})
+		r.transcriptCap = map[config.ModelRef]int{epochRef: 256}
+		repair := deriveRepairContext(r.transcript, nil)
+		if !repair.Active {
+			t.Fatal("no active repair")
+		}
+		repair.MinRequiredSeq = 0
+		proj, _, err := projectCandidateForSend(r, cand, m, Options{}, canonical, r.transcript, repair, 0, -1, relax)
+		return proj, r, err
+	}
+	for _, relax := range []bool{false, true} {
+		proj, r, err := project(protocol.NewEcho("k", []byte("E"), 500).BoundToPrefix(), relax)
+		if err != nil || proj.FloorRelaxed || proj.Window.FirstSeq != 0 || proj.Window.LastSeq != 2 || proj.Echo != nil {
+			t.Errorf("relax=%v: window %d..%d relaxed=%v echo=%v err=%v", relax, proj.Window.FirstSeq, proj.Window.LastSeq, proj.FloorRelaxed, proj.Echo, err)
+		}
+		if r.transcript[1].EchoTokens != 500 || r.turn[1].echo.IsZero() {
+			t.Error("a projection changed the run")
+		}
+	}
+	if _, _, err := project(protocol.NewEcho("k", []byte("E"), 500), false); !errors.Is(err, window.ErrOverflow) {
+		t.Errorf("an echo of no prefix was dropped: %v", err)
+	}
+}
+
+// Whatever the sizes, echoes and floor: a request fits when its rows alone fit, sends a prefix-bound echo
+// only behind the prefix of that echo, counts exactly what it sends, and never drops another echo.
+func TestBoundEchoNeverDecidesWhatFits(t *testing.T) {
+	cand, m := epochModel(8000)
+	canonical := canonicalStepInput{SystemPrompt: "s", State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	sent, slid, saved := 0, 0, 0
+	for seed := int64(1); seed <= 400; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		r := &run{}
+		r.appendRow(0, protocol.Message{Role: "user", Content: "goal"})
+		seq := int64(1)
+		for range 1 + rng.Intn(8) {
+			before, _, err := projectCandidate(r, cand, m, Options{}, canonical, r.transcript, repairContext{MinRequiredSeq: -1}, -1)
+			if err != nil {
+				break // an echo of no prefix may outgrow the window
+			}
+			chain := prefixChain(before.Tools, before.Window.Messages)
+			echo := protocol.NewEcho("k", []byte("E"), 1+rng.Intn(3000))
+			if rng.Intn(8) > 0 {
+				echo = echo.BoundToPrefix()
+			}
+			id := fmt.Sprint("c", seq)
+			r.appendAssistant(seq, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "bash", `{}`)}}, epochRef, echo)
+			r.bindEcho(seq, chain[len(chain)-1], before.Window.FirstSeq, before.StaleEcho)
+			r.appendRow(seq+1, protocol.Message{Role: "tool", ToolCallID: id, Name: "bash", Content: strings.Repeat("word ", rng.Intn(1200))})
+			seq += 2
+		}
+		state := canonical
+		if rng.Intn(4) == 0 {
+			state.State.Content = "Goal: another" // every echo is stale
+		}
+		floor := int64(rng.Intn(int(seq)))
+		bare := slices.Clone(r.transcript)
+		for i := range bare {
+			if r.turn[bare[i].Seq].echo.PrefixBound() {
+				bare[i].EchoTokens = 0
+			}
+		}
+		kept := slices.Clone(r.transcript)
+		want, _, wantErr := projectRows(r, cand, m, Options{}, state, bare, repairContext{MinRequiredSeq: -1}, floor)
+		got, _, err := projectCandidate(r, cand, m, Options{}, state, r.transcript, repairContext{MinRequiredSeq: -1}, floor)
+		if (err == nil) != (wantErr == nil) {
+			t.Fatalf("seed %d: err=%v, rows alone %v", seed, err, wantErr)
+		}
+		if !reflect.DeepEqual(kept, r.transcript) {
+			t.Fatalf("seed %d: a projection changed the run", seed)
+		}
+		if err != nil {
+			continue
+		}
+		chain := prefixChain(got.Tools, got.Window.Messages)
+		tokens, bound := got.Fixed, 0
+		offset := len(got.Window.Messages) - int(got.Window.LastSeq-got.Window.FirstSeq) - 1
+		for i, msg := range got.Window.Messages[offset:] {
+			tokens += window.Estimate(msg)
+			held := r.turn[got.Window.FirstSeq+int64(i)]
+			var echo protocol.Echo
+			if got.Echo != nil {
+				echo = got.Echo[offset+i]
+			}
+			tokens += echo.Tokens()
+			switch {
+			case echo.PrefixBound() && chain[offset+i] != held.prefix:
+				t.Fatalf("seed %d: echo %d follows another prefix", seed, i)
+			case !held.echo.IsZero() && !held.echo.PrefixBound() && echo.IsZero():
+				t.Fatalf("seed %d: an echo of no prefix was dropped", seed)
+			case echo.PrefixBound():
+				bound++
+			}
+		}
+		if tokens != got.Window.Tokens || tokens > got.UsableInput {
+			t.Fatalf("seed %d: sent %d tokens, counted %d of %d", seed, tokens, got.Window.Tokens, got.UsableInput)
+		}
+		if bound == 0 && got.Window.FirstSeq != want.Window.FirstSeq {
+			t.Fatalf("seed %d: first row %d, rows alone reach %d", seed, got.Window.FirstSeq, want.Window.FirstSeq)
+		}
+		if bound > 0 {
+			sent++
+		}
+		if got.Window.FirstSeq > 0 {
+			slid++
+		}
+		if bound == 0 && len(got.StaleEcho) > 0 {
+			saved++
+		}
+	}
+	if sent < 50 || slid < 20 || saved < 20 {
+		t.Fatalf("the cases cover too little: sent=%d slid=%d saved=%d", sent, slid, saved)
+	}
+}
+
+// The block a run started with may outgrow the current one (its long notes are gone). When it leaves no
+// room for the newest step, the current block is tried before the request overflows.
+func TestCurrentBlockIsTriedOnOverflow(t *testing.T) {
+	base := "Goal: g\n" + strings.Repeat("a long note about the host ", 200)
+	current := taskstate.RenderedBlock{Text: "Goal: g", ItemRefs: []string{"ts:brief"}}
+	transcript := []window.Entry{
+		{Seq: 0, Msg: protocol.Message{Role: "user", Content: "goal"}},
+		{Seq: 1, Msg: session.ContextDelta(base, current.Text, 1)},
+		{Seq: 2, Msg: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("c1", "read_file", `{}`)}}},
+		{Seq: 3, Msg: protocol.Message{Role: "tool", ToolCallID: "c1", Name: "read_file", Content: strings.Repeat("line of the file ", 400)}},
+	}
+	canonical := canonicalStepInput{SystemPrompt: strings.Repeat("rule ", 1500), State: protocol.Message{Role: "user", Content: base}, epochSeq: 2, current: current}
+	cand, m := epochModel(8000)
+	repair := repairContext{MinRequiredSeq: -1}
+	if _, _, err := projectWithEcho(nil, cand, m, Options{}, canonical, transcript, repair, -1); !errors.Is(err, window.ErrOverflow) {
+		t.Fatalf("the original block fits: %v", err)
+	}
+	for _, floor := range []int64{-1, 0} {
+		proj, _, err := projectCandidate(nil, cand, m, Options{}, canonical, transcript, repair, floor)
+		if err != nil {
+			t.Fatalf("floor %d: %v", floor, err)
+		}
+		if proj.Window.Messages[len(proj.System)].Content != current.Text || proj.Window.FirstSeq != 0 || proj.Window.LastSeq != 3 ||
+			slices.ContainsFunc(proj.Window.Messages, session.IsContextDelta) || !slices.Equal(proj.StateRefs, current.ItemRefs) {
+			t.Fatalf("floor %d: window %d..%d refs=%v", floor, proj.Window.FirstSeq, proj.Window.LastSeq, proj.StateRefs)
+		}
+	}
+	// A broken transcript is no lack of room.
+	if _, _, err := projectCandidate(nil, cand, m, Options{}, canonical, transcript[:3], repair, -1); !errors.Is(err, window.ErrUnpaired) || errors.Is(err, window.ErrOverflow) {
+		t.Fatalf("an unpaired call: %v", err)
+	}
+
+	// The static filter keeps a model only the current block fits, and drops one that neither does.
+	l := &Loop{Models: map[config.ModelRef]Model{epochRef: m}, Health: NewHealth(nil)}
+	static := func(c canonicalStepInput) int {
+		cands, d := l.candidatesByStaticPrefix(Options{Session: epochRef}, c)
+		if err := ReplayDecision(d); err != nil {
+			t.Fatal(err)
+		}
+		return len(cands)
+	}
+	canonical.State.Content = "Goal: g\n" + strings.Repeat("a long note about the host ", 900)
+	if n := static(canonical); n != 1 {
+		t.Errorf("the filter kept %d models, want 1", n)
+	}
+	canonical.current.Text = canonical.State.Content
+	if n := static(canonical); n != 0 {
+		t.Errorf("the filter kept %d models, want 0", n)
 	}
 }
 

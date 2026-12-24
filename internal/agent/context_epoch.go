@@ -140,8 +140,14 @@ func combinedEpochRefs(base, now []string) []string {
 	return out
 }
 
-// epochFallback is the input of a request whose window lost the rows its state needs: the current block,
-// as the baseline alone is not a faithful projection. Its transcript must be retired (retireDeltas).
+// keepsEpoch reports whether w holds every row the state needs beside it.
+func (c canonicalStepInput) keepsEpoch(w window.Result) bool {
+	return c.epochSeq == 0 || w.FirstSeq <= c.epochSeq-1 && c.epochSeq-1 <= w.LastSeq
+}
+
+// epochFallback is the input of a request that cannot hold the state together with the rows it needs: the
+// current block, as the baseline alone is not a faithful projection. Its transcript must be retired
+// (retireDeltas).
 func epochFallback(c canonicalStepInput) canonicalStepInput {
 	c.State = protocol.Message{Role: "user", Content: c.current.Text}
 	c.StateRefs = c.current.ItemRefs

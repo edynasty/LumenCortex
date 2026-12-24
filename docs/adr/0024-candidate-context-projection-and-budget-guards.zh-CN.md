@@ -48,7 +48,8 @@ LumenCortex 采纳 **方案 F2**——基于当步标量预算的无状态二元
 - **7 步单向无环 `projectCandidate`：**（1）新切片构造 `Full` 与 `Compact` 两套静态前缀（零原地污染）；（2）计算 `fullFixed`、`compactFixed`、`outBudget`、`guard`、`poolBeforeSlack`、`requiredRepairTokens`、`requiredTranscript`；（3）计算 `baseSlackFull/Compact`；（4）计算 `effSlackFull/Compact`；（5）叠加 `r.transcriptCap[cand.Ref]` 得出 `marginFull/Compact` 与 `usableFull/Compact`；（6）无状态执行 `WindowPrefixDecision`；（7）对选定模式唯一调用一次 `window.Build`，执行 `built.FirstSeq <= minRequiredSeq` 下界硬守卫，并生成 `r.requestEcho(built, cand.Ref)`。
 - **受约束紧凑呈现：** `<globalDir>/AGENTS.md` 零二次截断且严守 `toolset/path.go` 沙箱；受信项目指令 `> 12 KiB` 生成「首 `6 KiB` + CommonMark 围栏感知 1-based 标题/200 行大纲 + 尾 `2 KiB` + `read_file(..., anchors=true)` 指引」。预算触发 `ModeCompact` 下，`builtin/task/delegation` 与非只读外部工具 100% 保留原文，完整保留 `(MCP server: <id>)`，只读 `mcp:*/lsp` 默认保留全部代码围栏，仅满足四项正证条件时替换纯示例围栏为 `[example omitted]`。显式 `ProfileCompact`（`REV-F06`）强制保留 `read_file`、`write_file`、`replace_in_file`、`edit_lines`、`bash`、`eval` 六类内置工具防呆与分页前提。
 - **结束轮次的来源（规范性；2026-12-23，取代接收边界来源）：** `endsEcho`（`internal/agent/transcript.go`）是对“哪些 `user` 行结束一个轮次”的唯一归类：用户消息、`steer`、`resume`、`turn` 与各 `imported*` origin。其余 `user` 行都由运行时写在它所打断的轮次内部，MUST NOT 清空运行内存中的 `Echo`。新 origin MUST 在引入它的同一变更中于此归类。轮次规则读取同一归类：`NeedsTurnBoundary` 会越过内部行（`TurnRow.internal`）继续判断，因此在内部行之后切换到另一模型时仍会追加 `OriginTurn`。该字段出现之前记录的决策不含内部行，重放结果不变。
-- **绑定前缀的 `Echo`（2026-12-23）：** 当 Provider 会拿 `Echo` 与其前文做校验时（不带思考预算的签名思考块），适配器将其标记为 `BoundToPrefix`。运行保存产生它的那次请求的工具与消息摘要，只在前缀相同时发送；前缀变化后，或它使最新一组消息放不进窗口时即丢弃。被丢弃的 `Echo` 不占窗口与预算。
+- **绑定前缀的 `Echo`（2026-12-23）：** 当 Provider 会拿 `Echo` 与其前文做校验时（不带思考预算的签名思考块），适配器将其标记为 `BoundToPrefix`。运行保存产生它的那次请求的工具与消息摘要，只在前缀相同时发送；前缀变化后，或它使最新一组消息放不进窗口时即丢弃。不发送的 `Echo` 不占容量，窗口尚未触及的消息组也不例外：它不决定哪些行放得下，不会挤掉必需行，也不会触发修复下界松弛。投影不改动运行状态；失效的 `Echo` 在请求得到回复后才清除。
+- **Task State 的两种表示（2026-12-24）：** “原块加更新行”与“当前块加停用的更新行”是同一候选的两种投影。前者溢出时，先按相同预算与下界试算后者，再考虑松弛或切换模型。静态预筛只在两种块都放不下时才淘汰模型。工具调用未配对等其他错误不会这样重试。
 
 ## 6. Context Budget 与 JSON 序列化膨胀守卫
 

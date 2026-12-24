@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -463,9 +464,69 @@ func projectCandidateForSend(
 	return finalizeRelaxed(r3Proj, r3PrefixDec, floorR3, true)
 }
 
-// projectCandidate executes the 7-step stateless acyclic projection for one candidate model without
-// mutating canonical inputs (ADR-0024 §4.3).
+// projectCandidate projects one step for one candidate model without changing the run or canonical
+// (ADR-0024 §4.3). It fails with ErrOverflow only when neither expression of the Task State fits: the
+// block the run started with beside the rows that amend it, which keeps the sent prefix, or else the
+// current block alone.
 func projectCandidate(
+	r *run,
+	cand Candidate,
+	m Model,
+	opts Options,
+	canonical canonicalStepInput,
+	transcript []window.Entry,
+	repair repairContext,
+	minRequiredSeq int64,
+) (candidateProjection, Decision, error) {
+	transcript = r.echoTokensFor(transcript, cand.Ref)
+	proj, prefixDec, err := projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
+	if canonical.epochSeq == 0 || err == nil && canonical.keepsEpoch(proj.Window) || err != nil && !errors.Is(err, window.ErrOverflow) {
+		return proj, prefixDec, err
+	}
+	return projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
+}
+
+// projectWithEcho projects transcript with the prefix-bound echoes the request can carry: those whose own
+// request had the same prefix, so a window that starts where that one did. The provider takes a request
+// without them, so they count toward that window only and never decide which rows another one holds.
+func projectWithEcho(
+	r *run,
+	cand Candidate,
+	m Model,
+	opts Options,
+	canonical canonicalStepInput,
+	transcript []window.Entry,
+	repair repairContext,
+	minRequiredSeq int64,
+) (candidateProjection, Decision, error) {
+	for _, first := range r.boundEchoStarts(transcript) {
+		kept, _ := clearEcho(transcript, func(seq int64) bool {
+			start, bound := r.boundEcho(seq)
+			return bound && start != first
+		})
+		// Each pass clears the echo of at least one row, so this ends.
+		for {
+			proj, prefixDec, err := projectRows(r, cand, m, opts, canonical, kept, repair, minRequiredSeq)
+			if err != nil || proj.Window.FirstSeq != first || !canonical.keepsEpoch(proj.Window) {
+				break
+			}
+			rest, cleared := clearEcho(kept, func(seq int64) bool { return slices.Contains(proj.StaleEcho, seq) })
+			if !cleared {
+				return proj, prefixDec, nil
+			}
+			kept = rest
+		}
+	}
+	bare, _ := clearEcho(transcript, func(seq int64) bool {
+		_, bound := r.boundEcho(seq)
+		return bound
+	})
+	return projectRows(r, cand, m, opts, canonical, bare, repair, minRequiredSeq)
+}
+
+// projectRows executes the 7-step stateless acyclic projection (ADR-0024 §4.3) of transcript, whose
+// entries count the echo the window is to carry with them.
+func projectRows(
 	r *run,
 	cand Candidate,
 	m Model,
@@ -519,7 +580,6 @@ func projectCandidate(
 
 	poolBeforeSlack := cand.Context - outBudget - guard
 
-	transcript = r.echoTokensFor(transcript, cand.Ref)
 	txGroups, err := window.Groups(transcript)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
@@ -605,25 +665,12 @@ func projectCandidate(
 	}
 	built, err := window.Build(candIn, candBudget)
 	if err != nil {
-		// The provider takes the request without a prefix-bound echo, so none keeps the newest group out.
-		if r != nil && errors.Is(err, window.ErrOverflow) {
-			if cleared := dropEchoTokens(transcript, r.boundEchoRows()); cleared != nil {
-				return projectCandidate(r, cand, m, opts, canonical, cleared, repair, minRequiredSeq)
-			}
-		}
 		return candidateProjection{}, Decision{}, err
 	}
 	var echo []protocol.Echo
 	var staleEcho []int64
 	if r != nil {
 		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref)
-		// An echo that is not sent takes no room. Each pass drops at least one, so this ends.
-		if cleared := dropEchoTokens(transcript, staleEcho); cleared != nil {
-			return projectCandidate(r, cand, m, opts, canonical, cleared, repair, minRequiredSeq)
-		}
-	}
-	if canonical.epochSeq > 0 && (built.FirstSeq > canonical.epochSeq-1 || built.LastSeq < canonical.epochSeq-1) {
-		return projectCandidate(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
 	}
 	if minRequiredSeq >= 0 && (built.FirstSeq < 0 || built.FirstSeq > minRequiredSeq) {
 		return candidateProjection{}, Decision{}, fmt.Errorf(
@@ -658,7 +705,8 @@ func projectCandidate(
 }
 
 // candidatesByStaticPrefix computes the step's ordered candidate list using each candidate's static
-// minimal ModeCompact prefix and GuardTokens, leaving dynamic window checks to projectCandidate.
+// minimal ModeCompact prefix and GuardTokens, leaving dynamic window checks to projectCandidate. The
+// prefix is that of the smaller block projectCandidate may send.
 func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInput) ([]Candidate, Decision) {
 	refs := append([]config.ModelRef{opts.Session}, opts.Failover...)
 	models := map[config.ModelRef]Candidate{}
@@ -666,6 +714,12 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 	guards := map[config.ModelRef]int{}
 	compactLayers := projectLayers(canonical.Layers, ModeCompact)
 	compactSystem := buildSystemMessages(canonical.SystemPrompt, compactLayers, canonical.Instructions)
+	state := canonical.State
+	if canonical.epochSeq > 0 {
+		if current := epochFallback(canonical).State; window.Estimate(current) < window.Estimate(state) {
+			state = current
+		}
+	}
 	for _, ref := range refs {
 		m, ok := l.Models[ref]
 		if !ok {
@@ -676,11 +730,11 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 		guard := GuardTokens(m.Context, m.ProviderPkg, len(canonical.IncludedTools))
 		outBudget := OutputBudget(opts.MaxTokens, cand)
 		toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
-		compactPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, canonical.State, canonical.IncludedTools, toolPref)
+		compactPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, state, canonical.IncludedTools, toolPref)
 		compactTools := presentStepTools(canonical.IncludedTools, compactPref, ModeCompact)
 		compactFixed[ref] = window.Fixed(window.Input{
 			System:     compactSystem,
-			State:      canonical.State,
+			State:      state,
 			ToolTokens: window.Estimate(compactTools),
 		})
 		guards[ref] = guard

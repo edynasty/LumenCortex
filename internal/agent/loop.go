@@ -428,7 +428,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
-		r.bindEcho(seq, answered.Prefix, answered.StaleEcho)
+		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
 			return l.exit(ctx, state, usage, debugFailureExit(err))
 		}
