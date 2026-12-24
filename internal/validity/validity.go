@@ -252,10 +252,10 @@ type Facts struct {
 const maxIDBytes = 160
 
 // ID is a node id: a kind prefix and its owner's id. A model may choose a unit id of any length, so a
-// long one is cut and keeps its digest.
+// long one is cut and keeps its digest. Reserve the digest namespace even for short user input.
 func ID(kind, id string) string {
 	out := kind + ":" + id
-	if len(out) <= maxIDBytes {
+	if len(out) <= maxIDBytes && (len(id) == 0 || id[0] != '~') {
 		return out
 	}
 	sum := sha256.Sum256([]byte(id))

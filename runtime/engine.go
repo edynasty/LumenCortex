@@ -1020,6 +1020,11 @@ func (e *Engine) ObserveRun(ctx context.Context, sup *RunSupervisor, sessionID s
 	if testHookAfterObserveRead != nil {
 		testHookAfterObserveRead()
 	}
+	return e.observeIdentity(ctx, sup, sessionID, id)
+}
+
+// observeIdentity classifies a durable row, whether read by itself or from RunningSessions.
+func (e *Engine) observeIdentity(ctx context.Context, sup *RunSupervisor, sessionID string, id RunIdentity) (ObservedRunInfo, error) {
 	for {
 		obs := ObservedRunInfo{
 			SessionID: sessionID,
@@ -1027,21 +1032,25 @@ func (e *Engine) ObserveRun(ctx context.Context, sup *RunSupervisor, sessionID s
 			Epoch:     id.Epoch,
 			Status:    id.Status,
 		}
-		if sup != nil {
-			if active, ok := sup.ActiveRun(sessionID); ok && active.RunID != "" && active.RunID == id.RunID {
-				started := active.StartedAt
-				obs.ActiveHere = true
-				obs.Owner = "local"
-				obs.CancelRequested = active.CancelRequested
-				obs.StartedAt = &started
+		if sup != nil && id.RunID != "" {
+			sup.mu.RLock()
+			run := sup.runs[sessionID]
+			if run != nil && (run.runID == id.RunID || run.admissionID == id.RunID) {
+				started := run.startedAt
+				obs.ActiveHere, obs.Owner = true, "local"
+				obs.CancelRequested, obs.StartedAt = run.cancelRequested, &started
+			}
+			sup.mu.RUnlock()
+			if obs.ActiveHere {
 				return obs, nil
 			}
 		}
 		if id.Status != "running" {
 			return obs, nil
 		}
-		// A run leaves sup only after it stored its end, so one that ended since the row was read shows in
-		// a second read. Only a row that still says "running" belongs to someone else or to nobody.
+		// Bracket the lock observation with the same durable identity. A successor may have
+		// taken the lock since the first read, or the observed run may already have ended.
+		held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
 		now, err := e.RunIdentity(ctx, sessionID)
 		if err != nil {
 			return ObservedRunInfo{}, err
@@ -1050,7 +1059,6 @@ func (e *Engine) ObserveRun(ctx context.Context, sup *RunSupervisor, sessionID s
 			id = now
 			continue
 		}
-		held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
 		if lockErr == nil && held {
 			obs.Owner = "foreign"
 		} else {
@@ -1087,16 +1095,17 @@ func (e *Engine) ObservedActiveRuns(ctx context.Context, sup *RunSupervisor, lim
 			if id.RunID != r.RunID {
 				continue // it released the lock to a newer run, which the durable rows below name
 			}
-			seen[r.SessionID] = true
-			out = append(out, ObservedRunInfo{
-				SessionID:       r.SessionID,
-				RunID:           r.RunID,
-				Epoch:           r.Epoch,
-				Status:          id.Status,
-				ActiveHere:      true,
-				Owner:           "local",
-				CancelRequested: r.CancelRequested,
-			})
+			obs, err := e.observeIdentity(ctx, sup, r.SessionID, id)
+			if errors.Is(err, session.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			if obs.ActiveHere {
+				seen[r.SessionID] = true
+				out = append(out, obs)
+			}
 		}
 	}
 
@@ -1120,18 +1129,16 @@ func (e *Engine) ObservedActiveRuns(ctx context.Context, sup *RunSupervisor, lim
 			truncated = true
 			break
 		}
-		owner := "unknown"
-		if held, lockErr := runlock.ExclusiveHeld(e.runDir(), r.ID); lockErr == nil && held {
-			owner = "foreign"
+		obs, err := e.observeIdentity(ctx, sup, r.ID, RunIdentity{RunID: r.CurrentRunID, Epoch: r.RunEpoch, Status: "running"})
+		if errors.Is(err, session.ErrNotFound) {
+			continue
 		}
-		out = append(out, ObservedRunInfo{
-			SessionID:  r.ID,
-			RunID:      r.CurrentRunID,
-			Epoch:      r.RunEpoch,
-			Status:     "running",
-			ActiveHere: false,
-			Owner:      owner,
-		})
+		if err != nil {
+			return nil, false, err
+		}
+		if obs.ActiveHere || obs.Status == "running" {
+			out = append(out, obs)
+		}
 	}
 	return out, truncated, nil
 }
@@ -1205,7 +1212,6 @@ func (s *SessionHandle) RunShell(ctx context.Context, command string) (ShellResu
 	if command == "" {
 		return ShellResult{}, errors.New("shell command is required")
 	}
-	s.engine.events.publish("tool.start", s.ID, map[string]any{"name": "shell", "command": command})
 	workspace, lease, err := s.engine.leaseWorkspace(ctx, s.ID)
 	if err != nil {
 		return ShellResult{}, err
@@ -1215,6 +1221,7 @@ func (s *SessionHandle) RunShell(ctx context.Context, command string) (ShellResu
 	if workspace != s.engine.workspace {
 		runner = shell.New(workspace)
 	}
+	s.engine.events.publish("tool.start", s.ID, map[string]any{"name": "shell", "command": command})
 	result, err := runner.Run(ctx, command, func(chunk shell.StreamEvent) {
 		s.engine.events.publish("tool.output", s.ID, map[string]any{
 			"name": "shell", "stream": chunk.Stream, "chunk": string(chunk.Chunk),

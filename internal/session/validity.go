@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 )
 
 // The reads of the validity index (internal/validity). Each reads rows of one session through an index
@@ -29,6 +30,27 @@ func (s *Store) FenceCursor(ctx context.Context) (int64, error) {
 // or a fence on the source itself.
 func (s *Store) SourceFenced(ctx context.Context, kind, ref string) (bool, error) {
 	return sourceFenced(ctx, s.db, kind, ref)
+}
+
+// FencedUnitNames finds withdrawn sources of work unit names, including versions before a later
+// model update. Each update derives its own text from a new request but keeps the original id.
+func (s *Store) FencedUnitNames(ctx context.Context, sessionID string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.target_ref FROM derived_origins d
+		JOIN source_fences f ON f.scope_kind = 'source' AND f.scope_ref = d.source_kind || ':' || d.source_ref
+		WHERE d.session_id = ? AND d.kind = 'message' AND d.target_ref GLOB 'ts:unit:*@sha256:*'`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make(map[string]bool)
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		ids[ref[len("ts:unit:"):strings.LastIndex(ref, "@sha256:")]] = true
+	}
+	return ids, rows.Err()
 }
 
 // NewestDecidedEvalResult is DecidingEvalResult at any fingerprint and approval: the newest result of
@@ -82,13 +104,26 @@ const EffectsPending = 1<<63 - 1
 func (s *Store) UnknownEffectAt(ctx context.Context, sessionID string) (int64, error) {
 	var pending bool
 	var at sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(pending), 0), CAST(ROUND(MAX(unixepoch(at, 'subsec')) * 1000) AS INTEGER) FROM (
+	// Hosts run shells and cells without an agent execution row. Count starts minus finishes
+	// backwards: an unmatched finish at the retention boundary cannot cancel a later start.
+	err := s.db.QueryRowContext(ctx, `WITH host_work AS (
+		SELECT json_extract(event_json, '$.at') AS at,
+			SUM(CASE WHEN type IN ('tool.start', 'eval.execution_started') THEN 1 ELSE -1 END)
+			OVER (PARTITION BY type LIKE 'eval.%', json_extract(event_json, '$.data.sessionId'),
+				json_extract(event_json, '$.data.cellId') ORDER BY cursor DESC) > 0 AS pending
+		FROM runtime_events WHERE session_id = ?1 AND (
+			(type IN ('tool.start', 'tool.end') AND json_extract(event_json, '$.data.name') = 'shell') OR
+			type IN ('eval.execution_started', 'eval.execution_completed', 'eval.execution_failed',
+				'eval.execution_cancelled', 'eval.timeout', 'eval.worker_crashed')))
+		SELECT COALESCE(MAX(pending), 0), CAST(ROUND(MAX(unixepoch(at, 'subsec')) * 1000) AS INTEGER) FROM (
 			SELECT outcome = 'admitted' AS pending, updated_at AS at FROM derived_origins
 				WHERE session_id = ?1 AND kind = 'execution' AND NOT (outcome IN ('completed', 'failed') AND COALESCE(coverage, '') = 'complete'
 					AND COALESCE(post_ref, '') GLOB 'files:*' AND post_ref NOT GLOB '*;cm=unknown')
 			UNION ALL SELECT state IN ('queued', 'running'), COALESCE(finished_at, created_at) FROM jobs WHERE session_id = ?1
+			UNION ALL SELECT pending, at FROM host_work
 			UNION ALL SELECT 0, json_extract(event_json, '$.at') FROM runtime_events
-				WHERE session_id = ?1 AND type = 'tool.end' AND json_extract(event_json, '$.data.name') = 'eval'
+				WHERE session_id = ?1 AND (type = 'job.state' OR (type = 'tool.end'
+					AND json_extract(event_json, '$.data.name') = 'eval' AND json_extract(event_json, '$.data.denied') IS NOT 1))
 			UNION ALL SELECT 0, (SELECT json_extract(event_json, '$.at') FROM runtime_events WHERE session_id = ?1 ORDER BY cursor LIMIT 1)
 				FROM runtime_event_retention WHERE session_id = ?1 AND pruned_through > 0)`, sessionID).Scan(&pending, &at)
 	if err != nil {

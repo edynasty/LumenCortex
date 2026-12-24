@@ -31,6 +31,47 @@ func teardownRun(t *testing.T, e *Engine, s *RunSupervisor, opts AgentOptions) (
 	return id, runID
 }
 
+// The child Start has committed before AfterSubagentStart runs, but has not handed off to its
+// goroutine. The lock belongs to this supervisor, not to a foreign process.
+func TestObservedRunsDuringChildHandoff(t *testing.T) {
+	root := t.TempDir()
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	peer, ps := openTaskEngine(t, root)
+	defer peer.Close()
+	defer ps.Close()
+	type observation struct {
+		local, foreign ObservedRunInfo
+		rows           []ObservedRunInfo
+		err            error
+	}
+	seen := make(chan observation, 1)
+	if err := e.RegisterLifecycleHook(&platformHook{id: "observe-admission", events: []LifecycleEvent{LifecycleAfterSubagentStart},
+		fn: func(ctx context.Context, r LifecycleRequest) (LifecycleResult, error) {
+			id := r.Detail["childSessionId"].(string)
+			local, err := e.ObserveRun(ctx, s, id)
+			foreign, peerErr := peer.ObserveRun(ctx, ps, id)
+			rows, _, listErr := e.ObservedActiveRuns(ctx, s, 2)
+			seen <- observation{local, foreign, rows, errors.Join(err, peerErr, listErr)}
+			return LifecycleResult{Decision: HookContinue}, nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	id, runID := teardownRun(t, e, s, AgentOptions{})
+	select {
+	case got := <-seen:
+		if got.err != nil || got.local.SessionID != id || got.local.Status != "running" || got.local.RunID != runID ||
+			!got.local.ActiveHere || got.local.Owner != "local" || got.foreign.ActiveHere || got.foreign.Owner != "foreign" ||
+			got.foreign.RunID != runID || len(got.rows) != 1 || !got.rows[0].ActiveHere || got.rows[0].Owner != "local" ||
+			got.rows[0].RunID != runID || got.rows[0].Epoch != got.local.Epoch {
+			t.Fatalf("committed child at handoff: %+v", got)
+		}
+	default:
+		t.Fatal("child start did not invoke the hook")
+	}
+}
+
 // A run stores its final status well before it releases the run lock. Until the lock is free the run is
 // reported active here, with the status it stored; once it is not, the session can be acted on at once.
 func TestObserveRunStaysActiveUntilTheRunLockIsFree(t *testing.T) {

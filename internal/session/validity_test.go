@@ -24,6 +24,10 @@ func TestUnknownEffectAt(t *testing.T) {
 		return `INSERT INTO runtime_events(id, session_id, run_id, sequence, type, event_json)
 			VALUES('e', 's', 'r', 1, 'tool.end', '{"at":"` + stamp + `","data":{"name":"` + tool + `"}}')`
 	}
+	life := func(kind, data string) string {
+		return `INSERT INTO runtime_events(id, session_id, run_id, sequence, type, event_json)
+			VALUES('e', 's', 'r', 1, '` + kind + `', '{"at":"` + stamp + `","data":` + data + `}')`
+	}
 	for name, c := range map[string]struct {
 		sql  string
 		want int64
@@ -37,6 +41,11 @@ func TestUnknownEffectAt(t *testing.T) {
 		"finished job":           {job("completed", "'"+stamp+"'"), ms},
 		"running job":            {job("running", "NULL"), EffectsPending},
 		"eval cell":              {event("eval"), ms},
+		"denied eval":            {life("tool.end", `{"name":"eval","denied":true}`), 0},
+		"swept job":              {life("job.state", `{"state":"completed"}`), ms},
+		"live host cell":         {life("eval.execution_started", `{"sessionId":"py","cellId":"1"}`), EffectsPending},
+		"timed out cell":         {life("eval.timeout", `{"sessionId":"py","cellId":"1"}`), ms},
+		"live host shell":        {life("tool.start", `{"name":"shell"}`), EffectsPending},
 		"read":                   {event("read_file"), 0},
 		"pruned events":          {event("read_file") + `; INSERT INTO runtime_event_retention(session_id, pruned_through) VALUES('s', 7)`, ms},
 	} {

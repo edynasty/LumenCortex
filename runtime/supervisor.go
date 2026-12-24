@@ -43,6 +43,9 @@ type managedRun struct {
 	// handoff moves to the target, so no unit is unowned while the work changes hands. Guarded by mu.
 	handoff    bool
 	leasesKept bool
+	// Observation may match the admission against a committed row during the start hooks. It is not
+	// a stop target until prepareRun hands off the run and epoch together.
+	admissionID string
 	// runID is the run the Start transaction committed, set once under mu before Start returns; "" while
 	// the run is still being admitted.
 	runID string
@@ -282,7 +285,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	}
 	run = &managedRun{
 		stop: stop, done: make(chan struct{}), startedAt: time.Now().UTC(),
-		parentID: opts.parentSessionID, ownerRun: opts.ownerRun,
+		parentID: opts.parentSessionID, ownerRun: opts.ownerRun, admissionID: opts.admission.RunID,
 	}
 	if opts.sessionTask {
 		run.ownerRun = nil

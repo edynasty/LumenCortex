@@ -193,6 +193,23 @@ func TestLongIDsAreCutAndStayDistinct(t *testing.T) {
 	}
 }
 
+// A user-chosen spelling of the short reference must not let a second unit satisfy the first.
+func TestUnitCannotAliasAnotherUnitsShortID(t *testing.T) {
+	long := UnitID(strings.Repeat("x", 4096))
+	other := UnitID(strings.TrimPrefix(long, "unit:"))
+	x := Project(Facts{Units: []Unit{
+		{ID: long, Status: taskstate.WorkPending},
+		{ID: other, Status: taskstate.WorkCompleted},
+		{ID: UnitID("next"), Status: taskstate.WorkPending, DependsOn: []string{long}},
+	}})
+	for _, o := range x.Owed {
+		if o.Node == UnitID("next") && slices.Equal(o.BlockedBy, []string{long}) {
+			return
+		}
+	}
+	t.Fatalf("lost dependency: %+v", x.Owed)
+}
+
 func TestJoinStates(t *testing.T) {
 	states := []JoinState{JoinReport, JoinEmpty, JoinUnapplied, JoinUnverified, JoinDiverged, JoinReplaced, JoinVerified, JoinUnknown}
 	var f Facts

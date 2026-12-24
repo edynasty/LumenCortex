@@ -46,19 +46,20 @@ func (e *Engine) ValidityIndex(ctx context.Context, sessionID string) (ValidityI
 	r.out.Facts = append(r.out.Facts, r.artifacts...)
 
 	// A source that moved since it was first read would make this a mix of two cuts.
-	for _, c := range r.children {
-		now, err := e.store.Get(ctx, c.ID)
-		if err != nil && !errors.Is(err, session.ErrNotFound) {
-			return ValidityIndex{}, err
-		}
-		if err != nil || now.Status != c.Status || now.RunEpoch != c.RunEpoch {
-			return ValidityIndex{}, ErrContextObservationDrift
-		}
+	if children, err := r.readChildren(ctx); err != nil {
+		return ValidityIndex{}, err
+	} else if !slices.Equal(children, r.children) {
+		return ValidityIndex{}, ErrContextObservationDrift
 	}
 	after := validityReader{engine: e, sessionID: sessionID}
 	if now, err := after.open(ctx); err != nil {
 		return ValidityIndex{}, err
 	} else if now != cut {
+		return ValidityIndex{}, ErrContextObservationDrift
+	}
+	if fence, err := e.store.FenceCursor(ctx); err != nil {
+		return ValidityIndex{}, err
+	} else if fence != cut.fence {
 		return ValidityIndex{}, ErrContextObservationDrift
 	}
 	return validity.Project(r.out), ctx.Err()
@@ -68,8 +69,9 @@ func (e *Engine) ValidityIndex(ctx context.Context, sessionID string) (ValidityI
 // any session, so it is compared here and not shown in the index.
 type validityCut struct {
 	validity.Cut
-	fence int64
-	root  string
+	fence     int64
+	root      string
+	setDigest string
 }
 
 // validityReader classifies the records of one session. Its rules are the owners' own: evaluator.Satisfies
@@ -101,8 +103,14 @@ type validityReader struct {
 }
 
 type childRead struct {
-	ID, Status string
-	RunEpoch   int64
+	ID, Status, Kind string
+	RunEpoch         int64
+	// A child can be edited or replaced without a new run. Compare its binding and content
+	// witness, not the potentially large file lists and not just its durable status.
+	binding                SessionRuntime
+	head, checkout, digest string
+	unavailable            string
+	dirty, ignored         bool
 }
 
 // checkTarget is the fingerprint a result of one check must have to hold now, or why there is none.
@@ -142,6 +150,7 @@ func (r *validityReader) open(ctx context.Context) (cut validityCut, err error) 
 	r.specs = specs
 	cut.StateVersion, cut.ApprovalEpoch, cut.UnknownEffectAt = r.state.Version, approval.epoch, r.effect
 	cut.Workspace, cut.root = evaluator.OpaqueFingerprint(r.fingerprint), r.root
+	cut.setDigest = approval.setDigest
 	return cut, nil
 }
 
@@ -285,19 +294,23 @@ func (r *validityReader) checkFacts(ctx context.Context) error {
 	}
 	var seqs []int64
 	list := r.state.Units().List()
-	withheld := make([]bool, len(list))
+	withheld, err := r.engine.store.FencedUnitNames(ctx, r.sessionID)
+	if err != nil {
+		return err
+	}
 	for i, u := range list {
 		st, err := r.engine.store.SourceStatus(ctx, r.sessionID, taskstate.EntryRef(taskstate.EntryUnit, u.ID, u))
 		if err != nil {
 			return err
 		}
-		r.units[u.ID], withheld[i] = validity.UnitID(u.ID), st.SourceFenced
-		if st.SourceFenced { // a model may name a unit after what it read
+		r.units[u.ID] = validity.UnitID(u.ID)
+		if st.SourceFenced || withheld[u.ID] { // a model may name a unit after what it read
+			withheld[u.ID] = true
 			r.units[u.ID] = validity.ID("withheld-unit", strconv.Itoa(i+1))
 		}
 	}
-	for i, u := range list {
-		unit := validity.Unit{ID: r.units[u.ID], Status: u.Status, Withheld: withheld[i]}
+	for _, u := range list {
+		unit := validity.Unit{ID: r.units[u.ID], Status: u.Status, Withheld: withheld[u.ID]}
 		for _, dep := range u.DependsOn {
 			id, ok := r.units[dep]
 			if !ok {
@@ -400,7 +413,7 @@ func (r *validityReader) checkFact(ctx context.Context, id string, needed bool, 
 		f := validity.Fact{Node: validity.Node{ID: evalNode(row.Seq), Kind: validity.Evidence, Execution: row.Status, Basis: evalBasis(row)},
 			Held: deciding(row) && row.Status == evaluator.StatusPassed}
 		f.Validity, f.Reason = r.decided(row)
-		if newest != nil && row.Seq < newest.Seq {
+		if newest != nil && row.Seq < newest.Seq && deciding(row) {
 			r.edge(evalNode(newest.Seq), validity.Supersedes, f.ID)
 			if f.Validity == validity.Valid {
 				// A later result decided the same version otherwise.
@@ -658,25 +671,47 @@ func fileNode(path, blob string) string { return validity.ID("file", path+"@"+bl
 // joins reads the session's finished children, newest first. Every reader sees a withdrawn child as
 // absent: no node, no edge, no count.
 func (r *validityReader) joins(ctx context.Context) error {
-	store := r.engine.store
-	relations, err := store.AllChildRelations(ctx, r.sessionID)
+	children, err := r.readChildren(ctx)
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(relations, func(a, b session.Relation) int {
-		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(a.ChildSessionID, b.ChildSessionID))
-	})
+	r.children = children
 	units := map[string]string{}
 	for _, t := range r.state.Tasks {
 		if t.SessionID != "" && t.WorkUnitID != "" {
 			units[t.SessionID] = t.WorkUnitID
 		}
 	}
+	for i := range children {
+		child := &children[i]
+		join := validity.Join{Node: validity.ID("session", child.ID), Execution: child.Status, State: validity.JoinReport}
+		unit := units[child.ID]
+		join.Unit = r.units[unit]
+		if child.Kind == RelationExecution {
+			if err := r.inspectJoin(ctx, child, unit, &join); err != nil {
+				return err
+			}
+		}
+		r.out.Joins = append(r.out.Joins, join)
+	}
+	return nil
+}
+
+func (r *validityReader) readChildren(ctx context.Context) ([]childRead, error) {
+	store := r.engine.store
+	relations, err := store.AllChildRelations(ctx, r.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(relations, func(a, b session.Relation) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(a.ChildSessionID, b.ChildSessionID))
+	})
+	var children []childRead
 	inspected := 0
 	for _, relation := range relations {
 		withdrawn, err := store.SourceFenced(ctx, session.SourceSession, relation.ChildSessionID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if withdrawn {
 			continue
@@ -686,33 +721,56 @@ func (r *validityReader) joins(ctx context.Context) error {
 			continue // deleted since the list was read
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !terminalStatus(child.Status) {
 			continue
 		}
-		join := validity.Join{Node: validity.ID("session", child.ID), Execution: child.Status, State: validity.JoinReport}
-		unit := units[child.ID]
-		join.Unit = r.units[unit]
-		if relation.Kind == RelationExecution {
-			if inspected == maxJoinInspections {
-				join.State, join.Reason = validity.JoinUnknown, "not_inspected"
-			} else {
+		c := childRead{ID: child.ID, Status: child.Status, RunEpoch: child.RunEpoch, Kind: relation.Kind}
+		if c.Kind == RelationExecution {
+			switch {
+			case inspected == maxJoinInspections:
+				c.unavailable = "not_inspected"
+			case r.repo == nil:
+				c.unavailable = "workspace_unavailable"
+			default:
 				inspected++
-				if err := r.inspectJoin(ctx, child.ID, unit, &join); err != nil {
-					return err
+				if err := r.readCheckout(ctx, &c); err != nil {
+					return nil, err
 				}
 			}
 		}
-		r.children = append(r.children, childRead{child.ID, child.Status, child.RunEpoch})
-		r.out.Joins = append(r.out.Joins, join)
+		children = append(children, c)
 	}
-	return nil
+	return children, nil
 }
 
-func (r *validityReader) inspectJoin(ctx context.Context, childID, unitID string, join *validity.Join) error {
+func (r *validityReader) readCheckout(ctx context.Context, c *childRead) error {
+	identity, err := r.engine.recordedRuntime(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	c.binding = identity
+	if identity.Kind != RuntimeWorktree {
+		c.unavailable = "worktree_removed"
+		return nil
+	}
+	in, err := r.engine.inspectWorktree(ctx, c.ID, identity)
+	c.head, c.checkout, c.digest = in.Head, in.CheckoutIdentity, in.StatusDigest
+	c.dirty = len(in.DirtyFiles) > 0
+	c.ignored = len(in.IgnoredFiles) > 0 || in.IgnoredTruncated || in.Unverifiable != ""
+	switch {
+	case err != nil:
+		c.unavailable = "worktree_unreadable"
+	case in.Role != WorktreeOwner || !in.Exists || in.Head == "" || identity.Head == "":
+		c.unavailable = "worktree_uncertain"
+	}
+	return ctx.Err()
+}
+
+func (r *validityReader) inspectJoin(ctx context.Context, child *childRead, unitID string, join *validity.Join) error {
 	proof, basis, reason := r.parentProof(unitID)
-	state, why, err := r.productState(ctx, childID)
+	state, why, err := r.productState(ctx, child)
 	if err != nil {
 		return err
 	}
@@ -732,27 +790,14 @@ func (r *validityReader) inspectJoin(ctx context.Context, childID, unitID string
 // the parent's checks are not part of it. The content decides, not the commits: a squashed or
 // hand-copied product is applied, a reverted one is not, and one whose files were changed again is not
 // what the child checked.
-func (r *validityReader) productState(ctx context.Context, childID string) (validity.JoinState, string, error) {
+func (r *validityReader) productState(ctx context.Context, child *childRead) (validity.JoinState, string, error) {
 	unknown := func(reason string) (validity.JoinState, string, error) {
 		return validity.JoinUnknown, reason, ctx.Err()
 	}
-	if r.repo == nil {
-		return unknown("workspace_unavailable")
+	if child.unavailable != "" {
+		return unknown(child.unavailable)
 	}
-	identity, err := r.engine.recordedRuntime(ctx, childID)
-	if err != nil {
-		return "", "", err
-	}
-	if identity.Kind != RuntimeWorktree {
-		return unknown("worktree_removed")
-	}
-	in, err := r.engine.inspectWorktree(ctx, childID, identity)
-	switch {
-	case err != nil:
-		return unknown("worktree_unreadable")
-	case in.Role != WorktreeOwner || !in.Exists || in.Head == "" || identity.Head == "":
-		return unknown("worktree_uncertain")
-	case len(in.DirtyFiles) > 0:
+	if child.dirty {
 		return validity.JoinUnapplied, "uncommitted_changes", nil
 	}
 	root, err := r.repo.GitRoot(ctx)
@@ -763,12 +808,12 @@ func (r *validityReader) productState(ctx context.Context, childID string) (vali
 	if err != nil {
 		return "", "", err
 	}
-	product, err := tree.GitTreeChanges(ctx, identity.Head, in.Head)
+	product, err := tree.GitTreeChanges(ctx, child.binding.Head, child.head)
 	if err != nil {
 		return unknown("product_unreadable")
 	}
 	if len(product) == 0 {
-		if len(in.IgnoredFiles) > 0 || in.IgnoredTruncated || in.Unverifiable != "" {
+		if child.ignored {
 			return unknown("ignored_files") // build output, or a deliverable git does not carry
 		}
 		return validity.JoinEmpty, "", nil
@@ -787,7 +832,7 @@ func (r *validityReader) productState(ctx context.Context, childID string) (vali
 		case "":
 			return unknown("product_unreadable")
 		case c.To:
-		case c.From:
+		case c.From, repository.BlobAbsent:
 			missing = true
 		default:
 			changed = true
@@ -800,7 +845,7 @@ func (r *validityReader) productState(ctx context.Context, childID string) (vali
 	if err != nil {
 		return unknown("product_unreadable")
 	}
-	unapplied, err := tree.GitUnappliedCommits(ctx, head, in.Head, identity.Head)
+	unapplied, err := tree.GitUnappliedCommits(ctx, head, child.head, child.binding.Head)
 	switch {
 	case err != nil:
 		return unknown("product_unreadable")

@@ -203,22 +203,29 @@ func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.Stat
 		}
 		out = append(out, view)
 	}
-	index := make(map[string]string, len(out))
-	for _, view := range out {
-		index[view.ID] = view.State
-	}
+	// A dependency that cannot finish blocks its waiters, then theirs, in either list order.
 	unmet := unmetHubDependencies(out)
-	for i := range out {
-		if out[i].State != "pending" {
-			continue
+	waiting := make(map[string][]int)
+	var blocked []string
+	for i, view := range out {
+		switch view.State {
+		case "failed", "cancelled", "blocked":
+			blocked = append(blocked, view.ID)
+		case "pending":
+			waits := unmet(view.ID)
+			if len(waits) == 0 {
+				out[i].State = "ready"
+			}
+			for _, dep := range waits {
+				waiting[dep] = append(waiting[dep], i)
+			}
 		}
-		waits := unmet(out[i].ID)
-		if len(waits) == 0 {
-			out[i].State = "ready"
-		}
-		for _, dep := range waits {
-			if index[dep] == "failed" || index[dep] == "cancelled" || index[dep] == "blocked" {
+	}
+	for next := 0; next < len(blocked); next++ {
+		for _, i := range waiting[blocked[next]] {
+			if out[i].State == "pending" {
 				out[i].State = "blocked"
+				blocked = append(blocked, out[i].ID)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -164,6 +165,77 @@ func TestValidityIndexTracesAnEditToTheProofAndItsDependents(t *testing.T) {
 	}
 }
 
+func TestValidityIndexHostShellInvalidatesOnlyRuntimeProof(t *testing.T) {
+	useChecks(t, `{"accepted":{"kind":"test","command":"true"},"ran":{"kind":"test","command":"true"}}`)
+	e, _ := gitEngine(t)
+	approveChecks(t, e)
+	ctx := t.Context()
+	h := newTestSession(t, e, "host commands")
+	if _, err := e.AcceptCheck(ctx, h.ID, "accepted", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.runAgentWith(ctx, h.ID, &answering{final: "done"}, AgentOptions{Input: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	before := indexOf(t, e, h.ID)
+	if n := indexNode(t, before, "check:ran"); n.Validity != validity.Valid || n.Basis != validity.BasisRuntime {
+		t.Fatalf("before shell: %+v", n)
+	}
+	if result, err := h.RunShell(ctx, "true"); err != nil || result.ExitCode != 0 {
+		t.Fatalf("shell: %v %v", result.ExitCode, err)
+	}
+	after := indexOf(t, e, h.ID)
+	if n := indexNode(t, after, "check:ran"); n.Validity != validity.Unknown || n.Reason != "effects_unknown" ||
+		after.Cut.Workspace != before.Cut.Workspace || !isOwed(after, "check:ran") || indexNode(t, after, "check:accepted").Validity != validity.Valid {
+		t.Fatalf("runtime proof after host shell: %+v, cut=%+v", n, after.Cut)
+	}
+}
+
+func TestValidityIndexHostEvalCell(t *testing.T) {
+	e, owner := executionTestEngine(t)
+	kernel, err := e.CreateEvalSession(t.Context(), owner, executionRuntimeID(t, e, "python"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := indexOf(t, e, owner).Cut.UnknownEffectAt; got != 0 {
+		t.Fatalf("creating a kernel ran a cell: %d", got)
+	}
+	executeHostCell(t, e, owner, kernel.ID, "first", "x = 42")
+	if got := indexOf(t, e, owner).Cut.UnknownEffectAt; got == 0 || got == session.EffectsPending {
+		t.Fatalf("settled host cell: unknownEffectAt=%d", got)
+	}
+}
+
+// A passing decision can replace another decision, not supply an episode that never closed.
+func TestValidityIndexDoesNotPromoteUndecidedEvidence(t *testing.T) {
+	useChecks(t, `{"ok":{"kind":"test","command":"true"}}`)
+	e, _ := gitEngine(t)
+	approveChecks(t, e)
+	ctx := t.Context()
+	h := newTestSession(t, e, "unfinished episode")
+	if _, err := e.store.AppendEvalResult(ctx, h.ID, session.EvalRow{CheckID: "ok", Kind: "test", Status: "passed", Provenance: "runtime", EpisodeID: "unfinished", EpisodeStatus: session.EpisodeOpen}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.AddSessionClaim(ctx, h.ID, ClaimView{Kind: "contract", Statement: "an explicit proof", Required: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SettleSessionClaim(ctx, h.ID, c.ID, "confirmed", []string{"check:ok@eval:1"}, "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if n := indexNode(t, indexOf(t, e, h.ID), "claim:"+c.ID); n.Validity != validity.Unknown {
+		t.Fatalf("undecided proof: %+v", n)
+	}
+	if _, err := e.AcceptCheck(ctx, h.ID, "ok", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	x := indexOf(t, e, h.ID)
+	if n := indexNode(t, x, "claim:"+c.ID); n.Validity != validity.Unknown || n.Reason != "evidence_unverified" ||
+		!isOwed(x, n.ID) || indexNode(t, x, "check:ok").Validity != validity.Valid {
+		t.Fatalf("a different episode promoted an unclosed one: %+v", n)
+	}
+}
+
 // The gate's outcome covers what it was asked then: a requirement added or undone later is not in it.
 func TestValidityIndexVerificationFollowsItsRequirements(t *testing.T) {
 	useChecks(t, `{"ok": {"kind": "semantic", "command": "true", "files": []}}`)
@@ -191,6 +263,35 @@ func TestValidityIndexVerificationFollowsItsRequirements(t *testing.T) {
 	x = indexOf(t, engine, h.ID)
 	if got := invalidation(x, "eval:1"); got == nil || !slices.Equal(got.Affects, []string{"check:ok", "verification"}) {
 		t.Fatalf("after the approval was revoked: %+v", x.Invalidated)
+	}
+}
+
+// Updating a unit changes its version, not the source of its name.
+func TestValidityIndexWithholdsRevisedUnitName(t *testing.T) {
+	useGlobalConfig(t, modelConfig(""))
+	e, _ := gitEngine(t)
+	h := newTestSession(t, e, "revised")
+	bindRef(e, "a", &threadProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("u", "work_unit_create", `{"id":"private-name","goal":"G"}`), tc("w", "write_file", `{"path":"tag","content":"tag"}`)),
+		toolCalls(tc("a", "work_unit_update", `{"id":"private-name","status":"active","summary":"started"}`)),
+	}})
+	_ = run(t, e, h.ID, AgentOptions{Policy: "workspace", MaxSteps: 2})
+	if n := indexNode(t, indexOf(t, e, h.ID), "unit:private-name"); n.Execution != "active" {
+		t.Fatalf("unit not revised: %+v", n)
+	}
+	blobs, err := e.repo.FileBlobs(t.Context(), []string{"tag"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := e.SourceStatus(t.Context(), h.ID, "tag@"+blobs["tag"])
+	if err != nil || src.RootKind != session.SourceRequest {
+		t.Fatalf("source: %+v %v", src, err)
+	}
+	engineSQL(t, e, `INSERT INTO source_fences(scope_kind, scope_ref, epoch, reason, state, created_at, updated_at)
+		VALUES('source', ?, 1, 'revoked', 'active', 't', 't')`, session.SourceScopeRef(src.RootKind, src.RootRef))
+	x := indexOf(t, e, h.ID)
+	if raw, _ := json.Marshal(x); strings.Contains(string(raw), "private-name") || !isOwed(x, "withheld-unit:1") {
+		t.Fatalf("a later update exposed the withdrawn creator's name: %s", raw)
 	}
 }
 
@@ -560,6 +661,70 @@ func TestValidityIndexJoinsOnContent(t *testing.T) {
 	}
 }
 
+// Removing a file the child modified is losing part of the product even if the parent passed a
+// check at the new version. It is not a replacement file.
+func TestValidityIndexMissingModifiedProduct(t *testing.T) {
+	useChecks(t, `{"ok":{"kind":"test","command":"true"}}`)
+	root, escape := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	approveChecks(t, e)
+	parent := newParentSession(t, e, &taskFake{escape: escape})
+	child, err := s.startExecutionTask(t.Context(), parent, childMarker+" write out.txt", "", "", AgentOptions{MaxSteps: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, child.SessionID)
+	put(t, filepath.Join(child.Runtime.Path, "README.md"), "changed by child\n")
+	runGitIn(t, child.Runtime.Path, "add", "-A")
+	runGitIn(t, child.Runtime.Path, "commit", "-m", "change existing file")
+	runGitIn(t, root, "merge", "-q", child.Runtime.Branch)
+	runGitIn(t, root, "rm", "README.md")
+	if _, err := e.AcceptCheck(t.Context(), parent, "ok", "reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	if x := indexOf(t, e, parent); len(x.Joins) != 1 || x.Joins[0].State != validity.JoinUnapplied || !x.Joins[0].Open {
+		t.Fatalf("missing modified file closed the join: %+v", x.Joins)
+	}
+}
+
+// Change only the child's worktree after its clean status was read. Neither its session epoch nor
+// the parent's fingerprint moves.
+func TestValidityIndexRejectsChildWorktreeDrift(t *testing.T) {
+	root, escape := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	parent := newParentSession(t, e, &taskFake{escape: escape})
+	child, err := s.startExecutionTask(t.Context(), parent, childMarker+" write out.txt", "", "", AgentOptions{MaxSteps: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, child.SessionID)
+	runGitIn(t, child.Runtime.Path, "add", "out.txt")
+	runGitIn(t, child.Runtime.Path, "commit", "-m", "child")
+	runGitIn(t, root, "merge", "-q", child.Runtime.Branch)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	changed := filepath.Join(child.Runtime.Path, "late.txt")
+	script := "#!/bin/sh\ncase \" $* \" in *' --raw '*) echo changed > " + quoteCheckPath(changed) + ";; esac\nexec " + quoteCheckPath(git) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	x, err := e.ValidityIndex(t.Context(), parent)
+	if _, statErr := os.Stat(changed); statErr != nil {
+		t.Fatal(statErr)
+	}
+	if !errors.Is(err, ErrContextObservationDrift) || len(x.Joins) != 0 {
+		t.Fatalf("mixed child cut: %+v, err=%v", x.Joins, err)
+	}
+}
+
 // A file git ignores never travels with a commit: a child that wrote nothing else did not do nothing.
 func TestValidityIndexDoesNotCloseAChildWithIgnoredFiles(t *testing.T) {
 	root, escape := taskRepo(t)
@@ -575,6 +740,36 @@ func TestValidityIndexDoesNotCloseAChildWithIgnoredFiles(t *testing.T) {
 	waitInactive(t, supervisor, started.SessionID)
 	if x := indexOf(t, engine, parent); len(x.Joins) != 1 || x.Joins[0].State != validity.JoinUnknown || x.Joins[0].Reason != "ignored_files" || !x.Joins[0].Open {
 		t.Fatalf("joins=%+v", x.Joins)
+	}
+}
+
+func TestHubPropagatesBlockedDependenciesInEitherOrder(t *testing.T) {
+	e, s := openTaskEngine(t, t.TempDir())
+	defer e.Close()
+	defer s.Close()
+	parent := newParentSession(t, e, &answering{final: "x"})
+	units := []taskstate.WorkUnit{
+		{ID: "a", Goal: "A", Status: taskstate.WorkCancelled},
+		{ID: "b", Goal: "B", Status: taskstate.WorkPending, DependsOn: []string{"a"}},
+		{ID: "c", Goal: "C", Status: taskstate.WorkPending, DependsOn: []string{"b"}},
+		{ID: "d", Goal: "D", Status: taskstate.WorkCompleted, DependsOn: []string{"c"}},
+		{ID: "e", Goal: "E", Status: taskstate.WorkPending, DependsOn: []string{"d"}},
+	}
+	for range 2 {
+		putUnits(t, e, parent, units...)
+		view, err := s.Hub(t.Context(), parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range view.Tasks {
+			if (u.ID == "b" || u.ID == "c" || u.ID == "e") && u.State != "blocked" {
+				t.Errorf("%s is %s despite its blocked prerequisite", u.ID, u.State)
+			}
+		}
+		if _, err := e.ClaimHubTask(t.Context(), HubLeaseRequest{Root: parent, Unit: "e", Holder: parent}); err == nil || !strings.Contains(err.Error(), "dependency") {
+			t.Fatalf("lease did not use the same dependency gate: %v", err)
+		}
+		slices.Reverse(units)
 	}
 }
 
