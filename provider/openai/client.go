@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -571,11 +572,17 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 // (design §4.6). A reply without tool calls is the deliverable, which may legitimately hold such tags,
 // and stays as it is.
 func (c *Client) reclassifyLeakedReasoning(out *protocol.ProviderResponse) {
-	text := strings.TrimSpace(out.Message.Content)
-	if len(out.Message.ToolCalls) == 0 || !strings.HasPrefix(text, "<think") {
+	if len(out.Message.ToolCalls) == 0 {
 		return
 	}
-	said, leaked := splitLeakedReasoning(text)
+	// A BOM or a zero-width formatting mark is not visible prose before the block.
+	text := strings.TrimLeftFunc(out.Message.Content, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	})
+	if !hasTagPrefix(text, "<think") {
+		return
+	}
+	said, leaked := splitLeakedReasoning(strings.TrimSpace(text))
 	if prior := out.Echo.Data(); len(prior) > 0 {
 		leaked = string(prior) + "\n" + leaked
 	}
@@ -632,6 +639,11 @@ type reasoningTag struct {
 	size            int
 }
 
+// Match the same spellings at the boundary and at every nesting level without folding the payload.
+func hasTagPrefix(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
 // nextReasoningTag returns the first reasoning tag of text and where it is; len(text) and no tag when
 // there is none.
 func nextReasoningTag(text string) (int, reasoningTag) {
@@ -641,8 +653,8 @@ func nextReasoningTag(text string) (int, reasoningTag) {
 		}
 		rest, closes := strings.CutPrefix(text[at+1:], "/")
 		for _, name := range []string{"thinking", "think"} {
-			if after, ok := strings.CutPrefix(rest, name); ok {
-				after, whole := strings.CutPrefix(after, ">")
+			if hasTagPrefix(rest, name) {
+				after, whole := strings.CutPrefix(rest[len(name):], ">")
 				return at, reasoningTag{name: name, closes: closes, damaged: !whole, size: len(text) - at - len(after)}
 			}
 		}
