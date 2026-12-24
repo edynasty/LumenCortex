@@ -302,6 +302,37 @@ func TestCurrentBlockIsTriedOnOverflow(t *testing.T) {
 	}
 }
 
+// The updates of the current run cost history only what they cost behind the current block: rows that fit
+// beside it are not dropped from memory before it is tried.
+func TestLiveUpdatesKeepTheHistoryTheCurrentBlockHolds(t *testing.T) {
+	cand, m := epochModel(16000)
+	r := &run{}
+	r.appendRow(0, protocol.Message{Role: "user", Content: "goal"})
+	r.appendRow(1, protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "a job is still running"})
+	brief := "Goal: g"
+	for seq := int64(2); seq < 44; seq += 3 {
+		id, next := fmt.Sprint("c", seq), "Goal: g\nBrief: "+strings.Repeat(fmt.Sprint(seq%10), 4096)
+		r.appendRow(seq, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "list_dir", `{}`)}})
+		r.appendRow(seq+1, protocol.Message{Role: "tool", ToolCallID: id, Name: "list_dir", Content: "a.go"})
+		r.appendRow(seq+2, session.ContextDelta(brief, next, seq))
+		brief = next
+	}
+	if _, err := r.groups(m.Context); err != nil {
+		t.Fatal(err)
+	}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}, epochSeq: 44, current: taskstate.RenderedBlock{Text: brief}}
+	repair := deriveRepairContext(r.transcript, nil)
+	proj, _, err := projectCandidateForSend(r, cand, m, Options{}, canonical, r.transcript, repair, 0, -1, true)
+	if err != nil || proj.FloorRelaxed || proj.Window.FirstSeq != 0 || proj.Window.LastSeq != 43 {
+		t.Fatalf("window %d..%d relaxed=%v err=%v", proj.Window.FirstSeq, proj.Window.LastSeq, proj.FloorRelaxed, err)
+	}
+	// History that fits beside no block still goes.
+	r.appendRow(44, protocol.Message{Role: "user", Content: strings.Repeat("word ", 20000)})
+	if groups, err := r.groups(m.Context); err != nil || groups[0][0].Seq != 44 {
+		t.Fatalf("kept from %d, err=%v", groups[0][0].Seq, err)
+	}
+}
+
 // The updates of earlier runs shrink before the history is cut to the window, not after.
 func TestLoadRetiresUpdatesBeforeItTrims(t *testing.T) {
 	store := envStore("retire")

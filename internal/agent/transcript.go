@@ -776,16 +776,18 @@ func (r *run) echoTokensFor(transcript []window.Entry, target config.ModelRef) [
 	return out
 }
 
+// groupPermanentTokens is the least g costs in any request: without echoes, and with its Task State updates
+// retired, as behind the current block.
 func groupPermanentTokens(g []window.Entry) int {
 	cost := 0
-	for _, e := range g {
+	for _, e := range retireDeltas(g) {
 		cost += window.Estimate(e.Msg)
 	}
 	return cost
 }
 
 // groups splits the transcript into window groups after dropping leading full-body groups whose
-// permanent message token suffix exceeds maxContext. Repair floor tracking lives in body-free
+// permanent message token suffix exceeds maxContext: no request can hold them. Repair floor tracking lives in body-free
 // HistoryGroupMeta (F-02), so message bodies are never retained past maxContext.
 func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 	groups, err := window.Groups(r.transcript)

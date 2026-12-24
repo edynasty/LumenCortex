@@ -507,6 +507,9 @@ func projectWithEcho(
 		// Each pass clears the echo of at least one row, so this ends.
 		for {
 			proj, prefixDec, err := projectRows(r, cand, m, opts, canonical, kept, repair, minRequiredSeq)
+			if err != nil && !errors.Is(err, window.ErrOverflow) {
+				return proj, prefixDec, err
+			}
 			if err != nil || proj.Window.FirstSeq != first || !canonical.keepsEpoch(proj.Window) {
 				break
 			}
