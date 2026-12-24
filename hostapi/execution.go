@@ -120,8 +120,10 @@ const (
 )
 
 // RunView is a session's run state. RunID and SessionEpoch are the durable current run (the newest
-// Start). ActiveHere reports a run this server is executing now; a run of another process is visible
-// through Status (and Owner in Host API 1.4+).
+// Start). ActiveHere reports a run this server is executing now, until the run has released the session:
+// Status can already be the final one, and only ActiveHere == false says that a Start or a gate approval
+// is no longer refused because of that run. A run of another process is visible through Status (and Owner
+// in Host API 1.4+).
 type RunView struct {
 	SessionID       string        `json:"sessionId"`
 	Status          SessionStatus `json:"status"`

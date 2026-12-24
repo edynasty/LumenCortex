@@ -992,9 +992,10 @@ func (e *Engine) RunIdentity(ctx context.Context, sessionID string) (RunIdentity
 }
 
 // ObservedRunInfo combines durable session run identity with live local-supervisor and cross-process
-// OS run-lock observation (HP-14 / HP-G07/08). Owner is "local" when executed by sup, "foreign" when
-// another live Engine/process holds the session's exclusive runlock, "unknown" when durable status is
-// "running" outside sup without a proven live owner lock, and "" when status is not "running".
+// OS run-lock observation (HP-14 / HP-G07/08). Owner is "local" from the run's admission by sup until it
+// has released the session's run lock, which is after it stored its final Status. Outside sup it is
+// "foreign" when the durable status is "running" and another live Engine/process holds the lock,
+// "unknown" when it is "running" without a proven live owner, and "" otherwise.
 type ObservedRunInfo struct {
 	SessionID       string
 	RunID           string
@@ -1007,42 +1008,61 @@ type ObservedRunInfo struct {
 }
 
 // ObserveRun reads the authoritative durable run identity of sessionID and classifies live ownership
-// across local supervisor and foreign OS run-lock holders. A foreign live run is never reported idle.
+// across local supervisor and foreign OS run-lock holders. A run of sup is active until it has released
+// the run lock, whatever status it stored, so ActiveHere == false means that run no longer refuses a
+// Start or a gate approval. A foreign run is reported while its durable status is "running"; the lock of
+// an ended session is not probed, because a probe holds it for a moment and would refuse a Start.
 func (e *Engine) ObserveRun(ctx context.Context, sup *RunSupervisor, sessionID string) (ObservedRunInfo, error) {
 	id, err := e.RunIdentity(ctx, sessionID)
 	if err != nil {
 		return ObservedRunInfo{}, err
 	}
-	obs := ObservedRunInfo{
-		SessionID: sessionID,
-		RunID:     id.RunID,
-		Epoch:     id.Epoch,
-		Status:    id.Status,
+	if testHookAfterObserveRead != nil {
+		testHookAfterObserveRead()
 	}
-	if id.Status != "running" {
-		return obs, nil
-	}
-	if sup != nil {
-		if active, ok := sup.ActiveRun(sessionID); ok && active.RunID != "" && active.RunID == id.RunID {
-			started := active.StartedAt
-			obs.ActiveHere = true
-			obs.Owner = "local"
-			obs.CancelRequested = active.CancelRequested
-			obs.StartedAt = &started
+	for {
+		obs := ObservedRunInfo{
+			SessionID: sessionID,
+			RunID:     id.RunID,
+			Epoch:     id.Epoch,
+			Status:    id.Status,
+		}
+		if sup != nil {
+			if active, ok := sup.ActiveRun(sessionID); ok && active.RunID != "" && active.RunID == id.RunID {
+				started := active.StartedAt
+				obs.ActiveHere = true
+				obs.Owner = "local"
+				obs.CancelRequested = active.CancelRequested
+				obs.StartedAt = &started
+				return obs, nil
+			}
+		}
+		if id.Status != "running" {
 			return obs, nil
 		}
+		// A run leaves sup only after it stored its end, so one that ended since the row was read shows in
+		// a second read. Only a row that still says "running" belongs to someone else or to nobody.
+		now, err := e.RunIdentity(ctx, sessionID)
+		if err != nil {
+			return ObservedRunInfo{}, err
+		}
+		if now.RunID != id.RunID || now.Status != id.Status {
+			id = now
+			continue
+		}
+		held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
+		if lockErr == nil && held {
+			obs.Owner = "foreign"
+		} else {
+			obs.Owner = "unknown"
+		}
+		return obs, nil
 	}
-	held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
-	if lockErr == nil && held {
-		obs.Owner = "foreign"
-	} else {
-		obs.Owner = "unknown"
-	}
-	return obs, nil
 }
 
 // ObservedActiveRuns merges local supervisor active runs with durable SQLite running sessions owned
-// by foreign Engines/processes (HP-14 / HP-G07/08), bounded by limit.
+// by foreign Engines/processes (HP-14 / HP-G07/08), bounded by limit. As in ObserveRun, a local run is
+// listed with its durable status, and only while it is still the session's newest run.
 func (e *Engine) ObservedActiveRuns(ctx context.Context, sup *RunSupervisor, limit int) ([]ObservedRunInfo, bool, error) {
 	if limit <= 0 {
 		limit = 200
@@ -1057,12 +1077,22 @@ func (e *Engine) ObservedActiveRuns(ctx context.Context, sup *RunSupervisor, lim
 			truncated = true
 		}
 		for _, r := range localRows {
+			id, err := e.RunIdentity(ctx, r.SessionID)
+			if errors.Is(err, session.ErrNotFound) {
+				continue // it ended and its session was deleted
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			if id.RunID != r.RunID {
+				continue // it released the lock to a newer run, which the durable rows below name
+			}
 			seen[r.SessionID] = true
 			out = append(out, ObservedRunInfo{
 				SessionID:       r.SessionID,
 				RunID:           r.RunID,
 				Epoch:           r.Epoch,
-				Status:          "running",
+				Status:          id.Status,
 				ActiveHere:      true,
 				Owner:           "local",
 				CancelRequested: r.CancelRequested,

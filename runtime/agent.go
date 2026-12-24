@@ -1256,6 +1256,8 @@ var (
 	// testHookBeforeStopCheckpoint runs just before the parent's subagent.stopped checkpoint,
 	// while the supervised child still owns its run lock.
 	testHookBeforeStopCheckpoint func()
+	// testHookAfterObserveRead runs in ObserveRun between its read of the row and the supervisor check.
+	testHookAfterObserveRead func()
 )
 
 func (s agentStore) AdmitExecution(ctx context.Context, a session.ExecutionAdmission) error {

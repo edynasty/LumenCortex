@@ -173,13 +173,14 @@ type HostActiveRun struct {
 	CancelRequested bool
 }
 
-// HostActiveRuns is a bounded observation of admitted runs owned by this supervisor.
+// HostActiveRuns is a bounded observation of admitted runs owned by this supervisor. As in ObserveRun, a
+// run is active until it has released its run lock, also when it can no longer be stopped.
 func (s *RunSupervisor) HostActiveRuns(limit int) ([]HostActiveRun, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]HostActiveRun, 0, min(limit, len(s.runs)))
 	for id, run := range s.runs {
-		if run.runID == "" || run.terminal {
+		if run.runID == "" {
 			continue
 		}
 		if len(out) == limit {

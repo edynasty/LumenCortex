@@ -415,7 +415,6 @@ func TestP2Final03RemainingWorkspaceMutationsPostEffectAndRevocation(t *testing.
 			execRaw, _ := h.facade.Call(ctx, mkCC("q-ex"), hostapi.MethodGetExecution, mustJSON(t, hostapi.GetExecutionRequest{Scope: hostapi.Scope{WorkspaceID: h.WorkspaceID(), SessionID: wfSess.ID}}))
 			var ex hostapi.RunView
 			if json.Unmarshal(execRaw, &ex) == nil && !ex.ActiveHere {
-				time.Sleep(25 * time.Millisecond)
 				break
 			}
 		}
