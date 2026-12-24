@@ -1,13 +1,17 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 
 	"github.com/edynasty/LumenCortex/internal/rawrecall"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/threadctx"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -78,8 +82,107 @@ var governedTranscriptTools = map[string]bool{
 	"read_knowledge": true,
 }
 
-func isGovernedTranscriptTool(name string) bool {
-	return governedTranscriptTools[strings.ToLower(strings.TrimSpace(name))]
+// maintenanceTranscriptTools are the governed tools whose results copy note text. A maintenance
+// projection withholds their arguments and results, except a note_write that provably shows a note the
+// projection itself shows (keepShown). It keeps read_knowledge history (WP2-R2-SOL-01).
+var maintenanceTranscriptTools = map[string]bool{
+	"note_write":  true,
+	"recall":      true,
+	"read_thread": true,
+}
+
+// transcriptGovernance is what one reader of a transcript page may not see; nil withholds nothing.
+type transcriptGovernance struct {
+	tools map[string]bool
+	// keepShown keeps a note_write that shows one of notes, the notes the reader is shown now by id.
+	keepShown bool
+	notes     map[string]taskstate.Note
+	// shown are the call ids of the tool group being projected whose note_write shows one of notes.
+	shown map[string]bool
+}
+
+var (
+	agentTranscriptGovernance       = &transcriptGovernance{tools: governedTranscriptTools}
+	maintenanceTranscriptGovernance = &transcriptGovernance{tools: maintenanceTranscriptTools, keepShown: true}
+)
+
+// governs reports whether the call callID to the tool name, and its result, are withheld.
+func (g *transcriptGovernance) governs(name, callID string) bool {
+	return g.tools[strings.ToLower(strings.TrimSpace(name))] && !g.shown[callID]
+}
+
+// forThread is g for a thread whose notes the reader is shown as views (threadctx.Apply).
+func (g *transcriptGovernance) forThread(notes []taskstate.Note, views []ThreadNote) *transcriptGovernance {
+	if g == nil || !g.keepShown {
+		return g
+	}
+	visible := map[string]taskstate.Note{}
+	for i, n := range notes {
+		if views[i].Text == n.Text {
+			visible[n.ID] = n
+		}
+	}
+	return &transcriptGovernance{tools: g.tools, notes: visible}
+}
+
+// forGroup is g for one tool group. A note_write is shown when its result holds exactly the visible
+// version of the note and its arguments hold that text and nothing else that is not in the note.
+func (g *transcriptGovernance) forGroup(rows []session.Message) *transcriptGovernance {
+	if len(g.notes) == 0 {
+		return g
+	}
+	args := map[string]json.RawMessage{}
+	shown := map[string]bool{}
+	for _, r := range rows {
+		m, ok := rawrecall.DecodeRow(rawrecall.Row{Seq: r.Seq, Role: r.Role, JSON: r.JSON})
+		if !ok {
+			continue
+		}
+		if m.Role == "assistant" {
+			for _, c := range m.ToolCalls {
+				if c.Name == "note_write" {
+					args[c.ID] = c.Arguments
+				}
+			}
+		} else if raw, called := args[m.ToolCallID]; called && m.Name == "note_write" && g.showsNote(raw, m.Content) {
+			shown[m.ToolCallID] = true
+		}
+	}
+	return &transcriptGovernance{tools: g.tools, notes: g.notes, shown: shown}
+}
+
+func (g *transcriptGovernance) showsNote(args json.RawMessage, result string) bool {
+	var out struct {
+		Note  taskstate.Note `json:"note"`
+		Notes int            `json:"notes"`
+		Max   int            `json:"max"`
+	}
+	var in struct {
+		ID    string   `json:"id"`
+		Text  string   `json:"text"`
+		Cites []string `json:"cites"`
+	}
+	if !decodeExactly([]byte(result), &out) || !decodeExactly(args, &in) {
+		return false
+	}
+	n, ok := g.notes[out.Note.ID]
+	if !ok || taskstate.EntryRef(taskstate.EntryNote, n.ID, n) != taskstate.EntryRef(taskstate.EntryNote, n.ID, out.Note) {
+		return false
+	}
+	cites, err := taskstate.NormalizeCitePaths(in.Cites)
+	return err == nil && strings.TrimSpace(in.Text) == n.Text && (in.ID == "" || strings.TrimSpace(in.ID) == n.ID) &&
+		slices.EqualFunc(cites, n.Cites, func(path string, c taskstate.Cite) bool { return path == c.Path })
+}
+
+// decodeExactly decodes raw into v and reports whether v holds all of it.
+func decodeExactly(raw []byte, v any) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(v) != nil {
+		return false
+	}
+	_, err := dec.Token()
+	return err == io.EOF
 }
 
 type transcriptCallIdentity struct {
@@ -110,16 +213,16 @@ type groupSuffixFetcher func(prefixLen, prefixBytes int) (suffix []session.Messa
 // the newest whole tool groups that fit the bounds. A group starts at any row that is not a tool
 // result; the results that follow belong to it.
 func (e *Engine) transcriptPage(ctx context.Context, sessionID string, before int64) (threadTranscript, error) {
-	return e.transcriptPageForReader(ctx, sessionID, before, false)
+	return e.transcriptPageForReader(ctx, sessionID, before, nil)
 }
 
-func (e *Engine) transcriptPageForReader(ctx context.Context, sessionID string, before int64, redactGoverned bool) (threadTranscript, error) {
+func (e *Engine) transcriptPageForReader(ctx context.Context, sessionID string, before int64, gov *transcriptGovernance) (threadTranscript, error) {
 	rows, err := e.store.MessagesBefore(ctx, sessionID, before, transcriptMaxMessages)
 	if err != nil {
 		return threadTranscript{}, err
 	}
 	var fetchSuffix groupSuffixFetcher
-	if redactGoverned && before >= 0 {
+	if gov != nil && before >= 0 {
 		fetchSuffix = func(prefixLen, prefixBytes int) ([]session.Message, bool, error) {
 			maxRows := transcriptGroupScan - prefixLen
 			maxBytes := maxRawRecallTotalBytes - prefixBytes
@@ -134,7 +237,7 @@ func (e *Engine) transcriptPageForReader(ctx context.Context, sessionID string, 
 	page, _, err := assembleTranscriptPage(rows, func() ([]session.Message, bool, error) {
 		backRows, err := e.store.MessagesBefore(ctx, sessionID, before, transcriptGroupScan)
 		return backRows, true, err
-	}, fetchSuffix, redactGoverned)
+	}, fetchSuffix, gov)
 	if err != nil {
 		return threadTranscript{}, err
 	}
@@ -148,13 +251,13 @@ func (e *Engine) transcriptPageForReader(ctx context.Context, sessionID string, 
 // grouping, oversize share sizing, and governed-tool redaction rules for both direct read_thread
 // and budgeted recall deliverability verification. When the newest group requires a backscan,
 // fetchOversize supplies the wider window and reports whether it completed within bounds. When
-// redactGoverned is true and the newest group may continue at seq >= before, fetchSuffix performs
+// gov is set and the newest group may continue at seq >= before, fetchSuffix performs
 // a bounded metadata-only suffix check to prove group-wide tool-result uniqueness.
 func assembleTranscriptPage(
 	rows []session.Message,
 	fetchOversize func() ([]session.Message, bool, error),
 	fetchSuffix groupSuffixFetcher,
-	redactGoverned bool,
+	gov *transcriptGovernance,
 ) (threadTranscript, bool, error) {
 	page := threadTranscript{NextBefore: -1, Complete: true, Messages: []transcriptMessage{}}
 	if len(rows) == 0 {
@@ -202,15 +305,17 @@ func assembleTranscriptPage(
 		share := max(256, transcriptMaxBytes/len(shown)-transcriptOverhead)
 		var calls map[string]transcriptCallIdentity
 		unprovable := false
-		if redactGoverned {
+		groupGov := gov
+		if gov != nil {
 			var err error
-			calls, unprovable, err = prepareGroupProvenance(g, true, fetchSuffix)
+			groupGov = gov.forGroup(g.rows)
+			calls, unprovable, err = prepareGroupProvenance(g, true, fetchSuffix, groupGov)
 			if err != nil {
 				return threadTranscript{}, false, err
 			}
 		}
 		for _, r := range shown {
-			oversize.Messages = append(oversize.Messages, projectMessageForReader(r, share, redactGoverned, calls, unprovable))
+			oversize.Messages = append(oversize.Messages, projectMessageForReader(r, share, groupGov, calls, unprovable))
 		}
 		oversize.NextBefore = oversize.GroupFirst
 		return oversize, true, nil
@@ -221,15 +326,17 @@ func assembleTranscriptPage(
 		// authorized by its own group's assistant call and can never borrow an older group's ID.
 		var calls map[string]transcriptCallIdentity
 		unprovable := false
-		if redactGoverned {
+		groupGov := gov
+		if gov != nil {
 			var err error
-			calls, unprovable, err = prepareGroupProvenance(g, gi == len(groups)-1, fetchSuffix)
+			groupGov = gov.forGroup(g.rows)
+			calls, unprovable, err = prepareGroupProvenance(g, gi == len(groups)-1, fetchSuffix, groupGov)
 			if err != nil {
 				return threadTranscript{}, false, err
 			}
 		}
 		for _, r := range g.rows {
-			m := projectMessageForReader(r, transcriptMessageBytes, redactGoverned, calls, unprovable)
+			m := projectMessageForReader(r, transcriptMessageBytes, groupGov, calls, unprovable)
 			page.Complete = page.Complete && !m.Cut
 			page.Messages = append(page.Messages, m)
 		}
@@ -282,7 +389,7 @@ func groupRows(rows []session.Message) []rowGroup {
 // projectMessage is the visible part of one stored row, its text cut to maxBytes and each call's
 // arguments to transcriptArgsBytes. A row that does not decode is shown by role and seq only, cut.
 func projectMessage(r session.Message, maxBytes int) transcriptMessage {
-	return projectMessageForReader(r, maxBytes, false, nil, false)
+	return projectMessageForReader(r, maxBytes, nil, nil, false)
 }
 
 func groupHasToolRow(rows []session.Message) bool {
@@ -320,6 +427,7 @@ func prepareGroupProvenance(
 	g rowGroup,
 	isCursorAdjacent bool,
 	fetchSuffix groupSuffixFetcher,
+	gov *transcriptGovernance,
 ) (map[string]transcriptCallIdentity, bool, error) {
 	calls := map[string]transcriptCallIdentity{}
 	unprovable := false
@@ -335,7 +443,7 @@ func prepareGroupProvenance(
 			unprovable = true
 		}
 	}
-	if markDuplicateGroupToolResults(g.rows, suffix, calls) {
+	if markDuplicateGroupToolResults(g.rows, suffix, calls, gov) {
 		unprovable = true
 	}
 	return calls, unprovable, nil
@@ -346,18 +454,18 @@ func prepareGroupProvenance(
 // more than one tool row or by any role-mismatched/governed-named tool row as conflicted. Returns
 // true if any SQL role="tool" row failed strict decoding, making group-wide uniqueness unprovable
 // (CORE-SEC-UNRESOLVED-TOOL-RESULT-PROVENANCE).
-func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[string]transcriptCallIdentity) bool {
+func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[string]transcriptCallIdentity, gov *transcriptGovernance) bool {
 	seenResult := make(map[string]int, len(rows)+len(suffix))
 	groupUnprovable := false
 	scan := func(r session.Message) {
 		m, ok := rawrecall.DecodeRow(rawrecall.Row{Seq: r.Seq, Role: r.Role, JSON: r.JSON})
 		if m.Role == rawrecall.RoleToolCorruptSentinel || m.Role == rawrecall.RoleToolMismatchSentinel {
 			groupUnprovable = true
-			taintTranscriptCalls(calls, m.ToolCalls)
+			taintTranscriptCalls(calls, m.ToolCalls, gov)
 			if m.ToolCallID != "" {
 				prev := calls[m.ToolCallID]
 				prev.conflicted = true
-				if isGovernedTranscriptTool(m.Name) {
+				if gov.governs(m.Name, m.ToolCallID) {
 					prev.governed = true
 				}
 				calls[m.ToolCallID] = prev
@@ -365,7 +473,7 @@ func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[str
 			return
 		}
 		if !ok {
-			taintTranscriptCalls(calls, m.ToolCalls)
+			taintTranscriptCalls(calls, m.ToolCalls, gov)
 			if m.ToolCallID != "" {
 				prev := calls[m.ToolCallID]
 				prev.conflicted = true
@@ -376,7 +484,7 @@ func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[str
 		// Order-independent group preflight (SOL02-03): taint non-assistant tool_calls across
 		// prefix and bounded suffix before emitting any tool result in the group.
 		if m.Role != "assistant" && len(m.ToolCalls) > 0 {
-			taintTranscriptCalls(calls, m.ToolCalls)
+			taintTranscriptCalls(calls, m.ToolCalls, gov)
 			if m.Role == "tool" {
 				groupUnprovable = true
 			}
@@ -387,7 +495,7 @@ func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[str
 		if m.ToolCallID == "" {
 			return
 		}
-		if isGovernedTranscriptTool(m.Name) {
+		if gov.governs(m.Name, m.ToolCallID) {
 			prev := calls[m.ToolCallID]
 			prev.conflicted = true
 			prev.governed = true
@@ -410,7 +518,7 @@ func markDuplicateGroupToolResults(rows, suffix []session.Message, calls map[str
 	return groupUnprovable
 }
 
-func taintTranscriptCalls(calls map[string]transcriptCallIdentity, toolCalls []protocol.ToolCall) {
+func taintTranscriptCalls(calls map[string]transcriptCallIdentity, toolCalls []protocol.ToolCall, gov *transcriptGovernance) {
 	if calls == nil {
 		return
 	}
@@ -420,24 +528,24 @@ func taintTranscriptCalls(calls map[string]transcriptCallIdentity, toolCalls []p
 		}
 		prev := calls[c.ID]
 		prev.conflicted = true
-		if isGovernedTranscriptTool(c.Name) {
+		if gov.governs(c.Name, c.ID) {
 			prev.governed = true
 		}
 		calls[c.ID] = prev
 	}
 }
 
-func projectMessageForReader(r session.Message, maxBytes int, redactGoverned bool, calls map[string]transcriptCallIdentity, unprovable bool) transcriptMessage {
+func projectMessageForReader(r session.Message, maxBytes int, gov *transcriptGovernance, calls map[string]transcriptCallIdentity, unprovable bool) transcriptMessage {
 	out := transcriptMessage{Seq: r.Seq, Role: r.Role}
 	var m protocol.Message
 	var isAssistantRow bool
-	if redactGoverned {
+	if gov != nil {
 		decoded, ok := rawrecall.DecodeRow(rawrecall.Row{Seq: r.Seq, Role: r.Role, JSON: r.JSON})
 		if !ok {
 			// Conservative handling of malformed JSON, non-canonical keys, or SQL/JSON role
 			// disagreement (CORE-SEC-UNRESOLVED-TOOL-RESULT-PROVENANCE): withhold content and taint
 			// any embedded ToolCalls/ToolCallID so they can never authorize downstream tool results.
-			taintTranscriptCalls(calls, decoded.ToolCalls)
+			taintTranscriptCalls(calls, decoded.ToolCalls, gov)
 			if calls != nil && decoded.ToolCallID != "" {
 				prev := calls[decoded.ToolCallID]
 				prev.conflicted = true
@@ -454,14 +562,14 @@ func projectMessageForReader(r session.Message, maxBytes int, redactGoverned boo
 			// Name alone. Unresolved ToolCallID, empty ToolCallID, unprovable group suffix/corrupt
 			// sibling, governed/conflicted paired call, or any result/call name mismatch fails
 			// closed by withholding the body.
-			taintTranscriptCalls(calls, m.ToolCalls)
+			taintTranscriptCalls(calls, m.ToolCalls, gov)
 			resName := strings.TrimSpace(m.Name)
-			if unprovable || isGovernedTranscriptTool(resName) || strings.TrimSpace(m.ToolCallID) == "" || calls == nil {
+			if unprovable || gov.governs(resName, m.ToolCallID) || strings.TrimSpace(m.ToolCallID) == "" || calls == nil {
 				out.Cut = true
 				return out
 			}
 			cid, hasCall := calls[m.ToolCallID]
-			if !hasCall || cid.governed || cid.conflicted || cid.name == "" || isGovernedTranscriptTool(cid.name) {
+			if !hasCall || cid.governed || cid.conflicted || cid.name == "" || gov.governs(cid.name, m.ToolCallID) {
 				out.Cut = true
 				return out
 			}
@@ -493,30 +601,28 @@ func projectMessageForReader(r session.Message, maxBytes int, redactGoverned boo
 				continue
 			}
 			cname := strings.TrimSpace(c.Name)
-			gov := isGovernedTranscriptTool(cname)
+			governed := gov.governs(cname, c.ID)
 			if !isAssistantRow {
 				prev := calls[c.ID]
 				prev.conflicted = true
-				if gov {
+				if governed {
 					prev.governed = true
 				}
 				calls[c.ID] = prev
 			} else if prev, seen := calls[c.ID]; seen {
 				// Any duplicate call ID within the same tool group is ambiguous (WP2-R2-SOL-02).
 				prev.conflicted = true
-				if gov {
+				if governed {
 					prev.governed = true
 				}
 				calls[c.ID] = prev
 			} else {
-				calls[c.ID] = transcriptCallIdentity{name: cname, governed: gov}
+				calls[c.ID] = transcriptCallIdentity{name: cname, governed: governed}
 			}
 		}
 	}
 	for _, c := range m.ToolCalls {
-		cname := strings.TrimSpace(c.Name)
-		gov := isGovernedTranscriptTool(cname)
-		if redactGoverned && (gov || unprovable || !isAssistantRow || (calls != nil && c.ID != "" && (calls[c.ID].governed || calls[c.ID].conflicted))) {
+		if gov != nil && (gov.governs(c.Name, c.ID) || unprovable || !isAssistantRow || (calls != nil && c.ID != "" && (calls[c.ID].governed || calls[c.ID].conflicted))) {
 			out.Cut = true
 			out.ToolCalls = append(out.ToolCalls, transcriptCall{ID: c.ID, Name: c.Name})
 			continue

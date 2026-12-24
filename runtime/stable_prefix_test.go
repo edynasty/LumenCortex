@@ -19,6 +19,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/anthropic"
 )
@@ -355,5 +356,86 @@ func TestStateUpdateRowsStayInTheirThread(t *testing.T) {
 	body, _ := json.Marshal(delta)
 	if m := projectHostRow(session.Message{Seq: 1, Role: "user", JSON: body}, 1<<20); m.Notice != nil || m.ContentState != HostContentOmitted {
 		t.Errorf("a host sees a notice: %+v", m)
+	}
+}
+
+// A maintenance session reads a note only as the projection's notes show it: the copy in the arguments and
+// result of the note_write goes once the note is withheld, rewritten or removed, and with it the copies a
+// read_thread or recall made. A note still shown keeps its call.
+func TestMaintenanceReadsNoWithheldNoteCopies(t *testing.T) {
+	const secret, visible = "WITHHELDZEPHYR773", "VISIBLEZEPHYR881"
+	keep := tc("k", "note_write", `{"text":"`+visible+`","cites":["kept.go"]}`)
+	note := tc("n", "note_write", `{"text":"`+secret+`","cites":["gone.go"]}`)
+	for name, script := range map[string]struct {
+		calls  []protocol.ToolCall
+		change func(t *testing.T, e *Engine, id, root string)
+		stays  bool
+	}{
+		"visible": {calls: []protocol.ToolCall{note}, stays: true, change: func(*testing.T, *Engine, string, string) {}},
+		"source changed": {calls: []protocol.ToolCall{note}, stays: true, change: func(t *testing.T, _ *Engine, _, root string) {
+			writeFile(t, filepath.Join(root, "gone.go"), "package changed\n")
+		}},
+		"source missing":                  {calls: []protocol.ToolCall{note}, change: removeGone},
+		"source missing, read back":       {calls: []protocol.ToolCall{note, tc("r", "read_thread", `{"id":"SELF","transcript":true}`)}, change: removeGone},
+		"source missing, refused rewrite": {calls: []protocol.ToolCall{note, tc("w", "note_write", `{"id":"n9","text":"`+secret+`"}`)}, change: removeGone},
+		"rewritten":                       {calls: []protocol.ToolCall{note, tc("w", "note_write", `{"id":"n2","text":"other"}`)}, change: func(*testing.T, *Engine, string, string) {}},
+		"removed":                         {calls: []protocol.ToolCall{note, tc("w", "note_remove", `{"id":"n2"}`)}, change: func(*testing.T, *Engine, string, string) {}},
+		"rewritten by the user": {calls: []protocol.ToolCall{note}, change: func(t *testing.T, e *Engine, id, _ string) {
+			if _, err := e.EditTaskState(context.Background(), id, TaskStateEdit{Note: &taskstate.NoteEdit{ID: "n2", Text: "the user's"}}); err != nil {
+				t.Fatal(err)
+			}
+			if res := run(t, e, id, AgentOptions{}); res.Status != "completed" { // applies the queued edit
+				t.Fatalf("second run: %+v", res)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useGlobalConfig(t, modelConfig(""))
+			engine, root := gitEngine(t)
+			ctx := context.Background()
+			for _, f := range []string{"gone.go", "kept.go"} {
+				writeFile(t, filepath.Join(root, f), "package gone\n")
+			}
+			src := newTestSession(t, engine, "maintained notes")
+			rs := []protocol.ProviderResponse{toolCalls(keep)}
+			for _, c := range script.calls {
+				c.Arguments = json.RawMessage(strings.ReplaceAll(string(c.Arguments), "SELF", src.ID))
+				rs = append(rs, toolCalls(c))
+			}
+			bindRef(engine, "a", &threadProvider{responses: rs})
+			if res := run(t, engine, src.ID, AgentOptions{MaxSteps: 8}); res.Status != "completed" {
+				t.Fatalf("src run: %+v", res)
+			}
+			script.change(t, engine, src.ID, root)
+			digest, err := engine.store.SourceVersion(ctx, src.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, current, err := engine.sourceProjection(ctx, session.MaintenanceSource{Ref: knowledge.SourceRef{SessionID: src.ID, Digest: digest}})
+			if err != nil || !current {
+				t.Fatalf("current=%v err=%v", current, err)
+			}
+			input, err := maintenanceInput([]batchSource{{projection: raw}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The note itself, its arguments and its result.
+			if n := strings.Count(input, visible); n != 3 {
+				t.Errorf("the visible note appears %d times, want 3: %s", n, input)
+			}
+			want := 0
+			if script.stays {
+				want = 3
+			}
+			if n := strings.Count(input, secret); n != want {
+				t.Errorf("the note appears %d times, want %d: %s", n, want, input)
+			}
+		})
+	}
+}
+
+func removeGone(t *testing.T, _ *Engine, _, root string) {
+	if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
+		t.Fatal(err)
 	}
 }

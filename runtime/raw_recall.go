@@ -368,7 +368,7 @@ func (e *Engine) verifyDeliverableRawHit(
 	}
 	page, complete, err := assembleTranscriptPage(rows, func() ([]session.Message, bool, error) {
 		return e.fetchRowsBeforeBudgeted(ctx, u.SessionID, readBefore, transcriptGroupScan, cache, remainingBytes)
-	}, fetchSuffix, true)
+	}, fetchSuffix, agentTranscriptGovernance)
 	if err != nil {
 		return "", false, err
 	}

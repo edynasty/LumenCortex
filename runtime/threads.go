@@ -141,16 +141,21 @@ func (e *Engine) SourceStatus(ctx context.Context, sessionID, ref string) (Sourc
 	return e.store.SourceStatus(ctx, sessionID, ref)
 }
 
-// readThread reads one session for a host or, when agent is true, with agent note-applicability
-// withholding (threadctx.Apply) and maintenance-session refusal, WITHOUT Agent tool transcript
-// redaction. Cognitive maintenance (sourceProjection) uses readThread so its wire projection stays
-// identical to accepted WP-1 (WP2-R2-SOL-01).
+// readThread reads one session for a host or, when agent is true, for cognitive maintenance
+// (sourceProjection): with agent note-applicability withholding (threadctx.Apply) and
+// maintenance-session refusal. Of the transcript, maintenance loses only the tool copies of notes it is
+// not shown (maintenanceTranscriptTools); other governed history, read_knowledge included, stays as WP-1
+// accepted it (WP2-R2-SOL-01).
 func (e *Engine) readThread(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
-	view, _, err := e.readThreadView(ctx, id, workspace, agent, false, page)
+	var gov *transcriptGovernance
+	if agent {
+		gov = maintenanceTranscriptGovernance
+	}
+	view, _, err := e.readThreadView(ctx, id, workspace, agent, gov, page)
 	return view, err
 }
 
-func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent, redactGoverned bool, page transcriptRequest) (ThreadView, bool, error) {
+func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent bool, gov *transcriptGovernance, page transcriptRequest) (ThreadView, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return ThreadView{}, false, errors.New("thread id is required")
@@ -216,7 +221,7 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 		return ThreadView{}, false, err
 	}
 	if page.want {
-		tr, err := e.transcriptPageForReader(ctx, id, page.before, redactGoverned)
+		tr, err := e.transcriptPageForReader(ctx, id, page.before, gov.forThread(thread.Notes, view.Notes))
 		if errors.Is(err, session.ErrFenced) {
 			return bareWithdrawnThreadView(thread), false, nil
 		}
@@ -247,7 +252,11 @@ func (e *Engine) readThreadView(ctx context.Context, id, workspace string, agent
 // carries a generated Cut marker, and a fresh target source-fence check (zero historical transcript
 // reads by the classifier).
 func (e *Engine) readThreadOverview(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
-	view, finalCut, err := e.readThreadView(ctx, id, workspace, agent, agent, page)
+	var gov *transcriptGovernance
+	if agent {
+		gov = agentTranscriptGovernance
+	}
+	view, finalCut, err := e.readThreadView(ctx, id, workspace, agent, gov, page)
 	if err != nil {
 		return ThreadView{}, err
 	}
