@@ -378,6 +378,12 @@ func updateWorkUnit(ctx context.Context, checks Checks, r *run, args map[string]
 	if !ok {
 		return nil, fmt.Errorf("unknown work unit: %s", id)
 	}
+	// An unmet dependency refuses the completion whatever the checks say, so they do not run for it.
+	if patch.Status != nil && *patch.Status == taskstate.WorkCompleted && current.Status != taskstate.WorkCompleted {
+		if err := r.units.DependenciesCompleted(id); err != nil {
+			return nil, err
+		}
+	}
 	// Completing a unit with checks decides them first (design §4.4). The verdicts are recorded on the
 	// unit whether or not they pass, and the tool result carries them.
 	var verdicts []verdictView

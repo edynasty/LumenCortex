@@ -598,7 +598,7 @@ work_unit:
 
 The implemented Work Unit runtime provides:
 
-- dependency ordering with cycle detection,
+- dependency ordering with cycle detection: a dependency gates completion, not work. A unit may be active while its dependencies are open, but completes only once each of them has completed. A failed dependency must be reopened and completed; a cancelled one never counts, so its dependents can only be cancelled. The gate reads status only; a completed dependency whose proof went stale is reported by the validity index ([context-evidence.md](context-evidence.md#validity-index)),
 - `pending / active / blocked / verifying / completed / failed / cancelled` state,
 - required-evidence gates,
 - passed-verification gates,

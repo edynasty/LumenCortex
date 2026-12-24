@@ -100,6 +100,64 @@ func (s *Service) GitChangedFilesBetween(ctx context.Context, base, head string)
 	return nonEmptyLines(string(raw)), nil
 }
 
+// TreeChange is a path two commits differ in, relative to the repository root, with its entry in each:
+// "<mode> <blob>", or BlobAbsent where the commit has none.
+type TreeChange struct{ Path, From, To string }
+
+// GitTreeChanges lists the paths base and head differ in. A rename is a removal and an addition.
+func (s *Service) GitTreeChanges(ctx context.Context, base, head string) ([]TreeChange, error) {
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxHandoffBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(),
+		noReplaceGitArgs("diff", "--no-ext-diff", "--no-textconv", "--raw", "-z", "--no-abbrev", "--no-renames", base, head, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		return nil, errors.New("changed-file list exceeded runtime limit")
+	}
+	entry := func(mode, blob string) string {
+		if mode == "000000" {
+			return BlobAbsent
+		}
+		return mode + " " + blob
+	}
+	var out []TreeChange
+	fields := strings.Split(string(raw), "\x00") // ":<mode> <mode> <blob> <blob> <status>", path, ... ""
+	for i := 0; i+1 < len(fields); i += 2 {
+		meta := strings.Fields(strings.TrimPrefix(fields[i], ":"))
+		if len(meta) != 5 {
+			return nil, fmt.Errorf("unexpected git diff entry %q", fields[i])
+		}
+		out = append(out, TreeChange{Path: fields[i+1], From: entry(meta[0], meta[2]), To: entry(meta[1], meta[3])})
+	}
+	return out, nil
+}
+
+// WorkingEntries returns the entry each path has in the working tree, tracked or not, in the form of
+// TreeChange. A path whose entry cannot be told (a symlink, a directory, a large file) has "".
+func (s *Service) WorkingEntries(ctx context.Context, paths []string) (map[string]string, error) {
+	snap, err := s.SnapshotFiles(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(snap.Files))
+	for _, f := range snap.Files {
+		if f.Blob == "" || f.Blob == BlobAbsent {
+			out[f.Path] = f.Blob
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(f.Path)))
+		switch {
+		case err != nil || !info.Mode().IsRegular():
+			out[f.Path] = ""
+		case info.Mode().Perm()&0o100 != 0:
+			out[f.Path] = "100755 " + f.Blob
+		default:
+			out[f.Path] = "100644 " + f.Blob
+		}
+	}
+	return out, nil
+}
+
 // GitCherryPick applies commits to the checkout. A failed pick is aborted, which is
 // safe only for a sequence this call started: an operation already in progress
 // (another process's cherry-pick, revert, merge or rebase) is refused untouched.

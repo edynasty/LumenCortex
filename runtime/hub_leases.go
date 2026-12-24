@@ -77,17 +77,8 @@ func (e *Engine) ClaimHubTask(ctx context.Context, req HubLeaseRequest) (HubTask
 	if unit.State == "completed" || unit.State == "cancelled" || unit.State == "failed" {
 		return HubTaskLease{}, errors.New("hub work unit is terminal")
 	}
-	for _, dep := range unit.DependsOn {
-		complete := false
-		for _, candidate := range views {
-			if candidate.ID == dep && candidate.State == "completed" {
-				complete = true
-				break
-			}
-		}
-		if !complete {
-			return HubTaskLease{}, errors.New("hub work unit waits for a verified dependency")
-		}
+	if len(unmetHubDependencies(views)(unit.ID)) > 0 {
+		return HubTaskLease{}, errors.New("hub work unit waits for a verified dependency")
 	}
 	ttl := req.TTL
 	if ttl <= 0 {

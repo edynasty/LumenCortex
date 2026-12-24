@@ -8,7 +8,7 @@ Host 可以通过 `Engine.ConfigureHub` 为一个空闲的 Root Session 创建�
 
 `RunSupervisor.Hub` 根据持久化 Session、Work Unit、验证结果和来源隔离状态生成任务视图。
 
-`StartProposedTask` 只允许启动依赖已满足的任务，并使用现有资源和并发限制。需要写文件的 Worker 使用独立 Worktree。重启子任务时也会重新检查依赖。
+`StartProposedTask` 只允许启动依赖已满足的任务，并使用现有资源和并发限制。需要写文件的 Worker 使用独立 Worktree。重启子任务时也会重新检查依赖。依赖规则与 Work Unit 完成规则相同：每个依赖都必须完成，已完成的依赖还会继续检查它自己的依赖。只要有一个未满足的依赖失败、被取消或受阻，待处理任务就显示为 `blocked`。已委派的单元以 Worker 经验证的结果为准。
 
 ## Worker 消息
 

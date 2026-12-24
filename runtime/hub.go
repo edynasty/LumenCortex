@@ -207,22 +207,36 @@ func (e *Engine) hubTasks(ctx context.Context, root string, state taskstate.Stat
 	for _, view := range out {
 		index[view.ID] = view.State
 	}
+	unmet := unmetHubDependencies(out)
 	for i := range out {
 		if out[i].State != "pending" {
 			continue
 		}
-		out[i].State = "ready"
-		for _, dep := range out[i].DependsOn {
-			if index[dep] != "completed" {
-				out[i].State = "pending"
-				if index[dep] == "failed" || index[dep] == "cancelled" || index[dep] == "blocked" {
-					out[i].State = "blocked"
-				}
-				break
+		waits := unmet(out[i].ID)
+		if len(waits) == 0 {
+			out[i].State = "ready"
+		}
+		for _, dep := range waits {
+			if index[dep] == "failed" || index[dep] == "cancelled" || index[dep] == "blocked" {
+				out[i].State = "blocked"
 			}
 		}
 	}
 	return out, nil
+}
+
+// unmetHubDependencies applies the work unit dependency rule (taskstate.UnmetDependencies) to Hub
+// views, where a delegated unit counts as completed on its worker's verified result, not on the status
+// the root recorded. It reads the views once: later changes to them are not seen.
+func unmetHubDependencies(views []HubTask) func(string) []string {
+	byID := make(map[string]HubTask, len(views))
+	for _, view := range views {
+		byID[view.ID] = view
+	}
+	return func(id string) []string {
+		return taskstate.UnmetDependencies(id, func(id string) []string { return byID[id].DependsOn },
+			func(id string) bool { return byID[id].State == "completed" })
+	}
 }
 func (s *RunSupervisor) Hub(ctx context.Context, root string) (HubSnapshot, error) {
 	out := HubSnapshot{SessionID: root}
@@ -258,17 +272,8 @@ func (e *Engine) admitHubTask(ctx context.Context, root string, state taskstate.
 		if view.State == "cancelled" || view.State == "failed" {
 			return hubTaskRefusal("Hub task is terminal")
 		}
-		for _, dep := range view.DependsOn {
-			complete := false
-			for _, candidate := range views {
-				if candidate.ID == dep && candidate.State == "completed" {
-					complete = true
-					break
-				}
-			}
-			if !complete {
-				return hubTaskRefusal(fmt.Sprintf("Hub task %s waits for verified dependency %s", view.ID, dep))
-			}
+		if unmet := unmetHubDependencies(views)(view.ID); len(unmet) > 0 {
+			return hubTaskRefusal(fmt.Sprintf("Hub task %s waits for verified dependency %s", view.ID, unmet[0]))
 		}
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -170,13 +171,22 @@ func (m *WorkUnitManager) Seed(units []WorkUnit) error {
 		}
 		units[i] = unit
 	}
+	status := make(map[string]WorkUnitStatus, len(units))
+	for i := range units {
+		units[i].DependsOn = uniqueStrings(units[i].DependsOn)
+		status[units[i].ID] = units[i].Status
+	}
 	for _, unit := range units {
-		for _, dep := range uniqueStrings(unit.DependsOn) {
+		for _, dep := range unit.DependsOn {
 			if dep == unit.ID {
 				return fmt.Errorf("work unit %s cannot depend on itself", unit.ID)
 			}
 			if !seen[dep] {
 				return fmt.Errorf("work unit %s depends on unknown unit: %s", unit.ID, dep)
+			}
+			// Every completed unit is held to this, so what a dependency rests on is completed too.
+			if unit.Status == WorkCompleted && status[dep] != WorkCompleted {
+				return fmt.Errorf("work unit %s cannot complete before its dependencies: %s (%s)", unit.ID, dep, status[dep])
 			}
 		}
 	}
@@ -184,7 +194,6 @@ func (m *WorkUnitManager) Seed(units []WorkUnit) error {
 		return err
 	}
 	for _, unit := range units {
-		unit.DependsOn = uniqueStrings(unit.DependsOn)
 		unit.RequiredEvidence = uniqueStrings(unit.RequiredEvidence)
 		unit.Checks = uniqueStrings(unit.Checks)
 		unit.CheckResults = nil
@@ -322,6 +331,9 @@ func (m *WorkUnitManager) Update(id string, patch WorkUnitPatch) (WorkUnit, erro
 			return WorkUnit{}, fmt.Errorf("work unit %s cannot transition %s -> %s", id, unit.Status, *patch.Status)
 		}
 		if *patch.Status == WorkCompleted {
+			if err := m.DependenciesCompleted(id); err != nil {
+				return WorkUnit{}, err
+			}
 			if err := completionReady(unit); err != nil {
 				return WorkUnit{}, err
 			}
@@ -363,6 +375,52 @@ type WorkUnitPatch struct {
 	Summary      *string
 	Evidence     *[]EvidenceRef
 	CheckResults *[]UnitCheck
+}
+
+// UnmetDependencies returns, in declaration order, the units that id rests on and done does not
+// accept. An accepted dependency is followed to its own: a unit completed before dependencies gated
+// completion, or a Hub worker resumed after it completed, does not hide what it rests on. An id
+// dependsOn does not know is judged by done alone. Each unit is visited once, so a cycle ends.
+func UnmetDependencies(id string, dependsOn func(string) []string, done func(string) bool) []string {
+	var unmet []string
+	seen := map[string]bool{id: true}
+	queue := slices.Clone(dependsOn(id))
+	for i := 0; i < len(queue); i++ { // the queue grows while it is walked
+		dep := queue[i]
+		if seen[dep] {
+			continue
+		}
+		seen[dep] = true
+		if !done(dep) {
+			unmet = append(unmet, dep)
+			continue
+		}
+		queue = append(queue, dependsOn(dep)...)
+	}
+	return unmet
+}
+
+// DependenciesCompleted is the completion gate of DependsOn. A dependency orders completion, not work:
+// a unit may be active while its dependencies are open, so exploration runs in parallel, but it
+// completes only once every one of them has. A failed dependency must be reopened and completed; a
+// cancelled one is terminal and never counts, so its dependents can only be cancelled. The gate reads
+// status alone: a dependency whose checks went stale since stays completed, because later units are
+// expected to change the workspace, and the runtime's validity index reports it for revalidation.
+func (m *WorkUnitManager) DependenciesCompleted(id string) error {
+	items := m.State.Items
+	unmet := UnmetDependencies(id, func(id string) []string { return items[id].DependsOn },
+		func(id string) bool { return items[id].Status == WorkCompleted })
+	if len(unmet) == 0 {
+		return nil
+	}
+	for i, dep := range unmet {
+		status := items[dep].Status
+		if status == "" {
+			status = "missing"
+		}
+		unmet[i] = fmt.Sprintf("%s (%s)", dep, status)
+	}
+	return fmt.Errorf("work unit %s cannot complete before its dependencies: %s", id, strings.Join(unmet, ", "))
 }
 
 // completionReady: the unit's required evidence is recorded and every listed check has a passed

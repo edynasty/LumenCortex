@@ -138,7 +138,7 @@ type WorktreeStatus struct {
 // lost. An over-long ignored listing is kept as a prefix; any ignored entry already
 // stops the safe default.
 func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error) {
-	raw, truncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, truncated, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
@@ -147,7 +147,7 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 	}
 	// Traditional mode with normal untracked listing collapses an ignored directory
 	// into one entry, so node_modules stays one line.
-	ignoredRaw, ignoredTruncated, err := runBounded(ctx, s.workspace, MaxStatusBytes, "git", "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")
+	ignoredRaw, ignoredTruncated, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, "git", "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}

@@ -33,6 +33,8 @@ type SourceStatus struct {
 	// Withdrawn is true when the session or any source on the chain is fenced (revoked or held for
 	// privacy deletion). A reader must not use the target as current.
 	Withdrawn bool `json:"withdrawn"`
+	// SourceFenced is true when a source on the chain is fenced, not only the session itself.
+	SourceFenced bool `json:"-"`
 }
 
 // SourceStatus walks the derived edges of target in sessionID back to its root, one newest edge per
@@ -103,6 +105,15 @@ func (s *Store) SourceStatus(ctx context.Context, sessionID, target string) (Sou
 		return SourceStatus{}, err
 	}
 	st.Withdrawn = withdrawn
+	if withdrawn && len(scopes) > 0 {
+		root := ""
+		if st.RootKind == SourceSession {
+			root = st.RootRef
+		}
+		if st.SourceFenced, err = s.anyFenced(ctx, root, scopes); err != nil {
+			return SourceStatus{}, err
+		}
+	}
 	return st, nil
 }
 

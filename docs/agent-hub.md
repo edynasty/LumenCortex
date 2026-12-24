@@ -6,7 +6,7 @@ Hub extends the existing `RunSupervisor`, Task State work-unit DAG and repositor
 
 - `Engine.ConfigureHub(ctx, root, []HubTaskSpec)` seeds an idle root's graph exactly once. Each spec provides ID, goal, dependencies and optional task-eligible agent. Core validates the DAG and creates execution proposals. Caller-supplied completion or verification is not accepted.
 - `RunSupervisor.Hub(ctx, root)` derives task states and bounded worker views from durable sessions, work units, verification and source fences.
-- `RunSupervisor.StartProposedTask` admits only satisfied dependencies and uses existing resource/concurrency limits. Writing workers use distinct worktrees. Direct child restart is subject to the same dependency admission.
+- `RunSupervisor.StartProposedTask` admits only satisfied dependencies and uses existing resource/concurrency limits. Writing workers use distinct worktrees. Direct child restart is subject to the same dependency admission. The dependency rule is the one work units complete by: every dependency must be complete, and a completed one is followed to its own. A pending task is `blocked` when any unmet dependency failed, was cancelled or is blocked. A delegated unit counts as complete on its worker's verified result.
 - `Engine.SendWorkerMessage(ctx, root, sender, recipient, id, body)` admits only root/direct-worker membership. IDs are idempotent for identical content; conflicting reuse is rejected.
 - `Engine.WorkerMessages(ctx, root, reader, after, limit, receive)` returns cursor pages. Root host inspection can view the timeline without acknowledging an inbox; agent reads are recipient-only. An acknowledgement means read, not execution or verification.
 
