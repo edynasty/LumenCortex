@@ -191,12 +191,13 @@ func CapacityRetry(in Input, b Budget, rejected Result) Budget {
 	return b
 }
 
-// RetryMargin is the margin of CapacityRetry for a rejected request of rejectedTokens. largestTokens is
-// Result.Largest.
+// RetryMargin halves the unheld transcript, even when losing a prefix-bound echo made it cheaper.
+// A legacy decision has no largestTokens. In that case, or if halving would not shrink the rejected
+// request, halve what was sent instead. Both token counts include the same fixed prefix cost.
 func RetryMargin(b Budget, fixed, rejectedTokens, largestTokens int) int {
-	keep := (rejectedTokens - fixed) / 2
-	if half := (largestTokens - fixed) / 2; half < rejectedTokens-fixed {
-		keep = max(keep, half)
+	keep := (largestTokens - fixed) / 2
+	if largestTokens == 0 || keep >= rejectedTokens-fixed {
+		keep = (rejectedTokens - fixed) / 2
 	}
 	return b.Context - b.Output - fixed - keep
 }

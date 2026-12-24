@@ -186,11 +186,17 @@ type noNotices struct{ Store }
 type compactCounter struct {
 	noticeCompactHook
 	dropped []int
+	after   []int
 }
 
 func (h *compactCounter) Run(_ context.Context, req verify.Request) (verify.Result, error) {
-	if n, ok := req.Detail["droppedGroups"].(int); ok && req.Event == verify.EventBeforeCompact {
-		h.dropped = append(h.dropped, n)
+	if n, ok := req.Detail["droppedGroups"].(int); ok {
+		switch req.Event {
+		case verify.EventBeforeCompact:
+			h.dropped = append(h.dropped, n)
+		case verify.EventAfterCompact:
+			h.after = append(h.after, n)
+		}
 	}
 	return verify.Result{Decision: verify.DecisionContinue}, nil
 }
@@ -350,6 +356,96 @@ func TestFailedRequestMovesNoWindow(t *testing.T) {
 	}
 	if retried < 2 {
 		t.Fatalf("only %d refused cuts were tried again", retried)
+	}
+}
+
+// Once a switch commits OriginTurn, a same-step retry must not send it without the tool result
+// that the preview protected. Only actual requests should announce their dropped groups.
+func TestHeldTurnProgressSurvivesCapacityRetry(t *testing.T) {
+	const small, large = config.ModelRef("test/small"), config.ModelRef("test/large")
+	store := newState("turn-retry")
+	for _, n := range []int{50000, 9000} {
+		store.messages = append(store.messages, protocol.Message{Role: "user", Content: strings.Repeat("abc", n)})
+	}
+	hook := &compactCounter{}
+	hooks, err := verify.NewRegistry(verify.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hooks.Register(hook); err != nil {
+		t.Fatal(err)
+	}
+	primary := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			res := toolStep(call("read", "read_file", `{}`))
+			res.Echo = protocol.NewEcho("k", []byte("E"), 4000).BoundToPrefix()
+			return res, nil
+		}
+		return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, Err: errors.New("unavailable")}
+	}}
+	switched := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		rows := req.Messages
+		if len(req.Echo) > 0 || rows[len(rows)-1].Origin != protocol.OriginTurn || rows[len(rows)-2].ToolCallID != "read" {
+			t.Errorf("switch attempt %d lost the pre-turn group or leaked an echo: roles=%s/%s echo=%d", n, rows[len(rows)-2].Role, rows[len(rows)-1].Role, len(req.Echo))
+		}
+		if n == 1 {
+			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassCapacity, Err: errors.New("capacity")}
+		}
+		return answerOf("done"), nil
+	}}
+	models := map[config.ModelRef]Model{testRef: testModel(testRef, primary), small: testModel(small, switched), large: testModel(large, switched)}
+	for ref, size := range map[config.ModelRef]int{testRef: 32000, small: 12000, large: 48000} {
+		m := models[ref]
+		m.Context, m.Output = size, 1000
+		models[ref] = m
+	}
+	loop := Loop{Models: models, Store: store, Tools: &sizedTools{sizes: []int{4700}}, Hooks: hooks}
+	res, err := loop.Run(t.Context(), "turn-retry", Options{Session: testRef, Failover: []config.ModelRef{small, large}, MaxSteps: 3})
+	if err != nil || res.Status != StatusCompleted {
+		t.Fatalf("status=%s err=%v", res.Status, err)
+	}
+	steps := replayAll(t, store)
+	want := []int{2, 2, 3, 2}
+	if !slices.Equal(hook.dropped, want) || !slices.Equal(hook.after, want) || steps[1].Window.Dropped != 2 || !hasRule(steps[1].Decisions, RuleFailoverPrefix+"capacity") {
+		t.Fatalf("before=%v after=%v want %v; answered window=%+v", hook.dropped, hook.after, want, steps[1].Window)
+	}
+}
+
+func TestHeldTurnProgressEndsAtAnswer(t *testing.T) {
+	for _, reject := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reject=%v", reject), func(t *testing.T) {
+			store := newState("one-model")
+			store.messages = append(store.messages,
+				protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("old", "read_file", `{}`)}},
+				protocol.Message{Role: "tool", ToolCallID: "old", Name: "read_file", Content: strings.Repeat("abc", 4700)})
+			p := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				rows := req.Messages
+				if n == 1 {
+					if rows[len(rows)-1].Origin != protocol.OriginTurn || rows[len(rows)-2].ToolCallID != "old" {
+						t.Fatal("first request lacks the previous tool group and turn")
+					}
+					if reject {
+						return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassCapacity, Err: errors.New("capacity")}
+					}
+					return toolStep(call("next", "read_file", `{}`)), nil
+				}
+				if reject || rows[len(rows)-1].ToolCallID != "next" || slices.ContainsFunc(rows, func(m protocol.Message) bool { return m.ToolCallID == "old" }) {
+					t.Errorf("second request sent after rejection or failed to roll: reject=%v last=%s", reject, rows[len(rows)-1].Role)
+				}
+				return answerOf("done"), nil
+			}}
+			m := testModel(testRef, p)
+			m.Context, m.Output = 12000, 1000
+			loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: &sizedTools{sizes: []int{4700}}}
+			res, err := loop.Run(t.Context(), "one-model", Options{Session: testRef, MaxSteps: 3})
+			if reject {
+				if !errors.Is(err, window.ErrOverflow) || res.Status != StatusFailed || store.cause["kind"] != KindProviderCapacity || len(store.requests) != 1 {
+					t.Fatalf("status=%s err=%v requests=%d", res.Status, err, len(store.requests))
+				}
+			} else if err != nil || res.Status != StatusCompleted || len(store.requests) != 2 {
+				t.Fatalf("status=%s err=%v requests=%d", res.Status, err, len(store.requests))
+			}
+		})
 	}
 }
 
@@ -566,6 +662,151 @@ func TestHeldWindowSurvivesACapacityRejection(t *testing.T) {
 	if retried < 20 || saved < 20 {
 		t.Fatalf("retried=%d saved=%d", retried, saved)
 	}
+}
+
+// The largest suffix can have a different echo or Task State representation. Pricing its rows
+// behind the held prefix instead can force a repair to relax even though a strict retry fits.
+func TestHeldCapacityRetryPricesTheUnheldPrefix(t *testing.T) {
+	t.Run("bound echo", func(t *testing.T) { checkHeldRepairRetry(t, false) })
+	t.Run("epoch fallback", func(t *testing.T) { checkHeldRepairRetry(t, true) })
+}
+
+func checkHeldRepairRetry(t *testing.T, epoch bool) {
+	cand, m := holdModel(testRef, 32000)
+	cand.Output, m.Output = 8000, 8000
+	h := &holdSim{run: &run{spend: &Spend{}}, t: t}
+	h.transcriptCap = map[config.ModelRef]int{testRef: 10000}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	project := func() candidateProjection {
+		return h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	}
+	question := func(n int) int64 {
+		return h.row(protocol.Message{Role: "user", Content: strings.Repeat("abc", n)})
+	}
+	question(4000)
+	if epoch {
+		canonical.current.Text = "Goal: g\nBrief: " + strings.Repeat("abc", 1500)
+		canonical.epochSeq = h.row(session.ContextDelta(canonical.State.Content, canonical.current.Text, 1)) + 1
+		h.answer(testRef, project(), 800, protocol.NewEcho("k", []byte("E"), 7000))
+	} else {
+		question(1850)
+		question(2900)
+	}
+	floor := h.seq
+	h.answer(testRef, project(), 2100, protocol.Echo{})
+	cut := project()
+	if cut.Window.FirstSeq != floor {
+		t.Fatalf("first cut at %d, want read at %d", cut.Window.FirstSeq, floor)
+	}
+	echo := protocol.NewEcho("k", []byte("E"), 1100).BoundToPrefix()
+	if epoch {
+		// The next question clears the old echo. The delta fits again without a hold.
+		h.answer(testRef, cut, 50, protocol.Echo{})
+		floor = question(2050)
+		cut = project()
+		echo = protocol.Echo{}
+	}
+	h.holdWindow(newWindowBase(testRef, cut.Tools, cut.System), cut.Window)
+	chain := prefixChain(cut.Tools, cut.Window.Messages)
+	h.appendAssistant(h.seq, protocol.Message{Role: "assistant", Content: strings.Repeat("abc", 2250)}, testRef, echo)
+	h.bindEcho(h.seq, chain[len(chain)-1], cut.Window.FirstSeq, nil)
+	h.seq++
+	h.row(protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "a job is still running"})
+	repair := deriveRepairContext(h.transcript, nil)
+	free := canonical
+	free.relaxed = true
+	largest := h.must(projectCandidate(h.run, cand, m, Options{}, free, h.transcript, repair, repair.MinRequiredSeq))
+	wantCap := (largest.Window.Tokens - largest.Fixed) / 2
+	if repair.MinRequiredSeq != floor || largest.Window.FirstSeq >= cut.Window.FirstSeq || len(largest.Echo) != 0 || wantCap < window.GroupTokens(h.transcript[floor:])-echo.Tokens() {
+		t.Fatalf("largest suffix cannot retry a strict repair: first=%d floor=%d cap=%d", largest.Window.FirstSeq, repair.MinRequiredSeq, wantCap)
+	}
+	got := h.sendWithLimit(cand, m, canonical, wantCap, func(req protocol.ProviderRequest) {
+		if epoch && (req.Messages[len(cut.System)].Content != canonical.current.Text || !slices.ContainsFunc(largest.Window.Messages, session.IsContextDelta)) {
+			t.Fatal("held and largest windows did not use distinct Task State representations")
+		}
+		if !epoch && len(req.Echo) == 0 {
+			t.Fatal("first request did not carry the bound echo")
+		}
+	})
+	if got.Window.FirstSeq != floor {
+		t.Fatalf("retry first=%d want repair floor %d", got.Window.FirstSeq, floor)
+	}
+}
+
+// A longer suffix can cost less than the sent one: it cannot carry the held prefix's echo.
+// Halving the latter would let the retry exceed even the entire unheld retry budget.
+func TestHeldCapacityRetryDropsEchoPadding(t *testing.T) {
+	cand, m := holdModel(testRef, 32000)
+	cand.Output, m.Output = 10000, 10000
+	h := &holdSim{run: &run{spend: &Spend{}}, t: t}
+	h.transcriptCap = map[config.ModelRef]int{testRef: 10000}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	answer := func(size int, echo protocol.Echo) {
+		p := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+		h.answer(testRef, p, size, echo)
+	}
+	h.row(protocol.Message{Role: "user", Content: "goal"})
+	answer(650, protocol.NewEcho("k", []byte("E"), 8700))
+	answer(650, protocol.Echo{})
+	answer(50, protocol.Echo{})
+	h.row(protocol.Message{Role: "user", Content: "continue"})
+	answer(1350, protocol.NewEcho("k", []byte("E"), 5100).BoundToPrefix())
+	h.row(protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: strings.Repeat("abc", 850)})
+	free := canonical
+	free.relaxed = true
+	most := h.must(projectCandidate(h.run, cand, m, Options{}, free, h.transcript, noRepair, -1))
+	limit := (most.Window.Tokens - most.Fixed) / 2
+	h.sendWithLimit(cand, m, canonical, limit, func(req protocol.ProviderRequest) {
+		if len(req.Echo) == 0 || len(most.Echo) != 0 {
+			t.Fatal("expected a held-only echo")
+		}
+	})
+}
+
+// sendWithLimit runs a real candidate loop against a provider with a lower transcript limit.
+// These cases have only one system message and the Task State before the transcript.
+func (h *holdSim) sendWithLimit(cand Candidate, m Model, canonical canonicalStepInput, limit int, first func(protocol.ProviderRequest)) attempt {
+	t := h.t
+	t.Helper()
+	store := newState("echo-retry")
+	store.messages = nil
+	for _, e := range h.transcript {
+		store.messages = append(store.messages, e.Msg)
+	}
+	m.Client = &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			first(req)
+		} else if len(req.Echo) != 0 {
+			t.Fatal("retry still charges the obsolete echo")
+		}
+		used := 0
+		for _, msg := range req.Messages[2:] {
+			used += window.Estimate(msg)
+		}
+		for _, echo := range req.Echo {
+			used += echo.Tokens()
+		}
+		if used > limit {
+			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassCapacity, Err: errors.New("too long")}
+		}
+		return answerOf("done"), nil
+	}}
+	loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Health: NewHealth(nil)}
+	groups, err := window.Groups(h.transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decisions []Decision
+	got, cause := loop.send(t.Context(), "echo-retry", "g", 5, Options{Session: testRef}, 0, []Candidate{cand}, h.run, canonical, len(groups), &protocol.Usage{}, &decisions)
+	for _, d := range decisions {
+		if err := ReplayDecision(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cause != nil || len(store.requests) != 2 || h.transcriptCap[testRef] != limit || hasRule(decisions, RuleWindowFloorRelaxed) {
+		t.Fatalf("retry first=%d cap=%d want %d, relaxed=%v requests=%d cause=%v", got.Window.FirstSeq, h.transcriptCap[testRef], limit, hasRule(decisions, RuleWindowFloorRelaxed), len(store.requests), cause)
+	}
+	return got
 }
 
 // The rows a repair needs come before the held start. They are sent whenever they fit, without relaxing

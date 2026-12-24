@@ -1015,8 +1015,8 @@ type capacityRetryInputs struct {
 	Budget   windowBudget    `json:"budget"`
 	Fixed    int             `json:"fixed"`
 	Rejected int             `json:"rejectedTokens"`
-	// Largest is what the request would have been without a held start; zero in decisions logged before
-	// windows kept their start.
+	// Largest is Fixed plus the unheld projection's transcript tokens. It is absent from decisions
+	// logged before windows kept their start.
 	Largest int `json:"largestTokens,omitempty"`
 }
 
@@ -1070,7 +1070,7 @@ func WindowPrefixDecision(ref config.ModelRef, toolPref string, usableFull, usab
 }
 
 // CapacityRetryDecision computes the budget of the retry after the provider rejected, as too long, a
-// request of rejected estimated tokens built under b, and records it. largest is window.Result.Largest.
+// request of rejected estimated tokens built under b, and records it. largest uses the same fixed cost.
 func CapacityRetryDecision(ref config.ModelRef, b window.Budget, fixed, rejected, largest int) (window.Budget, Decision) {
 	retry := b
 	retry.Margin = window.RetryMargin(b, fixed, rejected, largest)

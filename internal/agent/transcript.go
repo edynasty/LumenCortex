@@ -753,6 +753,15 @@ func (r *run) boundEcho(seq int64) (first int64, ok bool) {
 	return t.first, t.echo.PrefixBound()
 }
 
+func (r *run) hasBoundEcho(target config.ModelRef) bool {
+	for _, row := range r.turn {
+		if row.model == target && row.echo.PrefixBound() {
+			return true
+		}
+	}
+	return false
+}
+
 // boundEchoStarts lists the first rows of the windows the prefix-bound echoes counted in transcript belong
 // to, that of the newest echo first.
 func (r *run) boundEchoStarts(transcript []window.Entry) (starts []int64) {

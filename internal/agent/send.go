@@ -79,7 +79,7 @@ type canonicalStepInput struct {
 	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
 	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
 	current       taskstate.RenderedBlock
-	relaxed       bool // the repair floor is relaxed: the window takes every row that fits
+	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
 }
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
@@ -1026,6 +1026,9 @@ func (l *Loop) send(
 		recovering = true
 		return recoverFrom(idx, protocol.ClassCapacity, overErr, nil)
 	}
+	// A committed OriginTurn makes TurnBoundary false on every retry. Its pre-turn group is
+	// still required until this step gets an answer or an external input starts another turn.
+	committedProgress := int64(-1)
 	const maxSameStepNoticeAdvances = 16 // Eight active jobs and eight concurrent children.
 candidateLoop:
 	for i := 0; ; {
@@ -1037,12 +1040,11 @@ candidateLoop:
 		}
 		due, _ := TurnBoundary(r.turnRows(), cand.Ref)
 		previewTranscript := r.transcript
-		minReqSeq := repair.MinRequiredSeq
-		turnProgressSeq := int64(-1)
+		turnProgressSeq := committedProgress
 		if due {
 			previewTranscript, turnProgressSeq = r.cloneForTurnPreview()
-			minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
 		}
+		minReqSeq := minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
 		proj, prefixDec, err := projectCandidateForSend(r, cand, m, opts, canonical, previewTranscript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
 		if errors.Is(err, window.ErrUnpaired) {
 			return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: err}
@@ -1100,12 +1102,16 @@ candidateLoop:
 		}
 		// F-STEER-1 & ADR-0024 §4.7: a run released from BeforeModelCall may have queued steers, inbox
 		// edits or worker messages. Apply them before committing OriginTurn or building ProviderRequest.
+		beforeInputs := len(r.transcript)
 		rebuiltInputs, err := l.applyPendingInputs(ctx, sessionID, goal, opts, r, nil)
 		if err != nil {
 			cause := ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 			return attempt{}, &cause
 		}
 		if rebuiltInputs {
+			if committedProgress >= 0 && slices.ContainsFunc(r.transcript[beforeInputs:], func(e window.Entry) bool { return endsEcho(e.Msg) }) {
+				committedProgress = -1
+			}
 			taskStateVersion = r.ts.Version
 			current := taskstate.RenderBlock(goal, r.ts, r.wf)
 			renderedState, err := l.epochInput(ctx, sessionID, goal, r, current)
@@ -1132,14 +1138,13 @@ candidateLoop:
 		// writing OriginTurn to SQLite so post-hook overflow neither leaves orphan OriginTurn rows nor wipes r.turn.
 		var turnDec Decision
 		due, turnDec = TurnBoundary(r.turnRows(), cand.Ref)
-		minReqSeq = repair.MinRequiredSeq
-		turnProgressSeq = -1
 		if rebuiltInputs {
 			postPreview := r.transcript
+			turnProgressSeq = committedProgress
 			if due {
 				postPreview, turnProgressSeq = r.cloneForTurnPreview()
-				minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
 			}
+			minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
 			var rebuildErr error
 			proj, prefixDec, rebuildErr = projectCandidateForSend(r, cand, m, opts, canonical, postPreview, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
 			if errors.Is(rebuildErr, window.ErrUnpaired) {
@@ -1155,16 +1160,13 @@ candidateLoop:
 			}
 		}
 		if due {
-			if g, gerr := window.Groups(r.transcript); gerr == nil && len(g) > 0 {
-				turnProgressSeq = g[len(g)-1][0].Seq
-				minReqSeq = minPositiveSeq(turnProgressSeq, repair.MinRequiredSeq)
-			}
 			row := protocol.Message{Role: "user", Origin: protocol.OriginTurn, Content: protocol.TurnContent}
 			seq, _, err := l.Store.AppendMessage(ctx, sessionID, row, nil)
 			if err != nil {
 				return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
 			}
 			r.appendRow(seq, row)
+			committedProgress = turnProgressSeq
 			groups++
 			*decisions = append(*decisions, turnDec)
 			l.emit("session.message", sessionID, map[string]any{"step": step, "seq": seq, "role": "user", "origin": protocol.OriginTurn})
@@ -1463,7 +1465,17 @@ candidateLoop:
 			// The window is deterministic, so the same request would be rejected again: retry once
 			// on this model with half the transcript, and keep that limit for it until the run ends.
 			retried[cand.Ref] = true
-			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, built.Tokens, built.Largest)
+			largest := built.Largest
+			// Build priced the largest suffix with the sent echo and Task State. Without the hold,
+			// either can change. Reprice only on rejection, from the same pre-cap rows and floor.
+			if built.Held != nil && built.Dropped > 0 && (canonical.epochSeq > 0 || r.hasBoundEcho(cand.Ref)) {
+				free := canonical
+				free.relaxed = true
+				if most, _, err := projectCandidate(r, cand, m, opts, free, r.transcript, repair, minReqSeq); err == nil {
+					largest = proj.Fixed + (most.Window.Tokens - most.Fixed)
+				}
+			}
+			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, built.Tokens, largest)
 			r.capTranscript(cand.Ref, retry, proj.Fixed)
 			*decisions = append(*decisions, decision)
 			l.emit("window.capacity_retry", sessionID, map[string]any{
