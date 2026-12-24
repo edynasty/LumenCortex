@@ -434,6 +434,81 @@ func TestMaintenanceReadsNoWithheldNoteCopies(t *testing.T) {
 	}
 }
 
+// What a maintenance session sees of a note_write that made a visible note comes from that note alone. The
+// stored row may hold more: a field given twice, a cite before it was cleaned, hook feedback, or calls
+// that share its id. The time report a run with a deadline adds takes nothing away.
+func TestMaintenanceRendersNoteWritesFromTheNote(t *testing.T) {
+	const secret, visible = "WITHHELDZEPHYR773", "VISIBLEZEPHYR881"
+	useGlobalConfig(t, modelConfig(""))
+	engine, root := gitEngine(t)
+	ctx := context.Background()
+	writeFile(t, filepath.Join(root, "kept.go"), "package kept\n")
+	src := newTestSession(t, engine, "maintained notes")
+	args := `{"text":"` + visible + `","cites":["kept.go"]}`
+	bindRef(engine, "a", &threadProvider{responses: []protocol.ProviderResponse{toolCalls(tc("k", "note_write", args))}})
+	deadline := time.Now().Add(time.Hour)
+	if res := run(t, engine, src.ID, AgentOptions{MaxSteps: 4, Deadline: &deadline}); res.Status != "completed" {
+		t.Fatalf("src run: %+v", res)
+	}
+	project := func() string {
+		t.Helper()
+		digest, err := engine.store.SourceVersion(ctx, src.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, current, err := engine.sourceProjection(ctx, session.MaintenanceSource{Ref: knowledge.SourceRef{SessionID: src.ID, Digest: digest}})
+		if err != nil || !current {
+			t.Fatalf("current=%v err=%v", current, err)
+		}
+		return string(raw)
+	}
+	state, err := engine.loadTaskState(ctx, src.ID)
+	if err != nil || len(state.Notes) != 1 {
+		t.Fatalf("notes=%v err=%v", state.Notes, err)
+	}
+	receipt, _ := json.Marshal(map[string]any{"note": state.Notes[0], "notes": 1, "max": 32})
+	good := string(receipt)
+	if raw := project(); strings.Count(raw, visible) != 3 {
+		t.Fatalf("a run with a deadline lost its visible note_write: %s", raw)
+	}
+	want := 3
+	for _, c := range []struct {
+		name  string
+		calls []protocol.ToolCall
+		rows  []protocol.Message
+		shown int // how often the group shows the note
+	}{
+		{"repeated argument", []protocol.ToolCall{tc("d", "note_write", `{"text":"`+secret+`","text":"`+visible+`","cites":["kept.go"]}`)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}}, 2},
+		{"unclean cite", []protocol.ToolCall{tc("d", "note_write", `{"text":"`+visible+`","cites":["`+secret+`/../kept.go"]}`)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}}, 2},
+		{"repeated result field", []protocol.ToolCall{tc("d", "note_write", args)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: `{"note":{"text":"` + secret + `"},` + good[1:]}}, 2},
+		{"hook feedback", []protocol.ToolCall{tc("d", "note_write", args)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good + "\n\n[hook] " + secret}}, 2},
+		{"no ids", []protocol.ToolCall{tc("", "recall", `{"query":"`+secret+`"}`), tc("", "note_write", args)}, []protocol.Message{{Name: "note_write", Content: good}}, 0},
+		{"shared id", []protocol.ToolCall{tc("d", "recall", `{"query":"`+secret+`"}`), tc("d", "note_write", args)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}}, 0},
+		{"two note_writes, one id", []protocol.ToolCall{tc("d", "note_write", `{"text":"`+secret+`"}`), tc("d", "note_write", args)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}}, 0},
+		{"two results", []protocol.ToolCall{tc("d", "note_write", args)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}, {ToolCallID: "d", Name: "note_write", Content: secret}}, 0},
+		{"another name", []protocol.ToolCall{tc("d", " Note_Write", `{"text":"`+secret+`"}`)}, []protocol.Message{{ToolCallID: "d", Name: "note_write", Content: good}}, 0},
+	} {
+		if _, err := engine.store.AppendMessage(ctx, src.ID, "assistant", protocol.Message{Role: "assistant", ToolCalls: c.calls}); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range c.rows {
+			m.Role = "tool"
+			if _, err := engine.store.AppendMessage(ctx, src.ID, "tool", m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want += c.shown
+		raw := project()
+		if strings.Contains(raw, secret) {
+			t.Errorf("%s: the projection holds text that is not in the note: %s", c.name, raw)
+		}
+		if n := strings.Count(raw, visible); n != want {
+			t.Errorf("%s: the note appears %d times, want %d", c.name, n, want)
+			want = n
+		}
+	}
+}
+
 func removeGone(t *testing.T, _ *Engine, _, root string) {
 	if err := os.Remove(filepath.Join(root, "gone.go")); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@
   - 本次运行自己写入、且 ID 不在该块中的 Note，由它自己的 `note_write` 结果呈现（英文版不变量 C5）。Request Envelope 保留该 Note 的 `ts:note:*` 引用，并记 `projectionVersion = 3`（ADR-0024 §10）。
   - 其他任何变化都追加一行 `runtime_notice`，即相对于固定块的 Task State 更新。它涵盖 Work Unit、用户编辑，被删除、挤出或改写的 Note，以及本次运行此前写入的 Note。每次更新取代之前的更新。
 
-  窗口装不下这些行，或原块占满容量时，请求改为渲染当前的块，针对原块的更新行一并停用。后续运行渲染新的块，并停用先前运行的更新行：这些行仍留在对话记录中，但模型在原位置只读到一行固定说明。更新行会复述 Notes，因此 `read_thread`、原文 Recall 与维护投影从不返回其内容；其他线程只能从该线程的 Task State 读取 Notes。维护投影还会扣留 `note_write`、`recall` 与 `read_thread` 的参数和结果，只有与投影自身所示 Note 完全一致的 `note_write` 例外；`read_knowledge` 历史照常保留。
+  窗口装不下这些行，或原块占满容量时，请求改为渲染当前的块，针对原块的更新行一并停用。后续运行渲染新的块，并停用先前运行的更新行：这些行仍留在对话记录中，但模型在原位置只读到一行固定说明。更新行会复述 Notes，因此 `read_thread`、原文 Recall 与维护投影从不返回其内容；其他线程只能从该线程的 Task State 读取 Notes。维护投影还会扣留 `note_write`、`recall` 与 `read_thread` 的参数和结果，只有写出投影当前所示 Note 的那次 `note_write` 例外，且其内容由该 Note 重新生成，不取自存储行；`read_knowledge` 历史照常保留。
 
 ## 实现原理
 Session Store 本身就是索引，避免重复存储。Recall 在读取时计算分数，不保存临时排名。删除 Session 后，它自然不再出现在 Recall 结果中。

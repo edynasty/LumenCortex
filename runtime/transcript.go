@@ -1,11 +1,8 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -83,8 +80,8 @@ var governedTranscriptTools = map[string]bool{
 }
 
 // maintenanceTranscriptTools are the governed tools whose results copy note text. A maintenance
-// projection withholds their arguments and results, except a note_write that provably shows a note the
-// projection itself shows (keepShown). It keeps read_knowledge history (WP2-R2-SOL-01).
+// projection withholds their arguments and results, except that a note_write which made a note the
+// projection shows is rendered from that note (keepShown). It keeps read_knowledge history (WP2-R2-SOL-01).
 var maintenanceTranscriptTools = map[string]bool{
 	"note_write":  true,
 	"recall":      true,
@@ -94,12 +91,17 @@ var maintenanceTranscriptTools = map[string]bool{
 // transcriptGovernance is what one reader of a transcript page may not see; nil withholds nothing.
 type transcriptGovernance struct {
 	tools map[string]bool
-	// keepShown keeps a note_write that shows one of notes, the notes the reader is shown now by id.
+	// keepShown keeps the note_write that made one of notes, the notes the reader is shown now by id.
 	keepShown bool
 	notes     map[string]taskstate.Note
-	// shown are the call ids of the tool group being projected whose note_write shows one of notes.
-	shown map[string]bool
+	// shown are the note_write calls of the tool group being projected that made one of notes, by call id.
+	shown map[string]shownNoteWrite
 }
+
+// shownNoteWrite is what a reader sees of a note_write: both texts come from the note it is shown, none
+// from the stored row, which may hold more than the decoded call (a repeated field, a cite before it was
+// cleaned, hook feedback).
+type shownNoteWrite struct{ args, result string }
 
 var (
 	agentTranscriptGovernance       = &transcriptGovernance{tools: governedTranscriptTools}
@@ -108,7 +110,10 @@ var (
 
 // governs reports whether the call callID to the tool name, and its result, are withheld.
 func (g *transcriptGovernance) governs(name, callID string) bool {
-	return g.tools[strings.ToLower(strings.TrimSpace(name))] && !g.shown[callID]
+	if _, ok := g.shown[callID]; ok && name == "note_write" {
+		return false
+	}
+	return g.tools[strings.ToLower(strings.TrimSpace(name))]
 }
 
 // forThread is g for a thread whose notes the reader is shown as views (threadctx.Apply).
@@ -125,64 +130,59 @@ func (g *transcriptGovernance) forThread(notes []taskstate.Note, views []ThreadN
 	return &transcriptGovernance{tools: g.tools, notes: visible}
 }
 
-// forGroup is g for one tool group. A note_write is shown when its result holds exactly the visible
-// version of the note and its arguments hold that text and nothing else that is not in the note.
+// forGroup is g for one tool group. A note_write is shown when it is the only call and has the only result
+// of its id, and that result holds the version of a note the reader is shown.
 func (g *transcriptGovernance) forGroup(rows []session.Message) *transcriptGovernance {
 	if len(g.notes) == 0 {
 		return g
 	}
-	args := map[string]json.RawMessage{}
-	shown := map[string]bool{}
+	calls, results := map[string]int{}, map[string]int{}
+	made := map[string]taskstate.Note{}
 	for _, r := range rows {
-		m, ok := rawrecall.DecodeRow(rawrecall.Row{Seq: r.Seq, Role: r.Role, JSON: r.JSON})
-		if !ok {
+		m, _ := rawrecall.DecodeRow(rawrecall.Row{Seq: r.Seq, Role: r.Role, JSON: r.JSON})
+		for _, c := range m.ToolCalls {
+			calls[c.ID]++
+			if c.Name != "note_write" {
+				calls[c.ID]++ // the id is not that of a note_write alone
+			}
+		}
+		if m.ToolCallID == "" {
 			continue
 		}
-		if m.Role == "assistant" {
-			for _, c := range m.ToolCalls {
-				if c.Name == "note_write" {
-					args[c.ID] = c.Arguments
-				}
-			}
-		} else if raw, called := args[m.ToolCallID]; called && m.Name == "note_write" && g.showsNote(raw, m.Content) {
-			shown[m.ToolCallID] = true
+		results[m.ToolCallID]++
+		var out struct {
+			Note taskstate.Note `json:"note"`
+		}
+		// The result object may be followed by hook feedback.
+		if m.Name != "note_write" || json.NewDecoder(strings.NewReader(m.Content)).Decode(&out) != nil {
+			continue
+		}
+		n, ok := g.notes[out.Note.ID]
+		if ok && taskstate.EntryRef(taskstate.EntryNote, n.ID, n) == taskstate.EntryRef(taskstate.EntryNote, n.ID, out.Note) {
+			made[m.ToolCallID] = n
+		}
+	}
+	shown := map[string]shownNoteWrite{}
+	for id, n := range made {
+		if calls[id] == 1 && results[id] == 1 {
+			shown[id] = showNoteWrite(n)
 		}
 	}
 	return &transcriptGovernance{tools: g.tools, notes: g.notes, shown: shown}
 }
 
-func (g *transcriptGovernance) showsNote(args json.RawMessage, result string) bool {
-	var out struct {
-		Note  taskstate.Note `json:"note"`
-		Notes int            `json:"notes"`
-		Max   int            `json:"max"`
+func showNoteWrite(n taskstate.Note) shownNoteWrite {
+	in := map[string]any{"text": n.Text}
+	if len(n.Cites) > 0 {
+		paths := make([]string, len(n.Cites))
+		for i, c := range n.Cites {
+			paths[i] = c.Path
+		}
+		in["cites"] = paths
 	}
-	var in struct {
-		ID    string   `json:"id"`
-		Text  string   `json:"text"`
-		Cites []string `json:"cites"`
-	}
-	if !decodeExactly([]byte(result), &out) || !decodeExactly(args, &in) {
-		return false
-	}
-	n, ok := g.notes[out.Note.ID]
-	if !ok || taskstate.EntryRef(taskstate.EntryNote, n.ID, n) != taskstate.EntryRef(taskstate.EntryNote, n.ID, out.Note) {
-		return false
-	}
-	cites, err := taskstate.NormalizeCitePaths(in.Cites)
-	return err == nil && strings.TrimSpace(in.Text) == n.Text && (in.ID == "" || strings.TrimSpace(in.ID) == n.ID) &&
-		slices.EqualFunc(cites, n.Cites, func(path string, c taskstate.Cite) bool { return path == c.Path })
-}
-
-// decodeExactly decodes raw into v and reports whether v holds all of it.
-func decodeExactly(raw []byte, v any) bool {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(v) != nil {
-		return false
-	}
-	_, err := dec.Token()
-	return err == io.EOF
+	args, _ := json.Marshal(in)
+	result, _ := json.Marshal(map[string]any{"note": n})
+	return shownNoteWrite{args: string(args), result: string(result)}
 }
 
 type transcriptCallIdentity struct {
@@ -577,6 +577,9 @@ func projectMessageForReader(r session.Message, maxBytes int, gov *transcriptGov
 				out.Cut = true
 				return out
 			}
+			if w, ok := gov.shown[m.ToolCallID]; ok {
+				m.Content = w.result
+			}
 		}
 	} else {
 		if err := json.Unmarshal(r.JSON, &m); err != nil {
@@ -627,8 +630,14 @@ func projectMessageForReader(r session.Message, maxBytes int, gov *transcriptGov
 			out.ToolCalls = append(out.ToolCalls, transcriptCall{ID: c.ID, Name: c.Name})
 			continue
 		}
-		args := threadctx.Cut(string(c.Arguments), transcriptArgsBytes)
-		out.Cut = out.Cut || len(args) != len(c.Arguments)
+		raw := string(c.Arguments)
+		if gov != nil {
+			if w, ok := gov.shown[c.ID]; ok {
+				raw = w.args
+			}
+		}
+		args := threadctx.Cut(raw, transcriptArgsBytes)
+		out.Cut = out.Cut || len(args) != len(raw)
 		out.ToolCalls = append(out.ToolCalls, transcriptCall{ID: c.ID, Name: c.Name, Args: args})
 	}
 	return out
