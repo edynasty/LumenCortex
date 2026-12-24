@@ -27,8 +27,10 @@ type DeletionPreview struct {
 type OutsideCopy struct {
 	// Kind: "backup" (a pre-migration copy of the database, Path), "worktree" (the session's worktree,
 	// removed or kept by WorktreeCleanup, Path), "jobOutput" (the output files of one of the sessions'
-	// background jobs, removed once the deletion's rows are purged, Path), "workspace" (files and Git
-	// history the session's tools wrote), "provider" (requests already sent to a model provider).
+	// background jobs, removed once the deletion's rows are purged, Path), "commandOutput" (output that one
+	// of the sessions' bash results cut, kept for read_output and removed with the sessions, Path),
+	// "workspace" (files and Git history the session's tools wrote), "provider" (requests already sent to a
+	// model provider).
 	Kind string `json:"kind"`
 	Path string `json:"path,omitempty"`
 }
@@ -92,6 +94,13 @@ func (e *Engine) DeletionPreview(ctx context.Context, sessionID string) (Deletio
 		for _, dir := range dirs {
 			p.Outside = append(p.Outside, OutsideCopy{Kind: "jobOutput", Path: dir})
 		}
+	}
+	kept, err := e.outputs.Files(p.Deleted)
+	if err != nil {
+		return DeletionPreview{}, err
+	}
+	for _, path := range kept {
+		p.Outside = append(p.Outside, OutsideCopy{Kind: "commandOutput", Path: path})
 	}
 	p.Outside = append(p.Outside, OutsideCopy{Kind: "workspace"}, OutsideCopy{Kind: "provider"})
 	return p, nil

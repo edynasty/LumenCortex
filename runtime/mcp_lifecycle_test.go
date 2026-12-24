@@ -1316,7 +1316,8 @@ func TestToolSchemaCost(t *testing.T) {
 		t.Errorf("a cold catalog must be distinguished from a known zero: %s, %v", cold, err)
 	}
 	denied, err := engine.ToolSchemaCost(context.Background(), CapabilityQuery{Denylist: []string{"shell", "helper"}})
-	if err != nil || denied.BuiltinTools != builtinOnly.BuiltinTools-1 || denied.BuiltinBytes >= builtinOnly.BuiltinBytes {
+	// read_output goes with bash.
+	if err != nil || denied.BuiltinTools != builtinOnly.BuiltinTools-2 || denied.BuiltinBytes >= builtinOnly.BuiltinBytes {
 		t.Errorf("denied bash is still charged: before=%+v after=%+v err=%v", builtinOnly, denied, err)
 	}
 	if _, err := engine.mcpRegistry.CallTool(context.Background(), engine.workspace, "helper", "echo", map[string]any{"text": "x"}); err != nil {

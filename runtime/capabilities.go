@@ -169,6 +169,12 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 			out[i].Enabled, out[i].DisabledReason = false, "allowlist"
 		}
 	}
+	// read_output goes with bash (agent.StepSpecs).
+	bash := slices.IndexFunc(out, func(c Capability) bool { return c.ToolID == protocol.ToolBash })
+	reader := slices.IndexFunc(out, func(c Capability) bool { return c.ToolID == toolset.ToolReadOutput })
+	if bash >= 0 && reader >= 0 && out[reader].Enabled && !out[bash].Enabled {
+		out[reader].Enabled, out[reader].DisabledReason = false, out[bash].DisabledReason
+	}
 	if query.Capability != "" {
 		filtered := out[:0]
 		for _, capability := range out {
@@ -489,8 +495,8 @@ func builtinCapability(name string) string {
 		return "repo.read"
 	case "write_file", "replace_in_file", "apply_patch", "edit_lines", "edit_go":
 		return "repo.write"
-	case protocol.ToolBash, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
-		// The job tools act on the commands bash started in the background.
+	case protocol.ToolBash, toolset.ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
+		// The job tools act on the commands bash started in the background, read_output on their output.
 		return "process.exec"
 	case "read_thread", "recall", "read_skill", "read_knowledge":
 		return "context.read"

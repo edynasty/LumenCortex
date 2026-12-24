@@ -47,6 +47,8 @@ flowchart LR
   Jobs -- rows --> DB[(SQLite: jobs, scheduled_tasks)]
   Scheduler -- rows --> DB
   Jobs -- output files --> Files[(state/jobs/ID/*)]
+  Shell -- output a result cuts --> Outputs[(state/outputs/*)]
+  Toolset -- read_output --> Outputs
   Jobs & Scheduler & Loop -- events --> Bus[event bus]
   Bus --> Diag[diag.Log\nredacting, async JSONL, rotation]
   Jobs & Scheduler -- slog --> Diag
@@ -101,6 +103,39 @@ The defaults exist so a command that hangs cannot hold the run forever: 120 s co
 1800 s a long build. A deployment that needs other bounds sets `execution.shellTimeoutSeconds` and
 `execution.shellMaxTimeoutSeconds` (both global file only, 1…86400); a run with a deadline is bounded by it
 either way. Background jobs and the evaluator's checks are bounded separately and are not affected.
+
+#### Output a result cuts, and `read_output`
+
+A result holds the first 8 KiB and the last 24 KiB of each stream. When a stream is longer, the runtime
+keeps a copy of it and the result says where the middle is: `middle: {handle, from, to}` names the byte
+range `read_output` can return, `lost: {from, to}` the range that was not kept. A stream the result holds
+whole makes no file, and its result is unchanged.
+
+- **Capture.** The copy starts at the write that would cut the stream. Nothing was dropped before it, so it
+  begins at byte 0 and `head`, `middle` and `tail` join without a gap. It ends when the command does: at its
+  exit, timeout or cancellation, or when it moves to the background. From there the job keeps its own output
+  (§3), and the partial receipt's handle covers what was printed before.
+- **Storage.** `<state>/outputs/<session>.<handle>.<total bytes>`, directory 0700, files 0600, written as
+  `.part` and renamed when the command ends. The file name is the only index: no table and no migration. A
+  handle is 128 random bits.
+- **Limits.** The first 8 MiB of a stream; 64 MiB and 64 files per session; 512 files in the directory, which
+  commands running at once can pass by the streams each is writing (the file tools refuse to work past 4096
+  state files). The next cut output removes the session's oldest copies
+  first, and `execution.jobRetentionDays` applies through the job sweep. These are safety bounds, not
+  settings. A limit or a disk error shortens the copy, never the command: its exit code and state stand, the
+  missing range is `lost`, and the cause goes to the diagnostics log.
+- **`read_output {handle, offset, limit?, find?}`** returns `limit` bytes (default 16 KiB, at most 32 KiB)
+  from `offset`, with `next` while more is kept. Offsets count the stream's own bytes. A text page ends
+  between characters; a page with a NUL byte is base64; other invalid bytes become U+FFFD and are counted in
+  `invalidBytes`. `find` moves to the line of the next literal match.
+- **Access.** It has `bash`'s `exec` permission and is offered only with `bash`. A result names a handle only in
+  a step that offers `read_output`, whatever leaves it out (host lists or the workflow). The handle is looked
+  up under the run's own session, and only while that session may still see the `bash` result that issued it
+  (ADR-0018 projection). A handle of another session, one never issued and one whose result was withdrawn get
+  the same answer. The nested callbacks of `eval` cannot call it.
+- **Not a source.** `recall` indexes the `bash` result and not the pages read from its copy, and another
+  session's `read_thread` and cognitive maintenance see the call without its arguments or page. The copies are
+  in no backup, diagnostics export or host API.
 
 ### 2. Run deadline (RUNTIME-001)
 
@@ -371,6 +406,10 @@ budget.
   its jobs and scheduled tasks (`purgeTables`, cascade); the output files of those jobs are removed as soon
   as the rows are purged (a resumed deletion does the same; the sweep removes anything left), and
   `DeletionPreview` lists them (`jobOutput`).
+- Session deletion removes the kept command output of every session it deletes before their rows, and with it
+  any other session's copy that names one of them, as it empties the tool results that do. It fails if a file
+  stays: the deletion is then pending and its resume tries again. `DeletionPreview` lists the deleted
+  sessions' files (`commandOutput`).
 - Background commands run concurrently with the run's foreground tools in the same workspace. The loop still
   executes tool calls one at a time; conflicting background commands are the model's responsibility, bounded
   by the per-run job limit.

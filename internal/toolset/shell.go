@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -130,7 +131,18 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 			return job.ID, err
 		}
 	}
-	result, id, err := s.shell.RunForeground(ctx, command, timeout, s.foregroundWait, s.jobOutputBytes, stream, promote)
+	runner := *s.shell
+	var kept *outputs.Capture
+	if s.outputs != nil && ctx.Value(outputReaderKey{}) != nil {
+		kept = s.outputs.Capture()
+		runner.Spill = kept.Writer
+		defer func() {
+			if err := kept.Close(); err != nil {
+				s.log.Warn("command output was not kept whole", "tool_call_id", protocol.ToolCallID(ctx), "error", err)
+			}
+		}()
+	}
+	result, id, err := runner.RunForeground(ctx, command, timeout, s.foregroundWait, s.jobOutputBytes, stream, promote)
 	// A cancelled runner call still carries the output it read and the reason, and so does a command
 	// whose containment could not be removed afterwards; only a call that could not run at all is an
 	// error.
@@ -141,8 +153,8 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		"exitCode":      result.ExitCode,
 		"cancelled":     result.Cancelled,
 		"durationNanos": result.Duration.Nanoseconds(),
-		"stdout":        streamView(string(result.Stdout.Head), string(result.Stdout.Tail), result.Stdout.Total, result.Stdout.Truncated),
-		"stderr":        streamView(string(result.Stderr.Head), string(result.Stderr.Tail), result.Stderr.Total, result.Stderr.Truncated),
+		"stdout":        foregroundView(result.Stdout, kept, "stdout"),
+		"stderr":        foregroundView(result.Stderr, kept, "stderr"),
 	}
 	if protocol.ReplacedArgs(ctx) {
 		out["command"] = command // Otherwise the call right above the result shows it.

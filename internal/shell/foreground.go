@@ -33,6 +33,11 @@ type foregroundStream struct {
 	dest   io.Writer
 	name   string
 	notify func(StreamEvent)
+	// spill is Runner.Spill. inline is what the result can hold of the stream and total what it wrote,
+	// counted until the two part and spilled takes the rest.
+	spill         func(stream string) io.Writer
+	spilled       io.Writer
+	inline, total int64
 }
 
 func (s *foregroundStream) Write(p []byte) (int, error) {
@@ -41,11 +46,29 @@ func (s *foregroundStream) Write(p []byte) (int, error) {
 	if s.dest != nil {
 		return s.dest.Write(p)
 	}
+	if s.spill != nil {
+		s.keepWhole(p)
+	}
 	n, err := s.buf.Write(p)
 	if n > 0 && s.notify != nil {
 		s.notify(StreamEvent{Stream: s.name, Chunk: slices.Clone(p[:n])})
 	}
 	return n, err
+}
+
+// keepWhole passes the stream to spill from the write that would cut its middle. Nothing was cut before
+// that write, so the two ends still hold every earlier byte.
+func (s *foregroundStream) keepWhole(p []byte) {
+	if s.spilled == nil {
+		if s.total += int64(len(p)); s.total <= s.inline {
+			return
+		}
+		before := s.buf.Snapshot()
+		s.spilled = s.spill(s.name)
+		_, _ = s.spilled.Write(before.Head)
+		_, _ = s.spilled.Write(before.Tail[int64(len(before.Head)+len(before.Tail))-before.Total:])
+	}
+	_, _ = s.spilled.Write(p)
 }
 
 // Redirect seeds both job streams with the bounded prefix/suffix and exact totals
@@ -126,8 +149,9 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 		head = max(head, jobOutputBytes/4)
 		tail = max(tail, jobOutputBytes-jobOutputBytes/4)
 	}
-	p.stdout = foregroundStream{buf: streambuf.New(head, tail), name: "stdout", notify: onChunk}
-	p.stderr = foregroundStream{buf: streambuf.New(head, tail), name: "stderr", notify: onChunk}
+	inline := int64(p.headLimit + p.tailLimit)
+	p.stdout = foregroundStream{buf: streambuf.New(head, tail), name: "stdout", notify: onChunk, spill: r.Spill, inline: inline}
+	p.stderr = foregroundStream{buf: streambuf.New(head, tail), name: "stderr", notify: onChunk, spill: r.Spill, inline: inline}
 	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = r.Workspace, &p.stdout, &p.stderr, waitDelay
 	var err error
 	p.Process, err = StartManaged(cmd)

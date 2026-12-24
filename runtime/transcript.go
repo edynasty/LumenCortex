@@ -72,20 +72,24 @@ type transcriptCall struct {
 // governedTranscriptTools lists tools whose raw arguments and results are withheld on Agent
 // read_thread transcript pages so governed note withholding (source_missing / withdrawn) and
 // cached derivative read-back snapshots cannot bypass structured applicability rules (WP2-SOL-04).
+// read_output is here because only the session that ran a command reads what its result cut.
 var governedTranscriptTools = map[string]bool{
 	"note_write":     true,
 	"recall":         true,
 	"read_thread":    true,
 	"read_knowledge": true,
+	"read_output":    true,
 }
 
-// maintenanceTranscriptTools are the governed tools whose results copy note text. A maintenance
-// projection withholds their arguments and results, except that a note_write which made a note the
-// projection shows is rendered from that note (keepShown). It keeps read_knowledge history (WP2-R2-SOL-01).
+// maintenanceTranscriptTools are the governed tools whose results copy note text, and read_output. A
+// maintenance projection withholds their arguments and results, except that a note_write which made a note
+// the projection shows is rendered from that note (keepShown). It keeps read_knowledge history
+// (WP2-R2-SOL-01).
 var maintenanceTranscriptTools = map[string]bool{
 	"note_write":  true,
 	"recall":      true,
 	"read_thread": true,
+	"read_output": true,
 }
 
 // transcriptGovernance is what one reader of a transcript page may not see; nil withholds nothing.

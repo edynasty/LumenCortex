@@ -25,11 +25,14 @@ const OriginCognitiveHint = "cognitive_hint"
 //   - recall, read_thread, read_knowledge: derivative read-back views of other threads/knowledge.
 //     Skipping them prevents recursive recall-of-recall echo pollution across sessions and prevents
 //     re-surfacing cached snapshots of later-withdrawn notes or knowledge candidates.
+//   - read_output: pages of a command's output, read any number of times. The bash result is indexed
+//     and names the kept copy.
 var excludedTools = map[string]bool{
 	"note_write":     true,
 	"recall":         true,
 	"read_thread":    true,
 	"read_knowledge": true,
+	"read_output":    true,
 }
 
 // Kind identifies the visible message/tool unit kind.

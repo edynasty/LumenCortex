@@ -31,7 +31,7 @@ const postureEnableWithin = 20 * time.Second
 var postureOrdinaryTools = []string{
 	"apply_patch", "bash", "edit_go", "edit_lines", "find_files", "job_cancel", "job_list",
 	"job_output", "job_status", "job_wait", "list_dir", "note_remove", "note_write",
-	"notebook_list", "notebook_read", "notebook_update", "read_file", "read_thread", "recall",
+	"notebook_list", "notebook_read", "notebook_update", "read_file", "read_output", "read_thread", "recall",
 	"reference_suggest", "replace_in_file", "search_text", "task_inspect", "wakeup_cancel",
 	"wakeup_schedule", "work_unit_create", "work_unit_list", "work_unit_update", "worker_inbox",
 	"worker_send_message", "write_file",

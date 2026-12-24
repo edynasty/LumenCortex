@@ -28,6 +28,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/migrate"
 	"github.com/edynasty/LumenCortex/internal/ompsession"
+	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/resource"
 	"github.com/edynasty/LumenCortex/internal/runlock"
@@ -156,7 +157,9 @@ type Engine struct {
 	dapCancel        context.CancelFunc
 	// jobs is the background job queue of this process (ADR-0019 §3): the workers, the recovery of the
 	// jobs of a dead owner, and the retention sweep. It is closed before the store.
-	jobs       *jobs.Manager
+	jobs *jobs.Manager
+	// outputs keeps the command output bash results cut, for read_output.
+	outputs    *outputs.Store
 	lspMu      sync.Mutex
 	lspClosing bool
 
@@ -436,6 +439,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		repo:            repoService,
 		events:          newEventBus(),
 		shell:           shell.New(workspace),
+		outputs:         outputs.New(filepath.Join(repoDir, "outputs"), outputs.DefaultLimits),
 		lspManagers:     make(map[string]*lsp.Manager),
 		mcpRegistry:     mcpRegistry,
 		skillRegistry:   skillRegistry,

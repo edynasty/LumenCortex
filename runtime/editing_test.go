@@ -40,9 +40,10 @@ func TestAgentLoopEditsLinesAndRejectsAStaleEdit(t *testing.T) {
 	// the read_file result the loop hands back.
 	dynamic := &scriptedEditProvider{engine: engine, root: root}
 
-	bindRef(engine, "a", dynamic)
+	// Model c: the full tool list leaves too little of the 8000 tokens of a and b for the read.
+	ref := bindRef(engine, "c", dynamic)
 	session := newTestSession(t, engine, "edit a line with anchors")
-	result, runErr := engine.RunAgent(ctx, session.ID, AgentOptions{MaxSteps: 8, Policy: "full"})
+	result, runErr := engine.RunAgent(ctx, session.ID, AgentOptions{ModelRef: ref, MaxSteps: 8, Policy: "full"})
 	if runErr != nil {
 		t.Fatalf("run: %v", runErr)
 	}

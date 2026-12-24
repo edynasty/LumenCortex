@@ -16,6 +16,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/internal/workflow"
@@ -628,7 +629,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				continue
 			}
-			denied := !containsTool(specs, call.Name) || (r.wf != nil && (!r.wf.IsToolAllowed(call.Name) || len(r.wf.WaitingHumanGates()) > 0))
+			denied := !containsTool(specs, call.Name) || (r.wf != nil && (!r.wf.IsToolAllowed(call.Name) || len(r.wf.WaitingHumanGates()) > 0 ||
+				// read_output goes with bash (StepSpecs), also once an earlier call of this step moved the workflow on.
+				call.Name == toolset.ToolReadOutput && !r.wf.IsToolAllowed(protocol.ToolBash)))
 			var (
 				toolResult       protocol.ToolResult
 				observedOverride *protocol.ToolResult
@@ -749,6 +752,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						}
 						if until, ok := clock.toolDeadline(); ok {
 							toolCtx = protocol.WithToolDeadline(toolCtx, until)
+						}
+						if containsTool(specs, toolset.ToolReadOutput) {
+							toolCtx = toolset.WithOutputReader(toolCtx)
 						}
 						cancelCallbacks := context.CancelFunc(func() {})
 						if caller := l.toolCallback(sessionID, opts.RunID, answered.RequestID, step, call, specs, spend, opts.Budget, answered.Lineage); caller != nil {

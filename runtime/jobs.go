@@ -110,6 +110,7 @@ func (e *Engine) openJobs() (*jobs.Manager, error) {
 		Limits:   e.executionLimits,
 		Logger:   e.log,
 		Notify:   func(job session.Job) { e.jobStateChanged(job) },
+		Swept:    e.sweepOutputs,
 	})
 	if err != nil {
 		return nil, err

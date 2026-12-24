@@ -1,0 +1,302 @@
+//go:build !windows
+
+package toolset
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/internal/jobs"
+	"github.com/edynasty/LumenCortex/internal/outputs"
+	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// offered is the context of a call in a step that offers read_output.
+var offered = WithOutputReader(context.Background())
+
+const inlineBytes = 32 << 10 // what a bash result holds of one stream: 8 KiB of head, 24 KiB of tail
+
+// testOutputs is one session's kept output without the runtime's transcript check.
+type testOutputs struct {
+	store   *outputs.Store
+	session string
+}
+
+func (o testOutputs) Capture() *outputs.Capture { return o.store.Capture(o.session) }
+func (o testOutputs) Read(_ context.Context, handle string, q outputs.Query) (outputs.Page, error) {
+	return o.store.Read(o.session, handle, q)
+}
+
+func outputSet(t *testing.T, limits outputs.Limits, policy string) (*Set, string, func() []string) {
+	t.Helper()
+	ws, dir := t.TempDir(), filepath.Join(t.TempDir(), "outputs")
+	s, err := New(Options{Workspace: ws, Policy: policy, Outputs: testOutputs{outputs.New(dir, limits), "session_a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.shell.Interpreter = shell.Interpreter{Path: "/bin/sh", Args: []string{"-c"}, Name: "sh"}
+	return s, ws, func() []string {
+		files, _ := filepath.Glob(filepath.Join(dir, "*"))
+		return files
+	}
+}
+
+func put32K(t *testing.T, ws, name string, n int) []byte {
+	t.Helper()
+	out := bytes.Repeat([]byte("0123456789abcde\n"), n/16+1)[:n]
+	for i := 0; i < n; i += 97 {
+		out[i] = byte('A' + i/97%26)
+	}
+	if err := os.WriteFile(filepath.Join(ws, name), out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func span(t *testing.T, view map[string]any, key string) (handle string, from, to int64) {
+	t.Helper()
+	m, ok := view[key].(map[string]any)
+	if !ok {
+		return "", 0, 0
+	}
+	handle, _ = m["handle"].(string)
+	return handle, int64(m["from"].(float64)), int64(m["to"].(float64))
+}
+
+// readSpan follows read_output's next through [from, to).
+func readSpan(t *testing.T, s *Set, handle string, from, to int64) []byte {
+	t.Helper()
+	var got []byte
+	for at := from; at < to; {
+		res, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(at)}, nil)
+		if err != nil || !res.OK || res.MutatesWorkspace {
+			t.Fatalf("read at %d: %+v %v", at, res, err)
+		}
+		page := decode(t, res)
+		data := []byte(page["data"].(string))
+		if page["encoding"] == "base64" {
+			data, _ = base64.StdEncoding.DecodeString(string(data))
+		}
+		if int64(page["offset"].(float64)) != at || len(data) == 0 {
+			t.Fatalf("read at %d: %s", at, res.Content)
+		}
+		got = append(got, data...)
+		at += int64(len(data))
+	}
+	return got[:to-from]
+}
+
+// The result of a command whose output fits is the one a run without kept output returns, and leaves no
+// file. One byte more and head, middle and tail are the whole output.
+func TestBashKeepsExactlyWhatItsResultCuts(t *testing.T) {
+	s, ws, files := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	plain, err := New(Options{Workspace: ws, Policy: PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.shell.Interpreter = s.shell.Interpreter
+	fits := put32K(t, ws, "fits", inlineBytes)
+	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat fits"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := plain.Execute(offered, "bash", map[string]any{"command": "cat fits"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ref := decode(t, res), decode(t, want)
+	delete(got, "durationNanos")
+	delete(ref, "durationNanos")
+	if string(textJSON(got)) != string(textJSON(ref)) || got["stdout"].(map[string]any)["head"] != string(fits) || len(files()) != 0 {
+		t.Fatalf("a result that holds its output changed, files %q", files())
+	}
+	// A step that does not offer read_output names no handle it could not use.
+	put32K(t, ws, "big", inlineBytes+1)
+	if res, err := s.Execute(context.Background(), "bash", map[string]any{"command": "cat big"}, nil); err != nil || strings.Contains(res.Content, "out_") || len(files()) != 0 {
+		t.Fatalf("without the reader: files %q %v", files(), err)
+	}
+	for _, n := range []int{inlineBytes + 1, 300_000} {
+		out := put32K(t, ws, "big", n)
+		errOut := put32K(t, ws, "err", n+7)
+		res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big; cat err >&2; exit 3"}, nil)
+		if err != nil || res.OK {
+			t.Fatalf("%+v %v", res, err)
+		}
+		result := decode(t, res)
+		if result["exitCode"] != float64(3) {
+			t.Fatalf("exit code %v", result["exitCode"])
+		}
+		for name, want := range map[string][]byte{"stdout": out, "stderr": errOut} {
+			view := result[name].(map[string]any)
+			handle, from, to := span(t, view, "middle")
+			if _, lost := view["lost"]; handle == "" || lost || view["truncated"] != true {
+				t.Fatalf("%s of %d bytes: %v", name, n, view["middle"])
+			}
+			whole := view["head"].(string) + string(readSpan(t, s, handle, from, to)) + view["tail"].(string)
+			if whole != string(want) {
+				t.Fatalf("%s of %d bytes: head, middle and tail are %d bytes, not the output", name, len(want), len(whole))
+			}
+		}
+	}
+	if n := len(files()); n != 4 {
+		t.Fatalf("%d files for two commands of two cut streams", n)
+	}
+}
+
+// Past the stream limit the result says which bytes are gone, and read_output stops there.
+func TestBashReportsWhatWasNotKept(t *testing.T) {
+	limits := outputs.Limits{StreamBytes: 40_000, SessionBytes: 1 << 20, SessionFiles: 64, Files: 512}
+	s, ws, _ := outputSet(t, limits, PolicyFull)
+	out := put32K(t, ws, "big", 100_000)
+	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	view := decode(t, res)["stdout"].(map[string]any)
+	handle, from, to := span(t, view, "middle")
+	_, lostFrom, lostTo := span(t, view, "lost")
+	if from != 8<<10 || to != 40_000 || lostFrom != 40_000 || lostTo != 100_000-24<<10 {
+		t.Fatalf("middle %d..%d lost %d..%d", from, to, lostFrom, lostTo)
+	}
+	if !bytes.Equal(readSpan(t, s, handle, from, to), out[from:to]) {
+		t.Fatal("the kept middle differs")
+	}
+	if _, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(lostFrom)}, nil); err == nil {
+		t.Fatal("a lost byte was returned")
+	}
+	last, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(39_990)}, nil)
+	if page := decode(t, last); err != nil || page["next"] != nil || page["kept"] != float64(40_000) || page["total"] != float64(100_000) {
+		t.Fatalf("last page %s %v", last.Content, err)
+	}
+
+	// A directory that cannot be written keeps nothing: same exit code, no handle, the whole gap lost.
+	blocked := filepath.Join(ws, "fits")
+	put32K(t, ws, "fits", 1)
+	s.outputs = testOutputs{outputs.New(filepath.Join(blocked, "outputs"), limits), "session_a"}
+	res, err = s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("a full disk changed the command: %+v %v", res, err)
+	}
+	view = decode(t, res)["stdout"].(map[string]any)
+	if _, lostFrom, lostTo := span(t, view, "lost"); view["middle"] != nil || lostFrom != 8<<10 || lostTo != 100_000-24<<10 {
+		t.Fatalf("middle %v lost %v", view["middle"], view["lost"])
+	}
+}
+
+// A command stopped by its timeout or by cancellation still names the bytes it wrote before.
+func TestStoppedCommandsKeepTheirOutput(t *testing.T) {
+	s, ws, files := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	out := put32K(t, ws, "big", 200_000)
+	check := func(res protocol.ToolResult, err error) {
+		t.Helper()
+		if err != nil || res.OK || !res.Interrupted {
+			t.Fatalf("%+v %v", res, err)
+		}
+		view := decode(t, res)["stdout"].(map[string]any)
+		handle, from, to := span(t, view, "middle")
+		if handle == "" || view["head"].(string)+string(readSpan(t, s, handle, from, to))+view["tail"].(string) != string(out) {
+			t.Fatalf("middle %v", view["middle"])
+		}
+	}
+	check(s.Execute(offered, "bash", map[string]any{"command": "cat big; sleep 20", "timeout_sec": float64(1)}, nil))
+	ctx, cancel := context.WithCancel(offered)
+	defer cancel()
+	seen := 0
+	check(s.Execute(ctx, "bash", map[string]any{"command": "cat big; sleep 20"}, func(o protocol.ToolOutput) {
+		if seen += len(o.Chunk); seen == len(out) {
+			cancel()
+		}
+	}))
+	for _, path := range files() {
+		if strings.HasSuffix(path, ".part") {
+			t.Fatalf("unfinished copy %s", path)
+		}
+	}
+}
+
+// Moved to the background, a command's kept output ends where the job's begins: the handle covers the
+// partial receipt, and what the process writes later reaches the job only.
+func TestKeptOutputEndsAtTheHandoff(t *testing.T) {
+	ws := t.TempDir()
+	s, m := jobSet(t, ws, func(m *jobs.Manager) JobController {
+		return testJobs{manager: m, sessionID: "session_a", runID: "run_a", workspace: ws}
+	})
+	dir := filepath.Join(t.TempDir(), "outputs")
+	s.outputs = testOutputs{outputs.New(dir, outputs.DefaultLimits), "session_a"}
+	s.registerOutputTool()
+	s.shell.Interpreter.Args = []string{"-c"}
+	s.foregroundWait = 500 * time.Millisecond
+	out := put32K(t, ws, "big", 100_000)
+	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big; while [ ! -f go ]; do sleep .01; done; cat big"}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	partial := decode(t, res)
+	view := partial["stdout"].(map[string]any)
+	handle, from, to := span(t, view, "middle")
+	if partial["backgrounded"] != true || view["total"] != float64(len(out)) || handle == "" {
+		t.Fatalf("handoff %v %v", partial["state"], view["total"])
+	}
+	if view["head"].(string)+string(readSpan(t, s, handle, from, to))+view["tail"].(string) != string(out) {
+		t.Fatal("head, middle and tail are not the partial output")
+	}
+	if err := os.WriteFile(filepath.Join(ws, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done, ok, err := m.Wait(context.Background(), []string{partial["jobId"].(string)}, 10*time.Second)
+	if err != nil || !ok || done.StdoutBytes != int64(2*len(out)) {
+		t.Fatalf("job %+v %v", done, err)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if info, err := os.Stat(files[0]); len(files) != 1 || err != nil || info.Size() != int64(len(out)) {
+		t.Fatalf("files %q %v", files, err)
+	}
+}
+
+// read_output shows what bash printed, so a policy without bash has neither; and it takes no argument
+// its schema refuses.
+func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
+	for policy, want := range map[string]bool{PolicyReadOnly: false, PolicyWorkspace: false, PolicyFull: true} {
+		s, _, _ := outputSet(t, outputs.DefaultLimits, policy)
+		names := map[string]bool{}
+		for _, spec := range s.Specs(nil) {
+			names[spec.Name] = true
+		}
+		res, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": "out_" + strings.Repeat("0", 32), "offset": float64(0)}, nil)
+		if names["bash"] != want || names[ToolReadOutput] != want || res.Denied == want || (err != nil) != want {
+			t.Fatalf("%s: offered %v, call %+v %v", policy, names, res, err)
+		}
+	}
+	s, ws, _ := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	put32K(t, ws, "big", 40_000)
+	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, _, _ := span(t, decode(t, res)["stdout"].(map[string]any), "middle")
+	for _, bad := range []map[string]any{
+		{"offset": float64(-1)}, {"offset": 1.5}, {"offset": "0"}, {"offset": float64(40_000)}, {"offset": 1e300},
+		{"offset": float64(0), "limit": float64(0)}, {"offset": float64(0), "limit": float64(outputs.MaxPage + 1)},
+		{"offset": float64(0), "find": strings.Repeat("x", outputs.MaxFind+1)},
+	} {
+		bad["handle"] = handle
+		if res, err := s.Execute(offered, ToolReadOutput, bad, nil); err == nil {
+			t.Errorf("%v: %s", bad, res.Content)
+		}
+	}
+	found, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(10_000), "find": "cde\n", "limit": float64(40)}, nil)
+	if page := decode(t, found); err != nil || page["match"].(float64) < 10_000 || !strings.Contains(page["data"].(string), "cde\n") {
+		t.Fatalf("find: %s %v", found.Content, err)
+	}
+	none, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": float64(0), "find": "absent"}, nil)
+	if page := decode(t, none); err != nil || page["match"] != nil || page["data"] != nil || !strings.Contains(none.Content, `"match":null`) {
+		t.Fatalf("absent: %s %v", none.Content, err)
+	}
+}

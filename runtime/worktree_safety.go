@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -1398,6 +1399,11 @@ func (e *Engine) purgeDeletion(ctx context.Context, d session.PrivacyDeletion) (
 	}()
 	if err != nil {
 		return err
+	}
+	// Every run of these sessions is stopped and locked out, so no command still writes a copy. The files
+	// go before the rows: a failure leaves the deletion pending, and its resume starts here again.
+	if err := e.outputs.Remove(slices.Concat(d.IDs, d.Derived)); err != nil {
+		return fmt.Errorf("remove kept command output: %w", err)
 	}
 	if e.jobs != nil {
 		defer func() {

@@ -241,6 +241,30 @@ func withheldRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]
 	return withheld, "", nil
 }
 
+// VisibleToolResult reports whether the session's own runs may still see the first result of tool whose
+// content holds fragment. They may not when there is no such row, when a revocation withdrew it, or while
+// the session has a fence no Start projected.
+func (s *Store) VisibleToolResult(ctx context.Context, sessionID, tool, fragment string) (bool, error) {
+	// The content is a string of the stored row, so the row holds the fragment in its escaped form. That
+	// also tells a member of a JSON result from the same text quoted inside one of its strings.
+	raw, err := json.Marshal(fragment)
+	if err != nil {
+		return false, err
+	}
+	var seq int64
+	err = s.db.QueryRowContext(ctx, `SELECT seq FROM session_messages
+		WHERE session_id = ? AND role = 'tool' AND instr(json, ?) > 0 AND json_extract(json, '$.name') = ? ORDER BY seq LIMIT 1`,
+		sessionID, string(raw[1:len(raw)-1]), tool).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p, err := s.Projection(ctx, sessionID)
+	return err == nil && !p.Open && p.Isolated == "" && !slices.Contains(p.Withheld, seq), err
+}
+
 // edgeRows returns the transcript rows an edge target names: the tool result row of
 // "tool:<request>:<call>" (the first tool row answering call after the request's answer), or every
 // task result row delivering the child of "task_result:<child>@<seq>". None: the target names no row.

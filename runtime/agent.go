@@ -690,6 +690,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		// The run's background job queue: its session, its run id and the workspace its commands run in.
 		// The completion gate and the run's end use the same binding through the Engine (ADR-0019 §3).
 		Jobs:    e.runJobs(sessionID, runID, agentWorkspace),
+		Outputs: e.runOutputs(sessionID),
 		Wakeups: wakeupBinding,
 		// A tool's own log lines name the session and the run they belong to.
 		Logger: e.log.With("session_id", sessionID, "run_id", runID),

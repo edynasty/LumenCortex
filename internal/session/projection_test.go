@@ -290,3 +290,56 @@ func TestProjectionWithholdsTaskResultsOfARevokedChild(t *testing.T) {
 		t.Fatalf("projection %+v, want %+v (not %d)", p, want, other)
 	}
 }
+
+// A tool result a revocation withdrew is not visible to its own session, before or after a Start projects
+// the session; the session's other results are visible again once it has. Only the tool's own result counts:
+// not a quotation of it, another tool's text, or another session, also once the result itself was emptied.
+func TestVisibleToolResultFollowsTheProjection(t *testing.T) {
+	ctx := context.Background()
+	store := provStore(t)
+	for _, id := range []string{"x", "s", "u"} {
+		gapSession(t, store, id, "idle", "")
+	}
+	sourceThread(t, store, "x")
+	userRow(t, store, "s", protocol.Message{Content: "read x"})
+	toolRow := func(call, name, content string) int64 {
+		t.Helper()
+		seq, err := store.AppendMessage(ctx, "s", "tool", protocol.Message{Role: "tool", ToolCallID: call, Name: name, Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+	const issued = `"handle":"out_1"`
+	first := toolRow("c0", "bash", `{"stdout":{"middle":{"from":1,`+issued+`}}}`)
+	toolRow("c1", "bash", `{"stdout":{"head":"{\"handle\":\"out_1\"}"}}`)
+	toolRow("c2", "mcp__x__echo", `{`+issued+`}`)
+	readSource(t, store, "s", "r1", "c3", "x") // holds "SECRET of x"
+	toolRow("c4", "read_thread", "SECRET of x, again")
+	check := func(when string, clean, withdrawn bool) {
+		t.Helper()
+		for _, c := range []struct {
+			session, tool, fragment string
+			want                    bool
+		}{{"s", "bash", issued, clean}, {"s", "read_thread", "SECRET of x", withdrawn}, {"s", "bash", `"handle":"out_2"`, false},
+			{"s", "bash", "SECRET of x", false}, {"u", "bash", issued, false}} {
+			if got, err := store.VisibleToolResult(ctx, c.session, c.tool, c.fragment); err != nil || got != c.want {
+				t.Errorf("%s: %s %s %q visible=%v %v, want %v", when, c.session, c.tool, c.fragment, got, err, c.want)
+			}
+		}
+	}
+	check("before the revocation", true, true)
+	rev, err := store.RevokeSession(ctx, "x", "user_revoked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("fenced", false, false)
+	if err := store.AcknowledgeProjection(ctx, "s", rev.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	check("projected", true, false)
+	if _, err := store.db.Exec(`UPDATE session_messages SET json = json_set(json, '$.content', ?) WHERE session_id = 's' AND seq = ?`, RemovedContent, first); err != nil {
+		t.Fatal(err)
+	}
+	check("emptied by a deletion", false, false)
+}

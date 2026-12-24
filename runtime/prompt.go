@@ -702,6 +702,7 @@ func (e *Engine) promptTools(ctx context.Context, workspace, policy string, chil
 		// The run's job queue gives bash its background mode and the job tools (ADR-0019 §3); a report
 		// registers them and submits nothing.
 		Jobs:    e.runJobs(sessionID, "report", workspace),
+		Outputs: e.runOutputs(sessionID),
 		Wakeups: wakeupBinding,
 		Logger:  e.log.With("session_id", sessionID),
 	})

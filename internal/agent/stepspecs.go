@@ -40,7 +40,12 @@ func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 	specs := tools.Specs(in.Allowlist)
 	specs = append(specs, filterTaskToolSpecs(in.Allowlist, claimsOffered(in))...)
 	specs = append(specs, delegationSpecs(grantFor(in.Delegation, in.Tasks), in.Allowlist, in.TaskAgents)...)
-	return filterDeniedTools(specs, in.Denylist)
+	specs = filterDeniedTools(specs, in.Denylist)
+	// read_output shows what bash printed, so a step that may not run bash may not read it either.
+	if !containsTool(specs, protocol.ToolBash) {
+		specs = filterDeniedTools(specs, []string{toolset.ToolReadOutput})
+	}
+	return specs
 }
 
 // StepTool is one tool a step could offer: its spec, its origin, whether the step offers it, and the
@@ -147,6 +152,8 @@ func withheldReason(in StepToolsInput, name string, registered, policyVisible bo
 		return ToolReasonPolicy
 	case in.Allowlist != nil && !slices.Contains(in.Allowlist, name):
 		return ToolReasonAllowlist
+	case name == toolset.ToolReadOutput && !slices.Contains(in.Denylist, name):
+		return withheldReason(in, protocol.ToolBash, registered, policyVisible) // withheld with bash
 	default:
 		return ToolReasonDenylist
 	}

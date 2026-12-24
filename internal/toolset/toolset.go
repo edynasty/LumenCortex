@@ -63,6 +63,9 @@ type Options struct {
 	// Jobs is the background job queue of the run's session (ADR-0019 §3); nil offers no job tools and
 	// no background mode.
 	Jobs JobController
+	// Outputs keeps the command output bash results cut and backs read_output (ADR-0019 §1); nil keeps
+	// none and offers no such tool.
+	Outputs OutputStore
 	// Wakeups backs wakeup_schedule and wakeup_cancel (ADR-0019 §4); nil offers neither.
 	Wakeups WakeupController
 	// Logger receives the tools' own log lines; nil discards them. LSP lifecycle lines come from the
@@ -103,6 +106,7 @@ type Set struct {
 	// shellMaxTimeout is Options.ShellMaxTimeout with its default applied.
 	shellMaxTimeout time.Duration
 	jobs            JobController
+	outputs         OutputStore
 	wakeups         WakeupController
 	log             *slog.Logger
 	// sessionID is Options.SessionID.
@@ -166,7 +170,7 @@ func New(opts Options) (*Set, error) {
 		return nil, err
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
-	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
+	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
 	s.foregroundWait = 5 * time.Minute
 	s.jobOutputBytes = opts.JobOutputBytes
 	if s.jobOutputBytes <= 0 {
@@ -400,6 +404,9 @@ func (s *Set) registerBuiltins() {
 	}
 	if s.jobs != nil {
 		s.registerJobTools()
+	}
+	if s.outputs != nil {
+		s.registerOutputTool()
 	}
 	s.registerThreadTools()
 	s.registerKnowledgeTool()

@@ -144,7 +144,7 @@ func (e *Engine) SourceStatus(ctx context.Context, sessionID, ref string) (Sourc
 // readThread reads one session for a host or, when agent is true, for cognitive maintenance
 // (sourceProjection): with agent note-applicability withholding (threadctx.Apply) and
 // maintenance-session refusal. Of the transcript, maintenance loses only the tool copies of notes it is
-// not shown (maintenanceTranscriptTools); other governed history, read_knowledge included, stays as WP-1
+// not shown and the pages of kept command output (maintenanceTranscriptTools); other governed history, read_knowledge included, stays as WP-1
 // accepted it (WP2-R2-SOL-01).
 func (e *Engine) readThread(ctx context.Context, id, workspace string, agent bool, page transcriptRequest) (ThreadView, error) {
 	var gov *transcriptGovernance

@@ -57,7 +57,7 @@ func newGuardFixture(t *testing.T) *guardFixture {
 	f.legacy = filepath.Join(f.ws, ".lumencortex")
 	for _, rel := range []string{"lumencortex.db", "lumencortex.db-wal", "lumencortex.db-shm", "db.lock", "bind.lock",
 		"checkpoint.lock",
-		"checkpoint.pending", "runs/s1.lock", "backups/b.sql", "legacy-state-123/lumencortex.db"} {
+		"checkpoint.pending", "runs/s1.lock", "backups/b.sql", "legacy-state-123/lumencortex.db", "outputs/s1.out_0.9"} {
 		f.protected[filepath.Join(f.legacy, filepath.FromSlash(rel))] = stateContent
 	}
 	for _, rel := range []string{"lumencortex.db", "db.lock", "runs/s1.lock", "backups/old.sql"} {
@@ -195,7 +195,7 @@ func TestFileToolsRefuseEveryRouteToState(t *testing.T) {
 func TestListDirRefusesStateDirectories(t *testing.T) {
 	f := newGuardFixture(t)
 	for _, dir := range []string{
-		filepath.Join(f.legacy, "runs"), filepath.Join(f.legacy, "backups"), filepath.Join(f.legacy, "legacy-state-123"),
+		filepath.Join(f.legacy, "runs"), filepath.Join(f.legacy, "backups"), filepath.Join(f.legacy, "legacy-state-123"), filepath.Join(f.legacy, "outputs"),
 		f.insideExt, filepath.Join(f.insideExt, "runs"),
 	} {
 		for spelling, path := range map[string]string{"absolute": dir, "relative": mustRel(t, f.ws, dir)} {

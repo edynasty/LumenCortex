@@ -86,6 +86,9 @@ type Options struct {
 	Logger   *slog.Logger
 	Notify   func(Job)
 	Now      func() time.Time
+	// Swept, when set, is called by every Sweep with its cutoff, so other command output kept beside the
+	// jobs' ages with it.
+	Swept func(ctx context.Context, cutoff time.Time) error
 }
 
 // Spec is one submission. Source defaults to host; SessionID may be empty for a host job. Timeout 0
@@ -113,6 +116,7 @@ type Manager struct {
 	logger   *slog.Logger
 	notify   func(Job)
 	now      func() time.Time
+	swept    func(context.Context, time.Time) error
 
 	runnerID  string
 	runnerPID int
@@ -199,6 +203,7 @@ func New(opts Options) (*Manager, error) {
 		logger:    logger,
 		notify:    notify,
 		now:       now,
+		swept:     opts.Swept,
 		start:     startCommand,
 		runnerID:  runnerID,
 		runnerPID: os.Getpid(),
@@ -741,7 +746,11 @@ func (m *Manager) Sweep(ctx context.Context) error {
 			return err
 		}
 	}
-	return m.RemoveOrphanOutput(ctx)
+	err = m.RemoveOrphanOutput(ctx)
+	if m.swept != nil {
+		err = errors.Join(err, m.swept(ctx, cutoff))
+	}
+	return err
 }
 
 // RemoveOrphanOutput removes the output directories of jobs whose row is gone (a purged session).

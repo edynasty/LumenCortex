@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/streambuf"
@@ -46,6 +47,10 @@ type Runner struct {
 	// Interpreter runs the command; the zero value is System (/bin/sh -lc, cmd.exe /C on Windows).
 	// The agent's bash tool sets Bash.
 	Interpreter Interpreter
+	// Spill, when set, returns the writer that receives a whole stream, from its first byte, once the
+	// result can no longer hold it: at most once per stream, and never for a stream the result holds.
+	// The writer must not fail; it gets what the command wrote until it ended or moved to the background.
+	Spill func(stream string) io.Writer
 }
 
 // waitDelay bounds how long Run waits, after the shell exited or was killed, for background processes

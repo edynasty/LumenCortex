@@ -139,8 +139,16 @@ Core workspace tools:
 - `replace_in_file`
 - `apply_patch` — validates an exact multi-hunk / multi-file create-update-delete batch before mutating targets
 - `bash` — runs each command in bash (`/bin/bash -lc`, else bash on PATH; POSIX `sh` when bash is not installed; on Windows Git Bash, else `cmd.exe /C`; the tool description names the program actually used); asynchronous, timeout-bounded (default 120 s, at most `execution.shellMaxTimeoutSeconds`, default 1800 s, or the run's deadline) and cancellable; stdout/stderr stream as live Agent events; POSIX cancellation terminates the command process group. `mode: "background"` submits the command to the durable job queue instead and returns its job id at once; `timeout_sec` bounds a background job's run time. In the result, `stdout` and `stderr` hold `head`, `tail`, `total` and `truncated`; output that was not cut is in `head` once and `tail` is empty. The result repeats `command` only when a lifecycle hook replaced the arguments of the call. Before ADR-0019 it was named `shell`: host lists naming `shell` (allowlists, denylists, workflow `allowedTools` and tool conditions) mean `bash`. `git_status`/`git_diff` are no longer agent tools; the agent runs `git` through `bash`, and the host Git API is unchanged
+- `read_output` — returns bytes a `bash` result left out, by the handle the result names; see below
 - `lumencortex_context`
 - `lumencortex_ingest`
+
+When a `bash` stream is longer than its result can show, the result adds `middle` (`handle`, `from`, `to`) to
+the stream, and `read_output` returns that range in pages of at most 32 KiB, optionally from the next literal
+match of `find`. Bytes that were not kept are named as `lost`. The copy holds the first 8 MiB of a stream, at
+most 64 MiB per session, and is removed with the session, after `execution.jobRetentionDays`, or when newer
+output needs the room. Only the session that ran the command can read it, and only where `bash` is allowed
+(ADR-0019 §1).
 
 Background job tools, registered with `bash` and under the same `exec` permission (ADR-0019 §3):
 

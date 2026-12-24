@@ -256,9 +256,11 @@ func TestExtractSkipsExcludedDerivativeAndNoteTools(t *testing.T) {
 				{ID: "c_rec", Name: "recall", Arguments: json.RawMessage(`{"query":"ECHO_RECALL_TOKEN_2"}`)},
 				{ID: "c_rt", Name: "read_thread", Arguments: json.RawMessage(`{"id":"s_prev"}`)},
 				{ID: "c_rk", Name: "read_knowledge", Arguments: json.RawMessage(`{"ref":"kc_1"}`)},
+				{ID: "c_ro", Name: "read_output", Arguments: json.RawMessage(`{"find":"ECHO_PAGE_TOKEN_8"}`)},
 				{ID: "c_bash", Name: "bash", Arguments: json.RawMessage(`{"cmd":"PRIMARY_CMD_TOKEN_5"}`)},
 			},
 		},
+		{Role: "tool", ToolCallID: "c_ro", Name: "read_output", Content: "ECHO_PAGE_RESULT_8"},
 		{Role: "tool", ToolCallID: "c_note", Name: "note_write", Content: "SECRET_NOTE_RESULT_1"},
 		{Role: "tool", ToolCallID: "c_rec", Name: "recall", Content: "ECHO_RECALL_RESULT_2"},
 		{Role: "tool", ToolCallID: "c_rt", Name: "read_thread", Content: "ECHO_READTHREAD_RESULT_3"},
@@ -269,7 +271,7 @@ func TestExtractSkipsExcludedDerivativeAndNoteTools(t *testing.T) {
 		{Role: "tool", ToolCallID: "c_unknown_outside", Content: "UNNAMED_CACHED_DERIVATIVE_TOKEN_7"},
 		{Role: "tool", ToolCallID: "c_bash", Name: "bash", Content: "PRIMARY_BASH_RESULT_5"},
 	}
-	seqs := []int64{10, 11, 12, 13, 14, 15, 16, 17}
+	seqs := []int64{10, 11, 12, 13, 14, 15, 16, 17, 18}
 	for _, g := range []Granularity{GranularityMessage, GranularityExchange} {
 		units := Extract("s_deriv", msgs, seqs, g)
 		joined := ""
@@ -281,6 +283,7 @@ func TestExtractSkipsExcludedDerivativeAndNoteTools(t *testing.T) {
 			"ECHO_RECALL_TOKEN_2", "ECHO_RECALL_RESULT_2",
 			"ECHO_READTHREAD_RESULT_3", "ECHO_KNOWLEDGE_RESULT_4",
 			"ORPHAN_READTHREAD_TOKEN_6", "UNNAMED_CACHED_DERIVATIVE_TOKEN_7",
+			"ECHO_PAGE_TOKEN_8", "ECHO_PAGE_RESULT_8",
 		} {
 			if strings.Contains(joined, forbidden) {
 				t.Fatalf("granularity %s leaked excluded tool content %q: %+v", g, forbidden, units)
