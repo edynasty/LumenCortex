@@ -1,0 +1,835 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// measuredStepTokens are 40 quantiles of what one step added to the next request in 182 steps of the W13
+// benchmark runs.
+var measuredStepTokens = []int{270, 395, 606, 724, 835, 934, 1070, 1264, 1330, 1401, 1446, 1534, 1745, 1892, 1969, 2179,
+	2253, 2382, 2440, 2547, 2640, 2729, 2959, 3207, 3386, 3602, 3939, 4170, 4298, 4648, 5072, 5476, 5717, 6215, 7438, 8467,
+	10045, 10543, 15289, 26459}
+
+// sizedTools answers the n-th read with sizes[n%len] tokens.
+type sizedTools struct {
+	sizes []int
+	n     int
+}
+
+func (s *sizedTools) Specs([]string) []protocol.ToolSpec {
+	return []protocol.ToolSpec{{Name: "read_file", Description: "read"}}
+}
+
+func (s *sizedTools) Execute(context.Context, string, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	n := s.sizes[s.n%len(s.sizes)]
+	s.n++
+	return protocol.ToolResult{OK: true, Content: strings.Repeat("abc", n)}, nil
+}
+
+// reads returns a provider that asks for one read per request and answers after steps of them.
+func reads(steps int, seen func(protocol.ProviderRequest) error) *funcProvider {
+	asked := 0
+	return &funcProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if err := seen(req); err != nil {
+			return protocol.ProviderResponse{}, err
+		}
+		if asked++; asked > steps {
+			return answerOf("done"), nil
+		}
+		return toolStep(call(fmt.Sprint("r", asked), "read_file", fmt.Sprintf(`{"path":"f%d"}`, asked))), nil
+	}}
+}
+
+// droppedInputs returns the inputs of the window.dropped decision of a step, false when it has none.
+func droppedInputs(t *testing.T, step stepRecord) (in windowDroppedInputs, out windowDroppedOutput, ok bool) {
+	t.Helper()
+	for _, d := range step.Decisions {
+		if d.Rule != RuleWindowDropped {
+			continue
+		}
+		if ok {
+			t.Fatalf("step %d logs two windows", step.Step)
+		}
+		if err := errors.Join(json.Unmarshal(d.Inputs, &in), json.Unmarshal(d.Output, &out)); err != nil {
+			t.Fatal(err)
+		}
+		ok = true
+	}
+	return in, out, ok
+}
+
+// On a full window the largest suffix loses its oldest group on nearly every step, and with it the cached
+// prefix of the whole history. The loop moves the start seldom, and every request between two moves
+// continues the one before it byte for byte.
+func TestLongRunMovesItsWindowSeldom(t *testing.T) {
+	const sid, steps = "s-hold", 160
+	ctx := context.Background()
+	raw, err := session.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if err := raw.Create(ctx, session.Session{ID: sid, Goal: "a long run", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := raw.BeginRun(ctx, sid, session.RunStart{RunID: "run-hold", Input: &protocol.Message{Role: "user", Content: "go"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	tools := &sizedTools{}
+	rng := rand.New(rand.NewPCG(13, 13))
+	for len(tools.sizes) < steps {
+		sizes := slices.Clone(measuredStepTokens)
+		rng.Shuffle(len(sizes), func(i, j int) { sizes[i], sizes[j] = sizes[j], sizes[i] })
+		tools.sizes = append(tools.sizes, sizes...)
+	}
+	var requests []protocol.ProviderRequest
+	provider := reads(steps, func(req protocol.ProviderRequest) error { requests = append(requests, req); return nil })
+	model := testModel(testRef, provider)
+	model.Context, model.Output = 128000, 8000
+	var rawSteps []json.RawMessage
+	var admitted []string
+	store := fiAdmissionStore{realSQLiteAgentStore: realSQLiteAgentStore{s: raw, steps: &rawSteps},
+		before: func(a session.RequestAdmission) { admitted = append(admitted, a.RequestID) }}
+	loop := Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: noNotices{store}, Tools: tools}
+	if res, err := loop.Run(ctx, sid, Options{Session: testRef, RunID: "run-hold", MaxSteps: steps + 2}); err != nil || res.Status != StatusCompleted {
+		t.Fatalf("status=%s err=%v", res.Status, err)
+	}
+	assertAllStepsVerify(t, rawSteps)
+	if len(requests) != steps+1 || len(rawSteps) != len(requests) || len(admitted) != len(requests) {
+		t.Fatalf("requests=%d steps=%d admitted=%d", len(requests), len(rawSteps), len(admitted))
+	}
+
+	moves, reused, sent := 0, 0, 0
+	greedyMoves, greedyDropped, greedyReused, greedySent, greedyLast := 0, 0, 0, 0, 0
+	prev := stepRecord{Window: &windowSummary{}}
+	for i, req := range requests {
+		var step stepRecord
+		if err := json.Unmarshal(rawSteps[i], &step); err != nil {
+			t.Fatal(err)
+		}
+		in, out, dropped := droppedInputs(t, step)
+		greedy, greedyTokens := 0, step.Window.Tokens // what the largest suffix of the same history leaves out and holds
+		if dropped {
+			available := in.Budget.Context - in.Budget.Output - in.Budget.Margin - in.Fixed
+			included := window.Select(in.Costs, available)
+			greedy, greedyTokens = in.Groups-included, in.Fixed
+			for _, cost := range in.Costs[:included] {
+				greedyTokens += cost
+			}
+			if step.Window.FirstSeq != prev.Window.FirstSeq {
+				held := 0
+				for _, cost := range in.Costs[:out.Included] {
+					held += cost
+				}
+				if in.Held != nil && held > available/2 && out.Included > in.Held.Floor {
+					t.Errorf("step %d: a cut kept %d of %d tokens", i, held, available)
+				}
+			}
+		}
+		if greedy != greedyDropped {
+			greedyMoves, greedyDropped = greedyMoves+1, greedy
+		} else {
+			greedyReused += greedyLast
+		}
+		greedySent, greedyLast = greedySent+greedyTokens, greedyTokens
+		sent += step.Window.Tokens
+		env, err := raw.Request(ctx, admitted[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved := slices.Contains(env.Prefix.Reasons, session.PrefixReasonWindowStart)
+		if moved != (step.Window.FirstSeq != prev.Window.FirstSeq) || step.Window.FirstSeq < prev.Window.FirstSeq {
+			t.Fatalf("step %d: window starts at %d after %d, reasons %v", i, step.Window.FirstSeq, prev.Window.FirstSeq, env.Prefix.Reasons)
+		}
+		if moved {
+			moves++
+		} else if i > 0 {
+			before := requests[i-1].Messages
+			if len(req.Messages) <= len(before) || !reflect.DeepEqual(before, req.Messages[:len(before)]) {
+				t.Fatalf("step %d does not continue the request before it", i)
+			}
+			reused += prev.Window.Tokens
+		}
+		prev = step
+	}
+	hit, greedyHit := float64(reused)/float64(sent), float64(greedyReused)/float64(greedySent)
+	t.Logf("window start moves: %d, largest suffix %d; sent tokens that continue the request before: %.1f%%, largest suffix %.1f%%; not continued per request: %d, largest suffix %d",
+		moves, greedyMoves, 100*hit, 100*greedyHit, (sent-reused)/len(requests), (greedySent-greedyReused)/len(requests))
+	if greedyMoves < 60 || moves < 3 || moves*5 > greedyMoves || hit < 0.85 || greedyHit > 0.7 {
+		t.Fatalf("window moved %d times, the largest suffix %d times", moves, greedyMoves)
+	}
+}
+
+// noNotices hides the notice reader of a store.
+type noNotices struct{ Store }
+
+// compactCounter records the groups each request left out as the hook saw them.
+type compactCounter struct {
+	noticeCompactHook
+	dropped []int
+}
+
+func (h *compactCounter) Run(_ context.Context, req verify.Request) (verify.Result, error) {
+	if n, ok := req.Detail["droppedGroups"].(int); ok && req.Event == verify.EventBeforeCompact {
+		h.dropped = append(h.dropped, n)
+	}
+	return verify.Result{Decision: verify.DecisionContinue}, nil
+}
+
+// advancingStore refuses the first admission of every window that starts at a new row: a notice arrived.
+type advancingStore struct {
+	*memoryStore
+	first   int64
+	notices int64
+	pending []session.RuntimeRow
+}
+
+func (s *advancingStore) AppendTaskNotices(context.Context, string) ([]session.RuntimeRow, session.NoticeBasis, error) {
+	rows := s.pending
+	s.pending = nil
+	return rows, session.NoticeBasis{Epoch: 1, TerminalID: fmt.Sprintf("%032x", s.notices)}, nil
+}
+
+func (s *advancingStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
+	if *a.FirstSeq == s.first {
+		return s.memoryStore.AdmitRequest(ctx, a)
+	}
+	s.first = *a.FirstSeq
+	was := fmt.Sprintf("%032x", s.notices)
+	s.notices++
+	m := protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "[runtime] job ended"}
+	seq, _, err := s.AppendMessage(ctx, a.SessionID, m, nil)
+	if err != nil {
+		return session.RequestEnvelope{}, err
+	}
+	s.pending = append(s.pending, session.RuntimeRow{Seq: seq, Message: m})
+	return session.RequestEnvelope{}, &session.TerminalNoticeAdvanceError{PrevTerminalID: was, PrevSeq: s.notices - 1, CurrTerminalID: fmt.Sprintf("%032x", s.notices), CurrSeq: s.notices}
+}
+
+// The hook, the decision, the step record, the envelope and the request count one window from the same
+// rows, also after the run dropped rows from memory and after a notice made it project the window again.
+func TestWindowIsCountedInOneCoordinateSystem(t *testing.T) {
+	const steps = 60
+	hook := &compactCounter{}
+	hooks, err := verify.NewRegistry(verify.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hooks.Register(hook); err != nil {
+		t.Fatal(err)
+	}
+	store := &advancingStore{memoryStore: newState("coords")}
+	var requests []protocol.ProviderRequest
+	provider := reads(steps, func(req protocol.ProviderRequest) error { requests = append(requests, req); return nil })
+	model := testModel(testRef, provider)
+	model.Context, model.Output = 16000, 1000
+	tools := &sizedTools{sizes: []int{300, 900, 500, 1400, 200, 700}}
+	loop := Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: store, Tools: tools, Hooks: hooks}
+	if res, err := loop.Run(context.Background(), "coords", Options{Session: testRef, RunID: "run", MaxSteps: steps + 2}); err != nil || res.Status != StatusCompleted {
+		t.Fatalf("status=%s err=%v", res.Status, err)
+	}
+	var transcript []window.Entry
+	for seq, m := range store.messages {
+		transcript = append(transcript, window.Entry{Seq: int64(seq), Msg: m})
+	}
+	envs, records := store.envelopes(), replayAll(t, store.memoryStore)
+	if len(envs) != len(requests) || len(records) != len(requests) {
+		t.Fatalf("requests=%d envelopes=%d steps=%d", len(requests), len(envs), len(records))
+	}
+	moves, fired := 0, 0
+	first := int64(0)
+	for i, step := range records {
+		at := *envs[i].FirstSeq
+		older, err := window.Groups(transcript[:at])
+		if err != nil {
+			t.Fatalf("step %d starts inside a group: %v", i, err)
+		}
+		_, out, dropped := droppedInputs(t, step)
+		if step.Window.FirstSeq != at || step.Window.Dropped != len(older) || out.Dropped != len(older) || dropped != (at > 0) {
+			t.Fatalf("step %d: envelope starts at %d behind %d groups; step %+v decision %+v", i, at, len(older), step.Window, out)
+		}
+		rows := requests[i].Messages[len(requests[i].Messages)-int(*envs[i].LastSeq-at)-1:]
+		if want := transcript[at].Msg.Content; rows[0].Content != want || rows[0].Role != transcript[at].Msg.Role {
+			t.Fatalf("step %d: first row %+v", i, rows[0])
+		}
+		if dropped {
+			// A window projected again after an admission failed is announced once, by its first count.
+			if fired >= len(hook.dropped) || hook.dropped[fired] != len(older) && at == first {
+				t.Fatalf("step %d: hook counts %v, want %d at %d", i, hook.dropped, len(older), fired)
+			}
+			fired++
+		}
+		if at < first {
+			t.Fatalf("step %d: window went back from %d to %d", i, first, at)
+		}
+		if at != first {
+			moves, first = moves+1, at
+		}
+	}
+	if fired != len(hook.dropped) || moves < 3 || moves > steps/4 || store.notices < int64(moves) {
+		t.Fatalf("hooks=%d want %d, moves=%d notices=%d", len(hook.dropped), fired, moves, store.notices)
+	}
+}
+
+// A request that failed did not move the start: the next one cuts from the last answered window again, and
+// the model that answered instead keeps its whole history.
+func TestFailedRequestMovesNoWindow(t *testing.T) {
+	const small, large = config.ModelRef("test/small"), config.ModelRef("test/large")
+	const steps = 40
+	events := &eventLog{}
+	answered := map[config.ModelRef]int64{}
+	var refused []int64
+	sentFirst := func(ref config.ModelRef) int64 {
+		sent := events.of("llm.request")
+		last := sent[len(sent)-1]
+		if last["modelRef"] != ref {
+			t.Fatalf("%s answers a request for %v", ref, last["modelRef"])
+		}
+		return last["windowFirstSeq"].(int64)
+	}
+	asked := 0
+	next := func(ref config.ModelRef) (protocol.ProviderResponse, error) {
+		answered[ref] = sentFirst(ref)
+		if asked++; asked > steps {
+			return answerOf("done"), nil
+		}
+		return toolStep(call(fmt.Sprint("r", asked), "read_file", fmt.Sprintf(`{"path":"f%d"}`, asked))), nil
+	}
+	retried := 0
+	ps := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		first := sentFirst(small)
+		if n := len(refused); n > 0 {
+			// Every step is one group of equal size, so the same cut one step later starts one step later.
+			if first <= refused[n-1] {
+				t.Errorf("the window of a refused request was kept: %d after %d", first, refused[n-1])
+			}
+			retried++
+			refused = nil
+			return next(small)
+		}
+		if first != answered[small] {
+			refused = append(refused, first)
+			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, Reason: protocol.ReasonOverloaded, Err: errors.New("HTTP 503")}
+		}
+		return next(small)
+	}}
+	pl := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if first := sentFirst(large); first != 0 {
+			t.Errorf("the large model starts at %d", first)
+		}
+		return next(large)
+	}}
+	ms, ml := testModel(small, ps), testModel(large, pl)
+	ms.Context, ms.Output = 12000, 1000
+	ml.Context, ml.Output = 128000, 8000
+	now := time.Now()
+	health := NewHealth(func() time.Time { now = now.Add(time.Hour); return now }) // no model stays cooling
+	loop := Loop{Models: map[config.ModelRef]Model{small: ms, large: ml}, Store: newState("fail"), Tools: &sizedTools{sizes: []int{800}}, Health: health, Emit: events.emit}
+	res, err := loop.Run(context.Background(), "fail", Options{Session: small, Failover: []config.ModelRef{large}, MaxSteps: steps + 2})
+	if err != nil || res.Status != StatusCompleted {
+		t.Fatalf("status=%s err=%v", res.Status, err)
+	}
+	if retried < 2 {
+		t.Fatalf("only %d refused cuts were tried again", retried)
+	}
+}
+
+// The window keeps its start through withheld rows and a capacity rejection; the smaller budget of the
+// retry cuts it once and holds from there.
+func TestWithheldRowsAndCapacityRetryKeepTheStart(t *testing.T) {
+	const secret, steps = "hidden-token", 60
+	store := newState("held")
+	for i := range 20 {
+		id := fmt.Sprint("old", i)
+		store.messages = append(store.messages,
+			protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{}`)}},
+			protocol.Message{Role: "tool", ToolCallID: id, Name: "read_file", Content: strings.Repeat(secret, 100)})
+	}
+	store.messages = append(store.messages, protocol.Message{Role: "assistant", Content: "answered"}, protocol.Message{Role: "user", Content: "go on"})
+	var withheld []int64
+	for seq := int64(2); seq <= 40; seq += 2 {
+		withheld = append(withheld, seq)
+	}
+	n, placeholders := 0, 0
+	provider := reads(steps, func(req protocol.ProviderRequest) error {
+		for _, m := range req.Messages {
+			if strings.Contains(m.Content, secret) {
+				t.Error("a withheld row was sent")
+			}
+			if m.Content == window.WithheldContent {
+				placeholders++
+			}
+		}
+		if n++; n == 30 {
+			return &protocol.ProviderError{Class: protocol.ClassCapacity, Err: errors.New("too long")}
+		}
+		return nil
+	})
+	model := testModel(testRef, provider)
+	model.Context, model.Output = 16000, 1000
+	loop := Loop{Models: map[config.ModelRef]Model{testRef: model}, Store: store, Tools: &sizedTools{sizes: []int{300, 100, 500}}}
+	if res, err := loop.Run(context.Background(), "held", Options{Session: testRef, MaxSteps: steps + 2, Withheld: withheld}); err != nil || res.Status != StatusCompleted {
+		t.Fatalf("status=%s err=%v", res.Status, err)
+	}
+	if placeholders == 0 {
+		t.Fatal("no request held a withheld row")
+	}
+	moves, last := 0, *store.requests[0].FirstSeq
+	var limit int
+	for i, step := range replayAll(t, store) {
+		if step.Window.FirstSeq < last {
+			t.Fatalf("step %d: window went back from %d to %d", i, last, step.Window.FirstSeq)
+		}
+		if step.Window.FirstSeq != last {
+			moves, last = moves+1, step.Window.FirstSeq
+		}
+		if hasRule(step.Decisions, RuleWindowCapacityRetry) {
+			limit = step.Window.Tokens
+		}
+	}
+	if limit == 0 || moves < 3 || moves > steps/3 {
+		t.Fatalf("retried at %d tokens, moves=%d", limit, moves)
+	}
+}
+
+// holdSim drives a run through projections and answers in the order the loop does.
+type holdSim struct {
+	*run
+	t   *testing.T
+	seq int64
+}
+
+func (h *holdSim) row(m protocol.Message) int64 {
+	h.appendRow(h.seq, m)
+	h.seq++
+	return h.seq - 1
+}
+
+// answer makes proj the answered request of model and appends one step of tokens.
+func (h *holdSim) answer(model config.ModelRef, proj candidateProjection, tokens int, echo protocol.Echo) {
+	id := fmt.Sprint("c", h.seq)
+	h.appendAssistant(h.seq, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{}`)}}, model, echo)
+	chain := prefixChain(proj.Tools, proj.Window.Messages)
+	h.bindEcho(h.seq, chain[len(chain)-1], proj.Window.FirstSeq, proj.StaleEcho)
+	h.holdWindow(newWindowBase(model, proj.Tools, proj.System), proj.Window)
+	h.seq++
+	h.row(protocol.Message{Role: "tool", ToolCallID: id, Name: "read_file", Content: strings.Repeat("abc", tokens)})
+}
+
+func (h *holdSim) must(proj candidateProjection, _ Decision, err error) candidateProjection {
+	h.t.Helper()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return proj
+}
+
+func holdModel(ref config.ModelRef, size int) (Candidate, Model) {
+	return Candidate{Ref: ref, Context: size, Output: 1000, ToolCalling: true}, Model{Ref: ref, Context: size, Output: 1000, ToolCalling: true}
+}
+
+var noRepair = repairContext{MinRequiredSeq: -1}
+
+// Two models take turns. Each keeps its own start, the large one everything while it fits, and another
+// system prompt starts from the largest window again.
+func TestEachBaseHoldsItsOwnStart(t *testing.T) {
+	small, sm := holdModel("test/small", 12000)
+	large, lm := holdModel("test/large", 40000)
+	h := &holdSim{run: &run{}, t: t}
+	h.row(protocol.Message{Role: "user", Content: "goal"})
+	canonical := canonicalStepInput{SystemPrompt: "one", State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	last := map[config.ModelRef]int64{}
+	moves := map[config.ModelRef]int{}
+	var proj candidateProjection
+	for i := range 80 {
+		cand, m := small, sm
+		if i%2 == 1 {
+			cand, m = large, lm
+		}
+		proj = h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+		if proj.Window.FirstSeq < last[cand.Ref] {
+			t.Fatalf("step %d: %s went back from %d to %d", i, cand.Ref, last[cand.Ref], proj.Window.FirstSeq)
+		}
+		if proj.Window.FirstSeq != last[cand.Ref] {
+			moves[cand.Ref]++
+			free := canonical
+			free.relaxed = true
+			if most := h.must(projectCandidate(h.run, cand, m, Options{}, free, h.transcript, noRepair, -1)); most.Window.FirstSeq <= last[cand.Ref] {
+				t.Fatalf("step %d: %s was cut at %d, room to %d", i, cand.Ref, last[cand.Ref], most.Window.FirstSeq)
+			}
+		}
+		last[cand.Ref] = proj.Window.FirstSeq
+		h.answer(cand.Ref, proj, 900, protocol.Echo{})
+	}
+	if moves[small.Ref] < 5 || moves[small.Ref] > 20 || moves[large.Ref] < 1 || moves[large.Ref] > 4 {
+		t.Fatalf("moves %v", moves)
+	}
+	other := canonical
+	other.SystemPrompt = "two"
+	held := h.must(projectCandidate(h.run, large, lm, Options{}, canonical, h.transcript, noRepair, -1))
+	fresh := h.must(projectCandidate(h.run, large, lm, Options{}, other, h.transcript, noRepair, -1))
+	if held.Window.Held.Start == 0 || fresh.Window.Held.Start != 0 {
+		t.Fatalf("held %+v, another base %+v", held.Window.Held, fresh.Window.Held)
+	}
+}
+
+// heldSim returns a run some steps after its window first left groups out.
+func heldSim(t *testing.T, cand Candidate, m Model, canonical canonicalStepInput) (h *holdSim, start int64) {
+	h = &holdSim{run: &run{}, t: t}
+	h.row(protocol.Message{Role: "user", Content: "goal"})
+	for after := 0; after < 4; {
+		proj := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+		if start = proj.Window.FirstSeq; start > 0 {
+			after++
+		}
+		h.answer(cand.Ref, proj, 700, protocol.Echo{})
+	}
+	return h, start
+}
+
+// A held window is smaller than the largest one, so half of it may not hold the newest group. Whenever the
+// largest window and its retry reach a model that takes fewer tokens than it says, the held one does too.
+func TestHeldWindowSurvivesACapacityRejection(t *testing.T) {
+	cand, m := holdModel("test/m", 16000)
+	retried, saved := 0, 0
+	for seed := uint64(1); seed <= 400; seed++ {
+		rng := rand.New(rand.NewPCG(seed, 2))
+		h := &holdSim{run: &run{}, t: t}
+		h.row(protocol.Message{Role: "user", Content: "goal"})
+		canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+		for range 4 + rng.IntN(20) {
+			proj, _, err := projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.answer(cand.Ref, proj, 1+rng.IntN(4500), protocol.Echo{})
+		}
+		floor := int64(-1)
+		if rng.IntN(3) == 0 {
+			floor = h.seq - 1 - int64(rng.IntN(6))
+		}
+		limit := 500 + rng.IntN(9000) // transcript tokens the provider really takes
+		send := func(canonical canonicalStepInput) (attempts int, ok bool) {
+			defer func() { h.transcriptCap = nil }()
+			for attempts = 1; attempts <= 2; attempts++ {
+				proj, _, err := projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, floor)
+				if err != nil {
+					return attempts, false
+				}
+				if proj.Window.Tokens-proj.Fixed <= limit {
+					return attempts, true
+				}
+				retry, d := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, proj.Window.Tokens, proj.Window.Largest)
+				if err := ReplayDecision(d); err != nil {
+					t.Fatal(err)
+				}
+				if left := retry.Context - retry.Output - retry.Margin - proj.Fixed; left >= proj.Window.Tokens-proj.Fixed {
+					t.Fatalf("seed %d: the retry may repeat the rejected request", seed)
+				}
+				h.capTranscript(cand.Ref, retry, proj.Fixed)
+			}
+			return attempts, false
+		}
+		free := canonical
+		free.relaxed = true
+		_, want := send(free)
+		attempts, got := send(canonical)
+		if want && !got {
+			t.Fatalf("seed %d: the largest window reaches a model that takes %d tokens, the held one does not", seed, limit)
+		}
+		if got && attempts == 2 {
+			retried++
+		}
+		if got && !want {
+			saved++
+		}
+	}
+	if retried < 20 || saved < 20 {
+		t.Fatalf("retried=%d saved=%d", retried, saved)
+	}
+}
+
+// The rows a repair needs come before the held start. They are sent whenever they fit, without relaxing
+// the floor, and a relaxed request neither follows the start nor changes it.
+func TestRepairFloorMovesTheStartBack(t *testing.T) {
+	cand, m := holdModel("test/m", 12000)
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	h, start := heldSim(t, cand, m, canonical)
+	h.row(protocol.Message{Role: "assistant", Content: "done"})
+	block := h.row(protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "a job is still running"})
+	floor := start - 2
+	repair := repairContext{Active: true, BlockSeq: block, BlockCount: 1, MinRequiredSeq: floor, OriginalMinRequiredSeq: floor, PostBlockCausalFloorSeq: -1}
+	project := func(floor int64) candidateProjection {
+		repair.MinRequiredSeq = floor
+		return h.must(projectCandidateForSend(h.run, cand, m, Options{}, canonical, h.transcript, repair, floor, -1, true))
+	}
+	proj := project(floor)
+	if proj.FloorRelaxed || proj.Window.FirstSeq != floor {
+		t.Fatalf("relaxed=%v first=%d, want %d (start %d)", proj.FloorRelaxed, proj.Window.FirstSeq, floor, start)
+	}
+	// The whole history does not fit: the floor relaxes as it does without a held start.
+	before := maps.Clone(h.windowStarts)
+	proj = project(0)
+	free := canonical
+	free.relaxed = true
+	want := h.must(projectCandidateForSend(&run{}, cand, m, Options{}, free, h.transcript, repair, 0, -1, true))
+	if !proj.FloorRelaxed || proj.Window.Held != nil || proj.Window.FirstSeq != want.Window.FirstSeq {
+		t.Fatalf("relaxed=%v window=%+v, want start %d", proj.FloorRelaxed, proj.Window.Held, want.Window.FirstSeq)
+	}
+	h.holdWindow(newWindowBase(cand.Ref, proj.Tools, proj.System), proj.Window)
+	if !maps.Equal(before, h.windowStarts) {
+		t.Fatalf("a relaxed request moved the start: %v, was %v", h.windowStarts, before)
+	}
+	// Once an answered window left nothing out, there is no start to go back to.
+	cand.Context = 60000
+	h.answer(cand.Ref, project(0), 100, protocol.Echo{})
+	proj = h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	if proj.Window.FirstSeq != 0 {
+		t.Fatalf("window starts at %d after one that held everything", proj.Window.FirstSeq)
+	}
+}
+
+// Behind a start past the rows that amend the first block, the current block is sent. When that one does
+// not fit, the start goes back to those rows.
+func TestHeldStartYieldsToTheStateThatFits(t *testing.T) {
+	cand, m := holdModel("test/m", 12000)
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	h, start := heldSim(t, cand, m, canonical)
+	canonical.epochSeq = start // the update is the row before the start
+	for _, c := range []struct {
+		current string
+		state   string
+		first   int64
+	}{
+		{"Goal: g\nnow", "Goal: g\nnow", start},
+		{"Goal: g\n" + strings.Repeat("abc", 12000), "Goal: g", start - 2},
+	} {
+		canonical.current = taskstate.RenderedBlock{Text: c.current}
+		proj := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+		if got := proj.Window.Messages[len(proj.System)].Content; got != c.state || proj.Window.FirstSeq != c.first {
+			t.Errorf("state %.20q from %d, want %.20q from %d", got, proj.Window.FirstSeq, c.state, c.first)
+		}
+	}
+}
+
+// A cut goes below half of the budget only as far as nothing is lost that the model has not read or that
+// the Task State needs beside it.
+func TestCutKeepsUnreadAndStateRows(t *testing.T) {
+	cand, m := holdModel("test/m", 12000)
+	build := func(tokens ...int) *holdSim {
+		h := &holdSim{run: &run{}, t: t}
+		h.row(protocol.Message{Role: "user", Content: "goal"})
+		for _, n := range tokens {
+			id := fmt.Sprint("c", h.seq)
+			h.row(protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{}`)}})
+			h.row(protocol.Message{Role: "tool", ToolCallID: id, Name: "read_file", Content: strings.Repeat("abc", n)})
+		}
+		return h
+	}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+
+	h := build(3000, 3000, 3000)
+	unread := h.seq - 2
+	for range 4 {
+		h.row(protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "[runtime] " + strings.Repeat("abc", 800)})
+	}
+	proj := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	if proj.Window.FirstSeq != unread {
+		t.Errorf("window starts at %d, the unread rows at %d", proj.Window.FirstSeq, unread)
+	}
+
+	h = build(3000, 3000)
+	canonical.epochSeq = h.row(session.ContextDelta("Goal: g", "Goal: h", 1)) + 1
+	canonical.current = taskstate.RenderedBlock{Text: "Goal: h"}
+	for range 3 {
+		id := fmt.Sprint("c", h.seq)
+		h.row(protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{}`)}})
+		h.row(protocol.Message{Role: "tool", ToolCallID: id, Name: "read_file", Content: strings.Repeat("abc", 1800)})
+	}
+	proj = h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	if got := proj.Window.Messages[len(proj.System)].Content; got != "Goal: g" || proj.Window.FirstSeq != canonical.epochSeq-1 {
+		t.Errorf("window starts at %d behind %q, the update is at %d", proj.Window.FirstSeq, got, canonical.epochSeq-1)
+	}
+}
+
+// Between two cuts every prefix-bound echo stays valid and is sent; after a cut none of the older ones is.
+func TestBoundEchoesSurviveBetweenCuts(t *testing.T) {
+	cand, m := holdModel("test/m", 16000)
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "Goal: g"}}
+	h := &holdSim{run: &run{}, t: t}
+	h.row(protocol.Message{Role: "user", Content: "goal"})
+	last, moves, whole := int64(0), 0, 0
+	for i := range 120 {
+		proj := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+		sent := 0
+		for _, e := range proj.Echo {
+			if !e.IsZero() {
+				sent++
+			}
+		}
+		switch {
+		case proj.Window.FirstSeq < last:
+			t.Fatalf("step %d: window went back from %d to %d", i, last, proj.Window.FirstSeq)
+		case proj.Window.FirstSeq > last:
+			moves++
+			if sent != 0 {
+				t.Fatalf("step %d: %d echoes behind another prefix", i, sent)
+			}
+		case i > 0 && len(proj.StaleEcho) == 0:
+			whole++
+			if proj.Echo[len(proj.Echo)-2].IsZero() {
+				t.Fatalf("step %d: the newest echo is missing", i)
+			}
+		}
+		last = proj.Window.FirstSeq
+		h.answer(cand.Ref, proj, 400, protocol.NewEcho("k", []byte("E"), 200).BoundToPrefix())
+	}
+	if moves < 3 || moves > 15 || whole < 80 {
+		t.Fatalf("moves=%d, %d requests with every echo", moves, whole)
+	}
+}
+
+// Whatever happens in a run, a held start costs no request: what the largest window could send is sent,
+// the repair floor included. The start moves only when its rows no longer fit, a projection changes
+// nothing, and the logged decision replays.
+func TestHeldWindowNeverCostsARequest(t *testing.T) {
+	sizes := map[config.ModelRef]int{"test/small": 9000, "test/large": 30000}
+	refs := []config.ModelRef{"test/small", "test/large"}
+	var held, cuts, repaired, relaxed, overflowed, fellBack, bound, trimmed int
+	for seed := uint64(1); seed <= 30; seed++ {
+		rng := rand.New(rand.NewPCG(seed, 1))
+		h := &holdSim{run: &run{}, t: t}
+		h.row(protocol.Message{Role: "user", Content: "goal"})
+		canonical := canonicalStepInput{SystemPrompt: "s", State: protocol.Message{Role: "user", Content: "Goal: g"}}
+		block := canonical.State.Content
+		for step := range 60 {
+			switch rng.IntN(16) {
+			case 0:
+				h.row(protocol.Message{Role: "assistant", Content: "done"})
+				h.row(protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "a job is still running"})
+			case 1:
+				h.row(protocol.Message{Role: "user", Content: "next question " + strings.Repeat("abc", rng.IntN(600))})
+			case 2:
+				next := "Goal: g\nBrief: " + strings.Repeat(string(rune('a'+step%26)), rng.IntN(3000))
+				canonical.epochSeq = h.row(session.ContextDelta(block, next, 1)) + 1
+				canonical.current = taskstate.RenderedBlock{Text: next}
+			case 3:
+				if rng.IntN(4) == 0 {
+					h.transcriptCap = map[config.ModelRef]int{refs[rng.IntN(2)]: 2000 + rng.IntN(5000)}
+				}
+			}
+			if _, err := h.groups(sizes["test/large"]); err != nil {
+				t.Fatal(err)
+			}
+			repair, err := h.deriveRepairContext(context.Background(), nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := refs[rng.IntN(2)]
+			cand, m := holdModel(ref, sizes[ref])
+			transcript, minSeq, progress := h.transcript, repair.MinRequiredSeq, int64(-1)
+			if rng.IntN(10) == 0 {
+				transcript, progress = h.cloneForTurnPreview()
+				minSeq = minPositiveSeq(progress, minSeq)
+			}
+			starts, rows := maps.Clone(h.windowStarts), slices.Clone(h.transcript)
+			got, _, gotErr := projectCandidateForSend(h.run, cand, m, Options{}, canonical, transcript, repair, minSeq, progress, true)
+			if !maps.Equal(starts, h.windowStarts) || !reflect.DeepEqual(rows, h.transcript) {
+				t.Fatalf("seed %d step %d: a projection changed the run", seed, step)
+			}
+			free := canonical
+			free.relaxed = true
+			want, _, wantErr := projectCandidateForSend(h.run, cand, m, Options{}, free, transcript, repair, minSeq, progress, true)
+			if gotErr != nil {
+				if wantErr == nil || !errors.Is(gotErr, window.ErrOverflow) {
+					t.Fatalf("seed %d step %d: %v, without a start %v", seed, step, gotErr, wantErr)
+				}
+				overflowed++
+				h.row(protocol.Message{Role: "user", Content: "start over"})
+				continue
+			}
+			if got.FloorRelaxed && (wantErr != nil || !want.FloorRelaxed) {
+				t.Fatalf("seed %d step %d: a start relaxed the floor", seed, step)
+			}
+			first := got.Window.FirstSeq
+			if !got.FloorRelaxed && minSeq >= 0 && first > minSeq {
+				t.Fatalf("seed %d step %d: window starts at %d past the floor %d", seed, step, first, minSeq)
+			}
+			if got.FloorRelaxed {
+				relaxed++
+			} else if repair.Active {
+				repaired++
+			}
+			groups, err := window.Groups(transcript)
+			if err != nil {
+				t.Fatal(err)
+			}
+			total := len(groups) + h.trimmed
+			dropped := got.Window.Dropped + h.trimmed
+			d := WindowDroppedDecision(ref, got.Budget, got.Fixed, total, got.Window.Costs, got.Window.Held)
+			var out windowDroppedOutput
+			if err := errors.Join(ReplayDecision(d), json.Unmarshal(d.Output, &out)); err != nil || out.Dropped != dropped {
+				t.Fatalf("seed %d step %d: decision drops %d of %d, window %d: %v", seed, step, out.Dropped, total, dropped, err)
+			}
+			sameState := wantErr == nil && got.Window.Messages[len(got.System)].Content == want.Window.Messages[len(want.System)].Content
+			if canonical.epochSeq > 0 && !strings.HasPrefix(got.Window.Messages[len(got.System)].Content, block+"\n\n") && got.Window.Messages[len(got.System)].Content != block {
+				fellBack++
+			}
+			start, ok := h.windowStarts[newWindowBase(ref, got.Tools, got.System)]
+			if ok && !got.FloorRelaxed && sameState {
+				start = minPositiveSeq(start, minSeq)
+				switch fits := want.Window.FirstSeq <= start; {
+				case fits && first != start && got.Mode == want.Mode && len(got.Echo) == 0 && len(want.Echo) == 0:
+					t.Fatalf("seed %d step %d: window starts at %d, its start %d fits", seed, step, first, start)
+				case first == start:
+					held++
+				default:
+					cuts++
+				}
+			}
+			if len(got.Echo) > 0 {
+				bound++
+			}
+			if h.trimmed > 0 {
+				trimmed++
+			}
+			if progress >= 0 || rng.IntN(5) == 0 {
+				continue // a preview or a request that failed
+			}
+			var echo protocol.Echo
+			if rng.IntN(3) == 0 {
+				echo = protocol.NewEcho("k", []byte("E"), 1+rng.IntN(400)).BoundToPrefix()
+			}
+			tokens := rng.IntN(1500)
+			if rng.IntN(20) == 0 {
+				tokens *= 6
+			}
+			h.answer(ref, got, tokens, echo)
+		}
+	}
+	t.Logf("held=%d cuts=%d repaired=%d relaxed=%d overflowed=%d currentBlock=%d echoes=%d trimmed=%d", held, cuts, repaired, relaxed, overflowed, fellBack, bound, trimmed)
+	for name, n := range map[string]int{"held": held, "cuts": cuts, "repaired": repaired, "relaxed": relaxed, "overflowed": overflowed, "currentBlock": fellBack, "echoes": bound, "trimmed": trimmed} {
+		if n < 10 {
+			t.Errorf("the cases cover too little: %s=%d", name, n)
+		}
+	}
+}

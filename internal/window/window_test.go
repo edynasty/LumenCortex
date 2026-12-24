@@ -361,6 +361,60 @@ func TestOverflow(t *testing.T) {
 	}
 }
 
+// A held start stays while its groups fit and is cut to half of the budget when they do not, never past
+// the floor while that fits. No hold makes a request overflow that fits without it.
+func TestHoldNeverCostsARequest(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 5))
+	kept, cut := 0, 0
+	for trial := range 5000 {
+		var tr []Entry
+		for seq := int64(10); len(tr) < 1+rng.IntN(20); seq++ {
+			id := fmt.Sprint(seq)
+			tr = append(tr, Entry{Seq: seq, Msg: asst("", id)}, Entry{Seq: seq + 1, Msg: tool(id, strings.Repeat("x", rng.IntN(900)))})
+			seq++
+		}
+		in := Input{State: user("s"), Transcript: tr}
+		b := Budget{Context: 50 + rng.IntN(3000)}
+		most, mostErr := Build(in, b)
+		last := int(tr[len(tr)-1].Seq)
+		hold := Hold{Start: int64(rng.IntN(last+2)) - 1, Floor: int64(rng.IntN(last+2)) - 1}
+		in.Hold = &hold
+		got, err := Build(in, b)
+		if (err == nil) != (mostErr == nil) {
+			t.Fatalf("trial %d: err=%v, without the hold %v", trial, err, mostErr)
+		}
+		if err != nil {
+			continue
+		}
+		if got.Held.Select(got.Costs, got.Available) != len(got.Messages[1:])/2 || got.Tokens != Estimate(in.State)+sumEst(got.Messages[1:]) {
+			t.Fatalf("trial %d: %+v does not describe its window", trial, got)
+		}
+		group := func(seq int64) int64 { return seq - seq%2 } // groups start at even rows
+		switch start := group(hold.Start); {
+		case hold.Start >= tr[0].Seq && start >= most.FirstSeq:
+			kept++
+			if got.FirstSeq != start {
+				t.Fatalf("trial %d: starts at %d, held at %d, room to %d", trial, got.FirstSeq, start, most.FirstSeq)
+			}
+		case hold.Start < 0 && most.Dropped == 0:
+			if got.Dropped != 0 {
+				t.Fatalf("trial %d: cut a transcript that fits", trial)
+			}
+		default:
+			cut++
+			if hold.Floor >= 0 && got.FirstSeq > max(group(hold.Floor), most.FirstSeq) {
+				t.Fatalf("trial %d: starts at %d past the floor %d, room to %d", trial, got.FirstSeq, hold.Floor, most.FirstSeq)
+			}
+			if hold.Floor < 0 && len(got.Messages) > 3 && got.Tokens-Estimate(in.State) > got.Available/2 {
+				t.Fatalf("trial %d: a cut kept %d of %d", trial, got.Tokens-Estimate(in.State), got.Available)
+			}
+		}
+	}
+	if kept < 500 || cut < 500 {
+		t.Fatalf("kept=%d cut=%d", kept, cut)
+	}
+}
+
 // Run-memory echo counts toward the group of the row it is attached to.
 func TestEchoTokensCountTowardGroup(t *testing.T) {
 	state := user("state")

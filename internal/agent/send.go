@@ -59,6 +59,8 @@ type attempt struct {
 	// Projection is the projection of the answered request (nil without a request ID).
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
+	// Base is what Window followed; set when the run keeps window starts or Window left groups out.
+	Base windowBase
 	// Prefix is the digest of the answered request when its echo is bound to it; StaleEcho the rows whose
 	// bound echo that request could not carry.
 	Prefix    prefixDigest
@@ -77,6 +79,7 @@ type canonicalStepInput struct {
 	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
 	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
 	current       taskstate.RenderedBlock
+	relaxed       bool // the repair floor is relaxed: the window takes every row that fits
 }
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
@@ -380,6 +383,7 @@ func projectCandidateForSend(
 	if newestRequiredSeq < 0 {
 		return candidateProjection{}, Decision{}, err
 	}
+	canonical.relaxed = true
 
 	finalizeRelaxed := func(relProj candidateProjection, relPrefixDec Decision, relaxedFloorSeq int64, gatePinned bool) (candidateProjection, Decision, error) {
 		if relProj.Window.FirstSeq <= minRequiredSeq {
@@ -467,7 +471,8 @@ func projectCandidateForSend(
 // projectCandidate projects one step for one candidate model without changing the run or canonical
 // (ADR-0024 §4.3). It fails with ErrOverflow only when neither expression of the Task State fits: the
 // block the run started with beside the rows that amend it, which keeps the sent prefix, or else the
-// current block alone.
+// current block alone. A held window start that is past those rows chooses the current block, unless only
+// the other one fits: then the start yields to the rows.
 func projectCandidate(
 	r *run,
 	cand Candidate,
@@ -483,7 +488,12 @@ func projectCandidate(
 	if canonical.epochSeq == 0 || err == nil && canonical.keepsEpoch(proj.Window) || err != nil && !errors.Is(err, window.ErrOverflow) {
 		return proj, prefixDec, err
 	}
-	return projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
+	held := err == nil && proj.Window.Held != nil && proj.Window.Held.Start > 0
+	proj, prefixDec, err = projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
+	if held && errors.Is(err, window.ErrOverflow) {
+		return projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
+	}
+	return proj, prefixDec, err
 }
 
 // projectWithEcho projects transcript with the prefix-bound echoes the request can carry: those whose own
@@ -665,6 +675,18 @@ func projectRows(
 		State:      sentState,
 		Transcript: transcript,
 		ToolTokens: sentToolTokens,
+	}
+	if !canonical.relaxed {
+		// Required rows older than the held start move it back. A cut also keeps the rows no model has
+		// read and those the Task State needs beside it.
+		start := r.heldStart(cand.Ref, sentTools, sentSystem)
+		if start >= 0 {
+			start = minPositiveSeq(start, minRequiredSeq)
+		}
+		candIn.Hold = &window.Hold{
+			Start: start,
+			Floor: minPositiveSeq(unreadSeq(transcript), minPositiveSeq(minRequiredSeq, canonical.epochSeq-1)),
+		}
 	}
 	built, err := window.Build(candIn, candBudget)
 	if err != nil {
@@ -1170,20 +1192,21 @@ candidateLoop:
 		var receipt session.RequestEffort
 		for noticeAttempt := 0; ; noticeAttempt++ {
 			built := proj.Window
-			if built.Dropped > 0 && !compactHookFired {
-				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
+			dropped := built.Dropped + r.trimmed
+			if dropped > 0 && !compactHookFired {
+				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
 				if pre.Denied() {
 					return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
 				}
 				compactHookFired = true
-				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": built.Dropped}})
+				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
 			}
 			if m.DefaultContext {
 				*decisions = append(*decisions, DefaultContextDecision(cand.Ref, cand.Context))
 			}
 			*decisions = append(*decisions, prefixDec)
-			if built.Dropped+r.trimmed > 0 {
-				*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed, built.Costs))
+			if dropped > 0 {
+				*decisions = append(*decisions, WindowDroppedDecision(cand.Ref, proj.Budget, proj.Fixed, groups+r.trimmed, built.Costs, built.Held))
 			}
 			if proj.FloorRelaxed && proj.FloorRelaxedDecision != nil {
 				*decisions = append(*decisions, *proj.FloorRelaxedDecision)
@@ -1367,7 +1390,11 @@ candidateLoop:
 				chain := prefixChain(proj.Tools, built.Messages)
 				prefix = chain[len(chain)-1]
 			}
-			return attempt{Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+			var base windowBase
+			if built.Dropped > 0 || len(r.windowStarts) > 0 {
+				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
+			}
+			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq)}, nil
 		}
 		var providerErr *protocol.ProviderError
@@ -1436,7 +1463,7 @@ candidateLoop:
 			// The window is deterministic, so the same request would be rejected again: retry once
 			// on this model with half the transcript, and keep that limit for it until the run ends.
 			retried[cand.Ref] = true
-			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, built.Tokens)
+			retry, decision := CapacityRetryDecision(cand.Ref, proj.Budget, proj.Fixed, built.Tokens, built.Largest)
 			r.capTranscript(cand.Ref, retry, proj.Fixed)
 			*decisions = append(*decisions, decision)
 			l.emit("window.capacity_retry", sessionID, map[string]any{

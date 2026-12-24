@@ -90,6 +90,10 @@ type HistoryGroupMeta struct {
 // transcriptCap is the transcript budget a capacity retry left for a model; it holds until the run
 // ends (design §5).
 //
+// windowStarts holds, for each base whose last answered request left groups out, the first row of that
+// request's window. Later windows behind the same base start there again (heldStart). Only an answer
+// changes it, and it goes when the run returns; TaskState.windowStartSeq is never moved.
+//
 // turn is the run memory of the current turn: for each assistant row this run produced after the
 // last user row, the model that produced it and the echo the adapter returned with it. It is never
 // written anywhere and goes when the run returns. A user row ends the turn and empties it, so it holds
@@ -99,6 +103,7 @@ type runTranscript struct {
 	transcript        []window.Entry
 	trimmed           int
 	transcriptCap     map[config.ModelRef]int
+	windowStarts      map[windowBase]int64
 	turn              map[int64]turnEntry
 	mutations         map[int64]MutationEvidence
 	historyGroups     []HistoryGroupMeta
@@ -120,6 +125,45 @@ type turnEntry struct {
 }
 
 type prefixDigest [sha256.Size]byte
+
+// windowBase is what the transcript of a request follows, apart from the Task State: the model and the
+// digest of the tools and system messages. Another base shares no cached prefix, so it has its own start.
+type windowBase struct {
+	model config.ModelRef
+	head  prefixDigest
+}
+
+func newWindowBase(model config.ModelRef, tools []protocol.ToolSpec, system []protocol.Message) windowBase {
+	chain := prefixChain(tools, system)
+	return windowBase{model: model, head: chain[len(chain)-1]}
+}
+
+// heldStart returns the first row of the last answered window behind the same base, -1 when it left
+// nothing out.
+func (r *run) heldStart(model config.ModelRef, tools []protocol.ToolSpec, system []protocol.Message) int64 {
+	if r == nil || len(r.windowStarts) == 0 {
+		return -1
+	}
+	if first, ok := r.windowStarts[newWindowBase(model, tools, system)]; ok {
+		return first
+	}
+	return -1
+}
+
+// holdWindow records the window of an answered request. A window without a hold (floor relaxation) says
+// nothing about where the next one should start.
+func (r *run) holdWindow(base windowBase, answered window.Result) {
+	switch {
+	case answered.Held == nil:
+	case answered.Dropped == 0:
+		delete(r.windowStarts, base)
+	default:
+		if r.windowStarts == nil {
+			r.windowStarts = map[windowBase]int64{}
+		}
+		r.windowStarts[base] = answered.FirstSeq
+	}
+}
 
 // prefixChain returns the digest of what a request sends before each of its messages and, last, of the
 // whole request: the tools, then the messages. Echo is not part of it.
@@ -721,6 +765,17 @@ func (r *run) boundEchoStarts(transcript []window.Entry) (starts []int64) {
 		}
 	}
 	return starts
+}
+
+// unreadSeq returns where the rows no answered request has carried start: at the newest assistant row,
+// whose results and all that follows came after its request, else at the first row. -1 for no transcript.
+func unreadSeq(transcript []window.Entry) int64 {
+	for i := len(transcript) - 1; i >= 0; i-- {
+		if i == 0 || transcript[i].Msg.Role == "assistant" {
+			return transcript[i].Seq
+		}
+	}
+	return -1
 }
 
 // clearEcho returns transcript without the echo tokens of the rows drop names, itself when there are none.

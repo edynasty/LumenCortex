@@ -15,7 +15,7 @@ Core owns the lifecycle dispatcher (`internal/verify.Registry`, protocol `2.0`).
 | Workflow | BeforeWorkflowTransition, AfterWorkflowTransition | Before receives a proposed transition, never a mutable live Workflow. Denial preserves the original state. Human gate approval is included even if the action does not change. After follows persistence. |
 | Verification | BeforeVerification, AfterVerification | Independent verifier results remain authoritative; a hook cannot turn a failed check into a pass. |
 | Delivery | BeforeDelivery, AfterDelivery | Before applies to the Agent completion boundary and independent delivery attempt; After follows a persisted delivery result. These are distinct boundaries and can share an event name. |
-| Request window | BeforeCompact, AfterCompact | Applies when whole-group window construction drops transcript groups; no summarizer or hidden-reasoning persistence. |
+| Request window | BeforeCompact, AfterCompact | Applies to every request whose window leaves out transcript groups; `droppedGroups` counts them from the Task State window start. No summarizer or hidden-reasoning persistence. |
 
 Existing Stop, Completion, OnFailure, OnCancel and OnTimeout events remain available. A hook registered for an event is audited with ID/version/decision/timing. Durable event payloads follow the existing content-free projection, not arbitrary hook input/output.
 

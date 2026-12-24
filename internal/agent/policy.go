@@ -985,6 +985,9 @@ type windowDroppedInputs struct {
 	// Groups counts the groups from windowStartSeq on; Costs are the costs Select examined, newest first.
 	Groups int   `json:"groups"`
 	Costs  []int `json:"costs"`
+	// Held is absent from a window that took everything that fits: one of a relaxed floor, or one logged
+	// before windows kept their start.
+	Held *window.Held `json:"held,omitempty"`
 }
 
 type windowDroppedOutput struct {
@@ -994,10 +997,16 @@ type windowDroppedOutput struct {
 
 // WindowDroppedDecision records the window of one request that left groups out. groups is the
 // number of groups from windowStartSeq on, including those the run no longer keeps in memory.
-func WindowDroppedDecision(ref config.ModelRef, b window.Budget, fixed, groups int, costs []int) Decision {
-	included := window.Select(costs, b.Context-b.Output-b.Margin-fixed)
+func WindowDroppedDecision(ref config.ModelRef, b window.Budget, fixed, groups int, costs []int, held *window.Held) Decision {
+	available := b.Context - b.Output - b.Margin - fixed
+	included := 0
+	if held == nil {
+		included = window.Select(costs, available)
+	} else {
+		included = held.Select(costs, available)
+	}
 	return newDecision(DecisionWindow, RuleWindowDropped,
-		windowDroppedInputs{Ref: ref, Budget: windowBudget(b), Fixed: fixed, Groups: groups, Costs: sliceOrEmpty(costs)},
+		windowDroppedInputs{Ref: ref, Budget: windowBudget(b), Fixed: fixed, Groups: groups, Costs: sliceOrEmpty(costs), Held: held},
 		windowDroppedOutput{Included: included, Dropped: groups - included})
 }
 
@@ -1006,6 +1015,9 @@ type capacityRetryInputs struct {
 	Budget   windowBudget    `json:"budget"`
 	Fixed    int             `json:"fixed"`
 	Rejected int             `json:"rejectedTokens"`
+	// Largest is what the request would have been without a held start; zero in decisions logged before
+	// windows kept their start.
+	Largest int `json:"largestTokens,omitempty"`
 }
 
 type capacityRetryOutput struct {
@@ -1058,12 +1070,12 @@ func WindowPrefixDecision(ref config.ModelRef, toolPref string, usableFull, usab
 }
 
 // CapacityRetryDecision computes the budget of the retry after the provider rejected, as too long, a
-// request of rejected estimated tokens built under b, and records it.
-func CapacityRetryDecision(ref config.ModelRef, b window.Budget, fixed, rejected int) (window.Budget, Decision) {
+// request of rejected estimated tokens built under b, and records it. largest is window.Result.Largest.
+func CapacityRetryDecision(ref config.ModelRef, b window.Budget, fixed, rejected, largest int) (window.Budget, Decision) {
 	retry := b
-	retry.Margin = window.RetryMargin(b, fixed, rejected)
+	retry.Margin = window.RetryMargin(b, fixed, rejected, largest)
 	return retry, newDecision(DecisionWindow, RuleWindowCapacityRetry,
-		capacityRetryInputs{Ref: ref, Budget: windowBudget(b), Fixed: fixed, Rejected: rejected},
+		capacityRetryInputs{Ref: ref, Budget: windowBudget(b), Fixed: fixed, Rejected: rejected, Largest: largest},
 		capacityRetryOutput{Margin: retry.Margin})
 }
 
@@ -1273,7 +1285,7 @@ func ReplayDecision(d Decision) error {
 		if err := decodeDecision(d, &in, &out); err != nil {
 			return err
 		}
-		got := WindowDroppedDecision(in.Ref, window.Budget(in.Budget), in.Fixed, in.Groups, in.Costs)
+		got := WindowDroppedDecision(in.Ref, window.Budget(in.Budget), in.Fixed, in.Groups, in.Costs, in.Held)
 		var want windowDroppedOutput
 		if err := json.Unmarshal(got.Output, &want); err != nil {
 			return err
@@ -1333,7 +1345,7 @@ func ReplayDecision(d Decision) error {
 		if err := decodeDecision(d, &in, &out); err != nil {
 			return err
 		}
-		if margin := window.RetryMargin(window.Budget(in.Budget), in.Fixed, in.Rejected); margin != out.Margin {
+		if margin := window.RetryMargin(window.Budget(in.Budget), in.Fixed, in.Rejected, in.Largest); margin != out.Margin {
 			return fmt.Errorf("%s: recomputed margin %d, logged %d", d.Rule, margin, out.Margin)
 		}
 	case d.Kind == DecisionAgent:

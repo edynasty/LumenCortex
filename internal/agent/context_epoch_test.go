@@ -184,6 +184,7 @@ func TestBoundEchoNeverDecidesWhatFits(t *testing.T) {
 			id := fmt.Sprint("c", seq)
 			r.appendAssistant(seq, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "bash", `{}`)}}, epochRef, echo)
 			r.bindEcho(seq, chain[len(chain)-1], before.Window.FirstSeq, before.StaleEcho)
+			r.holdWindow(newWindowBase(epochRef, before.Tools, before.System), before.Window)
 			r.appendRow(seq+1, protocol.Message{Role: "tool", ToolCallID: id, Name: "bash", Content: strings.Repeat("word ", rng.Intn(1200))})
 			seq += 2
 		}

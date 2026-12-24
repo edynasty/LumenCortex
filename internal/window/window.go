@@ -4,6 +4,8 @@
 //
 // chosen newest→oldest under a token budget. Groups are taken atomically (user alone; assistant plus
 // its tool results), transcript selection starts at TaskState.windowStartSeq, and no group is skipped.
+// A window with a Hold starts where the previous one did while that fits, and is otherwise cut to half
+// the budget at once, so that the requests between two cuts share their prefix.
 package window
 
 import (
@@ -30,6 +32,21 @@ type Input struct {
 	State      protocol.Message   // Task State block, role "user"; always included (I3)
 	Transcript []Entry            // reconciled transcript from TaskState.windowStartSeq, ascending seq
 	ToolTokens int                // estimate for tool specs
+	Hold       *Hold              // nil takes the largest suffix that fits
+}
+
+// Hold makes the windows of successive requests start at the same row. Both fields are seqs, -1 for none.
+// It never makes a request overflow that fits without it.
+type Hold struct {
+	Start int64 // the window starts at the group of this row again while everything from there on fits
+	Floor int64 // a cut keeps the group of this row and all later ones, as far as they fit
+}
+
+// Held is a Hold in groups counted from the newest one, 0 for none. A row older than the transcript is one
+// group past the oldest, so a start that is gone never fits.
+type Held struct {
+	Start int `json:"start"`
+	Floor int `json:"floor"`
 }
 
 // Result is the built request.
@@ -42,10 +59,12 @@ type Result struct {
 	Dropped  int   // whole groups left out (oldest first)
 	Tokens   int   // Σ System + State + ToolTokens + included groups
 	// Available is the transcript budget and Costs the token cost of each group Select examined,
-	// newest first: the included groups and, when one did not fit, that group. With Dropped they are
+	// newest first: those that fit and, when one did not, that group. With Dropped and Held they are
 	// the inputs of the window.dropped decision.
 	Available int
 	Costs     []int
+	Held      *Held // Input.Hold, nil without one
+	Largest   int   // Tokens of the window without a Hold
 }
 
 var (
@@ -136,25 +155,57 @@ func Select(costs []int, available int) int {
 	return len(costs)
 }
 
+// Select returns how many groups of costs (newest first) the window holds: those of the start while they
+// fit; without a start, everything if it fits; otherwise what half of available holds, but at least the
+// newest group and those of the floor. It never returns more than fit.
+func (h Held) Select(costs []int, available int) int {
+	fit := Select(costs, available)
+	if h.Start == 0 && fit == len(costs) {
+		return fit
+	}
+	if h.Start > 0 && h.Start <= fit {
+		return h.Start
+	}
+	return min(fit, max(1, h.Floor, Select(costs, available/2)))
+}
+
+// groupsFrom counts the groups from the one that holds seq on, as Held does.
+func groupsFrom(groups [][]Entry, seq int64) int {
+	if seq < 0 {
+		return 0
+	}
+	n := 1
+	for n <= len(groups) && groups[len(groups)-n][0].Seq > seq {
+		n++
+	}
+	return n
+}
+
 // CapacityRetry is the budget for the one retry on the same model after the provider rejected, as too
 // long, the request that Build made from in and b. Estimates are approximate and the window is
 // deterministic, so without a retry the same window would be rejected on every Start. The retry keeps
-// at most half of the transcript tokens the rejected request held; Build reports ErrOverflow when the
-// newest group alone exceeds that.
+// at most half of the transcript tokens the rejected request held, or would have held without a Hold if
+// that is still less than it held; Build reports ErrOverflow when the newest group alone exceeds that.
 func CapacityRetry(in Input, b Budget, rejected Result) Budget {
-	b.Margin = RetryMargin(b, Fixed(in), rejected.Tokens)
+	b.Margin = RetryMargin(b, Fixed(in), rejected.Tokens, rejected.Largest)
 	return b
 }
 
-// RetryMargin is the margin that leaves at most half of the rejected request's transcript tokens.
-func RetryMargin(b Budget, fixed, rejectedTokens int) int {
-	return b.Context - b.Output - fixed - (rejectedTokens-fixed)/2
+// RetryMargin is the margin of CapacityRetry for a rejected request of rejectedTokens. largestTokens is
+// Result.Largest.
+func RetryMargin(b Budget, fixed, rejectedTokens, largestTokens int) int {
+	keep := (rejectedTokens - fixed) / 2
+	if half := (largestTokens - fixed) / 2; half < rejectedTokens-fixed {
+		keep = max(keep, half)
+	}
+	return b.Context - b.Output - fixed - keep
 }
 
 // Build assembles one request. available = Context − Output − Margin −
 // Σ Estimate(System) − Estimate(State) − ToolTokens; groups are taken
 // newest→oldest while the running total ≤ available and selection stops at
-// the first group that does not fit (contiguous suffix, no skipping).
+// the first group that does not fit (contiguous suffix, no skipping). in.Hold
+// may leave out more of the oldest ones.
 func Build(in Input, b Budget) (Result, error) {
 	groups, err := Groups(in.Transcript)
 	if err != nil {
@@ -166,21 +217,29 @@ func Build(in Input, b Budget) (Result, error) {
 		return Result{}, fmt.Errorf("%w: fixed prefix %d tokens exceeds budget by %d", ErrOverflow, fixed, -available)
 	}
 	costs := make([]int, 0, len(groups))
-	used := 0
-	for k := len(groups) - 1; k >= 0; k-- {
+	examined := 0
+	for k := len(groups) - 1; k >= 0 && examined <= available; k-- {
 		cost := GroupTokens(groups[k])
 		costs = append(costs, cost)
-		if used+cost > available {
-			break
-		}
-		used += cost
+		examined += cost
 	}
-	included := Select(costs, available)
+	var held *Held
+	largest := Select(costs, available)
+	included := largest
+	if in.Hold != nil {
+		held = &Held{Start: groupsFrom(groups, in.Hold.Start), Floor: groupsFrom(groups, in.Hold.Floor)}
+		included = held.Select(costs, available)
+	}
 	if len(groups) > 0 && included == 0 {
 		return Result{}, fmt.Errorf("%w: newest group does not fit in %d available tokens", ErrOverflow, available)
 	}
 	first := len(groups) - included
-	res := Result{FirstSeq: -1, LastSeq: -1, Dropped: first, Tokens: fixed + used, Available: available, Costs: costs}
+	res := Result{FirstSeq: -1, LastSeq: -1, Dropped: first, Tokens: fixed, Available: available, Costs: costs, Held: held, Largest: fixed}
+	for i, cost := range costs[:largest] {
+		if res.Largest += cost; i < included {
+			res.Tokens += cost
+		}
+	}
 	res.Messages = make([]protocol.Message, 0, len(in.System)+1+len(in.Transcript))
 	res.Messages = append(res.Messages, in.System...)
 	res.Messages = append(res.Messages, in.State)
