@@ -28,7 +28,7 @@ Run in this order; stop at the first `FAIL`/`TIMEOUT`, diagnose, then decide (fi
 | A5 | Offline replays (if prompt/cache/usage/window affected) | use the task-provided replay inputs and command; see `prompt-tools-cache.md` §4 | `NOT_RUN(evidence-missing)` when inputs are absent; never PASS |
 | A6 | Full module | `scripts/test.sh --timeout=60m --json=full.jsonl` | count with `test-matrix.md` §4 |
 | A7 | Race | `scripts/test.sh --race --timeout=90m` with the explicitly chosen package set | derive packages from shared state touched in this target. If filtering by name, confirm the selected tests actually pass; zero matches, all skips and unrelated passes do not satisfy a gate |
-| A8 | Release check | `scripts/release-check.sh --mode local` (clean tree) | `--mode release` only for an authorized tagged release |
+| A8 | Release check | `scripts/release-check.sh --mode local --skip-tests` (clean tree) | A1, A2 and A6 already ran the Go checks on this SHA. Do not repeat the suite serially. `--mode release` only for an authorized tagged release |
 | A9 | Platform | `COMPILE_ONLY` cross-checks for changed `//go:build linux` packages (`reliability.md` §6) | Linux runtime: `NOT_RUN(platform)` |
 | A10 | Cross-repository | if exported Engine API / event JSON / CLI output changed: Desktop backend tests against this exact Core SHA, run in the Desktop repo by its own rules | one side passing is not integration PASS; otherwise `NOT_RUN(out-of-scope)` |
 | A11 | Hosted CI | the latest `go-runtime.yml` result for this SHA, if any | separate signal; a hosted failure is investigated from logs, never hidden, never counted as the macOS gate |

@@ -39,25 +39,58 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/lcx-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 set -m # each background job leads a process group, so an interrupt reaches the test processes
 pids=()
-trap 'for p in ${pids[@]+"${pids[@]}"}; do kill -- "-$p" 2>/dev/null || :; done; exit 130' INT TERM
+status=0
+interrupt() {
+  trap '' INT TERM
+  local p
+  for p in ${pids[@]+"${pids[@]}"}; do kill -TERM -- "-$p" 2>/dev/null || :; done
+  # A test or helper can ignore TERM even after xargs and its group leader exit.
+  sleep 0.2
+  for p in ${pids[@]+"${pids[@]}"}; do kill -KILL -- "-$p" 2>/dev/null || :; done
+  wait || :
+  exit 130
+}
+trap interrupt INT TERM
+
+wait_jobs() {
+  local i
+  for i in "${!pids[@]}"; do
+    if ! wait "${pids[i]}"; then
+      status=1
+      # A panic or timeout can strand helpers in this job's group.
+      kill -KILL -- "-${pids[i]}" 2>/dev/null || :
+    fi
+    unset 'pids[i]'
+  done
+}
 
 runtime=github.com/edynasty/LumenCortex/runtime
-go list "$@" > "$tmp/packages"
+go list ${race[@]+"${race[@]}"} "$@" > "$tmp/packages"
 [[ -s $tmp/packages ]] || fail 'no packages match'
 grep -vxF "$runtime" "$tmp/packages" > "$tmp/rest" || :
 shards=0; width=$jobs
+if ((${#race[@]} && width > 4)); then width=4; fi # race links are large
 if grep -qxF "$runtime" "$tmp/packages"; then
   shards=$jobs
   if [[ -s $tmp/rest ]] && ((jobs > 1)); then
-    width=$(((jobs + 2) / 3)); shards=$((jobs - width))
+    share=$(((jobs + 2) / 3))
+    if ((share < width)); then width=$share; fi
+    shards=$((jobs - width))
   fi
 fi
-if ((${#race[@]} && width > 4)); then width=4; fi # race links are large
 
 run_runtime() {
-  go test -c ${race[@]+"${race[@]}"} -o "$tmp/runtime.test" "$runtime"
-  cd "$(go list -f '{{.Dir}}' "$runtime")"
+  go test -c -p "$shards" ${race[@]+"${race[@]}"} -o "$tmp/runtime.test" "$runtime"
+  dir=$(go list ${race[@]+"${race[@]}"} -f '{{.Dir}}' "$runtime")
+  cd "$dir"
+  mkdir "$tmp/homes"
+  export TMPDIR="$tmp/homes"
   "$tmp/runtime.test" -test.list '^(Test|Fuzz|Example)' > "$tmp/listed"
+  # TestMain can write arbitrary stdout. Never interpolate that into -run: only distinct
+  # Go identifiers are safe literal alternatives, including non-ASCII letters and digits.
+  jq -Rne '[inputs] | length > 0 and length == (unique | length) and
+    all(.[]; test("^(Test|Fuzz|Example)[\\p{L}\\p{Nd}_]*$"))' < "$tmp/listed" >/dev/null ||
+    fail 'empty, duplicate or invalid runtime test names'
   # Neighbours in the list are alike in cost, so deal them out; four batches per process even out the rest.
   awk -v n=$((shards * 4)) -v out="$tmp/batch." '{ print > (out NR % n) }' "$tmp/listed"
   printf '%s\0' "$tmp"/batch.* | xargs -0 -n 1 -P "$shards" bash -c '
@@ -68,15 +101,18 @@ run_runtime() {
 if [[ -s $tmp/rest ]]; then
   xargs go test -json -count=1 -timeout="$timeout" -p "$width" ${race[@]+"${race[@]}"} < "$tmp/rest" > "$tmp/rest.jsonl" &
   pids+=($!)
+  if ((jobs == 1 && shards)); then wait_jobs; fi
 fi
 if ((shards)); then
   run_runtime &
   pids+=($!)
 fi
-status=0
-for p in "${pids[@]}"; do wait "$p" || status=1; done
+wait_jobs
 
-find "$tmp" -name '*.jsonl' -exec cat {} + > "$tmp/events"
+# Do not ingest files a crashing test left in its temporary home.
+for f in "$tmp"/*.jsonl; do
+  if [[ -f $f ]]; then cat "$f"; fi
+done > "$tmp/events"
 if [[ -n $json ]]; then cp "$tmp/events" "$json"; fi
 
 # The output of what failed: tests, packages that failed outside a test, and builds.
@@ -98,5 +134,6 @@ fi
 jq -rs --arg wall "$SECONDS" --argjson status "$status" '
   map(select(.Test != null and (.Test | contains("/") | not)) | .Action) as $a
   | def n($x): $a | map(select(. == $x)) | length;
-  "\(if $status == 0 then "ok" else "FAIL" end)  \(n("pass")) passed, \(n("fail")) failed, \(n("skip")) skipped in \($wall)s"' "$tmp/events"
-exit "$status"
+  "\(n("pass")) passed, \(n("fail")) failed, \(n("skip")) skipped in \($wall)s" as $counts
+  | if $status == 0 and n("pass") > 0 and all(.[]; .Action != "fail" and .Action != "build-fail")
+    then "ok  \($counts)" else "FAIL  \($counts)", ("" | halt_error(1)) end' "$tmp/events"
