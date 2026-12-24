@@ -32,6 +32,7 @@ func serveReply(t *testing.T, body []byte, echo string) protocol.ProviderRespons
 // Reasoning a gateway leaves at the head of a tool-call step's text is reasoning, not text.
 func TestLeakedReasoningMovesToTheEcho(t *testing.T) {
 	const open, shut = "<thinking>", "</thinking>"
+	const open2, shut2 = "<think>", "</think>"
 	for name, tc := range map[string]struct {
 		content, reasoning string
 		calls              bool
@@ -48,6 +49,17 @@ func TestLeakedReasoningMovesToTheEcho(t *testing.T) {
 		"mixed forms":         {"<think>plan</think>" + open + "more" + shut, "", true, "", "planmore"},
 		"reopened, unclosed":  {open + "plan" + shut + "Go." + open + "more", "", true, "Go.", "planmore"},
 		"text between blocks": {open + "plan" + shut + "Go." + open + "more" + shut, "", true, "", "planGo.more"},
+		"nested, closed":      {open + "A" + open2 + "B" + shut2 + "C" + shut + "Go.", "", true, "Go.", "ABC"},
+		"outer unclosed":      {open + "A" + open2 + "B" + shut2 + "OUTER", "", true, "", "ABOUTER"},
+		"outer unclosed 2":    {open2 + "A" + open + "B" + shut + "OUTER", "", true, "", "ABOUTER"},
+		"same name nested":    {open + "A" + open + "B" + shut + "OUTER", "", true, "", "ABOUTER"},
+		"mismatched":          {open + "A" + shut2 + "B", "", true, "", "AB"},
+		"crossed":             {open + "A" + open2 + "B" + shut + "C" + shut2 + "D", "", true, "", "ABCD"},
+		"second unclosed":     {open + "A" + shut + open + "B" + open2 + "C" + shut2 + "OUTER", "", true, "", "ABCOUTER"},
+		"reopened, crossed":   {open + "A" + shut + "Go." + open + "B" + shut2 + "C", "", true, "", "AGo.BC"},
+		"surplus closing tag": {open + "A" + shut + "B" + shut + "C", "", true, "", "ABC"},
+		"damaged closing tag": {open + "A</thinking B", "", true, "", "A</thinking B"},
+		"damaged and nested":  {"<thinkingA" + open2 + "B" + shut2 + "OUTER", "", true, "", "ABOUTER"},
 		"inside the text":     {"Use the " + open + " tag.", "R", true, "Use the " + open + " tag.", "R"},
 		"final answer":        {open + "plan" + shut + "answer", "R", false, open + "plan" + shut + "answer", "R"},
 	} {
