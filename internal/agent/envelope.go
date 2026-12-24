@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -29,10 +31,11 @@ import (
 // Version 2 records terminal-sealed lossless ModelRef chunks first, proj:mode, transmitted system
 // layers, ts:v<version>, and rendered-only Task State ItemRefs (ADR-0024 §10). Version 3 marks a
 // request in which notes the run wrote reach the model as its note_write results, without an additional
-// reference slot.
+// reference slot. Version 4 extends P4 only when a live receipt has no rendered ref.
 const (
-	projectionVersion        = 2
-	receiptProjectionVersion = 3
+	projectionVersion                = 2
+	receiptProjectionVersion         = 3
+	extendedReceiptProjectionVersion = 4
 )
 
 // MaxModelRefChunks is the proven upper bound on chunks produced by EncodeEnvelopeModelRef for any
@@ -385,7 +388,7 @@ func (l *Loop) admit(
 	m *Model,
 	effort session.RequestEffort,
 	taskStateVersion int64,
-	renderedStateRefs []string,
+	epoch *runContextEpoch,
 	proj *candidateProjection,
 	disableCache bool,
 	basis session.NoticeBasis,
@@ -422,11 +425,21 @@ func (l *Loop) admit(
 	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
 		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
 		FirstSeq: first, Effort: string(effort.Effective), DisableCache: disableCache}
+	refs := requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, proj.StateRefs)
 	version := projectionVersion
 	if proj.ReceiptNotes {
+		// Only the selected fixed-block window guarantees every own receipt since the last
+		// update is present. RenderBlock's byte cutoff does not apply to those tool results.
 		version = receiptProjectionVersion
+		for _, id := range epoch.own {
+			ref := taskstate.NoteItemRef(id)
+			if !slices.Contains(refs, ref) {
+				refs = append(refs, ref)
+				version = extendedReceiptProjectionVersion
+			}
+		}
 	}
-	refs := runtimeNoticeRefs(requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, renderedStateRefs), proj.Window, &basis)
+	refs = runtimeNoticeRefs(refs, proj.Window, &basis)
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,

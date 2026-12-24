@@ -84,6 +84,7 @@ LumenCortex 采纳 **方案 F2**——基于当步标量预算的无状态二元
 - `EncodeEnvelopeModelRef` 输出单条 `model:<escaped>`（`<= 90B`）或按完整 UTF-8 码点切分、以唯一末片终结符 `model~<K-1>.~` 收尾的有序分片 `model~0~..model~9.~`（严格证明 $2 \le K \le 10$）；`DecodeEnvelopeModelRef` 离线无配置还原并在缺失末片时返回 `ErrIncompleteModelRefChunks`，覆盖 `PurposeMain`、`PurposeAutoEffort` 与 `PurposeReview`（含失败/未知信封）。
 - `PurposeMain` `requestRefs`（`projectionVersion = 2`）严格按优先级排列：**P0** `ModelRef`（`<=10` 永不截断）、**P1** `proj:mode:<full|compact>`（`1`）、**P2** `sys:*`（实发 `SentLayers`，`<=5`）、**P3** `ts:v<ver>`（`1`）、**P4** `taskstate.RenderBlock.ItemRefs`（仅含 `startByteOffset < cutoff` 实渲项，剩余 `111` 槽位）。超 `128` 条仅截断 P4 尾部并诚实置 `LineageComplete = false`；`128 × 96B` 序列化上限为 `12,673B < 16,384B`。
 - `projectionVersion = 3`（2026-11-24，`f5f2443`；2026-12-23 修订）标记这样的 `PurposeMain` 请求：至少一条由本次运行写入的 Note 经由 `[FirstSeq, LastSeq]` 内的 `note_write` 结果到达模型，而不在 Task State 块内（ADR-0010「运行内固定的块」）。顺序、槽位与上限同版本 2；此时 P4 含固定块与当前 `taskstate.RenderBlock.ItemRefs` 两者的引用。修订之前记录的版本 3 信封对应以 Note 回执说明行结尾的块。已按版本 2 记录的信封含义不变。
+- `projectionVersion = 4` 仅在版本 3 的渲染引用遗漏当前有效回执所代表的 Note 时使用。按 Task State 中的 Note 顺序在 P4 末尾补齐缺少的 `ts:note:*`，每项只计一次，沿用原有上限与血缘不完整标记。这不是历史工具输出清单。回退到当前块时不再补回执引用。既有信封的含义不变。
 
 ## 11. 确定性 `Resume` 与五级重放边界
 

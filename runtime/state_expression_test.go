@@ -17,7 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-var stateUpdateRE = regexp.MustCompile(`(?s)^\[runtime\] Task State update for run epoch \d+\. This replaces earlier updates in this run\. In the original Task State block, after line (\d+) replace (\d+) lines with:\n(.*)$`)
+var stateUpdateRE = regexp.MustCompile(`(?s)^\[runtime\] Task State update for run epoch \d+\. This replaces earlier updates in this run\. In the original Task State block, after line (\d+) replace (\d+) lines with (\d+) lines:\n(.*)$`)
 
 // effectiveState is the Task State a request expresses: its block, with the last update applied.
 func effectiveState(t *testing.T, ms []protocol.Message) (string, bool) {
@@ -45,10 +45,27 @@ func effectiveState(t *testing.T, ms []protocol.Message) (string, bool) {
 	n, _ := strconv.Atoi(p[2])
 	lines := strings.Split(state, "\n")
 	out := append([]string{}, lines[:from]...)
-	if p[3] != "" {
-		out = append(out, strings.Split(p[3], "\n")...)
+	count, _ := strconv.Atoi(p[3])
+	if count > 0 || p[4] != "" {
+		replacement := strings.Split(p[4], "\n")
+		if len(replacement) != count {
+			t.Fatalf("update declares %d replacement lines, got %d", count, len(replacement))
+		}
+		out = append(out, replacement...)
 	}
 	return strings.Join(append(out, lines[from+n:]...), "\n"), true
+}
+
+// An empty replacement and a single blank line differ even when their joined bytes are identical.
+func TestStateUpdatePreservesBlankLines(t *testing.T) {
+	base := taskstate.Render("alpha\nbeta\ngamma", taskstate.State{}, nil)
+	for _, goal := range []string{"alpha\ngamma", "alpha\n\ngamma", "alpha\n\n\ngamma", "alpha\nbeta\n\ngamma"} {
+		want := taskstate.Render(goal, taskstate.State{}, nil)
+		got, _ := effectiveState(t, []protocol.Message{{Role: "user", Content: base}, session.ContextDelta(base, want, 1)})
+		if got != want {
+			t.Errorf("update produced %q, want %q", got, want)
+		}
+	}
 }
 
 // writtenNotes are the notes the results of the current run's note_write calls show after its last update

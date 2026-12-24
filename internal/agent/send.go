@@ -1246,7 +1246,7 @@ candidateLoop:
 					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 				}
 			}
-			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, proj.StateRefs, &proj, req.DisablePromptCache, r.notices)
+			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, r.epoch, &proj, req.DisablePromptCache, r.notices)
 			if cause == nil {
 				break
 			}

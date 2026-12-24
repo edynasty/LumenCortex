@@ -172,6 +172,7 @@ func ContextDelta(base, current string, epoch int64) protocol.Message {
 		b--
 		a--
 	}
-	text := fmt.Sprintf(contextDeltaHeader+"%d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with:\n%s", epoch, prefix, b-prefix, strings.Join(after[prefix:a], "\n"))
+	// Joining zero lines and joining a single blank line both yield the empty string.
+	text := fmt.Sprintf(contextDeltaHeader+"%d. This replaces earlier updates in this run. In the original Task State block, after line %d replace %d lines with %d lines:\n%s", epoch, prefix, b-prefix, a-prefix, strings.Join(after[prefix:a], "\n"))
 	return protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: text}
 }

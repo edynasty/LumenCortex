@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,48 @@ func TestPrefixCheckedThinking(t *testing.T) {
 				t.Errorf("the last request carries %d of %d thinking blocks: %v", got, len(tc.script), srv.thinking)
 			}
 		})
+	}
+}
+
+// A receipt can still be in the window when the render budget omits its note. Only requests
+// that need extra receipt refs use the expanded envelope; a later run starts from its own block.
+func TestReceiptRefsBeyondTheRenderedNotes(t *testing.T) {
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(""), `"context": 8000`, `"context": 64000`))
+	e, _ := gitEngine(t)
+	id := newTestSession(t, e, "keep the notes").ID
+	var replies []protocol.ProviderResponse
+	for i := 1; i <= 6; i++ {
+		text := strings.Repeat(fmt.Sprint(i), 500)
+		replies = append(replies, toolCalls(tc(fmt.Sprint("c", i), "note_write", `{"text":"`+text+`"}`)))
+	}
+	bindRef(e, "a", &threadProvider{responses: replies})
+	last := func() *session.RequestEnvelope {
+		t.Helper()
+		if res := run(t, e, id, AgentOptions{MaxSteps: 8}); res.Status != "completed" {
+			t.Fatalf("run: %s", res.Status)
+		}
+		env, err := e.store.LastMainRequest(t.Context(), id)
+		if err != nil || env == nil {
+			t.Fatalf("last request: %v, %v", env, err)
+		}
+		return env
+	}
+	env := last()
+	state, err := e.loadTaskState(t.Context(), id)
+	if err != nil || len(state.Notes) != 6 || *env.FirstSeq != 0 || *env.LastSeq != 12 {
+		t.Fatalf("expected six receipts in the window, got %+v, %v", env, err)
+	}
+	for _, n := range state.Notes {
+		ref := "ts:note:" + n.ID
+		if i := slices.Index(env.Refs, ref); i < 0 || slices.Contains(env.Refs[i+1:], ref) {
+			t.Errorf("want one %s in %v", ref, env.Refs)
+		}
+	}
+	if env.ProjectionVersion != 4 || !env.LineageComplete {
+		t.Errorf("receipt projection v%d, complete=%v", env.ProjectionVersion, env.LineageComplete)
+	}
+	if next := last(); next.ProjectionVersion != 2 || slices.Contains(next.Refs, "ts:note:n1") {
+		t.Errorf("new run inherited receipt refs: v%d %v", next.ProjectionVersion, next.Refs)
 	}
 }
 

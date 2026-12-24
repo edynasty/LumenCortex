@@ -44,6 +44,9 @@ func itemRefID(id string) string {
 	return "h" + hex.EncodeToString(sum[:8])
 }
 
+// NoteItemRef identifies a note in the request envelope, whether shown in the block or by a receipt.
+func NoteItemRef(id string) string { return "ts:note:" + itemRefID(id) }
+
 // Render builds the Task State block: one user message placed after the system prompt in every
 // request. It is deterministic and at most MaxBlockBytes. It shows the objective (the brief, else the
 // goal), the references the user included, the workflow, the open work units, the notes, the execution
@@ -244,7 +247,7 @@ func renderNotes(b *strings.Builder, notes []Note, record func(int, string)) {
 		if used+len(line) > notesRenderBytes {
 			break
 		}
-		record(b.Len(), "ts:note:"+itemRefID(n.ID))
+		record(b.Len(), NoteItemRef(n.ID))
 		b.WriteString(line)
 		used += len(line)
 		shown++
