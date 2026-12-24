@@ -76,6 +76,9 @@ func TestLeakedReasoningIsNeverStored(t *testing.T) {
 		"mismatched":           {o1 + "A" + c2 + hidden, false},
 		"second block open":    {o1 + "A" + c1 + o1 + "B" + o2 + "C" + c2 + hidden, false},
 		"surplus closing tag":  {o1 + "A" + c1 + hidden + c1 + "B", false},
+		"damaged short tag":    {o2 + "A" + "<think" + "\nB" + c2 + hidden, false},
+		"damaged second block": {o1 + "A" + c1 + public + "<think" + "\n" + hidden, true},
+		"damaged closing tag":  {o2 + "A" + "</think" + "\n" + hidden + c2 + "B", false},
 		"adjacent":             {o1 + "A" + c1 + o2 + hidden + c2 + public, true},
 		"nested, closed":       {o1 + "A" + o2 + hidden + c2 + hidden + c1 + public, true},
 	} {

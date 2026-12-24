@@ -566,20 +566,13 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	return out, nil
 }
 
-// leakedReasoningTags are the tags that delimit reasoning a gateway failed to split off, each opening
-// tag with the one that closes it; an entry precedes those that are its prefix. Gateways also send the
-// opening tag without its closing bracket.
-var leakedReasoningTags = [...]struct{ open, shut string }{
-	{"<thinking>", "</thinking>"}, {"<thinking", "</thinking>"}, {"<think>", "</think>"},
-}
-
 // reclassifyLeakedReasoning moves reasoning a gateway left at the head of a tool-call step's text into
 // the step's reasoning echo, before anything stores or publishes the step: reasoning is never persisted
 // (design §4.6). A reply without tool calls is the deliverable, which may legitimately hold such tags,
 // and stays as it is.
 func (c *Client) reclassifyLeakedReasoning(out *protocol.ProviderResponse) {
 	text := strings.TrimSpace(out.Message.Content)
-	if len(out.Message.ToolCalls) == 0 || !strings.HasPrefix(text, "<thinking") && !strings.HasPrefix(text, "<think>") {
+	if len(out.Message.ToolCalls) == 0 || !strings.HasPrefix(text, "<think") {
 		return
 	}
 	said, leaked := splitLeakedReasoning(text)
@@ -590,59 +583,71 @@ func (c *Client) reclassifyLeakedReasoning(out *protocol.ProviderResponse) {
 	out.Meta.AppendDiagnostic(protocol.DiagnosticPrefixThinkingCandidate)
 }
 
-// splitLeakedReasoning splits text, which starts with an opening tag, in one pass. A block ends when every
-// tag opened in it was closed by its own closing tag, innermost first; said is the text behind the last
-// block that ended, up to a tag that opens another. A closing tag that matches no open one means the
-// blocks cannot be told from the text, and all of it is leaked.
+// splitLeakedReasoning splits text, which starts with an opening tag, in one pass and drops the tags. A
+// block ends when every tag opened in it was closed by its own closing tag, innermost first; said is the
+// text behind the last block that ended, up to a tag that opens another. A closing tag that is damaged or
+// matches no open one means the blocks cannot be told from the text, and all of it is leaked.
 func splitLeakedReasoning(text string) (said, leaked string) {
-	var owed []string // the closing tags of the open blocks, outermost first
-	from, to := 0, 0  // text[from:to] is said
-	for i := 0; i < len(text); {
-		tag, shut := leakedReasoningTag(text[i:])
-		switch {
-		case tag == "":
-			i++
-			continue
-		case tag != shut:
-			if len(owed) == 0 {
-				to = i
+	var bare strings.Builder // text without its tags
+	var open []string        // the names of the open tags, outermost first
+	from, to := 0, 0         // the part of bare that is said; to is -1 while it runs on
+	ambiguous := false
+	for {
+		at, tag := nextReasoningTag(text)
+		bare.WriteString(text[:at])
+		if tag.size == 0 {
+			break
+		}
+		text = text[at+tag.size:]
+		switch last := len(open) - 1; {
+		case !tag.closes:
+			if last < 0 && to < 0 {
+				to = bare.Len()
 			}
-			owed = append(owed, shut)
-		case len(owed) == 0 || owed[len(owed)-1] != tag:
-			return "", stripReasoningTags(text)
+			open = append(open, tag.name)
+		case last < 0 || tag.damaged || open[last] != tag.name:
+			ambiguous = true
 		default:
-			owed = owed[:len(owed)-1]
-			if len(owed) == 0 {
-				from, to = i+len(tag), len(text)
+			open = open[:last]
+			if last == 0 {
+				from, to = bare.Len(), -1
 			}
 		}
-		i += len(tag)
 	}
-	return text[from:to], stripReasoningTags(text[:from] + text[to:])
+	all := bare.String()
+	if ambiguous {
+		return "", all
+	}
+	if to < 0 {
+		to = len(all)
+	}
+	return all[from:to], all[:from] + all[to:]
 }
 
-func stripReasoningTags(text string) string {
-	for _, t := range leakedReasoningTags {
-		text = strings.ReplaceAll(strings.ReplaceAll(text, t.open, ""), t.shut, "")
-	}
-	return text
+// reasoningTag is a thinking or think tag. Gateways also send tags without their closing bracket, which
+// is damaged.
+type reasoningTag struct {
+	name            string
+	closes, damaged bool
+	size            int
 }
 
-// leakedReasoningTag returns the tag s starts with and the tag that closes it, itself for a closing tag;
-// "" when s starts with none.
-func leakedReasoningTag(s string) (tag, shut string) {
-	if s[0] != '<' {
-		return "", ""
-	}
-	for _, t := range leakedReasoningTags {
-		if strings.HasPrefix(s, t.open) {
-			return t.open, t.shut
+// nextReasoningTag returns the first reasoning tag of text and where it is; len(text) and no tag when
+// there is none.
+func nextReasoningTag(text string) (int, reasoningTag) {
+	for at := 0; at < len(text); at++ {
+		if text[at] != '<' {
+			continue
 		}
-		if strings.HasPrefix(s, t.shut) {
-			return t.shut, t.shut
+		rest, closes := strings.CutPrefix(text[at+1:], "/")
+		for _, name := range []string{"thinking", "think"} {
+			if after, ok := strings.CutPrefix(rest, name); ok {
+				after, whole := strings.CutPrefix(after, ">")
+				return at, reasoningTag{name: name, closes: closes, damaged: !whole, size: len(text) - at - len(after)}
+			}
 		}
 	}
-	return "", ""
+	return len(text), reasoningTag{}
 }
 
 func (c *Client) validateContentType(resp *http.Response) error {

@@ -58,8 +58,12 @@ func TestLeakedReasoningMovesToTheEcho(t *testing.T) {
 		"second unclosed":     {open + "A" + shut + open + "B" + open2 + "C" + shut2 + "OUTER", "", true, "", "ABCOUTER"},
 		"reopened, crossed":   {open + "A" + shut + "Go." + open + "B" + shut2 + "C", "", true, "", "AGo.BC"},
 		"surplus closing tag": {open + "A" + shut + "B" + shut + "C", "", true, "", "ABC"},
-		"damaged closing tag": {open + "A</thinking B", "", true, "", "A</thinking B"},
+		"damaged closing tag": {open + "A</thinking B", "", true, "", "A B"},
 		"damaged and nested":  {"<thinkingA" + open2 + "B" + shut2 + "OUTER", "", true, "", "ABOUTER"},
+		"damaged closing 2":   {open2 + "A</think" + "\nHIDDEN" + shut2 + "B", "", true, "", "A\nHIDDENB"},
+		"damaged, short":      {open2 + "A" + "<think" + "\nB" + shut2 + "OUTER", "", true, "", "A\nBOUTER"},
+		"damaged, reopened":   {open2 + "A" + shut2 + "Go." + "<think" + "\nHIDDEN", "", true, "Go.", "A\nHIDDEN"},
+		"damaged, first":      {"<think" + "\nA", "", true, "", "\nA"},
 		"inside the text":     {"Use the " + open + " tag.", "R", true, "Use the " + open + " tag.", "R"},
 		"final answer":        {open + "plan" + shut + "answer", "R", false, open + "plan" + shut + "answer", "R"},
 	} {
