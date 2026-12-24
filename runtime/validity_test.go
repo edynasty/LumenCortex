@@ -191,6 +191,35 @@ func TestValidityIndexHostShellInvalidatesOnlyRuntimeProof(t *testing.T) {
 	}
 }
 
+// JSON escapes can put just the end, or both events, over the live event limit. The durable
+// observation must distinguish a finished command from both a missing and a pending one.
+func TestHostShellEffectsSurviveOversizedEvents(t *testing.T) {
+	skipWithoutSh(t)
+	e, _ := gitEngine(t)
+	for _, n := range []int{2720, 4000} {
+		h := newTestSession(t, e, "escaped command")
+		if result, err := h.RunShell(t.Context(), "true # "+strings.Repeat("<", n)); err != nil || result.ExitCode != 0 {
+			t.Fatalf("shell: %d %v", result.ExitCode, err)
+		}
+		if at := indexOf(t, e, h.ID).Cut.UnknownEffectAt; at == 0 || at == session.EffectsPending {
+			t.Errorf("settled command with %d escapes: unknownEffectAt=%d", n, at)
+		}
+	}
+}
+
+func TestDeniedRenamedToolIsNotAHostShell(t *testing.T) {
+	e, _ := gitEngine(t)
+	h := newTestSession(t, e, "old name")
+	p := (&scriptedTools{}).call("old", "shell", fixed(bashArgs("true")))
+	runTools(t, e, h.ID, p, AgentOptions{})
+	if got := lastToolResult(p.requests[1], "old"); !strings.Contains(got, "renamed") {
+		t.Fatalf("old tool: %q", got)
+	}
+	if got := indexOf(t, e, h.ID).Cut.UnknownEffectAt; got != 0 {
+		t.Fatalf("denied call counted as a shell: %d", got)
+	}
+}
+
 func TestValidityIndexHostEvalCell(t *testing.T) {
 	e, owner := executionTestEngine(t)
 	kernel, err := e.CreateEvalSession(t.Context(), owner, executionRuntimeID(t, e, "python"))

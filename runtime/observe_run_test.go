@@ -154,6 +154,8 @@ func TestObserveRunRereadsARunThatEndsMeanwhile(t *testing.T) {
 		s.Cancel(id)
 		awaitLifecycle(t, left)
 	}
+	testHookBeforeObserveProbe = func() { t.Error("an already idle session's lock was probed, racing its next Start") }
+	defer func() { testHookBeforeObserveProbe = nil }()
 	obs, err := e.ObserveRun(ctx, s, id)
 	if err != nil || obs.RunID != runID || obs.Status != "interrupted" || obs.ActiveHere || obs.Owner != "" {
 		t.Fatalf("a run that ended during the observation is reported %+v (%v)", obs, err)

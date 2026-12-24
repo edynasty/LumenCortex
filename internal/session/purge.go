@@ -182,31 +182,14 @@ func (s *Store) BeginPrivacyDeletionWithReceipt(ctx context.Context, ids []strin
 				return ErrJobsStillActive
 			}
 		}
-		if rev, err = revokeIn(ctx, conn, ids[0], ReasonPrivacyDelete); err != nil {
+		var reached []string
+		if rev, reached, err = revokeIn(ctx, conn, ids[0], ReasonPrivacyDelete); err != nil {
 			return err
 		}
-		// The revocation fenced, at its epoch, every maintenance session that read one of ids, directly
-		// or through a session that did: their batch input, answer and candidates carry its content.
-		derived, err := selectStrings(ctx, conn, `SELECT f.scope_ref FROM source_fences f JOIN sessions s ON s.id = f.scope_ref
-			WHERE f.scope_kind = 'session' AND f.epoch = ? AND json_valid(s.metadata_json) AND json_extract(s.metadata_json, '$.purpose') = ?
-			ORDER BY f.scope_ref`, rev.Epoch, PurposeMaintenance)
+		derived, err := derivedMaintenance(ctx, conn, ids, reached, rev.Expanded)
 		if err != nil {
 			return err
 		}
-		if rev.Expanded {
-			// Widening an admission fence is fail-closed; widening destruction is
-			// data loss. Only actual reverse dependencies can contain this source.
-			reached, _, err := revocationReach(ctx, conn, ids[0], 0)
-			if err != nil {
-				return err
-			}
-			actual := make(map[string]bool, len(reached))
-			for _, id := range reached {
-				actual[id] = true
-			}
-			derived = slices.DeleteFunc(derived, func(id string) bool { return !actual[id] })
-		}
-		derived = slices.DeleteFunc(derived, func(id string) bool { return slices.Contains(ids, id) })
 		d = PrivacyDeletion{Root: ids[0], IDs: ids, Derived: derived, Epoch: rev.Epoch}
 		at := now()
 		pointer, err := json.Marshal(map[string]any{"revocation": ids[0], "epoch": rev.Epoch})
@@ -511,11 +494,11 @@ func purgeDerivedText(ctx context.Context, conn *sql.Conn, derived []string) err
 // copiedIDs are the ids whose mention marks a copy of deleted content in another session's transcript:
 // the deleted ids, the derived maintenance sessions and their candidates (a read_knowledge result names
 // the candidate it returns).
-func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string, error) {
-	ids := append(slices.Clone(d.IDs), d.Derived...)
+func copiedIDs(ctx context.Context, conn rowsQuerier, d PrivacyDeletion) ([]string, error) {
 	if len(d.Derived) == 0 {
-		return ids, nil
+		return d.IDs, nil
 	}
+	ids := slices.Concat(d.IDs, d.Derived)
 	in, args := idList(d.Derived)
 	candidates, err := selectStrings(ctx, conn, `SELECT candidate_id FROM cognition_candidates WHERE maintenance_session_id IN (`+in+`)
 		ORDER BY candidate_id`, args...)
@@ -523,6 +506,33 @@ func copiedIDs(ctx context.Context, conn *sql.Conn, d PrivacyDeletion) ([]string
 		return nil, err
 	}
 	return append(ids, candidates...), nil
+}
+
+// DeletionCopyIDs supplies the same identifiers to the kept-stream scan as to transcript erasure.
+func (s *Store) DeletionCopyIDs(ctx context.Context, d PrivacyDeletion) ([]string, error) {
+	return copiedIDs(ctx, s.db, d)
+}
+
+// derivedMaintenance identifies maintenance sessions whose batch input, answers and candidates
+// may contain this source. Preview and deletion both need the actual uncapped walk: widening an
+// admission fence is fail-closed, but widening destruction would lose unrelated content.
+func derivedMaintenance(ctx context.Context, conn *sql.Conn, ids, reached []string, expanded bool) ([]string, error) {
+	if expanded {
+		var err error
+		if reached, _, err = revocationReach(ctx, conn, ids[0], 0); err != nil {
+			return nil, err
+		}
+	}
+	readers, err := json.Marshal(reached)
+	if err != nil {
+		return nil, err
+	}
+	derived, err := selectStrings(ctx, conn, `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+		AND json_valid(metadata_json) AND json_extract(metadata_json, '$.purpose') = ? ORDER BY id`, string(readers), PurposeMaintenance)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(derived, func(id string) bool { return slices.Contains(ids, id) }), nil
 }
 
 // scanCopies selects other sessions' tool results, task results and Core-generated indexes that
@@ -793,7 +803,15 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 			p.Readers = appendCapped(p.Readers, id)
 		}
 	}
-	if p.Copies, err = scanCopies(ctx, conn, ids, 0, math.MaxInt64, nil); err != nil {
+	derived, err := derivedMaintenance(ctx, conn, ids, reached, expanded)
+	if err != nil {
+		return DeletionPreview{}, err
+	}
+	copied, err := copiedIDs(ctx, conn, PrivacyDeletion{IDs: ids, Derived: derived})
+	if err != nil {
+		return DeletionPreview{}, err
+	}
+	if p.Copies, err = scanCopies(ctx, conn, copied, 0, math.MaxInt64, nil); err != nil {
 		return DeletionPreview{}, err
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM session_checkpoints

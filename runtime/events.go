@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,10 @@ import (
 
 // Event is a Core notification. Plugins receive the same type through pluginapi.Host.
 type Event = pluginapi.Event
+
+// hostShellEvent carries the interactive command in the live stream only. Durable lifecycle
+// metadata must fit even when the command or error exceeds the event content limit.
+type hostShellEvent map[string]any
 
 // EventStats is an immutable snapshot of the event bus counters. Counters only
 // grow; reading them never resets them.
@@ -515,7 +520,14 @@ func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 	}
 	if b.store != nil && durableEvent(eventType, sessionID) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		stored, saveErr := b.store.AppendRuntimeEvent(ctx, e)
+		record := e
+		if shell, ok := payload.(hostShellEvent); ok {
+			metadata := maps.Clone(shell)
+			delete(metadata, "command")
+			delete(metadata, "error")
+			record.Data, _ = json.Marshal(metadata) // a subset of the payload already marshaled above
+		}
+		stored, saveErr := b.store.AppendRuntimeEvent(ctx, record)
 		cancel()
 		if saveErr != nil {
 			b.persistenceFailed(sessionID, saveErr)

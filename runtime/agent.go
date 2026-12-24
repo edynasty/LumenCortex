@@ -1258,6 +1258,8 @@ var (
 	testHookBeforeStopCheckpoint func()
 	// testHookAfterObserveRead runs in ObserveRun between its read of the row and the supervisor check.
 	testHookAfterObserveRead func()
+	// A shared probe can deny a simultaneous Start, even though it holds no exclusive lock.
+	testHookBeforeObserveProbe func()
 )
 
 func (s agentStore) AdmitExecution(ctx context.Context, a session.ExecutionAdmission) error {

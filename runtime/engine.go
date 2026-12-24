@@ -1048,10 +1048,22 @@ func (e *Engine) observeIdentity(ctx context.Context, sup *RunSupervisor, sessio
 		if id.Status != "running" {
 			return obs, nil
 		}
-		// Bracket the lock observation with the same durable identity. A successor may have
-		// taken the lock since the first read, or the observed run may already have ended.
-		held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
+		// The run can have left sup since the initial read. Do not take a shared probe on a
+		// session already known to be idle: it could briefly refuse the next Start.
 		now, err := e.RunIdentity(ctx, sessionID)
+		if err != nil {
+			return ObservedRunInfo{}, err
+		}
+		if now.RunID != id.RunID || now.Status != id.Status {
+			id = now
+			continue
+		}
+		if testHookBeforeObserveProbe != nil {
+			testHookBeforeObserveProbe()
+		}
+		held, lockErr := runlock.ExclusiveHeld(e.runDir(), sessionID)
+		// The lock could belong to a successor. Attribute it only to the same durable run.
+		now, err = e.RunIdentity(ctx, sessionID)
 		if err != nil {
 			return ObservedRunInfo{}, err
 		}
@@ -1221,13 +1233,13 @@ func (s *SessionHandle) RunShell(ctx context.Context, command string) (ShellResu
 	if workspace != s.engine.workspace {
 		runner = shell.New(workspace)
 	}
-	s.engine.events.publish("tool.start", s.ID, map[string]any{"name": "shell", "command": command})
+	s.engine.events.publish("tool.start", s.ID, hostShellEvent{"name": "shell", "command": command})
 	result, err := runner.Run(ctx, command, func(chunk shell.StreamEvent) {
 		s.engine.events.publish("tool.output", s.ID, map[string]any{
 			"name": "shell", "stream": chunk.Stream, "chunk": string(chunk.Chunk),
 		})
 	})
-	payload := map[string]any{
+	payload := hostShellEvent{
 		"name": "shell", "command": command, "exitCode": result.ExitCode,
 		"stdoutBytes": result.Stdout.Total, "stderrBytes": result.Stderr.Total,
 		"cancelled": result.Cancelled,

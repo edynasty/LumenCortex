@@ -76,7 +76,7 @@ func (s *Store) RevokeSessionAndStopJobs(ctx context.Context, sourceID, reason s
 	var running []string
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
 		var err error
-		rev, err = revokeIn(ctx, conn, sourceID, reason)
+		rev, _, err = revokeIn(ctx, conn, sourceID, reason)
 		if err != nil {
 			return err
 		}
@@ -90,31 +90,31 @@ func (s *Store) RevokeSessionAndStopJobs(ctx context.Context, sourceID, reason s
 }
 
 // revokeIn is RevokeSession on the caller's write transaction.
-func revokeIn(ctx context.Context, conn *sql.Conn, sourceID, reason string) (Revocation, error) {
+func revokeIn(ctx context.Context, conn *sql.Conn, sourceID, reason string) (Revocation, []string, error) {
 	if err := sessionExists(ctx, conn, sourceID); err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	var epoch int64
 	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(epoch), 0) + 1 FROM source_fences`).Scan(&epoch); err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	reached, expanded, err := revocationReach(ctx, conn, sourceID, MaxRevokeSessions)
 	if err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	at := now()
 	rev := Revocation{Epoch: epoch, Source: sourceID, Reason: reason, At: parseTime(at), SessionCount: len(reached), Expanded: expanded}
 	rev.Sessions = capIDs(reached)
 	if err := exposureIn(ctx, conn, reached, &rev); err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	report, err := json.Marshal(rev)
 	if err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	pointer, err := json.Marshal(map[string]any{"revocation": sourceID, "epoch": epoch})
 	if err != nil {
-		return Revocation{}, err
+		return Revocation{}, nil, err
 	}
 	for _, id := range reached {
 		tombstone := pointer
@@ -123,16 +123,16 @@ func revokeIn(ctx context.Context, conn *sql.Conn, sourceID, reason string) (Rev
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO source_fences(scope_kind, scope_ref, epoch, reason, state, tombstone_json, created_at, updated_at)
 			VALUES('session', ?, ?, ?, 'active', ?, ?, ?)`, id, epoch, reason, string(tombstone), at, at); err != nil {
-			return Revocation{}, err
+			return Revocation{}, nil, err
 		}
 	}
 	// Every session is fenced after an expanded walk: no source is left to maintain again.
 	if !expanded {
 		if err := requeueCoBatchedSources(ctx, conn, epoch, parseTime(at)); err != nil {
-			return Revocation{}, err
+			return Revocation{}, nil, err
 		}
 	}
-	return rev, nil
+	return rev, reached, nil
 }
 
 // revocationReach returns sourceID and every session the reverse walk reaches from it,
@@ -261,7 +261,7 @@ func (s *Store) RequestStates(ctx context.Context, ids []string) (map[string]Req
 	return out, nil
 }
 
-func selectStrings(ctx context.Context, conn *sql.Conn, query string, args ...any) ([]string, error) {
+func selectStrings(ctx context.Context, conn rowsQuerier, query string, args ...any) ([]string, error) {
 	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

@@ -403,6 +403,46 @@ func TestDeletionErasesBinaryOutputMentions(t *testing.T) {
 	}
 }
 
+// A maintenance candidate is a copy too. Only its id, not the source session's, is in the
+// retained bytes and in the binary page the other session read from them.
+func TestDeletionIncludesDerivedOutputCopies(t *testing.T) {
+	skipWithoutSh(t)
+	w := newPrivacyWorld(t)
+	e := w.f.engine
+	owner := newTestSession(t, e, "reader")
+	count := func() int64 {
+		t.Helper()
+		p, err := e.DeletionPreview(t.Context(), w.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Copies
+	}
+	before := count()
+	p := (&scriptedTools{}).call("binary", "bash", fixed(bashArgs(`printf '%12000s\000%s\n' x `+w.free+`; `+bigCommand))).
+		call("derived", "read_output", func(req protocol.ProviderRequest) string {
+			handle := stdoutOf(t, lastToolResult(req, "binary")).Middle.Handle
+			return `{"handle":"` + handle + `","offset":12000,"limit":256}`
+		})
+	runTools(t, e, owner.ID, p, AgentOptions{})
+	if got := lastToolResult(p.requests[2], "derived"); !strings.Contains(got, `"encoding":"base64"`) || len(keptFiles(t, e, owner.ID)) != 1 {
+		t.Fatalf("derived page: %q", got)
+	}
+	if n := count() - before; n != 1 {
+		t.Errorf("preview change = %d copies, want 1", n)
+	}
+	if _, err := e.DeleteSession(t.Context(), w.a, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, e, `SELECT count(*) FROM session_messages WHERE session_id=? AND role='tool'
+		AND json_extract(json,'$.tool_call_id')='derived' AND json_extract(json,'$.content')=?`, owner.ID, session.RemovedContent); n != 1 {
+		t.Error("the candidate page survived")
+	}
+	if len(keptFiles(t, e, owner.ID)) != 0 {
+		t.Error("the kept stream mentioning the candidate survived")
+	}
+}
+
 // The bash result names a deleted source on stderr, not in its retained stdout.
 // A different call's metadata cannot stand in for the emptied issuing result.
 func TestEmptiedBashResultCannotBeReissuedByCallID(t *testing.T) {

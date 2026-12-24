@@ -46,8 +46,11 @@ func TestUnknownEffectAt(t *testing.T) {
 		"live host cell":         {life("eval.execution_started", `{"sessionId":"py","cellId":"1"}`), EffectsPending},
 		"timed out cell":         {life("eval.timeout", `{"sessionId":"py","cellId":"1"}`), ms},
 		"live host shell":        {life("tool.start", `{"name":"shell"}`), EffectsPending},
-		"read":                   {event("read_file"), 0},
-		"pruned events":          {event("read_file") + `; INSERT INTO runtime_event_retention(session_id, pruned_through) VALUES('s', 7)`, ms},
+		"denied during host shell": {life("tool.start", `{"name":"shell"}`) + `;
+			INSERT INTO runtime_events(id, session_id, run_id, sequence, type, event_json)
+			VALUES('d', 's', 'r', 2, 'tool.end', '{"at":"` + stamp + `","data":{"name":"shell","denied":true}}')`, EffectsPending},
+		"read":          {event("read_file"), 0},
+		"pruned events": {event("read_file") + `; INSERT INTO runtime_event_retention(session_id, pruned_through) VALUES('s', 7)`, ms},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, err := Open(filepath.Join(t.TempDir(), "s.db"))

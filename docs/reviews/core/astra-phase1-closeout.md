@@ -26,8 +26,17 @@
 |P2|工作单元可占用长 ID 的缩写名，导致诊断图漏报依赖；Hub 多级阻塞只传播一层。|保留摘要命名空间，按反向等待关系传播，不依赖列表顺序。`UnitCannotAliasAnotherUnitsShortID`、`HubPropagatesBlockedDependenciesInEitherOrder`。|
 |P1|子代理 Start 已提交、启动钩子尚未交接时，本地单查和列表都误报 `foreign`。|在持久身份匹配后认领本地 admission，单查、列表共用观测规则；不提前开放停止能力。`ObservedRunsDuringChildHandoff`、`ObserveRunStaysActiveUntilTheRunLockIsFree`、`ObservedRunsNameTheForeignSuccessor`。|
 
+## 单轮独立增量复核
+
+`local/combo/gpt-6.3-astra:high` 两个只读 reviewer 分别复核 `a73f3d60..27009c3522` 的窗口与输出、有效性与运行归属。四条反馈均复现；已停止初次门禁，逐条补红绿回归后再启动最终门禁。未做第二轮委派。
+
+- **P1**：删除预览漏算派生候选的二进制页，进一步验证发现含候选 ID 的暂存流仍在。`DeletionIncludesDerivedOutputCopies` 先见预览增量 0 且流残留，后见增量 1、页擦除、流删除。预览、文件、分批清理共用直接与派生标识；扩大准入围栏不扩大销毁范围。
+- **P1**：旧工具名 `shell` 被拒也会计为执行，甚至抵消并发宿主命令。`DeniedRenamedToolIsNotAHostShell` 与 `UnknownEffectAt/denied_during_host_shell` 分别验证不留副作用和仍为运行中。
+- **P1**：命令含 2720 或 4000 个需 JSON 转义的字符时，已结束命令分别被判为永久运行中、未运行。`HostShellEffectsSurviveOversizedEvents` 验证持久元数据独立于实时正文上限。
+- **P2**：读到运行态后本地运行退出，仍进行可能阻挡下次 Start 的共享探锁。`ObserveRunRereadsARunThatEndsMeanwhile` 校验探测前先排除终态，探测后再校验身份，防止归错后继。
+
 ## 可执行证据与边界
 
-- 新增或扩展的回归先在对应修复前得到行为断言失败，再在修复后通过。Go 1.26.5，darwin/arm64，`CGO_ENABLED=1`、`GOWORK=off`。定向收口 10 包，162 个顶层测试通过、0 失败、0 跳过。包含原有的删除故障重入、跨会话隔离、运行结束与外部接管、菱形和历史依赖、审批恢复与内容合流用例。
+- 缺陷回归先在对应修复前得到行为断言失败，再在修复后通过。Go 1.26.5，darwin/arm64，`CGO_ENABLED=1`、`GOWORK=off`。首次定向收口 10 包、162 个顶层测试通过；独立复核修复后定向 68 项及 3 个删除、适配器用例通过，按包和顶层测试名去重合计 185 项。包含删除失败重入、跨会话隔离、运行结束与外部接管、菱形和历史依赖、审批恢复与内容合流。
 - 窗口另用临时探针覆盖 53,125 组 Hold 输入以及新旧决策回放、篡改拒绝。`SentMessagesNeverChange`、`DeadlineRowKeepsEcho`、`PrefixCheckedThinking` 和运行中工具表稳定性检查通过。`SchemaMatchesTheDTOs` 覆盖 v1 至 v1.8，冻结客户端与目录用例通过。
 - 只校验可观察到的来源和内容：清理以受管副本中出现的标识为准，不重写用户或模型创作；工作树与数据库的前后见证用于检测漂移，不承诺跨进程原子快照。未改 `hostapi`、数据表或 Desktop，未向真实模型发请求，未跑付费评测、托管 CI 或发版。

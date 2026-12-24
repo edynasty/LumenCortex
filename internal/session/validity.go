@@ -112,7 +112,8 @@ func (s *Store) UnknownEffectAt(ctx context.Context, sessionID string) (int64, e
 			OVER (PARTITION BY type LIKE 'eval.%', json_extract(event_json, '$.data.sessionId'),
 				json_extract(event_json, '$.data.cellId') ORDER BY cursor DESC) > 0 AS pending
 		FROM runtime_events WHERE session_id = ?1 AND (
-			(type IN ('tool.start', 'tool.end') AND json_extract(event_json, '$.data.name') = 'shell') OR
+			(type IN ('tool.start', 'tool.end') AND json_extract(event_json, '$.data.name') = 'shell'
+				AND json_extract(event_json, '$.data.denied') IS NULL AND json_extract(event_json, '$.correlationId') IS NULL) OR
 			type IN ('eval.execution_started', 'eval.execution_completed', 'eval.execution_failed',
 				'eval.execution_cancelled', 'eval.timeout', 'eval.worker_crashed')))
 		SELECT COALESCE(MAX(pending), 0), CAST(ROUND(MAX(unixepoch(at, 'subsec')) * 1000) AS INTEGER) FROM (
