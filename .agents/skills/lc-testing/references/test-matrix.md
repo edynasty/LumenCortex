@@ -76,11 +76,11 @@ Measured on `b21049c` (serial durations sum; groups are disjoint; together they 
 ## 4. Counting results from `go test -json`
 
 ```bash
-env -u GOFLAGS go test -count=1 -timeout=45m -json ./... > go-test.jsonl 2> go-test.stderr; echo "exit=$?" > go-test.exit
+scripts/test.sh --timeout=45m --json=go-test.jsonl 2> go-test.stderr; echo "exit=$?" > go-test.exit
 # top-level tests vs subtests by outcome
 jq -r 'select(.Test != null and (.Action=="pass" or .Action=="fail" or .Action=="skip"))
   | [(if (.Test|contains("/")) then "subtest" else "top" end), .Action] | @tsv' go-test.jsonl | sort | uniq -c
-# package outcomes with seconds; build failures have no test events
+# package outcomes with seconds (runtime: one row per parallel batch); build failures have no test events
 jq -r 'select(.Test == null and (.Action=="pass" or .Action=="fail" or .Action=="skip")) | [.Action, .Package, (.Elapsed // "")] | @tsv' go-test.jsonl | sort -k3 -nr
 jq -r 'select(.Action=="build-fail") | .ImportPath' go-test.jsonl
 # slowest tests

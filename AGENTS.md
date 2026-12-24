@@ -31,11 +31,13 @@
 ## 验证与构建（Apple Silicon）
 
 ```bash
-CGO_ENABLED=1 go test -count=1 ./...
+scripts/test.sh                                   # 全量；--race、--json=FILE、包路径可选
 CGO_ENABLED=1 go vet ./... && CGO_ENABLED=1 go build ./...
 ```
 
 - 开发中先跑受影响包；收尾跑上述全量。桌面端命令见 `desktop/AGENTS.md`。
+- 跑整个 `./runtime`（含 `./...`）一律用 `scripts/test.sh`，不直接 `go test`：该包 1100+ 个测试串行约 22 分钟，编译只占约 10 秒；脚本把它分到多个进程，并核对每个测试恰好有一个结果。
+- 全量和 `-race` 门禁只在最终提交上跑一次。独立复核与全量同时启动；复核后还要改代码时先停掉在跑的门禁，修复期间只跑受影响包。
 - SQLite 相关编译与测试统一 `CGO_ENABLED=1`；不混用非常规 `GOTOOLCHAIN`/`GOFLAGS`（会分裂构建缓存）。
 - `-race` 控制并发度（如 `-p 4`）。`/tmp/lcx-*` 临时产物用完即清。
 - 本地 RepoWiki 钩子无需重新生成时：`RWIKI_HOOK_ACTIVE=1 git commit ...`。

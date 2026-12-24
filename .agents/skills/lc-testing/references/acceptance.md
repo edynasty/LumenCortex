@@ -26,8 +26,8 @@ Run in this order; stop at the first `FAIL`/`TIMEOUT`, diagnose, then decide (fi
 | A3 | Diff-to-Test plan vs base | `.agents/skills/lc-testing/scripts/affected.sh "$BASE_SHA" "$TARGET_SHA"` from the clean target root (absolute reviewed helper path if the skill is unmerged) + `test-matrix.md` rows | a partial graph requires manual impact review, never an empty plan |
 | A4 | Area anchors and probes | the anchors of every touched area; reviewer's own red/green probes via `-overlay` (never committed into the candidate) | probes prove the reviewer's own hypotheses; keep overlay files in evidence |
 | A5 | Offline replays (if prompt/cache/usage/window affected) | use the task-provided replay inputs and command; see `prompt-tools-cache.md` §4 | `NOT_RUN(evidence-missing)` when inputs are absent; never PASS |
-| A6 | Full module | `env -u GOFLAGS go test -count=1 -timeout=60m -json ./... > full.jsonl` | count with `test-matrix.md` §4 |
-| A7 | Race | `env -u GOFLAGS go test -race -count=1 -timeout=90m` with the explicitly chosen package set | derive packages from shared state touched in this target. If filtering by name, confirm the selected tests actually pass; zero matches, all skips and unrelated passes do not satisfy a gate |
+| A6 | Full module | `scripts/test.sh --timeout=60m --json=full.jsonl` | count with `test-matrix.md` §4 |
+| A7 | Race | `scripts/test.sh --race --timeout=90m` with the explicitly chosen package set | derive packages from shared state touched in this target. If filtering by name, confirm the selected tests actually pass; zero matches, all skips and unrelated passes do not satisfy a gate |
 | A8 | Release check | `scripts/release-check.sh --mode local` (clean tree) | `--mode release` only for an authorized tagged release |
 | A9 | Platform | `COMPILE_ONLY` cross-checks for changed `//go:build linux` packages (`reliability.md` §6) | Linux runtime: `NOT_RUN(platform)` |
 | A10 | Cross-repository | if exported Engine API / event JSON / CLI output changed: Desktop backend tests against this exact Core SHA, run in the Desktop repo by its own rules | one side passing is not integration PASS; otherwise `NOT_RUN(out-of-scope)` |
