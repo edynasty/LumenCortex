@@ -328,7 +328,7 @@ func (s *Set) addMCP(server string, spec protocol.ToolSpec, fn func(context.Cont
 // git_status and git_diff were removed (ADR-0019 §0): the agent runs git through bash; the host's Git
 // API (repository.Service) is unchanged.
 func builtinSpecs(interp shell.Interpreter, background, batchRead bool) []protocol.ToolSpec {
-	read := "Read a workspace file by path. anchors=true or start_line/end_line returns revision-tagged rows for edits."
+	read := "Read a workspace text file by path. Rejects binary (NUL) data. anchors=true or start_line/end_line returns revision-tagged rows for edits."
 	if batchRead {
 		read += " Or pass files alone: 1-8 path/range objects, ordered results with per-item errors."
 	}

@@ -59,6 +59,32 @@ func TestStepBudgetRegistersOnlyVisibleReads(t *testing.T) {
 	}
 }
 
+func TestStepBudgetBinaryReadError(t *testing.T) {
+	root := t.TempDir()
+	s := newEditingSet(t, root)
+	// A short native path can still expand past the share in the agent's JSON error.
+	name := strings.Repeat("&", 100) + "/image.png"
+	writeTestFile(t, root, name, "abc\x00")
+	args := map[string]any{"path": name}
+	const tokens = 128
+	out, err := s.Execute(WithResultBudget(t.Context(), tokens), "read_file", args, nil)
+	if out.OK || err == nil || s.edit.LatestRev(s.actor(), filepath.Join(root, name)) != "" {
+		t.Fatal("binary read succeeded or registered an edit snapshot")
+	}
+	wrapped, _ := json.Marshal(map[string]string{"error": err.Error()})
+	if cost := window.Estimate(string(wrapped)); cost > tokens {
+		t.Fatalf("binary diagnostic costs %d tokens, want at most %d", cost, tokens)
+	}
+	for _, part := range []string{"NUL", "4 bytes", "metadata", "image.png"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("lost %q in %v", part, err)
+		}
+	}
+	if _, err := s.Execute(WithResultBudget(t.Context(), 1), "read_file", args, nil); !errors.Is(err, errResultBudget) {
+		t.Fatalf("over-budget diagnostic: %v", err)
+	}
+}
+
 func TestStepBudgetHighEscapePreview(t *testing.T) {
 	root := t.TempDir()
 	s := newEditingSet(t, root)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -68,6 +69,86 @@ func TestReadFileBatchSchema(t *testing.T) {
 		if props[key] == nil || fields[key] == nil {
 			t.Errorf("missing %s in flat or batch form", key)
 		}
+	}
+}
+
+func TestReadFileRejectsBinary(t *testing.T) {
+	for _, tc := range []struct {
+		path, data string
+		anchors    bool
+	}{
+		{"assets/image.png", "\x89PNG\r\n\x1a\n\x00" + strings.Repeat("\xff", 95041-9), false},
+		{"program", "\x7fELF\x02\x01\x01\x00", false},
+		{"notes.txt", "one\ntwo\x00three", true},
+		{"late.txt", strings.Repeat("a", maxReadBytes) + "\x00", false},
+		{"oversized", strings.Repeat("a", maxReadBytes-1) + "\x00" + strings.Repeat("b", editing.MaxFileBytes+1-maxReadBytes), false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := t.TempDir()
+			set := newEditingSet(t, root)
+			writeTestFile(t, root, tc.path, tc.data)
+			path := filepath.Join(root, tc.path)
+			out, err := set.Execute(t.Context(), "read_file", map[string]any{"path": path, "anchors": tc.anchors}, nil)
+			if err == nil || out.OK || out.Content != "" || set.edit.LatestRev(set.actor(), path) != "" {
+				t.Fatalf("binary returned or registered: ok=%t content bytes=%d err=%v", out.OK, len(out.Content), err)
+			}
+			for _, part := range []string{tc.path, strconv.Itoa(len(tc.data)) + " bytes", "text files", "binary", "NUL", "metadata"} {
+				if !strings.Contains(err.Error(), part) || strings.Contains(err.Error(), root) {
+					t.Fatalf("expected relative path and binary guidance, missing %q or leaked root: %v", part, err)
+				}
+			}
+		})
+	}
+}
+
+func TestReadFileBatchBinarySourceBudget(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "asset", "\x00")
+	if err := os.Truncate(filepath.Join(root, "asset"), editing.MaxFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	// The first binary block and the next two text files exactly fill the source budget.
+	const plain, first = "v1\n", "visible\n"
+	writeTestFile(t, root, "out.bin", plain)
+	writeTestFile(t, root, "tail", first+strings.Repeat("t", editing.MaxFileBytes-maxReadBytes-len(plain)-len(first)))
+	writeTestFile(t, root, "extra", "x")
+	rows := readBatchRows(t, set, map[string]any{"path": "asset"}, map[string]any{"path": "out.bin"},
+		map[string]any{"path": "tail", "end_line": 1}, map[string]any{"path": "extra"})
+	bad := rows[0]
+	if bad.OK || bad.Content != "" || bad.Rev != "" || !strings.Contains(bad.Error, "NUL") || !strings.Contains(bad.Error, "asset") || !strings.Contains(bad.Error, "4194304 bytes") {
+		t.Fatalf("missing binary error or exposed data: error=%q content bytes=%d", bad.Error, len(bad.Content))
+	}
+	if !rows[1].OK || rows[1].Content != plain || rows[1].Rev != editing.RevOf([]byte(plain)) || !rows[2].OK || !strings.Contains(rows[2].Content, "|visible\n") {
+		t.Fatalf("lost a text result after binary refusal: %q, %q", rows[1].Error, rows[2].Error)
+	}
+	if rows[3].Error != errBatchSourceLimit.Error() {
+		t.Fatalf("binary bytes not charged: %+v", rows[3])
+	}
+	for i, name := range []string{"asset", "out.bin", "tail", "extra"} {
+		if got := set.edit.LatestRev(set.actor(), filepath.Join(root, name)); got != rows[i].Rev || (got != "") != rows[i].OK {
+			t.Errorf("%s: snapshot %q does not match returned view", name, got)
+		}
+	}
+}
+
+func TestReadFileEmptyAndMalformedText(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "empty", "")
+	out := callTool(t, set, "read_file", map[string]any{"path": "empty"})
+	var row batchReadRow
+	if err := json.Unmarshal([]byte(out.Content), &row); err != nil || !out.OK || row.Bytes != 0 || row.Content != "" || row.Truncated ||
+		row.Rev != editing.RevOf(nil) || set.edit.LatestRev(set.actor(), filepath.Join(root, "empty")) != row.Rev {
+		t.Fatalf("empty file: %s, %v", out.Content, err)
+	}
+	writeTestFile(t, root, "legacy", "\xff")
+	if _, err := set.Execute(t.Context(), "read_file", map[string]any{"path": "legacy", "anchors": true}, nil); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("malformed anchored text: %v", err)
+	}
+	out = callTool(t, set, "read_file", map[string]any{"path": "legacy"})
+	if err := json.Unmarshal([]byte(out.Content), &row); err != nil || !out.OK || row.Content != "\ufffd" || row.Rev != editing.RevOf([]byte{0xff}) {
+		t.Fatalf("malformed plain text: %s, %v", out.Content, err)
 	}
 }
 

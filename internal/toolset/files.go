@@ -1,13 +1,16 @@
 package toolset
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -121,13 +124,22 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	if remaining != nil && want > int64(*remaining) {
 		return nil, errBatchSourceLimit
 	}
+	// Check all bytes that would contribute to a revision, not just the preview.
+	// Stop on the first binary block and charge only the source bytes actually read.
 	raw := make([]byte, want)
-	n, err := io.ReadFull(f, raw)
-	if remaining != nil {
-		*remaining -= n
-	}
-	if err != nil {
-		return nil, s.sanitizeToolError(err)
+	binary := false
+	for block := range slices.Chunk(raw, maxReadBytes) {
+		n, err := io.ReadFull(f, block)
+		if remaining != nil {
+			*remaining -= n
+		}
+		if err != nil {
+			return nil, s.sanitizeToolError(err)
+		}
+		if bytes.IndexByte(block, 0) >= 0 {
+			binary = true
+			break
+		}
 	}
 	// Do not spend a probe byte beyond the source cap, or register a prefix if the file grew.
 	current, err := f.Stat()
@@ -139,6 +151,13 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if binary {
+		limit := math.MaxInt // batches fit the complete row, including its error
+		if remaining == nil {
+			limit = resultBudget(ctx)
+		}
+		return nil, binaryReadError(rel, size, limit)
 	}
 	view := &fileView{file: file, Path: rel, Bytes: size, Anchors: req.anchors}
 	if !req.anchors {
@@ -189,6 +208,25 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 		view.Content += fmt.Sprintf("# rows %d-%d of %d; continue with start_line=%d\n", from, shown, total, shown+1)
 	}
 	return view, nil
+}
+
+// The agent wraps a single tool error in JSON. Keep the guidance and path tail
+// visible even when the escaped path alone would exceed the result share.
+func binaryReadError(rel string, size int64, limit int) error {
+	for rel != "" {
+		err := fmt.Errorf("read_file: text files only; binary NUL byte detected (%d bytes). Use a script or command to inspect metadata: %q", size, rel)
+		if limit == math.MaxInt {
+			return err
+		}
+		if len(err.Error()) <= maxErrorBytesInToolResult {
+			wrapped, _ := json.Marshal(map[string]string{"error": err.Error()})
+			if fitsResult(string(wrapped), limit) {
+				return err
+			}
+		}
+		rel = truncatePathTail(rel, len(rel)/2)
+	}
+	return errResultBudget
 }
 
 func (s *Set) listDir(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
