@@ -4,6 +4,16 @@
 
 LumenCortex v0.6 is both a cognitive runtime and a standalone coding-agent harness.
 
+## ACP over stdio
+
+Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line on stdin/stdout (32 MiB input frame limit). Diagnostics go to stderr. `initialize` negotiates Agent Client Protocol v1. `lcx-go --version`, `-v` and `version` print `lcx-go <version>` and exit. Neither entry point selects a workspace from the launch directory.
+
+- Supply an absolute `cwd` and `mcpServers` (normally `[]`). `session/new` reads the effective model catalog and reserves an ID in memory. The first `session/prompt` opens the workspace and commits the first input once. Closing a probe creates no database. `session/list` with `cwd` opens that store; without it, listing covers only stores already open in this process. Follow `nextCursor` with `cursor` for subsequent pages.
+- `session/load` replays visible user and assistant messages and tool calls/results from the store before replying. It skips withheld rows and internal instructions; it never recovers hidden reasoning. `session/resume` binds without replay. Each binding announces an empty command list immediately after the response. `session/close` cancels an active turn and drops the binding, not the saved transcript. EOF, SIGINT and SIGTERM cancel runs and close engines.
+- **The default is `full`**, including command execution. Set `LCX_ACP_DEFAULT_MODE=workspace` (workspace edits without shell access) or `read-only` (exploration) before starting the process to narrow it. Use `session/set_mode`, `session/set_model` or `session/set_config_option` (`mode`, `model`, `thought_level`) between turns. The picker lists tool-capable models and only reasoning levels supported by their adapters, plus `auto`. A saved model takes precedence over the agent's primary model, then the global default. Until explicitly selected, reasoning effort follows Core's per-model defaults. Configure provider credentials through Core, not the ACP prompt.
+- A nonempty client MCP list replaces the configured MCP catalog for that turn. Only stdio servers are supported. In `full` mode each launch needs an explicit one-turn `session/request_permission` grant. Other modes, denied requests and unsupported permission requests do not launch client servers. Neither the server configuration nor grants are saved.
+- Prompts accept text, resource links (labels, not automatic downloads) and embedded text resources. Images and binary resources are rejected. One prompt runs per session. `session/update` carries committed assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
+
 ## Runtime loop
 
 ```text

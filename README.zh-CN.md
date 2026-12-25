@@ -94,12 +94,16 @@ LumenCortex 支持 MCP Server、Skills，以及由宿主程序提供的 Go Plugi
 在 Core 仓库中执行：
 
 ```bash
+go run ./cmd/lcx-go --version
+go run ./cmd/lcx-go acp
 go run ./cmd/lcx-go health
 go run ./cmd/lcx-go sessions
 go run ./cmd/lcx-go agent "检查当前仓库并修复失败的测试"
 ```
 
 Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/go-provider.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
+
+在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx-go`、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx-go --version`（也可用 `-v` 或 `version`）只打印一行版本，不打开工作区。
 
 ## 开发与验证
 

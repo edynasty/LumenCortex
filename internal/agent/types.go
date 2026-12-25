@@ -257,6 +257,7 @@ type CandidateEffort struct {
 type Result struct {
 	SessionID   string
 	Status      string
+	ExitKind    string `json:"-"`
 	Final       string
 	Usage       protocol.Usage
 	WaitingGate bool

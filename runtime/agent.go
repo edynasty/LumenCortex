@@ -14,6 +14,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -213,6 +214,7 @@ func executionContext(ctx context.Context, opts AgentOptions) (context.Context, 
 type AgentResult struct {
 	SessionID   string         `json:"sessionId"`
 	Status      string         `json:"status"`
+	ExitKind    string         `json:"-"` // in-process terminal cause, never a later run's session row
 	Final       string         `json:"final,omitempty"`
 	Usage       protocol.Usage `json:"usage"`
 	WaitingGate bool           `json:"waitingGate,omitempty"`
@@ -230,7 +232,15 @@ type AgentResult struct {
 // session's run lock for the whole call and returns ErrRunHeld, having written
 // nothing, when another Engine holds it. RunSupervisor.Start is the asynchronous
 // entry point with the same contract.
-func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (_ AgentResult, err error) {
+func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptions) (AgentResult, error) {
+	return e.RunAgentObserved(ctx, sessionID, opts, nil)
+}
+
+// RunAgentObserved brackets an admitted run with a session-only event stream
+// and a transcript cursor. The observer must drain until channel close and
+// return before the session lock is released. As with Events, consumers must
+// check HostSessionAccess before exposing content to another process.
+func (e *Engine) RunAgentObserved(ctx context.Context, sessionID string, opts AgentOptions, observe func(context.Context, int64, <-chan Event) error) (_ AgentResult, err error) {
 	ctx, cancel := executionContext(ctx, opts)
 	defer cancel()
 	lock, err := e.acquireRun(ctx, sessionID)
@@ -270,12 +280,38 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 	if err := ctx.Err(); err != nil {
 		return AgentResult{}, err
 	}
+	var after int64
+	if observe != nil {
+		after, err = e.store.NewestMessageSeq(ctx, sessionID)
+		if err != nil {
+			return AgentResult{}, err
+		}
+	}
 	preparing = true
 	run, err := e.prepareRun(ctx, sessionID, opts)
 	if err != nil {
 		return AgentResult{}, err
 	}
 	committed = true
+	if observe == nil {
+		return run.execute(ctx)
+	}
+	// Cancellation can commit a final interrupted tool row. Give projection
+	// its own bounded drain, still inside this run's ownership interval.
+	events, unsubscribe := e.events.subscribeSession(256, sessionID)
+	readCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	doneReading := make(chan error, 1)
+	go func() { doneReading <- observe(readCtx, after, events) }()
+	defer func() {
+		unsubscribe()
+		timer := time.AfterFunc(5*time.Second, stop)
+		readErr := <-doneReading
+		timer.Stop()
+		stop()
+		if err == nil {
+			err = readErr
+		}
+	}()
 	return run.execute(ctx)
 }
 
@@ -410,6 +446,7 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	return AgentResult{
 		SessionID:   result.SessionID,
 		Status:      result.Status,
+		ExitKind:    result.ExitKind,
 		Final:       result.Final,
 		Usage:       result.Usage,
 		WaitingGate: result.WaitingGate,
@@ -605,6 +642,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	mcpRegistry := e.mcpRegistry
 	if opts.disableMCP {
 		mcpRegistry = nil
+	} else if client := mcp.ClientRegistry(ctx, e.workspace, sessionID); client != nil {
+		mcpRegistry = client
 	}
 	// Execution tasks and read-only subagents are never interactive (ADR-0006 D3): a child run works its
 	// goal to the completion gate whatever its options say.

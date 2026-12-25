@@ -1,0 +1,278 @@
+package acp
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+type server struct {
+	*connection
+	factory     lcx.ProviderFactory
+	diagnostics io.Writer
+	initialized bool
+	sessions    map[string]*binding
+	workspaces  map[string]*workspace
+}
+
+type workspace struct {
+	cwd    string
+	mu     sync.Mutex
+	engine *lcx.Engine
+}
+
+func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx.Engine, *rpcError) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.engine == nil {
+		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true})
+		if err != nil {
+			return nil, failed("Cannot open workspace; check LumenCortex configuration and state access")
+		}
+		w.engine = e
+	}
+	return w.engine, nil
+}
+
+func (s *server) workspace(path string) (*workspace, *rpcError) {
+	if !filepath.IsAbs(path) {
+		return nil, invalid("cwd must be an absolute directory path")
+	}
+	cwd, err := lcx.CanonicalWorkspacePath(path)
+	if err != nil {
+		return nil, invalid("cwd is not an accessible directory")
+	}
+	w := s.workspaces[cwd]
+	if w == nil {
+		w = &workspace{cwd: cwd}
+		s.workspaces[cwd] = w
+	}
+	return w, nil
+}
+
+func (s *server) close() error {
+	for _, b := range s.sessions {
+		b.stop(true)
+	}
+	var errs []error
+	for _, w := range s.workspaces {
+		if w.engine != nil {
+			if err := w.engine.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+type binding struct {
+	id        string
+	ws        *workspace
+	selection selection
+	servers   []mcp.Config
+	draft     *lcx.SessionOptions // owned by the active prompt until its first commit
+	mu        sync.Mutex
+	active    *turn
+}
+
+type turn struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (b *binding) stop(join bool) {
+	b.mu.Lock()
+	t := b.active
+	b.mu.Unlock()
+	if t != nil {
+		t.cancel()
+		if join {
+			<-t.done
+		}
+	}
+}
+
+func (b *binding) busy() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.active != nil
+}
+
+var (
+	busy     = &rpcError{-32010, "A prompt is already running for this session"}
+	notFound = &rpcError{-32002, "Session not found in this workspace"}
+)
+
+type params struct {
+	Version int               `json:"protocolVersion"`
+	Cwd     string            `json:"cwd"`
+	ID      string            `json:"sessionId"`
+	Servers []clientServer    `json:"mcpServers"`
+	Cursor  string            `json:"cursor"`
+	Mode    string            `json:"modeId"`
+	Model   string            `json:"modelId"`
+	Option  string            `json:"configId"`
+	Value   string            `json:"value"`
+	Prompt  []json.RawMessage `json:"prompt"`
+}
+
+func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
+	var p params
+	if len(f.Params) > 0 && json.Unmarshal(f.Params, &p) != nil {
+		return invalid("Invalid ACP parameters")
+	}
+	if f.Method == "initialize" {
+		if p.Version < 1 {
+			return invalid("protocolVersion is required")
+		}
+		s.initialized = true
+		s.reply(f.ID, map[string]any{
+			"protocolVersion": 1,
+			"agentInfo":       map[string]any{"name": "lumencortex", "title": "LumenCortex", "version": lcx.GoRuntimePreviewVersion},
+			"authMethods":     []any{},
+			"agentCapabilities": map[string]any{
+				"loadSession":         true,
+				"promptCapabilities":  map[string]bool{"embeddedContext": true},
+				"sessionCapabilities": map[string]any{"list": struct{}{}, "resume": struct{}{}, "close": struct{}{}},
+			},
+		}, nil)
+		return nil
+	}
+	if !s.initialized {
+		return &rpcError{-32002, "Initialize the ACP connection first"}
+	}
+	switch f.Method {
+	case "session/new", "session/load", "session/resume":
+		return s.bind(ctx, f, p)
+	case "session/list":
+		return s.list(ctx, f.ID, p)
+	case "session/close", "session/cancel", "session/prompt", "session/set_mode", "session/set_model", "session/set_config_option":
+	default:
+		return &rpcError{-32601, "Method not found"}
+	}
+	b := s.sessions[p.ID]
+	if b == nil {
+		return notFound
+	}
+	switch f.Method {
+	case "session/close", "session/cancel":
+		closing := f.Method == "session/close"
+		b.stop(closing)
+		if closing {
+			delete(s.sessions, p.ID)
+		}
+		if f.ID != nil {
+			s.reply(f.ID, struct{}{}, nil)
+		}
+		return nil
+	case "session/prompt":
+		return s.prompt(ctx, f.ID, b, p.Prompt)
+	default:
+		if b.busy() {
+			return busy
+		}
+		key, value := p.Option, p.Value
+		switch f.Method {
+		case "session/set_model":
+			key, value = "model", p.Model
+		case "session/set_mode":
+			key, value = "mode", p.Mode
+		}
+		if err := b.selection.set(key, value); err != nil {
+			return invalid(err.Error())
+		}
+		options := b.selection.describe()["configOptions"]
+		if key == "mode" {
+			s.update(b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": value})
+		}
+		s.update(b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
+		result := map[string]any{}
+		if f.Method == "session/set_config_option" {
+			result["configOptions"] = options
+		}
+		s.reply(f.ID, result, nil)
+		return nil
+	}
+}
+
+func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
+	w, problem := s.workspace(p.Cwd)
+	if problem != nil {
+		return problem
+	}
+	servers, problem := clientServers(w.cwd, p.Servers)
+	if problem != nil {
+		return problem
+	}
+	b := &binding{id: p.ID, ws: w, servers: servers}
+	cfg, err := config.Load(w.cwd)
+	if err != nil {
+		return failed("Cannot load LumenCortex configuration for cwd")
+	}
+	effective := pickerCatalog(cfg)
+	for _, warning := range effective.Warnings {
+		fmt.Fprintln(s.diagnostics, "lcx-go: warning:", warning.Message)
+	}
+	var pinned config.ModelRef
+	var agentID string
+	var e *lcx.Engine
+	if f.Method == "session/new" {
+		b.draft = &lcx.SessionOptions{}
+		b.id, err = b.draft.ReserveID()
+		if err != nil {
+			return failed("Could not allocate a session ID")
+		}
+	} else {
+		if b.id == "" || len(b.id) > 128 {
+			return invalid("Invalid sessionId")
+		}
+		if existing := s.sessions[b.id]; existing != nil {
+			if existing.ws != w {
+				return notFound
+			}
+			if existing.busy() {
+				return busy
+			}
+		}
+		e, problem = w.open(ctx, s.factory)
+		if problem != nil {
+			return problem
+		}
+		infos, err := visibleSessions(ctx, e, []string{b.id})
+		if err != nil {
+			return failed("Cannot read session")
+		}
+		if len(infos) == 0 {
+			return notFound
+		}
+		pinned = config.ModelRef(infos[0].ModelRef)
+		agentID = infos[0].Agent
+	}
+	b.selection, err = newSelection(effective, cmp.Or(os.Getenv("LCX_ACP_DEFAULT_MODE"), "full"), pinned, agentID)
+	if err != nil {
+		return failed("Invalid LCX_ACP_DEFAULT_MODE; expected full, workspace or read-only")
+	}
+	if f.Method == "session/load" {
+		if err := replay(ctx, e, b.id, w.cwd, func(u map[string]any) { s.update(b.id, u) }); err != nil {
+			return failed("Cannot replay session")
+		}
+	}
+	s.sessions[b.id] = b
+	result := b.selection.describe()
+	if b.draft != nil {
+		result["sessionId"] = b.id
+	}
+	s.reply(f.ID, result, nil)
+	s.update(b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []string{}})
+	return nil
+}

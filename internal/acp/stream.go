@@ -1,0 +1,143 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+type toolEvent struct {
+	ID    string         `json:"toolCallId"`
+	Args  map[string]any `json:"args"`
+	Chunk string         `json:"chunk"`
+	OK    *bool          `json:"ok"`
+}
+
+func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, size func(config.ModelRef) int) error {
+	var request struct {
+		Model  config.ModelRef `json:"modelRef"`
+		Tokens int64           `json:"windowTokens"`
+	}
+	for event := range events {
+		if p.denied != nil {
+			return p.denied
+		}
+		if event.SessionID != p.id {
+			continue
+		}
+		switch event.Type {
+		case "llm.request":
+			request.Model, request.Tokens = "", 0
+			if json.Unmarshal(event.Data, &request) != nil {
+				request.Tokens = 0
+			}
+		case "llm.complete":
+			var complete struct {
+				Model config.ModelRef `json:"modelRef"`
+				Usage protocol.Usage  `json:"usage"`
+			}
+			if json.Unmarshal(event.Data, &complete) != nil || complete.Model == "" {
+				continue
+			}
+			used := complete.Usage.PromptTokens
+			if used <= 0 && request.Model == complete.Model {
+				used = request.Tokens
+			}
+			request.Tokens = 0
+			if capacity := size(complete.Model); capacity > 0 && used > 0 {
+				p.emit(map[string]any{"sessionUpdate": "usage_update", "size": capacity, "used": used})
+			}
+		case "tool.start", "tool.output", "tool.end":
+			var tool toolEvent
+			if json.Unmarshal(event.Data, &tool) != nil || tool.ID == "" {
+				continue
+			}
+			// The loop commits the assistant before dispatch, and the result
+			// before tool.end. Don't read past either boundary: the writer can
+			// be several steps ahead of this consumer.
+			if p.calls[tool.ID] == nil || event.Type == "tool.end" {
+				if err := p.advance(ctx, &tool); err != nil {
+					return err
+				}
+			}
+			if event.Type == "tool.end" {
+				// A failed commit can leave a started call without a tool row.
+				// Close it without forwarding the event's internal storage error.
+				if call := p.calls[tool.ID]; call != nil && call.started && tool.OK != nil && !*tool.OK {
+					p.emit(toolUpdate(tool.ID, "failed", ""))
+					delete(p.calls, tool.ID)
+				}
+			} else if p.start(tool.ID, tool.Args) && tool.Chunk != "" {
+				p.emit(toolUpdate(tool.ID, "in_progress", tool.Chunk))
+			}
+		}
+	}
+	// A final answer has no tool event. Also recover any messages missed
+	// because the bounded event queue overflowed or the payload was withheld.
+	if err := p.advance(ctx, nil); err != nil {
+		return err
+	}
+	for id, call := range p.calls {
+		if call.started {
+			p.emit(toolUpdate(id, "failed", ""))
+		}
+	}
+	return p.denied
+}
+
+func textBlock(text string) map[string]any {
+	return map[string]any{"type": "text", "text": text}
+}
+
+func toolUpdate(id, status, text string) map[string]any {
+	update := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": id, "status": status}
+	if text != "" {
+		update["content"] = []map[string]any{{"type": "content", "content": textBlock(text)}}
+	}
+	if status != "in_progress" {
+		update["rawOutput"] = text
+	}
+	return update
+}
+
+func toolCall(cwd, id, name string, args map[string]any) map[string]any {
+	kind := "other"
+	switch protocol.CanonicalToolName(name) {
+	case "read_file", "list_dir", "read_output", "notebook_read", "lsp_hover", "lsp_document_symbols", "lsp_diagnostics":
+		kind = "read"
+	case "write_file", "replace_in_file", "apply_patch", "edit_lines", "edit_go", "lsp_rename", "notebook_update":
+		kind = "edit"
+	case protocol.ToolBash, "eval", "eval_create", "eval_control":
+		kind = "execute"
+	case "search_text", "find_files", "lsp_definition", "lsp_references", "lsp_workspace_symbols":
+		kind = "search"
+	}
+	call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": name, "kind": kind, "status": "in_progress", "rawInput": args}
+	var locations []map[string]any
+	add := func(item map[string]any) {
+		path, _ := item["path"].(string)
+		if path == "" {
+			return
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		locations = append(locations, map[string]any{"path": filepath.Clean(path)})
+	}
+	add(args)
+	for _, key := range []string{"files", "patches"} {
+		items, _ := args[key].([]any)
+		for _, item := range items {
+			file, _ := item.(map[string]any)
+			add(file)
+		}
+	}
+	if len(locations) != 0 {
+		call["locations"] = locations
+	}
+	return call
+}

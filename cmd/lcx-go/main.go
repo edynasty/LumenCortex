@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/acp"
 	"github.com/edynasty/LumenCortex/internal/cognition"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -32,9 +33,24 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Recovery uses an existing daemon attachment, never an implicit cwd Engine.
-	if len(os.Args) > 1 && os.Args[1] == "recovery" {
-		return runRecoveryCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+	// Probes, ACP and daemon attachments never own an implicit cwd Engine.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--version", "-v", "version":
+			_, err := fmt.Fprintln(os.Stdout, "lcx-go", lcx.GoRuntimePreviewVersion)
+			return err
+		case "acp":
+			if len(os.Args) != 2 {
+				return errors.New("usage: lcx-go acp")
+			}
+			// A disconnected client must take the Engine shutdown path even
+			// when the first indication is EPIPE on stdout.
+			pipeCtx, stopPipe := signal.NotifyContext(ctx, syscall.SIGPIPE)
+			defer stopPipe()
+			return acp.Serve(pipeCtx, os.Stdin, os.Stdout, os.Stderr, providerFactory)
+		case "recovery":
+			return runRecoveryCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		}
 	}
 
 	workspace, err := os.Getwd()

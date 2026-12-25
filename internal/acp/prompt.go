@@ -1,0 +1,99 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, blocks []json.RawMessage) *rpcError {
+	if b.busy() {
+		return busy
+	}
+	text, err := promptText(blocks)
+	if err != nil {
+		return invalid(err.Error())
+	}
+	if b.selection.model == "" {
+		return invalid("No tool-capable model is configured for this workspace")
+	}
+	ctx, cancel := context.WithCancel(parent)
+	t := &turn{cancel: cancel, done: make(chan struct{})}
+	// Publish the cancel handle before dispatching another frame. Settings
+	// and rebinds are serialized by the dispatcher and rejected while active.
+	b.mu.Lock()
+	b.active = t
+	b.mu.Unlock()
+	go func() {
+		defer cancel()
+		stop, problem := s.run(ctx, b, text)
+		b.mu.Lock()
+		if ctx.Err() != nil {
+			stop, problem = "cancelled", nil
+		}
+		s.reply(id, map[string]string{"stopReason": stop}, problem)
+		b.active = nil
+		close(t.done)
+		b.mu.Unlock()
+	}()
+	return nil
+}
+
+func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpcError) {
+	if len(b.servers) != 0 {
+		approved := s.approvedServers(ctx, b)
+		if ctx.Err() != nil {
+			return "cancelled", nil
+		}
+		var registry *mcp.Registry
+		var err error
+		ctx, registry, err = mcp.WithClientServers(ctx, b.ws.cwd, b.id, approved)
+		if err != nil {
+			return "", failed("Cannot prepare client MCP servers")
+		}
+		defer registry.Close()
+	}
+	e, problem := b.ws.open(ctx, s.factory)
+	if problem != nil {
+		return "", problem
+	}
+	if b.draft != nil {
+		opts := *b.draft
+		opts.Goal, opts.Input = title(text), text
+		if _, err := e.NewSession(ctx, opts); err != nil {
+			return "", failed("Cannot create session")
+		}
+		b.draft = nil
+		text = "" // NewSession already committed the first user row.
+	}
+	c := b.selection
+	opts := lcx.AgentOptions{Interactive: true, Input: text, ModelRef: c.model, Effort: c.override, Policy: c.mode}
+	result, err := e.RunAgentObserved(ctx, b.id, opts, func(readCtx context.Context, after int64, events <-chan lcx.Event) error {
+		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) { s.update(b.id, u) })
+		p.seq = after
+		return p.stream(readCtx, events, c.contextSize)
+	})
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return "cancelled", nil
+	}
+	if err == nil && result.Status == agent.StatusCompleted {
+		return "end_turn", nil
+	}
+	switch result.ExitKind {
+	case agent.KindCancelled:
+		return "cancelled", nil
+	case agent.KindOutputLimit:
+		return "max_tokens", nil
+	case agent.KindMaxSteps, agent.KindBudgetModelRequests:
+		return "max_turn_requests", nil
+	}
+	if errors.Is(err, lcx.ErrRunHeld) {
+		return "", busy
+	}
+	// Provider errors can include raw upstream payloads, including reasoning.
+	return "", failed("Agent turn failed; check the configured model, credentials and session state")
+}

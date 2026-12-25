@@ -281,8 +281,22 @@ type SessionOptions struct {
 	Goal string `json:"goal"`
 	// Input is the session's first transcript row, written in the transaction that
 	// creates the session. When empty the goal is the first row.
-	Input    string         `json:"input,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
+	Input      string         `json:"input,omitempty"`
+	Metadata   map[string]any `json:"metadata,omitempty"`
+	reservedID string
+}
+
+// ReserveID lets a host announce a draft before its first input, without opening
+// storage. Pass these options to NewSession once. IDs cannot be supplied on the wire.
+func (o *SessionOptions) ReserveID() (string, error) {
+	if o.reservedID == "" {
+		id, err := newSessionID()
+		if err != nil {
+			return "", err
+		}
+		o.reservedID = id
+	}
+	return o.reservedID, nil
 }
 
 type SessionHandle struct {
@@ -897,7 +911,7 @@ func (e *Engine) createLinkedSession(ctx context.Context, opts SessionOptions, r
 	if strings.TrimSpace(opts.Goal) == "" {
 		return nil, errors.New("session goal is required")
 	}
-	id, err := newSessionID()
+	id, err := opts.ReserveID()
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,16 @@
 
 Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文、请求模型、执行工具、保存结果、处理取消和恢复。
 
+## stdio ACP 服务
+
+把外部 Agent 命令设为 `lcx-go acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 32 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx-go --version`、`-v`、`version` 打印单行 `lcx-go <版本号>` 后退出。两个入口都不会把启动目录当作工作区。
+
+- 提供绝对路径 `cwd` 和 `mcpServers`（通常为 `[]`）。`session/new` 只读有效模型目录并在内存预留 ID。首次 `session/prompt` 才打开工作区、写入首条输入，探针直接关闭不会建库。`session/list` 指定 `cwd` 时打开对应库，省略时只列本进程已打开的库；下一页把 `nextCursor` 作为 `cursor` 传回。
+- `session/load` 在响应前按序回放库中可见的用户消息、助手消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知空命令列表。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。
+- **默认模式是 `full`，包括执行命令。** 可在启动前设置 `LCX_ACP_DEFAULT_MODE=workspace`（可编辑工作区，不可执行 shell）或 `read-only`（只读探索）。回合间使用 `session/set_mode`、`session/set_model` 或 `session/set_config_option`（`mode`、`model`、`thought_level`）。只列支持工具调用的模型和对应适配器能编码的推理档位，另含 `auto`。优先使用会话已选模型，其次是 Agent 首选模型、全局默认模型。未手动选择推理档位时沿用 Core 对各候选模型的默认策略。Provider 凭据沿用 Core 配置，不写入提示词。
+- 非空的客户端 MCP 列表替代当轮默认 MCP 目录，只支持 stdio 服务。仅在 `full` 模式下用 `session/request_permission` 逐个请求当轮启动授权；其他模式、拒绝或客户端不支持授权时均不启动。服务配置与授权不落盘。
+- 输入支持文本、资源链接（仅作标注，不自动下载）和嵌入文本资源；图片与二进制资源会被拒绝。同一会话一次只能运行一轮。`session/update` 发送已提交的助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
+
 ## 一次 Run 如何工作
 
 ```text

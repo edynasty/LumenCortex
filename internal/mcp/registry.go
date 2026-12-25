@@ -342,6 +342,25 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 			return nil, err
 		}
 	}
+	r, err := newRegistry(root, globalConfigPath, projectConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	if globalConfigPath != "" {
+		r.globalConfigs, err = loadConfigFile(globalConfigPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	r.projectConfigs, err = loadConfigFile(projectConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	r.initConfigLifetimesLocked()
+	return r, nil
+}
+
+func newRegistry(root, globalConfigPath, projectConfigPath string) (*Registry, error) {
 	// The live API has one decimal generation, not a separate daemon ID.
 	// Start a fresh sequence even when reopening the same workspace and DB.
 	var seed [8]byte
@@ -361,17 +380,6 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 		catalogRecs:             make(map[string]*catalogRecord),
 		unverifiedScopeFallback: make(map[string]bool),
 	}
-	if globalConfigPath != "" {
-		r.globalConfigs, err = loadConfigFile(globalConfigPath)
-		if err != nil {
-			return nil, err
-		}
-	}
-	r.projectConfigs, err = loadConfigFile(projectConfigPath)
-	if err != nil {
-		return nil, err
-	}
-	r.initConfigLifetimesLocked()
 	return r, nil
 }
 

@@ -92,12 +92,16 @@ Requirements:
 From the Core repository:
 
 ```bash
+go run ./cmd/lcx-go --version
+go run ./cmd/lcx-go acp
 go run ./cmd/lcx-go health
 go run ./cmd/lcx-go sessions
 go run ./cmd/lcx-go agent "inspect this repository and fix the failing tests"
 ```
 
 The Agent command requires a configured Go provider/model. Provider configuration is documented in [Go provider configuration](docs/go-provider.md). The CLI identifies its current command surface as a preview; Core `main` itself is not a new SemVer release.
+
+For Paseo, Zed or an ACP bridge, set the external agent command to `lcx-go` and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx-go --version` (also `-v` or `version`) prints one line without opening a workspace.
 
 `agent` and `resume` enable Cognition by default, durably in the workspace database.
 On a fresh database, `LCX_COGNITION=0` keeps the non-cognitive tool catalog; on an

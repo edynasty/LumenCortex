@@ -116,7 +116,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	if !preview {
 		opts.Events = func(kind, sid string, payload map[string]any) { e.events.publish(kind, sid, payload) }
 	}
-	if p.registry != nil {
+	if p.registry != nil && p.registry != mcp.ClientRegistry(ctx, e.workspace, p.sessionID) {
 		opts.CurrentMCP = func() *mcp.Registry { return e.mcpRegistry }
 	}
 	if p.cognition != nil && *p.cognition && !p.maintenance {

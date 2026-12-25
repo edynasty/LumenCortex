@@ -1239,7 +1239,7 @@ func (l *Loop) exit(ctx context.Context, state SessionState, usage protocol.Usag
 		event = "session.failed"
 	}
 	l.emit(event, state.ID, map[string]any{"kind": cause.Kind, "error": cause.Err.Error()})
-	return Result{SessionID: state.ID, Status: cause.Status, Usage: usage}, cause.Err
+	return Result{SessionID: state.ID, Status: cause.Status, ExitKind: cause.Kind, Usage: usage}, cause.Err
 }
 
 // panicExit turns a panic in the run into failed/panic. A panic before the
