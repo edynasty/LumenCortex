@@ -41,9 +41,9 @@ type runClock struct {
 	// model is the time spent in model requests (retries and their backoff included), tools the time
 	// spent executing tools other than job_wait, wait the time spent in job_wait.
 	model, tools, wait time.Duration
-	// Keep the high-water mark for advice, but age it out of the enforced margin.
-	longestModel time.Duration
+	// Advice and the enforced margin draw from the same answered attempts.
 	recent       [3]time.Duration
+	closedMargin time.Duration // freeze the cutoff, not the samples used for advice
 	finishUntil  time.Time
 	// Each transition appends at most one row, never edits a prior message.
 	riskNoticed, reserveNoticed bool
@@ -74,11 +74,10 @@ func (c *runClock) observeModel(now time.Time, total, request time.Duration) {
 	if !limited || request <= 0 {
 		return
 	}
-	c.longestModel = max(c.longestModel, request)
-	if now.Before(prior) {
-		// Once the window closes, faster subsequent requests cannot reopen it.
-		c.recent = [3]time.Duration{request, c.recent[0], c.recent[1]}
+	if !now.Before(prior) {
+		c.closedMargin = c.deadline.Sub(prior)
 	}
+	c.recent = [3]time.Duration{request, c.recent[0], c.recent[1]}
 	until, _ := c.toolDeadline()
 	if now.Before(until) || !now.Add(-request).Before(prior) {
 		return
@@ -123,9 +122,15 @@ func (c *runClock) observeTool(name string, d time.Duration) {
 
 // The last three answered attempts protect against a single fast sample after
 // a slowdown without letting an old queue stall consume the entire reserve.
+func (c *runClock) recentPeak() time.Duration {
+	return max(c.recent[0], c.recent[1], c.recent[2])
+}
+
 func (c *runClock) answerMargin() time.Duration {
-	peak := max(c.recent[0], c.recent[1], c.recent[2])
-	margin := clampDuration(peak*3/2, minAnswerMargin, c.reserve)
+	if c.closedMargin > 0 {
+		return c.closedMargin
+	}
+	margin := clampDuration(c.recentPeak()*3/2, minAnswerMargin, c.reserve)
 	if margin > c.reserve { // a reserve below minAnswerMargin wins
 		margin = c.reserve
 	}
@@ -158,8 +163,8 @@ type deadlineReport struct {
 		Tools int64 `json:"tools"`
 		Wait  int64 `json:"wait"`
 	} `json:"usedSec"`
-	// ToolWindowSec and LongStepRisk appear only when one more model request as long as the longest so
-	// far would leave no time for tools: the time left before tools are stopped. They schedule nothing.
+	// ToolWindowSec and LongStepRisk appear only when another slow request at
+	// the recent risk threshold could exhaust tool time. They schedule nothing.
 	ToolWindowSec *int64 `json:"toolWindowSec,omitempty"`
 	LongStepRisk  bool   `json:"longStepRisk,omitempty"`
 }
@@ -169,7 +174,8 @@ func seconds(d time.Duration) int64 { return int64(math.Floor(d.Seconds())) }
 // longStepRisk is advisory. A comparable model round trip could consume the
 // entire remaining command window, well before the fixed reserve is reached.
 func (c *runClock) longStepRisk(left time.Duration) bool {
-	return c.longestModel > 0 && left <= c.answerMargin()+c.longestModel*3/2
+	peak := c.recentPeak()
+	return peak > 0 && left <= c.answerMargin()+peak*3/2
 }
 
 // annotate adds the run's time report to a tool result's content: a "deadline" member when the content is
@@ -234,7 +240,7 @@ func (c *runClock) reserveNotice(now time.Time) (protocol.Message, bool) {
 			return protocol.Message{}, false
 		}
 		c.riskNoticed = true
-		msg.Content = fmt.Sprintf("[runtime] Delivery at risk: %d s left, %d s for commands and waits. A model request took %d s; another may exhaust that window. Put the working deliverable in place now, combining any essential quick check with that work. Skip optional investigation and report what remains unverified.", seconds(left), window, seconds(c.longestModel))
+		msg.Content = fmt.Sprintf("[runtime] Delivery at risk: %d s left, %d s for commands and waits. A recent model request took %d s; another may exhaust that window. Put the working deliverable in place now, combining any essential quick check with that work. Skip optional investigation and report what remains unverified.", seconds(left), window, seconds(c.recentPeak()))
 		return msg, true
 	}
 	c.reserveNoticed = true

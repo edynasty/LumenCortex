@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -107,6 +108,102 @@ func TestValidityHeldWindowControl(t *testing.T) {
 	t.Logf("%d held requests, %d reader calls, %d extra estimated input tokens across requests, 0 additional evictions", len(live.requests), live.reads, extra)
 }
 
+type viewShapeStore struct {
+	*memoryStore
+	shapes []*session.PrefixShape
+}
+
+func (s *viewShapeStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
+	s.shapes = append(s.shapes, a.Prefix)
+	return s.memoryStore.AdmitRequest(ctx, a)
+}
+
+func TestValidityHeldAppendAndTelemetry(t *testing.T) {
+	store := &viewShapeStore{memoryStore: envStore("held-view")}
+	p := &scriptedProvider{}
+	verifier := &scriptedVerifier{}
+	for i := range 5 {
+		step := answerOf(fmt.Sprint("proposal ", i))
+		step.Echo = protocol.NewEcho("k", []byte("private-echo"), 10).BoundToPrefix()
+		p.responses = append(p.responses, step)
+		v := verify.Verdict{Level: verify.LevelSemantic, Source: verify.SourceIndependent, Check: "units", Status: verify.StatusFailed, Detail: "use metres"}
+		if i == 4 {
+			v.Status = verify.StatusPassed
+		}
+		verifier.results = append(verifier.results, []verify.Verdict{v})
+	}
+	n := 0
+	loop := Loop{Store: store, Models: testModels(p), Tools: fakeTools{}, Verifier: verifier, ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+		n++
+		return validity.Observation{Text: fmt.Sprint("finding-", n)}, nil
+	}}
+	if _, err := loop.Run(t.Context(), "held-view", Options{Session: testRef, MaxSteps: 5, Resumed: true, Verification: VerificationOptions{RequireSemantic: true, MaxRepairs: 4}}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 5 || len(p.seen) != n || len(store.shapes) != n {
+		t.Fatalf("observed=%d requests=%d admissions=%d", n, len(p.seen), len(store.shapes))
+	}
+	var previous []byte
+	for i, req := range p.seen {
+		if i > 0 {
+			before := p.seen[i-1].Messages
+			if len(req.Messages) <= len(before) || !reflect.DeepEqual(req.Messages[:len(before)], before) {
+				t.Fatalf("step %d rewrote the previous request", i+1)
+			}
+		}
+		count := 0
+		for j, m := range req.Messages {
+			if strings.HasPrefix(m.Content, "finding-") {
+				count++
+			}
+			if m.Role == "assistant" && (len(req.Echo) != len(req.Messages) || !req.Echo[j].PrefixBound()) {
+				t.Fatalf("lost prefix-bound echo at request %d row %d", i, j)
+			}
+		}
+		if count != i+1 {
+			t.Fatalf("request %d retained %d observations", i+1, count)
+		}
+		raw, _ := json.Marshal(store.shapes[i])
+		var shape struct{ View []byte }
+		if err := json.Unmarshal(raw, &shape); err != nil || len(shape.View) != 6*count || !slices.Equal(shape.View[:len(previous)], previous) || strings.Contains(string(raw), "finding-") || strings.Contains(string(raw), "private-echo") {
+			t.Errorf("request %d missing ordered observation digests or exposed text", i+1)
+		}
+		previous = shape.View
+	}
+}
+
+func TestValidityHeldQuotaRetiresInPlace(t *testing.T) {
+	for _, usable := range []int{32000, 240000} {
+		r := &run{spend: &Spend{}}
+		reads := 0
+		l := Loop{ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+			reads++
+			return validity.Observation{Text: fmt.Sprint("finding-", reads, strings.Repeat("a", 1150))}, nil
+		}}
+		p := candidateProjection{UsableInput: usable, Window: window.Result{FirstSeq: 1, Messages: []protocol.Message{{Role: "user", Content: "hi"}}}}
+		for i := range 20 {
+			p.Window.LastSeq = int64(i + 1)
+			p.view = r.view.at(1)
+			p.view.changed = true
+			if err := l.observeView(t.Context(), "s", r, &p); err != nil {
+				t.Fatal(err)
+			}
+			if !p.fitsView(r, Options{}, Model{}) {
+				t.Fatalf("%d: quota forced full reset at %d", usable, i+1)
+			}
+			r.view = p.view
+		}
+		if len(p.view.items) < 2 || !strings.HasPrefix(p.view.items[0].msg.Content, "finding-1") || !strings.Contains(p.view.items[len(p.view.items)-1].msg.Content, "snapshots retired") || p.view.tokens > max(1536, usable/50) || reads >= 20 || usable > 100000 && len(p.view.items) < 10 {
+			t.Fatalf("%d: %d observations, %d tokens, %d reads", usable, len(p.view.items), p.view.tokens, reads)
+		}
+		p.Window.FirstSeq, p.Window.LastSeq = 9, 21
+		p.view = r.view.at(9)
+		if err := l.observeView(t.Context(), "s", r, &p); err != nil || len(p.view.items) != 1 || p.view.items[0].after != 21 || !strings.HasPrefix(p.view.items[0].msg.Content, "finding-") {
+			t.Fatalf("natural cut did not rebuild: %v", err)
+		}
+	}
+}
+
 func TestValidityRevisesHeldFindings(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -141,6 +238,26 @@ func TestValidityRevisesHeldFindings(t *testing.T) {
 				t.Fatalf("%d reads; last message: %+v", reads, last[len(last)-1])
 			}
 		})
+	}
+}
+
+func TestValidityUnchangedShellStillRetiresProof(t *testing.T) {
+	store := envStore("shell-view")
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{shellCall("view"), answerOf("done")}}
+	reads := 0
+	loop := Loop{Store: store, Models: testModels(p), Tools: fakeTools{}, ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+		reads++
+		if reads == 1 {
+			return validity.Observation{Text: "check current", Watch: true}, nil
+		}
+		return validity.Observation{Text: "effects_unknown"}, nil
+	}}
+	if _, err := loop.Run(t.Context(), "shell-view", Options{Session: testRef, Resumed: true, MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	last := p.seen[1].Messages
+	if reads != 2 || last[len(last)-1].Content != "effects_unknown" {
+		t.Fatalf("unchanged tree hid unknown effects: %d reads, last=%+v", reads, last[len(last)-1])
 	}
 }
 

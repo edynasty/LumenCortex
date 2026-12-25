@@ -149,6 +149,11 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 			return err
 		}
 	}
+	if os.Getenv("LCX_FIRST_EXIT_AUDIT") == "1" {
+		if err := engine.RegisterLifecycleHook(&firstExitAuditHook{sessionID: sessionID, deadline: agentOpts.Deadline}); err != nil {
+			return err
+		}
+	}
 	run := engine.RunAgent
 	if subagents {
 		run = engine.RunAgentWithSubagents

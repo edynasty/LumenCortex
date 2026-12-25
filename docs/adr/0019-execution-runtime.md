@@ -106,7 +106,15 @@ either way. Background jobs and the evaluator's checks are bounded separately an
 
 #### Output a result cuts, and `read_output`
 
-A result holds the first 8 KiB and the last 24 KiB of each stream. When a stream is longer, the runtime
+A successful foreground Bash command may report the final pipeline's stage codes in `pipe` when a
+non-final stage failed with a code other than 141. This does not change `exitCode` or `OK`. The EXIT trap
+writes a private temporary file, not a pipe descriptor a detached process could inherit. Failure to collect
+this hint, including replacement of the trap or promotion to a job, does not fail the command.
+
+A result holds up to the first 8 KiB and the last 24 KiB of each stream. Reducible views, including job
+output and child details, normally share half of the step's available transcript budget. One call may
+use spare capacity up to 12,288 total tokens without displacing current history. Required status and
+identity receipts remain intact. When a stream is longer than the foreground view, the runtime
 keeps a copy of it and the result says where the middle is: `middle: {handle, from, to}` names the byte
 range `read_output` can return, `lost: {from, to}` the range that was not kept. A stream the result holds
 whole makes no file, and its result is unchanged.
@@ -160,12 +168,12 @@ left only decreases. It:
   object): `remainingSec`, `reserveSec` and `usedSec {model, tools, wait}` — time in model requests
   (retries included), in tools, and in `job_wait`. Results are new transcript rows, so the cached prefix is
   not disturbed: no dynamic text enters the fixed system prompt. The stall detector reads the result
-  before the report is added. When one more request 1.5× as long as the longest so far would leave no time
+  before the report is added. When one more request 1.5× as long as the slowest of the last three successful requests would leave no time
   for tools, the member also holds `toolWindowSec` (the time left before tools are stopped) and
   `longStepRisk: true`. Both only inform: they move no deadline and stop no work;
-- appends a user row (origin `deadline`) at start, one early delivery warning if the high-water risk
-  threshold is reached outside the reserve, and one delivery notice on entering the reserve. Only the
-  warning uses the all-run peak. The notices change neither the prefix nor the deadline;
+- appends a user row (origin `deadline`) at start, one early delivery warning if the rolling risk
+  threshold is reached outside the reserve, and one delivery notice on entering the reserve. The warning
+  uses the same recent peak as the answer margin. The notices change neither the prefix nor the deadline;
 - ends the run `interrupted` with kind `deadline` when the deadline passes (a request or tool in flight is
   cancelled). External cancellation keeps kind `cancelled`.
 

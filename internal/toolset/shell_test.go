@@ -73,13 +73,68 @@ func TestShellReportsOnlyActualWorkspaceChanges(t *testing.T) {
 			t.Errorf("%q: changed=%v, want %v", c.command, got, c.changed)
 		}
 	}
+}
 
-	plain, err := New(Options{Workspace: t.TempDir(), Policy: PolicyFull})
+func TestShellPlainTreeAndPrivateState(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "custom", "state")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	set, err := New(Options{Workspace: root, Policy: PolicyFull, Protected: Protected{Trees: []string{t.TempDir(), state}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := plain.Execute(context.Background(), "bash", map[string]any{"command": "true"}, nil); err != nil || !result.MutatesWorkspace {
-		t.Fatalf("outside git a command must count as a change: %+v err=%v", result, err)
+	for _, tc := range []struct {
+		command string
+		changed bool
+	}{
+		{"echo ok", false},
+		{"echo update > custom/state/cache", false},
+		{"echo new > example.txt", true},
+		{"echo status", false},
+		{"echo more >> example.txt", true},
+		{"mkdir .git", true},
+		{"echo unreadable", true}, // A Git failure is not an unchanged plain tree.
+	} {
+		got, err := set.Execute(t.Context(), "bash", map[string]any{"command": tc.command}, nil)
+		if err != nil || !got.OK || got.MutatesWorkspace != tc.changed {
+			t.Errorf("%q: changed=%v want %v, ok=%t, err=%v", tc.command, got.MutatesWorkspace, tc.changed, got.OK, err)
+		}
+	}
+}
+
+func TestShellPlainTreeIncludesRootModeAndLegacy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes and symlink")
+	}
+	root := t.TempDir()
+	legacy := filepath.Join(root, ".lumencortex")
+	if err := os.Mkdir(filepath.Join(root, "data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("data", legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Workspace: root, Policy: PolicyFull, Protected: Protected{Legacy: legacy}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cmd     string
+		changed bool
+	}{
+		{"chmod 700 .", true},
+		{"echo update > data/lumencortex.db-wal", false},
+		{"echo config > data/mcp.json", true},
+	} {
+		res, err := s.Execute(t.Context(), "bash", map[string]any{"command": tc.cmd}, nil)
+		if err != nil || !res.OK || res.MutatesWorkspace != tc.changed {
+			t.Errorf("%q: changed=%t want %t, ok=%t, err=%v", tc.cmd, res.MutatesWorkspace, tc.changed, res.OK, err)
+		}
 	}
 }
 

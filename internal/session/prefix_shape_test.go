@@ -1,7 +1,9 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
@@ -75,6 +77,66 @@ func TestPrefixPredecessorIsOrderedDurableAndSessionScoped(t *testing.T) {
 	next.RequestID = "fenced"
 	if got, err := s2.AdmitRequest(ctx, next); !errors.Is(err, ErrFenced) || got.State != RequestFailed || got.Prefix != nil {
 		t.Fatalf("fenced send acquired a measurement: %+v %v", got, err)
+	}
+}
+
+func TestPrefixObservationSequenceFormat26(t *testing.T) {
+	store := provStore(t)
+	gapSession(t, store, "s", "running", "")
+	admit(t, store, measuredAdmission("legacy"))
+	// Literal pre-view shape: decode checks byte-for-byte re-encoding. Do not
+	// construct the fixture by marshaling the current Go type.
+	old := `{"version":1,"shape":{"route":"` + sha("a") + `","system":"` + sha("b") + `","state":"` + sha("c") + `","tools":"` + sha("b") + `","mode":"full","receiptNotes":false,"disableCache":false,"cacheTtl":"","firstSeq":0,"effort":""},"reasons":["first_request"]}`
+	if _, err := store.db.Exec(`UPDATE request_envelopes SET prefix_evidence_json=? WHERE request_id='legacy'`, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Request(t.Context(), "legacy"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, view, want string
+		first          int64
+	}{
+		{"first", "abcdef", "same_observed_shape", 0},
+		{"append", "abcdefuvwxyz", "same_observed_shape", 0},
+		{"unchanged", "abcdefuvwxyz", "same_observed_shape", 0},
+		{"replace", "ghijkluvwxyz", "view_reset", 0},
+		{"drop", "ghijkl", "view_reset", 0},
+		{"reset", "", "view_reset", 0},
+		{"another", "uvwxyz", "same_observed_shape", 0},
+		{"move", "abcdef", "window_start_changed", 1},
+	} {
+		a := measuredAdmission(tc.id)
+		a.FirstSeq, a.Prefix.FirstSeq = i64(tc.first), tc.first
+		encoded, _ := json.Marshal(map[string][]byte{"view": []byte(tc.view)})
+		if err := json.Unmarshal(encoded, a.Prefix); err != nil {
+			t.Fatal(err)
+		}
+		admit(t, store, a)
+		got, err := store.Request(t.Context(), tc.id)
+		if err != nil || got.Prefix == nil || !slices.Equal(got.Prefix.Reasons, []string{tc.want}) {
+			t.Fatalf("%s: %+v, %v; want %s", tc.id, got.Prefix, err, tc.want)
+		}
+	}
+	for _, n := range []int{1, MaxEnvelopeRefs * 6, MaxEnvelopeRefs*6 + 6} {
+		a := measuredAdmission(strings.Repeat("z", MaxIDBytes))
+		encoded, _ := json.Marshal(map[string][]byte{"view": bytes.Repeat([]byte{255}, n)})
+		if err := json.Unmarshal(encoded, a.Prefix); err != nil {
+			t.Fatal(err)
+		}
+		if n != MaxEnvelopeRefs*6 {
+			if err := a.validate(); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("invalid view length %d allowed: %v", n, err)
+			}
+			continue
+		}
+		p := &PrefixEvidence{Version: 1, Shape: *a.Prefix, PreviousRequestID: a.RequestID,
+			Reasons: []string{PrefixReasonRoute, PrefixReasonSystem, PrefixReasonState, PrefixReasonTools, PrefixReasonProjection, "view_reset", PrefixReasonEffort, PrefixReasonCachePolicy}}
+		p.Shape.Mode, p.Shape.Effort, p.Shape.CacheTTL, p.Shape.FirstSeq = "compact", "minimal", "1h", 1<<63-1
+		raw, _ := json.Marshal(p)
+		if _, err := decodePrefixEvidence(string(raw)); err != nil || len(raw) > 2048 || !bytes.Contains(raw, []byte(`"view":`)) {
+			t.Fatalf("maximum shape: %d bytes, err=%v", len(raw), err)
+		}
 	}
 }
 

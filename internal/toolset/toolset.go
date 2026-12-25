@@ -173,6 +173,9 @@ func New(opts Options) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !opts.Protected.empty() {
+		repoService = repoService.WithWorkspaceExcludes(opts.Protected.Trees, opts.Protected.Legacy, matchesLegacy)
+	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
 	s.foregroundWait = maxShellYieldSeconds * time.Second

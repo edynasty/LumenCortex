@@ -28,9 +28,12 @@ const (
 type Service struct {
 	workspace string
 	// stateDir, when set, is an absolute private directory no inspection may read or hash (see WithInspectionStateDir).
-	stateDir       string
-	searchExcluded []os.FileInfo
-	searchBytes    int
+	stateDir          string
+	workspaceExcludes []string
+	legacyDir         string
+	legacyState       func(string) bool
+	searchExcluded    []os.FileInfo
+	searchBytes       int
 }
 
 // WithInspectionStateDir returns a copy of the service that refuses to inspect any path at or under dir, the engine's
@@ -112,27 +115,30 @@ func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
 	return GitStatus{Files: parseStatus(raw)}, nil
 }
 
-// WorkspaceState is a cheap token of the workspace as the evaluator's fingerprint sees it: HEAD, the
-// porcelain status (tracked changes and untracked files, ignored files excluded) and the size and
-// modification time of every listed path, so an edit to a file that is already dirty changes it too.
-// Two equal tokens mean nothing a check fingerprint covers changed in between. ok is false when the
-// state cannot be read whole (outside git, a git error, a status larger than MaxStatusBytes); callers
-// then assume a change.
+// WorkspaceState compares HEAD, porcelain status and dirty path metadata in Git, or a bounded
+// metadata digest when Git positively reports a non-repository. If either observation is unknown,
+// callers must assume a change. Neither token is proof of file contents.
 func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
 	// Optional locks and replacement-object interpretation are disabled via sanitizedGitEnv so
 	// rev-parse and status keep their direct subcommand argv shape while ignoring refs/replace.
-	head, _, err := runBoundedExactEnv(ctx, s.workspace, 256, sanitizedGitEnv(), snapshotGit(),
+	env := append(sanitizedGitEnv(), "LC_ALL=C")
+	git := snapshotGit()
+	head, truncated, err := runBoundedExactEnv(ctx, s.workspace, 256, env, git,
 		"rev-parse", "--verify", "-q", "HEAD")
-	if err != nil {
+	if err != nil && len(head) == 0 && gitReportedNoRepository(err) {
+		return s.workspaceTreeState(ctx, workspaceTreeEntries, workspaceTreeTimeout)
+	}
+	head = bytes.TrimSpace(head)
+	if err != nil || truncated || !isValidGitOID(string(head)) {
 		return "", false
 	}
-	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, sanitizedGitEnv(), snapshotGit(),
+	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, env, git,
 		"status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil || truncated {
 		return "", false
 	}
 	var b strings.Builder
-	b.Write(bytes.TrimSpace(head))
+	b.Write(head)
 	b.WriteByte(0)
 	b.Write(raw)
 	for _, f := range parseStatus(raw) {
@@ -456,6 +462,9 @@ func runBoundedExactEnv(ctx context.Context, dir string, maxBytes int, fullEnv [
 		return nil, truncated, readErr
 	}
 	if waitErr != nil {
+		if exit, ok := waitErr.(*exec.ExitError); ok {
+			exit.Stderr = stderr.buf.Bytes()
+		}
 		message := strings.TrimSpace(stderr.buf.String())
 		if message != "" {
 			return data, truncated, fmt.Errorf("%w: %s", waitErr, message)

@@ -64,7 +64,7 @@ func (s *Set) BindTaskInspector(inspect func(context.Context, string) (map[strin
 		if err != nil {
 			return protocol.ToolResult{}, err
 		}
-		return jsonResult(view)
+		return childReceipt(ctx, view)
 	})
 }
 
@@ -138,13 +138,20 @@ func (s *Set) spawnSubagent(ctx context.Context, args map[string]any, _ func(pro
 }
 
 func (s *Set) listSubagents(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	var result any
+	var err error
 	if boolArg(args, "recovery_plan") {
-		return childToolResult(s.subagents.RecoveryPlan(ctx, stringArg(args, "after")))
+		result, err = s.subagents.RecoveryPlan(ctx, stringArg(args, "after"))
+	} else {
+		if _, ok := args["after"]; ok {
+			return protocol.ToolResult{}, errors.New("after requires recovery_plan")
+		}
+		result, err = s.subagents.List(ctx)
 	}
-	if _, ok := args["after"]; ok {
-		return protocol.ToolResult{}, errors.New("after requires recovery_plan")
+	if err != nil {
+		return protocol.ToolResult{}, err
 	}
-	return childToolResult(s.subagents.List(ctx))
+	return childReceipt(ctx, result)
 }
 
 func (s *Set) resumeSubagent(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -153,18 +160,11 @@ func (s *Set) resumeSubagent(ctx context.Context, args map[string]any, _ func(pr
 	if !ok || n < 1 || n > 1<<53-1 || n != float64(int64(n)) || id == "" || len(args) != 2 {
 		return protocol.ToolResult{}, errors.New("resume requires only child_session_id and a positive integer epoch")
 	}
-	return childToolResult(s.subagents.Resume(ctx, id, int64(n)))
-}
-
-func childToolResult(result any, err error) (protocol.ToolResult, error) {
+	result, err := s.subagents.Resume(ctx, id, int64(n))
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return protocol.ToolResult{}, err
-	}
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return jsonResult(result)
 }
 
 func (s *Set) waitSubagent(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -183,9 +183,5 @@ func (s *Set) waitSubagent(ctx context.Context, args map[string]any, _ func(prot
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return protocol.ToolResult{}, err
-	}
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return childReceipt(ctx, result)
 }

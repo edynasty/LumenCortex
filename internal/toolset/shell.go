@@ -163,7 +163,10 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 			}
 		}()
 	}
-	result, id, err := runner.RunForeground(ctx, command, timeout, wait, s.jobOutputBytes, stream, promote)
+	// Only the interpreter sees the probe. Receipts and promoted jobs retain the original command.
+	script, probe := pipeCommand(runner.Interpreter, command)
+	result, id, err := runner.RunForeground(ctx, script, timeout, wait, s.jobOutputBytes, stream, promote)
+	pipe := probe.finish(result, id)
 	// A cancelled runner call still carries the output it read and the reason, and so does a command
 	// whose containment could not be removed afterwards; only a call that could not run at all is an
 	// error.
@@ -174,6 +177,9 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		"exitCode":      result.ExitCode,
 		"cancelled":     result.Cancelled,
 		"durationNanos": result.Duration.Nanoseconds(),
+	}
+	if pipe != nil {
+		out["pipe"] = pipe
 	}
 	encode := func() string {
 		return foregroundResult(out, result.Stdout, result.Stderr, kept, resultBudget(ctx))

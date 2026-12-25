@@ -311,7 +311,7 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 	}
 	return protocol.ToolResult{
 		OK:               true,
-		Content:          string(textJSON(content)),
+		Content:          jobReceipt(ctx, content),
 		MutatesWorkspace: terminal,
 	}, nil
 }
@@ -379,10 +379,18 @@ func (s *Set) jobContent(ctx context.Context, job JobInfo) (string, error) {
 	if job.Error != "" {
 		content["error"] = job.Error
 	}
-	return string(textJSON(content)), nil
+	return jobReceipt(ctx, content), nil
 }
 
 func jobStream(stream JobStream) map[string]any {
+	// The runtime's read cap may be lower than the retention cap, even
+	// on a running job whose underlying capture has not truncated yet.
+	if stream.Omitted > 0 {
+		head := receiptPrefix(stream.Head, len(stream.Head))
+		tail := receiptSuffix(stream.Tail, len(stream.Tail))
+		stream.Omitted += int64(len(stream.Head) + len(stream.Tail) - len(head) - len(tail))
+		stream.Head, stream.Tail, stream.Truncated = head, tail, true
+	}
 	view := streamView(stream.Head, stream.Tail, stream.Total, stream.Truncated)
 	view["omitted"] = stream.Omitted
 	return view

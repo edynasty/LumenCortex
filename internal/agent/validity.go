@@ -25,19 +25,23 @@ type runView struct {
 	moved    bool // first possible change since evidence was observed
 	items    []viewItem
 	tokens   int
+	sealed   bool // retired at the soft limit; wait for a natural cut
 }
 
 type viewItem struct {
-	after int64
-	msg   protocol.Message
-	refs  []string
-	fence int64
+	after  int64
+	msg    protocol.Message
+	refs   []string
+	anchor string // v:after:<seq>:<digest> identifies this splice, not its sources
+	fence  int64
 }
 
 const (
-	maxViewItems = 3
-	viewTimeout  = 2 * time.Second
+	viewTimeout = 2 * time.Second
+	retiredView = "[runtime] Earlier validity snapshots retired. Recheck before relying on prior evidence."
 )
+
+var retirementTokens = window.Estimate(protocol.Message{Role: "user", Content: retiredView})
 
 func (v *runView) mutation() {
 	if v.watch {
@@ -54,7 +58,7 @@ func (v *runView) revisedNote(id string) {
 // At the next natural cut, rebuild from the owners rather than retaining even one old snapshot.
 func (v runView) at(first int64) runView {
 	if v.first != first {
-		v.items, v.tokens = nil, 0
+		v.items, v.tokens, v.sealed = nil, 0, false
 	}
 	v.first = first
 	return v
@@ -107,7 +111,7 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 	v.tip, v.answered = r.notices.TerminalID, true
 	changed, moved := v.changed, v.moved
 	v.changed, v.moved = false, false
-	if l.ObserveValidity == nil || !(cut || terminal || changed || moved) {
+	if l.ObserveValidity == nil || v.sealed || !(cut || terminal || changed || moved) {
 		return nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, viewTimeout)
@@ -126,20 +130,29 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 	}
 	v.watch = o.Watch && (cut || terminal || changed)
 	n := len(v.items)
-	if o.Text == "" {
-		if n == 0 {
-			return nil
-		}
-		o.Text = "[runtime] Earlier validity snapshots retired. Recheck before relying on prior evidence."
-	}
 	if n > 0 && v.items[n-1].msg.Content == o.Text {
 		return nil
 	}
 	msg := protocol.Message{Role: "user", Content: o.Text}
-	v.tokens += window.Estimate(msg)
+	cost := window.Estimate(msg)
+	// The soft limit controls appends, never evicts a splice from a held
+	// prefix. Leave space to retire stale evidence exactly once. Physical
+	// capacity, spend and admission fences still take precedence.
+	if o.Text != "" && (v.tokens+cost+retirementTokens > max(1536, p.UsableInput/50) ||
+		n > 0 && w.Tokens+v.tokens+cost > p.UsableInput) {
+		v.sealed, v.watch = true, false
+		msg.Content = ""
+	}
+	if msg.Content == "" {
+		if n == 0 || v.items[n-1].msg.Content == retiredView {
+			return nil
+		}
+		msg.Content, cost, o.Refs = retiredView, retirementTokens, nil
+	}
+	v.tokens += cost
 	after := viewAnchor(w)
-	refs := append(o.Refs, fmt.Sprintf("v:after:%d:%x", after, sha256.Sum256([]byte(o.Text))))
-	v.items = append(slices.Clip(v.items), viewItem{after: after, msg: msg, refs: refs, fence: o.Fence})
+	anchor := fmt.Sprintf("v:after:%d:%x", after, sha256.Sum256([]byte(msg.Content)))
+	v.items = append(slices.Clip(v.items), viewItem{after: after, msg: msg, refs: o.Refs, anchor: anchor, fence: o.Fence})
 	return nil
 }
 
@@ -149,7 +162,7 @@ func (p *candidateProjection) tryLatest(previous runView, r *run, opts Options, 
 		return
 	}
 	latest := previous.items[len(previous.items)-1]
-	if latest.after != viewAnchor(p.Window) {
+	if latest.after != viewAnchor(p.Window) || latest.msg.Content == retiredView {
 		return
 	}
 	bare := p.view
@@ -168,7 +181,7 @@ func (p candidateProjection) fitsView(r *run, opts Options, m Model) bool {
 		return true
 	}
 	input := p.Window.Tokens + p.view.tokens
-	if len(p.view.items) > maxViewItems || input > p.UsableInput || r.spend.admitRequest(opts.Budget, m, input) != nil {
+	if input > p.UsableInput || r.spend.admitRequest(opts.Budget, m, input) != nil {
 		return false
 	}
 	_, bound, cause := runBudgetCap(effortPlanInput{ref: m.Ref, reserve: p.Budget.Output, input: input, budget: opts.Budget, spend: r.spend, price: m.Price})

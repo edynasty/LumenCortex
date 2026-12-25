@@ -90,6 +90,12 @@ itself fails, and when less than 120 s remain before `LCX_DEADLINE`; the hook li
 It reads the contract with `Engine.ObserveDelivery(ctx, sessionID)`, which takes no lock and records
 nothing. The settlement after the run still decides `delivery`.
 
+`LCX_FIRST_EXIT_AUDIT=1` (off by default) lets the CLI ask once per invocation, for the primary session only,
+which unstated assumptions have independent tool evidence. Probe unsupported assumptions read-only; if all
+are supported, repeat the final answer without speculative edits. `cli.first_exit_audit` runs after `cli.delivery`:
+a delivery refusal does not spend the audit. It fails open and requires no deadline or at least 240 s remaining.
+Both hooks share the Stop limit: after three consecutive refusals, an audit cannot force another round.
+
 `AgentResult.status` is execution status. `AgentResult.delivery` and durable
 `TaskState.state.deliveryResult` independently report `pending`, `verified`, `failed`, or
 `verification_unavailable`, with run ID, per-path before/after evidence, observed changes, missing
@@ -134,7 +140,11 @@ workers or a supervisor. `reference_suggest` is interactive only. New history ca
 later run, not midway through a request chain. Access checks and withdrawal fences still apply on use.
 Calls in one answer keep their declared order, including workflow transitions and execution records.
 
-The assistant and all its tool results must fit together in the next request. New workspace lookups share the answering model's transcript budget, after the answer, reasoning echo and message overhead. Unused shares carry forward. `read_file` may show a shorter UTF-8 preview (`truncated: true`); an anchored range that cannot fit returns an error instead of registering unseen lines. `search_text`, `find_files` and `list_dir` keep whole rows. Ask for fewer files, narrower paths or smaller line ranges to see more. Foreground commands may show shorter output; follow `middle` with `read_output` when available. This does not split or rewrite stored groups, shorten execution receipts, or guarantee that a different model or a larger required prefix can fit the same step.
+The assistant and all its tool results must fit together in the next request. Reducible views normally share half the available transcript space. In a small window, a single call can use idle space up to 12,288 tokens in total if the extra space does not displace current history. The answer, reasoning echo and message overhead always count. Unused shares carry forward.
+
+`read_file` may show a shorter UTF-8 preview (`truncated: true`); an anchored range that cannot fit returns an error instead of registering unseen lines. `search_text`, `find_files` and `list_dir` keep whole rows. Ask for fewer files, narrower paths or smaller line ranges to see more. Foreground commands may show shorter output; follow `middle` with `read_output` when available. `job_wait`, `job_status`, `job_output`, `task_inspect`, `list_subagents` and `wait_subagent` may shorten output or details, not the core status or identity. Required receipts can exceed a share. This does not split or rewrite stored groups or guarantee that a different model or a larger required prefix can fit the same step.
+
+For jobs and child sessions, the workflow, post hooks and provenance checks use the original receipt, not the shortened transcript view. A shorter display does not read or acknowledge a result twice.
 
 Core workspace tools:
 
@@ -154,6 +164,10 @@ state, `.git`, `.lumencortex`, `node_modules`, `dist` or `build`. The default `l
 `truncated` means the answer may be incomplete: narrow the path or glob. Limits include 20,000 entries,
 64 directory levels, 512 KiB of results, 1 MiB per text file and 32 MiB of file content. Regex and case-folded
 search bound expression complexity and work and skip lines over 64 KiB.
+
+For a successful foreground Bash command, `pipe` lists the final pipeline's stage exit codes if an earlier stage failed with a code other than 141 (SIGPIPE). For example, `false | head` can return `exitCode: 0`, `OK: true`, `pipe: [1, 0]`. This is a hint, not `pipefail`: an absent field does not prove all stages succeeded. A custom EXIT trap or a handoff to a job can prevent collection.
+
+Outside Git, a bounded metadata scan can distinguish an unchanged workspace from a changed one. It skips private state and heavy ignored trees, does not follow symlinks, and gives up after 4096 entries or 100 ms. An inconclusive scan counts as a possible change. This is not a content proof: Bash still invalidates runtime evidence with unknown effects.
 
 With managed jobs, `bash` accepts `yield_sec` (1–300) in foreground mode. A short command returns normally;
 a longer one can continue as the same process under a job ID without restarting its timeout. To submit

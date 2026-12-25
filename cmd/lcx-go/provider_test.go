@@ -110,6 +110,7 @@ func cliEnv(t *testing.T) (globalFile, workspace string) {
 	t.Setenv("LCX_DISABLE_STREAMING", "true")
 	t.Setenv("LCX_DISABLE_RETRIES", "true")
 	t.Setenv("LCX_SUBAGENTS", "")
+	t.Setenv("LCX_FIRST_EXIT_AUDIT", "")
 	workspace = filepath.Join(home, "work")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatal(err)

@@ -117,6 +117,43 @@ func TestStepBudgetDoesNotNarrowCallbackInputs(t *testing.T) {
 	}
 }
 
+// A clipped child result must not hide a failure from a hook or a Workflow.
+func TestStepBudgetObserversSeeOriginalReceipt(t *testing.T) {
+	set, err := toolset.New(toolset.Options{Workspace: t.TempDir(), Policy: toolset.PolicyReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := strings.Repeat("detail ", 16000) + "FAIL"
+	reads := 0
+	set.BindTaskInspector(func(context.Context, string) (map[string]any, error) {
+		reads++
+		return map[string]any{"sessionId": "child", "status": "completed", "final": final}, nil
+	})
+	store := newState("parent")
+	store.seed(t, []byte(`{"id":"wf","facts":{"failureSeen":false},"actions":{"review":{"terminal":true,"allowedTools":["task_inspect"],"outcomes":[{"when":{"result":"final","contains":"FAIL"},"set":{"failureSeen":true}}],"completeWhen":{"fact":"failureSeen","equals":true}}}}`), nil)
+	hooks, _ := verify.NewRegistry(verify.Version)
+	saw := make(chan bool, 1)
+	if err := hooks.Register(&lifecycleTestHook{id: "observe", version: 1, events: []verify.Event{verify.EventAfterToolCall},
+		run: func(_ context.Context, req verify.Request) (verify.Result, error) {
+			saw <- strings.Contains(req.ToolResult.Content, "FAIL")
+			return verify.Result{Decision: verify.DecisionContinue}, nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(call("i", "task_inspect", `{"notification_id":"notice"}`)), answerOf("done")}}
+	m := testModel(testRef, p)
+	m.Context, m.Output = 48000, 8192
+	loop := Loop{Store: store, Models: map[config.ModelRef]Model{testRef: m}, Tools: set, Hooks: hooks}
+	res, err := loop.Run(t.Context(), "parent", Options{Session: testRef, MaxSteps: 2})
+	if err != nil || res.Final != "done" || reads != 1 || len(saw) != 1 || !<-saw {
+		t.Fatalf("observers missed the original failure: reads=%d status=%s err=%v", reads, res.Status, err)
+	}
+	rows := toolRows(p.seen[1].Messages)
+	if len(rows) != 1 || !strings.Contains(rows[0].Content, `"truncated":true`) || strings.Contains(rows[0].Content, "FAIL") {
+		t.Fatal("native receipt escaped the transcript budget")
+	}
+}
+
 func TestStepBudgetGroupedReads(t *testing.T) {
 	dir := t.TempDir()
 	body := strings.Repeat("look up the report 0123456789\n", 630)
@@ -180,6 +217,46 @@ func TestStepBudgetGroupedReads(t *testing.T) {
 			}
 			if !cut {
 				t.Fatal("expected at least one shortened preview")
+			}
+		})
+	}
+}
+
+// A legal preview that used to fill almost the whole window must leave the
+// earlier exchange visible. A normal read must still be returned in full.
+func TestStepBudgetRetainsEarlierExchange(t *testing.T) {
+	for _, size := range []int{6000, 128 << 10} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			dir := t.TempDir()
+			body := strings.Repeat("x", size)
+			if err := os.WriteFile(filepath.Join(dir, "data"), []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			set, err := toolset.New(toolset.Options{Workspace: dir, Policy: toolset.PolicyFull, SessionID: "history"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := newState("history")
+			prior := strings.Repeat("old fact ", 1800)
+			store.messages = append(store.messages, protocol.Message{Role: "assistant", Content: prior}, protocol.Message{Role: "user", Content: "inspect"})
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(call("a", "read_file", `{"path":"data"}`)), answerOf("done")}}
+			m := testModel(testRef, p)
+			m.Context, m.Output = 48000, 8192
+			loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: set}
+			if _, err := loop.Run(t.Context(), "history", Options{Session: testRef, MaxSteps: 2}); err != nil {
+				t.Fatal(err)
+			}
+			seen := false
+			for _, msg := range p.seen[1].Messages {
+				seen = seen || msg.Role == "assistant" && msg.Content == prior
+			}
+			var result struct {
+				Content   string
+				Truncated bool
+			}
+			rows := toolRows(p.seen[1].Messages)
+			if len(rows) != 1 || json.Unmarshal([]byte(rows[0].Content), &result) != nil || !seen || result.Content == "" || !strings.HasPrefix(body, result.Content) || result.Truncated != (size > 6000) || !result.Truncated && result.Content != body {
+				t.Fatalf("history=%t, preview=%d of %d, truncated=%t", seen, len(result.Content), size, result.Truncated)
 			}
 		})
 	}

@@ -269,12 +269,32 @@ func TestRunClockRecoversAfterIsolatedSlowRequest(t *testing.T) {
 	if got := clock.answerMargin(); got != 22500*time.Millisecond {
 		t.Fatalf("recovered requests still losing %s to the answer margin", got)
 	}
-	if !strings.Contains(clock.annotate(`{}`, now.Add(845*time.Second)), `"toolWindowSec":32`) {
-		t.Fatal("historical slow answer should warn, not close the command window")
+	if _, ok := clock.reserveNotice(now.Add(600 * time.Second)); ok {
+		t.Error("expired queue stall urged early delivery with five minutes left")
+	}
+	if got := clock.annotate(`{}`, now.Add(845*time.Second)); strings.Contains(got, `"longStepRisk"`) {
+		t.Errorf("55 seconds still fits the 22.5s margin and a 22.5s step: %s", got)
+	}
+	if !strings.Contains(clock.annotate(`{}`, now.Add(855*time.Second)), `"toolWindowSec":22`) {
+		t.Error("lost risk at the recovered 45s threshold")
 	}
 	clock.observeModel(now.Add(470*time.Second), 104*time.Second, 104*time.Second)
 	if clock.answerMargin() != clock.reserve {
 		t.Fatal("a fresh slow answer must restore the conservative margin")
+	}
+	if msg, ok := clock.reserveNotice(now.Add(700 * time.Second)); !ok || !strings.Contains(msg.Content, "104 s") || strings.Contains(msg.Content, "246 s") {
+		t.Errorf("warning did not reflect the new peak: %q", msg.Content)
+	}
+}
+
+func TestRunClockFirstAnswerPastCutoffStillReportsRisk(t *testing.T) {
+	start := time.Unix(1, 0)
+	clock := newRunClock(start.Add(100*time.Second), 0, start)
+	now := start.Add(95 * time.Second)
+	clock.observeModel(now, 95*time.Second, 95*time.Second)
+	got := clock.annotate(`{}`, now)
+	if !strings.Contains(got, `"longStepRisk":true`) || !strings.Contains(got, `"toolWindowSec":0`) {
+		t.Fatalf("first answer crossed the tool deadline without a warning: %s", got)
 	}
 }
 
@@ -417,7 +437,7 @@ func TestRunClockReserveAndMargin(t *testing.T) {
 	}
 }
 
-// A result says how long tools may still work only when one more request as long as the longest so far
+// A result says how long tools may still work only when one more request at the recent risk threshold
 // would use that time up. The hint moves no deadline and is the first thing a full commit receipt drops.
 func TestRunClockReportsTheLongStepRisk(t *testing.T) {
 	now := time.Now()

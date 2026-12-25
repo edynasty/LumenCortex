@@ -604,9 +604,16 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if response.FinishReason == protocol.FinishLength && len(calls) == len(response.Message.ToolCalls) {
 			cutIndex = len(calls) - 1
 		}
-		// Older groups are evictable; the answer and ALL its results are not. Use
-		// the answered projection's transcript capacity, not its unused tail.
-		remaining := answered.Window.Available - window.Estimate(assistant) - response.Echo.Tokens()
+		// Match Hold's half-window target for reducible views. On small windows
+		// let one call use idle space for a normal 32 KiB ASCII preview and its
+		// receipt, but never borrow against the history we just sent.
+		available := answered.Window.Available
+		remaining := available - window.Estimate(assistant) - response.Echo.Tokens()
+		limit := available / 2
+		if len(calls) == 1 && answered.ContextBudget != nil {
+			limit = max(limit, min(12<<10, remaining-answered.ContextBudget.History))
+		}
+		remaining = min(remaining, limit)
 		for _, call := range calls {
 			// Include the content field and allow for a refusal on any later call.
 			remaining -= window.Estimate(protocol.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID,
@@ -662,6 +669,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			var (
 				toolResult       protocol.ToolResult
 				observedOverride *protocol.ToolResult
+				receiptPreview   string
 				x                *execution
 				post             *session.ExecutionResult
 				edges            []session.DerivedEdge
@@ -774,7 +782,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						// The tool sees its call id (a job names the call that started it) and the time by
 						// which it must be done (ADR-0019 §2); the run's own deadline stays the hard stop.
 						toolCtx := protocol.WithToolCallID(dispatchCtx, call.ID)
-						toolCtx = toolset.WithResultBudget(toolCtx, share)
+						toolCtx = toolset.WithTranscriptBudget(toolCtx, share, &receiptPreview)
 						if pre.Args != nil {
 							toolCtx = protocol.WithReplacedArgs(toolCtx)
 						}
@@ -855,7 +863,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 							// A change to the workspace is a new obligation, whether or not the call succeeded.
 							r.ts.Reopen(time.Now().UTC())
 							r.mutated = true
-							r.view.mutation() // eval cells may have no associated execution rows
+						}
+						if toolResult.MutatesWorkspace || call.Name == protocol.ToolBash {
+							// An unchanged tree does not establish unchanged process or service state.
+							r.view.mutation()
 						}
 					}
 					clock.observeTool(call.Name, time.Since(toolStarted))
@@ -886,6 +897,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			postHook := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterToolCall, HookRequest{
 				Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
 			})
+			if receiptPreview != "" {
+				toolResult.Content = receiptPreview // observed still holds the native receipt
+			}
 			if feedback := postHook.FeedbackText(); feedback != "" {
 				// Optional advice may not displace a visible read or a receipt.
 				if advised := postToolFeedback(ctx, call.Name, toolResult.Content, feedback); window.Estimate(advised) <= share {

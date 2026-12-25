@@ -446,11 +446,24 @@ func (l *Loop) admit(
 	if len(proj.view.items) != 0 {
 		version = validityProjectionVersion
 		fence = &proj.view.items[0].fence
+		children := 0
+		shape.View = make([]byte, 0, len(proj.view.items)*session.PrefixViewDigestBytes)
 		for _, item := range proj.view.items {
+			if len(refs)+len(item.refs)+1 > session.MaxEnvelopeRefs {
+				return nil, false, storeExit(session.ErrValidityChanged)
+			}
+			for _, ref := range item.refs {
+				if strings.HasPrefix(ref, "v:session:") {
+					children++
+					if children > session.MaxEdgesPerCommit {
+						return nil, false, storeExit(session.ErrValidityChanged)
+					}
+				}
+			}
 			refs = append(refs, item.refs...)
-		}
-		if len(refs) > session.MaxEnvelopeRefs {
-			return nil, false, storeExit(session.ErrValidityChanged)
+			refs = append(refs, item.anchor)
+			digest := sha256.Sum256([]byte(item.anchor))
+			shape.View = append(shape.View, digest[:session.PrefixViewDigestBytes]...)
 		}
 	}
 	adm := session.RequestAdmission{

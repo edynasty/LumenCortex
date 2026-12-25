@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -23,6 +24,9 @@ type PrefixShape struct {
 	CacheTTL     string `json:"cacheTtl"`
 	FirstSeq     int64  `json:"firstSeq"`
 	Effort       string `json:"effort"`
+	// Ordered fixed-width fingerprints of the insertion seq and text digest.
+	// No view must encode exactly as it did in the original Format 26 rows.
+	View []byte `json:"view,omitempty"`
 }
 
 // PrefixEvidence is what a main request stores for the next main request of its session to compare with.
@@ -43,11 +47,16 @@ const (
 	PrefixReasonTools        = "tool_schema_changed"
 	PrefixReasonProjection   = "projection_changed"
 	PrefixReasonWindowStart  = "window_start_changed"
+	PrefixReasonViewReset    = "view_reset"
 	PrefixReasonEffort       = "effort_changed"
 	PrefixReasonCachePolicy  = "cache_policy_changed"
 	PrefixReasonSameObserved = "same_observed_shape"
 	prefixEvidenceVersion    = 1
 	maxPrefixEvidenceBytes   = 2048
+	// Six bytes per observation (like shortDigest) encode as eight base64 bytes.
+	// Even MaxEnvelopeRefs fingerprints leave 1024 bytes for the other fields.
+	// These are telemetry only; the envelope retains the full SHA-256 refs.
+	PrefixViewDigestBytes = 6
 )
 
 // validShape checks the closed format of a shape: full digests, the two modes, a nonnegative first sequence, a known effort.
@@ -63,6 +72,9 @@ func validShape(s PrefixShape) error {
 	if s.FirstSeq < 0 {
 		return invalid("invalid prefix window start")
 	}
+	if len(s.View)%PrefixViewDigestBytes != 0 || len(s.View) > MaxEnvelopeRefs*PrefixViewDigestBytes {
+		return invalid("invalid prefix observation sequence")
+	}
 	if s.CacheTTL != "" && s.CacheTTL != "5m" && s.CacheTTL != "1h" {
 		return invalid("invalid prefix cache policy")
 	}
@@ -73,7 +85,7 @@ func validShape(s PrefixShape) error {
 }
 
 var prefixReasonOrder = [...]string{PrefixReasonFirst, PrefixReasonUnmeasured, PrefixReasonRoute, PrefixReasonSystem,
-	PrefixReasonState, PrefixReasonTools, PrefixReasonProjection, PrefixReasonWindowStart, PrefixReasonEffort, PrefixReasonCachePolicy, PrefixReasonSameObserved}
+	PrefixReasonState, PrefixReasonTools, PrefixReasonProjection, PrefixReasonWindowStart, PrefixReasonViewReset, PrefixReasonEffort, PrefixReasonCachePolicy, PrefixReasonSameObserved}
 
 // Format 26 writes canonical JSON only. Refuse missing fields (including false/zero), extra keys,
 // duplicate keys and trailing data rather than treating a damaged predecessor as an unchanged prefix.
@@ -93,6 +105,9 @@ func decodePrefixEvidence(raw string) (*PrefixEvidence, error) {
 		i := slices.Index(prefixReasonOrder[:], reason)
 		if i <= last || (reason == PrefixReasonFirst) != (e.PreviousRequestID == "") {
 			return nil, invalid("invalid prefix comparison")
+		}
+		if reason == PrefixReasonViewReset && last == slices.Index(prefixReasonOrder[:], PrefixReasonWindowStart) {
+			return nil, invalid("view reset during a window change")
 		}
 		if len(e.Reasons) != 1 && (reason == PrefixReasonFirst || reason == PrefixReasonUnmeasured || reason == PrefixReasonSameObserved) {
 			return nil, invalid("conflicting prefix reasons")
@@ -126,6 +141,8 @@ func comparePrefix(prev PrefixShape, next PrefixShape) []string {
 	}
 	if prev.FirstSeq != next.FirstSeq {
 		out = append(out, PrefixReasonWindowStart)
+	} else if !bytes.HasPrefix(next.View, prev.View) {
+		out = append(out, PrefixReasonViewReset)
 	}
 	if prev.Effort != next.Effort {
 		out = append(out, PrefixReasonEffort)
