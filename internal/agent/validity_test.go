@@ -20,6 +20,32 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+func TestEmptyRetryPreservesViewAndResetsOnlyAtNextStep(t *testing.T) {
+	store, tools, events := envStore("empty-view"), &countingTools{}, &eventLog{}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{
+		answerOf(" \n\t"), shellCall("once"), answerOf(""), answerOf("done"),
+	}}
+	reads := 0
+	loop := Loop{Store: store, Models: testModels(p), Tools: tools, Emit: events.emit,
+		ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+			reads++
+			return validity.Observation{Text: fmt.Sprint("observation ", reads), Watch: true}, nil
+		}}
+	res, err := loop.Run(t.Context(), "empty-view", Options{Session: testRef, Resumed: true, MaxSteps: 2})
+	if err != nil || res.Final != "done" || len(p.seen) != 4 || tools.calls.Load() != 1 || reads != 2 {
+		t.Fatalf("steps: err=%v final=%q sends=%d tools=%d reads=%d", err, res.Final, len(p.seen), tools.calls.Load(), reads)
+	}
+	for _, i := range []int{0, 2} {
+		if !reflect.DeepEqual(p.seen[i], p.seen[i+1]) {
+			t.Fatalf("changed prefix on retry of step %d", i/2+1)
+		}
+	}
+	if got := events.of("llm.complete"); len(got) != 4 || got[0]["discarded"] != KindEmptyResponse || got[2]["discarded"] != KindEmptyResponse ||
+		got[1]["discarded"] != nil || got[3]["discarded"] != nil || len(events.of("provider.retry")) != 0 {
+		t.Fatalf("empty reply accounting events: %+v", got)
+	}
+}
+
 // Send the same long trace with and without observations. A view must not buy room by evicting
 // more rows. The previous answer's provider-bound signature must follow its assistant row, not
 // the inserted user message, even after a second observation.
@@ -294,6 +320,38 @@ func TestValidityRefreshLeavesLiveCorrectionLast(t *testing.T) {
 	last := ms[len(ms)-1]
 	if last.Origin != protocol.OriginCompletionBlocked || !strings.Contains(last.Content, "metres") || ms[len(ms)-2].Content != "verdict-1" || !reflect.DeepEqual(ms[:len(p.seen[0].Messages)], p.seen[0].Messages) {
 		t.Fatalf("lost gate instruction, evidence update or prefix: %+v", ms[len(ms)-2:])
+	}
+}
+
+func TestEmptyRetryKeepsLatestViewUnderBudgetPressure(t *testing.T) {
+	store := newState("latest")
+	empty := answerOf("")
+	empty.Usage = completeFlatUsage(12, 4)
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{empty, answerOf("done")}}
+	m := testModel(testRef, p)
+	cand := Candidate{Ref: testRef, Context: m.Context, Output: m.Output, ToolCalling: true}
+	h := holdSim{t: t, run: &run{spend: &Spend{}}}
+	h.row(store.messages[0])
+	old := protocol.Message{Role: "user", Content: strings.Repeat("abc", 300)}
+	h.view = runView{answered: true, changed: true, items: []viewItem{{after: 0, msg: old}}, tokens: window.Estimate(old)}
+	canonical := canonicalStepInput{SystemPrompt: "solve", State: protocol.Message{Role: "user", Content: "goal"}}
+	base := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	opts := Options{Session: testRef}
+	// Enough room for the new observation on both sends, never for the old one.
+	opts.Budget.TokenBudget = int64(base.Window.Tokens + base.Budget.Output + 100)
+	loop := Loop{Store: store, Models: testModels(p), Health: NewHealth(nil),
+		ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+			return validity.Observation{Text: "latest", Refs: []string{"v:note:fresh"}}, nil
+		}}
+	var decisions []Decision
+	_, cause := loop.send(t.Context(), "latest", "goal", 2, opts, 0, []Candidate{cand}, h.run, canonical, 1, &protocol.Usage{}, &decisions)
+	if cause != nil || len(p.seen) != 2 {
+		t.Fatalf("cause=%v sends=%d", cause, len(p.seen))
+	}
+	first := p.seen[0].Messages
+	if len(first) != len(base.Window.Messages)+1 || first[len(first)-1].Content != "latest" || !reflect.DeepEqual(p.seen[0], p.seen[1]) ||
+		!slices.Contains(store.requests[1].Refs, "v:note:fresh") {
+		t.Fatalf("sent observations or references drifted: %v -> %v", store.requests[0].Refs, store.requests[1].Refs)
 	}
 }
 

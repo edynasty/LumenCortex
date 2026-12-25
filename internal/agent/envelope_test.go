@@ -293,6 +293,60 @@ func TestFencedBeforeAnswerStoresNothingAndRunsNothing(t *testing.T) {
 	}
 }
 
+func TestEmptyRetryIsSharedAcrossFailover(t *testing.T) {
+	const other = config.ModelRef("test/other")
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("identityConflict=%t", conflict), func(t *testing.T) {
+			store := envStore("fallback")
+			first := answerOf("")
+			if conflict {
+				first.Meta = &protocol.ResponseMeta{Diagnostics: []string{protocol.DiagnosticConflictingResponseID}}
+			}
+			primary := &flakyProvider{script: []any{first, unavailable(protocol.ReasonServerError, 502, 0)}}
+			backup := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf(""), answerOf("done")}}
+			models := testModels(primary)
+			models[other] = testModel(other, backup)
+			loop := Loop{Store: store, Tools: fakeTools{}, Models: models}
+			res, err := loop.Run(t.Context(), "fallback", Options{Session: testRef, Failover: []config.ModelRef{other}, MaxSteps: 1})
+			if conflict {
+				// The identity error must not take the step's empty-reply allowance.
+				if err != nil || res.Final != "done" || len(primary.seen) != 1 || len(backup.seen) != 2 {
+					t.Fatalf("conflict: err=%v, envelopes=%v", err, states(store.envelopes()))
+				}
+			} else {
+				assertExit(t, store, res, StatusInterrupted, KindEmptyResponse)
+				if len(primary.seen) != 2 || len(backup.seen) != 1 {
+					t.Fatalf("failover replenished the empty-reply allowance: %v", states(store.envelopes()))
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyRetryRespectsFenceAndCancellation(t *testing.T) {
+	for _, kind := range []string{KindFenced, KindCancelled} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			store := envStore("guard")
+			p := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				if kind == KindFenced {
+					store.admitErr = session.ErrFenced
+				} else {
+					cancel()
+				}
+				return protocol.ProviderResponse{FinishReason: "stop", Usage: completeFlatUsage(10, 20)}, nil
+			}}
+			loop := Loop{Store: store, Tools: fakeTools{}, Models: testModels(p)}
+			res, err := loop.Run(ctx, "guard", Options{Session: testRef, MaxSteps: 1})
+			if err == nil || store.cause["kind"] != kind || p.n != 1 || res.Usage.TotalTokens != 30 || len(store.messages) != 1 ||
+				store.requests[0].State != session.RequestUnknown || store.requests[0].Reason != KindEmptyResponse {
+				t.Fatalf("err=%v cause=%v usage=%+v envelopes=%v", err, store.cause, res.Usage, states(store.envelopes()))
+			}
+		})
+	}
+}
+
 // Admission that cannot be written is a storage failure: nothing is sent.
 func TestAdmissionStorageFailureSendsNothing(t *testing.T) {
 	store := envStore("sf")

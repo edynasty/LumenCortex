@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -105,6 +106,34 @@ func completeFlatUsage(prompt, completion int64) protocol.Usage {
 			CompleteOutputs:    1,
 			ReportedTotals:     1,
 		},
+	}
+}
+
+func TestEmptyReplyStillConsumesBudget(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		budget config.Budget
+	}{
+		{KindBudgetModelRequests, config.Budget{MaxModelRequests: 1}},
+		{KindBudgetTokens, config.Budget{TokenBudget: 100_000}},
+		{KindBudgetCost, config.Budget{CostLimitUSD: 0.1}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			store := envStore("budget")
+			empty := answerOf("")
+			empty.Usage = completeFlatUsage(80_000, 20_000)
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{empty, answerOf("unexpected")}}
+			m := testModel(testRef, p)
+			m.Price = &config.Cost{Input: 1, Output: 3}
+			loop := Loop{Store: store, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+			res, err := loop.Run(t.Context(), "budget", Options{Session: testRef, MaxSteps: 1, Budget: tc.budget})
+			assertBudgetExit(t, store, res, err, tc.kind)
+			if len(p.seen) != 1 || len(store.messages) != 1 || len(store.requests) != 1 || store.requests[0].State != session.RequestUnknown ||
+				res.Usage.Requests != 1 || res.Usage.CompletionTokens != 20_000 || res.Spend.KnownTokens != 100_000 ||
+				math.Abs(res.Spend.KnownCostUSD-0.14) > 1e-10 {
+				t.Fatalf("unaccounted or over-budget send: requests=%d usage=%+v spend=%+v", len(p.seen), res.Usage, res.Spend)
+			}
+		})
 	}
 }
 

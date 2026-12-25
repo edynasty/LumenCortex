@@ -869,6 +869,7 @@ func (l *Loop) send(
 	decisions *[]Decision,
 ) (attempt, *ExitCause) {
 	retried := map[config.ModelRef]bool{}
+	retriedEmpty := false // shared across all candidates and recovery attempts of this step
 	attempts := 0
 	// After the failover chain has ended once, the step is recovering: every failure goes to
 	// recoverFrom. exhausted holds the candidates capacity rejected for good; they are not sent again.
@@ -1433,13 +1434,41 @@ candidateLoop:
 			err = conflict
 		}
 		if err == nil {
+			// Meter every completed request, even one with no usable assistant message.
+			addUsage(usage, response.Usage)
 			r.spend.record(m, response.Usage, built.Tokens, window.Estimate(response.Message))
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			l.Health.Success(cand.Ref)
-			l.emit("llm.complete", sessionID, map[string]any{
+			discard := !retriedEmpty && response.FinishReason != protocol.FinishLength &&
+				len(response.Message.ToolCalls) == 0 && strings.TrimSpace(response.Message.Content) == ""
+			completed := map[string]any{
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
-			})
+			}
+			if discard {
+				completed["discarded"] = KindEmptyResponse
+				completed["requestId"] = requestID
+			}
+			l.emit("llm.complete", sessionID, completed)
+			if discard {
+				// Sent, but no stored answer: preserve exposure and close the envelope
+				// before another admission. Never append or echo the discarded reply.
+				if err := l.settleWithin(ctx, requestID, session.Settlement{To: session.RequestUnknown, Reason: KindEmptyResponse}); err != nil {
+					return attempt{}, storeExit(err)
+				}
+				if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step, Failed: true}); err != nil {
+					cause := debugFailureExit(err)
+					return attempt{}, &cause
+				}
+				retriedEmpty = true
+				// Reuse the sent observations, not a fresh poll. The normal candidate
+				// path still checks pending inputs, fences and the now reduced budget.
+				r.view = proj.view
+				if len(r.view.items) != 0 {
+					canonical.omitView = false // dropView may have kept just the latest observation
+				}
+				continue
+			}
 			if down.failures > 0 {
 				l.emit("provider.recovered", sessionID, map[string]any{
 					"step": step, "modelRef": cand.Ref, "failedRequests": down.failures, "retries": down.retries,

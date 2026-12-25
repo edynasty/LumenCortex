@@ -404,7 +404,6 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		clock.observeModel(answered.AnsweredAt, answered.AnsweredAt.Sub(sent), answered.Elapsed)
 		response := answered.Response
-		addUsage(&usage, response.Usage)
 		assistant := response.Message
 		assistant.Role = "assistant"
 		calls := assistant.ToolCalls

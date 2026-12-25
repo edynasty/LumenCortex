@@ -24,6 +24,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 默认没有隐式步数上限。
 - `MaxSteps=0` 表示未指定；`-1` 表示不限制；正数由 Host 设置上限。
 - 一轮模型响应和工具执行算一个 Step，HTTP 重试不额外消耗 Step。
+- 主循环收到完整的非长度截断回复，但没有工具调用且正文为空或仅含空白时，每个 Step 最多向同一候选模型重发一次。首个空包不写转录、不回送推理；信封结算为 `unknown`，原因 `empty_response`（已发送，未保存回答），`llm.complete` 附带 `discarded: empty_response` 和请求 ID。两次请求均计入用量与花费。重发仍检查预算、取消和撤回围栏；输入与准入约束不变时沿用原前缀。第二次空回复照常入库，以 `interrupted/empty_response` 中断。长度截断不触发此重试，空的截断回复仍为 `interrupted/output_limit`。
 - 达到步数上限时，状态为可恢复的 `interrupted/max_steps`，不能算成功。
 - Host 取消、调用方取消和显式 Deadline 会传递到准备阶段、模型请求、重试等待、工具和受管理的子任务。
 - Run 结束前会处理自己拥有的子任务和后台 Job。

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -131,6 +132,80 @@ func TestRealEngineEnvelopesMatchTheRequestsSent(t *testing.T) {
 	}
 }
 
+// A delivered but unusable reply is metered. Only the response passed back to
+// the loop can own an assistant row, including a terminal empty/length reply.
+func TestEmptyReplySQLite(t *testing.T) {
+	const sentinel = "PRIVATE-EMPTY-REPLY-ECHO"
+	for _, tc := range []struct {
+		name, firstFinish, secondFinish, content, kind string
+	}{
+		{"recovered", "stop", "stop", "done", ""},
+		{"empty_twice", "stop", "stop", " \t", "empty_response"},
+		{"length_first", protocol.FinishLength, "", "", "output_limit"},
+		{"length_second", "stop", protocol.FinishLength, "", "output_limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := openTestEngine(t)
+			handle := newTestSession(t, engine, "finish the task")
+			var sent []protocol.ProviderRequest
+			p := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				sent = append(sent, req)
+				resp := protocol.ProviderResponse{FinishReason: tc.firstFinish, Usage: completeRuntimeUsage(100, 536)}
+				if n > 1 {
+					resp.Message.Content, resp.FinishReason = tc.content, tc.secondFinish
+					resp.Usage = completeRuntimeUsage(100, 13)
+				}
+				if strings.TrimSpace(resp.Message.Content) == "" {
+					resp.Echo = protocol.NewEcho("reasoning_content", []byte(sentinel), 8)
+					resp.Usage.OutputUsage = &protocol.OutputUsage{Reasoning: protocol.TokenBucket{Tokens: resp.Usage.CompletionTokens, Known: 1}}
+				}
+				return resp, nil
+			}}
+			res, err := engine.runAgentWith(t.Context(), handle.ID, p, AgentOptions{Policy: "workspace", MaxSteps: 1})
+			info, cause := sessionState(t, engine, handle.ID)
+			if tc.kind == "" {
+				if err != nil || cause != nil || info.Status != "completed" || res.Final != tc.content {
+					t.Fatalf("recovery: status=%s cause=%+v final=%q err=%v", info.Status, cause, res.Final, err)
+				}
+			} else if err == nil || cause == nil || cause.Kind != tc.kind || info.Status != "interrupted" || res.Status != "interrupted" {
+				t.Fatalf("terminal response: status=%s cause=%+v err=%v", info.Status, cause, err)
+			}
+			calls, output, reasoning := 2, int64(549), int64(536)
+			if tc.firstFinish == protocol.FinishLength {
+				calls, output = 1, 536
+			} else if tc.kind != "" {
+				reasoning = output
+			}
+			envs := envelopeRows(t, engine, handle.ID)
+			if len(sent) != calls || len(envs) != calls {
+				t.Fatalf("sends=%d envelopes=%d, want %d", len(sent), len(envs), calls)
+			}
+			last := envs[calls-1]
+			if calls == 2 {
+				first := envs[0]
+				if first.State != "unknown" || first.Reason.String != "empty_response" || first.Answered.Valid ||
+					first.Step != 1 || first.Attempt != 0 || first.ID == last.ID || first.RunID != last.RunID ||
+					first.Lineage != 1 || first.First != last.First || first.Last != last.Last || !reflect.DeepEqual(sent[0], sent[1]) {
+					t.Fatalf("retry changed the request or left a bad settlement: %+v", envs)
+				}
+			}
+			rows := transcript(t, handle)
+			if last.State != "answered" || last.Attempt != calls-1 || last.Step != 1 || !last.Answered.Valid ||
+				last.Answered.Int64 != last.Last.Int64+1 || len(rows) != int(last.Answered.Int64)+1 || rows[len(rows)-1].Content != tc.content {
+				t.Fatalf("unexpected answer or synthetic rows: envelopes=%+v rows=%d", envs, len(rows))
+			}
+			var usage protocol.Usage
+			decodeJSON(t, info.Usage, &usage)
+			if !reflect.DeepEqual(res.Usage, usage) || usage.Requests != int64(calls) || usage.CompletionTokens != output ||
+				usage.OutputUsage == nil || usage.OutputUsage.Reasoning.Tokens != reasoning || usage.TotalTokens != int64(calls)*100+output ||
+				res.Spend.ModelRequests != calls || res.Spend.KnownTokens != usage.TotalTokens {
+				t.Fatalf("usage=%+v output=%+v spend=%+v", usage, usage.OutputUsage, res.Spend)
+			}
+			assertNoEnvelopeReasoning(t, engine, sentinel)
+		})
+	}
+}
+
 // Provider reasoning is run memory: neither the answer row nor an envelope nor any journal entry may
 // hold it, in the database file or its WAL.
 func TestHiddenReasoningNeverReachesTheDatabaseThroughEnvelopes(t *testing.T) {
@@ -148,6 +223,11 @@ func TestHiddenReasoningNeverReachesTheDatabaseThroughEnvelopes(t *testing.T) {
 	if len(envelopeRows(t, engine, handle.ID)) != 1 {
 		t.Fatal("no envelope was written")
 	}
+	assertNoEnvelopeReasoning(t, engine, sentinel)
+}
+
+func assertNoEnvelopeReasoning(t *testing.T, engine *Engine, sentinel string) {
+	t.Helper()
 	for _, name := range []string{"lumencortex.db", "lumencortex.db-wal"} {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(engine.store.Path()), name))
 		if err != nil {

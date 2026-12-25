@@ -210,6 +210,8 @@ before headers is not proof of non-delivery: the adapter makes no retry, the run
 usage and applies its ordinary recovery allowance and hard spending limits. Host cancellation remains
 cancellation.
 
+A completed main-model reply with neither visible text nor tool calls can trigger one same-step resend, shared across candidates. This is not an availability failure and does not consume an outage retry. A length cutoff, provider refusal or identity conflict cannot trigger this resend. See the [loop exit contract](agent-runtime.md#go-loop-exit-contract).
+
 #### Retrying availability failures
 
 After an initial candidate sweep, all steps and candidates share six additional availability recovery sends per execution contract. `execution.retry.maxRetries` may lower that limit; zero means the default, not unlimited. A successful step does not replenish it. A bounded protocol adaptation, such as disabling a rejected cache option, is not an availability retry. All sends are independently admitted and metered. No failed or partial response executes tools.
