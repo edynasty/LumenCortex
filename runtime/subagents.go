@@ -142,6 +142,18 @@ type subagentController struct {
 	parentOpts AgentOptions
 }
 
+// Bound a model-dispatched child by the parent's ordinary tool window. Pass the
+// absolute limit to Start, not a context cancelled when the tool returns.
+func capChildToolDeadline(ctx context.Context, opts *AgentOptions) error {
+	if until, ok := protocol.ToolDeadline(ctx); ok && (opts.Deadline == nil || until.Before(*opts.Deadline)) {
+		opts.Deadline = &until
+	}
+	if opts.Deadline != nil && !time.Now().Before(*opts.Deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, suggestion config.Effort) (any, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
@@ -199,6 +211,9 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, su
 	}
 	if old != "" {
 		return c.claimedSummary(ctx, old)
+	}
+	if err := capChildToolDeadline(ctx, &childOpts); err != nil {
+		return nil, err
 	}
 	capacity, err := engine.reserveCapacity(ctx, c.parentID)
 	if err != nil {

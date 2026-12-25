@@ -145,10 +145,17 @@ half the budget). The loop anchors the deadline on the monotonic clock when the 
 left only decreases. It:
 
 - passes every tool call `protocol.WithToolCallID` and `protocol.WithToolDeadline(ctx, deadline −
-  margin)`, where the answer margin is 1.5× the longest model request of the run, at least 10 s, at most
-  the reserve: tools bound their own waits by it (foreground shell, `job_wait`, `wait_subagent`), so a
-  reply still fits after the last tool result. A read-only subagent spawned by a tool call inherits that
-  time as its own deadline;
+  margin)`. The answer margin is 1.5× the longest of the last three answered attempts, excluding retry
+  waits, at least 10 s and capped by the reserve (a shorter reserve wins). This retains protection after
+  a single quick answer but ages out isolated stalls. Faster answers cannot reopen a closed window.
+  Foreground shell, `job_wait`, `wait_subagent` and model-dispatched children use this cutoff.
+  A reader records it at spawn; parent-driven resume may tighten but never extend that deadline;
+- for a non-interactive answer whose successful attempt started before that cutoff but arrived with
+  no ordinary command window, already-generated foreground `bash` calls without `yield_sec` share a
+  single deadline: the earlier of arrival + 5 s or run deadline − 10 s. It needs at least one whole
+  second. Arrival precedes completion-event recording, which consumes the same allowance. Neither a
+  retry wait nor another call renews it. No background submit, wait or child gets it.
+  The shell still checks its absolute deadline before launching; interruption still leaves uncertain effects;
 - adds a `deadline` member to each tool result (a trailing runtime line when the result is not a JSON
   object): `remainingSec`, `reserveSec` and `usedSec {model, tools, wait}` — time in model requests
   (retries included), in tools, and in `job_wait`. Results are new transcript rows, so the cached prefix is
@@ -156,9 +163,9 @@ left only decreases. It:
   before the report is added. When one more request 1.5× as long as the longest so far would leave no time
   for tools, the member also holds `toolWindowSec` (the time left before tools are stopped) and
   `longStepRisk: true`. Both only inform: they move no deadline and stop no work;
-- appends one user row (origin `deadline`) when a run with a deadline starts, stating its budget, and one
-  when the remaining time first falls within the reserve, asking the model to deliver. Neither stops
-  work: within the reserve the model may still run short commands, bounded by the margin;
+- appends a user row (origin `deadline`) at start, one early delivery warning if the high-water risk
+  threshold is reached outside the reserve, and one delivery notice on entering the reserve. Only the
+  warning uses the all-run peak. The notices change neither the prefix nor the deadline;
 - ends the run `interrupted` with kind `deadline` when the deadline passes (a request or tool in flight is
   cancelled). External cancellation keeps kind `cancelled`.
 
@@ -166,10 +173,14 @@ No deadline: behaviour is unchanged.
 
 ### 3. Background jobs and the durable queue (RUNTIME-002/003)
 
-`shell` takes `mode: "foreground" | "background"`. A background call submits a job and returns at once with
-its id. Tools `job_status`, `job_wait`, `job_cancel`, `job_list` act on the jobs of the run's session. All
-are `exec` permission (registered only where `shell` is). `job_wait` blocks without model calls until one of
-the named jobs (or any active job of the run) ends or its timeout / the tool deadline passes.
+`bash` takes `mode: "foreground" | "background"`. A background call submits a job and returns its ID.
+With a managed queue a foreground call can shorten the 300 s handoff threshold via `yield_sec` (1–300).
+Promotion transfers the original process and remaining timeout; it does not start another command.
+`job_status`, `job_output`, `job_wait`, `job_cancel` and `job_list` require `exec` and session ownership.
+`job_wait` blocks without model calls until one named job (or any active job of the run) finishes or its
+timeout / tool deadline passes. It may read only that winner, through the ordinary disposition path, if
+`job_status` or `job_output` is granted and no before-tool guard requires a separate call. Timeout is not
+cancellation. A failed read does not imply successful consumption.
 
 ```mermaid
 stateDiagram-v2

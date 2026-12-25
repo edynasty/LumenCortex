@@ -22,6 +22,9 @@ const (
 	// minAnswerMargin is the least time kept free of tool work before the deadline, for the reply that
 	// follows the last tool result.
 	minAnswerMargin = 10 * time.Second
+	// A response may cross the command cutoff in flight. All foreground
+	// commands already in that response share this one absolute window.
+	crossingWindow = 5 * time.Second
 )
 
 // jobWaitTool is the job tool whose time is waiting, not tool work.
@@ -38,10 +41,12 @@ type runClock struct {
 	// model is the time spent in model requests (retries and their backoff included), tools the time
 	// spent executing tools other than job_wait, wait the time spent in job_wait.
 	model, tools, wait time.Duration
-	// longestModel is the longest single model request so far; it sizes the answer margin.
+	// Keep the high-water mark for advice, but age it out of the enforced margin.
 	longestModel time.Duration
-	// reserveNoticed: the reserve row has been appended.
-	reserveNoticed bool
+	recent       [3]time.Duration
+	finishUntil  time.Time
+	// Each transition appends at most one row, never edits a prior message.
+	riskNoticed, reserveNoticed bool
 }
 
 func newRunClock(deadline time.Time, reserve time.Duration, now time.Time) runClock {
@@ -60,13 +65,40 @@ func newRunClock(deadline time.Time, reserve time.Duration, now time.Time) runCl
 
 func (c *runClock) set() bool { return !c.deadline.IsZero() }
 
-// observeModel adds a step's model time (retries and their backoff included) and records the request
-// that answered it, whose duration sizes the answer margin; a backoff wait is not a request.
-func (c *runClock) observeModel(total, request time.Duration) {
+// Only a successful HTTP attempt sizes the reply margin. Retry/backoff is
+// elapsed time, not evidence that a command was already in flight.
+func (c *runClock) observeModel(now time.Time, total, request time.Duration) {
 	c.model += total
-	if request > c.longestModel {
-		c.longestModel = request
+	c.finishUntil = time.Time{}
+	prior, limited := c.toolDeadline()
+	if !limited || request <= 0 {
+		return
 	}
+	c.longestModel = max(c.longestModel, request)
+	if now.Before(prior) {
+		// Once the window closes, faster subsequent requests cannot reopen it.
+		c.recent = [3]time.Duration{request, c.recent[0], c.recent[1]}
+	}
+	until, _ := c.toolDeadline()
+	if now.Before(until) || !now.Add(-request).Before(prior) {
+		return
+	}
+	last := c.deadline.Add(-minAnswerMargin)
+	if last.Sub(now) >= time.Second {
+		c.finishUntil = now.Add(crossingWindow)
+		if c.finishUntil.After(last) {
+			c.finishUntil = last
+		}
+	}
+}
+
+// Only a foreground command returned by this attempt can use the crossing
+// window. Waits, children, promotions and subsequent turns get no extension.
+func (c *runClock) callDeadline(name string, args map[string]any, interactive bool) (time.Time, bool) {
+	if !interactive && name == protocol.ToolBash && !c.finishUntil.IsZero() && args["yield_sec"] == nil && (args["mode"] == nil || args["mode"] == "foreground") {
+		return c.finishUntil, true
+	}
+	return c.toolDeadline()
 }
 
 // clampDuration bounds d to [lo, hi]. (The package's tests declare their own min, so the builtins are
@@ -89,10 +121,11 @@ func (c *runClock) observeTool(name string, d time.Duration) {
 	c.tools += d
 }
 
-// answerMargin is the time before the deadline that tools may not use: one and a half times the longest
-// model request so far, at least minAnswerMargin, at most the reserve.
+// The last three answered attempts protect against a single fast sample after
+// a slowdown without letting an old queue stall consume the entire reserve.
 func (c *runClock) answerMargin() time.Duration {
-	margin := clampDuration(c.longestModel*3/2, minAnswerMargin, c.reserve)
+	peak := max(c.recent[0], c.recent[1], c.recent[2])
+	margin := clampDuration(peak*3/2, minAnswerMargin, c.reserve)
 	if margin > c.reserve { // a reserve below minAnswerMargin wins
 		margin = c.reserve
 	}
@@ -133,6 +166,12 @@ type deadlineReport struct {
 
 func seconds(d time.Duration) int64 { return int64(math.Floor(d.Seconds())) }
 
+// longStepRisk is advisory. A comparable model round trip could consume the
+// entire remaining command window, well before the fixed reserve is reached.
+func (c *runClock) longStepRisk(left time.Duration) bool {
+	return c.longestModel > 0 && left <= c.answerMargin()+c.longestModel*3/2
+}
+
 // annotate adds the run's time report to a tool result's content: a "deadline" member when the content is
 // a JSON object, a trailing runtime line otherwise. The result row is new to the transcript, so the cached
 // prefix is untouched. Without a deadline the content is returned as it is.
@@ -144,8 +183,8 @@ func (c *runClock) annotate(content string, now time.Time) string {
 	report.UsedSec.Model, report.UsedSec.Tools, report.UsedSec.Wait = seconds(c.model), seconds(c.tools), seconds(c.wait)
 	plain, _ := json.Marshal(report)
 	raw := plain
-	if margin := c.answerMargin(); c.longestModel > 0 && c.remaining(now) <= margin+c.longestModel*3/2 {
-		toolWindow := max(0, seconds(c.remaining(now)-margin))
+	if left := c.remaining(now); c.longStepRisk(left) {
+		toolWindow := max(0, seconds(left-c.answerMargin()))
 		report.ToolWindowSec, report.LongStepRisk = &toolWindow, true
 		raw, _ = json.Marshal(report)
 	}
@@ -181,13 +220,28 @@ func (c *runClock) startNotice(now time.Time) protocol.Message {
 		seconds(c.remaining(now)), c.deadline.UTC().Format(time.RFC3339))}
 }
 
-// reserveNotice returns, once, the row appended when the time left first falls within the reserve.
+// The reserve can be shorter than one model request. Give the model an
+// actionable warning before crossing it, not just metadata on a tool result.
 func (c *runClock) reserveNotice(now time.Time) (protocol.Message, bool) {
-	if !c.set() || c.reserveNoticed || c.remaining(now) > c.reserve {
+	if !c.set() || c.reserveNoticed {
 		return protocol.Message{}, false
 	}
+	left := c.remaining(now)
+	window := max(0, seconds(left-c.answerMargin()))
+	msg := protocol.Message{Role: "user", Origin: protocol.OriginDeadline}
+	if left > c.reserve {
+		if c.riskNoticed || !c.longStepRisk(left) {
+			return protocol.Message{}, false
+		}
+		c.riskNoticed = true
+		msg.Content = fmt.Sprintf("[runtime] Delivery at risk: %d s left, %d s for commands and waits. A model request took %d s; another may exhaust that window. Put the working deliverable in place now, combining any essential quick check with that work. Skip optional investigation and report what remains unverified.", seconds(left), window, seconds(c.longestModel))
+		return msg, true
+	}
 	c.reserveNoticed = true
-	return protocol.Message{Role: "user", Origin: protocol.OriginDeadline, Content: fmt.Sprintf(
-		"[runtime] About %d s are left before this run's deadline. Use them to deliver: put the deliverable in its final place, run only a quick check of it, cancel any background job you no longer need, and give your final answer, saying what is unfinished.",
-		seconds(c.remaining(now)))}, true
+	if window == 0 {
+		msg.Content = fmt.Sprintf("[runtime] About %d s remain to deliver. No whole second remains for commands or job waits. Do not start them. Give a concise final answer now; state any missing or unchecked work.", seconds(left))
+	} else {
+		msg.Content = fmt.Sprintf("[runtime] About %d s remain to deliver, at most %d s for commands and waits. Finish the deliverable, run only an essential quick check, cancel unneeded jobs and report unfinished work.", seconds(left), window)
+	}
+	return msg, true
 }

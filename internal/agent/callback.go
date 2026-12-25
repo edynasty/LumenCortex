@@ -9,12 +9,24 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+// The live MCP gate may narrow a grant, but must not promote a read to a
+// write, or execute a command admitted without workspace snapshots.
+func bindMCPGrant(ctx context.Context, admitted protocol.ToolSpec) context.Context {
+	name, permission := admitted.Name, admitted.Permission
+	return toolset.WithMCPExecutionConstraint(ctx, toolset.MCPExecutionConstraint{AllowSpec: func(live protocol.ToolSpec) bool {
+		return live.Name == name && (permission == live.Permission || permission == "exec" || permission == "write" && live.Permission == "read")
+	}})
+}
 
 // The tool callback is the sandbox capability an execution runtime gets from the loop. It is bound to
 // the context of one admitted eval call and never widens the run's authority:
@@ -301,8 +313,10 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 	if !d.allowed(spec) {
 		return deny("tool is outside the execution sandbox: callbacks cannot recurse, delegate or start background jobs; only explicit Experience applications may run foreground bash")
 	}
-	if d.application && name == protocol.ToolBash && args["mode"] == "background" {
-		return deny("experience actions must finish in the current run")
+	if d.application && name == protocol.ToolBash {
+		if ok, _ := knowledge.ExperienceActionReplayEligible(name, args); !ok {
+			return deny("experience actions must finish in the current run")
+		}
 	}
 	if err := validateToolArgs(spec, args); err != nil {
 		return deny(err.Error())
@@ -356,9 +370,9 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		toolCtx = protocol.WithToolDeadline(toolCtx, until)
 	}
 	toolCtx = x.bindContext(toolCtx)
-	toolCtx = toolset.WithMCPExecutionConstraint(toolCtx, toolset.MCPExecutionConstraint{
-		AllowSpec: d.allowed,
-	})
+	if strings.HasPrefix(name, "mcp__") {
+		toolCtx = bindMCPGrant(toolCtx, spec)
+	}
 	result, toolErr := d.loop.Tools.Execute(toolCtx, name, args, nil)
 	// A tool cannot manufacture dispatcher-owned execution or provenance metadata.
 	result.ExecutionID, result.ExecutionOutcome, result.SourceSessions = "", "", nil
@@ -380,7 +394,7 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		Step: d.step, ToolCallID: callID, ToolName: name, ToolArgs: args, ToolResult: &result,
 	})
 	if feedback := postHook.FeedbackText(); feedback != "" {
-		result.Content = appendHookFeedback(result.Content, feedback)
+		result.Content = postToolFeedback(ctx, name, result.Content, feedback)
 	}
 	var transitioned, workflowDenied bool
 	if d.application && d.run != nil {
@@ -519,6 +533,35 @@ func mergeArgs(args, replacement map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// Optional advice must never displace a registered view or break its JSON.
+func postToolFeedback(ctx context.Context, name, content, feedback string) string {
+	limit := 0
+	switch {
+	case name == "read_file" && strings.HasPrefix(content, `{"results":[`):
+		limit = toolset.MaxBatchReadBytes
+	case name == "search_text" && strings.HasPrefix(content, `{"matches":[`),
+		name == "find_files" && strings.HasPrefix(content, `{"paths":[`):
+		limit = repository.MaxSearchBytes
+	case name == "read_file" && strings.HasPrefix(content, `{"bytes":`):
+		// Plain top-level reads bound source bytes, not the encoded object.
+	default:
+		out := appendHookFeedback(content, feedback)
+		if name == "read_file" && evalapi.CallDepth(ctx) > 0 && len(out) > evalapi.MaxToolContent {
+			return content // Anchored text is indivisible.
+		}
+		return out
+	}
+	if evalapi.CallDepth(ctx) > 0 {
+		limit = evalapi.MaxToolContent
+	}
+	advice := marshalJSONValue(truncateAgentUTF8(strings.TrimSpace(feedback), 1024))
+	const field = `,"hookFeedback":`
+	if !strings.HasSuffix(content, `}`) || limit > 0 && len(content)+len(field)+len(advice) > limit {
+		return content
+	}
+	return content[:len(content)-1] + field + string(advice) + "}"
 }
 
 // appendHookFeedback appends bounded hook feedback to a tool result's content without changing what

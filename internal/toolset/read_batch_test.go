@@ -1,0 +1,386 @@
+package toolset
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/editing"
+)
+
+type batchReadRow struct {
+	Index                     int
+	OK                        bool
+	Path, Content, Rev, Error string
+	Bytes                     int64
+	Truncated, Anchors        bool
+}
+
+func readBatchRows(t *testing.T, set *Set, files ...any) []batchReadRow {
+	t.Helper()
+	out := callTool(t, set, "read_file", map[string]any{"files": files})
+	if out.MutatesWorkspace || len(out.Content) > maxReadBytes {
+		t.Fatalf("batch mutated workspace or exceeded output limit: %d bytes, mutation=%t", len(out.Content), out.MutatesWorkspace)
+	}
+	var response struct{ Results []batchReadRow }
+	if err := json.Unmarshal([]byte(out.Content), &response); err != nil || len(response.Results) != len(files) {
+		t.Fatalf("want one result per input: %v, got %d rows", err, len(response.Results))
+	}
+	ok := true
+	for i, row := range response.Results {
+		if row.Index != i || row.OK != (row.Error == "") {
+			t.Fatalf("row %d: index=%d, ok=%t, error=%q", i, row.Index, row.OK, row.Error)
+		}
+		ok = ok && row.OK
+	}
+	if out.OK != ok {
+		t.Fatalf("batch OK=%t, want %t", out.OK, ok)
+	}
+	return response.Results
+}
+
+func TestReadFileBatchSchema(t *testing.T) {
+	set := newEditingSet(t, t.TempDir())
+	spec := set.Specs([]string{"read_file"})[0]
+	params := spec.Parameters
+	if spec.Permission != "read" || spec.MutatesWorkspace || params["type"] != "object" || params["additionalProperties"] != false || params["required"] != nil || params["oneOf"] != nil || params["anyOf"] != nil {
+		t.Fatalf("expected a read-only object schema accepting either form: %+v", spec)
+	}
+	props := params["properties"].(map[string]any)
+	files := props["files"].(map[string]any)
+	item := files["items"].(map[string]any)
+	required := item["required"].([]string)
+	if files["type"] != "array" || files["minItems"] != 1 || files["maxItems"] != 8 || item["type"] != "object" || item["additionalProperties"] != false || len(required) != 1 || required[0] != "path" {
+		t.Fatalf("files schema: %v", files)
+	}
+	fields := item["properties"].(map[string]any)
+	if len(fields) != 4 {
+		t.Fatalf("unexpected read fields: %v", fields)
+	}
+	for _, key := range []string{"path", "start_line", "end_line", "anchors"} {
+		if props[key] == nil || fields[key] == nil {
+			t.Errorf("missing %s in flat or batch form", key)
+		}
+	}
+}
+
+func TestReadFileFlatKeepsSingleFileLimits(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	text := strings.Repeat("x", maxReadBytes+1)
+	writeTestFile(t, root, "p", text)
+	plain := callTool(t, set, "read_file", map[string]any{"path": "p"})
+	var view batchReadRow
+	if err := json.Unmarshal([]byte(plain.Content), &view); err != nil || !plain.OK || !view.Truncated || view.Content != text[:maxReadBytes] || view.Bytes != int64(len(text)) || view.Rev == "" {
+		t.Fatalf("plain read lost its bounded prefix or revision: %v", err)
+	}
+	rev, anchored := readAnchors(t, set, "p", nil)
+	if rev != view.Rev || !strings.HasPrefix(anchored, "@@ p rev=") || !strings.HasSuffix(anchored, "|"+text+"\n") {
+		t.Fatal("flat anchored read was wrapped or cut by the batch limit")
+	}
+}
+
+func TestReadFileFlatUTF8Boundary(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	for _, suffix := range []string{"é", "界", "𐐀"} {
+		for n := 1; n <= len(suffix); n++ {
+			prefix := strings.Repeat("x", maxReadBytes-n)
+			text := prefix + suffix + "!"
+			if n == len(suffix) {
+				prefix += suffix
+			}
+			writeTestFile(t, root, "p", text)
+			out := callTool(t, set, "read_file", map[string]any{"path": "p"})
+			var row batchReadRow
+			if err := json.Unmarshal([]byte(out.Content), &row); err != nil || !out.OK || !row.Truncated || row.Bytes != int64(len(text)) || row.Rev != editing.RevOf([]byte(text)) || row.Content != prefix {
+				t.Fatalf("cut %d bytes into %q: got %d bytes, want %d, err=%v", n, suffix, len(row.Content), len(prefix), err)
+			}
+		}
+	}
+}
+
+func TestReadFileBatchFitsEncodedPrefix(t *testing.T) {
+	for _, tc := range []struct{ name, text string }{
+		{"exact", strings.Repeat("p", maxReadBytes)},
+		{"large", strings.Repeat("p", 3*maxReadBytes)},
+		{"escaped", strings.Repeat("\n\"\\\r\b\f\t<&>\x01\u2028\u2029", 6144)},
+		{"multibyte", strings.Repeat("界𐐀é", 16000)},
+		{"malformed", strings.Repeat("\xff", 32<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			set := newEditingSet(t, root)
+			writeTestFile(t, root, "p", tc.text)
+			out := callTool(t, set, "read_file", map[string]any{"files": []any{map[string]any{"path": "p"}}})
+			var body struct{ Results []batchReadRow }
+			if err := json.Unmarshal([]byte(out.Content), &body); err != nil || !out.OK || len(body.Results) != 1 || !utf8.ValidString(out.Content) || len(out.Content) > maxReadBytes {
+				t.Fatalf("want a whole successful batch, ok=%t, bytes=%d, err=%v", out.OK, len(out.Content), err)
+			}
+			row := body.Results[0]
+			if !row.OK || row.Index != 0 || row.Path != "p" || row.Anchors || !row.Truncated || row.Bytes != int64(len(tc.text)) || row.Rev != editing.RevOf([]byte(tc.text)) {
+				t.Fatal("truncated plain read lost metadata or used a partial revision")
+			}
+			snap, err := set.edit.SnapshotFor(set.actor(), filepath.Join(root, "p"), row.Rev)
+			if err != nil || snap.SeenLine(1) {
+				t.Fatalf("expected plain revision without edit anchors: %v", err)
+			}
+			if tc.name == "malformed" {
+				if row.Content != strings.Repeat("\ufffd", len(row.Content)/3) || len(out.Content) <= maxReadBytes-6 {
+					t.Fatal("malformed bytes lost their JSON replacement or were undercharged")
+				}
+				return
+			}
+			if row.Content == "" || !strings.HasPrefix(tc.text, row.Content) || len(row.Content) >= len(tc.text) {
+				t.Fatal("not a nonempty UTF-8 prefix of the source")
+			}
+			_, width := utf8.DecodeRuneInString(tc.text[len(row.Content):])
+			next := tc.text[len(row.Content) : len(row.Content)+width]
+			if len(out.Content)+len(textJSON(next))-2 <= maxReadBytes {
+				t.Fatalf("next rune %q still fits: used %d bytes", next, len(out.Content))
+			}
+		})
+	}
+}
+
+func TestReadFileBatchOverEditLimitReadsOnlyPlainPrefix(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	text := strings.Repeat("x", editing.MaxFileBytes+1)
+	writeTestFile(t, root, "large", text)
+	writeTestFile(t, root, "tail", "visible\n"+strings.Repeat("y", editing.MaxFileBytes-maxReadBytes-len("visible\n")))
+	rows := readBatchRows(t, set, map[string]any{"path": "large", "anchors": true}, map[string]any{"path": "large"}, map[string]any{"path": "tail", "end_line": 1})
+	if !strings.Contains(rows[0].Error, "4 MiB") || !rows[1].OK || rows[1].Rev != "" || !rows[1].Truncated || rows[1].Bytes != int64(len(text)) || len(rows[1].Content) < maxReadBytes-1024 || !strings.HasPrefix(text, rows[1].Content) {
+		t.Fatalf("oversized file: anchor error=%q plain error=%q bytes=%d", rows[0].Error, rows[1].Error, len(rows[1].Content))
+	}
+	if !rows[2].OK || !strings.Contains(rows[2].Content, "|visible\n") || set.edit.LatestRev(set.actor(), filepath.Join(root, "large")) != "" {
+		t.Fatalf("unread bytes charged or partial revision registered: %s", rows[2].Error)
+	}
+}
+
+func TestReadFileBatchAnchorPageOnlyRegistersShownRows(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "p", strings.Repeat("row\n", maxAnchorRows)+"unseen\n")
+	row := readBatchRows(t, set, map[string]any{"path": "p", "anchors": true})[0]
+	if !row.OK || !row.Truncated || !strings.Contains(row.Content, "continue with start_line=") || strings.Contains(row.Content, "unseen") {
+		t.Fatalf("missing or unbounded anchor page: %s", row.Error)
+	}
+	snap, err := set.edit.SnapshotFor(set.actor(), filepath.Join(root, "p"), row.Rev)
+	if err != nil || !snap.SeenLine(maxAnchorRows) || snap.SeenLine(maxAnchorRows+1) {
+		t.Fatalf("registered lines differ from returned page: %v", err)
+	}
+}
+
+func TestReadFileBatchOrderedRangesAndStaleRead(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "p", "plain <&>\n")
+	writeTestFile(t, root, "r", "one\r\ntwo\r\nthree\r\n")
+	rows := readBatchRows(t, set,
+		map[string]any{"path": "r", "start_line": float64(3)},
+		map[string]any{"path": "missing"},
+		map[string]any{"path": "p", "anchors": false},
+		map[string]any{"path": "r", "end_line": 1},
+		map[string]any{"path": "r", "start_line": 4},
+	)
+	if !rows[0].OK || !rows[0].Anchors || rows[0].Path != "r" || !strings.Contains(rows[0].Content, "|three\n") || strings.Contains(rows[0].Content, "|two") || !strings.Contains(rows[0].Content, "eol=crlf") || rows[0].Rev == "" {
+		t.Fatalf("last range: %+v", rows[0])
+	}
+	if rows[1].OK || !rows[2].OK || rows[2].Path != "p" || rows[2].Content != "plain <&>\n" || rows[2].Bytes != 10 || rows[2].Truncated || rows[2].Anchors || rows[2].Rev == "" {
+		t.Fatalf("missing/plain: %+v", rows[1:3])
+	}
+	if !rows[3].OK || rows[3].Rev != rows[0].Rev || !strings.Contains(rows[3].Content, "|one\n") || strings.Contains(rows[3].Content, "|two") || !strings.Contains(rows[4].Error, "past the end") {
+		t.Fatalf("first range/EOF: %+v", rows[3:])
+	}
+	snap, err := set.edit.SnapshotFor(set.actor(), filepath.Join(root, "r"), rows[0].Rev)
+	if err != nil || !snap.SeenLine(1) || snap.SeenLine(2) || !snap.SeenLine(3) {
+		t.Fatalf("only the two returned ranges must be editable: %v", err)
+	}
+	writeTestFile(t, root, "p", "newer")
+	out := callTool(t, set, "write_file", map[string]any{"path": "p", "content": "replacement"})
+	if out.OK || !strings.Contains(out.Content, editing.CodeConflict) || readTestFile(t, root, "p") != "newer" {
+		t.Fatalf("stale write not fenced: %+v", out)
+	}
+}
+
+func TestReadFileBatchRefusesMalformedBeforeOpening(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "p", "plain")
+	good := map[string]any{"path": "p"}
+	bad := []map[string]any{
+		{}, {"files": nil}, {"files": "p"}, {"files": []any{}}, {"files": []any{good, good, good, good, good, good, good, good, good}},
+		{"files": []any{good}, "path": "p"}, {"files": []any{good}, "anchors": false}, {"files": []any{good}, "tool": "write_file"},
+	}
+	for _, entry := range []any{nil, "p", map[string]any{}, map[string]any{"path": " "}, map[string]any{"path": 1},
+		map[string]any{"path": "p", "files": []any{good}}, map[string]any{"path": "p", "tool": "write_file"},
+		map[string]any{"path": "p", "start_line": 0}, map[string]any{"path": "p", "end_line": 1.5},
+		map[string]any{"path": "p", "anchors": "true"}, map[string]any{"path": "p", "anchors": false, "end_line": 1},
+	} {
+		bad = append(bad, map[string]any{"files": []any{good, entry}})
+	}
+	testHookBeforeOpen = func(path string) { t.Fatalf("invalid batch opened %q", path) }
+	t.Cleanup(func() { testHookBeforeOpen = nil })
+	for _, args := range bad {
+		if out, err := set.Execute(t.Context(), "read_file", args, nil); err == nil || out.OK {
+			t.Errorf("accepted malformed read: %v", args)
+		}
+	}
+}
+
+func TestReadFileBatchProtectedAndEscapingPaths(t *testing.T) {
+	f := newGuardFixture(t)
+	outside := filepath.Join(f.outsideEx, "lumencortex.db")
+	if err := os.Link(outside, filepath.Join(f.ws, "hard")); err != nil {
+		t.Skip(err)
+	}
+	files := []any{map[string]any{"path": ".lumencortex/lumencortex.db"}, map[string]any{"path": outside}, map[string]any{"path": "hard", "anchors": true}, map[string]any{"path": "../escape"}, map[string]any{"path": "."}}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(outside, filepath.Join(f.ws, "sym")); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, map[string]any{"path": "sym"})
+	}
+	for _, row := range readBatchRows(t, f.set, files...) {
+		if row.OK || row.Content != "" || row.Rev != "" || strings.Contains(row.Error, filepath.Dir(f.ws)) || strings.Contains(row.Error, stateContent) {
+			t.Errorf("unsafe result: %+v", row)
+		}
+	}
+}
+
+func TestReadFileBatchOutputLimitDoesNotRegisterSkippedRows(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "p", strings.Repeat("p", maxReadBytes/2))
+	writeTestFile(t, root, "escaped", strings.Repeat("\x01", maxReadBytes/8))
+	writeTestFile(t, root, "long", strings.Repeat("a", maxReadBytes))
+	writeTestFile(t, root, "small", "tiny")
+	rows := readBatchRows(t, set, map[string]any{"path": "p"}, map[string]any{"path": "escaped", "anchors": true}, map[string]any{"path": "long"}, map[string]any{"path": "small"})
+	if !rows[0].OK || len(rows[0].Content) != maxReadBytes/2 || !rows[3].OK || rows[3].Content != "tiny" {
+		t.Fatal("valid reads were discarded")
+	}
+	if !strings.Contains(rows[1].Error, "limit") || rows[1].Content != "" || set.edit.LatestRev(set.actor(), filepath.Join(root, "escaped")) != "" {
+		t.Fatal("an oversized anchored row was split or recorded")
+	}
+	if !rows[2].OK || !rows[2].Truncated || len(rows[2].Content) < maxReadBytes/2-1024 || rows[2].Content != strings.Repeat("a", len(rows[2].Content)) || rows[2].Rev != editing.RevOf([]byte(strings.Repeat("a", maxReadBytes))) || set.edit.LatestRev(set.actor(), filepath.Join(root, "long")) != rows[2].Rev {
+		t.Fatal("plain prefix was discarded or registered at the wrong revision")
+	}
+}
+
+func TestReadFileBatchRespectsWorkerContentLimit(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	for _, path := range []string{"first", "second"} {
+		writeTestFile(t, root, path, strings.Repeat("a", 40<<10))
+	}
+	args := map[string]any{"files": []any{map[string]any{"path": "first"}, map[string]any{"path": "second"}}}
+	res, err := set.Execute(evalapi.WithCallDepth(t.Context(), 1), "read_file", args, nil)
+	var body struct{ Results []batchReadRow }
+	if err != nil || !res.OK || len(res.Content) != evalapi.MaxToolContent || json.Unmarshal([]byte(res.Content), &body) != nil || len(body.Results) != 2 {
+		t.Fatalf("worker would get a cut batch: ok=%t bytes=%d err=%v", res.OK, len(res.Content), err)
+	}
+	first, second := body.Results[0], body.Results[1]
+	if !first.OK || first.Truncated || first.Content != strings.Repeat("a", 40<<10) || !second.OK || !second.Truncated || len(second.Content) < 23<<10 || !strings.HasPrefix(first.Content, second.Content) || second.Rev != editing.RevOf([]byte(first.Content)) || set.edit.LatestRev(set.actor(), filepath.Join(root, "second")) != second.Rev {
+		t.Fatal("worker lost the first read or a usable prefix of the second")
+	}
+}
+
+func TestReadFileWorkerFlatNeverSplitsJSONOrAnchor(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	ctx := evalapi.WithCallDepth(t.Context(), 1)
+	text := strings.Repeat("\"界", 20<<10)
+	writeTestFile(t, root, "p", text)
+	out, err := set.Execute(ctx, "read_file", map[string]any{"path": "p", "anchors": true}, nil)
+	if err == nil || out.OK || set.edit.LatestRev(set.actor(), filepath.Join(root, "p")) != "" {
+		t.Fatal("worker received or registered an oversized anchor")
+	}
+	out, err = set.Execute(ctx, "read_file", map[string]any{"path": "p"}, nil)
+	var row batchReadRow
+	if err != nil || !out.OK || len(out.Content) > evalapi.MaxToolContent || len(out.Content) <= evalapi.MaxToolContent-3 || json.Unmarshal([]byte(out.Content), &row) != nil || row.Anchors || !row.Truncated || !strings.HasPrefix(text, row.Content) || row.Rev != editing.RevOf([]byte(text)) {
+		t.Fatalf("worker plain read: ok=%t, bytes=%d, err=%v", out.OK, len(out.Content), err)
+	}
+}
+
+func TestReadFileBatchLeavesRoomForLaterReads(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	text := strings.Repeat("a", maxReadBytes)
+	writeTestFile(t, root, "large", text)
+	tail := strings.Repeat("t", 6<<10) + "last"
+	writeTestFile(t, root, "tail", tail)
+	files := make([]any, maxBatchReads)
+	for i := range files[:maxBatchReads-1] {
+		files[i] = map[string]any{"path": "large"}
+	}
+	files[maxBatchReads-1] = map[string]any{"path": "tail", "anchors": true}
+	rows := readBatchRows(t, set, files...)
+	for i, row := range rows[:maxBatchReads-1] {
+		if !row.OK || !row.Truncated || len(row.Content) < 1024 || !strings.HasPrefix(text, row.Content) {
+			t.Fatalf("read %d lost a usable prefix: %q (%d bytes)", i, row.Error, len(row.Content))
+		}
+	}
+	last := rows[maxBatchReads-1]
+	if !last.OK || !last.Anchors || !strings.HasSuffix(last.Content, "|"+tail+"\n") {
+		t.Fatal("small trailing anchored read starved")
+	}
+}
+
+func TestReadFileBatchInputAndItemLimits(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	writeTestFile(t, root, "large", "one\n"+strings.Repeat("a", editing.MaxFileBytes-4))
+	writeTestFile(t, root, "small", "two")
+	files := []any{map[string]any{"path": "large", "end_line": 1}}
+	for range 7 {
+		files = append(files, map[string]any{"path": "small"})
+	}
+	rows := readBatchRows(t, set, files...)
+	if !rows[0].OK || !strings.Contains(rows[0].Content, "|one\n") {
+		t.Fatalf("boundary read: %v", rows[0].Error)
+	}
+	for _, row := range rows[1:] {
+		if !strings.Contains(row.Error, "limit") {
+			t.Errorf("unexpected read after source budget exhausted: %+v", row)
+		}
+	}
+	if set.edit.LatestRev(set.actor(), filepath.Join(root, "small")) != "" {
+		t.Fatal("skipped item was registered")
+	}
+}
+
+func TestReadFileBatchCancellationDiscardsPendingSnapshots(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	for _, name := range []string{"a", "b", "c"} {
+		writeTestFile(t, root, name, name)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	testHookBeforeOpen = func(path string) {
+		switch filepath.Base(path) {
+		case "b":
+			cancel()
+		case "c":
+			t.Fatal("read continued after cancellation")
+		}
+	}
+	t.Cleanup(func() { testHookBeforeOpen = nil })
+	out, err := set.Execute(ctx, "read_file", map[string]any{"files": []any{map[string]any{"path": "a", "anchors": true}, map[string]any{"path": "b"}, map[string]any{"path": "c"}}}, nil)
+	if !errors.Is(err, context.Canceled) || out.OK || out.Content != "" {
+		t.Fatalf("canceled read: %+v %v", out, err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if set.edit.LatestRev(set.actor(), filepath.Join(root, name)) != "" {
+			t.Errorf("canceled read registered %s", name)
+		}
+	}
+}

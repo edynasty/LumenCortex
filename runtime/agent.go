@@ -14,10 +14,8 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/agent"
-	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
@@ -537,15 +535,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
-	toolPolicy, err := e.ToolPolicy(ctx)
+	opts.ToolDenylist, err = e.toolDenylist(ctx, opts.ToolDenylist)
 	if err != nil {
 		return nil, err
-	}
-	if toolPolicy.LegacyChanged {
-		return nil, ErrToolPolicySourceChanged
-	}
-	if len(toolPolicy.DisabledToolIDs) > 0 {
-		opts.ToolDenylist = sortedUnion(opts.ToolDenylist, toolPolicy.DisabledToolIDs)
 	}
 	plan, err := resolveModelPlan(cfg, startRequest{
 		model: opts.ModelRef, storedModel: config.ModelRef(row.ModelRef), effort: opts.Effort,
@@ -610,14 +602,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
-	runner := e.shell
-	if agentWorkspace != e.workspace {
-		runner = shell.New(agentWorkspace)
-	}
-	// The workspace's manager exists whether or not a server is running. In a trusted workspace the
-	// toolset offers the lsp_* tools when a server can serve the workspace and the first call starts it;
-	// in an untrusted one only a server the host started is used, and none is started (ADR-0013).
-	lspAccess := e.lspForRun(agentWorkspace, plan.trusted)
 	mcpRegistry := e.mcpRegistry
 	if opts.disableMCP {
 		mcpRegistry = nil
@@ -641,13 +625,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		agentInstructions: plan.instructions,
 		skills:            e.skillRegistry,
 	})
-	// A wake-up starts a later run on this session with this run's policy and host tool filters. A
-	// child run (a subagent or an execution task) has a lifecycle of its own that its parent owns, so it
-	// gets no wake-up tools: the thread does.
-	var wakeupBinding toolset.WakeupController
-	if opts.parentSessionID == "" {
-		wakeupBinding = e.wakeupsFor(sessionID, policy, opts.ToolAllowlist, opts.ToolDenylist)
-	}
 	// A server whose tool list was never discovered cannot be offered, so a run that may use MCP
 	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A
 	// server whose catalog is already recorded costs nothing: this is a no-op in the steady state
@@ -656,70 +633,13 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
 	execution := cfg.Effective().Execution
-	shellTimeout, shellMaxTimeout := shellSettings(cfg)
-	// read_knowledge is offered once the project enabled cognition, to every run but the maintainer's.
-	var knowledgeAccess toolset.KnowledgeReader
-	var cognitiveTools toolset.CognitiveAccess
-	if cognitionOn && !maintenance {
-		knowledgeAccess = knowledgeReader{engine: e, sessionID: sessionID, runID: runID, workspace: agentWorkspace, ev: ev}
-		cognitiveTools = cognitiveAccess{engine: e, sessionID: sessionID, runID: runID}
-	}
-	var currentMCP func() *mcp.Registry
-	if mcpRegistry != nil {
-		currentMCP = func() *mcp.Registry { return e.mcpRegistry }
-	}
-	tools, err := toolset.New(toolset.Options{
-		Workspace:  agentWorkspace,
-		Policy:     policy,
-		Shell:      runner,
-		LSP:        lspAccess,
-		MCP:        mcpRegistry,
-		CurrentMCP: currentMCP,
-		Subagents:  opts.subagents,
-		// Children get no spawn tool, so the list matters only to a thread's run.
-		SubagentAgents:  plan.spawnAgents,
-		Threads:         threadReader{engine: e, sessionID: sessionID, workspace: agentWorkspace},
-		Knowledge:       knowledgeAccess,
-		Cognitive:       cognitiveTools,
-		Skills:          newSkillReader(prompt.Skills.Eligible),
-		Notebook:        newNotebookAccess(e, sessionID, runID),
-		Protected:       e.protected,
-		ShellTimeout:    shellTimeout,
-		ShellMaxTimeout: shellMaxTimeout,
-		JobOutputBytes:  execution.JobOutputBytes,
-		// The run's background job queue: its session, its run id and the workspace its commands run in.
-		// The completion gate and the run's end use the same binding through the Engine (ADR-0019 §3).
-		Jobs:    e.runJobs(sessionID, runID, agentWorkspace),
-		Outputs: e.runOutputs(sessionID),
-		Wakeups: wakeupBinding,
-		// A tool's own log lines name the session and the run they belong to.
-		Logger: e.log.With("session_id", sessionID, "run_id", runID),
-		// A server with a session binding receives this id, so an action is attributed to the run that
-		// drove it and the server-side session can be closed with the run.
-		SessionID: sessionID,
-		// The one editing engine of the workspace: a session's read snapshots and the collaboration
-		// layer's write leases outlive this run.
-		Editing: e.editing,
-		// Edit outcomes are runtime events: edit.committed and edit.conflict carry the path and the
-		// revisions, so Desktop's diff view and the durable history see every change.
-		Events: func(kind, sid string, payload map[string]any) { e.events.publish(kind, sid, payload) },
+	tools, err := e.assembleTools(ctx, toolPlan{
+		cfg: cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,
+		policy: policy, trusted: plan.trusted, cognition: &cognitionOn, maintenance: maintenance,
+		subagents: opts.subagents, tasks: opts.tasks != nil, spawnAgents: plan.spawnAgents,
+		allow: opts.ToolAllowlist, deny: opts.ToolDenylist, skills: newSkillReader(prompt.Skills.Eligible),
+		eval: opts.EvalEnabled, registry: mcpRegistry, ev: ev,
 	})
-	if err != nil {
-		return nil, err
-	}
-	if opts.parentSessionID == "" {
-		tools.BindTaskInspector(threadReader{engine: e, sessionID: sessionID}.inspectTask)
-	}
-	// The execution runtimes' tools are bound only when the host enabled them for this run. Their
-	// controller is the run's own; a cell's tool callback comes from the loop's context, never from
-	// model input (internal/toolset/eval.go, runtime/eval.go).
-	if err := e.executionTools(ctx, sessionID, opts, tools, runID); err != nil {
-		return nil, err
-	}
-	if err := e.debugTools(ctx, sessionID, runID, policy, plan.trusted, tools); err != nil {
-		return nil, err
-	}
-	workerRoot, err := e.bindWorkerMessages(ctx, sessionID, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -854,7 +774,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		Delegation:              delegation,
 		TaskAgents:              plan.taskAgents,
 		RunID:                   runID,
-		WorkerRoot:              workerRoot,
+		WorkerRoot:              cmp.Or(opts.parentSessionID, sessionID),
 		Withheld:                withheld,
 		DeadlineReserve:         time.Duration(opts.DeadlineReserveSeconds) * time.Second,
 	}
@@ -953,7 +873,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if opts.resumeToolCeiling != nil {
 		// Compare the verified ceiling against the registry actually bound to
 		// this Run. A workflow's per-step filter is not a revocation of a tool.
-		specs := agent.StepSpecs(tools, agent.StepToolsInput{Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist})
+		specs := agent.StepSpecs(tools, agent.StepToolsInput{
+			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: interactive,
+			Delegation: delegation, Tasks: opts.tasks != nil, TaskAgents: plan.taskAgents,
+			Claims: verificationWanted || reviewEnabled,
+		})
 		start.DescribeRecoveryTools(opts.resumeToolCeiling, specs)
 	}
 	retryLimit := loopOpts.Recovery.MaxRetries

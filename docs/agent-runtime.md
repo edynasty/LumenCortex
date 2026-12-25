@@ -128,20 +128,34 @@ evidence is not re-delivered. An unverified completed child retains a parent tas
 
 ## Built-in coding tools
 
+The runtime binds host capabilities at admission. A fresh standalone CLI session does not advertise
+`recall` without another eligible source, wake-ups without an agent scheduler, or a worker inbox without
+workers or a supervisor. `reference_suggest` is interactive only. New history can enable `recall` on a
+later run, not midway through a request chain. Access checks and withdrawal fences still apply on use.
+Calls in one answer keep their declared order, including workflow transitions and execution records.
+
 Core workspace tools:
 
-- `read_file`
-- `read_files` — batch-read up to 32 already-known paths in one tool call to avoid one reasoning round per file
+- `read_file` — pass `path` with optional `anchors`, `start_line`, `end_line`, or pass **only** `files` with 1–8 such objects. A before-tool guard that inspects individual paths disables the batch form. `results` has one ordered row per file, with zero-based `index`, `ok` and the file view or an error. A malformed request fails before opening any file. A batch reads up to 4 MiB of source and returns at most 128 KiB of encoded JSON (64 KiB in an Eval callback). Ordinary previews end between UTF-8 characters and report `truncated`; files above the edit limit have no `rev`. An anchored page that cannot fit is not returned or registered: request a narrower line range. A single plain call retains the 128 KiB text limit.
 - `list_dir`
-- `search_text`
-- `code_search` — persistent SQLite FTS5 + symbol index
+- `search_text` — case-sensitive literal `query` by default. Optional `regex: true` selects Go regular expressions (use `foo|bar` for alternatives), `ignore_case: true` folds case, `path` narrows the root, `glob` filters files, and `context` (0–5) adds `before` and `after` lines. Each matching line counts once, with a 1-based line and first matching byte column. For example: `{"query":"func\\s+\\w+","regex":true,"glob":"src/**/*.go","context":1}`.
+- `find_files` — `pattern` is a basename or slash-separated glob, relative to the workspace or selected directory. Both tools understand `**` for zero or more directories and alternatives such as `**/*.{ts,tsx}`. File discovery includes dotfiles and ignored names; text search skips hidden and binary files and reads local `.gitignore`, `.ignore` and `.rgignore` rules, not global Git configuration.
+- `edit_lines` and `edit_go` — anchored edits and structural Go edits respectively. A run that creates its first Go file can use `edit_go` without restarting.
 - `write_file`
 - `replace_in_file`
 - `apply_patch` — validates an exact multi-hunk / multi-file create-update-delete batch before mutating targets
 - `bash` — runs each command in bash (`/bin/bash -lc`, else bash on PATH; POSIX `sh` when bash is not installed; on Windows Git Bash, else `cmd.exe /C`; the tool description names the program actually used); asynchronous, timeout-bounded (default 120 s, at most `execution.shellMaxTimeoutSeconds`, default 1800 s, or the run's deadline) and cancellable; stdout/stderr stream as live Agent events; POSIX cancellation terminates the command process group. `mode: "background"` submits the command to the durable job queue instead and returns its job id at once; `timeout_sec` bounds a background job's run time. In the result, `stdout` and `stderr` hold `head`, `tail`, `total` and `truncated`; output that was not cut is in `head` once and `tail` is empty. The result repeats `command` only when a lifecycle hook replaced the arguments of the call. Before ADR-0019 it was named `shell`: host lists naming `shell` (allowlists, denylists, workflow `allowedTools` and tool conditions) mean `bash`. `git_status`/`git_diff` are no longer agent tools; the agent runs `git` through `bash`, and the host Git API is unchanged
 - `read_output` — returns bytes a `bash` result left out, by the handle the result names; see below
-- `lumencortex_context`
-- `lumencortex_ingest`
+
+Search uses the same Go implementation with or without ripgrep. Neither tool follows symlinks or enters private
+state, `.git`, `.lumencortex`, `node_modules`, `dist` or `build`. The default `limit` is 200, maximum 1000.
+`truncated` means the answer may be incomplete: narrow the path or glob. Limits include 20,000 entries,
+64 directory levels, 512 KiB of results, 1 MiB per text file and 32 MiB of file content. Regex and case-folded
+search bound expression complexity and work and skip lines over 64 KiB.
+
+With managed jobs, `bash` accepts `yield_sec` (1–300) in foreground mode. A short command returns normally;
+a longer one can continue as the same process under a job ID without restarting its timeout. To submit
+immediately, use `mode: "background"` instead. Commands that may yield are not eligible for exact replay.
 
 When a `bash` stream is longer than its result can show, the result adds `middle` (`handle`, `from`, `to`) to
 the stream, and `read_output` returns that range in pages of at most 32 KiB, optionally from the next literal
@@ -153,7 +167,8 @@ output needs the room. Only the session that ran the command can read it, and on
 Background job tools, registered with `bash` and under the same `exec` permission (ADR-0019 §3):
 
 - `job_status` — state, exit code, duration and the bounded head and tail of a job's output (readable while it runs)
-- `job_wait` — waits for one of the named jobs, or for any active job of the run, bounded by `timeout_sec` and by the time left in the run; it never cancels the job
+- `job_output` — the same bounded view as `job_status`, with its own policy and workflow ID. Reading terminal output records its disposition.
+- `job_wait` — waits for one of the named jobs or any active job of the run. It includes the winner's bounded output only when the step permits `job_status` or `job_output` and no before-tool guard needs a separate read. A timeout never reads output or cancels the job; `outputError` leaves the completion metadata available.
 - `job_cancel` — a queued job never starts; a running one has its process group killed
 - `job_list` — this session's recent jobs
 

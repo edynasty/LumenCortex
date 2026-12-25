@@ -173,8 +173,13 @@ func TestExperienceExecutionEligibilityToolAndActionMatrix(t *testing.T) {
 			t.Errorf("foreground bash %v = (%v, %q), want eligible", args, ok, reason)
 		}
 	}
-	if ok, reason := ExperienceActionReplayEligible("bash", map[string]any{"command": "echo hi", "mode": "background"}); ok || reason != "background_shell_action" {
-		t.Errorf("background bash = (%v, %q), want (false, background_shell_action)", ok, reason)
+	for _, args := range []map[string]any{
+		{"command": "echo hi", "mode": "background"},
+		{"command": "echo hi", "mode": "foreground", "yield_sec": 1},
+	} {
+		if ok, reason := ExperienceActionReplayEligible("bash", args); ok || reason != "background_shell_action" {
+			t.Errorf("potentially asynchronous bash %v = (%v, %q), want (false, background_shell_action)", args, ok, reason)
+		}
 	}
 
 	// MCP permissions: read and write eligible; exec and blank ineligible.

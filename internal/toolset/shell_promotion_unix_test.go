@@ -45,6 +45,86 @@ func TestForegroundWithoutExplicitLimitCanReachHandoff(t *testing.T) {
 	}
 }
 
+func TestShellYieldRejectsInvalidCalls(t *testing.T) {
+	managed, m, ws := promotionSet(t)
+	plain, err := New(Options{Workspace: ws, Policy: PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.shell.Interpreter.Args = []string{"-c"}
+	for _, tc := range []struct {
+		set   *Set
+		mode  string
+		yield any
+	}{
+		{plain, "", float64(1)}, {managed, "background", float64(1)},
+		{managed, "", nil}, {managed, "", "1"}, {managed, "", true},
+		{managed, "", float64(0)}, {managed, "", float64(1.5)}, {managed, "", float64(301)},
+	} {
+		args := map[string]any{"command": "echo ran >> launches", "yield_sec": tc.yield}
+		if tc.mode != "" {
+			args["mode"] = tc.mode
+		}
+		if _, err := tc.set.Execute(t.Context(), "bash", args, nil); err == nil || !strings.Contains(err.Error(), "yield_sec") {
+			t.Errorf("managed=%t mode=%q yield_sec=%#v: %v", tc.set == managed, tc.mode, tc.yield, err)
+		}
+	}
+	long := "echo ran >> launches; #" + strings.Repeat("x", jobs.MaxCommandBytes)
+	if _, err := managed.Execute(t.Context(), "bash", map[string]any{"command": long, "yield_sec": float64(1)}, nil); err == nil || !strings.Contains(err.Error(), "yield_sec") {
+		t.Fatalf("oversized command was not rejected before launch: %v", err)
+	}
+	if rows, err := m.List(t.Context(), session.JobFilter{SessionID: "session_a"}); err != nil || len(rows) != 0 {
+		t.Fatalf("invalid call submitted a job: %+v %v", rows, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "launches")); !os.IsNotExist(err) {
+		t.Fatalf("invalid call ran a command: %v", err)
+	}
+}
+
+func TestShellYieldPromotesOnceWithinOriginalLifetime(t *testing.T) {
+	s, m, ws := promotionSet(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	res, err := s.Execute(ctx, "bash", map[string]any{
+		"command":   `echo $$ >> launches; echo $$ >&2; printf 'begin%70000send' ''; exec sleep 30`,
+		"yield_sec": float64(1), "timeout_sec": float64(2),
+	}, nil)
+	if err != nil || !res.OK || res.Interrupted {
+		t.Fatalf("handoff: %+v %v", res, err)
+	}
+	partial := decode(t, res)
+	id, _ := partial["jobId"].(string)
+	if id == "" || partial["backgrounded"] != true || partial["exitCode"] != nil || partial["durationNanos"].(float64) < float64(time.Second) {
+		t.Fatalf("missing or premature handoff: %+v", partial)
+	}
+	job, err := m.Get(ctx, id)
+	if err != nil || job.Timeout != 2*time.Second || job.State != session.JobRunning {
+		t.Fatalf("promoted job: %+v %v", job, err)
+	}
+	wait, err := s.Execute(WithJobOutput(ctx), "job_wait", map[string]any{"job_ids": []any{id}}, nil)
+	if err != nil || !wait.OK || !wait.MutatesWorkspace {
+		t.Fatalf("wait: %+v %v", wait, err)
+	}
+	out := decode(t, wait)
+	if out["timedOut"] != false || out["finished"] != id || out["state"] != session.JobTimedOut {
+		t.Fatalf("job timeout mistaken for wait timeout: %v", out)
+	}
+	end, err := m.Get(ctx, id)
+	if err != nil || end.FinishedAt.Sub(end.StartedAt) >= 2800*time.Millisecond {
+		t.Fatalf("lifetime restarted on promotion: %+v %v", end, err)
+	}
+	stdout := out["stdout"].(map[string]any)
+	head, tail := stdout["head"].(string), stdout["tail"].(string)
+	if !strings.HasPrefix(head, "begin") || !strings.HasSuffix(tail, "end") || len(head)+len(tail) != 32<<10 || stdout["truncated"] != true || stdout["total"] != float64(70008) || stdout["omitted"] != float64(70008-32<<10) {
+		t.Fatalf("unexpected output: head=%d tail=%d total=%v omitted=%v", len(head), len(tail), stdout["total"], stdout["omitted"])
+	}
+	launches, err := os.ReadFile(filepath.Join(ws, "launches"))
+	pid := partial["stderr"].(map[string]any)["head"].(string)
+	if err != nil || strings.Count(pid, "\n") != 1 || string(launches) != pid || out["stderr"].(map[string]any)["head"] != pid {
+		t.Fatalf("expected one launch of %q; got %q %v", pid, launches, err)
+	}
+}
+
 func TestForegroundPromotesSameProcessAndStreams(t *testing.T) {
 	s, m, ws := promotionSet(t)
 	ctx, cancel := context.WithCancel(protocol.WithToolCallID(context.Background(), "call-live"))
@@ -191,7 +271,12 @@ func TestForegroundOwnedCancelAndAdmissionFailure(t *testing.T) {
 
 func TestForegroundInlineResultDoesNotCreateJob(t *testing.T) {
 	s, m, _ := promotionSet(t)
-	for _, args := range []map[string]any{{"command": "echo inline; exit 7"}, {"command": "echo timed; exec sleep 20", "timeout_sec": float64(1)}} {
+	for _, args := range []map[string]any{
+		{"command": "echo inline; exit 7"},
+		{"command": "echo timed; exec sleep 20", "timeout_sec": float64(1)},
+		{"command": "echo inline; exit 7", "mode": "foreground", "yield_sec": float64(300)},
+		{"command": "echo timed; exec sleep 20", "timeout_sec": float64(1), "yield_sec": float64(1)},
+	} {
 		res, err := s.Execute(context.Background(), "bash", args, nil)
 		if err != nil || res.OK {
 			t.Fatalf("inline %+v %v", res, err)

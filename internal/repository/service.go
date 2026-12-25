@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +28,9 @@ const (
 type Service struct {
 	workspace string
 	// stateDir, when set, is an absolute private directory no inspection may read or hash (see WithInspectionStateDir).
-	stateDir string
+	stateDir       string
+	searchExcluded []os.FileInfo
+	searchBytes    int
 }
 
 // WithInspectionStateDir returns a copy of the service that refuses to inspect any path at or under dir, the engine's
@@ -45,10 +46,12 @@ func (s *Service) WithInspectionStateDir(dir string) *Service {
 }
 
 type SearchMatch struct {
-	Path   string `json:"path"`
-	Line   int    `json:"line"`
-	Column int    `json:"column,omitempty"`
-	Text   string `json:"text"`
+	Path   string   `json:"path"`
+	Line   int      `json:"line"`
+	Column int      `json:"column,omitempty"`
+	Text   string   `json:"text"`
+	Before []string `json:"before,omitempty"`
+	After  []string `json:"after,omitempty"`
 }
 
 type SearchResult struct {
@@ -100,92 +103,6 @@ func New(workspace string) (*Service, error) {
 		return nil, errors.New("workspace is not a directory")
 	}
 	return &Service{workspace: abs}, nil
-}
-
-func (s *Service) SearchText(ctx context.Context, query, relative string, limit int) (SearchResult, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return SearchResult{}, errors.New("search query is required")
-	}
-	limit = normalizeLimit(limit)
-	target, err := s.resolve(relative)
-	if err != nil {
-		return SearchResult{}, err
-	}
-	if rg, err := exec.LookPath("rg"); err == nil {
-		args := []string{"--line-number", "--column", "--no-heading", "--color", "never", "--fixed-strings", "--", query, target}
-		raw, truncated, runErr := runBounded(ctx, s.workspace, MaxSearchBytes, rg, args...)
-		if runErr != nil {
-			var exitErr *exec.ExitError
-			if !(errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1) {
-				return SearchResult{}, runErr
-			}
-		}
-		matches := parseRG(raw, s.workspace, limit)
-		return SearchResult{Matches: matches, Truncated: truncated || len(matches) >= limit, Engine: "rg"}, nil
-	}
-	return s.searchFallback(ctx, query, target, limit)
-}
-
-func (s *Service) FindFiles(ctx context.Context, pattern, relative string, limit int) (FileResult, error) {
-	limit = normalizeLimit(limit)
-	root, err := s.resolve(relative)
-	if err != nil {
-		return FileResult{}, err
-	}
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "" {
-		pattern = "*"
-	}
-	out := make([]string, 0, limit)
-	visited := 0
-	truncated := false
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != root && (entry.Name() == ".git" || entry.Name() == "node_modules" || entry.Name() == "dist" || entry.Name() == "build") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		visited++
-		if visited > MaxWalkFiles {
-			truncated = true
-			return io.EOF
-		}
-		rel, err := filepath.Rel(s.workspace, path)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
-		matched, matchErr := filepath.Match(pattern, entry.Name())
-		if matchErr != nil {
-			return matchErr
-		}
-		if !matched && strings.Contains(pattern, "/") {
-			matched, matchErr = filepath.Match(pattern, rel)
-			if matchErr != nil {
-				return matchErr
-			}
-		}
-		if matched {
-			out = append(out, rel)
-			if len(out) >= limit {
-				truncated = true
-				return io.EOF
-			}
-		}
-		return nil
-	})
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	return FileResult{Paths: out, Truncated: truncated}, err
 }
 
 func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
@@ -471,83 +388,6 @@ func normalizeLimit(limit int) int {
 		return MaxSearchResults
 	}
 	return limit
-}
-
-func parseRG(raw []byte, workspace string, limit int) []SearchMatch {
-	lines := strings.Split(string(raw), "\n")
-	out := make([]SearchMatch, 0, min(limit, len(lines)))
-	for _, line := range lines {
-		if line == "" || len(out) >= limit {
-			break
-		}
-		parts := strings.SplitN(line, ":", 4)
-		if len(parts) != 4 {
-			continue
-		}
-		lineNo, err1 := strconv.Atoi(parts[1])
-		column, err2 := strconv.Atoi(parts[2])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		path := parts[0]
-		if filepath.IsAbs(path) {
-			if rel, err := filepath.Rel(workspace, path); err == nil {
-				path = rel
-			}
-		}
-		out = append(out, SearchMatch{Path: filepath.ToSlash(path), Line: lineNo, Column: column, Text: parts[3]})
-	}
-	return out
-}
-
-func (s *Service) searchFallback(ctx context.Context, query, root string, limit int) (SearchResult, error) {
-	out := make([]SearchMatch, 0, limit)
-	truncated := false
-	visited := 0
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != root && (entry.Name() == ".git" || entry.Name() == "node_modules" || entry.Name() == "dist" || entry.Name() == "build") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		visited++
-		if visited > MaxWalkFiles {
-			truncated = true
-			return io.EOF
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() > MaxFallbackFileBytes {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil || bytes.IndexByte(data, 0) >= 0 {
-			return nil
-		}
-		for i, line := range strings.Split(string(data), "\n") {
-			column := strings.Index(line, query)
-			if column < 0 {
-				continue
-			}
-			rel, _ := filepath.Rel(s.workspace, path)
-			out = append(out, SearchMatch{Path: filepath.ToSlash(rel), Line: i + 1, Column: column + 1, Text: line})
-			if len(out) >= limit {
-				truncated = true
-				return io.EOF
-			}
-		}
-		return nil
-	})
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	return SearchResult{Matches: out, Truncated: truncated, Engine: "go"}, err
 }
 
 type cappedWriter struct {

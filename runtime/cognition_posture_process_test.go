@@ -308,7 +308,7 @@ func TestCognitionPostureIndependentProcessesBothOrders(t *testing.T) {
 					t.Fatalf("missing catalogs for held run: %+v", result)
 				}
 				for _, names := range result.Tools {
-					assertPostureTools(t, names, false)
+					assertPostureTools(t, names, false, false)
 				}
 				if !strings.Contains(result.Denied, "not allowed") {
 					t.Fatalf("held run's read_knowledge call was not refused by the working set: %q", result.Denied)
@@ -330,7 +330,7 @@ func TestCognitionPostureIndependentProcessesBothOrders(t *testing.T) {
 					if result.Error != "" || result.Calls != 1 || len(result.Tools) != 1 || result.SessionStatusTo != "completed" || postureDirty(t, engine) != 1 {
 						t.Fatalf("inherited activation did not apply to new Run: %+v", result)
 					}
-					assertPostureTools(t, result.Tools[0], true)
+					assertPostureTools(t, result.Tools[0], true, false)
 					return
 				}
 				if !result.Conflict {

@@ -31,10 +31,8 @@ const postureEnableWithin = 20 * time.Second
 var postureOrdinaryTools = []string{
 	"apply_patch", "bash", "edit_go", "edit_lines", "find_files", "job_cancel", "job_list",
 	"job_output", "job_status", "job_wait", "list_dir", "note_remove", "note_write",
-	"notebook_list", "notebook_read", "notebook_update", "read_file", "read_output", "read_thread", "recall",
-	"reference_suggest", "replace_in_file", "search_text", "task_inspect", "wakeup_cancel",
-	"wakeup_schedule", "work_unit_create", "work_unit_list", "work_unit_update", "worker_inbox",
-	"worker_send_message", "write_file",
+	"notebook_list", "notebook_read", "notebook_update", "read_file", "read_output", "read_thread",
+	"replace_in_file", "search_text", "work_unit_create", "work_unit_list", "work_unit_update", "write_file",
 }
 
 // postureCognitiveTools are the six tools a durably enabled project adds to a full-policy run.
@@ -82,25 +80,28 @@ func (p *postureProvider) calls() int {
 	return len(p.requests)
 }
 
-func assertPostureTools(t *testing.T, names []string, cognitive bool) {
+func assertPostureTools(t *testing.T, names []string, cognitive, history bool) {
 	t.Helper()
-	want := postureOrdinaryTools
-	if cognitive {
-		want = slices.Concat(want, postureCognitiveTools)
-		slices.Sort(want)
+	want := slices.Clone(postureOrdinaryTools)
+	if history {
+		want = append(want, "recall")
 	}
+	if cognitive {
+		want = append(want, postureCognitiveTools...)
+	}
+	slices.Sort(want)
 	if got := slices.Sorted(slices.Values(names)); !slices.Equal(got, want) {
 		t.Fatalf("cognition=%t: offered %v, want %v", cognitive, got, want)
 	}
 }
 
-func assertPostureCatalog(t *testing.T, p *postureProvider, cognitive bool) {
+func assertPostureCatalog(t *testing.T, p *postureProvider, cognitive, history bool) {
 	t.Helper()
 	if p.calls() == 0 {
 		t.Fatal("no provider request to inspect")
 	}
 	for i := range p.calls() {
-		assertPostureTools(t, toolNames(p.request(t, i)), cognitive)
+		assertPostureTools(t, toolNames(p.request(t, i)), cognitive, history)
 	}
 }
 
@@ -153,7 +154,7 @@ func TestCognitionPostureInheritSnapshotsDurableState(t *testing.T) {
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("off run = %+v, %v", result, err)
 	}
-	assertPostureCatalog(t, offProvider, false)
+	assertPostureCatalog(t, offProvider, false, false)
 	if postureEnabledRow(t, engine) || postureDirty(t, engine) != 0 {
 		t.Fatal("an unenabled project recorded maintenance state or a source")
 	}
@@ -170,7 +171,7 @@ func TestCognitionPostureInheritSnapshotsDurableState(t *testing.T) {
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("enabled run = %+v, %v", result, err)
 	}
-	assertPostureCatalog(t, onProvider, true)
+	assertPostureCatalog(t, onProvider, true, true)
 	if !postureEnabledRow(t, engine) || postureDirty(t, engine) != 1 {
 		t.Fatalf("an enabled run did not queue exactly one terminal source")
 	}
@@ -193,7 +194,7 @@ func TestCognitionPostureExplicitModesRequireDurableState(t *testing.T) {
 	if err != nil || offResult.Status != "completed" {
 		t.Fatalf("explicit disabled before enablement = %+v, %v", offResult, err)
 	}
-	assertPostureCatalog(t, offProvider, false)
+	assertPostureCatalog(t, offProvider, false, false)
 	postureNoCognitionRecords(t, engine)
 
 	// Explicit enabled without durable activation fails closed before anything runs.
@@ -223,7 +224,7 @@ func TestCognitionPostureExplicitModesRequireDurableState(t *testing.T) {
 	if err != nil || enabledResult.Status != "completed" {
 		t.Fatalf("explicit enabled after activation = %+v, %v", enabledResult, err)
 	}
-	assertPostureCatalog(t, enabledProvider, true)
+	assertPostureCatalog(t, enabledProvider, true, true)
 	if postureDirty(t, engine) != 1 {
 		t.Fatal("an explicit enabled terminal run did not queue its source")
 	}
@@ -259,7 +260,7 @@ func TestCognitionPostureExplicitModesRequireDurableState(t *testing.T) {
 // request, so admission and BeginRun are already committed. A second Engine on the same state
 // database then calls EnableCognition, which must complete while A is still in flight (proving the
 // admission transaction never spans external work). A's later requests, tool decisions and terminal
-// write still see the exact frozen off credential: 29 tools, no cognitive tool executes, no source,
+// write still see the exact frozen off credential: no cognitive tool executes, no source,
 // no Experience origin. The run does not pick up the concurrent enable at any later step.
 func TestCognitionPostureAdmitFirstFreezesRunWhileAnotherEngineEnables(t *testing.T) {
 	ctx := context.Background()
@@ -328,7 +329,7 @@ func TestCognitionPostureAdmitFirstFreezesRunWhileAnotherEngineEnables(t *testin
 	}
 
 	// Every request of A, including the ones after the concurrent enable, carries the frozen catalog.
-	assertPostureCatalog(t, provider, false)
+	assertPostureCatalog(t, provider, false, false)
 
 	// The denied cognitive tool call is a visible refusal, not a silently executed cognition path:
 	// its result is the step's working-set denial.
@@ -395,7 +396,7 @@ func TestCognitionPostureResumeCannotExpandAfterEnable(t *testing.T) {
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("resume = %+v, %v", result, err)
 	}
-	assertPostureCatalog(t, provider, false)
+	assertPostureCatalog(t, provider, false, false)
 	report, err := other.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: handle.ID, Policy: "full"})
 	if err != nil || provider.calls() != 1 {
 		t.Fatalf("resume preview err=%v provider calls=%d", err, provider.calls())
@@ -456,7 +457,7 @@ func TestCognitionPostureIndirectReadThreadStaysOrdinary(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	assertPostureCatalog(t, provider, false)
+	assertPostureCatalog(t, provider, false, true)
 
 	view := lastToolResult(provider.request(t, 1), "thread-1")
 	if view == "" {

@@ -172,6 +172,10 @@ var (
 	ErrAuthorityDomain = errors.New("eval: crosses an authority domain")
 )
 
+// MaxToolContent bounds the bytes of one tool result handed to a worker.
+// Structured tools must page before this boundary, not rely on text truncation.
+const MaxToolContent = 64 << 10
+
 // ToolCaller is the host-authorized tool surface for exactly one execution. The
 // manager validates every call against the admitted policy; a worker cannot widen
 // it. It is declared here (not aliased) so this package owns its own contract and

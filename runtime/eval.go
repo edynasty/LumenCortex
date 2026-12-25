@@ -498,19 +498,6 @@ func (a runEval) Interrupt(ctx context.Context, id string, target evalapi.Interr
 func (a runEval) Inspect(ctx context.Context, id string, opts evalapi.InspectOptions) (evalapi.Inspection, error) {
 	return a.engine.EvalInspect(ctx, a.sessionID, id, opts)
 }
-func (e *Engine) executionTools(ctx context.Context, sessionID string, opts AgentOptions, set *toolset.Set, runIDs ...string) error {
-	if !opts.EvalEnabled {
-		return nil
-	}
-	if _, err := e.evalHost(ctx); err != nil {
-		return err
-	}
-	runID := ""
-	if len(runIDs) > 0 {
-		runID = runIDs[0]
-	}
-	return set.BindEval(runEval{engine: e, sessionID: sessionID, parentID: opts.parentSessionID, runID: runID, files: set})
-}
 
 // Track individual host Eval requests separately from the session's agent run lock:
 // one agent may call Eval while running, and distinct language kernels may coexist.

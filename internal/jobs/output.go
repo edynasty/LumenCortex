@@ -235,11 +235,19 @@ func (o *jobOutput) Close() error {
 }
 
 // readStream reads a finished job's output files, bounded by maxBytes per stream.
-func readStream(dir, name string, maxBytes int, total int64, truncated bool) Stream {
+func readStream(dir, name string, maxBytes int, total int64, truncated bool) (Stream, error) {
 	headLimit := maxBytes / 4
 	tailLimit := maxBytes - headLimit
-	head, _ := os.ReadFile(filepath.Join(dir, name+".head"))
-	tail, _ := os.ReadFile(filepath.Join(dir, name+".tail"))
+	// A queued or never-started job may have no files. A nonempty stream
+	// cannot be acknowledged when retention is missing or unreadable.
+	head, err := os.ReadFile(filepath.Join(dir, name+".head"))
+	if err != nil && !(total == 0 && errors.Is(err, os.ErrNotExist)) {
+		return Stream{}, errors.New("retained job output is unavailable")
+	}
+	tail, err := os.ReadFile(filepath.Join(dir, name+".tail"))
+	if err != nil && !(total == 0 && errors.Is(err, os.ErrNotExist)) {
+		return Stream{}, errors.New("retained job output is unavailable")
+	}
 	if len(head) > headLimit {
 		head = head[:headLimit]
 	}
@@ -252,5 +260,5 @@ func readStream(dir, name string, maxBytes int, total int64, truncated bool) Str
 		Total:     total,
 		Truncated: truncated || total > int64(len(head)+len(tail)),
 		Omitted:   max(0, total-int64(len(head)+len(tail))),
-	}
+	}, nil
 }

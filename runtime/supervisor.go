@@ -91,16 +91,44 @@ func NewRunSupervisor(engine *Engine) (*RunSupervisor, error) {
 	if engine == nil {
 		return nil, errors.New("engine is required")
 	}
-	sup := &RunSupervisor{
+	sup := newRunSupervisor(engine)
+	// Agent schedules start their runs here (ADR-0019 §4): without a registered supervisor they stay
+	// due, and registering one retries them.
+	engine.setAgentRunner(sup)
+	return sup, nil
+}
+
+func newRunSupervisor(engine *Engine) *RunSupervisor {
+	return &RunSupervisor{
 		engine:    engine,
 		runs:      map[string]*managedRun{},
 		lastRuns:  map[string]hubRunRecord{},
 		closeDone: make(chan struct{}),
 	}
-	// Agent schedules start their runs here (ADR-0019 §4): without a registered supervisor they stay
-	// due, and registering one retries them.
-	engine.setAgentRunner(sup)
-	return sup, nil
+}
+
+// RunAgentWithSubagents runs one synchronous root with read-only children. It
+// does not register a scheduler, grant isolated execution, or activate unrelated
+// due agent schedules. Spend and budget are per run, not pooled across children.
+func (e *Engine) RunAgentWithSubagents(ctx context.Context, sessionID string, opts AgentOptions) (AgentResult, error) {
+	if opts.Delegation != "" && opts.Delegation != DelegationNone {
+		return AgentResult{}, errors.New("one-shot subagents do not support task delegation")
+	}
+	e.runsMu.Lock()
+	if e.closing {
+		e.runsMu.Unlock()
+		return AgentResult{}, ErrRunSupervisorClosed
+	}
+	e.oneShotRuns.Add(1)
+	e.runsMu.Unlock()
+	defer e.oneShotRuns.Done()
+	s := newRunSupervisor(e)
+	defer s.Close()
+	var capacity runCapacity
+	defer capacity.release()
+	var result AgentResult
+	_, _, err := s.start(ctx, sessionID, opts, &capacity, &result)
+	return result, err
 }
 
 // OwnsEngine requires instance identity; matching workspace paths are not authority.
@@ -129,15 +157,17 @@ func (s *RunSupervisor) Start(
 func (s *RunSupervisor) StartRun(ctx context.Context, sessionID string, opts AgentOptions) (SessionInfo, string, error) {
 	var capacity runCapacity
 	defer capacity.release()
-	return s.start(ctx, sessionID, opts, &capacity)
+	return s.start(ctx, sessionID, opts, &capacity, nil)
 }
 
 func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (SessionInfo, error) {
-	info, _, err := s.start(ctx, sessionID, opts, capacity)
+	info, _, err := s.start(ctx, sessionID, opts, capacity, nil)
 	return info, err
 }
 
-func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity) (info SessionInfo, runID string, err error) {
+// A synchronous caller supplies syncResult. Admission, child ownership and
+// settlement are identical; no event subscription or polling can miss the exit.
+func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity, syncResult *AgentResult) (info SessionInfo, runID string, err error) {
 	callerCtx := ctx
 	if err := callerCtx.Err(); err != nil {
 		return SessionInfo{}, "", err
@@ -347,9 +377,8 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		"runId":     prepared.runID,
 	})
 
-	go func() {
+	execute := func() (runErr error) {
 		receipt := prepared.hostStart
-		var runErr error
 		var settled HostRunSettlement
 		// Cleanup order: the loop has already persisted the terminal status and
 		// published its terminal event; the lock is released before the run leaves
@@ -421,7 +450,10 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				s.engine.publishHubResult(opts.parentSessionID, sessionID)
 			}
 		}()
-		_, runErr = prepared.execute(runCtx)
+		result, runErr := prepared.execute(runCtx)
+		if syncResult != nil {
+			*syncResult = result
+		}
 		s.mu.Lock()
 		run.terminal = true
 		s.mu.Unlock()
@@ -434,8 +466,12 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				scancel()
 			}
 		}
-	}()
-
+		return runErr
+	}
+	if syncResult != nil {
+		return info, prepared.runID, execute()
+	}
+	go execute()
 	return info, prepared.runID, nil
 }
 

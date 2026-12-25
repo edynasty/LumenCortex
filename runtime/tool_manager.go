@@ -1,0 +1,174 @@
+package runtime
+
+import (
+	"cmp"
+	"context"
+	"slices"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/evaluator"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/internal/toolset"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+// toolPlan binds one run's providers. The empty run ID denotes a non-executing
+// preview. A real run supplies the admitted posture; a child reservation supplies
+// its explicit ceiling. Only a preview without either may consult activation.
+type toolPlan struct {
+	cfg                                           *config.Config
+	workspace, sessionID, parentID, runID, policy string
+	trusted, maintenance, eval, tasks             bool
+	cognition                                     *bool
+	allow, deny                                   []string
+	subagents                                     toolset.SubagentController
+	spawnAgents                                   []config.AgentInfo
+	skills                                        toolset.SkillReader
+	registry                                      *mcp.Registry
+	ev                                            *evaluator.Evaluator
+}
+
+// toolDenylist is shared by admission, reservations and the read-only reports.
+func (e *Engine) toolDenylist(ctx context.Context, names []string) ([]string, error) {
+	policy, err := e.ToolPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if policy.LegacyChanged {
+		return nil, ErrToolPolicySourceChanged
+	}
+	names = protocol.CanonicalToolNames(names)
+	if len(policy.DisabledToolIDs) != 0 {
+		names = sortedUnion(names, policy.DisabledToolIDs)
+	}
+	return names, nil
+}
+
+// boundChildTools preserves the reservation's order and never turns an empty
+// intersection into a nil (unrestricted) allowlist.
+func boundChildTools(allow, reserved []string) []string {
+	if allow == nil && reserved != nil {
+		return reserved
+	}
+	out := make([]string, 0, min(len(allow), len(reserved)))
+	for _, name := range reserved {
+		if slices.Contains(allow, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// assembleTools is the sole registration path for runs, reports and child
+// contracts. Registration samples topology once. It never grants read access:
+// the actual controllers still check ownership, policy and fences on every pull.
+func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, error) {
+	child, preview := p.parentID != "", p.runID == ""
+	if preview && p.cognition == nil {
+		on, err := e.store.PreviewCognition(ctx, p.sessionID)
+		if err != nil {
+			return nil, err
+		}
+		p.cognition = &on
+		if p.sessionID != "" {
+			purpose, err := e.store.SessionPurpose(ctx, p.sessionID)
+			if err != nil {
+				return nil, err
+			}
+			p.maintenance = purpose == session.PurposeMaintenance
+		}
+	}
+	if preview {
+		p.runID = "report"
+		if !child && !p.maintenance {
+			p.registry = e.mcpRegistry
+		}
+	}
+	if child || p.maintenance {
+		p.registry, p.subagents = nil, nil
+	}
+	runner := e.shell
+	if p.workspace != e.workspace {
+		runner = shell.New(p.workspace)
+	}
+	history, err := e.store.HasRecallSource(ctx, p.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	threads := threadReader{engine: e, sessionID: p.sessionID, workspace: p.workspace}
+	shellTimeout, shellMax := shellSettings(p.cfg)
+	opts := toolset.Options{
+		Workspace: p.workspace, Policy: p.policy, SessionID: p.sessionID,
+		Shell: runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
+		JobOutputBytes: p.cfg.Effective().Execution.JobOutputBytes,
+		Jobs:           e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
+		LSP: e.lspForRun(p.workspace, p.trusted), MCP: p.registry,
+		Subagents: p.subagents, SubagentAgents: p.spawnAgents,
+		Threads: threads, NoRecall: !history, Skills: p.skills,
+		SingleReadFile: agent.HasToolGuards(e.hookRegistryForRun()),
+		Notebook:       newNotebookAccess(e, p.sessionID, p.runID),
+		Protected:      e.protected, Editing: e.editing,
+		Logger: e.log.With("session_id", p.sessionID, "run_id", p.runID),
+	}
+	if !preview {
+		opts.Events = func(kind, sid string, payload map[string]any) { e.events.publish(kind, sid, payload) }
+	}
+	if p.registry != nil {
+		opts.CurrentMCP = func() *mcp.Registry { return e.mcpRegistry }
+	}
+	if p.cognition != nil && *p.cognition && !p.maintenance {
+		opts.Knowledge = knowledgeReader{engine: e, sessionID: p.sessionID, runID: p.runID, workspace: p.workspace, ev: p.ev}
+		opts.Cognitive = cognitiveAccess{engine: e, sessionID: p.sessionID, runID: p.runID}
+	}
+	// A timer alone cannot start an agent. A standalone CLI has no supervisor.
+	if !child && !p.maintenance && e.schedules != nil && e.agentRunnerRef() != nil {
+		if preview {
+			opts.Wakeups = wakeups{engine: e, sessionID: p.sessionID, policy: p.policy}
+		} else {
+			opts.Wakeups = e.wakeupsFor(p.sessionID, p.policy, p.allow, p.deny)
+		}
+	}
+	set, err := toolset.New(opts)
+	if err != nil {
+		return nil, err
+	}
+	// A direct RunAgent may still own an earlier child's notifications. A
+	// supervised root needs the pull surface before its first spawn, not after.
+	hub := child || p.subagents != nil || p.tasks
+	if !hub && !p.maintenance && p.sessionID != "" {
+		n, err := e.store.CountChildren(ctx, p.sessionID, "")
+		if err != nil {
+			return nil, err
+		}
+		hub = n > 0
+	}
+	if hub && !p.maintenance {
+		if !child {
+			set.BindTaskInspector(threads.inspectTask)
+		}
+		if err := set.BindWorkerMessages(runMessenger{engine: e, life: ctx, root: cmp.Or(p.parentID, p.sessionID), sender: p.sessionID}); err != nil {
+			return nil, err
+		}
+	}
+	if p.eval {
+		if preview {
+			if e.evalOptions == nil {
+				return nil, ErrEvalDisabled
+			}
+		} else if _, err := e.evalHost(ctx); err != nil {
+			return nil, err
+		}
+		if err := set.BindEval(runEval{engine: e, sessionID: p.sessionID, parentID: p.parentID, runID: p.runID, files: set}); err != nil {
+			return nil, err
+		}
+	}
+	if p.sessionID != "" {
+		if err := e.debugTools(ctx, p.sessionID, p.runID, p.policy, p.trusted, set); err != nil {
+			return nil, err
+		}
+	}
+	return set, nil
+}

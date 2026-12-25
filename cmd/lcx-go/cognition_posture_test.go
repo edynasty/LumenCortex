@@ -171,7 +171,7 @@ func TestCLICognitionDisabledResumeAdmissionKeepsExistingSession(t *testing.T) {
 		t.Fatalf("enable cognition: %v", err)
 	}
 
-	runErr := executeAgentRun(ctx, eng, h.ID, lcx.AgentOptions{}, cliCognitionConfig{}, "resume", false)
+	runErr := executeAgentRun(ctx, eng, h.ID, lcx.AgentOptions{}, cliCognitionConfig{}, "resume", false, false)
 	if runErr == nil || !errors.Is(runErr, lcx.ErrCognitionPostureConflict) || !strings.Contains(runErr.Error(), "LCX_COGNITION=0 refused") {
 		t.Fatalf("resume admission err=%v, want ErrCognitionPostureConflict with the LCX_COGNITION=0 refusal", runErr)
 	}

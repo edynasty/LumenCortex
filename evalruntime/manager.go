@@ -1123,7 +1123,7 @@ func (s *session) buildResult(req evalapi.Request, cellID string, outcome execOu
 		result.Stderr = bounded
 		truncated = true
 	}
-	result.Traceback = boundText(result.Traceback, maxToolContent)
+	result.Traceback = boundText(result.Traceback, evalapi.MaxToolContent)
 	result.Error = boundText(result.Error, 8<<10)
 	displays, artifacts, outputErr := s.convertOutputs(cellID, call.executor, outcome.result)
 	result.Displays, result.Artifacts = displays, artifacts

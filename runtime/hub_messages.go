@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 type WorkerMessage = session.WorkerMessage
@@ -59,12 +58,4 @@ func (e *Engine) workerRoot(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	return root, nil
-}
-
-func (e *Engine) bindWorkerMessages(ctx context.Context, id string, set *toolset.Set) (string, error) {
-	root, err := e.workerRoot(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	return root, set.BindWorkerMessages(runMessenger{engine: e, life: ctx, root: root, sender: id})
 }

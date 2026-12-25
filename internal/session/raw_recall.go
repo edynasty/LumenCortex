@@ -7,6 +7,27 @@ import (
 	"strings"
 )
 
+// Admission needs only an existence bit, not another session's text. Keep the
+// exclusion and fence predicates identical to those used by the actual pull.
+const recallExclusion = `
+WITH RECURSIVE excl(id) AS (
+  SELECT ? WHERE ? != ''
+  UNION
+  SELECT r.child_session_id FROM session_relations r JOIN excl e ON r.parent_session_id = e.id
+)`
+
+const recallSources = `
+WHERE NOT EXISTS(SELECT 1 FROM source_fences f WHERE f.scope_kind = 'session' AND f.scope_ref = s.id)
+  AND (CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END) != 'maintenance'
+  AND s.id NOT IN (SELECT id FROM excl)`
+
+// HasRecallSource does not grant access. Recall rechecks authorization at read time.
+func (s *Store) HasRecallSource(ctx context.Context, excludeRoot string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, recallExclusion+` SELECT EXISTS(SELECT 1 FROM sessions s `+recallSources+`)`, excludeRoot, excludeRoot).Scan(&found)
+	return found, err
+}
+
 // AuthorizedContextRows returns the newest limit authorized sessions (excluding fenced sessions,
 // Core maintenance sessions, and excludeRoot along with all of its transitive descendants in
 // session_relations), ordered by updated_at DESC, id DESC. Authorization and exclusion filtering
@@ -19,16 +40,7 @@ func (s *Store) AuthorizedContextRows(ctx context.Context, excludeRoot string, l
 	if limit <= 0 {
 		return nil, nil
 	}
-	const query = `
-WITH RECURSIVE excl(id) AS (
-  SELECT ? WHERE ? != ''
-  UNION
-  SELECT r.child_session_id FROM session_relations r JOIN excl e ON r.parent_session_id = e.id
-)
-` + contextSelect + `
-WHERE NOT EXISTS(SELECT 1 FROM source_fences f WHERE f.scope_kind = 'session' AND f.scope_ref = s.id)
-  AND (CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END) != 'maintenance'
-  AND s.id NOT IN (SELECT id FROM excl)
+	const query = recallExclusion + contextSelect + recallSources + `
 ORDER BY s.updated_at DESC, s.id DESC
 LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, query, excludeRoot, excludeRoot, finalBytes, limit)
@@ -68,17 +80,8 @@ func (s *Store) AuthorizedContextRowsMatching(ctx context.Context, excludeRoot s
 	}
 	args = append(args, finalBytes, limit)
 
-	query := `
-WITH RECURSIVE excl(id) AS (
-  SELECT ? WHERE ? != ''
-  UNION
-  SELECT r.child_session_id FROM session_relations r JOIN excl e ON r.parent_session_id = e.id
-), auth_ids AS (
-  SELECT s.id, s.updated_at
-  FROM sessions s
-  WHERE NOT EXISTS(SELECT 1 FROM source_fences f WHERE f.scope_kind = 'session' AND f.scope_ref = s.id)
-    AND (CASE WHEN json_valid(s.metadata_json) THEN COALESCE(json_extract(s.metadata_json, '$.purpose'), '') ELSE '' END) != 'maintenance'
-    AND s.id NOT IN (SELECT id FROM excl)
+	query := recallExclusion + `, auth_ids AS (
+  SELECT s.id, s.updated_at FROM sessions s ` + recallSources + `
 ), auth_recent AS (
   SELECT id FROM auth_ids ORDER BY updated_at DESC, id DESC LIMIT ?
 ), old AS (

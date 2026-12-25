@@ -98,6 +98,27 @@ func TestBackgroundJobCompletes(t *testing.T) {
 	}
 }
 
+func TestUnreadableJobOutputDoesNotReportPartialSuccess(t *testing.T) {
+	m, _, dir := newManager(t, defaultLimits())
+	job, err := m.Submit(t.Context(), Spec{Command: "echo result; echo diagnostic >&2", Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := m.Wait(t.Context(), []string{job.ID}, 10*time.Second); !ok || err != nil {
+		t.Fatalf("wait: %v %v", ok, err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "jobs", job.ID, "stderr.tail")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := m.Output(t.Context(), job.ID, 8<<10)
+	if err == nil || strings.Contains(err.Error(), dir) || out.Stdout.Head != "" {
+		t.Fatalf("unreadable output: %+v %v", out, err)
+	}
+}
+
 func TestQueueLimitRefusesSubmission(t *testing.T) {
 	limits := defaultLimits()
 	limits.MaxConcurrentJobs = 1

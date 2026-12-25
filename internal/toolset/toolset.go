@@ -43,6 +43,10 @@ type Options struct {
 	SubagentAgents []config.AgentInfo
 	// Threads backs read_thread and recall (ADR-0010 D3); nil offers neither.
 	Threads ThreadReader
+	// NoRecall omits only cross-thread search when admission found no readable history.
+	NoRecall bool
+	// SingleReadFile keeps each path visible to hosts with per-call argument guards.
+	SingleReadFile bool
 	// Knowledge backs read_knowledge (R1b/T5a); nil (cognition not enabled) does not offer it.
 	Knowledge KnowledgeReader
 	Cognitive CognitiveAccess
@@ -118,9 +122,9 @@ type Set struct {
 	tools  map[string]tool
 }
 type tool struct {
-	spec           protocol.ToolSpec
-	execute        func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
-	livePolicyGate bool
+	spec      protocol.ToolSpec
+	execute   func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
+	mcpServer string // nonempty only for tools guarded by the live MCP policy
 }
 
 type patch struct {
@@ -171,7 +175,7 @@ func New(opts Options) (*Set, error) {
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
-	s.foregroundWait = 5 * time.Minute
+	s.foregroundWait = maxShellYieldSeconds * time.Second
 	s.jobOutputBytes = opts.JobOutputBytes
 	if s.jobOutputBytes <= 0 {
 		s.jobOutputBytes = config.DefaultJobOutputBytes
@@ -190,7 +194,7 @@ func New(opts Options) (*Set, error) {
 	}
 	s.cognitive = opts.Cognitive
 	s.registerCognitiveTools()
-	s.registerBuiltins()
+	s.registerBuiltins(opts.NoRecall, opts.SingleReadFile)
 	return s, nil
 }
 
@@ -253,14 +257,6 @@ type CatalogTool struct {
 // name the tools a policy or an allowlist withholds, so the report explains the run rather than only
 // listing what survived the filters.
 func (s *Set) Catalog() []CatalogTool {
-	servers := map[string]string{}
-	if s.mcp != nil {
-		if bindings, err := s.mcp.AgentTools(s.workspace); err == nil {
-			for _, binding := range bindings {
-				servers[binding.Name] = binding.ServerID
-			}
-		}
-	}
 	names := make([]string, 0, len(s.tools))
 	for name := range s.tools {
 		names = append(names, name)
@@ -269,13 +265,9 @@ func (s *Set) Catalog() []CatalogTool {
 	out := make([]CatalogTool, 0, len(names))
 	for _, name := range names {
 		source := "builtin"
-		switch server, ok := servers[name]; {
-		case ok:
+		switch server := s.tools[name].mcpServer; {
+		case server != "":
 			source = "mcp:" + server
-		case strings.HasPrefix(name, "mcp__"):
-			// Registered by an MCP server that has since stopped: its server is no longer named by
-			// the registry, but the tool is still of that kind.
-			source = "mcp"
 		case strings.HasPrefix(name, "lsp_"):
 			source = "lsp"
 		}
@@ -292,7 +284,7 @@ func (s *Set) Execute(ctx context.Context, name string, args map[string]any, onO
 	// MCP tools enforce policy against the live registry permission inside their execution
 	// boundary (CallAgentTool -> AllowTool) so a tool narrowed after registration is not
 	// erroneously rejected by a frozen registration-time spec while still failing closed.
-	if !t.livePolicyGate && !s.policyAllows(t.spec) {
+	if t.mcpServer == "" && !s.policyAllows(t.spec) {
 		return protocol.ToolResult{OK: false, Denied: true, Permission: t.spec.Permission, Content: `{"error":"tool denied by policy"}`}, nil
 	}
 	return t.execute(ctx, args, onOutput)
@@ -322,8 +314,8 @@ func (s *Set) add(spec protocol.ToolSpec, fn func(context.Context, map[string]an
 	s.tools[spec.Name] = tool{spec: spec, execute: fn}
 }
 
-func (s *Set) addLivePolicyGated(spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
-	s.tools[spec.Name] = tool{spec: spec, execute: fn, livePolicyGate: true}
+func (s *Set) addMCP(server string, spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
+	s.tools[spec.Name] = tool{spec: spec, execute: fn, mcpServer: server}
 }
 
 // builtinSpecs is the static tool list every run has, before the policy and allowlist filters. It is
@@ -332,11 +324,18 @@ func (s *Set) addLivePolicyGated(spec protocol.ToolSpec, fn func(context.Context
 // it really runs (ADR-0019 §0) and offers mode "background" only where a job queue exists (ADR-0019 §3).
 // git_status and git_diff were removed (ADR-0019 §0): the agent runs git through bash; the host's Git
 // API (repository.Service) is unchanged.
-func builtinSpecs(interp shell.Interpreter, background bool) []protocol.ToolSpec {
+func builtinSpecs(interp shell.Interpreter, background, batchRead bool) []protocol.ToolSpec {
+	read := "Read a workspace file by path. anchors=true or start_line/end_line returns revision-tagged rows for edits."
+	if batchRead {
+		read += " Or pass files alone: 1-8 path/range objects, ordered results with per-item errors."
+	}
 	return []protocol.ToolSpec{
-		{Name: "search_text", Description: "Locate text matches with file and line numbers; narrow by path and limit.", Permission: "read", Parameters: obj(map[string]any{"query": str(), "path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}}, "query")},
-		{Name: "find_files", Description: "Find workspace paths by glob or name; does not search file contents.", Permission: "read", Parameters: obj(map[string]any{"pattern": str(), "path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}}, "pattern")},
-		{Name: "read_file", Description: "Read a workspace file as bounded JSON. Request anchors or a line range for revision-tagged rows suitable for line edits.", Permission: "read", Parameters: obj(map[string]any{"path": str(), "start_line": map[string]any{"type": "integer", "minimum": 1}, "end_line": map[string]any{"type": "integer", "minimum": 1}, "anchors": map[string]any{"type": "boolean"}}, "path")},
+		{Name: "search_text", Description: "Find literal text or set regex=true for Go RE2 (foo|bar). One match per line with 1-based line and byte column. Filter by path or glob (**/*.{ts,tsx}); context adds before/after lines.", Permission: "read", Parameters: obj(map[string]any{
+			"query": str(), "path": str(), "glob": str(), "regex": map[string]any{"type": "boolean"}, "ignore_case": map[string]any{"type": "boolean"},
+			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": repository.MaxSearchResults}, "context": map[string]any{"type": "integer", "minimum": 0, "maximum": repository.MaxSearchContext},
+		}, "query")},
+		{Name: "find_files", Description: "Find files by basename or path glob (src/**/*.go, **/*.{ts,tsx}); ** spans zero or more directories. Does not search contents.", Permission: "read", Parameters: obj(map[string]any{"pattern": str(), "path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": repository.MaxSearchResults}}, "pattern")},
+		{Name: "read_file", Description: read, Permission: "read", Parameters: readFileParameters(batchRead)},
 		{Name: "list_dir", Description: "List a bounded number of entries in a workspace directory.", Permission: "read", Parameters: obj(map[string]any{"path": str()}, "path")},
 		{Name: "write_file", Description: "Create or replace a UTF-8 file. Refused when the file changed since this session read it; pass base_rev to name the revision.", Permission: "write", MutatesWorkspace: true, Parameters: obj(map[string]any{"path": str(), "content": str(), "base_rev": str()}, "path", "content")},
 		{Name: "replace_in_file", Description: "Replace one unique exact fragment; use base_rev to require a particular read. Reread after conflicts.", Permission: "write", MutatesWorkspace: true, Parameters: obj(map[string]any{"path": str(), "old_text": str(), "new_text": str(), "base_rev": str()}, "path", "old_text", "new_text")},
@@ -373,15 +372,15 @@ func bashSpec(interp shell.Interpreter, background bool) protocol.ToolSpec {
 		// The job queue of this run is available: the same tool can start a command in the background and
 		// return at once with its job id, which job_status, job_wait, job_cancel and job_list act on.
 		bashParams["mode"] = map[string]any{"type": "string", "enum": []string{"foreground", "background"}}
-		description += " mode \"background\" starts it as a durable background job and returns its job id at once: use it for " +
-			"long builds and test runs, then job_wait, job_status or job_cancel it. A run cannot deliver its " +
-			"answer while its background jobs are active. A foreground command still running at 300s continues as the same job and returns its ID and partial output. The total limit is one hour from first execution, including foreground time; shorter deadlines win. Output is retained head and tail only."
+		bashParams["yield_sec"] = map[string]any{"type": "integer", "minimum": 1, "maximum": maxShellYieldSeconds,
+			"description": "Foreground only: return a job ID and partial output if still running after this many seconds (default 300). Same process and timeout; do not restart it."}
+		description += ` mode "background" returns a job ID immediately. For slow commands use yield_sec or background; do independent work, then job_wait by ID if offered. Active jobs block task completion. One hour total from start at most; shorter limits win. Job output keeps head and tail only.`
 	}
 	return protocol.ToolSpec{Name: protocol.ToolBash, Description: description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(bashParams, "command")}
 }
 
 // registerBuiltins binds the static specs to their handlers.
-func (s *Set) registerBuiltins() {
+func (s *Set) registerBuiltins(noRecall, singleRead bool) {
 	handlers := map[string]func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error){
 		"search_text":     s.searchText,
 		"find_files":      s.findFiles,
@@ -392,7 +391,16 @@ func (s *Set) registerBuiltins() {
 		"apply_patch":     s.applyPatch,
 		protocol.ToolBash: s.runShell,
 	}
-	for _, spec := range builtinSpecs(s.shell.Interpreter, s.jobs != nil) {
+	if singleRead {
+		// Execute is also called directly, without a provider schema validator.
+		handlers["read_file"] = func(ctx context.Context, args map[string]any, out func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+			if _, batch := args["files"]; batch {
+				return protocol.ToolResult{}, errors.New("read_file requires one path per call under host hooks")
+			}
+			return s.readFile(ctx, args, out)
+		}
+	}
+	for _, spec := range builtinSpecs(s.shell.Interpreter, s.jobs != nil, !singleRead) {
 		s.add(spec, handlers[spec.Name])
 	}
 	s.registerLSPTools()
@@ -408,7 +416,7 @@ func (s *Set) registerBuiltins() {
 	if s.outputs != nil {
 		s.registerOutputTool()
 	}
-	s.registerThreadTools()
+	s.registerThreadTools(noRecall)
 	s.registerKnowledgeTool()
 	s.registerSkillTools()
 	s.registerWakeupTools()

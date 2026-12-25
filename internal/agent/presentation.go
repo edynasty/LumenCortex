@@ -99,6 +99,9 @@ func presentStepTools(tools []StepTool, profileVariant string, mode ProjectionMo
 	out := make([]protocol.ToolSpec, len(tools))
 	for i, entry := range tools {
 		spec := entry.Spec
+		if entry.registeredPermission != "" {
+			spec.Permission = entry.registeredPermission
+		}
 		switch {
 		case profileVariant == config.ProfileCompact:
 			if isExternalStepTool(entry.Source, spec.Name) {
@@ -130,7 +133,11 @@ func isExternalStepTool(source, name string) bool {
 func compactBuiltinToolDescription(spec protocol.ToolSpec) string {
 	switch spec.Name {
 	case "read_file":
-		return "Read a UTF-8 workspace file; pass anchors=true for rev header and N:hhh|text rows, and start_line/end_line to page."
+		text := "Read a workspace path; anchors=true for rev and N:hhh|text rows, start_line/end_line to page."
+		if props, _ := spec.Parameters["properties"].(map[string]any); props["files"] != nil {
+			text += " Or files alone for 1-8 path/range objects."
+		}
+		return text
 	case "write_file":
 		return "Create or replace a UTF-8 file; refused when changed since read (pass base_rev to name the revision)."
 	case "replace_in_file":
@@ -140,7 +147,7 @@ func compactBuiltinToolDescription(spec protocol.ToolSpec) string {
 	case protocol.ToolBash:
 		first := compactDescription(spec.Description)
 		if hasBackgroundModeParam(spec.Parameters) || strings.Contains(spec.Description, `mode "background"`) {
-			return strings.TrimSuffix(first, "…") + ` mode "background" starts a background job; active background jobs block completion.`
+			return strings.TrimSuffix(first, "…") + ` mode "background" starts a background job; active background jobs block completion of a task.`
 		}
 		return first
 	case "eval":

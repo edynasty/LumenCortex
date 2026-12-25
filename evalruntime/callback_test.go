@@ -128,7 +128,7 @@ func TestCallbackPolicyIsEnforcedByTheHost(t *testing.T) {
 	}
 	value, _ = bigCall.invoke(wireToolCall{CallID: "b1", Name: "echo", Arguments: map[string]any{"text": "x"}})
 	content := fmt.Sprint(value.(map[string]any)["content"])
-	if len(content) > maxToolContent+200 {
+	if len(content) > evalapi.MaxToolContent+200 {
 		t.Fatalf("tool content was not bounded: %d bytes", len(content))
 	}
 }

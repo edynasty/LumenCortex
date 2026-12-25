@@ -33,7 +33,7 @@ Work until the requested outcome is achieved and verified, or report the blocker
 Answer questions and discuss plans directly. Change the workspace only when asked. Your reply ends this turn, not the task: open work and required checks stay pending. An active workflow must still reach its permitted stopping point.` + commonPrompt
 	commonPrompt = `
 Follow the user's intent within host policy and the active Workflow Contract, including its current action, tool limits, routes and gates. An offered tool is not permission to exceed that scope.
-Inspect before editing. Derive requirements from the task and observable evidence; treat conventions and past experience as hypotheses until they fit the current facts. Choose and combine available tools for the next missing piece of evidence or work. If a call fails, use its result to adjust the next step.
+Inspect before editing. Derive requirements from the task and observable evidence; treat conventions and past experience as hypotheses until they fit the current facts. Group independent lookups in one response; calls run in order. Prefer bounded file reads and revision-checked edits when available. Use commands for execution or pipelines. Read retained output instead of repeating expensive work. Wait by job ID rather than polling. If a call fails, adjust the next step.
 Before an expensive operation, run a small probe. Synthetic examples can check consistency, not establish external facts. Never infer requirements or answers from hidden tests, answer keys or graders.
 Check the actual deliverable against the acceptance criteria. Prefer a small independent check over one that repeats the implementation's assumption. Say what passed, what remains unverified, and why.`
 )
@@ -345,18 +345,16 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 		}
 
-		allowlist := opts.ToolAllowlist
-		if r.wf != nil {
-			allowlist = r.wf.EffectiveAllowlist(allowlist)
+		grant := StepToolsInput{
+			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: opts.Interactive,
+			Delegation: opts.Delegation, Tasks: l.Tasks != nil, TaskAgents: opts.TaskAgents,
+			Claims: l.verificationOffered(opts),
 		}
-		includedTools := IncludedStepTools(l.Tools, StepToolsInput{
-			Allowlist:  allowlist,
-			Denylist:   opts.ToolDenylist,
-			Delegation: opts.Delegation,
-			Tasks:      l.Tasks != nil,
-			TaskAgents: opts.TaskAgents,
-			Claims:     l.verificationOffered(opts),
-		})
+		stepGrant := grant
+		if r.wf != nil {
+			stepGrant.Allowlist = r.wf.EffectiveAllowlist(grant.Allowlist)
+		}
+		includedTools := IncludedStepTools(l.Tools, stepGrant)
 		specs := make([]protocol.ToolSpec, len(includedTools))
 		for i, st := range includedTools {
 			specs[i] = st.Spec
@@ -401,10 +399,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		sent := time.Now()
 		answered, cause := l.send(ctx, sessionID, state.Goal, step, opts, r.ts.Version, cands, r, canonical, len(groups), &usage, &stepDecisions)
-		clock.observeModel(time.Since(sent), answered.Elapsed)
 		if cause != nil {
 			return l.exit(ctx, state, usage, *cause)
 		}
+		clock.observeModel(answered.AnsweredAt, answered.AnsweredAt.Sub(sent), answered.Elapsed)
 		response := answered.Response
 		addUsage(&usage, response.Usage)
 		assistant := response.Message
@@ -638,9 +636,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				continue
 			}
-			denied := !containsTool(specs, call.Name) || (r.wf != nil && (!r.wf.IsToolAllowed(call.Name) || len(r.wf.WaitingHumanGates()) > 0 ||
-				// read_output goes with bash (StepSpecs), also once an earlier call of this step moved the workflow on.
-				call.Name == toolset.ToolReadOutput && !r.wf.IsToolAllowed(protocol.ToolBash)))
+			// Earlier calls in this response can advance the workflow. Neither a pull
+			// nor a convenience read may regain a capability lost since the request.
+			offered := func(name string) bool {
+				return containsTool(specs, name) && (r.wf == nil || r.wf.IsToolAllowed(name))
+			}
+			denied := !offered(call.Name) || r.wf != nil && len(r.wf.WaitingHumanGates()) > 0 ||
+				call.Name == toolset.ToolReadOutput && !offered(protocol.ToolBash)
 			var (
 				toolResult       protocol.ToolResult
 				observedOverride *protocol.ToolResult
@@ -759,11 +761,14 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						if pre.Args != nil {
 							toolCtx = protocol.WithReplacedArgs(toolCtx)
 						}
-						if until, ok := clock.toolDeadline(); ok {
+						if until, ok := clock.callDeadline(call.Name, args, opts.Interactive); ok {
 							toolCtx = protocol.WithToolDeadline(toolCtx, until)
 						}
-						if containsTool(specs, toolset.ToolReadOutput) {
+						if offered(toolset.ToolReadOutput) {
 							toolCtx = toolset.WithOutputReader(toolCtx)
+						}
+						if call.Name == jobWaitTool && (offered("job_output") || offered("job_status")) && !HasToolGuards(l.Hooks) {
+							toolCtx = toolset.WithJobOutput(toolCtx)
 						}
 						cancelCallbacks := context.CancelFunc(func() {})
 						if caller := l.toolCallback(sessionID, opts.RunID, answered.RequestID, step, call, specs, spend, opts.Budget, answered.Lineage); caller != nil {
@@ -773,11 +778,15 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 								cb = d
 								if d.application {
 									d.run = r
-									d.stepTools = StepToolsInput{Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Delegation: opts.Delegation, Tasks: l.Tasks != nil, TaskAgents: opts.TaskAgents, Claims: l.verificationOffered(opts)}
+									d.stepTools = grant
 								}
 							}
 						}
 						toolCtx = x.bindContext(toolCtx)
+						if strings.HasPrefix(call.Name, "mcp__") {
+							spec, _ := toolSpecOf(specs, call.Name)
+							toolCtx = bindMCPGrant(toolCtx, spec)
+						}
 						toolResult, toolErr = l.Tools.Execute(toolCtx, call.Name, args, func(output protocol.ToolOutput) {
 							l.emit("tool.output", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "stream": output.Stream, "chunk": output.Chunk})
 						})
@@ -861,7 +870,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
 			})
 			if feedback := postHook.FeedbackText(); feedback != "" {
-				toolResult.Content = appendHookFeedback(toolResult.Content, feedback)
+				toolResult.Content = postToolFeedback(ctx, call.Name, toolResult.Content, feedback)
 			}
 			end := map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "ok": toolResult.OK, "denied": toolResult.Denied}
 			if x != nil {
@@ -1299,28 +1308,4 @@ func containsTool(specs []protocol.ToolSpec, name string) bool {
 
 func addUsage(total *protocol.Usage, value protocol.Usage) {
 	total.AccumulateTokens(value)
-}
-
-func filterDeniedTools(specs []protocol.ToolSpec, deny []string) []protocol.ToolSpec {
-	if len(deny) == 0 {
-		return specs
-	}
-	blocked := make(map[string]struct{}, len(deny))
-	for _, name := range deny {
-		name = strings.TrimSpace(name)
-		if name != "" {
-			blocked[name] = struct{}{}
-		}
-	}
-	if len(blocked) == 0 {
-		return specs
-	}
-	out := make([]protocol.ToolSpec, 0, len(specs))
-	for _, spec := range specs {
-		if _, denied := blocked[spec.Name]; denied {
-			continue
-		}
-		out = append(out, spec)
-	}
-	return out
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -19,90 +20,169 @@ import (
 // end_line, and a header names the file's real line count.
 const maxAnchorRows = 4000
 
-// readFile reads a bounded slice of a workspace file. With anchors it renders the Hashline view: a
-// header naming the revision, line count, line ending and BOM state, then "N:hhh|text" rows the model
-// may anchor an edit to. Without anchors it keeps the JSON shape existing callers parse, and still
-// records the revision so a later whole-file write can tell that the file moved on.
-func (s *Set) readFile(_ context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	file, rel, err := s.resolve(fmt.Sprint(args["path"]), false)
+var errWorkerReadLimit = errors.New("read_file worker output limit; request a smaller range")
+
+// readFile preserves the single-file views: JSON for plain reads, Hashline text for ranges and anchors.
+func (s *Set) readFile(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return protocol.ToolResult{}, err
+	}
+	if files, batch := args["files"]; batch {
+		if len(args) != 1 {
+			return protocol.ToolResult{}, errors.New("read_file: pass files alone, not alongside other arguments")
+		}
+		return s.readBatch(ctx, files)
+	}
+	req, err := parseReadRequest(args)
 	if err != nil {
-		return protocol.ToolResult{}, s.sanitizeToolError(err)
+		return protocol.ToolResult{}, err
+	}
+	view, err := s.readOne(ctx, req, nil)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	content := view.Content
+	if evalapi.CallDepth(ctx) > 0 {
+		// The worker clips longer tool results as text. Keep JSON and anchored rows intact.
+		if !view.Anchors {
+			content = string(encodeRead(view, view, evalapi.MaxToolContent))
+		}
+		if content == "" || len(content) > evalapi.MaxToolContent {
+			return protocol.ToolResult{}, errWorkerReadLimit
+		}
+	} else if !view.Anchors {
+		content = string(textJSON(view))
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.ToolResult{}, err
+	}
+	s.registerFileRead(view)
+	return protocol.ToolResult{OK: true, Content: content}, nil
+}
+
+// A read is only registered once its view is known to fit in the result. The native path and
+// snapshot are private; the JSON fields retain the existing plain read shape and order.
+type fileView struct {
+	Bytes     int64  `json:"bytes"`
+	Content   string `json:"content"`
+	Path      string `json:"path"`
+	Rev       string `json:"rev,omitempty"`
+	Truncated bool   `json:"truncated"`
+	Anchors   bool   `json:"anchors,omitempty"`
+
+	file        string
+	doc         *editing.Doc
+	from, shown int
+}
+
+func (s *Set) registerFileRead(view *fileView) {
+	if view.doc != nil {
+		s.edit.RegisterAnchoredRead(s.actor(), view.file, *view.doc, view.from, view.shown)
+	} else if view.Rev != "" {
+		s.edit.RegisterRead(s.actor(), view.file, view.Rev)
+	}
+}
+
+func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fileView, error) {
+	if remaining != nil && *remaining == 0 {
+		return nil, errBatchSourceLimit
+	}
+	file, rel, err := s.resolve(req.path, false)
+	if err != nil {
+		return nil, s.sanitizeToolError(err)
 	}
 	f, info, err := s.openRead(file)
 	if err != nil {
-		return protocol.ToolResult{}, s.sanitizeToolError(err)
+		return nil, s.sanitizeToolError(err)
 	}
 	defer f.Close()
 	if !info.Mode().IsRegular() {
-		return protocol.ToolResult{}, errors.New("read_file target is not a regular file")
+		return nil, errors.New("read_file target is not a regular file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, editing.MaxFileBytes+1))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Editable files need a whole-file revision even for a short preview. Larger files
+	// cannot have one: read only their plain prefix, never hash it as the full file.
+	size := info.Size()
+	want := size
+	if size > editing.MaxFileBytes {
+		if req.anchors {
+			return nil, errors.New("read_file with anchors needs the whole file, which is over the 4 MiB edit limit")
+		}
+		want = maxReadBytes
+	}
+	if remaining != nil && want > int64(*remaining) {
+		return nil, errBatchSourceLimit
+	}
+	raw := make([]byte, want)
+	n, err := io.ReadFull(f, raw)
+	if remaining != nil {
+		*remaining -= n
+	}
 	if err != nil {
-		return protocol.ToolResult{}, s.sanitizeToolError(err)
+		return nil, s.sanitizeToolError(err)
 	}
-	complete := len(raw) <= editing.MaxFileBytes
-	if !complete {
-		raw = raw[:editing.MaxFileBytes]
+	// Do not spend a probe byte beyond the source cap, or register a prefix if the file grew.
+	current, err := f.Stat()
+	if err != nil {
+		return nil, s.sanitizeToolError(err)
 	}
-	requested, explicit := args["anchors"].(bool)
-	_, hasStart := args["start_line"]
-	_, hasEnd := args["end_line"]
-	ranged := hasStart || hasEnd
-	if explicit && !requested && ranged {
-		return protocol.ToolResult{}, errors.New("start_line and end_line show anchored rows; drop anchors=false or set anchors=true")
+	if current.Size() != size {
+		return nil, errors.New("read_file target changed size while reading; read again")
 	}
-	anchors := requested || ranged
-	startLine := intArg(args, "start_line", 0)
-	endLine := intArg(args, "end_line", 0)
-	if !anchors {
-		truncated := len(raw) > maxReadBytes
-		content := raw
-		if truncated {
-			content = raw[:maxReadBytes]
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	view := &fileView{file: file, Path: rel, Bytes: size, Anchors: req.anchors}
+	if !req.anchors {
+		if size <= editing.MaxFileBytes {
+			view.Rev = editing.RevOf(raw)
 		}
-		body := map[string]any{"path": rel, "content": string(content), "bytes": info.Size(), "truncated": truncated}
-		if complete {
-			// The revision is recorded without the text: enough for a whole-file write to notice the
-			// file changed after this read (the E3 S7b race), without keeping the lines.
-			rev := editing.RevOf(raw)
-			s.edit.RegisterRead(s.actor(), file, rev)
-			body["rev"] = rev
+		view.Truncated = size > maxReadBytes
+		if view.Truncated {
+			raw = raw[:maxReadBytes]
+			// Only trim an incomplete final rune. Preserve malformed bytes for encoding/json.
+			for n := 1; n < utf8.UTFMax; n++ {
+				if !utf8.FullRune(raw[len(raw)-n:]) {
+					raw = raw[:len(raw)-n]
+					break
+				}
+			}
 		}
-		out := textJSON(body)
-		return protocol.ToolResult{OK: true, Content: string(out)}, nil
-	}
-	if !complete {
-		return protocol.ToolResult{}, errors.New("read_file with anchors needs the whole file, which is over the 4 MiB edit limit")
+		view.Content = string(raw)
+		return view, nil
 	}
 	if !utf8.Valid(raw) {
-		return protocol.ToolResult{}, errors.New("read_file with anchors needs a UTF-8 file")
+		return nil, errors.New("read_file with anchors needs a UTF-8 file")
 	}
 	doc := editing.DecodeDoc(raw)
 	total := len(doc.Lines)
-	from := startLine
-	if from < 1 {
-		from = 1
-	}
-	to := endLine
-	if to <= 0 || to > total {
+	from, to := max(1, req.start), req.end
+	if to == 0 || to > total {
 		to = total
 	}
 	if total > 0 && from > total {
-		return protocol.ToolResult{}, fmt.Errorf("start_line %d is past the end of %s (%d lines)", from, rel, total)
+		return nil, fmt.Errorf("start_line %d is past the end of %s (%d lines)", from, rel, total)
 	}
 	if to < from {
-		return protocol.ToolResult{}, fmt.Errorf("end_line %d is before start_line %d", to, from)
+		return nil, fmt.Errorf("end_line %d is before start_line %d", to, from)
 	}
-	shown := to
-	if shown-from+1 > maxAnchorRows {
-		shown = from + maxAnchorRows - 1
+	shown := min(to, from+maxAnchorRows-1)
+	span := doc.Starts[shown-1] + len(doc.Lines[shown-1]) - doc.Starts[from-1]
+	if evalapi.CallDepth(ctx) > 0 && span > evalapi.MaxToolContent {
+		return nil, errWorkerReadLimit
 	}
-	snap := s.edit.RegisterAnchoredRead(s.actor(), file, doc, from, shown)
-	text := editing.Render(rel, snap.Doc, from, shown)
-	if shown < to {
-		text += fmt.Sprintf("# rows %d-%d of %d; continue with start_line=%d\n", from, shown, total, shown+1)
+	if remaining != nil && span > maxReadBytes {
+		return nil, errBatchOutputLimit
 	}
-	return protocol.ToolResult{OK: true, Content: text}, nil
+	view.doc, view.Rev, view.from, view.shown = &doc, doc.Rev, from, shown
+	view.Content = editing.Render(rel, doc, from, shown)
+	view.Truncated = shown < to
+	if view.Truncated {
+		view.Content += fmt.Sprintf("# rows %d-%d of %d; continue with start_line=%d\n", from, shown, total, shown+1)
+	}
+	return view, nil
 }
 
 func (s *Set) listDir(_ context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {

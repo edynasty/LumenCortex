@@ -14,9 +14,6 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
-// maxToolContent bounds one tool result handed back to a worker.
-const maxToolContent = 64 << 10
-
 // activeCall is the callback surface of exactly one execution: the host-authorized
 // caller, the tool names this request may use, its budget, and its audit state.
 //
@@ -233,7 +230,7 @@ func (a *activeCall) invoke(req wireToolCall) (any, error) {
 		}
 		return map[string]any{"ok": false, "content": err.Error()}, nil
 	}
-	content := boundText(result.Content, maxToolContent)
+	content := boundText(result.Content, evalapi.MaxToolContent)
 	return map[string]any{
 		"ok":               result.OK,
 		"denied":           result.Denied,

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/verify"
@@ -38,6 +39,17 @@ type HookRequest = verify.Request
 // HookOutcome is a hook event's merged decision.
 type HookOutcome = verify.Outcome
 
+// HasToolGuards keeps a path read or a job output pull individually visible to
+// pre-call hooks. A stop-only hook does not constrain those calls.
+func HasToolGuards(registry *verify.Registry) bool {
+	for _, hook := range registry.Hooks() {
+		if slices.Contains(hook.Events, verify.EventBeforeToolCall) {
+			return true
+		}
+	}
+	return false
+}
+
 // Hook returns the run's hook registry, nil when the host configured none.
 func (l *Loop) hookRegistry() *verify.Registry { return l.Hooks }
 
@@ -56,6 +68,17 @@ func (l *Loop) runHook(ctx context.Context, sessionID, runID string, event verif
 		req.Detail = map[string]any{}
 	}
 	out := registry.Decide(ctx, req)
+	// The registry can gain a guard after admission. Use the very snapshot that
+	// decided this call (also for callbacks), not a second registry observation.
+	if event == verify.EventBeforeToolCall && req.ToolName == "read_file" && len(out.Audit) != 0 && !out.Denied() {
+		_, batch := req.ToolArgs["files"]
+		_, replaced := out.Args["files"]
+		if batch || replaced {
+			out.Decision = verify.DecisionDeny
+			out.Args = nil
+			out.Feedback = append(out.Feedback, "A tool guard requires one read_file path per call.")
+		}
+	}
 	for _, entry := range out.Audit {
 		data := map[string]any{
 			"hook": entry.Hook, "hookVersion": entry.Version, "event": string(entry.Event),

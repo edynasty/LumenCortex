@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -36,6 +37,33 @@ func (catalogFake) Catalog() []toolset.CatalogTool {
 		{Spec: protocol.ToolSpec{Name: "bash", Permission: "exec"}, Source: "builtin"},
 		{Spec: protocol.ToolSpec{Name: "lsp_hover", Permission: "read"}, Source: "lsp"},
 		{Spec: protocol.ToolSpec{Name: "mcp__helper__lookup", Permission: "read"}, Source: "mcp:helper"},
+	}
+}
+
+type changingCatalog struct {
+	catalogFake
+	observations int
+}
+
+func (c *changingCatalog) Specs(allow []string) []protocol.ToolSpec {
+	c.observations++
+	if c.observations > 1 {
+		return nil
+	}
+	return []protocol.ToolSpec{{Name: "mcp__helper__lookup", Permission: "exec", Description: "Look up. Keep this sentence. (MCP server: helper)"}}
+}
+
+func TestStepToolGrantUsesOnePolicyObservation(t *testing.T) {
+	tools := &changingCatalog{}
+	got := IncludedStepTools(tools, StepToolsInput{Allowlist: []string{"mcp__helper__lookup"}})
+	if len(got) != 1 || got[0].Spec.Permission != "exec" || tools.observations != 1 {
+		t.Fatalf("policy observations=%d: dispatch must use the granted spec, not stale catalog metadata: %+v", tools.observations, got)
+	}
+	for _, profile := range []string{"", config.ProfileCompact} {
+		wire := presentStepTools(got, profile, ModeCompact)[0]
+		if wire.Permission != "read" || wire.Description != got[0].Spec.Description {
+			t.Fatalf("permission refresh rewrote the registered presentation: %+v", wire)
+		}
 	}
 }
 

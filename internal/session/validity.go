@@ -179,7 +179,9 @@ const EffectsPending = 1<<63 - 1
 // UnknownEffectAt is when the session last finished something whose effect its files need not show, in
 // Unix milliseconds: a tool execution, a background job or an eval cell. Only a file tool whose targets
 // were read whole before and after has a known effect. A shell command never has: a mode, a process or a
-// service it changed is in no snapshot. Of a cell only its event is recorded, so where events were
+// service it changed is in no snapshot. Settled local file lookups recorded for Experience are
+// observations, not effects; a pending, interrupted or contradictory record stays unknown.
+// Of a cell only its event is recorded, so where events were
 // pruned one may have run until the oldest event left. It is EffectsPending while such work runs, 0 for
 // none.
 func (s *Store) UnknownEffectAt(ctx context.Context, sessionID string) (int64, error) {
@@ -198,9 +200,13 @@ func (s *Store) UnknownEffectAt(ctx context.Context, sessionID string) (int64, e
 			type IN ('eval.execution_started', 'eval.execution_completed', 'eval.execution_failed',
 				'eval.execution_cancelled', 'eval.timeout', 'eval.worker_crashed')))
 		SELECT COALESCE(MAX(pending), 0), CAST(ROUND(MAX(unixepoch(at, 'subsec')) * 1000) AS INTEGER) FROM (
-			SELECT outcome = 'admitted' AS pending, updated_at AS at FROM derived_origins
+			SELECT outcome = 'admitted' AS pending, updated_at AS at FROM derived_origins ex
 				WHERE session_id = ?1 AND kind = 'execution' AND NOT (outcome IN ('completed', 'failed') AND COALESCE(coverage, '') = 'complete'
-					AND COALESCE(post_ref, '') GLOB 'files:*' AND post_ref NOT GLOB '*;cm=unknown')
+					AND ((COALESCE(post_ref, '') GLOB 'files:*' AND post_ref NOT GLOB '*;cm=unknown') OR
+						(COALESCE(tool_name, '') IN ('search_text', 'find_files', 'read_file', 'list_dir')
+						 AND pre_ref IS NULL AND pre_unavailable = 0 AND post_ref IS NULL
+						 AND NOT EXISTS (SELECT 1 FROM derived_origins f WHERE f.execution_id = ex.execution_id
+							AND f.session_id = ex.session_id AND f.kind = 'file'))))
 			UNION ALL SELECT state IN ('queued', 'running'), COALESCE(finished_at, created_at) FROM jobs WHERE session_id = ?1
 			UNION ALL SELECT pending, at FROM host_work
 			UNION ALL SELECT 0, json_extract(event_json, '$.at') FROM runtime_events

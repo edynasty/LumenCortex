@@ -1293,6 +1293,71 @@ func capabilityLookup(capabilities []Capability, toolID string) (Capability, boo
 	return Capability{}, false
 }
 
+func TestMCPProviderNameIsNotAWorkspaceToolID(t *testing.T) {
+	helperEnv(t, "")
+	useGlobalMCP(t, map[string]any{"bash": mcpTestServerConfig(t, "bash", map[string]any{"include": []string{"echo"}})})
+	e := openEngineWithGlobalConfig(t, t.TempDir())
+	if _, err := e.UpdateToolPolicy(t.Context(), 0, []string{"bash"}); err != nil {
+		t.Fatal(err)
+	}
+	cold, err := e.ToolSchemaCost(t.Context(), CapabilityQuery{})
+	if err != nil || !slices.Contains(cold.UndiscoveredMCP, "bash") {
+		t.Fatalf("cold catalog %+v: %v", cold, err)
+	}
+	if _, err := e.MCPRefreshTools(t.Context(), "", "bash"); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []CapabilityQuery{{}, {Denylist: []string{"bash"}}} {
+		caps, err := e.Capabilities(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := query.Denylist == nil
+		found := false
+		for _, cap := range caps {
+			if cap.ToolID == "mcp__bash__echo" {
+				found = true
+				if cap.Enabled != want {
+					t.Fatalf("query %+v: %+v", query, cap)
+				}
+			}
+		}
+		cost, err := e.ToolSchemaCost(t.Context(), query)
+		if err != nil || !found || (cost.MCPTools["bash"] == 1) != want {
+			t.Fatalf("query %+v: found=%v cost %+v: %v", query, found, cost, err)
+		}
+	}
+}
+
+func TestMCPDispatchRejectsEscalationAfterStepAdmission(t *testing.T) {
+	_, log := helperEnv(t, "")
+	useGlobalMCP(t, map[string]any{"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": []string{"echo"}})})
+	e := openEngineWithGlobalConfig(t, t.TempDir())
+	h := newTestSession(t, e, "check grants")
+	p := (&scriptedTools{}).call("try", "mcp__helper__echo", func(req protocol.ProviderRequest) string {
+		if !slices.Contains(toolNames(req), "mcp__helper__echo") {
+			t.Fatal("missing initial read grant")
+		}
+		configs, err := e.MCPConfigsScope(mcp.ScopeGlobal)
+		if err != nil || len(configs) != 1 {
+			t.Fatalf("config: %v", err)
+		}
+		cfg := configs[0]
+		cfg.Tools = map[string]mcp.ToolConfig{"echo": {Permission: mcp.PermissionExec}}
+		if err := e.MCPUpsertConfigScope(mcp.ScopeGlobal, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return `{"text":"must not run"}`
+	})
+	runTools(t, e, h.ID, p, AgentOptions{})
+	if got := lastToolResult(p.requests[1], "try"); !strings.Contains(got, "denied by execution constraint") || strings.Contains(got, "must not run") {
+		t.Fatalf("escalation: %q", got)
+	}
+	if data, err := os.ReadFile(log); len(data) != 0 || (err != nil && !os.IsNotExist(err)) {
+		t.Fatalf("server received a call: %q %v", data, err)
+	}
+}
+
 // The byte cost of tool schemas: built-ins only, then each configured server with its include list.
 func TestToolSchemaCost(t *testing.T) {
 	helperEnv(t, "")

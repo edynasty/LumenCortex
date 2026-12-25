@@ -53,6 +53,15 @@ func run() error {
 	if len(args) >= 2 && args[0] == "mcp" && args[1] == "catalog" {
 		return runCatalogMaintenance(ctx, args[2:])
 	}
+	var subagents bool
+	if len(args) > 0 && (args[0] == "agent" || args[0] == "resume") {
+		if raw := strings.TrimSpace(os.Getenv("LCX_SUBAGENTS")); raw != "" {
+			subagents, err = strconv.ParseBool(raw)
+			if err != nil {
+				return errors.New("LCX_SUBAGENTS: expected a boolean (1 or 0)")
+			}
+		}
+	}
 	var cogCfg cliCognitionConfig
 	if len(args) > 0 && (args[0] == "agent" || args[0] == "resume" ||
 		(args[0] == "cognition" && len(args) > 1 && (args[1] == "enable" || args[1] == "maintain"))) {
@@ -173,7 +182,7 @@ func run() error {
 		}
 		// The session is this invocation's and no run has started: a rejected Run
 		// posture may discard it. A disabled posture travels to Runtime admission.
-		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg, "agent", true)
+		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg, "agent", true, subagents)
 	case "resume":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go resume <session-id>")
@@ -193,7 +202,7 @@ func run() error {
 		}
 		// The session runs on its pinned model; the Engine reads it from the session row.
 		// A host resume is a fresh admission, never a copy of the stopped Run's posture.
-		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg, "resume", false)
+		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg, "resume", false, subagents)
 	case "delivery-verify":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: lcx-go delivery-verify <session-id>")

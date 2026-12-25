@@ -180,12 +180,14 @@ func wireToolNames(t *testing.T, body map[string]any) []string {
 
 // Compare capabilities by name: replacing a tool with another is a regression
 // even if the number of tools is unchanged. This fixture uses the full policy.
-func assertCLIWireTools(t *testing.T, body map[string]any, cognition bool) {
+func assertCLIWireTools(t *testing.T, body map[string]any, cognition, history bool) {
 	t.Helper()
 	want := strings.Fields(`apply_patch bash edit_go edit_lines find_files job_cancel job_list job_output job_status job_wait
-		list_dir note_remove note_write notebook_list notebook_read notebook_update read_file read_output read_thread recall reference_suggest
-		replace_in_file search_text task_inspect wakeup_cancel wakeup_schedule work_unit_create work_unit_list work_unit_update
-		worker_inbox worker_send_message write_file`)
+		list_dir note_remove note_write notebook_list notebook_read notebook_update read_file read_output read_thread
+		replace_in_file search_text work_unit_create work_unit_list work_unit_update write_file`)
+	if history {
+		want = append(want, "recall")
+	}
 	if cognition {
 		want = append(want, "read_knowledge", "recall_experiences", "adopt_experience", "apply_experience", "propose_experience", "assess_cognition")
 	}
@@ -311,6 +313,85 @@ func globalFor32K(url string) string {
 	}`, url)
 }
 
+func TestCLIOptInReadOnlySubagents(t *testing.T) {
+	global, ws := isolatedCLIEnv(t)
+	initCLIGitRepo(t, ws)
+	t.Setenv("LOCAL_TEST_KEY", "test-only")
+	t.Setenv("LCX_POLICY", "full")
+	t.Setenv("LCX_COGNITION", "0")
+	t.Setenv("LCX_DEADLINE", "30s")
+	t.Setenv("LCX_MAX_STEPS", "5")
+	t.Setenv("LCX_DISABLE_STREAMING", "false")
+	server := newScriptedSSEServer(t, func(i int, body map[string]any) sseReply {
+		if i == 0 {
+			return sseReply{ToolCalls: []sseToolCall{{ID: "launch", Name: "spawn_subagent", Args: map[string]any{"goal": "inspect tests"}}}}
+		}
+		raw := wireToolOutputByID(body, "launch")
+		if raw == "" {
+			return sseReply{Text: "child findings"}
+		}
+		var node lcx.SubagentNode
+		if json.Unmarshal([]byte(raw), &node) != nil || node.SessionID == "" {
+			return sseReply{Text: "launch failed"}
+		}
+		result := wireToolOutputByID(body, "wait")
+		if result == "" {
+			return sseReply{ToolCalls: []sseToolCall{{ID: "wait", Name: "wait_subagent", Args: map[string]any{"child_session_id": node.SessionID, "timeout_seconds": 10}}}}
+		}
+		if strings.Contains(result, "child findings") {
+			return sseReply{Text: "parent delivered"}
+		}
+		return sseReply{Text: "missing child"}
+	})
+	writeConfig(t, global, globalFor32K(server.URL))
+	run := func(args ...string) lcx.AgentResult {
+		t.Helper()
+		out, errOut, err := runCLISubprocess(t, ws, map[string]string{"LCX_SUBAGENTS": "1"}, args...)
+		var result lcx.AgentResult
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Status != "completed" || result.SessionID == "" {
+			t.Fatalf("CLI %v: %v %s %s", args, err, out, errOut)
+		}
+		return result
+	}
+	result := run("agent", "ask one reader")
+	reqs := server.requests()
+	if result.Final != "parent delivered" || len(reqs) != 4 || result.Spend.ModelRequests != 3 {
+		t.Fatalf("parent final=%q spend=%+v; requests=%d", result.Final, result.Spend, len(reqs))
+	}
+	children := 0
+	for _, req := range reqs {
+		names := wireToolNames(t, req.Body)
+		for _, name := range []string{"wakeup_schedule", "wakeup_cancel", "start_task", "read_knowledge"} {
+			if slices.Contains(names, name) {
+				t.Fatalf("unexpected authority %s", name)
+			}
+		}
+		if !slices.Contains(names, "spawn_subagent") {
+			children++
+			if slices.Contains(names, "bash") || slices.Contains(names, "write_file") || !slices.Contains(names, "search_text") {
+				t.Fatalf("child tools %v", names)
+			}
+		} else if !slices.Contains(names, "wait_subagent") || !slices.Contains(names, "bash") {
+			t.Fatalf("parent tools %v", names)
+		}
+	}
+	if children != 1 {
+		t.Fatalf("got %d child requests", children)
+	}
+	server.setHandler(func(int, map[string]any) sseReply { return sseReply{Text: "resumed"} })
+	if resumed := run("resume", result.SessionID); resumed.Final != "resumed" || len(server.requests()) != 5 || !slices.Contains(wireToolNames(t, server.requests()[4].Body), "spawn_subagent") {
+		t.Fatal("resume lost explicit grant")
+	}
+	out, errOut, err := runCLISubprocess(t, ws, map[string]string{"LCX_SUBAGENTS": "0"}, "resume", result.SessionID)
+	if err != nil || !strings.Contains(out, "resumed") || len(server.requests()) != 6 || slices.Contains(wireToolNames(t, server.requests()[5].Body), "spawn_subagent") {
+		t.Fatalf("resume inherited authority: %v %s", err, errOut)
+	}
+	_, errOut, err = runCLISubprocess(t, ws, map[string]string{"LCX_SUBAGENTS": "maybe"}, "agent", "invalid")
+	if err == nil || !strings.Contains(errOut, "LCX_SUBAGENTS") || len(server.requests()) != 6 {
+		t.Fatalf("malformed opt-in: %v %s", err, errOut)
+	}
+}
+
 func TestRedGreenCLICognitionDefaultActivation(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -334,7 +415,7 @@ func TestRedGreenCLICognitionDefaultActivation(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("expected 1 wire request, got %d", len(reqs))
 	}
-	assertCLIWireTools(t, reqs[0].Body, true)
+	assertCLIWireTools(t, reqs[0].Body, true, false)
 
 	db, _ := openWorkspaceDB(t, ws, true)
 	if n := countTableRows(t, db, "maintenance_state"); n != 1 {
@@ -437,7 +518,7 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	if stream, _ := reqs[0].Body["stream"].(bool); !stream {
 		t.Fatalf("expected stream=true, got %v", reqs[0].Body["stream"])
 	}
-	assertCLIWireTools(t, reqs[0].Body, false)
+	assertCLIWireTools(t, reqs[0].Body, false, false)
 	db, _ := openWorkspaceDB(t, ws, true)
 	for _, tbl := range []string{"maintenance_state", "maintenance_sources", "cognition_nodes", "cognition_proposals", "cognition_decisions", "cognition_applications", "derived_origins"} {
 		if n := countTableRows(t, db, tbl); n != 0 {
@@ -470,7 +551,7 @@ func TestCLICognitionOptOutAndRefusalWhenAlreadyEnabled(t *testing.T) {
 	if err := json.Unmarshal([]byte(out2), &cogRes); err != nil {
 		t.Fatal(err)
 	}
-	assertCLIWireTools(t, srv.requests()[1].Body, true)
+	assertCLIWireTools(t, srv.requests()[1].Body, true, true)
 
 	// 3. CC-TB2-002A regression: once persistent cognition is enabled in this workspace DB,
 	// LCX_COGNITION=0 must fail closed before creating any session or sending any model request.

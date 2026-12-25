@@ -17,7 +17,6 @@ import (
 	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/internal/instructions"
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -502,6 +501,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	sessionID := strings.TrimSpace(req.SessionID)
 	var session session.Session
 	child, childKind, childPolicy, childAgent := false, "", "", ""
+	var parentID string
 	if sessionID != "" {
 		if session, err = e.store.Get(ctx, sessionID); err != nil {
 			return EffectivePromptResult{}, err
@@ -510,7 +510,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		relation, relationErr := e.store.ParentRelation(ctx, sessionID)
 		switch {
 		case relationErr == nil:
-			child, childKind = true, relation.Kind
+			child, childKind, parentID = true, relation.Kind, relation.ParentSessionID
 			delegation = agent.DelegationNone
 			if relation.Kind == RelationExecution {
 				childPolicy, childAgent = toolset.PolicyWorkspace, config.AgentWorker
@@ -597,24 +597,38 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	}
 
 	allowlist := protocol.CanonicalToolNames(req.ToolAllowlist)
+	denylist, err := e.toolDenylist(ctx, req.ToolDenylist)
+	if err != nil {
+		return EffectivePromptResult{}, err
+	}
+	if child {
+		contract, err := e.store.ChildLaunch(ctx, sessionID)
+		if err != nil {
+			return EffectivePromptResult{}, err
+		}
+		if contract != nil {
+			allowlist = boundChildTools(allowlist, contract.Tools)
+			denylist = sortedUnion(denylist, contract.Deny)
+			req.EvalEnabled = req.EvalEnabled && contract.EvalEnabled
+		}
+	}
 	if wf != nil {
 		allowlist = wf.EffectiveAllowlist(allowlist)
 	}
 	reviewEnabled := req.Review != nil && req.Review.Enabled
-	tools, err := e.promptTools(ctx, workspace, policy, child, eff.Trusted, sessionID, req.Subagents, eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible), nil)
+	plan := toolPlan{
+		cfg: cfg, workspace: workspace, sessionID: sessionID, parentID: parentID,
+		policy: policy, trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible), eval: req.EvalEnabled,
+	}
+	if req.Subagents && !child {
+		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
+	}
+	tools, err := e.assembleTools(ctx, plan)
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}
-	if req.EvalEnabled {
-		if e.evalOptions == nil {
-			return EffectivePromptResult{}, ErrEvalDisabled
-		}
-		if err := tools.BindEval(runEval{engine: e, sessionID: sessionID}); err != nil {
-			return EffectivePromptResult{}, err
-		}
-	}
 	stepTools := agent.StepTools(tools, agent.StepToolsInput{
-		Allowlist: allowlist, Denylist: protocol.CanonicalToolNames(req.ToolDenylist),
+		Allowlist: allowlist, Denylist: denylist, Interactive: interactive,
 		Delegation: delegation, Tasks: req.Subagents && !child,
 		TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible),
 		Claims:     verificationVerifierWanted(req.Verification, reviewEnabled) || reviewEnabled,
@@ -630,97 +644,6 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		}
 	}
 	return result, nil
-}
-
-// promptTools builds the toolset a run of the session would have, without starting anything: no MCP
-// server is launched and no provider client is built. The toolset only registers what is already
-// running, which is exactly what a run would see. trusted is the workspace's trust, which decides the
-// language-server tools as at Start (ADR-0013).
-func (e *Engine) promptTools(ctx context.Context, workspace, policy string, child, trusted bool, sessionID string, subagents bool, spawnAgents []config.AgentInfo, skillTools toolset.SkillReader, launchCognition *bool) (*toolset.Set, error) {
-	runner := e.shell
-	if workspace != e.workspace {
-		runner = shell.New(workspace)
-	}
-	lspAccess := e.lspForRun(workspace, trusted)
-	registry := e.mcpRegistry
-	var controller toolset.SubagentController
-	var threads toolset.ThreadReader
-	var wakeupBinding toolset.WakeupController
-	// The working notebook is bound per run to the run's session (ADR-0020). A report without a
-	// session describes a run that will have one, so it lists the session-bound tools too - the
-	// notebook, the thread readers and the wake-ups; nothing here executes them.
-	notebooks := toolset.NotebookStore(newNotebookAccess(e, sessionID, "report"))
-	if child {
-		// A child runs without MCP, without spawn tools, and without wake-up schedules,
-		// while still receiving scoped thread readers matching Engine.Start (PROMPT-001).
-		registry = nil
-		threads = threadReader{engine: e, sessionID: sessionID, workspace: workspace}
-	} else {
-		if subagents {
-			controller = reportSubagents{}
-		}
-		threads = threadReader{engine: e, sessionID: sessionID, workspace: workspace}
-		// A thread's run schedules its own wake-ups; a child's lifecycle belongs to its parent.
-		if e.schedules != nil {
-			wakeupBinding = wakeups{engine: e, sessionID: sessionID, policy: policy}
-		}
-	}
-	var knowledgeTools toolset.KnowledgeReader
-	var cognitiveTools toolset.CognitiveAccess
-	var on bool
-	if launchCognition != nil {
-		on = *launchCognition
-	} else {
-		var err error
-		if on, err = e.store.PreviewCognition(ctx, sessionID); err != nil {
-			return nil, err
-		}
-	}
-	if on {
-		purpose, err := e.store.SessionPurpose(ctx, sessionID)
-		if err != nil && sessionID != "" {
-			return nil, err
-		}
-		if purpose != session.PurposeMaintenance {
-			knowledgeTools = knowledgeReader{engine: e, sessionID: sessionID, workspace: workspace}
-			cognitiveTools = cognitiveAccess{engine: e, sessionID: sessionID}
-		}
-	}
-	tools, err := toolset.New(toolset.Options{
-		Workspace:      workspace,
-		Policy:         policy,
-		Shell:          runner,
-		LSP:            lspAccess,
-		MCP:            registry,
-		Subagents:      controller,
-		SubagentAgents: spawnAgents,
-		Threads:        threads,
-		Knowledge:      knowledgeTools,
-		Cognitive:      cognitiveTools,
-		Skills:         skillTools,
-		Notebook:       notebooks,
-		// The run's job queue gives bash its background mode and the job tools (ADR-0019 §3); a report
-		// registers them and submits nothing.
-		Jobs:    e.runJobs(sessionID, "report", workspace),
-		Outputs: e.runOutputs(sessionID),
-		Wakeups: wakeupBinding,
-		Logger:  e.log.With("session_id", sessionID),
-	})
-	if err != nil {
-		return nil, err
-	}
-	if !child {
-		tools.BindTaskInspector(threadReader{engine: e, sessionID: sessionID}.inspectTask)
-	}
-	if _, err := e.bindWorkerMessages(ctx, sessionID, tools); err != nil {
-		return nil, err
-	}
-	if sessionID != "" {
-		if err := e.debugTools(ctx, sessionID, "report", policy, trusted, tools); err != nil {
-			return nil, err
-		}
-	}
-	return tools, nil
 }
 
 // reportSubagents stands in for a run's subagent controller in EffectivePrompt: the toolset only

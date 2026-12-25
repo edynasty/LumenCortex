@@ -286,6 +286,18 @@ func TestV17CEffectivePromptReadOnly(t *testing.T) {
 	path := filepath.Join(dir, s.SessionID+".lock")
 	req := hostapi.AgentEffectivePromptRequest{Scope: s, AttachmentID: f.attachment, Policy: hostapi.PolicyFull, Delegation: "isolated", Interactive: true}
 	p := v17CRead[hostapi.AgentEffectivePromptView](t, f, hostapi.MethodAgentEffectivePrompt, "", req)
+	for _, name := range []string{"worker_inbox", "worker_send_message", "task_inspect"} {
+		found := false
+		for _, tool := range p.Tools {
+			if tool.Name == name && tool.Included {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("host preview lost supervised tool %s", name)
+		}
+	}
 	raw := string(p4MustJSON(t, p))
 	if !p.Trusted || p.Policy != "workspace" || p.Delegation == "isolated" || len(p.Tools) == 0 || !strings.Contains(raw, "project-rule") || strings.Contains(raw, secret) || !strings.Contains(raw, "review validation") {
 		t.Fatal("prompt did not honor session, grant, project trust or sanitization")

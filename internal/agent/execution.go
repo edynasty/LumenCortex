@@ -60,7 +60,7 @@ const toolSpawnSubagent = "spawn_subagent"
 const toolResumeSubagent = "resume_subagent"
 
 // executionTierOf classifies a call by name and, for an MCP tool, by the effective permission its spec
-// carries: the server annotation or the user override resolved at registration (ADR-0013); an MCP
+// carries: the server annotation or the user override resolved at step admission (ADR-0013); an MCP
 // tool without one is exec.
 func executionTierOf(name string, specs []protocol.ToolSpec) executionTier {
 	switch name {

@@ -27,8 +27,8 @@ const (
 	toolClaimWrite       = "claim_write"
 )
 
-func taskToolSpecs(includeClaims bool) []protocol.ToolSpec {
-	specs := []protocol.ToolSpec{
+func taskToolSpecs() []protocol.ToolSpec {
+	return []protocol.ToolSpec{
 		{
 			Name:        toolWorkUnitList,
 			Description: "Inspect persistent Work Units for this Agent session.",
@@ -118,9 +118,7 @@ func taskToolSpecs(includeClaims bool) []protocol.ToolSpec {
 				"additionalProperties": false,
 			},
 		},
-	}
-	if includeClaims {
-		specs = append(specs, protocol.ToolSpec{
+		{
 			Name: toolClaimWrite,
 			Description: "Record an explicit basis claim in this thread's Task State: a contract the user stated, a fact you observed, " +
 				"or an assumption you inferred. A claim is proposed only; the runtime or the user settles it with evidence, and only " +
@@ -136,29 +134,8 @@ func taskToolSpecs(includeClaims bool) []protocol.ToolSpec {
 				"required":             []string{"kind", "statement"},
 				"additionalProperties": false,
 			},
-		})
+		},
 	}
-	return specs
-}
-
-// filterTaskToolSpecs returns the task tools the allowlist admits (all of them for a nil allowlist).
-// claim_write is offered only when the host opted into verification (or named it in the allowlist).
-func filterTaskToolSpecs(allow []string, includeClaims bool) []protocol.ToolSpec {
-	specs := taskToolSpecs(includeClaims)
-	if allow == nil {
-		return specs
-	}
-	allowed := map[string]bool{}
-	for _, name := range allow {
-		allowed[name] = true
-	}
-	out := make([]protocol.ToolSpec, 0, len(specs))
-	for _, spec := range specs {
-		if allowed[spec.Name] {
-			out = append(out, spec)
-		}
-	}
-	return out
 }
 
 func isTaskTool(name string) bool {

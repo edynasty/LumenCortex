@@ -47,11 +47,12 @@ type Model struct {
 
 // attempt is the request that answered a step and the window it was built from.
 type attempt struct {
-	Response protocol.ProviderResponse
-	Model    Model
-	Mode     ProjectionMode
-	Elapsed  time.Duration
-	Window   window.Result
+	Response   protocol.ProviderResponse
+	Model      Model
+	Mode       ProjectionMode
+	Elapsed    time.Duration
+	AnsweredAt time.Time // Before synchronous events, accounting and prefix bookkeeping.
+	Window     window.Result
 	// RequestID is the admitted envelope of the request that was answered, and Lineage whether the
 	// store kept that envelope lineage-complete (a cut ref list lowers it).
 	RequestID string
@@ -1425,7 +1426,8 @@ candidateLoop:
 		usage.Requests++
 		started := time.Now()
 		response, err := l.complete(ctx, sessionID, requestID, m, req)
-		elapsed := time.Since(started)
+		answeredAt := time.Now()
+		elapsed := answeredAt.Sub(started)
 		conflict := ResponseIdentityConflict(&response, err)
 		if conflict != nil {
 			err = conflict
@@ -1453,7 +1455,7 @@ candidateLoop:
 			if built.Dropped > 0 || len(r.windowStarts) > 0 {
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
-			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
 		var providerErr *protocol.ProviderError

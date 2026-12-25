@@ -148,6 +148,45 @@ func TestParentResumeToolOwnsChildUntilParentEnds(t *testing.T) {
 	}
 }
 
+func TestParentResumeToolCapsChildAtCurrentCutoff(t *testing.T) {
+	root, _ := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	first := &executionRetryProvider{responses: []protocol.ProviderResponse{toolCallResponse("read", "list_dir", `{"path":"."}`)}}
+	parent := newParentSession(t, e, first)
+	ctrl := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{MaxSteps: 1}}
+	child := recoveryReadChild(t, &ctrl, "read once")
+	waitInactive(t, s, child)
+	end := time.Now().Add(time.Minute)
+	seen := make(chan time.Time, 1)
+	bindRef(e, "b0", &exitProvider{fn: func(ctx context.Context, _ int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		until, _ := ctx.Deadline()
+		seen <- until
+		return finalResponse("finished"), nil
+	}})
+	p := &exitProvider{fn: func(ctx context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			return toolCallResponse("resume", "resume_subagent", fmt.Sprintf(`{"child_session_id":%q,"epoch":1}`, child)), nil
+		}
+		select {
+		case d := <-seen:
+			if d.IsZero() || d.After(end.Add(-10*time.Second)) {
+				t.Errorf("resumed request outlives tool deadline: %v, parent end %v", d, end)
+			}
+		case <-ctx.Done():
+			return protocol.ProviderResponse{}, ctx.Err()
+		case <-time.After(5 * time.Second):
+			t.Error("child was not resumed")
+		}
+		return finalResponse("done"), nil
+	}}
+	if _, err := s.Start(t.Context(), parent, AgentOptions{ModelRef: bindRef(e, "b1", p), Interactive: true, MaxSteps: 3, Deadline: &end}); err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, parent, child)
+}
+
 func TestParentResumeToolRefusesInvalidActions(t *testing.T) {
 	ctx := context.Background()
 	root, _ := taskRepo(t)

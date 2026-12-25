@@ -123,8 +123,9 @@ type Engine struct {
 	closeErr           error // release/teardown result; published before shutdownDone closes
 	closeCatalogErr    error // advisory MCP catalog outcome; reported separately from release proof
 	jobAdmissions      int
-	workspaceEffects   int  // effects and resource transitions in flight, guarded by runsMu
-	schedulerQuiescing bool // blocks new occurrences, not work already admitted
+	oneShotRuns        sync.WaitGroup // Add under runsMu before closing; includes terminal event publication.
+	workspaceEffects   int            // effects and resource transitions in flight, guarded by runsMu
+	schedulerQuiescing bool           // blocks new occurrences, not work already admitted
 	// A job/effect transition or a Run leaving resources behind invalidates an
 	// earlier inventory sample. Guarded by runsMu, as are the counts above.
 	admissionRevision         uint64
@@ -660,6 +661,9 @@ func (e *Engine) close() error {
 		runner.Close()
 	}
 	closeErr = errors.Join(closeErr, e.cancelRuns(context.Background(), func(string) bool { return true }))
+	// One-shot supervisors never own schedules. A tracked run leaves the map before
+	// its supervisor publishes run.stopped and subagent.stopped; drain both first.
+	e.oneShotRuns.Wait()
 	// Every admitted maintenance pass settles its lease while the store is still open, including
 	// manual verification that continues after the nested model run ended.
 	e.cognitionWG.Wait()

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,6 +137,12 @@ func (q CapabilityQuery) offersClaims() bool {
 	return review || verificationVerifierWanted(q.Verification, review) || slices.Contains(q.Allowlist, "claim_write")
 }
 
+// Provider filters are a query feature. A disabled workspace tool ID never
+// disables a provider that happens to have the same name.
+func (q CapabilityQuery) deniesProvider(id string) bool {
+	return id != "" && slices.ContainsFunc(q.Denylist, func(s string) bool { return strings.TrimSpace(s) == id })
+}
+
 // Capabilities lists every tool a run could be offered in the query's workspace, without starting a
 // server or a language server. It is the single view a host shows and a run is drawn from.
 func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Capability, error) {
@@ -143,37 +150,35 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 	if err != nil {
 		return nil, err
 	}
-	// A host list may still name a tool by its previous name (shell); it means the tool that replaced it,
-	// as it does for the run (protocol.CanonicalToolName).
+	view, err := e.catalogTools(ctx, workspace, query, true)
+	if err != nil {
+		return nil, err
+	}
 	denied := map[string]bool{}
-	for _, name := range query.Denylist {
+	for _, name := range view.grant.Denylist {
 		denied[protocol.CanonicalToolName(strings.TrimSpace(name))] = true
 	}
-	out := make([]Capability, 0, 32)
-	builtin, err := e.builtinCapabilities(workspace, query.SessionID, denied, query.offersClaims())
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, builtin...)
+	out := e.builtinCapabilities(view)
 	out = append(out, e.lspCapabilities(workspace, denied)...)
-	mcpCapabilities, err := e.mcpCapabilities(workspace, denied)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, mcpCapabilities...)
-	allowed := protocol.CanonicalToolNames(query.Allowlist)
-	for i := range out {
-		if out[i].Enabled && out[i].Provider != "" && denied[out[i].Provider] {
-			out[i].Enabled, out[i].DisabledReason = false, "denylist"
-		} else if out[i].Enabled && allowed != nil && !slices.Contains(allowed, out[i].ToolID) {
-			out[i].Enabled, out[i].DisabledReason = false, "allowlist"
+	if view.plan.parentID == "" {
+		mcpCapabilities, err := e.mcpCapabilities(workspace, denied)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, mcpCapabilities...)
 	}
-	// read_output goes with bash (agent.StepSpecs).
-	bash := slices.IndexFunc(out, func(c Capability) bool { return c.ToolID == protocol.ToolBash })
-	reader := slices.IndexFunc(out, func(c Capability) bool { return c.ToolID == toolset.ToolReadOutput })
-	if bash >= 0 && reader >= 0 && out[reader].Enabled && !out[bash].Enabled {
-		out[reader].Enabled, out[reader].DisabledReason = false, out[bash].DisabledReason
+	for i := range out {
+		if !out[i].Enabled || out[i].Source == SourceBuiltin {
+			continue
+		}
+		switch {
+		case query.deniesProvider(out[i].Provider):
+			out[i].Enabled, out[i].DisabledReason = false, "denylist"
+		case view.grant.Allowlist != nil && !slices.Contains(view.grant.Allowlist, out[i].ToolID):
+			out[i].Enabled, out[i].DisabledReason = false, "allowlist"
+		case view.plan.policy == toolset.PolicyReadOnly && out[i].Permission != "read":
+			out[i].Enabled, out[i].DisabledReason = false, "policy"
+		}
 	}
 	if query.Capability != "" {
 		filtered := out[:0]
@@ -193,22 +198,15 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 	return out, nil
 }
 
-// builtinCapabilities lists the tools compiled into Core: every tool a run could be offered that is
-// neither a language-server nor an MCP tool (coreTools), start_task included. They are always
-// available; the run's policy and grants decide whether a step sees one.
-func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[string]bool, claims bool) ([]Capability, error) {
-	tools, err := e.catalogTools(context.Background(), workspace, sessionID, true, agent.StepToolsInput{Claims: claims})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Capability, 0, len(tools))
-	cfg, err := config.Load(e.workspace)
-	if err != nil {
-		return nil, err
-	}
-	def, maxTimeout := shellSettings(cfg)
+// Keep disabled entries visible to the host, but never invent a missing controller.
+func (e *Engine) builtinCapabilities(view catalogView) []Capability {
+	out := make([]Capability, 0, len(view.entries))
+	def, maxTimeout := shellSettings(view.plan.cfg)
 	shellTimeout, _ := toolset.ShellTimeouts(def, maxTimeout, e.jobs != nil)
-	for _, tool := range tools {
+	for _, tool := range view.entries {
+		if !tool.Included && tool.Reason != agent.ToolReasonAllowlist && tool.Reason != agent.ToolReasonDenylist {
+			continue
+		}
 		if tool.Source == "lsp" || tool.Source == "mcp" || strings.HasPrefix(tool.Source, "mcp:") {
 			continue
 		}
@@ -226,44 +224,72 @@ func (e *Engine) builtinCapabilities(workspace, sessionID string, denied map[str
 			Source:               SourceBuiltin,
 			Capability:           builtinCapability(spec.Name),
 			Permission:           spec.Permission,
-			Enabled:              true,
+			Enabled:              tool.Included,
+			DisabledReason:       tool.Reason,
 			Availability:         CapabilityAvailability{State: AvailabilityAvailable},
 			ExecutionConstraints: constraints,
 		}
-		if denied[spec.Name] {
-			capability.Enabled = false
-			capability.DisabledReason = "denylist"
-		}
 		out = append(out, capability)
 	}
-	return out, nil
+	return out
 }
 
-// catalogTools is the spec list a top-level run in workspace is offered. The toolset is
-// built as EffectivePrompt builds it for a host's run of the session - started through
-// RunSupervisor.Start, which offers the subagent tools (promptTools: the built-ins with bash's
-// background mode, the job, wake-up, notebook, thread, skill and subagent tools) - and agent.StepTools
-// adds the task tools, so the catalog and the schema cost are the run's own list and cannot drift from
-// it. delegation adds start_task, which only an isolated delegation grant offers. It is the full
-// policy's list; nothing is started.
-func (e *Engine) catalogTools(ctx context.Context, workspace, sessionID string, delegation bool, in agent.StepToolsInput) ([]agent.StepTool, error) {
+type catalogView struct {
+	plan    toolPlan
+	grant   agent.StepToolsInput
+	entries []agent.StepTool
+}
+
+// The registry reports the host's maximum grant. Schema cost describes the
+// same host without isolated delegation. Neither starts a supervisor or server.
+func (e *Engine) catalogTools(ctx context.Context, workspace string, query CapabilityQuery, delegation bool) (catalogView, error) {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
-		return nil, err
+		return catalogView{}, err
+	}
+	deny, err := e.toolDenylist(ctx, query.Denylist)
+	if err != nil {
+		return catalogView{}, err
 	}
 	eff := cfg.Effective()
-	// read_skill exists when the prompt lists skills, as at Start.
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry})
-	tools, err := e.promptTools(ctx, workspace, toolset.PolicyFull, false, eff.Trusted, sessionID, true,
-		eff.DelegationAgents(config.AgentInfo.SpawnEligible), newSkillReader(prompt.Skills.Eligible), nil)
+	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
+		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
+	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
+	if query.SessionID != "" {
+		relation, err := e.store.ParentRelation(ctx, query.SessionID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return catalogView{}, err
+		}
+		if err == nil {
+			plan.parentID, plan.policy = relation.ParentSessionID, toolset.PolicyReadOnly
+			if relation.Kind == RelationExecution {
+				plan.policy = toolset.PolicyWorkspace
+			}
+			contract, err := e.store.ChildLaunch(ctx, query.SessionID)
+			if err != nil {
+				return catalogView{}, err
+			}
+			if contract != nil {
+				in.Allowlist = boundChildTools(in.Allowlist, contract.Tools)
+				in.Denylist = sortedUnion(in.Denylist, contract.Deny)
+				plan.policy = agent.CapPolicy(plan.policy, contract.Policy)
+			}
+		}
+	}
+	if plan.parentID == "" && e.agentRunnerRef() != nil {
+		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
+		in.Interactive = true
+		if delegation {
+			in.Delegation, in.Tasks = agent.DelegationIsolated, true
+			in.TaskAgents = eff.DelegationAgents(config.AgentInfo.TaskEligible)
+		}
+	}
+	tools, err := e.assembleTools(ctx, plan)
 	if err != nil {
-		return nil, err
+		return catalogView{}, err
 	}
-	in.TaskAgents = eff.DelegationAgents(config.AgentInfo.TaskEligible)
-	if delegation {
-		in.Delegation, in.Tasks = agent.DelegationIsolated, true
-	}
-	return agent.IncludedStepTools(tools, in), nil
+	return catalogView{plan: plan, grant: in, entries: agent.StepTools(tools, in)}, nil
 }
 
 // lspCapabilities lists the language-server tools. They are core-optional: the specs exist always, a
@@ -412,7 +438,7 @@ func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Ca
 }
 
 func applyDenylist(capability Capability, denied map[string]bool) Capability {
-	if denied[capability.ToolID] || (capability.Provider != "" && denied[capability.Provider]) {
+	if denied[capability.ToolID] {
 		capability.Enabled = false
 		capability.DisabledReason = "denylist"
 	}
@@ -696,37 +722,38 @@ func (e *Engine) ToolSchemaCost(ctx context.Context, query CapabilityQuery) (Too
 		return ToolSchemaCost{}, err
 	}
 	cost := ToolSchemaCost{MCPBytes: map[string]int{}, MCPTools: map[string]int{}}
-	allow, deny := protocol.CanonicalToolNames(query.Allowlist), protocol.CanonicalToolNames(query.Denylist)
-	tools, err := e.catalogTools(ctx, workspace, query.SessionID, false, agent.StepToolsInput{
-		Allowlist: allow, Denylist: deny, Claims: query.offersClaims(),
-	})
+	view, err := e.catalogTools(ctx, workspace, query, false)
 	if err != nil {
 		return ToolSchemaCost{}, err
 	}
+	allow, deny := view.grant.Allowlist, view.grant.Denylist
 	configs := map[string]mcp.Config{}
-	if e.mcpRegistry != nil {
+	if view.plan.parentID == "" && e.mcpRegistry != nil {
 		for _, cfg := range e.mcpRegistry.Configs() {
 			configs[cfg.ID] = cfg
 		}
 		for _, id := range e.mcpRegistry.MissingCatalogs(workspace) {
 			cfg := configs[id]
-			if !cfg.HostOnly && !slices.Contains(deny, id) && (query.Capability == "" || mcpCapability(cfg) == query.Capability) && mcpServerOfferable(cfg, allow, deny) {
+			if !cfg.HostOnly && !query.deniesProvider(id) && (query.Capability == "" || mcpCapability(cfg) == query.Capability) && mcpServerOfferable(cfg, allow, deny) {
 				cost.UndiscoveredMCP = append(cost.UndiscoveredMCP, id)
 			}
 		}
 	}
 	var builtin, lsp []protocol.ToolSpec
 	byServer := map[string][]protocol.ToolSpec{}
-	for _, tool := range tools {
+	for _, tool := range view.entries {
+		if !tool.Included {
+			continue
+		}
 		spec := tool.Spec
 		switch {
 		case tool.Source == "lsp":
-			if !slices.Contains(deny, "lsp") && (query.Capability == "" || query.Capability == "code.intelligence") {
+			if !query.deniesProvider("lsp") && (query.Capability == "" || query.Capability == "code.intelligence") {
 				lsp = append(lsp, spec)
 			}
 		case strings.HasPrefix(tool.Source, "mcp:"):
 			id := strings.TrimPrefix(tool.Source, "mcp:")
-			if !slices.Contains(deny, id) && (query.Capability == "" || query.Capability == mcpCapability(configs[id])) {
+			if !query.deniesProvider(id) && (query.Capability == "" || query.Capability == mcpCapability(configs[id])) {
 				byServer[id] = append(byServer[id], spec)
 			}
 		default:

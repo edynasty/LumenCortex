@@ -679,6 +679,126 @@ func (p *parentExitProvider) Complete(ctx context.Context, request protocol.Prov
 	}, nil
 }
 
+func TestSubagentSpawnRespectsToolDeadline(t *testing.T) {
+	e, err := Open(Options{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	s, err := NewRunSupervisor(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	parent := newParentSession(t, e, &finalProvider{})
+	end := time.Now().Add(time.Minute)
+	ctrl := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{Deadline: &end}}
+	ctx := t.Context()
+	if _, err := ctrl.Spawn(protocol.WithToolDeadline(ctx, time.Now().Add(-time.Second)), "too late", "", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expired launch: %v", err)
+	}
+	if children, err := s.SubagentTree(ctx, parent); err != nil || len(children) != 0 {
+		t.Fatalf("expired launch created a child: %+v %v", children, err)
+	}
+	cutoff := end.Add(-20 * time.Second)
+	v, err := ctrl.Spawn(protocol.WithToolDeadline(ctx, cutoff), "read", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := v.(SubagentNode).SessionID
+	waitInactive(t, s, id)
+	launch, err := e.store.ChildLaunch(ctx, id)
+	if err != nil || launch == nil || launch.Deadline == nil || !launch.Deadline.Equal(cutoff) {
+		t.Fatalf("child did not retain the earlier tool cutoff %v: %+v %v", cutoff, launch, err)
+	}
+	if row, err := e.store.Get(ctx, id); err != nil || row.Status != "completed" {
+		t.Fatalf("spawn return stopped child: %s, %v", row.Status, err)
+	}
+}
+
+func TestOneShotSupervisorCloseDrainsStopEvent(t *testing.T) {
+	opts := Options{Workspace: t.TempDir()}
+	e, err := Open(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	id := newParentSession(t, e, &finalProvider{})
+	held, release := make(chan struct{}), make(chan struct{})
+	testHookBeforeRunStopped = func() { close(held); <-release }
+	defer func() { testHookBeforeRunStopped = nil }()
+	run := make(chan error, 1)
+	go func() {
+		_, err := e.RunAgentWithSubagents(t.Context(), id, AgentOptions{Policy: toolset.PolicyReadOnly})
+		run <- err
+	}()
+	select {
+	case <-held:
+	case err := <-run:
+		t.Fatalf("run exited before stop barrier: %v", err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("stop barrier was not reached")
+	}
+	e.runsMu.Lock()
+	done := e.beginShutdownLocked()
+	e.runsMu.Unlock()
+	select {
+	case <-done:
+		t.Error("shutdown closed the event bus while a one-shot stop was pending")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-run; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	page, err := reopened.QueryRuntimeEvents(t.Context(), RuntimeEventQuery{SessionID: id, Type: "run.stopped", Limit: 2})
+	if err != nil || len(page.Events) != 1 || page.Events[0].RunID == "" {
+		t.Fatalf("lost final stop event: %+v, %v", page.Events, err)
+	}
+}
+
+func TestOneShotSupervisorJoinsChildrenWithoutTakingScheduler(t *testing.T) {
+	e, err := Open(Options{Workspace: t.TempDir(), Budget: Budget{MaxAgents: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	owner, err := NewRunSupervisor(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	p := &parentExitProvider{childStarted: make(chan struct{}), childCanceled: make(chan struct{})}
+	id := newParentSession(t, e, p)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := e.RunAgentWithSubagents(ctx, id, AgentOptions{Delegation: DelegationIsolated}); err == nil {
+		t.Fatal("one-shot execution accepted isolated task authority")
+	}
+	result, err := e.RunAgentWithSubagents(ctx, id, AgentOptions{MaxSteps: 4, Policy: toolset.PolicyReadOnly})
+	if err != nil || result.SessionID != id || result.Final != "parent done" || result.Status != "completed" || result.Spend.ModelRequests != 2 {
+		t.Fatalf("one-shot result %+v, %v", result, err)
+	}
+	select {
+	case <-p.childCanceled:
+	default:
+		t.Fatal("returned with a live child")
+	}
+	children, err := owner.SubagentTree(ctx, id)
+	if err != nil || len(children) != 1 || children[0].Active || children[0].Status != "interrupted" || e.agentRunnerRef() != owner {
+		t.Fatalf("scheduler or child ownership changed: %+v %v", children, err)
+	}
+}
+
 // A parent that finishes while its child still runs stops the child: the
 // child's model call sees its context end, the child ends interrupted and not
 // completed, and nothing of it stays active.

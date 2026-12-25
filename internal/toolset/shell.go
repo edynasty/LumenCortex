@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -80,10 +81,30 @@ func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout ti
 // (config.MaxShellTimeoutSeconds) clamps the effective timeout to a lower value.
 const maxShellTimeoutSeconds = 86400
 
+// A call may ask for an earlier handoff, never a later one.
+const maxShellYieldSeconds = 300
+
 func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	command := fmt.Sprint(args["command"])
 	if command == "" {
 		return protocol.ToolResult{}, errors.New("bash command is required")
+	}
+	wait := s.foregroundWait
+	if raw, present := args["yield_sec"]; present {
+		if s.jobs == nil {
+			return protocol.ToolResult{}, errors.New("yield_sec requires a job queue")
+		}
+		if len(command) > jobs.MaxCommandBytes {
+			return protocol.ToolResult{}, fmt.Errorf("yield_sec requires a command of at most %d bytes", jobs.MaxCommandBytes)
+		}
+		if mode, specified := args["mode"]; specified && mode != "foreground" {
+			return protocol.ToolResult{}, errors.New("yield_sec is only valid in foreground mode")
+		}
+		n, ok := raw.(float64)
+		if !ok || n != math.Trunc(n) || n < 1 || n > maxShellYieldSeconds {
+			return protocol.ToolResult{}, fmt.Errorf("yield_sec must be a whole number of seconds from 1 to %d", maxShellYieldSeconds)
+		}
+		wait = min(wait, time.Duration(n)*time.Second)
 	}
 	timeout, source, left, err := s.shellTimeout(ctx, args)
 	if err != nil {
@@ -125,7 +146,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}
 	}
 	var promote func(context.Context, *shell.Foreground) (string, error)
-	if s.jobs != nil && timeout > s.foregroundWait {
+	if s.jobs != nil && timeout > wait {
 		promote = func(admit context.Context, p *shell.Foreground) (string, error) {
 			job, err := s.jobs.Promote(admit, command, timeout, p)
 			return job.ID, err
@@ -142,7 +163,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 			}
 		}()
 	}
-	result, id, err := runner.RunForeground(ctx, command, timeout, s.foregroundWait, s.jobOutputBytes, stream, promote)
+	result, id, err := runner.RunForeground(ctx, command, timeout, wait, s.jobOutputBytes, stream, promote)
 	// A cancelled runner call still carries the output it read and the reason, and so does a command
 	// whose containment could not be removed afterwards; only a call that could not run at all is an
 	// error.

@@ -133,7 +133,7 @@ func cognitionPostureError(engine *lcx.Engine, command string, cfg cliCognitionC
 // command names the invocation for errors; unstartedSession is true only for a session
 // this invocation created and has not started, so admission cleanup cannot discard a
 // resumed or already-running session.
-func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, agentOpts lcx.AgentOptions, cfg cliCognitionConfig, command string, unstartedSession bool) error {
+func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, agentOpts lcx.AgentOptions, cfg cliCognitionConfig, command string, unstartedSession, subagents bool) error {
 	// Runtime admission, before Reconcile, constraints, auto-effort and models, resolves
 	// this explicit mode against durable enablement and binds it to the Run.
 	agentOpts.Cognition = cfg.cognitionMode()
@@ -149,7 +149,11 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 			return err
 		}
 	}
-	result, err := engine.RunAgent(ctx, sessionID, agentOpts)
+	run := engine.RunAgent
+	if subagents {
+		run = engine.RunAgentWithSubagents
+	}
+	result, err := run(ctx, sessionID, agentOpts)
 	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
 		err = cognitionPostureError(engine, command, cfg, err)
 		if unstartedSession {

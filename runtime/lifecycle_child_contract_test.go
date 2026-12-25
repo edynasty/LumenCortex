@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +32,14 @@ func checkRecordedChild(t *testing.T, kind string) {
 	p := &recordingProvider{final: "done"}
 	parent := newParentSession(t, e, p)
 	const objective = "verify-private-contract-fixture"
+	// A full workspace policy can exceed the entire serialized contract budget.
+	ids := []string{"find_files"}
+	for len(ids) < MaxToolPolicyDisabledToolIDs {
+		ids = append(ids, fmt.Sprintf("%0*d", MaxToolPolicyNameBytes, len(ids)))
+	}
+	if _, err := e.UpdateToolPolicy(ctx, 0, ids); err != nil {
+		t.Fatal(err)
+	}
 	opts := AgentOptions{MaxSteps: 2, MaxToolCallsPerStep: 3, MaxTokens: 123, ToolDenylist: []string{"list_dir", "shell"}, Budget: &config.Budget{MaxModelRequests: 3}}
 	var id string
 	if kind == RelationExecution {
@@ -73,7 +82,7 @@ func checkRecordedChild(t *testing.T, kind string) {
 	if c.Deadline == nil || !c.Deadline.Equal(deadline) || c.Budget.MaxModelRequests != 3 || c.MaxSteps != 2 || c.MaxToolCallsPerStep != 3 || c.MaxTokens != 123 || c.AutoCeiling == "" || c.CognitionCeiling {
 		t.Fatalf("lost original execution limits or granted legacy parent cognition: %+v", c)
 	}
-	if !slices.Equal(sent, c.Tools) || !slices.Contains(sent, "read_file") || slices.Contains(sent, "list_dir") || slices.Contains(sent, "bash") || !slices.Equal(c.Deny, []string{"bash", "list_dir"}) {
+	if !slices.Equal(sent, c.Tools) || !slices.Contains(sent, "read_file") || slices.Contains(sent, "list_dir") || slices.Contains(sent, "find_files") || slices.Contains(sent, "bash") || !slices.Equal(c.Deny, []string{"bash", "list_dir"}) {
 		t.Fatalf("stored vs sent tools: stored=%v sent=%v denied=%v", c.Tools, sent, c.Deny)
 	}
 	db, err := sql.Open("sqlite3", "file:"+reopened.store.Path()+"?mode=ro&_busy_timeout=5000")

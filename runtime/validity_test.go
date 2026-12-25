@@ -165,6 +165,62 @@ func TestValidityIndexTracesAnEditToTheProofAndItsDependents(t *testing.T) {
 	}
 }
 
+func TestValidityIndexLocalLookupsKeepProofWithExperienceRecording(t *testing.T) {
+	for _, mode := range []string{"off", "on"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			useChecks(t, `{"ran":{"kind":"test","command":"true"}}`)
+			e, root := gitEngine(t)
+			put(t, filepath.Join(root, "sample.go"), "package example\n")
+			approveChecks(t, e)
+			if mode == "on" {
+				if err := e.EnableCognition(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := newTestSession(t, e, "inspect files")
+			if _, err := e.runAgentWith(ctx, h.ID, &answering{final: "done"}, AgentOptions{Input: "check"}); err != nil {
+				t.Fatal(err)
+			}
+			before := indexOf(t, e, h.ID)
+			if n := indexNode(t, before, "eval:1"); n.Validity != validity.Valid || n.Basis != validity.BasisRuntime {
+				t.Fatalf("before: %+v", n)
+			}
+			// Observe before the completion gate can replace eval:1 with a new pass.
+			var after, afterShell ValidityIndex
+			p := &scriptedTools{steps: []func(protocol.ProviderRequest) protocol.ProviderResponse{
+				func(protocol.ProviderRequest) protocol.ProviderResponse {
+					return toolCalls(tc("paths", "find_files", `{"pattern":"*.go"}`), tc("content", "search_text", `{"query":"package"}`))
+				},
+				func(protocol.ProviderRequest) protocol.ProviderResponse {
+					after = indexOf(t, e, h.ID)
+					return toolCalls(tc("cmd", "bash", `{"command":"grep package sample.go"}`))
+				},
+				func(protocol.ProviderRequest) protocol.ProviderResponse {
+					afterShell = indexOf(t, e, h.ID)
+					return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}
+				},
+			}}
+			runTools(t, e, h.ID, p, AgentOptions{})
+			for _, id := range []string{"paths", "content"} {
+				if got := lastToolResult(p.requests[1], id); !strings.Contains(got, "sample.go") {
+					t.Fatalf("%s: %s", id, got)
+				}
+			}
+			rows, err := e.store.ListAnsweredExecutions(ctx, h.ID, 0)
+			if err != nil || mode == "on" && len(rows) != 3 || mode == "off" && len(rows) != 1 {
+				t.Fatalf("experience admissions: %+v, %v", rows, err)
+			}
+			if n := indexNode(t, after, "eval:1"); n.Validity != validity.Valid || after.Cut.UnknownEffectAt != before.Cut.UnknownEffectAt {
+				t.Fatalf("read invalidated the original runtime proof: %+v, cut %+v", n, after.Cut)
+			}
+			if n := indexNode(t, afterShell, "eval:1"); n.Validity != validity.Unknown || n.Reason != "effects_unknown" {
+				t.Fatalf("must not infer shell purity from command text: %+v", n)
+			}
+		})
+	}
+}
+
 func TestValidityIndexHostShellInvalidatesOnlyRuntimeProof(t *testing.T) {
 	useChecks(t, `{"accepted":{"kind":"test","command":"true"},"ran":{"kind":"test","command":"true"}}`)
 	e, _ := gitEngine(t)

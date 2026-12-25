@@ -53,23 +53,26 @@ func (s *Set) readKnowledge(ctx context.Context, args map[string]any, _ func(pro
 	return jsonResult(result)
 }
 
-func (s *Set) registerThreadTools() {
-	if s.threads == nil {
-		return
-	}
+func (s *Set) registerRecallTool() {
 	s.add(protocol.ToolSpec{
 		Name: "recall",
-		Description: "Search earlier threads and tasks of this workspace for what they decided, tried, abandoned or found: " +
-			"matches their objectives, notes, resolutions and final answers. Facts the user gave in earlier conversations " +
-			"(hosts, variable names, conventions, decisions, approaches that failed) are often not in the repository; " +
-			"call recall before you guess or invent such a fact, and at the start of a task that may continue earlier work. " +
-			"Returns up to 8 threads with matching notes; open one with read_thread.",
+		Description: "Search earlier work in this workspace for prior decisions, user-provided facts or failed approaches. " +
+			"Not a web or file search. Returns up to 8 threads; open a hit with read_thread.",
 		Permission: "read",
 		Parameters: obj(map[string]any{
 			"query": map[string]any{"type": "string", "description": "words to match: names, identifiers, error text, topics"},
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 8},
 		}, "query"),
 	}, s.recall)
+}
+
+func (s *Set) registerThreadTools(noRecall bool) {
+	if s.threads == nil {
+		return
+	}
+	if !noRecall {
+		s.registerRecallTool()
+	}
 	s.add(protocol.ToolSpec{
 		Name: "read_thread",
 		Description: "Read one earlier thread or task of this workspace by id (from recall, a thread reference, or a task), " +

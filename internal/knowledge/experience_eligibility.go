@@ -28,7 +28,7 @@ var experienceReplayBuiltins = map[string]bool{
 
 // ExperienceToolReplayEligible reports whether tool is in the static exact-replay tool family
 // across extraction, recall/adoption, tool schema, and runtime admission.
-// Note: bash additionally requires foreground execution (mode != "background"), and mcp__*
+// Note: bash additionally requires foreground execution without an early yield, and mcp__*
 // additionally requires read or write permission (never exec) at runtime.
 func ExperienceToolReplayEligible(tool string) bool {
 	tool = strings.TrimSpace(tool)
@@ -59,7 +59,8 @@ func ExperienceActionReplayEligible(tool string, args map[string]any) (bool, str
 		return false, "ineligible_action_tool"
 	}
 	if tool == "bash" && args != nil {
-		if mode, ok := args["mode"].(string); ok && mode == "background" {
+		// An explicit yield may return before the command's effects are known.
+		if _, yield := args["yield_sec"]; yield || args["mode"] == "background" {
 			return false, "background_shell_action"
 		}
 	}

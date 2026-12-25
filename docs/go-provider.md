@@ -202,6 +202,14 @@ The decision log carries `effort.auto` in the first step record (source, fallbac
 Provider errors are classified by the adapter as `protocol.ProviderError{Class, Reason, Status, RetryAfter}`: `auth` and `bad_request` end the run as `failed` and never fail over or retry; `capacity` fails over only to a candidate with a larger context; `availability` fails over to the next candidate and marks the model unavailable in the Engine's in-memory registry for `Retry-After` or 30 seconds. `Reason` refines availability for logs and the final error: `rate_limited` (429), `overloaded` (503, 529, Anthropic `overloaded_error`), `server_error` (other 5xx), `timeout` (408, request and idle timeouts), `conflict` (409), `transport` (connection errors), `stream_incomplete` (a stream cut before its end, an in-band error event, `insufficient_system_resource`/`aborted`), `malformed_response` (an undecodable body, leaked DSML tool-call delimiters). A cancelled run is `interrupted`, never failed over. `max_tokens` is sent only when `AgentOptions.MaxTokens` or the model's `limit.output` is set
 (chat-completions; the Anthropic adapter always sends one because the API requires it).
 
+For OpenAI-compatible endpoints, `timeoutSeconds` caps an entire HTTP attempt. The resolved
+`idleTimeoutSeconds` defaults to 120 s. It applies before response headers, starts over at headers and
+resets on each body read that delivers bytes, including reasoning-only data. It is not a fixed cap on
+time to the first visible token. After a finish signal, separate bounded drain timers apply. A timeout
+before headers is not proof of non-delivery: the adapter makes no retry, the runtime records uncertain
+usage and applies its ordinary recovery allowance and hard spending limits. Host cancellation remains
+cancellation.
+
 #### Retrying availability failures
 
 After an initial candidate sweep, all steps and candidates share six additional availability recovery sends per execution contract. `execution.retry.maxRetries` may lower that limit; zero means the default, not unlimited. A successful step does not replenish it. A bounded protocol adaptation, such as disabling a rejected cache option, is not an availability retry. All sends are independently admitted and metered. No failed or partial response executes tools.
@@ -267,6 +275,13 @@ Resume an existing Session:
 ```bash
 go run ./cmd/lcx-go resume session_xxx
 ```
+
+`agent` and `resume` are standalone by default. `LCX_SUBAGENTS=1` opts this invocation into supervised
+read-only exploration (`spawn_subagent`, `wait_subagent`, `list_subagents`, `resume_subagent`, subject to
+policy). The command waits for child shutdown and returns the parent's normal JSON result, including on
+failure. No agent scheduler or isolated write delegation is enabled. A child inherits the execution limits
+as **its own** budget, not a share of a pooled cap; parent `spend` excludes children. Leave this off if one
+hard aggregate spending cap is required. A later `resume` needs its own opt-in.
 
 Use a Workflow Contract:
 

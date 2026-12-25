@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -36,8 +38,65 @@ func boolArg(args map[string]any, key string) bool {
 	return value
 }
 
+func (s *Set) searchRepository(ctx context.Context, args map[string]any) (*repository.Service, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if path, exists := args["path"]; exists {
+		rel, ok := path.(string)
+		if !ok {
+			return nil, fmt.Errorf("path must be a string")
+		}
+		if _, _, err := s.resolve(rel, false); err != nil {
+			return nil, err
+		}
+	}
+	limit := repository.MaxSearchBytes
+	if evalapi.CallDepth(ctx) > 0 {
+		limit = min(limit, evalapi.MaxToolContent)
+	} else if s.protected.empty() {
+		return s.repository, nil
+	}
+	entries, err := s.protected.entries()
+	if err != nil {
+		return nil, err
+	}
+	return s.repository.WithSearchLimits(entries, limit), nil
+}
+
 func (s *Set) searchText(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	result, err := s.repository.SearchText(ctx, stringArg(args, "query"), stringArg(args, "path"), intArg(args, "limit", 200))
+	query, ok := args["query"].(string)
+	if !ok {
+		return protocol.ToolResult{}, fmt.Errorf("search query is required and must be a string")
+	}
+	var opts repository.SearchOptions
+	if v, exists := args["regex"]; exists {
+		if opts.Regex, ok = v.(bool); !ok {
+			return protocol.ToolResult{}, fmt.Errorf("regex must be a boolean")
+		}
+	}
+	if v, exists := args["ignore_case"]; exists {
+		if opts.IgnoreCase, ok = v.(bool); !ok {
+			return protocol.ToolResult{}, fmt.Errorf("ignore_case must be a boolean")
+		}
+	}
+	if v, exists := args["glob"]; exists {
+		if opts.Glob, ok = v.(string); !ok {
+			return protocol.ToolResult{}, fmt.Errorf("glob must be a string")
+		}
+	}
+	if v, exists := args["context"]; exists {
+		n, ok := wholeArg(v)
+		if !ok || n < 0 || n > repository.MaxSearchContext {
+			return protocol.ToolResult{}, fmt.Errorf("context must be an integer between 0 and %d", repository.MaxSearchContext)
+		}
+		opts.Context = int(n)
+	}
+	repo, err := s.searchRepository(ctx, args)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	result, err := repo.SearchTextWithOptions(ctx, query, stringArg(args, "path"), intArg(args, "limit", repository.DefaultSearchResults), opts)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
@@ -46,7 +105,11 @@ func (s *Set) searchText(ctx context.Context, args map[string]any, _ func(protoc
 }
 
 func (s *Set) findFiles(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	result, err := s.repository.FindFiles(ctx, stringArg(args, "pattern"), stringArg(args, "path"), intArg(args, "limit", 200))
+	repo, err := s.searchRepository(ctx, args)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	result, err := repo.FindFiles(ctx, stringArg(args, "pattern"), stringArg(args, "path"), intArg(args, "limit", repository.DefaultSearchResults))
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}

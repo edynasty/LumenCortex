@@ -32,8 +32,8 @@ type Job = session.Job
 // MaxActivePerRun bounds the queued and running jobs of one run (ADR-0019 §3).
 const MaxActivePerRun = 8
 
-// maxCommandBytes bounds a job's command, matching the jobs table's CHECK.
-const maxCommandBytes = 65536
+// MaxCommandBytes bounds a job's command, matching the jobs table's CHECK.
+const MaxCommandBytes = 65536
 
 // killGrace is the time a job that reached its timeout gets between SIGTERM and SIGKILL.
 const killGrace = 2 * time.Second
@@ -371,8 +371,8 @@ func validate(spec Spec) error {
 	if spec.Command == "" {
 		return errors.New("job command is required")
 	}
-	if len(spec.Command) > maxCommandBytes {
-		return fmt.Errorf("job command is longer than %d bytes", maxCommandBytes)
+	if len(spec.Command) > MaxCommandBytes {
+		return fmt.Errorf("job command is longer than %d bytes", MaxCommandBytes)
 	}
 	if spec.Workspace == "" {
 		return errors.New("job workspace is required")
@@ -429,8 +429,14 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 		return out, nil
 	}
 	dir := m.jobDir(id)
-	out.Stdout = readStream(dir, "stdout", maxBytes, job.StdoutBytes, job.OutputTruncated)
-	out.Stderr = readStream(dir, "stderr", maxBytes, job.StderrBytes, job.OutputTruncated)
+	out.Stdout, err = readStream(dir, "stdout", maxBytes, job.StdoutBytes, job.OutputTruncated)
+	if err != nil {
+		return Output{}, err
+	}
+	out.Stderr, err = readStream(dir, "stderr", maxBytes, job.StderrBytes, job.OutputTruncated)
+	if err != nil {
+		return Output{}, err
+	}
 	return out, nil
 }
 

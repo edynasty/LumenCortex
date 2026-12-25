@@ -30,7 +30,18 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 ## 工具与权限
 
-内置文件工具包括读取、批量读取、目录列表、文本搜索、代码搜索、写入、替换和补丁。Shell 通过受管理的进程运行，支持超时、取消和后台 Job。
+运行准入时按宿主和权限装配工具。独立 CLI 没有其他可召回来源时不提供 `recall`，没有 Agent 调度器时不提供唤醒工具，没有子任务或管理能力时不提供工作消息入口。`reference_suggest` 仅用于交互模式。新增历史等到下次运行再装配，实际读取仍检查撤权围栏。同一回复中的调用按声明顺序执行，逐次处理工作流与执行记录。
+
+- `read_file` 保留 `path` 和可选的 `anchors`、`start_line`、`end_line`。也可只传 `files`，包含 1～8 个同样的对象。存在逐路径调用前守卫时只提供单读。整批参数校验后才打开文件。`results` 按原顺序返回从 0 开始的 `index`、`ok` 和文件视图或错误。源读取总量上限 4 MiB，编码后 JSON 上限 128 KiB（Eval 回调 64 KiB）。普通预览按 UTF-8 字符边界截断并标明 `truncated`，超过编辑上限的文件不给 `rev`。放不下的锚点页不会登记，需缩小行范围。单个普通读取仍以 128 KiB 文本为上限。
+- `search_text` 默认对 `query` 作区分大小写的字面匹配。`regex: true` 选择 Go 正则，可用 `foo|bar` 表示多选；`ignore_case: true` 忽略大小写。`path` 限定目录或文件，`glob` 过滤路径，`context`（0～5）在 `before`、`after` 中给出上下文。每个命中行只计一次，行号和首个匹配的字节列从 1 开始。示例：`{"query":"func\\s+\\w+","regex":true,"glob":"src/**/*.go","context":1}`。
+- `find_files` 的 `pattern` 与搜索用的 `glob` 都支持文件名、相对工作区或指定目录的路径、匹配零到多层目录的 `**` 和 `**/*.{ts,tsx}`。文件名查找包含点文件和被忽略的名称。内容检索跳过隐藏文件、二进制文件，读取项目内 `.gitignore`、`.ignore` 和 `.rgignore` 常用规则，不读全局 Git 配置。
+- `edit_lines` 使用行锚点，`edit_go` 按 Go 符号编辑。新建首个 Go 文件后即可使用，不必重启。
+
+检索统一使用 Go，不依赖 `rg`。两种检索都不跟随符号链接，不进入私有状态、`.git`、`.lumencortex`、`node_modules`、`dist`、`build`。`limit` 默认 200，最大 1000。遇到 `truncated` 请缩小路径或 glob。限制包括 20,000 个条目、64 层目录、512 KiB 结果、单文件 1 MiB、内容合计 32 MiB。正则和忽略大小写搜索还限制表达式复杂度及匹配工作量，跳过超过 64 KiB 的行。
+
+有受管队列时，前台 `bash` 可传 `yield_sec`（1～300）。短命令正常返回，超出让出时间的进程可转为原地继续运行的 Job，不重启、不重置超时。要立即提交后台则改用 `mode: "background"`。可能转后台的命令不参与精确回放。
+
+`job_status` 与 `job_output` 返回相同的有界状态和输出视图，但保留各自的权限与工作流名称。允许其中任一入口、且无需独立调用前守卫时，`job_wait` 可直接返回最先完成任务的有界输出。等候超时不消费输出、不取消任务。读取失败时 `outputError` 与完成信息同时返回。
 
 `bash` 的某个输出流超出结果的显示上限时，结果会在该流里加上 `middle`（`handle`、`from`、`to`）。`read_output` 凭这个句柄分页取回中段，每页最多 32 KiB，也可以用 `find` 跳到下一处字面匹配。没有保存下来的字节标在 `lost` 里。每个流只保存前 8 MiB，每个 Session 最多 64 MiB；删除 Session、超过 `execution.jobRetentionDays`，或需要给新输出腾空间时，保存的内容会被清除。只有执行该命令的 Session 能读取，并且当前权限必须允许 `bash`。
 

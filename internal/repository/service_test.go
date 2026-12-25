@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestFindFilesAndFallbackSearchAreBounded(t *testing.T) {
+func TestFindFilesAndSearchAreBounded(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package demo\n// needle\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestFindFilesAndFallbackSearchAreBounded(t *testing.T) {
 		t.Fatalf("files=%#v", files)
 	}
 
-	result, err := service.searchFallback(context.Background(), "needle", root, 1)
+	result, err := service.SearchText(context.Background(), "needle", root, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +108,31 @@ func TestGitStatusAndDiff(t *testing.T) {
 	}
 }
 
+func TestFindFilesPreservesProjectDotfiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{".github/workflows/tests.yml", ".git/config.yml", ".lumencortex/state.yml", "build/output.yml", ".config.yml"} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("needle"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := service.FindFiles(t.Context(), "**/*.yml", ".", 10)
+	if err != nil || strings.Join(files.Paths, ",") != ".config.yml,.github/workflows/tests.yml" {
+		t.Fatalf("find dotfiles: %+v, %v", files, err)
+	}
+	files, err = service.FindFiles(t.Context(), "*.yml", ".github", 10)
+	if err != nil || strings.Join(files.Paths, ",") != ".github/workflows/tests.yml" {
+		t.Fatalf("find with explicit dot directory: %+v, %v", files, err)
+	}
+}
+
 func TestRepositoryPathTraversalRejected(t *testing.T) {
 	service, err := New(t.TempDir())
 	if err != nil {
@@ -117,7 +142,6 @@ func TestRepositoryPathTraversalRejected(t *testing.T) {
 		t.Fatal("expected traversal rejection")
 	}
 }
-
 
 func TestRepositoryOperationsHonorCancellation(t *testing.T) {
 	service, err := New(t.TempDir())

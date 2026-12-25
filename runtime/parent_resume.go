@@ -63,6 +63,9 @@ func (c *subagentController) Resume(ctx context.Context, childID string, epoch i
 	if launch.Deadline != nil && (opts.Deadline == nil || launch.Deadline.Before(*opts.Deadline)) {
 		opts.Deadline = launch.Deadline
 	}
+	if err := capChildToolDeadline(ctx, &opts); err != nil {
+		return nil, err
+	}
 	opts.ToolDenylist = append([]string(nil), parent.ToolDenylist...)
 	opts.proposalBudgetCeiling = &d.Budget
 	if _, err := s.Start(ctx, childID, opts); err != nil {

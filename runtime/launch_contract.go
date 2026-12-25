@@ -85,21 +85,18 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
 	}
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry})
-	tools, err := e.promptTools(ctx, workspace, opts.Policy, true, plan.trusted, r.ParentSessionID, false, nil, newSkillReader(prompt.Skills.Eligible), &cognition)
+	tools, err := e.assembleTools(ctx, toolPlan{
+		cfg: cfg, workspace: workspace, sessionID: r.ChildSessionID, parentID: r.ParentSessionID,
+		policy: plan.grant.Policy, trusted: plan.trusted, cognition: &cognition,
+		skills: newSkillReader(prompt.Skills.Eligible), eval: opts.EvalEnabled,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if opts.EvalEnabled {
-		if e.evalOptions == nil {
-			return nil, ErrEvalDisabled
-		}
-		if err := tools.BindEval(runEval{engine: e, sessionID: r.ParentSessionID}); err != nil {
-			return nil, err
-		}
+	deny, err := e.toolDenylist(ctx, opts.ToolDenylist)
+	if err != nil {
+		return nil, err
 	}
-	deny := slices.Clone(protocol.CanonicalToolNames(opts.ToolDenylist))
-	slices.Sort(deny)
-	deny = slices.Compact(deny)
 	names := make([]string, 0)
 	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(opts.ToolAllowlist), Denylist: deny}) {
 		names = append(names, st.Spec.Name)
@@ -129,7 +126,9 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		Version: 1, ChildID: r.ChildSessionID, RouteDigest: routeDigest, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: plan.agentID, Model: string(plan.session),
 		ChildEffort: policy,
 		RoleDigest:  config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
-		Tools: names, Deny: deny, NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
+		// The exhaustive ceiling already excludes workspace-disabled tools. Do not
+		// copy an unrelated workspace policy into the size-bounded contract.
+		Tools: names, Deny: sortedUnion(protocol.CanonicalToolNames(opts.ToolDenylist), nil), NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
 		EvalKernelDigest: kernel, EvalLeaseNanos: lease,
 		MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep, MaxTokens: opts.MaxTokens, Temperature: opts.Temperature,
 		Budget: budget, Deadline: deadline, Effort: string(effort), AutoCeiling: string(autoCeiling), Cache: model.PromptCache,
@@ -289,17 +288,7 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	if opts.recovery != nil && opts.recovery.Action == ChildResume {
 		opts.resumeToolCeiling = c.Tools
 	}
-	allow := protocol.CanonicalToolNames(opts.ToolAllowlist)
-	opts.ToolAllowlist = c.Tools
-	if allow != nil {
-		bounded := make([]string, 0, min(len(c.Tools), len(allow)))
-		for _, name := range c.Tools {
-			if slices.Contains(allow, name) {
-				bounded = append(bounded, name)
-			}
-		}
-		opts.ToolAllowlist = bounded
-	}
+	opts.ToolAllowlist = boundChildTools(protocol.CanonicalToolNames(opts.ToolAllowlist), c.Tools)
 	opts.ToolDenylist = sortedUnion(c.Deny, protocol.CanonicalToolNames(opts.ToolDenylist))
 	narrow := func(current, limit int) int {
 		if limit > 0 && (current <= 0 || limit < current) {

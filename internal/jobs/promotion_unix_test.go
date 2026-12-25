@@ -77,7 +77,10 @@ func TestPromotionRetainsBoundedHeadTailAndExactCounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			total, _, truncated := out.Totals()
-			got := readStream(dir, "stdout", 65536, total, truncated)
+			got, err := readStream(dir, "stdout", 65536, total, truncated)
+			if err != nil {
+				t.Fatal(err)
+			}
 			all := string(pre) + string(post)
 			if got.Total != int64(len(all)) || !strings.HasPrefix(all, got.Head) || !strings.HasSuffix(all, got.Tail) || got.Truncated != (preLen > 32768) || got.Omitted != max(0, int64(len(all)-len(got.Head)-len(got.Tail))) {
 				t.Fatalf("incorrect boundaries: total=%d head=%d tail=%d omitted=%d truncated=%v", got.Total, len(got.Head), len(got.Tail), got.Omitted, got.Truncated)

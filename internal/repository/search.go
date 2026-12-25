@@ -1,0 +1,201 @@
+package repository
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"regexp/syntax"
+	"slices"
+	"strings"
+)
+
+const (
+	MaxSearchContext = 5
+	maxRegexLine     = 64 << 10
+	maxRegexCost     = 512
+	maxRegexWork     = 512 << 20
+)
+
+type SearchOptions struct {
+	Regex, IgnoreCase bool
+	Glob              string
+	Context           int
+}
+
+func (s *Service) SearchText(ctx context.Context, query, relative string, limit int) (SearchResult, error) {
+	return s.SearchTextWithOptions(ctx, query, relative, limit, SearchOptions{})
+}
+
+func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative string, limit int, opts SearchOptions) (SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return SearchResult{}, err
+	}
+	if strings.TrimSpace(query) == "" {
+		return SearchResult{}, errors.New("search query is required")
+	}
+	if opts.Context < 0 || opts.Context > MaxSearchContext {
+		return SearchResult{}, fmt.Errorf("context must be between 0 and %d", MaxSearchContext)
+	}
+	limit = normalizeLimit(limit)
+	result := SearchResult{Engine: "go", Matches: make([]SearchMatch, 0, min(limit, 32))}
+	matcher, err := compileQuery(query, opts)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	// Reserve the envelope once. Count encoded rows, not just source bytes:
+	// tabs, quotes and other escapes can expand significantly in a tool result.
+	remaining := s.resultLimit() - len(`{"matches":[],"truncated":false,"engine":"go"}`)
+	cut, err := s.walkSearch(ctx, relative, opts.Glob, true, func(rel string, data []byte) error {
+		if bytes.IndexByte(data, 0) >= 0 {
+			return nil
+		}
+		offset, number := 0, 0
+		for raw := range bytes.Lines(data) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			number++
+			start := offset
+			offset += len(raw)
+			line := lineBody(raw)
+			if matcher.re != nil && len(line) > maxRegexLine {
+				result.Truncated = true
+				continue
+			}
+			if !matcher.admit(len(line)) {
+				return fs.SkipAll
+			}
+			column := matcher.index(line)
+			if column < 0 {
+				continue
+			}
+			if len(line) > remaining {
+				return fs.SkipAll
+			}
+			match := SearchMatch{Path: rel, Line: number, Column: column + 1, Text: string(line)}
+			if opts.Context != 0 {
+				match.Before, match.After = surrounding(data[:start], data[offset:], opts.Context)
+			}
+			row, _ := json.Marshal(match)
+			remaining -= len(row) + 1
+			if remaining < 0 {
+				return fs.SkipAll
+			}
+			result.Matches = append(result.Matches, match)
+			if len(result.Matches) == limit {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	result.Truncated = result.Truncated || cut
+	return result, err
+}
+
+func lineBody(line []byte) []byte {
+	return bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+}
+
+func surrounding(prefix, suffix []byte, n int) (before, after []string) {
+	for len(prefix) > 0 && len(before) < n {
+		start := bytes.LastIndexByte(prefix[:len(prefix)-1], '\n') + 1
+		before = append(before, string(lineBody(prefix[start:])))
+		prefix = prefix[:start]
+	}
+	slices.Reverse(before)
+	for raw := range bytes.Lines(suffix) {
+		after = append(after, string(lineBody(raw)))
+		if len(after) == n {
+			break
+		}
+	}
+	return before, after
+}
+
+type queryMatcher struct {
+	literal    []byte
+	re         *regexp.Regexp
+	cost, work int
+}
+
+func compileQuery(query string, opts SearchOptions) (queryMatcher, error) {
+	if len(query) > 4096 {
+		return queryMatcher{}, errors.New("search query exceeds 4096 bytes")
+	}
+	if !opts.Regex && !opts.IgnoreCase {
+		return queryMatcher{literal: []byte(query)}, nil
+	}
+	if !opts.Regex {
+		query = regexp.QuoteMeta(query)
+	}
+	if opts.IgnoreCase {
+		query = "(?i)" + query
+	}
+	tree, err := syntax.Parse(query, syntax.Perl)
+	if err != nil {
+		return queryMatcher{}, fmt.Errorf("invalid search regex: %w", err)
+	}
+	cost := regexCost(tree)
+	if cost > maxRegexCost {
+		return queryMatcher{}, errors.New("search regex exceeds complexity limit")
+	}
+	re, err := regexp.Compile(query)
+	return queryMatcher{re: re, cost: cost, work: maxRegexWork}, err
+}
+
+// RE2 avoids exponential backtracking. Count repeated subexpressions before
+// compilation as well, then budget scanning by expression size times input.
+func regexCost(r *syntax.Regexp) int {
+	cost := 1
+	if r.Op == syntax.OpLiteral {
+		cost += len(r.Rune)
+	}
+	for _, sub := range r.Sub {
+		cost += regexCost(sub)
+		if cost > maxRegexCost {
+			return cost
+		}
+	}
+	if r.Op == syntax.OpRepeat {
+		cost *= max(1, r.Min, r.Max)
+	}
+	return cost
+}
+
+func (m *queryMatcher) admit(n int) bool {
+	m.work -= (n + 1) * m.cost
+	return m.work >= 0
+}
+
+func (m *queryMatcher) index(line []byte) int {
+	if m.re == nil {
+		return bytes.Index(line, m.literal)
+	}
+	if loc := m.re.FindIndex(line); loc != nil {
+		return loc[0]
+	}
+	return -1
+}
+
+func (s *Service) FindFiles(ctx context.Context, pattern, relative string, limit int) (FileResult, error) {
+	limit = normalizeLimit(limit)
+	out := make([]string, 0, min(limit, 32))
+	remaining := s.resultLimit() - len(`{"paths":[],"truncated":false}`)
+	cut, err := s.walkSearch(ctx, relative, pattern, false, func(rel string, _ []byte) error {
+		encoded, _ := json.Marshal(rel)
+		remaining -= len(encoded) + 1
+		if remaining < 0 {
+			return fs.SkipAll
+		}
+		out = append(out, rel)
+		if len(out) == limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return FileResult{Paths: out, Truncated: cut}, err
+}

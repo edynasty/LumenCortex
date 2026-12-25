@@ -3,6 +3,7 @@ package toolset
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -232,6 +233,93 @@ func TestShellBackgroundModeSubmitsAndReports(t *testing.T) {
 	t.Fatal("job did not finish")
 }
 
+// Output also records disposition. Track reads, not just which streams the result includes.
+type waitOutputProbe struct {
+	JobController
+	reads        []string
+	readErr      error
+	readDeadline time.Time
+	stale        bool
+}
+
+func (p *waitOutputProbe) Output(ctx context.Context, id string) (JobOutput, error) {
+	p.reads = append(p.reads, id)
+	p.readDeadline, _ = ctx.Deadline()
+	if p.readErr != nil {
+		return JobOutput{Stdout: JobStream{Head: "private partial output"}}, p.readErr
+	}
+	return p.JobController.Output(ctx, id)
+}
+
+func (p *waitOutputProbe) Get(ctx context.Context, id string) (JobInfo, error) {
+	job, err := p.JobController.Get(ctx, id)
+	if p.stale {
+		job.State = session.JobRunning
+	}
+	return job, err
+}
+
+func TestJobWaitConsumesOnlyAuthorizedWinner(t *testing.T) {
+	ws := t.TempDir()
+	probe := &waitOutputProbe{}
+	set, _ := jobSet(t, ws, func(m *jobs.Manager) JobController {
+		probe.JobController = testJobs{manager: m, sessionID: "session_a", runID: "run_a", workspace: ws}
+		return probe
+	})
+	var ids []any
+	for _, command := range []string{"echo chosen; echo diagnostic >&2; exit 3", "echo unrelated"} {
+		job, err := probe.Submit(t.Context(), command, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := probe.Wait(t.Context(), []string{job.ID}, 10*time.Second); err != nil || !ok {
+			t.Fatalf("job %s did not finish: %v", job.ID, err)
+		}
+		ids = append(ids, job.ID)
+	}
+	args := map[string]any{"job_ids": ids}
+	metadata, err := set.Execute(t.Context(), "job_wait", args, nil)
+	if err != nil || !metadata.OK || len(probe.reads) != 0 {
+		t.Fatalf("metadata wait: %+v %v reads=%v", metadata, err, probe.reads)
+	}
+	if out := decode(t, metadata); out["finished"] != ids[0] || out["stdout"] != nil || out["stderr"] != nil || out["outputError"] != nil {
+		t.Fatalf("unprivileged wait: %v", out)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	ctx := protocol.WithToolDeadline(WithJobOutput(t.Context()), deadline)
+	res, err := set.Execute(ctx, "job_wait", args, nil)
+	if !probe.readDeadline.Equal(deadline) {
+		t.Fatalf("output pull deadline %v, want %v", probe.readDeadline, deadline)
+	}
+	if err != nil || !res.OK || !res.MutatesWorkspace || len(probe.reads) != 1 || probe.reads[0] != ids[0] {
+		t.Fatalf("winner: %+v %v reads=%v", res, err, probe.reads)
+	}
+	out := decode(t, res)
+	if out["finished"] != ids[0] || out["exitCode"] != float64(3) || out["state"] != session.JobFailed || out["timedOut"] != false || len(out["jobs"].([]any)) != 2 {
+		t.Fatalf("lost wait metadata: %v", out)
+	}
+	if strings.Count(res.Content, "chosen") != 1 || strings.Count(res.Content, "diagnostic") != 1 || strings.Contains(res.Content, "unrelated") || out["stdout"].(map[string]any)["tail"] != "" || out["stderr"].(map[string]any)["tail"] != "" {
+		t.Fatalf("unexpected streams: %v", out)
+	}
+	probe.readErr = errors.New("private storage path")
+	res, err = set.Execute(ctx, "job_wait", args, nil)
+	if err != nil || !res.MutatesWorkspace || strings.Contains(res.Content, "private") {
+		t.Fatalf("output failure exposed details or lost completion: %+v %v", res, err)
+	}
+	out = decode(t, res)
+	if message, _ := out["outputError"].(string); message == "" || out["stdout"] != nil || out["stderr"] != nil || out["finished"] != ids[0] || out["state"] != session.JobFailed || out["exitCode"] != float64(3) || out["timedOut"] != false {
+		t.Fatalf("missing completion or output failure: %v", out)
+	}
+	probe.readErr = context.Canceled
+	if _, err := set.Execute(ctx, "job_wait", args, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("output cancellation swallowed: %v", err)
+	}
+	probe.stale, probe.reads, probe.readErr = true, nil, nil
+	if _, err := set.Execute(ctx, "job_wait", args, nil); err == nil || len(probe.reads) != 0 {
+		t.Fatalf("stale winner: err=%v reads=%v", err, probe.reads)
+	}
+}
+
 func TestJobWaitReturnsTheFinishedJob(t *testing.T) {
 	workspace := t.TempDir()
 	set, _ := jobSet(t, workspace, func(manager *jobs.Manager) JobController {
@@ -264,8 +352,10 @@ func TestJobWaitReturnsTheFinishedJob(t *testing.T) {
 
 func TestJobWaitTimesOutWithoutCancellingTheJob(t *testing.T) {
 	workspace := t.TempDir()
+	probe := &waitOutputProbe{}
 	set, manager := jobSet(t, workspace, func(manager *jobs.Manager) JobController {
-		return testJobs{manager: manager, sessionID: "session_a", runID: "run_a", workspace: workspace}
+		probe.JobController = testJobs{manager: manager, sessionID: "session_a", runID: "run_a", workspace: workspace}
+		return probe
 	})
 	submitted, err := set.Execute(context.Background(), "bash", map[string]any{
 		"command": "sleep 30", "mode": "background",
@@ -275,7 +365,7 @@ func TestJobWaitTimesOutWithoutCancellingTheJob(t *testing.T) {
 	}
 	id, _ := decode(t, submitted)["jobId"].(string)
 	started := time.Now()
-	result, err := set.Execute(context.Background(), "job_wait", map[string]any{
+	result, err := set.Execute(WithJobOutput(t.Context()), "job_wait", map[string]any{
 		"job_ids": []any{id}, "timeout_sec": float64(1),
 	}, nil)
 	if err != nil {
@@ -285,8 +375,8 @@ func TestJobWaitTimesOutWithoutCancellingTheJob(t *testing.T) {
 		t.Fatalf("job_wait took %s, want about its 1s timeout", elapsed)
 	}
 	out := decode(t, result)
-	if out["timedOut"] != true || result.MutatesWorkspace {
-		t.Fatalf("wait=%v mutates=%v", out, result.MutatesWorkspace)
+	if out["timedOut"] != true || result.MutatesWorkspace || out["stdout"] != nil || out["stderr"] != nil || len(probe.reads) != 0 {
+		t.Fatalf("wait=%v mutates=%v reads=%v", out, result.MutatesWorkspace, probe.reads)
 	}
 	job, err := manager.Get(context.Background(), id)
 	if err != nil {
@@ -294,6 +384,11 @@ func TestJobWaitTimesOutWithoutCancellingTheJob(t *testing.T) {
 	}
 	if job.State != session.JobRunning {
 		t.Fatalf("job state=%q after a timed-out wait, want running", job.State)
+	}
+	ctx, cancel := context.WithCancel(WithJobOutput(t.Context()))
+	cancel()
+	if _, err := set.Execute(ctx, "job_wait", map[string]any{"job_ids": []any{id}}, nil); !errors.Is(err, context.Canceled) || len(probe.reads) != 0 {
+		t.Fatalf("cancelled wait: err=%v reads=%v", err, probe.reads)
 	}
 	if _, err := set.Execute(context.Background(), "job_cancel", map[string]any{"job_id": id}, nil); err != nil {
 		t.Fatal(err)
@@ -438,7 +533,7 @@ func TestJobToolsRefuseAnotherSessionsJob(t *testing.T) {
 			t.Fatalf("%s: err=%v, want a refusal naming the other session", tool, err)
 		}
 	}
-	if _, err := set.Execute(context.Background(), "job_wait", map[string]any{"job_ids": []any{other.ID}}, nil); err == nil {
+	if _, err := set.Execute(WithJobOutput(t.Context()), "job_wait", map[string]any{"job_ids": []any{other.ID}}, nil); err == nil {
 		t.Fatal("job_wait accepted another session's job")
 	}
 	// The other session's own tools see it.
@@ -465,6 +560,9 @@ func TestNoJobToolsWithoutAController(t *testing.T) {
 			properties, _ := spec.Parameters["properties"].(map[string]any)
 			if _, ok := properties["mode"]; ok {
 				t.Fatal("shell offers a background mode without a job queue")
+			}
+			if _, ok := properties["yield_sec"]; ok {
+				t.Fatal("shell offers early promotion without a job queue")
 			}
 		case "job_status", "job_output", "job_wait", "job_cancel", "job_list":
 			t.Fatalf("%s registered without a job queue", spec.Name)

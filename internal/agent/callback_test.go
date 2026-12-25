@@ -5,14 +5,43 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/evalapi"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestPostToolFeedbackPreservesBoundedViews(t *testing.T) {
+	worker := evalapi.WithCallDepth(t.Context(), 1)
+	for _, tc := range []struct {
+		ctx                  context.Context
+		name, prefix, suffix string
+		limit                int
+	}{
+		{worker, "read_file", `{"bytes":1,"content":"`, `","path":"f","truncated":true}`, evalapi.MaxToolContent},
+		{worker, "read_file", "1#AB:", "\n2#CD:last", evalapi.MaxToolContent},
+		{worker, "read_file", `{"results":[{"content":"`, `"}]}`, evalapi.MaxToolContent},
+		{t.Context(), "read_file", `{"results":[{"content":"`, `"}]}`, 128 << 10},
+		{t.Context(), "search_text", `{"matches":[{"text":"`, `"}]}`, repository.MaxSearchBytes},
+		{t.Context(), "find_files", `{"paths":["`, `"]}`, repository.MaxSearchBytes},
+	} {
+		view := tc.prefix + strings.Repeat("x", tc.limit-len(tc.prefix)-len(tc.suffix)) + tc.suffix
+		if got := postToolFeedback(tc.ctx, tc.name, view, "read again"); got != view {
+			t.Errorf("%s (%s): feedback displaced a %d-byte view (got %d bytes)", tc.name, tc.prefix, len(view), len(got))
+		}
+	}
+	var view struct{ Content, HookFeedback string }
+	got := postToolFeedback(worker, "read_file", `{"bytes":1,"content":"a","path":"f","truncated":false}`, `review "f"`)
+	if err := json.Unmarshal([]byte(got), &view); err != nil || view.Content != "a" || view.HookFeedback != `review "f"` {
+		t.Fatalf("flat worker view lost its shape or feedback: %s", got)
+	}
+}
 
 // callbackFakeTools offers one read tool, one write tool, bash and the eval family, with the
 // permissions the real catalog carries.
@@ -179,6 +208,28 @@ func TestCallbackDeadlineIsEnforced(t *testing.T) {
 	}
 	if len(tools.calls) != 0 {
 		t.Fatalf("a call past its deadline ran: %v", tools.calls)
+	}
+}
+
+func TestCallbackCannotBypassNewReadGuard(t *testing.T) {
+	registry, err := verify.NewRegistry(verify.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &callbackFakeTools{}
+	d := &callbackDispatcher{loop: &Loop{Tools: tools, Hooks: registry}, specs: callbackSpecs(), spend: &Spend{}, journal: &callbackJournal{}}
+	if err := registry.Register(&lifecycleTestHook{id: "guard", version: 1, events: []verify.Event{verify.EventBeforeToolCall},
+		run: func(_ context.Context, req verify.Request) (verify.Result, error) {
+			if req.ToolArgs["path"] == "hidden" {
+				return verify.Result{Decision: verify.DecisionDeny}, nil
+			}
+			return verify.Result{Decision: verify.DecisionContinue}, nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := d.Call(t.Context(), "read_file", map[string]any{"files": []any{map[string]any{"path": "hidden"}}})
+	if err != nil || !result.Denied || len(tools.calls) != 0 {
+		t.Fatalf("batch bypassed a path guard: %+v %v, calls %v", result, err, tools.calls)
 	}
 }
 

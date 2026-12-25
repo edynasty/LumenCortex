@@ -88,6 +88,14 @@ type JobController interface {
 	Wait(ctx context.Context, ids []string, timeout time.Duration) (JobInfo, bool, error)
 }
 
+type jobOutputKey struct{}
+
+// WithJobOutput permits job_wait to consume the finished job's output on a step
+// that also offers job_status or job_output. Other waits return metadata only.
+func WithJobOutput(ctx context.Context) context.Context {
+	return context.WithValue(ctx, jobOutputKey{}, true)
+}
+
 // registerJobTools adds the background job tools and the shell tool's background mode. They are exec
 // tools, registered exactly where shell is: a policy that withholds commands withholds these too.
 func (s *Set) registerJobTools() {
@@ -102,8 +110,9 @@ func (s *Set) registerJobTools() {
 	s.add(protocol.ToolSpec{
 		Name: "job_wait",
 		Description: "Wait until one of the named background jobs ends, or any active job of this run when no id is " +
-			"given. Bounded by timeout_sec and by the time left in the run: it never cancels the job, and a timeout " +
-			"just reports that nothing ended yet.",
+			"given. Returns the jobs' states and, when job_status or job_output is available, the finished job's " +
+			"bounded stdout and stderr (head and tail). A wait timeout (timeout_sec or the run's remaining time) " +
+			"returns no output and never cancels the job.",
 		Permission: "exec",
 		Parameters: obj(map[string]any{
 			"job_ids":     map[string]any{"type": "array", "items": str(), "maxItems": 32},
@@ -230,7 +239,7 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 		return protocol.ToolResult{}, err
 	}
 	states := make([]map[string]any, 0, len(ids))
-	terminal := false
+	terminal, verified := false, false
 	for _, id := range ids {
 		job, err := s.jobs.Get(ctx, id)
 		if err != nil {
@@ -243,6 +252,9 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 		states = append(states, entry)
 		if job.Terminal() {
 			terminal = true
+			if id == finished.ID && job.ID == id && job.State == finished.State {
+				verified = true
+			}
 		}
 	}
 	sort.SliceStable(states, func(i, j int) bool { return fmt.Sprint(states[i]["jobId"]) < fmt.Sprint(states[j]["jobId"]) })
@@ -251,6 +263,11 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 		"jobs":     states,
 	}
 	if ok {
+		// Output records disposition. Only consume a named winner whose terminal
+		// state the session-scoped read above confirmed, never every terminal job.
+		if !verified {
+			return protocol.ToolResult{}, errors.New("job_wait could not verify the finished job")
+		}
 		content["finished"] = finished.ID
 		content["state"] = finished.State
 		if finished.ExitCode != nil {
@@ -259,11 +276,42 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 		if finished.Error != "" {
 			content["error"] = finished.Error
 		}
+		if ctx.Value(jobOutputKey{}) != nil {
+			if err := ctx.Err(); err != nil {
+				return protocol.ToolResult{}, err
+			}
+			// Wait and ownership checks can spend the remaining command window.
+			// Do not start a disposition write after it closes.
+			pull := ctx
+			if deadline, limited := protocol.ToolDeadline(ctx); limited {
+				var cancel context.CancelFunc
+				pull, cancel = context.WithDeadline(ctx, deadline)
+				defer cancel()
+			}
+			var out JobOutput
+			if err = pull.Err(); err == nil {
+				out, err = s.jobs.Output(pull, finished.ID)
+			}
+			switch {
+			case err == nil:
+				content["stdout"], content["stderr"] = jobStream(out.Stdout), jobStream(out.Stderr)
+			case ctx.Err() != nil:
+				return protocol.ToolResult{}, ctx.Err()
+			case errors.Is(pull.Err(), context.DeadlineExceeded):
+				content["outputError"] = "The job finished, but the tool deadline left no time to read its output."
+			case errors.Is(err, context.Canceled):
+				return protocol.ToolResult{}, context.Canceled
+			case errors.Is(err, context.DeadlineExceeded):
+				return protocol.ToolResult{}, context.DeadlineExceeded
+			default:
+				// Never include a partial stream or a storage error in the transcript.
+				content["outputError"] = "The job finished, but its output could not be read."
+			}
+		}
 	}
-	raw, _ := json.Marshal(content)
 	return protocol.ToolResult{
 		OK:               true,
-		Content:          string(raw),
+		Content:          string(textJSON(content)),
 		MutatesWorkspace: terminal,
 	}, nil
 }

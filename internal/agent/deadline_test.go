@@ -6,9 +6,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -224,6 +226,141 @@ func TestInterruptedToolResultEndsTheExecutionOutcomeUnknown(t *testing.T) {
 	}
 }
 
+// A slow request can consume the whole remaining tool window before the reserve starts.
+// Warn at the next request boundary, once per phase, without shortening either deadline.
+func TestRunClockWarnsBeforeLastUsefulRequest(t *testing.T) {
+	now := time.Unix(1, 0)
+	deadline := now.Add(900 * time.Second)
+	for _, sample := range []struct {
+		longest, left int
+		window        string
+	}{{246, 327, "237 s"}, {157, 299, "209 s"}} {
+		clock := newRunClock(deadline, 0, now)
+		d := time.Duration(sample.longest) * time.Second
+		clock.observeModel(now.Add(d), d, d)
+		before, _ := clock.toolDeadline()
+		for _, point := range []struct {
+			left int
+			warn bool
+		}{{490, false}, {sample.left, true}, {132, false}, {55, true}, {30, false}} {
+			at := deadline.Add(-time.Duration(point.left) * time.Second)
+			msg, ok := clock.reserveNotice(at)
+			if ok != point.warn || ok && msg.Content == "" {
+				t.Fatalf("longest %ds left %ds: warning %t %q", sample.longest, point.left, ok, msg.Content)
+			}
+			if point.left == sample.left && !strings.Contains(msg.Content, sample.window) {
+				t.Fatalf("warning omits remaining command window: %q", msg.Content)
+			}
+		}
+		if after, _ := clock.toolDeadline(); !after.Equal(before) || !clock.deadline.Equal(deadline) {
+			t.Fatal("a warning moved the tool or run deadline")
+		}
+	}
+}
+
+func TestRunClockRecoversAfterIsolatedSlowRequest(t *testing.T) {
+	now := time.Now()
+	clock := newRunClock(now.Add(900*time.Second), 0, now)
+	clock.observeModel(now.Add(246*time.Second), 246*time.Second, 246*time.Second)
+	for i := range 3 {
+		// A recovery wait is elapsed time, not another slow answer.
+		clock.observeModel(now.Add(time.Duration(286+40*i)*time.Second), 40*time.Second, 15*time.Second)
+	}
+	if got := clock.answerMargin(); got != 22500*time.Millisecond {
+		t.Fatalf("recovered requests still losing %s to the answer margin", got)
+	}
+	if !strings.Contains(clock.annotate(`{}`, now.Add(845*time.Second)), `"toolWindowSec":32`) {
+		t.Fatal("historical slow answer should warn, not close the command window")
+	}
+	clock.observeModel(now.Add(470*time.Second), 104*time.Second, 104*time.Second)
+	if clock.answerMargin() != clock.reserve {
+		t.Fatal("a fresh slow answer must restore the conservative margin")
+	}
+}
+
+func TestRunClockCrossingIncludesCompletionJournalDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			if n > 2 {
+				return protocol.ProviderResponse{Message: protocol.Message{Content: "done"}}, nil
+			}
+			d := []time.Duration{246, 104}[n-1]
+			time.Sleep(d * time.Second)
+			id := []string{"first", "finish"}[n-1]
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{call(id, "bash", `{"command":"echo ok"}`)}}}, nil
+		}}
+		var window time.Duration
+		tools := &scriptTools{fn: func(ctx context.Context, _ string, _ map[string]any) (protocol.ToolResult, error) {
+			if protocol.ToolCallID(ctx) == "finish" {
+				d, _ := protocol.ToolDeadline(ctx)
+				window = time.Until(d)
+			}
+			return protocol.ToolResult{OK: true, Content: "ok"}, nil
+		}}
+		loop := Loop{Models: testModels(p), Store: newState("journal"), Tools: tools, Emit: func(e Event) {
+			if e.Type == "llm.complete" && e.Data["step"] == int64(2) {
+				time.Sleep(2 * time.Second)
+			}
+		}}
+		_, err := loop.Run(t.Context(), "journal", Options{Session: testRef, MaxSteps: 3, Deadline: time.Now().Add(405 * time.Second), DeadlineReserve: 90 * time.Second})
+		if err != nil || window != 3*time.Second {
+			t.Fatalf("window after a 2s journal delay = %v, want 3s: %v", window, err)
+		}
+	})
+}
+
+func TestRunClockCrossingOnlyGrantsCommandsAlreadyGenerated(t *testing.T) {
+	now := time.Now()
+	deadline := now.Add(55 * time.Second)
+	base := newRunClock(deadline, 0, deadline.Add(-900*time.Second))
+	base.observeModel(now.Add(-159*time.Second), 246*time.Second, 246*time.Second)
+	clock := base
+	clock.observeModel(now, 104*time.Second, 104*time.Second)
+	args := map[string]any{"command": "echo delivered"}
+	until, ok := clock.callDeadline("bash", args, false)
+	if !ok || !until.Equal(now.Add(5*time.Second)) {
+		t.Fatalf("104s answer at 55s left: %v", until)
+	}
+	for _, sample := range []struct {
+		name        string
+		args        map[string]any
+		interactive bool
+	}{
+		{"job_wait", nil, false}, {"wait_subagent", nil, false}, {"spawn_subagent", nil, false},
+		{"bash", map[string]any{"mode": "background"}, false}, {"bash", map[string]any{"yield_sec": 1}, false}, {"bash", args, true},
+	} {
+		if d, _ := clock.callDeadline(sample.name, sample.args, sample.interactive); d.After(now) {
+			t.Fatalf("unexpected extension: %+v", sample)
+		}
+	}
+	set, err := toolset.New(toolset.Options{Workspace: t.TempDir(), Policy: toolset.PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := set.Execute(protocol.WithToolDeadline(t.Context(), until), "bash", args, nil)
+	if err != nil || !res.OK || !strings.Contains(res.Content, "delivered") {
+		t.Fatalf("short command refused: %s %v", res.Content, err)
+	}
+	if second, _ := clock.callDeadline("bash", args, false); !second.Equal(until) {
+		t.Fatal("renewed a per-command allowance")
+	}
+	for i := range 4 {
+		clock.observeModel(now.Add(time.Duration(i+1)*time.Second), time.Second, time.Second)
+		if d, _ := clock.callDeadline("bash", args, false); d.After(now) {
+			t.Fatal("new request reopened a closed tool window")
+		}
+	}
+	for _, sample := range []struct{ left, request, want int }{{13, 104, 3}, {10, 104, 0}, {55, 15, 0}, {55, 35, 0}} {
+		at := deadline.Add(-time.Duration(sample.left) * time.Second)
+		clock := base
+		clock.observeModel(at, 130*time.Second, time.Duration(sample.request)*time.Second)
+		d, _ := clock.callDeadline("bash", args, false)
+		if got := max(int64(0), seconds(d.Sub(at))); got != int64(sample.want) {
+			t.Fatalf("%+v: got %d seconds", sample, got)
+		}
+	}
+}
+
 func TestRunClockReserveAndMargin(t *testing.T) {
 	now := time.Now()
 	for _, tc := range []struct {
@@ -244,12 +381,12 @@ func TestRunClockReserveAndMargin(t *testing.T) {
 	if got := c.answerMargin(); got != minAnswerMargin {
 		t.Fatalf("margin before any request = %s, want %s", got, minAnswerMargin)
 	}
-	c.observeModel(40*time.Second, 40*time.Second)
-	c.observeModel(5*time.Second, 5*time.Second)
+	c.observeModel(now.Add(40*time.Second), 40*time.Second, 40*time.Second)
+	c.observeModel(now.Add(45*time.Second), 5*time.Second, 5*time.Second)
 	if got := c.answerMargin(); got != 60*time.Second {
 		t.Fatalf("margin after a 40 s request = %s, want 60 s (1.5x the longest)", got)
 	}
-	c.observeModel(200*time.Second, 200*time.Second)
+	c.observeModel(now.Add(245*time.Second), 200*time.Second, 200*time.Second)
 	if got := c.answerMargin(); got != c.reserve {
 		t.Fatalf("margin = %s, want the reserve %s as its bound", got, c.reserve)
 	}
@@ -295,7 +432,7 @@ func TestRunClockReportsTheLongStepRisk(t *testing.T) {
 	}
 	newClock := func(longest time.Duration) *runClock {
 		c := newRunClock(now.Add(900*time.Second), 0, now) // a 90 s reserve
-		c.observeModel(longest, longest)
+		c.observeModel(now.Add(longest), longest, longest)
 		return &c
 	}
 	// A 40 s request: tools stop 60 s before the deadline, and another such step takes up to 60 s.

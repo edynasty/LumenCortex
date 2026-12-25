@@ -70,15 +70,6 @@ func delegationSpec(grant string, agents []config.AgentInfo) protocol.ToolSpec {
 	}
 }
 
-// delegationSpecs is start_task's spec under the run's grant, none without one or when the allowlist
-// excludes it.
-func delegationSpecs(granted string, allow []string, agents []config.AgentInfo) []protocol.ToolSpec {
-	if granted == DelegationNone || (allow != nil && !slices.Contains(allow, toolStartTask)) {
-		return nil
-	}
-	return []protocol.ToolSpec{delegationSpec(granted, agents)}
-}
-
 // startTask executes start_task. The grant is checked again here, whatever the specs offered: without
 // it the call is denied and nothing changes. Under propose the proposal is recorded in the run's Task
 // State, committed with the tool row; under isolated the child is started first and recorded after,

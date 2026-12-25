@@ -326,7 +326,11 @@ func v17EffectivePrompt(ctx context.Context, h *callEnv, r *hostapi.AgentEffecti
 	}
 	// This is a description, not admission. EffectivePrompt neither acquires the run
 	// lock nor starts a provider, and applies the catalog agent's own ceilings.
-	preview, err := h.engine.EffectivePrompt(ctx, runtime.EffectivePromptRequest{SessionID: r.Scope.SessionID, Agent: r.Agent, Policy: agent.CapPolicy(string(r.Policy), string(ceiling.Policy)), Delegation: agent.CapDelegation(r.Delegation, ceiling.Delegation), Interactive: r.Interactive})
+	preview, err := h.engine.EffectivePrompt(ctx, runtime.EffectivePromptRequest{
+		SessionID: r.Scope.SessionID, Agent: r.Agent, Interactive: r.Interactive,
+		Policy: agent.CapPolicy(string(r.Policy), string(ceiling.Policy)), Delegation: agent.CapDelegation(r.Delegation, ceiling.Delegation),
+		Subagents: h.supervisor != nil,
+	})
 	if errors.Is(err, agent.ErrAgentNotInCatalog) {
 		return hostapi.AgentEffectivePromptView{}, p3Invalid()
 	}

@@ -52,6 +52,7 @@ Evidence 至少需要说明：
 
 - `execution`：历史记录（`completed`、`passed`、`failed`），之后不会改变。
 - `validity`：该记录现在是否仍适用。`valid` 需要运行时裁决或人工决定，且针对当前版本；`stale` 表示工作区、引用文件、检查定义或审批已变化；`refuted` 表示在当前版本上失败或被否决；`unknown` 表示曾有裁决但无法比较，例如非 Git 目录中的检查没有指纹、运行时检查通过后本 Session 又有影响未知的操作（任何 Shell 命令、后台任务或 eval 单元，以及未完整读取目标的文件修改）、Worktree 已不存在、依赖、要求或证据本身不成立；`unverified` 表示没有独立裁决。没有检查的已完成 Work Unit 无论填写了什么证据文字都是 `unverified`，Note 永远不会是 `valid`。
+- 为经验记录而登记的 `search_text`、`find_files`、`read_file`、`list_dir`，在执行已结算、覆盖完整且没有文件副作用记录时，不影响原有通过结论。执行中或效果未决仍按未知处理。Shell 命令即使看起来只是检索也不例外。
 - `visibility`：Note 自身的来源或其引用文件版本的来源被撤回时为 `withheld`，只保留 ID。来源被撤回的 Work Unit 同样为 `withheld`：义务仍然存在，但 ID 只表示位置（`withheld-unit:1`）。被撤回的子会话完全不出现：没有节点、边、计数或路径。Session 自身有尚未投影的隔离围栏时，接口直接拒绝。
 
 `joins` 把子会话提交的文件与父会话工作树按内容和文件模式比较，因此 squash 或手工复制的产物也算已应用，合并后又被还原的产物不算。状态如下：

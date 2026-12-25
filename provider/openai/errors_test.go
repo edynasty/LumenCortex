@@ -261,6 +261,14 @@ func TestIdleAndRequestTimeouts(t *testing.T) {
 	}{
 		{"idle before headers", Config{IdleTimeout: 80 * time.Millisecond, DisableStreaming: true},
 			func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, "idle"},
+		{"idle before stream headers", Config{IdleTimeout: 120 * time.Millisecond},
+			func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, "idle"},
+		{"idle between headers and first stream chunk", Config{IdleTimeout: 120 * time.Millisecond},
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				flushing(w).Flush()
+				<-r.Context().Done()
+			}, "idle"},
 		{"idle between stream chunks", Config{IdleTimeout: 120 * time.Millisecond},
 			func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -302,6 +310,9 @@ func TestIdleAndRequestTimeouts(t *testing.T) {
 			if pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonTimeout {
 				t.Fatalf("class=%s reason=%q, want availability/timeout: %v", pe.Class, pe.Reason, err)
 			}
+			if pe.PreSend || hits.Load() != 1 {
+				t.Fatalf("dispatched timeout must not imply zero spend or an adapter retry: preSend=%v, attempts=%d", pe.PreSend, hits.Load())
+			}
 			if got := timeoutOf(t, err); got.Kind != c.kind {
 				t.Fatalf("timeout kind=%s, want %s", got.Kind, c.kind)
 			}
@@ -325,6 +336,27 @@ func TestIdleTimeoutResetsOnEveryRead(t *testing.T) {
 	resp, err := client.Complete(context.Background(), request())
 	if err != nil || resp.Message.Content != "aaaaaaaa" {
 		t.Fatalf("resp=%+v err=%v", resp.Message, err)
+	}
+}
+
+func TestReasoningStreamKeepsIdleTimerAlive(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for range 8 {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"visible\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	client, err := New(Config{BaseURL: server.URL, Model: "m", IdleTimeout: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Complete(t.Context(), request())
+	if err != nil || resp.Message.Content != "visible" {
+		t.Fatalf("continuous reasoning was timed out or surfaced: %v", err)
 	}
 }
 

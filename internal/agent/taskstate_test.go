@@ -62,7 +62,7 @@ func TestAgentCannotOverrideUserExclusion(t *testing.T) {
 		}}},
 		{Message: protocol.Message{Content: "done"}},
 	}}
-	if _, err := (&Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}}).Run(context.Background(), "refs", Options{Session: testRef, MaxSteps: 3}); err != nil {
+	if _, err := (&Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}}).Run(context.Background(), "refs", Options{Session: testRef, MaxSteps: 3, Interactive: true}); err != nil {
 		t.Fatal(err)
 	}
 	byTarget := map[string]taskstate.Reference{}
@@ -89,7 +89,7 @@ func TestTaskStateWriteFailureEndsTheRunFailed(t *testing.T) {
 	provider := &scriptedProvider{responses: []protocol.ProviderResponse{
 		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{call("c1", "reference_suggest", `{"kind":"path","target":"result.go"}`)}}},
 	}}
-	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}}).Run(context.Background(), "put", Options{Session: testRef, MaxSteps: 3})
+	result, err := (&Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}}).Run(context.Background(), "put", Options{Session: testRef, MaxSteps: 3, Interactive: true})
 	if err == nil {
 		t.Fatal("want the storage error")
 	}

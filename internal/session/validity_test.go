@@ -8,13 +8,16 @@ import (
 	"time"
 )
 
-// Only a file tool whose targets were read whole has a known effect; work still running has none yet.
+// Work still running has no settled effect, including a lookup admitted for Experience.
 func TestUnknownEffectAt(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 120e6, time.UTC)
 	stamp, ms := at.Format(time.RFC3339Nano), at.UnixMilli()
 	execution := func(outcome, coverage, post string) string {
 		return `INSERT INTO derived_origins(session_id, kind, target_ref, source_kind, source_ref, origin_class, lineage_complete, execution_id, tool_name, args_digest, coverage, outcome, post_ref, created_at, updated_at)
 			VALUES('s', 'execution', 'x', 'request', 'r', 'tool_execution', 0, 'ex', 'tool', 'sha256:` + strings.Repeat("0", 64) + `', '` + coverage + `', '` + outcome + `', '` + post + `', '` + stamp + `', '` + stamp + `')`
+	}
+	lookup := func(tool, outcome, coverage string) string {
+		return execution(outcome, coverage, "temporary") + `; UPDATE derived_origins SET tool_name='` + tool + `',post_ref=NULL WHERE execution_id='ex'`
 	}
 	job := func(state, finished string) string {
 		return `INSERT INTO jobs(job_id, kind, source, session_id, workspace, command, state, runner_id, runner_pid, created_at, finished_at)
@@ -38,6 +41,13 @@ func TestUnknownEffectAt(t *testing.T) {
 		"partly read file write": {execution("completed", "partial", "files:1:sha256:0"), ms},
 		"shell command":          {execution("completed", "complete", "ws:h:sha256:0"), ms},
 		"open execution":         {execution("admitted", "unavailable", "x"), EffectsPending},
+		"recorded search":        {lookup("search_text", "completed", "complete"), 0},
+		"failed lookup":          {lookup("find_files", "failed", "complete"), 0},
+		"unfinished read":        {lookup("read_file", "admitted", "complete"), EffectsPending},
+		"interrupted read":       {lookup("read_file", "outcome_unknown", "complete"), ms},
+		"incomplete list":        {lookup("list_dir", "completed", "partial"), ms},
+		"external search":        {lookup("mcp__tools__search_text", "completed", "complete"), ms},
+		"contradictory read":     {lookup("read_file", "completed", "complete") + `; INSERT INTO derived_origins(session_id,kind,target_ref,source_kind,source_ref,origin_class,lineage_complete,execution_id,created_at,updated_at) VALUES ('s','file','f','request','r','agent_gen',1,'ex','t','t')`, ms},
 		"finished job":           {job("completed", "'"+stamp+"'"), ms},
 		"running job":            {job("running", "NULL"), EffectsPending},
 		"eval cell":              {event("eval"), ms},

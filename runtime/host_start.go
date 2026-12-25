@@ -55,7 +55,7 @@ func (s *RunSupervisor) StartHostRunWithReceipt(ctx context.Context, id string, 
 		binding.limits = &owned
 	}
 	opts.hostStart = binding
-	_, _, err := s.start(ctx, id, opts, &capacity)
+	_, _, err := s.start(ctx, id, opts, &capacity, nil)
 	return binding.admission, err
 }
 
