@@ -116,7 +116,7 @@ func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
 }
 
 // WorkspaceState compares HEAD, porcelain status and dirty path metadata in Git, or a bounded
-// metadata digest when Git positively reports a non-repository. If either observation is unknown,
+// metadata digest outside Git, even when Git is not installed. If either observation is unknown,
 // callers must assume a change. Neither token is proof of file contents.
 func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
 	// Optional locks and replacement-object interpretation are disabled via sanitizedGitEnv so
@@ -125,7 +125,7 @@ func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
 	git := snapshotGit()
 	head, truncated, err := runBoundedExactEnv(ctx, s.workspace, 256, env, git,
 		"rev-parse", "--verify", "-q", "HEAD")
-	if err != nil && len(head) == 0 && gitReportedNoRepository(err) {
+	if err != nil && len(head) == 0 && (gitReportedNoRepository(err) || gitMissing(err)) {
 		return s.workspaceTreeState(ctx, workspaceTreeEntries, workspaceTreeTimeout)
 	}
 	head = bytes.TrimSpace(head)

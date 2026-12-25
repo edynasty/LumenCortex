@@ -53,7 +53,15 @@ func TestCLIFirstExitAudit(t *testing.T) {
 					t.Fatal("missing audit hook event")
 				}
 				feedback := strings.ToLower(lastUserFeedback(reqs[len(reqs)-1]))
-				for _, part := range []string{"read-only", "assumptions", "independent tool evidence", "minimal", "speculative edits", "repeat"} {
+				if strings.Contains(feedback, "read-only") {
+					t.Fatalf("audit must allow repairs: %q", feedback)
+				}
+				for _, part := range []string{
+					"assumptions", "independent tool evidence", "does not rely on the same assumptions",
+					"only if evidence is missing", "1–2 minimal independent probes in total",
+					"disproves", "defect or omission", "fix the deliverable", "verify the fix",
+					"concise final answer", "without speculative edits or an audit report",
+				} {
 					if !strings.Contains(feedback, part) {
 						t.Fatalf("missing %q in audit: %q", part, feedback)
 					}

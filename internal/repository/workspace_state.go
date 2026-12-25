@@ -42,6 +42,20 @@ func gitReportedNoRepository(err error) bool {
 			strings.HasSuffix(msg, ")\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set)."))
 }
 
+// Unix LookPath also returns ErrNotFound for a non-executable git. Only
+// fall back if every candidate is absent, not inaccessible or broken.
+func gitMissing(err error) bool {
+	if !errors.Is(err, exec.ErrNotFound) {
+		return false
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Lstat(filepath.Join(dir, "git")); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) workspaceTreeState(ctx context.Context, limit int, timeout time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

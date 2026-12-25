@@ -78,6 +78,31 @@ func TestWorkspaceStateNonGit(t *testing.T) {
 	changed("symlink removal")
 }
 
+func TestWorkspaceStateWithoutGit(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	s, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "source")
+	write(t, file, "before")
+	before, ok := s.WorkspaceState(t.Context())
+	if !ok || before == "" {
+		t.Fatal("missing Git prevented a plain tree observation")
+	}
+	if _, err := os.ReadFile(file); err != nil {
+		t.Fatal(err)
+	}
+	if after, ok := s.WorkspaceState(t.Context()); !ok || after != before {
+		t.Fatal("a read changed the plain tree observation")
+	}
+	write(t, file, "after")
+	if after, ok := s.WorkspaceState(t.Context()); !ok || after == before {
+		t.Fatal("missed an edit without Git")
+	}
+}
+
 func TestWorkspaceStateTreeBounds(t *testing.T) {
 	root := t.TempDir()
 	s, err := New(root)
@@ -121,8 +146,37 @@ func TestWorkspaceStateFailsClosed(t *testing.T) {
 	t.Run("private root", func(t *testing.T) {
 		unknown(t, s.WithInspectionStateDir(s.workspace), t.Context())
 	})
-	t.Run("git missing", func(t *testing.T) {
+	t.Run("git missing with repository marker", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, ".git"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{root, filepath.Join(root, "child")} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			repo, err := New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unknown(t, repo, t.Context())
+		}
+	})
+	t.Run("git not executable", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		unknown(t, s, t.Context())
+	})
+	t.Run("git interpreter missing", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/no/such/interpreter\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
 		unknown(t, s, t.Context())
 	})
 	t.Run("git error", func(t *testing.T) {

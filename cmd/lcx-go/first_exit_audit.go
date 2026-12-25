@@ -10,9 +10,9 @@ import (
 
 const firstExitAuditMargin = max(180*time.Second, 2*deliveryHookMargin)
 
-const firstExitAuditFeedback = "Do one read-only audit before finishing. List the key assumptions you chose that the user did not explicitly specify (for example, address base, normalization formula, units, boundary format, or caller conventions). " +
-	"Check each against independent tool evidence that does not share the implementation's assumptions. For any unsupported assumption, run a minimal read-only probe. " +
-	"If all are supported, avoid speculative edits and immediately repeat your final answer."
+const firstExitAuditFeedback = "Identify the key assumptions you made that the user did not specify. Check them against independent tool evidence that does not rely on the same assumptions as your implementation. " +
+	"Only if evidence is missing, run 1–2 minimal independent probes in total. If a probe disproves an assumption or reveals a real defect or omission, fix the deliverable and verify the fix before finishing. " +
+	"If all key assumptions are supported, give a concise final answer directly, without speculative edits or an audit report."
 
 // The registry is engine-wide. Only this CLI session's first eligible Stop may
 // spend the audit, after cli.delivery has had a chance to deny the Stop.
