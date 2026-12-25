@@ -174,8 +174,9 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		"exitCode":      result.ExitCode,
 		"cancelled":     result.Cancelled,
 		"durationNanos": result.Duration.Nanoseconds(),
-		"stdout":        foregroundView(result.Stdout, kept, "stdout"),
-		"stderr":        foregroundView(result.Stderr, kept, "stderr"),
+	}
+	encode := func() string {
+		return foregroundResult(out, result.Stdout, result.Stderr, kept, resultBudget(ctx))
 	}
 	if protocol.ReplacedArgs(ctx) {
 		out["command"] = command // Otherwise the call right above the result shows it.
@@ -183,16 +184,14 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	if id != "" {
 		delete(out, "exitCode") // The command has not reported an exit status.
 		out["jobId"], out["backgrounded"], out["mode"], out["state"] = id, true, "background", "running"
-		content := textJSON(out)
-		return protocol.ToolResult{OK: true, Content: string(content), MutatesWorkspace: true}, nil
+		return protocol.ToolResult{OK: true, Content: encode(), MutatesWorkspace: true}, nil
 	}
 	if errors.Is(err, shell.ErrPromotion) {
 		out["error"] = fmt.Sprintf("%v; command interrupted; effects may be partial. Inspect before retrying.", err)
 		if result.CleanupError != "" {
 			out["cleanupError"] = result.CleanupError
 		}
-		content := textJSON(out)
-		return protocol.ToolResult{Interrupted: true, Content: string(content), MutatesWorkspace: true}, nil
+		return protocol.ToolResult{Interrupted: true, Content: encode(), MutatesWorkspace: true}, nil
 	}
 	if result.CleanupError != "" {
 		out["cleanupError"] = result.CleanupError
@@ -212,7 +211,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}
 		out["error"] = reason + " while the command was running; its process group was terminated (SIGTERM, then SIGKILL). The output is partial."
 	}
-	content := textJSON(out)
+	content := encode()
 	changed := true
 	if known {
 		after, ok := s.repository.WorkspaceState(ctx)
@@ -221,7 +220,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	return protocol.ToolResult{
 		OK:               result.ExitCode == 0 && !result.Cancelled && !result.TimedOut,
 		Interrupted:      result.TimedOut || result.Cancelled,
-		Content:          string(content),
+		Content:          content,
 		MutatesWorkspace: changed,
 	}, nil
 }

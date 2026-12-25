@@ -77,6 +77,11 @@ func (s *Set) readOutput(ctx context.Context, args map[string]any, _ func(protoc
 			return protocol.ToolResult{}, fmt.Errorf("find must be a string of at most %d bytes", outputs.MaxFind)
 		}
 	}
+	// A page may be nothing but HTML escapes or control bytes in the nested
+	// encoding. Let the store advance its byte cursor, never cut the page here.
+	if tokens := resultBudget(ctx); tokens != math.MaxInt {
+		q.Limit = min(q.Limit, max(utf8.UTFMax, (tokens-160)/4))
+	}
 	page, err := s.outputs.Read(ctx, handle, q)
 	if err != nil {
 		return protocol.ToolResult{}, err
@@ -113,10 +118,48 @@ func wholeArg(value any) (int64, bool) {
 	}
 }
 
+// Fit both streams together before publishing either handle. Keep the receipt
+// even if it alone exceeds the share. Each cut halves the larger retained view.
+func foregroundResult(out map[string]any, stdout, stderr streambuf.Snapshot, kept *outputs.Capture, tokens int) string {
+	for tokens != math.MaxInt {
+		out["stdout"] = foregroundView(stdout, nil, "stdout")
+		out["stderr"] = foregroundView(stderr, nil, "stderr")
+		content := string(textJSON(out))
+		if kept == nil || !stdout.Truncated && !stderr.Truncated {
+			if fitsResult(content, tokens) {
+				return content
+			}
+		} else if fitsResult(content, tokens-320) { // middle and lost ranges for two streams
+			break
+		}
+		stream, name := &stdout, "stdout"
+		if len(stderr.Head)+len(stderr.Tail) > len(stdout.Head)+len(stdout.Tail) {
+			stream, name = &stderr, "stderr"
+		}
+		if len(stream.Head)+len(stream.Tail) == 0 {
+			break
+		}
+		head, tail := len(stream.Head)/2, len(stream.Tail)/2
+		cut := int64(head+tail) < stream.Total
+		if cut && !stream.Truncated && kept != nil {
+			// Runner.Spill starts only at the native byte limit. A first cut
+			// here must seed the copy from the still overlapping buffers.
+			w := kept.Writer(name)
+			_, _ = w.Write(stream.Head)
+			_, _ = w.Write(stream.Tail[int64(len(stream.Head)+len(stream.Tail))-stream.Total:])
+		}
+		stream.Head, stream.Tail = stream.Head[:head], stream.Tail[len(stream.Tail)-tail:]
+		stream.Truncated = cut
+	}
+	out["stdout"] = foregroundView(stdout, kept, "stdout")
+	out["stderr"] = foregroundView(stderr, kept, "stderr")
+	return string(textJSON(out))
+}
+
 // foregroundView is streamView plus, for a stream that lost its middle, what became of the bytes between
 // head and tail: middle names the range read_output can return, lost the range that was not kept.
 func foregroundView(stream streambuf.Snapshot, kept *outputs.Capture, name string) map[string]any {
-	if kept != nil && stream.Truncated && int64(len(stream.Head)+len(stream.Tail)) < stream.Total {
+	if stream.Truncated && int64(len(stream.Head)+len(stream.Tail)) < stream.Total {
 		// Move partial characters into the middle before JSON turns their fragments into U+FFFD.
 		for n := 1; n <= min(len(stream.Head), utf8.UTFMax-1); n++ {
 			if !utf8.FullRune(stream.Head[len(stream.Head)-n:]) {

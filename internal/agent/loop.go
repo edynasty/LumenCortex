@@ -604,7 +604,23 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if response.FinishReason == protocol.FinishLength && len(calls) == len(response.Message.ToolCalls) {
 			cutIndex = len(calls) - 1
 		}
+		// Older groups are evictable; the answer and ALL its results are not. Use
+		// the answered projection's transcript capacity, not its unused tail.
+		remaining := answered.Window.Available - window.Estimate(assistant) - response.Echo.Tokens()
+		for _, call := range calls {
+			// Include the content field and allow for a refusal on any later call.
+			remaining -= window.Estimate(protocol.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID,
+				Content: "x", Origin: protocol.OriginToolNotStarted})
+		}
 		for i, call := range calls {
+			if i > 0 {
+				// Charge the actual previous row, including denials, advice and clock.
+				remaining -= window.Estimate(r.transcript[len(r.transcript)-1].Msg.Content)
+			}
+			share := remaining / (len(calls) - i)
+			if clock.set() {
+				share -= window.ReserveTokensForBytes(256) // escaped deadlineReport + field
+			}
 			if err := ctx.Err(); err != nil {
 				return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 			}
@@ -758,6 +774,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						// The tool sees its call id (a job names the call that started it) and the time by
 						// which it must be done (ADR-0019 §2); the run's own deadline stays the hard stop.
 						toolCtx := protocol.WithToolCallID(dispatchCtx, call.ID)
+						toolCtx = toolset.WithResultBudget(toolCtx, share)
 						if pre.Args != nil {
 							toolCtx = protocol.WithReplacedArgs(toolCtx)
 						}
@@ -870,7 +887,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
 			})
 			if feedback := postHook.FeedbackText(); feedback != "" {
-				toolResult.Content = postToolFeedback(ctx, call.Name, toolResult.Content, feedback)
+				// Optional advice may not displace a visible read or a receipt.
+				if advised := postToolFeedback(ctx, call.Name, toolResult.Content, feedback); window.Estimate(advised) <= share {
+					toolResult.Content = advised
+				}
 			}
 			end := map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "ok": toolResult.OK, "denied": toolResult.Denied}
 			if x != nil {

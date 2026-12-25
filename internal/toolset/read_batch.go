@@ -10,6 +10,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/editing"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -164,6 +165,34 @@ func encodeRead(view *fileView, payload any, room int) []byte {
 	return textJSON(payload)
 }
 
+// fitRead shortens a plain preview, never an anchor page, using the same UTF-8
+// and full-file revision rules as the native byte cap. Recheck after scaling:
+// the prefix may escape much more heavily than the rest of the file.
+func fitRead(view *fileView, payload any, content string, tokens int) string {
+	if view == nil || view.Anchors || tokens <= 0 {
+		return ""
+	}
+	// The path and revision are fixed costs. Preserve at least the first rune
+	// whenever it fits, even when the rest is mostly expensive HTML escapes.
+	text, truncated := view.Content, view.Truncated
+	_, first := utf8.DecodeRuneInString(text)
+	if first == len(text) { // The over-budget view is already indivisible.
+		return ""
+	}
+	view.Content, view.Truncated = text[:first], true
+	minimum := string(textJSON(payload))
+	view.Content, view.Truncated = text, truncated
+	base := window.Estimate(minimum)
+	if base > tokens {
+		return ""
+	}
+	for cost := window.Estimate(content); cost > tokens; cost = window.Estimate(content) {
+		room := len(minimum) + int(int64(len(content)-len(minimum))*int64(tokens-base)/int64(cost-base))
+		content = string(encodeRead(view, payload, room))
+	}
+	return content
+}
+
 func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, error) {
 	// Validate the whole request before opening anything, including for direct Go callers.
 	items, _ := files.([]any)
@@ -215,13 +244,7 @@ func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, er
 		reserved += row.reserve
 	}
 
-	var out strings.Builder
-	out.WriteString(`{"results":[`)
-	ok := true
 	for i := range rows[:len(items)] {
-		if i > 0 {
-			out.WriteByte(',')
-		}
 		row := &rows[i]
 		reserved -= row.reserve
 		room := available - reserved
@@ -233,11 +256,32 @@ func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, er
 			*row = batchReadResult{Index: i, Error: errBatchOutputLimit.Error()}
 			raw = textJSON(row)
 		}
-		out.Write(raw)
+		row.encoded = raw
 		available -= len(raw)
-		ok = ok && row.OK
 	}
-	out.WriteString("]}")
+	// Preserve the native allocation if the entire batch fits. Otherwise
+	// share the call's tokens between rows, carrying unused tokens forward.
+	content, ok := encodeBatch(rows[:len(items)])
+	if tokens := resultBudget(ctx); !fitsResult(content, tokens) {
+		tokens -= window.Estimate(`{"results":[]}`) + len(items) - 1
+		for i := range rows[:len(items)] {
+			row := &rows[i]
+			share := tokens / (len(items) - i)
+			if raw := string(row.encoded); !fitsResult(raw, share) {
+				if cut := fitRead(row.fileView, row, raw, share); cut != "" {
+					row.encoded = []byte(cut)
+				} else {
+					*row = batchReadResult{Index: i, Error: errResultBudget.Error()}
+					row.encoded = textJSON(row)
+				}
+			}
+			tokens -= window.Estimate(string(row.encoded))
+		}
+		if tokens < 0 {
+			return protocol.ToolResult{}, errResultBudget
+		}
+		content, ok = encodeBatch(rows[:len(items)])
+	}
 	// A canceled call has no returned rows. Publish only completed, visible reads in input order.
 	if err := ctx.Err(); err != nil {
 		return protocol.ToolResult{}, err
@@ -247,5 +291,20 @@ func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, er
 			s.registerFileRead(view)
 		}
 	}
-	return protocol.ToolResult{OK: ok, Content: out.String()}, nil
+	return protocol.ToolResult{OK: ok, Content: content}, nil
+}
+
+func encodeBatch(rows []batchReadResult) (string, bool) {
+	var out strings.Builder
+	out.WriteString(`{"results":[`)
+	ok := true
+	for i := range rows {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.Write(rows[i].encoded)
+		ok = ok && rows[i].OK
+	}
+	out.WriteString("]}")
+	return out.String(), ok
 }

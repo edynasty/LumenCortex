@@ -53,6 +53,12 @@ func (s *Set) readFile(ctx context.Context, args map[string]any, _ func(protocol
 	} else if !view.Anchors {
 		content = string(textJSON(view))
 	}
+	if limit := resultBudget(ctx); !fitsResult(content, limit) {
+		content = fitRead(view, view, content, limit)
+		if content == "" {
+			return protocol.ToolResult{}, errResultBudget
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return protocol.ToolResult{}, err
 	}
@@ -185,7 +191,7 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	return view, nil
 }
 
-func (s *Set) listDir(_ context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+func (s *Set) listDir(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	dir, rel, err := s.resolve(fmt.Sprint(args["path"]), false)
 	if err != nil {
 		return protocol.ToolResult{}, s.sanitizeToolError(err)
@@ -202,8 +208,10 @@ func (s *Set) listDir(_ context.Context, args map[string]any, _ func(protocol.To
 	for _, e := range entries {
 		items = append(items, map[string]any{"name": e.Name(), "dir": e.IsDir()})
 	}
-	raw, _ := json.Marshal(map[string]any{"path": rel, "entries": items, "truncated": truncated})
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return lookupRows(ctx, len(items), func(n int) []byte {
+		raw, _ := json.Marshal(map[string]any{"path": rel, "entries": items[:n], "truncated": truncated || n < len(items)})
+		return raw
+	})
 }
 
 // writeFile creates or replaces a file. It commits through the editing engine: when the session has read

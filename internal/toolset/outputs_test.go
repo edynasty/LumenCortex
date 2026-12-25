@@ -15,6 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -91,6 +92,45 @@ func readSpan(t *testing.T, s *Set, handle string, from, to int64) []byte {
 		at += int64(len(data))
 	}
 	return got[:to-from]
+}
+
+func TestStepBudgetPublishesNewlyCutMiddle(t *testing.T) {
+	s, ws, _ := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	data := strings.Repeat("<你好>&\n", 2057) // fits the native head + tail, not the step
+	if err := os.WriteFile(filepath.Join(ws, "data"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const share = 2600
+	ctx := WithResultBudget(offered, share)
+	out, err := s.Execute(ctx, "bash", map[string]any{"command": "cat data"}, nil)
+	if err != nil || !out.OK || window.Estimate(out.Content) > share {
+		t.Fatalf("command result: %d tokens, err=%v", window.Estimate(out.Content), err)
+	}
+	stream := decode(t, out)["stdout"].(map[string]any)
+	handle, from, to := span(t, stream, "middle")
+	if handle == "" || from == 0 || to <= from || to >= int64(len(data)) {
+		t.Fatalf("bad middle: handle present=%t, range=%d:%d", handle != "", from, to)
+	}
+	got := stream["head"].(string)
+	for at := from; at < to; {
+		page, err := s.Execute(ctx, "read_output", map[string]any{"handle": handle, "offset": float64(at)}, nil)
+		if err != nil || !page.OK || window.Estimate(page.Content) > share {
+			t.Fatalf("page at %d: %d tokens, err=%v", at, window.Estimate(page.Content), err)
+		}
+		reply := decode(t, page)
+		chunk := reply["data"].(string)
+		if len(chunk) == 0 || int64(reply["offset"].(float64)) != at {
+			t.Fatalf("no progress at %d", at)
+		}
+		got += chunk[:min(int64(len(chunk)), to-at)]
+		at += int64(len(chunk))
+		if at < to && int64(reply["next"].(float64)) != at {
+			t.Fatalf("incorrect next at %d", at)
+		}
+	}
+	if got+stream["tail"].(string) != data {
+		t.Fatal("budgeted head + kept middle + tail did not reconstruct the original stream")
+	}
 }
 
 // The result of a command whose output fits is the one a run without kept output returns, and leaves no

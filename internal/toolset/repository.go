@@ -100,8 +100,11 @@ func (s *Set) searchText(ctx context.Context, args map[string]any, _ func(protoc
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	raw := textJSON(result)
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return lookupRows(ctx, len(result.Matches), func(n int) []byte {
+		result.Truncated = result.Truncated || n < len(result.Matches)
+		result.Matches = result.Matches[:n]
+		return textJSON(result)
+	})
 }
 
 func (s *Set) findFiles(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -113,6 +116,10 @@ func (s *Set) findFiles(ctx context.Context, args map[string]any, _ func(protoco
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	raw, _ := json.Marshal(result)
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return lookupRows(ctx, len(result.Paths), func(n int) []byte {
+		result.Truncated = result.Truncated || n < len(result.Paths)
+		result.Paths = result.Paths[:n]
+		raw, _ := json.Marshal(result)
+		return raw
+	})
 }
