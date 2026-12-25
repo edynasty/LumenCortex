@@ -46,12 +46,10 @@ func (s *Service) WithInspectionStateDir(dir string) *Service {
 }
 
 type SearchMatch struct {
-	Path   string   `json:"path"`
-	Line   int      `json:"line"`
-	Column int      `json:"column,omitempty"`
-	Text   string   `json:"text"`
-	Before []string `json:"before,omitempty"`
-	After  []string `json:"after,omitempty"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
+	Column int    `json:"column,omitempty"`
+	Text   string `json:"text"`
 }
 
 type SearchResult struct {

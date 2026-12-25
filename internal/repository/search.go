@@ -26,26 +26,59 @@ type SearchOptions struct {
 	Context           int
 }
 
-func (s *Service) SearchText(ctx context.Context, query, relative string, limit int) (SearchResult, error) {
-	return s.SearchTextWithOptions(ctx, query, relative, limit, SearchOptions{})
+// SearchMatch and SearchResult are also frozen Desktop bindings. Context is a
+// tool-only extension; collect directly into the caller's wire shape.
+type ToolSearchMatch struct {
+	SearchMatch
+	Before []string `json:"before,omitempty"`
+	After  []string `json:"after,omitempty"`
 }
 
-func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative string, limit int, opts SearchOptions) (SearchResult, error) {
-	if err := ctx.Err(); err != nil {
-		return SearchResult{}, err
-	}
-	if strings.TrimSpace(query) == "" {
-		return SearchResult{}, errors.New("search query is required")
-	}
-	if opts.Context < 0 || opts.Context > MaxSearchContext {
-		return SearchResult{}, fmt.Errorf("context must be between 0 and %d", MaxSearchContext)
-	}
+type ToolSearchResult struct {
+	Matches   []ToolSearchMatch `json:"matches"`
+	Truncated bool              `json:"truncated"`
+	Engine    string            `json:"engine"`
+}
+
+func (s *Service) SearchText(ctx context.Context, query, relative string, limit int) (SearchResult, error) {
 	limit = normalizeLimit(limit)
-	result := SearchResult{Engine: "go", Matches: make([]SearchMatch, 0, min(limit, 32))}
-	matcher, err := compileQuery(query, opts)
+	matches := make([]SearchMatch, 0, min(limit, 32))
+	cut, err := s.searchText(ctx, query, relative, limit, SearchOptions{}, func(m ToolSearchMatch) {
+		matches = append(matches, m.SearchMatch)
+	})
 	if err != nil {
 		return SearchResult{}, err
 	}
+	return SearchResult{Engine: "go", Matches: matches, Truncated: cut}, nil
+}
+
+func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative string, limit int, opts SearchOptions) (ToolSearchResult, error) {
+	limit = normalizeLimit(limit)
+	matches := make([]ToolSearchMatch, 0, min(limit, 32))
+	cut, err := s.searchText(ctx, query, relative, limit, opts, func(m ToolSearchMatch) {
+		matches = append(matches, m)
+	})
+	if err != nil {
+		return ToolSearchResult{}, err
+	}
+	return ToolSearchResult{Engine: "go", Matches: matches, Truncated: cut}, nil
+}
+
+func (s *Service) searchText(ctx context.Context, query, relative string, limit int, opts SearchOptions, add func(ToolSearchMatch)) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(query) == "" {
+		return false, errors.New("search query is required")
+	}
+	if opts.Context < 0 || opts.Context > MaxSearchContext {
+		return false, fmt.Errorf("context must be between 0 and %d", MaxSearchContext)
+	}
+	matcher, err := compileQuery(query, opts)
+	if err != nil {
+		return false, err
+	}
+	skipped := false
 	// Reserve the envelope once. Count encoded rows, not just source bytes:
 	// tabs, quotes and other escapes can expand significantly in a tool result.
 	remaining := s.resultLimit() - len(`{"matches":[],"truncated":false,"engine":"go"}`)
@@ -63,7 +96,7 @@ func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative str
 			offset += len(raw)
 			line := lineBody(raw)
 			if matcher.re != nil && len(line) > maxRegexLine {
-				result.Truncated = true
+				skipped = true
 				continue
 			}
 			if !matcher.admit(len(line)) {
@@ -76,7 +109,7 @@ func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative str
 			if len(line) > remaining {
 				return fs.SkipAll
 			}
-			match := SearchMatch{Path: rel, Line: number, Column: column + 1, Text: string(line)}
+			match := ToolSearchMatch{SearchMatch: SearchMatch{Path: rel, Line: number, Column: column + 1, Text: string(line)}}
 			if opts.Context != 0 {
 				match.Before, match.After = surrounding(data[:start], data[offset:], opts.Context)
 			}
@@ -85,15 +118,15 @@ func (s *Service) SearchTextWithOptions(ctx context.Context, query, relative str
 			if remaining < 0 {
 				return fs.SkipAll
 			}
-			result.Matches = append(result.Matches, match)
-			if len(result.Matches) == limit {
+			add(match)
+			limit--
+			if limit == 0 {
 				return fs.SkipAll
 			}
 		}
 		return nil
 	})
-	result.Truncated = result.Truncated || cut
-	return result, err
+	return skipped || cut, err
 }
 
 func lineBody(line []byte) []byte {
