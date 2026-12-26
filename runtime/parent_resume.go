@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"cmp"
 	"context"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -100,7 +99,10 @@ func (e *Engine) checkParentResumeEffort(ctx context.Context, opts AgentOptions)
 		return ErrChildLaunchContract
 	}
 	in := opts.childEffortInputs
-	cap := config.MinEffort(config.MinEffort(in.Max, r.Effort.SubagentMax), cmp.Or(r.Effort.Effective, r.Effort.Resolved, r.Effort.Requested))
+	// restoreChildEffort already checked the original reservation, route and
+	// current policy. Never recompute the child's effort from a new parent.
+	configured := opts.restoredEffort.ChildSource == session.ChildEffortProfile && opts.restoredEffort.ChildRequested.IsLevel()
+	cap := config.MinEffort(in.Max, parentDispatchCeiling(r.Effort, configured))
 	eff := opts.restoredEffort.Effective
 	if (in.Lock != "" && eff != in.Lock) || (eff.IsLevel() && cap.IsLevel() && config.MinEffort(eff, cap) != eff) {
 		return ErrChildLaunchContract

@@ -20,6 +20,17 @@ func (o AgentOptions) delegatedEffortInputs() taskstate.ChildEffortInputs {
 	return in
 }
 
+// The parent's Auto classification describes its own work. A concrete child
+// profile authorized independently by configuration need not use that level.
+// A tool suggestion, unencoded parent request or explicit parent level never
+// grants this exception. The host/config ceiling still applies in every case.
+func parentDispatchCeiling(parent *session.RequestEffort, configuredChild bool) config.Effort {
+	if configuredChild && parent.Requested == config.EffortAuto && parent.Resolved.IsLevel() && parent.Effective.IsLevel() {
+		return parent.SubagentMax
+	}
+	return config.MinEffort(parent.SubagentMax, cmp.Or(parent.Effective, parent.Resolved, parent.Requested))
+}
+
 // The parent's option can be Auto, a default, or a primary model that never answered. Only the
 // answered envelope of this call proves the actual parent effort. Host-only launches have no such call.
 func (e *Engine) childLaunchEffort(ctx context.Context, edge session.Relation, plan *modelPlan, opts AgentOptions) (*session.ChildEffortPolicy, config.Effort, error) {
@@ -49,10 +60,8 @@ func (e *Engine) childLaunchEffort(ctx context.Context, edge session.Relation, p
 			return nil, "", fmt.Errorf("%w: unverified parent effort", ErrChildLaunchContract)
 		}
 		policy.Source, policy.Requested = session.ChildEffortParent, r.Effort.Effective
-		// A model that sent no field did not grant a higher level than its declared request ceiling.
-		parentMax := cmp.Or(r.Effort.Effective, r.Effort.Resolved, r.Effort.Requested)
-		policy.Ceiling = config.MinEffort(policy.Ceiling, r.Effort.SubagentMax)
-		policy.Ceiling = config.MinEffort(policy.Ceiling, parentMax)
+		configured := plan.childProfileAuthorized && plan.childProfileEffort.IsLevel() && in.Lock == "" && in.Suggestion == ""
+		policy.Ceiling = config.MinEffort(policy.Ceiling, parentDispatchCeiling(r.Effort, configured))
 	}
 	switch {
 	case in.Lock != "":
