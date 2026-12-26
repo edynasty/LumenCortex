@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,12 +16,15 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	if b.busy() {
 		return busy
 	}
-	text, err := promptText(blocks)
+	input, err := parsePrompt(blocks)
 	if err != nil {
 		return invalid(err.Error())
 	}
 	if b.selection.model == "" {
 		return invalid("No tool-capable model is configured for this workspace")
+	}
+	if len(input.images) > 0 && !b.selection.imageFallback && !b.selection.lookup(b.selection.model).image {
+		return invalid(agent.ErrImageUnsupported.Error())
 	}
 	ctx, cancel := context.WithCancel(parent)
 	t := &turn{cancel: cancel, done: make(chan struct{})}
@@ -31,7 +35,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	b.mu.Unlock()
 	go func() {
 		defer cancel()
-		stop, problem := s.run(ctx, b, text)
+		stop, problem := s.run(ctx, b, input)
 		b.mu.Lock()
 		if ctx.Err() != nil {
 			stop, problem = "cancelled", nil
@@ -44,7 +48,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	return nil
 }
 
-func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpcError) {
+func (s *server) run(ctx context.Context, b *binding, input promptInput) (string, *rpcError) {
 	if len(b.servers) != 0 {
 		approved := s.approvedServers(ctx, b)
 		if ctx.Err() != nil {
@@ -64,12 +68,12 @@ func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpc
 	}
 	if b.draft != nil {
 		opts := *b.draft
-		opts.Goal, opts.Input = title(text), text
+		opts.Goal, opts.Input, opts.Images = cmp.Or(title(input.text), "Image attachment"), input.text, input.images
 		if _, err := e.NewSession(ctx, opts); err != nil {
 			return "", failed("Cannot create session")
 		}
 		b.draft = nil
-		text = "" // NewSession already committed the first user row.
+		input = promptInput{} // NewSession already committed the first user row.
 	}
 	cfg, loadErr := config.LoadSource(b.ws.cwd, b.source)
 	if loadErr != nil {
@@ -81,7 +85,7 @@ func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpc
 	}
 	c := b.selection
 	subagents := config.Enabled(eff.Features.Subagents, true)
-	opts := lcx.AgentOptions{Interactive: true, Input: text, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: b.source}
+	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: b.source}
 	if enabled := eff.Features.Cognition; enabled != nil {
 		opts.Cognition = lcx.CognitionDisabled
 		if *enabled {
@@ -109,6 +113,9 @@ func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpc
 		return "max_tokens", nil
 	case agent.KindMaxSteps, agent.KindBudgetModelRequests:
 		return "max_turn_requests", nil
+	}
+	if errors.Is(err, agent.ErrImageUnsupported) {
+		return "", invalid(agent.ErrImageUnsupported.Error())
 	}
 	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
 		return "", failed("Persistent cognition is already enabled; features.cognition=false cannot disable it")

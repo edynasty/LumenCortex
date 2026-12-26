@@ -63,6 +63,8 @@ func (e *Engine) resolveAutoEffort(ctx context.Context, sessionID, runID, input 
 	return e.resolveAutoTurn(ctx, sessionID, runID, turn, auto, budget, pendingRecovery)
 }
 
+const imageOnlyLabel = "[Image attachment]"
+
 func (e *Engine) readAutoTurn(ctx context.Context, sessionID, input string) (autoTurn, error) {
 	rows, err := e.store.RecentMessages(ctx, sessionID, 500)
 	if err != nil {
@@ -246,6 +248,9 @@ func classifyTurn(rows []session.Message, input string) (autoTurn, error) {
 		role := message.Role
 		if role == "" {
 			role = m.Role
+		}
+		if message.Content == "" && len(message.Images) > 0 {
+			message.Content = imageOnlyLabel
 		}
 		messages = append(messages, row{seq: m.Seq, role: role, content: message.Content, origin: message.Origin})
 	}

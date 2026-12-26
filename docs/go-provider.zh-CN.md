@@ -27,6 +27,12 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 每次选择均从合并后的基础配置覆盖，不叠加上一份 Profile。省略的字段继承基础配置，`failover: []` 明确清空候选链。`agentModels` 以已有 Agent ID 为键，使用有序 `{model, effort?}` 列表；包括未启用的源在内，模型引用都要存在于目录。`config.LoadSource(cwd, id)` 和 `AgentOptions.Source` 可切换路由，不改配置文件。角色自己的候选列表优先，子代理继承所选源。
 
+## 图片输入
+
+在可接收图片、支持工具调用的模型上设置 `"modalities": {"input": ["text", "image"]}`。未设置则只收文本。含图片的请求跳过纯文本主模型，按候选顺序选择支持图片的模型。没有可用候选时明确报错，不会丢弃图片或把图片交给纯文本模型。该限制也覆盖当前窗口内的历史图片。
+
+进程内调用可在 `SessionOptions` 或 `AgentOptions` 中传 `[]protocol.Image`（`MIMEType` 和不含 URL 前缀的 Base64 `Data`）。支持 PNG、JPEG、WebP、GIF，每条消息最多 4 张，单张解码后不超过 10 MiB。运行时校验格式并按尺寸估算图片 Token，不把 Base64 当正文计费。OpenAI 兼容接口用 `image_url` 数据 URL，Anthropic Messages 用 Base64 `image` 块；纯文本编码不变。图片属于用户输入，随转录消息保存，模型的临时思考不保存。
+
 ## 重试原则
 
 可用性重试用于连接中断、限流或暂时性服务错误。另有一种独立的有界重发：主模型正常结束但既无可见正文也无工具调用时，同一步内所有候选模型共享一次重发机会，不消耗可用性恢复额度。长度截断、明确拒绝或身份冲突不触发空包重发。详见[运行时契约](agent-runtime.zh-CN.md)。

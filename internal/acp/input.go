@@ -5,45 +5,60 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// promptText renders client-supplied context only. A URI is a label, not
-// permission to read a file or contact a remote service.
-func promptText(blocks []json.RawMessage) (string, error) {
+type promptInput struct {
+	text   string
+	images []protocol.Image
+}
+
+// Client URIs are labels, never permission to fetch or open a resource.
+func parsePrompt(blocks []json.RawMessage) (promptInput, error) {
 	if len(blocks) == 0 {
-		return "", errors.New("prompt must contain at least one block")
+		return promptInput{}, errors.New("prompt must contain at least one block")
 	}
 	var out strings.Builder
-	for i, raw := range blocks {
+	var images []protocol.Image
+	for _, raw := range blocks {
 		var block struct {
-			Type     string `json:"type"`
-			Text     string `json:"text"`
-			Name     string `json:"name"`
-			URI      string `json:"uri"`
-			Resource struct {
-				URI  string          `json:"uri"`
-				Text string          `json:"text"`
-				Blob json.RawMessage `json:"blob"`
-			} `json:"resource"`
+			Type, Text, Name, URI string
+			Data, MIMEType        string
+			Resource              struct {
+				URI, Text, MIMEType string
+				Blob                *string
+			}
 		}
 		if json.Unmarshal(raw, &block) != nil || block.Type == "" {
-			return "", errors.New("invalid prompt block")
+			return promptInput{}, errors.New("invalid prompt block")
 		}
-		if i > 0 {
+		if block.Type == "image" {
+			images = append(images, protocol.Image{MIMEType: block.MIMEType, Data: block.Data})
+			continue
+		}
+		if r := block.Resource; block.Type == "resource" && r.Blob != nil {
+			if strings.TrimSpace(r.URI) == "" || r.Text != "" {
+				return promptInput{}, errors.New("image resource requires a URI and blob only")
+			}
+			images = append(images, protocol.Image{MIMEType: r.MIMEType, Data: *r.Blob})
+			continue
+		}
+		if out.Len() > 0 {
 			out.WriteString("\n\n")
 		}
 		switch block.Type {
 		case "text":
 			if strings.TrimSpace(block.Text) == "" {
-				return "", errors.New("text block requires non-empty text")
+				return promptInput{}, errors.New("text block requires non-empty text")
 			}
 			if len(blocks) == 1 {
-				return block.Text, nil
+				return promptInput{text: block.Text}, nil
 			}
 			out.WriteString(block.Text)
 		case "resource_link":
 			if strings.TrimSpace(block.Name) == "" || strings.TrimSpace(block.URI) == "" {
-				return "", errors.New("resource_link requires name and uri")
+				return promptInput{}, errors.New("resource_link requires name and uri")
 			}
 			out.WriteString("[Resource link: ")
 			out.WriteString(strconv.Quote(block.Name))
@@ -52,11 +67,8 @@ func promptText(blocks []json.RawMessage) (string, error) {
 			out.WriteByte(']')
 		case "resource":
 			r := block.Resource
-			if r.Blob != nil {
-				return "", errors.New("binary resources are not supported")
-			}
-			if strings.TrimSpace(r.URI) == "" || strings.TrimSpace(r.Text) == "" {
-				return "", errors.New("resource requires uri and non-empty text")
+			if strings.TrimSpace(r.URI) == "" || strings.TrimSpace(r.Text) == "" || strings.HasPrefix(r.MIMEType, "image/") {
+				return promptInput{}, errors.New("resource requires uri and text, or an embedded image blob")
 			}
 			out.WriteString("[Resource: ")
 			out.WriteString(strconv.Quote(r.URI))
@@ -64,8 +76,11 @@ func promptText(blocks []json.RawMessage) (string, error) {
 			out.WriteString(r.Text)
 			out.WriteString("\n[/Resource]")
 		default:
-			return "", errors.New("unsupported prompt block: expected text, resource_link or text resource")
+			return promptInput{}, errors.New("unsupported prompt block: expected text, image, resource_link or resource")
 		}
 	}
-	return out.String(), nil
+	if err := protocol.ValidateImages(images); err != nil {
+		return promptInput{}, err
+	}
+	return promptInput{text: out.String(), images: images}, nil
 }

@@ -3,6 +3,7 @@ package window
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -38,13 +39,36 @@ func ReserveTokensForBytes(n int) int {
 	return (7*n+11)/12 + 4
 }
 
-// Estimate is a deterministic token estimate of v's JSON encoding via EstimateBytes.
+// Estimate counts message images by their canvas, not the base64 transport representation.
+// All other fields are estimated from their JSON encoding via EstimateBytes.
 //
 // json.Marshal of a protocol.Message only fails when a ToolCall.Arguments value is not valid JSON.
 // Messages and message slices are then estimated with each invalid Arguments replaced by its
 // JSON-quoted text, so the estimate stays deterministic. Any other value that cannot be encoded
 // estimates as 0.
 func Estimate(v any) int {
+	var vision int
+	switch m := v.(type) {
+	case protocol.Message:
+		if len(m.Images) != 0 {
+			vision = imageTokens(m.Images)
+			m.Images = nil
+			v = m
+		}
+	case []protocol.Message:
+		var text []protocol.Message
+		for i := range m {
+			if len(m[i].Images) == 0 {
+				continue
+			}
+			if text == nil {
+				text = slices.Clone(m)
+				v = text
+			}
+			vision += imageTokens(m[i].Images)
+			text[i].Images = nil
+		}
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		switch m := v.(type) {
@@ -61,7 +85,19 @@ func Estimate(v any) int {
 			return 0
 		}
 	}
-	return EstimateBytes(b)
+	return EstimateBytes(b) + vision
+}
+
+func imageTokens(images []protocol.Image) int {
+	// Round both axes up, don't assume provider downscaling, and leave room
+	// for image framing plus 512 tokens per 512x512 tile (about 350 at 750 px/token).
+	const tile = 512
+	total := 0
+	for _, img := range images {
+		w, h := img.BudgetDimensions()
+		total += 128 + 512*((w+tile-1)/tile)*((h+tile-1)/tile)
+	}
+	return total
 }
 
 func sanitize(m protocol.Message) protocol.Message {

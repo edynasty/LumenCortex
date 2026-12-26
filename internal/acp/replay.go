@@ -126,6 +126,11 @@ func (p *projection) project(row lcx.Message, until *toolEvent) bool {
 		if p.history && m.Content != "" {
 			p.emit(map[string]any{"sessionUpdate": "user_message_chunk", "content": textBlock(m.Content)})
 		}
+		if p.history {
+			for _, image := range m.Images {
+				p.emit(map[string]any{"sessionUpdate": "user_message_chunk", "content": textBlock("[Image attachment: " + image.MIMEType + "]")})
+			}
+		}
 	case "assistant":
 		clear(p.calls)
 		if m.Content != "" {

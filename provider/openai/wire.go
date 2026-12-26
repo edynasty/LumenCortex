@@ -17,17 +17,17 @@ import (
 )
 
 type chatRequest struct {
-	Model           string            `json:"model"`
-	Messages        []wireMessage     `json:"messages"`
-	Tools           []wireTool        `json:"tools,omitempty"`
-	ToolChoice      any               `json:"tool_choice,omitempty"`
-	Temperature     *float64          `json:"temperature,omitempty"`
-	MaxTokens       int               `json:"max_tokens,omitempty"`
-	Reasoning       *reasoningOptions `json:"reasoning,omitempty"`
-	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
-	Thinking        *thinkingOptions  `json:"thinking,omitempty"`
-	Stream          bool              `json:"stream,omitempty"`
-	StreamOptions   *streamOpts       `json:"stream_options,omitempty"`
+	Model           string             `json:"model"`
+	Messages        []wireMessage[any] `json:"messages"`
+	Tools           []wireTool         `json:"tools,omitempty"`
+	ToolChoice      any                `json:"tool_choice,omitempty"`
+	Temperature     *float64           `json:"temperature,omitempty"`
+	MaxTokens       int                `json:"max_tokens,omitempty"`
+	Reasoning       *reasoningOptions  `json:"reasoning,omitempty"`
+	ReasoningEffort string             `json:"reasoning_effort,omitempty"`
+	Thinking        *thinkingOptions   `json:"thinking,omitempty"`
+	Stream          bool               `json:"stream,omitempty"`
+	StreamOptions   *streamOpts        `json:"stream_options,omitempty"`
 }
 
 type reasoningOptions struct {
@@ -42,15 +42,28 @@ type streamOpts struct {
 	IncludeUsage bool `json:"include_usage"`
 }
 
-type wireMessage struct {
+// Only requests can carry a content array. Keep response decoding strict.
+type wireMessage[T any] struct {
 	Role       string         `json:"role"`
-	Content    string         `json:"content,omitempty"`
+	Content    T              `json:"content,omitempty"`
 	Name       string         `json:"name,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	// ReasoningContent is read from responses into the response's Echo and written back only from a
 	// request's Echo; it never reaches a protocol.Message.
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+}
+
+type responseMessage wireMessage[string]
+
+type contentPart struct {
+	Type     string    `json:"type"`
+	Text     string    `json:"text,omitempty"`
+	ImageURL *imageURL `json:"image_url,omitempty"`
+}
+
+type imageURL struct {
+	URL string `json:"url"`
 }
 
 type wireToolCall struct {
@@ -83,8 +96,8 @@ type chatResponse struct {
 }
 
 type choice struct {
-	Message      wireMessage `json:"message"`
-	FinishReason string      `json:"finish_reason"`
+	Message      responseMessage `json:"message"`
+	FinishReason string          `json:"finish_reason"`
 }
 
 type wireUsage = wireusage.OpenAI
@@ -202,11 +215,28 @@ func observedOutputTokens(bytes int64) int {
 	return est
 }
 
-func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) chatRequest {
-	messages := make([]wireMessage, 0, len(req.Messages))
+func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) (chatRequest, error) {
+	messages := make([]wireMessage[any], 0, len(req.Messages))
 	for i, message := range req.Messages {
-		wire := wireMessage{
-			Role: message.Role, Content: message.Content, Name: message.Name, ToolCallID: message.ToolCallID,
+		wire := wireMessage[any]{Role: message.Role, Name: message.Name, ToolCallID: message.ToolCallID}
+		if len(message.Images) != 0 {
+			if message.Role != "user" {
+				return chatRequest{}, fmt.Errorf("message %d: images require a user message", i)
+			}
+			if err := protocol.ValidateImages(message.Images); err != nil {
+				return chatRequest{}, fmt.Errorf("message %d: %w", i, err)
+			}
+			parts := make([]contentPart, 0, len(message.Images)+1)
+			if message.Content != "" {
+				parts = append(parts, contentPart{Type: "text", Text: message.Content})
+			}
+			for _, image := range message.Images {
+				url := "data:" + image.MIMEType + ";base64," + image.Data
+				parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: url}})
+			}
+			wire.Content = parts
+		} else if message.Content != "" {
+			wire.Content = message.Content
 		}
 		for _, call := range message.ToolCalls {
 			args := wireArguments(call.Arguments)
@@ -243,7 +273,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	if stream {
 		out.StreamOptions = &streamOpts{IncludeUsage: true}
 	}
-	return out
+	return out, nil
 }
 
 // wireArguments is the text sent as function.arguments. A stored JSON string always
@@ -302,7 +332,7 @@ func (r chatResponse) toProtocol(echo string) (protocol.ProviderResponse, error)
 	}, nil
 }
 
-func (m wireMessage) toProtocol(finish string) (protocol.Message, error) {
+func (m responseMessage) toProtocol(finish string) (protocol.Message, error) {
 	out := protocol.Message{Role: m.Role, Content: m.Content, Name: m.Name, ToolCallID: m.ToolCallID}
 	for _, call := range m.ToolCalls {
 		if strings.TrimSpace(call.Function.Name) == "" {

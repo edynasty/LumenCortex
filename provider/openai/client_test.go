@@ -122,8 +122,17 @@ func TestResponseBudget(t *testing.T) {
 	}
 }
 
+func mustRequest(t *testing.T, req protocol.ProviderRequest, stream bool, format, echo string) chatRequest {
+	t.Helper()
+	wire, err := requestFromProtocol("m", req, stream, format, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wire
+}
+
 func TestReasoningWireFormats(t *testing.T) {
-	object := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: "high"}, false, "reasoning-object", "")
+	object := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: "high"}, false, "reasoning-object", "")
 	if object.Reasoning == nil || object.Reasoning.Effort != "high" || object.ReasoningEffort != "" {
 		t.Fatalf("reasoning-object=%#v", object)
 	}
@@ -131,31 +140,31 @@ func TestReasoningWireFormats(t *testing.T) {
 	// reasoning-effort sends each concrete level verbatim. none is omitted, not an off signal; an unknown level
 	// is not encoded at all.
 	for effort, want := range map[string]string{"minimal": "minimal", "high": "high", "xhigh": "xhigh", "max": "max", "none": "", "ultra": ""} {
-		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "reasoning-effort", "")
+		got := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: effort}, false, "reasoning-effort", "")
 		if got.ReasoningEffort != want || got.Reasoning != nil {
 			t.Fatalf("reasoning-effort %s=%#v, want %q", effort, got, want)
 		}
 	}
 
-	deepseek := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: "none"}, false, "deepseek", "")
+	deepseek := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: "none"}, false, "deepseek", "")
 	if deepseek.ReasoningEffort != "none" || deepseek.Thinking == nil || deepseek.Thinking.Type != "disabled" {
 		t.Fatalf("deepseek none=%#v", deepseek)
 	}
 	// DeepSeek carries low, high and max verbatim. The aliases minimal, medium and xhigh are not encoded at all.
 	for effort, want := range map[string]string{"low": "low", "high": "high", "max": "max"} {
-		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
+		got := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
 		if got.ReasoningEffort != want || got.Thinking == nil || got.Thinking.Type != "enabled" {
 			t.Fatalf("deepseek %s=%#v, want %q", effort, got, want)
 		}
 	}
 	for _, effort := range []string{"minimal", "medium", "xhigh"} {
-		got := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
+		got := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: effort}, false, "deepseek", "")
 		if got.ReasoningEffort != "" || got.Thinking != nil {
 			t.Fatalf("deepseek alias %s encoded: %#v", effort, got)
 		}
 	}
 
-	generic := requestFromProtocol("m", protocol.ProviderRequest{ReasoningEffort: "high"}, false, "", "")
+	generic := mustRequest(t, protocol.ProviderRequest{ReasoningEffort: "high"}, false, "", "")
 	if generic.Reasoning != nil || generic.ReasoningEffort != "" || generic.Thinking != nil {
 		t.Fatalf("generic should not inject reasoning fields: %#v", generic)
 	}
@@ -172,7 +181,7 @@ func TestToolCallArgumentsReturnToModelAsText(t *testing.T) {
 		{ID: "null", Name: "read_file", Arguments: json.RawMessage(`null`)},
 		{ID: "empty", Name: "list_dir"},
 	}}}
-	wire := requestFromProtocol("m", protocol.ProviderRequest{Messages: history}, false, "", "")
+	wire := mustRequest(t, protocol.ProviderRequest{Messages: history}, false, "", "")
 	got := map[string]string{}
 	for _, call := range wire.Messages[0].ToolCalls {
 		got[call.ID] = call.Function.Arguments
@@ -196,7 +205,7 @@ func TestRuntimeRowOriginIsNotSentToTheProvider(t *testing.T) {
 		{Role: "user", Content: "blocked", Origin: protocol.OriginCompletionBlocked},
 	}
 	for _, stream := range []bool{false, true} {
-		raw, err := json.Marshal(requestFromProtocol("m", protocol.ProviderRequest{Messages: history}, stream, "", ""))
+		raw, err := json.Marshal(mustRequest(t, protocol.ProviderRequest{Messages: history}, stream, "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}

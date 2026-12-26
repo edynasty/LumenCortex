@@ -29,7 +29,7 @@ func TestProjectedHistoryIsAWellFormedConversation(t *testing.T) {
 	}}
 	for _, format := range []string{"", "reasoning-object", "reasoning-effort", "deepseek"} {
 		for _, echo := range []string{"", echoReasoningContent} {
-			wire := requestFromProtocol("m", req, false, format, echo)
+			wire := mustRequest(t, req, false, format, echo)
 			open := map[string]bool{}
 			withheld := false
 			for i, m := range wire.Messages {

@@ -113,6 +113,9 @@ type runTranscript struct {
 	loadExecsBySeq    map[int64][]session.AnsweredExecutionSummary
 	latestUserSeq     int64
 	latestUserSet     bool
+	// One past the first unanswered image row. Keep the floor even if trimming the
+	// transcript or appending a runtime notice would otherwise hide the input.
+	pendingImage int64
 }
 
 type turnEntry struct {
@@ -610,6 +613,9 @@ func (r *run) pushHistoryGroup(meta HistoryGroupMeta) {
 func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 	switch m.Role {
 	case "user":
+		if len(m.Images) > 0 && r.pendingImage == 0 {
+			r.pendingImage = seq + 1
+		}
 		if m.Origin == "" || m.Origin == protocol.OriginImported {
 			r.latestUserSeq = seq
 			r.latestUserSet = true
@@ -633,6 +639,7 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 			MutationEvidence: MutationNone,
 		})
 	case "assistant":
+		r.pendingImage = 0
 		r.pushHistoryGroup(buildAssistantHistoryMeta(seq, m))
 	case "tool":
 		if len(r.historyGroups) == 0 {

@@ -110,6 +110,17 @@ type textBlock struct {
 	Text string `json:"text"`
 }
 
+type imageBlock struct {
+	Type   string      `json:"type"`
+	Source imageSource `json:"source"`
+}
+
+type imageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
 type toolUseBlock struct {
 	Type  string          `json:"type"`
 	ID    string          `json:"id"`
@@ -160,13 +171,28 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 		conversation = append(conversation, merged{role: role, blocks: blocks})
 	}
 	for i, message := range req.Messages {
+		if len(message.Images) != 0 {
+			if message.Role != "user" {
+				return messagesRequest{}, &badRequestError{err: fmt.Errorf("message %d: images require a user message", i), preSend: true}
+			}
+			if err := protocol.ValidateImages(message.Images); err != nil {
+				return messagesRequest{}, &badRequestError{err: fmt.Errorf("message %d: %w", i, err), preSend: true}
+			}
+		}
 		switch message.Role {
 		case "system":
 			system = append(system, message.Content)
 		case "user":
+			blocks := make([]json.RawMessage, 0, len(message.Images)+1)
 			if message.Content != "" {
-				add("user", []json.RawMessage{mustJSON(textBlock{Type: "text", Text: message.Content})})
+				blocks = append(blocks, mustJSON(textBlock{Type: "text", Text: message.Content}))
 			}
+			for _, image := range message.Images {
+				blocks = append(blocks, mustJSON(imageBlock{
+					Type: "image", Source: imageSource{Type: "base64", MediaType: image.MIMEType, Data: image.Data},
+				}))
+			}
+			add("user", blocks)
 		case "tool":
 			// One tool row is one tool_result block; consecutive rows (and a user row that follows
 			// them, e.g. a resume row) merge into the same user message, in order.

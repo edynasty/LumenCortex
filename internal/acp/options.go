@@ -23,14 +23,16 @@ type catalogModel struct {
 	context   int
 	efforts   []config.Effort
 	preferred config.Effort
+	image     bool
 }
 
 type selection struct {
-	mode     string
-	model    config.ModelRef
-	effort   config.Effort
-	override config.Effort  // empty preserves Core's per-candidate default and failover rules
-	catalog  []catalogModel // immutable, ordered by ref
+	mode          string
+	model         config.ModelRef
+	effort        config.Effort
+	override      config.Effort  // empty preserves Core's per-candidate default and failover rules
+	catalog       []catalogModel // immutable, ordered by ref
+	imageFallback bool
 }
 
 // The configured effort list may exceed what the chosen wire format encodes.
@@ -69,6 +71,14 @@ func newSelection(eff config.Effective, mode string, pinned config.ModelRef, age
 			continue
 		}
 		entry := catalogModel{ref: m.Ref, name: cmp.Or(m.ModelName, string(m.Ref)), context: m.Context}
+		entry.image = slices.Contains(m.InputModalities, "image")
+		if entry.image {
+			if len(profile.Models) == 0 {
+				c.imageFallback = c.imageFallback || slices.Contains(eff.Failover, m.Ref)
+			} else {
+				c.imageFallback = c.imageFallback || slices.ContainsFunc(profile.Models, func(candidate config.AgentModel) bool { return candidate.Model == m.Ref })
+			}
+		}
 		entry.preferred = cmp.Or(profile.Effort, eff.EffortDefault)
 		for _, candidate := range profile.Models {
 			if candidate.Model == m.Ref && candidate.Effort != "" {

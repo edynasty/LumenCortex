@@ -380,6 +380,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			State:         protocol.Message{Role: "user", Content: renderedState.Text},
 			StateRefs:     renderedState.ItemRefs,
 			IncludedTools: includedTools,
+			needsImage:    r.pendingImage > 0,
 		}
 		if r.epoch != nil && r.epoch.deltaSeq >= 0 {
 			canonical.epochSeq = r.epoch.deltaSeq + 1
@@ -394,6 +395,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		cands, candidatesDecision := l.candidatesByStaticPrefix(candidateOpts, canonical)
 		stepDecisions := append(append([]Decision(nil), opts.Decisions...), candidatesDecision)
 		if len(cands) == 0 {
+			if canonical.needsImage {
+				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: ErrImageUnsupported})
+			}
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindWindowOverflow,
 				Err: fmt.Errorf("no model can take this request: static minimal prefix exceeds every candidate of %s", refList(append([]config.ModelRef{opts.Session}, opts.Failover...)))})
 		}

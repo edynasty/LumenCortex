@@ -8,10 +8,11 @@ const WithheldContent = "[runtime] Withheld: this row carried content of a sourc
 
 // Withhold returns m projected for a new run: the same role, origin, name, tool call id and tool
 // calls - so the row stays in its group, in its place, and every call keeps its answer (I2) - with
-// its content replaced by WithheldContent. Nothing is replayed: a withheld tool result is not run
-// again. Only content is replaced; a row that carries text elsewhere is not a row a projection
+// its text and images replaced by WithheldContent. Nothing is replayed: a withheld tool result is not run
+// again. A row that carries text elsewhere is not a row a projection
 // withholds (the Start refuses to project a thread whose model output may carry the source).
 func Withhold(m protocol.Message) protocol.Message {
 	m.Content = WithheldContent
+	m.Images = nil
 	return m
 }

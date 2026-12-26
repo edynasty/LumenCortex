@@ -17,6 +17,9 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// ErrImageUnsupported means no eligible model accepts the images in the request window.
+var ErrImageUnsupported = errors.New("no eligible model supports image input; select a model with image in modalities.input")
+
 // Model is one catalog model the run may use: its effective limits and the client built for it
 // before the run started. Efforts is the model's reasoning.efforts list.
 type Model struct {
@@ -28,12 +31,13 @@ type Model struct {
 	Context    int
 	// DefaultContext reports that Context is config.DefaultContext because the model configures no
 	// limit.context; every request budgeted on it logs rule window.default_context (design §5).
-	DefaultContext bool
-	Output         int
-	OutputSet      bool
-	ToolCalling    bool
-	Efforts        []config.Effort
-	Client         protocol.Provider
+	DefaultContext  bool
+	Output          int
+	OutputSet       bool
+	ToolCalling     bool
+	InputModalities []string
+	Efforts         []config.Effort
+	Client          protocol.Provider
 	// Price is the model's configured cost, nil when it has none: its spend is unknown (ADR-0019 §6).
 	Price *config.Cost
 	// ProviderPkg is the normalized wire protocol ("openai-compatible" or "anthropic-messages").
@@ -43,6 +47,17 @@ type Model struct {
 	CacheTTL    string
 	// Presentation holds this candidate model's explicit ToolDescriptions and Feedback preferences.
 	Presentation PresentationOptions
+}
+
+func (m Model) acceptsImages() bool { return slices.Contains(m.InputModalities, "image") }
+
+func hasImages(messages []protocol.Message) bool {
+	for i := range messages {
+		if len(messages[i].Images) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // attempt is the request that answered a step and the window it was built from.
@@ -83,6 +98,7 @@ type canonicalStepInput struct {
 	current       taskstate.RenderedBlock
 	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
 	omitView      bool // retry the physical projection alone, including its own echo bindings
+	needsImage    bool // an unanswered image must survive every candidate projection
 }
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
@@ -368,6 +384,10 @@ func projectCandidateForSend(
 	turnProgressSeq int64,
 	allowFloorRelaxation bool,
 ) (candidateProjection, Decision, error) {
+	if r != nil && r.pendingImage > 0 {
+		minRequiredSeq = minPositiveSeq(minRequiredSeq, r.pendingImage-1)
+		turnProgressSeq = minPositiveSeq(turnProgressSeq, r.pendingImage-1)
+	}
 	proj, prefixDec, err := projectCandidate(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if err == nil || !allowFloorRelaxation || !repair.Active || minRequiredSeq < 0 || !errors.Is(err, window.ErrOverflow) {
 		return proj, prefixDec, err
@@ -758,7 +778,7 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 	}
 	for _, ref := range refs {
 		m, ok := l.Models[ref]
-		if !ok {
+		if !ok || canonical.needsImage && !m.acceptsImages() {
 			continue
 		}
 		cand := Candidate{Ref: ref, Context: m.Context, Output: m.Output, ToolCalling: m.ToolCalling}
@@ -1019,7 +1039,15 @@ func (l *Loop) send(
 			}
 		}
 		if !recovering {
-			if next, decision := FailoverDecision(cands, idx, protocol.ClassCapacity); next >= 0 {
+			class := protocol.ClassCapacity
+			// With image history a text model must produce an image-free window.
+			// Its failure to do so cannot rule out a smaller vision candidate
+			// with more usable input room (for example, a lower output reserve).
+			if !l.Models[cand.Ref].acceptsImages() && slices.ContainsFunc(r.transcript, func(e window.Entry) bool { return len(e.Msg.Images) > 0 }) &&
+				slices.ContainsFunc(cands[idx+1:], func(c Candidate) bool { return l.Models[c.Ref].acceptsImages() }) {
+				class = imageMismatch
+			}
+			if next, decision := FailoverDecision(cands, idx, class); next >= 0 {
 				*decisions = append(*decisions, decision)
 				return next, nil
 			}
@@ -1037,6 +1065,25 @@ func (l *Loop) send(
 		// Another candidate failed with availability and may answer once it recovers.
 		recovering = true
 		return recoverFrom(idx, protocol.ClassCapacity, overErr, nil)
+	}
+	// Older images are optional history: a candidate whose normal window excludes
+	// them is still usable. A local skip is not a provider failure or an attempt.
+	skipImage := func(idx int) (int, *ExitCause) {
+		exhausted[idx], unavailableForRelax[idx] = true, true
+		if !recovering {
+			if next, decision := FailoverDecision(cands, idx, imageMismatch); next >= 0 {
+				*decisions = append(*decisions, decision)
+				return next, nil
+			}
+		}
+		if len(down.ready) != 0 {
+			recovering = true
+			return recoverFrom(idx, imageMismatch, ErrImageUnsupported, nil)
+		}
+		if next, ok := tryEnterFloorRelaxation(idx); ok {
+			return next, nil
+		}
+		return -1, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: ErrImageUnsupported}
 	}
 	// A committed OriginTurn makes TurnBoundary false on every retry. Its pre-turn group is
 	// still required until this step gets an answer or an external input starts another turn.
@@ -1065,6 +1112,14 @@ candidateLoop:
 			// ErrOverflow (including minRequiredSeq floor or TurnBoundary dry-run overflow):
 			// move to a larger candidate or outage recovery without writing OriginTurn to SQLite (§4.8).
 			next, cause := handleOverflow(i, cand, err)
+			if cause != nil {
+				return attempt{}, cause
+			}
+			i = next
+			continue
+		}
+		if !m.acceptsImages() && hasImages(proj.Window.Messages) {
+			next, cause := skipImage(i)
 			if cause != nil {
 				return attempt{}, cause
 			}
@@ -1227,6 +1282,16 @@ candidateLoop:
 		}
 		for noticeAttempt := 0; ; {
 			built := proj.Window
+			// A steer, a notice race or dropping a validity view can change the
+			// physical suffix after the preview. Recheck before any admission.
+			if !m.acceptsImages() && hasImages(built.Messages) {
+				next, cause := skipImage(i)
+				if cause != nil {
+					return attempt{}, cause
+				}
+				i = next
+				continue candidateLoop
+			}
 			dropped := built.Dropped + r.trimmed
 			if dropped > 0 && !compactHookFired {
 				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})

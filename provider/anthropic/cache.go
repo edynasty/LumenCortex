@@ -87,7 +87,7 @@ func markUserBlock(raw, marker json.RawMessage) (json.RawMessage, bool) {
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(raw, &block) != nil ||
-		!((block.Type == "text" && block.Text != "") || block.Type == "tool_result") {
+		!((block.Type == "text" && block.Text != "") || block.Type == "tool_result" || block.Type == "image") {
 		return nil, false
 	}
 	trimmed := bytes.TrimSpace(raw)

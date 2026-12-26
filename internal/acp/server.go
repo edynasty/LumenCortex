@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -144,6 +145,19 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			return invalid("protocolVersion is required")
 		}
 		s.initialized = true
+		// Standard initialize precedes the first cwd. Consult the global catalog
+		// in that case; never infer a workspace from the launch directory.
+		capabilities := map[string]bool{"embeddedContext": true}
+		if p.Cwd == "" || filepath.IsAbs(p.Cwd) {
+			if cfg, err := config.Load(p.Cwd); err == nil {
+				for _, m := range cfg.Effective().Catalog {
+					if m.ToolCalling && slices.Contains(m.InputModalities, "image") {
+						capabilities["image"] = true
+						break
+					}
+				}
+			}
+		}
 		s.reply(f.ID, map[string]any{
 			"protocolVersion": 1,
 			"agentInfo":       map[string]any{"name": "lumencortex", "title": "LumenCortex", "version": lcx.GoRuntimePreviewVersion},
@@ -151,7 +165,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			"agentCapabilities": map[string]any{
 				"loadSession":         true,
 				"mcpCapabilities":     map[string]bool{"http": true, "sse": true},
-				"promptCapabilities":  map[string]bool{"embeddedContext": true},
+				"promptCapabilities":  capabilities,
 				"sessionCapabilities": map[string]any{"list": struct{}{}, "resume": struct{}{}, "close": struct{}{}},
 			},
 		}, nil)

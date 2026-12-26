@@ -344,9 +344,12 @@ func retryAfter(err error) time.Duration {
 	return 0
 }
 
+// imageMismatch is a local routing decision, never a provider error.
+const imageMismatch protocol.ErrorClass = "image_unsupported"
+
 // Failover returns the index of the next candidate after cands[failed] returned class, or -1 to stop:
 //
-//	availability → the next candidate
+//	availability or image mismatch → the next candidate
 //	capacity     → the next candidate with a larger context than the one that failed
 //	every other class stops
 func Failover(cands []Candidate, failed int, class protocol.ErrorClass) int {
@@ -354,7 +357,7 @@ func Failover(cands []Candidate, failed int, class protocol.ErrorClass) int {
 		return -1
 	}
 	switch class {
-	case protocol.ClassAvailability:
+	case protocol.ClassAvailability, imageMismatch:
 		if failed+1 < len(cands) {
 			return failed + 1
 		}

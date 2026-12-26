@@ -14,7 +14,8 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const maxFrameBytes = 32 << 20
+// Four 10 MiB images need up to 54 MiB after base64, plus text and framing.
+const maxFrameBytes = 64 << 20
 
 type frame struct {
 	Version    string          `json:"jsonrpc"`

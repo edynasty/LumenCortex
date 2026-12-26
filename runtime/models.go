@@ -230,7 +230,8 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 			Ref: candidate, ProviderID: m.ProviderID, ModelID: m.ModelID,
 			Context: m.Context, DefaultContext: !m.ContextSet, Output: m.Output, OutputSet: m.OutputSet,
 			ToolCalling: m.ToolCalling, Efforts: m.Efforts, Price: m.Cost,
-			ProviderPkg: m.Package, Presentation: pres,
+			InputModalities: m.InputModalities,
+			ProviderPkg:     m.Package, Presentation: pres,
 			RouteDigest: config.Digest(route), CacheTTL: cacheTTL,
 		}
 		plan.candidates = append(plan.candidates, m)

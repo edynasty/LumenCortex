@@ -65,6 +65,12 @@ the declared model/endpoint supports Anthropic prompt caching. A workspace value
 an inherited cache policy. With an active hard cost limit, requests opt out when either cache rate
 is missing; independent review requests always opt out.
 
+## Image input
+
+Set `"modalities": {"input": ["text", "image"]}` on each tool-calling model that accepts pictures. Missing `modalities` means text only. A request with images can use an eligible fallback instead of its text-only primary. If no candidate can accept the images, the turn fails explicitly rather than stripping them or sending them to a text route. This also applies to images still in the history window.
+
+In-process callers can attach `[]protocol.Image` (`MIMEType`, raw base64 `Data`) to `SessionOptions` or `AgentOptions`. Use PNG, JPEG, WebP or GIF, at most four images per message and 10 MiB per decoded file. The runtime checks the declared format and estimates image tokens from dimensions, not base64 length. OpenAI-compatible user content uses `image_url` data URLs; Anthropic Messages uses base64 `image` source blocks. Text-only requests keep their existing wire format. Images are user input and are stored with their transcript row, unlike transient model reasoning.
+
 ## Anthropic Messages adapter
 
 `package: "anthropic-messages"` selects `provider/anthropic`. Differences from the chat-completions

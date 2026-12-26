@@ -281,8 +281,9 @@ type SessionOptions struct {
 	Goal string `json:"goal"`
 	// Input is the session's first transcript row, written in the transaction that
 	// creates the session. When empty the goal is the first row.
-	Input      string         `json:"input,omitempty"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
+	Input      string           `json:"input,omitempty"`
+	Images     []protocol.Image `json:"-"` // in-process user attachments, not a Host API extension
+	Metadata   map[string]any   `json:"metadata,omitempty"`
 	reservedID string
 }
 
@@ -939,11 +940,14 @@ func (e *Engine) persistSession(ctx context.Context, id string, opts SessionOpti
 		ID: id, CreatedAt: now, UpdatedAt: now, Status: "created",
 		Goal: opts.Goal, Metadata: metadata,
 	}
+	if err := protocol.ValidateImages(opts.Images); err != nil {
+		return nil, err
+	}
 	first := opts.Input
-	if first == "" {
+	if first == "" && len(opts.Images) == 0 {
 		first = opts.Goal
 	}
-	msg := protocol.Message{Role: "user", Content: first}
+	msg := protocol.Message{Role: "user", Content: first, Images: opts.Images}
 	var err error
 	switch {
 	case relation != nil:

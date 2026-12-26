@@ -469,7 +469,10 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 			preSend: true,
 		}
 	}
-	wireReq := requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
+	wireReq, err := requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
+	if err != nil {
+		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
+	}
 	body, err := json.Marshal(wireReq)
 	if err != nil {
 		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}

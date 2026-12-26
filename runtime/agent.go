@@ -40,7 +40,8 @@ type AgentOptions struct {
 	// Input is a user message appended to the session's transcript under the run
 	// lock, after Reconcile. It is the only way a host adds to an existing
 	// transcript.
-	Input string `json:"input,omitempty"`
+	Input  string           `json:"input,omitempty"`
+	Images []protocol.Image `json:"-"` // user input only, never inherited by a child launch
 	// Agent selects the catalog agent (ADR-0009). When it differs from the session's pinned agent it
 	// re-pins the session (rule agent.user) and, unless ModelRef names a model, re-pins the model to
 	// the agent's first one; empty keeps the pinned agent, or pins "agent" on a session that has
@@ -532,6 +533,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			e.events.forgetRun(sessionID, runID)
 		}
 	}()
+	if err := protocol.ValidateImages(opts.Images); err != nil {
+		return nil, err
+	}
 	if opts.Input != "" && strings.TrimSpace(opts.Input) == "" {
 		return nil, errors.New("input must not be blank")
 	}
@@ -770,9 +774,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	budget = intent.constrainBudget(plan.resolved.Profile, budget)
 	needsAuto := plan.needsAuto(opts.Effort)
+	// A new image-only turn must not reuse the previous auto decision. The
+	// text-only classifier receives a label, never the underlying attachment.
+	judgeInput := opts.Input
+	if judgeInput == "" && len(opts.Images) > 0 {
+		judgeInput = imageOnlyLabel
+	}
 	var turn autoTurn
 	if needsAuto && opts.hostStart != nil {
-		turn, err = e.readAutoTurn(ctx, sessionID, opts.Input)
+		turn, err = e.readAutoTurn(ctx, sessionID, judgeInput)
 		if err != nil {
 			return nil, err
 		}
@@ -787,7 +797,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			cappedOutput := intent != nil && intent.MaxTokens > 0
 			auto, err = e.resolveAutoTurn(ctx, sessionID, runID, turn, plan.auto, budget, cappedOutput || row.Retry != nil && row.Retry.Pending)
 		} else {
-			auto, err = e.resolveAutoEffort(ctx, sessionID, runID, opts.Input, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
+			auto, err = e.resolveAutoEffort(ctx, sessionID, runID, judgeInput, plan.auto, budget, row.Retry != nil && row.Retry.Pending)
 		}
 		if err != nil {
 			return err
@@ -973,8 +983,8 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if agent.WritesAgent(plan.agentRule) {
 		start.AgentID = &plan.agentID
 	}
-	if opts.Input != "" {
-		start.Input = &protocol.Message{Role: "user", Content: opts.Input}
+	if opts.Input != "" || len(opts.Images) > 0 {
+		start.Input = &protocol.Message{Role: "user", Content: opts.Input, Images: opts.Images}
 	}
 	loopOpts.Resumed = state.Status == "interrupted"
 	if testHookBeforeBeginRun != nil {
