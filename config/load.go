@@ -231,11 +231,6 @@ func readDocuments(globalDir, workspace string) (*Config, error) {
 // grant) against the attached project before publishing. Do not enumerate or
 // open unrelated workspaces from the global trust list.
 func ValidateGlobalForWorkspace(global File, workspace string) error {
-	// An untrusted project must neither block the edit nor supply missing
-	// definitions that would make an invalid global document appear usable.
-	if workspace != "" && !isTrusted(workspace, global.TrustedWorkspaces) {
-		workspace = ""
-	}
 	dir, err := GlobalDir()
 	if err != nil {
 		return err
@@ -244,20 +239,28 @@ func ValidateGlobalForWorkspace(global File, workspace string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
-	c := &Config{global: Document{Path: path, File: global}}
-	c.eff.GlobalDir = dir
-	if _, err = c.readWorkspace(workspace); err != nil {
+	validate := func(root string) error {
+		c := &Config{global: Document{Path: path, File: global}}
+		c.eff.GlobalDir = dir
+		if _, err := c.readWorkspace(root); err != nil {
+			return err
+		}
+		if err := c.merge(""); err != nil {
+			return err
+		}
+		// Legacy JSON can choose its primary outside the role chain. Existing
+		// files still report a tool-less primary at launch, but never publish one.
+		if global.Model != "" {
+			return validateAgentModels("model", []AgentModel{{Model: global.Model}}, c.providers)
+		}
+		return nil
+	}
+	// A trusted project can shadow an invalid global route or supply missing
+	// definitions. The same revision must also load outside that project.
+	if err := validate(""); err != nil || workspace == "" || !isTrusted(workspace, global.TrustedWorkspaces) {
 		return err
 	}
-	if err = c.merge(""); err != nil {
-		return err
-	}
-	// Legacy JSON can choose its primary outside the role chain. Existing
-	// files still report a tool-less primary at launch, but never publish one.
-	if global.Model != "" {
-		return validateAgentModels("model", []AgentModel{{Model: global.Model}}, c.providers)
-	}
-	return nil
+	return validate(workspace)
 }
 
 func (c *Config) readWorkspace(workspace string) (*Config, error) {

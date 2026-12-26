@@ -78,13 +78,7 @@ func (c *Config) scanAgentRoot(base, dir, source string, defs map[string]agentDe
 			// Other tools also put Markdown here. A syntactically valid
 			// foreign model reference may still not exist in our catalog.
 			if err == nil {
-				// An untrusted project cannot suppress a global agent by
-				// changing the protocol behind one of its roles.
-				roles := c.eff.auxiliaryRoles
-				if roles == nil {
-					roles = c.eff.Roles
-				}
-				err = c.validateAgentChoice(id, a, roles)
+				err = c.validateSharedRoute(id, source, a)
 			}
 			if err != nil {
 				full := filepath.Join(base, path)
@@ -102,6 +96,35 @@ func (c *Config) scanAgentRoot(base, dir, source string, defs map[string]agentDe
 		defs[id] = agentDefinition{Agent: a, custom: !IsBuiltinAgent(id), markdown: true, source: source}
 	}
 	return nil
+}
+
+func (c *Config) validateSharedRoute(id, source string, a Agent) error {
+	// Untrusted roles must not suppress or activate a shared definition.
+	roles := c.eff.auxiliaryRoles
+	if roles == nil {
+		roles = c.eff.Roles
+	}
+	err := c.validateAgentChoice(id, a, roles)
+	if err == nil {
+		// Bad overrides on otherwise valid files remain local configuration
+		// errors, reported when binding the merged catalog.
+		return nil
+	}
+	// Trusted routing overrides can adapt a foreign model to our catalog.
+	g, global := c.global.File.Agents[id]
+	w, workspace := c.workspace.File.Agents[id]
+	if !global && !(c.eff.Trusted && workspace) {
+		return err
+	}
+	if source == "workspace" {
+		a.globalDefaults(g)
+	} else {
+		a.override(g)
+	}
+	if c.eff.Trusted {
+		a.override(w)
+	}
+	return c.validateAgentChoice(id, a, roles)
 }
 
 func readMarkdownAgent(root *os.Root, path, id string) (Agent, error) {

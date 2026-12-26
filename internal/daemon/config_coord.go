@@ -262,9 +262,13 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 			d.coordMu.Unlock()
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path cannot be trusted")
 		}
-		if err := config.ValidateGlobalForWorkspace(doc.File, wsPath); err != nil {
-			d.coordMu.Unlock()
-			return nil, markPreEffect(mapConfigError(err))
+		// Revocation must not depend on routing through the project being
+		// removed. Save still checks the document, membership and digest.
+		if p.Trusted {
+			if err := config.ValidateGlobalForWorkspace(doc.File, wsPath); err != nil {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(mapConfigError(err))
+			}
 		}
 		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {

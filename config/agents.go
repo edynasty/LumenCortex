@@ -373,6 +373,16 @@ func (a *Agent) override(o Agent) {
 	}
 }
 
+// A project definition shadows global identity and instructions. Lightweight
+// global settings supply only defaults missing from its frontmatter.
+func (a *Agent) globalDefaults(o Agent) {
+	if !o.hasIdentity() && o.Instructions == "" {
+		frontmatter := *a
+		a.override(o)
+		a.override(frontmatter)
+	}
+}
+
 func (c *Config) mergeAgents(drop func(key, what string)) (map[string]agentDefinition, error) {
 	defs, err := c.markdownAgents()
 	if err != nil {
@@ -384,9 +394,6 @@ func (c *Config) mergeAgents(drop func(key, what string)) (map[string]agentDefin
 	}{{c.global, "global"}, {c.workspace, "workspace"}} {
 		yaml := configfile.IsYAML(layer.doc.Path)
 		untrusted := layer.source == "workspace" && !c.eff.Trusted
-		if untrusted && (len(layer.doc.File.Roles) != 0 || layer.doc.File.Model != "") {
-			c.guardUntrustedRoles(defs, drop)
-		}
 		for _, id := range sortedKeys(layer.doc.File.Agents) {
 			a := layer.doc.File.Agents[id]
 			base, exists := defs[id]
@@ -400,19 +407,15 @@ func (c *Config) mergeAgents(drop func(key, what string)) (map[string]agentDefin
 					continue
 				}
 				base.override(a)
-				if err := c.validateAgentChoice(id, base.Agent, c.eff.Roles); err != nil {
-					drop("agents."+id, "agent "+id)
-					continue
+				if a.Model != nil || a.Models != nil {
+					if err := c.validateAgentChoice(id, base.Agent, c.eff.Roles); err != nil {
+						drop("agents."+id, "agent "+id)
+						continue
+					}
 				}
 			case layer.source == "global" && base.source == "workspace":
-				// Project files shadow lower definitions. Only lightweight
-				// global settings can supply missing frontmatter defaults.
-				if !a.hasIdentity() && a.Instructions == "" {
-					frontmatter := base.Agent
-					base.override(a)
-					base.override(frontmatter)
-					defs[id] = base
-				}
+				base.globalDefaults(a)
+				defs[id] = base
 				continue
 			case !yaml && a.definesAgent(id, builtin, exists, layer.source == "global"):
 				// Legacy JSON also allowed anonymous model/effort-only
@@ -439,6 +442,11 @@ func (c *Config) mergeAgents(drop func(key, what string)) (map[string]agentDefin
 				base.source = layer.source
 			}
 			defs[id] = base
+		}
+		// An accepted agent selection can remove a dependency on an
+		// otherwise incompatible role. Check only the remaining consumers.
+		if untrusted && (len(layer.doc.File.Roles) != 0 || layer.doc.File.Model != "") {
+			c.guardUntrustedRoles(defs, drop)
 		}
 	}
 	return defs, nil

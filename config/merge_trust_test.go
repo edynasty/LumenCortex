@@ -46,6 +46,52 @@ func TestGlobalPreflightWithoutTrustedProject(t *testing.T) {
 	}
 }
 
+func TestGlobalPreflightWithShadowingProject(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	writeFile(t, filepath.Join(dir, FileName), "{}")
+	project := filepath.Join(ws, FileName)
+	writeFile(t, project, `{"roles":{"default":"p/a"},"providers":{"q":{"models":{"b":{}}}}}`)
+	f, err := Parse([]byte(`{"providers":{"p":{"models":{"a":{}}}},"roles":{"default":["p/a:low","p/a:high"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.TrustedWorkspaces = []string{ws}
+	for _, root := range []string{"", ws} {
+		if err := ValidateGlobalForWorkspace(f, root); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "twice") {
+			t.Fatalf("workspace=%q: accepted duplicate global model: %v", root, err)
+		}
+	}
+	f.Roles["default"] = RoleChain{"q/b"}
+	if err := ValidateGlobalForWorkspace(f, ws); !errors.Is(err, ErrUnknownModel) {
+		t.Fatalf("project provider satisfied a global role: %v", err)
+	}
+	f.Roles["default"] = RoleChain{"p/a"}
+	if err := ValidateGlobalForWorkspace(f, ws); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, `{"roles":{"default":"q/missing"}}`)
+	if err := ValidateGlobalForWorkspace(f, ws); !errors.Is(err, ErrUnknownModel) {
+		t.Fatalf("trusted project was not checked: %v", err)
+	}
+}
+
+func TestUntrustedAgentSelectionRemovesRoleConflict(t *testing.T) {
+	const global = `{"providers":{"p":{"models":{"a":{}}},"q":{"package":"anthropic-messages","models":{"b":{}}}},
+		"roles":{"default":"p/a"},"agents":{"ask":{"serviceTier":"flex"}}}`
+	e, err := loadedGlobal(t, global, nil, `{"roles":{"default":"q/b"},"agents":{"ask":{"model":"p/a"}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, ok := e.Agent(AgentAsk)
+	if !ok || len(ask.Models) != 1 || ask.Models[0].Model != "p/a" || ask.ServiceTier != "flex" || e.Model != "q/b" {
+		t.Fatalf("compatible foreground routes changed: ask=%+v default=%s", ask, e.Model)
+	}
+	if slices.ContainsFunc(e.Warnings, func(w Warning) bool { return w.Code == WarnUntrustedOverride }) {
+		t.Fatalf("compatible selections warned: %+v", e.Warnings)
+	}
+}
+
 func TestUntrustedAgentRoutesCannotBreakGlobalCatalog(t *testing.T) {
 	_, dir := env(t)
 	ws := canon(t, t.TempDir())
@@ -168,6 +214,37 @@ func TestAuxiliaryRolesDoNotUseUntrustedFallback(t *testing.T) {
 	}
 	if m, err := e.AuxiliaryModel("@smol"); err != nil || m != "" || e.HasAuxiliaryRole("smol") || Enabled(e.Execution.Watchdog.Enabled, true) {
 		t.Fatalf("unexpected automatic model or watchdog: %q, %v, %+v", m, err, e.Execution.Watchdog)
+	}
+}
+
+func TestSharedAgentLocalRouteOverridesForeignModel(t *testing.T) {
+	home, dir := env(t)
+	ws := canon(t, t.TempDir())
+	writeFile(t, filepath.Join(dir, "lumencortex.yaml"), fmt.Sprintf(`trustedWorkspaces: [%q]
+providers:
+  p: {models: {a: {}, b: {}}}
+agents:
+  audit: {model: p/a}
+  project: {model: p/a}
+`, ws))
+	writeFile(t, filepath.Join(ws, "lumencortex.yaml"), "agents: {project: {model: p/b}}\n")
+	const foreign = "---\nmodel: vendor/foreign\npolicy: read-only\n---\nReview."
+	for id, root := range map[string]string{"audit": home, "other": home, "project": ws} {
+		writeFile(t, filepath.Join(root, ".agents", "agents", id+".md"), foreign)
+	}
+	c, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.Effective()
+	for id, want := range map[string]ModelRef{"audit": "p/a", "project": "p/b"} {
+		a, ok := e.Agent(id)
+		if !ok || !a.Markdown || a.Policy != PolicyReadOnly || a.Instructions != "Review." || len(a.Models) != 1 || a.Models[0].Model != want {
+			t.Fatalf("missing or changed shared agent %s: %+v", id, a)
+		}
+	}
+	if _, ok := e.Agent("other"); ok || len(e.Warnings) != 1 || e.Warnings[0].Code != WarnIncompatibleAgent || e.Warnings[0].Key != "agents.other" {
+		t.Fatalf("expected only the incompatible sibling to be skipped: %+v", e.Warnings)
 	}
 }
 

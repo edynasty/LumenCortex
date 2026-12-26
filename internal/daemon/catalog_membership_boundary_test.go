@@ -17,6 +17,59 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
+func TestTrustRevocationDoesNotDependOnProjectRoutes(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "editor", nil)
+	ns := e.handshake(t, token)
+	ws := e.mustOpen(t, token, ns, "open").Workspace.WorkspaceID
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, config.FileName)
+	doc, err := config.ReadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.ApplyWorkspaceTrust(&doc.File, e.wsDir, true); err != nil {
+		t.Fatal(err)
+	}
+	doc.File.Roles = map[string]config.RoleChain{"default": {"project/only"}}
+	digest, err := config.Save(path, doc.File, doc.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.wsDir, config.FileName), []byte(`{"providers":{"project":{"models":{"only":{}}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(e.wsDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("fixture requires a project-only provider")
+	}
+	revoke := func(id, expected string) *hostapi.Error {
+		t.Helper()
+		_, he, _ := callDaemonRPC[hostapi.ConfigTrustSetResult](t, e.cli, token, hostapi.MethodConfigTrustSet,
+			hostapi.ConfigTrustSetRequest{Scope: hostapi.Scope{WorkspaceID: ws}, ExpectedGlobalDigest: expected, Trusted: false},
+			&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id})
+		return he
+	}
+	if he := revoke("stale", doc.Digest); he == nil || he.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("stale trust update: %v", he)
+	}
+	if he := revoke("revoke", digest); he != nil {
+		t.Fatal(he)
+	}
+	after, err := config.ReadDocument(path)
+	if err != nil || after.Digest == digest || len(after.File.TrustedWorkspaces) != 0 || len(after.File.Roles["default"]) != 1 {
+		t.Fatalf("revocation was not a trust-only write: %v", err)
+	}
+	if _, err := config.Load(e.wsDir); err == nil {
+		t.Fatal("revoked provider is still trusted")
+	}
+}
+
 func TestEngRem02MembershipRefusalIsDurableAndDistinct(t *testing.T) {
 	e := p2oNewEnv(t, nil)
 	base, err := filepath.EvalSymlinks(e.base)
