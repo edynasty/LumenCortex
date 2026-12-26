@@ -494,6 +494,9 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}
+	if !config.Enabled(eff.Features.Subagents, true) {
+		req.Subagents, delegation = false, agent.DelegationNone
+	}
 	policy := req.Policy
 	if policy == "" {
 		policy = toolset.PolicyReadOnly
@@ -569,6 +572,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 
 	workspace := e.workspace
 	var wf *workflow.Runtime
+	var workUnits bool
 	if sessionID != "" {
 		// The session's own workspace, as its run would have it, and the Task State block its first
 		// request carries.
@@ -582,6 +586,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		if wf, err = state.RestoreWorkflow(); err != nil {
 			return EffectivePromptResult{}, err
 		}
+		workUnits = state.Workflow != nil || state.WorkUnits != nil
 		block := taskstate.Render(session.Goal, state, wf)
 		result.Layers = append(result.Layers, PromptLayer{
 			Kind: LayerTaskState, Source: "session:" + sessionID, Scope: scopeSession,
@@ -618,7 +623,8 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	reviewEnabled := req.Review != nil && req.Review.Enabled
 	plan := toolPlan{
 		cfg: cfg, workspace: workspace, sessionID: sessionID, parentID: parentID,
-		policy: policy, trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible), eval: req.EvalEnabled,
+		workUnits: workUnits,
+		policy:    policy, trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible), eval: req.EvalEnabled,
 	}
 	if req.Subagents && !child {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)

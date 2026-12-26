@@ -173,6 +173,23 @@ type AgentModel struct {
 	Effort Effort   `json:"effort,omitempty"`
 }
 
+// UnmarshalJSON also accepts the model-ref shorthand allowed in source agentModels.
+// The schema still requires an object in the agents catalog.
+func (m *AgentModel) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var ref ModelRef
+		if err := json.Unmarshal(data, &ref); err != nil {
+			return err
+		}
+		*m = AgentModel{Model: ref}
+		return nil
+	}
+	type candidate AgentModel
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*candidate)(m))
+}
+
 // AgentInfo is one agent of the merged catalog with its fixed and default values applied.
 type AgentInfo struct {
 	ID           string
@@ -372,20 +389,27 @@ func agentCatalog(defs map[string]Agent, sources map[string]string, providers ma
 			return nil, invalid("agents %q and %q have the same name %q", other, a.ID, a.Name)
 		}
 		names[key] = a.ID
-		for j, m := range a.Models {
-			if !hasModel(providers, m.Model) {
-				return nil, fmt.Errorf("%w: agents.%s.models[%d] %q: %w", ErrInvalidConfig, a.ID, j, m.Model, ErrUnknownModel)
-			}
-		}
-		if len(a.Models) > 0 {
-			pid, key, _ := a.Models[0].Model.Split()
-			if tc := providers[pid].Models[key].ToolCalling; tc != nil && !*tc {
-				return nil, invalid("agents.%s.models[0] %q does not call tools; an agent's first model must", a.ID, a.Models[0].Model)
-			}
+		if err := validateAgentModels("agents."+a.ID+".models", a.Models, providers); err != nil {
+			return nil, err
 		}
 		a.Digest = agentDigest(*a)
 	}
 	return out, nil
+}
+
+func validateAgentModels(path string, models []AgentModel, providers map[string]Provider) error {
+	for j, m := range models {
+		if !hasModel(providers, m.Model) {
+			return fmt.Errorf("%w: %s[%d] %q: %w", ErrInvalidConfig, path, j, m.Model, ErrUnknownModel)
+		}
+	}
+	if len(models) > 0 {
+		pid, key, _ := models[0].Model.Split()
+		if tc := providers[pid].Models[key].ToolCalling; tc != nil && !*tc {
+			return invalid("%s[0] %q does not call tools; an agent's first model must", path, models[0].Model)
+		}
+	}
+	return nil
 }
 
 func agentDigest(a AgentInfo) string {

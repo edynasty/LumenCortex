@@ -24,6 +24,11 @@ import (
 )
 
 type AgentOptions struct {
+	// Source selects a configured route for this run and its children. It
+	// never rewrites the shared configuration or another session's defaults.
+	Source           string `json:"-"`
+	Subagents        *bool  `json:"-"` // explicit host override for supervised roots
+	observer         func(context.Context, int64, <-chan Event) error
 	recoveryRevision string // exact post-reconcile subject bound to this admission
 	// Cognition is resolved once at Runtime admission, before preparation can
 	// execute checks or call a model. Zero inherits persistent activation.
@@ -241,6 +246,10 @@ func (e *Engine) RunAgent(ctx context.Context, sessionID string, opts AgentOptio
 // return before the session lock is released. As with Events, consumers must
 // check HostSessionAccess before exposing content to another process.
 func (e *Engine) RunAgentObserved(ctx context.Context, sessionID string, opts AgentOptions, observe func(context.Context, int64, <-chan Event) error) (_ AgentResult, err error) {
+	if config.Enabled(opts.Subagents, false) {
+		opts.observer = observe
+		return e.RunAgentWithSubagents(ctx, sessionID, opts)
+	}
 	ctx, cancel := executionContext(ctx, opts)
 	defer cancel()
 	lock, err := e.acquireRun(ctx, sessionID)
@@ -293,12 +302,16 @@ func (e *Engine) RunAgentObserved(ctx context.Context, sessionID string, opts Ag
 		return AgentResult{}, err
 	}
 	committed = true
+	return run.executeObserved(ctx, after, observe)
+}
+
+func (run *preparedRun) executeObserved(ctx context.Context, after int64, observe func(context.Context, int64, <-chan Event) error) (_ AgentResult, err error) {
 	if observe == nil {
 		return run.execute(ctx)
 	}
 	// Cancellation can commit a final interrupted tool row. Give projection
 	// its own bounded drain, still inside this run's ownership interval.
-	events, unsubscribe := e.events.subscribeSession(256, sessionID)
+	events, unsubscribe := run.engine.events.subscribeSession(256, run.sessionID)
 	readCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	doneReading := make(chan error, 1)
 	go func() { doneReading <- observe(readCtx, after, events) }()
@@ -568,7 +581,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 		parentAgent = parent.AgentID
 	}
-	cfg, err := config.Load(e.workspace)
+	cfg, err := config.LoadSource(e.workspace, opts.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -576,8 +589,19 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	effective := cfg.Effective()
+	if !config.Enabled(opts.Subagents, config.Enabled(effective.Features.Subagents, true)) {
+		opts.subagents, opts.tasks = nil, nil
+		delegation = agent.DelegationNone
+	}
+	// Explicitly selecting a profile starts its own route, not the previous
+	// profile's pinned model. A child keeps its verified launch pin.
+	stored := config.ModelRef(row.ModelRef)
+	if opts.Source != "" && !child {
+		stored = ""
+	}
 	plan, err := resolveModelPlan(cfg, startRequest{
-		model: opts.ModelRef, storedModel: config.ModelRef(row.ModelRef), effort: opts.Effort,
+		model: opts.ModelRef, storedModel: stored, effort: opts.Effort,
 		agent: strings.TrimSpace(opts.Agent), storedAgent: row.AgentID, defaultAgent: defaultAgent, child: child, parentAgent: parentAgent,
 		grant: agent.AgentGrant{Policy: policy, Delegation: delegation},
 	})
@@ -630,7 +654,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// thread's constraints are decided here too, by the checks bound to them, in the session's workspace
 	// (plan T4-S3): that runs commands, so only once the seeds were accepted, and the decisions commit
 	// with the Start's Task State version. A pass of those checks counts for the rest of this run.
+	var workUnits bool
 	taskState, results, pendingDelivery, err := e.startTaskState(ctx, sessionID, runID, opts, func(ctx context.Context, state *taskstate.State) error {
+		workUnits = state.Workflow != nil || state.WorkUnits != nil
 		if opts.hostStart != nil {
 			return nil // bound checks run only under the admitted owner
 		}
@@ -671,9 +697,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if mcpRegistry != nil && opts.hostStart == nil {
 		e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
-	execution := cfg.Effective().Execution
+	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
-		cfg: cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,
+		workUnits: workUnits,
+		cfg:       cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,
 		policy: policy, trusted: plan.trusted, cognition: &cognitionOn, maintenance: maintenance,
 		subagents: opts.subagents, tasks: opts.tasks != nil, spawnAgents: plan.spawnAgents,
 		allow: opts.ToolAllowlist, deny: opts.ToolDenylist, skills: newSkillReader(prompt.Skills.Eligible),
@@ -923,10 +950,12 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	start.RetryLimit = &retryLimit
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their
 	// titles, versions and sections, never a body. A session without notebooks gets no row.
-	if infos, err := e.store.ListNotebooks(ctx, sessionID); err != nil {
-		return nil, err
-	} else if row, ok := notebookIndexRow(infos); ok {
-		start.Notices = append(start.Notices, row)
+	if config.Enabled(effective.Features.Notebooks, true) {
+		if infos, err := e.store.ListNotebooks(ctx, sessionID); err != nil {
+			return nil, err
+		} else if row, ok := notebookIndexRow(infos); ok {
+			start.Notices = append(start.Notices, row)
+		}
 	}
 	if open, err := e.store.ListJobs(ctx, session.JobFilter{SessionID: sessionID, States: jobsIndexStates, Limit: maxJobsIndexEntries + 1}); err != nil {
 		return nil, err

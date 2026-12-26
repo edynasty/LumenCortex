@@ -35,7 +35,11 @@ func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.engine == nil {
-		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true})
+		cfg, err := config.Load(w.cwd)
+		if err != nil {
+			return nil, failed("Cannot load workspace configuration")
+		}
+		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true, Debug: lcx.ConfiguredDebug(cfg.Effective())})
 		if err != nil {
 			return nil, failed("Cannot open workspace; check LumenCortex configuration and state access")
 		}
@@ -76,13 +80,16 @@ func (s *server) close() error {
 }
 
 type binding struct {
-	id        string
-	ws        *workspace
-	selection selection
-	servers   []mcp.Config
-	draft     *lcx.SessionOptions // owned by the active prompt until its first commit
-	mu        sync.Mutex
-	active    *turn
+	id           string
+	ws           *workspace
+	selection    selection
+	source       string
+	debug        *bool
+	debugGranted bool
+	servers      []mcp.Config
+	draft        *lcx.SessionOptions // owned by the active prompt until its first commit
+	mu           sync.Mutex
+	active       *turn
 }
 
 type turn struct {
@@ -169,6 +176,9 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		closing := f.Method == "session/close"
 		b.stop(closing)
 		if closing {
+			if err := b.revokeDebug(ctx); err != nil {
+				return failed("Cannot release debugger")
+			}
 			delete(s.sessions, p.ID)
 		}
 		if f.ID != nil {
@@ -190,6 +200,11 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		}
 		if err := b.selection.set(key, value); err != nil {
 			return invalid(err.Error())
+		}
+		if key == "mode" && value != "full" {
+			if err := b.revokeDebug(ctx); err != nil {
+				return failed("Cannot release debugger")
+			}
 		}
 		options := b.selection.describe()["configOptions"]
 		if key == "mode" {
@@ -267,6 +282,12 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 			return failed("Cannot replay session")
 		}
 	}
+	if prev := s.sessions[b.id]; prev != nil {
+		if err := prev.revokeDebug(ctx); err != nil {
+			return failed("Cannot release debugger")
+		}
+	}
+	b.source = effective.ActiveSource
 	s.sessions[b.id] = b
 	result := b.selection.describe()
 	if b.draft != nil {

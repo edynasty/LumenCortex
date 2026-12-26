@@ -164,7 +164,11 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}()
 	}
 	// Only the interpreter sees the probe. Receipts and promoted jobs retain the original command.
-	script, probe := pipeCommand(runner.Interpreter, command)
+	script := command
+	var probe *pipeProbe
+	if !s.noBashPipeProbe {
+		script, probe = pipeCommand(runner.Interpreter, command)
+	}
 	result, id, err := runner.RunForeground(ctx, script, timeout, wait, s.jobOutputBytes, stream, promote)
 	pipe := probe.finish(result, id)
 	// A cancelled runner call still carries the output it read and the reason, and so does a command

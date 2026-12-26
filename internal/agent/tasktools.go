@@ -27,7 +27,7 @@ const (
 	toolClaimWrite       = "claim_write"
 )
 
-func taskToolSpecs() []protocol.ToolSpec {
+func workUnitToolSpecs() []protocol.ToolSpec {
 	return []protocol.ToolSpec{
 		{
 			Name:        toolWorkUnitList,
@@ -72,6 +72,11 @@ func taskToolSpecs() []protocol.ToolSpec {
 				"additionalProperties": false,
 			},
 		},
+	}
+}
+
+func taskToolSpecs() []protocol.ToolSpec {
+	return []protocol.ToolSpec{
 		{
 			Name: toolReferenceSuggest,
 			Description: "Suggest a file, directory or earlier thread as context for this task. The user decides whether to include it; " +

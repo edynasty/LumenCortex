@@ -36,7 +36,7 @@ func launchBindingMatches(current, reserved session.LaunchBinding) bool {
 // snapshotChildLaunch records the immutable basis of a native child's first Run from the configuration and the binding in
 // force now. It starts nothing and reads no provider credentials.
 func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, agentID string, opts AgentOptions, binding SessionRuntime) (*session.ChildLaunchContract, error) {
-	cfg, err := config.Load(e.workspace)
+	cfg, err := config.LoadSource(e.workspace, opts.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry})
 	tools, err := e.assembleTools(ctx, toolPlan{
 		cfg: cfg, workspace: workspace, sessionID: r.ChildSessionID, parentID: r.ParentSessionID,
-		policy: plan.grant.Policy, trusted: plan.trusted, cognition: &cognition,
+		workUnits: len(opts.Workflow) > 0 || len(opts.WorkUnits) > 0,
+		policy:    plan.grant.Policy, trusted: plan.trusted, cognition: &cognition,
 		skills: newSkillReader(prompt.Skills.Eligible), eval: opts.EvalEnabled,
 	})
 	if err != nil {

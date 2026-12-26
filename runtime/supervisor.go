@@ -339,6 +339,13 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	if err := ctx.Err(); err != nil {
 		return SessionInfo{}, "", err
 	}
+	var after int64
+	if opts.observer != nil {
+		after, err = s.engine.store.NewestMessageSeq(ctx, sessionID)
+		if err != nil {
+			return SessionInfo{}, "", err
+		}
+	}
 	preparing = true
 	prepared, err := s.engine.prepareRun(ctx, sessionID, opts)
 	if err != nil {
@@ -450,7 +457,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 				s.engine.publishHubResult(opts.parentSessionID, sessionID)
 			}
 		}()
-		result, runErr := prepared.execute(runCtx)
+		result, runErr := prepared.executeObserved(runCtx, after, opts.observer)
 		if syncResult != nil {
 			*syncResult = result
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -70,8 +71,26 @@ func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpc
 		b.draft = nil
 		text = "" // NewSession already committed the first user row.
 	}
+	cfg, loadErr := config.LoadSource(b.ws.cwd, b.source)
+	if loadErr != nil {
+		return "", failed("Cannot resolve the workspace source profile")
+	}
+	eff := cfg.Effective()
+	if err := b.applyDebug(ctx, e, eff); err != nil {
+		return "", failed("Cannot apply debug grant")
+	}
 	c := b.selection
-	opts := lcx.AgentOptions{Interactive: true, Input: text, ModelRef: c.model, Effort: c.override, Policy: c.mode}
+	subagents := config.Enabled(eff.Features.Subagents, true)
+	opts := lcx.AgentOptions{Interactive: true, Input: text, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: b.source}
+	if enabled := eff.Features.Cognition; enabled != nil {
+		opts.Cognition = lcx.CognitionDisabled
+		if *enabled {
+			if err := e.EnableCognition(ctx); err != nil {
+				return "", failed("Cannot enable workspace cognition")
+			}
+			opts.Cognition = lcx.CognitionEnabled
+		}
+	}
 	result, err := e.RunAgentObserved(ctx, b.id, opts, func(readCtx context.Context, after int64, events <-chan lcx.Event) error {
 		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) { s.update(b.id, u) })
 		p.seq = after
@@ -90,6 +109,9 @@ func (s *server) run(ctx context.Context, b *binding, text string) (string, *rpc
 		return "max_tokens", nil
 	case agent.KindMaxSteps, agent.KindBudgetModelRequests:
 		return "max_turn_requests", nil
+	}
+	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
+		return "", failed("Persistent cognition is already enabled; features.cognition=false cannot disable it")
 	}
 	if errors.Is(err, lcx.ErrRunHeld) {
 		return "", busy

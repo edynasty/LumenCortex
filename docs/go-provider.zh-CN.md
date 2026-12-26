@@ -10,6 +10,23 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 `lcx-go agent` 和 `resume` 默认独立运行。`LCX_SUBAGENTS=1` 仅为本次调用启用受监督的只读探索，可按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。下次 `resume` 需重新显式启用。
 
+### 路由与工具开关
+
+全局或受信任工作区可以设置 `features`、`sources` 和 `activeSource`。未信任工作区的这些设置会被忽略并告警。即使工作区已受信任，适配器命令（`dap`、`lsp`）也只能全局设置。假设 `providers` 中已有以下 `team` 模型：
+
+```json
+{
+  "features": {"lsp": true, "dap": "on-demand", "notebooks": false},
+  "activeSource": "daily",
+  "sources": {
+    "daily": {"name": "Daily", "model": "team/fast", "failover": ["team/large"], "effort": "auto"},
+    "deep": {"model": "team/large", "agentModels": {"explore": [{"model": "team/fast"}]}}
+  }
+}
+```
+
+每次选择均从合并后的基础配置覆盖，不叠加上一份 Profile。省略的字段继承基础配置，`failover: []` 明确清空候选链。`agentModels` 以已有 Agent ID 为键，使用有序 `{model, effort?}` 列表；包括未启用的源在内，模型引用都要存在于目录。`config.LoadSource(cwd, id)` 和 `AgentOptions.Source` 可切换路由，不改配置文件。角色自己的候选列表优先，子代理继承所选源。
+
 ## 重试原则
 
 可用性重试用于连接中断、限流或暂时性服务错误。另有一种独立的有界重发：主模型正常结束但既无可见正文也无工具调用时，同一步内所有候选模型共享一次重发机会，不消耗可用性恢复额度。长度截断、明确拒绝或身份冲突不触发空包重发。详见[运行时契约](agent-runtime.zh-CN.md)。

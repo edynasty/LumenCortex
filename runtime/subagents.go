@@ -190,7 +190,7 @@ func (c *subagentController) Spawn(ctx context.Context, goal, agentID string, su
 		metadata["runtime"] = identity
 	}
 
-	childRef, err := engine.childModelRef(ctx, c.parentID, agentID)
+	childRef, err := engine.childModelRef(ctx, c.parentID, agentID, c.parentOpts.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +361,7 @@ func (c *subagentController) childOptions(childRef config.ModelRef, agentID stri
 	// Its budget is the parent's copy, so a child can never exceed it.
 	evalEnabled, shared, lease := childEvalGrant(c.parentOpts)
 	return inheritChildExecution(AgentOptions{
+		Source:            c.parentOpts.Source,
 		ModelRef:          childRef,
 		Policy:            toolset.PolicyReadOnly,
 		EvalEnabled:       evalEnabled,

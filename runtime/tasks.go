@@ -335,7 +335,7 @@ func (s *RunSupervisor) materializeProposedTask(ctx context.Context, parentID, c
 	if err != nil {
 		return ExecutionTask{}, err
 	}
-	ref, err := s.engine.childModelRef(ctx, parentID, agentID)
+	ref, err := s.engine.childModelRef(ctx, parentID, agentID, opts.Source)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
@@ -375,7 +375,7 @@ func (s *RunSupervisor) startExecutionTask(ctx context.Context, parentID, object
 	if err != nil {
 		return ExecutionTask{}, err
 	}
-	ref, err := e.childModelRef(ctx, parentID, agentID)
+	ref, err := e.childModelRef(ctx, parentID, agentID, parentOpts.Source)
 	if err != nil {
 		return ExecutionTask{}, err
 	}
@@ -533,12 +533,12 @@ func committedHead(ctx context.Context, workspace string) (string, error) {
 
 // childModelRef is a child's model: the first model of the child agent's own list, else the
 // parent's pinned model (design §4.5, ADR-0009).
-func (e *Engine) childModelRef(ctx context.Context, parentID, agentID string) (config.ModelRef, error) {
+func (e *Engine) childModelRef(ctx context.Context, parentID, agentID, source string) (config.ModelRef, error) {
 	parent, err := e.store.Get(ctx, parentID)
 	if err != nil {
 		return "", err
 	}
-	cfg, err := config.Load(e.workspace)
+	cfg, err := config.LoadSource(e.workspace, source)
 	if err != nil {
 		return "", err
 	}
@@ -584,6 +584,7 @@ const workerPrompt = `You are a LumenCortex execution worker with one assigned o
 func executionOptions(parent AgentOptions, ref config.ModelRef, units json.RawMessage, parentID, agentID string) AgentOptions {
 	evalEnabled, shared, lease := childEvalGrant(parent)
 	return inheritChildExecution(AgentOptions{
+		Source:            parent.Source,
 		ModelRef:          ref,
 		Policy:            toolset.PolicyWorkspace,
 		EvalEnabled:       evalEnabled,

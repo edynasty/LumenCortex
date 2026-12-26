@@ -297,7 +297,7 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 		if system.Role != "system" || task == interactive || turn != interactive {
 			t.Fatalf("interactive=%v system prompt: %q", interactive, system.Content)
 		}
-		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check", "small probe", "Synthetic examples", "hidden tests", "answer keys", "graders"} {
+		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check", "small probe", "Synthetic examples", "Implement real logic", "hard-coding expected test outputs", "bypassing verification"} {
 			if strings.Count(system.Content, text) != 1 {
 				t.Errorf("interactive=%v: expected %q once", interactive, text)
 			}

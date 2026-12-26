@@ -28,9 +28,11 @@ const (
 // The setting is an explicit Run posture (SOL-CR-004): Runtime admission resolves it
 // against durable enablement, never a separate CLI state read.
 type cliCognitionConfig struct {
-	Enabled      bool
-	AutoMaintain bool
-	Options      *lcx.CognitionOptions
+	Enabled        bool
+	AutoMaintain   bool
+	Options        *lcx.CognitionOptions
+	firstExitAudit bool
+	grant          lcx.DebugGrant
 }
 
 func cognitionConfigFromEnv() (cliCognitionConfig, error) {
@@ -149,16 +151,22 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 			return err
 		}
 	}
-	if os.Getenv("LCX_FIRST_EXIT_AUDIT") == "1" {
+	audit := cfg.firstExitAudit
+	if raw := os.Getenv("LCX_FIRST_EXIT_AUDIT"); raw != "" {
+		audit = raw == "1"
+	}
+	if !agentOpts.Interactive && audit {
 		if err := engine.RegisterLifecycleHook(&firstExitAuditHook{sessionID: sessionID, deadline: agentOpts.Deadline}); err != nil {
 			return err
 		}
 	}
-	run := engine.RunAgent
-	if subagents {
-		run = engine.RunAgentWithSubagents
+	if cfg.grant.Enabled {
+		if err := engine.SetDebugGrant(ctx, sessionID, cfg.grant); err != nil {
+			return err
+		}
 	}
-	result, err := run(ctx, sessionID, agentOpts)
+	agentOpts.Subagents = &subagents
+	result, err := engine.RunAgent(ctx, sessionID, agentOpts)
 	if errors.Is(err, lcx.ErrCognitionPostureConflict) {
 		err = cognitionPostureError(engine, command, cfg, err)
 		if unstartedSession {

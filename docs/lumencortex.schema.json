@@ -10,6 +10,32 @@
       "description": "Editor hint only; core ignores the value.",
       "type": "string"
     },
+    "features": {
+      "description": "Optional feature switches. Trusted workspaces override individual global switches. Untrusted workspace switches are ignored with a warning.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lsp": { "type": "boolean", "default": true, "description": "Discover and expose language server tools." },
+        "dap": { "enum": ["off", "on-demand", "always"], "default": "off", "description": "Disable debugging, require a session grant, or enable automatically in trusted workspaces. Adapter definitions are global only." },
+        "subagents": { "type": "boolean", "description": "Enable native delegation. Defaults to enabled for interactive sessions; the CLI may override this with LCX_SUBAGENTS." },
+        "cognition": { "type": "boolean", "description": "Enable persistent cognition when supported by the host." },
+        "notebooks": { "type": "boolean", "default": true, "description": "Expose notebook tools." },
+        "workUnits": { "type": "boolean", "default": true, "description": "Expose work unit tools outside host-managed workflows." },
+        "bashPipeProbe": { "type": "boolean", "default": true, "description": "Probe shell pipelines for failures in intermediate stages." },
+        "reasoningStream": { "type": "boolean", "default": true, "description": "Allow live, non-persistent thought deltas for interactive clients. LCX_ACP_THOUGHT_STREAM takes precedence." },
+        "firstExitAudit": { "type": "boolean", "default": false, "description": "Audit the first exit of autonomous runs only. LCX_FIRST_EXIT_AUDIT takes precedence." }
+      }
+    },
+    "activeSource": {
+      "description": "Default routing profile id. A session selection overrides this id, not the result of applying this profile. Ignored in untrusted workspaces.",
+      "$ref": "#/$defs/sourceId"
+    },
+    "sources": {
+      "description": "Routing profiles. Trusted workspaces may add profiles and override fields by id. Untrusted workspace profiles are ignored. All model and agent references must exist in the merged catalog, including in inactive profiles.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceId" },
+      "additionalProperties": { "$ref": "#/$defs/source" }
+    },
     "model": {
       "description": "Default model for new sessions as provider/model; resolved against providers after the workspace file is merged over the global file.",
       "$ref": "#/$defs/modelRef"
@@ -289,6 +315,24 @@
         }
       }
     },
+    "dap": {
+      "description": "Host debugger configuration. Global file only, even for trusted workspaces. The features.dap switch separately controls exposure of debug tools.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "discover": { "type": "boolean", "default": true, "description": "Probe installed debugger presets without installing anything." },
+        "maxSessions": { "type": "integer", "minimum": 1, "maximum": 16, "default": 4 },
+        "lifetimeSeconds": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 900 },
+        "allowAttach": { "type": "boolean", "default": false },
+        "allowEvaluate": { "type": "boolean", "default": false },
+        "adapters": {
+          "description": "Custom adapters with unique ids. A configured adapter takes precedence over the matching preset.",
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/dapAdapter" }
+        }
+      }
+    },
     "providers": {
       "description": "Provider catalog keyed by provider id (the part before '/' in a model ref). In a workspace file this key is honoured only when the workspace is listed in the global trustedWorkspaces; entries then merge field by field over the global entry with the same id, and an entry that changes a global provider's baseURL or endpoint must set its own apiKey. Untrusted workspace entries are ignored with a warning.",
       "type": "object",
@@ -312,6 +356,72 @@
     }
   },
   "$defs": {
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "source": {
+      "description": "Selected fields override the base routing defaults. Setting model or failover also replaces the default agent's candidate list unless agentModels.agent is specified.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+        "description": { "type": "string", "maxLength": 1024 },
+        "model": { "$ref": "#/$defs/modelRef" },
+        "failover": {
+          "description": "Ordered replacement for the base failover chain. An empty list clears it.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/modelRef" },
+          "uniqueItems": true,
+          "maxItems": 8
+        },
+        "effort": { "$ref": "#/$defs/effortRequest" },
+        "agentModels": {
+          "description": "Override only the candidate lists of known agents. Each candidate is a model ref or an object with model and optional effort. An empty list returns the agent to inherited routing. A workspace agentModels object replaces that profile's global overrides.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+          "maxProperties": 20,
+          "additionalProperties": {
+            "type": "array",
+            "maxItems": 8,
+            "items": { "oneOf": [{ "$ref": "#/$defs/modelRef" }, { "$ref": "#/$defs/agentModel" }] }
+          }
+        }
+      }
+    },
+    "dapPath": {
+      "description": "Absolute host path, never resolved relative to the workspace or through PATH.",
+      "type": "string",
+      "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\x00\\r\\n]+$",
+      "maxLength": 4096
+    },
+    "dapAdapter": {
+      "description": "An absolute local executable or a dedicated IntelliJ MCP server. Discovery status and executable availability are determined by the host, not the document.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" },
+        "language": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "command": { "$ref": "#/$defs/dapPath" },
+        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "pattern": "^[^\\x00]*$", "maxLength": 8192 } },
+        "readPaths": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/dapPath" } },
+        "launch": { "type": "object", "description": "Host-owned, adapter-specific launch options, at most 64 KiB." },
+        "loopback": { "type": "boolean" },
+        "transport": { "enum": ["stdio", "unix"] },
+        "attach": { "type": "object", "description": "Host-owned, adapter-specific attach options, at most 64 KiB." },
+        "attachPidField": { "enum": ["pid", "processId"] },
+        "mcpServer": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+      },
+      "if": { "required": ["mcpServer"] },
+      "then": {
+        "properties": {
+          "command": false, "args": false, "readPaths": false, "launch": false, "loopback": false,
+          "transport": false, "attach": false, "attachPidField": false
+        }
+      },
+      "else": { "required": ["command"] }
+    },
     "modelRef": {
       "description": "provider/model: provider id (at most 64 UTF-8 bytes) and model key (at most 192 UTF-8 bytes), exactly one '/'.",
       "type": "string",

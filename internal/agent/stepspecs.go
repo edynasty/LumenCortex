@@ -94,6 +94,13 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	if reader >= 0 && entries[reader].Included && bashReason != "" {
 		entries[reader].Included, entries[reader].Reason = false, bashReason
 	}
+	// Work units execute inside the loop, but their schemas follow the same
+	// admission snapshot as the toolset, including in reports and replay.
+	if gate, ok := tools.(interface{ WorkUnitToolsEnabled() bool }); !ok || gate.WorkUnitToolsEnabled() {
+		for _, spec := range workUnitToolSpecs() {
+			add(spec, "task", "")
+		}
+	}
 	for _, spec := range taskToolSpecs() {
 		var reason string
 		switch {

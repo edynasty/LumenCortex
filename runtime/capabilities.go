@@ -159,7 +159,9 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 		denied[protocol.CanonicalToolName(strings.TrimSpace(name))] = true
 	}
 	out := e.builtinCapabilities(view)
-	out = append(out, e.lspCapabilities(workspace, denied)...)
+	if view.lsp != nil {
+		out = append(out, e.lspCapabilities(view, denied)...)
+	}
 	if view.plan.parentID == "" {
 		mcpCapabilities, err := e.mcpCapabilities(workspace, denied)
 		if err != nil {
@@ -238,6 +240,7 @@ type catalogView struct {
 	plan    toolPlan
 	grant   agent.StepToolsInput
 	entries []agent.StepTool
+	lsp     *config.LSP
 }
 
 // The registry reports the host's maximum grant. Schema cost describes the
@@ -257,6 +260,13 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
 	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
 	if query.SessionID != "" {
+		if !config.Enabled(eff.Features.WorkUnits, true) {
+			state, err := e.loadTaskState(ctx, query.SessionID)
+			if err != nil {
+				return catalogView{}, err
+			}
+			plan.workUnits = state.Workflow != nil || state.WorkUnits != nil
+		}
 		relation, err := e.store.ParentRelation(ctx, query.SessionID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return catalogView{}, err
@@ -277,9 +287,9 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 			}
 		}
 	}
-	if plan.parentID == "" && e.agentRunnerRef() != nil {
+	in.Interactive = plan.parentID == "" && e.agentRunnerRef() != nil
+	if in.Interactive && config.Enabled(eff.Features.Subagents, true) {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
-		in.Interactive = true
 		if delegation {
 			in.Delegation, in.Tasks = agent.DelegationIsolated, true
 			in.TaskAgents = eff.DelegationAgents(config.AgentInfo.TaskEligible)
@@ -289,18 +299,26 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	if err != nil {
 		return catalogView{}, err
 	}
-	return catalogView{plan: plan, grant: in, entries: agent.StepTools(tools, in)}, nil
+	view := catalogView{plan: plan, grant: in, entries: agent.StepTools(tools, in)}
+	if config.Enabled(eff.Features.LSP, true) {
+		settings := eff.LSP
+		view.lsp = &settings
+	}
+	return view, nil
 }
 
 // lspCapabilities lists the language-server tools. They are core-optional: the specs exist always, a
 // run is offered them when a configured server can serve the workspace (its command is on PATH and the
 // workspace holds a file or a marker of its language) and the workspace is trusted, the server starting
 // on the first call; in an untrusted workspace only while a server the host started runs (ADR-0013).
-func (e *Engine) lspCapabilities(workspace string, denied map[string]bool) []Capability {
-	trusted := e.workspaceTrusted()
-	available := e.lspAvailable(workspace, trusted)
-	// A server could serve the workspace, but only a trusted workspace's run may start it.
-	blockedByTrust := !available && !trusted && e.lspAvailable(workspace, true)
+func (e *Engine) lspCapabilities(view catalogView, denied map[string]bool) []Capability {
+	available := slices.ContainsFunc(view.entries, func(t agent.StepTool) bool { return t.Source == "lsp" })
+	// Only probe a higher trust level to explain a withheld catalog.
+	blockedByTrust := false
+	if !available && !view.plan.trusted {
+		access := e.lspForRun(view.plan.workspace, true, *view.lsp)
+		blockedByTrust = access != nil && access.Available()
+	}
 	specs := toolset.LSPSpecs()
 	out := make([]Capability, 0, len(specs))
 	for _, spec := range specs {
@@ -774,13 +792,6 @@ func (e *Engine) ToolSchemaCost(ctx context.Context, query CapabilityQuery) (Too
 		cost.TotalBytes += cost.MCPBytes[id]
 	}
 	return cost, nil
-}
-
-// lspAvailable reports whether a run in the workspace, trusted or not, is offered the lsp_* tools. It
-// starts nothing: the manager is an object until a request needs a server.
-func (e *Engine) lspAvailable(workspace string, trusted bool) bool {
-	access := e.lspForRun(workspace, trusted)
-	return access != nil && access.Available()
 }
 
 // specBytes is the JSON size of a tool spec list, the shape a provider request carries.

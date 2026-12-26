@@ -126,16 +126,20 @@ const (
 // "absent". Failover and ProviderSettings.Headers are the exceptions: a non-nil empty value is
 // written as [] or {} and replaces the global list or header set with none.
 type File struct {
-	Schema      string           `json:"$schema,omitempty"`
-	Model       ModelRef         `json:"model,omitempty"`
-	Failover    []ModelRef       `json:"failover,omitempty"`
-	Effort      *EffortPolicy    `json:"effort,omitempty"`
-	Agents      map[string]Agent `json:"agents,omitempty"`
-	Concurrency *Concurrency     `json:"concurrency,omitempty"`
-	Execution   *Execution       `json:"execution,omitempty"`
+	Schema       string            `json:"$schema,omitempty"`
+	Model        ModelRef          `json:"model,omitempty"`
+	Failover     []ModelRef        `json:"failover,omitempty"`
+	Effort       *EffortPolicy     `json:"effort,omitempty"`
+	Agents       map[string]Agent  `json:"agents,omitempty"`
+	Features     *Features         `json:"features,omitempty"`
+	Sources      map[string]Source `json:"sources,omitzero"`
+	ActiveSource string            `json:"activeSource,omitempty"`
+	Concurrency  *Concurrency      `json:"concurrency,omitempty"`
+	Execution    *Execution        `json:"execution,omitempty"`
 	// WorktreeQuarantine bounds the recoverable worktree quarantine vault (ADR-0005). Global file only.
 	WorktreeQuarantine *WorktreeQuarantine `json:"worktreeQuarantine,omitempty"`
 	LSP                *LSP                `json:"lsp,omitempty"`
+	DAP                *DAP                `json:"dap,omitempty"`
 	Providers          map[string]Provider `json:"providers,omitempty"`
 	Checks             map[string]Check    `json:"checks,omitempty"`
 	TrustedWorkspaces  []string            `json:"trustedWorkspaces,omitempty"`

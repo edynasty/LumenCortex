@@ -35,7 +35,7 @@ func (e *Engine) prepareSpawn(ctx context.Context, parent, kind, goal, agentID s
 	if ref == nil {
 		return r, "", nil
 	}
-	cfg, err := config.Load(e.workspace)
+	cfg, err := config.LoadSource(e.workspace, child.Source)
 	if err != nil {
 		return r, "", err
 	}
@@ -60,6 +60,9 @@ func (e *Engine) prepareSpawn(ctx context.Context, parent, kind, goal, agentID s
 		"workspace": workspace, "base": base, "effort": child.Effort,
 		"childEffort": child.childEffortInputs,
 		"globalCfg":   cfg.Global().Digest, "workspaceCfg": cfg.Workspace().Digest, "trusted": cfg.Effective().Trusted,
+	}
+	if child.Source != "" {
+		inputs["source"] = child.Source
 	}
 	raw, err := json.Marshal(inputs)
 	if err != nil {

@@ -25,6 +25,9 @@ func (e *Engine) LSPStatus(ctx context.Context, sessionID string) ([]LSPServerSt
 		return nil, err
 	}
 	manager, err := e.lspManagerFor(workspace)
+	if err == lsp.ErrUnavailable {
+		return []LSPServerStatus{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +137,27 @@ func (e *Engine) lspFor(ctx context.Context, sessionID string) (*lsp.Manager, er
 // lspManagerFor returns the manager of a workspace, creating it with the configuration in force. The
 // manager holds no process until a request needs one.
 func (e *Engine) lspManagerFor(workspace string) (*lsp.Manager, error) {
-	settings := e.lspSettings()
-	settings.Workspace = workspace
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	eff := cfg.Effective()
+	if !config.Enabled(eff.Features.LSP, true) {
+		return nil, lsp.ErrUnavailable
+	}
+	return e.lspManager(workspace, eff.LSP)
+}
+
+func (e *Engine) lspManager(workspace string, limits config.LSP) (*lsp.Manager, error) {
+	settings := lsp.Options{
+		Workspace: workspace, Logger: e.log,
+		IdleTimeout:    time.Duration(limits.IdleTimeoutSeconds) * time.Second,
+		MaxServers:     limits.MaxServers,
+		StartTimeout:   time.Duration(limits.StartTimeoutSeconds) * time.Second,
+		RequestTimeout: time.Duration(limits.RequestTimeoutSeconds) * time.Second,
+		OnEvent:        e.publishLSPEvent,
+		Servers:        lspServers(limits.Servers),
+	}
 	e.lspMu.Lock()
 	defer e.lspMu.Unlock()
 	if e.lspClosing {
@@ -156,39 +178,12 @@ func (e *Engine) lspManagerFor(workspace string) (*lsp.Manager, error) {
 // lspForRun is the workspace's manager as a run reaches it, nil when there is none. A run in a trusted
 // workspace starts the server a call needs; a run in an untrusted one uses only a server the host
 // started (ADR-0013): a language server loads code from the repository it serves.
-func (e *Engine) lspForRun(workspace string, trusted bool) *lsp.Access {
-	manager, err := e.lspManagerFor(workspace)
+func (e *Engine) lspForRun(workspace string, trusted bool, limits config.LSP) *lsp.Access {
+	manager, err := e.lspManager(workspace, limits)
 	if err != nil {
 		return nil
 	}
 	return manager.ForRun(trusted)
-}
-
-// workspaceTrusted reads the Engine workspace's trust now, as a Start does (ADR-0013); a configuration
-// that does not load is not trusted.
-func (e *Engine) workspaceTrusted() bool {
-	cfg, err := config.Load(e.workspace)
-	return err == nil && cfg.Effective().Trusted
-}
-
-// lspSettings is the global file's lsp section with its defaults, as the manager options of a
-// workspace. A configuration that does not load gives the defaults: the run that read the catalog
-// reports that error.
-func (e *Engine) lspSettings() lsp.Options {
-	settings := (*config.LSP)(nil).Limits()
-	if cfg, err := config.Load(e.workspace); err == nil {
-		settings = cfg.Effective().LSP
-	}
-	options := lsp.Options{
-		Logger:         e.log,
-		IdleTimeout:    time.Duration(settings.IdleTimeoutSeconds) * time.Second,
-		MaxServers:     settings.MaxServers,
-		StartTimeout:   time.Duration(settings.StartTimeoutSeconds) * time.Second,
-		RequestTimeout: time.Duration(settings.RequestTimeoutSeconds) * time.Second,
-		OnEvent:        e.publishLSPEvent,
-		Servers:        lspServers(settings.Servers),
-	}
-	return options
 }
 
 // lspServers converts the configured catalog into manager entries, in a stable order. An entry

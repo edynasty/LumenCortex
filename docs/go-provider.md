@@ -367,6 +367,23 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
 
 Consumed by the runtime: `model`, `failover`, `agents` (models, effort, instructions and authority), `effort.default`/`effort.auto`, `concurrency`, `execution` (shell, jobs, log level, explicit budgets and retry), `lsp`, provider endpoint/auth/timeout settings, model limits/tool-calling/reasoning formats, and approved `checks`. An untrusted workspace's checks are dropped with a `checks.<id>` warning.
 
+### Routing profiles and tool availability
+
+`features`, `sources` and `activeSource` may be set globally or in a trusted workspace. An untrusted workspace cannot change them. Adapter commands (`dap` and `lsp`) are global-only even when trusted. For example, with `team` models already in `providers`:
+
+```json
+{
+  "features": {"lsp": true, "dap": "on-demand", "notebooks": false},
+  "activeSource": "daily",
+  "sources": {
+    "daily": {"name": "Daily", "model": "team/fast", "failover": ["team/large"], "effort": "auto"},
+    "deep": {"model": "team/large", "agentModels": {"explore": [{"model": "team/fast"}]}}
+  }
+}
+```
+
+Each profile overlays the merged base, **not** the previously selected profile. Omitted fields inherit; `failover: []` clears the base chain. `agentModels` uses existing agent IDs and ordered `{model, effort?}` entries. References must name catalog models, including in inactive profiles. `config.LoadSource(cwd, id)` and `AgentOptions.Source` select a route without editing either file. A selected agent's own model list takes precedence; child runs inherit the source.
+
 ## Security
 
 Do not put API keys in repository configuration or Session metadata. Configuration holds `{env:NAME}` references only; the CLI reads the key from the process environment and the provider only uses it to build the Authorization header.

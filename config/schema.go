@@ -108,10 +108,7 @@ func Parse(raw []byte) (File, error) {
 	if err := dec.Decode(&f); err != nil {
 		return File{}, decodeError(err)
 	}
-	if err := validateModelRefBounds(f); err != nil {
-		return File{}, err
-	}
-	if err := validateAgents(f.Agents); err != nil {
+	if err := validateTyped(f); err != nil {
 		return File{}, err
 	}
 	return f, nil
@@ -130,10 +127,17 @@ func Validate(f File) error {
 	if err := validateGeneric(generic); err != nil {
 		return err
 	}
+	return validateTyped(f)
+}
+
+func validateTyped(f File) error {
 	if err := validateModelRefBounds(f); err != nil {
 		return err
 	}
-	return validateAgents(f.Agents)
+	if err := validateAgents(f.Agents); err != nil {
+		return err
+	}
+	return validateDAP(f.DAP)
 }
 
 func validateModelRefBounds(f File) error {
@@ -167,6 +171,31 @@ func validateModelRefBounds(f File) error {
 	if f.Effort != nil && f.Effort.Auto != nil {
 		if err := checkRef("effort.auto.model", f.Effort.Auto.Model); err != nil {
 			return err
+		}
+	}
+	for _, id := range sortedKeys(f.Sources) {
+		s := f.Sources[id]
+		path := "sources." + id
+		if err := checkRef(path+".model", s.Model); err != nil {
+			return err
+		}
+		for i, ref := range s.Failover {
+			if err := checkRef(fmt.Sprintf("%s.failover[%d]", path, i), ref); err != nil {
+				return err
+			}
+		}
+		for _, agent := range sortedKeys(s.AgentModels) {
+			at := path + ".agentModels." + agent
+			seen := map[ModelRef]bool{}
+			for i, entry := range s.AgentModels[agent] {
+				if err := checkRef(fmt.Sprintf("%s[%d].model", at, i), entry.Model); err != nil {
+					return err
+				}
+				if seen[entry.Model] {
+					return invalid("%s lists %s twice", at, entry.Model)
+				}
+				seen[entry.Model] = true
+			}
 		}
 	}
 	for id, prov := range f.Providers {

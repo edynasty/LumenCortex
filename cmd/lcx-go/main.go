@@ -70,7 +70,14 @@ func run() error {
 		return runCatalogMaintenance(ctx, args[2:])
 	}
 	var subagents bool
+	var effective config.Effective
 	if len(args) > 0 && (args[0] == "agent" || args[0] == "resume") {
+		cfg, loadErr := config.Load(workspace)
+		if loadErr != nil {
+			return loadErr
+		}
+		effective = cfg.Effective()
+		subagents = config.Enabled(effective.Features.Subagents, false)
 		if raw := strings.TrimSpace(os.Getenv("LCX_SUBAGENTS")); raw != "" {
 			subagents, err = strconv.ParseBool(raw)
 			if err != nil {
@@ -85,8 +92,13 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if strings.TrimSpace(os.Getenv("LCX_COGNITION")) == "" && !config.Enabled(effective.Features.Cognition, true) {
+			cogCfg = cliCognitionConfig{}
+		}
+		cogCfg.firstExitAudit = config.Enabled(effective.Features.FirstExitAudit, false)
+		cogCfg.grant = lcx.ConfiguredDebugGrant(effective, false)
 	}
-	engine, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, ProviderFactory: providerFactory, Eval: evalOptionsFromEnv(), Cognition: cogCfg.Options})
+	engine, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, ProviderFactory: providerFactory, Eval: evalOptionsFromEnv(), Cognition: cogCfg.Options, Debug: lcx.ConfiguredDebug(effective)})
 	if err != nil {
 		return err
 	}

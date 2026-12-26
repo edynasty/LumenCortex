@@ -52,7 +52,7 @@ func MergeProviderSettings(global *ProviderSettings, ws ProviderSettings, truste
 	return out, nil
 }
 
-func (c *Config) merge() error {
+func (c *Config) merge(source string) error {
 	g, w := c.global.File, c.workspace.File
 	trusted := c.eff.Trusted
 
@@ -120,6 +120,20 @@ func (c *Config) merge() error {
 		})
 	}
 	c.eff.LSP = g.LSP.Limits()
+	if w.DAP != nil {
+		c.eff.Warnings = append(c.eff.Warnings, Warning{
+			Code: WarnGlobalOnly, Path: c.workspace.Path, Key: "dap",
+			Message: fmt.Sprintf("ignored dap in %s: debug adapter settings are read from the global file %s only",
+				c.workspace.Path, c.global.Path),
+		})
+	}
+	c.eff.DAP = g.DAP.limits()
+	c.eff.Features = Features{DAP: "off"}.over(g.Features)
+	if trusted {
+		c.eff.Features = c.eff.Features.over(w.Features)
+	} else if w.Features != nil {
+		drop("features", "feature overrides")
+	}
 
 	for _, id := range sortedKeys(w.Providers) {
 		if !trusted {
@@ -208,7 +222,7 @@ func (c *Config) merge() error {
 		}
 	}
 	c.eff.Checks = checks
-	return nil
+	return c.mergeSources(source, drop)
 }
 
 func (c *Config) untrustedWarning(key, what string) Warning {
@@ -345,6 +359,15 @@ func cloneFile(f File) File {
 	out.Failover = slices.Clone(f.Failover)
 	out.Effort = cloneEffortPolicy(f.Effort)
 	out.Agents = cloneAgents(f.Agents)
+	out.Sources = cloneSources(f.Sources)
+	if f.Features != nil {
+		features := f.Features.clone()
+		out.Features = &features
+	}
+	if f.DAP != nil {
+		dap := f.DAP.clone()
+		out.DAP = &dap
+	}
 	if f.Concurrency != nil {
 		limits := *f.Concurrency
 		out.Concurrency = &limits

@@ -22,6 +22,7 @@ type toolPlan struct {
 	cfg                                           *config.Config
 	workspace, sessionID, parentID, runID, policy string
 	trusted, maintenance, eval, tasks             bool
+	workUnits                                     bool // a host workflow or existing unit state requires the tools
 	cognition                                     *bool
 	allow, deny                                   []string
 	subagents                                     toolset.SubagentController
@@ -100,18 +101,26 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	}
 	threads := threadReader{engine: e, sessionID: p.sessionID, workspace: p.workspace}
 	shellTimeout, shellMax := shellSettings(p.cfg)
+	eff := p.cfg.Effective()
 	opts := toolset.Options{
 		Workspace: p.workspace, Policy: p.policy, SessionID: p.sessionID,
 		Shell: runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
-		JobOutputBytes: p.cfg.Effective().Execution.JobOutputBytes,
-		Jobs:           e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
-		LSP: e.lspForRun(p.workspace, p.trusted), MCP: p.registry,
+		JobOutputBytes:  eff.Execution.JobOutputBytes,
+		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
+		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
+		Jobs:            e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
+		MCP:       p.registry,
 		Subagents: p.subagents, SubagentAgents: p.spawnAgents,
 		Threads: threads, NoRecall: !history, Skills: p.skills,
 		SingleReadFile: agent.HasToolGuards(e.hookRegistryForRun()),
-		Notebook:       newNotebookAccess(e, p.sessionID, p.runID),
 		Protected:      e.protected, Editing: e.editing,
 		Logger: e.log.With("session_id", p.sessionID, "run_id", p.runID),
+	}
+	if config.Enabled(eff.Features.LSP, true) {
+		opts.LSP = e.lspForRun(p.workspace, p.trusted, eff.LSP)
+	}
+	if config.Enabled(eff.Features.Notebooks, true) {
+		opts.Notebook = newNotebookAccess(e, p.sessionID, p.runID)
 	}
 	if !preview {
 		opts.Events = func(kind, sid string, payload map[string]any) { e.events.publish(kind, sid, payload) }

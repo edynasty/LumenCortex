@@ -133,7 +133,7 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(e.workspace)
+	cfg, err := config.LoadSource(e.workspace, opts.Source)
 	if err != nil {
 		return err
 	}

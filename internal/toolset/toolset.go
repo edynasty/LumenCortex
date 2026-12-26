@@ -54,6 +54,10 @@ type Options struct {
 	Skills SkillReader
 	// Notebook backs notebook_list/read/update (ADR-0020); nil offers none of them.
 	Notebook NotebookStore
+	// NoWorkUnits omits the loop's work-unit tools, not the rest of Task State.
+	NoWorkUnits bool
+	// NoBashPipeProbe leaves foreground commands untouched, without an EXIT trap.
+	NoBashPipeProbe bool
 	// Protected is the state the file tools refuse to reach (ADR-0016). The zero value protects nothing.
 	Protected Protected
 	// ShellTimeout is the default timeout of a foreground shell call (execution.shellTimeoutSeconds);
@@ -87,24 +91,26 @@ type Options struct {
 	Events func(kind, sessionID string, payload map[string]any)
 }
 type Set struct {
-	workspace      string
-	realWorkspace  string
-	policy         string
-	shell          *shell.Runner
-	repository     *repository.Service
-	lsp            *lsp.Access
-	mcp            *mcp.Registry
-	currentMCP     func() *mcp.Registry
-	subagents      SubagentController
-	subagentAgents []config.AgentInfo
-	threads        ThreadReader
-	knowledge      KnowledgeReader
-	cognitive      CognitiveAccess
-	skills         SkillReader
-	notebooks      NotebookStore
-	protected      Protected
-	foregroundWait time.Duration
-	jobOutputBytes int
+	workspace       string
+	realWorkspace   string
+	policy          string
+	shell           *shell.Runner
+	repository      *repository.Service
+	lsp             *lsp.Access
+	mcp             *mcp.Registry
+	currentMCP      func() *mcp.Registry
+	subagents       SubagentController
+	subagentAgents  []config.AgentInfo
+	threads         ThreadReader
+	knowledge       KnowledgeReader
+	cognitive       CognitiveAccess
+	skills          SkillReader
+	notebooks       NotebookStore
+	noWorkUnits     bool
+	noBashPipeProbe bool
+	protected       Protected
+	foregroundWait  time.Duration
+	jobOutputBytes  int
 	// shellTimeoutDefault is Options.ShellTimeout with its default applied.
 	shellTimeoutDefault time.Duration
 	// shellMaxTimeout is Options.ShellMaxTimeout with its default applied.
@@ -178,6 +184,8 @@ func New(opts Options) (*Set, error) {
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
+	s.noWorkUnits = opts.NoWorkUnits
+	s.noBashPipeProbe = opts.NoBashPipeProbe
 	s.foregroundWait = maxShellYieldSeconds * time.Second
 	s.jobOutputBytes = opts.JobOutputBytes
 	if s.jobOutputBytes <= 0 {
@@ -200,6 +208,9 @@ func New(opts Options) (*Set, error) {
 	s.registerBuiltins(opts.NoRecall, opts.SingleReadFile)
 	return s, nil
 }
+
+// WorkUnitToolsEnabled reports the admission decision for the loop-owned tools.
+func (s *Set) WorkUnitToolsEnabled() bool { return !s.noWorkUnits }
 
 func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 	allowed := map[string]bool{}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -112,8 +113,13 @@ type Effective struct {
 	Workspace string
 	// Trusted reports whether Workspace is listed in the global trustedWorkspaces.
 	Trusted  bool
-	Model    ModelRef
-	Failover []ModelRef
+	Features Features
+	// Sources contains the profiles permitted by workspace trust. ActiveSource has
+	// already been applied to Model, Failover, EffortDefault and Agents.
+	Sources      map[string]Source
+	ActiveSource string
+	Model        ModelRef
+	Failover     []ModelRef
 	// Agents is the merged agent catalog: the built-ins (ask, agent, explore, worker) first, then
 	// the custom agents by id.
 	Agents []AgentInfo
@@ -131,7 +137,9 @@ type Effective struct {
 	// WorktreeQuarantine is the global file's quarantine vault limits with their defaults applied.
 	WorktreeQuarantine WorktreeQuarantine
 	// LSP is the global file's language server settings with their defaults applied.
-	LSP    LSP
+	LSP LSP
+	// DAP contains only global debugger settings, with defaults applied.
+	DAP    DAP
 	Checks map[string]Check
 	// Warnings lists ignored workspace entries and legacy files, in a stable order.
 	Warnings []Warning
@@ -149,15 +157,17 @@ type Config struct {
 // with ErrInvalidConfig for a malformed or schema-violating file, a model reference outside the
 // merged catalog, and ErrCredentialRedirect.
 func Load(workspace string) (*Config, error) {
+	return LoadSource(workspace, "")
+}
+
+// LoadSource merges the documents once, applying source instead of the configured
+// activeSource when nonempty. Routing never carries over from another profile.
+func LoadSource(workspace, source string) (*Config, error) {
 	globalDir, err := GlobalDir()
 	if err != nil {
 		return nil, fmt.Errorf("config: no global directory: %w", err)
 	}
-	return load(globalDir, workspace)
-}
-
-func load(globalDir, workspace string) (*Config, error) {
-	c, err := readMerged(globalDir, workspace)
+	c, err := readMerged(globalDir, workspace, source)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +187,7 @@ func load(globalDir, workspace string) (*Config, error) {
 
 // readMerged reads and merges the global and workspace documents but skips the legacy
 // filesystem scanning (legacy global paths, cognition.json probes) that full Load performs.
-func readMerged(globalDir, workspace string) (*Config, error) {
+func readMerged(globalDir, workspace, source string) (*Config, error) {
 	c := &Config{}
 	c.eff.GlobalDir = globalDir
 	var err error
@@ -198,7 +208,7 @@ func readMerged(globalDir, workspace string) (*Config, error) {
 		}
 		c.eff.Trusted = isTrusted(c.eff.Workspace, c.global.File.TrustedWorkspaces)
 	}
-	if err := c.merge(); err != nil {
+	if err := c.merge(source); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -212,7 +222,7 @@ func ReadCheckSettings(workspace string) (map[string]Check, []Warning, bool, err
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("config: no global directory: %w", err)
 	}
-	c, err := readMerged(globalDir, workspace)
+	c, err := readMerged(globalDir, workspace, "")
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -282,7 +292,10 @@ func (c *Config) Workspace() Document { return cloneDocument(c.workspace) }
 // Effective returns the merged view. The caller owns the copy.
 func (c *Config) Effective() Effective {
 	e := c.eff
-	e.Failover = append([]ModelRef(nil), e.Failover...)
+	e.Failover = slices.Clone(e.Failover)
+	e.Features = e.Features.clone()
+	e.Sources = cloneSources(e.Sources)
+	e.DAP = e.DAP.clone()
 	e.Agents = cloneAgentInfos(e.Agents)
 	e.Catalog = cloneModelInfos(e.Catalog)
 	if e.Auto != nil {
