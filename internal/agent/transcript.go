@@ -118,8 +118,6 @@ type runTranscript struct {
 	// One past the first unanswered image row. Keep the floor even if trimming the
 	// transcript or appending a runtime notice would otherwise hide the input.
 	pendingImage int64
-	// Automatic shake is a run-local projection; explicit shake is session-scoped.
-	shakeBeforeSeq int64
 }
 
 type turnEntry struct {
@@ -916,6 +914,13 @@ func groupPermanentTokens(g []window.Entry) int {
 // permanent message token suffix exceeds maxContext: no request can hold them. Repair floor tracking lives in body-free
 // HistoryGroupMeta (F-02), so message bodies are never retained past maxContext.
 func (r *run) groups(maxContext int) ([][]window.Entry, error) {
+	// A committed shake is part of the durable view on both live and cold runs.
+	// Release the old bodies before pricing the bounded tail; keeping them and
+	// counting just their metadata would defeat the memory bound. The original
+	// receipts remain in the store for a subsequent handoff.
+	if r.ts.ShakeBeforeSeq > 0 {
+		r.transcript, _ = window.Shake(r.transcript, r.ts.ShakeBeforeSeq)
+	}
 	groups, err := window.Groups(r.transcript)
 	if err != nil {
 		return nil, err

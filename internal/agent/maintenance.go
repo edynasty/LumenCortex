@@ -9,11 +9,11 @@ import (
 )
 
 // Only the final candidate can execute a proposed handoff. An unsuccessful
-// attempt already has a deterministic, replayable trim in its place.
+// attempt already has the next eligible projection (shake or trim) in its place.
 type maintenance struct {
 	shakeBefore int64
 	source      []window.Entry
-	cut         int
+	dropGroups  int
 	before      int
 }
 
@@ -63,22 +63,26 @@ methods:
 			if !changed {
 				continue
 			}
-			in.Transcript = shaken
-			projected, err := window.Build(in, budget)
+			// Never replace the handoff source with receipt metadata, even
+			// when a custom strategy order places shake after summary.
+			trial := in
+			trial.Transcript = shaken
+			projected, err := window.Build(trial, budget)
 			if err != nil {
 				return window.Result{}, maintenance{}, err
 			}
 			if !pressured(projected) {
-				return projected, maintenance{shakeBefore: plan.start}, nil
+				action.shakeBefore = plan.start
+				return projected, action, nil
 			}
 		case "remote":
 			// No supported protocol has a lossless remote endpoint.
 			continue
 		case "summary":
-			if opts.Summarize != nil && len(opts.Withheld) == 0 && plan.kept < built.Available && (r == nil || r.trimmed == 0) {
-				action.source, action.cut = in.Transcript[:plan.cut], plan.cut
+			if canSummarize(opts) && plan.kept < built.Available && (r == nil || r.trimmed == 0) && in.Transcript[plan.cut-1].Seq+1 == plan.start {
+				action.source = in.Transcript[:plan.cut]
+				action.dropGroups = plan.dropGroups
 				action.before = fixed + plan.before
-				break methods
 			}
 		case "trim":
 			break methods
@@ -94,13 +98,14 @@ methods:
 // evict another group or invalidate a successful candidate projection.
 func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candidate, m Model, opts Options, canonical canonicalStepInput, repair repairContext, required, progress int64, proj *candidateProjection, prefix *Decision) error {
 	action := proj.maintenance
-	h := summarizePrefix(ctx, opts, r.ts, action.source, "")
-	if err := ctx.Err(); err != nil || h == nil {
+	h, err := summarizePrefix(ctx, l.Store, id, opts, r.ts, action.source, "")
+	if err != nil || h == nil {
 		return err
 	}
+	cut := len(action.source)
 	preview := *r
-	preview.ts.Handoff, preview.ts.WindowStartSeq = h, proj.Window.FirstSeq
-	preview.transcript, preview.trimmed = r.transcript[action.cut:], 0
+	preview.ts.Handoff, preview.ts.WindowStartSeq = h, r.transcript[cut].Seq
+	preview.transcript, preview.trimmed = r.transcript[cut:], 0
 	preview.windowStarts = nil
 	preview.view.changed = true
 	opts.Compaction = config.Compaction{}
@@ -114,7 +119,7 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 		return err
 	}
 	r.ts.Handoff, r.ts.WindowStartSeq = h, preview.ts.WindowStartSeq
-	r.discardRows(action.cut)
+	r.discardRows(cut)
 	r.trimmed, r.windowStarts, r.view.changed = 0, nil, true
 	*proj, *prefix = fresh, dec
 	return nil

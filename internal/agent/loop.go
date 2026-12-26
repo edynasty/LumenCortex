@@ -470,6 +470,19 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		stream.emit(protocol.StreamDelta{Committed: true, Seq: seq})
+		// Only the accepted request can advance the durable shake projection.
+		// The answer is already terminal: never settle or resend it on write failure.
+		if answered.shakeBefore > r.ts.ShakeBeforeSeq {
+			next := r.ts
+			next.ShakeBeforeSeq = answered.shakeBefore
+			if err := l.putTaskState(ctx, sessionID, r, &TaskStateChange{Reason: taskstate.ReasonContextCompact, Next: next}); err != nil {
+				if ctx.Err() != nil {
+					return l.exit(ctx, state, usage, exitFor(protocol.ClassCancelled, ctx.Err()))
+				}
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
+			r.ts.ShakeBeforeSeq = next.ShakeBeforeSeq
+		}
 		served = answered.Model.Ref
 		if stepCalls < len(response.Message.ToolCalls) {
 			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": stepCalls})

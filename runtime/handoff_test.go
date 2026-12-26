@@ -47,15 +47,38 @@ func TestAuxiliaryCostTracksDeliveryNotAcceptance(t *testing.T) {
 	}
 }
 
+func TestParseHandoffRequiresCompleteUnambiguousEvidence(t *testing.T) {
+	const body = `{"pending":"verify","decisions":"keep {a}","goal":"review","changes":""}`
+	const want = "goal: review\ndecisions: keep {a}\npending: verify"
+	for _, input := range []string{body, "Handoff:\n```json\n" + body + "\n```"} {
+		if got, err := parseHandoff(input); err != nil || got != want {
+			t.Errorf("wrapped handoff: %q, %v", got, err)
+		}
+	}
+	text := "- **Goal**: review\n- Decisions: keep a\n- Changes:\n- **Pending:** verify"
+	if got, err := parseHandoff(text); err != nil || got != strings.Replace(want, "{a}", "a", 1) {
+		t.Errorf("labeled handoff: %q, %v", got, err)
+	}
+	for _, input := range []string{body + body, "not a handoff", "goal: only", body[:len(body)-1],
+		strings.Replace(body, `"changes":""`, `"goal":"dup","changes":""`, 1),
+		strings.Replace(body, `"changes":""`, `"changes":null`, 1),
+		strings.Replace(body, "verify", "signature=PRIVATE", 1),
+	} {
+		if got, err := parseHandoff(input); err == nil || got != "" {
+			t.Errorf("accepted unsafe or partial handoff: %q", got)
+		}
+	}
+}
+
 func TestExplicitCompactionHandoff(t *testing.T) {
-	useGlobalConfig(t, `{"roles":{"default":"test/a","smol":"test/b"},"title":{"enabled":false},"compaction":{"keepRecentTokens":2000},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"limit":{"context":64000,"output":2048}},"b":{}}}}}`)
+	useGlobalConfig(t, `{"roles":{"default":"test/a","smol":"test/b:low"},"title":{"enabled":false},"compaction":{"keepRecentTokens":2000},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"limit":{"context":64000,"output":2048}},"b":{"reasoning":{"format":"reasoning-effort","efforts":["low","high"]}}}}}}`)
 	e := openTestEngine(t)
 	h := newTestSession(t, e, "recover the contract")
 	ctx := t.Context()
 	compactHistory(t, e, h.ID, 28)
 	count := rowCount(t, h)
 	judge := &exitProvider{fn: func(_ context.Context, n int, r protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		if n != 1 || len(r.Tools) != 0 || len(r.Echo) != 0 || len(r.Messages) != 2 || !strings.Contains(r.Messages[0].Content, "handoff") || !strings.Contains(r.Messages[1].Content, "review api") || strings.Contains(r.Messages[1].Content, "history-turn-27") {
+		if n != 1 || r.ReasoningEffort != "low" || len(r.Tools) != 0 || len(r.Echo) != 0 || len(r.Messages) != 2 || !strings.Contains(r.Messages[0].Content, "handoff") || !strings.Contains(r.Messages[1].Content, "review api") || strings.Contains(r.Messages[1].Content, "history-turn-27") {
 			t.Errorf("invalid maintenance call %d", n)
 		}
 		return finalResponse(`{"goal":"G","decisions":"retain the published endpoint","changes":"api.go","pending":"probe legacy clients"}`), nil

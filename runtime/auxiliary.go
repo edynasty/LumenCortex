@@ -17,6 +17,7 @@ import (
 type auxiliaryRequest struct {
 	SessionID, RunID, Purpose string
 	Model                     config.ModelRef
+	Effort                    config.Effort
 	FirstSeq, LastSeq         *int64
 	Instruction, Data         string
 	MaxTokens                 int
@@ -44,12 +45,42 @@ func (e *Engine) auxiliaryCompletion(ctx context.Context, cfg *config.Config, r 
 		return "", errAuxiliaryUnavailable
 	}
 	messages := []protocol.Message{{Role: "system", Content: r.Instruction}, {Role: "user", Content: r.Data}}
-	maxOut := min(model.Output, r.MaxTokens)
-	if maxOut <= 0 || window.Estimate(messages)+maxOut+agent.GuardTokens(model.Context, model.Package, 0) > model.Context {
-		return "", errAuxiliaryUnavailable
-	}
 	client, err := e.providerFactory(model)
 	if err != nil {
+		return "", errAuxiliaryUnavailable
+	}
+	var receipt *session.RequestEffort
+	effort := r.Effort
+	if effort != "" {
+		supported := agent.WireEfforts(client, model.Efforts)
+		if effort == config.EffortAuto {
+			// An auxiliary call cannot recursively classify itself.
+			effort = config.Effort(agent.JudgeEffort(supported))
+		}
+		sent, _ := agent.EffortDecision(effort, "", 0, supported, "")
+		receipt = &session.RequestEffort{Requested: effort, Effective: sent, Source: "candidate"}
+		if sent != "" {
+			receipt.Encoding = client.(protocol.EffortEncoder).EffortEncoding(string(sent))
+		}
+		effort = sent
+	}
+	// Output ceilings include reasoning. Keep the small text-only default,
+	// but leave space for thinking and honor known adapter minima before
+	// admitting a request. A model's configured limit is never raised.
+	maxOut := r.MaxTokens
+	if r.Purpose == session.PurposeTitle && effort != config.EffortNone && len(model.Efforts) > 0 {
+		maxOut = max(maxOut, 1024)
+	}
+	if planner, ok := client.(protocol.EffortOutputPlanner); ok {
+		if need, known := planner.MinimumOutputForEffort(string(effort)); known {
+			if need > model.Output {
+				return "", errAuxiliaryUnavailable
+			}
+			maxOut = max(maxOut, need)
+		}
+	}
+	maxOut = min(model.Output, maxOut)
+	if maxOut <= 0 || window.Estimate(messages)+maxOut+agent.GuardTokens(model.Context, model.Package, 0) > model.Context {
 		return "", errAuxiliaryUnavailable
 	}
 	refs, err := agent.EncodeEnvelopeModelRef(model.Ref)
@@ -60,14 +91,14 @@ func (e *Engine) auxiliaryCompletion(ctx context.Context, cfg *config.Config, r 
 	if err != nil {
 		return "", err
 	}
-	a := session.RequestAdmission{RequestID: id, SessionID: r.SessionID, RunID: r.RunID, Purpose: r.Purpose, Refs: refs, FirstSeq: r.FirstSeq, LastSeq: r.LastSeq, LineageComplete: r.FirstSeq != nil}
+	a := session.RequestAdmission{RequestID: id, SessionID: r.SessionID, RunID: r.RunID, Purpose: r.Purpose, Effort: receipt, Refs: refs, FirstSeq: r.FirstSeq, LastSeq: r.LastSeq, LineageComplete: r.FirstSeq != nil}
 	if _, err = e.store.AdmitRequest(ctx, a); err != nil {
 		return "", err
 	}
 	if ctx.Err() != nil {
 		return "", errors.Join(ctx.Err(), e.settleAuxiliary(id, session.Settlement{To: session.RequestFailed, Reason: "cancelled"}))
 	}
-	reply, err := auxiliaryCall(ctx, client, protocol.ProviderRequest{Messages: messages, MaxTokens: maxOut, DisablePromptCache: true})
+	reply, err := auxiliaryCall(ctx, client, protocol.ProviderRequest{Messages: messages, MaxTokens: maxOut, ReasoningEffort: string(effort), DisablePromptCache: true})
 	if conflict := agent.ResponseIdentityConflict(&reply, err); conflict != nil {
 		err = conflict
 	}

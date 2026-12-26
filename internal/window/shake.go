@@ -16,7 +16,7 @@ func Shake(rows []Entry, before int64) ([]Entry, bool) {
 			break
 		}
 		m := row.Msg
-		if m.Role != "tool" || m.Origin != "" || len(m.Images) != 0 || len(m.Content) < 128 || m.Content == WithheldContent {
+		if row.shaken || m.Role != "tool" || m.Origin != "" || len(m.Images) != 0 || len(m.Content) < 128 || m.Content == WithheldContent {
 			continue
 		}
 		text := receiptMetadata(m.Content)
@@ -27,6 +27,7 @@ func Shake(rows []Entry, before int64) ([]Entry, bool) {
 			out, changed = slices.Clone(rows), true
 		}
 		out[i].Msg.Content = text
+		out[i].shaken = true
 	}
 	return out, changed
 }

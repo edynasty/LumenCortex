@@ -78,6 +78,7 @@ type attempt struct {
 	// Projection is the projection of the answered request (nil without a request ID).
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
+	shakeBefore   int64 // proposed by the answered request; commit only after AppendAnswered
 	unscaledInput int
 	gateSlack     int
 	// Base is what Window followed; set when the run keeps window starts or Window left groups out.
@@ -517,7 +518,7 @@ func projectCandidate(
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
 	if r != nil && len(transcript) > 0 {
-		if shake := max(r.ts.ShakeBeforeSeq, r.shakeBeforeSeq); shake > 0 {
+		if shake := r.ts.ShakeBeforeSeq; shake > 0 {
 			floor := r.maintenanceFloor(transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
 			transcript, _ = window.Shake(transcript, min(shake, floor))
 		}
@@ -1373,7 +1374,13 @@ candidateLoop:
 			}
 			dropped := built.Dropped + r.trimmed
 			if (dropped > 0 || proj.maintenance.shakeBefore > 0) && !compactHookFired {
-				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
+				// A requested handoff can have a shake (no cut) as its fallback.
+				// Report the proposed cut before the hook, the actual one afterwards.
+				proposed := dropped
+				if proj.maintenance.source != nil {
+					proposed = proj.maintenance.dropGroups
+				}
+				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": proposed}})
 				if pre.Denied() {
 					return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
 				}
@@ -1390,11 +1397,11 @@ candidateLoop:
 					}
 					if taskStateVersion != r.ts.Version {
 						taskStateVersion = r.ts.Version
-						groups -= built.Dropped
+						groups -= proposed
+						dropped = proposed
 						built = proj.Window
 					}
 				}
-				r.shakeBeforeSeq = max(r.shakeBeforeSeq, proj.maintenance.shakeBefore)
 				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
 				dropped = built.Dropped + r.trimmed
 			}
@@ -1669,7 +1676,8 @@ candidateLoop:
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				displayThought: stream.displayText(),
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
-				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq, r.ts.ShakeBeforeSeq), view: proj.view}, nil
+				shakeBefore:   proj.maintenance.shakeBefore,
+				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq, max(r.ts.ShakeBeforeSeq, proj.maintenance.shakeBefore)), view: proj.view}, nil
 		}
 		stream.reset()
 		var providerErr *protocol.ProviderError

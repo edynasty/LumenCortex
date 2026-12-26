@@ -28,7 +28,7 @@ func maintenanceHistory() *memoryStore {
 }
 
 func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
-	for _, method := range []string{"summary", "withheld", "budget", "failed", "oversize", "cancelled", "remote", ""} {
+	for _, method := range []string{"summary", "withheld", "budget", "failed", "oversize", "cancelled", "remote", "shake", "trim", ""} {
 		t.Run(method, func(t *testing.T) {
 			s := maintenanceHistory()
 			var state taskstate.State
@@ -57,13 +57,23 @@ func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
 				opts.Budget.MaxModelRequests = 1
 			}
 			strategy := "summary"
-			if method == "remote" || method == "" {
+			if method == "remote" || method == "shake" || method == "trim" || method == "" {
 				strategy = method
 			}
 			report, err := PlanMaintenance(ctx, s, s.state.ID, &state, "goal", window.Budget{Context: 24000, Output: 2000}, window.Calibration{}, 0, 0, opts, strategy, "api")
 			if method == "cancelled" {
 				if !errors.Is(err, context.Canceled) || state.WindowStartSeq != 0 || state.Handoff != nil {
 					t.Fatalf("cancel changed state: %+v, %v", report, err)
+				}
+				return
+			}
+			if method != "summary" && method != "trim" && method != "" {
+				want := 0
+				if method == "failed" || method == "oversize" {
+					want = 1
+				}
+				if err != nil || report.Method != "" || report.Before <= 0 || report.After != report.Before || report.FirstSeq != 0 || !taskstate.SameContent(state, taskstate.State{}) || calls != want {
+					t.Fatalf("failed explicit action changed state: %+v, calls %d, err %v", report, calls, err)
 				}
 				return
 			}
@@ -74,14 +84,8 @@ func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
 				if calls != 1 || report.Method != "summary" || state.Handoff == nil || state.Handoff.LastSeq != state.WindowStartSeq-1 {
 					t.Fatalf("missing summary or invalid source: %+v, calls %d", report, calls)
 				}
-			} else {
-				want := 0
-				if method == "failed" || method == "oversize" {
-					want = 1
-				}
-				if report.Method != "trim" || state.Handoff != nil || calls != want {
-					t.Fatalf("bad fallback: %+v, calls %d", report, calls)
-				}
+			} else if report.Method != "trim" || state.Handoff != nil || calls != 0 {
+				t.Fatalf("bad trim: %+v, calls %d", report, calls)
 			}
 		})
 	}
@@ -180,15 +184,18 @@ func TestManualHandoffCoversWholeGroupsOutsideAndInsideHold(t *testing.T) {
 		s.messages = append(s.messages, protocol.Message{Role: "user", Content: fmt.Sprintf("row-%d ", i) + strings.Repeat("界", 1600)})
 	}
 	s.messages = append(s.messages,
-		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("a", "read_file", `{"path":"private-argument"}`), call("b", "read_file", `{}`)}},
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("a", "read_file", `{"path":"private-argument"}`), call("b", "bash", `{"command":"go test ./pkg","token":"secret-value","reasoning":"private-thought"}`)}},
 		protocol.Message{Role: "tool", ToolCallID: "a", Content: "result-A " + strings.Repeat("界", 1600)},
 		protocol.Message{Role: "tool", ToolCallID: "b", Content: "result-B"},
 		protocol.Message{Role: "user", Content: "late instruction"},
 		protocol.Message{Role: "assistant", Content: "ack"},
 		protocol.Message{Role: "user", Content: "unread"})
 	opts := Options{Compaction: config.Compaction{KeepRecentTokens: 1}, Summarize: func(_ context.Context, first, last int64, text, _ string) (string, error) {
-		if first != 0 || last != 13 || len(text) > 24<<10 || !utf8.ValidString(text) || strings.Contains(text, "private-argument") || strings.Contains(text, "unread") {
+		if first != 0 || last != 13 || len(text) > 24<<10 || !utf8.ValidString(text) || !strings.Contains(text, `read_file {"path":"private-argument"}`) || strings.Contains(text, "unread") {
 			t.Fatalf("bad handoff source %d..%d, %d bytes", first, last, len(text))
+		}
+		if !strings.Contains(text, `"command":"go test ./pkg"`) || strings.Contains(text, "secret-value") || strings.Contains(text, "private-thought") {
+			t.Fatal("handoff dropped the public command or leaked a private argument field")
 		}
 		for i, m := range s.messages[:14] {
 			marker, _, _ := strings.Cut(m.Content, " ")
@@ -224,8 +231,8 @@ func TestManualHandoffDeclinesIncompleteSources(t *testing.T) {
 				return "", nil
 			}}
 			report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: tc.context}, window.Calibration{}, 0, 0, opts, "summary", "")
-			if err != nil || report.Method != "trim" || report.FirstSeq < 1 || s.ts.Handoff != nil {
-				t.Fatalf("incomplete source did not fall back to trim: %+v, %v", report, err)
+			if err != nil || report.Method != "" || report.FirstSeq != 0 || report.After != report.Before || s.ts.Handoff != nil || s.ts.WindowStartSeq != 0 {
+				t.Fatalf("incomplete source changed the durable window: %+v, %v", report, err)
 			}
 		})
 	}
@@ -268,6 +275,151 @@ func TestShakeCarriesOnlyMetadataAcrossRequests(t *testing.T) {
 				t.Fatalf("manual=%v: lost metadata or replayed full tool output", manual)
 			}
 		}
+	}
+}
+
+func shakeHistory() *memoryStore {
+	s := newState("stable-shake")
+	s.messages[0].Content = "initial-obligation"
+	s.messages = append(s.messages,
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("old", "read_file", `{"path":"original.go"}`)}},
+		protocol.Message{Role: "tool", Name: "read_file", ToolCallID: "old", Content: `{"path":"original.go","content":"` + strings.Repeat("original-body ", 3100) + `"}`},
+		protocol.Message{Role: "user", Content: "recent instruction"},
+		protocol.Message{Role: "assistant", Content: "ack"},
+		protocol.Message{Role: "user", Content: "continue"})
+	return s
+}
+
+func TestAutomaticShakeKeepsBoundEchoAndOriginalHandoffSource(t *testing.T) {
+	s := shakeHistory()
+	step := toolStep(call("new", "read_file", `{"path":"recent.go"}`))
+	step.Echo = protocol.NewEcho("k", []byte("hidden-echo"), 50).BoundToPrefix()
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{step, answerOf("done")}}
+	m := testModel(testRef, p)
+	m.Context, m.Output = 20000, 1000
+	l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: &sizedTools{sizes: []int{6500}}}
+	opts := Options{Session: testRef, Interactive: true, Compaction: config.Compaction{ThresholdPercent: 75, KeepRecentTokens: 900, MethodOrder: []string{"shake", "trim"}}}
+	res, err := l.Run(t.Context(), s.state.ID, opts)
+	if err != nil || res.Status != StatusCompleted || len(p.seen) != 2 || s.ts.WindowStartSeq != 0 || s.ts.ShakeBeforeSeq <= 2 {
+		t.Fatalf("shake not committed: %s, %v, sends %d, boundary %d/%d", res.Status, err, len(p.seen), s.ts.WindowStartSeq, s.ts.ShakeBeforeSeq)
+	}
+	first, second := p.seen[0], p.seen[1]
+	if len(second.Echo) != len(second.Messages) || len(second.Messages) < len(first.Messages)+2 || second.Echo[len(first.Messages)].IsZero() {
+		t.Fatal("the answered shake lost its bound echo as raw history crossed maxContext")
+	}
+	for i, req := range p.seen {
+		record := s.steps[int64(i+1)].(stepRecord)
+		if record.Window.FirstSeq != 0 || record.Window.Dropped != 0 || record.ContextBudget == nil || record.ContextBudget.ShakeBeforeSeq != s.ts.ShakeBeforeSeq {
+			t.Fatalf("step %d window=%+v budget=%+v", i+1, record.Window, record.ContextBudget)
+		}
+		wire, _ := json.Marshal(req.Messages[:len(first.Messages)])
+		original, _ := json.Marshal(first.Messages)
+		if string(wire) != string(original) || !strings.Contains(string(wire), "initial-obligation") || !strings.Contains(string(wire), "omittedBytes") || strings.Contains(string(wire), "original-body") {
+			t.Fatalf("step %d changed the shared prefix", i+1)
+		}
+	}
+	if !strings.Contains(s.messages[2].Content, "original-body") {
+		t.Fatal("shake rewrote the stored receipt")
+	}
+	cold := &run{ts: s.ts}
+	if err := cold.load(t.Context(), s, s.state.ID, nil, m.Context); err != nil || cold.trimmed != 0 || cold.transcript[0].Seq != 0 || window.GroupTokens(cold.transcript) > m.Context {
+		t.Fatalf("cold suffix lost a projected group or retained unbounded bodies: %v, dropped=%d", err, cold.trimmed)
+	}
+	s.thoughts = map[int64]string{1: "display-only-thought"}
+	opts.Summarize = func(_ context.Context, first, last int64, text, _ string) (string, error) {
+		if first != 0 || last < 2 || !strings.Contains(text, "original-body") || !strings.Contains(text, `read_file {"path":"original.go"}`) || strings.Contains(text, "omittedBytes") || strings.Contains(text, "hidden-echo") || strings.Contains(text, "display-only-thought") {
+			t.Fatalf("bad cold handoff source %d..%d", first, last)
+		}
+		return "retain the obligation", nil
+	}
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: m.Context}, window.Calibration{}, 0, 0, opts, "summary", "")
+	if err != nil || report.Method != "summary" || s.ts.Handoff == nil || s.ts.Handoff.LastSeq+1 != report.FirstSeq {
+		t.Fatalf("cold handoff: %+v, %v", report, err)
+	}
+}
+
+func TestAutomaticMaintenanceOrderAndAnswerFence(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		order                  []string
+		pressure, fail, fenced bool
+		want                   string
+	}{
+		{"shake insufficient", []string{"shake", "remote", "summary", "trim"}, true, false, false, "summary"},
+		{"summary first", []string{"summary", "shake", "trim"}, false, false, false, "summary"},
+		{"summary failed", []string{"summary", "shake", "trim"}, false, true, false, "shake"},
+		{"trim fallback", []string{"shake", "remote", "summary", "trim"}, true, true, false, "trim"},
+		{"fence after shake", []string{"shake", "summary", "trim"}, false, false, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := shakeHistory()
+			s.fenceAnswer = tc.fenced
+			if tc.pressure {
+				s.messages[3].Content += strings.Repeat("abc", 9000)
+			}
+			calls := 0
+			opts := Options{Session: testRef, Interactive: true, Compaction: config.Compaction{ThresholdPercent: 30, KeepRecentTokens: 900, MethodOrder: tc.order}, Summarize: func(_ context.Context, first, last int64, text, _ string) (string, error) {
+				calls++
+				if first != 0 || last < 2 || !strings.Contains(text, "original-body") || strings.Contains(text, "omittedBytes") {
+					t.Fatalf("trial shake blinded summary of %d..%d", first, last)
+				}
+				if tc.fail {
+					return "", errors.New("unavailable")
+				}
+				return "handoff-result", nil
+			}}
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+			m := testModel(testRef, p)
+			m.Context, m.Output = 32000, 1000
+			l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+			res, err := l.Run(t.Context(), s.state.ID, opts)
+			if tc.fenced {
+				if err == nil || res.Status != StatusFailed || len(p.seen) != 1 || calls != 0 || s.ts.ShakeBeforeSeq != 0 || slices.Contains(s.reasons, taskstate.ReasonContextCompact) {
+					t.Fatal("unanswered shake changed durable state or fence did not stop execution")
+				}
+				return
+			}
+			if err != nil || res.Status != StatusCompleted || len(p.seen) != 1 || calls != 1 {
+				t.Fatalf("run %s, %v, sends %d, summary calls %d", res.Status, err, len(p.seen), calls)
+			}
+			wire, _ := json.Marshal(p.seen[0].Messages)
+			if (s.ts.Handoff != nil) != (tc.want == "summary") || (s.ts.WindowStartSeq != 0) != (tc.want == "summary") || (s.ts.ShakeBeforeSeq != 0) != (tc.want == "shake") || strings.Contains(string(wire), "handoff-result") != (tc.want == "summary") || strings.Contains(string(wire), "omittedBytes") != (tc.want == "shake") || strings.Contains(string(wire), "original-body") {
+				t.Fatalf("want %s, got floor %d, shake %d, handoff=%v", tc.want, s.ts.WindowStartSeq, s.ts.ShakeBeforeSeq, s.ts.Handoff != nil)
+			}
+		})
+	}
+}
+
+func TestAutomaticShakeWriteFailureDoesNotRetryAcceptedAnswer(t *testing.T) {
+	s := shakeHistory()
+	failure := errors.New("disk full")
+	s.putErr = failure
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("accepted")}}
+	m := testModel(testRef, p)
+	m.Context, m.Output = 32000, 1000
+	l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+	res, err := l.Run(t.Context(), s.state.ID, Options{Session: testRef, Interactive: true, Compaction: config.Compaction{ThresholdPercent: 30, KeepRecentTokens: 900, MethodOrder: []string{"shake"}}})
+	if !errors.Is(err, failure) || res.Status != StatusFailed || len(p.seen) != 1 || len(s.requests) != 1 || s.requests[0].AnsweredSeq == nil || s.messages[*s.requests[0].AnsweredSeq].Content != "accepted" || s.ts.ShakeBeforeSeq != 0 {
+		t.Fatalf("bad post-answer failure: %s, %v, requests %d", res.Status, err, len(p.seen))
+	}
+}
+
+func TestHandoffSharesBytesAcrossHundredsOfToolRows(t *testing.T) {
+	s := newState("long-handoff")
+	for i := range 450 {
+		id := fmt.Sprint(i)
+		s.messages = append(s.messages, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{"path":"large.go"}`)}}, protocol.Message{Role: "tool", ToolCallID: id, Content: "界" + strings.Repeat("x", 100)})
+	}
+	s.messages = append(s.messages, protocol.Message{Role: "assistant", Content: "ack"}, protocol.Message{Role: "user", Content: "unread"})
+	opts := Options{Compaction: config.Compaction{KeepRecentTokens: 1}, Summarize: func(_ context.Context, first, last int64, text, _ string) (string, error) {
+		if first != 0 || last != 900 || len(text) > 24<<10 || !utf8.ValidString(text) || strings.Count(text, "read_file ") != 450 || strings.Count(text, "界") != 450 || strings.Contains(text, "unread") {
+			t.Fatalf("incomplete long handoff %d..%d, %d bytes", first, last, len(text))
+		}
+		return "long-handoff", nil
+	}}
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 200000}, window.Calibration{}, 0, 0, opts, "summary", "")
+	if err != nil || report.Method != "summary" || report.FirstSeq != 901 || s.ts.Handoff == nil || s.ts.Handoff.LastSeq != 900 {
+		t.Fatalf("long handoff declined: %+v %v", report, err)
 	}
 }
 

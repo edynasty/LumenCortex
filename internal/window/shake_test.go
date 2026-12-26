@@ -25,6 +25,9 @@ func TestShakePreservesReceiptsAndPairing(t *testing.T) {
 	if rows[1].Msg.Content != cmd || rows[2].Msg.Content != file || got[4].Msg.Content != body {
 		t.Fatal("shake rewrote the transcript or an unread tool result")
 	}
+	if _, again := Shake(got, 3); again {
+		t.Fatal("reapplying the same boundary changed receipt metadata")
+	}
 	joined := got[1].Msg.Content + got[2].Msg.Content
 	for _, field := range []string{`"exitCode":7`, `"handle":"stdout-1"`, `"from":128`, "mcp-1", "src/x.go", `"startLine":9`, `"endLine":23`} {
 		if !strings.Contains(joined, field) || strings.Contains(joined, "private-body") {

@@ -95,7 +95,8 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	eff := cfg.Effective()
 	opts := agent.Options{Withheld: projection.Withheld, Compaction: eff.Compaction}
 	if commit && method == "summary" && len(projection.Withheld) == 0 {
-		opts.Summarize = e.summarizer(cfg, eff, id, "", runBudget(model.Profile, eff.Execution.Budget, nil))
+		opts.Budget = runBudget(model.Profile, eff.Execution.Budget, nil)
+		opts.Summarize = e.summarizer(cfg, eff, id, "", opts.Budget)
 	}
 	before := state
 	report, err := agent.PlanMaintenance(ctx, agentStore{store: e.store}, id, &state, row.Goal, budget, cal, prefix, start, opts, method, focus)

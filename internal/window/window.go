@@ -21,6 +21,7 @@ type Entry struct {
 	Seq        int64
 	Msg        protocol.Message
 	EchoTokens int
+	shaken     bool // in-memory only: never treat projected metadata as a new receipt
 }
 
 // Budget is expressed in tokens.
@@ -56,8 +57,8 @@ type Result struct {
 	// LastSeq is the seq of the newest included transcript entry; -1 if none. The included rows are
 	// the contiguous suffix [FirstSeq, LastSeq] of the transcript: the interval is the whole selection.
 	LastSeq int64
-	Dropped  int   // whole groups left out (oldest first)
-	Tokens   int   // Σ System + State + ToolTokens + included groups
+	Dropped int // whole groups left out (oldest first)
+	Tokens  int // Σ System + State + ToolTokens + included groups
 	// Available is the transcript budget and Costs the token cost of each group Select examined,
 	// newest first: those that fit and, when one did not, that group. With Dropped and Held they are
 	// the inputs of the window.dropped decision.

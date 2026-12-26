@@ -134,6 +134,74 @@ func TestManualShakeInvalidatesWindowUntilNextAnswer(t *testing.T) {
 	}
 }
 
+func TestAutomaticShakeObservedAcrossColdTurnAndHandoff(t *testing.T) {
+	ctx := t.Context()
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"title":{"enabled":false},"compaction":{"thresholdPercent":45,"keepRecentTokens":1024,"model":"test/b"}`), `"context": 8000`, `"context": 64000`))
+	e, root := gitEngine(t)
+	h := newTestSession(t, e, "keep the initial contract")
+	body := `{"path":"record.go","content":"` + strings.Repeat("original-record ", 5300) + `"}`
+	for _, msg := range []protocol.Message{
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{tc("previous", "read_file", `{"path":"record.go"}`)}},
+		{Role: "tool", Name: "read_file", ToolCallID: "previous", Content: body},
+		{Role: "assistant", Content: "ack"},
+	} {
+		if _, err := e.store.AppendMessage(ctx, h.ID, msg.Role, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var previous string
+	for i, input := range []string{"continue", "one more turn"} {
+		if i > 0 {
+			e = openEngineAt(t, root)
+		}
+		p := &threadProvider{}
+		bindRef(e, "a", p)
+		if res := run(t, e, h.ID, AgentOptions{Interactive: true, Input: input}); res.Status != "completed" || len(p.requests) != 1 {
+			t.Fatalf("turn %d: status=%s, requests=%d", i, res.Status, len(p.requests))
+		}
+		receipt := lastToolResult(p.requests[0], "previous")
+		if !strings.Contains(receipt, "omittedBytes") || strings.Contains(receipt, "original-record") || i > 0 && receipt != previous {
+			t.Fatalf("turn %d: projected receipt missing or changed", i)
+		}
+		previous = receipt
+		state := taskStateOf(t, e, h.ID)
+		view, err := e.ObserveContextWindow(ctx, h.ID)
+		if err != nil || view.SampleRelation != "current_window" || view.Occupancy == nil || state.WindowStartSeq != 0 || state.ShakeBeforeSeq <= 2 || view.FirstIncludedSeq != "0" {
+			t.Fatalf("turn %d: window=%+v, shake=%d, err=%v", i, view, state.ShakeBeforeSeq, err)
+		}
+	}
+	before := taskStateOf(t, e, h.ID)
+	count := rowCount(t, h)
+	for _, method := range []string{"remote", "shake"} {
+		report, err := e.CompactContextWith(ctx, h.ID, "test/a", method, "")
+		if err != nil || report.Method != "" || report.Before != report.After || taskStateOf(t, e, h.ID).Version != before.Version {
+			t.Fatalf("explicit %s changed the window: %+v %v", method, report, err)
+		}
+	}
+	compactHistory(t, e, h.ID, 5)
+	judge := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if len(req.Messages) != 2 || !strings.Contains(req.Messages[1].Content, "original-record") || strings.Contains(req.Messages[1].Content, "omittedBytes") || !strings.Contains(req.Messages[1].Content, "read_file") || len(req.Echo) != 0 {
+			t.Error("summary did not use the original public exchange")
+		}
+		if n == 1 {
+			return finalResponse(`{"goal":"incomplete"}`), nil
+		}
+		return finalResponse(`{"goal":"preserve contract","decisions":"","changes":"","pending":""}`), nil
+	}}
+	bindRef(e, "b", judge)
+	if report, err := e.CompactContextWith(ctx, h.ID, "test/a", "summary", ""); err != nil || report.Method != "" || report.After != report.Before || taskStateOf(t, e, h.ID).Version != before.Version {
+		t.Fatalf("invalid summary advanced the window: %+v %v", report, err)
+	}
+	report, err := e.CompactContextWith(ctx, h.ID, "test/a", "summary", "")
+	after, loadErr := e.loadTaskState(ctx, h.ID)
+	if loadErr != nil || taskStateOf(t, e, h.ID).Handoff != nil {
+		t.Fatalf("cannot load private state or leaked handoff into host state: %v", loadErr)
+	}
+	if err != nil || judge.n != 2 || report.Method != "summary" || after.Handoff == nil || after.Handoff.LastSeq+1 != after.WindowStartSeq || rowCount(t, h) != count+10 {
+		t.Fatalf("cold handoff: %+v, err=%v, calls=%d", report, err, judge.n)
+	}
+}
+
 func TestPromptCalibrationResumesOnlyFromLinkedRoute(t *testing.T) {
 	ctx := t.Context()
 	// Measure only main requests; a handoff has a different prompt and budget.
