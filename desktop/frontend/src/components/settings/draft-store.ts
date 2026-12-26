@@ -170,7 +170,7 @@ export function useSwitchGuard(draft: Pick<DraftState<unknown>, "dirty" | "targe
   }, []);
   const pending = queued && {
     onConfirm: () => {
-      latest.current.discard();
+      if (!latest.current.discard()) return;
       setQueued(null);
       queued.run();
     },

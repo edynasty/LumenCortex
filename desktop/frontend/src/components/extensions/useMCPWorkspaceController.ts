@@ -269,8 +269,9 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   const secretEdits = secrets?.target === `${workspace}:${target}` ? secrets.edits : NO_SECRET_EDITS;
   const secretDirty = Object.values(secretEdits).some((fields) => Object.values(fields).some((value) => value.trim()));
   const discard = () => {
-    draft.discard();
-    setSecrets(undefined);
+    if (!draft.discard()) return false;
+    setSecrets((current) => current === secrets ? undefined : current);
+    return true;
   };
   const guard = useSwitchGuard({ dirty: draft.dirty || secretDirty, target: draft.target ?? target, discard });
   const form = draft.value;
@@ -365,8 +366,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
       }
       await refresh();
       // Clear after Core confirms persistence, even if the independent live read refused.
-      if (workspace === owner.current.workspace) {
-        discard();
+      if (workspace === owner.current.workspace && discard()) {
         setSelectedId(id);
         setCreating(false);
       }
@@ -390,8 +390,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
       }
       if (workspace === owner.current.workspace) {
         setDeleteOpen(false);
-        discard();
-        setSelectedId("");
+        if (discard()) setSelectedId("");
       }
       await refresh();
     } catch (err) {
