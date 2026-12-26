@@ -14,6 +14,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
+	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
 )
 
 // ModelListTimeout bounds one ListModels call, body included.
@@ -123,7 +124,7 @@ func ListModels(ctx context.Context, p config.ResolvedProvider, key string, time
 		secrets = append(secrets, key)
 	}
 	for name, value := range p.Headers {
-		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "session_id") && !strings.EqualFold(name, "X-Claude-Code-Session-Id") {
+		if !diag.IsSecretKey(name) && !sessioncache.IsAffinityHeader(name) {
 			continue
 		}
 		// The bare credential of "Bearer <token>" also covers an echo of the whole value.
@@ -199,8 +200,12 @@ func modelListURL(p config.ResolvedProvider) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if root, ok := strings.CutSuffix(strings.TrimRight(endpoint.String(), "/"), chatPath); ok {
-		return root + modelsPath, nil
+	// A bare authority may itself be named "responses". Never replace a
+	// suffix of the serialized URL: that could send the key to another host.
+	if root, ok := strings.CutSuffix(strings.TrimRight(endpoint.EscapedPath(), "/"), chatPath); ok {
+		endpoint.RawPath = root + modelsPath
+		endpoint.Path, _ = url.PathUnescape(endpoint.RawPath)
+		return endpoint.String(), nil
 	}
 	base, err := parse(p.BaseURL)
 	if err != nil || base.Scheme != endpoint.Scheme || base.Host != endpoint.Host {

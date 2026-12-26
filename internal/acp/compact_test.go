@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ func TestCompactCommandIsLocalAndReportsNextWindow(t *testing.T) {
 		}
 		return textAnswer("ok")
 	})
+	setConfig(t, `{"model":"local/m","providers":{"local":{"models":{"m":{"limit":{"context":64000,"output":2048}},"second":{"limit":{"context":96000,"output":2048}}}}}}`)
 	id := p.newSession(`[]`)
 	compact := func() int {
 		t.Helper()
@@ -48,6 +50,18 @@ func TestCompactCommandIsLocalAndReportsNextWindow(t *testing.T) {
 	if used := compact(); used <= 0 || used >= 25000 || calls.Load() != 3 {
 		t.Fatalf("used=%d calls=%d", used, calls.Load())
 	}
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"session/close","params":{"sessionId":%q}}`, id))
+	p.read(`"id":7`)
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":8,"method":"session/resume","params":{"cwd":%q,"sessionId":%q,"mcpServers":[]}}`, p.cwd, id))
+	p.read(`"id":8`)
+	p.read("available_commands_update")
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":9,"method":"session/set_model","params":{"sessionId":%q,"modelId":"local/second"}}`, id))
+	p.read(`"currentValue":"local/second"`)
+	var gauge struct{ Update struct{ Size, Used int } }
+	if json.Unmarshal(p.read(`"sessionUpdate":"usage_update"`).Params, &gauge) != nil || gauge.Update.Size != 96000 || gauge.Update.Used <= 0 || gauge.Update.Used >= 25000 || calls.Load() != 3 {
+		t.Fatalf("stale or missing cold gauge: %+v", gauge)
+	}
+	p.read(`"id":9`)
 	commandTurn(p, id, "go")
 	if calls.Load() != 4 || stale.Load() {
 		t.Fatal("old turn returned after command")

@@ -15,6 +15,17 @@ type Compaction = agent.Compaction
 // CompactContext advances only the durable lower bound on future prompts.
 // No messages, validity evidence, inbox edits or model usage are rewritten.
 func (e *Engine) CompactContext(ctx context.Context, id string, ref config.ModelRef) (Compaction, error) {
+	return e.contextPlan(ctx, id, ref, true)
+}
+
+// EstimateContextWindow prices the current durable suffix without advancing
+// it, starting tools or contacting a provider. Pre-cut samples are stale.
+func (e *Engine) EstimateContextWindow(ctx context.Context, id string, ref config.ModelRef) (int, error) {
+	report, err := e.contextPlan(ctx, id, ref, false)
+	return report.Before, err
+}
+
+func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef, commit bool) (Compaction, error) {
 	lock, err := e.acquireRun(ctx, id)
 	if err != nil {
 		return Compaction{}, err
@@ -66,7 +77,7 @@ func (e *Engine) CompactContext(ctx context.Context, id string, ref config.Model
 	if err != nil {
 		return Compaction{}, err
 	}
-	if report.FirstSeq > state.WindowStartSeq {
+	if commit && report.FirstSeq > state.WindowStartSeq {
 		state.WindowStartSeq = report.FirstSeq
 		if _, err = e.putTaskState(ctx, id, taskstate.ReasonContextCompact, state, 0, nil); err != nil {
 			return Compaction{}, err

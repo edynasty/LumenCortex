@@ -18,6 +18,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/migrate"
 	"github.com/edynasty/LumenCortex/internal/session"
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -85,7 +86,7 @@ func openGlobalReceiptStore(ctx context.Context, stateDir string, exclusiveStart
 		_ = f.Close()
 	}
 	// WAL FULL makes committed pre-effect intent durable across system crashes.
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_synchronous=FULL", filepath.ToSlash(dbPath))
+	dsn := migrate.SQLiteFileURI(dbPath) + "?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000&_synchronous=FULL"
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, err

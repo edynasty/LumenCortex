@@ -137,7 +137,7 @@ func hasPartialSuffix(name string) bool {
 // secure_delete zeroes the freed bytes, so the reasoning is gone from the file and not merely from the
 // row. Tables the copy does not use are foreign and stay unchanged.
 func scrubReasoning(ctx context.Context, path string) error {
-	b, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(path)+"?_journal_mode=DELETE&_synchronous=FULL")
+	b, err := sql.Open("sqlite3", SQLiteFileURI(path)+"?_journal_mode=DELETE&_synchronous=FULL")
 	if err != nil {
 		return err
 	}

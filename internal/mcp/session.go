@@ -2276,10 +2276,10 @@ func (s *server) recordBoundStartLocked(binding *SessionBinding, result CallTool
 	if id == "" {
 		id = sessionIDFromResult(result, binding.SessionIDField)
 	}
-	if callErr != nil || (!result.IsError && id == "") {
-		s.boundUnknown = true
-	}
 	if id == "" {
+		if callErr != nil || !result.IsError {
+			s.boundUnknown = true
+		}
 		return
 	}
 	for _, existing := range s.boundSessions {

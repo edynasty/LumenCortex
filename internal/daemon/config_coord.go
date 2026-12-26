@@ -99,8 +99,15 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "document is required")
 	}
 
-	var targetPath string
+	var targetPath, attached string
 	if p.ScopeKind == hostapi.ConfigScopeGlobal {
+		if p.Scope != nil && p.Scope.WorkspaceID != "" {
+			var err error
+			attached, _, err = d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		gdir, err := config.GlobalDir()
 		if err != nil {
 			return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
@@ -137,6 +144,9 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		saveConfig := config.Save
 		if p.ScopeKind == hostapi.ConfigScopeWorkspace {
 			saveConfig = config.SaveWorkspace
+		} else if err := config.ValidateGlobalForWorkspace(parsed, attached); err != nil {
+			d.coordMu.Unlock()
+			return nil, markPreEffect(mapConfigError(err))
 		}
 		newDigest, saveErr := saveConfig(targetPath, parsed, p.ExpectedDigest)
 		if saveErr != nil {
@@ -199,6 +209,10 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 		if err := config.ApplyWorkspaceTrust(&doc.File, wsPath, p.Trusted); err != nil {
 			d.coordMu.Unlock()
 			return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path cannot be trusted")
+		}
+		if err := config.ValidateGlobalForWorkspace(doc.File, wsPath); err != nil {
+			d.coordMu.Unlock()
+			return nil, markPreEffect(mapConfigError(err))
 		}
 		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {

@@ -18,6 +18,8 @@ func TestOnlyRejectedSentCacheParametersTriggerAnAdaptation(t *testing.T) {
 		{"5m", `{"error":{"message":"Unknown parameter: 'prompt_cache_retention'."}}`, 400, ""},
 		{"24h", `{"error":{"message":"Invalid model. input contained 'unknown parameter prompt_cache_key'"}}`, 400, ""},
 		{"24h", `{"error":{"message":"Unknown parameter: 'prompt_cache_key_id'"}}`, 400, ""},
+		{"24h", `{"error":{"message":"Unknown parameter: 'prompt_cache_key-extra'"}}`, 400, ""},
+		{"24h", `{"error":{"message":"Unknown parameter: prompt_cache_retention.days"}}`, 400, ""},
 		{"24h", `{"error":{"message":"prompt_cache_key is not supported"}}`, 401, ""},
 		{"24h", `{"error":{"message":"The parameter 'prompt_cache_retention' is not supported with this model."}}`, 400, protocol.ReasonRetentionUnsupported},
 		{"24h", `{"error":{"message":"Unknown parameter: 'prompt_cache_key'."}}`, 400, protocol.ReasonCacheUnsupported},
@@ -56,13 +58,15 @@ func TestSessionHeaderAndReasoningNotInGatewayDiagnostics(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, native := range []bool{false, true} {
-		c, err := New(Config{BaseURL: srv.URL, Model: "m", Responses: native, Headers: map[string]string{"session_ID": "custom-private-header"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = c.Complete(t.Context(), request())
-		if err == nil || strings.Contains(err.Error(), "custom-private-header") {
-			t.Fatal("reflected custom session identifier")
+		for _, name := range []string{"session_ID", "x-Claude-Code-Session-Id"} {
+			c, err := New(Config{BaseURL: srv.URL, Model: "m", Responses: native, Headers: map[string]string{name: "custom-private-header"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Complete(t.Context(), request())
+			if err == nil || strings.Contains(err.Error(), "custom-private-header") {
+				t.Fatal("reflected custom session identifier")
+			}
 		}
 	}
 }

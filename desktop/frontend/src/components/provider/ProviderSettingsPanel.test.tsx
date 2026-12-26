@@ -145,6 +145,27 @@ describe("ProviderSettingsPanel", () => {
     });
   });
 
+  it("keeps a restored name draft on the current inherited protocol", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("lcx-provider-scope:/demo", "workspace");
+    const project = { ...fileDoc("sha256:project", { p: { name: "Project" } }), scope: "workspace" };
+    let global = fileDoc("sha256:first", { p: { package: "openai-responses" } });
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : global);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent: ProviderCatalogDocument) => ({ ...sent, digest: "sha256:next" }));
+    const { unmount } = renderPanel({ workspace: "/demo" });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("radio", { name: "OpenAI Responses" })).toBeChecked();
+    await user.type(screen.getByLabelText("Display name"), " edited");
+    unmount();
+    global = fileDoc("sha256:second", { p: { package: "openai-compatible" } });
+    renderPanel({ workspace: "/demo" });
+    expect(await screen.findByDisplayValue("Project edited")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "OpenAI Compatible" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1));
+    expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p.package).toBeUndefined();
+  });
+
   it("remembers the selected provider scope per workspace", async () => {
     const user = userEvent.setup();
     const { unmount } = renderPanel({ workspace: "/repo/demo" });

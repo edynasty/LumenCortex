@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -167,10 +168,17 @@ func readSteps(fsys fs.FS, dir string, re *regexp.Regexp) ([]step, error) {
 	return out, nil
 }
 
+// SQLiteFileURI quotes the filename, not the driver's query options. Literal
+// '#', '?' and percent escapes must not redirect SQLite away from the path
+// whose ownership and permissions the caller checked.
+func SQLiteFileURI(path string) string {
+	return "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+}
+
 // dsn is the connection string core has always used, minus journal_mode: switching a database to WAL
 // writes its header, which must not happen before the schema version has been accepted.
 func dsn(path string) string {
-	return fmt.Sprintf("file:%s?_busy_timeout=%d&_foreign_keys=on&_synchronous=NORMAL", filepath.ToSlash(path), busyTimeoutMS)
+	return fmt.Sprintf("%s?_busy_timeout=%d&_foreign_keys=on&_synchronous=NORMAL", SQLiteFileURI(path), busyTimeoutMS)
 }
 
 // openDB opens path with core's single-connection pool (one connection bounds SQLite memory and
@@ -310,7 +318,7 @@ func readOnlySource(path string) string {
 	if _, err := os.Stat(path + "-wal"); errors.Is(err, fs.ErrNotExist) {
 		return dsn(path)
 	}
-	return fmt.Sprintf("file:%s?mode=ro&_busy_timeout=%d", filepath.ToSlash(path), busyTimeoutMS)
+	return fmt.Sprintf("%s?mode=ro&_busy_timeout=%d", SQLiteFileURI(path), busyTimeoutMS)
 }
 
 // refuseLiveFences returns ErrLiveFences when the database at version v holds a fence that is not

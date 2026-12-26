@@ -125,13 +125,17 @@ func New(cfg Config) (*Client, error) {
 	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-		if base == "" {
+		base := strings.TrimSpace(cfg.BaseURL)
+		if strings.Trim(base, "/") == "" {
 			// There is no default URL: a client without a destination would otherwise send its
 			// credential and the transcript to a host the operator never named.
 			return nil, ErrNoEndpoint
 		}
-		endpoint = base + "/v1/messages"
+		u, err := url.Parse(base)
+		if err != nil || u.Host == "" {
+			return nil, errors.New("invalid provider baseURL: expected http or https URL")
+		}
+		endpoint = u.JoinPath("v1/messages").String()
 	}
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return nil, errors.New("endpoint must use http or https")
@@ -190,7 +194,7 @@ func errorSecrets(apiKey string, headers map[string]string) []string {
 	}
 	add(apiKey)
 	for name, value := range headers {
-		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "X-Claude-Code-Session-Id") {
+		if !diag.IsSecretKey(name) && !sessioncache.IsAffinityHeader(name) {
 			continue
 		}
 		add(value)
@@ -226,10 +230,12 @@ func (c *Client) Complete(ctx context.Context, req protocol.ProviderRequest) (pr
 		return response, nil
 	}
 	failure := classify(ctx, err)
-	if len(req.Echo) > 0 && ctx.Err() == nil {
+	if len(req.Echo) > 0 {
 		// Reflected request bodies may include entire signed thinking blocks.
 		var timeout *TimeoutError
-		if !errors.As(err, &timeout) {
+		if ctx.Err() != nil {
+			failure.Err = ctx.Err()
+		} else if !errors.As(err, &timeout) {
 			failure.Err = errors.New("Messages request failed; upstream detail withheld")
 		}
 	}

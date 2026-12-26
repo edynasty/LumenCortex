@@ -1203,6 +1203,20 @@ func TestSwitchingUniqueCapabilityPreservesAmbiguousRawNames(t *testing.T) {
 	}
 }
 
+func TestHostOnlyServerCannotShadowPredictedAgentTool(t *testing.T) {
+	helperEnv(t, "")
+	useGlobalMCP(t, map[string]any{
+		"a.b": mcpTestServerConfig(t, "a.b", map[string]any{"include": []string{"echo"}, "hostOnly": true}),
+		"a_b": mcpTestServerConfig(t, "a_b", map[string]any{"include": []string{"echo"}}),
+	})
+	e := openEngineWithGlobalConfig(t, t.TempDir())
+	caps, err := e.Capabilities(t.Context(), CapabilityQuery{})
+	cap, ok := capabilityLookup(caps, mcp.AgentToolName("a_b", "echo"))
+	if err != nil || !ok || cap.Provider != "a_b" {
+		t.Fatalf("agent exposure shadowed: %+v, %v", cap, err)
+	}
+}
+
 func TestAmbiguousMCPCapabilitiesCannotBeOfferedOrSwitched(t *testing.T) {
 	helperEnv(t, "")
 	t.Setenv("LCX_TEST_MCP_EXTRA_TOOL", "computer.start")

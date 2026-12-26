@@ -1,7 +1,15 @@
 // Package sessioncache contains the transport rules shared by prompt-cache routes.
 package sessioncache
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
+
+// IsAffinityHeader includes operator overrides from any supported transport.
+func IsAffinityHeader(name string) bool {
+	return strings.EqualFold(name, "X-Session-ID") || strings.EqualFold(name, "session_id") || strings.EqualFold(name, "X-Claude-Code-Session-Id")
+}
 
 // SetHeaders adds affinity only after all operator-supplied headers have been
 // applied with Header.Set. An explicitly empty value is also an override.

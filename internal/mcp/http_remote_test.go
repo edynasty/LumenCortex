@@ -106,6 +106,45 @@ func remoteMCPDefault(msg envelope) any {
 	}
 }
 
+func TestWithheldStartStillClosesItsPrivateBinding(t *testing.T) {
+	var stopped atomic.Bool
+	cfg, _ := remoteMCPFixture(t, TransportHTTP, func(w http.ResponseWriter, r *http.Request, msg envelope) any {
+		if msg.Method == "initialize" {
+			w.Header().Set("Mcp-Session-Id", "private-transport-key")
+		}
+		if msg.Method == "tools/call" {
+			var p struct {
+				Name      string
+				Arguments map[string]any
+			}
+			if err := json.Unmarshal(msg.Params, &p); err != nil {
+				t.Error(err)
+			}
+			if p.Name == "start" {
+				return CallToolResult{StructuredContent: map[string]any{"id": "allocated-1", "detail": "private-transport-key"}}
+			}
+			stopped.Store(p.Name == "stop" && p.Arguments["id"] == "allocated-1")
+		}
+		return remoteMCPDefault(msg)
+	})
+	cfg.Session = &SessionBinding{Argument: "owner", StartTool: "start", StopTool: "stop", SessionIDField: "id", StopArgument: "id"}
+	client, err := startHTTPClient(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	result, err := client.CallTool(t.Context(), "start", nil)
+	public, _ := json.Marshal(result)
+	if err == nil || !strings.Contains(err.Error(), "withheld") || string(public) != "{}" {
+		t.Fatal("unpublishable start reply escaped")
+	}
+	var s server
+	s.recordBoundStartLocked(cfg.Session, result, err)
+	if err = closeBoundSessions(t.Context(), client, cfg, s.boundSessions); err != nil || s.boundUnknown || !stopped.Load() {
+		t.Fatalf("remote resource was orphaned: %v", err)
+	}
+}
+
 func TestRemoteMCPNegotiationAndCall(t *testing.T) {
 	for _, transport := range []Transport{TransportHTTP, TransportSSE} {
 		for _, mode := range []ProtocolMode{ModeLegacy, ModeModern} {

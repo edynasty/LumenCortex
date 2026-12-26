@@ -261,6 +261,19 @@ export function useProviderSettingsController({
     project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready,
   });
 
+  // A draft can outlive the global protocol it was displayed with. Keep
+  // following that protocol until the user actually edits this field.
+  const inherited = scope === "workspace" && editingProvider && editingProvider !== "new" && !catalog.providers[editingProvider]?.package;
+  const providerDraft = inherited && !provider.value.packageEdited && provider.value.package !== providerBaseline.package
+    ? { ...provider.value, package: providerBaseline.package } : provider.value;
+  function setProviderDraft(next: ProviderDraft) {
+    if (inherited && next.package !== providerDraft.package) {
+      if (next.package !== providerBaseline.package) next.packageEdited = true;
+      else delete next.packageEdited;
+    }
+    provider.set(next);
+  }
+
   const modelBaseline = useMemo(() => {
     const modelId = editingModel?.modelId;
     const entry = modelId ? catalog.providers[editingModel.providerId]?.models?.[modelId] : undefined;
@@ -429,7 +442,7 @@ export function useProviderSettingsController({
   }
 
   async function commitProvider(): Promise<boolean> {
-    const draft = provider.value;
+    const draft = providerDraft;
     const problem = providerProblemOf(draft);
     if (problem) {
       onError(problem);
@@ -450,7 +463,7 @@ export function useProviderSettingsController({
     next.providers[id] = {
       name: draft.name.trim() || id,
       // Keep following the global package unless the protocol or provider id changed.
-      package: scope === "workspace" && previousId === id && !previous?.package && draft.package === providerBaseline.package
+      package: inherited && previousId === id && !draft.packageEdited
         ? undefined : draft.package,
       settings: {
         baseURL: draft.baseURL.trim() || undefined,
@@ -616,10 +629,10 @@ export function useProviderSettingsController({
     selectedProvider,
     selectProvider,
     editingProvider,
-    providerDraft: provider.value,
-    setProviderDraft: provider.set,
+    providerDraft,
+    setProviderDraft,
     providerDirty,
-    providerProblem: providerDirty ? providerProblemOf(provider.value) : undefined,
+    providerProblem: providerDirty ? providerProblemOf(providerDraft) : undefined,
     closeProvider,
     editingModel,
     modelDraft: model.value,

@@ -334,6 +334,9 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 	}
 	c.secretsMu.RLock()
 	err = c.secrets.check(reply)
+	if dst, ok := result.(*CallToolResult); ok && err != nil {
+		dst.boundID = c.secrets.teardownID(c.cfg.Session, reply)
+	}
 	c.secretsMu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -543,7 +546,7 @@ func (c *HTTPClient) CallTool(ctx context.Context, name string, arguments map[st
 		"name":      name,
 		"arguments": arguments,
 	}, &result); err != nil {
-		return CallToolResult{}, err
+		return CallToolResult{boundID: result.boundID}, err
 	}
 	return result, nil
 }

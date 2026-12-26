@@ -385,7 +385,7 @@ func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Ca
 	// not reappear through Include when AgentTools omitted the entire group.
 	predicted := make(map[string]int)
 	for _, cfg := range configs {
-		if len(byServer[cfg.ID]) == 0 {
+		if !cfg.HostOnly && len(byServer[cfg.ID]) == 0 {
 			for _, name := range cfg.Include {
 				predicted[mcp.AgentToolName(cfg.ID, name)]++
 			}

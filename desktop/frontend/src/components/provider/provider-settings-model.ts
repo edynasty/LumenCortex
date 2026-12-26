@@ -4,6 +4,7 @@ export type ProviderDraft = {
   id: string;
   name: string;
   package: ProviderPackage;
+  packageEdited?: boolean;
   baseURL: string;
   endpoint: string;
   apiKey: string;

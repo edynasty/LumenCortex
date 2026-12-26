@@ -132,6 +132,12 @@ func (s *server) updateWindow(ctx context.Context, b *binding) {
 			switch {
 			case view.SampleRelation == "current_window" && view.Used.Tokens != nil:
 				used = int64(*view.Used.Tokens)
+			case view.SampleRelation == "prior_window":
+				current, err := b.ws.engine.EstimateContextWindow(ctx, b.id, b.selection.model)
+				if err != nil {
+					return
+				}
+				used = int64(current)
 			case view.SampleStatus == "no_answer":
 				used = 0
 			default:

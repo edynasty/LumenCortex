@@ -34,7 +34,7 @@ func title(text string) string {
 	if privateTitleField.MatchString(line) {
 		return diag.Redacted
 	}
-	line = diag.MaskSecrets(line)
+	line = diag.MaskEventText(line)
 	for i := range line {
 		if i >= 160 {
 			return strings.TrimSpace(line[:i]) + "…"

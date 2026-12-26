@@ -1397,7 +1397,7 @@ candidateLoop:
 					(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
 			if !req.DisablePromptCache {
 				req.CacheAffinity = r.affinity
-				req.OmitCacheRetention = r.retentionUnsupported[cand.Ref]
+				req.OmitCacheRetention = m.CacheTTL == "24h" && r.retentionUnsupported[cand.Ref]
 			}
 			receipt = session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
 			switch {
@@ -1630,9 +1630,9 @@ candidateLoop:
 		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))
-		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused) {
+		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused || retentionRefused) {
 			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
-				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused}
+				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused || retentionRefused, RetentionOnly: retentionRefused}
 			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
 				obs.NotBefore = time.Now().UTC().Add(delay)
 			}

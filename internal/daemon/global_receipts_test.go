@@ -17,6 +17,27 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
+func TestReceiptStoreUsesLiteralStateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "daemon#1%20?mode=ro")
+	store, err := OpenGlobalReceiptStore(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var name string
+	if err := store.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.Stat(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(name)
+	if err != nil || !os.SameFile(a, b) {
+		t.Fatalf("receipt db opened outside designated path: %q, %v", name, err)
+	}
+}
+
 func TestGlobalReceiptStoreHMACProtectionPermissionsAndCrashReconcile(t *testing.T) {
 	ctx := context.Background()
 	stateDir := filepath.Join(t.TempDir(), "daemon-state")

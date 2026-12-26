@@ -35,6 +35,7 @@ type responsesItem struct {
 	CallID    string          `json:"call_id"`
 	Arguments string          `json:"arguments"`
 	reasoning json.RawMessage
+	index     int
 }
 
 func decodeResponsesItem(raw json.RawMessage) (responsesItem, error) {
@@ -49,16 +50,17 @@ func decodeResponsesItem(raw json.RawMessage) (responsesItem, error) {
 }
 
 type responsesBuilder struct {
-	meta     protocol.ResponseMeta
-	usage    wireUsage
-	output   streamOutput
-	streamed strings.Builder
-	observed int64
-	slots    map[int]*responsesSlot
+	meta      protocol.ResponseMeta
+	usage     wireUsage
+	send      func(protocol.StreamDelta)
+	live      *responsesText
+	liveCount int
+	observed  int64
+	slots     map[int]*responsesSlot
 }
 
 func (c *Client) readResponses(body io.Reader, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-	b := responsesBuilder{output: streamOutput{send: req.OnDelta}}
+	b := responsesBuilder{send: req.OnDelta}
 	b.meta.DrainStatus = protocol.DrainStatusNotApplicable
 	reader := &countingReader{r: body, maxBytes: c.maxResponseBytes}
 	var doc responsesEnvelope
@@ -144,16 +146,23 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 	// delta. Some gateways instead send only output item events plus usage.
 	items := make([]responsesItem, 0, max(len(doc.Output), len(b.slots)))
 	if len(doc.Output) > 0 {
-		for _, raw := range doc.Output {
+		for index, raw := range doc.Output {
 			item, err := decodeResponsesItem(raw)
 			if err != nil {
 				return protocol.ProviderResponse{}, err
 			}
+			item.index = index
 			items = append(items, item)
 		}
 	} else {
 		for _, index := range slices.Sorted(maps.Keys(b.slots)) {
-			items = append(items, b.slots[index].result())
+			slot := b.slots[index]
+			item := slot.result()
+			if item.Type == "function_call" && !slot.done && !slot.argsDone && finish != protocol.FinishLength {
+				return protocol.ProviderResponse{}, errInterrupted
+			}
+			item.index = index
+			items = append(items, item)
 		}
 	}
 	if len(items) == 0 && finish != protocol.FinishLength {
@@ -163,11 +172,18 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 	var text strings.Builder
 	var callIDs map[string]bool
 	var replay responsesEcho
-	if slices.ContainsFunc(items, func(item responsesItem) bool { return item.Type == "reasoning" }) {
+	// A plain assistant row represents text followed by calls. Preserve other
+	// layouts in the same-turn positional echo, even without reasoning items.
+	if slices.ContainsFunc(items, func(item responsesItem) bool {
+		return item.Type == "reasoning" || item.Type == "message" && item.index != items[0].index
+	}) {
 		replay = responsesEcho{Model: model, Items: make([]responsesReplayItem, 0, len(items))}
 	}
+	var snapshotBytes int64
+	matched := 0
 	for _, item := range items {
 		var pos responsesReplayItem
+		snapshotBytes += int64(len(item.reasoning) + len(item.Arguments) + len(item.Name))
 		switch item.Type {
 		case "reasoning":
 			pos.Reasoning = item.reasoning
@@ -176,10 +192,28 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 				return protocol.ProviderResponse{}, malformed(errors.New("invalid Responses message role"))
 			}
 			start := text.Len()
-			for _, part := range item.Content {
+			for i, part := range item.Content {
 				switch part.Type {
 				case "output_text":
-					text.WriteString(part.Text)
+					snapshotBytes += int64(len(part.Text))
+					// Every output block can start with a private tagged prefix.
+					// Never reuse the preceding block's plain-text decision.
+					filter := &streamOutput{send: b.send}
+					if slot := b.slots[item.index]; slot != nil {
+						if slot.partIndices != nil {
+							i = slot.partIndices[i]
+						}
+						if live := slot.parts[i]; live != nil && live.order > 0 {
+							matched++
+							if matched != live.order || !strings.HasPrefix(part.Text, live.delta.String()) {
+								return protocol.ProviderResponse{}, malformed(errors.New("Responses text disagreed with streamed deltas"))
+							}
+							filter = &live.filter
+						}
+					}
+					block := protocol.ProviderResponse{Message: protocol.Message{Content: part.Text}, Meta: &b.meta}
+					filter.settle(&block, "")
+					text.WriteString(block.Message.Content)
 				case "refusal":
 					return protocol.ProviderResponse{}, finishError("content_filter")
 				}
@@ -222,7 +256,7 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 		}
 	}
 	message.Content = text.String()
-	if !strings.HasPrefix(message.Content, b.streamed.String()) {
+	if matched != b.liveCount {
 		return protocol.ProviderResponse{}, malformed(errors.New("Responses text disagreed with streamed deltas"))
 	}
 	summary := b.usage.Summary()
@@ -234,18 +268,13 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 	// and the run-local callback reachable through the public metadata.
 	meta := b.meta
 	out := protocol.ProviderResponse{Message: message, FinishReason: finish, Usage: summary.Usage, Meta: &meta}
-	// Reuse Chat's split-tag guard, but never turn leaked tags into a raw
-	// Responses item. Only structured reasoning items may enter this Echo.
-	b.output.settle(&out, "")
+	b.observed = max(b.observed, snapshotBytes)
 	if b.observed > 0 && summary.Usage.CompletionTokens == 0 {
 		// Count private deltas and discarded partial calls for the local
 		// fallback only. They are not extra tokens on top of provider usage.
 		out.ObservedOutputTokensEstimate = max(window.Estimate(message), observedOutputTokens(b.observed))
 	}
 	if replay.Items != nil {
-		if out.Message.Content != message.Content {
-			replay.filterText(len(out.Message.Content))
-		}
 		raw, err := json.Marshal(replay)
 		if err != nil {
 			return protocol.ProviderResponse{}, malformed(errors.New("invalid Responses reasoning output"))
@@ -253,20 +282,4 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 		out.Echo = protocol.NewEcho(responsesEchoKind, raw, window.EstimateBytes(raw))
 	}
 	return out, nil
-}
-
-// When filtering a gateway's tagged prose changed the text boundaries, replay
-// only the resulting visible text at the first message position.
-func (r *responsesEcho) filterText(size int) {
-	visible := r.Items[:0]
-	for _, item := range r.Items {
-		if item.TextBytes != 0 {
-			if size == 0 {
-				continue
-			}
-			item.TextBytes, size = size, 0
-		}
-		visible = append(visible, item)
-	}
-	r.Items = visible
 }

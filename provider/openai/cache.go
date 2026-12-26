@@ -37,7 +37,7 @@ func (c *Client) cacheFields(req protocol.ProviderRequest) cacheFields {
 
 // Match the parameter in the actual rejection, not an echoed request, an
 // unrelated validation error or a substring of another field name.
-var rejectedCacheField = regexp.MustCompile(`(?i)^(?:error: |invalid request: )?(?:(?:unknown|unrecognized|unsupported|unexpected|invalid|extra|not supported)(?: request)?(?: parameter| argument| field| property| key| inputs?)?(?: supplied)?[: =]+['"]?(prompt_cache_key|prompt_cache_retention)\b|(?:the )?(?:parameter |field |argument )?['"]?(prompt_cache_key|prompt_cache_retention)\b['"]?[: ]+(?:(?:is |are )?(?:not supported|unsupported|not allowed|not permitted|not recognized|invalid)|extra inputs are not permitted|cannot be used|does not support))`)
+var rejectedCacheField = regexp.MustCompile(`(?i)^(?:error: |invalid request: )?(?:(?:unknown|unrecognized|unsupported|unexpected|invalid|extra|not supported)(?: request)?(?: parameter| argument| field| property| key| inputs?)?(?: supplied)?[: =]+['"]?(prompt_cache_key|prompt_cache_retention)['"]?(?:$|[.](?:$| )|[: ,;])|(?:the )?(?:parameter |field |argument )?['"]?(prompt_cache_key|prompt_cache_retention)['"]?[: ]+(?:(?:is |are )?(?:not supported|unsupported|not allowed|not permitted|not recognized|invalid)|extra inputs are not permitted|cannot be used|does not support))`)
 
 func (f cacheFields) rejected(body string) protocol.Reason {
 	if f.PromptCacheKey == "" {

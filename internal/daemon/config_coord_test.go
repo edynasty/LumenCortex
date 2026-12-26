@@ -70,6 +70,68 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 	}
 }
 
+func TestConfigRefusesIncompatibleInheritedCacheBeforeCommit(t *testing.T) {
+	for _, grant := range []bool{false, true} {
+		name := "switch-global"
+		if grant {
+			name = "grant-trust"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := p2oNewEnv(t, nil)
+			_, token := e.register(t, "editor", nil)
+			ns := e.handshake(t, token)
+			ws := e.mustOpen(t, token, ns, "open")
+			scope := hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+			dir, err := config.GlobalDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, config.FileName)
+			doc, err := config.ReadDocument(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = config.ApplyWorkspaceTrust(&doc.File, e.wsDir, !grant); err != nil {
+				t.Fatal(err)
+			}
+			if doc.File.Providers == nil {
+				doc.File.Providers = make(map[string]config.Provider)
+			}
+			pkg := config.PackageAnthropicMessages
+			if grant {
+				pkg = config.PackageOpenAIResponses
+			}
+			doc.File.Providers["cache"] = config.Provider{Package: pkg}
+			digest, err := config.Save(path, doc.File, doc.Digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(e.wsDir, config.FileName), []byte(`{"providers":{"cache":{"settings":{"promptCache":"1h"}}}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = config.Load(e.wsDir); err != nil {
+				t.Fatal(err)
+			}
+			meta := &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "invalid-edit"}
+			var he *hostapi.Error
+			if grant {
+				_, he, _ = callDaemonRPC[hostapi.ConfigTrustSetResult](t, e.cli, token, hostapi.MethodConfigTrustSet, hostapi.ConfigTrustSetRequest{Scope: scope, Trusted: true, ExpectedGlobalDigest: digest}, meta)
+			} else {
+				doc.File.Providers["cache"] = config.Provider{Package: config.PackageOpenAIResponses}
+				body, err := json.Marshal(doc.File)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, he, _ = callDaemonRPC[hostapi.ConfigPatchResult](t, e.cli, token, hostapi.MethodConfigPatch, hostapi.ConfigPatchRequest{Scope: &scope, ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: digest, Document: body}, meta)
+			}
+			after, err := config.ReadDocument(path)
+			if err != nil || he == nil || he.Code != hostapi.CodeInvalidArgument || after.Digest != digest {
+				t.Fatalf("invalid merge was not rejected before publication: %v, %v, unchanged=%v", he, err, after.Digest == digest)
+			}
+		})
+	}
+}
+
 func TestV17ConfigProviderRoundTrip(t *testing.T) {
 	for _, kind := range []string{hostapi.ConfigScopeGlobal, hostapi.ConfigScopeWorkspace} {
 		t.Run(kind, func(t *testing.T) {

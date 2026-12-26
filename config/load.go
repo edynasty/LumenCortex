@@ -194,6 +194,28 @@ func readMerged(globalDir, workspace, source string) (*Config, error) {
 	if c.global, err = ReadDocument(filepath.Join(globalDir, FileName)); err != nil {
 		return nil, err
 	}
+	return c.mergeWorkspace(workspace, source)
+}
+
+// ValidateGlobalForWorkspace checks a proposed global edit (including a trust
+// grant) against the attached project before publishing. Do not enumerate or
+// open unrelated workspaces from the global trust list.
+func ValidateGlobalForWorkspace(global File, workspace string) error {
+	if workspace == "" || !isTrusted(workspace, global.TrustedWorkspaces) {
+		return nil
+	}
+	dir, err := GlobalDir()
+	if err != nil {
+		return err
+	}
+	c := &Config{global: Document{Path: filepath.Join(dir, FileName), File: global}}
+	c.eff.GlobalDir = dir
+	_, err = c.mergeWorkspace(workspace, "")
+	return err
+}
+
+func (c *Config) mergeWorkspace(workspace, source string) (*Config, error) {
+	var err error
 	if workspace != "" {
 		if c.eff.Workspace, err = canonical(workspace); err != nil {
 			return nil, fmt.Errorf("config: workspace %s: %w", workspace, err)

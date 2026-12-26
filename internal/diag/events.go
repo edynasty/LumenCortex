@@ -3,6 +3,7 @@ package diag
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -24,6 +25,27 @@ func EventPayload(raw []byte) json.RawMessage {
 		return json.RawMessage(`{"withheld":"oversized event"}`)
 	}
 	return out
+}
+
+var fieldAssignment = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_-]*)["']?\s*[:=]`)
+
+// MaskEventText also handles inline headers, shell assignments and credential
+// fields in pasted JSON. A value may contain spaces, quotes or newlines: never
+// guess its end when this text would be shown for consent or replayed.
+func MaskEventText(s string) string {
+	if strings.ContainsAny(s, ":=") {
+		for rest := s; rest != ""; {
+			match := fieldAssignment.FindStringSubmatchIndex(rest)
+			if match == nil {
+				break
+			}
+			if IsSecretKey(rest[match[2]:match[3]]) {
+				return Redacted
+			}
+			rest = rest[match[1]:]
+		}
+	}
+	return MaskSecrets(s)
 }
 
 func privateEventKey(key string) bool {
@@ -77,7 +99,7 @@ func eventValue(value any, depth int) any {
 				return truncateUTF8(string(clean), 8192)
 			}
 		}
-		return truncateUTF8(MaskSecrets(v), 8192)
+		return truncateUTF8(MaskEventText(v), 8192)
 	default:
 		return value
 	}

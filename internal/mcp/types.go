@@ -238,9 +238,10 @@ type envelope struct {
 }
 
 type response struct {
-	result json.RawMessage
-	extra  int
-	err    error
+	boundID string
+	result  json.RawMessage
+	extra   int
+	err     error
 }
 
 // envReference matches an environment reference, "{env:NAME}". A configuration carries only the

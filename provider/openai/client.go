@@ -147,19 +147,23 @@ func New(cfg Config) (*Client, error) {
 	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-		if base == "" {
+		base := strings.TrimSpace(cfg.BaseURL)
+		if strings.Trim(base, "/") == "" {
 			// There is no default URL: a client without a destination would otherwise send its
 			// credential and the transcript to a host the operator never named.
 			return nil, ErrNoEndpoint
 		}
+		u, err := url.Parse(base)
+		if err != nil || u.Host == "" {
+			return nil, errors.New("invalid provider baseURL: expected http or https URL")
+		}
 		if cfg.Responses {
-			if !strings.HasSuffix(base, "/v1") {
-				base += "/v1"
+			if !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
+				u = u.JoinPath("v1")
 			}
-			endpoint = base + "/responses"
+			endpoint = u.JoinPath("responses").String()
 		} else {
-			endpoint = base + "/chat/completions"
+			endpoint = u.JoinPath("chat/completions").String()
 		}
 	}
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
@@ -224,7 +228,7 @@ func errorSecrets(apiKey string, headers map[string]string) []string {
 	}
 	add(apiKey)
 	for name, value := range headers {
-		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "session_id") {
+		if !diag.IsSecretKey(name) && !sessioncache.IsAffinityHeader(name) {
 			continue
 		}
 		add(value)

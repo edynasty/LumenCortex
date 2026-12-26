@@ -31,11 +31,13 @@ func credentialName(name string) bool {
 // Treating those as credentials would reject even serverInfo.version="1".
 // Never exempt credential variables, resolved references or HTTP headers.
 func (values *credentials) addEnv(name, value string) {
+	if credentialName(name) {
+		values.addHeader(value)
+		return
+	}
 	switch value {
 	case "1", "0", "true", "false":
-		if !credentialName(name) {
-			return
-		}
+		return
 	}
 	values.add(value)
 }
@@ -108,6 +110,24 @@ func (values credentials) inJSON(raw json.RawMessage) bool {
 			}
 		}
 	}
+}
+
+// A successful start can allocate a remote resource even when a reflected
+// credential makes its reply unpublishable. Retain only a bounded, non-secret
+// teardown identifier. Never send a transport credential back as a tool arg.
+func (values credentials) teardownID(binding *SessionBinding, reply envelope) string {
+	if binding == nil || binding.SessionIDField == "" || reply.Error != nil || len(reply.Result) > MaxMessageBytes {
+		return ""
+	}
+	var result CallToolResult
+	if json.Unmarshal(reply.Result, &result) != nil || result.IsError {
+		return ""
+	}
+	id := sessionIDFromResult(result, binding.SessionIDField)
+	if len(id) > 1024 || values.contains(id) {
+		return ""
+	}
+	return id
 }
 
 func (values credentials) check(reply envelope) error {

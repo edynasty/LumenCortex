@@ -36,20 +36,25 @@ func TestToolProjectionKindsAndSourceLines(t *testing.T) {
 }
 
 func TestApprovalDoesNotDisclosePrivateArguments(t *testing.T) {
-	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
-		last := req.Messages[len(req.Messages)-1]
-		if last.Role == "tool" {
-			if !strings.Contains(last.Content, `"error"`) {
-				t.Error("masked command was authorized")
+	for _, command := range []string{"echo Bearer PRIVATE-credential", "curl -H 'X-API-Key: PRIVATE' https://example.test", "export AWS_SECRET_ACCESS_KEY=PRIVATE"} {
+		t.Run("masked", func(t *testing.T) {
+			p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+				last := req.Messages[len(req.Messages)-1]
+				if last.Role == "tool" {
+					if !strings.Contains(last.Content, `"error"`) {
+						t.Error("masked command was authorized")
+					}
+					return textAnswer("declined")
+				}
+				args, _ := json.Marshal(map[string]string{"command": command})
+				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "sensitive", Name: "bash", Arguments: args}}}}
+			})
+			t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
+			id := p.newSession(`[]`)
+			if u := commandTurn(p, id, "check"); strings.Contains(u, "PRIVATE") || !strings.Contains(u, "declined") || !strings.Contains(u, `"status":"failed"`) {
+				t.Fatal("private or unpaired command approval")
 			}
-			return textAnswer("declined")
-		}
-		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "sensitive", Name: "bash", Arguments: json.RawMessage(`{"command":"echo Bearer PRIVATE-credential"}`)}}}}
-	})
-	t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
-	id := p.newSession(`[]`)
-	if u := commandTurn(p, id, "check"); strings.Contains(u, "PRIVATE") || !strings.Contains(u, "declined") || !strings.Contains(u, `"status":"failed"`) {
-		t.Fatal("private or unpaired command approval")
+		})
 	}
 }
 

@@ -28,11 +28,12 @@ const maxRetryContractRefs = 64
 // many it has spent, whether a recovery is owed after an availability failure, the explicit provider not-before
 // instants per model, and the models that refused cache control. It holds no provider text, request or reasoning.
 type RetryContract struct {
-	Limit     int                           `json:"limit"`
-	Used      int                           `json:"used"`
-	Pending   bool                          `json:"pending,omitempty"`
-	NotBefore map[config.ModelRef]time.Time `json:"notBefore,omitempty"`
-	CacheOff  map[config.ModelRef]bool      `json:"cacheOff,omitempty"`
+	Limit        int                           `json:"limit"`
+	Used         int                           `json:"used"`
+	Pending      bool                          `json:"pending,omitempty"`
+	NotBefore    map[config.ModelRef]time.Time `json:"notBefore,omitempty"`
+	CacheOff     map[config.ModelRef]bool      `json:"cacheOff,omitempty"`
+	RetentionOff map[config.ModelRef]bool      `json:"retentionOff,omitempty"`
 }
 
 // RetryObservation is the host's bounded report of a failed main request: the owner it was sent for, the model it
@@ -43,6 +44,7 @@ type RetryObservation struct {
 	AvailableFailure bool
 	NotBefore        time.Time
 	CacheUnsupported bool
+	RetentionOnly    bool // reject extended retention but keep the cache key
 }
 
 // validate checks the contract's bounds: non-negative counts, and model keys that split into a bounded provider id
@@ -51,7 +53,7 @@ func (c RetryContract) validate() error {
 	if c.Limit < 0 || c.Used < 0 {
 		return invalid("retry contract limit %d and used %d must not be negative", c.Limit, c.Used)
 	}
-	if len(c.NotBefore) > maxRetryContractRefs || len(c.CacheOff) > maxRetryContractRefs {
+	if len(c.NotBefore) > maxRetryContractRefs || len(c.CacheOff) > maxRetryContractRefs || len(c.RetentionOff) > maxRetryContractRefs {
 		return invalid("retry contract records at most %d models", maxRetryContractRefs)
 	}
 	for ref := range c.NotBefore {
@@ -59,9 +61,11 @@ func (c RetryContract) validate() error {
 			return err
 		}
 	}
-	for ref := range c.CacheOff {
-		if err := checkRetryRef(ref); err != nil {
-			return err
+	for _, refusals := range []map[config.ModelRef]bool{c.CacheOff, c.RetentionOff} {
+		for ref := range refusals {
+			if err := checkRetryRef(ref); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -255,10 +259,14 @@ func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 		}
 	}
 	if obs.CacheUnsupported {
-		if c.CacheOff == nil {
-			c.CacheOff = map[config.ModelRef]bool{}
+		refusals := &c.CacheOff
+		if obs.RetentionOnly {
+			refusals = &c.RetentionOff
 		}
-		c.CacheOff[obs.Model] = true
+		if *refusals == nil {
+			*refusals = map[config.ModelRef]bool{}
+		}
+		(*refusals)[obs.Model] = true
 	}
 }
 
@@ -270,7 +278,7 @@ func validateRetryObservation(obs RetryObservation) error {
 	if err := checkID("run id", obs.Owner.RunID); err != nil {
 		return err
 	}
-	if obs.AvailableFailure == obs.CacheUnsupported {
+	if obs.AvailableFailure == obs.CacheUnsupported || obs.RetentionOnly && !obs.CacheUnsupported {
 		return invalid("a retry observation names exactly one of an availability failure or a cache refusal")
 	}
 	if obs.CacheUnsupported && !obs.NotBefore.IsZero() {
@@ -336,8 +344,6 @@ func nextRetryContract(ctx context.Context, conn *sql.Conn, current Session, adm
 		next = RetryContract{Limit: limit, NotBefore: current.Retry.NotBefore}
 	default:
 		next = *current.Retry
-		next.NotBefore = current.Retry.NotBefore
-		next.CacheOff = current.Retry.CacheOff
 		if limit < next.Limit {
 			next.Limit = limit
 		}

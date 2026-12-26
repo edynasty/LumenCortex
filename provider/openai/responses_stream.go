@@ -108,10 +108,19 @@ func (b *responsesBuilder) readStream(body io.Reader) (responsesEnvelope, error)
 // Keep sparse indexes sparse: output_index and content_index are untrusted.
 // Builders are never copied. A done snapshot replaces its deltas, not appends.
 type responsesSlot struct {
-	item  responsesItem
-	parts map[int]*strings.Builder
-	args  strings.Builder
-	done  bool
+	item        responsesItem
+	parts       map[int]*responsesText
+	partIndices []int
+	args        strings.Builder
+	done        bool
+	argsDone    bool
+}
+
+type responsesText struct {
+	delta  strings.Builder
+	final  *string
+	filter streamOutput
+	order  int
 }
 
 func (b *responsesBuilder) apply(event responsesEvent) error {
@@ -126,8 +135,8 @@ func (b *responsesBuilder) apply(event responsesEvent) error {
 		}
 		b.observed += int64(len(delta))
 		if event.Type == "response.reasoning_summary_text.delta" || event.Type == "response.reasoning_text.delta" {
-			if b.output.send != nil {
-				b.output.send(protocol.StreamDelta{Thought: delta})
+			if b.send != nil {
+				b.send(protocol.StreamDelta{Thought: delta})
 			}
 			return nil
 		}
@@ -179,12 +188,13 @@ func (b *responsesBuilder) apply(event responsesEvent) error {
 			slot.item.Arguments = item.Arguments
 		}
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
-		if !responsesField(&slot.item.Type, "function_call") || !responsesField(&slot.item.Name, event.Name) || !responsesField(&slot.item.CallID, event.CallID) {
+		if slot.argsDone || !responsesField(&slot.item.Type, "function_call") || !responsesField(&slot.item.Name, event.Name) || !responsesField(&slot.item.CallID, event.CallID) {
 			return malformed(errors.New("unexpected Responses function arguments"))
 		}
 		if event.Type == "response.function_call_arguments.done" {
 			slot.item.Arguments = event.Arguments
 			slot.item.Status = "completed"
+			slot.argsDone = true
 		} else {
 			slot.args.WriteString(delta)
 		}
@@ -193,21 +203,31 @@ func (b *responsesBuilder) apply(event responsesEvent) error {
 			return malformed(errors.New("unexpected Responses output text"))
 		}
 		if slot.parts == nil {
-			slot.parts = make(map[int]*strings.Builder)
+			slot.parts = make(map[int]*responsesText)
 		}
 		part := slot.parts[event.ContentIndex]
 		if part == nil {
-			part = &strings.Builder{}
+			part = &responsesText{}
 			slot.parts[event.ContentIndex] = part
 		}
 		if event.Type == "response.output_text.done" {
-			part.Reset()
-			part.WriteString(event.Text)
+			text := event.Text
+			part.final = &text
 		} else {
-			part.WriteString(delta)
-			if b.output.send != nil {
-				b.streamed.WriteString(delta)
-				b.output.consume(b.streamed.String(), false)
+			if part.final != nil || part.order != 0 && b.live != part {
+				return malformed(errors.New("Responses text block reopened"))
+			}
+			part.delta.WriteString(delta)
+			// A still-ambiguous tagged prefix can hide all trailing prose.
+			// Defer later blocks until settlement in that case only.
+			if b.send != nil && (b.live == nil || b.live == part || b.live.filter.plain) {
+				if b.live != part {
+					b.live = part
+					b.liveCount++
+					part.order = b.liveCount
+					part.filter.send = b.send
+				}
+				part.filter.consume(part.delta.String(), false)
 			}
 		}
 	}
@@ -231,8 +251,14 @@ func (s *responsesSlot) result() responsesItem {
 		item.Arguments = s.args.String()
 	}
 	if len(item.Content) == 0 {
-		for _, index := range slices.Sorted(maps.Keys(s.parts)) {
-			item.Content = append(item.Content, responsesPart{Type: "output_text", Text: s.parts[index].String()})
+		s.partIndices = slices.Sorted(maps.Keys(s.parts))
+		for _, index := range s.partIndices {
+			part := s.parts[index]
+			text := part.delta.String()
+			if part.final != nil {
+				text = *part.final
+			}
+			item.Content = append(item.Content, responsesPart{Type: "output_text", Text: text})
 		}
 	}
 	return item

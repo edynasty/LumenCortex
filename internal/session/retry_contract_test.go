@@ -16,12 +16,13 @@ import (
 // refused on decode, and the public session JSON carries none of it.
 func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
 	c := RetryContract{Limit: 2, Used: 1, Pending: true, NotBefore: map[config.ModelRef]time.Time{"p/m": time.Unix(100, 0).UTC()}, CacheOff: map[config.ModelRef]bool{"p/m": true}}
+	applyRetryObservation(&c, RetryObservation{Model: "p/native", CacheUnsupported: true, RetentionOnly: true})
 	raw, err := c.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	back, err := decodeRetryContract(raw)
-	if err != nil || back.Limit != 2 || back.Used != 1 || !back.Pending || !back.CacheOff["p/m"] {
+	if err != nil || back.Limit != 2 || back.Used != 1 || !back.Pending || !back.CacheOff["p/m"] || !back.RetentionOff["p/native"] || back.CacheOff["p/native"] {
 		t.Fatalf("round trip %+v err=%v", back, err)
 	}
 	for _, bad := range []string{
@@ -29,6 +30,7 @@ func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
 		`{"limit":-1,"used":0}`,
 		`{"limit":1,"used":-2}`,
 		`{"limit":1,"used":0,"cacheOff":{"no-slash":true}}`,
+		`{"limit":1,"used":0,"retentionOff":{"no-slash":true}}`,
 		`{"limit":1,"used":0,"cacheOff":{"p/` + strings.Repeat("m", config.MaxModelKeyBytes+1) + `":true}}`,
 	} {
 		if _, err := decodeRetryContract(bad); err == nil {

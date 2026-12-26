@@ -82,11 +82,11 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 // value of the same scope at digest and refuses one with no stored value (INVALID_ARGUMENT), so the
 // marker is passed through as read and never resolved or refused here.
 func (r *Runtime) daemonPatchDocument(ctx context.Context, kind, digest string, raw []byte) (hostapi.ConfigPatchResult, error) {
-	var scope *hostapi.Scope
-	if kind == "workspace" {
-		if scope = r.attachedScope(); scope == nil {
-			return hostapi.ConfigPatchResult{}, ErrNoWorkspace
-		}
+	// Global edits can invalidate an inherited workspace protocol. Include
+	// the attachment so Core validates the merged candidate before writing.
+	scope := r.attachedScope()
+	if kind == "workspace" && scope == nil {
+		return hostapi.ConfigPatchResult{}, ErrNoWorkspace
 	}
 	c, _, err := r.daemon.client(ctx)
 	if err != nil {

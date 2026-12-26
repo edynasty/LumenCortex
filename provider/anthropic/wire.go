@@ -795,7 +795,7 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			// The standard start carries {} as a placeholder. Some gateways send
 			// the entire input here instead of subsequent input_json_delta events.
 			input := bytes.TrimSpace(start.Input)
-			if len(input) != 0 && !(input[0] == '{' && len(bytes.TrimSpace(input[1:len(input)-1])) == 0) {
+			if len(input) != 0 && !bytes.Equal(input, []byte("null")) && !(input[0] == '{' && len(bytes.TrimSpace(input[1:len(input)-1])) == 0) {
 				if err := b.appendOutput(&block.input, string(input)); err != nil {
 					return err
 				}

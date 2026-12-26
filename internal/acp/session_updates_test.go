@@ -71,6 +71,7 @@ func TestSessionInfoTracksCommittedListAcrossResume(t *testing.T) {
 func TestSessionTitlesMaskBeforeClipping(t *testing.T) {
 	for _, input := range []string{
 		strings.Repeat("x", 147) + " sk-PRIVATE01234567890123456789",
+		"AWS_SECRET_ACCESS_KEY=PRIVATE", "curl -H 'X-API-Key: PRIVATE' https://example.test",
 		`{"reasoning_content":"PRIVATE"}`, "API_KEY=PRIVATE", "Authorization: Bearer PRIVATE", "https://x.test?token=PRIVATE",
 	} {
 		if name := title(input); name == "" || strings.Contains(name, "PRIVATE") {
@@ -88,6 +89,8 @@ func TestLoadDoesNotReplayCredentialValues(t *testing.T) {
 	p := transcriptProjection([]lcx.Message{
 		{Seq: 0, JSON: json.RawMessage(`{"role":"user","content":"check Bearer PRIVATE-CREDENTIAL"}`)},
 		{Seq: 1, JSON: json.RawMessage(`{"role":"assistant","content":"verified sk-PRIVATE-CREDENTIAL-123"}`)},
+		{Seq: 2, JSON: json.RawMessage(`{"role":"user","content":"{\"inner\":{\"password\":\"PRIVATE\"}}"}`)},
+		{Seq: 3, JSON: json.RawMessage(`{"role":"assistant","content":"AWS_SECRET_ACCESS_KEY=PRIVATE"}`)},
 	}, &updates)
 	p.history = true
 	if err := p.advance(t.Context(), nil); err != nil {

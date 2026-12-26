@@ -264,6 +264,9 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 	select {
 	case res := <-ch:
 		if res.err != nil {
+			if dst, ok := result.(*CallToolResult); ok && res.boundID != "" {
+				dst.boundID = res.boundID
+			}
 			return res.err
 		}
 		return c.cfg.decodeResult(res.result, res.extra, result)
@@ -346,7 +349,7 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 		"name":      name,
 		"arguments": arguments,
 	}, &result); err != nil {
-		return CallToolResult{}, err
+		return CallToolResult{boundID: result.boundID}, err
 	}
 	return result, nil
 }
@@ -510,7 +513,7 @@ func (c *Client) readLoop() {
 			continue
 		}
 		if err := c.secrets.check(msg); err != nil {
-			ch <- response{err: err}
+			ch <- response{err: err, boundID: c.secrets.teardownID(c.cfg.Session, msg)}
 		} else if msg.Error != nil {
 			ch <- response{err: msg.Error}
 		} else {
@@ -680,7 +683,7 @@ func resolvedEnv(cfg Config, sensitive *credentials) ([]string, error) {
 			// A trusted server can also receive a literal key, not only an
 			// env reference. Do not mistake unrelated mode settings for secrets.
 			if credentialName(name) {
-				sensitive.add(value)
+				sensitive.addHeader(value)
 			}
 		}
 		out = append(out, name+"="+value)

@@ -121,6 +121,8 @@ func TestHelperMCPServer(t *testing.T) {
 			switch name {
 			case "environment":
 				text = os.Getenv("LCX_MCP_TEST_HOST_ONLY") + ":" + os.Getenv("LCX_MCP_TEST_CLIENT_TOKEN")
+			case "bare_token":
+				text = strings.TrimPrefix(os.Getenv("AUTHORIZATION"), "Bearer ")
 			case "environment_error":
 				errorResponse(id, "failed with credential: "+os.Getenv("LCX_MCP_TEST_CLIENT_TOKEN"))
 				continue
@@ -218,13 +220,13 @@ func TestStdioConfiguredLiteralCredentialWithheld(t *testing.T) {
 	const marker = "stdio-literal-test-marker"
 	client, err := Start(t.Context(), Config{
 		ID: "local", Command: os.Args[0], Args: []string{"-test.run=^TestHelperMCPServer$"}, Workspace: t.TempDir(),
-		Env: map[string]string{"LCX_MCP_HELPER": "1", "LCX_MCP_TEST_CLIENT_TOKEN": marker, "MODE": "echo"},
+		Env: map[string]string{"LCX_MCP_HELPER": "1", "LCX_MCP_TEST_CLIENT_TOKEN": marker, "MODE": "echo", "AUTHORIZATION": "Bearer distinct-secret-token"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	for _, method := range []string{"environment", "environment_error"} {
+	for _, method := range []string{"environment", "environment_error", "bare_token"} {
 		result, err := client.CallTool(t.Context(), method, nil)
 		if err == nil || !strings.Contains(err.Error(), "withheld") || len(result.Content) != 0 || strings.Contains(err.Error(), marker) {
 			t.Fatal("configured credential escaped via stdio reply")
