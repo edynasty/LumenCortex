@@ -2,11 +2,14 @@ package toolset
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/lsp"
 )
 
 func TestLSPGuardsDocumentsBeforeStartingServer(t *testing.T) {
@@ -69,6 +72,55 @@ func TestGuardedReadsRefuseSwapIntoLockTree(t *testing.T) {
 					t.Fatalf("swapped=%v, result=%+v, err=%v", swapped, res, err)
 				}
 			})
+		}
+	}
+}
+
+func TestLSPDiagnosticAndRPCErrorPathGuard(t *testing.T) {
+	f := newGuardFixture(t)
+	target := filepath.Join(f.insideExt, "titles", "secret.go")
+	put(t, target, stateContent)
+	alias := filepath.Join(f.ws, "alias.go")
+	if err := os.Link(target, alias); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.ws, "linked diagnostic.go")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		message string
+		refuse  bool
+	}{
+		{"operator / not defined", false},
+		{"a.txt:42:3: operator '/' not defined", false},
+		{"see " + fileURIOf(filepath.Join(f.ws, "a.txt")) + ":12:4", false},
+		{"cannot read " + target + ":42:3: " + stateContent, true},
+		{"issue in alias.go:42:3: " + stateContent, true},
+		{"issue in (" + fileURIOf(alias) + ":42:3): " + stateContent, true},
+		{"issue in " + fileURIOf(link) + "#L42: " + stateContent, true},
+		{"issue in ../outside.go:2: " + stateContent, true},
+	} {
+		raw, err := json.Marshal([]lsp.Diagnostic{{Message: tc.message}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		diagnostic := f.set.lspResult(t.Context(), "lsp_diagnostics", raw, nil, time.Now())
+		rpcErr := fmt.Errorf("request: %w", &lsp.RPCError{Code: -32603, Message: tc.message})
+		failure := f.set.lspResult(t.Context(), "lsp_hover", nil, rpcErr, time.Now())
+		if failure.OK {
+			t.Fatalf("RPC error reported success: %+v", failure)
+		}
+		if !tc.refuse {
+			if !diagnostic.OK || diagnostic.Content != string(raw) || !strings.Contains(failure.Content, `"code":"failed"`) || !strings.Contains(failure.Content, "request:") {
+				t.Fatalf("ordinary message %q: diagnostic=%+v failure=%+v", tc.message, diagnostic, failure)
+			}
+			continue
+		}
+		for _, res := range []string{diagnostic.Content, failure.Content} {
+			if diagnostic.OK || !strings.Contains(res, `"code":"refused"`) || strings.Contains(res, stateContent) || strings.Contains(res, ".go") {
+				t.Fatalf("restricted message %q: %s", tc.message, res)
+			}
 		}
 	}
 }

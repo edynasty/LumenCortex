@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -61,7 +62,7 @@ func (e *Engine) LSPStop(ctx context.Context, sessionID string) error {
 }
 
 func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, cha
 }
 
 func (e *Engine) LSPDefinition(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +78,7 @@ func (e *Engine) LSPDefinition(ctx context.Context, sessionID, path string, line
 }
 
 func (e *Engine) LSPReferences(ctx context.Context, sessionID, path string, line, character int, includeDeclaration bool) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +86,7 @@ func (e *Engine) LSPReferences(ctx context.Context, sessionID, path string, line
 }
 
 func (e *Engine) LSPDocumentSymbols(ctx context.Context, sessionID, path string) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +94,7 @@ func (e *Engine) LSPDocumentSymbols(ctx context.Context, sessionID, path string)
 }
 
 func (e *Engine) LSPWorkspaceSymbols(ctx context.Context, sessionID, query string) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func (e *Engine) LSPWorkspaceSymbols(ctx context.Context, sessionID, query strin
 }
 
 func (e *Engine) LSPDiagnostics(ctx context.Context, sessionID, path string) ([]LSPDiagnostic, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
@@ -111,19 +112,28 @@ func (e *Engine) LSPDiagnostics(ctx context.Context, sessionID, path string) ([]
 // LSPRename returns the workspace edit of a rename without applying it. The agent tool lsp_rename
 // applies it through the file tools' guard; a host that applies the edit itself owns the same rules.
 func (e *Engine) LSPRename(ctx context.Context, sessionID, path string, line, character int, newName string) (json.RawMessage, error) {
-	manager, ctx, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID, path)
 	if err != nil {
 		return nil, err
 	}
 	return manager.Rename(ctx, path, normalizeLSPPosition(line), normalizeLSPPosition(character), newName)
 }
 
-// lspFor binds the document reader to the same checkout as the selected
-// manager. A session may be in a worktree rather than the project root.
-func (e *Engine) lspFor(ctx context.Context, sessionID string) (*lsp.Manager, context.Context, error) {
+// lspFor checks the document before a host request can start a server that
+// untrusted runs could attach to. The reader rechecks the opened file at sync.
+// Workspace symbol queries have no document path.
+func (e *Engine) lspFor(ctx context.Context, sessionID, path string) (*lsp.Manager, context.Context, error) {
 	workspace, err := e.lspWorkspace(ctx, sessionID)
 	if err != nil {
 		return nil, ctx, err
+	}
+	if path != "" {
+		if err := ctx.Err(); err != nil {
+			return nil, ctx, err
+		}
+		if _, _, err := toolset.ResolveHostPath(workspace, e.protected, strings.TrimSpace(path), false); err != nil {
+			return nil, ctx, err
+		}
 	}
 	manager, err := e.lspManagerFor(workspace)
 	if err != nil {

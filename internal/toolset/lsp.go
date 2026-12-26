@@ -264,10 +264,14 @@ func (s *Set) lspResult(ctx context.Context, tool string, raw json.RawMessage, e
 }
 
 func (s *Set) lspFailure(ctx context.Context, tool string, err error, started time.Time) protocol.ToolResult {
-	code, hint := lspFailureReason(err)
-	if errors.Is(err, ErrProtectedPath) {
+	// An RPC error can carry the same diagnostic (and adjacent source text)
+	// as a successful response, even after wrapping or a restart backoff.
+	if errors.Is(err, ErrProtectedPath) || errors.Is(err, ErrPathEscape) {
 		err = ErrProtectedPath
+	} else if guardErr := s.checkLSPMessage(err.Error(), s.lspPathChecker(ctx)); guardErr != nil {
+		err = guardErr
 	}
+	code, hint := lspFailureReason(err)
 	content, marshalErr := json.Marshal(map[string]any{"error": s.sanitizeErrorText(err.Error()), "code": code, "hint": hint})
 	if marshalErr != nil {
 		content = []byte(`{"error":"language server request failed"}`)
@@ -294,16 +298,9 @@ func lspFailureReason(err error) (code, hint string) {
 	return "failed", "the language server failed; use search_text or find_files instead"
 }
 
-// LSP Location, LocationLink, SymbolInformation and WorkspaceSymbol can all
-// name a different document. Reject the whole result, not just the URI: the
-// adjacent symbol name or diagnostic can itself describe protected content.
-func (s *Set) checkLSPResult(ctx context.Context, raw json.RawMessage) error {
-	var result any
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return err
-	}
+func (s *Set) lspPathChecker(ctx context.Context) func(string) error {
 	seen := make(map[string]bool)
-	check := func(path string) error {
+	return func(path string) error {
 		if seen[path] {
 			return nil
 		}
@@ -320,6 +317,63 @@ func (s *Set) checkLSPResult(ctx context.Context, raw json.RawMessage) error {
 		}
 		return nil
 	}
+}
+
+// Check diagnostic and RPC error text before display sanitization loses the
+// path needed to check symlink and hard-link identity.
+func (s *Set) checkLSPMessage(text string, check func(string) error) error {
+	const separators = " \t\r\n\"'`()[]{}<>,;="
+	for text = strings.TrimLeft(text, separators); text != ""; text = strings.TrimLeft(text, separators) {
+		// A workspace root can contain spaces, even in an unquoted error.
+		start := 0
+		uri := len(text) >= len("file:/") && strings.EqualFold(text[:len("file:/")], "file:/")
+		if uri {
+			start = len("file:")
+			if strings.HasPrefix(text[start:], "//") {
+				start += 2
+			}
+		}
+		if strings.HasPrefix(text[start:], s.workspace) {
+			start += len(s.workspace)
+		}
+		end := len(text)
+		if n := strings.IndexAny(text[start:], separators); n >= 0 {
+			end = start + n
+		}
+		token := text[:end]
+		text = text[end:]
+		if uri {
+			path, err := lsp.PathFromURI(token)
+			if err != nil {
+				return ErrProtectedPath
+			}
+			token = path
+		}
+		// Compilers commonly suffix paths with :line:column. A basename
+		// alone can be a link, but a standalone division operator is not a path.
+		volume := len(filepath.VolumeName(token))
+		if at := strings.IndexByte(token[volume:], ':'); at >= 0 {
+			token = token[:volume+at]
+		}
+		if !uri && (token == "/" || !strings.ContainsAny(token, `/\`) && filepath.Ext(token) == "") {
+			continue
+		}
+		if err := check(token); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LSP Location, LocationLink, SymbolInformation and WorkspaceSymbol can all
+// name a different document. Reject the whole result, not just the URI: the
+// adjacent symbol name or diagnostic can itself describe protected content.
+func (s *Set) checkLSPResult(ctx context.Context, raw json.RawMessage) error {
+	var result any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return err
+	}
+	check := s.lspPathChecker(ctx)
 	var visit func(any) error
 	visit = func(value any) error {
 		switch v := value.(type) {
@@ -352,25 +406,8 @@ func (s *Set) checkLSPResult(ctx context.Context, raw json.RawMessage) error {
 						return err
 					}
 				case "message":
-					for _, token := range strings.Fields(text) {
-						token = strings.Trim(token, "\"'`()[],:;")
-						if strings.HasPrefix(token, "file://") {
-							path, err := lsp.PathFromURI(token)
-							if err != nil {
-								return ErrProtectedPath
-							}
-							token = path
-						}
-						// Compilers commonly suffix paths with :line:column. A
-						// basename alone can be a link to a protected file too.
-						if at := strings.IndexByte(token[len(filepath.VolumeName(token)):], ':'); at >= 0 {
-							token = token[:len(filepath.VolumeName(token))+at]
-						}
-						if strings.ContainsAny(token, `/\`) || filepath.Ext(token) != "" {
-							if err := check(token); err != nil {
-								return err
-							}
-						}
+					if err := s.checkLSPMessage(text, check); err != nil {
+						return err
 					}
 				}
 			}
