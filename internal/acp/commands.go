@@ -196,8 +196,10 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 		fmt.Fprintf(&out, "Context window (estimated): %.1f%% -> %.1f%% (%d -> %d tokens of %d). Task State and transcript retained.", 100*float64(report.Before)/float64(size), 100*float64(report.After)/float64(size), report.Before, report.After, size)
 		if report.Method != "" {
 			fmt.Fprintf(&out, " Method: %s.", report.Method)
+		} else if method == "remote" {
+			out.WriteString(" Remote compaction is not supported. No changes made.")
 		} else if method != "" {
-			out.WriteString(" No eligible older groups or supported method.")
+			fmt.Fprintf(&out, " Method %s was unavailable or could not reduce this window. No changes made.", method)
 		}
 		s.updateContext(ctx, b.id, b.usageUpdate(ctx, size, int64(report.After)))
 	} else if cmd == "fast" {

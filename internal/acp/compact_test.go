@@ -47,6 +47,15 @@ func TestCompactCommandIsLocalAndReportsNextWindow(t *testing.T) {
 	for _, msg := range []string{"intro", "large-old-message " + strings.Repeat("xy ", 25000), "recent"} {
 		commandTurn(p, id, msg)
 	}
+	for _, method := range []string{"shake", "remote"} {
+		p.ask(id, fmt.Sprintf(`{"type":"text","text":"/compact %s"}`, method))
+		var gauge struct{ Update struct{ Used int } }
+		if json.Unmarshal(p.read("usage_update").Params, &gauge) != nil || gauge.Update.Used < 25000 {
+			t.Fatalf("unavailable %s silently trimmed: %+v", method, gauge)
+		}
+		p.read("No changes made.")
+		p.read(`"stopReason":"end_turn"`)
+	}
 	if used := compact(); used <= 0 || used >= 25000 || calls.Load() != 3 {
 		t.Fatalf("used=%d calls=%d", used, calls.Load())
 	}
