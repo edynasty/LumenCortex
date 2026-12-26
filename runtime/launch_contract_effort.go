@@ -20,6 +20,12 @@ func (o AgentOptions) delegatedEffortInputs() taskstate.ChildEffortInputs {
 	return in
 }
 
+// A profile can authorize its own effort only when it actually supplies the
+// selection and no untrusted workspace document could have set it.
+func (p *modelPlan) hasAuthorizedChildProfile(in taskstate.ChildEffortInputs) bool {
+	return p.childProfileAuthorized && p.childProfileEffort.IsLevel() && in.Lock == "" && in.Suggestion == ""
+}
+
 // The parent's Auto classification describes its own work. A concrete child
 // profile authorized independently by configuration need not use that level.
 // A tool suggestion, unencoded parent request or explicit parent level never
@@ -60,8 +66,7 @@ func (e *Engine) childLaunchEffort(ctx context.Context, edge session.Relation, p
 			return nil, "", fmt.Errorf("%w: unverified parent effort", ErrChildLaunchContract)
 		}
 		policy.Source, policy.Requested = session.ChildEffortParent, r.Effort.Effective
-		configured := plan.childProfileAuthorized && plan.childProfileEffort.IsLevel() && in.Lock == "" && in.Suggestion == ""
-		policy.Ceiling = config.MinEffort(policy.Ceiling, parentDispatchCeiling(r.Effort, configured))
+		policy.Ceiling = config.MinEffort(policy.Ceiling, parentDispatchCeiling(r.Effort, plan.hasAuthorizedChildProfile(in)))
 	}
 	switch {
 	case in.Lock != "":
@@ -209,6 +214,7 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 			row.ModelRef != c.Model || row.Provider != plan.resolved.ProviderID || row.Model != plan.resolved.ModelID || reserved == config.EffortAuto {
 			return fmt.Errorf("%w: no verified pre-request model and effort", ErrChildLaunchContract)
 		}
+		prior.ChildSource, prior.ChildRequested = c.ChildEffort.Source, c.ChildEffort.Requested
 		prior.Effective = reserved
 		prior.Encoding = provider.EffortEncoding(plan.resolved, reserved)
 		if reserved != "" && prior.Encoding == "" {
@@ -259,6 +265,10 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 		opts.ModelRef = ref
 		opts.Effort = prior.Effective
 		opts.restoredEffort = &prior
+		// A receipt records the selection, not trust. Require the verified
+		// reservation and the current authorized profile to agree.
+		opts.restoredProfileAuthorized = prior.ChildSource == session.ChildEffortProfile &&
+			prior.ChildRequested == plan.childProfileEffort && plan.hasAuthorizedChildProfile(opts.childEffortInputs)
 		return nil
 	}
 	return fmt.Errorf("%w: dispatched model is no longer a candidate", ErrChildLaunchContract)

@@ -101,8 +101,7 @@ func (e *Engine) checkParentResumeEffort(ctx context.Context, opts AgentOptions)
 	in := opts.childEffortInputs
 	// restoreChildEffort already checked the original reservation, route and
 	// current policy. Never recompute the child's effort from a new parent.
-	configured := opts.restoredEffort.ChildSource == session.ChildEffortProfile && opts.restoredEffort.ChildRequested.IsLevel()
-	cap := config.MinEffort(in.Max, parentDispatchCeiling(r.Effort, configured))
+	cap := config.MinEffort(in.Max, parentDispatchCeiling(r.Effort, opts.restoredProfileAuthorized))
 	eff := opts.restoredEffort.Effective
 	if (in.Lock != "" && eff != in.Lock) || (eff.IsLevel() && cap.IsLevel() && config.MinEffort(eff, cap) != eff) {
 		return ErrChildLaunchContract

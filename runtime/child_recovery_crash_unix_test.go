@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/mattn/go-sqlite3"
@@ -370,6 +371,80 @@ func TestNativeRecoveryUsesOnlyProvenEffort(t *testing.T) {
 			if r.Epoch != 2 || len(p.requests) != 1 || p.requests[0].ReasoningEffort != want || len(rows) != len(before)+1 || rows[len(before)].Purpose != session.PurposeMain || !slices.Equal(rows[:len(before)], before) {
 				t.Fatalf("reclassified or lost effort: want %s calls=%d receipts=%+v", want, len(p.requests), rows)
 			}
+		})
+	}
+}
+
+func TestParentResumeAutoRequiresAuthorizedChildProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		untrusted  bool
+		host       *ChildExecutionOptions
+	}{
+		{name: "reserved", mode: "unsent"},
+		{name: "admitted", mode: "inflight"},
+		{name: "untrusted_reserved", mode: "unsent", untrusted: true},
+		{name: "untrusted_admitted", mode: "inflight", untrusted: true},
+		{name: "host_ceiling", mode: "unsent", host: &ChildExecutionOptions{EffortMax: "medium"}},
+		{name: "host_lock", mode: "unsent", host: &ChildExecutionOptions{Effort: "medium"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useGlobalConfig(t, `{"model":"test/b0","agents":{"explore":{"effort":"high"}},"providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{
+				"b0":{"reasoning":{"format":"reasoning-effort","efforts":["low","medium","high"]}},
+				"b1":{"reasoning":{"format":"reasoning-effort","efforts":["low","medium","high"]}}}}}}`)
+			e, s, c, _ := killedRecovery(t, tc.mode)
+			ctx := t.Context()
+			prior, err := e.store.LastMainRequest(ctx, c.ChildID)
+			if err != nil || (tc.mode == "unsent") != (prior == nil) || prior != nil && (prior.State != session.RequestUnknown || prior.Effort == nil || prior.Effort.Effective != "high") {
+				t.Fatalf("pre-resume request: %+v, %v", prior, err)
+			}
+			if tc.untrusted {
+				writeFile(t, filepath.Join(e.workspace, config.FileName), `{"agents":{"explore":{"effort":"high"}}}`)
+			}
+			child := &recordingProvider{final: "done"}
+			bindRef(e, "b0", child)
+			var result string
+			parent := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				switch n {
+				case 1:
+					if req.ReasoningEffort != "low" {
+						t.Errorf("parent Auto sent %q, want low", req.ReasoningEffort)
+					}
+					return toolCallResponse("resume", "resume_subagent", fmt.Sprintf(`{"child_session_id":%q,"epoch":1}`, c.ChildID)), nil
+				case 2:
+					for _, m := range req.Messages {
+						if m.ToolCallID == "resume" {
+							result = m.Content
+						}
+					}
+					return toolCallResponse("wait", "wait_subagent", fmt.Sprintf(`{"child_session_id":%q,"timeout_seconds":5}`, c.ChildID)), nil
+				}
+				return finalResponse("done"), nil
+			}}
+			deny := tc.untrusted || tc.host != nil
+			factory := e.providerFactory
+			e.providerFactory = func(m config.ResolvedModel) (protocol.Provider, error) {
+				if deny && m.Ref == "test/b0" {
+					t.Error("refused child reached provider construction")
+				}
+				return factory(m)
+			}
+			opts := AgentOptions{ModelRef: bindRef(e, "b1", parent), Effort: "auto", Interactive: true, MaxSteps: 3, ChildExecution: tc.host}
+			if _, err := s.Start(ctx, c.ParentID, opts); err != nil {
+				t.Fatal(err)
+			}
+			waitInactive(t, s, c.ParentID, c.ChildID)
+			if deny {
+				if !strings.Contains(result, ErrChildLaunchContract.Error()) || len(child.requests) != 0 || recoverySQLCount(t, e, "SELECT count(*) FROM child_recovery_commands WHERE child_id=?", c.ChildID) != 0 {
+					t.Fatalf("refusal: result=%q child requests=%d", result, len(child.requests))
+				}
+				return
+			}
+			var receipt session.ChildRecoveryResult
+			if err := json.Unmarshal([]byte(result), &receipt); err != nil || receipt.Epoch != 2 || len(child.requests) != 1 || child.requests[0].ReasoningEffort != "high" {
+				t.Fatalf("resume: result=%q child requests=%d", result, len(child.requests))
+			}
+			checkEffortReceipt(t, e, c.ChildID, "test/b0", session.ChildEffortProfile, "high", "high")
 		})
 	}
 }

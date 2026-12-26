@@ -130,11 +130,12 @@ type AgentOptions struct {
 	sharedEvalLease   time.Duration
 	// childAgent is a child run's default agent: explore for a read-only subagent, worker for an
 	// execution task. "" for a thread.
-	childAgent        string
-	childEffortInputs taskstate.ChildEffortInputs
-	childEffort       *session.ChildEffortPolicy
-	restoredEffort    *session.RequestEffort
-	worktreeLaunch    *session.ChildLaunchContract
+	childAgent                string
+	childEffortInputs         taskstate.ChildEffortInputs
+	childEffort               *session.ChildEffortPolicy
+	restoredEffort            *session.RequestEffort
+	restoredProfileAuthorized bool
+	worktreeLaunch            *session.ChildLaunchContract
 	// proposalBudgetCeiling is the effective budget a proposal recorded. It only narrows a deferred child's budget and
 	// is never a host control.
 	proposalBudgetCeiling *config.Budget
