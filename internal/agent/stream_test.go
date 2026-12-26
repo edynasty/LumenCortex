@@ -96,7 +96,7 @@ func TestDisplayThoughtBoundWithoutObserver(t *testing.T) {
 		req.OnDelta(protocol.StreamDelta{Thought: "raw", LiveOnly: true})
 		req.OnDelta(protocol.StreamDelta{Thought: prefix})
 		req.OnDelta(protocol.StreamDelta{Thought: "\u6587"})
-		req.OnDelta(protocol.StreamDelta{Thought: "tail"})
+		req.OnDelta(protocol.StreamDelta{Thought: "!"})
 		return answerOf("done"), nil
 	}}
 	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}

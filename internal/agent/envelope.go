@@ -537,7 +537,6 @@ func (s attemptStream) displayText() string {
 	if s.display == nil {
 		return ""
 	}
-	// A byte limit can split the last UTF-8 rune.
 	return strings.ToValidUTF8(s.display.String(), "")
 }
 
@@ -576,9 +575,17 @@ func (l *Loop) complete(ctx context.Context, sessionID string, stream attemptStr
 	defer func() { active = attemptStream{} }()
 	req.OnDelta = func(d protocol.StreamDelta) {
 		if b := active.display; b != nil && !d.LiveOnly && d.Thought != "" {
-			if room := session.MaxDisplayThoughtBytes - b.Len(); room > 0 {
-				b.WriteString(d.Thought[:min(room, len(d.Thought))])
+			text := d.Thought
+			if room := session.MaxDisplayThoughtBytes - b.Len(); len(text) > room {
+				for room > 0 && !utf8.RuneStart(text[room]) {
+					room--
+				}
+				text = text[:room]
+				// Stop collecting, not streaming: a later short delta must not
+				// fill the gap left by a rune that didn't fit the prefix.
+				active.display = nil
 			}
+			b.WriteString(text)
 		}
 		active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought, LiveOnly: d.LiveOnly})
 	}

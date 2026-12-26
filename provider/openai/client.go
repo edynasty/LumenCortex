@@ -1026,7 +1026,9 @@ func (c *Client) readStream(
 		if output.send != nil {
 			for _, choice := range event.Choices {
 				if thought := choice.Delta.ReasoningContent; thought != "" {
-					output.send(protocol.StreamDelta{Thought: thought})
+					// A compatible gateway's raw reasoning is not a public
+					// summary, whether or not the route also needs an Echo.
+					output.send(protocol.StreamDelta{Thought: thought, LiveOnly: true})
 				}
 			}
 			output.consume(builder.content.String(), false)

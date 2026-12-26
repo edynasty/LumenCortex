@@ -33,7 +33,7 @@ func TestOpenAILiveSSE(t *testing.T) {
 				{`{"content":">中文"}`},
 				{`{"content":" <think>example"}`},
 			},
-			want: []protocol.StreamDelta{{Thought: "first"}, {Text: " \ufeff<This"}, {Text: ">中文"}, {Text: " <think>example"}},
+			want: []protocol.StreamDelta{{Thought: "first", LiveOnly: true}, {Text: " \ufeff<This"}, {Text: ">中文"}, {Text: " <think>example"}},
 			text: " \ufeff<This>中文 <think>example", echo: "first",
 		},
 		{
@@ -44,7 +44,7 @@ func TestOpenAILiveSSE(t *testing.T) {
 				{`{"content":"nk>乙</think>丙</THINKING>maybe"}`},
 				{`{"content":" <THINK>丁</THINK> 回答 "}`},
 			},
-			want: []protocol.StreamDelta{{Thought: "native"}, {Thought: "甲", LiveOnly: true}, {Thought: "乙丙", LiveOnly: true}, {Thought: "maybe 丁", LiveOnly: true}, {Text: "回答"}},
+			want: []protocol.StreamDelta{{Thought: "native", LiveOnly: true}, {Thought: "甲", LiveOnly: true}, {Thought: "乙丙", LiveOnly: true}, {Thought: "maybe 丁", LiveOnly: true}, {Text: "回答"}},
 			text: "回答", echo: "native\n甲乙丙maybe 丁",
 		},
 	} {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/openai"
 )
 
@@ -59,6 +60,33 @@ func leakServer(t *testing.T, content, reasoning string, stream bool, size int, 
 		}
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", reply("delta", map[string]any{}, finish))
 	}))
+}
+
+func TestInteractiveRawReasoningStaysLiveOnly(t *testing.T) {
+	const private = "wire-only-reasoning"
+	for _, echo := range []string{"none", "reasoning_content"} {
+		t.Run(echo, func(t *testing.T) {
+			var later bytes.Buffer
+			server := leakServer(t, "checking", private, true, 5, &later)
+			defer server.Close()
+			client, err := openai.New(openai.Config{Endpoint: server.URL, Model: "m", ReasoningEcho: echo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := openTestEngine(t)
+			h := newTestSession(t, e, "list files")
+			var streamed string
+			result, err := e.runAgentWith(t.Context(), h.ID, client, AgentOptions{Interactive: true, MaxSteps: 3, OnDelta: func(d protocol.StreamDelta) {
+				streamed += d.Thought
+			}})
+			if err != nil || result.Final != "done" || streamed != private || strings.Contains(later.String(), private) != (echo == "reasoning_content") {
+				t.Fatalf("stream or same-turn echo lost: %s %v", result.Status, err)
+			}
+			if n := countRows(t, e, `SELECT count(*) FROM session_messages WHERE session_id=? AND (reasoning_text<>'' OR instr(json,?)>0)`, h.ID, private); n != 0 {
+				t.Fatalf("raw reasoning persisted in %d rows", n)
+			}
+		})
+	}
 }
 
 // Reasoning a gateway leaks into a tool step's text reaches neither stored copy of the step, whatever the
