@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -104,8 +105,33 @@ func (s *Set) registerLSPTools() {
 		"lsp_rename":            s.lspRename,
 	}
 	for _, spec := range lspSpecs() {
-		s.add(spec, handlers[spec.Name])
+		handle := handlers[spec.Name]
+		if spec.Name == "lsp_workspace_symbols" {
+			s.add(spec, handle)
+			continue
+		}
+		s.add(spec, func(ctx context.Context, args map[string]any, emit func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+			// Refuse protected inputs before starting a server, then enforce
+			// the same guard on the actual bytes used by didOpen/didChange.
+			started := time.Now()
+			if _, _, err := s.resolve(strings.TrimSpace(stringArg(args, "path")), false); err != nil {
+				return s.lspFailure(ctx, spec.Name, err, started), nil
+			}
+			return handle(WithLSPReadGuard(ctx, s.workspace, s.protected), args, emit)
+		})
 	}
+}
+
+// WithLSPReadGuard makes the agent and direct host LSP methods synchronize only
+// regular workspace files, with the document limit applied to the guarded read.
+func WithLSPReadGuard(ctx context.Context, workspace string, protected Protected) context.Context {
+	return lsp.WithDocumentReader(ctx, func(ctx context.Context, path string) ([]byte, error) {
+		raw, _, _, large, err := ReadHostFileBounded(ctx, workspace, protected, path, lsp.MaxDocumentBytes)
+		if large {
+			return nil, lsp.ErrDocumentTooLarge
+		}
+		return raw, err
+	})
 }
 
 func (s *Set) lspHover(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -154,7 +180,7 @@ func (s *Set) lspDiagnostics(ctx context.Context, args map[string]any, _ func(pr
 	if err != nil {
 		return protocol.ToolResult{}, s.sanitizeToolError(err)
 	}
-	return protocol.ToolResult{OK: true, Content: string(raw)}, nil
+	return s.lspResult(ctx, "lsp_diagnostics", raw, nil, started), nil
 }
 
 // lspRename asks the server for the workspace edit and applies it through the file tools' guard and
@@ -231,11 +257,17 @@ func (s *Set) lspResult(ctx context.Context, tool string, raw json.RawMessage, e
 	if len(raw) == 0 {
 		raw = json.RawMessage("null")
 	}
+	if err := s.checkLSPResult(ctx, raw); err != nil {
+		return s.lspFailure(ctx, tool, err, started)
+	}
 	return protocol.ToolResult{OK: true, Content: string(raw)}
 }
 
 func (s *Set) lspFailure(ctx context.Context, tool string, err error, started time.Time) protocol.ToolResult {
 	code, hint := lspFailureReason(err)
+	if errors.Is(err, ErrProtectedPath) {
+		err = ErrProtectedPath
+	}
 	content, marshalErr := json.Marshal(map[string]any{"error": s.sanitizeErrorText(err.Error()), "code": code, "hint": hint})
 	if marshalErr != nil {
 		content = []byte(`{"error":"language server request failed"}`)
@@ -248,6 +280,8 @@ func (s *Set) lspFailure(ctx context.Context, tool string, err error, started ti
 // lspFailureReason classifies a language-server failure and names the fallback the model should use.
 func lspFailureReason(err error) (code, hint string) {
 	switch {
+	case errors.Is(err, ErrProtectedPath), errors.Is(err, ErrPathEscape):
+		return "refused", "the language server request or result names a restricted path; use another workspace file"
 	case errors.Is(err, context.Canceled):
 		return "cancelled", "the request was cancelled; nothing was changed"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -258,6 +292,92 @@ func lspFailureReason(err error) (code, hint string) {
 		return "unavailable", "no language server is available for this file; use search_text or find_files to locate the code instead"
 	}
 	return "failed", "the language server failed; use search_text or find_files instead"
+}
+
+// LSP Location, LocationLink, SymbolInformation and WorkspaceSymbol can all
+// name a different document. Reject the whole result, not just the URI: the
+// adjacent symbol name or diagnostic can itself describe protected content.
+func (s *Set) checkLSPResult(ctx context.Context, raw json.RawMessage) error {
+	var result any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	check := func(path string) error {
+		if seen[path] {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Bound filesystem work independently of the response byte limit.
+		if len(seen) >= 256 {
+			return errors.New("too many language server paths to verify; narrow the query")
+		}
+		seen[path] = true
+		if _, _, err := s.resolve(path, true); err != nil {
+			return ErrProtectedPath
+		}
+		return nil
+	}
+	var visit func(any) error
+	visit = func(value any) error {
+		switch v := value.(type) {
+		case []any:
+			for _, entry := range v {
+				if err := visit(entry); err != nil {
+					return err
+				}
+			}
+		case map[string]any:
+			for key, field := range v {
+				text, ok := field.(string)
+				if !ok {
+					if err := visit(field); err != nil {
+						return err
+					}
+					continue
+				}
+				switch key {
+				case "uri", "targetUri":
+					path, err := lsp.PathFromURI(text)
+					if err != nil {
+						return ErrProtectedPath
+					}
+					if err := check(path); err != nil {
+						return err
+					}
+				case "path":
+					if err := check(text); err != nil {
+						return err
+					}
+				case "message":
+					for _, token := range strings.Fields(text) {
+						token = strings.Trim(token, "\"'`()[],:;")
+						if strings.HasPrefix(token, "file://") {
+							path, err := lsp.PathFromURI(token)
+							if err != nil {
+								return ErrProtectedPath
+							}
+							token = path
+						}
+						// Compilers commonly suffix paths with :line:column. A
+						// basename alone can be a link to a protected file too.
+						if at := strings.IndexByte(token[len(filepath.VolumeName(token)):], ':'); at >= 0 {
+							token = token[:len(filepath.VolumeName(token))+at]
+						}
+						if strings.ContainsAny(token, `/\`) || filepath.Ext(token) != "" {
+							if err := check(token); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+	return visit(result)
 }
 
 // newToolsetLogger keeps a nil logger from turning every log line into a nil dereference.

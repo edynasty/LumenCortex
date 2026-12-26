@@ -162,13 +162,14 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		// fields it cannot represent. Inspect the target revision, never the
 		// replacement or the merged view. Save still enforces the final CAS.
 		var existing *config.Document
-		if effectiveIPCMinor(ctx) < 9 && p.ExpectedDigest != "" {
+		legacy := effectiveIPCMinor(ctx) < 9
+		if (legacy || p.ScopeKind == hostapi.ConfigScopeGlobal) && p.ExpectedDigest != "" {
 			doc, err := config.ReadDocument(targetPath)
 			if err != nil || doc.Digest != p.ExpectedDigest {
 				d.coordMu.Unlock()
 				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "cannot read the expected configuration revision"))
 			}
-			if configRequiresV19(doc.File) {
+			if legacy && configRequiresV19(doc.File) {
 				d.coordMu.Unlock()
 				return nil, markPreEffect(hostapi.NewError(hostapi.CodeVersionIncompatible, "editing this configuration requires Host API 1.9 or later"))
 			}
@@ -184,6 +185,17 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		} else if err := config.ValidateGlobalForWorkspace(parsed, attached); err != nil {
 			d.coordMu.Unlock()
 			return nil, markPreEffect(mapConfigError(err))
+		} else if existing != nil && existing.File.Storage != nil {
+			// Do not orphan a denylist in a custom root that the new
+			// configuration would make undiscoverable, even without an attachment.
+			var next string
+			if parsed.Storage != nil {
+				next = parsed.Storage.Dir
+			}
+			if err := runtime.CheckToolPolicyStorageChange(ctx, existing.File.Storage.Dir, next); err != nil {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "cannot change storage.dir: verify and migrate existing workspace tool policies first"))
+			}
 		}
 		newDigest, saveErr := saveConfig(targetPath, parsed, p.ExpectedDigest)
 		if saveErr != nil {

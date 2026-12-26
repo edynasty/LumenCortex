@@ -28,7 +28,7 @@ func (w WorkspaceEdit) FileEdits() ([]FileEdit, error) {
 		if change.TextDocument == nil {
 			continue
 		}
-		path, err := pathFromURI(change.TextDocument.URI)
+		path, err := PathFromURI(change.TextDocument.URI)
 		if err != nil {
 			return nil, err
 		}
@@ -40,7 +40,7 @@ func (w WorkspaceEdit) FileEdits() ([]FileEdit, error) {
 	}
 	sort.Strings(uris)
 	for _, uri := range uris {
-		path, err := pathFromURI(uri)
+		path, err := PathFromURI(uri)
 		if err != nil {
 			return nil, err
 		}
@@ -58,9 +58,9 @@ func (w WorkspaceEdit) FileEdits() ([]FileEdit, error) {
 	return merged, nil
 }
 
-// pathFromURI turns a file URI into a path. Any other scheme is refused: an edit for a document that
+// PathFromURI turns a file URI into a path. Any other scheme is refused: an edit for a document that
 // is not a workspace file has no path the file guard could check.
-func pathFromURI(uri string) (string, error) {
+func PathFromURI(uri string) (string, error) {
 	parsed, err := url.Parse(uri)
 	if err != nil {
 		return "", fmt.Errorf("workspace edit has an unreadable URI: %w", err)

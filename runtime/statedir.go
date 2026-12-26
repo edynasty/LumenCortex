@@ -173,7 +173,7 @@ type stateLocation struct {
 	// external is where this workspace's external state is or would be, whichever mode was chosen.
 	external string
 	// A workspace storage override may move history, never tool authority.
-	policyDir string
+	policyDir toolPolicyLocation
 	// legacy is <workspace>/.lumencortex.
 	legacy string
 	// Only an explicit workspace selection may bootstrap project-local state.
@@ -218,7 +218,6 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 	loc := stateLocation{
 		StateInfo: StateInfo{Mode: StateExternal, Path: external, Workspace: canonical},
 		external:  external,
-		policyDir: external,
 		legacy:    filepath.Join(canonical, legacyDirName),
 	}
 
@@ -229,13 +228,21 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 		}
 		// Pin an existing parent even when the state directory has not been created yet.
 		loc.Path = editing.CanonicalPath(abs)
-		loc.policyDir = loc.Path
+		loc.policyDir.dir = loc.Path
 		if sameDirectory(loc.Path, loc.legacy) {
 			loc.Mode = StateLegacy
 		}
 		return canonical, loc, loc.refuseCarried(ctx)
 	}
 
+	// Only the host's explicit RepoDir can relocate policy. Configuration
+	// selects independent histories, all sharing this workspace's denials.
+	root, err := stateRoot()
+	if err != nil {
+		return "", stateLocation{}, err
+	}
+	key := workspaceKey(canonical)
+	loc.policyDir = toolPolicyLocation{dir: stablePolicyDir(root, key), external: external}
 	storage, err := config.ReadStorage(canonical)
 	if err != nil {
 		return "", stateLocation{}, fmt.Errorf("%w: %w", ErrStorageConfig, err)
@@ -243,8 +250,10 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 	if storage.Dir != "" {
 		root := editing.CanonicalPath(storage.Dir)
 		parent := filepath.Join(root, "workspaces")
-		loc.Path = filepath.Join(parent, workspaceKey(canonical))
-		loc.policyDir = loc.Path
+		loc.Path = filepath.Join(parent, key)
+		if !sameDirectory(loc.Path, external) {
+			loc.policyDir.custom = loc.Path
+		}
 		for _, dir := range []string{parent, loc.Path} {
 			if err := checkStateEntry(dir, true); err != nil {
 				return "", stateLocation{}, err
@@ -287,8 +296,10 @@ func (l stateLocation) protected() toolset.Protected {
 	if l.Mode == StateExternal && l.Path != l.external {
 		trees = append(trees, l.Path)
 	}
-	if l.policyDir != "" && l.policyDir != l.external && l.policyDir != l.Path {
-		trees = append(trees, l.policyDir)
+	for _, dir := range []string{l.policyDir.dir, l.policyDir.custom} {
+		if dir != "" && dir != l.external && dir != l.Path {
+			trees = append(trees, dir)
+		}
 	}
 	return toolset.Protected{Trees: trees, Legacy: l.legacy}
 }

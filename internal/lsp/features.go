@@ -84,6 +84,15 @@ func (c *Client) Rename(ctx context.Context, path string, line, character int, n
 	return result, err
 }
 
+type documentReaderKey struct{}
+
+// WithDocumentReader binds the caller's file authority to just this request.
+// Managers share clients across runs and hosts; never install a run's guard on
+// the client or re-open a validated document with a less restrictive reader.
+func WithDocumentReader(ctx context.Context, read func(context.Context, string) ([]byte, error)) context.Context {
+	return context.WithValue(ctx, documentReaderKey{}, read)
+}
+
 type syncedDocument struct {
 	uri string
 }
@@ -96,7 +105,12 @@ func (c *Client) syncDocument(ctx context.Context, path string) (syncedDocument,
 	if err != nil {
 		return syncedDocument{}, err
 	}
-	raw, err := os.ReadFile(abs)
+	var raw []byte
+	if read, ok := ctx.Value(documentReaderKey{}).(func(context.Context, string) ([]byte, error)); ok {
+		raw, err = read(ctx, abs)
+	} else {
+		raw, err = os.ReadFile(abs)
+	}
 	if err != nil {
 		return syncedDocument{}, err
 	}

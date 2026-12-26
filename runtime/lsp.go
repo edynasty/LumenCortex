@@ -9,6 +9,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/lsp"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 type LSPConfig = lsp.Config
@@ -60,7 +61,7 @@ func (e *Engine) LSPStop(ctx context.Context, sessionID string) error {
 }
 
 func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +69,7 @@ func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, cha
 }
 
 func (e *Engine) LSPDefinition(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +77,7 @@ func (e *Engine) LSPDefinition(ctx context.Context, sessionID, path string, line
 }
 
 func (e *Engine) LSPReferences(ctx context.Context, sessionID, path string, line, character int, includeDeclaration bool) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +85,7 @@ func (e *Engine) LSPReferences(ctx context.Context, sessionID, path string, line
 }
 
 func (e *Engine) LSPDocumentSymbols(ctx context.Context, sessionID, path string) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +93,7 @@ func (e *Engine) LSPDocumentSymbols(ctx context.Context, sessionID, path string)
 }
 
 func (e *Engine) LSPWorkspaceSymbols(ctx context.Context, sessionID, query string) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func (e *Engine) LSPWorkspaceSymbols(ctx context.Context, sessionID, query strin
 }
 
 func (e *Engine) LSPDiagnostics(ctx context.Context, sessionID, path string) ([]LSPDiagnostic, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -110,28 +111,28 @@ func (e *Engine) LSPDiagnostics(ctx context.Context, sessionID, path string) ([]
 // LSPRename returns the workspace edit of a rename without applying it. The agent tool lsp_rename
 // applies it through the file tools' guard; a host that applies the edit itself owns the same rules.
 func (e *Engine) LSPRename(ctx context.Context, sessionID, path string, line, character int, newName string) (json.RawMessage, error) {
-	manager, err := e.lspFor(ctx, sessionID)
+	manager, ctx, err := e.lspFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	return manager.Rename(ctx, path, normalizeLSPPosition(line), normalizeLSPPosition(character), newName)
 }
 
-// lspFor returns the workspace's manager when a server can serve it. The manager starts the server of
-// the requested file's language on the first call.
-func (e *Engine) lspFor(ctx context.Context, sessionID string) (*lsp.Manager, error) {
+// lspFor binds the document reader to the same checkout as the selected
+// manager. A session may be in a worktree rather than the project root.
+func (e *Engine) lspFor(ctx context.Context, sessionID string) (*lsp.Manager, context.Context, error) {
 	workspace, err := e.lspWorkspace(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, ctx, err
 	}
 	manager, err := e.lspManagerFor(workspace)
 	if err != nil {
-		return nil, err
+		return nil, ctx, err
 	}
 	if !manager.Available() {
-		return nil, fmt.Errorf("%w: no language server is configured for a file in %s", lsp.ErrUnavailable, workspace)
+		return nil, ctx, fmt.Errorf("%w: no language server is configured for a file in %s", lsp.ErrUnavailable, workspace)
 	}
-	return manager, nil
+	return manager, toolset.WithLSPReadGuard(ctx, workspace, e.protected), nil
 }
 
 // lspManagerFor returns the manager of a workspace, creating it with the configuration in force. The

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/internal/editing"
 )
 
 // ErrProtectedPath reports that a file tool was pointed at LumenCortex's own state (ADR-0016).
@@ -37,7 +39,7 @@ type Protected struct {
 // locks, the backups, the checkpoint marker, the kept command output, and the copy a migration leaves.
 var legacyStateGlobs = []string{
 	"lumencortex.db*", "db.lock", "bind.lock", "checkpoint.lock", lockDirName, titleLockDirName, "backups", "checkpoint.pending*", "legacy-state-*",
-	"eval", "eval-workspaces", "outputs", "jobs", "logs", "mcp-catalog", "tool-policy.json", "tool-policy.migration", ".gitignore",
+	"eval", "eval-workspaces", "outputs", "jobs", "logs", "mcp-catalog", "tool-policy.json", "tool-policy.migration", "tool-permissions.json", ".gitignore",
 }
 
 // maxProtectedEntries bounds the walk that collects the files whose identity is compared. State
@@ -51,6 +53,10 @@ func (p Protected) empty() bool { return len(p.Trees) == 0 && p.Legacy == "" }
 var testHookBeforeOpen func(path string)
 
 func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
+	return s.resolveOpened(input, allowMissing, nil)
+}
+
+func (s *Set) resolveOpened(input string, allowMissing bool, opened os.FileInfo) (string, string, error) {
 	if strings.TrimSpace(input) == "" {
 		input = "."
 	}
@@ -97,7 +103,23 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.guard(real, filepath.Join(real, missing)); err != nil {
+	// Resolving a link out of state must not make the protected spelling public.
+	if check != real && !s.protected.empty() && s.protectedByName(filepath.Join(s.realWorkspace, rel)) {
+		return "", "", fmt.Errorf("%w: %s", ErrProtectedPath, input)
+	}
+	if opened != nil {
+		// Compare against the resolved target, never a fresh traversal of
+		// the original symlink spelling after its guard has passed.
+		current, err := os.Stat(real)
+		if err != nil {
+			return "", "", err
+		}
+		if !os.SameFile(opened, current) {
+			return "", "", &editing.Error{Code: editing.CodeConflict, Path: filepath.ToSlash(rel), Detail: "file identity changed after resolve"}
+		}
+		opened = current // use the current link count of the verified inode
+	}
+	if err := s.guard(real, filepath.Join(real, missing), opened); err != nil {
 		return "", "", fmt.Errorf("%w: %s", err, input)
 	}
 	return candidate, filepath.ToSlash(rel), nil
@@ -109,7 +131,7 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 // compared after, for the anchor and every directory above it in the workspace, which also catches a
 // hard link, a case or Unicode spelling the file system folds, and a path through a protected
 // directory whose contents are not listed (runs and titles).
-func (s *Set) guard(anchor, full string) error {
+func (s *Set) guard(anchor, full string, info os.FileInfo) error {
 	if s.protected.WP8 {
 		rel, err := filepath.Rel(s.realWorkspace, full)
 		if err != nil || !filepath.IsLocal(rel) || wp8Forbidden(rel) {
@@ -122,20 +144,31 @@ func (s *Set) guard(anchor, full string) error {
 	if s.protectedByName(full) {
 		return ErrProtectedPath
 	}
-	entries, err := s.protected.entries()
+	if info == nil {
+		var err error
+		info, err = os.Stat(anchor)
+		if err != nil {
+			return err
+		}
+	}
+	var alias os.FileInfo
+	if info.Mode().IsRegular() && mayHaveLinks(anchor, info) {
+		alias = info
+	}
+	entries, err := s.protected.entriesFor(alias)
 	if err != nil {
 		return err
 	}
 	for dir := anchor; ; dir = filepath.Dir(dir) {
-		info, err := os.Stat(dir)
-		if err != nil {
-			return err
-		}
 		if sameAsAny(info, entries) {
 			return ErrProtectedPath
 		}
 		if !within(s.realWorkspace, dir) || dir == s.realWorkspace || filepath.Dir(dir) == dir {
 			return nil
+		}
+		info, err = os.Stat(filepath.Dir(dir))
+		if err != nil {
+			return err
 		}
 	}
 }
@@ -211,11 +244,19 @@ const (
 
 // entries lists protected state except the contents of the lock directories.
 // Entries that vanish during the walk are skipped: they cannot be reached either.
-func (p Protected) entries() ([]os.FileInfo, error) {
+func (p Protected) entries() ([]os.FileInfo, error) { return p.entriesFor(nil) }
+
+// A normal file cannot alias a lock. Only multiply linked files need the
+// additional identity check; share one bounded budget across all lock trees.
+func (p Protected) entriesFor(alias os.FileInfo) ([]os.FileInfo, error) {
 	var out []os.FileInfo
+	remaining := maxProtectedEntries
 	walk := func(root, stateDir string) error {
 		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
+				if alias != nil && !errors.Is(err, fs.ErrNotExist) {
+					return ErrProtectedPath
+				}
 				return nil
 			}
 			if len(out) >= maxProtectedEntries {
@@ -223,9 +264,16 @@ func (p Protected) entries() ([]os.FileInfo, error) {
 			}
 			if info, err := d.Info(); err == nil {
 				out = append(out, info)
+			} else if alias != nil && !errors.Is(err, fs.ErrNotExist) {
+				return ErrProtectedPath
 			}
 			if d.IsDir() && (strings.EqualFold(d.Name(), lockDirName) || strings.EqualFold(d.Name(), titleLockDirName)) &&
 				filepath.Dir(path) == stateDir {
+				if alias != nil {
+					if err := checkLockLinks(path, alias, &remaining); err != nil {
+						return err
+					}
+				}
 				return filepath.SkipDir
 			}
 			return nil
@@ -240,6 +288,9 @@ func (p Protected) entries() ([]os.FileInfo, error) {
 	if p.Legacy != "" {
 		legacy := realOf(p.Legacy)
 		children, err := os.ReadDir(legacy)
+		if err != nil && alias != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrProtectedPath
+		}
 		if err == nil {
 			for _, child := range children {
 				if matchesLegacy(child.Name()) {
@@ -251,6 +302,40 @@ func (p Protected) entries() ([]os.FileInfo, error) {
 		}
 	}
 	return out, nil
+}
+
+// Read in chunks: WalkDir would first load and sort every lock in the directory.
+// If identity cannot be established within the budget, refuse only this alias.
+func checkLockLinks(path string, alias os.FileInfo, remaining *int) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return ErrProtectedPath
+	}
+	defer dir.Close()
+	for {
+		batch, err := dir.ReadDir(64)
+		for _, item := range batch {
+			if *remaining == 0 {
+				return ErrProtectedPath
+			}
+			*remaining--
+			info, statErr := item.Info()
+			if statErr != nil || os.SameFile(info, alias) {
+				return ErrProtectedPath
+			}
+			if info.IsDir() {
+				if err := checkLockLinks(filepath.Join(path, item.Name()), alias, remaining); err != nil {
+					return err
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return ErrProtectedPath
+		}
+	}
 }
 
 func matchesLegacy(name string) bool {
@@ -306,17 +391,18 @@ func (s *Set) openRead(path string) (*os.File, os.FileInfo, error) {
 	if testHookBeforeOpen != nil {
 		testHookBeforeOpen(path)
 	}
-	flags := os.O_RDONLY
-	if s.protected.WP8 {
-		flags |= wp8Nonblock
-	}
-	f, err := os.OpenFile(path, flags, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|wp8Nonblock, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	info, err := f.Stat()
 	if err == nil {
-		err = s.denyIfProtected(info)
+		// Check the path again as well as the descriptor: lock directories
+		// are protected by identity, not a snapshot of all their children.
+		err = s.verifyOpenedDescriptor(path, info)
+	}
+	if err == nil && !info.Mode().IsRegular() {
+		err = ErrNotRegularFile
 	}
 	if err != nil {
 		f.Close()

@@ -219,7 +219,7 @@ func validateTyped(f File) error {
 		return err
 	}
 	if f.Storage != nil {
-		if _, err := storageDir(f.Storage.Dir); err != nil {
+		if _, err := StorageDir(f.Storage.Dir); err != nil {
 			return err
 		}
 	}

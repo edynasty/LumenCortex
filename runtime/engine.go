@@ -132,7 +132,7 @@ type Engine struct {
 	admissionRevision         uint64
 	workspace                 string
 	repoDir                   string
-	policyDir                 string
+	policyDir                 toolPolicyLocation
 	state                     StateInfo
 	protected                 toolset.Protected
 	worktreeRoot              string
@@ -355,6 +355,11 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	}
 	store, err := session.OpenBound(ctx, repoDir, session.Binding{CanonicalPath: loc.Workspace, CoreVersion: GoRuntimePreviewVersion})
 	if err != nil {
+		return nil, err
+	}
+	// Never carry policy from a store that failed its workspace binding.
+	if err := loc.policyDir.carryCustom(); err != nil {
+		_ = store.Close()
 		return nil, err
 	}
 	loc.StateInfo.DBIncarnation = store.DBIncarnation()
@@ -869,12 +874,12 @@ func (e *Engine) concurrency() (config.Concurrency, error) {
 	return limits, nil
 }
 
-// executionLimits is the global file's execution limits (ADR-0019) with their defaults. A configuration
-// that does not load gives the defaults: the Start that reads the catalog reports that error.
+// A broken reload must not silently grant the daemon's entire environment to
+// queued jobs, host shells or MCP discovery when provider bindings are unknown.
 func (e *Engine) executionLimits() config.Execution {
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
-		return (*config.Execution)(nil).Limits()
+		return config.RestrictedExecution()
 	}
 	return cfg.Effective().Execution
 }

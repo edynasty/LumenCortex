@@ -44,9 +44,6 @@ func (s *Set) Open(path string, create bool) (*os.File, error) {
 	}
 	info, err := f.Stat()
 	if err == nil {
-		err = s.denyIfProtected(info)
-	}
-	if err == nil {
 		err = s.verifyOpenedDescriptor(path, info)
 	}
 	if err != nil {
@@ -69,9 +66,6 @@ func (s *Set) OpenCreateTemp(targetPath string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	info, err := f.Stat()
-	if err == nil {
-		err = s.denyIfProtected(info)
-	}
 	if err == nil {
 		err = s.verifyOpenedDescriptor(tmpPath, info)
 	}
@@ -118,18 +112,8 @@ func (s *Set) BeforeAtomicPublish(targetPath string) error {
 // os.SameFile false, and a swap to a symlink out of the workspace makes resolve refuse. Editing a
 // symlink whose target is inside the workspace stays allowed, as resolve validates its real target.
 func (s *Set) verifyOpenedDescriptor(path string, info os.FileInfo) error {
-	canonical, rel, err := s.resolve(path, true)
-	if err != nil {
-		return err
-	}
-	current, err := os.Stat(canonical)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(info, current) {
-		return &editing.Error{Code: editing.CodeConflict, Path: rel, Detail: "file identity changed after resolve"}
-	}
-	return nil
+	_, _, err := s.resolveOpened(path, false, info)
+	return err
 }
 
 // Event publishes an edit event on the runtime's bus. A toolset built without a bus discards it.

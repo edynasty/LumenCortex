@@ -95,7 +95,8 @@ func (t *Title) overlay(x *Title) {
 	}
 }
 
-func storageDir(dir string) (string, error) {
+// StorageDir resolves a global storage.dir setting, preserving the empty default.
+func StorageDir(dir string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
@@ -116,7 +117,7 @@ func (c *Config) storageSettings() (Storage, error) {
 	var out Storage
 	if g := c.global.File.Storage; g != nil {
 		out = *g
-		dir, err := storageDir(g.Dir)
+		dir, err := StorageDir(g.Dir)
 		if err != nil {
 			return Storage{}, err
 		}
@@ -134,8 +135,8 @@ func (c *Config) storageSettings() (Storage, error) {
 // ReadStorage selects a location before opening the database. Unlike Load,
 // it needs neither the provider catalog nor a scan of agents or skills. Empty
 // mode preserves automatic recognition of an existing legacy workspace DB.
-// Dir always identifies the global central root for workspace tool policy,
-// even if the selected database itself is project-local.
+// Dir always identifies the global central root, including when an old Core
+// stored a tool policy there but the selected database is project-local.
 func ReadStorage(workspace string) (Storage, error) {
 	dir, err := GlobalDir()
 	if err != nil {

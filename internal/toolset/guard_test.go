@@ -58,7 +58,7 @@ func newGuardFixture(t *testing.T) *guardFixture {
 	for _, rel := range []string{"lumencortex.db", "lumencortex.db-wal", "lumencortex.db-shm", "db.lock", "bind.lock",
 		"checkpoint.lock",
 		"checkpoint.pending", "runs/s1.lock", "backups/b.sql", "legacy-state-123/lumencortex.db", "outputs/s1.out_0.9",
-		"jobs/j/log", "logs/runtime.log", "mcp-catalog/cache.json", "tool-policy.json", "tool-policy.migration", ".gitignore"} {
+		"jobs/j/log", "logs/runtime.log", "mcp-catalog/cache.json", "tool-policy.json", "tool-policy.migration", "tool-permissions.json", ".gitignore"} {
 		f.protected[filepath.Join(f.legacy, filepath.FromSlash(rel))] = stateContent
 	}
 	for _, rel := range []string{"lumencortex.db", "db.lock", "runs/s1.lock", "backups/old.sql"} {
@@ -166,6 +166,11 @@ func (f *guardFixture) spellings(t *testing.T, target string) map[string]string 
 // already by the workspace boundary, so its absolute and relative spellings may fail for that reason.
 func TestFileToolsRefuseEveryRouteToState(t *testing.T) {
 	f := newGuardFixture(t)
+	for _, root := range []string{f.legacy, f.insideExt, f.outsideEx} {
+		path := filepath.Join(root, "titles", "s1.lock")
+		put(t, path, stateContent)
+		f.protected[path] = stateContent
+	}
 	var targets []string
 	for path := range f.protected {
 		targets = append(targets, path)
@@ -173,10 +178,6 @@ func TestFileToolsRefuseEveryRouteToState(t *testing.T) {
 	for _, target := range targets {
 		outside := !within(f.ws, target)
 		for spelling, path := range f.spellings(t, target) {
-			if spelling == "hard link" && filepath.Base(filepath.Dir(target)) == lockDirName {
-				// Lock files are not compared one by one (ADR-0016 D5); see TestManyRunLocksKeepFileToolsWorking.
-				continue
-			}
 			for tool, run := range f.mutations(path) {
 				err := run()
 				switch {

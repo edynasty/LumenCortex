@@ -38,7 +38,7 @@ func ReadHostFile(ctx context.Context, workspace string, protected Protected, pa
 	if err != nil {
 		return nil, "", err
 	}
-	// Only the guard's fields: resolve, openRead and verifyOpenedDescriptor read nothing else.
+	// Only the guard's fields: resolve and openRead read nothing else.
 	guard := &Set{workspace: root, realWorkspace: real, protected: protected}
 	file, rel, err := guard.resolve(path, false)
 	if err != nil {
@@ -54,17 +54,11 @@ func ReadHostFile(ctx context.Context, workspace string, protected Protected, pa
 	if info.Size() > editing.MaxFileBytes {
 		return nil, rel, fmt.Errorf("%w: %s is %d bytes", ErrFileTooLarge, rel, info.Size())
 	}
-	f, opened, err := guard.openRead(file)
+	f, _, err := guard.openRead(file)
 	if err != nil {
 		return nil, rel, err
 	}
 	defer f.Close()
-	if !opened.Mode().IsRegular() {
-		return nil, rel, fmt.Errorf("%w: %s", ErrNotRegularFile, rel)
-	}
-	if err := guard.verifyOpenedDescriptor(file, opened); err != nil {
-		return nil, rel, err
-	}
 	raw, err = io.ReadAll(io.LimitReader(f, editing.MaxFileBytes+1))
 	if err != nil {
 		return nil, rel, err
@@ -144,12 +138,6 @@ func ReadHostFileBounded(ctx context.Context, workspace string, protected Protec
 		return nil, rel, 0, false, err
 	}
 	defer f.Close()
-	if !opened.Mode().IsRegular() {
-		return nil, rel, 0, false, fmt.Errorf("%w: %s", ErrNotRegularFile, rel)
-	}
-	if err := guard.verifyOpenedDescriptor(file, opened); err != nil {
-		return nil, rel, 0, false, err
-	}
 	if opened.Size() > int64(maxBytes) {
 		return nil, rel, opened.Size(), true, nil
 	}
