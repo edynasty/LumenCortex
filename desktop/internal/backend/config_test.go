@@ -336,7 +336,7 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 	// Use an {env:...} header so Core does not redact it to "[redacted]": Core's
 	// restoreRedactedHeaders looks up "[redacted]" markers by provider ID in the pre-save revision,
 	// so a literal header value cannot be preserved across a provider rename over Host API v1.7.
-	const file = `{"model": "old/m", "providers": {"old": {"name": "Old",
+	const file = `{"model": "old/n", "providers": {"old": {"name": "Old",
   "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "{env:LCX_ORG}"}, "timeoutSeconds": 30, "promptCache": "off"},
   "models": {"m": {"toolCalling": false, "reasoning": {"format": "deepseek"}, "promptCache": "5m"}, "n": {}}}}}`
 	move := func(m map[string]any, from, to string) {
@@ -357,7 +357,7 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 			},
 			want: func(providers, root map[string]any) {
 				move(providers, "old", "new")
-				root["model"] = "new/m"
+				root["model"] = "new/n"
 			},
 		},
 		"model": {
@@ -371,7 +371,7 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 			},
 			want: func(providers, root map[string]any) {
 				move(providers["old"].(map[string]any)["models"].(map[string]any), "m", "m2")
-				root["model"] = "old/m2"
+				root["model"] = "old/n"
 			},
 		},
 	}
@@ -389,6 +389,13 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.edit(&doc.Catalog)
+			// A rename must move toolCalling:false, even while preflighting
+			// the new primary. Refusal leaves the original revision usable.
+			if _, err := r.SaveProviderCatalogScope("global", doc); !isHostCode(err, hostapi.CodeInvalidArgument) || readFile(t, configPath) != file {
+				t.Fatalf("non-tool primary was not refused atomically: %v", err)
+			}
+			provider, _, _ := strings.Cut(doc.Catalog.Model, "/")
+			doc.Catalog.Model = provider + "/n"
 			if _, err := r.SaveProviderCatalogScope("global", doc); err != nil {
 				t.Fatal(err)
 			}
