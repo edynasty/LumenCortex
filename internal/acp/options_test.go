@@ -136,6 +136,40 @@ func TestSelectionTierFollowsProtocolAndExplicitModelOnly(t *testing.T) {
 	}
 }
 
+func TestSelectionRestoreRevalidatesOverridesAndPin(t *testing.T) {
+	eff := pickerFixture()
+	prev, err := newSelection(eff, "workspace", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{{"model", "p/z"}, {"service_tier", "flex"}, {"thought_level", "high"}} {
+		if err := prev.set(change[0], change[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eff.Catalog[2].Package = config.PackageAnthropicMessages
+	eff.Catalog[2].Efforts = []config.Effort{config.EffortLow}
+	eff.Catalog[2].ServiceTier = "priority"
+	eff.EffortDefault = config.EffortLow
+	fresh, err := newSelection(eff, "full", "p/b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.restore(prev)
+	if !fresh.manual || fresh.model != "p/z" || fresh.tierOverride != "" || fresh.override != "" || fresh.tier != "priority" || fresh.effort != "low" || fresh.mode != "workspace" {
+		t.Fatalf("stale override or lost manual route: %+v", fresh)
+	}
+	eff.Catalog[2].ToolCalling = false
+	fallback, err := newSelection(eff, "full", "p/b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback.restore(fresh)
+	if fallback.model != "p/b" || fallback.manual || fallback.mode != "workspace" {
+		t.Fatalf("unavailable manual route pinned an unrelated model: %+v", fallback)
+	}
+}
+
 func TestSelectionProbeAndStalePin(t *testing.T) {
 	if _, err := newSelection(config.Effective{}, "bad-mode", "", ""); err == nil {
 		t.Fatal("accepted invalid default permission mode")

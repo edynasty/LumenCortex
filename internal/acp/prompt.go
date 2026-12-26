@@ -97,6 +97,11 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	if problem != nil {
 		return response, problem
 	}
+	if c.mode == config.PolicyFull && lcx.ConfiguredDebugGrant(eff, true).Enabled && config.Enabled(b.debug, eff.Features.DAP != "on-demand") {
+		if err := e.PrepareDebug(ctx, eff); err != nil {
+			return response, failed("Cannot prepare debugger")
+		}
+	}
 	if !review && len(b.servers) != 0 {
 		approved := s.approvedServers(ctx, b, e)
 		if ctx.Err() != nil {
@@ -133,6 +138,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 			return response, failed("Cannot create session")
 		}
 		b.draft = nil
+		s.watchLeaseHints(e, b)
 		input = promptInput{} // NewSession already committed the first user row.
 	}
 	if err := b.applyDebug(ctx, e, eff); err != nil {

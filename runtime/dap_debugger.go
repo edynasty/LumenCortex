@@ -32,6 +32,7 @@ type DebugOptions struct {
 	// Only ConfiguredDebug supplies a snapshot; a direct host catalog uses
 	// the global execution settings in force when the engine opens.
 	execution *config.Execution
+	deferred  bool
 }
 
 // DebugGrant is host authority for one Session. It is never accepted from tool
@@ -53,26 +54,50 @@ func (e *Engine) initDebug(opts *DebugOptions) error {
 	if opts == nil {
 		return nil
 	}
+	if opts.deferred {
+		e.dapManager = debugger.NewDeferred()
+	} else {
+		m, err := debugger.New(e.debugOptions(opts))
+		if err != nil {
+			return err
+		}
+		e.dapManager = m
+	}
+	e.dapGrants = make(map[string]debugAuthority)
+	e.dapContext, e.dapCancel = context.WithCancel(context.Background())
+	return nil
+}
+
+func (e *Engine) debugOptions(opts *DebugOptions) debugger.Options {
 	var execution config.Execution
 	if opts.execution != nil {
 		execution = *opts.execution
 	} else {
 		execution = e.executionLimits()
 	}
-	m, err := debugger.New(debugger.Options{
+	return debugger.Options{
 		Adapters: opts.Adapters, Sandbox: opts.Sandbox, MaxSessions: opts.MaxSessions,
 		Lifetime: time.Duration(opts.LifetimeSeconds) * time.Second, MCP: e.mcpRegistry,
 		Discover: opts.Discover, Execution: execution,
 		OnEvent: func(id, event string, data map[string]any) { e.events.publish(event, id, data) },
-	})
-	if err != nil {
-		return err
 	}
-	e.dapManager = m
-	e.dapGrants = make(map[string]debugAuthority)
-	e.dapContext, e.dapCancel = context.WithCancel(context.Background())
-	return nil
 }
+
+// DeferredDebug opts into a dormant workspace manager. Unlike nil, it allows
+// a long-lived ACP connection to enable DAP later, without reopening the store.
+func DeferredDebug() *DebugOptions { return &DebugOptions{deferred: true} }
+
+// PrepareDebug freezes the catalog at the first trusted use, not at workspace
+// open. The session's authorization is still reconciled independently per turn.
+func (e *Engine) PrepareDebug(ctx context.Context, eff config.Effective) error {
+	if e.dapManager == nil || !debugModeAllowed(&eff, true) {
+		return ErrDebugDisabled
+	}
+	return e.dapManager.Prepare(ctx, func() debugger.Options {
+		return e.debugOptions(ConfiguredDebug(eff))
+	})
+}
+
 func (e *Engine) closeDebug() error {
 	if e.dapCancel != nil {
 		e.dapCancel()

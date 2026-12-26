@@ -48,11 +48,9 @@ func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.engine == nil {
-		cfg, err := config.Load(w.cwd)
-		if err != nil {
-			return nil, configurationError
-		}
-		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true, Debug: lcx.ConfiguredDebug(cfg.Effective())})
+		// Keep a stable, inert manager even if DAP is off today. Only a trusted
+		// prompt or /debug can initialize its catalog, never a list or rebind.
+		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true, Debug: lcx.DeferredDebug()})
 		if err != nil {
 			return nil, failed("Cannot open workspace; check LumenCortex configuration and state access")
 		}
@@ -80,6 +78,7 @@ func (s *server) workspace(path string) (*workspace, *rpcError) {
 func (s *server) close() error {
 	for _, b := range s.sessions {
 		b.stop(true)
+		b.detach()
 	}
 	var errs []error
 	for _, w := range s.workspaces {
@@ -93,22 +92,24 @@ func (s *server) close() error {
 }
 
 type binding struct {
-	id           string
-	ws           *workspace
-	selection    selection
-	commands     []slashCommand
-	agentID      string
-	execAlways   bool
-	debug        *bool
-	debugGranted bool
-	servers      []mcp.Config
-	approved     map[string]bool     // only for this immutable set of client server definitions
-	draft        *lcx.SessionOptions // owned by the active prompt until its first commit
-	meter        usageMeter
-	mu           sync.Mutex
-	active       *turn
-	detached     bool
-	lastTitle    string // owned by the active turn, otherwise protected by mu
+	id             string
+	ws             *workspace
+	selection      selection
+	commands       []slashCommand
+	agentID        string
+	trusted        bool
+	execAlways     bool
+	debug          *bool
+	debugGranted   bool
+	servers        []mcp.Config
+	approved       map[string]bool     // only for this immutable set of client server definitions
+	draft          *lcx.SessionOptions // owned by the active prompt until its first commit
+	meter          usageMeter
+	mu             sync.Mutex
+	active         *turn
+	detached       bool
+	lastTitle      string // owned by the active turn, otherwise protected by mu
+	stopLeaseHints func() // released only after the active turn has joined
 }
 
 type turn struct {
@@ -133,6 +134,10 @@ func (b *binding) detach() {
 	b.mu.Lock()
 	b.detached = true
 	b.mu.Unlock()
+	if b.stopLeaseHints != nil {
+		b.stopLeaseHints()
+		b.stopLeaseHints = nil
+	}
 }
 
 func (b *binding) busy() bool {
@@ -243,9 +248,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			return invalid(err.Error())
 		}
 		if key == "mode" && value != "full" {
-			if b.debug != nil && *b.debug {
-				b.debug = nil
-			}
+			b.clearDebugRequest()
 			if err := b.revokeDebug(ctx); err != nil {
 				return failed("Cannot release debugger")
 			}
@@ -296,6 +299,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 	var pinned config.ModelRef
 	var agentID string
 	var e *lcx.Engine
+	var prev *binding
 	if f.Method == "session/new" {
 		b.draft = &lcx.SessionOptions{}
 		b.id, err = b.draft.ReserveID()
@@ -306,14 +310,18 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		if b.id == "" || len(b.id) > 128 {
 			return invalid("Invalid sessionId")
 		}
-		if existing := s.sessions[b.id]; existing != nil {
-			if existing.ws != w {
+		prev = s.sessions[b.id]
+		if prev != nil {
+			if prev.ws != w {
 				return notFound
 			}
-			if existing.busy() {
+			if prev.busy() {
 				return busy
 			}
+			b.draft = prev.draft
 		}
+	}
+	if b.draft == nil {
 		e, problem = w.open(ctx, s.factory)
 		if problem != nil {
 			return problem
@@ -332,30 +340,45 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		if err != nil {
 			return failed("Cannot read session usage")
 		}
-		b.meter.resume(info.Usage, s.sessions[b.id])
+		b.meter.resume(info.Usage, prev)
 	}
 	b.selection, err = newSelection(effective, cmp.Or(os.Getenv("LCX_ACP_DEFAULT_MODE"), "full"), pinned, agentID)
 	if err != nil {
 		return failed("Invalid LCX_ACP_DEFAULT_MODE; expected full, workspace or read-only")
 	}
-	if f.Method == "session/load" {
+	b.trusted = effective.Trusted
+	if prev != nil {
+		// Transfer choices, never the previous catalog or execution and MCP
+		// approvals. A server name is not proof of an unchanged definition.
+		b.selection.restore(prev.selection)
+		b.debug, b.debugGranted = prev.debug, prev.debugGranted
+		if !lcx.ConfiguredDebugGrant(effective, true).Enabled {
+			b.clearDebugRequest()
+		}
+	}
+	if f.Method == "session/load" && e != nil {
 		if err := replay(ctx, e, b.id, w.cwd, func(u map[string]any) { s.update(b.id, u) }); err != nil {
 			return failed("Cannot replay session")
 		}
 	}
-	if prev := s.sessions[b.id]; prev != nil {
-		if err := prev.revokeDebug(ctx); err != nil {
-			return failed("Cannot release debugger")
+	if prev != nil {
+		if b.debugGranted {
+			if err := b.applyDebug(ctx, e, effective); err != nil {
+				return failed("Cannot refresh debugger")
+			}
 		}
 		prev.detach()
 	}
 	b.agentID = agentID
 	s.sessions[b.id] = b
 	result := b.selection.describe()
-	if b.draft != nil {
+	if f.Method == "session/new" {
 		result["sessionId"] = b.id
 	}
 	s.reply(f.ID, result, nil)
 	s.setCommands(ctx, b, availableCommands(ctx, effective))
+	if e != nil {
+		s.watchLeaseHints(e, b)
+	}
 	return nil
 }

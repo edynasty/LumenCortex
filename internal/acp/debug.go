@@ -7,7 +7,15 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// A downgrade or rebind retires binding-owned grants and running adapters.
+// A veto survives configuration changes. A permission cannot be resurrected
+// after a trust downgrade, a mode downgrade or an explicit feature disable.
+func (b *binding) clearDebugRequest() {
+	if b.debug != nil && *b.debug {
+		b.debug = nil
+	}
+}
+
+// A downgrade or close retires binding-owned grants and running adapters.
 func (b *binding) revokeDebug(ctx context.Context) error {
 	if !b.debugGranted {
 		return nil

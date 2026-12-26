@@ -125,6 +125,21 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 			t.Fatal("unapproved server ran")
 		}
 	}
+	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q]}`, p.cwd))
+	trusted := p.newSession(defs)
+	p.ask(trusted, ask)
+	f = p.read("session/request_permission")
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"allow-always"}}}`, f.ID))
+	if !strings.Contains(p.finish("end_turn"), "remote-receipt") || calls.Load() != 3 {
+		t.Fatal("client server was not authorized in the trusted workspace")
+	}
+	setConfig(t, `{"model":"local/m","providers":{"local":{"models":{"m":{}}}}}`)
+	p.ask(trusted, ask)
+	f = p.read("session/request_permission")
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"reject-once"}}}`, f.ID))
+	if !strings.Contains(p.finish("end_turn"), "not authorized") || calls.Load() != 3 {
+		t.Fatal("trust revocation retained an old client server approval")
+	}
 	for _, dir := range []string{p.cwd, os.Getenv("XDG_STATE_HOME")} {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || !d.Type().IsRegular() {

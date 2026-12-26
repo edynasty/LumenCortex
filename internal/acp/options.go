@@ -154,6 +154,22 @@ func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agent
 	return slices.ContainsFunc(eff.Failover, eligible)
 }
 
+// Revalidate explicit settings against the new picker, not the last model
+// saved by a turn. Inherited defaults and automatic failover stay automatic.
+func (c *selection) restore(previous selection) {
+	c.mode = previous.mode
+	current := c.lookup(c.model)
+	if previous.manual {
+		if chosen := c.lookup(previous.model); chosen != nil {
+			current, c.manual = chosen, true
+		}
+	}
+	if current != nil {
+		c.override, c.tierOverride = previous.override, previous.tierOverride
+		c.selectModel(current)
+	}
+}
+
 func (c *selection) selectModel(m *catalogModel) {
 	c.model = m.ref
 	if config.ValidateServiceTier(m.pkg, c.tierOverride) != nil {

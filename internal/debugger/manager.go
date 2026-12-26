@@ -172,9 +172,58 @@ type Manager struct {
 	sessions map[string]*session
 	history  []finishedSession
 	closed   bool
+	prepare  chan struct{} // only for a deferred catalog; never replaced
+}
+
+// NewDeferred does not probe the host, run commands or register adapters.
+func NewDeferred() *Manager {
+	return &Manager{prepare: make(chan struct{}, 1)}
+}
+
+// Prepare publishes one complete catalog. Preparation is cancellable and can
+// be retried after failure; readers continue to see no adapters until success.
+func (m *Manager) Prepare(ctx context.Context, options func() Options) error {
+	if m.prepare == nil {
+		return ErrDenied // never replace an explicit host catalog
+	}
+	select {
+	case m.prepare <- struct{}{}:
+		defer func() { <-m.prepare }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	m.mu.Lock()
+	ready, closed := m.adapters != nil, m.closed
+	m.mu.Unlock()
+	if closed {
+		return ErrDenied
+	}
+	if ready || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	next, err := newManager(ctx, options())
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrDenied
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Start checks the adapter map under mu before it can own a session or
+	// read launch settings. Neither the catalog nor options change afterward.
+	m.opts, m.adapters, m.presets, m.sessions = next.opts, next.adapters, next.presets, next.sessions
+	return nil
 }
 
 func New(opts Options) (*Manager, error) {
+	return newManager(context.Background(), opts)
+}
+
+func newManager(ctx context.Context, opts Options) (*Manager, error) {
 	if opts.MaxSessions == 0 {
 		opts.MaxSessions = 4
 	}
@@ -202,7 +251,7 @@ func New(opts Options) (*Manager, error) {
 		m.adapters[prepared.ID] = prepared
 	}
 	if opts.Discover {
-		m.discover(context.Background())
+		m.discover(ctx)
 	}
 	return m, nil
 }
@@ -284,11 +333,10 @@ func confined(root, path string) (string, error) {
 	return resolved, nil
 }
 
-// Unlike discovery, the sandbox never inherits the host environment. The
+// Share discovery's search path, not the rest of the host environment. The
 // workspace and private temp directory take precedence over global settings.
 func (m *Manager) adapterEnv(root, dir string) []string {
-	env := m.opts.Execution.ChildEnv([]string{"PATH=/usr/bin:/bin"})
-	return append(env, "HOME="+root, "TMPDIR="+filepath.Join(dir, "tmp"))
+	return m.opts.Execution.SandboxEnv(map[string]string{"HOME": root, "TMPDIR": filepath.Join(dir, "tmp")})
 }
 
 func (m *Manager) Start(ctx context.Context, opts StartOptions) (Snapshot, error) {

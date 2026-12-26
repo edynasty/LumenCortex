@@ -90,6 +90,16 @@ func (s *server) commandConfig(ctx context.Context, b *binding) (*config.Config,
 		return nil, config.Effective{}
 	}
 	eff := cfg.Effective()
+	if b.trusted && !eff.Trusted {
+		b.approved, b.execAlways = nil, false
+	}
+	b.trusted = eff.Trusted
+	if !lcx.ConfiguredDebugGrant(eff, true).Enabled {
+		b.clearDebugRequest()
+		if err := b.revokeDebug(ctx); err != nil {
+			return nil, config.Effective{}
+		}
+	}
 	s.setCommands(ctx, b, availableCommands(ctx, eff))
 	return cfg, eff
 }
@@ -238,6 +248,11 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 	e, problem := b.ws.open(ctx, s.factory)
 	if problem != nil {
 		return problem
+	}
+	if arg != "off" {
+		if err := e.PrepareDebug(ctx, eff); err != nil {
+			return failed("Cannot prepare debugger")
+		}
 	}
 	adapters := e.DebugAdapters()
 	auto := eff.Features.DAP == "auto"

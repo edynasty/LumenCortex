@@ -52,6 +52,14 @@ func TestAutoDebugCommandControlsGatewayAcrossTurns(t *testing.T) {
 		if got := commandTurn(p, id, tc[0]); !strings.Contains(got, tc[1]) {
 			t.Fatalf("%s: want %q, got %s", tc[0], tc[1], got)
 		}
+		if tc[1] == "debugger activated" {
+			for _, method := range []string{"session/load", "session/resume"} {
+				p.rebind(method, id)
+				if got := commandTurn(p, id, "/debug status"); !strings.Contains(got, "Debug: on (auto)") {
+					t.Fatalf("%s retired the active describe grant: %s", method, got)
+				}
+			}
+		}
 	}
 	draft := p.newSession(`[]`)
 	if got := commandTurn(p, draft, "/debug off"); !strings.Contains(got, "Debug: off") {

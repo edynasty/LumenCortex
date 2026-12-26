@@ -41,12 +41,12 @@ var lldbCandidates = []string{"lldb-dap", "lldb-dap-21", "lldb-dap-20", "lldb-da
 
 // FindLLDB resolves lldb-dap on this host: xcrun on macOS, PATH elsewhere.
 func FindLLDB() (string, error) {
-	return DefaultProber(config.Execution{}).findLLDB()
+	return DefaultProber(config.Execution{}).findLLDB(context.Background())
 }
 
-func (p PresetProber) findLLDB() (string, error) {
+func (p PresetProber) findLLDB(ctx context.Context) (string, error) {
 	if p.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 		out, err := p.Run(ctx, "xcrun", "--find", "lldb-dap")
 		if err == nil {
@@ -64,8 +64,8 @@ func (p PresetProber) findLLDB() (string, error) {
 }
 
 // output returns the whole bounded probe output.
-func (p PresetProber) output(name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+func (p PresetProber) output(ctx context.Context, name string, args ...string) string {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	out, err := p.Run(ctx, name, args...)
 	if err != nil {
@@ -74,8 +74,8 @@ func (p PresetProber) output(name string, args ...string) string {
 	return clip(string(out), 2048)
 }
 
-func (p PresetProber) version(name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+func (p PresetProber) version(ctx context.Context, name string, args ...string) string {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	out, err := p.Run(ctx, name, args...)
 	if err != nil {
@@ -98,10 +98,10 @@ func ProbePresets(ctx context.Context, prober PresetProber) []Adapter {
 		return nil
 	}
 	out := []Adapter{
-		probeLLDB(prober),
-		probeDelve(prober),
-		probeDebugpy(prober),
-		probeJSDebug(prober),
+		probeLLDB(ctx, prober),
+		probeDelve(ctx, prober),
+		probeDebugpy(ctx, prober),
+		probeJSDebug(ctx, prober),
 	}
 	for i := range out {
 		out[i].Preset = true
@@ -109,16 +109,16 @@ func ProbePresets(ctx context.Context, prober PresetProber) []Adapter {
 	return out
 }
 
-func probeLLDB(p PresetProber) Adapter {
+func probeLLDB(ctx context.Context, p PresetProber) Adapter {
 	adapter := Adapter{ID: "lldb", Language: "c", Preset: true, Launch: map[string]any{}}
-	path, err := p.findLLDB()
+	path, err := p.findLLDB(ctx)
 	if err != nil {
 		adapter.Reason = err.Error()
 		return adapter
 	}
 	adapter.Command = path
 	adapter.Available = true
-	adapter.Version = p.version(path, "--version")
+	adapter.Version = p.version(ctx, path, "--version")
 	if p.GOOS == "darwin" {
 		adapter.Launch["disableASLR"] = false
 		if root := xcodeRoot(path); root != "" {
@@ -139,7 +139,7 @@ func xcodeRoot(path string) string {
 	return ""
 }
 
-func probeDelve(p PresetProber) Adapter {
+func probeDelve(ctx context.Context, p PresetProber) Adapter {
 	adapter := Adapter{ID: "delve", Language: "go", Preset: true, Transport: "unix", Loopback: true, Launch: map[string]any{"mode": "exec"}, Args: []string{"dap", "--listen=unix:{socket}"}}
 	if p.GOOS == "darwin" {
 		if _, err := os.Stat("/Library/Developer/CommandLineTools/Library/PrivateFrameworks/LLDB.framework"); err == nil {
@@ -155,7 +155,7 @@ func probeDelve(p PresetProber) Adapter {
 	}
 	adapter.Command = path
 	adapter.Available = true
-	adapter.Version = delveVersion(p.output(path, "version"))
+	adapter.Version = delveVersion(p.output(ctx, path, "version"))
 	return adapter
 }
 
@@ -170,14 +170,14 @@ func delveVersion(text string) string {
 	return clip(strings.TrimSpace(text), 100)
 }
 
-func probeDebugpy(p PresetProber) Adapter {
+func probeDebugpy(ctx context.Context, p PresetProber) Adapter {
 	adapter := Adapter{ID: "debugpy", Language: "python", Preset: true, Loopback: true, Launch: map[string]any{"justMyCode": true}}
 	python, err := p.LookPath("python3")
 	if err != nil {
 		adapter.Reason = "python3 not found on PATH"
 		return adapter
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := p.Run(ctx, python, "-c", "import debugpy, debugpy.adapter, os; print(debugpy.__version__); print(debugpy.adapter.__file__)")
 	if err != nil {
@@ -204,7 +204,7 @@ func probeDebugpy(p PresetProber) Adapter {
 	return adapter
 }
 
-func probeJSDebug(p PresetProber) Adapter {
+func probeJSDebug(ctx context.Context, p PresetProber) Adapter {
 	adapter := Adapter{ID: "js-debug", Language: "javascript", Preset: true, Transport: "unix", Loopback: true, Launch: map[string]any{"type": "pwa-node", "request": "launch", "sourceMaps": false, "outputCapture": "std"}}
 	node, err := p.LookPath("node")
 	if err != nil {
@@ -217,7 +217,7 @@ func probeJSDebug(p PresetProber) Adapter {
 		adapter.Command = node
 		adapter.Args = []string{path, "{socket}"}
 		adapter.Available = true
-		adapter.Version = p.version(node, "--version")
+		adapter.Version = p.version(ctx, node, "--version")
 		adapter.ReadPaths = []string{filepath.Dir(filepath.Dir(node)), filepath.Dir(filepath.Dir(path))}
 		return adapter
 	}

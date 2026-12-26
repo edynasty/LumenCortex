@@ -39,19 +39,37 @@ func TestDebugExecutionDiscoveryAndSandboxEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX probe fixture")
 	}
-	bin := t.TempDir()
-	t.Setenv("PATH", t.TempDir())
+	bin, inherited := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", ".::relative:"+inherited)
 	t.Setenv("LCX_HOST_ONLY", "not-for-adapters")
+	t.Setenv("LCX_ROUTE", "provider-marker")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(`{"providers":{"p":{"settings":{"apiKey":"{env:LCX_ROUTE}"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/bin/sh
-[ "$1" = version ] && [ "${PATH%%:*}" = "$PROBE_BIN" ] || exit 1
+[ "$1" = version ] && [ "$PATH" = "$PROBE_PATH" ] && [ -z "${LCX_ROUTE+x}" ] || exit 1
 echo "Version: $PROBE_VERSION"
 `
 	if err := os.WriteFile(filepath.Join(bin, "dlv"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	execution := config.Execution{PathPrepend: []string{bin}, Env: map[string]string{
-		"PROBE_BIN": bin, "PROBE_VERSION": "1.27.3", "TMPDIR": "/host/tmp",
-	}}
+	execution := cfg.Effective().Execution
+	execution.PathPrepend = []string{bin}
+	execution.Env = map[string]string{
+		"PROBE_PATH": bin + ":" + inherited, "PROBE_VERSION": "1.27.3", "TMPDIR": "/host/tmp",
+	}
 	m, err := New(Options{Discover: true, Execution: execution})
 	if err != nil {
 		t.Fatal(err)
@@ -60,11 +78,14 @@ echo "Version: $PROBE_VERSION"
 	if got := presetsByID(m.Adapters())["delve"]; !got.Available || got.Version != "1.27.3" {
 		t.Fatalf("discovery did not use configured PATH and env: %+v", got)
 	}
-	cmd := exec.Command("/bin/sh", "-c", `printf '%s\n' "$PATH" "$PROBE_VERSION" "$HOME" "$TMPDIR" "${LCX_HOST_ONLY-unset}"`)
-	cmd.Env = m.adapterEnv("/workspace", "/private")
-	out, err := cmd.Output()
-	if err != nil || string(out) != bin+":/usr/bin:/bin\n1.27.3\n/workspace\n/private/tmp\nunset\n" {
-		t.Fatalf("unexpected adapter environment: %q err=%v", out, err)
+	for path, want := range map[string]string{".::relative:" + inherited: inherited, ".::relative": "/usr/bin:/bin"} {
+		t.Setenv("PATH", path)
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s\n' "$PATH" "$PROBE_VERSION" "$HOME" "$TMPDIR" "${LCX_HOST_ONLY-unset}" "${LCX_ROUTE-unset}"`)
+		cmd.Env = m.adapterEnv("/workspace", "/private")
+		out, err := cmd.Output()
+		if err != nil || string(out) != bin+":"+want+"\n1.27.3\n/workspace\n/private/tmp\nunset\nunset\n" {
+			t.Fatalf("unexpected adapter environment: %q err=%v", out, err)
+		}
 	}
 }
 
