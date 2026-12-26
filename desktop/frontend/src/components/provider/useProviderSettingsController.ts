@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { coreErrorKey } from "../../lib/core-errors";
 import type {
+  AgentEntry,
   ProviderCatalog,
   ProviderCatalogDocument,
   ProviderCatalogScope,
@@ -31,6 +32,43 @@ import {
 
 const NO_EFFORTS: ReasoningEffortChoices = { levels: [], accepted: {} };
 const EMPTY_CATALOG: ProviderCatalog = { providers: {} };
+
+/** ModelInfo has no wire protocol on the bridge. Retain only protocol and role hints for
+ * the agent form; the daemon's FirstModel is authoritative for a saved route. */
+export function useAgentTierRouting(workspace: string, trusted: boolean, agents: AgentEntry[], onError: (message: string) => void) {
+  const [routing, setRouting] = useState<{
+    packages: Map<string, ProviderPackage>;
+    roleProviders: Map<string, string>;
+  }>();
+  useEffect(() => {
+    let cancelled = false;
+    setRouting(undefined);
+    async function load() {
+      const [global, project] = await Promise.all([
+        bridge.providerCatalogScope("global"),
+        workspace && trusted ? bridge.providerCatalogScope("workspace") : undefined,
+      ]);
+      if (cancelled) return;
+      const packages = new Map<string, ProviderPackage>();
+      const roleProviders = new Map<string, string>();
+      for (const doc of [global, project]) {
+        if (!doc) continue;
+        for (const [id, provider] of Object.entries(doc.catalog.providers)) {
+          if (provider.package) packages.set(id, displayPackage(provider.package));
+        }
+        for (const [role, chain] of Object.entries(doc.catalog.roles ?? {})) {
+          const first = Array.isArray(chain) ? chain[0] : chain;
+          if (first) roleProviders.set(`@${role}`, first.split("/", 1)[0]);
+        }
+      }
+      setRouting({ packages, roleProviders });
+    }
+    load().catch((error) => { if (!cancelled) onError(String(error)); });
+    return () => { cancelled = true; };
+    // A fresh catalog may reflect a project-only change without a new global digest.
+  }, [workspace, trusted, agents, onError]);
+  return routing;
+}
 
 const scopeStorageKey = (workspace: string) => `lcx-provider-scope:${workspace || "__global__"}`;
 
@@ -204,7 +242,7 @@ export function useProviderSettingsController({
   const [reasoningFormats, setReasoningFormats] = useState<string[]>([]);
   const [reasoningEfforts, setReasoningEfforts] = useState<ReasoningEffortChoices>(NO_EFFORTS);
   const [advancedOpen, setAdvancedOpen] = useState(restored.advanced);
-  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deletion, setDeletion] = useState<{ target: DeleteTarget; revision: string } | null>(null);
 
   const catalog = loaded?.file.catalog ?? EMPTY_CATALOG;
   const providers = useMemo(
@@ -260,9 +298,10 @@ export function useProviderSettingsController({
     const entry = editingProvider && editingProvider !== "new" ? catalog.providers[editingProvider] : undefined;
     return entry && editingProvider ? providerToDraft(editingProvider, entry, globalPackages?.get(editingProvider)) : emptyProvider;
   }, [catalog, editingProvider, globalPackages]);
+  const revision = JSON.stringify([loaded?.file.path, loaded?.file.digest]);
   const shownProvider = providerTarget(scope, editingProvider);
   const provider = useDraft({
-    project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready,
+    project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready, revision,
   });
 
   // A draft can outlive the global protocol it was displayed with. Keep
@@ -285,7 +324,7 @@ export function useProviderSettingsController({
   }, [catalog, editingModel]);
   const shownModel = modelTarget(scope, editingModel);
   const model = useDraft({
-    project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready,
+    project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready, revision,
   });
 
   const path = loaded?.scope === scope ? loaded.file.path : "";
@@ -442,7 +481,7 @@ export function useProviderSettingsController({
       setEditingProvider("new");
       setEditingModel(null);
       opened("provider");
-      if (preset) draftStore.set(workspace, "provider", { target, value: presetDraft(preset) });
+      if (preset) draftStore.set(workspace, "provider", { target, value: presetDraft(preset), revision });
     });
   }
 
@@ -456,6 +495,7 @@ export function useProviderSettingsController({
   }
 
   function providerProblemOf(draft: ProviderDraft): string | undefined {
+    if (provider.stale) return t.advancedStale;
     const id = draft.id.trim();
     if (!id || id.includes("/")) return t.invalidProviderId;
     // A literal key pasted into the env-name field is refused here (Core's schema would
@@ -547,6 +587,7 @@ export function useProviderSettingsController({
   }
 
   function modelProblemOf(draft: ModelDraft): string | undefined {
+    if (model.stale) return t.advancedStale;
     if (!editingModel) return undefined;
     const modelId = draft.id.trim();
     if (!modelId || modelId.includes("/")) return t.invalidModelId;
@@ -685,8 +726,8 @@ export function useProviderSettingsController({
       setInvalid(null);
       advanced.discard();
     },
-    deleteTarget,
-    setDeleteTarget,
+    deleteTarget: deletion?.revision === revision ? deletion.target : null,
+    setDeleteTarget: (target) => setDeletion(target ? { target, revision } : null),
     providerAction,
     providerNotice,
     pending,

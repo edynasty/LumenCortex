@@ -38,6 +38,7 @@ const agentCatalog: AgentCatalog = {
 };
 const agents: AgentCatalogController = {
   agents: [],
+  globalDigest: agentCatalog.globalDigest,
   limits: agentCatalog.limits,
   loading: false,
   save: async () => agentCatalog,

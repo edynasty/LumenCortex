@@ -209,6 +209,9 @@ type Execution struct {
 	// Append only to the child environment, never the host's process environment.
 	PathPrepend []string          `json:"pathPrepend,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	// Immutable names only, populated from trusted provider bindings at merge.
+	providerEnv map[string]bool
+	restricted  bool
 	// ShellTimeoutSeconds is the timeout of a foreground shell call that names none. Absent: the
 	// default, 120 s. It is clamped to ShellMaxTimeoutSeconds.
 	ShellTimeoutSeconds int `json:"shellTimeoutSeconds,omitempty"`
@@ -350,6 +353,7 @@ func (e *Execution) Limits() Execution {
 		return out
 	}
 	out.PathPrepend, out.Env = slices.Clone(e.PathPrepend), maps.Clone(e.Env)
+	out.providerEnv, out.restricted = e.providerEnv, e.restricted
 	if e.ShellMaxTimeoutSeconds > 0 {
 		out.ShellMaxTimeoutSeconds = e.ShellMaxTimeoutSeconds
 	}

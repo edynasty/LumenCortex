@@ -143,20 +143,19 @@ func (c *Config) merge(source string) error {
 	if mergeErr != nil {
 		return mergeErr
 	}
+	// A trusted project can replace an API key without making the old
+	// credential safe to pass to children. Never accept untrusted env names.
+	c.eff.Execution.bindProviderEnv(g.Providers, overrides)
 	c.mergeChecks()
 
 	// An untrusted workspace may only choose among the models of global providers. Providers is
 	// still the global catalog here, because the loop above dropped every workspace provider.
 	if w.Model != "" {
-		if trusted || hasModel(providers, w.Model) {
+		if trusted || validateAgentModels("model", []AgentModel{{Model: w.Model}}, providers) == nil {
 			model = w.Model
 		} else {
 			drop("model", "model "+string(w.Model))
 		}
-	}
-	agentDefs, agentSources, err := c.mergeAgents(providers, drop)
-	if err != nil {
-		return err
 	}
 	if w.Failover != nil {
 		if trusted || allModels(providers, w.Failover) {
@@ -185,13 +184,8 @@ func (c *Config) merge(source string) error {
 			return fmt.Errorf("%w: model reference %q: %w", ErrInvalidConfig, ref, ErrUnknownModel)
 		}
 	}
-	agents, err := c.agentCatalog(agentDefs, agentSources, providers)
-	if err != nil {
-		return err
-	}
-
 	c.providers = providers
-	c.eff.Model, c.eff.Failover, c.eff.Agents = model, failover, agents
+	c.eff.Model, c.eff.Failover = model, failover
 	// Preset conversion needs the merged catalog; building it here keeps one source for a load.
 	c.eff.Catalog = c.Catalog()
 	if effort != nil {
@@ -205,7 +199,24 @@ func (c *Config) merge(source string) error {
 	if err := c.mergeSources(source, drop); err != nil {
 		return err
 	}
-	if err := c.mergeRoles(drop); err != nil {
+	explicit, err := c.mergeRoles(drop)
+	if err != nil {
+		return err
+	}
+	defs, err := c.mergeAgents(drop)
+	if err != nil {
+		return err
+	}
+	if c.eff.Agents, err = c.agentCatalog(defs, providers); err != nil {
+		return err
+	}
+	if err = c.bindSourceAgents(); err != nil {
+		return err
+	}
+	if err = c.bindAgentRoles(c.eff.Agents, explicit); err != nil {
+		return err
+	}
+	if err = c.bindAgentRoles(c.eff.DisabledAgents, explicit); err != nil {
 		return err
 	}
 	if err := c.mergeMaintenance(drop); err != nil {

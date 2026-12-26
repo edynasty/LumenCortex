@@ -1,17 +1,18 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { AgentCatalog, AgentEntry } from "../../types";
-import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
+import { useAgentCatalog, type AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import { AGENT_LIMITS } from "../../app/agent-catalog";
 import { draftStore } from "../settings/draft-store";
+import { providerCopy } from "../provider/provider-copy";
 import { AgentsPage } from "./AgentsPage";
 
-const mocks = vi.hoisted(() => ({ effectivePrompt: vi.fn() }));
+const mocks = vi.hoisted(() => ({ effectivePrompt: vi.fn(), providerCatalogScope: vi.fn(), agents: vi.fn(), saveAgent: vi.fn() }));
 
-vi.mock("../../lib/bridge", () => ({ bridge: { effectivePrompt: mocks.effectivePrompt } }));
+vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
 
 const t = copy.en;
 
@@ -50,6 +51,7 @@ function controller(agents: AgentEntry[], overrides: Partial<AgentCatalogControl
   return {
     agents,
     limits: catalog(agents).limits,
+    globalDigest: catalog(agents).globalDigest,
     loading: false,
     save: vi.fn(async (agent: AgentEntry) => catalog([...agents.filter((item) => item.id !== agent.id), agent])),
     remove: vi.fn(async () => catalog(agents)),
@@ -74,6 +76,9 @@ function renderPage(
     <AgentsPage
       labels={t}
       agents={agentsController}
+      defaultModel="openai/gpt-5.6"
+      staleMessage={providerCopy.en.advancedStale}
+      onError={vi.fn()}
       models={modelOptions}
       recentModelRefs={[]}
       effortOptions={["low", "medium", "high"]}
@@ -93,6 +98,7 @@ function renderPage(
 describe("AgentsPage", () => {
   beforeEach(() => {
     draftStore.reset();
+    mocks.providerCatalogScope.mockResolvedValue({ catalog: { providers: {} } });
   });
 
   it("edits an agent's YAML role and service tier without copying the effective candidate list", async () => {
@@ -106,6 +112,80 @@ describe("AgentsPage", () => {
     await user.click(screen.getByRole("option", { name: t.serviceTierFast }));
     await user.click(screen.getByRole("button", { name: t.save }));
     expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: "ask", role: "@audit", serviceTier: "priority", models: null }));
+  });
+
+  it("uses the resolved inherited route and follows project protocol and role overrides without pinning them", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockImplementation(async (scope) => ({ catalog: scope === "global" ? {
+      providers: { p: { package: "anthropic-messages" }, q: { package: "openai-compatible" } },
+      roles: { audit: "openai/gpt-5.6", global: "p/a:high", other: "openai/gpt-5.6" },
+    } : {
+      providers: { p: { name: "Project name" }, q: { package: "anthropic-messages" } },
+      roles: { audit: ["q/b:high", "openai/gpt-5.6"] },
+    } }));
+    const agents = renderPage([{ ...builtins[0], firstModel: "p/a" }], {
+      globalPath: "/cfg/lumencortex.yaml", roles: ["global", "audit", "other"],
+    });
+    const tier = screen.getByRole("button", { name: t.serviceTier });
+    await waitFor(() => expect(tier).toBeEnabled());
+    for (const role of [undefined, "@other", "@global", "@audit"]) {
+      if (role) {
+        await user.click(screen.getByRole("button", { name: t.modelRole }));
+        await user.click(screen.getByRole("option", { name: role }));
+      }
+      await user.click(tier);
+      if (role === "@other") expect(screen.getByRole("option", { name: "flex" })).toBeInTheDocument();
+      else expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([t.serviceTierInherit, t.serviceTierNone, t.serviceTierFast]);
+      await user.click(screen.getByRole("option", { name: role === "@audit" ? t.serviceTierFast : t.serviceTierInherit }));
+    }
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(agents.save).toHaveBeenCalledWith(expect.objectContaining({ role: "@audit", models: null, serviceTier: "priority" }));
+  });
+
+  it("keeps an agent draft pinned across a conflict reload, further edits and a remount", async () => {
+    const user = userEvent.setup();
+    const disk = { ...catalog([{ ...reviewer, instructions: "Updated elsewhere" }]), globalDigest: "sha256:new" };
+    mocks.agents.mockResolvedValueOnce(catalog([reviewer])).mockResolvedValue(disk);
+    mocks.saveAgent.mockRejectedValueOnce(new Error("config file changed since it was read: /home/lumencortex.json"));
+    function Page() {
+      const agents = useAgentCatalog({ workspace: "/repo/demo" });
+      return <AgentsPage labels={t} agents={agents} models={models} defaultModel="openai/gpt-5.6" recentModelRefs={[]}
+        effortOptions={[]} onOpenProviders={vi.fn()} onError={vi.fn()} staleMessage={providerCopy.en.advancedStale}
+        prompt={{ workspace: "/repo/demo", sessionId: "", trusted: false, trusting: false, onTrust: vi.fn() }} />;
+    }
+    const view = render(<Page />);
+    await user.type(await screen.findByDisplayValue(reviewer.instructions), " local");
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.errConflict);
+    expect(mocks.saveAgent).toHaveBeenCalledWith("sha256:g", expect.objectContaining({ instructions: `${reviewer.instructions} local` }));
+    view.unmount();
+    render(<Page />);
+    const draft = await screen.findByDisplayValue(`${reviewer.instructions} local`);
+    await waitFor(() => expect(draft).toBeEnabled());
+    await user.type(draft, " again");
+    expect(screen.getByRole("status")).toHaveTextContent(providerCopy.en.advancedStale);
+    for (const name of [t.save, t.agentsDelete, t.agentsDuplicate]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(mocks.saveAgent).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: t.draftDiscard }));
+    expect(screen.getByDisplayValue("Updated elsewhere")).toBeInTheDocument();
+    mocks.saveAgent.mockResolvedValueOnce(disk);
+    await user.type(screen.getByDisplayValue("Updated elsewhere"), " reviewed");
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(mocks.saveAgent).toHaveBeenLastCalledWith("sha256:new", expect.objectContaining({ instructions: "Updated elsewhere reviewed" }));
+  });
+
+  it("does not reset a built-in from a restored draft on a different file with the same digest", async () => {
+    const user = userEvent.setup();
+    renderPage(builtins, { globalPath: "/old/lumencortex.yaml" });
+    await user.click(screen.getByRole("switch", { name: t.agentEnabled }));
+    cleanup();
+    const current = renderPage(builtins, { globalPath: "/new/lumencortex.yaml" });
+    expect(screen.getByRole("switch", { name: t.agentEnabled })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: t.save })).toBeDisabled();
+    expect(screen.getByRole("button", { name: t.agentsReset })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: t.draftDiscard }));
+    expect(screen.getByRole("switch", { name: t.agentEnabled })).toHaveAttribute("aria-checked", "true");
+    expect(current.save).not.toHaveBeenCalled();
   });
 
   it("restores a disabled specialist through the save bar without requesting a disabled prompt", async () => {
@@ -128,6 +208,14 @@ describe("AgentsPage", () => {
     expect(controller.save).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: t.save }));
     expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: specialist.id, enabled: true, role: "@slow" }));
+  });
+
+  it("edits the global enabled override even when a project disables the built-in", async () => {
+    const user = userEvent.setup();
+    const agents = renderPage([{ ...builtins[0], enabled: true, disabled: true }], { globalPath: "/cfg/lumencortex.yaml" });
+    await user.click(screen.getByRole("switch", { name: t.agentEnabled }));
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(agents.save).toHaveBeenCalledWith(expect.objectContaining({ id: "ask", enabled: false, builtin: true }));
   });
 
   it("edits only overrides of a global Markdown agent and removes the enabled override on reset", async () => {

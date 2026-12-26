@@ -15,34 +15,38 @@ import (
 	"github.com/edynasty/LumenCortex/internal/configfile"
 )
 
+// WarnIncompatibleAgent identifies a skipped Markdown file in a shared root.
+const WarnIncompatibleAgent = "incompatible_agent"
+
+const sharedAgentRoot = ".agents/agents"
+
 // Visit roots in descending priority. An ID (including a disabled definition)
 // shadows the entire lower-priority file, not just its nonempty fields.
-func (c *Config) markdownAgents() (map[string]agentDefinition, map[string]string, error) {
+func (c *Config) markdownAgents() (map[string]agentDefinition, error) {
 	defs := make(map[string]agentDefinition)
-	sources := make(map[string]string)
 	var roots []struct{ base, dir, source string }
 	add := func(base, dir, source string) {
 		roots = append(roots, struct{ base, dir, source string }{base, dir, source})
 	}
 	if c.eff.Trusted && c.eff.Workspace != "" {
 		add(c.eff.Workspace, ".lumencortex/agents", "workspace")
-		add(c.eff.Workspace, ".agents/agents", "workspace")
+		add(c.eff.Workspace, sharedAgentRoot, "workspace")
 	}
 	if c.eff.GlobalDir != "" {
 		add(c.eff.GlobalDir, "agents", "global")
 		if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-			add(home, ".agents/agents", "global")
+			add(home, sharedAgentRoot, "global")
 		}
 	}
 	for _, r := range roots {
-		if err := scanAgentRoot(r.base, r.dir, r.source, defs, sources); err != nil {
-			return nil, nil, err
+		if err := c.scanAgentRoot(r.base, r.dir, r.source, defs); err != nil {
+			return nil, err
 		}
 	}
-	return defs, sources, nil
+	return defs, nil
 }
 
-func scanAgentRoot(base, dir, source string, defs map[string]agentDefinition, sources map[string]string) error {
+func (c *Config) scanAgentRoot(base, dir, source string, defs map[string]agentDefinition) error {
 	// In particular, a project cannot symlink its agents directory to a
 	// location outside the workspace and feed unrelated files to the model.
 	root, err := os.OpenRoot(base)
@@ -68,16 +72,34 @@ func scanAgentRoot(base, dir, source string, defs map[string]agentDefinition, so
 		if _, shadowed := defs[id]; shadowed {
 			continue
 		}
-		if len(defs) >= MaxCustomAgents+len(builtinAgents) {
-			return invalid("agents: at most %d custom agents across all layers", MaxCustomAgents)
-		}
 		path := filepath.Join(dir, entry.Name())
 		a, err := readMarkdownAgent(root, path, id)
+		if dir == sharedAgentRoot {
+			// Other tools also put Markdown here. A syntactically valid
+			// foreign model reference may still not exist in our catalog.
+			if err == nil {
+				// An untrusted project cannot suppress a global agent by
+				// changing the protocol behind one of its roles.
+				roles := c.eff.auxiliaryRoles
+				if roles == nil {
+					roles = c.eff.Roles
+				}
+				err = c.validateAgentChoice(id, a, roles)
+			}
+			if err != nil {
+				full := filepath.Join(base, path)
+				c.eff.Warnings = append(c.eff.Warnings, Warning{Code: WarnIncompatibleAgent, Path: full, Key: "agents." + id,
+					Message: fmt.Sprintf("skipped incompatible agent file %s in shared directory", full)})
+				continue
+			}
+		}
 		if err != nil {
 			return fmt.Errorf("agent %s: %w", filepath.Join(base, path), err)
 		}
-		defs[id] = agentDefinition{Agent: a, custom: !IsBuiltinAgent(id), markdown: true}
-		sources[id] = source
+		if len(defs) >= MaxCustomAgents+len(builtinAgents) {
+			return invalid("agents: at most %d custom agents across all layers", MaxCustomAgents)
+		}
+		defs[id] = agentDefinition{Agent: a, custom: !IsBuiltinAgent(id), markdown: true, source: source}
 	}
 	return nil
 }
@@ -153,9 +175,6 @@ func parseMarkdownAgent(id string, raw []byte) (Agent, error) {
 			a.Description = b.Description
 		}
 		break
-	}
-	if a.Model == nil {
-		a.Model = RoleChain{"@" + defaultAgentRole(id)}
 	}
 	agents := map[string]Agent{id: a}
 	if err := validateRoles(File{Agents: agents}); err != nil {

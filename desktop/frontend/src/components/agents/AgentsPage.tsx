@@ -13,12 +13,16 @@ import { draftStore, useDraft, useSwitchGuard } from "../settings/draft-store";
 import { AgentEditor, type AgentPromptContext } from "./AgentEditor";
 import type { AgentModelOption } from "./AgentModelList";
 import { AgentPresetPicker } from "./AgentPresetPicker";
+import { useAgentTierRouting } from "../provider/useProviderSettingsController";
 import "./agents.css";
 
 type Props = {
   labels: AppCopy;
   agents: AgentCatalogController;
   models: AgentModelOption[];
+  defaultModel: string;
+  staleMessage: string;
+  onError: (message: string) => void;
   recentModelRefs: string[];
   effortOptions: string[];
   onOpenProviders: () => void;
@@ -41,34 +45,45 @@ const CHANGED = "\u0000";
  * global file. The editor is a draft over the catalog entry (docs/desktop-2.0/module-1-shell/DESIGN.md
  * §7.3): it outlives the page, and a selection change with unsaved edits asks first in the save bar.
  */
-export function AgentsPage({ labels, agents, models, recentModelRefs, effortOptions, onOpenProviders, prompt }: Props) {
+export function AgentsPage({ labels, agents, models, defaultModel, staleMessage, recentModelRefs, effortOptions, onOpenProviders, prompt, onError }: Props) {
   const workspace = prompt.workspace;
+  const routing = useAgentTierRouting(workspace, prompt.trusted, agents.agents, onError);
   const overridesOnly = /\.ya?ml$/i.test(agents.globalPath ?? "");
   // Reopened with unsaved edits: the editor opens on the agent they were made to.
   const [restored] = useState(() => draftStore.get(workspace, "agent")?.target);
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     restored === undefined ? agents.agents[0]?.id ?? null : restored === NEW ? null : restored);
   const [creating, setCreating] = useState(restored === NEW);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleteRevision, setDeleteRevision] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   const target = creating ? NEW : selectedId ?? NEW;
   const baseline = (!creating && agents.agents.find((agent) => agent.id === selectedId)) || emptyAgent();
-  const draft = useDraft({ project: workspace, editor: "agent", target, baseline, equals: sameAgentDraft, ready: !agents.loading && !agents.loadError });
+  const ready = !agents.loading && !agents.loadError;
+  const fileRevision = JSON.stringify([agents.globalPath, agents.globalDigest]);
+  const revision = target === NEW ? fileRevision : JSON.stringify([fileRevision, baseline.digest, baseline.editable]);
+  const draft = useDraft({ project: workspace, editor: "agent", target, baseline, equals: sameAgentDraft, ready, revision });
   const guard = useSwitchGuard(draft);
   const value = draft.value;
   const dirty = draft.dirty && draft.target === target;
   const full = agents.agents.filter((agent) => !agent.builtin).length >= agents.limits.maxCustom;
   const overrides = overridesOnly || value.markdown;
-  const problem = dirty ? validateAgentDraft(value, agents.agents, labels, agents.limits) : "";
+  const primary = value.models?.[0]?.model;
+  const savedRoute = value.role === baseline.role && primary === baseline.models?.[0]?.model;
+  const resolved = savedRoute ? baseline.firstModel : undefined;
+  const provider = resolved?.split("/", 1)[0] ?? primary?.split("/", 1)[0]
+    ?? (value.role && routing?.roleProviders.get(value.role)) ?? defaultModel.split("/", 1)[0];
+  const blocked = !ready || draft.stale;
+  const problem = !ready ? agents.loadError || labels.loading : draft.stale ? staleMessage
+    : dirty ? validateAgentDraft(value, agents.agents, labels, agents.limits) : "";
 
   // A preset becomes an unsaved new agent: the user still reviews and saves it.
   const presets = useAgentPresets({
     loadPresets: agents.presets,
     agents: agents.agents,
     onDraft: (next) => guard.request(CHANGED, () => {
-      draftStore.set(workspace, "agent", { target: NEW, value: next });
+      draftStore.set(workspace, "agent", { target: NEW, value: next, revision: fileRevision });
       open(null);
     }),
   });
@@ -86,7 +101,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   function open(id: string | null) {
     setSelectedId(id);
     setCreating(id === null);
-    setDeleteConfirm(false);
+    setDeleteRevision(null);
     setError("");
   }
 
@@ -110,7 +125,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     try {
       const next = await agents.save({
         ...value,
-        enabled: value.enabled === !baseline.disabled ? baseline.enabled : value.enabled,
+        enabled: value.enabled === (baseline.enabled ?? !baseline.disabled) ? baseline.enabled : value.enabled,
         name: value.name.trim(),
         description: value.description?.trim(),
         instructions: overrides ? "" : value.instructions,
@@ -133,7 +148,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   }
 
   async function remove() {
-    if (!value.id) return;
+    if (!value.id || blocked || deleteRevision !== revision) return;
     setSaving(true);
     try {
       const next = await agents.remove(value.id);
@@ -148,7 +163,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   }
 
   async function reset() {
-    if (!value.id) return;
+    if (!value.id || blocked) return;
     setSaving(true);
     try {
       // Removing the override restores the definition, which can itself be disabled.
@@ -166,6 +181,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
 
   // The copy takes the form as shown, unsaved edits included; they then live in the copy.
   async function duplicate() {
+    if (blocked) return;
     setSaving(true);
     setError("");
     try {
@@ -262,13 +278,16 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
           labels={labels}
           overridesOnly={overrides}
           roles={agents.roles}
+          tierPackage={routing?.packages.get(provider)}
+          tierLoading={!routing}
           draft={value}
           prompt={prompt}
           creating={creating}
           dirty={dirty}
-          saving={saving}
+          saving={saving || !ready}
+          stale={draft.stale}
           error={error}
-          deleteConfirm={deleteConfirm}
+          deleteConfirm={deleteRevision === revision}
           models={models}
           recentModelRefs={recentModelRefs}
           effortOptions={effortOptions}
@@ -276,9 +295,9 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
           onChange={(next) => draft.set(next)}
           onDuplicate={() => void duplicate()}
           onReset={() => void reset()}
-          onDeleteRequest={() => setDeleteConfirm(true)}
+          onDeleteRequest={() => setDeleteRevision(revision)}
           onDeleteConfirm={() => void remove()}
-          onDeleteCancel={() => setDeleteConfirm(false)}
+          onDeleteCancel={() => setDeleteRevision(null)}
           bar={value.editable && (
             <DraftBar
               labels={draftBarLabels(labels)}

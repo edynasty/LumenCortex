@@ -167,6 +167,21 @@ func EncodeWithShape(path string, previous, jsonBytes []byte, restore func(old, 
 
 func update(n *yaml.Node, previous, value any) {
 	old := *n
+	// Empty collections have no block spelling. Their braces/brackets do
+	// not indicate a preference for flow style once entries are added.
+	if old.Style&yaml.FlowStyle != 0 && len(old.Content) == 0 {
+		mapping, _ := value.(map[string]any)
+		sequence, _ := value.([]any)
+		if len(mapping)+len(sequence) > 0 {
+			old.Style &^= yaml.FlowStyle
+			// A block has no closing delimiter. yaml.v3 would otherwise
+			// attach a trailing comment to the next key, or lose it at EOF.
+			if old.LineComment != "" {
+				old.HeadComment = strings.TrimSpace(old.HeadComment + "\n" + old.LineComment)
+				old.LineComment = ""
+			}
+		}
+	}
 	*n = yaml.Node{HeadComment: old.HeadComment, LineComment: old.LineComment, FootComment: old.FootComment}
 	switch v := value.(type) {
 	case map[string]any:

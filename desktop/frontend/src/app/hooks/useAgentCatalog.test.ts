@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentCatalog } from "./useAgentCatalog";
 import { AGENT_LIMITS } from "../agent-catalog";
 import { useAgentSelection } from "./useAgentSelection";
+import { useComposerAgents } from "./useComposerAgents";
 import type { AgentCatalog, AgentEntry } from "../../types";
 
 const mocks = vi.hoisted(() => ({ agents: vi.fn(), saveAgent: vi.fn(), deleteAgent: vi.fn() }));
@@ -57,6 +58,17 @@ describe("useAgentCatalog", () => {
     expect(result.current.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "explore", "reviewer"]);
     // The composer only offers agents that may run a conversation.
     expect(result.current.composerAgent.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "reviewer"]);
+  });
+
+  it("does not resurrect a global list cleared by the active source in the composer", async () => {
+    mocks.agents.mockResolvedValue(catalog([{ ...agents[1], models: [{ model: "p/global" }] }]));
+    const { result } = renderHook(() => {
+      const shared = useAgentCatalog({ workspace: "" });
+      return useComposerAgents({ catalog: shared, config: { model: "p/active" }, session: undefined, sessionId: "" });
+    });
+    await waitFor(() => expect(result.current.agent.selected?.models).toEqual([{ model: "p/global" }]));
+    expect(result.current.modelRef).toBe("p/active");
+    expect(result.current.agentModelRef()).toBeUndefined();
   });
 
   it("does not offer disabled pins, even when Agent itself is disabled, and picks up a restored agent", async () => {

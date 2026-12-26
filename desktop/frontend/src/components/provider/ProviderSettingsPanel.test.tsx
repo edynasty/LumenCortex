@@ -290,6 +290,57 @@ describe("ProviderSettingsPanel", () => {
     expect(await screen.findByText("External")).toBeInTheDocument();
   });
 
+  it("keeps a provider form pinned to the conflicting file until cancelled", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockResolvedValueOnce(fileDoc("v1", { p: { name: "Initial" } }))
+      .mockResolvedValue(fileDoc("v2", { p: { name: "External" } }));
+    mocks.saveProviderCatalogScope.mockRejectedValueOnce(new Error("config file changed since it was read: /cfg"));
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Display name"), " local");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/file changed after you began editing/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Display name"), " again");
+    expect(screen.getByDisplayValue("Initial local again")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Display name")).toHaveValue("External");
+  });
+
+  it("does not rebase a dirty model after a separate default-model write refreshes the catalog", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("v1", { p: { models: { a: { name: "Initial" }, b: {} } } });
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, doc) => ({ ...doc, digest: "v2" }));
+    renderPanel();
+    await user.click((await screen.findAllByRole("button", { name: "Edit" }))[1]);
+    await user.type(screen.getByLabelText("Display name"), " local");
+    await user.click(screen.getByRole("button", { name: "Set default" }));
+    expect(await screen.findByText(/file changed after you began editing/i)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Initial local")).toBeInTheDocument();
+    expect(within(document.querySelector(".provider-model-form")!).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1);
+    expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p.models.a.name).toBe("Initial");
+  });
+
+  it.each(["path", "digest"] as const)("keeps a restored model draft pinned when its file %s changes", async (field) => {
+    const user = userEvent.setup();
+    const original = fileDoc("v1", { p: { models: { a: { name: "Initial" } } } });
+    mocks.providerCatalogScope.mockResolvedValueOnce(original).mockResolvedValue({ ...original, [field]: "other" });
+    const view = renderPanel();
+    await user.click((await screen.findAllByRole("button", { name: "Edit" }))[1]);
+    await user.type(screen.getByLabelText("Display name"), " local");
+    view.unmount();
+    renderPanel();
+    await user.type(await screen.findByDisplayValue("Initial local"), " again");
+    const form = within(document.querySelector(".provider-model-form")!);
+    expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(form.getByText(/file changed after you began editing/i)).toBeInTheDocument();
+    expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
+  });
+
   // The backend keeps fields the panel does not show (headers, timeouts, toolCalling) only if a
   // rename says which entry the new key replaces.
   it("marks a provider rename and a model rename with the key they replace", async () => {

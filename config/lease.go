@@ -13,7 +13,8 @@ const (
 	DefaultWatchdogTimeoutSeconds = 15
 )
 
-// Watchdog bounds the optional off-transcript assessment at lease expiry.
+// Watchdog bounds local lease assessments and idle-owner probes. Model is
+// retained for configuration compatibility; no model request is sent.
 type Watchdog struct {
 	Enabled        *bool  `json:"enabled,omitempty"`
 	Model          string `json:"model,omitempty"`
@@ -71,22 +72,38 @@ func (e *Execution) leaseSettings() (soft, lease int, w *Watchdog) {
 // AuxiliaryModel selects the first usable role member, or one explicit catalog
 // reference. It does not resolve credentials or construct a provider.
 func (e Effective) AuxiliaryModel(selector string) (ModelRef, error) {
+	candidate, err := e.AuxiliaryRoute(selector)
+	return candidate.Model, err
+}
+
+// HasAuxiliaryRole reports an explicit trusted route, not a default fallback.
+func (e Effective) HasAuxiliaryRole(name string) bool {
+	if e.auxiliaryRoles != nil {
+		return len(e.auxiliaryRoles[name]) > 0
+	}
+	return len(e.Roles[name]) > 0
+}
+
+// AuxiliaryRoute keeps the candidate's effort and excludes untrusted routing
+// from off-transcript operations, including inherited default selections.
+func (e Effective) AuxiliaryRoute(selector string) (AgentModel, error) {
 	if role, ok := strings.CutPrefix(selector, "@"); ok {
-		if role != "default" && role != "smol" && role != "task" && role != "slow" && role != "plan" {
-			if _, ok := e.Roles[role]; !ok {
-				return "", invalid("unknown role @%s", role)
-			}
+		if e.auxiliaryRoles != nil {
+			e.Roles = e.auxiliaryRoles
+		}
+		if role != "default" && role != "smol" && role != "task" && role != "slow" && role != "plan" && len(e.Roles[role]) == 0 {
+			return AgentModel{}, invalid("unknown role @%s", role)
 		}
 		if models := e.role(role); len(models) > 0 {
-			return models[0].Model, nil
+			return models[0], nil
 		}
-		return "", nil
+		return AgentModel{}, nil
 	}
 	ref := ModelRef(selector)
 	if !slices.ContainsFunc(e.Catalog, func(m ModelInfo) bool { return m.Ref == ref }) {
-		return "", fmt.Errorf("%w: auxiliary model %q: %w", ErrInvalidConfig, selector, ErrUnknownModel)
+		return AgentModel{}, fmt.Errorf("%w: auxiliary model %q: %w", ErrInvalidConfig, selector, ErrUnknownModel)
 	}
-	return ref, nil
+	return AgentModel{Model: ref}, nil
 }
 
 func (e *Effective) resolveAuxiliaries() error {

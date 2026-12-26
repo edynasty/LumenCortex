@@ -85,11 +85,11 @@ export function ProviderSettingsPanel({
       <div className="provider-presets" aria-label={t.presets}>
         <span>{t.presets}</span>
         {providerPresets.map((preset) => (
-          <button key={preset.id} type="button" className="chip" onClick={() => startAddProvider(preset)}>
+          <button key={preset.id} type="button" className="chip" disabled={loading || saving} onClick={() => startAddProvider(preset)}>
             <span className="chip-label">{preset.name}</span>
           </button>
         ))}
-        <button type="button" className="chip" onClick={() => startAddProvider()}>
+        <button type="button" className="chip" disabled={loading || saving} onClick={() => startAddProvider()}>
           <span className="chip-label">{t.custom}</span>
         </button>
       </div>

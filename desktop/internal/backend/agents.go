@@ -186,11 +186,13 @@ func agentCatalogFromEffective(eff config.Effective, file config.File, globalPat
 			if info.Builtin && !yaml && !info.Markdown {
 				entry.Instructions = override.Instructions
 			}
+			// Workspace overrides and legacy activeSource can replace even an explicit
+			// list. FirstModel is for the composer; never write that route back.
+			info.Models = override.Models
 			if len(override.Model) == 1 && strings.HasPrefix(override.Model[0], "@") && !strings.Contains(override.Model[0], "/") {
 				entry.Role = override.Model[0]
-				info.Models = nil
-			} else if len(override.Model) == 0 && len(override.Models) == 0 {
-				info.Models = nil
+			} else if len(override.Model) > 0 {
+				entry.Models = globalAgentCandidates(override.Model, file.Providers)
 			}
 		}
 		if len(info.Models) > 0 {
@@ -208,6 +210,26 @@ func agentCatalogFromEffective(eff config.Effective, file config.File, globalPat
 		add(info, true)
 	}
 	return catalog
+}
+
+// Unpack the global document's provider/model[:effort] spelling, not the resolved
+// route. Core accepts literal colons in IDs and prefers an exact model key.
+func globalAgentCandidates(chain config.RoleChain, providers map[string]config.Provider) []AgentModelItem {
+	items := make([]AgentModelItem, len(chain))
+	for i, candidate := range chain {
+		items[i].Model = candidate
+		provider, key, _ := strings.Cut(candidate, "/")
+		models := providers[provider].Models
+		if _, exact := models[key]; exact {
+			continue
+		}
+		if suffix := strings.LastIndexByte(key, ':'); suffix > 0 {
+			if _, known := models[key[:suffix]]; known {
+				items[i] = AgentModelItem{Model: provider + "/" + key[:suffix], Effort: key[suffix+1:]}
+			}
+		}
+	}
+	return items
 }
 
 // Unlike the runtime lookup, the editor must find disabled definitions for re-enabling and reset.

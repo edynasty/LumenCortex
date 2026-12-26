@@ -57,6 +57,24 @@ func TestYAMLHeaderSurvivesRemovingFirstKey(t *testing.T) {
 	}
 }
 
+func TestYAMLPopulatedEmptyCollectionsUseBlockStyle(t *testing.T) {
+	data := []byte(`{"agents":{"ask":{"effort":"high","enabled":true}},"roles":{"smol":"p/m"},"args":["one","two"],"keep":["new"]}`)
+	for _, before := range []string{"{}\n", "agents: {} # comment\nroles: {}\nargs: []\nkeep: [old]\n"} {
+		out, err := Encode("lumencortex.yaml", []byte(before), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range []string{"agents:\n", "  ask:\n    effort: high\n    enabled: true", "roles:\n  smol: p/m", "args:\n  - one\n  - two"} {
+			if !bytes.Contains(out, []byte(block)) {
+				t.Errorf("missing block %q:\n%s", block, out)
+			}
+		}
+		if strings.Contains(before, "[old]") && (!bytes.Contains(out, []byte("keep: [new]")) || !bytes.Contains(out, []byte("# comment\n  ask:"))) {
+			t.Errorf("lost a comment or explicit non-empty flow list:\n%s", out)
+		}
+	}
+}
+
 func TestYAMLSequenceCommentsFollowRetainedValues(t *testing.T) {
 	prev := []byte(`args:
   - drop # obsolete

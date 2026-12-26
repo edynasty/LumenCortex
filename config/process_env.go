@@ -94,6 +94,70 @@ func processKey(name string) string {
 	return name
 }
 
+// Neither a shadowed global binding nor its trusted replacement is an
+// implicit grant to subprocesses. Never resolve or retain credential values.
+func (e *Execution) bindProviderEnv(catalogs ...map[string]Provider) {
+	var bound map[string]bool
+	for _, catalog := range catalogs {
+		for _, provider := range catalog {
+			if provider.Settings == nil {
+				continue
+			}
+			if name, ok := EnvName(provider.Settings.APIKey); ok {
+				if bound == nil {
+					bound = make(map[string]bool)
+				}
+				bound[processKey(name)] = true
+			}
+		}
+	}
+	e.providerEnv = bound
+}
+
+// RestrictedExecution supplies default limits when the provider catalog could
+// not be loaded. Unknown credential bindings must not mean full inheritance.
+func RestrictedExecution() Execution {
+	e := (*Execution)(nil).Limits()
+	e.restricted = true
+	return e
+}
+
+func systemPath() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return "/usr/bin:/bin"
+}
+
+func (e Execution) hostPath() string {
+	if e.restricted || e.providerEnv["PATH"] {
+		return systemPath()
+	}
+	return os.Getenv("PATH")
+}
+
+// SandboxEnv shares the host search directories, but no other inherited
+// variables, with a sandboxed tool. Use system tools when no directory is usable.
+func (e Execution) SandboxEnv(local map[string]string) []string {
+	path := e.hostPath()
+	if !slices.ContainsFunc(filepath.SplitList(path), filepath.IsAbs) {
+		path = systemPath()
+	}
+	return e.ChildEnvWithOverrides([]string{"PATH=" + path}, local)
+}
+
+// SameProcessEnv determines whether a running process can be reused after
+// reload, including when an inherited variable becomes a provider credential.
+func (e Execution) SameProcessEnv(other Execution) bool {
+	return e.restricted == other.restricted && maps.Equal(e.providerEnv, other.providerEnv) &&
+		slices.Equal(e.PathPrepend, other.PathPrepend) && maps.Equal(e.Env, other.Env)
+}
+
+// PathPrefix expands the configured directories without any inherited PATH.
+func (e Execution) PathPrefix() string {
+	return strings.Join(e.childPath(""), string(filepath.ListSeparator))
+}
+
 // childPath drops every empty or relative inherited entry: neither a child
 // process nor our own executable lookup should search the workspace implicitly.
 func (e Execution) childPath(base string) []string {
@@ -119,29 +183,68 @@ func (e Execution) childPath(base string) []string {
 // In particular, nil means no inherited variables, not os.Environ. Return a
 // non-nil slice even then, since exec.Cmd treats a nil Env as host inheritance.
 func (e Execution) ChildEnv(base []string) []string {
-	out := make([]string, 0, len(base)+len(e.Env)+1)
-	overrides := e.Env
-	if runtime.GOOS == "windows" && len(e.Env) != 0 {
-		overrides = make(map[string]string, len(e.Env))
-		for name, value := range e.Env {
-			overrides[processKey(name)] = value
-		}
+	return e.ChildEnvWithOverrides(base, nil)
+}
+
+// ChildEnvWithOverrides excludes provider bindings from inheritance, not from
+// explicit server-local grants. Local settings outrank global defaults; even
+// an explicit PATH is restricted to absolute directories.
+func (e Execution) ChildEnvWithOverrides(base []string, local map[string]string) []string {
+	if e.restricted {
+		base = nil
 	}
+	overrides := processOverrides(e.Env, local, runtime.GOOS == "windows")
+	out := make([]string, 0, len(base)+len(overrides)+1)
 	var path string
+	if e.restricted || e.providerEnv["PATH"] {
+		path = systemPath()
+	}
 	for _, entry := range base {
 		name, value, _ := strings.Cut(entry, "=")
 		key := processKey(name)
+		if e.providerEnv[key] {
+			continue
+		}
 		if key == "PATH" {
 			path = value
 		} else if _, replaced := overrides[key]; !replaced {
 			out = append(out, entry)
 		}
 	}
+	if explicit, ok := overrides["PATH"]; ok {
+		path = explicit
+	}
 	if dirs := e.childPath(path); len(dirs) > 0 {
 		out = append(out, "PATH="+strings.Join(dirs, string(filepath.ListSeparator)))
 	}
 	for _, name := range slices.Sorted(maps.Keys(overrides)) {
-		out = append(out, name+"="+overrides[name])
+		if name != "PATH" {
+			out = append(out, name+"="+overrides[name])
+		}
+	}
+	return out
+}
+
+func processOverrides(defaults, local map[string]string, fold bool) map[string]string {
+	if !fold {
+		if len(local) == 0 {
+			return defaults
+		}
+		if len(defaults) == 0 {
+			return local
+		}
+		out := maps.Clone(defaults)
+		maps.Copy(out, local)
+		return out
+	}
+	// Global names are unique ignoring case. Preserve the stdio server's
+	// deterministic sorted-last precedence for case variants on Windows.
+	out := make(map[string]string, len(defaults)+len(local))
+	for name, value := range defaults {
+		out[strings.ToUpper(name)] = value
+	}
+	for _, name := range slices.Sorted(maps.Keys(local)) {
+		out[strings.ToUpper(name)] = local[name]
 	}
 	return out
 }
@@ -156,7 +259,7 @@ func (e Execution) LookPath(file string) (string, error) {
 	if file == "" || file == "." || file == ".." || filepath.Base(file) != file || filepath.VolumeName(file) != "" {
 		return "", &exec.Error{Name: file, Err: exec.ErrDot}
 	}
-	for _, dir := range e.childPath(os.Getenv("PATH")) {
+	for _, dir := range e.childPath(e.hostPath()) {
 		if path, err := exec.LookPath(filepath.Join(dir, file)); err == nil {
 			return path, nil
 		}

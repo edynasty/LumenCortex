@@ -8,6 +8,7 @@ import { DebugPane } from "./DebugPane";
 import { AgentsPage } from "../agents/AgentsPage";
 import { ExtensionsWorkspace } from "../extensions/ExtensionsWorkspace";
 import { ProviderSettingsPanel } from "../provider/ProviderSettingsPanel";
+import { providerCopy } from "../provider/provider-copy";
 import { extensionsLabels } from "./extensions-labels";
 import { PluginsPane } from "./PluginsPane";
 import { shortcutGroups } from "./settings-registry";
@@ -39,6 +40,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
       // inside the panel stays disabled until one is open.
       return (
         <ProviderSettingsPanel
+          key={workspace}
           locale={props.locale}
           workspace={workspace}
           config={props.config}
@@ -49,7 +51,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
         />
       );
     case "agents":
-      return <AgentsPane {...props} />;
+      return <AgentsPane key={workspace} {...props} />;
     case "permissions":
     case "mcp":
     case "skills":
@@ -105,6 +107,9 @@ function AgentsPane(props: SettingsViewProps) {
     <AgentsPage
       labels={labels}
       agents={props.agents}
+      defaultModel={config.model}
+      staleMessage={providerCopy[props.locale].advancedStale}
+      onError={props.onError}
       models={models}
       recentModelRefs={recent}
       effortOptions={effortsOfModel(config.model, config.models)}

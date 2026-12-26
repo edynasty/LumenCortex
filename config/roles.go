@@ -156,20 +156,30 @@ func validateRoles(f File) error {
 	return nil
 }
 
-func (a Agent) knownModels(providers map[string]Provider) bool {
-	for _, m := range a.Models {
-		if !hasModel(providers, m.Model) {
-			return false
+// Check optional input before admitting it. The catalog and role chains are
+// already resolved, so even a valid model can conflict with an inherited tier.
+func (c *Config) validateAgentChoice(id string, a Agent, roles map[string][]AgentModel) error {
+	path := "agents." + id
+	models := a.Models
+	switch {
+	case models != nil:
+		if err := validateAgentModels(path+".models", models, c.providers); err != nil {
+			return err
 		}
-	}
-	if a.Model.role() == "" {
-		for _, raw := range a.Model {
-			if !hasModel(providers, roleCandidate(raw, providers).Model) {
-				return false
-			}
+	case a.Model != nil && a.Model.role() == "":
+		var err error
+		models, err = resolveChain(path+".model", a.Model, c.providers)
+		if err != nil {
+			return err
 		}
+	default:
+		name := a.Model.role()
+		if name == "" {
+			name = defaultAgentRole(id)
+		}
+		models = Effective{Roles: roles}.role(name)
 	}
-	return true
+	return validateAgentTier(path, a.ServiceTier, models, c.providers)
 }
 
 func resolveChain(path string, chain RoleChain, providers map[string]Provider) ([]AgentModel, error) {
@@ -219,52 +229,116 @@ func (e Effective) role(name string) []AgentModel {
 	return e.Roles["default"]
 }
 
-// mergeRoles runs after mergeSources: a legacy selection has already replaced
-// the applicable model, failover and agent lists. Keep legacy inheritance (in
-// particular a child's parent list) when no role routing was requested.
-func (c *Config) mergeRoles(drop func(string, string)) error {
+// Resolve the catalog before reading optional Markdown and agent overrides.
+// Legacy child inheritance remains in force unless role routing was requested.
+func (c *Config) mergeRoles(drop func(string, string)) (bool, error) {
 	e := &c.eff
-	global, ws := c.global.File.Roles, c.workspace.File.Roles
-	e.Roles = make(map[string][]AgentModel, len(global)+1)
-	for _, name := range sortedKeys(ws) {
-		models, err := resolveChain("roles."+name, ws[name], c.providers)
+	g, w := c.global.File, c.workspace.File
+	e.Roles = make(map[string][]AgentModel, len(g.Roles)+1)
+	for _, name := range sortedKeys(g.Roles) {
+		if e.Trusted && w.Roles[name] != nil {
+			continue
+		}
+		models, err := resolveChain("roles."+name, g.Roles[name], c.providers)
+		if err != nil {
+			return false, err
+		}
+		e.Roles[name] = models
+	}
+	s := e.Sources[e.ActiveSource]
+	modelOverride, failoverOverride := s.Model != "", s.Failover != nil
+	if !e.Trusted && e.Workspace != "" {
+		// An untrusted foreground selection must not influence an automatic
+		// request, even through legacy model/failover or a missing role.
+		trusted := Effective{Roles: maps.Clone(e.Roles), Catalog: e.Catalog, Model: g.Model, Failover: g.Failover}
+		if chain := trusted.Roles["default"]; chain != nil {
+			trusted.Roles["default"] = slices.Clone(chain) // normalization may replace the primary
+		}
+		if modelOverride {
+			trusted.Model = s.Model
+		}
+		if failoverOverride {
+			trusted.Failover = s.Failover
+		}
+		trusted.normalizeDefaultRole(modelOverride, failoverOverride)
+		if err := validateAgentModels("model", trusted.Roles["default"], c.providers); err != nil {
+			delete(trusted.Roles, "default")
+		}
+		e.auxiliaryRoles = trusted.Roles
+	}
+	workspaceDefault := false
+	for _, name := range sortedKeys(w.Roles) {
+		models, err := resolveChain("roles."+name, w.Roles[name], c.providers)
 		if err != nil {
 			if e.Trusted {
-				return err
+				return false, err
 			}
 			drop("roles."+name, "role "+name)
 			continue
 		}
 		e.Roles[name] = models
+		workspaceDefault = workspaceDefault || name == "default"
 	}
-	_, workspaceDefault := e.Roles["default"]
-	for _, name := range sortedKeys(global) {
-		if _, replaced := e.Roles[name]; replaced {
-			continue
-		}
-		models, err := resolveChain("roles."+name, global[name], c.providers)
-		if err != nil {
-			return err
-		}
-		e.Roles[name] = models
-	}
-	// A YAML document always uses role routing, even if its only setting is
-	// a lightweight agent override and default comes from the model catalog.
 	explicit := len(e.Roles) != 0 || configfile.IsYAML(c.global.Path) || configfile.IsYAML(c.workspace.Path)
 	// A legacy workspace file may overlay a global YAML default. Reuse only
-	// the fields the trust checks in merge accepted, beneath the selected source.
-	s := e.Sources[e.ActiveSource]
-	modelOverride, failoverOverride := s.Model != "", s.Failover != nil
+	// fields accepted by the trust checks, beneath the selected source.
 	if !workspaceDefault && e.Roles["default"] != nil {
-		w := c.workspace.File
 		modelOverride = modelOverride || w.Model != "" && e.Model == w.Model
 		failoverOverride = failoverOverride || w.Failover != nil && e.Failover != nil && slices.Equal(e.Failover, w.Failover)
 	}
 	e.normalizeDefaultRole(modelOverride, failoverOverride)
-	if err := c.bindAgentRoles(e.Agents, explicit); err != nil {
-		return err
+	return explicit, nil
+}
+
+// An allowed role may still conflict with the service tier of a global
+// definition. Restore only the offending route before binding any consumers.
+func (c *Config) guardUntrustedRoles(defs map[string]agentDefinition, drop func(string, string)) {
+	e := &c.eff
+	source := e.Sources[e.ActiveSource]
+	for _, id := range sortedKeys(defs) {
+		a := defs[id]
+		if a.ServiceTier == "" {
+			continue
+		}
+		name := a.Model.role()
+		if models, selected := source.agentRoute(id); selected && a.enabled(id) {
+			if len(models) > 0 {
+				continue // A concrete profile route is independent of workspace roles.
+			}
+			name = "default"
+		} else if a.Models != nil || a.Model != nil && name == "" {
+			continue
+		} else if name == "" {
+			name = defaultAgentRole(id)
+		}
+		if name != "default" && c.workspace.File.Roles[name] != nil && validateAgentTier(id, a.ServiceTier, e.Roles[name], c.providers) != nil {
+			drop("roles."+name, "role "+name)
+			if chain := e.auxiliaryRoles[name]; chain != nil {
+				e.Roles[name] = chain
+			} else {
+				delete(e.Roles, name)
+			}
+		}
+		if name != "default" && e.Roles[name] != nil {
+			continue
+		}
+		chain := e.auxiliaryRoles["default"]
+		if slices.Equal(e.Roles["default"], chain) || validateAgentTier(id, a.ServiceTier, e.Roles["default"], c.providers) == nil {
+			continue
+		}
+		if c.workspace.File.Roles["default"] != nil {
+			drop("roles.default", "default role")
+		} else {
+			drop("model", "model selection")
+		}
+		if len(chain) == 0 {
+			delete(e.Roles, "default")
+			e.Model, e.Failover = "", nil
+			continue
+		}
+		e.Roles["default"] = chain
+		e.normalizeDefaultRole(false, false)
 	}
-	return c.bindAgentRoles(e.DisabledAgents, explicit)
 }
 
 func (c *Config) bindAgentRoles(agents []AgentInfo, explicit bool) error {

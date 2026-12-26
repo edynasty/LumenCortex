@@ -16,12 +16,13 @@ const BUILTIN_CATALOG: AgentCatalog = {
  * bridge (browser demo, tests) keeps them.
  *
  * The catalog is read again after any global-config write (the page calls reload), when the
- * workspace changes, and after a Save or Delete conflict, so the digest a write carries is the
- * file's current one.
+ * workspace changes, and after a Save or Delete conflict. The editor pins an unsaved draft to its
+ * original file and digest, not to the latest read.
  */
 export type AgentCatalogController = {
   roles?: string[];
   globalPath?: string;
+  globalDigest: string;
   /** The merged catalog, built-ins first. */
   agents: AgentEntry[];
   limits: AgentLimits;
@@ -105,6 +106,7 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
     agents: catalog.agents,
     limits: catalog.limits,
     globalPath: catalog.globalPath,
+    globalDigest: catalog.globalDigest,
     roles: catalog.roles,
     loadError: loadError || undefined,
     loading,

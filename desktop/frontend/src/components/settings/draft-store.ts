@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 
 export type DraftEditor = "concurrency" | "provider" | "model" | "advanced" | "agent" | "permissions" | "mcp" | "skill";
 
-export type Draft<T = unknown> = { readonly target: string; readonly value: T };
+export type Draft<T = unknown> = { readonly target: string; readonly value: T; readonly revision?: string };
 
 const SEPARATOR = "\u0000";
 
@@ -90,6 +90,8 @@ export type DraftState<T> = {
   dirty: boolean;
   /** The target the draft is about. */
   target: string | undefined;
+  /** The shown draft was started against a different file or version. */
+  stale: boolean;
   /** Edits the target shown; an edit back to the baseline leaves no draft. */
   set: (next: T | ((current: T) => T)) => void;
   discard: () => void;
@@ -101,6 +103,8 @@ export function useDraft<T>(options: {
   target: string;
   baseline: T;
   equals: (a: T, b: T) => boolean;
+  /** Pin a conditional write to the baseline of the first edit, including across remounts. */
+  revision?: string;
   /** False while the baseline is still loading: the draft is then never taken as caught up. */
   ready?: boolean;
 }): DraftState<T> {
@@ -117,18 +121,24 @@ export function useDraft<T>(options: {
   }, [caughtUp]);
 
   const set = useCallback((next: T | ((current: T) => T)) => {
-    const { project, editor, target, baseline, equals } = latest.current;
+    const { project, editor, target, baseline, equals, revision } = latest.current;
     const existing = draftStore.get<T>(project, editor);
-    const current = existing?.target === target ? existing.value : baseline;
+    const sameTarget = existing?.target === target;
+    const current = sameTarget ? existing.value : baseline;
     const resolved = typeof next === "function" ? (next as (current: T) => T)(current) : next;
     if (equals(resolved, baseline)) draftStore.clear(project, editor);
-    else draftStore.set(project, editor, { target, value: resolved });
+    else draftStore.set(project, editor, { target, value: resolved, revision: sameTarget ? existing.revision : revision });
   }, []);
-  const discard = useCallback(() => draftStore.clear(latest.current.project, latest.current.editor), []);
+  const { project, editor } = options;
+  const discard = useCallback(() => {
+    // A late save receipt must not clear edits made after that submission.
+    if (draftStore.get(project, editor) === entry) draftStore.clear(project, editor);
+  }, [project, editor, entry]);
 
   return {
     value: forTarget ? entry.value : options.baseline,
     dirty: entry !== undefined && !caughtUp,
+    stale: forTarget && !caughtUp && entry.revision !== options.revision,
     target: entry?.target,
     set,
     discard,

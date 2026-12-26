@@ -136,6 +136,9 @@ type Effective struct {
 	Title      Title
 	Storage    Storage
 	Roles      map[string][]AgentModel
+	// Private, immutable global-only selection when a workspace is untrusted.
+	// A foreground route is not authorization for a detached model call.
+	auxiliaryRoles map[string][]AgentModel
 	// Sources contains the profiles permitted by workspace trust. ActiveSource has
 	// already been applied to Model, Failover, EffortDefault and Agents.
 	Sources      map[string]Source
@@ -228,8 +231,10 @@ func readDocuments(globalDir, workspace string) (*Config, error) {
 // grant) against the attached project before publishing. Do not enumerate or
 // open unrelated workspaces from the global trust list.
 func ValidateGlobalForWorkspace(global File, workspace string) error {
-	if workspace == "" || !isTrusted(workspace, global.TrustedWorkspaces) {
-		return nil
+	// An untrusted project must neither block the edit nor supply missing
+	// definitions that would make an invalid global document appear usable.
+	if workspace != "" && !isTrusted(workspace, global.TrustedWorkspaces) {
+		workspace = ""
 	}
 	dir, err := GlobalDir()
 	if err != nil {
@@ -244,7 +249,15 @@ func ValidateGlobalForWorkspace(global File, workspace string) error {
 	if _, err = c.readWorkspace(workspace); err != nil {
 		return err
 	}
-	return c.merge("")
+	if err = c.merge(""); err != nil {
+		return err
+	}
+	// Legacy JSON can choose its primary outside the role chain. Existing
+	// files still report a tool-less primary at launch, but never publish one.
+	if global.Model != "" {
+		return validateAgentModels("model", []AgentModel{{Model: global.Model}}, c.providers)
+	}
+	return nil
 }
 
 func (c *Config) readWorkspace(workspace string) (*Config, error) {

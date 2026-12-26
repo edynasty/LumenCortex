@@ -192,6 +192,67 @@ agents:
 	}
 }
 
+func TestAgentGlobalEditPreservesWorkspaceAndLegacyRoutes(t *testing.T) {
+	global := useConfigDir(t)
+	workspace := canonicalDir(t)
+	project := filepath.Join(workspace, "lumencortex.yaml")
+	writeFile(t, global, `{
+		"providers":{"p":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"a":{},"a:high":{},"b":{},"c":{}}}},
+		"agents":{
+			"ask":{"model":["p/a:high","p/b:low"],"serviceTier":"priority"},
+			"agent":{"models":[{"model":"p/b","effort":"high"}]},
+			"reviewer":{"model":"p/b"}
+		},
+		"activeSource":"daily","sources":{"daily":{"agentModels":{"agent":["p/c"]}}}
+	}`)
+	const local = "agents:\n  ask: {model: p/c, serviceTier: none}\n  reviewer: {model: p/c, effort: high}\n"
+	writeFile(t, project, local)
+	r := openRuntime(t, workspace)
+	state, err := r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, tier string
+		models   []AgentModelItem
+	}{
+		{"ask", "priority", []AgentModelItem{{Model: "p/a:high"}, {Model: "p/b", Effort: "low"}}},
+		{"agent", "", []AgentModelItem{{Model: "p/b", Effort: "high"}}},
+		{"reviewer", "", []AgentModelItem{{Model: "p/b"}}},
+	} {
+		entry := findAgent(t, catalog, tc.id)
+		if !entry.Editable || !entry.Builtin || entry.FirstModel != "p/c" || entry.Effort != "" || entry.ServiceTier != tc.tier || !slices.Equal(entry.Models, tc.models) {
+			t.Fatalf("effective route leaked into global draft: %+v", entry)
+		}
+		entry.Effort = "medium"
+		catalog, err = r.SaveAgent(catalog.GlobalDigest, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findAgent(t, catalog, tc.id); !got.Builtin || got.FirstModel != "p/c" || !slices.Equal(got.Models, tc.models) {
+			t.Fatalf("unrelated edit changed agent identity or routing: %+v", got)
+		}
+	}
+	file, err := config.ReadDocument(global)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, main, reviewer := file.File.Agents["ask"], file.File.Agents["agent"], file.File.Agents["reviewer"]
+	if !slices.Equal(ask.Model, config.RoleChain{"p/a:high", "p/b:low"}) || ask.ServiceTier != "priority" ||
+		!slices.Equal(main.Models, []config.AgentModel{{Model: "p/b", Effort: config.EffortHigh}}) ||
+		!slices.Equal(reviewer.Model, config.RoleChain{"p/b"}) || reviewer.Name != "" || reviewer.Policy != "" || reviewer.Use != "" ||
+		readFile(t, project) != local {
+		t.Fatal("editing effort changed the global routing or copied a workspace definition")
+	}
+}
+
 func TestYAMLAgentRestoreAndReset(t *testing.T) {
 	root := filepath.Dir(useConfigDir(t))
 	path := filepath.Join(root, "lumencortex.yaml")

@@ -217,7 +217,8 @@ type AgentInfo struct {
 	Builtin bool
 	// Markdown identifies a file-backed definition even after lightweight overrides.
 	Markdown bool
-	// Source is where the definition or its last override came from: builtin, global, workspace.
+	// Source identifies the definition (builtin, global, workspace). A routing
+	// override does not make a built-in or Markdown file project-owned.
 	Source string
 	// Digest identifies the effective instructions, authority and routing, not provenance.
 	Digest string
@@ -334,6 +335,7 @@ type agentDefinition struct {
 	Agent
 	custom   bool
 	markdown bool
+	source   string
 }
 
 // Before specialist IDs became built-ins, even a JSON entry containing just
@@ -342,6 +344,21 @@ type agentDefinition struct {
 func (a Agent) legacySpecialist(id string) bool {
 	return !isCoreAgent(id) && a.Model == nil && a.Enabled == nil && a.ServiceTier == "" &&
 		(a.Instructions != "" || a.Models != nil || a.Effort != "")
+}
+
+// A legacy inline identity or body declares an agent. A routing-only entry
+// is an override when there is already a definition it can apply to.
+func (a Agent) definesAgent(id string, builtin, exists, global bool) bool {
+	if a.hasIdentity() || !builtin && a.Instructions != "" {
+		return true
+	}
+	if exists {
+		return false
+	}
+	if builtin {
+		return a.legacySpecialist(id) && (global || a.Instructions != "")
+	}
+	return a.Enabled == nil && a.ServiceTier == ""
 }
 
 func (a *Agent) override(o Agent) {
@@ -356,55 +373,75 @@ func (a *Agent) override(o Agent) {
 	}
 }
 
-func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what string)) (map[string]agentDefinition, map[string]string, error) {
-	defs, sources, err := c.markdownAgents()
+func (c *Config) mergeAgents(drop func(key, what string)) (map[string]agentDefinition, error) {
+	defs, err := c.markdownAgents()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, layer := range []struct {
 		doc    Document
 		source string
 	}{{c.global, "global"}, {c.workspace, "workspace"}} {
 		yaml := configfile.IsYAML(layer.doc.Path)
+		untrusted := layer.source == "workspace" && !c.eff.Trusted
+		if untrusted && (len(layer.doc.File.Roles) != 0 || layer.doc.File.Model != "") {
+			c.guardUntrustedRoles(defs, drop)
+		}
 		for _, id := range sortedKeys(layer.doc.File.Agents) {
 			a := layer.doc.File.Agents[id]
 			base, exists := defs[id]
 			builtin := IsBuiltinAgent(id)
 			switch {
-			case layer.source == "workspace" && !c.eff.Trusted:
-				// Untrusted workspaces may choose only among globally known
-				// models, and may never introduce or enable an agent.
-				if (!exists && !builtin) || a.hasIdentity() || a.Instructions != "" || a.ServiceTier != "" || a.Enabled != nil || !a.knownModels(providers) {
+			case untrusted:
+				// A workspace may select globally authorized candidates, but
+				// never create, enable or change the authority of an agent.
+				if (!exists && !builtin) || a.hasIdentity() || a.Instructions != "" || a.ServiceTier != "" || a.Enabled != nil {
 					drop("agents."+id, "agent "+id)
 					continue
 				}
 				base.override(a)
-			case yaml && !exists && !builtin:
-				if layer.source == "workspace" {
-					return nil, nil, invalid("agents.%s: no built-in or Markdown definition", id)
+				if err := c.validateAgentChoice(id, base.Agent, c.eff.Roles); err != nil {
+					drop("agents."+id, "agent "+id)
+					continue
 				}
-				// Global overrides may target a project-local definition. Never
-				// turn a missing definition into a full-access conversation agent.
+			case layer.source == "global" && base.source == "workspace":
+				// Project files shadow lower definitions. Only lightweight
+				// global settings can supply missing frontmatter defaults.
+				if !a.hasIdentity() && a.Instructions == "" {
+					frontmatter := base.Agent
+					base.override(a)
+					base.override(frontmatter)
+					defs[id] = base
+				}
+				continue
+			case !yaml && a.definesAgent(id, builtin, exists, layer.source == "global"):
+				// Legacy JSON also allowed anonymous model/effort-only
+				// conversation agents. They cannot be distinguished from a
+				// deleted Markdown agent's routing override. Never infer a
+				// write or delegation grant from a route alone.
+				if !a.hasIdentity() && a.Instructions == "" {
+					a.Policy, a.Delegation = PolicyReadOnly, DelegationNone
+				}
+				base = agentDefinition{Agent: a, custom: true}
+			case !exists && !builtin:
+				if yaml && layer.source == "workspace" {
+					return nil, invalid("agents.%s: no built-in or Markdown definition", id)
+				}
+				// Missing definitions stay dormant, including JSON overrides
+				// left behind when a Markdown file is removed.
 				c.eff.Warnings = append(c.eff.Warnings, Warning{Code: WarnAgentNotFound, Path: layer.doc.Path, Key: "agents." + id,
 					Message: fmt.Sprintf("ignored agents.%s: no built-in or Markdown definition in this workspace", id)})
 				continue
-			case layer.source == "global" && sources[id] == "workspace" && (a.hasIdentity() || a.Instructions != ""):
-				// A global inline definition cannot hide a trusted project file.
-				continue
-			case !yaml && (a.hasIdentity() || !builtin && (!base.markdown || a.Instructions != "") ||
-				builtin && !base.markdown && a.legacySpecialist(id)):
-				// Legacy custom entries replace the definition whole.
-				base = agentDefinition{Agent: a, custom: true}
 			default:
 				base.override(a)
 			}
-			defs[id] = base
-			if sources[id] != "workspace" {
-				sources[id] = layer.source
+			if layer.source == "global" || a.Instructions != "" || base.custom && !base.markdown {
+				base.source = layer.source
 			}
+			defs[id] = base
 		}
 	}
-	return defs, sources, nil
+	return defs, nil
 }
 
 func (d agentDefinition) enabled(id string) bool {
@@ -416,14 +453,14 @@ func (d agentDefinition) enabled(id string) bool {
 
 // agentCatalog emits only enabled agents: built-ins first, then custom IDs.
 // Keep disabled entries separately for editors, never for launch or prompts.
-func (c *Config) agentCatalog(defs map[string]agentDefinition, sources map[string]string, providers map[string]Provider) ([]AgentInfo, error) {
+func (c *Config) agentCatalog(defs map[string]agentDefinition, providers map[string]Provider) ([]AgentInfo, error) {
 	out := make([]AgentInfo, 0, len(builtinAgents)+len(defs))
 	for _, b := range builtinAgents {
 		a := defs[b.ID]
 		if a.custom {
 			continue
 		}
-		b.Builtin, b.Source = true, cmp.Or(sources[b.ID], "builtin")
+		b.Builtin, b.Source = true, cmp.Or(a.source, "builtin")
 		b.Name, b.Description = cmp.Or(a.Name, b.Name), cmp.Or(a.Description, b.Description)
 		b.Instructions, b.Effort, b.Models = cmp.Or(a.Instructions, b.Instructions), cmp.Or(a.Effort, b.Effort), a.Models
 		out = append(out, b)
@@ -440,7 +477,7 @@ func (c *Config) agentCatalog(defs map[string]agentDefinition, sources map[strin
 		}
 		info := AgentInfo{ID: id, Name: cmp.Or(a.Name, id), Description: a.Description, Use: cmp.Or(a.Use, AgentUseConversation),
 			Policy: cmp.Or(a.Policy, PolicyFull), Delegation: cmp.Or(a.Delegation, DelegationIsolated),
-			Instructions: a.Instructions, Effort: a.Effort, Models: a.Models, Source: sources[id]}
+			Instructions: a.Instructions, Effort: a.Effort, Models: a.Models, Source: a.source}
 		if info.ForDelegation() {
 			info.Delegation = DelegationNone
 		}
@@ -456,7 +493,7 @@ func (c *Config) agentCatalog(defs map[string]agentDefinition, sources map[strin
 		a.role = def.Model.role()
 		// Newly introduced specialists and lightweight overrides follow
 		// @default even in a legacy file with no explicit roles block.
-		if def.Model == nil && def.Models == nil && (a.Builtin && !isCoreAgent(a.ID) || def.Enabled != nil || def.ServiceTier != "") {
+		if def.Model == nil && def.Models == nil && (def.markdown || a.Builtin && !isCoreAgent(a.ID) || def.Enabled != nil || def.ServiceTier != "") {
 			a.role = defaultAgentRole(a.ID)
 		}
 		path := "agents." + a.ID

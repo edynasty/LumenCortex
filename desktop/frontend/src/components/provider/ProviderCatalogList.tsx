@@ -53,6 +53,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
   // a new entry, so the edits stay reachable.
   const orphanProvider = editingProvider !== null && editingProvider !== "new" && !catalog.providers[editingProvider];
   const orphanModel = Boolean(editingModel?.modelId) && !provider?.models?.[editingModel?.modelId ?? ""];
+  const missingModelProvider = editingModel && !catalog.providers[editingModel.providerId];
 
   const providerForm = (
     <ProviderForm
@@ -75,7 +76,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
   const modelForm = (
     <ModelForm
       t={t}
-      pkg={controller.packageFor(selectedProviderId)}
+      pkg={controller.packageFor(editingModel?.providerId ?? selectedProviderId)}
       labels={labels}
       formats={reasoningFormats}
       efforts={reasoningEfforts}
@@ -122,7 +123,9 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
       </ul>
 
       <div className="provider-editor">
-        {editingProvider === "new" || orphanProvider ? (
+        {missingModelProvider ? (
+          modelForm
+        ) : editingProvider === "new" || orphanProvider ? (
           providerForm
         ) : !provider ? (
           <div className="provider-empty">

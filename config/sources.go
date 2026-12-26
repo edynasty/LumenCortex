@@ -31,8 +31,8 @@ func cloneSources(in map[string]Source) map[string]Source {
 	return out
 }
 
-// mergeSources runs after the provider and agent catalogs are final. Neither a
-// workspace routing profile nor its selection is accepted without trust.
+// Select the profile before resolving roles. Neither a workspace routing
+// profile nor its selection is accepted without trust.
 func (c *Config) mergeSources(selected string, drop func(key, what string)) error {
 	g, w := c.global.File, c.workspace.File
 	e := &c.eff
@@ -66,11 +66,6 @@ func (c *Config) mergeSources(selected string, drop func(key, what string)) erro
 			drop("activeSource", "source selection")
 		}
 	}
-	for _, id := range sortedKeys(e.Sources) {
-		if err := c.validateSource(id, e.Sources[id]); err != nil {
-			return err
-		}
-	}
 	if active != "" {
 		if _, ok := e.Sources[active]; !ok {
 			return invalid("activeSource: unknown source %q", active)
@@ -89,12 +84,32 @@ func (c *Config) mergeSources(selected string, drop func(key, what string)) erro
 		e.Failover = s.Failover
 	}
 	e.EffortDefault = cmp.Or(s.Effort, e.EffortDefault)
+	return nil
+}
+
+// The default agent's own list would otherwise shadow the selected
+// model/failover. Explicit agentModels.agent still outranks both.
+func (s Source) agentRoute(id string) ([]AgentModel, bool) {
+	models, override := s.AgentModels[id]
+	return models, override || id == AgentDefault && (s.Model != "" || s.Failover != nil)
+}
+
+// Validate against the completed catalog. Only the effective copy receives
+// the selected routes, never the definitions in either editable document.
+func (c *Config) bindSourceAgents() error {
+	e := &c.eff
+	for _, id := range sortedKeys(e.Sources) {
+		if err := c.validateSource(id, e.Sources[id]); err != nil {
+			return err
+		}
+	}
+	if e.ActiveSource == "" {
+		return nil
+	}
+	s := e.Sources[e.ActiveSource]
 	for i := range e.Agents {
 		a := &e.Agents[i]
-		models, override := s.AgentModels[a.ID]
-		// The default agent's own list would otherwise shadow the selected
-		// model/failover. Explicit agentModels.agent still outranks both.
-		if override || (a.ID == AgentDefault && (s.Model != "" || s.Failover != nil)) {
+		if models, override := s.agentRoute(a.ID); override {
 			a.role = ""
 			a.Models = models
 			a.Digest = agentDigest(*a)

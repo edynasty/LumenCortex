@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { AgentDelegation, AgentEffort, AgentEntry, AgentPolicy, AgentUse } from "../../types";
+import type { AgentDelegation, AgentEffort, AgentEntry, AgentPolicy, AgentUse, ProviderPackage } from "../../types";
 import { AGENT_LIMITS, agentName, utf8Bytes } from "../../app/agent-catalog";
 import { EFFORT_ORDER, effortChoicesFor, type EffortChoice } from "../../app/model-selection";
 import { Button } from "../primitives/Button";
@@ -28,6 +28,8 @@ export type AgentPromptContext = {
 export type AgentEditorProps = {
   overridesOnly?: boolean;
   roles?: string[];
+  tierPackage?: ProviderPackage;
+  tierLoading: boolean;
   labels: AppCopy;
   draft: AgentEntry;
   prompt: AgentPromptContext;
@@ -35,6 +37,7 @@ export type AgentEditorProps = {
   /** Unsaved edits: the effective prompt then describes the saved agent, not the form. */
   dirty: boolean;
   saving: boolean;
+  stale: boolean;
   error: string;
   deleteConfirm: boolean;
   models: AgentModelOption[];
@@ -56,8 +59,9 @@ export type AgentEditorProps = {
  * authority from a built-in or Markdown definition into the user's overrides.
  */
 export function AgentEditor({
-  labels, draft, prompt, creating, dirty, saving, error, deleteConfirm, models, recentModelRefs, effortOptions,
+  labels, draft, prompt, creating, dirty, saving, stale, error, deleteConfirm, models, recentModelRefs, effortOptions,
   onOpenProviders, onChange, onDuplicate, onReset, onDeleteRequest, onDeleteConfirm, onDeleteCancel, bar, overridesOnly, roles,
+  tierPackage, tierLoading,
 }: AgentEditorProps) {
   // The editor's two views: the settings form, and the prompt Core would send for this agent.
   const [tab, setTab] = useState<"settings" | "prompt">("settings");
@@ -106,11 +110,11 @@ export function AgentEditor({
           <strong>{title}</strong>
         </div>
         <div className="agents-editor-actions">
-          {!overridesOnly && <Button size="sm" variant="ghost" disabled={saving || creating || !draft.editable} onClick={onDuplicate}>
+          {!overridesOnly && <Button size="sm" variant="ghost" disabled={readOnly || stale || creating} onClick={onDuplicate}>
             <Icon name="copy" size={13} />{labels.agentsDuplicate}
           </Button>}
           {builtin || overridesOnly ? (
-            <Button size="sm" variant="ghost" disabled={saving || !draft.editable} title={labels.agentsResetHint} onClick={onReset}>
+            <Button size="sm" variant="ghost" disabled={readOnly || stale} title={labels.agentsResetHint} onClick={onReset}>
               <Icon name="refresh" size={13} />{labels.agentsReset}
             </Button>
           ) : (
@@ -118,7 +122,7 @@ export function AgentEditor({
               size="sm"
               variant="ghost"
               className="is-danger"
-              disabled={saving || creating || !draft.editable}
+              disabled={readOnly || stale || creating}
               onClick={onDeleteRequest}
             >
               <Icon name="delete" size={13} />{labels.agentsDelete}
@@ -185,7 +189,7 @@ export function AgentEditor({
           {deleteConfirm && (
             <div className="agents-inline-confirm" role="alert">
               <span>{labels.agentsDeleteBody}</span>
-              <Button size="sm" variant="danger" disabled={saving} onClick={onDeleteConfirm}>{labels.agentsDeleteConfirm}</Button>
+              <Button size="sm" variant="danger" disabled={readOnly || stale} onClick={onDeleteConfirm}>{labels.agentsDeleteConfirm}</Button>
               <Button size="sm" variant="ghost" onClick={onDeleteCancel}>{labels.agentsDeleteCancel}</Button>
             </div>
           )}
@@ -290,7 +294,7 @@ export function AgentEditor({
           </label>
 
           <div className="form-grid">
-            <ServiceTierField labels={labels} value={draft.serviceTier} disabled={readOnly}
+            <ServiceTierField labels={labels} pkg={tierPackage} value={draft.serviceTier} disabled={readOnly || tierLoading}
               onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
             <div className="field">
               <span className="field-label">{labels.modelRole}</span>

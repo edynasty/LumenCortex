@@ -10,6 +10,62 @@ import (
 	"testing"
 )
 
+func TestStdioServerEnvironmentPrecedenceByPlatform(t *testing.T) {
+	base := map[string]string{"TOOL_MODE": "global", "KEEP": "1"}
+	override := map[string]string{"Tool_Mode": "local"}
+	windows := processOverrides(base, override, true)
+	unix := processOverrides(base, override, false)
+	if len(windows) != 2 || windows["KEEP"] != "1" || windows["TOOL_MODE"] != "local" || unix["TOOL_MODE"] != "global" || unix["Tool_Mode"] != "local" || len(base) != 2 || base["TOOL_MODE"] != "global" {
+		t.Fatalf("windows=%v unix=%v base=%v", windows, unix, base)
+	}
+}
+
+func TestExecutionExcludesOnlyTrustedProviderBindings(t *testing.T) {
+	_, global := env(t)
+	ws := canon(t, t.TempDir())
+	writeFile(t, filepath.Join(ws, FileName), `{"providers":{"p":{"settings":{"apiKey":"{env:LCX_OTHER}"}}}}`)
+	base := []string{"LCX_ROUTE=original", "LCX_OTHER=replacement", "KEEP=normal"}
+	for _, trusted := range []bool{false, true} {
+		workspaces := "[]"
+		if trusted {
+			workspaces = "[" + quote(ws) + "]"
+		}
+		writeFile(t, filepath.Join(global, FileName), `{"trustedWorkspaces":`+workspaces+`,"providers":{"p":{"settings":{"apiKey":"{env:LCX_ROUTE}"}}}}`)
+		cfg, err := Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limits := cfg.Effective().Execution
+		want := base[1:]
+		if trusted {
+			want = base[2:]
+		}
+		if !slices.Equal(limits.ChildEnv(base), want) || !slices.Equal(limits.Limits().ChildEnv(base), want) {
+			t.Fatalf("wrong provider inheritance policy (trusted=%t)", trusted)
+		}
+	}
+}
+
+func TestRestrictedExecutionDisablesHostInheritanceAndLookup(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "lcx-private-tool.exe"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := RestrictedExecution()
+	if _, err := e.LookPath("lcx-private-tool.exe"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("restricted execution used host lookup: %v", err)
+	}
+	got := e.Limits().ChildEnv([]string{"PATH=" + bin, "LCX_ROUTE=private"})
+	var want []string
+	if filepath.ListSeparator == ':' {
+		want = []string{"PATH=/usr/bin:/bin"}
+	}
+	if got == nil || !slices.Equal(got, want) {
+		t.Fatal("restricted child inherited host variables or lost system PATH")
+	}
+}
+
 func TestExecutionChildEnvUsesOnlySelectedBase(t *testing.T) {
 	home, _ := env(t)
 	t.Setenv("LCX_HOST_ONLY", "not-for-child")

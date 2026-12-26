@@ -34,7 +34,8 @@ export function useComposerAgents({ catalog, config, session, sessionId, preferr
     session,
     sessionId,
     preferred,
-    agentFirst: agent.selected?.firstModel ?? agent.selected?.models?.[0]?.model,
+    // The editable global list may be shadowed or explicitly cleared by the active source.
+    agentFirst: agent.selected?.firstModel,
     agentSwitched: Boolean(session?.agent && session.agent !== agent.agentId),
   });
   return { agent, modelRef, selectModel, resetModelChoice, agentModelRef };
