@@ -42,6 +42,12 @@ func paseoSDKEnv(t *testing.T) (global, ws string) {
 }
 
 func TestACPPaseoSDK(t *testing.T) {
+	for _, fast := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accelerated=%t", fast), func(t *testing.T) { exercisePaseoSDK(t, fast) })
+	}
+}
+
+func exercisePaseoSDK(t *testing.T, fast bool) {
 	global, ws := paseoSDKEnv(t)
 	if err := os.WriteFile(filepath.Join(ws, "sdk-proof.txt"), []byte("allowed-by-sdk"), 0600); err != nil {
 		t.Fatal(err)
@@ -77,15 +83,16 @@ func TestACPPaseoSDK(t *testing.T) {
 		var tier any
 		if n <= 2 {
 			tier = "default"
-		} else if n > 5 {
+		} else if n > 5 && fast {
 			tier = "flex"
 		}
 		if body["service_tier"] != tier {
 			t.Errorf("request %d: service_tier=%v, want %v", n, body["service_tier"], tier)
 		}
 		if n == 4 || n == 5 {
-			if body["speed"] != "fast" || strings.Count(r.Header.Get("anthropic-beta"), "fast-mode-2026-02-01") != 1 {
-				t.Error("missing Anthropic Fast mode or duplicate beta flag")
+			beta := strings.Count(r.Header.Get("anthropic-beta"), "fast-mode-2026-02-01")
+			if fast && (body["speed"] != "fast" || beta != 1) || !fast && (body["speed"] != nil || beta != 0) {
+				t.Errorf("incorrect Anthropic Fast mode or beta count %d", beta)
 			}
 			if r.Header.Get("X-Claude-Code-Session-Id") != key || !bytes.Contains(raw, []byte(`"cache_control"`)) || bytes.Contains(raw, []byte(`"ttl":"1h"`)) {
 				t.Error("missing default Anthropic ephemeral cache or affinity")
@@ -213,7 +220,7 @@ providers:
         cost: {input: 2, output: 5, cacheRead: 1}
 `, srv.URL, srv.URL, srv.URL))
 
-	runPaseoSDK(t, ws, "LCX_SDK_ACK="+srv.URL+"/observed")
+	runPaseoSDK(t, ws, "LCX_SDK_ACK="+srv.URL+"/observed", fmt.Sprintf("LCX_SDK_FAST=%t", fast))
 	if got := requests.Load(); got != 8 {
 		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
 	}
@@ -288,8 +295,14 @@ func TestACPPaseoSDKMaintenance(t *testing.T) {
 				t.Error("shake did not project the old receipt to metadata")
 			}
 		case 5:
-			if !has("handoff") || !has("focus on API changes") || !has("Archive ready.") || !has("Summary source.") || has("Latest checkpoint.") || has("sdk-receipt-body") {
-				t.Error("summary received the wrong focus or transcript range")
+			if !has("handoff") || !has("focus on API changes") {
+				t.Error("summary lost the requested focus")
+			}
+			if !has("Archive ready.") || !has("Summary source.") || !has("Additional finding.") || has("Latest checkpoint.") {
+				t.Error("summary did not stop at the retained checkpoint")
+			}
+			if !has("read_file") || !has("archive.txt") || !has("sdk-receipt-body") || has("omittedBytes") {
+				t.Error("summary lost the original call or used shaken receipt metadata")
 			}
 			return sseReply{Text: `{"goal":"review","decisions":"sdk-handoff-decision","changes":"api.go","pending":"verify"}`}
 		case 6:
@@ -297,8 +310,8 @@ func TestACPPaseoSDKMaintenance(t *testing.T) {
 				t.Error("summary did not replace the old prefix and keep the latest checkpoint")
 			}
 		case 8:
-			if has("Remote source.") || !has("Remote checkpoint.") {
-				t.Error("remote fallback did not trim the old prefix")
+			if !has("Remote source.") || !has("Remote checkpoint.") || !has("sdk-handoff-decision") {
+				t.Error("unsupported remote compaction changed the prefix or handoff")
 			}
 		case 10:
 			if has("Trim source.") || !has("Trim checkpoint.") {

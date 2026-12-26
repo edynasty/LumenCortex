@@ -11,7 +11,7 @@ const {
   LCX_SDK_ROOT: root, LCX_SDK_BIN: bin, LCX_SDK_WORKSPACE: cwd,
   LCX_SDK_ACK: ackURL, LCX_SDK_THOUGHT: thought, LCX_SDK_PNG: png,
   LCX_SDK_PASEO_URL: paseoURL, LCX_SDK_ROUTING: routing,
-  LCX_SDK_MAINTENANCE: maintenance,
+  LCX_SDK_MAINTENANCE: maintenance, LCX_SDK_FAST: fastMode,
   ELECTRON_RUN_AS_NODE, ...env
 } = process.env;
 const paseo = createRequire(root + '/node_modules/@getpaseo/cli/dist/index.js');
@@ -107,9 +107,14 @@ async function exercise(child) {
     async function compact(command, expected) {
       assert.equal(await prompt(`/compact ${command}`), undefined);
       const report = chunks('agent_message_chunk');
-      assert(report.includes(`Method: ${expected}.`), report);
       const [, before, after] = report.match(/\((\d+) -> (\d+) tokens of \d+\)/);
-      assert(Number(before) > Number(after), report);
+      if (expected === 'unsupported') {
+        assert.match(report, /Remote compaction is not supported\. No changes made\./);
+        assert.equal(after, before);
+      } else {
+        assert(report.includes(`Method: ${expected}.`), report);
+        assert(Number(before) > Number(after), report);
+      }
       assert.equal(updates.find(u => u.sessionUpdate === 'usage_update').used, Number(after));
       assert.equal(chunks('agent_thought_chunk'), '');
     }
@@ -118,13 +123,14 @@ async function exercise(child) {
     const passage = ' ordinary archive passage.'.repeat(520);
     await prompt('Summary source.' + passage);
     assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'archive_read' && u.status === 'completed'));
-    await prompt('Keep this turn.');
+    // Keep the receipt outside the 512-token suffix even after it shrinks to metadata.
+    await prompt('Additional finding.' + passage);
     await compact('shake', 'shake');
     await prompt('Latest checkpoint.');
     await compact('summary focus on API changes', 'summary');
     await prompt('Remote source.' + passage);
     await prompt('Remote checkpoint.');
-    await compact('remote', 'trim');
+    await compact('remote', 'unsupported');
     await prompt('Trim source.' + passage);
     await prompt('Trim checkpoint.');
     await compact('trim', 'trim');
@@ -161,6 +167,10 @@ async function exercise(child) {
   const windows = () => updates.filter(u => u.sessionUpdate === 'usage_update');
   function checkWindow(update, used, microUSD) {
     assert.equal(update.used, used);
+    if (microUSD === null) {
+      assert.equal(update.cost, undefined, 'unpriced tier reported an exact cumulative cost');
+      return;
+    }
     assert.equal(update.cost.currency, 'USD');
     assert(Math.abs(update.cost.amount * 1e6 - microUSD) < 1e-7, JSON.stringify(update.cost));
   }
@@ -204,17 +214,20 @@ async function exercise(child) {
   checkTier(changed(), 'local/red', 'flex');
   checkTier(await select('model', 'messages/cache'), 'messages/cache', 'none');
   await assert.rejects(select('service_tier', 'flex'), err => err.code === -32602);
-  assert.equal(await prompt('/fast on'), undefined);
-  checkTier(changed(), 'messages/cache', 'priority');
+  const fast = fastMode === 'true';
+  if (fast) {
+    assert.equal(await prompt('/fast on'), undefined);
+    checkTier(changed(), 'messages/cache', 'priority');
+  }
   assert.deepEqual(await prompt('Archive this passage. ' + 'ordinary context words. '.repeat(3200)), {
     inputTokens: 26500, outputTokens: 17, totalTokens: 26517, cachedReadTokens: 1000, cachedWriteTokens: 500,
   });
-  checkWindow(windows().at(-1), 26500, 55131);
+  checkWindow(windows().at(-1), 26500, fast ? null : 55131);
   assert.deepEqual(await prompt('Keep this turn.'), {
     inputTokens: 28500, outputTokens: 6, totalTokens: 28506, cachedReadTokens: 26500, cachedWriteTokens: 0,
   });
   const before = windows().at(-1);
-  checkWindow(before, 28500, 85661);
+  checkWindow(before, 28500, fast ? null : 85661);
   assert.equal(await prompt('/compact'), undefined);
   assert.match(chunks('agent_message_chunk'), /\d(?:\.\d+)?%.*\d(?:\.\d+)?%/);
   const after = windows().at(-1);
@@ -223,8 +236,8 @@ async function exercise(child) {
   assert.deepEqual(after.cost, before.cost);
 
   const native = await select('model', 'native/coder');
-  checkTier(native, 'native/coder', 'priority');
-  checkTier(await select('service_tier', 'flex'), 'native/coder', 'flex');
+  checkTier(native, 'native/coder', fast ? 'priority' : 'none');
+  if (fast) checkTier(await select('service_tier', 'flex'), 'native/coder', 'flex');
   assert.equal(windows().at(-1).size, 128000);
   assert.deepEqual(native.configOptions.find(o => o.id === 'thought_level').options.map(o => o.value),
     ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -235,7 +248,7 @@ async function exercise(child) {
   assert.equal(chunks('agent_thought_chunk'), thought);
   assert.equal(chunks('agent_message_chunk'), 'Confirmed.');
   assert.equal(windows().length, 2);
-  checkWindow(windows().at(-1), 1100, 88481);
+  checkWindow(windows().at(-1), 1100, fast ? null : 88481);
   assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'call_sdk' && u.status === 'completed'));
   assert.deepEqual(await prompt('Check isolation.'), {
     inputTokens: 1100, outputTokens: 42, totalTokens: 1142, cachedReadTokens: 1000, thoughtTokens: 30,
