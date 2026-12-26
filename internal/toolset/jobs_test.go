@@ -65,6 +65,21 @@ func (j testJobs) Output(ctx context.Context, id string) (JobOutput, error) {
 	}, nil
 }
 
+func (j testJobs) Lease(id string) (jobs.LeaseSnapshot, bool) {
+	lease, ok := j.manager.Lease(id)
+	if !ok || lease.SessionID != j.sessionID {
+		return jobs.LeaseSnapshot{}, false
+	}
+	return lease, true
+}
+
+func (j testJobs) Extend(ctx context.Context, id string, by time.Duration) (jobs.LeaseSnapshot, error) {
+	if _, err := j.own(ctx, id); err != nil {
+		return jobs.LeaseSnapshot{}, err
+	}
+	return j.manager.Extend(ctx, j.sessionID, id, by)
+}
+
 func (j testJobs) Cancel(ctx context.Context, id string) (JobInfo, error) {
 	if _, err := j.own(ctx, id); err != nil {
 		return JobInfo{}, err
@@ -527,7 +542,7 @@ func TestJobToolsRefuseAnotherSessionsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"job_status", "job_output", "job_cancel"} {
+	for _, tool := range []string{"job_status", "job_output", "job_cancel", "job_extend"} {
 		_, err := set.Execute(context.Background(), tool, map[string]any{"job_id": other.ID}, nil)
 		if err == nil || !strings.Contains(err.Error(), "another session") {
 			t.Fatalf("%s: err=%v, want a refusal naming the other session", tool, err)
@@ -564,7 +579,7 @@ func TestNoJobToolsWithoutAController(t *testing.T) {
 			if _, ok := properties["yield_sec"]; ok {
 				t.Fatal("shell offers early promotion without a job queue")
 			}
-		case "job_status", "job_output", "job_wait", "job_cancel", "job_list":
+		case "job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list":
 			t.Fatalf("%s registered without a job queue", spec.Name)
 		}
 	}
@@ -578,15 +593,20 @@ func TestJobToolsAreExecPermission(t *testing.T) {
 	})
 	seen := map[string]bool{}
 	for _, spec := range set.Specs(nil) {
-		if spec.Name == "job_status" || spec.Name == "job_output" || spec.Name == "job_wait" || spec.Name == "job_cancel" || spec.Name == "job_list" {
+		if strings.HasPrefix(spec.Name, "job_") {
 			seen[spec.Name] = true
 			if spec.Permission != "exec" {
 				t.Fatalf("%s permission=%q, want exec", spec.Name, spec.Permission)
 			}
 		}
 	}
-	if len(seen) != 5 {
+	if len(seen) != 6 {
 		t.Fatalf("registered job tools=%v", seen)
+	}
+	for _, name := range []string{"job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list"} {
+		if !seen[name] {
+			t.Fatalf("missing %s in registered job tools=%v", name, seen)
+		}
 	}
 	readOnly, err := New(Options{Workspace: workspace, Policy: PolicyWorkspace, Jobs: testJobs{
 		manager: nil, sessionID: "session_a", runID: "run_a", workspace: workspace,
@@ -601,6 +621,55 @@ func TestJobToolsAreExecPermission(t *testing.T) {
 	}
 }
 
+func TestNonRenewableControllerReceivesFiniteLifetime(t *testing.T) {
+	ws := t.TempDir()
+	s, m := jobSet(t, ws, func(m *jobs.Manager) JobController {
+		return struct{ JobController }{testJobs{manager: m, sessionID: "session_a", runID: "run_a", workspace: ws}}
+	})
+	if _, ok := findSpec(s.Specs(nil), "job_extend"); ok {
+		t.Fatal("legacy controller offered job_extend")
+	}
+	result, err := s.Execute(t.Context(), "bash", map[string]any{"mode": "background", "command": "echo bounded"}, nil)
+	if err != nil || !result.OK {
+		t.Fatalf("submit: %+v %v", result, err)
+	}
+	j, err := m.Get(t.Context(), decode(t, result)["jobId"].(string))
+	if err != nil || j.Timeout != time.Hour {
+		t.Fatalf("legacy job timeout = %s, want one hour: %v", j.Timeout, err)
+	}
+}
+
+func TestBackgroundShellHardDeadlines(t *testing.T) {
+	ws := t.TempDir()
+	s, m := jobSet(t, ws, func(m *jobs.Manager) JobController {
+		return testJobs{manager: m, sessionID: "session_a", runID: "run_a", workspace: ws}
+	})
+	for _, tc := range []struct {
+		name       string
+		host, tool time.Duration
+	}{
+		{"host sooner", 10 * time.Second, 20 * time.Second},
+		{"tool sooner", 20 * time.Second, 10 * time.Second},
+		{"even a later deadline is hard", 2 * time.Hour, 3 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			ctx, cancel := context.WithDeadline(t.Context(), start.Add(tc.host))
+			defer cancel()
+			ctx = protocol.WithToolDeadline(ctx, start.Add(tc.tool))
+			r, err := s.Execute(ctx, "bash", map[string]any{"mode": "background", "command": "echo hard"}, nil)
+			if err != nil || !r.OK {
+				t.Fatalf("submit: %+v %v", r, err)
+			}
+			j, err := m.Get(ctx, decode(t, r)["jobId"].(string))
+			cap := min(tc.host, tc.tool, time.Hour)
+			if err != nil || j.Timeout > cap || j.Timeout < cap-time.Since(start)-time.Millisecond {
+				t.Fatalf("job lifetime %s, want at most %s from submission: %v", j.Timeout, cap, err)
+			}
+		})
+	}
+}
+
 func TestBackgroundShellLifetimeCeiling(t *testing.T) {
 	ws := t.TempDir()
 	set, manager := jobSet(t, ws, func(m *jobs.Manager) JobController {
@@ -610,7 +679,7 @@ func TestBackgroundShellLifetimeCeiling(t *testing.T) {
 		name string
 		sec  float64
 		want time.Duration
-	}{{"default", 0, time.Hour}, {"shorter", 7, 7 * time.Second}, {"longer", 7200, time.Hour}, {"equal", 3600, time.Hour}} {
+	}{{"renewable", 0, 0}, {"shorter", 7, 7 * time.Second}, {"longer", 7200, time.Hour}, {"equal", 3600, time.Hour}} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"mode": "background", "command": "echo bounded"}
 			if tc.sec != 0 {

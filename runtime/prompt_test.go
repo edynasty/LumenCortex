@@ -271,7 +271,7 @@ func TestToolCatalogsMatchAFullPolicyRun(t *testing.T) {
 	for _, spec := range provider.requests[0].Tools {
 		sent[spec.Name] = spec.Permission
 	}
-	for _, name := range []string{"bash", "job_wait", "wakeup_schedule", "notebook_update", "read_thread", "read_skill", "work_unit_list"} {
+	for _, name := range []string{"bash", "job_wait", "job_extend", "wakeup_schedule", "use_extension", "read_thread", "read_skill", "work_unit_list"} {
 		if _, ok := sent[name]; !ok {
 			t.Fatalf("the run was not offered %s: %v", name, sent)
 		}

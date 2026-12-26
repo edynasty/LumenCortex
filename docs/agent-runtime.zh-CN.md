@@ -29,12 +29,12 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 ### 日常功能开关
 
-全局或受信任工作区的 `lumencortex.json` 可以用 `features` 修改默认值。关闭的工具组在模型看到 Schema 前即被剔除。开关不能越过宿主授权或会话策略。
+全局或受信任工作区的 `lumencortex.yaml` 可以用 `features` 修改默认值。关闭的工具组在模型看到 Schema 前即被剔除。开关不能越过宿主授权或会话策略。
 
 | 键 | 默认值和适用范围 |
 | --- | --- |
-| `lsp`、`notebooks`、`workUnits` | 默认开启。关闭 LSP 后不探测，关闭 Notebook 后不注入索引。已有工作流或工作单元状态仍保留对应工具。 |
-| `dap` | 默认 `off`；`on-demand`、`always` 要求工作区受信任。[适配器命令](dap-debugger.zh-CN.md) 只读全局配置。 |
+| `lsp`、`notebooks`、`workUnits` | 语言服务与工作单元默认开。已有工作流或工作单元状态仍保留对应工具。笔记本默认 `auto`，`true` 常驻原生工具，`false` 同时关闭索引。 |
+| `dap` | 默认 `off`；`on-demand`、`auto`、`always` 要求工作区受信任。[适配器命令](dap-debugger.zh-CN.md) 只读全局配置。 |
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
@@ -90,7 +90,11 @@ Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回�
 
 非 Git 目录下，即使未安装 Git，也可用有界的元数据扫描区分工作树是否变化。缺少 Git 时，工作区或任一物理祖先目录存在 `.git` 就不回退；权限拒绝和执行异常仍按可能变化处理。扫描跳过私有状态和忽略的重目录，不跟随符号链接，超过 4096 个条目或 100 毫秒即放弃。不能确定时仍按可能变化处理。摘要不是内容证明，Bash 仍会使运行时证据因效果未知而失效。
 
-有受管队列时，前台 `bash` 可传 `yield_sec`（1～300）。短命令正常返回，超出让出时间的进程可转为原地继续运行的 Job，不重启、不重置超时。要立即提交后台则改用 `mode: "background"`。可能转后台的命令不参与精确回放。
+有受管队列时，前台 `bash` 在 `execution.softTimeoutSeconds`（默认 60 秒）或更短的 `yield_sec` 让出，原进程转为 Job 并返回进度。`mode: "background"` 直接提交后台。可能转后台的命令不参与精确回放。`execution.leaseSeconds`（默认 3600 秒，兼容旧 shell 超时字段）从进程启动计时；显式 `timeout_sec` 与运行硬截止不能续期。
+
+租约到期后 `execution.watchdog` 默认在 `@smol` 可用时启用，无工具，限 15 秒（`timeoutSeconds`），最多自动续期 4 次（`maxRenewals`），只传进度和阻塞特征，不发送终端原文。有模型硬预算时不另发请求。禁用、判断不确定或续期次数用完，由所属会话在 120 秒宽限期调用 `job_extend` 或 `job_cancel`；仅过期且会话空闲才按 `lease_expired` 回收。
+
+`auto` 模式通过 `use_extension` 调用：先 `action: "describe"`、`extension: "notebook"`（受信任且允许调试时也可选 `"debugger"`），再以 `action: "call"`、同一扩展名、`method`、`params` 执行。说明只进入结果，不改顶层工具前缀；`/debug off` 撤销调试授权。
 
 `job_status` 与 `job_output` 返回相同的有界状态和输出视图，但保留各自的权限与工作流名称。允许其中任一入口、且无需独立调用前守卫时，`job_wait` 可直接返回最先完成任务的有界输出。等候超时不消费输出、不取消任务。读取失败时 `outputError` 与完成信息同时返回。
 

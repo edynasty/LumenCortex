@@ -35,8 +35,8 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 
 | Key | Default and scope |
 | --- | --- |
-| `lsp`, `notebooks`, `workUnits` | On. Disabling LSP skips discovery; disabling notebooks also skips the index. An existing workflow or work-unit state retains its tools. |
-| `dap` | `off`; `on-demand` or `always` requires trust. [Adapter commands](dap-debugger.md) are global-only. |
+| `lsp`, `workUnits`, `notebooks` | LSP and work units default on; existing work retains workflow tools. Notebooks default to `auto`; `true` exposes direct tools, `false` also hides the index. |
+| `dap` | `off`; trusted workspaces can use `on-demand`, `auto` or `always`. [Adapter commands](dap-debugger.md) are global-only. |
 | `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
 | `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
@@ -198,7 +198,7 @@ Core workspace tools:
 - `write_file`
 - `replace_in_file`
 - `apply_patch` — validates an exact multi-hunk / multi-file create-update-delete batch before mutating targets
-- `bash` — runs each command in bash (`/bin/bash -lc`, else bash on PATH; POSIX `sh` when bash is not installed; on Windows Git Bash, else `cmd.exe /C`; the tool description names the program actually used); asynchronous, timeout-bounded (default 120 s, at most `execution.shellMaxTimeoutSeconds`, default 1800 s, or the run's deadline) and cancellable; stdout/stderr stream as live Agent events; POSIX cancellation terminates the command process group. `mode: "background"` submits the command to the durable job queue instead and returns its job id at once; `timeout_sec` bounds a background job's run time. In the result, `stdout` and `stderr` hold `head`, `tail`, `total` and `truncated`; output that was not cut is in `head` once and `tail` is empty. The result repeats `command` only when a lifecycle hook replaced the arguments of the call. Before ADR-0019 it was named `shell`: host lists naming `shell` (allowlists, denylists, workflow `allowedTools` and tool conditions) mean `bash`. `git_status`/`git_diff` are no longer agent tools; the agent runs `git` through `bash`, and the host Git API is unchanged
+- `bash` — runs each command in bash (`/bin/bash -lc`, else bash on PATH; POSIX `sh` when bash is not installed; on Windows Git Bash, else `cmd.exe /C`; the tool description names the program actually used); asynchronous, lease-managed and cancellable; stdout/stderr stream as live Agent events; POSIX cancellation terminates the command process group. `mode: "background"` submits the command to the durable job queue instead and returns its job id at once; `timeout_sec` bounds a background job's run time. In the result, `stdout` and `stderr` hold `head`, `tail`, `total` and `truncated`; output that was not cut is in `head` once and `tail` is empty. The result repeats `command` only when a lifecycle hook replaced the arguments of the call. Before ADR-0019 it was named `shell`: host lists naming `shell` (allowlists, denylists, workflow `allowedTools` and tool conditions) mean `bash`. `git_status`/`git_diff` are no longer agent tools; the agent runs `git` through `bash`, and the host Git API is unchanged
 - `read_output` — pages through omitted `bash` bytes or [captured MCP output](plugins-mcp-templates.md#tool-results) using the handle in the receipt
 
 Search uses the same Go implementation with or without ripgrep. Neither tool follows symlinks or enters private
@@ -211,9 +211,11 @@ For a successful foreground Bash command, `pipe` lists the final pipeline's stag
 
 Outside Git, a bounded metadata scan can distinguish an unchanged workspace from a changed one, even when Git is not installed. Without Git, a `.git` entry in the workspace or any physical ancestor rules out this fallback. Permission and execution errors still count as possible changes. The scan skips private state and heavy ignored trees, does not follow symlinks, and gives up after 4096 entries or 100 ms. An inconclusive scan counts as a possible change. This is not a content proof: Bash still invalidates runtime evidence with unknown effects.
 
-With managed jobs, `bash` accepts `yield_sec` (1–300) in foreground mode. A short command returns normally;
-a longer one can continue as the same process under a job ID without restarting its timeout. To submit
+With managed jobs, `bash` gives the caller back control after `execution.softTimeoutSeconds` (60 s) or an earlier `yield_sec`. The same process continues under a job ID.
+The initial lease runs from process start (`execution.leaseSeconds`, 3600 s; old shell timeouts are read for compatibility). Explicit `timeout_sec` and hard run deadlines cannot be extended. To submit
 immediately, use `mode: "background"` instead. Commands that may yield are not eligible for exact replay.
+
+At expiry `execution.watchdog` can consult `@smol` without tools (default when available, `timeoutSeconds: 15`, `maxRenewals: 4`). It receives progress and prompt indicators, not console text. Hard model budgets disable this call. Uncertain decisions, disabled checks and exhausted renewals give the owning session a 120-second grace period to call `job_extend` or `job_cancel`. The running process is reclaimed as `lease_expired` only if the grace period has elapsed and the session is idle.
 
 When a `bash` stream is longer than its result can show, the result adds `middle` (`handle`, `from`, `to`) to
 the stream, and `read_output` returns that range in pages of at most 32 KiB, optionally from the next literal
@@ -280,6 +282,8 @@ Unknown policy names are rejected. Ordinary autonomous `--yes` runs default to `
 One-shot Agent and Chat commands bridge `SIGINT` / `SIGTERM` into the Agent `AbortSignal`, matching the TUI cancellation semantics: active provider/shell work is cancelled and the Session is stored as `interrupted` for resume.
 
 ## Working notebooks
+
+In `auto` mode call `use_extension` with `action: "describe"` and `extension: "notebook"` (or `"debugger"` for trusted, authorized debugging). Then use `action: "call"`, the same extension, `method` and `params`. The descriptions travel in the result, not a changing tool prefix. `/debug off` revokes debugging.
 
 A run may keep a **working notebook**: a Markdown document with `## ` sections (Plan, Checklist,
 Findings, Experiments, Decisions, Failures, Verification, Handoff) stored in the state database and

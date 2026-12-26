@@ -209,8 +209,12 @@ async function exerciseSkillsAndMCP(child) {
   }));
   let menu;
   const permissions = [];
+  const results = new Map();
   const client = new sdk.ClientSideConnection(() => ({
     async sessionUpdate({ sessionId, update }) {
+      if (update.sessionUpdate === 'tool_call_update' && update.status === 'completed') {
+        results.set(update.toolCallId, update.rawOutput);
+      }
       if (update.sessionUpdate === 'available_commands_update') {
         menu.resolve({ sessionId, names: update.availableCommands.map(c => c.name) });
       }
@@ -232,7 +236,7 @@ async function exerciseSkillsAndMCP(child) {
     assert.deepEqual(order, ['response', 'menu']);
     assert.equal(received.sessionId, sessionId ?? response.sessionId);
     assert.deepEqual(received.names.slice(0, 4), ['fast', 'debug', 'review', 'compact']);
-    assert.deepEqual(received.names.slice(4).sort(), ['sdk-claude', 'sdk-global', 'sdk-omp', 'sdk-project']);
+    assert.deepEqual(received.names.slice(4).sort(), ['sdk-claude', 'sdk-explicit', 'sdk-global', 'sdk-omp', 'sdk-project']);
     return response;
   }
   async function prompt(sessionId, text, ...extra) {
@@ -261,6 +265,36 @@ async function exerciseSkillsAndMCP(child) {
     assert.equal(request.toolCall.rawInput.origin, paseoURL);
   }
   await bind(() => client.unstable_resumeSession({ sessionId, cwd, mcpServers: [] }), schema.zResumeSessionResponse, sessionId);
+
+  results.clear();
+  await prompt(sessionId, '/sdk-explicit Delegate the check.');
+  assert.deepEqual([...results.keys()], ['explicit_skill', 'delegate', 'child_wait']);
+  assert.match(results.get('child_wait'), /SDK child evidence\./);
+  results.clear();
+  await prompt(sessionId, 'Use a working notebook, then extend and cancel the long command.');
+  assert.deepEqual([...results.keys()], ['describe', 'create', 'read', 'soft_bash', 'extend', 'cancel', 'wait']);
+  assert.match(results.get('read'), /SDK notebook evidence\./);
+  const receipt = id => JSON.parse(results.get(id));
+  const job = receipt('soft_bash');
+  assert(job.jobId);
+  assert.equal(job.mode, 'background');
+  assert.equal(job.backgrounded, true);
+  assert.equal(job.state, 'running');
+  assert(job.durationNanos >= 1e9, 'foreground command returned before its soft timeout');
+  assert.match(job.stdout.head, /sdk-lease-output/);
+  const extended = receipt('extend');
+  assert.equal(extended.jobId, job.jobId);
+  assert.equal(extended.state, 'running');
+  assert.equal(Date.parse(extended.leaseExpiresAt) - Date.parse(job.leaseExpiresAt), 7000);
+  const cancelled = receipt('cancel');
+  assert.equal(cancelled.jobId, job.jobId);
+  assert.equal(cancelled.cancelled, true);
+  const waited = receipt('wait');
+  assert.equal(waited.timedOut, false);
+  assert.equal(waited.finished, job.jobId);
+  assert.equal(waited.state, 'cancelled');
+  assert.match(waited.stdout.head, /sdk-lease-output/);
+  assert.equal(permissions.length, 2);
   await client.unstable_closeSession({ sessionId });
 }
 

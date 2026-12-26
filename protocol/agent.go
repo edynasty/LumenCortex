@@ -43,7 +43,7 @@ const (
 	OriginDeadline = "deadline"
 	// OriginNotebook marks the user row a run appends when its session has working notebooks (ADR-0020):
 	// a short index of their titles, versions, update times and sections. It never holds a body; the
-	// model reads a notebook, or one of its sections, with notebook_read.
+	// model reads a notebook or section with notebook_read, directly or via use_extension.
 	OriginNotebook = "notebook"
 	// OriginJobs marks the user row a run appends when its session has background jobs queued, running or
 	// of unknown outcome (ADR-0019 §3): their ids, states and commands, so a resumed run starts from the

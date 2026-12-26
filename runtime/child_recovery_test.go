@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -104,6 +105,53 @@ func TestHostChildRecoveryReopenWithoutToolReplay(t *testing.T) {
 	repeat, err := sup.RecoverNativeChild(ctx, cmd)
 	if err != nil || repeat != next || len(after.requests) != 2 {
 		t.Fatalf("duplicate spawned a second successor %+v %v", repeat, err)
+	}
+}
+
+// A workspace policy can be relaxed after reservation. The gateway survives
+// recovery, but cannot acquire an unreserved method or re-execute a prior call.
+func TestChildRecoveryPreservesExtensionMethodCeiling(t *testing.T) {
+	ctx := t.Context()
+	root, _ := taskRepo(t)
+	e, s := openTaskEngine(t, root)
+	defer func() { s.Close(); _ = e.Close() }()
+	parent := newParentSession(t, e, &notebookProvider{responses: []protocol.ProviderResponse{describeNotebooks()}})
+	policy, err := e.UpdateToolPolicy(ctx, 0, []string{"notebook_update"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{MaxSteps: 1}}
+	id := recoveryReadChild(t, &ctrl, "read only")
+	waitInactive(t, s, id)
+	old, err := e.store.Get(ctx, id)
+	if err != nil || old.Status != "interrupted" {
+		t.Fatalf("initial run %+v: %v", old, err)
+	}
+	if _, err := e.UpdateToolPolicy(ctx, policy.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	p := &notebookProvider{responses: []protocol.ProviderResponse{
+		notebookMethod("write", "notebook_update", `{"notebook":"denied","op":"create","content":"blocked"}`),
+	}}
+	bindRef(e, "b0", p)
+	cmd := ChildRecoveryCommand{ParentID: parent, ChildID: id, CommandID: "resume", RunID: old.CurrentRunID, Epoch: old.RunEpoch, Action: ChildResume}
+	if _, err := s.RecoverNativeChild(ctx, cmd); err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, id)
+	if len(p.requests) != 1 || !hasTool(p.requests[0], "use_extension") {
+		t.Fatalf("gateway unavailable on recovery: %d requests", len(p.requests))
+	}
+	for _, msg := range p.requests[0].Messages {
+		if msg.Origin == protocol.OriginRuntimeNotice && strings.Contains(msg.Content, "notebook_read") {
+			t.Fatalf("available notebook method reported as removed: %s", msg.Content)
+		}
+	}
+	if n := countRows(t, e, `SELECT count(*) FROM session_messages WHERE session_id=? AND role='tool' AND json_extract(json,'$.tool_call_id')='write' AND json_extract(json,'$.origin')=?`, id, protocol.OriginToolNotStarted); n != 1 {
+		t.Fatalf("recovery did not refuse the unreserved write before dispatch: %d denials", n)
+	}
+	if docs, err := e.Notebooks(ctx, id); err != nil || len(docs) != 0 {
+		t.Fatalf("child acquired a notebook write on recovery: %+v %v", docs, err)
 	}
 }
 

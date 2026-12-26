@@ -32,7 +32,7 @@ func promotionSet(t *testing.T) (*Set, *jobs.Manager, string) {
 // Historical q12-foreground-cutoff fixture; verify both independent native defaults.
 func TestForegroundWithoutExplicitLimitCanReachHandoff(t *testing.T) {
 	s, _, _ := promotionSet(t)
-	if s.foregroundWait != 300*time.Second {
+	if s.foregroundWait != 60*time.Second {
 		t.Fatalf("yield %s", s.foregroundWait)
 	}
 	hard, source, left, err := s.shellTimeout(context.Background(), map[string]any{})
@@ -101,6 +101,12 @@ func TestShellYieldPromotesOnceWithinOriginalLifetime(t *testing.T) {
 	if err != nil || job.Timeout != 2*time.Second || job.State != session.JobRunning {
 		t.Fatalf("promoted job: %+v %v", job, err)
 	}
+	if partial["leaseExpiresAt"] != nil || partial["recentOutputBytes"].(float64) < 70008 {
+		t.Fatalf("unexpected lease or missing activity on hard timeout: %v", partial["leaseExpiresAt"])
+	}
+	if _, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id}, nil); err == nil {
+		t.Fatal("extended an explicit timeout")
+	}
 	wait, err := s.Execute(WithJobOutput(ctx), "job_wait", map[string]any{"job_ids": []any{id}}, nil)
 	if err != nil || !wait.OK || !wait.MutatesWorkspace {
 		t.Fatalf("wait: %+v %v", wait, err)
@@ -161,8 +167,12 @@ func TestForegroundPromotesSameProcessAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, err := m.Get(ctx, id)
-	if err != nil || j.PID != pg || j.RunnerID != m.RunnerID() || j.RunID != "run_a" || j.SessionID != "session_a" || j.ToolCallID != "call-live" || j.Workspace != ws || j.Source != session.JobSourceAgent || j.Timeout != time.Hour {
+	if err != nil || j.PID != pg || j.RunnerID != m.RunnerID() || j.RunID != "run_a" || j.SessionID != "session_a" || j.ToolCallID != "call-live" || j.Workspace != ws || j.Source != session.JobSourceAgent || j.Timeout != 0 {
 		t.Fatalf("owner %+v, actual process group %d: %v", j, pg, err)
+	}
+	lease, ok := m.Lease(id)
+	if !ok || lease.ExpiresAt.Sub(j.StartedAt.Add(time.Hour)).Abs() >= time.Millisecond || partial["leaseExpiresAt"] != lease.ExpiresAt.UTC().Format(time.RFC3339Nano) || partial["recentOutputBytes"] != float64(stdout.Len()+stderr.Len()) {
+		t.Fatalf("unexpected initial lease %+v, receipt %s", lease, res.Content)
 	}
 	cancel() // ordinary completion releases the tool context, not the new job
 	foreign := testJobs{manager: m, sessionID: "session_b", runID: "other", workspace: ws}
@@ -205,6 +215,73 @@ func TestForegroundPromotesSameProcessAndStreams(t *testing.T) {
 		t.Fatalf("duplicate launch or late callback: launches=%q err=%v stdout=%q stderr=%q", b, e, stdout.String(), stderr.String())
 	}
 	t.Logf("single launch PID=%d PGID=%d job=%s stdout=%q", pid, pg, id, expected)
+}
+
+func TestJobExtendAndWaitPreserveProgressWithoutReadingOutput(t *testing.T) {
+	s, m, _ := promotionSet(t)
+	s.foregroundWait = 300 * time.Millisecond
+	ctx := t.Context()
+	result, err := s.Execute(WithResultBudget(ctx, 700), "bash", map[string]any{
+		"command":   `printf 'first%70000slast' ''; echo private >&2; exec sleep 30`,
+		"yield_sec": float64(300),
+	}, nil)
+	if err != nil || !result.OK || !fitsResult(result.Content, 700) {
+		t.Fatalf("promotion failed or exceeded budget: %v, bytes=%d", err, len(result.Content))
+	}
+	partial := decode(t, result)
+	id := partial["jobId"].(string)
+	args := map[string]any{"job_id": id}
+	stdout := partial["stdout"].(map[string]any)
+	lease, ok := m.Lease(id)
+	if !ok || !strings.HasSuffix(stdout["tail"].(string), "last") || stdout["total"] != float64(70009) || partial["recentOutputBytes"] != float64(70017) || partial["durationNanos"].(float64) < float64(s.foregroundWait) {
+		t.Fatalf("missing progress: %v", partial)
+	}
+	for _, bad := range []any{nil, "3", true, -1, 0.5, 86401} {
+		if _, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id, "seconds": bad}, nil); err == nil {
+			t.Fatalf("accepted invalid extension %v", bad)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Execute(cancelled, "job_extend", args, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled extension: %v", err)
+	}
+	until := lease.ExpiresAt
+	for _, seconds := range []int{7, 0, -1} {
+		extend := map[string]any{"job_id": id}
+		if seconds >= 0 {
+			extend["seconds"] = float64(seconds)
+		}
+		if seconds > 0 {
+			until = until.Add(time.Duration(seconds) * time.Second)
+		} else {
+			until = until.Add(time.Hour)
+		}
+		res, err := s.Execute(ctx, "job_extend", extend, nil)
+		if err != nil || !res.OK || decode(t, res)["leaseExpiresAt"] != until.UTC().Format(time.RFC3339Nano) || strings.Contains(res.Content, "private") {
+			t.Fatalf("extend %v: %+v %v", extend, res, err)
+		}
+	}
+	status, err := s.Execute(WithResultBudget(ctx, 700), "job_status", args, nil)
+	if err != nil || !status.OK || !fitsResult(status.Content, 700) || decode(t, status)["leaseExpiresAt"] != until.UTC().Format(time.RFC3339Nano) || !strings.Contains(status.Content, "last") {
+		t.Fatalf("status: %+v %v", status, err)
+	}
+	wait, err := s.Execute(protocol.WithToolDeadline(ctx, time.Now().Add(150*time.Millisecond)), "job_wait", map[string]any{"job_ids": []any{id}}, nil)
+	if err != nil || !wait.OK || strings.Contains(wait.Content, "private") || strings.Contains(wait.Content, "last") {
+		t.Fatalf("metadata wait: %+v %v", wait, err)
+	}
+	out := decode(t, wait)
+	entry := out["jobs"].([]any)[0].(map[string]any)
+	if out["timedOut"] != true || entry["leaseExpiresAt"] != until.UTC().Format(time.RFC3339Nano) || entry["recentOutputBytes"] != float64(70017) {
+		t.Fatalf("wait lost lease status: %v", out)
+	}
+	stopped, err := s.Execute(ctx, "job_cancel", args, nil)
+	if err != nil || !stopped.OK || decode(t, stopped)["cancelled"] != true {
+		t.Fatalf("cancel extended job: %+v %v", stopped, err)
+	}
+	if _, err := s.Execute(ctx, "job_extend", args, nil); err == nil {
+		t.Fatal("resurrected a cancelled job")
+	}
 }
 
 func TestForegroundPromotionStopsWithinOriginalDeadline(t *testing.T) {

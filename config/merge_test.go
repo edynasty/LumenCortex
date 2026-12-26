@@ -523,6 +523,9 @@ func TestExecutionIsReadFromTheGlobalFileOnly(t *testing.T) {
 	want := Execution{ShellTimeoutSeconds: 90, ShellMaxTimeoutSeconds: 900,
 		MaxConcurrentJobs: 3, MaxQueuedJobs: DefaultMaxQueuedJobs, JobOutputBytes: DefaultJobOutputBytes,
 		JobRetentionDays: DefaultJobRetentionDays, LogLevel: "debug"}
+	want.SoftTimeoutSeconds, want.LeaseSeconds = 60, 90
+	allowed, renewals := false, 4
+	want.Watchdog = &Watchdog{Enabled: &allowed, Model: "@smol", MaxRenewals: &renewals, TimeoutSeconds: 15}
 	if !reflect.DeepEqual(eff.Execution, want) {
 		t.Fatalf("execution=%+v want %+v", eff.Execution, want)
 	}

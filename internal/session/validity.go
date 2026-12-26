@@ -179,8 +179,8 @@ const EffectsPending = 1<<63 - 1
 // UnknownEffectAt is when the session last finished something whose effect its files need not show, in
 // Unix milliseconds: a tool execution, a background job or an eval cell. Only a file tool whose targets
 // were read whole before and after has a known effect. A shell command never has: a mode, a process or a
-// service it changed is in no snapshot. Settled local file lookups recorded for Experience are
-// observations, not effects; a pending, interrupted or contradictory record stays unknown.
+// service it changed is in no snapshot. Settled local lookups and working-notebook operations
+// do not affect the workspace; a pending, interrupted or contradictory record stays unknown.
 // Of a cell only its event is recorded, so where events were
 // pruned one may have run until the oldest event left. It is EffectsPending while such work runs, 0 for
 // none.
@@ -203,7 +203,7 @@ func (s *Store) UnknownEffectAt(ctx context.Context, sessionID string) (int64, e
 			SELECT outcome = 'admitted' AS pending, updated_at AS at FROM derived_origins ex
 				WHERE session_id = ?1 AND kind = 'execution' AND NOT (outcome IN ('completed', 'failed') AND COALESCE(coverage, '') = 'complete'
 					AND ((COALESCE(post_ref, '') GLOB 'files:*' AND post_ref NOT GLOB '*;cm=unknown') OR
-						(COALESCE(tool_name, '') IN ('search_text', 'find_files', 'read_file', 'list_dir')
+						(COALESCE(tool_name, '') IN ('search_text', 'find_files', 'read_file', 'list_dir', 'notebook_list', 'notebook_read', 'notebook_update')
 						 AND pre_ref IS NULL AND pre_unavailable = 0 AND post_ref IS NULL
 						 AND NOT EXISTS (SELECT 1 FROM derived_origins f WHERE f.execution_id = ex.execution_id
 							AND f.session_id = ex.session_id AND f.kind = 'file'))))

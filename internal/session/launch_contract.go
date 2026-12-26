@@ -39,6 +39,7 @@ type ChildLaunchContract struct {
 	Policy              string             `json:"policy"`
 	SpawnRef            *SpawnRef          `json:"spawnRef,omitempty"`
 	Tools               []string           `json:"tools"`
+	ExtensionMethods    []string           `json:"extensionMethods,omitempty"`
 	Deny                []string           `json:"deny"`
 	NoDelegation        bool               `json:"noDelegation"`
 	NoMCP               bool               `json:"noMcp"`
@@ -131,7 +132,10 @@ func validChildLaunch(c ChildLaunchContract) error {
 	if c.ChildEffort != nil && !c.ChildEffort.valid(config.Effort(c.Effort)) {
 		return bad("invalid child effort binding")
 	}
-	for _, list := range [][]string{c.Tools, c.Deny} {
+	if len(c.ExtensionMethods) != 0 && !slices.Contains(c.Tools, "use_extension") {
+		return bad("extension methods without a gateway")
+	}
+	for _, list := range [][]string{c.Tools, c.Deny, c.ExtensionMethods} {
 		if !slices.IsSorted(list) {
 			return bad("unsorted tool list")
 		}

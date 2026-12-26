@@ -34,7 +34,7 @@ func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 			f := e.Features
 			if f.DAP != tc.mode || Enabled(f.LSP, trusted) == trusted || Enabled(f.Subagents, !trusted) != trusted ||
 				Enabled(f.WorkUnits, trusted) == trusted || Enabled(f.BashPipeProbe, trusted) == trusted || Enabled(f.FirstExitAudit, trusted) == trusted ||
-				!Enabled(f.Cognition, false) || Enabled(f.Notebooks, true) || Enabled(f.ReasoningStream, true) {
+				!Enabled(f.Cognition, false) || f.Notebooks != "off" || Enabled(f.ReasoningStream, true) {
 				t.Fatalf("features did not respect overrides: %+v", f)
 			}
 			d := e.DAP
@@ -105,7 +105,7 @@ func TestDAPAdapterRoundTripAndIsolation(t *testing.T) {
 
 func TestFeatureAndDAPSchemaRejectUnsafeSettings(t *testing.T) {
 	for _, raw := range []string{
-		`{"features":{"unknown":true}}`, `{"features":{"dap":"auto"}}`, `{"features":{"lsp":"false"}}`, `{"features":{"workUnits":null}}`,
+		`{"features":{"unknown":true}}`, `{"features":{"dap":"automatic"}}`, `{"features":{"lsp":"false"}}`, `{"features":{"workUnits":null}}`,
 		`{"dap":{"enabled":true}}`, `{"dap":{"discover":0}}`, `{"dap":{"maxSessions":17}}`, `{"dap":{"lifetimeSeconds":3601}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"./adapter"}]}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"/a","readPaths":["."]}]}}`,

@@ -49,12 +49,11 @@ func rowsFor(messages []protocol.Message, role string) []protocol.Message {
 	return out
 }
 
-// The configured default bounds a command that names no timeout_sec: the call returns timedOut with
+// An explicit timeout_sec is a hard bound: the call returns timedOut with
 // its partial output, the model's next turn sees that result, the run completes, and the call has
 // exactly one execution row, outcome_unknown. No hidden reasoning from the tool-call turn is stored.
 func TestShellTimeoutIsAToolResultAndTheRunContinues(t *testing.T) {
-	useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), `{"model"`,
-		`{"execution": {"shellTimeoutSeconds": 1}, "model"`, 1))
+	useGlobalConfig(t, boundCatalog("test/b0"))
 	engine := openTestEngine(t)
 	handle := newTestSession(t, engine, "run a slow command")
 
@@ -68,7 +67,7 @@ func TestShellTimeoutIsAToolResultAndTheRunContinues(t *testing.T) {
 		requests = append(requests, req)
 		mu.Unlock()
 		if n == 1 {
-			response := toolCalls(tc("sh-1", "bash", `{"command":"echo before-timeout; sleep 30"}`))
+			response := toolCalls(tc("sh-1", "bash", `{"command":"echo before-timeout; sleep 30","timeout_sec":1}`))
 			response.Echo = protocol.NewEcho("reasoning_content", []byte(sentinel), 12)
 			return response, nil
 		}
@@ -85,7 +84,7 @@ func TestShellTimeoutIsAToolResultAndTheRunContinues(t *testing.T) {
 		t.Fatalf("result = %+v, want completed with the later answer", result)
 	}
 	if elapsed > 15*time.Second {
-		t.Fatalf("the run took %v; the 30 s command was not stopped at its 1 s default timeout", elapsed)
+		t.Fatalf("the run took %v; the 30 s command was not stopped at its 1 s hard timeout", elapsed)
 	}
 	if provider.n != 2 {
 		t.Fatalf("provider requests = %d, want 2 (the call, then the answer)", provider.n)

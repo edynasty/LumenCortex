@@ -370,18 +370,37 @@ func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
 	global, ws := paseoSDKEnv(t)
 	configDir := filepath.Dir(global)
 	omp := filepath.Join(os.Getenv("HOME"), "custom-omp-agent")
+	pack := filepath.Join(os.Getenv("HOME"), "standalone-pack")
 	for id, dir := range map[string]string{
 		"sdk-omp": omp, "sdk-disabled": omp, "sdk-claude": filepath.Join(os.Getenv("HOME"), ".claude"),
-		"sdk-global": configDir, "sdk-project": filepath.Join(ws, ".lumencortex"),
+		"sdk-global": configDir, "sdk-project": filepath.Join(ws, ".lumencortex"), "sdk-explicit": pack,
 	} {
 		writeConfig(t, filepath.Join(dir, "skills", id, "SKILL.md"), "---\nname: Display name\ndescription: Inspect a page\n---\n"+id+"-instructions")
 	}
+	writeConfig(t, filepath.Join(ws, ".lumencortex", "agents", "sdk-audit.md"), `---
+name: SDK audit
+description: Check the selected skill.
+use: delegation
+policy: read-only
+model: "@slow"
+---
+Follow the SDK workspace audit instructions.
+`)
+	// A separate loopback endpoint keeps the child independent of the relative
+	// arrival order of its request and the parent's wait_subagent step.
+	child := newScriptedSSEServer(t, func(int, map[string]any) sseReply {
+		return sseReply{Text: "SDK child evidence."}
+	})
 	chromeURL := sdkMCPServer(t, "chrome", "")
 	paseoURL := sdkMCPServer(t, "paseo", "client-only")
 	writeConfig(t, filepath.Join(configDir, "mcp.json"), fmt.Sprintf(`{"servers":{"chrome-devtools":{"type":"http","url":%q}}}`, chromeURL))
 	chrome := mcp.AgentToolName("chrome-devtools", "inspect")
 	paseo := mcp.AgentToolName("paseo", "inspect")
+	const mcpRequests = 9
 	provider := newScriptedSSEServer(t, func(step int, body map[string]any) sseReply {
+		if step >= mcpRequests {
+			return sdkRuntimeReply(t, step-mcpRequests, body)
+		}
 		switch step {
 		case 0:
 			return sseReply{ToolCalls: []sseToolCall{{ID: "skill", Name: "read_skill", Args: map[string]string{"id": "sdk-omp"}}}}
@@ -395,15 +414,35 @@ func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
 			return sseReply{Text: "Inspected."}
 		}
 	})
-	writeConfig(t, global, fmt.Sprintf(`{"trustedWorkspaces":[%q],"skills":{"roots":[%q,"~/.claude/skills"],"disabled":["sdk-disabled"]},
-		"model":"local/m","providers":{"local":{"settings":{"baseURL":%q},"models":{"m":{"modalities":{"input":["text","image"]}}}}}}`, ws, filepath.Join(omp, "skills"), provider.URL))
+	writeConfig(t, filepath.Join(configDir, "lumencortex.yaml"), fmt.Sprintf(`trustedWorkspaces: [%q]
+skills:
+  roots: [%q, "~/.claude/skills", %q]
+  disabled: [sdk-disabled]
+roles:
+  default: local/m
+  slow: audit/reviewer
+providers:
+  local:
+    settings: {baseURL: %q}
+    models: {m: {modalities: {input: [text, image]}}}
+  audit:
+    settings: {baseURL: %q}
+    models: {reviewer: {modelID: sdk-audit-model}}
+execution:
+  softTimeoutSeconds: 1
+  leaseSeconds: 30
+  watchdog: {enabled: false}
+`, ws, filepath.Join(omp, "skills"), filepath.Join(pack, "skills"), provider.URL, child.URL))
 	runPaseoSDK(t, ws, "PI_CODING_AGENT_DIR="+omp, "LCX_SDK_PASEO_URL="+paseoURL)
 
 	reqs := provider.requests()
-	if len(reqs) != 9 {
-		t.Fatalf("got %d provider requests; want a skill read and four MCP turns", len(reqs))
+	if len(reqs) != mcpRequests+12 {
+		t.Fatalf("got %d parent requests; want 9 for Skills/MCP, 4 for delegation and 8 for notebooks/jobs", len(reqs))
 	}
 	for _, req := range reqs {
+		if req.Body["model"] != "m" {
+			t.Errorf("step %d: parent model = %v, want m", req.Step, req.Body["model"])
+		}
 		names := wireToolNames(t, req.Body)
 		if !slices.Contains(names, chrome) || slices.Contains(names, paseo) != (req.Step < 5) {
 			t.Errorf("step %d: incorrect MCP scope: %v", req.Step, names)
@@ -435,5 +474,103 @@ func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
 			(step < 5 && !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("paseo_%d", step)), "paseo-receipt")) {
 			t.Errorf("step %d: missing or misrouted MCP tool result", step)
 		}
+	}
+	checkSDKRuntime(t, reqs[mcpRequests:], child.requests())
+}
+
+func sdkRuntimeReply(t *testing.T, step int, body map[string]any) sseReply {
+	call := func(id, name string, args any) sseReply {
+		return sseReply{ToolCalls: []sseToolCall{{ID: id, Name: name, Args: args}}}
+	}
+	// Use only the receipt returned to the model, never IDs from the database.
+	idFrom := func(callID, field string) string {
+		var receipt map[string]any
+		raw := wireToolOutputByID(body, callID)
+		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
+			t.Errorf("%s: invalid receipt %q: %v", callID, raw, err)
+		}
+		id, _ := receipt[field].(string)
+		if id == "" {
+			t.Errorf("%s: missing %s in %q", callID, field, raw)
+		}
+		return id
+	}
+	switch step {
+	case 0:
+		return call("explicit_skill", "read_skill", map[string]string{"id": "sdk-explicit"})
+	case 1:
+		return call("delegate", "spawn_subagent", map[string]string{"agent": "sdk-audit", "goal": "Check the selected skill."})
+	case 2:
+		return call("child_wait", "wait_subagent", map[string]any{"child_session_id": idFrom("delegate", "sessionId"), "timeout_seconds": 5})
+	case 3:
+		return sseReply{Text: "Delegated."}
+	case 4:
+		return call("describe", "use_extension", map[string]string{"action": "describe", "extension": "notebook"})
+	case 5:
+		return call("create", "use_extension", map[string]any{
+			"action": "call", "extension": "notebook", "method": "notebook_update",
+			"params": map[string]string{"notebook": "plan", "op": "create", "content": "SDK notebook evidence."},
+		})
+	case 6:
+		return call("read", "use_extension", map[string]any{
+			"action": "call", "extension": "notebook", "method": "notebook_read", "params": map[string]string{"notebook": "plan"},
+		})
+	case 7:
+		return call("soft_bash", "bash", map[string]string{"command": "printf sdk-lease-output; exec sleep 12"})
+	case 8:
+		return call("extend", "job_extend", map[string]any{"job_id": idFrom("soft_bash", "jobId"), "seconds": 7})
+	case 9:
+		return call("cancel", "job_cancel", map[string]string{"job_id": idFrom("extend", "jobId")})
+	case 10:
+		return call("wait", "job_wait", map[string]any{"job_ids": []string{idFrom("cancel", "jobId")}, "timeout_sec": 2})
+	case 11:
+		return sseReply{Text: "Collected."}
+	default:
+		t.Errorf("unexpected SDK runtime request %d", step)
+		return sseReply{StatusCode: http.StatusBadRequest}
+	}
+}
+
+func checkSDKRuntime(t *testing.T, parent, child []recordedWireReq) {
+	t.Helper()
+	if len(child) != 1 || child[0].Body["model"] != "sdk-audit-model" {
+		t.Fatal("workspace agent did not route exactly one request to @slow")
+	}
+	messages, _ := json.Marshal(child[0].Body["messages"])
+	if !bytes.Contains(messages, []byte("Follow the SDK workspace audit instructions.")) || slices.Contains(wireToolNames(t, child[0].Body), "bash") {
+		t.Error("missing Markdown agent instructions or unexpected shell authority on the child")
+	}
+	inputs, _ := parent[0].Body["messages"].([]any)
+	if !slices.ContainsFunc(inputs, func(input any) bool {
+		m, _ := input.(map[string]any)
+		if m["role"] != "user" {
+			return false
+		}
+		text, _ := json.Marshal(m["content"])
+		return bytes.Contains(text, []byte("read_skill")) && bytes.Contains(text, []byte("sdk-explicit")) && bytes.Contains(text, []byte("Delegate the check."))
+	}) {
+		t.Error("explicit-root command did not expand into a skill read and the original task")
+	}
+	if !strings.Contains(wireToolOutputByID(parent[1].Body, "explicit_skill"), "sdk-explicit-instructions") ||
+		!strings.Contains(wireToolOutputByID(parent[3].Body, "child_wait"), "SDK child evidence.") {
+		t.Error("missing explicit-root skill body or delegated result")
+	}
+	names := wireToolNames(t, parent[4].Body)
+	if !slices.Contains(names, "use_extension") || !slices.Contains(names, "job_extend") || slices.ContainsFunc(names, func(name string) bool {
+		return strings.HasPrefix(name, "notebook_")
+	}) {
+		t.Fatalf("unexpected default tool surface: %v", names)
+	}
+	before, _ := json.Marshal(parent[4].Body["tools"])
+	for _, req := range parent[5:8] {
+		after, _ := json.Marshal(req.Body["tools"])
+		if !bytes.Equal(before, after) {
+			t.Errorf("step %d: notebook activation changed top-level tool definitions", req.Step)
+		}
+	}
+	described := wireToolOutputByID(parent[5].Body, "describe")
+	if !strings.Contains(described, "notebook_update") || !strings.Contains(described, "notebook_read") ||
+		!strings.Contains(wireToolOutputByID(parent[7].Body, "read"), "SDK notebook evidence.") {
+		t.Error("notebook methods or same-turn readback missing from the provider transcript")
 	}
 }

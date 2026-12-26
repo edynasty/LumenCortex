@@ -9,7 +9,7 @@ import (
 )
 
 func debugModeAllowed(eff *config.Effective, requested bool) bool {
-	return eff.Trusted && (eff.Features.DAP == "always" || (eff.Features.DAP == "on-demand" && requested))
+	return eff.Trusted && (eff.Features.DAP == "always" || (requested && (eff.Features.DAP == "on-demand" || eff.Features.DAP == "auto")))
 }
 
 // ConfiguredDebug prepares CLI and ACP adapter discovery, not a session grant.

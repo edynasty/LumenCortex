@@ -111,6 +111,7 @@ func (e *Engine) openJobs() (*jobs.Manager, error) {
 		Logger:   e.log,
 		Notify:   func(job session.Job) { e.jobStateChanged(job) },
 		Swept:    e.sweepOutputs,
+		Watchdog: e.judgeLease, SessionActive: e.leaseSessionActive,
 	})
 	if err != nil {
 		return nil, err
@@ -349,13 +350,14 @@ func (r runJobs) Promote(ctx context.Context, command string, timeout time.Durat
 
 func (r runJobs) admit(ctx context.Context, command string, timeout time.Duration, p *shell.Foreground) (toolset.JobInfo, error) {
 	job, err := r.engine.admitOwnedJob(ctx, jobs.Spec{
-		Command:    command,
-		Workspace:  r.workspace,
-		SessionID:  r.sessionID,
-		RunID:      r.runID,
-		ToolCallID: protocol.ToolCallID(ctx),
-		Source:     session.JobSourceAgent,
-		Timeout:    timeout,
+		Command:         command,
+		Workspace:       r.workspace,
+		SessionID:       r.sessionID,
+		RunID:           r.runID,
+		ToolCallID:      protocol.ToolCallID(ctx),
+		Source:          session.JobSourceAgent,
+		Timeout:         timeout,
+		WatchdogAllowed: r.engine.permitWatchdog(r.sessionID, r.runID),
 	}, p)
 	if err != nil {
 		r.log(ctx, "job.submit_failed", nil, err)
@@ -390,6 +392,34 @@ func (r runJobs) Output(ctx context.Context, id string) (toolset.JobOutput, erro
 		Stdout: toolset.JobStream{Head: out.Stdout.Head, Tail: out.Stdout.Tail, Total: out.Stdout.Total, Truncated: out.Stdout.Truncated, Omitted: out.Stdout.Omitted},
 		Stderr: toolset.JobStream{Head: out.Stderr.Head, Tail: out.Stderr.Tail, Total: out.Stderr.Total, Truncated: out.Stderr.Truncated, Omitted: out.Stderr.Omitted},
 	}, nil
+}
+
+// Lease is only a live hint; never return even a tail from a different session.
+func (r runJobs) Lease(id string) (jobs.LeaseSnapshot, bool) {
+	lease, ok := r.manager.Lease(id)
+	if !ok || r.sessionID == "" || lease.SessionID != r.sessionID {
+		return jobs.LeaseSnapshot{}, false
+	}
+	return lease, true
+}
+
+func (r runJobs) Extend(ctx context.Context, id string, by time.Duration) (jobs.LeaseSnapshot, error) {
+	if _, err := r.own(ctx, id); err != nil {
+		return jobs.LeaseSnapshot{}, err
+	}
+	withdrawn, err := r.engine.store.SessionWithdrawn(ctx, r.sessionID)
+	if err != nil {
+		return jobs.LeaseSnapshot{}, err
+	}
+	if withdrawn || r.sessionID == "" {
+		return jobs.LeaseSnapshot{}, session.ErrFenced
+	}
+	lease, err := r.manager.Extend(ctx, r.sessionID, id, by)
+	if err != nil {
+		return jobs.LeaseSnapshot{}, err
+	}
+	r.log(ctx, "job.extended", map[string]any{"job_id": id, "expires_at": lease.ExpiresAt}, nil)
+	return lease, nil
 }
 
 // Cancel ends one of this session's jobs.
@@ -623,13 +653,4 @@ func (e *Engine) admitOwnedJob(ctx context.Context, spec jobs.Spec, p *shell.For
 		return e.jobs.Promote(ctx, spec, p)
 	}
 	return e.jobs.Submit(ctx, spec)
-}
-
-// Preserve absence: the legacy foreground default (120s) is not an explicit
-// host limit on a managed command. The global file alone configures execution.
-func shellSettings(cfg *config.Config) (time.Duration, time.Duration) {
-	if raw := cfg.Global().File.Execution; raw != nil {
-		return time.Duration(raw.ShellTimeoutSeconds) * time.Second, time.Duration(raw.ShellMaxTimeoutSeconds) * time.Second
-	}
-	return 0, 0
 }

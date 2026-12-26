@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 )
 
 // gitWorkspace is a temporary Git repository, the workspace an Engine runs in for these tests.
@@ -311,6 +313,111 @@ func TestRunJobBindingRefusesOtherSessions(t *testing.T) {
 	}
 	if job.State != session.JobCancelled || job.Error != "run ended" {
 		t.Fatalf("job after run end=%+v", job)
+	}
+}
+
+func TestShortLeasePromotesBeforeForegroundWindow(t *testing.T) {
+	skipWithoutSh(t)
+	useGlobalConfig(t, `{"execution":{"shellTimeoutSeconds":2,"watchdog":{"enabled":false}}}`)
+	engine := openTestEngine(t)
+	ctx := t.Context()
+	owner := newTestSession(t, engine, "short legacy lease")
+	cfg, err := config.Load(engine.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := engine.assembleTools(ctx, toolPlan{cfg: cfg, workspace: engine.workspace, sessionID: owner.ID, runID: "short_lease", policy: toolset.PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := tools.Execute(ctx, "bash", map[string]any{"command": "echo started; exec sleep 20"}, nil)
+	var out struct {
+		ID      string `json:"jobId"`
+		State   string `json:"state"`
+		Elapsed int64  `json:"durationNanos"`
+	}
+	if err != nil || !res.OK || json.Unmarshal([]byte(res.Content), &out) != nil || out.ID == "" || out.State != "running" || out.Elapsed >= int64(2*time.Second) {
+		t.Fatalf("short lease killed the foreground process instead of yielding: %+v %v", res, err)
+	}
+	lease, ok := engine.jobs.Lease(out.ID)
+	if !ok || !lease.Alive {
+		t.Fatalf("missing promoted lease: %+v", lease)
+	}
+	if _, err := tools.Execute(ctx, "job_extend", map[string]any{"job_id": out.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, ok := engine.jobs.Lease(out.ID)
+	if !ok || !after.ExpiresAt.Equal(lease.ExpiresAt.Add(2*time.Second)) {
+		t.Fatalf("legacy setting not used for renewal: before=%+v after=%+v", lease, after)
+	}
+}
+
+func TestManagedShellLeaseUsesConfiguredTimingAndSessionFence(t *testing.T) {
+	skipWithoutSh(t)
+	useGlobalConfig(t, `{"execution":{"softTimeoutSeconds":1,"leaseSeconds":45},"features":{"lsp":false}}`)
+	engine := openTestEngine(t)
+	ctx := t.Context()
+	owner := newTestSession(t, engine, "managed command")
+	other := newTestSession(t, engine, "other session")
+	cfg, err := config.Load(engine.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilities, err := engine.Capabilities(ctx, CapabilityQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bash := capabilityByID(t, capabilities, "bash")
+	extend := capabilityByID(t, capabilities, "job_extend")
+	if bash.ExecutionConstraints.TimeoutSeconds != 45 || extend.Capability != "process.exec" || extend.Permission != "exec" || !extend.ExecutionConstraints.RequiresApproval {
+		t.Fatalf("wrong command limits or extension permission: %+v %+v", bash, extend)
+	}
+	bind := func(sid string) *toolset.Set {
+		t.Helper()
+		s, err := engine.assembleTools(ctx, toolPlan{cfg: cfg, workspace: engine.workspace, sessionID: sid, runID: "run_" + sid, policy: toolset.PolicyFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	tools := bind(owner.ID)
+	result, err := tools.Execute(ctx, "bash", map[string]any{"command": "echo in-progress; exec sleep 15"}, nil)
+	if err != nil || !result.OK {
+		t.Fatalf("automatic handoff: %+v %v", result, err)
+	}
+	var receipt struct {
+		ID      string    `json:"jobId"`
+		State   string    `json:"state"`
+		Elapsed int64     `json:"durationNanos"`
+		Expires time.Time `json:"leaseExpiresAt"`
+	}
+	if err := json.Unmarshal([]byte(result.Content), &receipt); err != nil || receipt.ID == "" || receipt.State != "running" || receipt.Elapsed < int64(time.Second) || receipt.Elapsed > int64(8*time.Second) {
+		t.Fatalf("expected one-second soft handoff: %s %v", result.Content, err)
+	}
+	job, err := engine.store.GetJob(ctx, receipt.ID)
+	if err != nil || job.Timeout != 0 || receipt.Expires.Sub(job.StartedAt.Add(45*time.Second)).Abs() >= time.Millisecond {
+		t.Fatalf("wrong initial lease: %+v %v, receipt=%s", job, err, result.Content)
+	}
+	args := map[string]any{"job_id": job.ID}
+	if _, err := bind(other.ID).Execute(ctx, "job_extend", args, nil); err == nil {
+		t.Fatal("extended another session's lease")
+	}
+	renewed, err := tools.Execute(ctx, "job_extend", args, nil)
+	if err != nil || !renewed.OK {
+		t.Fatalf("extend: %+v %v", renewed, err)
+	}
+	lease, ok := engine.jobs.Lease(job.ID)
+	if !ok || !lease.ExpiresAt.Equal(receipt.Expires.Add(45*time.Second)) {
+		t.Fatalf("manual extension ignored configured period: %+v", lease)
+	}
+	if _, err := engine.store.RevokeSession(ctx, owner.ID, "test_revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tools.Execute(ctx, "job_extend", args, nil); !errors.Is(err, session.ErrFenced) {
+		t.Fatalf("stale toolset extended after revocation: %v", err)
+	}
+	if stopped, err := tools.Execute(ctx, "job_cancel", args, nil); err != nil || !stopped.OK {
+		t.Fatalf("revocation prevented cancellation: %+v %v", stopped, err)
 	}
 }
 

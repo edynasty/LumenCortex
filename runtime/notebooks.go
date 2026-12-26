@@ -514,7 +514,7 @@ const (
 // the session has none: such a run gets no row. An execution notebook is never indexed: it is not the
 // agent's working memory, and the run that sees a title in this row must be able to read it with
 // notebook_read.
-func notebookIndexRow(all []session.NotebookInfo) (protocol.Message, bool) {
+func notebookIndexRow(all []session.NotebookInfo, automatic bool) (protocol.Message, bool) {
 	infos := make([]session.NotebookInfo, 0, len(all))
 	for _, info := range all {
 		if !isExecutionNotebookTitle(info.Title) {
@@ -536,6 +536,10 @@ func notebookIndexRow(all []session.NotebookInfo) (protocol.Message, bool) {
 		entries = append(entries, fmt.Sprintf("%s (v%d, updated %s, sections: %s)",
 			info.Title, info.Version, info.UpdatedAt.UTC().Format(time.RFC3339), sections))
 	}
+	tail := notebookIndexTail
+	if automatic {
+		tail = `. Describe the notebook extension with use_extension, then call notebook_read for the Handoff section before continuing work.`
+	}
 	// The largest prefix of the entries that fits, with a count of those left out: the row is a
 	// pointer, so a title it cannot name is one notebook_list call away.
 	for n := len(entries); n >= 1; n-- {
@@ -543,12 +547,12 @@ func notebookIndexRow(all []session.NotebookInfo) (protocol.Message, bool) {
 		if remaining := len(infos) - n; remaining > 0 {
 			line += fmt.Sprintf("; and %d more (notebook_list)", remaining)
 		}
-		line += notebookIndexTail
+		line += tail
 		if len(line) <= maxNotebookIndexBytes {
 			return protocol.Message{Role: "user", Origin: protocol.OriginNotebook, Content: line}, true
 		}
 	}
-	line := truncateUTF8(notebookIndexPrefix+entries[0]+notebookIndexTail, maxNotebookIndexBytes)
+	line := truncateUTF8(notebookIndexPrefix+entries[0], maxNotebookIndexBytes-len(tail)) + tail
 	return protocol.Message{Role: "user", Origin: protocol.OriginNotebook, Content: line}, true
 }
 

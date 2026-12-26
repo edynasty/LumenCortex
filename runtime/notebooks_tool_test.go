@@ -422,6 +422,7 @@ func TestNotebookReadsOfARevokedChildAreWithdrawn(t *testing.T) {
 // revocation fenced, not only the revoked child. Nothing is written; the agent's own notebook writes
 // are untouched.
 func TestSaveNotebookOfAWithdrawnSessionIsRefused(t *testing.T) {
+	useNativeNotebooks(t)
 	engine, parent := notebookEngine(t)
 	ctx := context.Background()
 	child, childDoc := childWithNotebook(t, engine, parent)
@@ -530,6 +531,7 @@ func findToolSpec(specs []protocol.ToolSpec, name string) (protocol.ToolSpec, bo
 // reader, including after fence projection), emitting no events/journal rows, while preserving the
 // agent's own notebook creation and keeping post-fence notebooks withdrawn on host reads.
 func TestCreateNotebookOfAWithdrawnSessionIsRefusedAndPreservesPolicy2(t *testing.T) {
+	useNativeNotebooks(t)
 	engine, parent := notebookEngine(t)
 	ctx := context.Background()
 	child, _ := childWithNotebook(t, engine, parent)

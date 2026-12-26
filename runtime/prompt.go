@@ -612,7 +612,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 			return EffectivePromptResult{}, err
 		}
 		if contract != nil {
-			allowlist = boundChildTools(allowlist, contract.Tools)
+			allowlist = boundChildTools(allowlist, childToolCeiling(contract, eff.Features))
 			denylist = sortedUnion(denylist, contract.Deny)
 			req.EvalEnabled = req.EvalEnabled && contract.EvalEnabled
 		}
@@ -625,6 +625,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		cfg: cfg, workspace: workspace, sessionID: sessionID, parentID: parentID,
 		workUnits: workUnits,
 		policy:    policy, trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible), eval: req.EvalEnabled,
+		allow: allowlist, deny: denylist,
 	}
 	if req.Subagents && !child {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)

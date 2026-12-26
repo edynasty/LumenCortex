@@ -9,6 +9,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -348,6 +349,17 @@ func (r *run) populateHistoryMutations(summaries []session.AnsweredExecutionSumm
 	}
 }
 
+// ExecutionName recovers the operation from the stored wire call without
+// consulting current grants or activating the extension during replay.
+func ExecutionName(call protocol.ToolCall) string {
+	if call.Name != toolset.ToolUseExtension {
+		return call.Name
+	}
+	args, _ := parseToolArguments(call.Arguments)
+	name, _ := toolset.ResolveExtension(call.Name, args)
+	return name
+}
+
 func buildAssistantHistoryMeta(seq int64, m protocol.Message) HistoryGroupMeta {
 	meta := HistoryGroupMeta{
 		Seq:              seq,
@@ -363,12 +375,13 @@ func buildAssistantHistoryMeta(seq int64, m protocol.Message) HistoryGroupMeta {
 	calls := make([]HistoryToolCallRef, len(m.ToolCalls))
 	hasDebug := false
 	for i, tc := range m.ToolCalls {
+		name := ExecutionName(tc)
 		calls[i] = HistoryToolCallRef{
 			ToolCallID:  tc.ID,
-			Name:        tc.Name,
+			Name:        name,
 			AnsweredSeq: seq,
 		}
-		if strings.HasPrefix(tc.Name, "debug_") {
+		if strings.HasPrefix(name, "debug_") {
 			hasDebug = true
 		}
 	}
@@ -978,10 +991,10 @@ func minPositiveSeq(a, b int64) int64 {
 	}
 }
 
-// immutableNonMutatingAdmittedTools is the compile-time closed whitelist of non-mutating tools that
-// may pass through tierAdmit (delegation/subagent starters plus the 15 read-only callback builtins).
+// These admitted tools do not mutate workspace files. Notebook writes are
+// session-local; they are not eligible for callback or Experience replay.
 var immutableNonMutatingAdmittedTools = map[string]bool{
-	toolStartTask: true, toolSpawnSubagent: true,
+	toolStartTask: true, toolSpawnSubagent: true, "notebook_update": true,
 	"read_file": true, "list_dir": true, "find_files": true, "search_text": true,
 	"read_skill": true, "notebook_list": true, "notebook_read": true,
 	"read_thread": true, "recall": true,
@@ -1138,7 +1151,8 @@ func aggregateGroupMutation(assistantMsg protocol.Message, toolRows []protocol.M
 	topNames := make(map[string]string, len(assistantMsg.ToolCalls))
 	dupTop := make(map[string]bool)
 	for _, tc := range assistantMsg.ToolCalls {
-		if strings.HasPrefix(tc.Name, "debug_") {
+		name := ExecutionName(tc)
+		if strings.HasPrefix(name, "debug_") {
 			return MutationUnknown
 		}
 		if tc.ID == "" {
@@ -1148,7 +1162,7 @@ func aggregateGroupMutation(assistantMsg protocol.Message, toolRows []protocol.M
 			dupTop[tc.ID] = true
 			continue
 		}
-		topNames[tc.ID] = tc.Name
+		topNames[tc.ID] = name
 	}
 	for _, tr := range toolRows {
 		if tr.Origin == protocol.OriginToolInterrupted || tr.Origin == protocol.OriginImported {

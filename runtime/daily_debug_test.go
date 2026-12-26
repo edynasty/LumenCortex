@@ -22,6 +22,9 @@ func TestConfiguredDebugTrustAndAuthority(t *testing.T) {
 		{"waiting for request", "on-demand", true, false, true, false},
 		{"explicit request", "on-demand", true, true, true, true},
 		{"automatic", "always", true, false, true, true},
+		{"auto discovery only", "auto", true, false, true, false},
+		{"auto request", "auto", true, true, true, true},
+		{"untrusted auto", "auto", false, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eff := config.Effective{Trusted: tc.trusted, Features: config.Features{DAP: tc.mode}, DAP: config.DAP{AllowAttach: true}}

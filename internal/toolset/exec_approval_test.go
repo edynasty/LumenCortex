@@ -146,7 +146,7 @@ func TestWorkspaceJobsRequireIndependentApproval(t *testing.T) {
 	id := decode(t, started)["jobId"].(string)
 	wait := map[string]any{"job_ids": []any{id}, "timeout_sec": float64(5)}
 	allow = false
-	for _, name := range []string{"job_list", "job_wait", "job_cancel", "job_status", "job_output"} {
+	for _, name := range []string{"job_list", "job_wait", "job_cancel", "job_extend", "job_status", "job_output"} {
 		if spec, ok := findSpec(set.Specs(nil), name); !ok || spec.Permission != "exec" {
 			t.Fatalf("missing exec-tier %s: %+v", name, spec)
 		}

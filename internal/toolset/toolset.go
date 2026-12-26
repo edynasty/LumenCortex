@@ -67,11 +67,9 @@ type Options struct {
 	NoBashPipeProbe bool
 	// Protected is the state the file tools refuse to reach (ADR-0016). The zero value protects nothing.
 	Protected Protected
-	// ShellTimeout is the default timeout of a foreground shell call (execution.shellTimeoutSeconds);
-	// 0 selects 120s without jobs, or the one-hour lifetime with managed jobs.
-	ShellTimeout time.Duration
-	// ShellMaxTimeout bounds the call's effective timeout. The unmanaged default
-	// is 1800s; a managed call never exceeds one hour from its start.
+	// Standalone runners may override the foreground limits at subsecond
+	// precision. Managed runtimes supply the execution settings on Shell.
+	ShellTimeout    time.Duration
 	ShellMaxTimeout time.Duration
 	// JobOutputBytes retains bounded output across promotion; zero selects the global default.
 	JobOutputBytes int
@@ -115,6 +113,7 @@ type Set struct {
 	cognitive       CognitiveAccess
 	skills          SkillReader
 	notebooks       NotebookStore
+	extensions      *extensionGateway
 	noWorkUnits     bool
 	noBashPipeProbe bool
 	protected       Protected
@@ -125,6 +124,7 @@ type Set struct {
 	// shellMaxTimeout is Options.ShellMaxTimeout with its default applied.
 	shellMaxTimeout time.Duration
 	jobs            JobController
+	leases          jobLeases
 	outputs         OutputStore
 	wakeups         WakeupController
 	log             *slog.Logger
@@ -191,7 +191,14 @@ func New(opts Options) (*Set, error) {
 	if !opts.Protected.empty() {
 		repoService = repoService.WithWorkspaceExcludes(opts.Protected.Trees, opts.Protected.Legacy, matchesLegacy)
 	}
-	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
+	shellTimeout, shellMaxTimeout := ShellTimeouts(runner.Execution, opts.Jobs != nil)
+	if opts.ShellMaxTimeout > 0 {
+		shellMaxTimeout = opts.ShellMaxTimeout
+	}
+	if opts.ShellTimeout > 0 {
+		shellTimeout = opts.ShellTimeout
+	}
+	shellTimeout = min(shellTimeout, shellMaxTimeout)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
 	if policy == PolicyWorkspace {
 		s.approveExec = opts.ApproveExec
@@ -199,7 +206,13 @@ func New(opts Options) (*Set, error) {
 	s.clientMCP = opts.ClientMCP
 	s.noWorkUnits = opts.NoWorkUnits
 	s.noBashPipeProbe = opts.NoBashPipeProbe
-	s.foregroundWait = maxShellYieldSeconds * time.Second
+	s.leases, _ = opts.Jobs.(jobLeases)
+	if opts.Jobs != nil {
+		s.foregroundWait = time.Duration(runner.Execution.SoftTimeoutSeconds) * time.Second
+		if s.foregroundWait <= 0 {
+			s.foregroundWait = config.DefaultSoftTimeoutSeconds * time.Second
+		}
+	}
 	s.jobOutputBytes = opts.JobOutputBytes
 	if s.jobOutputBytes <= 0 {
 		s.jobOutputBytes = config.DefaultJobOutputBytes
@@ -302,7 +315,7 @@ func (s *Set) RequiresExecApproval(name string) bool {
 		return false
 	}
 	switch name {
-	case protocol.ToolBash, ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
+	case protocol.ToolBash, ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list":
 		return true
 	}
 	return false
@@ -382,7 +395,7 @@ func (s *Set) addMCP(binding mcp.AgentTool, spec protocol.ToolSpec, fn func(cont
 // it really runs (ADR-0019 §0) and offers mode "background" only where a job queue exists (ADR-0019 §3).
 // git_status and git_diff were removed (ADR-0019 §0): the agent runs git through bash; the host's Git
 // API (repository.Service) is unchanged.
-func builtinSpecs(interp shell.Interpreter, background, batchRead bool) []protocol.ToolSpec {
+func builtinSpecs(interp shell.Interpreter, handoff time.Duration, batchRead bool) []protocol.ToolSpec {
 	read := "Read a workspace text file by path. Rejects binary (NUL) data. anchors=true or start_line/end_line returns revision-tagged rows for edits."
 	if batchRead {
 		read += " Or pass files alone: 1-8 path/range objects, ordered results with per-item errors."
@@ -414,25 +427,23 @@ func builtinSpecs(interp shell.Interpreter, background, batchRead bool) []protoc
 			}},
 			"required": []string{"patches"}, "additionalProperties": false,
 		}},
-		bashSpec(interp, background),
+		bashSpec(interp, handoff),
 	}
 }
 
 // bashSpec is the command tool's spec for a run whose commands run in interp, with the background mode
 // when the run has a job queue.
-func bashSpec(interp shell.Interpreter, background bool) protocol.ToolSpec {
+func bashSpec(interp shell.Interpreter, handoff time.Duration) protocol.ToolSpec {
 	bashParams := map[string]any{
 		"command":     str(),
-		"timeout_sec": map[string]any{"type": "integer", "minimum": 1, "maximum": maxShellTimeoutSeconds, "description": "Seconds the command may run before its process group is terminated (SIGTERM, then SIGKILL). In the foreground it replaces the configured default and the run's deadline still bounds it."},
+		"timeout_sec": map[string]any{"type": "integer", "minimum": 1, "maximum": maxShellTimeoutSeconds, "description": "Hard limit from process start, including background time. Cannot be extended; configured caps and run deadlines still apply."},
 	}
 	description := bashDescription(interp)
-	if background {
-		// The job queue of this run is available: the same tool can start a command in the background and
-		// return at once with its job id, which job_status, job_wait, job_cancel and job_list act on.
+	if handoff > 0 {
 		bashParams["mode"] = map[string]any{"type": "string", "enum": []string{"foreground", "background"}}
 		bashParams["yield_sec"] = map[string]any{"type": "integer", "minimum": 1, "maximum": maxShellYieldSeconds,
-			"description": "Foreground only: return a job ID and partial output if still running after this many seconds (default 300). Same process and timeout; do not restart it."}
-		description += ` mode "background" returns a job ID immediately. For slow commands use yield_sec or background; do independent work, then job_wait by ID if offered. Active jobs block task completion. One hour total from start at most; shorter limits win. Job output keeps head and tail only.`
+			"description": "Foreground only: request an earlier handoff, never postpone it. The same process continues; do not restart it."}
+		description += fmt.Sprintf(` Foreground commands still running after %ds normally return a job ID and partial output. mode "background" submits immediately. Do independent work, then job_wait by ID if offered. Active jobs block task completion. Job output keeps head and tail only.`, int(handoff/time.Second))
 	}
 	return protocol.ToolSpec{Name: protocol.ToolBash, Description: description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(bashParams, "command")}
 }
@@ -458,7 +469,7 @@ func (s *Set) registerBuiltins(noRecall, singleRead bool) {
 			return s.readFile(ctx, args, out)
 		}
 	}
-	for _, spec := range builtinSpecs(s.shell.Interpreter, s.jobs != nil, !singleRead) {
+	for _, spec := range builtinSpecs(s.shell.Interpreter, s.foregroundWait, !singleRead) {
 		s.add(spec, handlers[spec.Name])
 	}
 	s.registerLSPTools()

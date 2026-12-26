@@ -21,9 +21,9 @@
           "description": "Discover and expose language server tools."
         },
         "dap": {
-          "enum": ["off", "on-demand", "always"],
+          "enum": ["off", "on-demand", "auto", "always"],
           "default": "off",
-          "description": "Disable debugging, require a session grant, or enable automatically in trusted workspaces. Adapter definitions are global only."
+          "description": "Trusted workspace only. auto exposes debugger operations via use_extension; on-demand requires a manual session grant."
         },
         "subagents": {
           "type": "boolean",
@@ -34,9 +34,9 @@
           "description": "Enable persistent cognition when supported by the host."
         },
         "notebooks": {
-          "type": "boolean",
-          "default": true,
-          "description": "Expose notebook tools."
+          "enum": [false,true,"auto"],
+          "default": "auto",
+          "description": "false hides notebooks, true exposes native tools, auto routes through use_extension."
         },
         "workUnits": {
           "type": "boolean",
@@ -123,13 +123,13 @@
       "additionalProperties": false,
       "properties": {
         "shellTimeoutSeconds": {
-          "description": "Timeout of a foreground shell call that names none: its process group is terminated and the call reports timedOut. Absent → 120. Clamped to shellMaxTimeoutSeconds.",
+          "description": "Legacy lease length when leaseSeconds is absent; capped by shellMaxTimeoutSeconds.",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400
         },
         "shellMaxTimeoutSeconds": {
-          "description": "Upper bound of every foreground shell call, including one whose timeout_sec names more; the run's deadline still bounds the call. A lower value also lowers the effective default. Absent → 1800.",
+          "description": "Legacy upper bound for explicit timeouts and inherited shellTimeoutSeconds.",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400
@@ -239,6 +239,38 @@
           "type": "object",
           "maxProperties": 256,
           "additionalProperties": {"type": "string", "maxLength": 32768}
+        },
+        "softTimeoutSeconds": {
+          "description": "Promote a running foreground shell command into its existing managed process group.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 60
+        },
+        "leaseSeconds": {
+          "description": "Renewable time per managed job lease. Explicit deadlines remain hard.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 3600
+        },
+        "watchdog": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Allow automatic lease review with an available lightweight model."
+            },
+            "model": {
+              "description": "A role (e.g. @smol) or a catalog reference.",
+              "type": "string",
+              "pattern": "^(@[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[^/\\s]+/[^/\\s]+)$",
+              "default": "@smol"
+            },
+            "maxRenewals": {"type": "integer", "minimum": 0,"maximum": 64,"default": 4},
+            "timeoutSeconds": {"type": "integer", "minimum": 1,"maximum": 120,"default": 15}
+          }
         }
       }
     },

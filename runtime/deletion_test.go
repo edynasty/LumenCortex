@@ -282,6 +282,7 @@ func TestDeletingASessionRemovesEveryCopyOfItsContent(t *testing.T) {
 // deleting the child leaves the parent's tool row with its content removed and no byte of the body in
 // the database or its WAL.
 func TestDeletingAChildRemovesItsNotebookFromTheParentTranscript(t *testing.T) {
+	useNativeNotebooks(t)
 	engine, parent := notebookEngine(t)
 	ctx := context.Background()
 	child, err := engine.NewSession(ctx, SessionOptions{Goal: "child"})

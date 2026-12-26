@@ -125,7 +125,7 @@ func (c *Config) merge(source string) error {
 	if err := c.mergeSkills(); err != nil {
 		return err
 	}
-	c.eff.Features = Features{DAP: "off"}.over(g.Features)
+	c.eff.Features = Features{DAP: "off", Notebooks: "auto"}.over(g.Features)
 	if trusted {
 		c.eff.Features = c.eff.Features.over(w.Features)
 	} else if w.Features != nil {
@@ -205,7 +205,10 @@ func (c *Config) merge(source string) error {
 	if err := c.mergeSources(source, drop); err != nil {
 		return err
 	}
-	return c.mergeRoles(drop)
+	if err := c.mergeRoles(drop); err != nil {
+		return err
+	}
+	return c.eff.resolveAuxiliaries()
 }
 
 func (c *Config) mergeChecks() {
@@ -414,6 +417,7 @@ func cloneFile(f File) File {
 	}
 	if f.Execution != nil {
 		execution := *f.Execution
+		execution.Watchdog = f.Execution.Watchdog.clone()
 		execution.PathPrepend, execution.Env = slices.Clone(f.Execution.PathPrepend), maps.Clone(f.Execution.Env)
 		if f.Execution.Budget != nil {
 			b := *f.Execution.Budget

@@ -351,6 +351,7 @@ func (c *Config) Effective() Effective {
 	e.Features = e.Features.clone()
 	e.Skills = e.Skills.clone()
 	e.Execution.PathPrepend, e.Execution.Env = slices.Clone(e.Execution.PathPrepend), maps.Clone(e.Execution.Env)
+	e.Execution.Watchdog = e.Execution.Watchdog.clone()
 	e.Sources = cloneSources(e.Sources)
 	e.DAP = e.DAP.clone()
 	e.Agents = cloneAgentInfos(e.Agents)

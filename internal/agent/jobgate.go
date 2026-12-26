@@ -14,6 +14,17 @@ type RunJobs interface {
 	ActiveJobs(ctx context.Context, runID string) ([]ActiveJob, error)
 }
 
+// Lease warnings are owner-scoped even when the command was started on a
+// preceding interactive turn. The runtime does not include terminal output.
+type LeaseWarning struct {
+	JobID       string `json:"jobId"`
+	DecisionBy  int64  `json:"decisionByUnix"`
+	Elapsed     int64  `json:"elapsedSeconds"`
+	RecentBytes int64  `json:"recentOutputBytes"`
+	Interactive bool   `json:"interactivePrompt"`
+}
+type leaseWarnings interface{ LeaseWarnings(string) []LeaseWarning }
+
 // ActiveJob is one queued or running job of the run, as the completion gate names it to the model.
 type ActiveJob struct {
 	ID      string

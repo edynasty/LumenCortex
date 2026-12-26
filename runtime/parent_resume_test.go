@@ -478,7 +478,13 @@ func TestParentResumePreservesChildContractToolsAndEnforcement(t *testing.T) {
 		}
 		initialTools := frames[0].names
 		resumedTools := frames[2].names
-		if len(initialTools) < 20 || !slices.Equal(resumedTools, initialTools) || !slices.Equal(resumedTools, beforeContract.Tools) {
+		// The three notebook functions now share one wire name. Assert the
+		// complete surface and the independently bounded method ceiling.
+		wantTools := []string{"apply_patch", "edit_go", "edit_lines", "find_files", "list_dir", "note_remove", "note_write", "read_file", "read_thread", "recall", "replace_in_file", "search_text", "use_extension", "work_unit_create", "work_unit_list", "work_unit_update", "worker_inbox", "worker_send_message", "write_file"}
+		if !slices.Equal(beforeContract.ExtensionMethods, []string{"notebook_list", "notebook_read", "notebook_update"}) {
+			t.Fatalf("missing or widened gateway ceiling %v", beforeContract.ExtensionMethods)
+		}
+		if !slices.Equal(initialTools, wantTools) || !slices.Equal(resumedTools, initialTools) || !slices.Equal(resumedTools, beforeContract.Tools) {
 			t.Fatalf("resumed HTTP wire tools mismatch: initial=%d (%v) resumed=%d (%v) contract=%d",
 				len(initialTools), initialTools, len(resumedTools), resumedTools, len(beforeContract.Tools))
 		}

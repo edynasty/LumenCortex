@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -56,9 +57,23 @@ func finalResponse(text string) protocol.ProviderResponse {
 	return protocol.ProviderResponse{Message: protocol.Message{Content: text}}
 }
 
+func useNativeNotebooks(t *testing.T) {
+	t.Helper()
+	useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), `{`, `{"features":{"notebooks":true},`, 1))
+}
+
+func describeNotebooks() protocol.ProviderResponse {
+	return toolCallResponse("describe", "use_extension", `{"action":"describe","extension":"notebook"}`)
+}
+
+func notebookMethod(id, method, params string) protocol.ProviderResponse {
+	return toolCallResponse(id, "use_extension", `{"action":"call","extension":"notebook","method":"`+method+`","params":`+params+`}`)
+}
+
 // TestNotebooksSurviveCloseReopenAndContextReset: a notebook written through the Engine API is durable
 // across a Close and a reopen, and a run whose context was reset still reads it.
 func TestNotebooksSurviveCloseReopenAndContextReset(t *testing.T) {
+	useNativeNotebooks(t)
 	workspace := t.TempDir()
 	ctx := context.Background()
 	engine, err := Open(Options{Workspace: workspace})
@@ -149,7 +164,7 @@ func TestNotebookIndexRowCarriesNoBody(t *testing.T) {
 	if len(index.Content) > 600 {
 		t.Fatalf("index row is %d bytes", len(index.Content))
 	}
-	for _, want := range []string{"Working notebooks", "notebook-7 (v1, updated ", "sections: Plan, Handoff", "more (notebook_list)", "notebook_read"} {
+	for _, want := range []string{"Working notebooks", "notebook-7 (v1, updated ", "sections: Plan, Handoff", "more (notebook_list)", "use_extension", "notebook_read"} {
 		if !strings.Contains(index.Content, want) {
 			t.Fatalf("index row %q does not mention %q", index.Content, want)
 		}
@@ -313,6 +328,18 @@ func TestNotebookEventsCarryNoBody(t *testing.T) {
 // revocation a run of another parent reads the child withdrawn: its run completes, its requests carry
 // none of the child's notebook, and it stores no edge citing the child.
 func TestNotebookReaderIsFencedWhenItsChildIsRevoked(t *testing.T) {
+	t.Run("native", func(t *testing.T) {
+		useNativeNotebooks(t)
+		checkNotebookReaderFence(t, false)
+	})
+	t.Run("automatic", func(t *testing.T) { checkNotebookReaderFence(t, true) })
+}
+
+func checkNotebookReaderFence(t *testing.T, automatic bool) {
+	call := toolCallResponse
+	if automatic {
+		call = notebookMethod
+	}
 	engine, parent := notebookEngine(t)
 	ctx := context.Background()
 	child, _ := childWithNotebook(t, engine, parent)
@@ -320,13 +347,19 @@ func TestNotebookReaderIsFencedWhenItsChildIsRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &notebookProvider{responses: []protocol.ProviderResponse{
-		toolCallResponse("nb1", "notebook_read", `{"notebook":"research","session_id":"`+child+`"}`),
-		toolCallResponse("nb2", "notebook_list", `{"session_id":"`+child+`"}`),
-		toolCallResponse("nb3", "notebook_read", `{"notebook":"plan"}`),
+		call("nb1", "notebook_read", `{"notebook":"research","session_id":"`+child+`"}`),
+		call("nb2", "notebook_list", `{"session_id":"`+child+`"}`),
+		call("nb3", "notebook_read", `{"notebook":"plan"}`),
 		finalResponse("read"),
 	}}
-	if r, err := engine.runAgentWith(ctx, parent, reader, AgentOptions{Input: "read the child's notebook", Policy: "read-only", MaxSteps: 5}); err != nil || r.Status != "completed" {
+	if automatic {
+		reader.responses = slices.Insert(reader.responses, 0, describeNotebooks())
+	}
+	if r, err := engine.runAgentWith(ctx, parent, reader, AgentOptions{Input: "read the child's notebook", Policy: "read-only", MaxSteps: 6}); err != nil || r.Status != "completed" {
 		t.Fatalf("reader run %+v %v", r, err)
+	}
+	if automatic {
+		assertNotebookGateway(t, reader, 5)
 	}
 	cites := `SELECT count(*) FROM derived_origins WHERE session_id = ? AND source_kind = 'session' AND source_ref = ?`
 	if n := countRows(t, engine, cites, parent, child); n != 2 {
@@ -356,11 +389,14 @@ func TestNotebookReaderIsFencedWhenItsChildIsRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := &notebookProvider{responses: []protocol.ProviderResponse{
-		toolCallResponse("nb1", "notebook_read", `{"notebook":"research","session_id":"`+child+`"}`),
-		toolCallResponse("nb2", "notebook_list", `{"session_id":"`+child+`"}`),
+		call("nb1", "notebook_read", `{"notebook":"research","session_id":"`+child+`"}`),
+		call("nb2", "notebook_list", `{"session_id":"`+child+`"}`),
 		finalResponse("read"),
 	}}
-	if r, err := engine.runAgentWith(ctx, other.ID, late, AgentOptions{Input: "read the child's notebook", Policy: "read-only", MaxSteps: 4}); err != nil || r.Status != "completed" {
+	if automatic {
+		late.responses = slices.Insert(late.responses, 0, describeNotebooks())
+	}
+	if r, err := engine.runAgentWith(ctx, other.ID, late, AgentOptions{Input: "read the child's notebook", Policy: "read-only", MaxSteps: 5}); err != nil || r.Status != "completed" {
 		t.Fatalf("late reader run %+v %v", r, err)
 	}
 	tools := 0
@@ -377,5 +413,157 @@ func TestNotebookReaderIsFencedWhenItsChildIsRevoked(t *testing.T) {
 	}
 	if n := countRows(t, engine, cites, other.ID, child); n != 0 {
 		t.Fatalf("the late reader stored %d edges citing the withdrawn child", n)
+	}
+}
+
+func assertNotebookGateway(t *testing.T, p *notebookProvider, requests int) {
+	t.Helper()
+	if len(p.requests) != requests {
+		t.Fatalf("provider received %d requests, want %d", len(p.requests), requests)
+	}
+	first := p.requests[0].Tools
+	gateways := 0
+	for _, spec := range first {
+		if spec.Name == "use_extension" {
+			gateways++
+		}
+		if strings.HasPrefix(spec.Name, "notebook_") || strings.HasPrefix(spec.Name, "debug_") {
+			t.Fatalf("automatic operation leaked into provider specs: %s", spec.Name)
+		}
+	}
+	if gateways != 1 {
+		t.Fatalf("got %d gateways, want one", gateways)
+	}
+	for i, req := range p.requests[1:] {
+		if !reflect.DeepEqual(first, req.Tools) {
+			t.Fatalf("tool prefix changed on request %d", i+2)
+		}
+	}
+	for _, m := range p.requests[1].Messages {
+		if m.Role == "tool" && m.ToolCallID == "describe" && m.Name == "use_extension" {
+			for _, method := range []string{"notebook_read", "notebook_list", "notebook_update"} {
+				if !strings.Contains(m.Content, method) {
+					t.Fatalf("describe missing %s: %s", method, m.Content)
+				}
+			}
+			return
+		}
+	}
+	t.Fatal("missing gateway describe result")
+}
+
+func TestAutomaticNotebookUpdateChecksVersionAndDoesNotReplay(t *testing.T) {
+	ctx := t.Context()
+	e, id := notebookEngine(t)
+	if _, err := e.CreateNotebook(ctx, id, "plan", "initial\n"); err != nil {
+		t.Fatal(err)
+	}
+	p := &notebookProvider{responses: []protocol.ProviderResponse{
+		describeNotebooks(),
+		notebookMethod("append", "notebook_update", `{"notebook":"plan","op":"append","content":"once"}`),
+		notebookMethod("stale", "notebook_update", `{"notebook":"plan","op":"replace","content":"stale","expected_version":1}`),
+		finalResponse("done"),
+	}}
+	if r, err := e.runAgentWith(ctx, id, p, AgentOptions{Policy: "read-only", MaxSteps: 5}); err != nil || r.Status != "completed" {
+		t.Fatalf("write run %+v %v", r, err)
+	}
+	assertNotebookGateway(t, p, 4)
+	if !slices.ContainsFunc(p.requests[3].Messages, func(m protocol.Message) bool {
+		return m.Role == "tool" && m.Name == "use_extension" && m.ToolCallID == "stale" && strings.Contains(m.Content, `"currentVersion":2`)
+	}) {
+		t.Fatal("stale gateway replacement did not return the current version under the original tool name")
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openEngineAt(t, e.workspace)
+	if r, err := reopened.runAgentWith(ctx, id, &notebookProvider{}, AgentOptions{Input: "continue", Policy: "read-only", MaxSteps: 2}); err != nil || r.Status != "completed" {
+		t.Fatalf("continuation %+v %v", r, err)
+	}
+	doc, err := reopened.Notebook(ctx, id, "plan")
+	if err != nil || doc.Version != 2 || strings.Count(doc.Body, "once") != 1 || strings.Contains(doc.Body, "stale") {
+		t.Fatalf("notebook after replay = %+v, %v", doc, err)
+	}
+	execs, err := reopened.store.ListAnsweredExecutions(ctx, id, 0)
+	if err != nil || len(execs) != 2 || execs[0].ToolName != "notebook_update" || execs[0].Outcome != session.OutcomeComplete ||
+		execs[1].ToolName != "notebook_update" || execs[1].Outcome != session.OutcomeFailed {
+		t.Fatalf("durable method admissions = %+v, %v", execs, err)
+	}
+}
+
+// The first call advances the workflow. Even a second call in the same
+// provider reply must obey the new method ceiling as well as the old one.
+func TestAutomaticNotebookWorkflowTransition(t *testing.T) {
+	ctx := t.Context()
+	e, id := notebookEngine(t)
+	wf := json.RawMessage(`{"id":"notes","entry":"create","facts":{"saved":false},"actions":{
+		"create":{"allowedTools":["use_extension","notebook_update"],
+			"outcomes":[{"when":{"all":[{"tool":"notebook_update","ok":true},{"arg":"notebook","equals":"plan"}]},"set":{"saved":true}}],
+			"routes":[{"to":"locked","when":{"fact":"saved","equals":true}}]},
+		"locked":{"terminal":true,"allowedTools":["use_extension","notebook_read"]}}}`)
+	writes := notebookMethod("first", "notebook_update", `{"notebook":"plan","op":"create","content":"first"}`)
+	second := notebookMethod("second", "notebook_update", `{"notebook":"plan","op":"append","content":"blocked"}`)
+	writes.Message.ToolCalls = append(writes.Message.ToolCalls, second.Message.ToolCalls...)
+	p := &notebookProvider{responses: []protocol.ProviderResponse{describeNotebooks(), writes, finalResponse("done")}}
+	if r, err := e.runAgentWith(ctx, id, p, AgentOptions{Policy: "read-only", MaxSteps: 4, Workflow: wf}); err != nil || r.Status != "completed" {
+		t.Fatalf("workflow run %+v %v", r, err)
+	}
+	state, err := e.loadTaskState(ctx, id)
+	if err != nil || state.Workflow == nil || state.Workflow.CurrentAction != "locked" {
+		t.Fatalf("workflow missed the native method or its arguments: %+v %v", state.Workflow, err)
+	}
+	if doc, err := e.Notebook(ctx, id, "plan"); err != nil || doc.Version != 1 || doc.Body != "first" {
+		t.Fatalf("post-transition write reached notebook: %+v %v", doc, err)
+	}
+}
+
+func TestAutomaticNotebookMethodGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts AgentOptions
+		hook bool
+	}{
+		{"denied method", AgentOptions{ToolDenylist: []string{"notebook_update"}}, false},
+		{"gateway only", AgentOptions{ToolAllowlist: []string{"use_extension", "notebook_read"}}, false},
+		{"workflow", AgentOptions{Workflow: json.RawMessage(`{"id":"read","entry":"view","actions":{"view":{"terminal":true,"allowedTools":["use_extension","notebook_read"]}}}`)}, false},
+		{"safety hook", AgentOptions{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, id := notebookEngine(t)
+			ctx := t.Context()
+			if tc.hook {
+				if err := e.RegisterLifecycleHook(&platformHook{id: "guard", events: []LifecycleEvent{LifecycleBeforeToolCall},
+					fn: func(_ context.Context, req LifecycleRequest) (LifecycleResult, error) {
+						if req.ToolName == "notebook_update" && req.ToolArgs["notebook"] == "denied" {
+							return LifecycleResult{Decision: HookDeny, Feedback: "private notebook policy"}, nil
+						}
+						return LifecycleResult{Decision: HookContinue}, nil
+					}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := &notebookProvider{responses: []protocol.ProviderResponse{
+				describeNotebooks(),
+				notebookMethod("write", "notebook_update", `{"notebook":"denied","op":"create","content":"blocked"}`),
+				finalResponse("done"),
+			}}
+			tc.opts.Policy, tc.opts.MaxSteps = "read-only", 4
+			if r, err := e.runAgentWith(ctx, id, p, tc.opts); err != nil || r.Status != "completed" || len(p.requests) != 3 {
+				t.Fatalf("run %+v %v; requests=%d", r, err, len(p.requests))
+			}
+			if !slices.ContainsFunc(p.requests[1].Messages, func(m protocol.Message) bool {
+				return m.ToolCallID == "describe" && strings.Contains(m.Content, "notebook_read") && strings.Contains(m.Content, "notebook_update") == tc.hook
+			}) {
+				t.Fatal("describe did not reflect the method ceiling")
+			}
+			if !slices.ContainsFunc(p.requests[2].Messages, func(m protocol.Message) bool {
+				return m.ToolCallID == "write" && m.Origin == protocol.OriginToolNotStarted && (!tc.hook || strings.Contains(m.Content, "private notebook policy"))
+			}) {
+				t.Fatal("gateway write was not refused before dispatch")
+			}
+			if docs, err := e.Notebooks(ctx, id); err != nil || len(docs) != 0 {
+				t.Fatalf("refused method wrote notebooks: %+v, %v", docs, err)
+			}
+		})
 	}
 }

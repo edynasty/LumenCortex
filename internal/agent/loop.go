@@ -315,6 +315,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	}
 
 	var served config.ModelRef
+	var warned map[string]int64
 	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
 		if err := ctx.Err(); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -323,6 +324,24 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		// Host edits queued since the last step become visible before this step's request is built.
 		if _, err := l.applyPendingInputs(ctx, sessionID, state.Goal, opts, r, nil); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		}
+		if source, ok := l.Jobs.(leaseWarnings); ok {
+			for _, warning := range source.LeaseWarnings(sessionID) {
+				if warned[warning.JobID] == warning.DecisionBy {
+					continue
+				}
+				payload, _ := json.Marshal(warning)
+				notice := protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "Job lease needs a decision. Inspect progress; use job_extend to continue or job_cancel to stop if available. " + string(payload)}
+				seq, _, err := l.Store.AppendMessage(ctx, sessionID, notice, nil)
+				if err != nil {
+					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+				}
+				r.appendRow(seq, notice)
+				if warned == nil {
+					warned = make(map[string]int64)
+				}
+				warned[warning.JobID] = warning.DecisionBy
+			}
 		}
 		if notice, ok := clock.reserveNotice(time.Now()); ok {
 			seq, _, err := l.Store.AppendMessage(ctx, sessionID, notice, nil)
@@ -664,6 +683,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if err := ctx.Err(); err != nil {
 				return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 			}
+			// Keep the provider pair intact. Admission, hooks, workflow and evidence
+			// see the operation actually requested, not its transport envelope.
+			wireCall := call
+			wireArgs, argsErr := parseToolArguments(call.Arguments)
+			name, args := toolset.ResolveExtension(wireCall.Name, wireArgs)
+			call.Name = name
+			extension := name != wireCall.Name
 			if err := l.debugBoundary(ctx, DebugBoundary{Event: "BeforeToolCall", Step: step, Tool: call.Name, ToolCallID: call.ID}); err != nil {
 				return l.exit(ctx, state, usage, debugFailureExit(err))
 			}
@@ -672,7 +698,6 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					return l.exit(ctx, state, usage, debugFailureExit(err))
 				}
 			}
-			args, argsErr := parseToolArguments(call.Arguments)
 			var refusal string
 			switch {
 			case i == cutIndex:
@@ -682,7 +707,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			if refusal != "" {
 				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
-				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, call, rejected, protocol.OriginToolNotStarted, nil, nil, nil, r); err != nil {
+				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
 				for _, point := range []string{"AfterToolCall", "ToolFailure"} {
@@ -697,8 +722,20 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			offered := func(name string) bool {
 				return containsTool(specs, name) && (r.wf == nil || r.wf.IsToolAllowed(name))
 			}
-			denied := !offered(call.Name) || r.wf != nil && len(r.wf.WaitingHumanGates()) > 0 ||
+			denied := !offered(wireCall.Name) || r.wf != nil && len(r.wf.WaitingHumanGates()) > 0 ||
 				call.Name == toolset.ToolReadOutput && !offered(protocol.ToolBash)
+			var methodSpec protocol.ToolSpec
+			if extension {
+				// Check both the request's original ceiling and the workflow now:
+				// an earlier call in this reply may have changed the active action.
+				registry, ok := l.Tools.(interface {
+					ExtensionSpec(string) (protocol.ToolSpec, bool)
+				})
+				if ok {
+					methodSpec, ok = registry.ExtensionSpec(call.Name)
+				}
+				denied = denied || !ok || stepGrant.restriction(call.Name) != "" || r.wf != nil && !r.wf.IsToolAllowed(call.Name)
+			}
 			var (
 				toolResult       protocol.ToolResult
 				images           []protocol.Image
@@ -729,15 +766,18 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				// call without running it; a mutable hook may replace arguments, never policy. Each
 				// replacement is validated against the tool's schema before a later hook sees it, and
 				// safety hooks decide the final arguments.
+				validate := func(candidate map[string]any) error {
+					if extension {
+						return toolset.ValidateToolArgs(methodSpec, candidate)
+					}
+					if resolved, _ := toolset.ResolveExtension(call.Name, candidate); resolved != call.Name {
+						return errors.New("a hook cannot turn a gateway request into an extension call")
+					}
+					spec, _ := toolSpecOf(specs, call.Name)
+					return toolset.ValidateToolArgs(spec, candidate)
+				}
 				pre := l.runHook(ctx, sessionID, opts.RunID, verifyEventBeforeToolCall, HookRequest{
-					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args,
-					ValidateArgs: func(candidate map[string]any) error {
-						spec, ok := toolSpecOf(specs, call.Name)
-						if !ok {
-							return nil
-						}
-						return validateToolArgs(spec, candidate)
-					},
+					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ValidateArgs: validate,
 				})
 				hookDenied := pre.Denied()
 				if !hookDenied && pre.Args != nil {
@@ -745,12 +785,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					// The tool validated the model's arguments before the hook ran; a replacement is
 					// validated again against the same schema, so a hook cannot authorize input the
 					// tool itself refuses.
-					if spec, ok := toolSpecOf(specs, call.Name); ok {
-						if err := validateToolArgs(spec, args); err != nil {
-							hookDenied = true
-							pre = verify.Outcome{Decision: verify.DecisionDeny,
-								Feedback: []string{"the hook's replacement arguments are invalid for this tool: " + err.Error()}}
-						}
+					if err := validate(args); err != nil {
+						hookDenied = true
+						pre = verify.Outcome{Decision: verify.DecisionDeny,
+							Feedback: []string{"the hook's replacement arguments are invalid for this tool: " + err.Error()}}
 					}
 				}
 				if !hookDenied && isEvalTool(call.Name) {
@@ -849,7 +887,17 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 								toolCtx = toolset.WithMCPImages(toolCtx, imageSlots)
 							}
 						}
-						toolResult, toolErr = l.Tools.Execute(toolCtx, call.Name, args, func(output protocol.ToolOutput) {
+						if wireCall.Name == toolset.ToolUseExtension && r.wf != nil {
+							// Describe must not advertise or activate an action that
+							// this step could not call, even after a transition.
+							toolCtx = toolset.WithExtensionAllowlist(toolCtx, r.wf.EffectiveAllowlist(stepGrant.Allowlist))
+						}
+						if extension {
+							wireArgs["params"] = args
+						} else {
+							wireArgs = args
+						}
+						toolResult, toolErr = l.Tools.Execute(toolCtx, wireCall.Name, wireArgs, func(output protocol.ToolOutput) {
 							l.emit("tool.output", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "stream": output.Stream, "chunk": output.Chunk})
 						})
 						cancelCallbacks()
@@ -917,8 +965,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if x != nil {
 						post, edges = l.postExecutionWithResultLineage(ctx, x, toolResult, toolErr, answered.RequestID, answered.Lineage, resultSourceComplete)
 					}
-					if l.Checks != nil && ((x != nil && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
-						// Recorded local reads do not invalidate a closed check episode.
+					if l.Checks != nil && ((x != nil && call.Name != "notebook_update" && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
+						// Local reads and session notebook writes do not change the workspace.
 						l.Checks.Mutated()
 					}
 				}
@@ -983,7 +1031,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if notStarted {
 				origin = protocol.OriginToolNotStarted
 			}
-			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, call, toolResult, origin, change, post, edges, r)
+			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, r)
 			if err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))
 			}

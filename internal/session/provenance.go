@@ -75,9 +75,10 @@ const (
 	PurposeMain       = "main"
 	PurposeAutoEffort = "auto_effort"
 	PurposeReview     = "review"
+	PurposeWatchdog   = "watchdog"
 )
 
-var knownPurposes = map[string]bool{PurposeMain: true, PurposeAutoEffort: true, PurposeReview: true}
+var knownPurposes = map[string]bool{PurposeMain: true, PurposeAutoEffort: true, PurposeReview: true, PurposeWatchdog: true}
 
 // Origin classes (DATA_AND_FAILURES §3) plus the class of an execution row.
 const (

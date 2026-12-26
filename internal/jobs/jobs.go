@@ -50,6 +50,7 @@ const (
 	stopCancel = "cancel"
 	stopTimed  = "timeout"
 	stopClosed = "closed"
+	stopLease  = "lease"
 )
 
 // Errors the manager returns. ErrQueueFull and ErrRunJobLimit come from the store's transactional
@@ -89,10 +90,14 @@ type Options struct {
 	// Swept, when set, is called by every Sweep with its cutoff, so other command output kept beside the
 	// jobs' ages with it.
 	Swept func(ctx context.Context, cutoff time.Time) error
+	// These callbacks run outside manager locks and must respect cancellation.
+	// Watchdog returns renew, terminate or escalate. Other answers escalate.
+	Watchdog      func(context.Context, LeaseSnapshot) string
+	SessionActive func(context.Context, string) bool
 }
 
-// Spec is one submission. Source defaults to host; SessionID may be empty for a host job. Timeout 0
-// means the job may run until it exits or is cancelled.
+// Spec is one submission. Source defaults to host; SessionID may be empty for a host job.
+// A zero timeout leases an agent job and leaves other sources unbounded.
 type Spec struct {
 	Command    string
 	Workspace  string
@@ -102,6 +107,8 @@ type Spec struct {
 	ScheduleID string
 	Source     string
 	Timeout    time.Duration
+	// WatchdogAllowed is an in-process grant, never inferred from a stored job.
+	WatchdogAllowed bool
 }
 
 // Filter selects jobs for List.
@@ -117,6 +124,11 @@ type Manager struct {
 	notify   func(Job)
 	now      func() time.Time
 	swept    func(context.Context, time.Time) error
+
+	watchdog      func(context.Context, LeaseSnapshot) string
+	sessionActive func(context.Context, string) bool
+	leaseGrace    time.Duration
+	pending       map[string]*agentAdmission
 
 	runnerID  string
 	runnerPID int
@@ -161,6 +173,7 @@ type runningJob struct {
 	stop      *stopReason
 	timeout   *time.Timer
 	killTimer *time.Timer
+	lease     *jobLease
 	done      bool
 	// startMu serialises the start of the command with terminate: a stop waits until the handle is
 	// published, so it is either seen before the start or stops the started command.
@@ -197,19 +210,23 @@ func New(opts Options) (*Manager, error) {
 		return nil, err
 	}
 	return &Manager{
-		store:     opts.Store,
-		stateDir:  opts.StateDir,
-		limits:    limits,
-		logger:    logger,
-		notify:    notify,
-		now:       now,
-		swept:     opts.Swept,
-		start:     startCommand,
-		runnerID:  runnerID,
-		runnerPID: os.Getpid(),
-		active:    map[string]*runningJob{},
-		watchers:  map[uint64]*watcher{},
-		stop:      make(chan struct{}),
+		store:         opts.Store,
+		stateDir:      opts.StateDir,
+		limits:        limits,
+		logger:        logger,
+		notify:        notify,
+		now:           now,
+		swept:         opts.Swept,
+		watchdog:      opts.Watchdog,
+		sessionActive: opts.SessionActive,
+		leaseGrace:    120 * time.Second,
+		pending:       make(map[string]*agentAdmission),
+		start:         startCommand,
+		runnerID:      runnerID,
+		runnerPID:     os.Getpid(),
+		active:        map[string]*runningJob{},
+		watchers:      map[uint64]*watcher{},
+		stop:          make(chan struct{}),
 	}, nil
 }
 
@@ -347,21 +364,34 @@ func (m *Manager) submit(ctx context.Context, spec Spec, p *shell.Foreground) (J
 		RunnerPID:  m.runnerPID,
 		CreatedAt:  m.now(),
 	}
+	var admission agentAdmission
+	if source == session.JobSourceAgent {
+		admission, err = prepareAgentJob(ctx, &job, p, spec.WatchdogAllowed)
+		if err != nil {
+			return Job{}, err
+		}
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return Job{}, ErrClosed
 	}
 	m.admissions.Add(1)
+	if p == nil && (admission.allowed || !admission.deadline.IsZero()) {
+		// A worker can see the row as soon as InsertJob commits.
+		m.pending[id] = &admission
+	}
 	m.mu.Unlock()
 	defer m.admissions.Done()
 	if p != nil {
-		return m.promote(ctx, job, p, limits.JobOutputBytes)
+		return m.promote(ctx, job, p, limits, admission.allowed)
 	}
 	err = m.store.InsertJob(ctx, job, limits.MaxQueuedJobs, MaxActivePerRun)
 	if err != nil {
+		m.takeAdmission(id)
 		return Job{}, err
 	}
+	m.armDeadline(id)
 	m.emit(id)
 	m.signal(1)
 	return job, nil
@@ -844,6 +874,11 @@ func (m *Manager) close() error {
 	m.BeginDrain()
 	close(m.stop)
 	m.admissions.Wait()
+	m.mu.Lock()
+	for id := range m.pending {
+		m.takeAdmissionLocked(id)
+	}
+	m.mu.Unlock()
 	var closeErr error
 	if err := m.cancelQueued(context.Background(), "engine closed"); err != nil {
 		closeErr = fmt.Errorf("cancel queued jobs on close: %w", err)
@@ -889,6 +924,7 @@ func (m *Manager) retentionLoop() {
 	for {
 		select {
 		case <-ticker.C:
+			m.pruneAdmissions()
 			if err := m.Sweep(context.Background()); err != nil {
 				m.logger.Warn("job retention sweep failed", "error", err)
 			}
@@ -961,12 +997,18 @@ const cancelPollInterval = 250 * time.Millisecond
 func (m *Manager) waitCommand(ctx context.Context, id string, rj *runningJob, cmd *execCommand) (error, error) {
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
+	var leaseTick <-chan time.Time
+	if rj.lease != nil {
+		leaseTick = rj.lease.timer.C
+	}
 	ticker := time.NewTicker(cancelPollInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case err := <-waited:
 			return err, nil
+		case <-leaseTick:
+			m.checkLease(rj)
 		case <-ticker.C:
 			row, err := m.store.GetJob(ctx, id)
 			if err != nil || row.State != session.JobRunning || row.RunnerID != m.runnerID {
@@ -1005,6 +1047,7 @@ var testHookAfterClaim func()
 // and one terminal transition when it ends.
 func (m *Manager) execute(ctx context.Context, job Job) {
 	defer m.wake(job)
+	admission := m.takeAdmission(job.ID)
 	if hook := testHookAfterClaim; hook != nil {
 		hook()
 	}
@@ -1015,6 +1058,7 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		return
 	}
 	rj := &runningJob{jobID: job.ID, output: out, settled: make(chan struct{})}
+	prepareLeaseOutput(job, out)
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -1064,6 +1108,12 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		m.finish(job, nil, session.JobCancelled, intPtr(-1), preStop.message)
 		return
 	}
+	if !admission.deadline.IsZero() && !time.Now().Before(admission.deadline) {
+		rj.startMu.Unlock()
+		_ = out.Close()
+		m.finish(job, nil, session.JobTimedOut, intPtr(-1), beforeStartDeadline)
+		return
+	}
 	cmd, err := m.start(job.Workspace, job.Command, out.stdout, out.stderr, execution)
 	if err != nil {
 		rj.startMu.Unlock()
@@ -1075,9 +1125,15 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 	m.mu.Lock()
 	rj.cmd = cmd
 	if job.Timeout > 0 {
-		rj.timeout = time.AfterFunc(job.Timeout, func() {
+		remaining := job.Timeout
+		if !admission.deadline.IsZero() {
+			remaining = min(remaining, time.Until(admission.deadline))
+		}
+		rj.timeout = time.AfterFunc(remaining, func() {
 			m.terminate(rj, stopReason{kind: stopTimed, message: timedOutMessage(job.Timeout)})
 		})
+	} else {
+		rj.lease = newLease(job, execution, admission.allowed)
 	}
 	m.mu.Unlock()
 	rj.startMu.Unlock()
@@ -1097,11 +1153,12 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 
 func (m *Manager) settleProcess(job Job, rj *runningJob, cmd *execCommand, waitErr, monitorErr error) {
 	out, pid := rj.output, cmd.Pid()
-	_ = out.Close()
 	m.mu.Lock()
 	rj.done = true
+	rj.lease.stop()
 	stop := rj.stop
 	m.mu.Unlock()
+	_ = out.Close()
 	if errors.Is(waitErr, shell.ErrCleanup) {
 		monitorErr = errors.Join(monitorErr, waitErr)
 	}
@@ -1243,8 +1300,10 @@ func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 		}
 	}
 	rj.stop = &stop
+	rj.lease.stop()
 	cmd := rj.cmd
-	if (stop.kind == stopTimed || stop.kind == stopClosed) && cmd != nil {
+	graceful := stop.kind == stopTimed || stop.kind == stopClosed || stop.kind == stopLease
+	if graceful && cmd != nil {
 		rj.killTimer = time.AfterFunc(killGrace, func() {
 			m.mu.Lock()
 			done := rj.done
@@ -1255,7 +1314,7 @@ func (m *Manager) stopLocked(rj *runningJob, stop stopReason) {
 		})
 	}
 	m.mu.Unlock()
-	if stop.kind == stopTimed || stop.kind == stopClosed {
+	if graceful {
 		signalGroup(cmd, sigTerm)
 		return
 	}
@@ -1270,6 +1329,9 @@ func (m *Manager) emit(id string) {
 	if err != nil {
 		m.logger.Warn("read job after transition", "job_id", id, "error", err)
 		return
+	}
+	if session.JobTerminal(job.State) {
+		m.takeAdmission(id)
 	}
 	m.logTransition(job)
 	m.notify(job)

@@ -23,6 +23,8 @@ type Result struct {
 	Stdout    streambuf.Snapshot `json:"stdout"`
 	Stderr    streambuf.Snapshot `json:"stderr"`
 	Cancelled bool               `json:"cancelled"`
+	// RecentOutputBytes counts both streams in the minute before handoff.
+	RecentOutputBytes int64 `json:"recentOutputBytes,omitempty"`
 	// TimedOut: the command ran past its timeout and its process group was terminated (SIGTERM, then
 	// SIGKILL after TermGrace). Cancelled stays false: a timeout is the command's result, not the
 	// caller's cancellation.
@@ -50,6 +52,10 @@ type Runner struct {
 	Interpreter Interpreter
 	// Execution supplies the per-run child environment, never process-wide settings.
 	Execution config.Execution
+	// LeaseOnPromotion makes the foreground timeout a fallback only if the
+	// queue declines the handoff. The lease owner handles even an expiry
+	// during admission; the caller's cancellation always remains in force.
+	LeaseOnPromotion bool
 	// Spill, when set, returns the writer that receives a whole stream, from its first byte, once the
 	// result can no longer hold it: at most once per stream, and never for a stream the result holds.
 	// The writer must not fail; it gets what the command wrote until it ended or moved to the background.

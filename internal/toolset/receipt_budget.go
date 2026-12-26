@@ -79,6 +79,11 @@ func jobReceipt(ctx context.Context, view map[string]any) string {
 	var p receiptPreview
 	p.text(view, "command")
 	p.text(view, "error")
+	if states, ok := view["jobs"].([]map[string]any); ok {
+		for _, state := range states {
+			p.details(state, "leaseExpiresAt", "leaseRenewals", "leaseEscalated", "recentOutputBytes", "interactivePrompt")
+		}
+	}
 	for _, name := range []string{"stdout", "stderr"} {
 		if stream, ok := view[name].(map[string]any); ok {
 			p.jobStream(stream)

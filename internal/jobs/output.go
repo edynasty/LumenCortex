@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
 
@@ -50,6 +52,7 @@ type outStream struct {
 	head      []byte
 	tail      []byte
 	total     int64
+	recent    *shell.OutputActivity
 	pending   int
 	headFile  *os.File
 	tailFile  *os.File
@@ -126,6 +129,9 @@ func (s *outStream) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	n := len(p)
 	s.total += int64(n)
+	if s.recent != nil {
+		s.recent.Add(time.Now(), n)
+	}
 	if missing := s.headLimit - len(s.head); missing > 0 {
 		take := min(missing, len(p))
 		if _, err := s.headFile.Write(p[:take]); err != nil {

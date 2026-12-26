@@ -21,6 +21,11 @@ func controlPID(cmd *exec.Cmd) int {
 	return cmd.SysProcAttr.Pgid
 }
 
+func commandAlive(cmd *execCommand) bool {
+	pgid := cmd.Pid()
+	return pgid > 0 && !cmd.managed.RootExited() && !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+}
+
 // signalGroup sends sig to a command this process started, through its managed process, which knows the
 // group and the guard's pid. A nil command has no process to signal and is not an error.
 func signalGroup(cmd *execCommand, sig syscall.Signal) error {

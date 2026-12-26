@@ -20,6 +20,17 @@ type StepToolsInput struct {
 	Interactive         bool
 }
 
+// restriction also applies to extension methods, which have no top-level spec.
+func (in StepToolsInput) restriction(name string) string {
+	if in.Allowlist != nil && !slices.Contains(in.Allowlist, name) {
+		return ToolReasonAllowlist
+	}
+	if slices.ContainsFunc(in.Denylist, func(s string) bool { return protocol.CanonicalToolName(strings.TrimSpace(s)) == name }) {
+		return ToolReasonDenylist
+	}
+	return ""
+}
+
 // StepTool is one registered, task or delegation tool and its admission decision.
 type StepTool struct {
 	Spec     protocol.ToolSpec
@@ -56,12 +67,7 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	add := func(spec protocol.ToolSpec, source, reason string) {
 		name := spec.Name
 		if reason == "" {
-			switch {
-			case in.Allowlist != nil && !slices.Contains(in.Allowlist, name):
-				reason = ToolReasonAllowlist
-			case slices.ContainsFunc(in.Denylist, func(s string) bool { return protocol.CanonicalToolName(strings.TrimSpace(s)) == name }):
-				reason = ToolReasonDenylist
-			}
+			reason = in.restriction(name)
 		}
 		switch name {
 		case protocol.ToolBash:

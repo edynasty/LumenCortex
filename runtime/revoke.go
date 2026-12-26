@@ -103,9 +103,10 @@ func (e *Engine) ExposureReport(ctx context.Context, epoch int64) (ExposureRepor
 
 // trackedRun is one loop executing in this Engine.
 type trackedRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	debug  *agent.DebugControl
+	watchdogRun string // set after admission only for runs without hard model budgets
+	cancel      context.CancelFunc
+	done        chan struct{}
+	debug       *agent.DebugControl
 	// shutdown marks a run its host ended by shutting down (RunSupervisor.Close), not by a decision
 	// about the run: its durable pause outlives it, as when the Engine itself closes.
 	shutdown bool

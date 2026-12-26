@@ -199,6 +199,9 @@ func (c *Concurrency) Limits() Concurrency {
 // background job queue and the diagnostics log. Like Concurrency it is read from the global file only,
 // at every run start and job submission, and a zero field means "absent": the default applies.
 type Execution struct {
+	SoftTimeoutSeconds int       `json:"softTimeoutSeconds,omitempty"`
+	LeaseSeconds       int       `json:"leaseSeconds,omitempty"`
+	Watchdog           *Watchdog `json:"watchdog,omitempty"`
 	// Append only to the child environment, never the host's process environment.
 	PathPrepend []string          `json:"pathPrepend,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -338,6 +341,7 @@ func (e *Execution) Limits() Execution {
 		JobRetentionDays:       DefaultJobRetentionDays,
 		LogLevel:               DefaultLogLevel,
 	}
+	out.SoftTimeoutSeconds, out.LeaseSeconds, out.Watchdog = e.leaseSettings()
 	if e == nil {
 		return out
 	}

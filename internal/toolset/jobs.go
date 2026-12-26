@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -84,6 +85,13 @@ type JobController interface {
 	Wait(ctx context.Context, ids []string, timeout time.Duration) (JobInfo, bool, error)
 }
 
+// Only a controller that owns renewable leases may receive a zero lifetime.
+// Legacy controllers still get a finite timeout and never offer job_extend.
+type jobLeases interface {
+	Lease(id string) (jobs.LeaseSnapshot, bool)
+	Extend(ctx context.Context, id string, by time.Duration) (jobs.LeaseSnapshot, error)
+}
+
 type jobOutputKey struct{}
 
 // WithJobOutput permits job_wait to consume the finished job's output on a step
@@ -97,7 +105,7 @@ func WithJobOutput(ctx context.Context) context.Context {
 func (s *Set) registerJobTools() {
 	s.add(protocol.ToolSpec{
 		Name: "job_status",
-		Description: "Read one background job of this session: its state, exit code, duration and the head and tail " +
+		Description: "Read one background job of this session: its state, lease if renewable, exit code, duration and the head and tail " +
 			"of its output (bounded; a running job's output is partial).",
 		Permission: "exec",
 		Parameters: obj(map[string]any{"job_id": str()}, "job_id"),
@@ -106,7 +114,7 @@ func (s *Set) registerJobTools() {
 	s.add(protocol.ToolSpec{
 		Name: "job_wait",
 		Description: "Wait until one of the named background jobs ends, or any active job of this run when no id is " +
-			"given. Returns the jobs' states and, when job_status or job_output is available, the finished job's " +
+			"given. Returns states, active leases and, when job_status or job_output is available, the finished job's " +
 			"bounded stdout and stderr (head and tail). A wait timeout (timeout_sec or the run's remaining time) " +
 			"returns no output and never cancels the job.",
 		Permission: "exec",
@@ -121,6 +129,17 @@ func (s *Set) registerJobTools() {
 		Permission:  "exec",
 		Parameters:  obj(map[string]any{"job_id": str()}, "job_id"),
 	}, s.jobCancel)
+	if s.leases != nil {
+		s.add(protocol.ToolSpec{
+			Name:        "job_extend",
+			Description: "Extend a running job's renewable lease in this session. Omit seconds or pass 0 for one configured lease. Cannot override timeout_sec or a run deadline.",
+			Permission:  "exec",
+			Parameters: obj(map[string]any{
+				"job_id":  str(),
+				"seconds": map[string]any{"type": "integer", "minimum": 0, "maximum": maxShellTimeoutSeconds},
+			}, "job_id"),
+		}, s.jobExtend)
+	}
 	s.add(protocol.ToolSpec{
 		Name: "job_list",
 		Description: "List this session's recent background jobs, newest first, with their states: the record of what " +
@@ -130,18 +149,8 @@ func (s *Set) registerJobTools() {
 	}, s.jobList)
 }
 
-const agentBackgroundLifetime = time.Hour
-
 // runShellBackground submits an explicitly backgrounded command and returns its durable id.
-func (s *Set) runShellBackground(ctx context.Context, command string, args map[string]any) (protocol.ToolResult, error) {
-	timeout := agentBackgroundLifetime
-	if _, present := args["timeout_sec"]; present {
-		seconds := intArg(args, "timeout_sec", 0)
-		if seconds < 1 || seconds > 86400 {
-			return protocol.ToolResult{}, errors.New("timeout_sec must be an integer between 1 and 86400")
-		}
-		timeout = min(timeout, time.Duration(seconds)*time.Second)
-	}
+func (s *Set) runShellBackground(ctx context.Context, command string, timeout time.Duration) (protocol.ToolResult, error) {
 	job, err := s.jobs.Submit(ctx, command, timeout)
 	if err != nil {
 		return protocol.ToolResult{}, err
@@ -152,9 +161,62 @@ func (s *Set) runShellBackground(ctx context.Context, command string, args map[s
 	}
 	return protocol.ToolResult{
 		OK:               true,
-		Content:          string(textJSON(out)),
+		Content:          jobReceipt(ctx, out),
 		MutatesWorkspace: true,
 	}, nil
+}
+
+// Wait can be metadata-only. Never include lease tails, commands, or another
+// output read in this projection; job_status reads the streams separately.
+func leaseFields(out map[string]any, lease jobs.LeaseSnapshot) {
+	out["leaseExpiresAt"] = lease.ExpiresAt.UTC()
+	out["leaseRenewals"] = lease.Renewals
+	out["leaseEscalated"] = lease.Escalated
+	out["recentOutputBytes"] = lease.RecentBytes
+	out["interactivePrompt"] = lease.Interactive
+}
+
+func (s *Set) addLease(out map[string]any, id string) {
+	if s.leases != nil {
+		if lease, ok := s.leases.Lease(id); ok {
+			leaseFields(out, lease)
+		}
+	}
+}
+
+func (s *Set) jobExtend(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	for key := range args {
+		if key != "job_id" && key != "seconds" {
+			return protocol.ToolResult{}, errors.New("unexpected job_extend argument")
+		}
+	}
+	id, _ := args["job_id"].(string)
+	if id == "" {
+		return protocol.ToolResult{}, errors.New("job_id is required")
+	}
+	var by time.Duration
+	if raw, present := args["seconds"]; present {
+		seconds, ok := wholeArg(raw)
+		if !ok || seconds < 0 || seconds > maxShellTimeoutSeconds {
+			return protocol.ToolResult{}, fmt.Errorf("seconds must be an integer between 0 and %d", maxShellTimeoutSeconds)
+		}
+		by = time.Duration(seconds) * time.Second
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.ToolResult{}, err
+	}
+	if deadline, limited := protocol.ToolDeadline(ctx); limited {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	lease, err := s.leases.Extend(ctx, id, by)
+	if err != nil {
+		return protocol.ToolResult{}, err
+	}
+	out := map[string]any{"jobId": id, "state": "running"}
+	leaseFields(out, lease)
+	return protocol.ToolResult{OK: true, Content: jobReceipt(ctx, out), MutatesWorkspace: true}, nil
 }
 
 func (s *Set) jobStatus(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -242,6 +304,9 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 			return protocol.ToolResult{}, err
 		}
 		entry := map[string]any{"jobId": job.ID, "state": job.State}
+		if job.State == "running" {
+			s.addLease(entry, job.ID)
+		}
 		if job.ExitCode != nil {
 			entry["exitCode"] = *job.ExitCode
 		}
@@ -368,6 +433,9 @@ func (s *Set) jobContent(ctx context.Context, job JobInfo) (string, error) {
 		"durationMs": job.Duration(time.Now().UTC()).Milliseconds(),
 		"stdout":     jobStream(out.Stdout),
 		"stderr":     jobStream(out.Stderr),
+	}
+	if job.State == "running" {
+		s.addLease(content, job.ID)
 	}
 	if job.ExitCode != nil {
 		content["exitCode"] = *job.ExitCode

@@ -26,7 +26,9 @@ func latestObservation(req protocol.ProviderRequest) string {
 // Two real checks, a forged locator, a long read-only phase, an actual workspace mutation,
 // another roll and a successful repair. Inspect the requests rather than calling the index.
 func TestValidityLongRun(t *testing.T) {
-	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"checks":{"api":{"kind":"test","command":"test -f api.go","required":false},"red":{"kind":"test","command":"test -f fixed","required":false}}`), `"context": 8000`, `"context": 32000`))
+	// Pin the original direct notebook surface: this fixture positions the
+	// repair verdict immediately before a physical Hold boundary.
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"features":{"notebooks":true},"checks":{"api":{"kind":"test","command":"test -f api.go","required":false},"red":{"kind":"test","command":"test -f fixed","required":false}}`), `"context": 8000`, `"context": 32000`))
 	e, root := gitEngine(t)
 	put(t, filepath.Join(root, "api.go"), "package v1\n")
 	put(t, filepath.Join(root, "big.txt"), strings.Repeat("a line of a big file\n", 700))

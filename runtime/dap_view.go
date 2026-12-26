@@ -101,5 +101,5 @@ func (e *Engine) DebugGrant(ctx context.Context, id string) (DebugGrant, error) 
 	}
 	e.dapMu.Lock()
 	defer e.dapMu.Unlock()
-	return e.dapGrants[id], nil
+	return e.dapGrants[id].DebugGrant, nil
 }

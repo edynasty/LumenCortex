@@ -96,14 +96,13 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		return nil, err
 	}
 	threads := threadReader{engine: e, sessionID: p.sessionID, workspace: p.workspace}
-	shellTimeout, shellMax := shellSettings(p.cfg)
 	eff := p.cfg.Effective()
 	runner := *e.shell
 	runner.Workspace, runner.Execution = p.workspace, eff.Execution
 	opts := toolset.Options{
 		Workspace: p.workspace, Policy: p.policy, SessionID: p.sessionID,
-		ApproveExec: p.approveExec,
-		Shell:       &runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
+		ApproveExec:     p.approveExec,
+		Shell:           &runner,
 		JobOutputBytes:  eff.Execution.JobOutputBytes,
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
@@ -118,7 +117,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	if config.Enabled(eff.Features.LSP, true) {
 		opts.LSP = e.lspForRun(p.workspace, p.trusted, eff.LSP, eff.Execution)
 	}
-	if config.Enabled(eff.Features.Notebooks, true) {
+	if eff.Features.Notebooks == "on" {
 		opts.Notebook = newNotebookAccess(e, p.sessionID, p.runID)
 	}
 	if !preview {
@@ -173,10 +172,8 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 			return nil, err
 		}
 	}
-	if p.sessionID != "" {
-		if err := e.debugTools(ctx, p.sessionID, p.runID, p.policy, p.trusted, set); err != nil {
-			return nil, err
-		}
+	if err := e.bindExtensions(ctx, p, &eff, set, preview); err != nil {
+		return nil, err
 	}
 	return set, nil
 }

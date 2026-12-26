@@ -27,12 +27,47 @@ type Foreground struct {
 	headLimit, tailLimit   int
 }
 
+// OutputActivity counts bytes in the last minute, at one-second resolution.
+// Callers serialize writes and take a copy when transferring stream ownership.
+type OutputActivity struct {
+	buckets [60]struct{ second, bytes int64 }
+}
+
+func (a *OutputActivity) Add(now time.Time, n int) {
+	sec := now.Unix()
+	bucket := &a.buckets[uint64(sec)%uint64(len(a.buckets))]
+	if bucket.second != sec {
+		bucket.second, bucket.bytes = sec, 0
+	}
+	bucket.bytes += int64(n)
+}
+
+func (a *OutputActivity) Recent(now time.Time) int64 {
+	var total int64
+	sec := now.Unix()
+	for i := range a.buckets {
+		if age := sec - a.buckets[i].second; age >= 0 && age < int64(len(a.buckets)) {
+			total += a.buckets[i].bytes
+		}
+	}
+	return total
+}
+
+type foregroundActivity struct {
+	mu sync.Mutex
+	OutputActivity
+}
+
+// Activity returns the frozen progress counters after a successful Redirect.
+func (p *Foreground) Activity() OutputActivity { return p.stdout.activity.OutputActivity }
+
 type foregroundStream struct {
-	mu     sync.Mutex
-	buf    *streambuf.HeadTail
-	dest   io.Writer
-	name   string
-	notify func(StreamEvent)
+	mu       sync.Mutex
+	buf      *streambuf.HeadTail
+	dest     io.Writer
+	name     string
+	notify   func(StreamEvent)
+	activity *foregroundActivity
 	// spill is Runner.Spill. inline is what the result can hold of the stream and total what it wrote,
 	// counted until the two part and spilled takes the rest.
 	spill         func(stream string) io.Writer
@@ -50,6 +85,11 @@ func (s *foregroundStream) Write(p []byte) (int, error) {
 		s.keepWhole(p)
 	}
 	n, err := s.buf.Write(p)
+	if s.activity != nil {
+		s.activity.mu.Lock()
+		s.activity.Add(time.Now(), n)
+		s.activity.mu.Unlock()
+	}
 	if n > 0 && s.notify != nil {
 		s.notify(StreamEvent{Stream: s.name, Chunk: slices.Clone(p[:n])})
 	}
@@ -151,6 +191,10 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 	inline := int64(p.headLimit + p.tailLimit)
 	p.stdout = foregroundStream{buf: streambuf.New(head, tail), name: "stdout", notify: onChunk, spill: r.Spill, inline: inline}
 	p.stderr = foregroundStream{buf: streambuf.New(head, tail), name: "stderr", notify: onChunk, spill: r.Spill, inline: inline}
+	if promote != nil {
+		p.stdout.activity = &foregroundActivity{}
+		p.stderr.activity = p.stdout.activity
+	}
 	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &p.stdout, &p.stderr, waitDelay
 	p.Process, err = StartManaged(cmd)
 	if err != nil {
@@ -161,15 +205,16 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 	go func() { p.err = cmd.Wait(); close(p.done) }()
 	var hard, handoff <-chan time.Time
 	deadline := p.StartedAt.Add(timeout)
-	if timeout > 0 {
-		timer := time.NewTimer(time.Until(deadline))
-		defer timer.Stop()
-		hard = timer.C
-	}
 	if promote != nil && yield > 0 && yield < timeout {
 		timer := time.NewTimer(time.Until(p.StartedAt.Add(yield)))
 		defer timer.Stop()
 		handoff = timer.C
+	}
+	lease := r.LeaseOnPromotion && handoff != nil
+	if timeout > 0 && !lease {
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		hard = timer.C
 	}
 	var handoffErr error
 	for {
@@ -182,24 +227,34 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 			select {
 			case <-p.done:
 			default:
-				if ctx.Err() == nil && time.Now().Before(deadline) {
-					admit, cancel := context.WithDeadline(ctx, deadline)
+				if ctx.Err() == nil && (lease || time.Now().Before(deadline)) {
 					var id string
-					id, handoffErr = promote(admit, p)
-					cancel()
+					if lease {
+						id, handoffErr = promote(ctx, p)
+					} else {
+						admit, cancel := context.WithDeadline(ctx, deadline)
+						id, handoffErr = promote(admit, p)
+						cancel()
+					}
 					if handoffErr == nil {
 						result.Duration = time.Since(p.StartedAt)
 						result.Stdout, result.Stderr = p.partialOut, p.partialErr
+						result.RecentOutputBytes = p.stdout.activity.Recent(time.Now())
 						return result, id, nil
 					}
 					if errors.Is(handoffErr, ErrPromotionDeclined) {
 						// Nothing changed hands: keep waiting under the same context
 						// and deadline. The handoff timer has fired, so no retry.
+						if lease {
+							timer := time.NewTimer(time.Until(deadline))
+							defer timer.Stop()
+							hard = timer.C
+						}
 						handoff, handoffErr = nil, nil
 						continue
 					}
 				}
-				result.TimedOut = !time.Now().Before(deadline)
+				result.TimedOut = !lease && !time.Now().Before(deadline)
 			}
 		}
 		break

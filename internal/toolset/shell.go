@@ -24,38 +24,41 @@ func bashDescription(interp shell.Interpreter) string {
 	case "cmd.exe":
 		runs = "No bash was found on this Windows host: commands run in cmd.exe (" + interp.String() + "), one process per call; POSIX syntax fails."
 	}
-	return "Run a command in the workspace with bounded retained output. " + runs + " A command that runs past timeout_sec (or the configured default, or the run's deadline) has its process group terminated and returns its partial output with timedOut: true; its effects are then unknown."
+	return "Run a command in the workspace with bounded retained output. " + runs + " At a hard timeout the process group is terminated; partial effects are possible."
 }
 
-// ShellTimeouts resolves omitted settings for the command executor and capability
-// registry. A job-capable call gets one lifetime; configured limits still narrow it.
-func ShellTimeouts(def, limit time.Duration, managed bool) (time.Duration, time.Duration) {
+// ShellTimeouts resolves the initial lifetime and cap for the executor and
+// capability registry. Only a managed job without a hard limit can renew.
+func ShellTimeouts(execution config.Execution, managed bool) (time.Duration, time.Duration) {
 	if managed {
-		if limit <= 0 {
-			limit = agentBackgroundLifetime
+		if execution.LeaseSeconds <= 0 {
+			execution = execution.Limits()
 		}
-		limit = min(limit, agentBackgroundLifetime)
-		if def <= 0 {
-			def = agentBackgroundLifetime
-		}
-	} else {
-		if limit <= 0 {
-			limit = config.DefaultShellMaxTimeoutSeconds * time.Second
-		}
-		if def <= 0 {
-			def = config.DefaultShellTimeoutSeconds * time.Second
-		}
+		lease := time.Duration(execution.LeaseSeconds) * time.Second
+		return lease, lease
 	}
-	return min(def, limit), limit
+	if execution.ShellTimeoutSeconds <= 0 || execution.ShellMaxTimeoutSeconds <= 0 {
+		execution = execution.Limits()
+	}
+	def, limit := execution.ShellTimeoutSeconds, execution.ShellMaxTimeoutSeconds
+	return time.Duration(min(def, limit)) * time.Second, time.Duration(limit) * time.Second
+}
+
+func shellDeadline(ctx context.Context) (time.Time, bool) {
+	deadline, ok := protocol.ToolDeadline(ctx)
+	if host, limited := ctx.Deadline(); limited && (!ok || host.Before(deadline)) {
+		return host, true
+	}
+	return deadline, ok
 }
 
 // shellTimeout is the timeout of one foreground shell call and what set it: the call's timeout_sec, else
 // the configured default, clamped to the configured maximum and bounded by the time left before the run's
 // tool deadline. left is false when the tool deadline has already passed: the call must not start.
 func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout time.Duration, source string, left bool, err error) {
-	if raw, ok := args["timeout_sec"]; ok && raw != nil {
-		n, ok := raw.(float64)
-		if !ok || n != math.Trunc(n) || n < 1 || n > maxShellTimeoutSeconds {
+	if raw, ok := args["timeout_sec"]; ok {
+		n, ok := wholeArg(raw)
+		if !ok || n < 1 || n > maxShellTimeoutSeconds {
 			return 0, "", false, fmt.Errorf("timeout_sec must be a whole number of seconds from 1 to %d", maxShellTimeoutSeconds)
 		}
 		timeout, source = time.Duration(n)*time.Second, "argument"
@@ -65,7 +68,7 @@ func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout ti
 	if s.shellMaxTimeout > 0 && timeout > s.shellMaxTimeout {
 		timeout = s.shellMaxTimeout
 	}
-	if deadline, ok := protocol.ToolDeadline(ctx); ok {
+	if deadline, ok := shellDeadline(ctx); ok {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return 0, "deadline", false, nil
@@ -77,15 +80,13 @@ func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout ti
 	return timeout, source, true, nil
 }
 
-// maxShellTimeoutSeconds bounds the timeout_sec argument (one day). The configured maximum
-// (config.MaxShellTimeoutSeconds) clamps the effective timeout to a lower value.
-const maxShellTimeoutSeconds = 86400
+const maxShellTimeoutSeconds = config.MaxShellTimeoutSeconds
 
 // A call may ask for an earlier handoff, never a later one.
 const maxShellYieldSeconds = 300
 
 func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(protocol.ToolOutput)) (protocol.ToolResult, error) {
-	command := fmt.Sprint(args["command"])
+	command, _ := args["command"].(string)
 	if command == "" {
 		return protocol.ToolResult{}, errors.New("bash command is required")
 	}
@@ -100,8 +101,8 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		if mode, specified := args["mode"]; specified && mode != "foreground" {
 			return protocol.ToolResult{}, errors.New("yield_sec is only valid in foreground mode")
 		}
-		n, ok := raw.(float64)
-		if !ok || n != math.Trunc(n) || n < 1 || n > maxShellYieldSeconds {
+		n, ok := wholeArg(raw)
+		if !ok || n < 1 || n > maxShellYieldSeconds {
 			return protocol.ToolResult{}, fmt.Errorf("yield_sec must be a whole number of seconds from 1 to %d", maxShellYieldSeconds)
 		}
 		wait = min(wait, time.Duration(n)*time.Second)
@@ -117,10 +118,18 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}
 		return protocol.ToolResult{OK: false, Content: string(textJSON(out))}, nil
 	}
-	if s.jobs != nil {
-		if mode, _ := args["mode"].(string); mode == "background" {
-			return s.runShellBackground(ctx, command, args)
+	// A later external deadline still makes this job non-renewable. Never
+	// infer renewability from the duration after clamping it to the lease.
+	deadline, limited := shellDeadline(ctx)
+	renewable := s.leases != nil && source == "config" && !limited
+	if args["mode"] == "background" {
+		if s.jobs == nil {
+			return protocol.ToolResult{}, errors.New("background mode requires a job queue")
 		}
+		if renewable {
+			timeout = 0
+		}
+		return s.runShellBackground(ctx, command, timeout)
 	}
 	// A command changed the workspace only if its state differs afterwards. When the state cannot be read
 	// either time, the command counts as a change.
@@ -132,10 +141,6 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		}
 	}
 	// Workspace inspection consumes real time from an absolute tool deadline.
-	deadline, limited := protocol.ToolDeadline(ctx)
-	if host, ok := ctx.Deadline(); ok && (!limited || host.Before(deadline)) {
-		deadline, limited = host, true
-	}
 	if limited {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -145,14 +150,29 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 			timeout, source = remaining, "deadline"
 		}
 	}
+	// Hand off before the first lease expires, even when the configured
+	// foreground window would otherwise consume the entire lease.
+	if renewable && timeout <= s.foregroundWait {
+		wait = min(wait, timeout/2)
+	}
 	var promote func(context.Context, *shell.Foreground) (string, error)
-	if s.jobs != nil && timeout > wait {
+	if s.jobs != nil && timeout > wait && len(command) <= jobs.MaxCommandBytes {
 		promote = func(admit context.Context, p *shell.Foreground) (string, error) {
-			job, err := s.jobs.Promote(admit, command, timeout, p)
+			lifetime := timeout
+			if renewable {
+				lifetime = 0
+			} else if limited {
+				if !time.Now().Before(deadline) {
+					return "", context.DeadlineExceeded
+				}
+				lifetime = min(lifetime, deadline.Sub(p.StartedAt))
+			}
+			job, err := s.jobs.Promote(admit, command, lifetime, p)
 			return job.ID, err
 		}
 	}
 	runner := *s.shell
+	runner.LeaseOnPromotion = renewable
 	var kept *outputs.Capture
 	if s.outputs != nil && ctx.Value(outputReaderKey{}) != nil {
 		kept = s.outputs.Capture()
@@ -194,6 +214,8 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	if id != "" {
 		delete(out, "exitCode") // The command has not reported an exit status.
 		out["jobId"], out["backgrounded"], out["mode"], out["state"] = id, true, "background", "running"
+		s.addLease(out, id)
+		out["recentOutputBytes"] = result.RecentOutputBytes
 		return protocol.ToolResult{OK: true, Content: encode(), MutatesWorkspace: true}, nil
 	}
 	if errors.Is(err, shell.ErrPromotion) {

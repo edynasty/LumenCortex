@@ -29,10 +29,10 @@ const postureEnableWithin = 20 * time.Second
 // Full-policy, non-interactive root. Check names, not just the count: replacing
 // an ordinary tool with a cognitive tool must fail even when the total matches.
 var postureOrdinaryTools = []string{
-	"apply_patch", "bash", "edit_go", "edit_lines", "find_files", "job_cancel", "job_list",
+	"apply_patch", "bash", "edit_go", "edit_lines", "find_files", "job_cancel", "job_extend", "job_list",
 	"job_output", "job_status", "job_wait", "list_dir", "note_remove", "note_write",
-	"notebook_list", "notebook_read", "notebook_update", "read_file", "read_output", "read_thread",
-	"replace_in_file", "search_text", "work_unit_create", "work_unit_list", "work_unit_update", "write_file",
+	"read_file", "read_output", "read_thread", "replace_in_file", "search_text", "use_extension",
+	"work_unit_create", "work_unit_list", "work_unit_update", "write_file",
 }
 
 // postureCognitiveTools are the six tools a durably enabled project adds to a full-policy run.

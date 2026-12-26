@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -66,9 +67,9 @@ func canonicalOriginAction(ctx context.Context, q rowQuerier, origin knowledge.S
 	return "", nil, ErrNotQualified
 }
 
-// ExperienceOriginExecutionEligibility evaluates the unified execution-eligibility policy
-// against the stored origin trace and, when foreground-only shell actions are present, checks
-// the origin's answered arguments so recall/adoption report the exact same eligibility as apply.
+// ExperienceOriginExecutionEligibility verifies foreground-only commands and
+// direct notebook reads. A gateway method is audited by its native name but
+// the origin wire call is use_extension, never a replayable native action.
 func (s *Store) ExperienceOriginExecutionEligibility(ctx context.Context, x *knowledge.Experience) (string, string, error) {
 	if x == nil {
 		return knowledge.ExperienceEligibilityObservationOnly, "no_observed_steps", nil
@@ -77,19 +78,15 @@ func (s *Store) ExperienceOriginExecutionEligibility(ctx context.Context, x *kno
 	if mode != knowledge.ExperienceEligibilityExactReplay {
 		return mode, reason, nil
 	}
-	needsShellCheck := false
-	for _, step := range x.Origin.Trace.Steps {
-		if step.Tool == protocol.ToolBash {
-			needsShellCheck = true
-			break
-		}
+	needsOrigin := func(step knowledge.ExperienceStep) bool {
+		return step.Tool == protocol.ToolBash || step.Tool == "notebook_list" || step.Tool == "notebook_read"
 	}
-	if !needsShellCheck {
+	if !slices.ContainsFunc(x.Origin.Trace.Steps, needsOrigin) {
 		return mode, reason, nil
 	}
 	err := s.readCognition(ctx, func(conn *sql.Conn) error {
 		for _, step := range x.Origin.Trace.Steps {
-			if step.Tool != protocol.ToolBash {
+			if !needsOrigin(step) {
 				continue
 			}
 			_, obj, err := canonicalOriginAction(ctx, conn, x.Origin.Source, step)

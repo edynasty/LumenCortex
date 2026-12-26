@@ -82,6 +82,9 @@ func checkRecordedChild(t *testing.T, kind string) {
 	if c.Deadline == nil || !c.Deadline.Equal(deadline) || c.Budget.MaxModelRequests != 3 || c.MaxSteps != 2 || c.MaxToolCallsPerStep != 3 || c.MaxTokens != 123 || c.AutoCeiling == "" || c.CognitionCeiling {
 		t.Fatalf("lost original execution limits or granted legacy parent cognition: %+v", c)
 	}
+	if !slices.Contains(sent, "use_extension") || !slices.Equal(c.ExtensionMethods, []string{"notebook_list", "notebook_read", "notebook_update"}) {
+		t.Fatalf("gateway and its separate method ceiling: sent=%v methods=%v", sent, c.ExtensionMethods)
+	}
 	if !slices.Equal(sent, c.Tools) || !slices.Contains(sent, "read_file") || slices.Contains(sent, "list_dir") || slices.Contains(sent, "find_files") || slices.Contains(sent, "bash") || !slices.Equal(c.Deny, []string{"bash", "list_dir"}) {
 		t.Fatalf("stored vs sent tools: stored=%v sent=%v denied=%v", c.Tools, sent, c.Deny)
 	}

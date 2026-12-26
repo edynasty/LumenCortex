@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -636,7 +637,7 @@ func (e *Engine) contextExecution(ctx context.Context, id string, event Event) (
 				return node, false, err
 			}
 			for _, call := range m.ToolCalls {
-				if call.ID == event.CorrelationID && call.Name == tool {
+				if call.ID == event.CorrelationID && agent.ExecutionName(call) == tool {
 					foundCall = true
 				}
 			}

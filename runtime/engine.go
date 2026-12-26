@@ -154,7 +154,8 @@ type Engine struct {
 	evalManager      evalruntime.Host
 	dapManager       *debugger.Manager
 	dapMu            sync.Mutex
-	dapGrants        map[string]DebugGrant
+	dapGrants        map[string]debugAuthority
+	notebookActive   sync.Map // session ID -> struct{}; activation never grants access to another session
 	dapContext       context.Context
 	dapCancel        context.CancelFunc
 	// jobs is the background job queue of this process (ADR-0019 §3): the workers, the recovery of the

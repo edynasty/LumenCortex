@@ -123,79 +123,110 @@ func TestF04DebugToolsClassifiedAsMutationUnknown(t *testing.T) {
 			if ev := AggregateGroupMutation(assistant, toolRows, nil); ev != MutationUnknown {
 				t.Fatalf("AggregateGroupMutation(%q, nil execs) = %q, want %q", name, ev, MutationUnknown)
 			}
-		}
-	})
-
-	t.Run("real_workspace_writes_via_debug_tools", func(t *testing.T) {
-		ws := t.TempDir()
-		initGitRepoForTest(t, ws)
-		repo, err := repository.New(ws)
-		if err != nil {
-			t.Fatal(err)
-		}
-		set, err := toolset.New(toolset.Options{Workspace: ws, Policy: toolset.PolicyFull, SessionID: "s-f04"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := set.BindDebugger(workspaceWritingDebugger{workspace: ws}); err != nil {
-			t.Fatal(err)
-		}
-
-		const sid = "s-f04"
-		store := envStore(sid)
-
-		prov := &scriptedProvider{responses: []protocol.ProviderResponse{
-			// Step 1: debug_start writes Git-ignored build/debuggee_ignored.log
-			toolStep(call("c1", "debug_start", `{"adapter_id":"go","program":"./main.go"}`)),
-			// Step 2: pure read_file (MutationNone)
-			toolStep(call("c2", "read_file", `{"path":"main.go"}`)),
-			// Step 3: debug_evaluate writes visible workspace file debug_written.txt
-			toolStep(call("c3", "debug_evaluate", `{"debug_id":"dbg-1","epoch":1,"frame_id":0,"expression":"debug_written.txt","side_effects":true}`)),
-			answerOf("done"),
-		}}
-
-		loop := Loop{
-			Models:    testModels(prov),
-			Store:     store,
-			Tools:     set,
-			Snapshots: repo,
-		}
-		res, err := loop.Run(context.Background(), sid, Options{Session: testRef, RunID: "r-f04", MaxSteps: 8})
-		if err != nil || res.Status != StatusCompleted {
-			t.Fatalf("Loop.Run status=%q err=%v", res.Status, err)
-		}
-
-		if _, err := os.Stat(filepath.Join(ws, "build", "debuggee_ignored.log")); err != nil {
-			t.Fatalf("expected debug_start to write build/debuggee_ignored.log: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(ws, "debug_written.txt")); err != nil {
-			t.Fatalf("expected debug_evaluate to write debug_written.txt: %v", err)
-		}
-
-		summaries, err := store.ListAnsweredExecutions(context.Background(), sid, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		foundStart, foundEval := false, false
-		for _, s := range summaries {
-			switch s.ToolName {
-			case "debug_start":
-				foundStart = true
-				if ev := classifyExecutionSummary(s); ev != MutationUnknown {
-					t.Fatalf("debug_start summary classified as %q, want %q (summary=%+v)", ev, MutationUnknown, s)
-				}
-			case "debug_evaluate":
-				foundEval = true
-				if ev := classifyExecutionSummary(s); ev != MutationUnknown {
-					t.Fatalf("debug_evaluate summary classified as %q, want %q (summary=%+v)", ev, MutationUnknown, s)
-				}
+			assistant.ToolCalls[0] = call("tc-1", "use_extension", `{"action":"call","extension":"debugger","method":"`+name+`","params":{}}`)
+			meta := buildAssistantHistoryMeta(1, assistant)
+			applyToolRowToHistoryMeta(&meta, 2, toolRows[0])
+			if ev := AggregateGroupMutation(assistant, toolRows, nil); ev != MutationUnknown || meta.MutationEvidence != MutationUnknown || meta.PrimaryToolName != name {
+				t.Fatalf("gateway history lost %q: aggregate=%q meta=%+v", name, ev, meta)
 			}
 		}
-		if !foundStart || !foundEval {
-			t.Fatalf("expected derived_origins execution summaries for both debug_start (%v) and debug_evaluate (%v); got %+v",
-				foundStart, foundEval, summaries)
-		}
 	})
+
+	t.Run("real_workspace_writes_via_debug_tools", func(t *testing.T) { checkDebugWorkspaceWrites(t, false) })
+	t.Run("real_workspace_writes_via_extension", func(t *testing.T) { checkDebugWorkspaceWrites(t, true) })
+}
+
+func checkDebugWorkspaceWrites(t *testing.T, automatic bool) {
+	ws := t.TempDir()
+	initGitRepoForTest(t, ws)
+	repo, err := repository.New(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := toolset.New(toolset.Options{Workspace: ws, Policy: toolset.PolicyFull, SessionID: "s-f04"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := workspaceWritingDebugger{workspace: ws}
+	debugCall := call
+	if automatic {
+		active := false
+		err = set.BindExtensions(toolset.ExtensionOptions{Debugger: controller, Access: func(_ context.Context, domain string, describe bool) error {
+			if domain != "debugger" || !describe && !active {
+				t.Fatalf("unexpected gateway access: %s describe=%v active=%v", domain, describe, active)
+			}
+			active = true
+			return nil
+		}})
+		debugCall = func(id, name, params string) protocol.ToolCall {
+			return call(id, "use_extension", `{"action":"call","extension":"debugger","method":"`+name+`","params":`+params+`}`)
+		}
+	} else {
+		err = set.BindDebugger(controller)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const sid = "s-f04"
+	store := envStore(sid)
+
+	prov := &scriptedProvider{responses: []protocol.ProviderResponse{
+		// Step 1: debug_start writes Git-ignored build/debuggee_ignored.log
+		toolStep(debugCall("c1", "debug_start", `{"adapter_id":"go","program":"./main.go"}`)),
+		// Step 2: pure read_file (MutationNone)
+		toolStep(call("c2", "read_file", `{"path":"main.go"}`)),
+		// Step 3: debug_evaluate writes visible workspace file debug_written.txt
+		toolStep(debugCall("c3", "debug_evaluate", `{"debug_id":"dbg-1","epoch":1,"frame_id":0,"expression":"debug_written.txt","side_effects":true}`)),
+		answerOf("done"),
+	}}
+	if automatic {
+		prov.responses = append([]protocol.ProviderResponse{
+			toolStep(call("describe", "use_extension", `{"action":"describe","extension":"debugger"}`)),
+		}, prov.responses...)
+	}
+
+	loop := Loop{
+		Models:    testModels(prov),
+		Store:     store,
+		Tools:     set,
+		Snapshots: repo,
+	}
+	res, err := loop.Run(context.Background(), sid, Options{Session: testRef, RunID: "r-f04", MaxSteps: 8})
+	if err != nil || res.Status != StatusCompleted {
+		t.Fatalf("Loop.Run status=%q err=%v", res.Status, err)
+	}
+
+	if _, err := os.Stat(filepath.Join(ws, "build", "debuggee_ignored.log")); err != nil {
+		t.Fatalf("expected debug_start to write build/debuggee_ignored.log: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "debug_written.txt")); err != nil {
+		t.Fatalf("expected debug_evaluate to write debug_written.txt: %v", err)
+	}
+
+	summaries, err := store.ListAnsweredExecutions(context.Background(), sid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundStart, foundEval := false, false
+	for _, s := range summaries {
+		switch s.ToolName {
+		case "debug_start":
+			foundStart = true
+			if ev := classifyExecutionSummary(s); ev != MutationUnknown {
+				t.Fatalf("debug_start summary classified as %q, want %q (summary=%+v)", ev, MutationUnknown, s)
+			}
+		case "debug_evaluate":
+			foundEval = true
+			if ev := classifyExecutionSummary(s); ev != MutationUnknown {
+				t.Fatalf("debug_evaluate summary classified as %q, want %q (summary=%+v)", ev, MutationUnknown, s)
+			}
+		}
+	}
+	if !foundStart || !foundEval {
+		t.Fatalf("expected derived_origins execution summaries for both debug_start (%v) and debug_evaluate (%v); got %+v",
+			foundStart, foundEval, summaries)
+	}
 }
 
 // TestF09SealFilesMutationCanonicalSlashKeyMatching verifies that sealFilesMutation matches

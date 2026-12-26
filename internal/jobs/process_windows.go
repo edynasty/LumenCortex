@@ -23,6 +23,10 @@ const errorInvalidParameter = syscall.Errno(87)
 // go through the managed tree instead of this pid.
 func controlPID(cmd *exec.Cmd) int { return cmd.Process.Pid }
 
+func commandAlive(cmd *execCommand) bool {
+	return !cmd.managed.RootExited() && processAlive(cmd.Pid())
+}
+
 // signalGroup stops a command this process started through its managed tree. A nil command has no process
 // to stop and is not an error.
 func signalGroup(cmd *execCommand, sig syscall.Signal) error {

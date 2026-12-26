@@ -5,15 +5,15 @@ import "cmp"
 // Features records explicit settings. A nil flag inherits the host's default;
 // notably the default for subagents depends on the kind of session.
 type Features struct {
-	LSP             *bool  `json:"lsp,omitempty"`
-	DAP             string `json:"dap,omitempty"`
-	Subagents       *bool  `json:"subagents,omitempty"`
-	Cognition       *bool  `json:"cognition,omitempty"`
-	Notebooks       *bool  `json:"notebooks,omitempty"`
-	WorkUnits       *bool  `json:"workUnits,omitempty"`
-	BashPipeProbe   *bool  `json:"bashPipeProbe,omitempty"`
-	ReasoningStream *bool  `json:"reasoningStream,omitempty"`
-	FirstExitAudit  *bool  `json:"firstExitAudit,omitempty"`
+	LSP             *bool        `json:"lsp,omitempty"`
+	DAP             string       `json:"dap,omitempty"`
+	Subagents       *bool        `json:"subagents,omitempty"`
+	Cognition       *bool        `json:"cognition,omitempty"`
+	Notebooks       NotebookMode `json:"notebooks,omitempty"`
+	WorkUnits       *bool        `json:"workUnits,omitempty"`
+	BashPipeProbe   *bool        `json:"bashPipeProbe,omitempty"`
+	ReasoningStream *bool        `json:"reasoningStream,omitempty"`
+	FirstExitAudit  *bool        `json:"firstExitAudit,omitempty"`
 }
 
 // Enabled resolves an optional feature flag without conflating false with absent.
@@ -50,7 +50,6 @@ func (f Features) clone() Features {
 	f.LSP = cloneFlag(f.LSP)
 	f.Subagents = cloneFlag(f.Subagents)
 	f.Cognition = cloneFlag(f.Cognition)
-	f.Notebooks = cloneFlag(f.Notebooks)
 	f.WorkUnits = cloneFlag(f.WorkUnits)
 	f.BashPipeProbe = cloneFlag(f.BashPipeProbe)
 	f.ReasoningStream = cloneFlag(f.ReasoningStream)

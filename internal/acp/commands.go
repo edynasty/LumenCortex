@@ -211,17 +211,15 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 		return configurationError
 	}
 	available := b.selection.mode == config.PolicyFull && lcx.ConfiguredDebugGrant(eff, true).Enabled
-	if arg == "off" || !available {
+	if arg == "off" {
+		b.debug = new(bool)
+	}
+	if !available {
 		if err := b.revokeDebug(ctx); err != nil {
 			return failed("Cannot release debugger")
 		}
-		if arg == "off" {
-			b.debug = new(bool)
-		}
-	}
-	if !available {
 		if arg == "on" {
-			return invalid("Debugging requires full mode, workspace trust and features.dap on-demand or always")
+			return invalid("Debugging requires full mode, workspace trust and features.dap auto, on-demand or always")
 		}
 		out.WriteString("Debug: off (requires full mode, workspace trust and an enabled DAP configuration)")
 		return nil
@@ -230,7 +228,12 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 	if problem != nil {
 		return problem
 	}
+	adapters := e.DebugAdapters()
+	auto := eff.Features.DAP == "auto"
 	if arg == "on" {
+		if auto && !debugAdapterAvailable(adapters) {
+			return invalid("Automatic debugging requires an available DAP adapter")
+		}
 		enabled := true
 		b.debug = &enabled
 	}
@@ -245,9 +248,19 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 	status := "off"
 	if enabled {
 		status = "on"
+	} else if auto && b.debug == nil && debugAdapterAvailable(adapters) {
+		status = "ready"
+		if b.draft == nil {
+			grant, err := e.DebugGrant(ctx, b.id)
+			if err != nil {
+				return failed("Cannot inspect debug grant")
+			}
+			if grant.Enabled {
+				status = "on"
+			}
+		}
 	}
 	fmt.Fprintf(out, "Debug: %s (%s)", status, eff.Features.DAP)
-	adapters := e.DebugAdapters()
 	if len(adapters) == 0 {
 		out.WriteString("\nNo DAP adapters configured or discovered.")
 	}

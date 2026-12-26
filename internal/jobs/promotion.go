@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
@@ -14,7 +15,7 @@ import (
 // The process is already running: neither a queued row nor a worker slot is
 // appropriate. The same transactional session fence and active-run limit still
 // apply. Insert the running row before creating files (including vs. a sweep).
-func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, outputLimit int) (Job, error) {
+func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, limits config.Execution, allowed bool) (Job, error) {
 	cmd := &execCommand{cmd: p.Cmd, managed: p.Process, foreground: p}
 	job.State, job.StartedAt, job.PID = session.JobRunning, p.StartedAt, cmd.Pid()
 	if err := m.store.InsertJob(ctx, job, 0, MaxActivePerRun); err != nil {
@@ -25,8 +26,9 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, out
 		}
 		return Job{}, err
 	}
-	out, err := newJobOutput(m.jobDir(job.ID), outputLimit)
+	out, err := newJobOutput(m.jobDir(job.ID), limits.JobOutputBytes)
 	if err == nil {
+		prepareLeaseOutput(job, out)
 		err = p.Redirect(out.stdout, out.stderr, func(stdout, stderr streambuf.Snapshot) error {
 			if err := out.stdout.seed(stdout); err != nil {
 				return err
@@ -51,6 +53,11 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, out
 		return Job{}, err
 	}
 	rj := &runningJob{jobID: job.ID, output: out, cmd: cmd, settled: make(chan struct{})}
+	if job.Timeout == 0 && job.Source == session.JobSourceAgent {
+		rj.lease = newLease(job, limits, allowed)
+		activity := p.Activity()
+		rj.lease.foreground = &activity
+	}
 	m.mu.Lock()
 	m.active[job.ID] = rj
 	closed := m.closed

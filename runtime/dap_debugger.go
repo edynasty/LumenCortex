@@ -69,7 +69,7 @@ func (e *Engine) initDebug(opts *DebugOptions) error {
 		return err
 	}
 	e.dapManager = m
-	e.dapGrants = make(map[string]DebugGrant)
+	e.dapGrants = make(map[string]debugAuthority)
 	e.dapContext, e.dapCancel = context.WithCancel(context.Background())
 	return nil
 }
@@ -110,7 +110,7 @@ func (e *Engine) setDebugGrant(ctx context.Context, id string, grant DebugGrant,
 		}
 	}
 	old := e.dapGrants[id]
-	e.dapGrants[id] = grant
+	e.dapGrants[id] = debugAuthority{DebugGrant: grant}
 	var cleanup func() error
 	if !grant.Enabled || (old.AllowAttach && !grant.AllowAttach) || (old.AllowEvaluate && !grant.AllowEvaluate) {
 		cleanup = e.dapManager.RevokeOwner(id)
@@ -141,7 +141,7 @@ func (e *Engine) debugAccess(ctx context.Context, id string) (DebugGrant, error)
 		return DebugGrant{}, err
 	}
 	e.dapMu.Lock()
-	grant := e.dapGrants[id]
+	grant := e.dapGrants[id].DebugGrant
 	e.dapMu.Unlock()
 	if !grant.Enabled {
 		return grant, ErrDebugDisabled

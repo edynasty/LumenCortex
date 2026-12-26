@@ -203,8 +203,7 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 // Keep disabled entries visible to the host, but never invent a missing controller.
 func (e *Engine) builtinCapabilities(view catalogView) []Capability {
 	out := make([]Capability, 0, len(view.entries))
-	def, maxTimeout := shellSettings(view.plan.cfg)
-	shellTimeout, _ := toolset.ShellTimeouts(def, maxTimeout, e.jobs != nil)
+	shellTimeout, _ := toolset.ShellTimeouts(view.execution, e.jobs != nil)
 	for _, tool := range view.entries {
 		if !tool.Included && tool.Reason != agent.ToolReasonAllowlist && tool.Reason != agent.ToolReasonDenylist {
 			continue
@@ -282,7 +281,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 				return catalogView{}, err
 			}
 			if contract != nil {
-				in.Allowlist = boundChildTools(in.Allowlist, contract.Tools)
+				in.Allowlist = boundChildTools(in.Allowlist, childToolCeiling(contract, eff.Features))
 				in.Denylist = sortedUnion(in.Denylist, contract.Deny)
 				plan.policy = agent.CapPolicy(plan.policy, contract.Policy)
 			}
@@ -296,15 +295,15 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 			in.TaskAgents = eff.DelegationAgents(config.AgentInfo.TaskEligible)
 		}
 	}
+	plan.allow, plan.deny = in.Allowlist, in.Denylist
 	tools, err := e.assembleTools(ctx, plan)
 	if err != nil {
 		return catalogView{}, err
 	}
-	view := catalogView{plan: plan, grant: in, entries: agent.StepTools(tools, in)}
+	view := catalogView{plan: plan, grant: in, entries: agent.StepTools(tools, in), execution: eff.Execution}
 	if config.Enabled(eff.Features.LSP, true) {
 		settings := eff.LSP
 		view.lsp = &settings
-		view.execution = eff.Execution
 	}
 	return view, nil
 }
@@ -565,11 +564,13 @@ func builtinCapability(name string) string {
 		return "repo.read"
 	case "write_file", "replace_in_file", "apply_patch", "edit_lines", "edit_go":
 		return "repo.write"
-	case protocol.ToolBash, toolset.ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
+	case protocol.ToolBash, toolset.ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list":
 		// The job tools act on the commands bash started in the background, read_output on their output.
 		return "process.exec"
 	case "read_thread", "recall", "read_skill", "read_knowledge":
 		return "context.read"
+	case toolset.ToolUseExtension:
+		return "agent.extension"
 	case "notebook_list", "notebook_read", "notebook_update", "wakeup_schedule", "wakeup_cancel",
 		"work_unit_list", "work_unit_create", "work_unit_update", "reference_suggest", "note_write", "note_remove":
 		return "agent.state"

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -85,21 +87,22 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
 	}
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry.WithConfig(eff.Skills)})
+	deny, err := e.toolDenylist(ctx, opts.ToolDenylist)
+	if err != nil {
+		return nil, err
+	}
+	allow := protocol.CanonicalToolNames(opts.ToolAllowlist)
 	tools, err := e.assembleTools(ctx, toolPlan{
 		cfg: cfg, workspace: workspace, sessionID: r.ChildSessionID, parentID: r.ParentSessionID,
 		workUnits: len(opts.Workflow) > 0 || len(opts.WorkUnits) > 0,
-		policy:    plan.grant.Policy, trusted: plan.trusted, cognition: &cognition,
+		policy:    plan.grant.Policy, trusted: plan.trusted, cognition: &cognition, allow: allow, deny: deny,
 		skills: newSkillReader(prompt.Skills.Eligible), eval: opts.EvalEnabled,
 	})
 	if err != nil {
 		return nil, err
 	}
-	deny, err := e.toolDenylist(ctx, opts.ToolDenylist)
-	if err != nil {
-		return nil, err
-	}
 	names := make([]string, 0)
-	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(opts.ToolAllowlist), Denylist: deny}) {
+	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{Allowlist: allow, Denylist: deny}) {
 		names = append(names, st.Spec.Name)
 	}
 	budget := runBudget(model.Profile, eff.Execution.Budget, opts.Budget)
@@ -129,7 +132,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		RoleDigest: config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
 		// The exhaustive ceiling already excludes workspace-disabled tools. Do not
 		// copy an unrelated workspace policy into the size-bounded contract.
-		Tools: names, Deny: sortedUnion(protocol.CanonicalToolNames(opts.ToolDenylist), nil), NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
+		ExtensionMethods: tools.ExtensionMethods(),
+		Tools:            names, Deny: sortedUnion(protocol.CanonicalToolNames(opts.ToolDenylist), nil), NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
 		EvalKernelDigest: kernel, EvalLeaseNanos: lease,
 		MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep, MaxTokens: opts.MaxTokens, Temperature: opts.Temperature,
 		Budget: budget, Deadline: deadline, Effort: string(effort), AutoCeiling: string(autoCeiling), Cache: model.PromptCache,
@@ -290,9 +294,9 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	}
 	opts.proposalBudgetCeiling = &ceiling
 	if opts.recovery != nil && opts.recovery.Action == ChildResume {
-		opts.resumeToolCeiling = c.Tools
+		opts.resumeToolCeiling = sortedUnion(c.Tools, c.ExtensionMethods)
 	}
-	opts.ToolAllowlist = boundChildTools(protocol.CanonicalToolNames(opts.ToolAllowlist), c.Tools)
+	opts.ToolAllowlist = boundChildTools(protocol.CanonicalToolNames(opts.ToolAllowlist), childToolCeiling(c, cfg.Effective().Features))
 	opts.ToolDenylist = sortedUnion(c.Deny, protocol.CanonicalToolNames(opts.ToolDenylist))
 	narrow := func(current, limit int) int {
 		if limit > 0 && (current <= 0 || limit < current) {
@@ -318,6 +322,32 @@ func nativeChildMarker(metadata json.RawMessage) bool {
 		} `json:"subagent"`
 	}
 	return json.Unmarshal(metadata, &m) == nil && m.Subagent.ParentSessionID != ""
+}
+
+// A gateway reservation does not grant new methods after a restart or a
+// configuration change, and cannot become a grant for a top-level tool.
+func childToolCeiling(c *session.ChildLaunchContract, features config.Features) []string {
+	if len(c.ExtensionMethods) == 0 {
+		return c.Tools
+	}
+	out := slices.Clone(c.Tools)
+	for _, name := range c.ExtensionMethods {
+		if features.Notebooks == "auto" && strings.HasPrefix(name, "notebook_") ||
+			features.DAP == "auto" && strings.HasPrefix(name, "debug_") {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Only the recovery notice compares method names. They are not provider tools.
+func withExtensionMethods(specs []protocol.ToolSpec, tools *toolset.Set) []protocol.ToolSpec {
+	if slices.ContainsFunc(specs, func(spec protocol.ToolSpec) bool { return spec.Name == toolset.ToolUseExtension }) {
+		for _, name := range tools.ExtensionMethods() {
+			specs = append(specs, protocol.ToolSpec{Name: name})
+		}
+	}
+	return specs
 }
 
 func sortedUnion(a, b []string) []string {

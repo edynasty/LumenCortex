@@ -671,9 +671,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// thread's constraints are decided here too, by the checks bound to them, in the session's workspace
 	// (plan T4-S3): that runs commands, so only once the seeds were accepted, and the decisions commit
 	// with the Start's Task State version. A pass of those checks counts for the rest of this run.
-	var workUnits bool
+	var workUnits, notebookIndex bool
 	taskState, results, pendingDelivery, err := e.startTaskState(ctx, sessionID, runID, opts, func(ctx context.Context, state *taskstate.State) error {
 		workUnits = state.Workflow != nil || state.WorkUnits != nil
+		notebookIndex = notebookIndexAllowed(effective.Features.Notebooks, opts.ToolAllowlist, opts.ToolDenylist, state.Workflow)
 		if opts.hostStart != nil {
 			return nil // bound checks run only under the admitted owner
 		}
@@ -984,16 +985,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Delegation: delegation, Tasks: opts.tasks != nil, TaskAgents: plan.taskAgents,
 			Claims: verificationWanted || reviewEnabled,
 		})
-		start.DescribeRecoveryTools(opts.resumeToolCeiling, specs)
+		start.DescribeRecoveryTools(opts.resumeToolCeiling, withExtensionMethods(specs, tools))
 	}
 	retryLimit := loopOpts.Recovery.MaxRetries
 	start.RetryLimit = &retryLimit
 	// The working notebooks of the session (ADR-0020) become one short index row in this Start: their
 	// titles, versions and sections, never a body. A session without notebooks gets no row.
-	if config.Enabled(effective.Features.Notebooks, true) {
+	if effective.Features.Notebooks != "off" && notebookIndex {
 		if infos, err := e.store.ListNotebooks(ctx, sessionID); err != nil {
 			return nil, err
-		} else if row, ok := notebookIndexRow(infos); ok {
+		} else if row, ok := notebookIndexRow(infos, effective.Features.Notebooks == "auto"); ok {
 			start.Notices = append(start.Notices, row)
 		}
 	}
@@ -1080,6 +1081,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	tracked := e.runs[sessionID]
 	if tracked != nil {
 		tracked.debug = debugControl
+		if !hasModelLimit(budget) && !child && !maintenance && execution.Watchdog != nil && config.Enabled(execution.Watchdog.Enabled, false) {
+			tracked.watchdogRun = runID
+		}
 	}
 	e.runsMu.Unlock()
 	if tracked == nil {
