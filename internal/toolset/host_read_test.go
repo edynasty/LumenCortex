@@ -96,6 +96,34 @@ func TestHostReadRefusesAFileSwappedOutOfTheCheckout(t *testing.T) {
 	}
 }
 
+func TestHostReadDescriptorReplacedBeforeCAS(t *testing.T) {
+	ws := realDir(t)
+	guard := &Set{workspace: ws, realWorkspace: ws}
+	path, next := filepath.Join(ws, "shared.txt"), filepath.Join(ws, "next.txt")
+	put(t, path, "original")
+	put(t, next, "winner")
+	f, opened, err := guard.openRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows does not allow replacing an open file. Keep the descriptor's identity.
+	if runtime.GOOS == "windows" {
+		f.Close()
+	} else {
+		defer f.Close()
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	err = guard.verifyOpenedDescriptor(path, opened)
+	if conflict, ok := editing.AsError(err); !ok || conflict.Code != editing.CodeConflict || conflict.Path != "shared.txt" {
+		t.Fatalf("replaced descriptor: got %v, want conflict on shared.txt", err)
+	}
+	if raw, _, err := ReadHostFile(t.Context(), ws, Protected{}, "shared.txt"); err != nil || string(raw) != "winner" {
+		t.Fatalf("re-read after conflict: %q, %v", raw, err)
+	}
+}
+
 func TestHostReadRefusesWhatIsNotARegularFile(t *testing.T) {
 	ws := realDir(t)
 	if err := os.MkdirAll(filepath.Join(ws, "dir"), 0o755); err != nil {

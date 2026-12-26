@@ -118,7 +118,7 @@ func (s *Set) BeforeAtomicPublish(targetPath string) error {
 // os.SameFile false, and a swap to a symlink out of the workspace makes resolve refuse. Editing a
 // symlink whose target is inside the workspace stays allowed, as resolve validates its real target.
 func (s *Set) verifyOpenedDescriptor(path string, info os.FileInfo) error {
-	canonical, _, err := s.resolve(path, true)
+	canonical, rel, err := s.resolve(path, true)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (s *Set) verifyOpenedDescriptor(path string, info os.FileInfo) error {
 		return err
 	}
 	if !os.SameFile(info, current) {
-		return fmt.Errorf("file identity changed after resolve: %s", path)
+		return &editing.Error{Code: editing.CodeConflict, Path: rel, Detail: "file identity changed after resolve"}
 	}
 	return nil
 }
