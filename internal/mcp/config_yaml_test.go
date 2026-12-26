@@ -308,6 +308,10 @@ func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 		if got, err := ParseConfigDocument(path, legacy); err != nil || got["local"].Env["KEY"] != "option" {
 			t.Fatalf("ordinary stdio settings are not HTTP credentials: %v", err)
 		}
+		refs := []byte(`{"servers":{"web":{"type":"http","url":"https://example.test/?passphrase={env:KEY}","headers":{"X-Passphrase":"{secret:web.key}"}}}}`)
+		if _, err := ParseConfigDocument(path, refs); err != nil {
+			t.Fatalf("valid passphrase references rejected: %v", err)
+		}
 		for _, record := range []string{
 			`{"command":"helper","futureConstraint":"private-marker"}`,
 			`{"command":"helper","Disabled":true}`,
@@ -317,11 +321,16 @@ func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 			`{"command":"helper","tools":{"x":{"permission":"read","oops":1}}}`,
 			`{"command":"helper","env":{"MODE":"one","MODE":"two"}}`,
 			`{"command":"helper","env":{"API_KEY":"private-marker"}}`,
+			`{"command":"helper","env":{"SSH_PASSPHRASE":"private-marker"}}`,
 			`{"command":"helper","env":{"MODE":"{env:bad name}"}}`,
 			`{"command":"helper","env":{"MODE":"{secret:bad name}"}}`,
 			`{"command":"helper","env":{"TOKEN":"foo{secret:abc}"}}`,
 			`{"type":"http","url":"https://example.test/?token=private-marker"}`,
 			`{"type":"http","url":"https://example.test/?accessToken=private-marker"}`,
+			`{"type":"http","url":"https://example.test/?passphrase=private-marker"}`,
+			`{"type":"http","url":"https://example.test/?clientPassphrase=private-marker"}`,
+			`{"type":"http","url":"https://example.test/","headers":{"X-Passphrase":"private-marker"}}`,
+			`{"type":"http","url":"https://example.test/","headers":{"X-ClientPassphrase":"private-marker"}}`,
 			`{"type":"http","url":"https://example.test/?api_key=private-marker"}`,
 			`{"type":"http","url":"https://example.test/","headers":{"X-ApiKey":"private-marker"}}`,
 			`{"type":"http","url":"https://example.test/","headers":{"Authorization":"Bearer private-marker"}}`,

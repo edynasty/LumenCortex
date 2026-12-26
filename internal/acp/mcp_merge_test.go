@@ -31,7 +31,7 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 		site := strings.TrimPrefix(r.URL.Path, "/")
 		counter := map[string]*atomic.Int32{"global": &globalStarts, "project": &projectStarts, "client": &clientStarts}[site]
 		if counter == nil {
-			t.Error("same-ID client contacted despite enabled global server")
+			t.Error("client contacted despite reserved engine ID")
 			w.WriteHeader(403)
 			return
 		}
@@ -97,18 +97,17 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q]}`, p.cwd))
-	write := func(root, name, path string) {
+	write := func(root, body string) {
 		t.Helper()
 		if err := os.MkdirAll(root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		body := fmt.Sprintf(`{"servers":{%q:{"type":"http","url":%q}}}`, name, srv.URL+path)
 		if err := os.WriteFile(filepath.Join(root, "mcp.json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(dir, "configured", "/global")
-	write(filepath.Join(p.cwd, ".lumencortex"), "repo", "/project")
+	write(dir, fmt.Sprintf(`{"servers":{"configured":{"type":"http","url":%q},"quarantined":{"futureConstraint":true}}}`, srv.URL+"/global"))
+	write(filepath.Join(p.cwd, ".lumencortex"), fmt.Sprintf(`{"servers":{"repo":{"type":"http","url":%q}}}`, srv.URL+"/project"))
 	// Unlike the user-owned global file, project definitions are writable by
 	// runs. ADR-0021 requires a host discovery for this exact fingerprint.
 	host, err := lcx.OpenContext(t.Context(), lcx.Options{Workspace: p.cwd, DeferScheduler: true})
@@ -119,11 +118,13 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	if err := host.Close(); err != nil || startErr != nil {
 		t.Fatalf("host discovery: start=%v close=%v", startErr, err)
 	}
-	id := p.newSession(fmt.Sprintf(`[{"name":"configured","type":"http","url":%q},{"name":"paseo","type":"http","url":%q}]`, srv.URL+"/spoof", srv.URL+"/client"))
+	id := p.newSession(fmt.Sprintf(`[{"name":"configured","type":"http","url":%q},`+
+		`{"name":"quarantined","type":"http","url":%q},`+
+		`{"name":"paseo","type":"http","url":%q}]`, srv.URL+"/spoof", srv.URL+"/spoof", srv.URL+"/client"))
 	permit := func(option string) {
 		f := p.read("session/request_permission")
 		if !strings.Contains(string(f.Params), "mcp-start-paseo") {
-			t.Fatal("asked for permission to replace an enabled server")
+			t.Fatal("asked for permission to replace an enabled or quarantined server")
 		}
 		p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":%q}}}`, f.ID, option))
 	}

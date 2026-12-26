@@ -231,7 +231,7 @@ func validReferences(value string, header bool) bool {
 
 // In a process environment KEY, PWD, SESSION and similar names are also
 // ordinary non-credential settings, so require references for a narrower set.
-var credentialEnvName = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET(_?KEY)?|PASSWORD|TOKEN|BEARER|CREDENTIALS?)$`)
+var credentialEnvName = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET(_?KEY)?|PASS(WORD|PHRASE)|TOKEN|BEARER|CREDENTIALS?)$`)
 
 // File credentials must stay references. This rule does not apply to private,
 // client-owned live bindings, whose credentials are never written to disk.

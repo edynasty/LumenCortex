@@ -78,6 +78,57 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 	}
 }
 
+func TestMCPConfigRejectsLiteralPassphrases(t *testing.T) {
+	const marker = "private-passphrase-marker"
+	const endpoint = "https://example.invalid/mcp"
+	for _, ext := range []string{"json", "yaml"} {
+		t.Run(ext, func(t *testing.T) {
+			e := p2oNewEnv(t, nil)
+			principal, token := e.register(t, "mcp-editor", nil)
+			ns := e.handshake(t, token)
+			dir, err := config.GlobalDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "mcp."+ext)
+			for id, server := range map[string]mcp.Config{
+				"query":  {Transport: mcp.TransportHTTP, URL: endpoint + "?passphrase=" + marker},
+				"header": {Transport: mcp.TransportHTTP, URL: endpoint, Headers: map[string]string{"X-Passphrase": marker}},
+			} {
+				servers := mustRawJSON(t, map[string]mcp.Config{"web": server})
+				initial := []byte(`{"servers":{}}`)
+				invalid := []byte(`{"servers":` + string(servers) + `}`)
+				if ext == "yaml" {
+					initial = []byte("servers: {}\n")
+					invalid = []byte("servers: " + string(servers) + "\n")
+				}
+				if err := os.WriteFile(path, initial, 0600); err != nil {
+					t.Fatal(err)
+				}
+				raw, he, _ := callDaemonRPCRawVersion(t, e.cli, token, hostapi.APIVersion, hostapi.MethodMCPConfigUpdate,
+					hostapi.MCPConfigUpdateRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: p4MCPDigest(initial), Servers: servers},
+					&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id})
+				receipt := p2flGlobal(t, e.d, ns, id, principal)
+				if he == nil || he.Code != hostapi.CodeInvalidArgument || bytes.Contains(raw, []byte(marker)) ||
+					strings.Contains(receipt.ResultJSON, marker) || strings.Contains(receipt.ErrorJSON, marker) {
+					t.Fatalf("update accepted or disclosed a literal %s passphrase", id)
+				}
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, initial) {
+					t.Fatalf("rejected %s changed the document", id)
+				}
+				if err := os.WriteFile(path, invalid, 0600); err != nil {
+					t.Fatal(err)
+				}
+				raw, he, _ = callDaemonRPCRawVersion(t, e.cli, token, hostapi.APIVersion, hostapi.MethodMCPConfigGet,
+					hostapi.MCPConfigGetRequest{ScopeKind: hostapi.ConfigScopeGlobal}, nil)
+				if he == nil || he.Code != hostapi.CodeInvalidArgument || bytes.Contains(raw, []byte(marker)) {
+					t.Fatalf("get accepted or disclosed a stored %s passphrase", id)
+				}
+			}
+		})
+	}
+}
+
 func TestMCPConfigMaskedDocumentRoundTrip(t *testing.T) {
 	for _, ext := range []string{"json", "yaml"} {
 		for _, kind := range []string{hostapi.ConfigScopeGlobal, hostapi.ConfigScopeWorkspace} {

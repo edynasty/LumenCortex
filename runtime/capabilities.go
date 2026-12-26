@@ -844,10 +844,7 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 	var missing []mcp.Discovery
 	var configured map[string]bool
 	if engine != nil && client != nil {
-		configured = make(map[string]bool)
-		for _, cfg := range engine.Configs() {
-			configured[cfg.ID] = !cfg.Disabled && !cfg.BlockedByTrust
-		}
+		configured = mcp.ReservedServerIDs(engine.Configs())
 	}
 	for _, registry := range []*mcp.Registry{engine, client} {
 		if registry == nil {
@@ -855,7 +852,7 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 		}
 		for _, id := range registry.MissingCatalogs(workspace) {
 			if registry == client && configured[id] {
-				e.log.Warn("skipping client MCP server: ID already enabled in mcp.json")
+				e.log.Warn("skipping client MCP server: ID reserved by engine configuration")
 				continue
 			}
 			if start, cfg, ok := registry.PlanDiscovery(id); ok && mcpServerOfferable(cfg, allowlist, denylist) {

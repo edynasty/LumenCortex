@@ -120,17 +120,14 @@ func (c *server) approvedServers(ctx context.Context, b *binding, e *lcx.Engine)
 	}
 	// Don't ask to start a server whose ID the engine already owns. The
 	// runtime checks again at discovery, assembly and call time.
-	configured := make(map[string]bool)
-	for _, cfg := range e.MCPConfigs() {
-		configured[cfg.ID] = !cfg.Disabled && !cfg.BlockedByTrust
-	}
+	configured := mcp.ReservedServerIDs(e.MCPConfigs())
 	var approved []mcp.Config
 	for _, cfg := range b.servers {
 		if ctx.Err() != nil {
 			break
 		}
 		if configured[cfg.ID] {
-			fmt.Fprintln(c.diagnostics, "lcx-go: skipping client MCP server: ID already enabled in mcp.json")
+			fmt.Fprintln(c.diagnostics, "lcx-go: skipping client MCP server: ID reserved by engine configuration")
 			continue
 		}
 		if !b.approved[cfg.ID] {

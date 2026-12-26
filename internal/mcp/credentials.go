@@ -23,8 +23,8 @@ type credentials struct {
 // Match complete field components, including common unseparated spellings.
 // AUTH in Author, KEY in monkey, PASS in BYPASS and TOKEN in TOKENS are not
 // credentials. Preserve camel-case names such as providerToken and apiKey.
-var credentialComponent = regexp.MustCompile(`(?i)(^|[^a-z0-9])(auth(orization)?|bearer|cookie|credentials?|((api|access|private|secret|signing|subscription)?key)(id)?|pass(wd|word)?|pwd|secret|clientsecret|session(id)?|signature|(access|auth|bearer|id|refresh)?token)($|[^a-z0-9])`)
-var credentialCamelCase = regexp.MustCompile(`[a-z0-9](Auth(orization)?|Bearer|Cookie|Credentials?|Key|Pass(wd|word)?|Pwd|Secret|Session|Signature|Token)($|[^a-z])`)
+var credentialComponent = regexp.MustCompile(`(?i)(^|[^a-z0-9])(auth(orization)?|bearer|cookie|credentials?|((api|access|private|secret|signing|subscription)?key)(id)?|pass(wd|word|phrase)?|pwd|secret|clientsecret|session(id)?|signature|(access|auth|bearer|id|refresh)?token)($|[^a-z0-9])`)
+var credentialCamelCase = regexp.MustCompile(`[a-z0-9](Auth(orization)?|Bearer|Cookie|Credentials?|Key|Pass(wd|word|phrase)?|Pwd|Secret|Session|Signature|Token)($|[^a-z])`)
 
 func credentialName(name string) bool {
 	return credentialComponent.MatchString(name) || credentialCamelCase.MatchString(name)

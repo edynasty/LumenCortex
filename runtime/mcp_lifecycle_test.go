@@ -1126,6 +1126,38 @@ func TestMCPHostExposureEditKeepsCachedCatalog(t *testing.T) {
 	}
 }
 
+func TestMCPDiscoverySkipsApprovedClientWithQuarantinedID(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useGlobalMCP(t, map[string]any{
+		"quarantined": map[string]any{"futureConstraint": true},
+		"disabled":    map[string]any{"command": "helper", "disabled": true},
+	})
+	engine := openEngineWithGlobalConfig(t, t.TempDir())
+	dir := t.TempDir()
+	approved := func(id string) mcp.Config {
+		return mcp.Config{
+			ID: id, ProtocolMode: mcp.ModeLegacy, Command: os.Args[0], Args: []string{"-test.run=^TestRuntimeMCPServer$"},
+			Env: map[string]string{"LCX_TEST_MCP": "1", "LCX_TEST_MCP_MARKER": filepath.Join(dir, id)},
+		}
+	}
+	// Bypass the ACP prompt: an earlier grant cannot override current engine ownership.
+	ctx, client, err := mcp.WithClientServers(t.Context(), engine.workspace, "turn", []mcp.Config{approved("quarantined"), approved("disabled")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	engine.discoverMCPCatalogs(ctx, engine.mcpRegistry, client, engine.workspace, nil, nil)
+	if _, err := os.Stat(filepath.Join(dir, "quarantined")); !os.IsNotExist(err) {
+		t.Fatal("cold discovery started a client under a quarantined ID")
+	}
+	tools, conflict, err := engine.mcpRegistry.AgentToolsWithClient(engine.workspace, client)
+	if err != nil || conflict || !slices.ContainsFunc(tools, func(tool mcp.AgentTool) bool {
+		return tool.FromClient && tool.Name == mcp.AgentToolName("disabled", "echo")
+	}) {
+		t.Fatalf("explicitly disabled neighbor did not yield its ID to the client: %v", err)
+	}
+}
+
 // ADR-0021 §3: a run discovers the catalog only of a server whose tools it could be offered. A server
 // whose every included tool the run's denylist names, or that the run's allowlist does not reach, is
 // not started; a run that may use the server still discovers it.

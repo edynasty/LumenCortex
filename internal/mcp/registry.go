@@ -541,6 +541,24 @@ func (r *Registry) Configs() []Config {
 	return configs
 }
 
+// Disabled servers yield their IDs to a client only when the user disabled
+// them. Quarantining an invalid record must not authorize a replacement.
+func (cfg Config) reservesID() bool {
+	return !cfg.BlockedByTrust && (!cfg.Disabled || cfg.invalid)
+}
+
+// ReservedServerIDs returns the IDs a client cannot claim in an effective
+// configuration snapshot, before permission prompts or cold discovery.
+func ReservedServerIDs(configs []Config) map[string]bool {
+	ids := make(map[string]bool, len(configs))
+	for _, cfg := range configs {
+		if cfg.reservesID() {
+			ids[cfg.ID] = true
+		}
+	}
+	return ids
+}
+
 // effectiveConfigsLocked lists the configurations that can be started, with their scope. While the
 // project is untrusted its file is ignored entirely: a project entry that shadows a global id is
 // replaced by the global entry, and a project-only entry is listed as blocked so the reason is
@@ -1620,7 +1638,7 @@ func (r *Registry) agentTools(workspace string, reserved *engineNames) ([]AgentT
 	}
 	servers := make([]source, 0, len(configs))
 	for _, cfg := range configs {
-		if reserved != nil && (!cfg.Disabled || cfg.invalid) && !cfg.BlockedByTrust {
+		if reserved != nil && cfg.reservesID() {
 			reserved.ids[cfg.ID] = true
 		}
 		// An entry whose session binding breaks the include rule cannot start, so its catalog is not

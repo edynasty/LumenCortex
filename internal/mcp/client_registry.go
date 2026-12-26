@@ -70,8 +70,9 @@ func (r *Registry) permitsClient(workspace, id, alias string) bool {
 	trusted, clear := r.lockAgentAlias(workspace, "", alias)
 	defer r.mu.Unlock()
 	cfg, _, exists := r.resolveLocked(id, trusted)
-	return !r.closed && clear && (!exists || cfg.Disabled && !cfg.invalid)
+	return !r.closed && clear && (!exists || !cfg.reservesID())
 }
+
 func ValidateClientServers(configs []Config) error {
 	if len(configs) > MaxServers {
 		return errors.New("too many MCP servers")
