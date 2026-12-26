@@ -215,28 +215,34 @@ func observedOutputTokens(bytes int64) int {
 	return est
 }
 
+func appendImageParts(parts []contentPart, message protocol.Message) []contentPart {
+	if message.Content != "" {
+		parts = append(parts, contentPart{Type: "text", Text: message.Content})
+	}
+	for _, image := range message.Images {
+		url := "data:" + image.MIMEType + ";base64," + image.Data
+		parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: url}})
+	}
+	return parts
+}
+
 func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) (chatRequest, error) {
 	messages := make([]wireMessage[any], 0, len(req.Messages))
+	var toolImages []contentPart
 	for i, message := range req.Messages {
 		wire := wireMessage[any]{Role: message.Role, Name: message.Name, ToolCallID: message.ToolCallID}
+		if message.Content != "" || message.Role == "tool" && len(message.Images) != 0 {
+			wire.Content = message.Content
+		}
 		if len(message.Images) != 0 {
-			if message.Role != "user" {
-				return chatRequest{}, fmt.Errorf("message %d: images require a user message", i)
-			}
-			if err := protocol.ValidateImages(message.Images); err != nil {
+			if err := protocol.ValidateMessageImages(req.Messages, i); err != nil {
 				return chatRequest{}, fmt.Errorf("message %d: %w", i, err)
 			}
-			parts := make([]contentPart, 0, len(message.Images)+1)
-			if message.Content != "" {
-				parts = append(parts, contentPart{Type: "text", Text: message.Content})
+			if message.Role == "tool" {
+				toolImages = appendImageParts(toolImages, protocol.MCPImageMessage(message.ToolCallID, message.Images))
+			} else {
+				wire.Content = appendImageParts(make([]contentPart, 0, len(message.Images)+1), message)
 			}
-			for _, image := range message.Images {
-				url := "data:" + image.MIMEType + ";base64," + image.Data
-				parts = append(parts, contentPart{Type: "image_url", ImageURL: &imageURL{URL: url}})
-			}
-			wire.Content = parts
-		} else if message.Content != "" {
-			wire.Content = message.Content
 		}
 		for _, call := range message.ToolCalls {
 			args := wireArguments(call.Arguments)
@@ -253,6 +259,12 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 			wire.ReasoningContent = string(req.Echo[i].Data())
 		}
 		messages = append(messages, wire)
+		// Chat Completions requires every result before the next user row.
+		// Keep this projection wire-only so the original Echo indexes still apply.
+		if len(toolImages) != 0 && (i+1 == len(req.Messages) || req.Messages[i+1].Role != "tool") {
+			messages = append(messages, wireMessage[any]{Role: "user", Content: toolImages})
+			toolImages = nil
+		}
 	}
 	tools := make([]wireTool, 0, len(req.Tools))
 	for _, spec := range req.Tools {

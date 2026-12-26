@@ -461,6 +461,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			Provider:      answered.Model.ProviderID,
 			Model:         answered.Model.ModelID,
 			ModelRef:      answered.Model.Ref,
+			PromptTokens:  response.Usage.PromptTokens,
 			Decisions:     stepDecisions,
 			Window:        &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
 			Projection:    answered.Projection,
@@ -623,13 +624,17 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		// Match Hold's half-window target for reducible views. On small windows
 		// let one call use idle space for a normal 32 KiB ASCII preview and its
 		// receipt, but never borrow against the history we just sent.
-		available := answered.Window.Available
+		available := min(answered.Window.Available, r.followupRoom(answered))
 		remaining := available - window.Estimate(assistant) - response.Echo.Tokens()
 		limit := available / 2
 		if len(calls) == 1 && answered.ContextBudget != nil {
 			limit = max(limit, min(12<<10, remaining-answered.ContextBudget.History))
 		}
 		remaining = min(remaining, limit)
+		imageSlots := 0
+		if answered.Model.acceptsImages() {
+			imageSlots = protocol.MaxImages
+		}
 		for _, call := range calls {
 			// Include the content field and allow for a refusal on any later call.
 			remaining -= window.Estimate(protocol.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID,
@@ -684,6 +689,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				call.Name == toolset.ToolReadOutput && !offered(protocol.ToolBash)
 			var (
 				toolResult       protocol.ToolResult
+				images           []protocol.Image
 				observedOverride *protocol.ToolResult
 				receiptPreview   string
 				x                *execution
@@ -827,6 +833,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						if strings.HasPrefix(call.Name, "mcp__") {
 							spec, _ := toolSpecOf(specs, call.Name)
 							toolCtx = bindMCPGrant(toolCtx, spec)
+							if call.CanReturnImages() {
+								toolCtx = toolset.WithMCPImages(toolCtx, imageSlots)
+							}
 						}
 						toolResult, toolErr = l.Tools.Execute(toolCtx, call.Name, args, func(output protocol.ToolOutput) {
 							l.emit("tool.output", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "stream": output.Stream, "chunk": output.Chunk})
@@ -834,6 +843,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						cancelCallbacks()
 						if cb != nil {
 							cb.close()
+						}
+						if len(toolResult.Images) != 0 {
+							var cost int
+							images, cost = takeMCPImages(call, &toolResult, toolErr, imageSlots, share)
+							imageSlots -= len(images)
+							share -= cost     // optional hook advice may use only the space left over
+							remaining -= cost // later calls are charged for the text separately
 						}
 						resultSourceSessions, resultSourceComplete = resultSessions(call.Name, sessionID, toolResult)
 						if cb != nil && cb.stop != nil && (cb.stop.Kind == KindStorage || cb.stop.Kind == KindFenced) {
@@ -958,6 +974,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, call, toolResult, origin, change, post, edges, r)
 			if err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))
+			}
+			if len(images) != 0 {
+				// The commit appended a text-only row. Only its run-local copy carries pixels.
+				r.attachToolImages(images)
 			}
 			l.emit("tool.end", sessionID, end)
 			if cb != nil && cb.stop != nil {
@@ -1106,6 +1126,22 @@ func (l *Loop) putTaskState(ctx context.Context, sessionID string, r *run, chang
 	r.stored(change, version)
 	l.emit("task_state.changed", sessionID, map[string]any{"version": version, "reason": change.Reason})
 	return nil
+}
+
+// takeMCPImages detaches pixels before hooks, lineage or execution settlement see
+// the result. Enforce the grant and budget even for custom Tools implementations.
+func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr error, slots, share int) ([]protocol.Image, int) {
+	images := result.Images
+	result.Images = nil
+	if toolErr != nil || !result.OK || result.Denied || result.Interrupted || len(images) > slots ||
+		!call.CanReturnImages() || protocol.ValidateImages(images) != nil {
+		return nil, 0
+	}
+	cost := window.Estimate(protocol.MCPImageMessage(call.ID, images))
+	if cost+window.Estimate(result.Content) > share {
+		return nil, 0
+	}
+	return images, cost
 }
 
 // persistOriginToolResult commits a tool row with the given origin: OriginToolNotStarted only for a call a pre-dispatch branch

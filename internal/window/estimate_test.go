@@ -38,13 +38,16 @@ func TestReserveTokensForBytesGoldenAndMonotonicity(t *testing.T) {
 		{12, 11},
 		{13, 12},
 		{58, 38},
-		{1200, 704},
-		{1456, 854},
-		{2458, 1438},
-		{6144, 3588},
-		{6400, 3738},
-		{12346, 7206},
-		{36922, 21542},
+		{63, 41},
+		{64, 52},
+		{65, 53},
+		{1200, 904},
+		{1456, 1096},
+		{2458, 1848},
+		{6144, 4612},
+		{6400, 4804},
+		{12346, 9264},
+		{36922, 27696},
 	}
 	for _, tc := range golden {
 		if got := ReserveTokensForBytes(tc.n); got != tc.want {
@@ -77,6 +80,32 @@ func TestReserveTokensForBytesGoldenAndMonotonicity(t *testing.T) {
 		res := ReserveTokensForBytes(len(raw))
 		if est <= 4 || est > res {
 			t.Fatalf("%s: EstimateBytes(%d bytes)=%d exceeds ReserveTokensForBytes=%d", name, len(raw), est, res)
+		}
+	}
+}
+
+func TestDenseASCIIWeightsAndBoundaries(t *testing.T) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for _, s := range []string{alphabet, strings.Repeat(alphabet, 4096), "data:image/png;base64," + strings.Repeat(alphabet, 202), strings.Repeat("a=b[c+1];if(a){return(f(x));}", 20)} {
+		if n := EstimateBytes([]byte(s)); n != (len(s)*9+11)/12+4 || n > ReserveTokensForBytes(len(s)) {
+			t.Errorf("%d dense bytes estimated %d", len(s), n)
+		}
+	}
+	for _, s := range []string{alphabet[:63], strings.Repeat("func main() { println(a) }\n", 60), strings.Repeat("an ordinary line of text ", 50), strings.Repeat("abc", 512), alphabet[:40] + " " + alphabet[:50] + "\n" + alphabet[:63],
+		strings.Repeat(`{"type":"object","items":{"name":"path","type":"string"}},`, 100),
+		strings.Repeat(`0123456789abcdef\\n`, 400), strings.Repeat(`\u003cbr\u003e`, 300),
+	} {
+		weight := 0
+		for i := range len(s) {
+			c := s[i]
+			if c == ' ' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+				weight += 4
+			} else {
+				weight += 7
+			}
+		}
+		if got := EstimateBytes([]byte(s)); got != (weight+11)/12+4 {
+			t.Errorf("ordinary text (%d bytes) inflated to %d", len(s), got)
 		}
 	}
 }

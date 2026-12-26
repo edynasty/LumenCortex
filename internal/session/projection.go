@@ -280,6 +280,49 @@ func (s *Store) VisibleToolResult(ctx context.Context, sessionID, tool, fragment
 			return false, nil
 		}
 	}
+	return s.visibleResultRow(ctx, sessionID, seq)
+}
+
+// VisibleMCPOutput checks the issuing row, not a mention of a handle. The MCP
+// wire object can supply content, structuredContent and isError only; the two
+// top-level receipt fields below are written exclusively by the local capture.
+func (s *Store) VisibleMCPOutput(ctx context.Context, sessionID, handle string) (bool, error) {
+	var seq int64
+	var content string
+	// Bind the receipt to the actual admitted assistant call in this group.
+	// A tool name on its own (for example in imported history) is not authority.
+	err := s.db.QueryRowContext(ctx, `SELECT m.seq, json_extract(m.json, '$.content') AS body FROM session_messages m
+		WHERE m.session_id = ? AND m.role = 'tool' AND json_extract(m.json, '$.name') GLOB 'mcp__*__*'
+		AND json_extract(m.json, '$.origin') IS NULL AND instr(body, ?) > 0
+		AND EXISTS (SELECT 1 FROM session_messages a JOIN request_envelopes r
+			ON r.session_id = a.session_id AND r.answered_seq = a.seq, json_each(a.json, '$.tool_calls') c
+			WHERE a.session_id = m.session_id AND a.role = 'assistant' AND a.seq = (
+				SELECT max(seq) FROM session_messages WHERE session_id = m.session_id AND seq < m.seq AND role != 'tool')
+			AND json_extract(c.value, '$.id') = json_extract(m.json, '$.tool_call_id')
+			AND json_extract(c.value, '$.name') = json_extract(m.json, '$.name'))
+		ORDER BY m.seq LIMIT 1`, sessionID, `"outputId":"`+handle+`"`).Scan(&seq, &content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var receipt struct {
+		OutputID    string                  `json:"outputId"`
+		ReadOutput  struct{ Handle string } `json:"read_output"`
+		Truncated   bool
+		Kept, Total int64
+	}
+	// The agent may append hook advice after the receipt. Do not interpret a
+	// second object, a tool-call id, a nested server field or a quoted receipt.
+	if json.NewDecoder(strings.NewReader(content)).Decode(&receipt) != nil || !receipt.Truncated ||
+		receipt.OutputID != handle || receipt.ReadOutput.Handle != handle || receipt.Kept <= 0 || receipt.Kept > receipt.Total {
+		return false, nil
+	}
+	return s.visibleResultRow(ctx, sessionID, seq)
+}
+
+func (s *Store) visibleResultRow(ctx context.Context, sessionID string, seq int64) (bool, error) {
 	p, err := s.Projection(ctx, sessionID)
 	return err == nil && !p.Open && p.Isolated == "" && !slices.Contains(p.Withheld, seq), err
 }

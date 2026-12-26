@@ -12,12 +12,12 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// ToolReadOutput is the model-visible name of the tool that reads what a bash result cut.
+// ToolReadOutput reads retained bytes from a bash or MCP result.
 const ToolReadOutput = "read_output"
 
-// OutputStore keeps the command output bash results cut, for the session of one run.
+// OutputStore keeps tool output for the session of one run.
 type OutputStore interface {
-	// Capture keeps the output of one command.
+	// Capture keeps the output of one call.
 	Capture() *outputs.Capture
 	// Read returns a page of kept output. The error is outputs.ErrUnavailable unless a result this
 	// session may still see named the handle.
@@ -29,15 +29,15 @@ type outputReaderKey struct{}
 // WithOutputReader marks the call of a step that offers read_output. Only such a call's result names kept
 // output: the model could not use a handle from any other.
 func WithOutputReader(ctx context.Context) context.Context {
-	return context.WithValue(ctx, outputReaderKey{}, true)
+	return context.WithValue(ctx, outputReaderKey{}, protocol.ToolCallID(ctx))
 }
 
-// registerOutputTool offers read_output under bash's permission: it shows what bash printed.
+// registerOutputTool stays under bash's permission even when reading an MCP result.
 func (s *Set) registerOutputTool() {
 	s.add(protocol.ToolSpec{
 		Name: ToolReadOutput,
-		Description: "Read output a bash result cut, instead of running the command again: pass the handle its middle names and an " +
-			"offset between from and to, then the returned next. find skips to the next literal match. Bytes under lost are gone.",
+		Description: "Read retained output instead of repeating a tool call. For bash use middle.handle and an offset between from and to; " +
+			"for MCP use outputId as handle and offset 0. Follow next to page through kept bytes. find skips to the next literal match. Bytes under lost are gone.",
 		Permission: "exec",
 		Parameters: obj(map[string]any{
 			"handle": str(),
@@ -79,18 +79,26 @@ func (s *Set) readOutput(ctx context.Context, args map[string]any, _ func(protoc
 	}
 	// A page may be nothing but HTML escapes or control bytes in the nested
 	// encoding. Let the store advance its byte cursor, never cut the page here.
-	if tokens := resultBudget(ctx); tokens != math.MaxInt {
-		q.Limit = min(q.Limit, max(utf8.UTFMax, (tokens-160)/4))
+	tokens := resultBudget(ctx)
+	if tokens != math.MaxInt {
+		q.Limit = min(q.Limit, max(utf8.UTFMax, (tokens-160)/5))
 	}
 	page, err := s.outputs.Read(ctx, handle, q)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
 	out := map[string]any{"offset": page.Offset, "kept": page.Kept, "total": page.Total}
+	encode := func() (protocol.ToolResult, error) {
+		content := string(textJSON(out))
+		if !fitsResult(content, tokens) {
+			return protocol.ToolResult{}, errResultBudget
+		}
+		return protocol.ToolResult{OK: true, Content: content}, nil
+	}
 	if q.Find != "" {
 		if page.Match < 0 {
 			out["match"] = nil
-			return protocol.ToolResult{OK: true, Content: string(textJSON(out))}, nil
+			return encode()
 		}
 		out["match"] = page.Match
 	}
@@ -104,7 +112,7 @@ func (s *Set) readOutput(ctx context.Context, args map[string]any, _ func(protoc
 	if page.Next < page.Kept {
 		out["next"] = page.Next
 	}
-	return protocol.ToolResult{OK: true, Content: string(textJSON(out))}, nil
+	return encode()
 }
 
 func wholeArg(value any) (int64, bool) {

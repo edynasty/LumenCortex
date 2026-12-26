@@ -111,6 +111,15 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if w.Reason == "" || !json.Valid(w.JSON) {
 		return 0, errors.New("task state write needs a reason and valid JSON")
 	}
+	if w.Reason == "context_compact" {
+		// This host action must not race a withdrawal between reading the
+		// transcript and recording the new floor, even with no new edges.
+		if _, fenced, err := sessionFence(ctx, q, sessionID); err != nil {
+			return 0, err
+		} else if fenced {
+			return 0, ErrFenced
+		}
+	}
 	if len(w.Edges) > 0 {
 		fenced, err := commitFenced(ctx, q, sessionID, w.Edges)
 		if err != nil {
@@ -136,7 +145,7 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if _, err := q.ExecContext(ctx, `DELETE FROM task_states WHERE session_id = ? AND version <= ? AND version <> (SELECT context_base_version FROM sessions WHERE id=?)`, sessionID, version-taskStateHistory, sessionID); err != nil {
 		return 0, err
 	}
-	if w.Reason == "context_reset" {
+	if w.Reason == "context_reset" || w.Reason == "context_compact" {
 		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0 WHERE id=?`, sessionID); err != nil {
 			return 0, err
 		}

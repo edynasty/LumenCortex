@@ -29,8 +29,8 @@
 //     thinking, so temperature is always omitted and tool_choice is always downgraded to auto.
 //   - any other format is refused before a request is sent: a format this adapter does not
 //     implement would otherwise be silently ignored, sending a request the model rejects.
-//   - a protocol tool row has no success flag, so tool_result blocks carry the result text only:
-//     is_error is omitted rather than guessed, and the text (which states failures) says it anyway.
+//   - a protocol tool row has no success flag, so tool_result omits is_error rather than guessing.
+//     Its content is the result text or, for live MCP attachments, nested text and image blocks.
 package anthropic
 
 import (
@@ -131,13 +131,26 @@ type toolUseBlock struct {
 type toolResultBlock struct {
 	Type      string `json:"type"`
 	ToolUseID string `json:"tool_use_id"`
-	Content   string `json:"content,omitempty"`
+	Content   any    `json:"content,omitempty"`
 }
 
 type systemBlock struct {
 	Type         string        `json:"type"`
 	Text         string        `json:"text"`
 	CacheControl *cacheControl `json:"cache_control,omitempty"`
+}
+
+func userBlocks(message protocol.Message) []json.RawMessage {
+	blocks := make([]json.RawMessage, 0, len(message.Images)+1)
+	if message.Content != "" {
+		blocks = append(blocks, mustJSON(textBlock{Type: "text", Text: message.Content}))
+	}
+	for _, image := range message.Images {
+		blocks = append(blocks, mustJSON(imageBlock{
+			Type: "image", Source: imageSource{Type: "base64", MediaType: image.MIMEType, Data: image.Data},
+		}))
+	}
+	return blocks
 }
 
 // requestFromProtocol builds the Messages API request. defaultMaxTokens is the max_tokens sent
@@ -172,10 +185,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	}
 	for i, message := range req.Messages {
 		if len(message.Images) != 0 {
-			if message.Role != "user" {
-				return messagesRequest{}, &badRequestError{err: fmt.Errorf("message %d: images require a user message", i), preSend: true}
-			}
-			if err := protocol.ValidateImages(message.Images); err != nil {
+			if err := protocol.ValidateMessageImages(req.Messages, i); err != nil {
 				return messagesRequest{}, &badRequestError{err: fmt.Errorf("message %d: %w", i, err), preSend: true}
 			}
 		}
@@ -183,20 +193,16 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 		case "system":
 			system = append(system, message.Content)
 		case "user":
-			blocks := make([]json.RawMessage, 0, len(message.Images)+1)
-			if message.Content != "" {
-				blocks = append(blocks, mustJSON(textBlock{Type: "text", Text: message.Content}))
-			}
-			for _, image := range message.Images {
-				blocks = append(blocks, mustJSON(imageBlock{
-					Type: "image", Source: imageSource{Type: "base64", MediaType: image.MIMEType, Data: image.Data},
-				}))
-			}
-			add("user", blocks)
+			add("user", userBlocks(message))
 		case "tool":
-			// One tool row is one tool_result block; consecutive rows (and a user row that follows
-			// them, e.g. a resume row) merge into the same user message, in order.
-			add("user", []json.RawMessage{mustJSON(toolResultBlock{Type: "tool_result", ToolUseID: message.ToolCallID, Content: message.Content})})
+			// Keep images inside their own result, with all tool_results first in the user turn.
+			result := toolResultBlock{Type: "tool_result", ToolUseID: message.ToolCallID}
+			if len(message.Images) != 0 {
+				result.Content = userBlocks(message)
+			} else if message.Content != "" {
+				result.Content = message.Content
+			}
+			add("user", []json.RawMessage{mustJSON(result)})
 		case "assistant":
 			blocks, err := assistantBlocks(message, echoAt(req.Echo, i))
 			if err != nil {

@@ -232,7 +232,7 @@ func (c *acpClient) bind(method, cwd string) (acpResult, []acpUpdate) {
 		}
 		names = append(names, command.Name)
 	}
-	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || !slices.Equal(names, []string{"source", "debug", "review"}) {
+	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || !slices.Equal(names, []string{"source", "debug", "review", "compact"}) {
 		c.t.Fatalf("%s: expected immediate command list after result, got %+v", method, f)
 	}
 	return r, updates

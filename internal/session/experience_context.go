@@ -168,6 +168,8 @@ type ContextWindowSample struct {
 	DroppedGroups, Used                            sql.NullInt64
 	ResetFloor, ResetVersion                       sql.NullInt64
 	ResetAt, AnsweredAt                            time.Time
+	CompactFloor                                   sql.NullInt64
+	CompactAt                                      time.Time
 	Budget                                         string
 	AssistantExists, AnswerRetained, StepRowExists bool
 }
@@ -204,17 +206,27 @@ func (s *Store) ReadContextWindowSample(ctx context.Context, id string) (Context
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
-	var resetAt string
-	err = tx.QueryRowContext(ctx, `SELECT version, CASE
-		WHEN json_valid(json)=1 THEN CASE
-			WHEN json_type(json)='object' AND json_type(json,'$.windowStartSeq')='integer' THEN json_extract(json,'$.windowStartSeq') END
-		END, created_at
-		FROM task_states WHERE session_id=? AND reason='context_reset' ORDER BY version DESC LIMIT 1`,
-		id).Scan(&out.ResetVersion, &out.ResetFloor, &resetAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return out, err
+	for _, t := range []struct {
+		reason string
+		floor  *sql.NullInt64
+		at     *time.Time
+	}{{"context_reset", &out.ResetFloor, &out.ResetAt}, {"context_compact", &out.CompactFloor, &out.CompactAt}} {
+		var version sql.NullInt64
+		var at string
+		err = tx.QueryRowContext(ctx, `SELECT version, CASE
+			WHEN json_valid(json)=1 THEN CASE
+				WHEN json_type(json)='object' AND json_type(json,'$.windowStartSeq')='integer' THEN json_extract(json,'$.windowStartSeq') END
+			END, created_at
+			FROM task_states WHERE session_id=? AND reason=? ORDER BY version DESC LIMIT 1`,
+			id, t.reason).Scan(&version, t.floor, &at)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if t.reason == "context_reset" {
+			out.ResetVersion = version
+		}
+		*t.at, _ = time.Parse(time.RFC3339Nano, at)
 	}
-	out.ResetAt, _ = time.Parse(time.RFC3339Nano, resetAt)
 	var answeredAt string
 	err = tx.QueryRowContext(ctx, `SELECT request_id,COALESCE(run_id,''),step,answered_seq,first_seq,last_seq,updated_at,
 		EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=e.session_id AND m.seq=e.answered_seq AND m.role='assistant')

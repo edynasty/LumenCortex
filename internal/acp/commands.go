@@ -3,6 +3,7 @@ package acp
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ func availableCommands() []map[string]any {
 		{"name": "source", "description": "List or switch source profiles for this session", "input": map[string]string{"hint": "[id]"}},
 		{"name": "debug", "description": "Inspect or change the session debugger grant", "input": map[string]string{"hint": "[on|off|status]"}},
 		{"name": "review", "description": "Review uncommitted changes without editing files"},
+		{"name": "compact", "description": "Trim older context window history while keeping Task State and recent turns"},
 	}
 }
 
@@ -31,7 +33,7 @@ func command(text string) (string, string) {
 	}
 	parts := strings.Fields(text)
 	switch parts[0] {
-	case "/source", "/debug", "/review":
+	case "/source", "/debug", "/review", "/compact":
 		return parts[0][1:], strings.TrimSpace(text[len(parts[0]):])
 	}
 	return "", ""
@@ -59,7 +61,33 @@ func (b *binding) selectSource(id string) *rpcError {
 
 func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) *rpcError {
 	var out strings.Builder
-	if cmd == "source" {
+	if cmd == "compact" {
+		if arg != "" {
+			return invalid("Usage: /compact")
+		}
+		size := b.selection.contextSize(b.selection.model)
+		var report lcx.Compaction
+		if b.draft == nil {
+			e, problem := b.ws.open(ctx, s.factory)
+			if problem != nil {
+				return problem
+			}
+			var err error
+			report, err = e.CompactContext(ctx, b.id, b.selection.model)
+			if errors.Is(err, lcx.ErrRunHeld) {
+				return busy
+			}
+			if err != nil || e.HostSessionAccess(ctx, b.id) != nil {
+				return failed("Cannot compact the current session window")
+			}
+			size = report.Context
+		}
+		if size <= 0 {
+			return invalid("Select a model with a context limit before compacting")
+		}
+		fmt.Fprintf(&out, "Context window (estimated): %.1f%% -> %.1f%% (%d -> %d tokens of %d). Task State and transcript retained.", 100*float64(report.Before)/float64(size), 100*float64(report.After)/float64(size), report.Before, report.After, size)
+		s.updateContext(ctx, b.id, b.usageUpdate(size, int64(report.After)))
+	} else if cmd == "source" {
 		if arg != "" {
 			if problem := b.selectSource(arg); problem != nil {
 				return problem

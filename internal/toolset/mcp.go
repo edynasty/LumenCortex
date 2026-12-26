@@ -78,16 +78,21 @@ func mcpEffectiveToolPermission(binding mcp.AgentTool) string {
 
 // mcpErrorContent renders a server failure as the JSON object a model reads: what failed, on which
 // server and tool, and why. No credential or environment value reaches it.
-func mcpErrorContent(binding mcp.AgentTool, err error) string {
+func mcpErrorContent(ctx context.Context, binding mcp.AgentTool, err error) string {
 	raw, marshalErr := json.Marshal(map[string]any{
 		"error":    err.Error(),
 		"serverId": binding.ServerID,
 		"tool":     binding.ToolName,
 	})
-	if marshalErr != nil {
-		return `{"error":"mcp tool call failed"}`
+	tokens := resultBudget(ctx)
+	if marshalErr == nil && len(raw) <= jobHeadBytes+jobTailBytes && fitsResult(string(raw), tokens) {
+		return string(raw)
 	}
-	return string(raw)
+	const failure = `{"error":"mcp tool call failed"}`
+	if fitsResult(failure, tokens) {
+		return failure
+	}
+	return ""
 }
 
 func (s *Set) registerMCPTools() {
@@ -124,7 +129,7 @@ func (s *Set) registerMCPTools() {
 					OK:         false,
 					Denied:     true,
 					Permission: perm,
-					Content:    mcpErrorContent(binding, errors.New(reason)),
+					Content:    mcpErrorContent(ctx, binding, errors.New(reason)),
 				}, nil
 			}
 			liveReg := s.liveMCPRegistry()
@@ -187,16 +192,9 @@ func (s *Set) registerMCPTools() {
 				}
 				// A failing server is a tool result, never a loop failure: the model can read the reason
 				// and try something else, and the run continues.
-				return protocol.ToolResult{OK: false, Content: mcpErrorContent(binding, err)}, nil
+				return protocol.ToolResult{Content: mcpErrorContent(ctx, binding, err)}, nil
 			}
-			raw, err := json.Marshal(result)
-			if err != nil {
-				return protocol.ToolResult{OK: false, Content: mcpErrorContent(binding, err)}, nil
-			}
-			return protocol.ToolResult{
-				OK:      !result.IsError,
-				Content: string(raw),
-			}, nil
+			return s.mcpResult(ctx, binding, result), nil
 		})
 	}
 }

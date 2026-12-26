@@ -18,6 +18,11 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - Prompts accept text, resource links (labels, not downloads), embedded text and [images](go-provider.md#image-input) as `image` (`data`, `mimeType`) or `resource` (`uri`, `blob`, `mimeType`). Standard `initialize` precedes `cwd`, so `image` is advertised only for a visible tool-capable image model in the global catalog. The actual session route is checked per request. History shows attachment labels rather than replaying base64.
 - One prompt runs per session. `session/update` carries assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
 
+- `session/prompt` returns `usage` for this turn when metered, including partial usage on cancellation. `inputTokens` includes cached input. `cachedReadTokens`, `cachedWriteTokens` and `thoughtTokens` are breakdowns, not additions. Missing means unknown; a reported zero is preserved. `usage_update.cost` is a cumulative USD **catalog estimate**, not a bill. It is omitted if a request or an earlier session balance cannot be priced reliably.
+- `/compact` reports estimated before/after occupancy and updates the context gauge. It advances the durable start of future prompts to a recent suffix targeting 30% of usable input. Whole tool exchanges, unread messages and active repair evidence take precedence. It does not run a model or tools, summarize or erase scrollback, or clear Task State or validity evidence.
+
+Window estimates charge more for dense, unbroken ASCII such as Base64. For each model route in a session, the latest measured input / local whole-prompt estimate can tighten the usable budget (up to 2.5×). This survives restarts. The same prefix stays in place until budget pressure requires a half-window cut. This is predictive: a new tokenizer or a change of content can still surprise the estimator.
+
 ### Daily features
 
 In global or trusted workspace `lumencortex.json`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.
@@ -188,7 +193,7 @@ Core workspace tools:
 - `replace_in_file`
 - `apply_patch` — validates an exact multi-hunk / multi-file create-update-delete batch before mutating targets
 - `bash` — runs each command in bash (`/bin/bash -lc`, else bash on PATH; POSIX `sh` when bash is not installed; on Windows Git Bash, else `cmd.exe /C`; the tool description names the program actually used); asynchronous, timeout-bounded (default 120 s, at most `execution.shellMaxTimeoutSeconds`, default 1800 s, or the run's deadline) and cancellable; stdout/stderr stream as live Agent events; POSIX cancellation terminates the command process group. `mode: "background"` submits the command to the durable job queue instead and returns its job id at once; `timeout_sec` bounds a background job's run time. In the result, `stdout` and `stderr` hold `head`, `tail`, `total` and `truncated`; output that was not cut is in `head` once and `tail` is empty. The result repeats `command` only when a lifecycle hook replaced the arguments of the call. Before ADR-0019 it was named `shell`: host lists naming `shell` (allowlists, denylists, workflow `allowedTools` and tool conditions) mean `bash`. `git_status`/`git_diff` are no longer agent tools; the agent runs `git` through `bash`, and the host Git API is unchanged
-- `read_output` — returns bytes a `bash` result left out, by the handle the result names; see below
+- `read_output` — pages through omitted `bash` bytes or [captured MCP output](plugins-mcp-templates.md#tool-results) using the handle in the receipt
 
 Search uses the same Go implementation with or without ripgrep. Neither tool follows symlinks or enters private
 state, `.git`, `.lumencortex`, `node_modules`, `dist` or `build`. The default `limit` is 200, maximum 1000.

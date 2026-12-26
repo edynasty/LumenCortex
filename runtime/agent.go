@@ -20,6 +20,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -1316,6 +1317,10 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 		testHookAfterToolCommit()
 	}
 	return seq, version, err
+}
+
+func (s agentStore) LatestPromptSample(ctx context.Context, id, route string) (window.Calibration, error) {
+	return s.store.LatestPromptSample(ctx, id, route)
 }
 
 func (s agentStore) ListAnsweredExecutions(ctx context.Context, sessionID string, fromSeq int64) ([]session.AnsweredExecutionSummary, error) {

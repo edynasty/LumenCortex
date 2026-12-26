@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -48,6 +49,10 @@ const (
 	MaxCompactGateJSONBytes = 2458
 	// MaxDetailedGateJSONBytes is the hard marshaled JSON byte cap for detailed gate feedback (58 + 2*6144).
 	MaxDetailedGateJSONBytes = 12346
+	// Keep the original gate reservations even for dense, heavily escaped
+	// feedback. Enforce the token ceilings against the actual serialized row.
+	maxCompactGateTokens  = 1438
+	maxDetailedGateTokens = 7206
 	// ProposalReserveTokens reserves window capacity for the rejected assistant completion proposal.
 	ProposalReserveTokens = 512
 )
@@ -335,10 +340,12 @@ func presentFeedback(text, variant string) string {
 	}
 	maxRaw := MaxDetailedFeedbackBytes
 	maxJSON := MaxDetailedGateJSONBytes
+	maxTokens := maxDetailedGateTokens
 	outText := clean
 	if variant == config.ProfileCompact {
 		maxRaw = CompactFeedbackBytes
 		maxJSON = MaxCompactGateJSONBytes
+		maxTokens = maxCompactGateTokens
 		lines := strings.Split(clean, "\n")
 		kept := make([]string, 0, len(lines))
 		inFence := false
@@ -362,7 +369,7 @@ func presentFeedback(text, variant string) string {
 	if len(outText) > maxRaw {
 		outText = capUTF8WithEllipsis(outText, maxRaw)
 	}
-	return capGateFeedbackJSONBytes(outText, maxJSON)
+	return capGateFeedback(outText, maxJSON, maxTokens)
 }
 
 func sanitizeFeedbackText(s string) string {
@@ -399,20 +406,17 @@ func capUTF8WithEllipsis(s string, maxBytes int) string {
 	return s[:limit] + ellipsis
 }
 
-func gateFeedbackJSONLen(content string) int {
+func gateFeedbackFits(content string, maxJSON, maxTokens int) bool {
 	raw, err := json.Marshal(protocol.Message{
 		Role:    "user",
 		Origin:  protocol.OriginCompletionBlocked,
 		Content: content,
 	})
-	if err != nil {
-		return MaxDetailedGateJSONBytes + 1
-	}
-	return len(raw)
+	return err == nil && len(raw) <= maxJSON && window.EstimateBytes(raw) <= maxTokens
 }
 
-func capGateFeedbackJSONBytes(s string, maxJSON int) string {
-	if gateFeedbackJSONLen(s) <= maxJSON {
+func capGateFeedback(s string, maxJSON, maxTokens int) string {
+	if gateFeedbackFits(s, maxJSON, maxTokens) {
 		return s
 	}
 	runes := []rune(s)
@@ -424,7 +428,7 @@ func capGateFeedbackJSONBytes(s string, maxJSON int) string {
 		if mid < len(runes) && mid > 0 {
 			candidate += "…"
 		}
-		if gateFeedbackJSONLen(candidate) <= maxJSON {
+		if gateFeedbackFits(candidate, maxJSON, maxTokens) {
 			best = candidate
 			lo = mid + 1
 		} else {

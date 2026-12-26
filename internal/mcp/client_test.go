@@ -34,7 +34,7 @@ func TestHelperMCPServer(t *testing.T) {
 	}
 
 	for {
-		raw, err := readJSONLine(reader)
+		raw, err := readJSONLine(reader, MaxMessageBytes)
 		if err != nil {
 			os.Exit(0)
 		}
@@ -102,6 +102,10 @@ func TestHelperMCPServer(t *testing.T) {
 		case "tools/call":
 			name, _ := params["name"].(string)
 			args, _ := params["arguments"].(map[string]any)
+			if name == "screenshot" {
+				write(map[string]any{"jsonrpc": "2.0", "id": id, "result": screenshotResult(largeScreenshot())})
+				continue
+			}
 			if name == "huge" {
 				write(map[string]any{
 					"jsonrpc": "2.0",
@@ -225,7 +229,7 @@ func TestMCPRequestCancellationReleasesPending(t *testing.T) {
 
 func TestMCPReadLineRejectsOversizedMessage(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader(strings.Repeat("x", MaxMessageBytes+1) + "\n"))
-	if _, err := readJSONLine(reader); !errors.Is(err, ErrMessageTooLarge) {
+	if _, err := readJSONLine(reader, MaxMessageBytes); !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("err=%v", err)
 	}
 }

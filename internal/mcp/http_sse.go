@@ -121,6 +121,7 @@ func (c *HTTPClient) readStream(reader *eventReader, body io.Closer) {
 // Streamable HTTP and legacy SSE share the same bounded event decoder and
 // notification path. A server-initiated request is not a reply to our id.
 func (c *HTTPClient) nextReply(reader *eventReader) (int64, envelope, error) {
+	reader.limit = maxReplyBytes
 	for {
 		kind, data, err := reader.next()
 		if err != nil {
@@ -132,6 +133,9 @@ func (c *HTTPClient) nextReply(reader *eventReader) (int64, envelope, error) {
 		var msg envelope
 		if json.Unmarshal(data, &msg) != nil {
 			continue
+		}
+		if !msg.withinLimit(len(data)) {
+			return 0, envelope{}, ErrMessageTooLarge
 		}
 		if msg.Method != "" {
 			if len(msg.ID) == 0 || bytes.Equal(msg.ID, []byte("null")) {
@@ -192,26 +196,30 @@ func isEventStream(resp *http.Response) bool {
 }
 
 type eventReader struct {
-	lines *bufio.Scanner
-	data  []byte
+	lines *bufio.Reader
+	limit int
 }
 
 func newEventReader(body io.Reader) *eventReader {
-	lines := bufio.NewScanner(body)
-	lines.Buffer(make([]byte, 64<<10), MaxMessageBytes+len("data: \r\n"))
-	return &eventReader{lines: lines}
+	return &eventReader{lines: bufio.NewReaderSize(body, 64<<10), limit: MaxMessageBytes}
 }
 
 // A line without a newline and an event split across many data lines must
 // both be bounded. The returned bytes are valid until the next event.
 func (r *eventReader) next() (string, []byte, error) {
 	var kind string
-	r.data = r.data[:0]
-	for r.lines.Scan() {
-		line := r.lines.Bytes()
+	var data []byte
+	for {
+		line, err := readJSONLine(r.lines, r.limit+len("data: "))
+		if errors.Is(err, ErrMessageTooLarge) {
+			return "", nil, err
+		}
+		if err != nil {
+			return "", nil, errors.New("mcp event stream ended without a response")
+		}
 		if len(line) == 0 {
-			if len(r.data) > 0 {
-				return kind, r.data, nil
+			if len(data) > 0 {
+				return kind, data, nil
 			}
 			kind = ""
 			continue
@@ -222,17 +230,14 @@ func (r *eventReader) next() (string, []byte, error) {
 		case "event":
 			kind = string(value)
 		case "data":
-			if len(value) > MaxMessageBytes || (len(r.data) != 0 && len(r.data)+1+len(value) > MaxMessageBytes) {
+			if len(value) > r.limit || (len(data) != 0 && len(data)+1+len(value) > r.limit) {
 				return "", nil, ErrMessageTooLarge
 			}
-			if len(r.data) != 0 {
-				r.data = append(r.data, '\n')
+			if len(data) == 0 {
+				data = value
+			} else {
+				data = append(append(data, '\n'), value...)
 			}
-			r.data = append(r.data, value...)
 		}
 	}
-	if errors.Is(r.lines.Err(), bufio.ErrTooLong) {
-		return "", nil, ErrMessageTooLarge
-	}
-	return "", nil, errors.New("mcp event stream ended without a response")
 }

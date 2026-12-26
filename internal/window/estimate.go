@@ -3,40 +3,77 @@ package window
 
 import (
 	"encoding/json"
+	"math/bits"
 	"slices"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// EstimateBytes returns a deterministic conservative token estimate for raw UTF-8/JSON bytes.
-// Empty input estimates as 0; non-empty input classifies bytes in a single pass into ASCII letters
-// and space (weight 4/12), other single-byte ASCII < 0x80 (weight 7/12), and multi-byte UTF-8 >= 0x80
-// (weight 6/12): floor((4*A + 7*S + 6*U + 11)/12) + 4.
+// EstimateBytes estimates UTF-8/JSON in twelfths of a token. Ordinary ASCII
+// letters and spaces cost 4, punctuation and digits 7, other bytes 6. A long
+// opaque printable run (encoded assets, minified code) costs 9 per byte.
 func EstimateBytes(b []byte) int {
 	if len(b) == 0 {
 		return 0
 	}
-	var a, s, u int
+	var weight, run, block int
+	var alphabet [2]uint64
+	dense := false
 	for _, c := range b {
-		switch {
-		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ':
-			a++
-		case c < 0x80:
-			s++
-		default:
-			u++
+		// Estimate receives JSON, often nested in a tool string. Quoting and
+		// escape boundaries separate fields, source lines and markup; they
+		// must not join short values into one artificial high-entropy run.
+		if c < '!' || c > '~' || c == '"' || c == '\\' {
+			if c == ' ' {
+				weight += 4
+			} else if c < 0x80 {
+				weight += 7
+			} else {
+				weight += 6
+			}
+			run, block, dense = 0, 0, false
+			continue
+		}
+		w := 7
+		if dense {
+			w = 9
+		} else if c|0x20 >= 'a' && c|0x20 <= 'z' {
+			w = 4
+		}
+		weight += w
+		block += w
+		run++
+		// Sample the latter half so a JSON field name before repeated
+		// padding cannot make that highly compressible value look random.
+		if run == 33 {
+			alphabet = [2]uint64{}
+		}
+		if run >= 33 {
+			alphabet[c>>6] |= 1 << (c & 63)
+		}
+		if run == 64 {
+			// Re-evaluate each block. A dense header must not inflate a
+			// long stretch of repetitive padding that follows it.
+			dense = bits.OnesCount64(alphabet[0])+bits.OnesCount64(alphabet[1]) >= 10
+			if dense {
+				weight += 9*run - block
+			}
+			run, block = 0, 0
 		}
 	}
-	return (4*a+7*s+6*u+11)/12 + 4
+	return (weight+11)/12 + 4
 }
 
-// ReserveTokensForBytes returns the worst-case EstimateBytes upper bound for any byte slice of
-// length in (0, n]: floor((7*n + 11)/12) + 4, or 0 when n <= 0.
+// ReserveTokensForBytes bounds any estimate of at most n bytes, including
+// runs that cross the dense threshold. No other ASCII costs more than 7/12.
 func ReserveTokensForBytes(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	return (7*n+11)/12 + 4
+	if n < 64 {
+		return (7*n+11)/12 + 4
+	}
+	return n - n/4 + 4
 }
 
 // Estimate counts message images by their canvas, not the base64 transport representation.
@@ -51,7 +88,7 @@ func Estimate(v any) int {
 	switch m := v.(type) {
 	case protocol.Message:
 		if len(m.Images) != 0 {
-			vision = imageTokens(m.Images)
+			vision = attachmentTokens(m)
 			m.Images = nil
 			v = m
 		}
@@ -65,7 +102,7 @@ func Estimate(v any) int {
 				text = slices.Clone(m)
 				v = text
 			}
-			vision += imageTokens(m[i].Images)
+			vision += attachmentTokens(m[i])
 			text[i].Images = nil
 		}
 	}
@@ -86,6 +123,14 @@ func Estimate(v any) int {
 		}
 	}
 	return EstimateBytes(b) + vision
+}
+
+// A tool image also pays for its source label in the synthetic user block.
+func attachmentTokens(m protocol.Message) int {
+	if m.Role == "tool" {
+		return Estimate(protocol.MCPImageMessage(m.ToolCallID, m.Images))
+	}
+	return imageTokens(m.Images)
 }
 
 func imageTokens(images []protocol.Image) int {

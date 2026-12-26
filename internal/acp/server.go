@@ -91,6 +91,7 @@ type binding struct {
 	servers      []mcp.Config
 	approved     map[string]bool     // only for this immutable set of client server definitions
 	draft        *lcx.SessionOptions // owned by the active prompt until its first commit
+	meter        usageMeter
 	mu           sync.Mutex
 	active       *turn
 }
@@ -296,6 +297,12 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		}
 		pinned = config.ModelRef(infos[0].ModelRef)
 		agentID = infos[0].Agent
+		// The fenced membership projection deliberately excludes usage.
+		_, info, err := e.Session(ctx, b.id)
+		if err != nil {
+			return failed("Cannot read session usage")
+		}
+		b.meter.resume(info.Usage, s.sessions[b.id])
 	}
 	b.selection, err = newSelection(effective, cmp.Or(os.Getenv("LCX_ACP_DEFAULT_MODE"), "full"), pinned, agentID)
 	if err != nil {

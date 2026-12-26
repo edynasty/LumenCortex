@@ -18,12 +18,13 @@ import (
 
 // Reasons recorded with a Task State version.
 const (
-	ReasonMigrated     = "migrated"
-	ReasonStart        = "start"
-	ReasonStep         = "step"
-	ReasonUser         = "user"
-	ReasonContextReset = "context_reset"
-	ReasonApply        = "apply"
+	ReasonMigrated       = "migrated"
+	ReasonStart          = "start"
+	ReasonStep           = "step"
+	ReasonUser           = "user"
+	ReasonContextReset   = "context_reset"
+	ReasonContextCompact = "context_compact"
+	ReasonApply          = "apply"
 	// ReasonToolPrefix is followed by the tool whose result changed the state.
 	ReasonToolPrefix = "tool:"
 )
@@ -49,8 +50,8 @@ type State struct {
 	// Workflow is the host workflow's snapshot, nil when the session has none.
 	Workflow *workflow.Snapshot `json:"workflow,omitempty"`
 	Progress Progress           `json:"progress"`
-	// WindowStartSeq is the lowest transcript seq a request may use. Only migration 0003 and a
-	// context reset move it, and never backwards.
+	// WindowStartSeq is the lowest transcript seq a request may use. Only migration 0003,
+	// manual compaction and a context reset move it, and never backwards.
 	WindowStartSeq int64 `json:"windowStartSeq"`
 	// Tasks are the execution tasks the thread proposed or started (tasks.go).
 	Tasks []Task `json:"tasks,omitempty"`

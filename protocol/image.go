@@ -10,28 +10,72 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"regexp"
 	"strings"
 )
 
-// Image is an inline user attachment. Data is standard padded base64, not a data URL.
+// Image is an inline attachment. Data is standard padded base64, not a data URL.
 type Image struct {
 	MIMEType string `json:"mimeType"`
 	Data     string `json:"data"`
 }
 
 const (
-	maxImages     = 4
-	maxImageBytes = 10 << 20
+	// MaxImages bounds one user message or one assistant group of MCP results.
+	MaxImages = 4
+	// MaxImageBytes is the per-attachment limit after base64 decoding.
+	MaxImageBytes = 10 << 20
 	maxImageSide  = 16384
 )
 
 var strictBase64 = base64.StdEncoding.Strict()
 
+var mcpImageSource = regexp.MustCompile(`^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$`)
+
+// CanReturnImages restricts live result attachments to named, addressable MCP calls.
+func (c ToolCall) CanReturnImages() bool {
+	return strings.TrimSpace(c.ID) != "" && mcpImageSource.MatchString(c.Name)
+}
+
+// MCPImageMessage is the labelled wire projection for adapters whose tool role
+// only accepts text. Budget it even on adapters with native tool-result images.
+func MCPImageMessage(toolCallID string, images []Image) Message {
+	return Message{Role: "user", Content: fmt.Sprintf("[MCP tool images, toolCallId=%q]", toolCallID), Images: images}
+}
+
+// ValidateMessageImages admits user attachments and live MCP results only. An
+// image on a tool row must belong to the adjacent, paired assistant call; a
+// tool name alone is not sufficient. The window pairs all rows before dispatch.
+func ValidateMessageImages(messages []Message, index int) error {
+	m := messages[index]
+	if len(m.Images) == 0 || m.Role == "user" {
+		return ValidateImages(m.Images)
+	}
+	if m.Role == "tool" && m.Origin == "" {
+		start, count := index, 0
+		for start >= 0 && messages[start].Role == "tool" {
+			count += len(messages[start].Images)
+			start--
+		}
+		if count > MaxImages {
+			return fmt.Errorf("at most %d images per tool group", MaxImages)
+		}
+		if start >= 0 && messages[start].Role == "assistant" {
+			for _, c := range messages[start].ToolCalls {
+				if c.ID == m.ToolCallID && c.Name == m.Name && c.CanReturnImages() {
+					return ValidateImages(m.Images)
+				}
+			}
+		}
+	}
+	return errors.New("images require a user message or a paired MCP tool result")
+}
+
 // ValidateImages checks a single message's attachments without materializing the
 // decoded files or decompressing pixels. Errors never contain attachment data.
 func ValidateImages(images []Image) error {
-	if len(images) > maxImages {
-		return fmt.Errorf("at most %d images per message", maxImages)
+	if len(images) > MaxImages {
+		return fmt.Errorf("at most %d images per message", MaxImages)
 	}
 	for i, img := range images {
 		if err := img.validate(); err != nil {
@@ -57,7 +101,7 @@ func (img Image) validate() error {
 		return errors.New("expected non-empty padded base64")
 	}
 	size := img.decodedSize()
-	if size > maxImageBytes {
+	if size > MaxImageBytes {
 		return errors.New("decoded image exceeds 10 MiB")
 	}
 	if _, _, err := img.dimensions(img.Data); err != nil {

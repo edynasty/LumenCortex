@@ -187,6 +187,9 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 	if s.ResetFloor.Valid && s.ResetFloor.Int64 > 0 && s.ResetFloor.Int64 <= s.WindowFloor {
 		out.LastReset = &ContextTransition{Sequence: strconv.FormatInt(s.ResetFloor.Int64, 10), At: contextPoint(s.ResetAt)}
 	}
+	if s.CompactFloor.Valid && s.CompactFloor.Int64 > 0 && s.CompactFloor.Int64 <= s.WindowFloor {
+		out.LastCompaction = &ContextTransition{Sequence: strconv.FormatInt(s.CompactFloor.Int64, 10), At: contextPoint(s.CompactAt)}
+	}
 	if s.RequestID == "" {
 		if !s.AssistantExists {
 			out.SampleStatus = "no_answer"

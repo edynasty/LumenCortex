@@ -60,8 +60,7 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
   to exit — which is when a server stops what it started — and signals a server that ignores the EOF.
 - `callTimeoutSeconds` (default 120 s), the run's tool deadline and cancellation all bound one call;
   the earliest wins.
-- `maxConcurrentCalls` (default 4) bounds calls in flight, `maxResultBytes` (default 1 MiB) bounds one
-  result.
+- `maxConcurrentCalls` (default 4) bounds calls in flight. The default result limit is 1 MiB of serialized text after image extraction. An explicit `maxResultBytes` limits the whole incoming result, including encoded media.
 - A start failure, a crash or a hung call is a **tool result** with `ok:false` plus a `lastError` in the
   registry. The run continues; the dead client is dropped and the next call starts a fresh process.
 - The tool list a start discovers is cached at `<state>/mcp-catalog/<workspace>/<server>.json`, keyed by
@@ -110,6 +109,12 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 
 Model-visible tool names are `mcp__<server>__<tool>`, so two servers may report the same tool name
 without colliding.
+
+## Tool results
+
+Standard `image` blocks, embedded image resources and image data URLs become short summaries in the text. On a vision route, up to four valid PNG, JPEG, WebP or GIF images per tool group (10 MiB decoded per image) can accompany the result when the step budget allows. Images are priced by dimensions and labelled by `toolCallId`. Pixels are live only. Text-only models, over-budget results and history replay get summaries; call the tool again if the pixels are needed later.
+
+For an accepted result larger than 32 KiB of serialized text, or larger than its step share, expect a bounded head/tail preview, `total` bytes and `kept` bytes. If `read_output` is available and capture succeeds, `outputId` identifies the saved result. Use the supplied `read_output` arguments (`handle`, byte `offset`) to page or search it. The session-private `outputs/` area follows the same withdrawal, cleanup and session isolation rules as shell output. Handles are not permanent links.
 
 ## Templates
 

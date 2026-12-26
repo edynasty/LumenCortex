@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/jobs"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/window"
@@ -92,6 +95,56 @@ func readSpan(t *testing.T, s *Set, handle string, from, to int64) []byte {
 		at += int64(len(data))
 	}
 	return got[:to-from]
+}
+
+func TestMCPKeptTextAtOffsetZeroAndReadableQuota(t *testing.T) {
+	limits := outputs.DefaultLimits
+	limits.StreamBytes = 40_000
+	s, ws, files := outputSet(t, limits, PolicyFull)
+	const share = 1800
+	ctx := WithResultBudget(offered, share)
+	result := mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("hello world\n", 7500)}}}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.mcpResult(ctx, mcp.AgentTool{}, result)
+	view := decode(t, got)
+	handle, _ := view["outputId"].(string)
+	if !got.OK || !outputs.ValidHandle(handle) || window.Estimate(got.Content) > share || view["total"] != float64(len(raw)) || view["kept"] != float64(limits.StreamBytes) || len(files()) != 1 {
+		t.Fatalf("incorrect quota receipt: %.200s", got.Content)
+	}
+	if prefix := readSpan(t, s, handle, 0, limits.StreamBytes); !bytes.Equal(prefix, raw[:limits.StreamBytes]) {
+		t.Fatal("paging from offset zero did not reconstruct the entire retained prefix")
+	}
+	if _, err := s.Execute(offered, ToolReadOutput, map[string]any{"handle": handle, "offset": int(limits.StreamBytes)}, nil); !errors.Is(err, outputs.ErrRange) {
+		t.Fatalf("quota overread: %v", err)
+	}
+	if _, err := s.Execute(WithResultBudget(offered, 1), ToolReadOutput, map[string]any{"handle": handle, "offset": 0}, nil); !errors.Is(err, errResultBudget) {
+		t.Fatalf("a page exceeding the share was returned: %v", err)
+	}
+	checkNoReader := func(name string, set *Set, call context.Context) {
+		t.Helper()
+		out := set.mcpResult(call, mcp.AgentTool{}, result)
+		v := decode(t, out)
+		if !out.OK || v["truncated"] != true || v["outputId"] != nil || v[ToolReadOutput] != nil || v["kept"] != float64(0) || len(files()) != 1 {
+			t.Fatalf("%s promised unavailable output or wrote a copy: %.200s", name, out.Content)
+		}
+	}
+	checkNoReader("not offered", s, t.Context())
+	checkNoReader("nested", s, protocol.WithToolCallID(ctx, "inner"))
+	checkNoReader("tiny share", s, WithResultBudget(offered, 100))
+	ro, _, roFiles := outputSet(t, limits, PolicyReadOnly)
+	checkNoReader("read only", ro, ctx)
+	if len(roFiles()) != 0 {
+		t.Fatal("read-only call retained output")
+	}
+	blocked := filepath.Join(ws, "not-a-directory")
+	if err := os.WriteFile(blocked, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.outputs = testOutputs{outputs.New(filepath.Join(blocked, "outputs"), limits), "session_a"}
+	checkNoReader("disk failure", s, ctx)
 }
 
 func TestStepBudgetPublishesNewlyCutMiddle(t *testing.T) {

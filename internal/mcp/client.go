@@ -262,10 +262,7 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 		if res.err != nil {
 			return res.err
 		}
-		if result != nil && len(res.result) > 0 && string(res.result) != "null" {
-			return json.Unmarshal(res.result, result)
-		}
-		return nil
+		return c.cfg.decodeResult(res.result, result)
 	case <-ctx.Done():
 		if c.removePending(id) {
 			_ = c.Notify("notifications/cancelled", map[string]any{
@@ -337,13 +334,6 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments map[string
 		"arguments": arguments,
 	}, &result); err != nil {
 		return CallToolResult{}, err
-	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return CallToolResult{}, err
-	}
-	if len(raw) > MaxToolResultBytes {
-		return CallToolResult{}, ErrToolResultTooLarge
 	}
 	return result, nil
 }
@@ -462,7 +452,7 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 	// not this client's to leak, so the group is killed here and not only on Close.
 	defer c.killGroup()
 	for {
-		raw, err := readJSONLine(c.stdout)
+		raw, err := readJSONLine(c.stdout, maxReplyBytes)
 		if err != nil {
 			if !c.closed.Load() && !errors.Is(err, io.EOF) {
 				c.setLastError(err.Error())
@@ -476,6 +466,10 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 		var msg envelope
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			continue
+		}
+		if !msg.withinLimit(len(raw)) {
+			c.failAllPending(ErrMessageTooLarge)
+			return
 		}
 		if msg.Method != "" {
 			if len(msg.ID) > 0 && string(msg.ID) != "null" {
@@ -566,14 +560,14 @@ func (c *Client) write(value any) error {
 	return err
 }
 
-func readJSONLine(reader *bufio.Reader) ([]byte, error) {
+func readJSONLine(reader *bufio.Reader, limit int) ([]byte, error) {
 	var out bytes.Buffer
 	for {
 		part, isPrefix, err := reader.ReadLine()
 		if err != nil {
 			return nil, err
 		}
-		if out.Len()+len(part) > MaxMessageBytes {
+		if out.Len()+len(part) > limit {
 			return nil, ErrMessageTooLarge
 		}
 		_, _ = out.Write(part)

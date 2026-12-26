@@ -45,12 +45,13 @@ func TestT6B_PresentFeedbackDualGuardsAndBaseGateSlack(t *testing.T) {
 	badUTF8 = append(badUTF8, []byte(strings.Repeat("<>&\"\n\\", 1400))...)
 
 	adversarial := map[string]string{
-		"newlines":     strings.Repeat("line\n", 2000),
-		"quotes":       strings.Repeat(`"`, 8192),
-		"backslashes":  strings.Repeat(`\`, 8192),
-		"angle_amp":    strings.Repeat(`<>&`, 3000),
-		"controls":     "header\n" + string(ctrl) + "\nfooter",
-		"invalid_utf8": string(badUTF8),
+		"newlines":      strings.Repeat("line\n", 2000),
+		"quotes":        strings.Repeat(`"`, 8192),
+		"backslashes":   strings.Repeat(`\`, 8192),
+		"angle_amp":     strings.Repeat(`<>&`, 3000),
+		"controls":      "header\n" + string(ctrl) + "\nfooter",
+		"dense_escaped": strings.Repeat(`abc123defXYZ<&>`, 1024),
+		"invalid_utf8":  string(badUTF8),
 	}
 
 	for name, input := range adversarial {

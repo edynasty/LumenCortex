@@ -160,9 +160,9 @@ func GuardTokens(contextTokens int, providerPkg string, toolCount int) int {
 // ProposalReserveTokens (512): 1950 tokens under compact feedback, 7718 under detailed feedback.
 func BaseGateSlack(m Model, fallback PresentationOptions, mode ProjectionMode) int {
 	if effectiveFeedbackVariant(m, fallback, mode) == config.ProfileCompact {
-		return window.ReserveTokensForBytes(MaxCompactGateJSONBytes) + ProposalReserveTokens
+		return maxCompactGateTokens + ProposalReserveTokens
 	}
-	return window.ReserveTokensForBytes(MaxDetailedGateJSONBytes) + ProposalReserveTokens
+	return maxDetailedGateTokens + ProposalReserveTokens
 }
 
 // RepairStage classifies the active completion-gate repair progression reconstructed from persisted

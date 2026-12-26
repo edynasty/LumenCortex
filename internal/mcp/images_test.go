@@ -1,0 +1,215 @@
+package mcp
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func screenshotPNG(width, height int) string {
+	var buf bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := encoder.Encode(&buf, image.NewGray(image.Rect(0, 0, width, height))); err != nil {
+		panic(err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func largeScreenshot() string {
+	// A real PNG whose encoded size exceeds even the old 4 MiB frame limit.
+	return screenshotPNG(2048, 1600)
+}
+
+func screenshotResult(data string) CallToolResult {
+	return CallToolResult{Content: []ToolContent{{Type: "image", MimeType: "image/png", Data: data}}}
+}
+
+func TestMCPExtractImagesPreservesMixedContentAndSessionBinding(t *testing.T) {
+	first, second, third := screenshotPNG(2, 3), screenshotPNG(4, 5), screenshotPNG(6, 7)
+	url := "data:image/png;base64," + second
+	result := CallToolResult{
+		Content: []ToolContent{
+			{Type: "text", Text: `{"id":"active","capture":"` + first + `"}`},
+			{Type: "image", MimeType: "image/png", Data: first},
+			{Type: "text", Text: "before ![shot](" + url + ") after"},
+			{Type: "resource", Resource: map[string]any{"uri": "screen://s", "mimeType": "image/png", "blob": third}},
+			{Type: "resource", Resource: map[string]any{"uri": url}},
+			{Type: "resource_link", URI: url},
+		},
+		StructuredContent: map[string]any{
+			"sessionId": "bound", "capture": first, "count": 42,
+			"nested": []any{url, map[string]any{"type": "image", "data": third, "mimeType": "image/png"}},
+		},
+	}
+	imgs := result.ExtractImages()
+	if len(imgs) != 3 || imgs[0].Data != first || imgs[1].Data != second || imgs[2].Data != third {
+		t.Fatalf("expected three distinct screenshots in content order; got %d", len(imgs))
+	}
+	if sessionIDFromResult(result, "sessionId") != "bound" || sessionIDFromResult(result, "id") != "active" || result.StructuredContent["count"] != 42 {
+		t.Fatal("image extraction changed structured data or session binding")
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{first, second, third, "data:image/"} {
+		if bytes.Contains(raw, []byte(forbidden)) {
+			t.Fatal("image payload survived in serializable content")
+		}
+	}
+	for _, want := range []string{"image/png", "2x3", "4x5", "6x7", "omitted from text", "before ![shot]", ") after", "screen://s"} {
+		if !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("missing %q in summaries", want)
+		}
+	}
+}
+
+func TestMCPExtractImagesRejectsInvalidAndExcessImages(t *testing.T) {
+	bad := "not-a-valid-image!"
+	over := strings.Repeat("A", base64.StdEncoding.EncodedLen((10<<20)+3))
+	wrong := screenshotPNG(6, 2)
+	result := CallToolResult{IsError: true, Content: []ToolContent{
+		{Type: "text", Text: "oops: data:image/png;base64," + bad},
+		{Type: "image", MimeType: "image/png", Data: over},
+		{Type: "image", MimeType: "image/jpeg", Data: wrong},
+	}}
+	for i := 1; i <= 5; i++ {
+		result.Content = append(result.Content, ToolContent{Type: "image", MimeType: "image/png", Data: screenshotPNG(i, 1)})
+	}
+	result.StructuredContent = map[string]any{"duplicate": result.Content[len(result.Content)-1].Data, "bad": bad}
+	images := result.ExtractImages()
+	if len(images) != 4 || images[3].Data != screenshotPNG(4, 1) || !result.IsError {
+		t.Fatalf("image rejection changed tool result or admitted invalid images: %d", len(images))
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > 2048 || bytes.Contains(raw, []byte("iVBOR")) || bytes.Contains(raw, []byte(bad)) || !bytes.Contains(raw, []byte("10 MiB")) || !bytes.Contains(raw, []byte("maximum 4")) {
+		t.Fatal("missing rejection summaries or image bytes leaked")
+	}
+}
+
+func TestMCPImageRedactionDoesNotDropOrdinaryResources(t *testing.T) {
+	data := screenshotPNG(20, 10)
+	result := CallToolResult{Content: []ToolContent{
+		{Type: "resource", Resource: map[string]any{"mimeType": "application/octet-stream", "uri": "file://a", "blob": "AAEC"}},
+		{Type: "text", Text: "broken data:image/png;base64,\r\n" + data + " end"},
+	}}
+	if got := result.ExtractImages(); len(got) != 0 {
+		t.Fatal("accepted a whitespace-prefixed data URL")
+	}
+	if result.Content[0].Resource["blob"] != "AAEC" || result.Content[0].Resource["uri"] != "file://a" {
+		t.Fatal("non-image resource changed")
+	}
+	text := result.Content[1].Text
+	if strings.Contains(text, data) || !strings.Contains(text, "omitted") || !strings.HasSuffix(text, " end") {
+		t.Fatal("malformed URL was not removed from prose")
+	}
+}
+
+func TestMCPImageRPCErrorRedaction(t *testing.T) {
+	data := screenshotPNG(8, 8)
+	cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+		if msg.Method == "tools/call" {
+			return &rpcError{Code: -32603, Message: "failed: data:image/png;base64," + data}
+		}
+		return remoteMCPDefault(msg)
+	})
+	client, err := startHTTPClient(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	_, err = client.CallTool(t.Context(), "screenshot", nil)
+	if err == nil || !strings.Contains(err.Error(), "omitted") || strings.Contains(err.Error(), data) || strings.Contains(client.Status().LastError, data) {
+		t.Fatal("image data reached RPC error or connection status")
+	}
+}
+
+func TestMCPTransportLargeScreenshot(t *testing.T) {
+	data := largeScreenshot()
+	for _, transport := range []Transport{TransportStdio, TransportHTTP, TransportSSE} {
+		t.Run(string(transport), func(t *testing.T) {
+			var client session
+			if transport == TransportStdio {
+				client = startHelperMCP(t, ModeLegacy)
+			} else {
+				cfg, _ := remoteMCPFixture(t, transport, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+					if msg.Method == "tools/call" {
+						return screenshotResult(data)
+					}
+					return remoteMCPDefault(msg)
+				})
+				remote, err := startHTTPClient(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer remote.Close()
+				client = remote
+			}
+			result, err := client.CallTool(t.Context(), "screenshot", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(result)
+			if err != nil || len(raw) > 256 || !bytes.Contains(raw, []byte("2048x1600")) {
+				t.Fatal("large screenshot not detached before serialization")
+			}
+			images := result.ExtractImages()
+			if len(images) != 1 || images[0].Data != data || images[0].MIMEType != "image/png" || len(result.ExtractImages()) != 0 {
+				t.Fatal("expected to take one intact screenshot, once")
+			}
+		})
+	}
+}
+
+func TestMCPImageResultLimitsAndCredentialChecks(t *testing.T) {
+	data := screenshotPNG(256, 256)
+	for _, tc := range []struct {
+		name  string
+		limit int
+		text  string
+		want  error
+	}{
+		{"explicit cap includes image", 1024, "", ErrToolResultTooLarge},
+		{"ordinary text cap still applies", 0, strings.Repeat("a", MaxToolResultBytes), ErrToolResultTooLarge},
+		{"credential in image result", 0, remoteFixtureToken, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+				if msg.Method != "tools/call" {
+					return remoteMCPDefault(msg)
+				}
+				result := screenshotResult(data)
+				result.Content[0].Name = tc.text
+				if tc.want != nil {
+					result.Content = append(result.Content, ToolContent{Type: "text", Text: tc.text})
+				}
+				return result
+			})
+			cfg.MaxResultBytes = tc.limit
+			client, err := startHTTPClient(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			result, err := client.CallTool(t.Context(), "screenshot", nil)
+			if err == nil || len(result.ExtractImages()) != 0 {
+				t.Fatal("unsafe result accepted")
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if tc.want == nil && (!strings.Contains(err.Error(), "withheld") || strings.Contains(client.Status().LastError, remoteFixtureToken)) {
+				t.Fatal("credential reflection not withheld before image extraction")
+			}
+		})
+	}
+}

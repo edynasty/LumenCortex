@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 const (
@@ -172,18 +174,20 @@ type Tool struct {
 }
 
 type ToolContent struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	Data     string `json:"data,omitempty"`
-	MimeType string `json:"mimeType,omitempty"`
-	URI      string `json:"uri,omitempty"`
-	Name     string `json:"name,omitempty"`
+	Type     string         `json:"type"`
+	Text     string         `json:"text,omitempty"`
+	Data     string         `json:"data,omitempty"`
+	MimeType string         `json:"mimeType,omitempty"`
+	URI      string         `json:"uri,omitempty"`
+	Name     string         `json:"name,omitempty"`
+	Resource map[string]any `json:"resource,omitempty"`
 }
 
 type CallToolResult struct {
-	Content           []ToolContent  `json:"content,omitempty"`
-	StructuredContent map[string]any `json:"structuredContent,omitempty"`
-	IsError           bool           `json:"isError,omitempty"`
+	Content           []ToolContent    `json:"content,omitempty"`
+	StructuredContent map[string]any   `json:"structuredContent,omitempty"`
+	IsError           bool             `json:"isError,omitempty"`
+	images            []protocol.Image // detached from the serializable result at the transport boundary
 }
 
 type Status struct {
@@ -215,7 +219,12 @@ type rpcError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-func (e *rpcError) Error() string { return e.Message }
+func (e *rpcError) Error() string {
+	if imageURL.MatchString(e.Message) {
+		return "mcp server error (image data omitted)"
+	}
+	return e.Message
+}
 
 type envelope struct {
 	JSONRPC string          `json:"jsonrpc"`

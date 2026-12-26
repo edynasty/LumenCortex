@@ -1,0 +1,80 @@
+package toolset
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
+)
+
+func TestMCPImageShareIncludesSourceAndOmitsUnsupportedAttachments(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+	const call = `capture"<&>`
+	s := &Set{}
+	ctx := protocol.WithToolCallID(t.Context(), call)
+	result := func() mcp.CallToolResult {
+		return mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "image", MimeType: "image/png", Data: png}}}
+	}
+	vision := WithMCPImages(ctx, protocol.MaxImages)
+	full := s.mcpResult(vision, mcp.AgentTool{}, result())
+	if !full.OK || len(full.Images) != 1 || full.Images[0].Data != png || !strings.Contains(full.Content, "image/png") || !strings.Contains(full.Content, "1x1") {
+		t.Fatal("missing native screenshot or its MIME and dimensions")
+	}
+	recorded, err := json.Marshal(full)
+	if err != nil || strings.Contains(string(recorded), png) {
+		t.Fatal("a serialized tool result retained image bytes")
+	}
+	cost := window.Estimate(protocol.MCPImageMessage(call, full.Images)) + window.Estimate(full.Content)
+	if exact := s.mcpResult(WithResultBudget(vision, cost), mcp.AgentTool{}, result()); len(exact.Images) != 1 || exact.Content != full.Content {
+		t.Fatal("an exactly fitting labelled image was skipped")
+	}
+	for name, got := range map[string]protocol.ToolResult{
+		"no vision":            s.mcpResult(ctx, mcp.AgentTool{}, result()),
+		"zero slots":           s.mcpResult(WithMCPImages(ctx, 0), mcp.AgentTool{}, result()),
+		"too little for label": s.mcpResult(WithResultBudget(vision, cost-1), mcp.AgentTool{}, result()),
+		"nested callback":      s.mcpResult(protocol.WithToolCallID(vision, "child"), mcp.AgentTool{}, result()),
+	} {
+		if !got.OK || len(got.Images) != 0 || strings.Contains(got.Content, png) || !strings.Contains(got.Content, "omitted") || !strings.Contains(got.Content, "1x1") {
+			t.Errorf("%s: expected a text-only disclosure", name)
+		}
+	}
+	multi := result()
+	multi.Content = append(multi.Content, mcp.ToolContent{Type: "image", MimeType: "image/gif", Data: gif})
+	one := s.mcpResult(WithMCPImages(ctx, 1), mcp.AgentTool{}, multi)
+	if len(one.Images) != 1 || one.Images[0].Data != png || strings.Contains(one.Content, gif) || !strings.Contains(one.Content, "1 image(s) omitted") {
+		t.Fatal("the second image exceeded the group grant or was silently dropped")
+	}
+	failed := result()
+	failed.IsError = true
+	bad := s.mcpResult(vision, mcp.AgentTool{}, failed)
+	if bad.OK || len(bad.Images) > 0 || strings.Contains(bad.Content, png) || !strings.Contains(bad.Content, "omitted") {
+		t.Fatal("tool failure projected a screenshot or lost its disclosure")
+	}
+}
+
+func TestMCPPreviewRespectsTinySharesAndKeepsTextWhenUncut(t *testing.T) {
+	s := &Set{}
+	ctx := t.Context()
+	small := mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: "<details>"}}, StructuredContent: map[string]any{"count": 42}}
+	want, err := json.Marshal(small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.mcpResult(ctx, mcp.AgentTool{}, small); !got.OK || got.Content != string(want) {
+		t.Fatal("ordinary MCP reply changed")
+	}
+	large := mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("中\\\"<&>\n", 12000)}}}
+	for _, share := range []int{0, 1, 20, 80, 320, 1600, 12000} {
+		got := s.mcpResult(WithResultBudget(ctx, share), mcp.AgentTool{}, large)
+		if !got.OK || got.Content != "" && (window.Estimate(got.Content) > share || !json.Valid([]byte(got.Content))) || strings.Contains(got.Content, "read_output") {
+			t.Fatalf("share %d: invalid view or false paging offer (%d tokens)", share, window.Estimate(got.Content))
+		}
+		if share >= 80 && !strings.Contains(got.Content, `"truncated":true`) {
+			t.Fatalf("share %d: missing truncation disclosure", share)
+		}
+	}
+}

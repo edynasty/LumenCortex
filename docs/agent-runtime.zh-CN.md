@@ -16,6 +16,11 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
 
+- 有计量时，`session/prompt` 在 `usage` 中返回**本回合**用量，取消时也包含已结算部分。`inputTokens` 含缓存输入，`cachedReadTokens`、`cachedWriteTokens` 和 `thoughtTokens` 是分项，不另加。未知分项省略，已知的零保留。`usage_update.cost` 是按模型目录价估算的累计美元费用，不是实付账单；本轮或历史余额无法可靠计价时不报。
+- `/compact` 即时报告压缩前后的预估占比并更新进度条。后续请求从持久化的新起点开始，目标保留约 30% 可用输入预算的最近历史；优先保留完整工具组、未读消息和修复中的必要证据。不调用模型或工具，不生成摘要、不删历史，不清空 Task State 或有效性证据。
+
+窗口对 Base64 等连续高密度 ASCII 串提高权重。会话按模型路由记录最近一次实测输入与整份请求估算的比值，低估时收紧预算（最多按 2.5 倍计算），重启后仍生效。未遇预算压力时保持前缀，达到阈值后按半窗滑动。校准用于预测，无法保证首次请求或内容突变时完全没有误差。
+
 ### 日常功能开关
 
 全局或受信任工作区的 `lumencortex.json` 可以用 `features` 修改默认值。关闭的工具组在模型看到 Schema 前即被剔除。开关不能越过宿主授权或会话策略。
@@ -92,6 +97,8 @@ LSP、MCP 工具只有在对应服务可用且当前权限允许时才会提供�
 - `read-only`：读取工具和当前 Run 自己的状态工具。
 - `workspace`：读取和工作区写入，不允许 Host Shell 或外部 MCP 写入。
 - `full`：允许已配置的读取、写入和执行工具。
+
+`read_output` 也可使用 [MCP 大输出回执](plugins-mcp-templates.zh-CN.md#工具结果) 中的句柄读取完整的脱敏文本。
 
 ## Working Notebook
 

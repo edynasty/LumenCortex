@@ -221,7 +221,6 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 				Feedback:         m.Profile.Feedback,
 			}
 		}
-		route, _ := json.Marshal([5]string{string(candidate), m.ModelID, m.Package, m.BaseURL, m.Endpoint})
 		cacheTTL := m.PromptCache
 		if cacheTTL == "off" {
 			cacheTTL = ""
@@ -232,12 +231,17 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 			ToolCalling: m.ToolCalling, Efforts: m.Efforts, Price: m.Cost,
 			InputModalities: m.InputModalities,
 			ProviderPkg:     m.Package, Presentation: pres,
-			RouteDigest: config.Digest(route), CacheTTL: cacheTTL,
+			RouteDigest: modelRouteDigest(m), CacheTTL: cacheTTL,
 		}
 		plan.candidates = append(plan.candidates, m)
 		plan.models[candidate] = built
 	}
 	return plan, nil
+}
+
+func modelRouteDigest(m config.ResolvedModel) string {
+	route, _ := json.Marshal([5]string{string(m.Ref), m.ModelID, m.Package, m.BaseURL, m.Endpoint})
+	return config.Digest(route)
 }
 
 // bindClients builds the provider client of every tool-calling candidate. It runs once the Run is admitted.

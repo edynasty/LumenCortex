@@ -17,7 +17,7 @@ type toolEvent struct {
 	OK    *bool          `json:"ok"`
 }
 
-func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, size func(config.ModelRef) int) error {
+func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *binding, cfg *config.Config) error {
 	var request struct {
 		Model  config.ModelRef `json:"modelRef"`
 		Tokens int64           `json:"windowTokens"`
@@ -83,8 +83,9 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, size f
 				used = request.Tokens
 			}
 			request.Tokens = 0
-			if capacity := size(complete.Model); capacity > 0 && used > 0 {
-				p.emit(map[string]any{"sessionUpdate": "usage_update", "size": capacity, "used": used})
+			b.meter.cost.record(cfg, complete.Model, complete.Usage)
+			if capacity := b.selection.contextSize(complete.Model); capacity > 0 && used > 0 {
+				p.emit(b.usageUpdate(capacity, used))
 			}
 		case "tool.start", "tool.output", "tool.end":
 			var tool toolEvent

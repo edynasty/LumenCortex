@@ -38,6 +38,37 @@ func TestMessageImageJSON(t *testing.T) {
 	}
 }
 
+func TestMCPImagesNeverSerializeAsToolResults(t *testing.T) {
+	result := ToolResult{OK: true, Content: "1x1 image/png", Images: []Image{{MIMEType: "image/png", Data: pixelPNG}}}
+	data, err := json.Marshal(result)
+	if err != nil || bytes.Contains(data, []byte(pixelPNG)) || !bytes.Contains(data, []byte(result.Content)) {
+		t.Fatalf("expected a summary without image bytes: %v", err)
+	}
+	var decoded ToolResult
+	if err := json.Unmarshal([]byte(`{"ok":true,"images":[{"mimeType":"image/png","data":"`+pixelPNG+`"}]}`), &decoded); err != nil || len(decoded.Images) != 0 {
+		t.Fatal("serialized tool data supplied a live attachment")
+	}
+}
+
+func TestToolImagesRequireAddressedMCPResult(t *testing.T) {
+	const name = "mcp__browser__capture"
+	image := Image{MIMEType: "image/png", Data: pixelPNG}
+	assistant := Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: name}, {ID: "b", Name: name}, {ID: "c", Name: "read_file"}}}
+	result := Message{Role: "tool", ToolCallID: "a", Name: name, Images: []Image{image}}
+	for reason, rows := range map[string][]Message{
+		"orphan":          {result},
+		"wrong source":    {assistant, {Role: "tool", ToolCallID: "a", Name: name + "2", Images: result.Images}},
+		"not started":     {assistant, {Role: "tool", ToolCallID: "a", Name: name, Origin: OriginToolNotStarted, Images: result.Images}},
+		"builtin":         {assistant, {Role: "tool", ToolCallID: "c", Name: "read_file", Images: result.Images}},
+		"different group": {assistant, {Role: "user", Content: "next"}, result},
+		"group limit":     {assistant, result, {Role: "tool", ToolCallID: "b", Name: name, Images: []Image{image, image, image, image}}},
+	} {
+		if err := ValidateMessageImages(rows, len(rows)-1); err == nil || strings.Contains(err.Error(), pixelPNG) {
+			t.Errorf("%s: expected a safe rejection", reason)
+		}
+	}
+}
+
 func TestImageHeaders(t *testing.T) {
 	var jpg, g bytes.Buffer
 	canvas := image.NewGray(image.Rect(0, 0, 17, 11))

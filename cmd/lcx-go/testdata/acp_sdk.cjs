@@ -67,14 +67,28 @@ async function exercise(child) {
   const selected = await client.setSessionConfigOption({ sessionId, configId: 'source', value: 'blue' });
   checkSource(schema.zSetSessionConfigOptionResponse.parse(selected), 'blue');
   const commands = updates.find(u => u.sessionUpdate === 'available_commands_update').availableCommands;
-  for (const name of ['source', 'debug', 'review']) assert(commands.some(c => c.name === name), name);
+  assert.deepEqual(commands.map(c => c.name), ['source', 'debug', 'review', 'compact']);
 
   async function prompt(text, ...extra) {
     updates.length = 0;
     const result = await client.prompt({ sessionId, prompt: [{ type: 'text', text }, ...extra] });
-    assert.equal(schema.zPromptResponse.parse(result).stopReason, 'end_turn');
+    const response = schema.zPromptResponse.parse(result);
+    assert.equal(response.stopReason, 'end_turn');
+    return response.usage;
   }
-  await prompt('Check this image and the file.', { type: 'image', mimeType: 'image/png', data: png });
+  const windows = () => updates.filter(u => u.sessionUpdate === 'usage_update');
+  function checkWindow(update, used, microUSD) {
+    assert.equal(update.used, used);
+    assert.equal(update.cost.currency, 'USD');
+    assert(Math.abs(update.cost.amount * 1e6 - microUSD) < 1e-7, JSON.stringify(update.cost));
+  }
+  const first = await prompt('Check this image and the file.', { type: 'image', mimeType: 'image/png', data: png });
+  assert.deepEqual(schema.zUsage.parse(first), {
+    inputTokens: 300, outputTokens: 30, totalTokens: 330, cachedReadTokens: 130, thoughtTokens: 11,
+  });
+  assert.equal(windows().length, 2);
+  checkWindow(windows()[0], 100, 230);
+  checkWindow(windows()[1], 200, 710);
   assert(acknowledged);
   assert.equal(chunks('agent_thought_chunk'), thought);
   assert.equal(chunks('agent_message_chunk'), 'Checking.Verified.');
@@ -85,9 +99,12 @@ async function exercise(child) {
   });
   assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'sdk_bash' && u.status === 'completed'));
 
-  await prompt('/source red');
+  assert.equal(await prompt('/source red'), undefined);
   checkSource(updates.find(u => u.sessionUpdate === 'config_option_update'), 'red');
-  await prompt('Continue here.');
+  assert.deepEqual(await prompt('Continue here.'), {
+    inputTokens: 300, outputTokens: 17, totalTokens: 317, cachedReadTokens: 0, thoughtTokens: 0,
+  });
+  checkWindow(windows().at(-1), 300, 2046);
   assert.equal(chunks('agent_message_chunk'), 'Switched.');
   assert.equal(chunks('agent_thought_chunk'), '');
 
@@ -96,6 +113,23 @@ async function exercise(child) {
   assert.equal(chunks('agent_message_chunk'), 'Checking.Verified.Switched.');
   assert(!updates.some(u => u.sessionUpdate === 'agent_thought_chunk'));
   assert(!JSON.stringify(updates).includes(thought));
+
+  await client.setSessionConfigOption({ sessionId, configId: 'model', value: 'messages/cache' });
+  assert.deepEqual(await prompt('Archive this passage. ' + 'ordinary context words. '.repeat(3200)), {
+    inputTokens: 26500, outputTokens: 17, totalTokens: 26517, cachedReadTokens: 1000, cachedWriteTokens: 500,
+  });
+  checkWindow(windows().at(-1), 26500, 55131);
+  assert.deepEqual(await prompt('Keep this turn.'), {
+    inputTokens: 28500, outputTokens: 6, totalTokens: 28506, cachedReadTokens: 26500, cachedWriteTokens: 0,
+  });
+  const before = windows().at(-1);
+  checkWindow(before, 28500, 85661);
+  assert.equal(await prompt('/compact'), undefined);
+  assert.match(chunks('agent_message_chunk'), /\d(?:\.\d+)?%.*\d(?:\.\d+)?%/);
+  const after = windows().at(-1);
+  assert.equal(after.size, 64000);
+  assert(after.used > 0 && after.used < before.used, `compact: ${before.used} -> ${after.used}`);
+  assert.deepEqual(after.cost, before.cost);
   await client.unstable_closeSession({ sessionId });
 }
 

@@ -332,12 +332,7 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 	if reply.Error != nil {
 		return nil, reply.Error
 	}
-	if result != nil && !bytes.Equal(reply.Result, []byte("null")) {
-		if err := json.Unmarshal(reply.Result, result); err != nil {
-			return nil, errors.New("invalid mcp response result")
-		}
-	}
-	return resp.Header, nil
+	return resp.Header, c.cfg.decodeResult(reply.Result, result)
 }
 
 func (c *HTTPClient) send(ctx context.Context, method string, body io.Reader) (*http.Response, error) {
@@ -477,16 +472,19 @@ func (c *HTTPClient) readHTTPMessage(resp *http.Response, expected int64) (envel
 			}
 		}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxMessageBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
 	if err != nil {
 		return envelope{}, fmt.Errorf("mcp http response interrupted: %w", ErrClosed)
 	}
-	if len(raw) > MaxMessageBytes {
+	if len(raw) > maxReplyBytes {
 		return envelope{}, ErrMessageTooLarge
 	}
 	var reply envelope
 	if json.Unmarshal(raw, &reply) != nil || reply.Method != "" || (reply.Result == nil && reply.Error == nil) {
 		return envelope{}, errors.New("invalid mcp http response")
+	}
+	if !reply.withinLimit(len(raw)) {
+		return envelope{}, ErrMessageTooLarge
 	}
 	if id, err := parseID(reply.ID); err != nil || id != expected {
 		return envelope{}, errors.New("mcp http response id mismatch")
@@ -537,13 +535,6 @@ func (c *HTTPClient) CallTool(ctx context.Context, name string, arguments map[st
 		"arguments": arguments,
 	}, &result); err != nil {
 		return CallToolResult{}, err
-	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		return CallToolResult{}, err
-	}
-	if len(raw) > c.cfg.maxResultBytes() {
-		return CallToolResult{}, ErrToolResultTooLarge
 	}
 	return result, nil
 }

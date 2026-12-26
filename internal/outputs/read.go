@@ -27,7 +27,7 @@ var (
 	// never issued, that another session holds, or whose source was withdrawn, so it confirms none of them.
 	ErrUnavailable = errors.New("no kept output with this handle is available to this session")
 	// ErrGone: the copy a result of this session named has been deleted.
-	ErrGone = errors.New("the kept output was removed (its age, or the limit on kept output); run the command again if the bytes are still needed")
+	ErrGone = errors.New("the kept output was removed (its age, or the limit on kept output)")
 	// ErrRange: the offset is not in the kept bytes.
 	ErrRange = errors.New("offset is past the kept bytes")
 )

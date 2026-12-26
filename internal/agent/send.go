@@ -75,6 +75,7 @@ type attempt struct {
 	// Projection is the projection of the answered request (nil without a request ID).
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
+	unscaledInput int
 	// Base is what Window followed; set when the run keeps window starts or Window left groups out.
 	Base windowBase
 	// Prefix is the digest of the answered request when its echo is bound to it; StaleEcho the rows whose
@@ -508,6 +509,9 @@ func projectCandidate(
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
 	transcript = r.echoTokensFor(transcript, cand.Ref)
+	if !m.acceptsImages() {
+		transcript = withoutToolImages(transcript)
+	}
 	proj, prefixDec, err := projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if canonical.epochSeq == 0 || err == nil && canonical.keepsEpoch(proj.Window) || err != nil && !errors.Is(err, window.ErrOverflow) {
 		return proj, prefixDec, err
@@ -658,6 +662,13 @@ func projectRows(
 	marginFull := guard + effSlackFull
 	marginCompact := guard + effSlackCompact
 	if r != nil {
+		// Calibrate the *whole* prompt before subtracting the fixed prefix.
+		// Keep Context and all measured segment sizes in their original units;
+		// the effective margin in the decision ledger accounts for the discount.
+		cal := r.calibration[cand.Ref]
+		pool := cand.Context - outBudget
+		marginFull = pool - cal.Limit(pool-marginFull)
+		marginCompact = pool - cal.Limit(pool-marginCompact)
 		if limit, ok := r.transcriptCap[cand.Ref]; ok {
 			marginFull = max(marginFull, cand.Context-outBudget-fullFixed-limit)
 			marginCompact = max(marginCompact, cand.Context-outBudget-compactFixed-limit)
@@ -1044,7 +1055,7 @@ func (l *Loop) send(
 			// With image history a text model must produce an image-free window.
 			// Its failure to do so cannot rule out a smaller vision candidate
 			// with more usable input room (for example, a lower output reserve).
-			if !l.Models[cand.Ref].acceptsImages() && slices.ContainsFunc(r.transcript, func(e window.Entry) bool { return len(e.Msg.Images) > 0 }) &&
+			if !l.Models[cand.Ref].acceptsImages() && slices.ContainsFunc(r.transcript, func(e window.Entry) bool { return e.Msg.Role == "user" && len(e.Msg.Images) > 0 }) &&
 				slices.ContainsFunc(cands[idx+1:], func(c Candidate) bool { return l.Models[c.Ref].acceptsImages() }) {
 				class = imageMismatch
 			}
@@ -1094,6 +1105,9 @@ candidateLoop:
 	for i := 0; ; {
 		cand := cands[i]
 		m := l.Models[cand.Ref]
+		if err := r.loadCalibration(ctx, l.Store, sessionID, m); err != nil {
+			return attempt{}, storeExit(err)
+		}
 		repair, repairErr := r.deriveRepairContext(ctx, l.Store, sessionID)
 		if repairErr != nil {
 			return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: repairErr}
@@ -1506,6 +1520,9 @@ candidateLoop:
 		if err == nil {
 			// Meter every completed request, even one with no usable assistant message.
 			addUsage(usage, response.Usage)
+			if n := response.Usage.PromptTokens; n > 0 && built.Tokens > 0 {
+				r.calibration[cand.Ref] = window.Calibration{Estimated: int64(built.Tokens), Observed: n}
+			}
 			output := response.ObservedOutputTokensEstimate
 			if output == 0 {
 				output = window.Estimate(response.Message)
@@ -1560,6 +1577,7 @@ candidateLoop:
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+				unscaledInput: cand.Context - proj.Budget.Output - proj.GuardTokens - proj.EffectiveGateSlack,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
 		stream.reset()

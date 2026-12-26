@@ -375,6 +375,8 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		toolCtx = bindMCPGrant(toolCtx, spec)
 	}
 	result, toolErr := d.loop.Tools.Execute(toolCtx, name, args, nil)
+	// Nested calls have no model-facing row. Never expose attachments to hooks or cells.
+	result.Images = nil
 	// A tool cannot manufacture dispatcher-owned execution or provenance metadata.
 	result.ExecutionID, result.ExecutionOutcome, result.SourceSessions = "", "", nil
 	var sources []string

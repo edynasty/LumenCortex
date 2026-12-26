@@ -103,6 +103,7 @@ type runTranscript struct {
 	transcript        []window.Entry
 	trimmed           int
 	transcriptCap     map[config.ModelRef]int
+	calibration       map[config.ModelRef]window.Calibration
 	windowStarts      map[windowBase]int64
 	turn              map[int64]turnEntry
 	mutations         map[int64]MutationEvidence
@@ -224,6 +225,10 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 
 	rowsSinceTrim := 0
 	if err := store.Transcript(ctx, sessionID, r.ts.WindowStartSeq, func(seq int64, m protocol.Message) error {
+		// Tool images are a live MCP capability, never replayable attachments.
+		if m.Role == "tool" {
+			m.Images = nil
+		}
 		if _, found := slices.BinarySearch(withheld, seq); found {
 			m = window.Withhold(m)
 		}
@@ -855,11 +860,53 @@ func (r *run) echoTokensFor(transcript []window.Entry, target config.ModelRef) [
 	return out
 }
 
+// Keep at most 64 MiB of live encoded MCP pixels, newest receipts first.
+// Tile prices bound context, not RAM: tiny canvases can have large metadata.
+// Never release user attachments or modify the durable text summary.
+func (r *run) attachToolImages(images []protocol.Image) {
+	r.transcript[len(r.transcript)-1].Msg.Images = images
+	remaining := 64 << 20
+	for i := len(r.transcript) - 1; i >= 0; i-- {
+		m := &r.transcript[i].Msg
+		if m.Role != "tool" {
+			continue
+		}
+		for _, image := range m.Images {
+			remaining -= len(image.Data)
+		}
+		if remaining < 0 {
+			m.Images = nil
+		}
+	}
+}
+
+// A text-only fallback can still use the durable tool summary. Do not
+// mutate the run's copy: a later vision attempt may need the attachment.
+func withoutToolImages(transcript []window.Entry) []window.Entry {
+	var out []window.Entry
+	for i, e := range transcript {
+		if e.Msg.Role != "tool" || len(e.Msg.Images) == 0 {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(transcript)
+		}
+		out[i].Msg.Images = nil
+	}
+	if out != nil {
+		return out
+	}
+	return transcript
+}
+
 // groupPermanentTokens is the least g costs in any request: without echoes, and with its Task State updates
 // retired, as behind the current block.
 func groupPermanentTokens(g []window.Entry) int {
 	cost := 0
 	for _, e := range retireDeltas(g) {
+		if e.Msg.Role == "tool" {
+			e.Msg.Images = nil
+		}
 		cost += window.Estimate(e.Msg)
 	}
 	return cost

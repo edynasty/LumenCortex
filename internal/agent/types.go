@@ -385,11 +385,13 @@ type stepRecord struct {
 	Provider     string `json:"provider,omitempty"`
 	Model        string `json:"model,omitempty"`
 	// ModelRef is the catalog reference of the model that answered.
-	ModelRef  config.ModelRef  `json:"modelRef,omitempty"`
-	Decisions []Decision       `json:"decisions,omitempty"`
-	ToolCalls []toolCallRecord `json:"toolCalls,omitempty"`
-	Workflow  any              `json:"workflow,omitempty"`
-	WorkUnit  any              `json:"workUnit,omitempty"`
+	ModelRef config.ModelRef `json:"modelRef,omitempty"`
+	// Whole input of this answered main request, not a session total.
+	PromptTokens int64            `json:"promptTokens,omitempty"`
+	Decisions    []Decision       `json:"decisions,omitempty"`
+	ToolCalls    []toolCallRecord `json:"toolCalls,omitempty"`
+	Workflow     any              `json:"workflow,omitempty"`
+	WorkUnit     any              `json:"workUnit,omitempty"`
 	// TaskState is the Task State version the step ended on.
 	TaskState int64 `json:"taskStateVersion,omitempty"`
 	// Window summarizes the request that was answered (design §5).
