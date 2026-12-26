@@ -66,6 +66,21 @@ func (s *Set) liveMCPRegistry() *mcp.Registry {
 	return s.mcp
 }
 
+func (s *Set) liveMCPBindings() map[string]mcp.AgentTool {
+	if s.mcp == nil || s.liveMCPRegistry() != s.mcp {
+		return nil
+	}
+	bindings, err := s.mcp.AgentTools(s.workspace)
+	if err != nil {
+		return nil
+	}
+	live := make(map[string]mcp.AgentTool, len(bindings))
+	for _, b := range bindings {
+		live[b.Name] = b
+	}
+	return live
+}
+
 func mcpEffectiveToolPermission(binding mcp.AgentTool) string {
 	if binding.Permission != "" {
 		return binding.Permission
@@ -115,7 +130,7 @@ func (s *Set) registerMCPTools() {
 		if params == nil {
 			params = map[string]any{"type": "object"}
 		}
-		s.addMCP(binding.ServerID, protocol.ToolSpec{
+		s.addMCP(binding, protocol.ToolSpec{
 			Name:        binding.Name,
 			Description: description,
 			Permission:  permission,

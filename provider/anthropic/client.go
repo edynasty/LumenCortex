@@ -9,7 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"regexp"
+	"net/url"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -18,6 +18,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
+	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
 	"github.com/edynasty/LumenCortex/provider/internal/sse"
 )
 
@@ -74,6 +75,7 @@ type Client struct {
 	maxTokensDefault          int
 	reasoningFormat           string
 	cacheTTL                  string
+	cacheOff                  bool
 	requestTimeout            time.Duration
 	idleTimeout               time.Duration
 	postTerminalDrainTimeout  time.Duration
@@ -134,10 +136,6 @@ func New(cfg Config) (*Client, error) {
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return nil, errors.New("endpoint must use http or https")
 	}
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 0}
-	}
 	maxResponseBytes := cfg.MaxResponseBytes
 	if maxResponseBytes <= 0 {
 		maxResponseBytes = defaultMaxResponseBytes
@@ -163,13 +161,14 @@ func New(cfg Config) (*Client, error) {
 		endpoint:                  endpoint,
 		apiKey:                    cfg.APIKey,
 		model:                     cfg.Model,
-		httpClient:                httpClient,
+		httpClient:                sessioncache.NoRedirect(cfg.HTTPClient),
 		headers:                   headers,
 		stream:                    !cfg.DisableStreaming,
 		maxResponseBytes:          maxResponseBytes,
 		maxTokensDefault:          maxTokensDefault,
 		reasoningFormat:           strings.TrimSpace(cfg.ReasoningFormat),
 		cacheTTL:                  cacheTTL,
+		cacheOff:                  strings.EqualFold(strings.TrimSpace(cfg.PromptCache), "off"),
 		requestTimeout:            cfg.RequestTimeout,
 		idleTimeout:               cfg.IdleTimeout,
 		postTerminalDrainTimeout:  postTerminalDrainTimeout,
@@ -191,7 +190,7 @@ func errorSecrets(apiKey string, headers map[string]string) []string {
 	}
 	add(apiKey)
 	for name, value := range headers {
-		if !diag.IsSecretKey(name) {
+		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "X-Claude-Code-Session-Id") {
 			continue
 		}
 		add(value)
@@ -226,7 +225,15 @@ func (c *Client) Complete(ctx context.Context, req protocol.ProviderRequest) (pr
 	if err == nil {
 		return response, nil
 	}
-	return protocol.ProviderResponse{}, classify(ctx, err)
+	failure := classify(ctx, err)
+	if len(req.Echo) > 0 && ctx.Err() == nil {
+		// Reflected request bodies may include entire signed thinking blocks.
+		var timeout *TimeoutError
+		if !errors.As(err, &timeout) {
+			failure.Err = errors.New("Messages request failed; upstream detail withheld")
+		}
+	}
+	return protocol.ProviderResponse{}, failure
 }
 
 // capacityMarkers are the fragments of a 400 body that say the request exceeded the model's
@@ -235,23 +242,6 @@ var capacityMarkers = []string{
 	"prompt is too long",
 	"input length and `max_tokens` exceed context limit",
 	"context_length_exceeded", "maximum context length", "context length exceeded", "too many tokens",
-}
-
-var cacheUnsupportedMessage = regexp.MustCompile(`^(?:(?:tools\.[0-9]+|system\.[0-9]+|messages\.[0-9]+\.content\.[0-9]+)\.cache_control(?:\.ttl)?: (?:extra inputs are not permitted|unknown field|field not supported)|cache_control is not supported)$`)
-
-func cacheUnsupportedBody(body string) bool {
-	var envelope struct {
-		Type  string `json:"type"`
-		Error struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal([]byte(body), &envelope) != nil ||
-		envelope.Type != "error" || envelope.Error.Type != "invalid_request_error" {
-		return false
-	}
-	return cacheUnsupportedMessage.MatchString(strings.ToLower(strings.TrimSpace(envelope.Error.Message)))
 }
 
 func classify(ctx context.Context, err error) *protocol.ProviderError {
@@ -469,7 +459,8 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if err != nil {
 		return protocol.ProviderResponse{}, err
 	}
-	marked := !req.DisablePromptCache && c.cacheTTL != "" && markCache(&wireReq, c.cacheTTL)
+	cacheEnabled := !req.DisablePromptCache && !c.cacheOff
+	marked := cacheEnabled && markCache(&wireReq, c.cacheTTL)
 	body, err := json.Marshal(wireReq)
 	if err != nil {
 		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
@@ -518,7 +509,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 
 	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
+		return protocol.ProviderResponse{}, &badRequestError{err: errors.New("invalid provider endpoint"), preSend: true}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -534,21 +525,29 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	for key, value := range c.headers {
 		httpReq.Header.Set(key, value)
 	}
+	if cacheEnabled {
+		sessioncache.SetHeaders(httpReq.Header, req.CacheAffinity, "X-Claude-Code-Session-Id", "X-Session-ID")
+	}
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		if ctx.Err() != nil {
+			return protocol.ProviderResponse{}, ctx.Err()
+		}
+		// url.Error includes the full endpoint, potentially including a gateway key.
+		if ue, ok := err.(*url.Error); ok {
+			err = ue.Err
+		}
+		text := err.Error()
+		if safe := c.redact(text); safe != text {
+			err = errors.New(safe)
+		}
 		return protocol.ProviderResponse{}, timeoutOr(err)
 	}
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		httpErr := c.readHTTPError(resp)
-		var typed *HTTPError
-		if marked && errors.As(httpErr, &typed) &&
-			typed.StatusCode == http.StatusBadRequest && cacheUnsupportedBody(typed.Body) {
-			typed.cacheUnsupported = true
-		}
-		return protocol.ProviderResponse{}, timeoutOr(httpErr)
+		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, &wireReq, marked))
 	}
 	if err := c.validateContentType(resp); err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)
@@ -656,11 +655,20 @@ func (c *Client) readJSON(body io.Reader) (protocol.ProviderResponse, error) {
 	if int64(len(raw)) > c.maxResponseBytes {
 		return protocol.ProviderResponse{}, malformed(fmt.Errorf("provider response exceeded %d bytes", c.maxResponseBytes))
 	}
-	var decoded messagesResponse
+	var decoded struct {
+		messagesResponse
+		Error *wireError `json:"error"`
+	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return protocol.ProviderResponse{}, malformed(err)
 	}
-	out, err := responseToProtocol(decoded)
+	if decoded.Error != nil {
+		return protocol.ProviderResponse{}, &streamError{errType: c.redact(decoded.Error.Type), message: c.redact(decoded.Error.Message)}
+	}
+	if decoded.Content == nil {
+		return protocol.ProviderResponse{}, malformed(errors.New("provider response missing message content"))
+	}
+	out, err := responseToProtocol(decoded.messagesResponse)
 	if err != nil {
 		return protocol.ProviderResponse{}, malformed(err)
 	}
@@ -713,7 +721,10 @@ func (c *Client) readStream(
 			}
 			return protocol.ProviderResponse{}, wrapObservedOutput(malformed(decodeErr), builder.observedOutputBytes)
 		}
-		if event.Type == "" && strings.EqualFold(ev.Type, "error") {
+		if event.Type == "" {
+			event.Type = ev.Type
+		}
+		if strings.EqualFold(ev.Type, "error") || event.Error != nil {
 			event.Type = "error"
 		}
 		if event.Error != nil {
@@ -793,12 +804,15 @@ func (c *Client) drainAfterTerminal(
 // readHTTPError reads the API's {type:"error",error:{type,message}} body. No credential the client
 // sent reaches the error: every occurrence of one in the status or the body is redacted before the
 // error is built.
-func (c *Client) readHTTPError(resp *http.Response) error {
+func (c *Client) readHTTPError(resp *http.Response, req *messagesRequest, marked bool) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	// Classify before redaction: a short credential can also occur in an error code.
+	unsupported := marked && resp.StatusCode == http.StatusBadRequest && req.sentCacheField(rejectedCacheField(raw), c.cacheTTL)
 	return &HTTPError{
-		StatusCode: resp.StatusCode,
-		Status:     c.redact(resp.Status),
-		Body:       c.redact(strings.TrimSpace(string(raw))),
-		RetryAfter: retryafter.Parse(resp.Header, time.Now()),
+		cacheUnsupported: unsupported,
+		StatusCode:       resp.StatusCode,
+		Status:           c.redact(resp.Status),
+		Body:             c.redact(strings.TrimSpace(string(raw))),
+		RetryAfter:       retryafter.Parse(resp.Header, time.Now()),
 	}
 }

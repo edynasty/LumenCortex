@@ -50,7 +50,7 @@ type Client struct {
 	stdout *bufio.Reader
 	cancel context.CancelFunc
 
-	writeMu   sync.Mutex
+	writeGate chan struct{}
 	pendingMu sync.Mutex
 	pending   map[int64]chan response
 	nextID    atomic.Int64
@@ -61,7 +61,7 @@ type Client struct {
 	// Diagnostics call wakes on the update instead of polling.
 	diagUpdates chan struct{}
 
-	docMu     sync.Mutex
+	docGate   chan struct{}
 	documents map[string]documentState
 
 	pubMu        sync.Mutex
@@ -110,7 +110,7 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		cancel()
 		return nil, err
 	}
-	stderr := &boundedBuffer{max: 128 << 10}
+	stderr := &stderrSignal{}
 	cmd.Stderr = stderr
 	// A server that leaves a grandchild holding its pipes must not make Close wait forever.
 	cmd.WaitDelay = 2 * time.Second
@@ -125,6 +125,8 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		stdin:        stdin,
 		stdout:       bufio.NewReaderSize(stdoutPipe, 64<<10),
 		cancel:       cancel,
+		writeGate:    make(chan struct{}, 1),
+		docGate:      make(chan struct{}, 1),
 		pending:      make(map[int64]chan response),
 		diagnostics:  make(map[string][]Diagnostic),
 		diagUpdates:  make(chan struct{}),
@@ -151,7 +153,7 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		}
 		return nil, fmt.Errorf("lsp initialize: %w", err)
 	}
-	if err := c.Notify("initialized", map[string]any{}); err != nil {
+	if err := c.notify(initCtx, "initialized", map[string]any{}, false); err != nil {
 		if cleanupErr := c.Close(); cleanupErr != nil {
 			err = errors.Join(err, &startupCleanupError{cleanupErr})
 		}
@@ -189,6 +191,9 @@ func (c *Client) Request(ctx context.Context, method string, params any, result 
 }
 
 func (c *Client) request(ctx context.Context, method string, params any, result any, allowClosing bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.closed.Load() || (c.closing.Load() && !allowClosing) {
 		return ErrClosed
 	}
@@ -203,7 +208,7 @@ func (c *Client) request(ctx context.Context, method string, params any, result 
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
 
-	if err := c.writeMessage(map[string]any{
+	if err := c.writeMessage(ctx, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"method":  method,
@@ -226,7 +231,9 @@ func (c *Client) request(ctx context.Context, method string, params any, result 
 		return nil
 	case <-ctx.Done():
 		if c.removePending(id) {
-			_ = c.Notify("$/cancelRequest", map[string]any{"id": id})
+			control, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = c.notify(control, "$/cancelRequest", map[string]any{"id": id}, false)
 		}
 		return ctx.Err()
 	case <-c.done:
@@ -236,21 +243,23 @@ func (c *Client) request(ctx context.Context, method string, params any, result 
 }
 
 func (c *Client) Notify(method string, params any) error {
-	return c.notify(method, params, false)
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultRequestTimeout)
+	defer cancel()
+	return c.notify(ctx, method, params, false)
 }
 
-func (c *Client) notify(method string, params any, allowClosing bool) error {
+func (c *Client) notify(ctx context.Context, method string, params any, allowClosing bool) error {
 	if c.closed.Load() || (c.closing.Load() && !allowClosing) {
 		return ErrClosed
 	}
-	return c.writeMessage(map[string]any{
+	return c.writeMessage(ctx, map[string]any{
 		"jsonrpc": "2.0",
 		"method":  method,
 		"params":  params,
 	}, allowClosing)
 }
 
-func (c *Client) writeMessage(value any, allowClosing bool) error {
+func (c *Client) writeMessage(ctx context.Context, value any, allowClosing bool) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -258,19 +267,37 @@ func (c *Client) writeMessage(value any, allowClosing bool) error {
 	if len(raw) > MaxMessageBytes {
 		return ErrMessageTooLarge
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	select {
+	case c.writeGate <- struct{}{}:
+		defer func() { <-c.writeGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.closed.Load() || (c.closing.Load() && !allowClosing) {
 		return ErrClosed
 	}
-	if _, err := fmt.Fprintf(c.stdin, "Content-Length: %d\r\n\r\n", len(raw)); err != nil {
-		return err
+	// Never append another request after an interrupted Content-Length frame.
+	// A caller still queued above must not interrupt another caller's frame.
+	stop := context.AfterFunc(ctx, func() {
+		c.cancel()
+		_ = c.stdin.Close()
+	})
+	if _, err = fmt.Fprintf(c.stdin, "Content-Length: %d\r\n\r\n", len(raw)); err == nil {
+		_, err = c.stdin.Write(raw)
 	}
-	_, err = c.stdin.Write(raw)
+	if !stop() {
+		c.closed.Store(true)
+		return ctx.Err()
+	}
 	return err
 }
 
-func (c *Client) readLoop(stderr *boundedBuffer) {
+func (c *Client) readLoop(stderr *stderrSignal) {
 	var endErr error
 	for {
 		raw, err := readFrame(c.stdout)
@@ -316,8 +343,8 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 			ch <- response{result: msg.Result}
 		}
 	}
-	if text := strings.TrimSpace(stderr.String()); text != "" && c.LastError() == "" {
-		c.setLastError(text)
+	if stderr.hasOutput() && c.LastError() == "" {
+		c.setLastError("language server exited with stderr output (contents withheld)")
 	}
 	// Done closes before the pending requests fail, so a caller that sees a request fail with the
 	// end of the output can already tell the server is gone (Manager.call maps that to ErrUnavailable).
@@ -394,7 +421,9 @@ func (c *Client) handleServerRequest(msg envelope) {
 	} else {
 		payload["result"] = result
 	}
-	_ = c.writeMessage(payload, true)
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultRequestTimeout)
+	defer cancel()
+	_ = c.writeMessage(ctx, payload, true)
 }
 
 func (c *Client) Status() Status {
@@ -426,7 +455,7 @@ func (c *Client) Status() Status {
 }
 
 func (c *Client) Diagnostics(ctx context.Context, path string) ([]Diagnostic, error) {
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +505,7 @@ func (c *Client) close(ctx context.Context) error {
 			})
 			var ignored json.RawMessage
 			_ = c.request(grace, "shutdown", nil, &ignored, true)
-			_ = c.notify("exit", nil, true)
+			_ = c.notify(grace, "exit", nil, true)
 			stop()
 			cancel()
 			c.closed.Store(true)
@@ -564,7 +593,7 @@ func readFrame(reader *bufio.Reader) ([]byte, error) {
 		if strings.EqualFold(strings.TrimSpace(key), "Content-Length") {
 			n, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil {
-				return nil, err
+				return nil, errors.New("lsp frame has invalid Content-Length")
 			}
 			contentLength = n
 		}
@@ -585,28 +614,22 @@ func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
 }
 
-type boundedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	max int
+// A crash is reported through status, runtime events and retry errors. Drain
+// stderr without retaining arbitrary environment values or source fragments.
+type stderrSignal struct {
+	mu   sync.Mutex
+	seen bool
 }
 
-func (b *boundedBuffer) Write(p []byte) (int, error) {
+func (b *stderrSignal) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	original := len(p)
-	remaining := b.max - b.buf.Len()
-	if remaining > 0 {
-		if len(p) > remaining {
-			p = p[:remaining]
-		}
-		_, _ = b.buf.Write(p)
-	}
-	return original, nil
+	b.seen = b.seen || len(bytes.TrimSpace(p)) != 0
+	return len(p), nil
 }
 
-func (b *boundedBuffer) String() string {
+func (b *stderrSignal) hasOutput() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.String()
+	return b.seen
 }

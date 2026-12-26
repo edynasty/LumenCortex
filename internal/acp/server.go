@@ -38,7 +38,7 @@ func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx
 	if w.engine == nil {
 		cfg, err := config.Load(w.cwd)
 		if err != nil {
-			return nil, failed("Cannot load workspace configuration")
+			return nil, configurationError
 		}
 		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: w.cwd, ProviderFactory: factory, DeferScheduler: true, Debug: lcx.ConfiguredDebug(cfg.Effective())})
 		if err != nil {
@@ -231,11 +231,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 				return failed("Cannot release debugger")
 			}
 		}
-		options := b.selection.describe()["configOptions"]
-		if key == "mode" {
-			s.update(b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": value})
-		}
-		s.update(b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
+		options := s.notifySelection(ctx, b, key)
 		result := map[string]any{}
 		if f.Method == "session/set_config_option" {
 			result["configOptions"] = options
@@ -243,6 +239,20 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		s.reply(f.ID, result, nil)
 		return nil
 	}
+}
+
+// Both slash commands and ACP pickers must replace the client's entire set of
+// options and refresh its context gauge before acknowledging a route change.
+func (s *server) notifySelection(ctx context.Context, b *binding, key string) any {
+	options := b.selection.describe()["configOptions"]
+	if key == "mode" {
+		s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": b.selection.mode})
+	}
+	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
+	if key == "source" || key == "model" {
+		s.updateWindow(ctx, b)
+	}
+	return options
 }
 
 func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
@@ -257,7 +267,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 	b := &binding{id: p.ID, ws: w, servers: servers}
 	cfg, err := config.Load(w.cwd)
 	if err != nil {
-		return failed("Cannot load LumenCortex configuration for cwd")
+		return configurationError
 	}
 	effective := pickerCatalog(cfg)
 	for _, warning := range effective.Warnings {

@@ -3,6 +3,7 @@ package anthropic
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/edynasty/LumenCortex/config"
 )
@@ -33,6 +34,11 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Hosts may construct ResolvedModel directly instead of going through Resolve.
+	// Keep the catalog default here, not in the low-level New constructor.
+	if strings.TrimSpace(m.PromptCache) == "" {
+		m.PromptCache = "5m"
+	}
 	client, err := New(Config{
 		Endpoint:         m.Endpoint,
 		BaseURL:          m.BaseURL,
@@ -48,7 +54,7 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 		IdleTimeout:      m.IdleTimeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("model %s (provider %s): %w", m.Ref, m.ProviderID, err)
+		return nil, fmt.Errorf("%w: model %s (provider %s): %w", config.ErrInvalidConfig, m.Ref, m.ProviderID, err)
 	}
 	if m.OutputSet {
 		client.outputLimit = m.Output

@@ -126,7 +126,7 @@ func (p *projection) project(row lcx.Message, until *toolEvent) bool {
 	case "user":
 		clear(p.calls)
 		if p.history && m.Content != "" {
-			p.emit(map[string]any{"sessionUpdate": "user_message_chunk", "content": textBlock(m.Content)})
+			p.emit(map[string]any{"sessionUpdate": "user_message_chunk", "content": textBlock(diag.MaskSecrets(m.Content))})
 		}
 		if p.history {
 			for _, image := range m.Images {
@@ -135,6 +135,9 @@ func (p *projection) project(row lcx.Message, until *toolEvent) bool {
 		}
 	case "assistant":
 		clear(p.calls)
+		if p.history {
+			m.Content = diag.MaskSecrets(m.Content)
+		}
 		p.assistant(row.Seq, m.Content)
 		if len(m.ToolCalls) != 0 && p.calls == nil {
 			p.calls = make(map[string]*pendingCall, len(m.ToolCalls))

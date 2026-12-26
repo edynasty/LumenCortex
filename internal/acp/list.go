@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -24,14 +25,40 @@ func visibleSessions(ctx context.Context, e *lcx.Engine, ids []string) ([]lcx.Se
 	return rows, err
 }
 
+// A title is also shown outside the conversation. Mask before clipping: a
+// credential at the truncation boundary might otherwise no longer match.
+var privateTitleField = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[a-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|credential|authorization|cookie)|reasoning(?:_content)?|thinking|scratchpad|chain[_-]?of[_-]?thought)["']?\s*[:=]|<(?:think|thinking|reasoning|scratchpad)>|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+
 func title(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if privateTitleField.MatchString(line) {
+		return diag.Redacted
+	}
+	line = diag.MaskSecrets(line)
 	for i := range line {
 		if i >= 160 {
 			return strings.TrimSpace(line[:i]) + "…"
 		}
 	}
 	return strings.TrimSpace(line)
+}
+
+func sessionSummary(info lcx.SessionInfo) (string, string) {
+	var meta struct{ UI struct{ Title string } }
+	name := info.Goal
+	if json.Unmarshal(info.Metadata, &meta) == nil && strings.TrimSpace(meta.UI.Title) != "" {
+		name = meta.UI.Title
+	}
+	return title(name), info.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func (s *server) notifySessionInfo(ctx context.Context, e *lcx.Engine, id string) {
+	rows, err := visibleSessions(ctx, e, []string{id})
+	if err != nil || len(rows) == 0 {
+		return // A revoked or unconfirmed row must not be disclosed.
+	}
+	name, updated := sessionSummary(rows[0])
+	s.updateContext(ctx, id, map[string]any{"sessionUpdate": "session_info_update", "title": name, "updatedAt": updated})
 }
 
 type cursor struct{ Cwd, Updated, ID string }
@@ -106,7 +133,8 @@ list:
 				}
 				info := visible[0]
 				visible = visible[1:]
-				items = append(items, map[string]string{"cwd": path, "sessionId": info.ID, "title": title(diag.MaskSecrets(info.Goal)), "updatedAt": info.UpdatedAt.UTC().Format(time.RFC3339Nano)})
+				name, updated := sessionSummary(info)
+				items = append(items, map[string]string{"cwd": path, "sessionId": info.ID, "title": name, "updatedAt": updated})
 				lastVisible = after
 			}
 			if len(page) < count {

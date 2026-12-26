@@ -120,6 +120,9 @@ type run struct {
 	spend *Spend
 	// cacheUnsupported is this run's per-model opt-out after a marked request is rejected.
 	cacheUnsupported map[config.ModelRef]bool
+	// Some gateways accept standard keys but reject extended retention.
+	retentionUnsupported map[config.ModelRef]bool
+	affinity             string
 	// reviewed: the single independent review of this run already ran.
 	reviewed bool
 	// attempts are this run's repair attempts. The durable record keeps them as history, but the
@@ -264,6 +267,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
 	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend}
+	// Bind independently of step, model and process. Session identifiers may
+	// contain arbitrary host text: never put the identifier itself on the wire.
+	r.affinity = strings.TrimPrefix(digestOf([]byte("lcx.session:"+sessionID)), "sha256:")[:32]
 	if err := l.openContextEpoch(ctx, sessionID, state.Goal, r, opts); err != nil {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}

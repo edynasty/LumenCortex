@@ -92,7 +92,10 @@ func TestProviderImageWire(t *testing.T) {
 				fmt.Fprint(w, tc.response)
 			}))
 			defer server.Close()
-			model := config.ResolvedModel{Package: tc.pkg, ModelID: "m", BaseURL: server.URL, PromptCache: "1h", ReasoningEcho: config.ReasoningEchoContent}
+			model := config.ResolvedModel{Package: tc.pkg, ModelID: "m", BaseURL: server.URL, ReasoningEcho: config.ReasoningEchoContent}
+			if tc.pkg == config.PackageAnthropicMessages {
+				model.PromptCache = "1h"
+			}
 			p, err := provider.FromModel(model, provider.Options{DisableStreaming: true})
 			if err != nil {
 				t.Fatal(err)

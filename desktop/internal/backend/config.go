@@ -70,8 +70,8 @@ type ProviderCatalogDocument struct {
 }
 
 // ProviderCatalog is the editable subset of a configuration file. Fields outside it (failover,
-// agents, effort, checks, trustedWorkspaces, headers, timeouts, toolCalling, modalities, and a
-// model's reasoning.echo) are never part of the DTO and survive every save. Providers is always
+// agents, effort, checks, trustedWorkspaces, headers, timeouts, provider and model promptCache,
+// toolCalling, modalities and reasoning.echo) survive every save. Providers is always
 // sent, as {} for a file without providers: the panel indexes it directly.
 type ProviderCatalog struct {
 	Schema    string                        `json:"$schema,omitempty"`
@@ -227,11 +227,11 @@ func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocu
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	if err := checkReasoning(next); err != nil {
-		return ProviderCatalogDocument{}, err
-	}
 	other, err := otherScopeFile(view, kind)
 	if err != nil {
+		return ProviderCatalogDocument{}, err
+	}
+	if err := checkReasoning(next, other, kind); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
 	if err := checkReferences(next, other); err != nil {
@@ -329,8 +329,7 @@ func applyCatalog(existing config.File, dto ProviderCatalog) (config.File, error
 }
 
 // providerPackageForSave keeps the file's package when the DTO sends none, and normalizes a sent
-// one through Core: the legacy ids collapse to openai-compatible, and any other value is refused
-// with a clear error, because the dispatcher supports only those two protocols.
+// one through Core: legacy ids collapse to openai-compatible and unknown protocols are refused.
 func providerPackageForSave(existing, dto string) (string, error) {
 	dto = strings.TrimSpace(dto)
 	if dto == "" {
@@ -416,8 +415,19 @@ func ReasoningEfforts(pkg string) ReasoningEffortChoices {
 // checkReasoning refuses a save Core's loader would refuse (a format the provider's package does
 // not implement, or a level the format does not accept), so the panel reports the problem instead
 // of leaving a file Core can no longer read. It is Core's own check.
-func checkReasoning(file config.File) error {
-	return config.ValidateProviderReasoning(file.Providers)
+func checkReasoning(file, other config.File, kind string) error {
+	providers := file.Providers
+	if kind == "workspace" && len(other.Providers) > 0 {
+		// Validate workspace models under the inherited protocol without pinning it in the file.
+		providers = make(map[string]config.Provider, len(file.Providers))
+		for id, p := range file.Providers {
+			if p.Package == "" {
+				p.Package = other.Providers[id].Package
+			}
+			providers[id] = p
+		}
+	}
+	return config.ValidateProviderReasoning(providers)
 }
 
 // checkReferences refuses a save that would leave a model reference, in either file, pointing at a

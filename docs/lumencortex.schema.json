@@ -494,6 +494,11 @@
       "description": "Effort request: a concrete level, or \"auto\" to classify each user turn before the first request.",
       "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]
     },
+    "promptCache": {
+      "description": "Prompt cache policy after trusted workspace merge. Empty or absent inherits. off disables automatic cache fields and session affinity. anthropic-messages defaults to 5m (ephemeral) and also accepts 1h. openai-compatible and openai-responses accept 5m (in-memory) and 24h (extended), not 1h. Both OpenAI protocols default to session affinity, with a prompt_cache_key by default only on Responses.",
+      "type": "string",
+      "enum": ["", "off", "5m", "1h", "24h"]
+    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
@@ -503,8 +508,8 @@
           "type": "string"
         },
         "package": {
-          "description": "Wire protocol. openai-compatible (absent, empty and the legacy ids included) selects the chat-completions client; anthropic-messages selects the Anthropic Messages client.",
-          "enum": ["", "openai-compatible", "anthropic-messages", "@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"]
+          "description": "Wire protocol. openai-compatible (absent, empty and the legacy ids included) selects Chat Completions; openai-responses selects OpenAI Responses; anthropic-messages selects Anthropic Messages.",
+          "enum": ["", "openai-compatible", "openai-responses", "anthropic-messages", "@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"]
         },
         "settings": {
           "description": "Connection settings for the provider client.",
@@ -512,12 +517,12 @@
           "additionalProperties": false,
           "properties": {
             "baseURL": {
-              "description": "API base URL; core appends the package's path when endpoint is absent (/chat/completions for openai-compatible, /v1/messages for anthropic-messages). Either baseURL or endpoint is required to run a model: there is no default URL, and a model whose provider has neither is refused before any request.",
+              "description": "API base URL; core appends the package's path when endpoint is absent (/chat/completions for openai-compatible, /v1/responses for openai-responses, /v1/messages for anthropic-messages). Responses reuses a trailing /v1. Either baseURL or endpoint is required to run a model: there is no default URL, and a model whose provider has neither is refused before any request.",
               "type": "string",
               "pattern": "^https?://"
             },
             "endpoint": {
-              "description": "Full chat completions URL; when set it wins over baseURL.",
+              "description": "Full request URL for this protocol; when set it wins over baseURL.",
               "type": "string",
               "pattern": "^https?://"
             },
@@ -531,6 +536,10 @@
               "type": "object",
               "maxProperties": 16,
               "additionalProperties": { "type": "string" }
+            },
+            "promptCache": {
+              "description": "Default cache policy for this provider's models. Empty or absent uses the protocol default.",
+              "$ref": "#/$defs/promptCache"
             },
             "timeoutSeconds": {
               "description": "Whole-request cap in seconds. Absent → no cap; the idle timeout and run cancellation bound the request.",
@@ -613,12 +622,12 @@
           }
         },
         "reasoning": {
-          "description": "How effort is sent and how reasoning output is handled. Absent → the provider package's default format: none for openai-compatible (no reasoning parameter is sent) and the budget encoding for anthropic-messages.",
+          "description": "How effort is sent and how reasoning output is handled. Default format: none for openai-compatible, reasoning-object for openai-responses, budget encoding for anthropic-messages. Responses sends no reasoning parameter without an effort request.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "format": {
-              "description": "Request encoding of effort. The value must be one the provider package implements: none (never sent), reasoning-object ({reasoning:{effort}}), reasoning-effort (reasoning_effort field) and deepseek (DeepSeek thinking parameters) for openai-compatible; adaptive (thinking type adaptive with output_config.effort, for models that refuse the budget encoding) for anthropic-messages. Empty or absent selects the package default. A value the package does not implement is a configuration error; config.ReasoningFormats lists them per package.",
+              "description": "Request encoding of effort. openai-compatible accepts none (never sent), reasoning-object ({reasoning:{effort}}), reasoning-effort (reasoning_effort field) and deepseek (DeepSeek thinking parameters). openai-responses accepts reasoning-object and reasoning-effort, both encoded as {reasoning:{effort}}. anthropic-messages accepts adaptive (thinking type adaptive with output_config.effort). Empty or absent selects the package default. A value the package does not implement is a configuration error; config.ReasoningFormats lists them per package.",
               "enum": ["", "none", "reasoning-object", "reasoning-effort", "deepseek", "adaptive"]
             },
             "efforts": {
@@ -634,9 +643,8 @@
           }
         },
         "promptCache": {
-          "description": "Explicit Anthropic prompt-cache capability opt-in for this declared model or endpoint. Absent or off sends no cache markers. 5m uses Anthropic's default ephemeral TTL; 1h requests the premium one-hour TTL. No endpoint hostname is inferred.",
-          "type": "string",
-          "enum": ["off", "5m", "1h"]
+          "description": "Model override of provider settings.promptCache. Empty or absent inherits; off explicitly disables it.",
+          "$ref": "#/$defs/promptCache"
         },
         "toolCalling": {
           "description": "Whether the model accepts tool specs. Agent runs always send tools, so models with false are never chosen as session, subagent or failover model. Default true.",

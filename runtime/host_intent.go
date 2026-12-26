@@ -45,7 +45,7 @@ func (l *HostIntentLimits) constrainModel(plan *modelPlan, opts *AgentOptions) e
 				continue
 			}
 			switch route.Package {
-			case "", config.PackageOpenAICompatible, config.PackageAnthropicMessages:
+			case "", config.PackageOpenAICompatible, config.PackageOpenAIResponses, config.PackageAnthropicMessages:
 			default:
 				return ErrHostIntentUnsupported
 			}

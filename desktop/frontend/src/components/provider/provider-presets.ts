@@ -17,6 +17,13 @@ export const providerPresets: ProviderPreset[] = [
     package: "openai-compatible",
   },
   {
+    id: "openai-responses",
+    name: "OpenAI Responses",
+    baseURL: "https://api.openai.com/v1",
+    envVar: "OPENAI_API_KEY",
+    package: "openai-responses",
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     baseURL: "https://api.deepseek.com/v1",

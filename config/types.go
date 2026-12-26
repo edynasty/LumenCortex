@@ -68,8 +68,11 @@ const EffortAuto Effort = "auto"
 // IsLevel reports whether e is one of the concrete effort levels. "" and "auto" are not.
 func (e Effort) IsLevel() bool { return slices.Contains(effortLevels, e) }
 
-// PackageOpenAICompatible is the wire protocol every accepted Provider.Package value selects.
+// PackageOpenAICompatible selects Chat Completions and is the default for legacy configurations.
 const PackageOpenAICompatible = "openai-compatible"
+
+// PackageOpenAIResponses selects the OpenAI Responses wire protocol.
+const PackageOpenAIResponses = "openai-responses"
 
 // PackageAnthropicMessages selects the Anthropic Messages wire protocol.
 const PackageAnthropicMessages = "anthropic-messages"
@@ -82,18 +85,17 @@ var legacyPackages = map[string]bool{
 }
 
 // NormalizePackage maps a Provider.Package value to the wire protocol it selects: "" and the
-// legacy ids become openai-compatible, anthropic-messages stays itself. Any other value is
-// ErrInvalidConfig naming the accepted values.
+// legacy ids become openai-compatible. Unknown values return ErrInvalidConfig.
 func NormalizePackage(pkg string) (string, error) {
 	switch {
 	case pkg == "" || pkg == PackageOpenAICompatible:
 		return PackageOpenAICompatible, nil
 	case legacyPackages[pkg]:
 		return PackageOpenAICompatible, nil
-	case pkg == PackageAnthropicMessages:
-		return PackageAnthropicMessages, nil
+	case pkg == PackageOpenAIResponses || pkg == PackageAnthropicMessages:
+		return pkg, nil
 	default:
-		return "", fmt.Errorf("%w: package %q is not one of %s, %s", ErrInvalidConfig, pkg, PackageOpenAICompatible, PackageAnthropicMessages)
+		return "", fmt.Errorf("%w: package %q is not one of %s, %s, %s", ErrInvalidConfig, pkg, PackageOpenAICompatible, PackageOpenAIResponses, PackageAnthropicMessages)
 	}
 }
 
@@ -535,6 +537,7 @@ type ProviderSettings struct {
 	Endpoint           string            `json:"endpoint,omitempty"`
 	APIKey             string            `json:"apiKey,omitempty"` // {env:NAME} or {secret:NAME}, never a literal key
 	Headers            map[string]string `json:"headers,omitempty"`
+	PromptCache        string            `json:"promptCache,omitempty"`
 	TimeoutSeconds     int               `json:"timeoutSeconds,omitempty"`
 	IdleTimeoutSeconds int               `json:"idleTimeoutSeconds,omitempty"`
 }

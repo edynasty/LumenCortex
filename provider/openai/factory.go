@@ -31,6 +31,8 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 		BaseURL:          m.BaseURL,
 		APIKey:           key,
 		Model:            m.ModelID,
+		Responses:        m.Package == config.PackageOpenAIResponses,
+		PromptCache:      m.PromptCache,
 		Headers:          m.Headers,
 		HTTPClient:       o.HTTPClient,
 		ReasoningFormat:  m.ReasoningFormat,
@@ -40,7 +42,7 @@ func FromModel(m config.ResolvedModel, o Options) (*Client, error) {
 		IdleTimeout:      m.IdleTimeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("model %s (provider %s): %w", m.Ref, m.ProviderID, err)
+		return nil, fmt.Errorf("%w: model %s (provider %s): %w", config.ErrInvalidConfig, m.Ref, m.ProviderID, err)
 	}
 	return client, nil
 }

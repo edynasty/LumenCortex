@@ -1,18 +1,19 @@
 # Go providers
 
-The Go preview runtime includes two wire adapters and a package dispatcher that selects one per
+The Go runtime supports three wire protocols and a dispatcher that selects one per
 catalog provider:
 
 ```text
 github.com/edynasty/LumenCortex/provider          # dispatcher: FromModel, Options
-github.com/edynasty/LumenCortex/provider/openai    # OpenAI-compatible chat completions
+github.com/edynasty/LumenCortex/provider/openai    # Chat Completions and native Responses
 github.com/edynasty/LumenCortex/provider/anthropic # Anthropic Messages
 ```
 
 `provider.FromModel(m, provider.Options{})` is the Engine's default `ProviderFactory`: it reads the
 provider's `package` from `lumencortex.json` and builds the matching adapter. `openai-compatible`
 (absent, empty and the legacy ids included) selects the chat-completions client for OpenAI-compatible
-gateways, local vLLM servers and compatible providers; `anthropic-messages` selects the Anthropic
+gateways, local vLLM servers and compatible providers; `openai-responses` selects the native
+Responses client; `anthropic-messages` selects the Anthropic
 Messages client. Any other package value is refused by `config` (schema and `NormalizePackage`)
 and by the dispatcher.
 
@@ -58,12 +59,38 @@ pure total-only reports stay single-counted at maximum configured rate. Missing 
 affected request estimated and its cost unknown for hard-limit admission; an explicit zero rate is a
 known free rate.
 
-`model.promptCache` is an explicit capability opt-in on a declared Anthropic model or endpoint:
-absent or `off` sends no cache markers, `5m` uses the default ephemeral TTL, and `1h` requests
-Anthropic's premium one-hour TTL. Core does not infer support from a hostname; enable it only when
-the declared model/endpoint supports Anthropic prompt caching. A workspace value of `off` clears
-an inherited cache policy. With an active hard cost limit, requests opt out when either cache rate
-is missing; independent review requests always opt out.
+## Prompt caching and session affinity
+
+Set `providers.<id>.settings.promptCache` once or override it with `models.<key>.promptCache`. Empty inherits. Only trusted workspaces can override provider settings. `off` disables automatic headers and cache fields, not explicit headers or a provider's own transparent cache. Session keys are opaque, stable across steps and reloads, and distinct across sessions. Never put credentials in a session identifier.
+
+| Package | Default on main requests | Other policies |
+|---|---|---|
+| `anthropic-messages` | `X-Claude-Code-Session-Id` and `X-Session-ID`; `5m` ephemeral markers on the last tool, last system block and last blocks of the two most recent user messages (including tool results) | `1h` adds the premium TTL; `off` |
+| `openai-compatible` | `X-Session-ID` and `session_id`; no new JSON fields | `5m` opts into `prompt_cache_key`; `24h` also requests `prompt_cache_retention: "24h"`; `off` |
+| `openai-responses` | Same headers and `prompt_cache_key` | `5m` means standard in-memory retention, `24h` requests extended retention; `off` |
+
+Configured headers win regardless of case. The upstream decides eligibility, actual retention and hit rate. A hard USD budget without **both** cache tariffs disables automatic caching. Independent verification requests opt out. A specific HTTP 400 rejection of a sent cache parameter allows a newly admitted request in the same step. Rejecting just the extended OpenAI retention preserves the standard key. Rejecting the key or Anthropic markers disables automatic caching on that route for the run. Unrelated failures do not trigger this adaptation. Requests do not follow redirects; configure the final destination.
+
+## OpenAI Responses
+
+```json
+{
+  "model": "native/coder",
+  "providers": {
+    "native": {
+      "package": "openai-responses",
+      "settings": {"baseURL": "https://api.openai.com/v1", "apiKey": "{env:OPENAI_API_KEY}"},
+      "models": {
+        "coder": {"modelID": "gpt-5", "reasoning": {"efforts": ["low", "medium", "high"]}}
+      }
+    }
+  }
+}
+```
+
+Choose a model ID, context, output limit, input modalities and effort list supported by your endpoint. `baseURL` may end in `/v1` or its parent; Core appends `/responses` or `/v1/responses`, and uses the corresponding `/models` path for discovery. An explicit `endpoint` wins. `store` is always false. System rows become ordered developer input. Images use `input_image`; function calls and results use `call_id`. An absent effort sends no `reasoning` option. Both `reasoning-object` (default) and `reasoning-effort` encode `reasoning.effort`. Declare only supported levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
+
+SSE text and reasoning deltas are distinct. A completed response supplies inclusive `input_tokens` (including `input_tokens_details.cached_tokens`), `output_tokens` (including `output_tokens_details.reasoning_tokens`) and `total_tokens`. A cut at `max_output_tokens` cannot authorize a partial tool batch. In a stateless tool turn only the originating model receives its reasoning items back. Summaries and encrypted items never enter SQLite, logs or resumed history.
 
 `ProviderRequest.OnDelta` optionally receives synchronous SSE text and thought fragments. A live OpenAI-compatible request treats leading thinking tags as private, including on final answers. Anthropic signatures and redacted blocks are not display text. The loop signals discarded attempts and commits separately; only the committed public response is authoritative. The callback and fragments are never serialized.
 
@@ -349,6 +376,7 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
 - Reasoning formats are per package: `reasoning.format` must be a value the provider's `package`
   implements, and `config.ReasoningFormats(pkg)` returns them, the package default `""` first.
   `openai-compatible` accepts `""`, `none`, `reasoning-object`, `reasoning-effort` and `deepseek`;
+  `openai-responses` accepts `""`, `reasoning-object` and `reasoning-effort`;
   `anthropic-messages` accepts `""` (the budget encoding: effort becomes `thinking.budget_tokens`)
   and `adaptive` (effort becomes `output_config.effort` with `thinking.type: adaptive`). A model
   that declares no format resolves to its package's default: `none` for `openai-compatible`, the

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -210,6 +211,107 @@ func TestMCPToolResultIsBounded(t *testing.T) {
 	_, err := client.CallTool(context.Background(), "huge", map[string]any{})
 	if !errors.Is(err, ErrToolResultTooLarge) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestStdioConfiguredLiteralCredentialWithheld(t *testing.T) {
+	const marker = "stdio-literal-test-marker"
+	client, err := Start(t.Context(), Config{
+		ID: "local", Command: os.Args[0], Args: []string{"-test.run=^TestHelperMCPServer$"}, Workspace: t.TempDir(),
+		Env: map[string]string{"LCX_MCP_HELPER": "1", "LCX_MCP_TEST_CLIENT_TOKEN": marker, "MODE": "echo"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for _, method := range []string{"environment", "environment_error"} {
+		result, err := client.CallTool(t.Context(), method, nil)
+		if err == nil || !strings.Contains(err.Error(), "withheld") || len(result.Content) != 0 || strings.Contains(err.Error(), marker) {
+			t.Fatal("configured credential escaped via stdio reply")
+		}
+	}
+}
+
+func TestStdioPeerExitRetiresIdleCatalogAndAllowsRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	cfg := helperConfig("local", "local")
+	cfg.Args = []string{"-test.run=^TestHelperMCPServer$"}
+	cfg.Env = map[string]string{"LCX_MCP_HELPER": "1"}
+	_, registry, err := WithClientServers(ctx, root, "run", []Config{cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if _, err := registry.Start(ctx, cfg.ID, root); err != nil {
+		t.Fatal(err)
+	}
+	srv := registry.tracked(root, cfg.ID)
+	srv.mu.Lock()
+	client := srv.current.(*Client)
+	srv.mu.Unlock()
+	// EOF ends the helper without a call that could detect the dead transport.
+	if err := client.stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		tools, err := registry.AgentTools(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tools) == 0 || tools[0].ToolSource != ToolSourceLive {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("exited stdio server retained a live catalog")
+		case <-tick.C:
+		}
+	}
+	result, err := registry.CallTool(ctx, root, cfg.ID, "echo", map[string]any{"text": "restarted"})
+	if err != nil || len(result.Content) != 1 || result.Content[0].Text != "restarted" {
+		t.Fatal("first call after exit did not use a fresh process")
+	}
+}
+
+func TestStdioCancellationWhileWritingAndQueued(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	client := &Client{stdin: writer, cancel: stop, writeGate: make(chan struct{}, 1), pending: make(map[int64]chan response), done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() { first <- client.Request(ctx, "tools/list", nil, nil) }()
+	// Read a single byte: the first frame is now blocked partway through Write.
+	if _, err := reader.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	queued, expire := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer expire()
+	second := make(chan error, 1)
+	go func() { second <- client.Request(queued, "tools/call", nil, nil) }()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.DeadlineExceeded) || life.Err() != nil || client.Status().PendingRequests != 1 {
+			t.Fatal("queued timeout interrupted the active request or remained pending")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued request ignored deadline")
+	}
+	cancel()
+	select {
+	case err := <-first:
+		if !errors.Is(err, context.Canceled) || life.Err() == nil || client.Status().Running || client.Status().PendingRequests != 0 {
+			t.Fatal("partial frame did not retire the transport and release pending requests")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked write outlived cancellation")
 	}
 }
 

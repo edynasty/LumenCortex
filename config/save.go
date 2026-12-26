@@ -65,6 +65,13 @@ func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigratio
 	if err != nil {
 		return "", p.Rejected("resolve-target", err)
 	}
+	// Only a workspace can omit a package to inherit another protocol. A
+	// global provider without a package is always Chat Completions.
+	if gd, e := GlobalDir(); e == nil && path == filepath.Join(gd, FileName) {
+		if err := validatePromptCaches(cfg.Providers, true); err != nil {
+			return "", p.Rejected("validate", err)
+		}
+	}
 	// Check the authorized document's fixed original entry BEFORE any legacy
 	// final-component resolution. An enrolled writer must use the pinned leaf.
 	original := path

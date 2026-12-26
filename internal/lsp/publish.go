@@ -1,8 +1,7 @@
 package lsp
 
 import (
-	"errors"
-	"os"
+	"context"
 	"time"
 )
 
@@ -60,6 +59,13 @@ func (c *Client) SyncDocumentBytes(path string, raw []byte) (uri string, version
 	if err != nil {
 		return "", 0, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultRequestTimeout)
+	defer cancel()
+	return c.syncResolvedDocument(ctx, abs, raw)
+}
+
+// Both host sync and tool calls advance the same confirmed document state.
+func (c *Client) syncResolvedDocument(ctx context.Context, abs string, raw []byte) (uri string, version int, err error) {
 	if len(raw) > MaxDocumentBytes {
 		return "", 0, ErrDocumentTooLarge
 	}
@@ -67,18 +73,27 @@ func (c *Client) SyncDocumentBytes(path string, raw []byte) (uri string, version
 	uri = fileURI(abs)
 	languageID := c.languageID(abs)
 
-	c.docMu.Lock()
-	defer c.docMu.Unlock()
+	select {
+	case c.docGate <- struct{}{}:
+		defer func() { <-c.docGate }()
+	case <-ctx.Done():
+		return "", 0, ctx.Err()
+	case <-c.done:
+		return "", 0, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
 	state, opened := c.documents[abs]
 	if !opened {
-		if err := c.Notify("textDocument/didOpen", map[string]any{
+		if err := c.notify(ctx, "textDocument/didOpen", map[string]any{
 			"textDocument": map[string]any{
 				"uri":        uri,
 				"languageId": languageID,
 				"version":    1,
 				"text":       content,
 			},
-		}); err != nil {
+		}, false); err != nil {
 			return "", 0, err
 		}
 		c.documents[abs] = documentState{version: 1, content: content}
@@ -88,10 +103,10 @@ func (c *Client) SyncDocumentBytes(path string, raw []byte) (uri string, version
 		return uri, state.version, nil
 	}
 	next := state.version + 1
-	if err := c.Notify("textDocument/didChange", map[string]any{
+	if err := c.notify(ctx, "textDocument/didChange", map[string]any{
 		"textDocument":   map[string]any{"uri": uri, "version": next},
 		"contentChanges": []map[string]any{{"text": content}},
-	}); err != nil {
+	}, false); err != nil {
 		return "", 0, err
 	}
 	c.documents[abs] = documentState{version: next, content: content}
@@ -105,15 +120,11 @@ func (c *Client) DocumentVersion(path string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	c.docMu.Lock()
-	defer c.docMu.Unlock()
+	c.docGate <- struct{}{}
+	defer func() { <-c.docGate }()
 	state, ok := c.documents[abs]
 	return state.version, ok
 }
-
-var errSyncOutsideWorkspace = errors.New("lsp path escapes workspace")
-
-var _ = os.ReadFile // keep os import stable for other uses in this package
 
 // FileURIFor exposes the workspace file URI canonicalization for the host layer: host code never
 // recomputes URI forms itself.

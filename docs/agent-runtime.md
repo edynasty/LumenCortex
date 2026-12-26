@@ -23,6 +23,10 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 
 Window estimates charge more for dense, unbroken ASCII such as Base64. For each model route in a session, the latest measured input / local whole-prompt estimate can tighten the usable budget (up to 2.5×). This survives restarts. The same prefix stays in place until budget pressure requires a half-window cut. This is predictive: a new tokenizer or a change of content can still surprise the estimator.
 
+Switching source or model refreshes the model, supported reasoning levels and the context gauge together. Image routing also respects a manually locked reasoning level. A real prompt publishes `session_info_update` with the visible title and last activity time; local commands do not create a conversation. Authentication, rate limits, upstream unavailability, configuration errors and context limits have distinct diagnostics without quoting gateway bodies.
+
+The [cache policy](go-provider.md#prompt-caching-and-session-affinity) follows the selected route. A cache retry has a separate request envelope, not another agent step. Sessions reuse a stable non-identifying key; an operator can override either header. The usage gauge is per window, `session/prompt.usage` is per turn, and catalog cost is cumulative when known. Switching to another model never forwards earlier reasoning, even if both providers use the same upstream model name. Runtime notices alone do not end an in-progress tool turn.
+
 ### Daily features
 
 In global or trusted workspace `lumencortex.json`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.

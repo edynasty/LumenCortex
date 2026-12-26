@@ -1,16 +1,16 @@
 # LumenCortex Desktop architecture
 
-The Desktop application is a client shell around the public LumenCortex Go runtime package.
+Desktop is a client of the managed Core daemon.
 
 ```text
 React / TypeScript
       │
       │ Wails bindings + bounded event stream
       ▼
-Desktop Go adapter
-      │
+Desktop Go adapter → internal/backend
+      │ managed UDS (hostapi)
       ▼
-LumenCortex runtime.RunSupervisor
+lcx-go → runtime.RunSupervisor
       │
       ▼
 LumenCortex runtime.Engine
@@ -33,16 +33,14 @@ The Desktop follows the same bounded-memory contract as Core:
 
 ## Runtime mode
 
-The default target is **embedded mode**: Wails loads the public LumenCortex `runtime` package in the same Go process. This avoids a duplicate daemon, duplicate SQLite/cache state, and IPC serialization overhead.
-
-A daemon/remote mode may be added later for isolation and remote execution, but it is not the default architecture.
+DT-08 requires an external managed `lcx-go` daemon. Wails bindings make no direct Core runtime calls. The daemon owns sessions, provider requests and SQLite state. Desktop's settings editor uses the canonical configuration schema and the allowlisted stateless catalog rules.
 
 ## Provider protocols and credentials
 
 Providers speak the wire protocol their catalog `package` selects — `openai-compatible` (chat
-completions) or `anthropic-messages` — dispatched by Core's `provider.FromModel`. The Desktop
-injects that dispatcher as `runtime.Options.ProviderFactory` when it opens an Engine, so every run
-uses the correct protocol and resolves its API key through the Desktop's credential resolver.
+completions), `openai-responses` (native Responses) or `anthropic-messages` — dispatched by
+Core's `provider.FromModel` inside the daemon. The editor preserves implicit workspace
+inheritance and cache overrides. See [provider policies](../../docs/go-provider.md#prompt-caching-and-session-affinity).
 
 Provider keys are never stored in `lumencortex.json`, the database, logs or frontend state. The
 file holds only a reference — `{env:NAME}` reads the process environment, `{secret:NAME}` reads
@@ -63,7 +61,7 @@ a valid one is refused (Spring-style defaults would put a literal secret in the 
 a key that merely contains `$` or `{` elsewhere stays a literal. Store calls are bounded in time so a
 stalled store lock cannot block a UI callback indefinitely, and a failed configuration save rolls
 the store write back. Connection tests and model discovery speak each protocol's own
-authentication (Bearer for openai-compatible, `x-api-key` plus `anthropic-version` for
+authentication (Bearer for both OpenAI packages, `x-api-key` plus `anthropic-version` for
 anthropic-messages) and redact the key from every error an upstream echoes it in.
 
 ### Reasoning settings

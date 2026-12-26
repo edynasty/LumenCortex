@@ -836,7 +836,7 @@ export type ProviderModelsResult = {
   failure?: ProviderProbeFailure;
 };
 
-export type ProviderPackage = "openai-compatible" | "anthropic-messages";
+export type ProviderPackage = "openai-compatible" | "openai-responses" | "anthropic-messages";
 
 // Per-provider credential state from the backend. `ref` is the configured reference
 // ({env:NAME} / {secret:NAME}) — never a secret value.

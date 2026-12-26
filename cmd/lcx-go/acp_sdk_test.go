@@ -37,6 +37,7 @@ func TestACPPaseoSDK(t *testing.T) {
 	}
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 	var requests atomic.Int32
+	var affinity atomic.Value
 	observed := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/observed" && r.Method == http.MethodPost {
@@ -51,14 +52,30 @@ func TestACPPaseoSDK(t *testing.T) {
 		n := requests.Add(1)
 		raw, err := io.ReadAll(r.Body)
 		var body map[string]any
-		if err != nil || json.Unmarshal(raw, &body) != nil || bytes.Contains(raw, []byte(acpPrivate)) {
+		if err != nil || json.Unmarshal(raw, &body) != nil || bytes.Contains(raw, []byte(acpPrivate)) != (n == 7) {
 			t.Error("invalid provider request or leaked private thought")
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		key := r.Header.Get("X-Session-ID")
+		if n == 1 {
+			affinity.Store(key)
+		}
+		if key == "" || affinity.Load() != key {
+			t.Error("affinity lost on follow-up or source switch")
+		}
+		if n == 4 || n == 5 {
+			if r.Header.Get("X-Claude-Code-Session-Id") != key || !bytes.Contains(raw, []byte(`"cache_control"`)) || bytes.Contains(raw, []byte(`"ttl":"1h"`)) {
+				t.Error("missing default Anthropic ephemeral cache or affinity")
+			}
+		} else if r.Header.Get("session_id") != key || n <= 3 && body["prompt_cache_key"] != nil {
+			t.Error("unexpected Chat cache policy or missing OpenAI affinity")
+		}
 		model := "blue-model"
 		if n == 3 {
 			model = "red-model"
+		} else if n > 5 {
+			model = "native-model"
 		} else if n > 3 {
 			model = "cache-model"
 		}
@@ -113,6 +130,23 @@ func TestACPPaseoSDK(t *testing.T) {
 			fmt.Fprintf(w, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":%d}}`+"\n\n", out)
 			fmt.Fprint(w, `data: {"type":"message_stop"}`+"\n\n")
 			return
+		case 6, 7, 8:
+			reasoning, _ := body["reasoning"].(map[string]any)
+			if r.URL.Path != "/v1/responses" || body["store"] != false || body["prompt_cache_key"] != "pc_"+key || body["prompt_cache_retention"] != "24h" || reasoning["effort"] != "xhigh" || !bytes.Contains(raw, []byte(`"input_image"`)) {
+				t.Errorf("request %d lost native effort, image or cache settings", n)
+			}
+			output := `[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Confirmed."}]}]`
+			if n == 6 {
+				fmt.Fprint(w, ": heartbeat\n\n"+`data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"`+acpPrivate+`"}`+"\n\n")
+				output = `[{"type":"reasoning","id":"rs_private","encrypted_content":"enc-` + acpPrivate + `","summary":[{"type":"summary_text","text":"` + acpPrivate + `"}]},{"type":"function_call","id":"fc_sdk","call_id":"call_sdk","name":"read_file","arguments":"{\"path\":\"sdk-proof.txt\"}"}]`
+			} else {
+				if n == 7 && (!bytes.Contains(raw, []byte(`"type":"function_call_output"`)) || !bytes.Contains(raw, []byte("allowed-by-sdk")) || !bytes.Contains(raw, []byte("enc-"+acpPrivate))) {
+					t.Error("missing tool result or same-turn echo")
+				}
+				fmt.Fprint(w, `data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"Confirmed."}`+"\n\n")
+			}
+			fmt.Fprintf(w, `data: {"type":"response.completed","response":{"id":"resp_%d","status":"completed","output":%s,"usage":{"input_tokens":1100,"output_tokens":42,"total_tokens":1142,"input_tokens_details":{"cached_tokens":1000},"output_tokens_details":{"reasoning_tokens":30}}}}`+"\n\n", n, output)
+			return
 		default:
 			t.Errorf("unexpected provider request %d", n)
 			http.Error(w, "unexpected request", http.StatusBadRequest)
@@ -135,8 +169,10 @@ func TestACPPaseoSDK(t *testing.T) {
 	    "blue":{"modelID":"blue-model","modalities":{"input":["text","image"]},"cost":{"input":2,"output":8,"cacheRead":1}}
 	  }},"messages":{"package":"anthropic-messages","settings":{"baseURL":%q},"models":{
 	    "cache":{"modelID":"cache-model","limit":{"context":64000,"output":4096},"modalities":{"input":["text","image"]},"cost":{"input":2,"output":5,"cacheRead":1,"cacheWrite":4}}
+	  }},"native":{"package":"openai-responses","settings":{"baseURL":%q,"promptCache":"24h"},"models":{
+	    "coder":{"modelID":"native-model","reasoning":{"efforts":["minimal","low","medium","high","xhigh","max"]},"limit":{"context":128000,"output":4096},"modalities":{"input":["text","image"]},"cost":{"input":2,"output":5,"cacheRead":1}}
 	  }}}
-	}`, srv.URL, srv.URL))
+	}`, srv.URL, srv.URL, srv.URL))
 
 	script, err := os.Open("testdata/acp_sdk.cjs")
 	if err != nil {
@@ -169,8 +205,8 @@ func TestACPPaseoSDK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Paseo SDK: %v: %s", err, out)
 	}
-	if got := requests.Load(); got != 5 {
-		t.Fatalf("got %d provider requests; want two steps and three follow-ups, no request for local commands", got)
+	if got := requests.Load(); got != 8 {
+		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
 	}
 	acpState(t, true)
 }

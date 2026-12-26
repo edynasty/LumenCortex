@@ -6,6 +6,7 @@ import type {
   ProviderCatalogDocument,
   ProviderCatalogScope,
   ProviderModel,
+  ProviderPackage,
   ReasoningEffortChoices,
 } from "../../types";
 import { draftStore, sameDraft, useDraft, type PendingSwitch } from "../settings/draft-store";
@@ -14,6 +15,7 @@ import { useProviderRuntimeActions, type ProviderNotice } from "./useProviderRun
 import type { ProviderPreset } from "./provider-presets";
 import {
   cloneCatalog,
+  displayPackage,
   emptyModel,
   emptyProvider,
   envNameValid,
@@ -113,6 +115,7 @@ export type ProviderSettingsController = {
   loading: boolean;
   saving: boolean;
   providers: [string, ProviderCatalog["providers"][string]][];
+  packageFor: (providerId: string) => ProviderPackage;
   /** The provider shown; the list's first one when none was picked. */
   selectedProvider: string | null;
   selectProvider: (providerId: string) => void;
@@ -200,8 +203,36 @@ export function useProviderSettingsController({
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   const catalog = loaded?.file.catalog ?? EMPTY_CATALOG;
+  const providers = useMemo(
+    () => Object.entries(catalog.providers || {}).sort(([a], [b]) => a.localeCompare(b)),
+    [catalog],
+  );
+  // The editor works on the raw file. Resolve only the protocol for project overrides;
+  // never copy global settings, credentials or models into the project draft.
+  const [globalPackages, setGlobalPackages] = useState<Map<string, ProviderPackage> | null>(null);
+  const needsPackages = scope === "workspace" && loaded?.scope === scope &&
+    providers.some(([, entry]) => !entry.package);
+  useEffect(() => {
+    if (!needsPackages) {
+      setGlobalPackages(null);
+      return;
+    }
+    let cancelled = false;
+    bridge.providerCatalogScope("global").then(({ catalog: global }) => {
+      if (cancelled) return;
+      const packages = new Map<string, ProviderPackage>();
+      for (const [id, entry] of Object.entries(global.providers)) {
+        if (entry.package) packages.set(id, entry.package);
+      }
+      setGlobalPackages(packages);
+    }).catch((err) => {
+      if (!cancelled) onError(String(err));
+    });
+    return () => { cancelled = true; };
+  }, [needsPackages, workspace, onError]);
+  const packageFor = (id: string) => displayPackage(catalog.providers[id]?.package || globalPackages?.get(id));
   // Until the scope shown has been read, no draft is compared with a placeholder baseline.
-  const ready = !loading && loaded?.scope === scope;
+  const ready = !loading && loaded?.scope === scope && (!needsPackages || globalPackages !== null);
 
   useEffect(() => {
     let cancelled = false;
@@ -221,15 +252,10 @@ export function useProviderSettingsController({
     };
   }, [scope, onError]);
 
-  const providers = useMemo(
-    () => Object.entries(catalog.providers || {}).sort(([a], [b]) => a.localeCompare(b)),
-    [catalog],
-  );
-
   const providerBaseline = useMemo(() => {
     const entry = editingProvider && editingProvider !== "new" ? catalog.providers[editingProvider] : undefined;
-    return entry && editingProvider ? providerToDraft(editingProvider, entry) : emptyProvider;
-  }, [catalog, editingProvider]);
+    return entry && editingProvider ? providerToDraft(editingProvider, entry, globalPackages?.get(editingProvider)) : emptyProvider;
+  }, [catalog, editingProvider, globalPackages]);
   const shownProvider = providerTarget(scope, editingProvider);
   const provider = useDraft({
     project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready,
@@ -291,15 +317,11 @@ export function useProviderSettingsController({
 
   // The format choices, and the levels each format accepts, follow the package of the provider
   // whose model is open.
-  const editingPackage = editingModel
-    ? catalog.providers[editingModel.providerId]?.package ?? "openai-compatible"
-    : "";
+  const editingPackage = ready && editingModel ? packageFor(editingModel.providerId) : "";
   useEffect(() => {
-    if (!editingPackage) {
-      setReasoningFormats([]);
-      setReasoningEfforts(NO_EFFORTS);
-      return;
-    }
+    setReasoningFormats([]);
+    setReasoningEfforts(NO_EFFORTS);
+    if (!editingPackage) return;
     let cancelled = false;
     Promise.all([bridge.reasoningFormats(editingPackage), bridge.reasoningEfforts(editingPackage)])
       .then(([formats, efforts]) => {
@@ -427,7 +449,9 @@ export function useProviderSettingsController({
 
     next.providers[id] = {
       name: draft.name.trim() || id,
-      package: draft.package,
+      // Keep following the global package unless the protocol or provider id changed.
+      package: scope === "workspace" && previousId === id && !previous?.package && draft.package === providerBaseline.package
+        ? undefined : draft.package,
       settings: {
         baseURL: draft.baseURL.trim() || undefined,
         endpoint: draft.endpoint.trim() || undefined,
@@ -588,6 +612,7 @@ export function useProviderSettingsController({
     loading: !ready,
     saving,
     providers,
+    packageFor,
     selectedProvider,
     selectProvider,
     editingProvider,

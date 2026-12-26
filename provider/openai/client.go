@@ -9,16 +9,19 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
+	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
 	"github.com/edynasty/LumenCortex/provider/internal/sse"
 )
 
@@ -36,6 +39,9 @@ var (
 )
 
 type Config struct {
+	// Responses selects the stateless Responses API instead of Chat Completions.
+	Responses        bool
+	PromptCache      string
 	Endpoint         string
 	BaseURL          string
 	APIKey           string
@@ -69,6 +75,8 @@ type Config struct {
 }
 
 type Client struct {
+	responses                 bool
+	promptCache               string
 	endpoint                  string
 	apiKey                    string
 	model                     string
@@ -106,10 +114,11 @@ func (e *TimeoutError) Error() string {
 var ErrNoEndpoint = errors.New("provider has no endpoint or baseURL: set providers.<id>.settings.baseURL or endpoint")
 
 type HTTPError struct {
-	StatusCode int
-	Status     string
-	Body       string
-	RetryAfter time.Duration
+	cacheReason protocol.Reason
+	StatusCode  int
+	Status      string
+	Body        string
+	RetryAfter  time.Duration
 }
 
 func (e *HTTPError) Error() string {
@@ -123,6 +132,19 @@ func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return nil, errors.New("model is required")
 	}
+	switch cfg.PromptCache {
+	case "", "off", "5m", "24h":
+	default:
+		return nil, fmt.Errorf("invalid OpenAI promptCache %q: expected off, 5m or 24h", cfg.PromptCache)
+	}
+	if cfg.Responses {
+		switch strings.ToLower(strings.TrimSpace(cfg.ReasoningFormat)) {
+		case "", config.ReasoningEffortField, config.ReasoningObject:
+			cfg.ReasoningFormat = config.ReasoningObject
+		default:
+			return nil, fmt.Errorf("invalid Responses reasoning format %q", cfg.ReasoningFormat)
+		}
+	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
 		base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
@@ -131,14 +153,17 @@ func New(cfg Config) (*Client, error) {
 			// credential and the transcript to a host the operator never named.
 			return nil, ErrNoEndpoint
 		}
-		endpoint = base + "/chat/completions"
+		if cfg.Responses {
+			if !strings.HasSuffix(base, "/v1") {
+				base += "/v1"
+			}
+			endpoint = base + "/responses"
+		} else {
+			endpoint = base + "/chat/completions"
+		}
 	}
 	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
 		return nil, errors.New("endpoint must use http or https")
-	}
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 0}
 	}
 	maxResponseBytes := cfg.MaxResponseBytes
 	if maxResponseBytes <= 0 {
@@ -168,7 +193,9 @@ func New(cfg Config) (*Client, error) {
 		endpoint:                  endpoint,
 		apiKey:                    cfg.APIKey,
 		model:                     cfg.Model,
-		httpClient:                httpClient,
+		httpClient:                sessioncache.NoRedirect(cfg.HTTPClient),
+		responses:                 cfg.Responses,
+		promptCache:               cfg.PromptCache,
 		headers:                   headers,
 		stream:                    !cfg.DisableStreaming,
 		maxResponseBytes:          maxResponseBytes,
@@ -197,7 +224,7 @@ func errorSecrets(apiKey string, headers map[string]string) []string {
 	}
 	add(apiKey)
 	for name, value := range headers {
-		if !diag.IsSecretKey(name) {
+		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "session_id") {
 			continue
 		}
 		add(value)
@@ -232,7 +259,21 @@ func (c *Client) Complete(ctx context.Context, req protocol.ProviderRequest) (pr
 	if err == nil {
 		return response, nil
 	}
-	return protocol.ProviderResponse{}, classify(ctx, err)
+	failure := classify(ctx, err)
+	if c.responses || len(req.Echo) > 0 {
+		// A gateway can echo any rejected input, including signed reasoning.
+		// Only dispatch classification is safe to carry out of this adapter.
+		var timeout *TimeoutError
+		switch {
+		case ctx.Err() != nil:
+			failure.Err = ctx.Err()
+		case errors.As(err, &timeout):
+			failure.Err = timeout
+		default:
+			failure.Err = errors.New("OpenAI request failed; upstream detail withheld")
+		}
+	}
+	return protocol.ProviderResponse{}, failure
 }
 
 // capacityMarkers are the fragments of a 400 body that say the request exceeded the model's context.
@@ -269,6 +310,8 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 			out.Class = protocol.ClassCapacity
 		case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
 			out.Class = protocol.ClassCapacity
+		case code == http.StatusBadRequest && httpErr.cacheReason != "":
+			out.Class, out.Reason = protocol.ClassBadRequest, httpErr.cacheReason
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			out.Class = protocol.ClassAuth
 		case code == http.StatusRequestTimeout:
@@ -470,11 +513,19 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 			preSend: true,
 		}
 	}
-	wireReq, err := requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
-	if err != nil {
-		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
+	cache := c.cacheFields(req)
+	var body []byte
+	var err error
+	if c.responses {
+		body, err = c.marshalResponses(req, cache)
+	} else {
+		var wireReq chatRequest
+		wireReq, err = requestFromProtocol(c.model, req, c.stream, c.reasoningFormat, c.echo)
+		if err == nil {
+			wireReq.cacheFields = cache
+			body, err = json.Marshal(wireReq)
+		}
 	}
-	body, err := json.Marshal(wireReq)
 	if err != nil {
 		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
 	}
@@ -522,7 +573,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 
 	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
+		return protocol.ProviderResponse{}, &badRequestError{err: errors.New("invalid OpenAI endpoint"), preSend: true}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -535,20 +586,39 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	for key, value := range c.headers {
 		httpReq.Header.Set(key, value)
 	}
+	if !req.DisablePromptCache && c.promptCache != "off" {
+		sessioncache.SetHeaders(httpReq.Header, req.CacheAffinity, "X-Session-ID", "session_id")
+	}
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		// net/http prefixes transport errors with the full URL, which may
+		// include a gateway key even when no HTTP header value is exposed.
+		if ue, ok := err.(*url.Error); ok {
+			err = ue.Err
+		}
+		text := err.Error()
+		if safe := c.redact(text); safe != text {
+			err = errors.New(safe)
+		}
 		return protocol.ProviderResponse{}, timeoutOr(err)
 	}
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp))
+		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, cache))
 	}
 	if err := c.validateContentType(resp); err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)
 	}
 	reader := activityReader{r: resp.Body, touch: touch, paused: &idlePaused}
+	if c.responses {
+		out, err := c.readResponses(reader, req)
+		if err != nil {
+			return protocol.ProviderResponse{}, timeoutOr(err)
+		}
+		return out, nil
+	}
 	var out protocol.ProviderResponse
 	var output streamOutput
 	if c.stream {
@@ -1055,12 +1125,17 @@ func (c *Client) drainAfterTerminal(
 
 // readHTTPError reads a failed response. No credential the client sent reaches the error: every
 // occurrence of one in the status or the body is redacted before the error is built.
-func (c *Client) readHTTPError(resp *http.Response) error {
+func (c *Client) readHTTPError(resp *http.Response, cache cacheFields) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	var rejection protocol.Reason
+	if resp.StatusCode == http.StatusBadRequest {
+		rejection = cache.rejected(string(raw))
+	}
 	return &HTTPError{
-		StatusCode: resp.StatusCode,
-		Status:     c.redact(resp.Status),
-		Body:       c.redact(strings.TrimSpace(string(raw))),
-		RetryAfter: retryafter.Parse(resp.Header, time.Now()),
+		cacheReason: rejection,
+		StatusCode:  resp.StatusCode,
+		Status:      c.redact(resp.Status),
+		Body:        c.redact(strings.TrimSpace(string(raw))),
+		RetryAfter:  retryafter.Parse(resp.Header, time.Now()),
 	}
 }

@@ -43,6 +43,9 @@ func MergeProviderSettings(global *ProviderSettings, ws ProviderSettings, truste
 	if ws.Headers != nil {
 		out.Headers = maps.Clone(ws.Headers)
 	}
+	if ws.PromptCache != "" {
+		out.PromptCache = ws.PromptCache
+	}
 	if ws.TimeoutSeconds != 0 {
 		out.TimeoutSeconds = ws.TimeoutSeconds
 	}
@@ -56,10 +59,6 @@ func (c *Config) merge(source string) error {
 	g, w := c.global.File, c.workspace.File
 	trusted := c.eff.Trusted
 
-	providers := cloneProviders(g.Providers)
-	if providers == nil {
-		providers = map[string]Provider{}
-	}
 	checks := cloneChecks(g.Checks)
 	if checks == nil {
 		checks = map[string]Check{}
@@ -135,27 +134,16 @@ func (c *Config) merge(source string) error {
 		drop("features", "feature overrides")
 	}
 
-	for _, id := range sortedKeys(w.Providers) {
-		if !trusted {
+	overrides := w.Providers
+	if !trusted {
+		for _, id := range sortedKeys(overrides) {
 			drop("providers."+id, "provider "+id)
-			continue
 		}
-		wp := w.Providers[id]
-		gp, ok := providers[id]
-		var base *Provider
-		if ok {
-			base = &gp
-		}
-		merged, err := mergeProvider(base, wp)
-		if err != nil {
-			return fmt.Errorf("%w: workspace provider %q in %s: %w", ErrInvalidConfig, id, c.workspace.Path, err)
-		}
-		providers[id] = merged
+		overrides = nil
 	}
-	// Reasoning formats are checked on the merged catalog: the package, the model entry and the
-	// format itself may each come from a different document.
-	if err := ValidateProviderReasoning(providers); err != nil {
-		return err
+	providers, mergeErr := mergedCatalog(g.Providers, overrides, c.workspace.Path)
+	if mergeErr != nil {
+		return mergeErr
 	}
 	for _, id := range sortedKeys(w.Checks) {
 		if !trusted {
@@ -255,6 +243,34 @@ func allModels(providers map[string]Provider, refs []ModelRef) bool {
 
 // mergeProvider applies a trusted workspace provider entry over the global one with the same id
 // (nil when the id is workspace-only), field by field.
+// A trusted project can change a protocol while inheriting model or provider
+// settings. Check the same effective catalog before publishing and loading.
+func mergedCatalog(global, overrides map[string]Provider, path string) (map[string]Provider, error) {
+	providers := cloneProviders(global)
+	if providers == nil {
+		providers = map[string]Provider{}
+	}
+	for _, id := range sortedKeys(overrides) {
+		gp, ok := providers[id]
+		var base *Provider
+		if ok {
+			base = &gp
+		}
+		merged, err := mergeProvider(base, overrides[id])
+		if err != nil {
+			return nil, fmt.Errorf("%w: workspace provider %q in %s: %w", ErrInvalidConfig, id, path, err)
+		}
+		providers[id] = merged
+	}
+	if err := validatePromptCaches(providers, true); err != nil {
+		return nil, err
+	}
+	if err := ValidateProviderReasoning(providers); err != nil {
+		return nil, err
+	}
+	return providers, nil
+}
+
 func mergeProvider(global *Provider, ws Provider) (Provider, error) {
 	out := Provider{}
 	var gs *ProviderSettings

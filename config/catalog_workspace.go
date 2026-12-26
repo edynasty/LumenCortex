@@ -18,6 +18,21 @@ func SaveWorkspace(path string, cfg File, expected string) (string, error) {
 	if e := Validate(cfg); e != nil {
 		return "", q.Rejected("validate", e)
 	}
+	if len(cfg.Providers) > 0 {
+		gd, err := GlobalDir()
+		if err != nil {
+			return "", q.Rejected("resolve-global-identity", err)
+		}
+		global, err := ReadDocument(filepath.Join(gd, FileName))
+		if err != nil {
+			return "", q.Rejected("read-global", err)
+		}
+		if isTrusted(filepath.Dir(path), global.File.TrustedWorkspaces) {
+			if _, err := mergedCatalog(global.File.Providers, cfg.Providers, path); err != nil {
+				return "", q.Rejected("validate", err)
+			}
+		}
+	}
 	raw, e := marshalFile(cfg)
 	if e != nil {
 		return "", q.Rejected("marshal", e)

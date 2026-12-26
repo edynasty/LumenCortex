@@ -186,6 +186,80 @@ func TestClientRequestCancellationRemovesPendingRequest(t *testing.T) {
 	}
 }
 
+func TestToolDocumentVersionAdvancesOnlyAfterSuccessfulSync(t *testing.T) {
+	root := t.TempDir()
+	wire, err := os.CreateTemp(t.TempDir(), "wire")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wire.Close()
+	c := &Client{cfg: Config{Workspace: root}, stdin: wire, writeGate: make(chan struct{}, 1), docGate: make(chan struct{}, 1), documents: make(map[string]documentState)}
+	// Valid-size document, too large once the control characters are JSON escaped.
+	oversized := strings.Repeat("\x01", MaxMessageBytes/6+1)
+	for version := 0; version <= 1; version++ {
+		path := writeWorkspaceFile(t, root, "main.go", oversized)
+		for range 2 {
+			if _, err := c.syncDocument(t.Context(), path); !errors.Is(err, ErrMessageTooLarge) {
+				t.Fatalf("unsent version %d accepted on sync: %v", version+1, err)
+			}
+			if got, ok := c.DocumentVersion(path); got != version || ok != (version > 0) {
+				t.Fatalf("failed sync advanced version to %d (known=%v)", got, ok)
+			}
+		}
+		content := fmt.Sprintf("package v%d\n", version+1)
+		writeWorkspaceFile(t, root, "main.go", content)
+		if _, err := c.syncDocument(t.Context(), path); err != nil {
+			t.Fatal(err)
+		}
+		if _, got, err := c.SyncDocumentBytes(path, []byte(content)); err != nil || got != version+1 {
+			t.Fatalf("host sees version %d, want %d: %v", got, version+1, err)
+		}
+	}
+}
+
+func TestToolDocumentCancellationInterruptsBlockedSync(t *testing.T) {
+	root := t.TempDir()
+	path := writeWorkspaceFile(t, root, "main.go", "package main\n")
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	life, stop := context.WithCancel(t.Context())
+	defer stop()
+	c := &Client{cfg: Config{Workspace: root}, stdin: writer, cancel: stop, writeGate: make(chan struct{}, 1), docGate: make(chan struct{}, 1), documents: make(map[string]documentState)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	returned := make(chan error, 1)
+	go func() { _, err := c.Hover(ctx, path, 0, 0); returned <- err }()
+	if _, err := reader.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.Canceled) || life.Err() == nil || c.Status().Running {
+			t.Fatal("interrupted frame did not retire the language server")
+		}
+		if _, ok := c.DocumentVersion(path); ok {
+			t.Fatal("interrupted didOpen established a document version")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled hover remained blocked in didOpen")
+	}
+}
+
+func TestLanguageServerExitWithholdsStderrAndInvalidHeader(t *testing.T) {
+	const marker = "test-private-server-output"
+	for _, input := range []string{"", "Content-Length: " + marker + "\r\n\r\n"} {
+		c := &Client{stdout: bufio.NewReader(strings.NewReader(input)), done: make(chan struct{})}
+		stderr := &stderrSignal{}
+		_, _ = io.WriteString(stderr, marker)
+		c.readLoop(stderr)
+		if got := c.Status().LastError; got == "" || strings.Contains(got, marker) {
+			t.Fatal("server crash lost its diagnostic or disclosed raw server output")
+		}
+	}
+}
+
 func TestReadFrameRejectsOversizedMessage(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader(fmt.Sprintf("Content-Length: %d\r\n\r\n", MaxMessageBytes+1)))
 	if _, err := readFrame(reader); !errors.Is(err, ErrMessageTooLarge) {
@@ -200,8 +274,10 @@ func TestReadFrameRejectsOversizedMessage(t *testing.T) {
 func TestClientRequestFailedByServerExitSeesDone(t *testing.T) {
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
-	stderr := &boundedBuffer{max: 1024}
+	stderr := &stderrSignal{}
 	c := &Client{
+		writeGate:   make(chan struct{}, 1),
+		docGate:     make(chan struct{}, 1),
 		stdin:       stdinW,
 		stdout:      bufio.NewReader(stdoutR),
 		cancel:      func() {},

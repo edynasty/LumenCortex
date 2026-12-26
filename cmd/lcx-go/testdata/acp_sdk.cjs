@@ -87,6 +87,9 @@ async function exercise(child) {
     inputTokens: 300, outputTokens: 30, totalTokens: 330, cachedReadTokens: 130, thoughtTokens: 11,
   });
   assert.equal(windows().length, 2);
+  const info = updates.find(u => u.sessionUpdate === 'session_info_update');
+  assert(info.title.includes('Check this image'));
+  assert(Number.isFinite(Date.parse(info.updatedAt)));
   checkWindow(windows()[0], 100, 230);
   checkWindow(windows()[1], 200, 710);
   assert(acknowledged);
@@ -130,6 +133,31 @@ async function exercise(child) {
   assert.equal(after.size, 64000);
   assert(after.used > 0 && after.used < before.used, `compact: ${before.used} -> ${after.used}`);
   assert.deepEqual(after.cost, before.cost);
+
+  const native = schema.zSetSessionConfigOptionResponse.parse(
+    await client.setSessionConfigOption({ sessionId, configId: 'model', value: 'native/coder' }));
+  assert.equal(windows().at(-1).size, 128000);
+  assert.deepEqual(native.configOptions.find(o => o.id === 'thought_level').options.map(o => o.value),
+    ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  await client.setSessionConfigOption({sessionId, configId: 'thought_level', value: 'xhigh'});
+  assert.deepEqual(await prompt('Read it again.', {type: 'image', mimeType: 'image/png', data: png}), {
+    inputTokens: 2200, outputTokens: 84, totalTokens: 2284, cachedReadTokens: 2000, thoughtTokens: 60,
+  });
+  assert.equal(chunks('agent_thought_chunk'), thought);
+  assert.equal(chunks('agent_message_chunk'), 'Confirmed.');
+  assert.equal(windows().length, 2);
+  checkWindow(windows().at(-1), 1100, 88481);
+  assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'call_sdk' && u.status === 'completed'));
+  assert.deepEqual(await prompt('Check isolation.'), {
+    inputTokens: 1100, outputTokens: 42, totalTokens: 1142, cachedReadTokens: 1000, thoughtTokens: 30,
+  });
+  assert.equal(chunks('agent_thought_chunk'), '');
+  assert.equal(chunks('agent_message_chunk'), 'Confirmed.');
+  updates.length = 0;
+  schema.zLoadSessionResponse.parse(await client.loadSession({ sessionId, cwd, mcpServers: [] }));
+  assert(!JSON.stringify(updates).includes(thought));
+  assert(!updates.some(u => u.sessionUpdate === 'agent_thought_chunk'));
+  assert(chunks('agent_message_chunk').endsWith('Confirmed.Confirmed.'));
   await client.unstable_closeSession({ sessionId });
 }
 

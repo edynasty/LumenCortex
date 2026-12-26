@@ -188,6 +188,9 @@ func TestStage2CachePolicyRebuildsStableMarkersForAppendedToolResult(t *testing.
 	if !markCache(&second, "1h") {
 		t.Fatal("appended request was not marked")
 	}
+	if !bytes.Equal(first.Messages[2].Content[0], second.Messages[2].Content[0]) || hasCacheControl(second.Messages[0].Content[0]) {
+		t.Fatal("appending a result must preserve the prior breakpoint bytes and retire only the oldest marker")
+	}
 	var retained, next cacheableBlock
 	if err := json.Unmarshal(second.Messages[2].Content[0], &retained); err != nil {
 		t.Fatal(err)
@@ -272,9 +275,19 @@ func TestStage2CacheUnsupportedBodyRequiresExactStructuredMessage(t *testing.T) 
 		"system.2.cache_control: unknown field",
 		"messages.1.content.0.cache_control.ttl: field not supported",
 		"Cache_Control is not supported",
+		"Unknown field: 'cache_control'",
+		"Unrecognized request argument supplied: cache_control.",
+		"Parameter `cache_control` is not supported with this model.",
+		"messages[0].content[1].cache_control.ttl: Input should be '5m'",
+		"system[1].cache_control: Unsupported parameter",
+		"Unsupported parameter: 'cache_control.ttl' is not supported with this model.",
+		"cache_control.ttl: '1h' is not supported",
+		"tools[0].cache_control.ttl: not allowed",
+		"cache_control: ttl is not supported",
+		"cache_control.ttl: extra fields not permitted",
 	} {
 		body := fmt.Sprintf(`{"type":"error","error":{"type":"invalid_request_error","message":%q}}`, message)
-		if !cacheUnsupportedBody(body) {
+		if rejectedCacheField([]byte(body)) == "" {
 			t.Errorf("did not recognize %q", message)
 		}
 	}
@@ -286,8 +299,14 @@ func TestStage2CacheUnsupportedBodyRequiresExactStructuredMessage(t *testing.T) 
 		`{"type":"error","error":{"type":"api_error","message":"cache_control is not supported"}}`,
 		`{"type":"error","error":{"type":"invalid_request_error","message":"cache_control is not supported; retry"}}`,
 		`upstream says cache_control is not supported`,
+		`{"error":{"type":"invalid_request_error","message":"Unknown field: cache_control in prompt"}}`,
+		`{"error":{"type":"invalid_request_error","param":"model","message":"Unknown parameter: cache_control"}}`,
+		`{"error":{"type":"invalid_request_error","message":"Unsupported parameter: cache_control_suffix"}}`,
+		`{"error":{"type":"invalid_request_error","message":"messages[0].content[0].text: 'cache_control is not supported'"}}`,
+		`{"error":{"type":"invalid_request_error","param":"cache_control","message":"prompt is too long"}}`,
+		`{"error":{"type":"invalid_request_error","message":"invalid schema","input":"cache_control is not supported"}}`,
 	} {
-		if cacheUnsupportedBody(body) {
+		if rejectedCacheField([]byte(body)) != "" {
 			t.Errorf("incorrectly recognized %s", body)
 		}
 	}
@@ -313,6 +332,7 @@ func TestStage2CacheUnsupportedRequiresMarkedHTTP400AndNeverRetriesInAdapter(t *
 	}
 	for i, disabled := range []bool{false, true, false} {
 		req := request()
+		req.Tools = []protocol.ToolSpec{{Name: "read"}}
 		req.DisablePromptCache = disabled
 		_, err := client.Complete(context.Background(), req)
 		var providerErr *protocol.ProviderError
@@ -336,6 +356,9 @@ func TestStage2CacheUnsupportedRequiresMarkedHTTP400AndNeverRetriesInAdapter(t *
 	}
 	if hits != len(statuses) {
 		t.Fatalf("Complete sent %d HTTP requests for %d calls", hits, len(statuses))
+	}
+	if _, ok := bodies[0]["tools"].([]any)[0].(map[string]any)["cache_control"]; !ok {
+		t.Fatal("gateway rejection fixture did not send tools.0.cache_control")
 	}
 	firstMessages := bodies[0]["messages"].([]any)
 	firstContent := firstMessages[0].(map[string]any)["content"].([]any)

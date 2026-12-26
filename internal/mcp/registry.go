@@ -1527,7 +1527,10 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	r.mu.Unlock()
 
 	out := make([]AgentTool, 0)
+	// Sanitization and truncation are lossy. An alias must identify exactly
+	// one exposed entry, even when a peer repeats a name with other hints.
 	seen := map[string]bool{}
+	ambiguous := false
 	for index, srv := range servers {
 		cfg := resolved[index]
 		tools, source, instanceID, gen, catalogGen := srv.snapshot()
@@ -1536,7 +1539,9 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				continue
 			}
 			name := agentToolName(cfg.ID, tool.Name)
-			if seen[name] {
+			if _, exists := seen[name]; exists {
+				seen[name] = false
+				ambiguous = true
 				continue
 			}
 			seen[name] = true
@@ -1557,6 +1562,9 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				CatalogGen:       catalogGen,
 			})
 		}
+	}
+	if ambiguous {
+		out = slices.DeleteFunc(out, func(tool AgentTool) bool { return !seen[tool.Name] })
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -1615,6 +1623,95 @@ func (r *Registry) CallToolForSession(ctx context.Context, workspace, serverID, 
 	return srv.callTool(ctx, toolName, sessionID, args)
 }
 
+// aliasTool resolves one server's contribution, after its exposure filter but
+// before permissions. Never choose a duplicate by its position in tools/list.
+func aliasTool(cfg Config, tools []Tool, alias string) (match Tool, found, ambiguous bool) {
+	prefix := AgentToolPrefix(cfg.ID)
+	suffix, ok := strings.CutPrefix(alias, prefix)
+	if !ok {
+		return Tool{}, false, false
+	}
+	for _, t := range tools {
+		if !cfg.included(t.Name) || sanitizeToolPart(t.Name, agentToolPartLimit) != suffix {
+			continue
+		}
+		if found {
+			return Tool{}, true, true
+		}
+		match, found = t, true
+	}
+	return match, found, false
+}
+
+type aliasPeer struct {
+	server       *server
+	config       cfgLifeEntry
+	gen, catalog uint64
+}
+
+// A separator can occur inside either component, so compare complete prefixes,
+// not just the first component obtained by splitting on "__". Caller holds r.mu.
+func (r *Registry) aliasPeersLocked(workspace, serverID, alias string, trusted bool) []aliasPeer {
+	var peers []aliasPeer
+	if len(r.globalConfigs)+len(r.projectConfigs) <= 1 {
+		return nil
+	}
+	// Avoid copying and sorting every configuration for unrelated namespaces.
+	collect := func(id string) {
+		if id == serverID || !strings.HasPrefix(alias, AgentToolPrefix(id)) {
+			return
+		}
+		cfg, scope, entry, bind, ok := r.observeBindingLocked(id, trusted)
+		if !ok || cfg.Disabled || cfg.HostOnly || cfg.bindingError() != nil {
+			return
+		}
+		if s := r.serverLocked(cfg, scope, workspace, entry.life, bind.bindSerial); s != nil {
+			s.mu.Lock()
+			peers = append(peers, aliasPeer{s, entry, s.gen, s.catalogGen})
+			s.mu.Unlock()
+		}
+	}
+	for id := range r.globalConfigs {
+		collect(id)
+	}
+	if trusted {
+		for id := range r.projectConfigs {
+			if _, shadow := r.globalConfigs[id]; !shadow {
+				collect(id)
+			}
+		}
+	}
+	if len(peers) > 1 {
+		sort.Slice(peers, func(i, j int) bool { return peers[i].server.key < peers[j].server.key })
+	}
+	return peers
+}
+
+// lockAgentAlias returns with r.mu held. Only overlapping namespaces need
+// peer snapshots. Disk fallback must run outside r.mu; fence the snapshot
+// against a new peer, a changed exposure or a competing catalog publication
+// before committing the target call under the same lock.
+func (r *Registry) lockAgentAlias(workspace, serverID, alias string) (trusted, clear bool) {
+	seq, trusted := r.sampleProjectTrust()
+	r.mu.Lock()
+	trusted = r.acceptTrustObservationLocked(seq, trusted)
+	peers := r.aliasPeersLocked(workspace, serverID, alias, trusted)
+	if len(peers) == 0 {
+		return trusted, true
+	}
+	r.mu.Unlock()
+	for _, peer := range peers {
+		cfg, _ := peer.server.config()
+		tools, _ := peer.server.tools()
+		if _, found, _ := aliasTool(cfg, tools, alias); found {
+			r.mu.Lock()
+			return trusted, false
+		}
+	}
+	r.mu.Lock()
+	return trusted, !r.closed && trusted == r.trustObsVal && slices.Equal(peers, r.aliasPeersLocked(workspace, serverID, alias, trusted))
+}
+
 // CallAgentTool executes an agent-facing MCP tool call with an atomic execution-boundary check
 // against the live registry state, server instance/generation, exposure rules, and live effective
 // permission both before cold-starting and after acquiring the live server client and call slot.
@@ -1639,9 +1736,12 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 
 	// Pre-ensure gate: validate binding, exposure, instance/generation, and any known catalog
 	// permission BEFORE cold-starting a stopped server.
-	trustSeq, trusted := r.sampleProjectTrust()
-	r.mu.Lock()
-	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	ambiguous := &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp agent tool alias is ambiguous or changed"}
+	effTrusted, clear := r.lockAgentAlias(workspace, serverID, expectedName)
+	if !clear {
+		r.mu.Unlock()
+		return CallToolResult{}, ambiguous
+	}
 	srv.mu.Lock()
 	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace {
 		srv.mu.Unlock()
@@ -1714,7 +1814,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	srv.mu.Unlock()
 	r.mu.Unlock()
 
-	if req.AllowTool != nil {
+	{
 		var knownTools []Tool
 		knownSource := ""
 		if preCurrent != nil {
@@ -1731,12 +1831,11 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 			knownSource = ToolSourceCache
 		}
 		if preCurrent != nil || len(knownTools) > 0 {
-			found := false
-			for _, t := range knownTools {
-				if t.Name != toolName {
-					continue
-				}
-				found = true
+			t, found, duplicate := aliasTool(preCfg, knownTools, expectedName)
+			if duplicate || (found && t.Name != toolName) {
+				return CallToolResult{}, ambiguous
+			}
+			if found && req.AllowTool != nil {
 				perm, permSrc := effectivePermission(preCfg, preScope, effTrusted, t)
 				cand := AgentTool{
 					Name:             expectedName,
@@ -1756,7 +1855,6 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 				if err := req.AllowTool(cand); err != nil {
 					return CallToolResult{}, &AgentToolDeniedError{Permission: perm, Reason: err.Error()}
 				}
-				break
 			}
 			if !found && preCurrent != nil {
 				return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp tool %s/%s is not exposed by the live server", serverID, toolName)}
@@ -1813,9 +1911,11 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	// Post-ensure / post-slot atomic execution-boundary checkpoint (lock order r.mu -> srv.mu):
 	// re-verify live registry membership, trust, scope, spawn config, instance/generation, live tool
 	// presence, and live effective permission immediately before committing s.calls++ and CallTool.
-	trustSeq, trusted = r.sampleProjectTrust()
-	r.mu.Lock()
-	effTrusted = r.acceptTrustObservationLocked(trustSeq, trusted)
+	effTrusted, clear = r.lockAgentAlias(workspace, serverID, expectedName)
+	if !clear {
+		r.mu.Unlock()
+		return CallToolResult{}, ambiguous
+	}
 	srv.mu.Lock()
 	if r.closed || r.servers[srv.key] != srv || srv.removed || srv.workspace != workspace || srv.current != client {
 		srv.mu.Unlock()
@@ -1864,14 +1964,11 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: fmt.Sprintf("mcp server %s catalog is invalidated or unverified", serverID)}
 	}
-	var liveTool Tool
-	liveFound := false
-	for _, t := range liveTools {
-		if t.Name == toolName && agentToolName(liveCfg.ID, t.Name) == expectedName {
-			liveTool = t
-			liveFound = true
-			break
-		}
+	liveTool, liveFound, duplicate := aliasTool(liveCfg, liveTools, expectedName)
+	if duplicate || (liveFound && liveTool.Name != toolName) {
+		srv.mu.Unlock()
+		r.mu.Unlock()
+		return CallToolResult{}, ambiguous
 	}
 	if !liveFound {
 		srv.mu.Unlock()
@@ -2593,8 +2690,10 @@ func instanceKey(workspace, id string) string {
 	return filepath.Clean(workspace) + "\x00" + id
 }
 
+const agentToolPartLimit = 40
+
 func agentToolName(serverID, toolName string) string {
-	return "mcp__" + sanitizeToolPart(serverID, 16) + "__" + sanitizeToolPart(toolName, 40)
+	return AgentToolPrefix(serverID) + sanitizeToolPart(toolName, agentToolPartLimit)
 }
 
 // AgentToolPrefix is the namespace a server's tool names share: "mcp__<server>__". It lets a host turn a
@@ -2608,19 +2707,34 @@ func AgentToolPrefix(serverID string) string {
 func AgentToolName(serverID, toolName string) string { return agentToolName(serverID, toolName) }
 
 func sanitizeToolPart(value string, maxLen int) string {
+	if value == "" {
+		return "tool"
+	}
+	// Calls check the entire namespace for collisions. Clean ASCII names
+	// (including a truncated prefix) need no allocation during that scan.
 	var b strings.Builder
-	for _, r := range value {
+	for i, r := range value {
+		if b.Len() == 0 && i >= maxLen {
+			return value[:maxLen]
+		}
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
+			if b.Len() == 0 {
+				continue
+			}
+			b.WriteByte(byte(r))
 		} else {
+			if b.Len() == 0 {
+				b.Grow(min(len(value), maxLen))
+				b.WriteString(value[:i])
+			}
 			b.WriteByte('_')
 		}
-		if b.Len() >= maxLen {
-			break
+		if b.Len() == maxLen {
+			return b.String()
 		}
 	}
 	if b.Len() == 0 {
-		return "tool"
+		return value
 	}
 	return b.String()
 }

@@ -110,7 +110,11 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 Model-visible tool names are `mcp__<server>__<tool>`, so two servers may report the same tool name
 without colliding.
 
+Agent tool names are normalized and length-limited. If two tools would share a name, neither is exposed through that ambiguous name. Rename a server or restrict the included raw tool names to disambiguate it. An existing tool selection cannot silently switch to a different binding when a catalog refreshes. MCP replies reflecting configured credentials are rejected rather than rewritten into a different tool name, schema or session ID.
+
 ## Tool results
+
+Provider cache settings and session headers apply to model requests, not MCP transports. A vision-capable `openai-responses` route sends a labelled `input_image` after the complete group of `function_call_output` items. Its private reasoning stays with the originating model, never in MCP arguments or the result archive. Switching providers preserves the visible call/result pairing.
 
 Standard `image` blocks, embedded image resources and image data URLs become short summaries in the text. On a vision route, up to four valid PNG, JPEG, WebP or GIF images per tool group (10 MiB decoded per image) can accompany the result when the step budget allows. Images are priced by dimensions and labelled by `toolCallId`. Pixels are live only. Text-only models, over-budget results and history replay get summaries; call the tool again if the pixels are needed later.
 

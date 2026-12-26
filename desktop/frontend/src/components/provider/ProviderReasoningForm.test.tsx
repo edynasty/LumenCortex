@@ -62,11 +62,11 @@ function anthropicFile(): ProviderCatalogDocument {
   };
 }
 
-function renderPanel(overrides: { onError?: (message: string) => void } = {}) {
+function renderPanel(overrides: { workspace?: string; onError?: (message: string) => void } = {}) {
   return render(
     <ProviderSettingsPanel
       locale="en"
-      workspace=""
+      workspace={overrides.workspace ?? ""}
       config={config}
       trusting={false}
       onTrust={() => undefined}
@@ -110,6 +110,33 @@ describe("model reasoning settings", () => {
     expect(options).toEqual(["Package default", "adaptive"]);
     // A value another package implements is not offered here.
     expect(screen.queryByRole("option", { name: "deepseek" })).not.toBeInTheDocument();
+  });
+
+  it("uses the inherited Responses format choices and saves levels without forcing a format", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("lcx-provider-scope:/demo", "workspace");
+    mocks.providerCatalogScope.mockImplementation(async (scope: ProviderCatalogScope) => ({
+      scope, digest: "sha256:one", path: "", catalog: { providers: {
+        p: scope === "global" ? { package: "openai-responses" } : { models: { m: {} } },
+      } },
+    }));
+    mocks.reasoningFormats.mockResolvedValue(["", "reasoning-object", "reasoning-effort"]);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent: ProviderCatalogDocument) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel({ workspace: "/demo" });
+    const form = await openModelForm(user);
+    await user.click(await form.findByRole("button", { name: "Reasoning format" }));
+    expect(mocks.reasoningFormats).toHaveBeenCalledWith("openai-responses");
+    expect(mocks.reasoningEfforts).toHaveBeenCalledWith("openai-responses");
+    expect(screen.getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["Package default", "reasoning-object", "reasoning-effort"]);
+    await user.click(screen.getByRole("option", { name: "Package default" }));
+    await user.click(form.getByRole("checkbox", { name: "Minimal" }));
+    await user.click(form.getByRole("checkbox", { name: "Max" }));
+    await user.click(form.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1));
+    const provider = mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p;
+    expect(provider.package).toBeUndefined();
+    expect(provider.models.m.reasoning).toEqual({ efforts: ["minimal", "max"] });
   });
 
   it("offers Core's levels and saves adaptive with the levels that were ticked", async () => {

@@ -158,6 +158,10 @@ type ProviderRequest struct {
 	MaxTokens          int               `json:"maxTokens,omitempty"`
 	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
 	DisablePromptCache bool              `json:"-"`
+	// CacheAffinity is an opaque session digest, never the session ID. A
+	// retention refusal can leave standard cache keys and affinity usable.
+	CacheAffinity      string `json:"-"`
+	OmitCacheRetention bool   `json:"-"`
 	// Echo is aligned with Messages: Echo[i], when not zero, goes back with Messages[i]. It is nil or
 	// as long as Messages. Only the loop fills it, and only for the current turn's assistant
 	// messages produced by the model the request goes to (design §4.6).

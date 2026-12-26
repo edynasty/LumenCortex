@@ -138,6 +138,7 @@ type tool struct {
 	spec      protocol.ToolSpec
 	execute   func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
 	mcpServer string // nonempty only for tools guarded by the live MCP policy
+	mcpTool   string // the raw server name, before lossy alias normalization
 }
 
 type patch struct {
@@ -229,19 +230,7 @@ func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 			allowed[n] = true
 		}
 	}
-	var liveMCP map[string]mcp.AgentTool
-	mcpLiveChecked := false
-	if s.mcp != nil {
-		mcpLiveChecked = true
-		if reg := s.liveMCPRegistry(); reg != nil && reg == s.mcp {
-			if bindings, err := reg.AgentTools(s.workspace); err == nil {
-				liveMCP = make(map[string]mcp.AgentTool, len(bindings))
-				for _, b := range bindings {
-					liveMCP[b.Name] = b
-				}
-			}
-		}
-	}
+	liveMCP := s.liveMCPBindings()
 	names := make([]string, 0, len(s.tools))
 	effective := make(map[string]protocol.ToolSpec, len(s.tools))
 	for name, t := range s.tools {
@@ -249,9 +238,9 @@ func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 			continue
 		}
 		spec := t.spec
-		if mcpLiveChecked && strings.HasPrefix(name, "mcp__") {
-			live, ok := liveMCP[name]
-			if !ok {
+		if t.mcpServer != "" {
+			live := liveMCP[name]
+			if live.ServerID != t.mcpServer || live.ToolName != t.mcpTool {
 				continue
 			}
 			spec.Permission = mcpEffectiveToolPermission(live)
@@ -281,8 +270,15 @@ type CatalogTool struct {
 // name the tools a policy or an allowlist withholds, so the report explains the run rather than only
 // listing what survived the filters.
 func (s *Set) Catalog() []CatalogTool {
+	liveMCP := s.liveMCPBindings()
 	names := make([]string, 0, len(s.tools))
-	for name := range s.tools {
+	for name, t := range s.tools {
+		if t.mcpServer != "" {
+			live := liveMCP[name]
+			if live.ServerID != t.mcpServer || live.ToolName != t.mcpTool {
+				continue
+			}
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -377,8 +373,8 @@ func (s *Set) add(spec protocol.ToolSpec, fn func(context.Context, map[string]an
 	s.tools[spec.Name] = tool{spec: spec, execute: fn}
 }
 
-func (s *Set) addMCP(server string, spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
-	s.tools[spec.Name] = tool{spec: spec, execute: fn, mcpServer: server}
+func (s *Set) addMCP(binding mcp.AgentTool, spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
+	s.tools[spec.Name] = tool{spec: spec, execute: fn, mcpServer: binding.ServerID, mcpTool: binding.ToolName}
 }
 
 // builtinSpecs is the static tool list every run has, before the policy and allowlist filters. It is

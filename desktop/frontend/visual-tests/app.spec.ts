@@ -1267,6 +1267,13 @@ test.describe("provider pane: protocol and direct-input API keys", () => {
       await pane.getByRole("button", { name: "Edit" }).first().click();
       await expect(pane.getByRole("radiogroup", { name: "Protocol" })).toBeVisible();
       await expect(pane.getByRole("radio", { name: "Anthropic Messages" })).toBeVisible();
+      expect(await clippedControls(page)).toEqual([]);
+      expect(await hardClippedText(page)).toEqual([]);
+
+      const responses = pane.getByRole("radio", { name: "OpenAI Responses" });
+      await responses.click();
+      await expect(responses).toBeChecked();
+      await expect(pane.getByPlaceholder("https://api.openai.com/v1/responses")).toBeVisible();
 
       expect(await clippedControls(page)).toEqual([]);
       expect(await hardClippedText(page)).toEqual([]);

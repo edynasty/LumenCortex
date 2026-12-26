@@ -17,22 +17,27 @@ type credentials struct {
 	http   bool
 }
 
+func credentialName(name string) bool {
+	name = strings.ToUpper(name)
+	for _, hint := range []string{"AUTH", "BEARER", "COOKIE", "CREDENTIAL", "KEY", "PASS", "PWD", "SECRET", "SESSION", "SIGNATURE", "TOKEN"} {
+		if strings.Contains(name, hint) {
+			return true
+		}
+	}
+	return false
+}
+
 // A client-provided process environment also carries ordinary switches.
 // Treating those as credentials would reject even serverInfo.version="1".
 // Never exempt credential variables, resolved references or HTTP headers.
 func (values *credentials) addEnv(name, value string) {
 	switch value {
 	case "1", "0", "true", "false":
-		name = strings.ToUpper(name)
-		for _, hint := range []string{"AUTH", "BEARER", "COOKIE", "CREDENTIAL", "KEY", "PASS", "PWD", "SECRET", "SESSION", "SIGNATURE", "TOKEN"} {
-			if strings.Contains(name, hint) {
-				values.add(value)
-				return
-			}
+		if !credentialName(name) {
+			return
 		}
-	default:
-		values.add(value)
 	}
+	values.add(value)
 }
 
 func (values *credentials) add(value string) {

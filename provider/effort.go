@@ -15,6 +15,8 @@ func EffortEncoding(m config.ResolvedModel, e config.Effort) string {
 	switch m.Package {
 	case "", config.PackageOpenAICompatible:
 		return openai.EffortEncoding(m.ReasoningFormat, string(e))
+	case config.PackageOpenAIResponses:
+		return openai.EffortEncoding(config.ReasoningObject, string(e))
 	case config.PackageAnthropicMessages:
 		return anthropic.EffortEncoding(m.ReasoningFormat, string(e))
 	default:

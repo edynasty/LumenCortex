@@ -68,8 +68,8 @@ func lspSpecs() []protocol.ToolSpec {
 			Name: "lsp_rename",
 			Description: "Rename a symbol through the workspace language server and apply the resulting workspace edit. " +
 				"Every edited path passes the same guard as write_file and apply_patch (workspace confinement, " +
-				"protected state, symlink escape) and the batch is written atomically: if any path is refused, " +
-				"nothing is written.",
+				"protected state, symlink escape) before writing. A later commit failure reports each path's state; " +
+				"already published edits are not rolled back.",
 			Permission:       "write",
 			MutatesWorkspace: true,
 			Parameters: obj(map[string]any{
@@ -158,7 +158,7 @@ func (s *Set) lspDiagnostics(ctx context.Context, args map[string]any, _ func(pr
 }
 
 // lspRename asks the server for the workspace edit and applies it through the file tools' guard and
-// atomic write path: a rename is a file modification like any other. Every path is resolved and
+// commit path: a rename is a file modification like any other. Every path is resolved and
 // validated before any write; a failure after publication keeps the published prefix and reports it
 // per path (R7 does not roll it back).
 func (s *Set) lspRename(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {

@@ -696,8 +696,11 @@ function credentialStatusFor(scope: "global" | "workspace", providerId: string):
   };
 }
 
-const visualReasoningFormats = (pkg: string) =>
-  pkg === "anthropic-messages" ? ["", "adaptive"] : ["", "none", "reasoning-object", "reasoning-effort", "deepseek"];
+const visualReasoningFormats = (pkg: string) => {
+  if (pkg === "anthropic-messages") return ["", "adaptive"];
+  if (pkg === "openai-responses") return ["", "reasoning-object", "reasoning-effort"];
+  return ["", "none", "reasoning-object", "reasoning-effort", "deepseek"];
+};
 const visualEffortLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 // The Files pane's workspace tree: one level per call, ordered the way Core orders it.

@@ -10,7 +10,7 @@ import (
 )
 
 func (c *Client) Hover(ctx context.Context, path string, line, character int) (json.RawMessage, error) {
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +23,7 @@ func (c *Client) Hover(ctx context.Context, path string, line, character int) (j
 }
 
 func (c *Client) Definition(ctx context.Context, path string, line, character int) (json.RawMessage, error) {
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (c *Client) Definition(ctx context.Context, path string, line, character in
 }
 
 func (c *Client) References(ctx context.Context, path string, line, character int, includeDeclaration bool) (json.RawMessage, error) {
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (c *Client) References(ctx context.Context, path string, line, character in
 }
 
 func (c *Client) DocumentSymbols(ctx context.Context, path string) (json.RawMessage, error) {
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (c *Client) Rename(ctx context.Context, path string, line, character int, n
 	if strings.TrimSpace(newName) == "" {
 		return nil, errors.New("rename new name is required")
 	}
-	doc, err := c.syncDocument(path)
+	doc, err := c.syncDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,10 @@ type syncedDocument struct {
 	uri string
 }
 
-func (c *Client) syncDocument(path string) (syncedDocument, error) {
+func (c *Client) syncDocument(ctx context.Context, path string) (syncedDocument, error) {
+	if err := ctx.Err(); err != nil {
+		return syncedDocument{}, err
+	}
 	abs, err := c.resolvePath(path)
 	if err != nil {
 		return syncedDocument{}, err
@@ -97,47 +100,8 @@ func (c *Client) syncDocument(path string) (syncedDocument, error) {
 	if err != nil {
 		return syncedDocument{}, err
 	}
-	if len(raw) > MaxDocumentBytes {
-		return syncedDocument{}, ErrDocumentTooLarge
-	}
-	content := string(raw)
-	uri := fileURI(abs)
-	languageID := c.languageID(abs)
-
-	c.docMu.Lock()
-	state, opened := c.documents[abs]
-	if !opened {
-		state = documentState{version: 1, content: content}
-		c.documents[abs] = state
-		c.docMu.Unlock()
-		if err := c.Notify("textDocument/didOpen", map[string]any{
-			"textDocument": map[string]any{
-				"uri":        uri,
-				"languageId": languageID,
-				"version":    state.version,
-				"text":       content,
-			},
-		}); err != nil {
-			return syncedDocument{}, err
-		}
-		return syncedDocument{uri: uri}, nil
-	}
-	if state.content == content {
-		c.docMu.Unlock()
-		return syncedDocument{uri: uri}, nil
-	}
-	state.version++
-	state.content = content
-	c.documents[abs] = state
-	c.docMu.Unlock()
-
-	if err := c.Notify("textDocument/didChange", map[string]any{
-		"textDocument":   map[string]any{"uri": uri, "version": state.version},
-		"contentChanges": []map[string]any{{"text": content}},
-	}); err != nil {
-		return syncedDocument{}, err
-	}
-	return syncedDocument{uri: uri}, nil
+	uri, _, err := c.syncResolvedDocument(ctx, abs, raw)
+	return syncedDocument{uri: uri}, err
 }
 
 func (c *Client) resolvePath(input string) (string, error) {

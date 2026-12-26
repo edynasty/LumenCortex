@@ -136,7 +136,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
               <div className="provider-editor-id">
                 <strong>{provider.name || selectedProviderId}</strong>
                 <span className="mono">
-                  {selectedProviderId} · {provider.settings?.baseURL || t.openaiCompatible}
+                  {selectedProviderId} · {provider.settings?.baseURL || t.protocols[controller.packageFor(selectedProviderId)]}
                 </span>
               </div>
               <div className="provider-editor-actions">

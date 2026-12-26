@@ -36,7 +36,6 @@ type selection struct {
 	effort        config.Effort
 	override      config.Effort  // empty preserves Core's per-candidate default and failover rules
 	catalog       []catalogModel // immutable, ordered by ref
-	imageFallback bool
 }
 
 // The configured effort list may exceed what the chosen wire format encodes.
@@ -86,13 +85,6 @@ func newSelection(eff config.Effective, mode string, pinned config.ModelRef, age
 		}
 		entry := catalogModel{ref: m.Ref, name: cmp.Or(m.ModelName, string(m.Ref)), context: m.Context}
 		entry.image = slices.Contains(m.InputModalities, "image")
-		if entry.image {
-			if len(profile.Models) == 0 {
-				c.imageFallback = c.imageFallback || slices.Contains(eff.Failover, m.Ref)
-			} else {
-				c.imageFallback = c.imageFallback || slices.ContainsFunc(profile.Models, func(candidate config.AgentModel) bool { return candidate.Model == m.Ref })
-			}
-		}
 		entry.preferred = cmp.Or(profile.Effort, eff.EffortDefault)
 		for _, candidate := range profile.Models {
 			if candidate.Model == m.Ref && candidate.Effort != "" {
@@ -135,14 +127,42 @@ func (c selection) contextSize(ref config.ModelRef) int {
 	return 0
 }
 
+// A manual effort locks failover to candidates with the same wire semantics
+// (agent.lockedFailover). Check before NewSession commits a draft attachment.
+func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agentID string) bool {
+	primary, err := cfg.Resolve(c.model)
+	if err != nil || !primary.ToolCalling {
+		return false
+	}
+	if slices.Contains(primary.InputModalities, "image") {
+		return true
+	}
+	eligible := func(ref config.ModelRef) bool {
+		m, err := cfg.Resolve(ref)
+		if err != nil || !m.ToolCalling || !slices.Contains(m.InputModalities, "image") {
+			return false
+		}
+		if !c.override.IsLevel() {
+			return true
+		}
+		key := provider.EffortEncoding(primary, c.override)
+		return key != "" && key == provider.EffortEncoding(m, c.override)
+	}
+	profile, _ := eff.Agent(cmp.Or(agentID, config.AgentDefault))
+	if len(profile.Models) > 0 {
+		return slices.ContainsFunc(profile.Models, func(m config.AgentModel) bool { return eligible(m.Model) })
+	}
+	return slices.ContainsFunc(eff.Failover, eligible)
+}
+
 func (c *selection) selectModel(m *catalogModel) {
 	c.model = m.ref
+	if c.override.IsLevel() && !slices.Contains(m.efforts, c.override) {
+		c.override = "" // fall back to this route's default, not an explicit auto request
+	}
 	c.effort = cmp.Or(c.override, m.preferred)
 	if !slices.Contains(m.efforts, c.effort) {
 		c.effort = config.EffortAuto
-		if c.override != "" {
-			c.override = config.EffortAuto
-		}
 	}
 }
 
@@ -196,7 +216,7 @@ func (c selection) describe() map[string]any {
 		modeOptions = append(modeOptions, map[string]any{"value": mode.id, "name": mode.name})
 	}
 	options := []map[string]any{selectOption("mode", "Mode", c.mode, modeOptions)}
-	if len(c.sources) >= 2 {
+	if len(c.sources) >= 2 || c.baseAvailable && len(c.sources) == 1 {
 		choices, current := c.sources, c.source
 		if c.baseAvailable {
 			current = cmp.Or(current, baseSource)
@@ -222,11 +242,12 @@ func (c selection) describe() map[string]any {
 		for _, e := range m.efforts {
 			levels = append(levels, map[string]any{"id": string(e), "label": effortLabel(e)})
 		}
-		models = append(models, map[string]any{
-			"modelId": id, "name": m.name,
-			"_meta": map[string]any{"supportsReasoningEffort": len(m.efforts) > 0, "reasoningEfforts": levels},
-		})
-		modelOptions = append(modelOptions, map[string]any{"value": id, "name": m.name})
+		meta := map[string]any{
+			"contextWindow": m.context, "supportsImageInput": m.image,
+			"supportsReasoningEffort": len(m.efforts) > 0, "reasoningEfforts": levels,
+		}
+		models = append(models, map[string]any{"modelId": id, "name": m.name, "_meta": meta})
+		modelOptions = append(modelOptions, map[string]any{"value": id, "name": m.name, "_meta": meta})
 	}
 	addModel(current)
 	for i := range c.catalog {

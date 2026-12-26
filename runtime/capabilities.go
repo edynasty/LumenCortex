@@ -381,6 +381,19 @@ func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Ca
 	for _, tool := range tools {
 		byServer[tool.ServerID] = append(byServer[tool.ServerID], tool)
 	}
+	// Template rows are predictions, not authority. An ambiguous alias must
+	// not reappear through Include when AgentTools omitted the entire group.
+	predicted := make(map[string]int)
+	for _, cfg := range configs {
+		if len(byServer[cfg.ID]) == 0 {
+			for _, name := range cfg.Include {
+				predicted[mcp.AgentToolName(cfg.ID, name)]++
+			}
+		}
+	}
+	for _, tool := range tools {
+		delete(predicted, tool.Name)
+	}
 	out := make([]Capability, 0, len(tools)+len(states))
 	for _, state := range states {
 		cfg := configByID[state.ID]
@@ -417,11 +430,22 @@ func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Ca
 		}
 		listed := byServer[state.ID]
 		if len(listed) == 0 {
+			if cfg.HostOnly || len(cfg.Include) == 0 {
+				continue
+			}
+			// Keep disabled/untrusted configuration rows visible as such.
+			// An enabled server with a known catalog must never fall back to a guess.
+			if base.Enabled && (state.Running || state.Tools > 0 || len(e.mcpRegistry.ServerTools(workspace, state.ID)) != 0) {
+				continue
+			}
 			// A server whose catalog was never discovered still contributes a row per configured tool,
 			// so a host can show what enabling it would offer.
 			for _, name := range cfg.Include {
 				entry := base
 				entry.ToolID = mcp.AgentToolName(state.ID, name)
+				if predicted[entry.ToolID] != 1 {
+					continue
+				}
 				entry.DisplayName = name
 				entry.Permission = mcp.PermissionExec
 				if override, ok := cfg.Tools[name]; ok && override.Permission != "" {
@@ -577,45 +601,53 @@ func (e *Engine) SetCapabilityEnabled(ctx context.Context, toolID string, enable
 	if err != nil {
 		return err
 	}
-	tools, err := e.mcpRegistry.AgentTools(workspace)
-	if err != nil {
-		return err
-	}
-	for _, tool := range tools {
-		if tool.Name != toolID {
-			continue
-		}
-		return e.setMCPToolIncluded(tool.ServerID, tool.Scope, tool.ToolName, enabled, workspace)
-	}
-	// A server that was never started has no live catalog: its include list names its tools.
-	for _, cfg := range e.mcpRegistry.Configs() {
-		for _, name := range cfg.Include {
-			if mcp.AgentToolName(cfg.ID, name) == toolID {
-				return e.setMCPToolIncluded(cfg.ID, cfg.Scope, name, enabled, workspace)
-			}
-		}
-	}
-	// A tool that was switched off is no longer in any list. Its id is recovered against the server's
-	// unfiltered catalog, because the id sanitises the name the server uses (page.read ->
-	// mcp__<server>__page_read) and only the server's own name re-includes it. A server whose catalog is
-	// not known yet (never started) has only the id, so the tool part of mcp__<server>__<tool> is used.
+	// Switching can re-enable an excluded tool. Resolve against the original
+	// names (including excluded entries), never the first matching alias.
+	type target struct{ id, scope, name string }
+	var match, guess target
+	var guesses int
 	for _, cfg := range e.mcpRegistry.Configs() {
 		recovered, ok := strings.CutPrefix(toolID, mcp.AgentToolPrefix(cfg.ID))
-		if !ok || recovered == "" {
+		if !ok || recovered == "" || cfg.HostOnly {
 			continue
 		}
 		catalog := e.mcpRegistry.ServerTools(workspace, cfg.ID)
-		if len(catalog) == 0 {
-			return e.setMCPToolIncluded(cfg.ID, cfg.Scope, recovered, enabled, workspace)
-		}
+		var raw string
 		for _, tool := range catalog {
-			if mcp.AgentToolName(cfg.ID, tool.Name) == toolID {
-				return e.setMCPToolIncluded(cfg.ID, cfg.Scope, tool.Name, enabled, workspace)
+			if mcp.AgentToolName(cfg.ID, tool.Name) != toolID {
+				continue
+			}
+			if raw != "" || tool.Name == "" {
+				return fmt.Errorf("ambiguous MCP capability %q", toolID)
+			}
+			raw = tool.Name
+		}
+		for _, name := range cfg.Include {
+			if mcp.AgentToolName(cfg.ID, name) == toolID {
+				if raw != "" && raw != name {
+					return fmt.Errorf("ambiguous MCP capability %q", toolID)
+				}
+				raw = name
 			}
 		}
-		return fmt.Errorf("capability %q is not a tool of mcp server %q", toolID, cfg.ID)
+		if raw != "" {
+			if match.id != "" {
+				return fmt.Errorf("ambiguous MCP capability %q", toolID)
+			}
+			match = target{cfg.ID, cfg.Scope, raw}
+		} else if len(catalog) == 0 && mcp.AgentToolName(cfg.ID, recovered) == toolID {
+			// Preserve the undiscovered-server fallback only for a unique prefix.
+			guess = target{cfg.ID, cfg.Scope, recovered}
+			guesses++
+		}
 	}
-	return fmt.Errorf("capability %q is not switchable: only an MCP server's tools can be enabled or disabled", toolID)
+	if match.id == "" {
+		if guesses != 1 {
+			return fmt.Errorf("capability %q does not identify a unique MCP tool", toolID)
+		}
+		match = guess
+	}
+	return e.setMCPToolIncluded(match.id, match.scope, match.name, enabled, workspace)
 }
 
 // setMCPToolIncluded adds or removes one tool from a server's include list. An empty include list means
@@ -649,15 +681,10 @@ func (e *Engine) setMCPToolIncluded(serverID, scope, toolName string, enabled bo
 		sort.Strings(include)
 	} else {
 		if len(include) == 0 {
-			// Materialise "every tool" so one can be removed without changing the others.
-			live, err := e.mcpRegistry.AgentTools(workspace)
-			if err != nil {
-				return err
-			}
-			for _, tool := range live {
-				if tool.ServerID == serverID {
-					include = append(include, tool.ToolName)
-				}
+			// Materialise raw names, including ambiguous ones. Dropping them
+			// could silently give a peer sole ownership of a previously blocked alias.
+			for _, tool := range e.mcpRegistry.ServerTools(workspace, serverID) {
+				include = append(include, tool.Name)
 			}
 			sort.Strings(include)
 		}

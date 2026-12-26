@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
@@ -148,14 +149,20 @@ func toolUpdate(id, status, text string) map[string]any {
 func toolCall(cwd, id, name string, args map[string]any) map[string]any {
 	kind := "other"
 	switch protocol.CanonicalToolName(name) {
-	case "read_file", "list_dir", "read_output", "notebook_read", "lsp_hover", "lsp_document_symbols", "lsp_diagnostics":
+	case "read_file", "list_dir", "read_output", "notebook_read", "lsp_hover", "lsp_document_symbols", "lsp_diagnostics",
+		"debug_stack", "debug_variables", "list_subagents", "wait_subagent", "task_inspect":
 		kind = "read"
 	case "write_file", "replace_in_file", "apply_patch", "edit_lines", "edit_go", "lsp_rename", "notebook_update":
 		kind = "edit"
-	case protocol.ToolBash, "eval", "eval_create", "eval_control":
+	case protocol.ToolBash, "eval", "eval_create", "eval_control", "spawn_subagent", "resume_subagent",
+		"debug_start", "debug_attach", "debug_set_breakpoint", "debug_continue", "debug_step", "debug_pause", "debug_evaluate", "debug_stop":
 		kind = "execute"
 	case "search_text", "find_files", "lsp_definition", "lsp_references", "lsp_workspace_symbols":
 		kind = "search"
+	default:
+		if strings.HasPrefix(name, "mcp__") {
+			kind = "execute"
+		}
 	}
 	call := map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": name, "kind": kind, "status": "in_progress", "rawInput": args}
 	var locations []map[string]any
@@ -167,7 +174,11 @@ func toolCall(cwd, id, name string, args map[string]any) map[string]any {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(cwd, path)
 		}
-		locations = append(locations, map[string]any{"path": filepath.Clean(path)})
+		location := map[string]any{"path": filepath.Clean(path)}
+		if n, ok := item["line"].(float64); ok && n > 0 && n == float64(uint32(n)) {
+			location["line"] = uint32(n)
+		}
+		locations = append(locations, location)
 	}
 	add(args)
 	for _, key := range []string{"files", "patches"} {

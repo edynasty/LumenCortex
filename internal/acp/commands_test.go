@@ -56,6 +56,7 @@ func TestSourceSwitchAndBindingIsolation(t *testing.T) {
 	}
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"source","value":"fast"}}`, first))
 	p.read(`"config_option_update"`)
+	p.read(`"sessionUpdate":"usage_update"`)
 	r := p.read(`"currentValue":"fast"`)
 	if !strings.Contains(string(r.Result), `"currentValue":"low"`) || !strings.Contains(string(r.Result), `"currentValue":"local/a"`) {
 		t.Fatal(string(r.Result))

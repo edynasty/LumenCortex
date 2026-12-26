@@ -62,7 +62,20 @@ export function ProviderForm({
   onChange: (draft: ProviderDraft) => void;
 }) {
   const formRef = useReveal(reveal);
-  const anthropic = draft.package === "anthropic-messages";
+  const protocol = {
+    "openai-compatible": {
+      hint: t.protocolHintOpenai, baseURL: "https://api.deepseek.com/v1",
+      endpoint: "https://example.com/v1/chat/completions", endpointHint: "",
+    },
+    "openai-responses": {
+      hint: t.protocolHintResponses, baseURL: "https://api.openai.com/v1",
+      endpoint: "https://api.openai.com/v1/responses", endpointHint: t.endpointDefaultResponses,
+    },
+    "anthropic-messages": {
+      hint: t.protocolHintAnthropic, baseURL: t.anthropicBasePlaceholder,
+      endpoint: t.anthropicEndpointPlaceholder, endpointHint: t.endpointDefaultAnthropic,
+    },
+  }[draft.package];
   // Text that is not an env name (a pasted key, most likely) stays in this field: the draft outlives
   // the form, so it keeps the last valid name and no key ever reaches it (DESIGN §7.3). It is refused.
   const [rawKey, setRawKey] = useState<string | null>(null);
@@ -85,21 +98,20 @@ export function ProviderForm({
             size="sm"
             value={draft.package}
             onChange={(value) => onChange({ ...draft, package: value })}
-            options={[
-              { value: "openai-compatible", label: t.openaiCompatible, title: t.openaiCompatible },
-              { value: "anthropic-messages", label: t.anthropicMessages, title: t.anthropicMessages },
-            ]}
+            options={(Object.keys(t.protocols) as ProviderDraft["package"][]).map((value) => ({
+              value, label: t.protocols[value], title: t.protocols[value],
+            }))}
           />
-          <span className="field-help">{anthropic ? t.protocolHintAnthropic : t.protocolHintOpenai}</span>
+          <span className="field-help">{protocol.hint}</span>
         </div>
         <label className="field span-2">
           <span className="field-label">{t.baseUrl}</span>
-          <input className="input mono" value={draft.baseURL} onChange={(event) => onChange({ ...draft, baseURL: event.target.value })} placeholder={anthropic ? t.anthropicBasePlaceholder : "https://api.deepseek.com/v1"} />
+          <input className="input mono" value={draft.baseURL} onChange={(event) => onChange({ ...draft, baseURL: event.target.value })} placeholder={protocol.baseURL} />
         </label>
         <label className="field span-2">
           <span className="field-label">{t.endpoint}</span>
-          <input className="input mono" value={draft.endpoint} onChange={(event) => onChange({ ...draft, endpoint: event.target.value })} placeholder={anthropic ? t.anthropicEndpointPlaceholder : "https://example.com/v1/chat/completions"} />
-          {anthropic && <span className="field-help">{t.endpointDefaultAnthropic}</span>}
+          <input className="input mono" value={draft.endpoint} onChange={(event) => onChange({ ...draft, endpoint: event.target.value })} placeholder={protocol.endpoint} />
+          {protocol.endpointHint && <span className="field-help">{protocol.endpointHint}</span>}
         </label>
         <label className="field span-2">
           <span className="field-label">{t.apiKey}</span>

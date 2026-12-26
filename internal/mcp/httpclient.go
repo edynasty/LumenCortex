@@ -300,6 +300,15 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 		resp.Body.Close()
 		return resp.Header, nil
 	}
+	// The transport session is opaque connection state, not tool data. Guard
+	// even the initialize reply before decoding its protocol version or error.
+	if payload["method"] == "initialize" {
+		if session := resp.Header.Get("Mcp-Session-Id"); session != "" {
+			c.secretsMu.Lock()
+			c.secrets.add(session)
+			c.secretsMu.Unlock()
+		}
+	}
 	var reply envelope
 	if pending != nil {
 		resp.Body.Close()

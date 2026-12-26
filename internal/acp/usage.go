@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 
@@ -68,8 +69,9 @@ func bucketDelta(before, after protocol.TokenBucket) *int64 {
 }
 
 type usageMeter struct {
-	baseline protocol.Usage
-	cost     sessionCost
+	baseline   protocol.Usage
+	cost       sessionCost
+	windowUsed int64 // latest request or compacted estimate; -1 after a cold resume
 }
 
 // Paseo replaces totalCostUsd on every update. Never present a partial sum as
@@ -84,8 +86,10 @@ func (m *usageMeter) resume(raw json.RawMessage, previous *binding) {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &m.baseline) // same counters the agent restores at Start
 	}
+	m.windowUsed = -1
 	if previous != nil && previous.meter.baseline.Requests == m.baseline.Requests {
 		m.cost = previous.meter.cost
+		m.windowUsed = previous.meter.windowUsed
 	} else if observedUsage(protocol.Usage{}, m.baseline) {
 		m.cost.incomplete = true
 	}
@@ -116,7 +120,33 @@ func (m *usageMeter) finish(result lcx.AgentResult, prior sessionCost) *promptUs
 	return nil
 }
 
+func (s *server) updateWindow(ctx context.Context, b *binding) {
+	size := b.selection.contextSize(b.selection.model)
+	used := b.meter.windowUsed
+	if b.draft == nil {
+		if used < 0 {
+			view, err := b.ws.engine.ObserveContextWindow(ctx, b.id)
+			if err != nil {
+				return
+			}
+			switch {
+			case view.SampleRelation == "current_window" && view.Used.Tokens != nil:
+				used = int64(*view.Used.Tokens)
+			case view.SampleStatus == "no_answer":
+				used = 0
+			default:
+				return // Never substitute cumulative usage or a pre-compaction window.
+			}
+		}
+		if b.ws.engine.HostSessionAccess(ctx, b.id) != nil {
+			return
+		}
+	}
+	s.updateContext(ctx, b.id, b.usageUpdate(size, used))
+}
+
 func (b *binding) usageUpdate(size int, used int64) map[string]any {
+	b.meter.windowUsed = used
 	u := map[string]any{"sessionUpdate": "usage_update", "size": size, "used": used}
 	if c := b.meter.cost; c.priced && !c.incomplete && c.usd >= 0 && !math.IsInf(c.usd, 1) {
 		u["cost"] = map[string]any{"amount": c.usd, "currency": "USD"}

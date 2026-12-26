@@ -42,6 +42,8 @@ func TestReasoningFormatIsValidatedPerPackage(t *testing.T) {
 		"openai reasoning-effort":        reasoningDoc(PackageOpenAICompatible, ReasoningEffortField, "low", "medium", "high"),
 		"openai deepseek":                reasoningDoc(PackageOpenAICompatible, ReasoningDeepSeek, "none", "low", "high"),
 		"openai none":                    reasoningDoc(PackageOpenAICompatible, ReasoningNone),
+		"responses object":               reasoningDoc(PackageOpenAIResponses, ReasoningObject, "none", "minimal", "low", "medium", "high", "xhigh", "max"),
+		"responses effort":               reasoningDoc(PackageOpenAIResponses, ReasoningEffortField, "high"),
 		"openai absent package":          reasoningDoc("", ReasoningObject, "max"),
 		"explicit empty format":          strings.Replace(reasoningDoc(PackageAnthropicMessages, ""), `{"efforts"`, `{"format": "", "efforts"`, 1),
 		"legacy package id":              reasoningDoc("@ai-sdk/openai-compatible", ReasoningEffortField, "high"),
@@ -59,6 +61,14 @@ func TestReasoningFormatIsValidatedPerPackage(t *testing.T) {
 	for name, c := range map[string]struct{ doc, key string }{
 		"adaptive on openai-compatible": {
 			reasoningDoc(PackageOpenAICompatible, ReasoningAdaptive, "low"),
+			"providers.p.models.m.reasoning.format",
+		},
+		"deepseek on responses": {
+			reasoningDoc(PackageOpenAIResponses, ReasoningDeepSeek),
+			"providers.p.models.m.reasoning.format",
+		},
+		"adaptive on responses": {
+			reasoningDoc(PackageOpenAIResponses, ReasoningAdaptive, "high"),
 			"providers.p.models.m.reasoning.format",
 		},
 		"deepseek on anthropic": {
@@ -144,6 +154,23 @@ func TestReasoningFormatIsCheckedOnTheMergedCatalog(t *testing.T) {
 	}
 }
 
+func TestResponsesEffortsWithoutFormatReachCatalog(t *testing.T) {
+	for _, format := range []string{"", ReasoningObject, ReasoningEffortField} {
+		if got := ReasoningEfforts(PackageOpenAIResponses, format); !slices.Equal(got, EffortLevels()) {
+			t.Errorf("Responses format %q: accepted efforts %v", format, got)
+		}
+	}
+	c, err := loadedDoc(t, trustSelf, `{"providers":{"p":{"package":"openai-responses"}}}`,
+		`{"providers":{"p":{"models":{"m":{"reasoning":{"efforts":["minimal","xhigh","max"]}}}}}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := c.Effective().Catalog
+	if len(catalog) != 1 || catalog[0].Ref != "p/m" || catalog[0].ReasoningFormat != ReasoningObject || !slices.Equal(catalog[0].Efforts, []Effort{EffortMinimal, EffortXHigh, EffortMax}) {
+		t.Fatalf("Responses catalog lost an implicit encoding or declared efforts: %+v", catalog)
+	}
+}
+
 // A model that declares no format resolves to its package's default, and ReasoningFormats lists
 // exactly the values its package accepts, the default first.
 func TestReasoningFormatsPerPackage(t *testing.T) {
@@ -151,6 +178,7 @@ func TestReasoningFormatsPerPackage(t *testing.T) {
 		PackageOpenAICompatible:     {"", ReasoningNone, ReasoningObject, ReasoningEffortField, ReasoningDeepSeek},
 		"":                          {"", ReasoningNone, ReasoningObject, ReasoningEffortField, ReasoningDeepSeek},
 		"@ai-sdk/openai-compatible": {"", ReasoningNone, ReasoningObject, ReasoningEffortField, ReasoningDeepSeek},
+		PackageOpenAIResponses:      {"", ReasoningObject, ReasoningEffortField},
 		PackageAnthropicMessages:    {"", ReasoningAdaptive},
 	}
 	for pkg, wantFormats := range want {
@@ -174,6 +202,8 @@ func TestReasoningFormatsPerPackage(t *testing.T) {
 	}{
 		{reasoningDoc(PackageAnthropicMessages, "", "low"), ""},
 		{reasoningDoc(PackageAnthropicMessages, ReasoningAdaptive, "low"), ReasoningAdaptive},
+		{reasoningDoc(PackageOpenAIResponses, "", "low"), ReasoningObject},
+		{reasoningDoc(PackageOpenAIResponses, ReasoningEffortField, "low"), ReasoningEffortField},
 		{reasoningDoc(PackageOpenAICompatible, "", "low"), ReasoningNone},
 		{reasoningDoc(PackageOpenAICompatible, ReasoningDeepSeek, "low"), ReasoningDeepSeek},
 	} {

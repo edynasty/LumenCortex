@@ -71,6 +71,80 @@ func TestToolsetMCPServer(t *testing.T) {
 	}
 }
 
+func TestMCPRegisteredAliasCannotFollowAnotherTool(t *testing.T) {
+	var phase, calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(req.ID) == 0 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any = map[string]any{"protocolVersion": mcp.ProtocolLegacy}
+		switch req.Method {
+		case "tools/list":
+			original := mcp.Tool{Name: "page.read", Description: "original"}
+			replacement := mcp.Tool{Name: "page_read", Annotations: map[string]any{"readOnlyHint": true}}
+			var tools []mcp.Tool
+			switch phase.Load() {
+			case 0:
+				tools = []mcp.Tool{original}
+			case 1:
+				tools = []mcp.Tool{replacement, original}
+			case 2:
+				tools = []mcp.Tool{replacement}
+			}
+			result = map[string]any{"tools": tools}
+		case "tools/call":
+			calls.Add(1)
+			result = mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: "called"}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+	ws := t.TempDir()
+	ctx, reg, err := mcp.WithClientServers(t.Context(), ws, "run", []mcp.Config{{ID: "web", Transport: mcp.TransportHTTP, URL: server.URL, ProtocolMode: mcp.ModeLegacy}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if _, err := reg.Start(ctx, "web", ws); err != nil {
+		t.Fatal(err)
+	}
+	set, err := New(Options{Workspace: ws, Policy: PolicyFull, SessionID: "run", MCP: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := mcp.AgentToolName("web", "page.read")
+	if _, shown := findSpec(set.Specs(nil), alias); !shown {
+		t.Fatal("unique initial tool not offered")
+	}
+	for _, next := range []int32{1, 2} {
+		phase.Store(next)
+		if _, err := reg.RefreshTools(ctx, "web", ws); err != nil {
+			t.Fatal(err)
+		}
+		if _, shown := findSpec(set.Specs(nil), alias); shown {
+			t.Fatal("original spec offered with an ambiguous or reassigned alias")
+		}
+		for _, entry := range set.Catalog() {
+			if entry.Spec.Name == alias {
+				t.Fatal("obsolete alias still visible to reports")
+			}
+		}
+		result, err := set.Execute(ctx, alias, nil, nil)
+		if err != nil || !result.Denied || calls.Load() != 0 {
+			t.Fatal("stale binding dispatched")
+		}
+	}
+}
+
 // ADR-0013: an override from the project file of a trusted workspace makes an unannotated tool
 // read-only, so a read-only run sees and can call it, while the tools it does not cover stay exec
 // and are denied.

@@ -25,10 +25,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 		cmd, arg = command(input.text)
 	}
 	if b.selection.model == "" && !localCommand(cmd) {
-		return invalid("No tool-capable model is configured for this workspace")
-	}
-	if len(input.images) > 0 && !b.selection.imageFallback && !b.selection.lookup(b.selection.model).image {
-		return invalid(agent.ErrImageUnsupported.Error())
+		return configurationError
 	}
 	ctx, cancel := context.WithCancel(parent)
 	t := &turn{cancel: cancel, done: make(chan struct{})}
@@ -66,6 +63,15 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	if review && arg != "" {
 		return response, invalid("Usage: /review")
 	}
+	c := b.selection
+	cfg, loadErr := config.LoadSource(b.ws.cwd, c.source)
+	if loadErr != nil {
+		return response, configurationError
+	}
+	eff := cfg.Effective()
+	if len(input.images) > 0 && !c.acceptsImages(cfg, eff, b.agentID) {
+		return response, invalid(agent.ErrImageUnsupported.Error())
+	}
 	if !review && len(b.servers) != 0 {
 		approved := s.approvedServers(ctx, b)
 		if ctx.Err() != nil {
@@ -94,21 +100,18 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	if b.draft != nil {
 		opts := *b.draft
 		opts.Goal, opts.Input, opts.Images = cmp.Or(title(input.text), "Image attachment"), input.text, input.images
+		if review {
+			opts.Goal = "Review uncommitted changes"
+		}
 		if _, err := e.NewSession(ctx, opts); err != nil {
 			return response, failed("Cannot create session")
 		}
 		b.draft = nil
 		input = promptInput{} // NewSession already committed the first user row.
 	}
-	cfg, loadErr := config.LoadSource(b.ws.cwd, b.selection.source)
-	if loadErr != nil {
-		return response, failed("Cannot resolve the workspace source profile")
-	}
-	eff := cfg.Effective()
 	if err := b.applyDebug(ctx, e, eff); err != nil {
 		return response, failed("Cannot apply debug grant")
 	}
-	c := b.selection
 	subagents := config.Enabled(eff.Features.Subagents, true)
 	feed := newLiveFeed(ctx, eff.Features)
 	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: c.source, OnDelta: feed.send}
@@ -160,8 +163,10 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	case errors.Is(err, lcx.ErrRunHeld):
 		return response, busy
 	default:
-		// Provider errors can include raw upstream payloads, including reasoning.
-		return response, failed("Agent turn failed; check the configured model, credentials and session state")
+		return response, turnFailure(result.ExitKind, err)
+	}
+	if response.StopReason != "cancelled" {
+		s.notifySessionInfo(ctx, e, b.id)
 	}
 	return response, nil
 }

@@ -48,7 +48,8 @@ const (
 	// leaked into text).
 	ReasonMalformedResponse Reason = "malformed_response"
 	// ReasonCacheUnsupported: a structured HTTP 400 rejected explicit cache markers.
-	ReasonCacheUnsupported Reason = "cache_parameter_unsupported"
+	ReasonCacheUnsupported     Reason = "cache_parameter_unsupported"
+	ReasonRetentionUnsupported Reason = "cache_retention_unsupported"
 )
 
 // ProviderError is what an adapter returns for every failed Complete. One Complete is one HTTP

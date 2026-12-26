@@ -657,8 +657,8 @@ func (r *run) recordHistoryRow(seq int64, m protocol.Message) {
 // appendRow records a row, read at load or written by the run, so the next window sees it. A row that
 // opens a new turn (endsEcho) drops the previous turn's echo, which no longer counts toward its rows.
 func (r *run) appendRow(seq int64, m protocol.Message) {
-	if endsEcho(m) && len(r.turn) > 0 {
-		for i := len(r.transcript) - 1; i >= 0 && !endsEcho(r.transcript[i].Msg); i-- {
+	if protocol.EndsEcho(m) && len(r.turn) > 0 {
+		for i := len(r.transcript) - 1; i >= 0 && !protocol.EndsEcho(r.transcript[i].Msg); i-- {
 			r.transcript[i].EchoTokens = 0
 		}
 		clear(r.turn)
@@ -682,7 +682,7 @@ func (r *run) appendAssistant(seq int64, m protocol.Message, model config.ModelR
 // among them is one the runtime wrote inside the turn.
 func (r *run) turnRows() []TurnRow {
 	start := len(r.transcript)
-	for start > 0 && !endsEcho(r.transcript[start-1].Msg) {
+	for start > 0 && !protocol.EndsEcho(r.transcript[start-1].Msg) {
 		start--
 	}
 	if start == len(r.transcript) {
@@ -716,7 +716,7 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 	}
 	lastUser := -1
 	for i := len(transcript) - 1; i >= 0; i-- {
-		if endsEcho(transcript[i].Msg) {
+		if protocol.EndsEcho(transcript[i].Msg) {
 			lastUser = i
 			break
 		}
@@ -820,21 +820,6 @@ func clearEcho(transcript []window.Entry, drop func(seq int64) bool) (out []wind
 		out[i].EchoTokens = 0
 	}
 	return out, cleared
-}
-
-// endsEcho reports whether m ends a turn and with it the life of the reasoning echo in run memory: a
-// message a person wrote, an imported user row, or the row a new run or a model switch appends. Rows the
-// runtime writes (deadline, notices, gate feedback, state deltas) belong to the turn they interrupt.
-func endsEcho(m protocol.Message) bool {
-	if m.Role != "user" {
-		return false
-	}
-	switch m.Origin {
-	case "", protocol.OriginSteer, protocol.OriginResume, protocol.OriginTurn,
-		protocol.OriginImported, protocol.OriginImportedNotice, protocol.OriginImportedMarker:
-		return true
-	}
-	return false
 }
 
 // echoTokensFor returns transcript counting only the echo a request to target carries: a row another
@@ -966,7 +951,7 @@ func (r *run) cloneForTurnPreview() ([]window.Entry, int64) {
 	}
 	clone := make([]window.Entry, len(r.transcript), len(r.transcript)+1)
 	copy(clone, r.transcript)
-	for i := len(clone) - 1; i >= 0 && !endsEcho(clone[i].Msg); i-- {
+	for i := len(clone) - 1; i >= 0 && !protocol.EndsEcho(clone[i].Msg); i-- {
 		clone[i].EchoTokens = 0
 	}
 	nextSeq := int64(0)

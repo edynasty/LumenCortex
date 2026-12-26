@@ -123,7 +123,7 @@ func ListModels(ctx context.Context, p config.ResolvedProvider, key string, time
 		secrets = append(secrets, key)
 	}
 	for name, value := range p.Headers {
-		if !diag.IsSecretKey(name) {
+		if !diag.IsSecretKey(name) && !strings.EqualFold(name, "X-Session-ID") && !strings.EqualFold(name, "session_id") && !strings.EqualFold(name, "X-Claude-Code-Session-Id") {
 			continue
 		}
 		// The bare credential of "Bearer <token>" also covers an echo of the whole value.
@@ -168,8 +168,17 @@ var errModelListURL = fmt.Errorf("%w: the provider address names no http(s) mode
 // set, else baseURL. A baseURL on another host than endpoint is never asked.
 func modelListURL(p config.ResolvedProvider) (string, error) {
 	chatPath, modelsPath := "/chat/completions", "/models"
-	if p.Package == config.PackageAnthropicMessages {
+	switch p.Package {
+	case config.PackageAnthropicMessages:
 		chatPath, modelsPath = "/v1/messages", "/v1/models"
+	case config.PackageOpenAIResponses:
+		chatPath = "/responses"
+	}
+	listAt := func(base *url.URL) string {
+		if p.Package == config.PackageOpenAIResponses && !strings.HasSuffix(strings.TrimRight(base.Path, "/"), "/v1") {
+			return base.JoinPath("v1/models").String()
+		}
+		return base.JoinPath(modelsPath).String()
 	}
 	parse := func(raw string) (*url.URL, error) {
 		u, err := url.Parse(strings.TrimSpace(raw))
@@ -184,7 +193,7 @@ func modelListURL(p config.ResolvedProvider) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return base.JoinPath(modelsPath).String(), nil
+		return listAt(base), nil
 	}
 	endpoint, err := parse(p.Endpoint)
 	if err != nil {
@@ -197,5 +206,5 @@ func modelListURL(p config.ResolvedProvider) (string, error) {
 	if err != nil || base.Scheme != endpoint.Scheme || base.Host != endpoint.Host {
 		return "", errModelListURL
 	}
-	return base.JoinPath(modelsPath).String(), nil
+	return listAt(base), nil
 }

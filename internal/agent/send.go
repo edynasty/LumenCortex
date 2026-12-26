@@ -40,7 +40,7 @@ type Model struct {
 	Client          protocol.Provider
 	// Price is the model's configured cost, nil when it has none: its spend is unknown (ADR-0019 §6).
 	Price *config.Cost
-	// ProviderPkg is the normalized wire protocol ("openai-compatible" or "anthropic-messages").
+	// ProviderPkg is the normalized wire protocol.
 	ProviderPkg string
 	// RouteDigest binds the configured route without storing its address or credentials.
 	RouteDigest string
@@ -1208,7 +1208,7 @@ candidateLoop:
 			return attempt{}, &cause
 		}
 		if rebuiltInputs {
-			if committedProgress >= 0 && slices.ContainsFunc(r.transcript[beforeInputs:], func(e window.Entry) bool { return endsEcho(e.Msg) }) {
+			if committedProgress >= 0 && slices.ContainsFunc(r.transcript[beforeInputs:], func(e window.Entry) bool { return protocol.EndsEcho(e.Msg) }) {
 				committedProgress = -1
 			}
 			taskStateVersion = r.ts.Version
@@ -1392,9 +1392,13 @@ candidateLoop:
 				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
 				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo,
 			}
-			req.DisablePromptCache = r.cacheUnsupported[cand.Ref] ||
+			req.DisablePromptCache = m.CacheTTL == "off" || r.cacheUnsupported[cand.Ref] ||
 				(opts.Budget.CostLimitUSD > 0 &&
 					(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
+			if !req.DisablePromptCache {
+				req.CacheAffinity = r.affinity
+				req.OmitCacheRetention = r.retentionUnsupported[cand.Ref]
+			}
 			receipt = session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
 			switch {
 			case opts.Effort != "":
@@ -1418,7 +1422,7 @@ candidateLoop:
 					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 				}
 			}
-			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, r.epoch, &proj, req.DisablePromptCache, r.notices)
+			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, r.epoch, &proj, &req, r.notices)
 			if cause == nil {
 				break
 			}
@@ -1620,8 +1624,9 @@ candidateLoop:
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		}
 		class := Classify(ctx, err)
-		cacheRefused := class == protocol.ClassBadRequest && !req.DisablePromptCache &&
-			hasProviderErr && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonCacheUnsupported
+		cache400 := class == protocol.ClassBadRequest && !req.DisablePromptCache && hasProviderErr && providerErr.Status == 400
+		cacheRefused := cache400 && providerErr.Reason == protocol.ReasonCacheUnsupported
+		retentionRefused := cache400 && providerErr.Reason == protocol.ReasonRetentionUnsupported && m.CacheTTL == "24h" && !req.OmitCacheRetention
 		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))
@@ -1645,17 +1650,19 @@ candidateLoop:
 			cause := exitFor(class, ctx.Err())
 			return attempt{}, &cause
 		}
-		if cacheRefused {
-			if ctx.Err() == nil {
-				if r.cacheUnsupported == nil {
-					r.cacheUnsupported = make(map[config.ModelRef]bool)
-				}
-				r.cacheUnsupported[cand.Ref] = true
-				l.emit("provider.cache_fallback", sessionID, map[string]any{
-					"step": step, "modelRef": cand.Ref, "candidateIndex": i,
-				})
-				continue
+		if (cacheRefused || retentionRefused) && ctx.Err() == nil {
+			refusals := &r.cacheUnsupported
+			if retentionRefused {
+				refusals = &r.retentionUnsupported
 			}
+			if *refusals == nil {
+				*refusals = make(map[config.ModelRef]bool)
+			}
+			(*refusals)[cand.Ref] = true
+			l.emit("provider.cache_fallback", sessionID, map[string]any{
+				"step": step, "modelRef": cand.Ref, "candidateIndex": i, "reason": providerErr.Reason,
+			})
+			continue
 		}
 		if class == protocol.ClassAvailability {
 			l.Health.Fail(cand.Ref, retryAfter(err))

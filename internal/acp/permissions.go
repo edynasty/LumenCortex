@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/protocol"
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -74,7 +76,7 @@ func clientServers(cwd string, servers []json.RawMessage, diagnostics io.Writer)
 				cfg.Headers[key] = header.Value
 			}
 		default:
-			fmt.Fprintf(diagnostics, "lcx-go: skipping unknown MCP server name=%.64q type=%.64q\n", server.Name, server.Type)
+			fmt.Fprintf(diagnostics, "lcx-go: skipping unknown MCP server name=%.64q type=%.64q\n", diag.MaskSecrets(server.Name), diag.MaskSecrets(server.Type))
 			continue
 		}
 		configs = append(configs, cfg)
@@ -122,6 +124,9 @@ func (c *connection) approvedServers(ctx context.Context, b *binding) []mcp.Conf
 			break
 		}
 		if !b.approved[cfg.ID] {
+			if diag.MaskSecrets(cfg.ID) != cfg.ID || diag.MaskSecrets(cfg.Command) != cfg.Command {
+				continue // Never ask the user to authorize a disguised executable.
+			}
 			input := map[string]any{"command": cfg.Command}
 			if cfg.URL != "" {
 				u, err := url.Parse(cfg.URL)
@@ -156,6 +161,12 @@ func (s *server) executionApproval(b *binding, e *lcx.Engine) func(context.Conte
 		}
 		if b.execAlways {
 			return true
+		}
+		// An approval bypasses the event journal's projection. Don't disclose
+		// secrets or request consent for a different (masked/truncated) action.
+		raw, err := json.Marshal(args)
+		if err != nil || !bytes.Equal(raw, diag.EventPayload(raw)) {
+			return false
 		}
 		call := toolCall(b.ws.cwd, protocol.ToolCallID(ctx), name, args)
 		delete(call, "sessionUpdate")

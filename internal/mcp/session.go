@@ -683,11 +683,15 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	var startTicket catalogWriteTicket
 	if err == nil {
 		s.current = started
-		if client, ok := started.(*HTTPClient); ok && client.stream != nil {
-			// The GET can end between calls. Release off the reader goroutine
-			// because Close joins that reader. dropClient checks client identity
-			// if a concurrent stop or replacement already took this generation.
+		// A process or GET may exit between calls. Retire it off its reader
+		// goroutine (Close joins the reader), checking the generation by identity.
+		switch client := started.(type) {
+		case *Client:
 			s.unwatch = context.AfterFunc(client.lifetime, func() { s.dropClient(client) })
+		case *HTTPClient:
+			if client.stream != nil {
+				s.unwatch = context.AfterFunc(client.lifetime, func() { s.dropClient(client) })
+			}
 		}
 		if s.registry != nil {
 			s.registry.liveEpoch++

@@ -47,11 +47,12 @@ type Client struct {
 	cleanupErr  error
 	stdin       io.WriteCloser
 	stdout      *bufio.Reader
+	lifetime    context.Context
 	cancel      context.CancelFunc
 
 	onToolsListChanged func()
 
-	writeMu   sync.Mutex
+	writeGate chan struct{}
 	pendingMu sync.Mutex
 	pending   map[int64]chan response
 	nextID    atomic.Int64
@@ -73,6 +74,9 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 }
 
 func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(cfg.ID) == "" {
 		return nil, errors.New("mcp server id is required")
 	}
@@ -127,12 +131,7 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 		return nil, err
 	}
 	cmd.Stdout = stdoutWriter
-	stderr := &boundedBuffer{max: 128 << 10}
-	cmd.Stderr = stderr
-	// stderr is not an *os.File, so exec drains it through a pipe and goroutine, and
-	// Wait waits for that goroutine. A server that leaves a descendant holding the
-	// pipe open would block Wait — and therefore Close — forever. WaitDelay bounds
-	// that drain once the process exits or the context is done.
+	// Leave stderr on the null device: server diagnostics may include credentials.
 	cmd.WaitDelay = closeGrace
 	process, err := shell.StartManaged(cmd)
 	_ = stdinReader.Close()
@@ -152,12 +151,14 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 		processDone:        make(chan struct{}),
 		stdin:              stdin,
 		stdout:             bufio.NewReaderSize(stdoutPipe, 64<<10),
+		lifetime:           procCtx,
 		cancel:             cancel,
 		onToolsListChanged: opts.onToolsListChanged,
+		writeGate:          make(chan struct{}, 1),
 		pending:            make(map[int64]chan response),
 		done:               make(chan struct{}),
 	}
-	go client.readLoop(stderr)
+	go client.readLoop()
 	go func() {
 		err := process.Wait()
 		if errors.Is(err, shell.ErrCleanup) {
@@ -219,7 +220,7 @@ func (c *Client) negotiate(ctx context.Context) error {
 	c.statusMu.Lock()
 	c.protocolVersion = result.ProtocolVersion
 	c.statusMu.Unlock()
-	return c.Notify("notifications/initialized", map[string]any{})
+	return c.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
 func (c *Client) Request(ctx context.Context, method string, params map[string]any, result any) error {
@@ -227,6 +228,9 @@ func (c *Client) Request(ctx context.Context, method string, params map[string]a
 }
 
 func (c *Client) request(ctx context.Context, method string, params map[string]any, result any, skipModernMeta bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.closed.Load() {
 		return ErrClosed
 	}
@@ -247,7 +251,7 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 	if params == nil {
 		params = map[string]any{}
 	}
-	if err := c.write(map[string]any{
+	if err := c.write(ctx, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
 		"method":  method,
@@ -265,7 +269,10 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 		return c.cfg.decodeResult(res.result, res.extra, result)
 	case <-ctx.Done():
 		if c.removePending(id) {
-			_ = c.Notify("notifications/cancelled", map[string]any{
+			// Cancellation is best effort, bounded independently of the expired call.
+			control, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = c.notify(control, "notifications/cancelled", map[string]any{
 				"requestId": id,
 				"reason":    ctx.Err().Error(),
 			})
@@ -278,13 +285,19 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 }
 
 func (c *Client) Notify(method string, params map[string]any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCatalogTimeout)
+	defer cancel()
+	return c.notify(ctx, method, params)
+}
+
+func (c *Client) notify(ctx context.Context, method string, params map[string]any) error {
 	if c.closed.Load() {
 		return ErrClosed
 	}
 	if c.cfg.ProtocolMode == ModeModern {
 		params = c.withModernMeta(params)
 	}
-	return c.write(map[string]any{
+	return c.write(ctx, map[string]any{
 		"jsonrpc": "2.0",
 		"method":  method,
 		"params":  params,
@@ -445,7 +458,8 @@ func withModernMeta(params map[string]any) map[string]any {
 	return out
 }
 
-func (c *Client) readLoop(stderr *boundedBuffer) {
+func (c *Client) readLoop() {
+	defer c.cancel()
 	defer close(c.done)
 	defer c.closed.Store(true)
 	// The server is gone (it exited, crashed or was killed): whatever it left in its process group is
@@ -540,10 +554,12 @@ func (c *Client) handleServerRequest(msg envelope) {
 	} else {
 		payload["result"] = result
 	}
-	_ = c.write(payload)
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCatalogTimeout)
+	defer cancel()
+	_ = c.write(ctx, payload)
 }
 
-func (c *Client) write(value any) error {
+func (c *Client) write(ctx context.Context, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -551,12 +567,31 @@ func (c *Client) write(value any) error {
 	if len(raw) > MaxMessageBytes {
 		return ErrMessageTooLarge
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	select {
+	case c.writeGate <- struct{}{}:
+		defer func() { <-c.writeGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.closed.Load() {
 		return ErrClosed
 	}
+	// Interrupt only the active writer. A partially written frame makes this
+	// connection unusable; a cancellation waiting for the gate does not.
+	stop := context.AfterFunc(ctx, func() {
+		c.cancel()
+		_ = c.stdin.Close()
+	})
 	_, err = c.stdin.Write(append(raw, '\n'))
+	if !stop() {
+		c.closed.Store(true)
+		return ctx.Err()
+	}
 	return err
 }
 
@@ -642,6 +677,11 @@ func resolvedEnv(cfg Config, sensitive *credentials) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			// A trusted server can also receive a literal key, not only an
+			// env reference. Do not mistake unrelated mode settings for secrets.
+			if credentialName(name) {
+				sensitive.add(value)
+			}
 		}
 		out = append(out, name+"="+value)
 	}
@@ -657,24 +697,4 @@ func (c *Client) setLastError(value string) {
 func fileURI(path string) string {
 	abs, _ := filepath.Abs(path)
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
-}
-
-type boundedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	max int
-}
-
-func (b *boundedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	original := len(p)
-	remaining := b.max - b.buf.Len()
-	if remaining > 0 {
-		if len(p) > remaining {
-			p = p[:remaining]
-		}
-		_, _ = b.buf.Write(p)
-	}
-	return original, nil
 }

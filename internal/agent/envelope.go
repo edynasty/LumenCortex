@@ -392,7 +392,7 @@ func (l *Loop) admit(
 	taskStateVersion int64,
 	epoch *runContextEpoch,
 	proj *candidateProjection,
-	disableCache bool,
+	req *protocol.ProviderRequest,
 	basis session.NoticeBasis,
 ) (*PromptProjection, bool, *ExitCause) {
 	id, err := newRequestID()
@@ -426,7 +426,12 @@ func (l *Loop) admit(
 	}
 	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
 		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
-		FirstSeq: first, Effort: string(effort.Effective), DisableCache: disableCache}
+		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache}
+	if shape.CacheTTL == "off" {
+		shape.CacheTTL = ""
+	} else if req.OmitCacheRetention {
+		shape.CacheTTL = "5m"
+	}
 	refs := requestRefs(modelRefs, *opts, proj.SentLayers, proj.Mode, taskStateVersion, proj.StateRefs)
 	version := projectionVersion
 	if proj.ReceiptNotes {

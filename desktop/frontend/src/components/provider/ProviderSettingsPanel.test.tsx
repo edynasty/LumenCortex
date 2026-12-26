@@ -92,6 +92,59 @@ describe("ProviderSettingsPanel", () => {
     expect(screen.queryByDisplayValue(/sk-/i)).not.toBeInTheDocument();
   });
 
+  it("saves a Responses preset and preserves the protocol when editing its display name", async () => {
+    const user = userEvent.setup();
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent: ProviderCatalogDocument) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel();
+    await screen.findByText("No providers yet");
+    await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
+    expect(screen.getByRole("radio", { name: "OpenAI Responses" })).toBeChecked();
+    expect(screen.getByText(/sends \/v1\/responses requests/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("https://api.openai.com/v1/responses")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("radio", { name: "OpenAI Responses" })).toBeChecked();
+    await user.type(screen.getByLabelText("Display name"), " gateway");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(2));
+    expect(mocks.saveProviderCatalogScope.mock.calls[1][1].catalog.providers["openai-responses"]).toMatchObject({
+      name: "OpenAI Responses gateway",
+      package: "openai-responses",
+      settings: { baseURL: "https://api.openai.com/v1", apiKey: "{env:OPENAI_API_KEY}" },
+    });
+  });
+
+  it("displays an inherited protocol without pinning it or copying global settings into the project", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("lcx-provider-scope:/demo", "workspace");
+    const project = { ...fileDoc("sha256:project", { p: { name: "Project provider" } }), scope: "workspace" };
+    const global = fileDoc("sha256:global", { p: {
+      package: "openai-responses", settings: { baseURL: "https://example.com/v1", apiKey: "{env:GLOBAL_KEY}" }, models: { remote: {} },
+    } });
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : global);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent: ProviderCatalogDocument) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel({ workspace: "/demo" });
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("radio", { name: "OpenAI Responses" })).toBeChecked();
+    expect(screen.getByLabelText("Base URL")).toHaveValue("");
+    expect(screen.getByLabelText(/API key environment variable/)).toHaveValue("");
+    await user.type(screen.getByLabelText("Display name"), " edited");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1));
+    const [scope, sent] = mocks.saveProviderCatalogScope.mock.calls[0];
+    expect(scope).toBe("workspace");
+    expect(sent.catalog.providers.p).toEqual({ name: "Project provider edited", settings: {}, models: {} });
+
+    // A rename breaks inheritance. Keep the protocol the user saw on the new id.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Provider ID"), "2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(2));
+    expect(mocks.saveProviderCatalogScope.mock.calls[1][1].catalog.providers.p2).toMatchObject({
+      package: "openai-responses", renamedFrom: "p",
+    });
+  });
+
   it("remembers the selected provider scope per workspace", async () => {
     const user = userEvent.setup();
     const { unmount } = renderPanel({ workspace: "/repo/demo" });

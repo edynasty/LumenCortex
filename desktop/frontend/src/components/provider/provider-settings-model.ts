@@ -83,12 +83,17 @@ export function envReference(value: string): string | undefined {
   return name ? `{env:${name}}` : undefined;
 }
 
-export function providerToDraft(id: string, provider: ProviderDefinition): ProviderDraft {
+// Core accepts two scoped legacy IDs for Chat Completions. A workspace entry may
+// omit the package to inherit it from the global provider with the same id.
+export function displayPackage(pkg?: ProviderPackage): ProviderPackage {
+  return !pkg || pkg.startsWith("@") ? "openai-compatible" : pkg;
+}
+
+export function providerToDraft(id: string, provider: ProviderDefinition, inherited?: ProviderPackage): ProviderDraft {
   return {
     id,
     name: provider.name || "",
-    // Missing/legacy packages display (and save) as OpenAI-compatible.
-    package: provider.package === "anthropic-messages" ? "anthropic-messages" : "openai-compatible",
+    package: displayPackage(provider.package || inherited),
     baseURL: provider.settings?.baseURL || "",
     endpoint: provider.settings?.endpoint || "",
     apiKey: envReferenceName(provider.settings?.apiKey || ""),

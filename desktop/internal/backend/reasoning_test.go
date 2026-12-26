@@ -17,6 +17,9 @@ func TestReasoningFormatsFollowThePackage(t *testing.T) {
 	if len(openai) != 5 || openai[0] != "" || openai[1] != "none" {
 		t.Fatalf("openai-compatible=%v", openai)
 	}
+	if responses := ReasoningFormats("openai-responses"); strings.Join(responses, ",") != ",reasoning-object,reasoning-effort" {
+		t.Fatalf("openai-responses=%v", responses)
+	}
 	// "" and the legacy ids select openai-compatible, as Core's NormalizePackage documents.
 	if got := ReasoningFormats(""); len(got) != len(openai) {
 		t.Fatalf("empty package=%v, want the openai-compatible list", got)
@@ -47,6 +50,12 @@ func TestReasoningEffortsFollowTheFormat(t *testing.T) {
 	}
 	if len(got.Accepted) != 2 {
 		t.Fatalf("accepted=%v, want one entry per anthropic-messages format", got.Accepted)
+	}
+	responses := ReasoningEfforts("openai-responses")
+	for _, format := range ReasoningFormats("openai-responses") {
+		if levels := strings.Join(responses.Accepted[format], ","); levels != ladder {
+			t.Fatalf("openai-responses format %q accepts %s, want %s", format, levels, ladder)
+		}
 	}
 	if unknown := ReasoningEfforts("no-such-package"); len(unknown.Accepted) != 0 {
 		t.Fatalf("unknown package accepted=%v", unknown.Accepted)
@@ -115,6 +124,7 @@ func TestSaveProviderCatalogScopeRefusesReasoningCoreWouldReject(t *testing.T) {
 		"adaptive with none":        {"anthropic-messages", "adaptive", []string{"low", "none"}, "reasoning.efforts"},
 		"adaptive with minimal":     {"anthropic-messages", "adaptive", []string{"minimal", "high"}, "reasoning.efforts[0]"},
 		"format of another package": {"anthropic-messages", "deepseek", nil, "reasoning.format"},
+		"chat only format":          {"openai-responses", "none", nil, "reasoning.format"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -92,7 +92,7 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 			if problem := b.selectSource(arg); problem != nil {
 				return problem
 			}
-			s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": b.selection.describe()["configOptions"]})
+			s.notifySelection(ctx, b, "source")
 		}
 		c := b.selection
 		fmt.Fprintf(&out, "Source: %s\nModel: %s", cmp.Or(c.source, baseSource), c.model)
@@ -115,7 +115,7 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 	}
 	cfg, err := config.LoadSource(b.ws.cwd, b.selection.source)
 	if err != nil {
-		return failed("Cannot resolve debugger configuration")
+		return configurationError
 	}
 	eff := cfg.Effective()
 	available := b.selection.mode == config.PolicyFull && lcx.ConfiguredDebugGrant(eff, true).Enabled

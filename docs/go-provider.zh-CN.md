@@ -10,6 +10,39 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 `lcx-go agent` 和 `resume` 默认独立运行。`features.subagents` 可启用受监督的只读探索，`LCX_SUBAGENTS=0` 或 `1` 可为本次调用覆写。按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。
 
+### 提示词缓存与会话亲和
+
+`providers.<id>.settings.promptCache` 设默认策略，`models.<key>.promptCache` 单独覆盖；留空继承。只有受信任工作区能覆盖 Provider 设置。`off` 关闭自动头和缓存参数，不删除显式请求头，也无法禁用上游透明缓存。同一会话续接沿用同一个不含原始会话 ID 的键。用户自定义同名头不区分大小写，始终优先。
+
+| 协议 | 主请求默认行为 | 其他可选策略 |
+|---|---|---|
+| `anthropic-messages` | `X-Claude-Code-Session-Id` 和 `X-Session-ID`；`5m` 在工具末尾、系统末尾及最近两条 user（含工具结果）末尾标记 ephemeral | `1h` 请求一小时缓存，可能额外计费；`off` |
+| `openai-compatible` | `X-Session-ID` 和 `session_id`，不增加请求体字段 | `5m` 发送 `prompt_cache_key`；`24h` 额外发送 `prompt_cache_retention: "24h"`；`off` |
+| `openai-responses` | 同上两种请求头，默认发送 `prompt_cache_key` | `5m` 表示标准内存保留，`24h` 请求延长保留；`off` |
+
+实际时长、命中和计费取决于上游。设有硬性美元预算但缓存读写价格不全时，不启用自动缓存。独立验证请求也不启用。上游 HTTP 400 明确拒绝已发送的缓存参数时，当前步骤重新申请一次请求额度。仅拒绝 OpenAI 延长保留时保留标准键；拒绝缓存键或 Anthropic 标记则本次运行的该路由停用自动缓存。无关错误不触发降级。请直接配置最终地址，模型请求不跟随重定向。
+
+### 原生 OpenAI Responses
+
+```json
+{
+  "model": "native/coder",
+  "providers": {
+    "native": {
+      "package": "openai-responses",
+      "settings": {"baseURL": "https://api.openai.com/v1", "apiKey": "{env:OPENAI_API_KEY}"},
+      "models": {
+        "coder": {"modelID": "gpt-5", "reasoning": {"efforts": ["low", "medium", "high"]}}
+      }
+    }
+  }
+}
+```
+
+按上游实际支持情况填写模型 ID、上下文、输出、模态及档位。`baseURL` 以 `/v1` 结尾时追加 `/responses`，否则追加 `/v1/responses`；发现模型用同级 `/models`，显式 `endpoint` 优先。固定 `store: false`。系统消息按原顺序映射到 developer；图片用 `input_image`，调用与工具结果用 `call_id` 配对。未指定档位不发送 `reasoning`。`reasoning-object`（默认）和 `reasoning-effort` 均编码为 `reasoning.effort`；可声明 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 中受支持的档位。
+
+SSE 正文与思考增量分离。`input_tokens` 已含 `input_tokens_details.cached_tokens`，`output_tokens` 已含 `output_tokens_details.reasoning_tokens`，分项不重复相加。`max_output_tokens` 截断时不得执行未完成的工具批次。推理项仅在同模型同轮工具续接时从内存回传；摘要和加密字段均不写入 SQLite、日志或恢复数据。
+
 ### 路由与工具开关
 
 全局或受信任工作区可以设置 `features`、`sources` 和 `activeSource`。未信任工作区的这些设置会被忽略并告警。即使工作区已受信任，适配器命令（`dap`、`lsp`）也只能全局设置。假设 `providers` 中已有以下 `team` 模型：

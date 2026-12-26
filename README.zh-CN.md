@@ -101,7 +101,9 @@ go run ./cmd/lcx-go sessions
 go run ./cmd/lcx-go agent "检查当前仓库并修复失败的测试"
 ```
 
-Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/go-provider.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
+Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/go-provider.zh-CN.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
+
+原生 `/v1/responses` 选 `openai-responses`，Chat Completions 选 `openai-compatible`，Messages 选 `anthropic-messages`。主运行默认发送会话亲和头；Responses 自动附缓存键，Messages 默认标记五分钟前缀缓存，Chat 默认不增加请求体字段。详见[配置示例与关闭方式](docs/go-provider.zh-CN.md#提示词缓存与会话亲和)。
 
 在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx-go`、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx-go --version`（也可用 `-v` 或 `version`）只打印一行版本，不打开工作区。
 

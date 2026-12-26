@@ -35,6 +35,19 @@ func NewEcho(format string, data []byte, tokens int) Echo {
 	return Echo{format: format, tokens: max(tokens, 0), data: &echoData{b: bytes.Clone(data)}}
 }
 
+// EndsEcho distinguishes a new human turn from a runtime notice projected
+// as a user message. An adapter must agree with the loop on this boundary.
+func EndsEcho(m Message) bool {
+	if m.Role != "user" {
+		return false
+	}
+	switch m.Origin {
+	case "", OriginSteer, OriginResume, OriginTurn, OriginImported, OriginImportedNotice, OriginImportedMarker:
+		return true
+	}
+	return false
+}
+
 // BoundToPrefix returns e marked as valid only while the tools and every message before its row are what
 // they were when it was produced (signed thinking of a model that checks them).
 func (e Echo) BoundToPrefix() Echo {

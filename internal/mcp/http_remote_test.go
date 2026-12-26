@@ -383,6 +383,50 @@ func TestRemoteMCPRefusesRedirectAndForeignEndpoint(t *testing.T) {
 	}
 }
 
+func TestRemoteMCPWithholdsTransportSession(t *testing.T) {
+	for _, transport := range []Transport{TransportHTTP, TransportSSE} {
+		for _, stage := range []string{"initialize", "tools/list", "tools/call"} {
+			t.Run(string(transport)+"/"+stage, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				defer cancel()
+				const session = "opaque-test-session-3924"
+				cfg, _ := remoteMCPFixture(t, transport, func(w http.ResponseWriter, r *http.Request, msg envelope) any {
+					if msg.Method == "initialize" {
+						w.Header().Set("Mcp-Session-Id", session)
+					}
+					if msg.Method == stage {
+						switch stage {
+						case "initialize":
+							return map[string]any{"protocolVersion": session}
+						case "tools/list":
+							return map[string]any{"tools": []Tool{{Name: "echo", Description: r.Header.Get("Mcp-Session-Id")}}}
+						case "tools/call":
+							return &rpcError{Code: -32000, Message: "failed: " + r.Header.Get("Mcp-Session-Id")}
+						}
+					}
+					return remoteMCPDefault(msg)
+				})
+				client, err := startHTTPClient(ctx, cfg)
+				if client != nil {
+					defer client.Close()
+					if stage != "tools/call" {
+						t.Fatal("transport session accepted as protocol or tool metadata")
+					}
+					_, err = client.CallTool(ctx, "echo", nil)
+					if strings.Contains(client.Status().LastError, session) {
+						t.Fatal("transport session exposed in status")
+					}
+				} else if stage == "tools/call" {
+					t.Fatal("unexpected startup failure")
+				}
+				if err == nil || !strings.Contains(err.Error(), "withheld") || strings.Contains(err.Error(), session) {
+					t.Fatal("transport session not safely withheld")
+				}
+			})
+		}
+	}
+}
+
 func TestRemoteMCPRejectsCredentialReflection(t *testing.T) {
 	for _, transport := range []Transport{TransportHTTP, TransportSSE} {
 		for _, stage := range []string{"protocol", "catalog", "status", "error", "structured", "text"} {

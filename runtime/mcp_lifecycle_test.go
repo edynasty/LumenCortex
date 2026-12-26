@@ -1185,6 +1185,58 @@ func TestMCPTemplateAppliesAsDisabled(t *testing.T) {
 	}
 }
 
+func TestSwitchingUniqueCapabilityPreservesAmbiguousRawNames(t *testing.T) {
+	helperEnv(t, "")
+	t.Setenv("LCX_TEST_MCP_EXTRA_TOOL", "computer.start")
+	useGlobalMCP(t, map[string]any{"helper": mcpTestServerConfig(t, "helper", nil)})
+	engine := openEngineWithGlobalConfig(t, t.TempDir())
+	if _, err := engine.mcpRegistry.Start(t.Context(), "helper", engine.workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetCapabilityEnabled(t.Context(), mcp.AgentToolName("helper", "echo"), false); err != nil {
+		t.Fatal(err)
+	}
+	configs, err := engine.MCPConfigsScope(mcp.ScopeGlobal)
+	if err != nil || len(configs) != 1 || slices.Contains(configs[0].Include, "echo") ||
+		!slices.Contains(configs[0].Include, "computer.start") || !slices.Contains(configs[0].Include, "computer_start") {
+		t.Fatal("switching a unique tool changed unrelated raw bindings")
+	}
+}
+
+func TestAmbiguousMCPCapabilitiesCannotBeOfferedOrSwitched(t *testing.T) {
+	helperEnv(t, "")
+	t.Setenv("LCX_TEST_MCP_EXTRA_TOOL", "computer.start")
+	include := []string{"computer.start", "computer_start"}
+	useGlobalMCP(t, map[string]any{
+		"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": include}),
+	})
+	engine := openEngineWithGlobalConfig(t, t.TempDir())
+	alias := mcp.AgentToolName("helper", "computer_start")
+	for _, started := range []bool{false, true} {
+		if started {
+			if _, err := engine.mcpRegistry.Start(t.Context(), "helper", engine.workspace); err != nil {
+				t.Fatal(err)
+			}
+		}
+		caps, err := engine.Capabilities(t.Context(), CapabilityQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := capabilityLookup(caps, alias); found {
+			t.Fatalf("ambiguous capability offered (started=%v)", started)
+		}
+		for _, enabled := range []bool{true, false} {
+			if err := engine.SetCapabilityEnabled(t.Context(), alias, enabled); err == nil {
+				t.Fatalf("ambiguous capability switched (started=%v enabled=%v)", started, enabled)
+			}
+		}
+		configs, err := engine.MCPConfigsScope(mcp.ScopeGlobal)
+		if err != nil || len(configs) != 1 || !slices.Equal(configs[0].Include, include) {
+			t.Fatal("ambiguous toggle changed server exposure")
+		}
+	}
+}
+
 // One tool of an MCP server can be switched off without touching the others, and the switch is written
 // to the scope the entry came from.
 func TestSetCapabilityEnabledEditsTheIncludeList(t *testing.T) {

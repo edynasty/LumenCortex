@@ -26,7 +26,7 @@ export const providerCopy = {
     probeUntrusted: "项目未受信任，请先信任再测试",
     testAfterSave: "请先保存，再测试环境变量",
     noProviders: "还没有 Provider",
-    noProvidersBody: "添加一个 OpenAI-compatible Provider，然后为它配置模型。",
+    noProvidersBody: "添加一个提供商，然后为它配置模型。",
     providerId: "Provider ID",
     providerName: "显示名称",
     baseUrl: "Base URL",
@@ -62,12 +62,17 @@ export const providerCopy = {
     loading: "正在读取配置…",
     globalPath: "~/.config/lumencortex/lumencortex.json",
     projectPath: "项目根目录/lumencortex.json",
-    openaiCompatible: "OpenAI Compatible",
+    protocols: {
+      "openai-compatible": "OpenAI Compatible",
+      "openai-responses": "OpenAI Responses",
+      "anthropic-messages": "Anthropic Messages",
+    },
     envHint: "这里只填写环境变量名。LumenCortex 会保存 {env:VAR_NAME} 引用，不会把真实密钥写入配置文件。",
     emptyProjectScope: "当前项目没有覆盖配置，将继承全局 Provider。",
     effectiveDefault: "当前默认"
-    ,anthropicMessages: "Anthropic Messages"
     ,protocolHintOpenai: "OpenAI Compatible：发送 /chat/completions 请求，密钥放在 Authorization: Bearer 请求头。"
+    ,protocolHintResponses: "OpenAI Responses：发送 /v1/responses 请求，密钥放在 Authorization: Bearer 请求头。"
+    ,endpointDefaultResponses: "留空时自动补全 /v1/responses。如果 Base URL 末尾已有 /v1，只追加 /responses。"
     ,statusLoadFailed: "无法读取密钥状态。"
     ,protocolHintAnthropic: "Anthropic Messages：发送 /v1/messages 请求，密钥放在 x-api-key 请求头，并附带 anthropic-version。"
     ,anthropicBasePlaceholder: "https://api.anthropic.com"
@@ -122,7 +127,7 @@ export const providerCopy = {
     probeUntrusted: "The project is not trusted; trust it before testing",
     testAfterSave: "Save the variable before testing it",
     noProviders: "No providers yet",
-    noProvidersBody: "Add an OpenAI-compatible provider, then define one or more models.",
+    noProvidersBody: "Add a provider, then define one or more models.",
     providerId: "Provider ID",
     providerName: "Display name",
     baseUrl: "Base URL",
@@ -158,12 +163,17 @@ export const providerCopy = {
     loading: "Loading provider settings…",
     globalPath: "~/.config/lumencortex/lumencortex.json",
     projectPath: "project/lumencortex.json",
-    openaiCompatible: "OpenAI Compatible",
+    protocols: {
+      "openai-compatible": "OpenAI Compatible",
+      "openai-responses": "OpenAI Responses",
+      "anthropic-messages": "Anthropic Messages",
+    },
     envHint: "Enter only the environment variable name. LumenCortex stores a {env:VAR_NAME} reference and never persists the resolved secret.",
     emptyProjectScope: "This project has no overrides and inherits global providers.",
     effectiveDefault: "Effective default"
-    ,anthropicMessages: "Anthropic Messages"
     ,protocolHintOpenai: "OpenAI Compatible: sends /chat/completions requests with the key in an Authorization: Bearer header."
+    ,protocolHintResponses: "OpenAI Responses: sends /v1/responses requests with the key in an Authorization: Bearer header."
+    ,endpointDefaultResponses: "When empty, appends /v1/responses to the base URL, or just /responses if it ends in /v1."
     ,statusLoadFailed: "Could not read the key status."
     ,protocolHintAnthropic: "Anthropic Messages: sends /v1/messages requests with the key in an x-api-key header, plus anthropic-version."
     ,anthropicBasePlaceholder: "https://api.anthropic.com"

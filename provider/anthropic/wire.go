@@ -625,7 +625,7 @@ type streamEvent struct {
 	Index        int             `json:"index"`
 	ContentBlock json.RawMessage `json:"content_block"`
 	Delta        json.RawMessage `json:"delta"`
-	// Usage is the usage of message_delta.
+	// Gateways may send the last cumulative usage separately from the stop reason.
 	Usage *responseUsage `json:"usage"`
 	// Error is the payload of an error event.
 	Error *wireError `json:"error"`
@@ -651,13 +651,14 @@ type streamBlock struct {
 	name string
 	data string
 
-	text      strings.Builder
-	input     strings.Builder
-	thinking  strings.Builder
-	signature strings.Builder
-	hasSigned bool
-	stopped   bool
-	emitted   int
+	text         strings.Builder
+	input        strings.Builder
+	thinking     strings.Builder
+	signature    strings.Builder
+	hasSigned    bool
+	initialInput bool
+	stopped      bool
+	emitted      int
 }
 
 type streamBuilder struct {
@@ -783,16 +784,22 @@ func (b *streamBuilder) apply(event streamEvent) error {
 				block.signature.WriteString(start.Signature)
 			}
 		case "tool_use":
-			var start struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			}
+			var start toolUseBlock
 			if err := json.Unmarshal(event.ContentBlock, &start); err != nil {
 				return err
 			}
 			block.id, block.name = start.ID, start.Name
 			if err := b.reserve(len(start.ID) + len(start.Name)); err != nil {
 				return err
+			}
+			// The standard start carries {} as a placeholder. Some gateways send
+			// the entire input here instead of subsequent input_json_delta events.
+			input := bytes.TrimSpace(start.Input)
+			if len(input) != 0 && !(input[0] == '{' && len(bytes.TrimSpace(input[1:len(input)-1])) == 0) {
+				if err := b.appendOutput(&block.input, string(input)); err != nil {
+					return err
+				}
+				block.initialInput = true
 			}
 		case "redacted_thinking":
 			var start struct {
@@ -814,8 +821,13 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			}
 		}
 		var delta deltaEvent
-		if err := json.Unmarshal(event.Delta, &delta); err != nil {
-			return err
+		if len(event.Delta) != 0 {
+			if err := json.Unmarshal(event.Delta, &delta); err != nil {
+				return err
+			}
+		}
+		if delta.Type == "" {
+			break
 		}
 		if delta.Type == "input_json_delta" {
 			existing := b.blocks[event.Index]
@@ -836,6 +848,9 @@ func (b *streamBuilder) apply(event streamEvent) error {
 				return err
 			}
 		case "input_json_delta":
+			if block.initialInput && delta.PartialJSON != "" {
+				return &malformedError{err: errors.New("provider streamed both a complete tool input and input deltas"), diagnostic: protocol.DiagnosticMalformedToolCallDelta}
+			}
 			if err := b.appendOutput(&block.input, delta.PartialJSON); err != nil {
 				return err
 			}
@@ -866,13 +881,13 @@ func (b *streamBuilder) apply(event streamEvent) error {
 				b.stopReason = delta.StopReason
 			}
 		}
-		if event.Usage != nil {
-			b.usage.update(*event.Usage)
-		}
 	case "message_stop", "ping":
 		// message_stop ends the stream (the reader stops on it); ping is a keepalive.
 	default:
 		// Unknown event types are ignored: the API adds keepalives and annotations without notice.
+	}
+	if event.Usage != nil {
+		b.usage.update(*event.Usage)
 	}
 	if b.onDelta != nil && event.Index == b.nextBlock {
 		// A later block may arrive first. Never expose it ahead of a missing or

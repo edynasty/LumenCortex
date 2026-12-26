@@ -17,6 +17,7 @@ import (
 )
 
 type chatRequest struct {
+	cacheFields
 	Model           string             `json:"model"`
 	Messages        []wireMessage[any] `json:"messages"`
 	Tools           []wireTool         `json:"tools,omitempty"`

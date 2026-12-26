@@ -682,6 +682,165 @@ func TestCatalogFingerprintCoversEnvAndHeaders(t *testing.T) {
 	}
 }
 
+func TestAgentAliasesFailClosedAcrossCatalogs(t *testing.T) {
+	long := strings.Repeat("x", agentToolPartLimit)
+	for _, tc := range []struct{ label, leftID, rightID, left, right string }{
+		{"punctuation", "sample", "sample", "page.read", "page_read"},
+		{"truncated tool", "sample", "sample", long + "A", long + "B"},
+		{"duplicate hints", "sample", "sample", "ping", "ping"},
+		{"truncated server", "abcdefghijklmnopA", "abcdefghijklmnopB", "ping", "ping"},
+		{"server punctuation", "a.b", "a_b", "ping", "ping"},
+		{"separator", "a", "a__b", "b__ping", "ping"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			var calls atomic.Int32
+			var reverse atomic.Bool
+			left := Tool{Name: tc.left, Annotations: map[string]any{"readOnlyHint": true}}
+			right := Tool{Name: tc.right}
+			config := func(id string, tools []Tool) Config {
+				cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+					switch msg.Method {
+					case "tools/list":
+						if reverse.Load() && id == tc.leftID && id == tc.rightID {
+							return map[string]any{"tools": []Tool{right, left, {Name: "unique"}}}
+						}
+						return map[string]any{"tools": tools}
+					case "tools/call":
+						calls.Add(1)
+					}
+					return remoteMCPDefault(msg)
+				})
+				cfg.ID = id
+				return cfg
+			}
+			var servers []Config
+			if tc.leftID == tc.rightID {
+				servers = []Config{config(tc.leftID, []Tool{left, right, {Name: "unique"}})}
+			} else {
+				servers = []Config{config(tc.leftID, []Tool{left, {Name: "unique"}}), config(tc.rightID, []Tool{right})}
+			}
+			ws := t.TempDir()
+			ctx, reg, err := WithClientServers(t.Context(), ws, "run", servers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Close()
+			for _, cfg := range servers {
+				if _, err := reg.Start(ctx, cfg.ID, ws); err != nil {
+					t.Fatal(err)
+				}
+			}
+			alias := AgentToolName(tc.leftID, tc.left)
+			check := func() {
+				t.Helper()
+				visible, err := reg.AgentTools(ws)
+				if err != nil || len(visible) != 1 || visible[0].ToolName != "unique" {
+					t.Fatal("ambiguous entries escaped or unique tool disappeared")
+				}
+				if _, ok, err := reg.ResolveAgentTool(ws, alias); err != nil || ok {
+					t.Fatal("ambiguous alias resolved for replay")
+				}
+				for _, req := range []AgentCallRequest{
+					{Workspace: ws, AgentToolName: alias, ServerID: tc.leftID, ToolName: tc.left},
+					{Workspace: ws, AgentToolName: alias, ServerID: tc.rightID, ToolName: tc.right, VerifyCatalogFresh: true},
+				} {
+					if _, err := reg.CallAgentTool(ctx, req); !errors.Is(err, ErrAgentToolDenied) || calls.Load() != 0 {
+						t.Fatal("ambiguous tool reached the server")
+					}
+				}
+			}
+			check()
+			reverse.Store(true)
+			if _, err := reg.RefreshTools(ctx, tc.leftID, ws); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			if err := reg.Stop(tc.rightID, ws); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			if _, err := reg.CallAgentTool(ctx, AgentCallRequest{Workspace: ws, AgentToolName: AgentToolName(tc.leftID, "unique"), ServerID: tc.leftID, ToolName: "unique"}); err != nil || calls.Load() != 1 {
+				t.Fatalf("unique tool failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestExplicitIncludeDisambiguatesOnlyTheNamedTool(t *testing.T) {
+	var calls atomic.Int32
+	cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+		switch msg.Method {
+		case "tools/list":
+			return map[string]any{"tools": []Tool{{Name: "page_read"}, {Name: "page.read"}}}
+		case "tools/call":
+			calls.Add(1)
+		}
+		return remoteMCPDefault(msg)
+	})
+	cfg.Include = []string{"page.read"}
+	ws := t.TempDir()
+	ctx, reg, err := WithClientServers(t.Context(), ws, "run", []Config{cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if _, err := reg.Start(ctx, cfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	alias := AgentToolName(cfg.ID, "page.read")
+	binding, found, err := reg.ResolveAgentTool(ws, alias)
+	if err != nil || !found || binding.ToolName != "page.read" {
+		t.Fatal("the explicitly authorized raw tool was not exposed")
+	}
+	req := AgentCallRequest{Workspace: ws, ServerID: cfg.ID, AgentToolName: alias, ToolName: "page_read"}
+	if _, err := reg.CallAgentTool(ctx, req); !errors.Is(err, ErrAgentToolDenied) || calls.Load() != 0 {
+		t.Fatal("an excluded raw name inherited its peer's authorization")
+	}
+	req.ToolName = binding.ToolName
+	if _, err := reg.CallAgentTool(ctx, req); err != nil || calls.Load() != 1 {
+		t.Fatal("the explicitly authorized tool failed")
+	}
+}
+
+func TestAgentAliasCheckedAgainAfterAdmission(t *testing.T) {
+	var calls atomic.Int32
+	makeServer := func(id string) Config {
+		cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+			if msg.Method == "tools/call" {
+				calls.Add(1)
+			}
+			return remoteMCPDefault(msg)
+		})
+		cfg.ID = id
+		return cfg
+	}
+	ws := t.TempDir()
+	ctx, reg, err := WithClientServers(t.Context(), ws, "run", []Config{makeServer("a.b"), makeServer("a_b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if _, err := reg.Start(ctx, "a.b", ws); err != nil {
+		t.Fatal(err)
+	}
+	var admitted bool
+	_, err = reg.CallAgentTool(ctx, AgentCallRequest{
+		Workspace: ws, ServerID: "a.b", ToolName: "echo", AgentToolName: AgentToolName("a.b", "echo"),
+		AllowTool: func(AgentTool) error {
+			if !admitted {
+				admitted = true
+				if _, err := reg.Start(ctx, "a_b", ws); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return nil
+		},
+	})
+	if !admitted || !errors.Is(err, ErrAgentToolDenied) || calls.Load() != 0 {
+		t.Fatalf("collision introduced during admission reached tools/call: %v", err)
+	}
+}
+
 func TestRegistryCallAgentToolExecutionBoundary(t *testing.T) {
 	t.Setenv("LCX_MCP_HELPER", "1")
 	ctx := context.Background()

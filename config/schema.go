@@ -137,6 +137,25 @@ func validateTyped(f File) error {
 	if err := validateAgents(f.Agents); err != nil {
 		return err
 	}
+	// Header.Set canonicalizes names. Iterating two case variants of one
+	// header would choose a different credential or affinity at random.
+	for _, id := range sortedKeys(f.Providers) {
+		s := f.Providers[id].Settings
+		if s == nil || len(s.Headers) < 2 {
+			continue
+		}
+		seen := make(map[string]bool, len(s.Headers))
+		for name := range s.Headers {
+			key := strings.ToLower(name)
+			if seen[key] {
+				return fmt.Errorf("%w: providers.%s.settings.headers contains duplicate names ignoring case", ErrInvalidConfig, id)
+			}
+			seen[key] = true
+		}
+	}
+	if err := validatePromptCaches(f.Providers, false); err != nil {
+		return err
+	}
 	return validateDAP(f.DAP)
 }
 

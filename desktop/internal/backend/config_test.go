@@ -239,6 +239,7 @@ const unmanagedFileFmt = `{
       "settings": {
         "baseURL": "http://127.0.0.1:1/v1",
         "apiKey": "{env:LCX_KEEP_KEY}",
+        "promptCache": "24h",
         "headers": %s,
         "timeoutSeconds": 90,
         "idleTimeoutSeconds": 30
@@ -246,7 +247,7 @@ const unmanagedFileFmt = `{
       "models": {
         "a": {"name": "A", "modelID": "ua", "limit": {"context": 1000, "output": 100},
               "reasoning": {"format": "reasoning-effort", "efforts": ["low", "high"], "echo": "none"},
-              "toolCalling": true, "modalities": {"input": ["text", "image"]}},
+              "promptCache": "off", "toolCalling": true, "modalities": {"input": ["text", "image"]}},
         "b": {"modelID": "ub", "toolCalling": false}
       }
     }
@@ -336,8 +337,8 @@ func TestSaveProviderCatalogScopeRenameKeepsUnmanagedFields(t *testing.T) {
 	// restoreRedactedHeaders looks up "[redacted]" markers by provider ID in the pre-save revision,
 	// so a literal header value cannot be preserved across a provider rename over Host API v1.7.
 	const file = `{"model": "old/m", "providers": {"old": {"name": "Old",
-  "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "{env:LCX_ORG}"}, "timeoutSeconds": 30},
-  "models": {"m": {"toolCalling": false, "reasoning": {"format": "deepseek"}}, "n": {}}}}}`
+  "settings": {"baseURL": "http://127.0.0.1:1/v1", "headers": {"X-Org": "{env:LCX_ORG}"}, "timeoutSeconds": 30, "promptCache": "off"},
+  "models": {"m": {"toolCalling": false, "reasoning": {"format": "deepseek"}, "promptCache": "5m"}, "n": {}}}}}`
 	move := func(m map[string]any, from, to string) {
 		m[to] = m[from]
 		delete(m, from)
@@ -523,6 +524,49 @@ func TestSaveRefusesToOrphanModelReferences(t *testing.T) {
 	// The saved file would otherwise make every later Load fail.
 	if _, err := config.Load(""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSaveProviderCatalogScopeInheritedResponsesProtocol(t *testing.T) {
+	global := useConfigDir(t)
+	workspace := canonicalDir(t)
+	project := filepath.Join(workspace, ProviderConfigFilename)
+	writeFile(t, global, fmt.Sprintf(`{"trustedWorkspaces":[%q],"providers":{"p":{
+		"package":"openai-responses","settings":{"baseURL":"http://127.0.0.1:1/v1","promptCache":"24h"}
+	}}}`, workspace))
+	writeFile(t, project, `{"providers":{"p":{"models":{"m":{"promptCache":"off"}}}}}`)
+	r := openRuntime(t, workspace)
+	doc, err := r.ProviderCatalogScope("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, project)
+	models := doc.Catalog.Providers["p"].Models
+	models["m"] = ProviderModel{Reasoning: &ModelReasoning{Format: "deepseek"}}
+	if _, err := r.SaveProviderCatalogScope("workspace", doc); !errors.Is(err, config.ErrInvalidConfig) || !strings.Contains(err.Error(), "providers.p.models.m.reasoning.format") {
+		t.Fatalf("inherited Responses accepted a chat-only format: %v", err)
+	}
+	if readFile(t, project) != before {
+		t.Fatal("a refused save changed the workspace file")
+	}
+	models["m"] = ProviderModel{Reasoning: &ModelReasoning{Efforts: []string{"minimal", "max"}}}
+	saved, err := r.SaveProviderCatalogScope("workspace", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Catalog.Providers["p"].Package != "" {
+		t.Fatal("editing a model pinned the inherited protocol")
+	}
+	cfg, err := config.Load(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := cfg.Resolve("p/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.Package != "openai-responses" || model.PromptCache != "off" || model.ReasoningFormat != "reasoning-object" || !reflect.DeepEqual(model.Efforts, []config.Effort{"minimal", "max"}) {
+		t.Fatalf("protocol=%q cache=%q format=%q efforts=%v", model.Package, model.PromptCache, model.ReasoningFormat, model.Efforts)
 	}
 }
 

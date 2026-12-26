@@ -24,7 +24,7 @@ type ResolvedModel struct {
 	ModelName    string
 	// ModelID is the upstream id sent in the request's model field.
 	ModelID string
-	// PromptCache is the explicit per-model cache policy, if configured.
+	// PromptCache is the effective policy: model, then provider, then the protocol default.
 	PromptCache string
 	// Package is the provider's wire protocol, normalized (NormalizePackage): it selects the
 	// adapter the provider package dispatcher builds.
@@ -38,7 +38,7 @@ type ResolvedModel struct {
 	Headers         map[string]string `json:"-"`
 	Context, Output int
 	// ReasoningFormat is the model's reasoning.format, resolved to the provider package's default
-	// when the model declares none ("" for anthropic-messages, "none" for openai-compatible).
+	// when the model declares none.
 	ReasoningFormat string
 	ReasoningEcho   string
 	Efforts         []Effort
@@ -71,6 +71,8 @@ type ResolvedProvider struct {
 	Endpoint string
 	// APIKeyRef is the configured {env:NAME} or {secret:NAME} reference, "" when the provider needs no key.
 	APIKeyRef string
+	// PromptCache applies to models that do not override the provider policy.
+	PromptCache string
 	// Headers are sent with every request; they may carry tokens and stay out of JSON.
 	Headers        map[string]string `json:"-"`
 	RequestTimeout time.Duration
@@ -170,6 +172,10 @@ func (c *Config) Provider(id string) (ResolvedProvider, error) {
 	out := ResolvedProvider{ID: id, Name: orDefault(p.Name, id), Package: pkg, IdleTimeout: DefaultIdleTimeout}
 	if s := p.Settings; s != nil {
 		out.BaseURL, out.Endpoint, out.APIKeyRef = s.BaseURL, s.Endpoint, s.APIKey
+		if err := validatePromptCache(id, "", pkg, s.PromptCache); err != nil {
+			return ResolvedProvider{}, err
+		}
+		out.PromptCache = s.PromptCache
 		out.Headers = cloneSettings(*s).Headers
 		if s.TimeoutSeconds > 0 {
 			out.RequestTimeout = time.Duration(s.TimeoutSeconds) * time.Second
@@ -178,7 +184,53 @@ func (c *Config) Provider(id string) (ResolvedProvider, error) {
 			out.IdleTimeout = time.Duration(s.IdleTimeoutSeconds) * time.Second
 		}
 	}
+	if out.PromptCache == "" && pkg == PackageAnthropicMessages {
+		out.PromptCache = "5m"
+	}
 	return out, nil
+}
+
+// A standalone workspace override may inherit the package. Check explicit packages on
+// parse/save and check every provider after trust and merge, including unused defaults.
+func validatePromptCaches(providers map[string]Provider, merged bool) error {
+	for _, pid := range sortedKeys(providers) {
+		p := providers[pid]
+		if !merged && p.Package == "" {
+			continue
+		}
+		pkg, err := NormalizePackage(p.Package)
+		if err != nil {
+			return fmt.Errorf("provider %s: %w", pid, err)
+		}
+		if s := p.Settings; s != nil {
+			if err := validatePromptCache(pid, "", pkg, s.PromptCache); err != nil {
+				return err
+			}
+		}
+		for _, key := range sortedKeys(p.Models) {
+			if err := validatePromptCache(pid, key, pkg, p.Models[key].PromptCache); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validatePromptCache(pid, key, pkg, policy string) error {
+	extended := "24h"
+	if pkg == PackageAnthropicMessages {
+		extended = "1h"
+	}
+	switch policy {
+	case "", "off", "5m", extended:
+		return nil
+	}
+	where := "settings"
+	if key != "" {
+		where = "models." + key
+	}
+	return fmt.Errorf("%w: providers.%s.%s.promptCache: %q is not accepted by package %s (accepted: off, 5m, %s)",
+		ErrInvalidConfig, pid, where, policy, pkg, extended)
 }
 
 // Resolve returns the settings of one catalog model, or ErrUnknownModel.
@@ -199,15 +251,15 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	if err != nil {
 		return ResolvedModel{}, err
 	}
-	if m.PromptCache != "" && m.PromptCache != "off" && prov.Package != PackageAnthropicMessages {
-		return ResolvedModel{}, fmt.Errorf("%w: model %s configures promptCache for non-Anthropic provider package %q",
-			ErrInvalidConfig, ref, prov.Package)
+	if err := validatePromptCache(pid, key, prov.Package, m.PromptCache); err != nil {
+		return ResolvedModel{}, err
 	}
 
 	out := ResolvedModel{
 		Ref: ref, ProviderID: pid, ProviderName: prov.Name,
-		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: orDefault(m.ModelID, key), PromptCache: m.PromptCache,
-		Context: DefaultContext, Output: DefaultOutput,
+		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: orDefault(m.ModelID, key),
+		PromptCache: orDefault(m.PromptCache, prov.PromptCache),
+		Context:     DefaultContext, Output: DefaultOutput,
 		ReasoningFormat: defaultReasoningFormat(prov.Package), ToolCalling: true,
 		InputModalities: []string{"text"},
 		Package:         prov.Package,

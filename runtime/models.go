@@ -16,7 +16,7 @@ import (
 // ProviderFactory builds the provider client of one resolved catalog model. The Engine calls it
 // before a run starts, once per model the run may use. Options.ProviderFactory replaces the
 // default, which is provider.FromModel: it selects the adapter by the provider's package
-// (openai-compatible, anthropic-messages).
+// (openai-compatible, openai-responses, anthropic-messages).
 type ProviderFactory func(config.ResolvedModel) (protocol.Provider, error)
 
 var (
@@ -221,17 +221,13 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 				Feedback:         m.Profile.Feedback,
 			}
 		}
-		cacheTTL := m.PromptCache
-		if cacheTTL == "off" {
-			cacheTTL = ""
-		}
 		built := agent.Model{
 			Ref: candidate, ProviderID: m.ProviderID, ModelID: m.ModelID,
 			Context: m.Context, DefaultContext: !m.ContextSet, Output: m.Output, OutputSet: m.OutputSet,
 			ToolCalling: m.ToolCalling, Efforts: m.Efforts, Price: m.Cost,
 			InputModalities: m.InputModalities,
 			ProviderPkg:     m.Package, Presentation: pres,
-			RouteDigest: modelRouteDigest(m), CacheTTL: cacheTTL,
+			RouteDigest: modelRouteDigest(m), CacheTTL: m.PromptCache,
 		}
 		plan.candidates = append(plan.candidates, m)
 		plan.models[candidate] = built

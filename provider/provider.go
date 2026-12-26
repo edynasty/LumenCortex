@@ -1,6 +1,6 @@
 // Package provider selects the wire adapter of one resolved catalog model by its provider's
 // package: openai-compatible (the legacy package ids included) builds the chat-completions
-// adapter, anthropic-messages builds the Anthropic Messages adapter. It is the runtime's default
+// adapter, openai-responses uses Responses and anthropic-messages uses Messages. This is the default
 // ProviderFactory, so a host that injects no factory gets every supported protocol.
 package provider
 
@@ -31,7 +31,7 @@ type Options struct {
 // configuration without a package means.
 func FromModel(m config.ResolvedModel, o Options) (protocol.Provider, error) {
 	switch m.Package {
-	case "", config.PackageOpenAICompatible:
+	case "", config.PackageOpenAICompatible, config.PackageOpenAIResponses:
 		return openai.FromModel(m, openai.Options{
 			HTTPClient:       o.HTTPClient,
 			DisableStreaming: o.DisableStreaming,
@@ -44,7 +44,7 @@ func FromModel(m config.ResolvedModel, o Options) (protocol.Provider, error) {
 			Credentials:      o.Credentials,
 		})
 	default:
-		return nil, fmt.Errorf("model %s (provider %s): package %q is not one of %s, %s",
-			m.Ref, m.ProviderID, m.Package, config.PackageOpenAICompatible, config.PackageAnthropicMessages)
+		return nil, fmt.Errorf("model %s (provider %s): package %q is not one of %s, %s, %s",
+			m.Ref, m.ProviderID, m.Package, config.PackageOpenAICompatible, config.PackageAnthropicMessages, config.PackageOpenAIResponses)
 	}
 }

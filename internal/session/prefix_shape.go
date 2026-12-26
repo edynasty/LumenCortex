@@ -75,7 +75,7 @@ func validShape(s PrefixShape) error {
 	if len(s.View)%PrefixViewDigestBytes != 0 || len(s.View) > MaxEnvelopeRefs*PrefixViewDigestBytes {
 		return invalid("invalid prefix observation sequence")
 	}
-	if s.CacheTTL != "" && s.CacheTTL != "5m" && s.CacheTTL != "1h" {
+	if s.CacheTTL != "" && s.CacheTTL != "5m" && s.CacheTTL != "1h" && s.CacheTTL != "24h" {
 		return invalid("invalid prefix cache policy")
 	}
 	if s.Effort != "" && !config.Effort(s.Effort).IsLevel() {

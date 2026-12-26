@@ -34,6 +34,7 @@ var reasoningFormats = map[string][]string{
 	PackageOpenAICompatible: {
 		"", ReasoningNone, ReasoningObject, ReasoningEffortField, ReasoningDeepSeek,
 	},
+	PackageOpenAIResponses:   {"", ReasoningObject, ReasoningEffortField},
 	PackageAnthropicMessages: {"", ReasoningAdaptive},
 }
 
@@ -50,13 +51,17 @@ func ReasoningFormats(pkg string) []string {
 }
 
 // defaultReasoningFormat is the resolved reasoning.format of a model that declares none: the
-// package default. anthropic-messages resolves to "" because its default encoding is the budget
-// one, while "none" there would mean the openai-compatible encoding that sends nothing.
+// package default. Responses encodes requested efforts as an object; selecting the encoding
+// does not by itself request an effort. Anthropic's empty format selects budget encoding.
 func defaultReasoningFormat(pkg string) string {
-	if pkg == PackageAnthropicMessages {
+	switch pkg {
+	case PackageAnthropicMessages:
 		return ""
+	case PackageOpenAIResponses:
+		return ReasoningObject
+	default:
+		return ReasoningNone
 	}
-	return ReasoningNone
 }
 
 // adaptiveEfforts are the levels adaptive thinking's output_config.effort accepts: it has no "off"

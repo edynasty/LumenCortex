@@ -17,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 func TestInvalidFramesAndLargeIDs(t *testing.T) {
@@ -132,6 +133,11 @@ func setConfig(t *testing.T, body string) {
 
 func testPeer(t *testing.T, provider testProvider) *peer {
 	t.Helper()
+	return factoryPeer(t, func(config.ResolvedModel) (protocol.Provider, error) { return provider, nil })
+}
+
+func factoryPeer(t *testing.T, factory lcx.ProviderFactory) *peer {
+	t.Helper()
 	isolatedHome(t)
 	a, b := net.Pipe()
 	if err := b.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
@@ -140,7 +146,7 @@ func testPeer(t *testing.T, provider testProvider) *peer {
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
-		done <- Serve(ctx, a, a, io.Discard, func(config.ResolvedModel) (protocol.Provider, error) { return provider, nil })
+		done <- Serve(ctx, a, a, io.Discard, factory)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -227,6 +233,7 @@ func TestLargeFramesCancelPermissionAndChangeModel(t *testing.T) {
 	p.read(`"code":-32602`)
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/set_model","params":{"sessionId":%q,"modelId":"local/second"}}`, id))
 	p.read(`"currentValue":"local/second"`)
+	p.read(`"sessionUpdate":"usage_update"`)
 	p.read(`"id":2`)
 	p.ask(id, `{"type":"text","text":"`+big+`"}`)
 	f := p.read("session/request_permission")
