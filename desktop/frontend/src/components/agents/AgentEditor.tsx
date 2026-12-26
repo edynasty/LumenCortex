@@ -67,6 +67,7 @@ export function AgentEditor({
   const [tab, setTab] = useState<"settings" | "prompt">("settings");
   const builtin = Boolean(draft.builtin);
   const readOnly = !draft.editable || saving;
+  const routeLocked = readOnly || (tierLoading && Boolean(draft.serviceTier));
   const locked = builtin || overridesOnly || readOnly;
   const enabled = draft.enabled ?? !draft.disabled;
   const counter = utf8Bytes(draft.instructions);
@@ -301,7 +302,7 @@ export function AgentEditor({
               <DesktopSelect
                 ariaLabel={labels.modelRole}
                 placeholder={labels.roleCandidates}
-                disabled={readOnly}
+                disabled={routeLocked}
                 value={draft.role ?? ""}
                 options={[
                   { value: "", label: labels.roleCandidates },
@@ -319,7 +320,7 @@ export function AgentEditor({
             candidates={candidates}
             roleChain={overridesOnly}
             efforts={candidateEfforts}
-            readOnly={readOnly}
+            readOnly={routeLocked}
             onChange={(next) => onChange({ ...draft, models: next.length ? next : null })}
             onOpenProviders={onOpenProviders}
           />}

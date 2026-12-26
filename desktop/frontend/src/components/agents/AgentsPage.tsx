@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { AgentEntry } from "../../types";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
   agentName, copyAgentName, emptyAgent, sameAgentDraft, validateAgentDraft,
@@ -13,6 +14,7 @@ import { draftStore, useDraft, useSwitchGuard } from "../settings/draft-store";
 import { AgentEditor, type AgentPromptContext } from "./AgentEditor";
 import type { AgentModelOption } from "./AgentModelList";
 import { AgentPresetPicker } from "./AgentPresetPicker";
+import { tierChoices } from "../provider/catalog-draft";
 import { useAgentTierRouting } from "../provider/useProviderSettingsController";
 import "./agents.css";
 
@@ -38,6 +40,23 @@ function errorText(error: unknown): string {
 const NEW = "";
 /** A switch whose target is not known in advance: with any draft, the save bar asks first. */
 const CHANGED = "\u0000";
+
+// Mirrors config.defaultAgentRole for a draft that drops its explicit route. A missing
+// role falls through to the effective default, including any active source selection.
+function inheritedRole(id: string): string {
+  switch (id) {
+    case "ask": return "@plan";
+    case "explore": case "sonic": case "thread-historian": return "@smol";
+    case "worker": return "@task";
+    case "reviewer": case "security-reviewer": return "@slow";
+    default: return "@default";
+  }
+}
+
+// Changes to effort or fallback candidates don't change which provider governs the tier.
+function samePrimary(a: AgentEntry, b: AgentEntry) {
+  return a.role === b.role && a.models?.[0]?.model === b.models?.[0]?.model;
+}
 
 /**
  * Agents page: Core's merged catalog, including disabled definitions. YAML edits are global
@@ -69,11 +88,26 @@ export function AgentsPage({ labels, agents, models, defaultModel, staleMessage,
   const dirty = draft.dirty && draft.target === target;
   const full = agents.agents.filter((agent) => !agent.builtin).length >= agents.limits.maxCustom;
   const overrides = overridesOnly || value.markdown;
-  const primary = value.models?.[0]?.model;
-  const savedRoute = value.role === baseline.role && primary === baseline.models?.[0]?.model;
-  const resolved = savedRoute ? baseline.firstModel : undefined;
-  const provider = resolved?.split("/", 1)[0] ?? primary?.split("/", 1)[0]
-    ?? (value.role && routing?.roleProviders.get(value.role)) ?? defaultModel.split("/", 1)[0];
+  function tierPackageFor(agent: AgentEntry) {
+    if (!routing) return undefined;
+    // A cleared active-source route has no firstModel. Never fall back to the
+    // global override in that case: the running agent inherits the default.
+    if (samePrimary(agent, baseline)) {
+      return routing.packages.get((baseline.firstModel || defaultModel).split("/", 1)[0]);
+    }
+    const role = agent.role || inheritedRole(agent.id);
+    const provider = agent.models?.[0]?.model.split("/", 1)[0]
+      ?? (role === "@default" ? undefined : routing.roleProviders.get(role)) ?? defaultModel.split("/", 1)[0];
+    return routing.packages.get(provider);
+  }
+
+  function change(next: AgentEntry) {
+    if (next.serviceTier && !samePrimary(next, value) && !tierChoices(tierPackageFor(next)).includes(next.serviceTier)) {
+      draft.set({ ...next, serviceTier: undefined });
+    } else {
+      draft.set(next);
+    }
+  }
   const blocked = !ready || draft.stale;
   const problem = !ready ? agents.loadError || labels.loading : draft.stale ? staleMessage
     : dirty ? validateAgentDraft(value, agents.agents, labels, agents.limits) : "";
@@ -278,7 +312,7 @@ export function AgentsPage({ labels, agents, models, defaultModel, staleMessage,
           labels={labels}
           overridesOnly={overrides}
           roles={agents.roles}
-          tierPackage={routing?.packages.get(provider)}
+          tierPackage={tierPackageFor(value)}
           tierLoading={!routing}
           draft={value}
           prompt={prompt}
@@ -292,7 +326,7 @@ export function AgentsPage({ labels, agents, models, defaultModel, staleMessage,
           recentModelRefs={recentModelRefs}
           effortOptions={effortOptions}
           onOpenProviders={onOpenProviders}
-          onChange={(next) => draft.set(next)}
+          onChange={change}
           onDuplicate={() => void duplicate()}
           onReset={() => void reset()}
           onDeleteRequest={() => setDeleteRevision(revision)}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigState, ProviderCatalogDocument, ProviderCatalogScope } from "../../types";
@@ -307,6 +307,29 @@ describe("ProviderSettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByLabelText("Display name")).toHaveValue("External");
+  });
+
+  it.each(["provider", "model"] as const)("keeps newer %s edits accessible when an earlier save returns", async (editor) => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockResolvedValue(fileDoc("v1", { p: { name: "Initial", models: { a: { name: "Initial" } } } }));
+    const { promise, resolve } = Promise.withResolvers<ProviderCatalogDocument>();
+    mocks.saveProviderCatalogScope.mockReturnValueOnce(promise);
+    renderPanel();
+    const edits = await screen.findAllByRole("button", { name: "Edit" });
+    await user.click(edits[editor === "provider" ? 0 : 1]);
+    const form = within(document.querySelector<HTMLElement>(editor === "provider" ? ".provider-form" : ".provider-model-form")!);
+    const input = form.getByLabelText("Display name");
+    await user.type(input, " saved");
+    await user.click(form.getByRole("button", { name: "Save" }));
+    // Reverting to the old baseline also counts as a later edit, not a clean form.
+    await user.type(input, editor === "provider" ? " later" : "{Backspace>6/}");
+    await act(async () => { resolve({ ...mocks.saveProviderCatalogScope.mock.calls[0][1], digest: "v2" }); });
+    expect(screen.getByLabelText("Display name")).toHaveValue(editor === "provider" ? "Initial saved later" : "Initial");
+    expect(form.getByText(/file changed after you began editing/i)).toBeInTheDocument();
+    expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(form.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Display name")).not.toBeInTheDocument();
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1);
   });
 
   it("does not rebase a dirty model after a separate default-model write refreshes the catalog", async () => {

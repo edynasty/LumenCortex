@@ -16,7 +16,7 @@ export function ServiceTierField({ labels, pkg, value, disabled, onChange }: {
       <DesktopSelect
         ariaLabel={labels.serviceTier}
         value={value ?? ""}
-        placeholder={labels.serviceTierInherit}
+        placeholder={value || labels.serviceTierInherit}
         options={tierChoices(pkg).map((tier) => ({
           value: tier,
           label: !tier ? labels.serviceTierInherit : tier === "none" ? labels.serviceTierNone : tier === "priority" ? labels.serviceTierFast : tier,

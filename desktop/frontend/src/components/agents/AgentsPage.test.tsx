@@ -70,13 +70,14 @@ function renderPage(
   agents: AgentEntry[],
   overrides: Partial<AgentCatalogController> = {},
   modelOptions: ComponentProps<typeof AgentsPage>["models"] = models,
+  defaultModel = "openai/gpt-5.6",
 ) {
   const agentsController = controller(agents, overrides);
   render(
     <AgentsPage
       labels={t}
       agents={agentsController}
-      defaultModel="openai/gpt-5.6"
+      defaultModel={defaultModel}
       staleMessage={providerCopy.en.advancedStale}
       onError={vi.fn()}
       models={modelOptions}
@@ -140,6 +141,55 @@ describe("AgentsPage", () => {
     }
     await user.click(screen.getByRole("button", { name: t.save }));
     expect(agents.save).toHaveBeenCalledWith(expect.objectContaining({ role: "@audit", models: null, serviceTier: "priority" }));
+  });
+
+  it("uses the effective default for an active source that cleared the global candidate list", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockResolvedValue({ catalog: {
+      providers: { p: { package: "anthropic-messages" }, openai: { package: "openai-compatible" } },
+      roles: { plan: "openai/gpt-5.6" },
+    } });
+    const agents = renderPage([{ ...builtins[0], models: reviewer.models }], {}, models, "p/a");
+    const tier = screen.getByRole("button", { name: t.serviceTier });
+    await waitFor(() => expect(tier).toBeEnabled());
+    await user.click(tier);
+    expect(screen.queryByRole("option", { name: "flex" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: t.serviceTierFast }));
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(agents.save).toHaveBeenCalledWith(expect.objectContaining({ models: reviewer.models, serviceTier: "priority" }));
+  });
+
+  it("inherits Ask's project @plan instead of the default when removing the last explicit candidate", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockImplementation(async (scope) => ({ catalog: scope === "global" ? {
+      providers: { p: { package: "anthropic-messages" } }, roles: { plan: "openai/gpt-5.6" },
+    } : { providers: {}, roles: { plan: "p/a" } } }));
+    renderPage([{ ...builtins[0], models: reviewer.models, firstModel: "openai/gpt-5.6" }], { globalPath: "/cfg/lumencortex.yaml" });
+    const tier = screen.getByRole("button", { name: t.serviceTier });
+    await waitFor(() => expect(tier).toBeEnabled());
+    await user.click(tier);
+    await user.click(screen.getByRole("option", { name: "flex" }));
+    await user.click(screen.getByRole("button", { name: `${t.agentsModelRemove} 1` }));
+    await user.click(tier);
+    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([t.serviceTierInherit, t.serviceTierNone, t.serviceTierFast]);
+  });
+
+  it("drops an incompatible OpenAI tier on a role change before an immediate save", async () => {
+    const user = userEvent.setup();
+    mocks.providerCatalogScope.mockImplementation(async (scope) => ({ catalog: scope === "global" ? {
+      providers: { p: { package: "anthropic-messages" } }, roles: { audit: "p/a" },
+    } : { providers: {} } }));
+    const agents = renderPage([{ ...builtins[0], models: reviewer.models, firstModel: "openai/gpt-5.6", serviceTier: "flex" }], {
+      globalPath: "/cfg/lumencortex.yaml", roles: ["audit"],
+    });
+    const tier = screen.getByRole("button", { name: t.serviceTier });
+    await waitFor(() => expect(tier).toBeEnabled());
+    expect(tier).toHaveTextContent("flex");
+    await user.click(screen.getByRole("button", { name: t.modelRole }));
+    await user.click(screen.getByRole("option", { name: "@audit" }));
+    expect(tier).toHaveTextContent(t.serviceTierInherit);
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(agents.save).toHaveBeenCalledWith(expect.objectContaining({ role: "@audit", models: null, serviceTier: undefined }));
   });
 
   it("keeps an agent draft pinned across a conflict reload, further edits and a remount", async () => {

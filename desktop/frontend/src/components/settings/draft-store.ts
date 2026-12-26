@@ -94,7 +94,8 @@ export type DraftState<T> = {
   stale: boolean;
   /** Edits the target shown; an edit back to the baseline leaves no draft. */
   set: (next: T | ((current: T) => T)) => void;
-  discard: () => void;
+  /** False if a newer edit replaced the draft this render was showing. */
+  discard: () => boolean;
 };
 
 export function useDraft<T>(options: {
@@ -121,18 +122,21 @@ export function useDraft<T>(options: {
   }, [caughtUp]);
 
   const set = useCallback((next: T | ((current: T) => T)) => {
-    const { project, editor, target, baseline, equals, revision } = latest.current;
+    const { project, editor, target, baseline, equals, revision, ready = true } = latest.current;
     const existing = draftStore.get<T>(project, editor);
     const sameTarget = existing?.target === target;
     const current = sameTarget ? existing.value : baseline;
     const resolved = typeof next === "function" ? (next as (current: T) => T)(current) : next;
-    if (equals(resolved, baseline)) draftStore.clear(project, editor);
+    if (ready && equals(resolved, baseline)) draftStore.clear(project, editor);
     else draftStore.set(project, editor, { target, value: resolved, revision: sameTarget ? existing.revision : revision });
   }, []);
   const { project, editor } = options;
   const discard = useCallback(() => {
     // A late save receipt must not clear edits made after that submission.
-    if (draftStore.get(project, editor) === entry) draftStore.clear(project, editor);
+    const current = draftStore.get(project, editor);
+    if (current && current !== entry) return false;
+    draftStore.clear(project, editor);
+    return true;
   }, [project, editor, entry]);
 
   return {

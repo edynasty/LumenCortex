@@ -300,8 +300,10 @@ export function useProviderSettingsController({
   }, [catalog, editingProvider, globalPackages]);
   const revision = JSON.stringify([loaded?.file.path, loaded?.file.digest]);
   const shownProvider = providerTarget(scope, editingProvider);
+  // While a write is in flight even an edit back to the old baseline is a new draft.
+  const formReady = ready && !saving;
   const provider = useDraft({
-    project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready, revision,
+    project: workspace, editor: "provider", target: shownProvider, baseline: providerBaseline, equals: sameDraft, ready: formReady, revision,
   });
 
   // A draft can outlive the global protocol it was displayed with. Keep
@@ -324,7 +326,7 @@ export function useProviderSettingsController({
   }, [catalog, editingModel]);
   const shownModel = modelTarget(scope, editingModel);
   const model = useDraft({
-    project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready, revision,
+    project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready: formReady, revision,
   });
 
   const path = loaded?.scope === scope ? loaded.file.path : "";
@@ -545,9 +547,10 @@ export function useProviderSettingsController({
     };
 
     if (!(await saveCatalog(next))) return false;
-    provider.discard();
-    setEditingProvider(null);
-    setSelectedProvider(id);
+    if (provider.discard()) {
+      setEditingProvider(null);
+      setSelectedProvider(id);
+    }
     return true;
   }
 
@@ -626,8 +629,7 @@ export function useProviderSettingsController({
       renamedFrom: oldModelId && oldModelId !== modelId ? oldModelId : undefined,
     } satisfies ProviderModel;
     if (!(await saveCatalog(next, setModelError))) return false;
-    model.discard();
-    setEditingModel(null);
+    if (model.discard()) setEditingModel(null);
     return true;
   }
 
