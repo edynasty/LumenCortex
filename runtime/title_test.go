@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
-	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -96,8 +97,11 @@ func TestTitleLocalFallbackAndPrivacy(t *testing.T) {
 	}{
 		{"legacy", legacy, "First line\nsecond line", "First line", nil},
 		{"budget", titleConfig, "First line\nsecond line", "First line", &config.Budget{MaxModelRequests: 1}},
-		{"credential", titleConfig, strings.Repeat("x", 149) + " sk-PRIVATE123456789012345", diag.Redacted, nil},
-		{"private", titleConfig, `{"reasoning_content":"PRIVATE"}`, diag.Redacted, nil},
+		{"credential", titleConfig, strings.Repeat("x", 149) + " sk-PRIVATE123456789012345", "", nil},
+		{"private", titleConfig, `{"reasoning_content":"PRIVATE"}`, "", nil},
+		{"assignment", titleConfig, "password=short", "", nil},
+		{"flag", titleConfig, "tool --token abc", "", nil},
+		{"words", legacy, "Audit token usage, password reset and secret ref for <Type>", "Audit token usage, password reset and secret ref for <Type>", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := titleEngine(t, tc.settings, &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
@@ -109,11 +113,59 @@ func TestTitleLocalFallbackAndPrivacy(t *testing.T) {
 			if r := run(t, e, h.ID, AgentOptions{Interactive: true, Budget: tc.budget, OnTitle: func(context.Context) { close(updated) }}); r.Status != "completed" {
 				t.Fatal(r.Status)
 			}
-			waitTitle(t, updated)
+			e.runsMu.Lock()
+			job := e.titles[h.ID]
+			e.runsMu.Unlock()
+			if job != nil {
+				waitTitle(t, job.done)
+			}
+			select {
+			case <-updated:
+				if tc.want == "" {
+					t.Fatal("published a redacted title")
+				}
+			default:
+				if tc.want != "" {
+					t.Fatal("missing title update")
+				}
+			}
 			if got := readTitle(t, e, h.ID); got != tc.want || countRows(t, e, `SELECT count(*) FROM request_envelopes WHERE session_id=? AND purpose='title'`, h.ID) != 0 {
 				t.Fatal("unexpected title or model request")
 			}
 		})
+	}
+}
+
+func TestInterruptedFirstTurnKeepsTitleSourceAndRoleEffort(t *testing.T) {
+	settings := strings.Replace(titleConfig, `"smol":"test/b"`, `"smol":"test/b:low"`, 1)
+	settings = strings.Replace(settings, `"b":{}`, `"b":{"reasoning":{"format":"reasoning-effort","efforts":["low"]}}`, 1)
+	e := titleEngine(t, settings, &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n != 1 || req.ReasoningEffort != "low" || req.MaxTokens <= 64 || req.Messages[1].Content != "Fix token usage" {
+			t.Error("wrong title source, output budget or effort")
+		}
+		return finalResponse("Inspect <Type> token usage"), nil
+	}})
+	h := newTestSession(t, e, "Fix token usage")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			cancel()
+			return protocol.ProviderResponse{}, context.Canceled
+		}
+		return finalResponse("done"), nil
+	}})
+	first, _ := e.RunAgent(ctx, h.ID, AgentOptions{Interactive: true})
+	if first.Status != "interrupted" || readTitle(t, e, h.ID) != "" {
+		t.Fatalf("first attempt: %s", first.Status)
+	}
+	updated := make(chan struct{})
+	if result := run(t, e, h.ID, AgentOptions{Interactive: true, Input: "continue", OnTitle: func(context.Context) { close(updated) }}); result.Status != "completed" {
+		t.Fatal(result.Status)
+	}
+	waitTitle(t, updated)
+	if readTitle(t, e, h.ID) != "Inspect <Type> token usage" || countRows(t, e, `SELECT count(*) FROM request_envelopes WHERE session_id=? AND purpose='title' AND json_extract(effort_json,'$.effective')='low'`, h.ID) != 1 {
+		t.Fatal("title or effort evidence missing after retry")
 	}
 }
 
@@ -162,6 +214,9 @@ func TestTitleCancellationAndManualRename(t *testing.T) {
 				}
 				if _, err := e.store.Get(ctx, h.ID); !errors.Is(err, session.ErrNotFound) {
 					t.Fatalf("session survived deletion: %v", err)
+				}
+				if _, err := os.Lstat(filepath.Join(filepath.Dir(e.store.Path()), "titles", h.ID+".lock")); !os.IsNotExist(err) {
+					t.Fatalf("title lock survived deletion: %v", err)
 				}
 			case "close":
 				if err := e.Close(); err != nil {

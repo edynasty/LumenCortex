@@ -1107,7 +1107,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		_, _ = e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleAfterSubagentStart, SessionID: opts.parentSessionID, RunID: runID, Detail: map[string]any{"childSessionId": sessionID}})
 	}
 	var title *titleRequest
-	if interactive && !maintenance && committed.RunEpoch == 1 && config.Enabled(effective.Title.Enabled, true) {
+	// Title work starts only on completion. A cancelled first attempt used
+	// its epoch but not its chance to label the conversation. The source and
+	// final write both require the original unfenced, still-untitled session.
+	if interactive && !maintenance && (committed.RunEpoch == 1 || row.Status == agent.StatusInterrupted || row.Status == agent.StatusFailed) && config.Enabled(effective.Title.Enabled, true) {
 		title = newTitleRequest(cfg, effective, committed, budget, opts.TitleFromGoal, opts.OnTitle)
 	}
 	return &preparedRun{

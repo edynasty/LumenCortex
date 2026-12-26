@@ -14,7 +14,7 @@ import (
 )
 
 // Mask before clipping: even a partial credential must not leave the conversation.
-var privateTitleField = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[a-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|credential|authorization|cookie)|reasoning(?:_content)?|thinking|scratchpad|chain[_-]?of[_-]?thought|echo|signature|encrypted_content)["']?\s*[:=]|<(?:think|thinking|reasoning|scratchpad|echo)\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:bearer|api[_ -]?key|password|token|secret)\s+\S+|\bdata:image/|\b(?:sk-|gh[pousr]_|github_pat_)\S+`)
+var privateTitleField = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[a-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|credential|authorization|cookie)|reasoning(?:_content)?|thinking|scratchpad|chain[_-]?of[_-]?thought|echo|signature|encrypted_content)["']?\s*[:=]|<(?:think|thinking|reasoning|scratchpad|echo)\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(?:bearer|api[_ -]?key)\s+\S+|--(?:password|token|secret)\s+|\b(?:password|token|secret)\s+(?:(?:is|was|equals)\s+|["']|\S*[0-9_+/=@]|[a-z]{16}|(?-i:[A-Z]{5}))|\bdata:image/|\b(?:sk-|gh[pousr]_|github_pat_)\S+`)
 
 // SafeSessionTitle is the shared display boundary for generated titles and ACP labels.
 func SafeSessionTitle(text string) string {
@@ -23,6 +23,9 @@ func SafeSessionTitle(text string) string {
 		return diag.Redacted
 	}
 	line = diag.MaskEventText(line)
+	if strings.Contains(line, diag.Redacted) {
+		return diag.Redacted
+	}
 	for i, r := range line {
 		if i >= 160 {
 			return strings.TrimSpace(line[:i]) + "…"
@@ -61,15 +64,15 @@ func newTitleRequest(cfg *config.Config, eff config.Effective, row session.Sessi
 	r.request.SessionID, r.request.RunID = row.ID, row.CurrentRunID
 	// Normal role lookup falls back to default. Legacy configurations did not
 	// authorize another paid request merely by choosing a main model.
-	if hasModelLimit(budget) || eff.Title.Model == "@smol" && len(eff.Roles["smol"]) == 0 {
+	if hasModelLimit(budget) || eff.Title.Model == "@smol" && !eff.HasAuxiliaryRole("smol") {
 		return r
 	}
-	ref, err := eff.AuxiliaryModel(eff.Title.Model)
-	if err != nil || ref == "" {
+	route, err := eff.AuxiliaryRoute(eff.Title.Model)
+	if err != nil || route.Model == "" {
 		return r
 	}
 	r.cfg = cfg
-	r.request.Model, r.request.Budget = ref, budget
+	r.request.Model, r.request.Effort, r.request.Budget = route.Model, route.Effort, budget
 	r.request.Purpose, r.request.MaxTokens = session.PurposeTitle, 64
 	first := int64(0)
 	r.request.FirstSeq, r.request.LastSeq = &first, &first
@@ -114,10 +117,10 @@ func (e *Engine) generateTitle(ctx context.Context, r *titleRequest) {
 		return
 	}
 	title := titleSentence(text)
-	if title == "" {
-		return
+	if title == "" || title == diag.Redacted {
+		return // A redaction is neither a title nor input to a second model.
 	}
-	if r.cfg != nil && title != diag.Redacted {
+	if r.cfg != nil {
 		lock, err := e.store.AcquireTitle(id)
 		if err != nil {
 			return
@@ -127,7 +130,7 @@ func (e *Engine) generateTitle(ctx context.Context, r *titleRequest) {
 		result, err := e.auxiliaryCompletion(call, r.cfg, r.request)
 		cancel()
 		_ = lock.Release()
-		if err == nil && len(result) <= 160 && !strings.ContainsAny(result, "\r\n<>") {
+		if err == nil && len(result) <= 160 && !strings.ContainsAny(result, "\r\n") && !strings.Contains(result, "</") {
 			if clean := titleSentence(strings.Trim(result, `"`)); clean != "" && clean != diag.Redacted {
 				title = clean
 			}
