@@ -235,7 +235,11 @@ func ValidateGlobalForWorkspace(global File, workspace string) error {
 	if err != nil {
 		return err
 	}
-	c := &Config{global: Document{Path: filepath.Join(dir, FileName), File: global}}
+	path, err := configfile.Select(filepath.Join(dir, FileName))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	c := &Config{global: Document{Path: path, File: global}}
 	c.eff.GlobalDir = dir
 	if _, err = c.readWorkspace(workspace); err != nil {
 		return err

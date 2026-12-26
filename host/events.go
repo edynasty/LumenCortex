@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +119,45 @@ func (f *WorkspaceFacade) envelope(e runtime.Event, b eventCursor) hostapi.Event
 	return v
 }
 
+// These optional invalidations have no equivalent before 1.9. Do not invent a
+// message, lifecycle transition or stream gap to stand in for them. Unknown
+// types outside this pair must still reach the client's fail-closed checks.
+func omitEvent(minor int, typ string) bool {
+	return minor < 9 && (typ == "session.title" || typ == "context.compacted")
+}
+
+// queryEventPage keeps the store's resume position even for omitted events.
+// Older readers stop on an empty page, so scan past an entirely hidden page
+// up to the original high watermark rather than stranding a later visible row.
+func (h *callEnv) queryEventPage(ctx context.Context, q runtime.RuntimeEventQuery) (runtime.RuntimeEventPage, error) {
+	page, err := h.engine.QueryRuntimeEvents(ctx, q)
+	if err != nil || h.cc.HostAPIMinor >= 9 {
+		return page, err
+	}
+	high := page.HighWatermark
+	for {
+		page.Events = slices.DeleteFunc(page.Events, func(e runtime.Event) bool {
+			return e.Cursor > high || omitEvent(h.cc.HostAPIMinor, e.Type)
+		})
+		if len(page.Events) > 0 || !page.HasMore {
+			return page, nil
+		}
+		if omitEvent(h.cc.HostAPIMinor, q.Type) {
+			page.Cursor, page.HasMore = high, false
+			return page, nil
+		}
+		q.After = page.Cursor
+		page, err = h.engine.QueryRuntimeEvents(ctx, q)
+		if err != nil {
+			return page, err
+		}
+		page.HighWatermark = high
+		if page.Cursor >= high {
+			page.Cursor, page.HasMore = high, false
+		}
+	}
+}
+
 func handleQueryEvents(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.QueryEventsRequest
 	if err := decode(raw, &req); err != nil {
@@ -135,7 +175,7 @@ func handleQueryEvents(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	if len(req.Type) > 128 {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "type is longer than 128 bytes")
 	}
-	page, err := h.engine.QueryRuntimeEvents(ctx, runtime.RuntimeEventQuery{
+	page, err := h.queryEventPage(ctx, runtime.RuntimeEventQuery{
 		SessionID: sessionID, Type: req.Type, After: after, Limit: hostapi.ClampLimit(req.Limit, 200),
 	})
 	if errors.Is(err, runtime.ErrEventCursorExpired) {
@@ -313,42 +353,48 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 		s.pending = nil
 		return json.Marshal(item)
 	}
-	select {
-	case <-ctx.Done():
-		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
-	case <-s.wake:
-		// A quiet scoped or daemon stream must not wait for another event once its grant is replaced.
-		s.Close()
-		if s.h.closed.Load() || s.gate.Closed() {
-			return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
-		}
-		return nil, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
-	case e, ok := <-s.events:
-		if !ok {
-			cancelled := s.ctx.Err() != nil
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+		case <-s.wake:
+			// A quiet scoped or daemon stream must not wait for another event once its grant is replaced.
 			s.Close()
 			if s.h.closed.Load() || s.gate.Closed() {
 				return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
 			}
-			if cancelled && ctx.Err() == nil {
+			return nil, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
+		case e, ok := <-s.events:
+			if !ok {
+				cancelled := s.ctx.Err() != nil
+				s.Close()
+				if s.h.closed.Load() || s.gate.Closed() {
+					return nil, hostapi.NewError(hostapi.CodeServerDraining, "")
+				}
+				if cancelled && ctx.Err() == nil {
+					return nil, hostapi.NewError(hostapi.CodeCancelled, "")
+				}
+				return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
+			}
+			release, err := s.gate.HoldGeneration(ctx, s.capability, s.generation)
+			if err != nil {
+				s.Close()
+				return nil, err
+			}
+			if omitEvent(s.minor, e.Type) {
+				release()
+				continue
+			}
+			defer release()
+			if s.scoped && s.ctx.Err() != nil {
 				return nil, hostapi.NewError(hostapi.CodeCancelled, "")
 			}
-			return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
+			raw, err := s.encode(e)
+			if err != nil {
+				return nil, s.h.mapError(err)
+			}
+			return raw, nil
 		}
-		release, err := s.gate.HoldGeneration(ctx, s.capability, s.generation)
-		if err != nil {
-			s.Close()
-			return nil, err
-		}
-		defer release()
-		if s.scoped && s.ctx.Err() != nil {
-			return nil, hostapi.NewError(hostapi.CodeCancelled, "")
-		}
-		raw, err := s.encode(e)
-		if err != nil {
-			return nil, s.h.mapError(err)
-		}
-		return raw, nil
 	}
 }
 

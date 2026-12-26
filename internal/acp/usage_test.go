@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -133,6 +134,84 @@ func TestPromptUsageResumeAndLocalCommand(t *testing.T) {
 	p.read("available_commands_update")
 	turn("/fast", nil)
 	turn("second", map[string]int64{"inputTokens": 12, "outputTokens": 3, "totalTokens": 15})
+}
+
+func TestCompactSummaryCostIsCumulativeButNotMainUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		priced bool
+	}{{"priced", true}, {"missing-usage", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := factoryPeer(t, func(m config.ResolvedModel) (protocol.Provider, error) {
+				return testProvider(func(protocol.ProviderRequest) protocol.ProviderResponse {
+					answer := textAnswer("ok")
+					in := int64(10)
+					if m.Ref == "local/small" {
+						answer = textAnswer(`{"goal":"keep the contract","decisions":"","changes":"","pending":""}`)
+						if !tc.priced {
+							return answer
+						}
+						in = 100
+					}
+					answer.Usage = protocol.Usage{PromptTokens: in, CompletionTokens: 2, TotalTokens: in + 2, InputUsage: &protocol.InputUsage{
+						Ordinary: protocol.TokenBucket{Known: 1, Tokens: in}, Read: protocol.TokenBucket{Known: 1},
+						WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+					}}
+					return answer
+				}), nil
+			})
+			setConfig(t, `{"roles":{"default":"local/m","smol":"local/small"},"title":{"enabled":false},"compaction":{"keepRecentTokens":2000},"providers":{"local":{"models":{
+				"m":{"limit":{"context":64000,"output":2048},"cost":{"input":1,"output":2}},"small":{"cost":{"input":3,"output":4}}
+			}}}}`)
+			id := p.newSession(`[]`)
+			for _, text := range []string{"intro", strings.Repeat("ab ", 1000), strings.Repeat("cd ", 1000), strings.Repeat("ef ", 1000), "recent"} {
+				commandTurn(p, id, text)
+			}
+			for i, cmd := range []string{"/compact summary", "/compact trim", "continue"} {
+				p.ask(id, fmt.Sprintf(`{"type":"text","text":%q}`, cmd))
+				var gauge struct {
+					Update struct {
+						Used int64
+						Cost *struct{ Amount float64 }
+					}
+				}
+				var reply promptResponse
+				var sawUsage, sawSummary bool
+				for {
+					f := p.read(`"jsonrpc":"2.0"`)
+					if f.Method != "session/update" {
+						if json.Unmarshal(f.Result, &reply) != nil || reply.StopReason != "end_turn" {
+							t.Fatalf("%s: unexpected end: %s %s", cmd, f.Result, f.Error)
+						}
+						break
+					}
+					if strings.Contains(string(f.Params), `"sessionUpdate":"usage_update"`) {
+						if err := json.Unmarshal(f.Params, &gauge); err != nil {
+							t.Fatal(err)
+						}
+						sawUsage = true
+					}
+					sawSummary = sawSummary || strings.Contains(string(f.Params), "Method: summary")
+				}
+				if !sawUsage || i == 0 && !sawSummary {
+					t.Fatalf("%s: usage update=%t, summary=%t", cmd, sawUsage, sawSummary)
+				}
+				want := 5*14e-6 + 308e-6 // five main calls plus one differently priced summary
+				if i == 2 {
+					want += 14e-6
+					if gauge.Update.Used != 10 {
+						t.Fatalf("summary polluted main gauge: %d", gauge.Update.Used)
+					}
+				}
+				if c := gauge.Update.Cost; (c != nil) != tc.priced || c != nil && math.Abs(c.Amount-want) > 1e-12 {
+					t.Fatalf("%s: cumulative price = %+v, want priced=%t amount=%v", cmd, c, tc.priced, want)
+				}
+				if i < 2 && reply.Usage != nil || i == 2 && (reply.Usage == nil || reply.Usage.TotalTokens != 12) {
+					t.Fatalf("%s: wrong main usage: %+v", cmd, reply.Usage)
+				}
+			}
+		})
+	}
 }
 
 func TestUsageStartsAtAdmissionNotBinding(t *testing.T) {

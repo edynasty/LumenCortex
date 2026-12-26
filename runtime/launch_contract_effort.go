@@ -80,14 +80,34 @@ func (e *Engine) originalChildPlan(ctx context.Context, cfg *config.Config, c *s
 	return resolveModelPlan(cfg, startRequest{model: config.ModelRef(c.Model), defaultAgent: c.Agent, child: true, parentAgent: parent.AgentID, grant: agent.AgentGrant{Policy: c.Policy}})
 }
 
-func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunchContract) error {
-	policy := c.ChildEffort
-	target := config.Effort(c.Effort)
-	ceiling := config.MinEffort(policy.Ceiling, plan.subagentMax)
-	if target == config.EffortAuto {
-		ceiling = config.MinEffort(ceiling, config.MinEffort(plan.auto.max, config.Effort(c.AutoCeiling)))
+// The primary's grant is persisted separately. Only a host lock or a caller
+// suggestion overrides the entire profile; otherwise each fallback keeps its
+// own level within the same parent, host and configuration ceilings.
+func (p *modelPlan) reserveChildEfforts(policy *session.ChildEffortPolicy, primary config.Effort) {
+	p.effort = primary
+	if policy.Source == session.ChildEffortHost || policy.Source == session.ChildEffortSuggestion {
+		p.effortFor = nil
+		return
 	}
+	delete(p.effortFor, p.session)
+	p.capChildEfforts(policy.Ceiling)
+}
+
+func (p *modelPlan) capChildEfforts(ceiling config.Effort) {
+	for ref, level := range p.effortFor {
+		if level.IsLevel() {
+			p.effortFor[ref] = config.MinEffort(level, ceiling)
+		}
+	}
+}
+
+func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunchContract, target config.Effort) error {
+	policy := c.ChildEffort
+	ceiling := config.MinEffort(policy.Ceiling, plan.subagentMax)
 	if prior := opts.restoredEffort; prior != nil {
+		if target == config.EffortAuto {
+			ceiling = config.MinEffort(ceiling, config.MinEffort(plan.auto.max, config.Effort(c.AutoCeiling)))
+		}
 		target = prior.Effective
 		if opts.ModelRef != plan.session {
 			return ErrChildLaunchContract
@@ -95,6 +115,7 @@ func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunc
 		// Pin the selected route on recovery, whether or not its previous request was answered.
 		plan.failover = nil
 		plan.candidates = plan.candidates[:1]
+		plan.effortFor = nil
 	} else if opts.Effort != "" && opts.Effort != target {
 		return fmt.Errorf("%w: conflicting first-start effort", ErrChildLaunchContract)
 	}
@@ -108,7 +129,10 @@ func applyChildEffort(plan *modelPlan, opts *AgentOptions, c *session.ChildLaunc
 		return fmt.Errorf("%w: current ceiling no longer permits recorded effort", ErrChildLaunchContract)
 	}
 	opts.childEffort = policy
-	plan.effort, plan.effortFor = target, nil
+	plan.effort = target
+	if ceiling != policy.Ceiling {
+		plan.capChildEfforts(ceiling)
+	}
 	opts.Effort = ""
 	// A derived default is fitted down by each candidate's actual adapter, never up.
 	// An explicit lock and a restored request must be carried exactly (including the off vs omitted distinction).
@@ -141,15 +165,13 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 	if err != nil {
 		return err
 	}
-	reserved := config.Effort(c.Effort)
-	plan.effort, plan.effortFor = reserved, nil
-	digest, err := plan.childRouteDigest(reserved)
-	if err != nil {
+	if !plan.permitsChildPolicy(c, opts.recovery) {
+		return fmt.Errorf("%w: recovery eligibility changed", ErrChildLaunchContract)
+	}
+	if err := plan.verifyChildRoute(c); err != nil {
 		return err
 	}
-	if !plan.permitsChildPolicy(c, opts.recovery) || digest != c.RouteDigest {
-		return fmt.Errorf("%w: recovery route or eligibility changed", ErrChildLaunchContract)
-	}
+	reserved := plan.effort
 	// An unknown envelope proves the admission plan, not delivery, usage or an
 	// answer. Never skip it in favor of a potentially different earlier route.
 	var ref config.ModelRef
@@ -162,6 +184,7 @@ func (e *Engine) restoreChildEffort(ctx context.Context, childID string, opts *A
 		if err != nil || ref == "" {
 			return fmt.Errorf("%w: unverified admitted model", ErrChildLaunchContract)
 		}
+		reserved = cmp.Or(plan.effortFor[ref], reserved)
 		prior = *r.Effort
 	} else {
 		// No possibly-sent main request: only the original committed Start and a

@@ -111,7 +111,7 @@ func (e *Engine) openJobs() (*jobs.Manager, error) {
 		Logger:   e.log,
 		Notify:   func(job session.Job) { e.jobStateChanged(job) },
 		Swept:    e.sweepOutputs,
-		Watchdog: e.judgeLease, SessionActive: e.leaseSessionActive,
+		Watchdog: e.judgeLease, LockIdleOwner: e.lockIdleLeaseOwner,
 	})
 	if err != nil {
 		return nil, err

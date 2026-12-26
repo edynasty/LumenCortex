@@ -199,7 +199,7 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 		} else if method != "" {
 			out.WriteString(" No eligible older groups or supported method.")
 		}
-		s.updateContext(ctx, b.id, b.usageUpdate(size, int64(report.After)))
+		s.updateContext(ctx, b.id, b.usageUpdate(ctx, size, int64(report.After)))
 	} else if cmd == "fast" {
 		if problem := s.fastCommand(ctx, b, arg, &out); problem != nil {
 			return problem
@@ -246,28 +246,26 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 		enabled := true
 		b.debug = &enabled
 	}
-	enabled := config.Enabled(b.debug, eff.Features.DAP == "always")
 	// Draft IDs have no database row to grant. Apply the selected posture at
 	// the first real turn, before assembling any tools.
+	enabled := config.Enabled(b.debug, eff.Features.DAP == "always")
+	ready := auto && b.debug == nil && debugAdapterAvailable(adapters)
 	if b.draft == nil {
 		if err := b.applyDebug(ctx, e, eff); err != nil {
 			return failed("Cannot apply debug grant")
 		}
+		grant, exists, err := e.LookupDebugGrant(ctx, b.id)
+		if err != nil {
+			return failed("Cannot inspect debug grant")
+		}
+		enabled = grant.Enabled
+		ready = ready && !exists
 	}
 	status := "off"
 	if enabled {
 		status = "on"
-	} else if auto && b.debug == nil && debugAdapterAvailable(adapters) {
+	} else if ready {
 		status = "ready"
-		if b.draft == nil {
-			grant, err := e.DebugGrant(ctx, b.id)
-			if err != nil {
-				return failed("Cannot inspect debug grant")
-			}
-			if grant.Enabled {
-				status = "on"
-			}
-		}
 	}
 	fmt.Fprintf(out, "Debug: %s (%s)", status, eff.Features.DAP)
 	if len(adapters) == 0 {

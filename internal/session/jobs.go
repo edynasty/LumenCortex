@@ -105,7 +105,8 @@ type JobFilter struct {
 // JobChange is the field set of one transition. State is always written; every other field is written
 // only when it is not nil, so a transition that only records the pid leaves the rest as it was. Passing
 // the state the row already has updates fields without moving it: the UPDATE is guarded by that state
-// either way.
+// either way. Setting CancelRequested to true claims the first cancellation;
+// it cannot replace an earlier request or its reason.
 type JobChange struct {
 	ExpectedRunnerID string
 	State            string
@@ -403,6 +404,9 @@ func (s *Store) UpdateJob(ctx context.Context, id, from string, change JobChange
 	if change.ExpectedRunnerID != "" {
 		where += ` AND runner_id = ?`
 		args = append(args, change.ExpectedRunnerID)
+	}
+	if change.CancelRequested != nil && *change.CancelRequested {
+		where += ` AND cancel_requested = 0`
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE jobs SET `+strings.Join(sets, ", ")+where, args...)
 	if err != nil {

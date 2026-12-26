@@ -37,16 +37,38 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	go func() {
 		defer cancel()
 		response, problem := s.run(ctx, b, input, cmd, arg, t.done)
-		b.mu.Lock()
-		if ctx.Err() != nil {
-			response.StopReason, problem = "cancelled", nil
-		}
-		s.reply(id, response, problem)
-		b.active = nil
-		close(t.done)
-		b.mu.Unlock()
+		s.finishTurn(parent, ctx, b, id, response, problem)
 	}()
 	return nil
+}
+
+func (s *server) finishTurn(parent, ctx context.Context, b *binding, id json.RawMessage, response promptResponse, problem *rpcError) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ctx.Err() != nil {
+		response.StopReason, problem = "cancelled", nil
+	}
+	s.reply(id, response, problem)
+	t := b.active
+	b.active = nil
+	close(t.done)
+	if !b.detached && t.pendingTitle != nil {
+		// The title belongs to a previous turn, not the cancelled prompt.
+		s.notifySessionInfo(parent, t.pendingTitle, b, true)
+	}
+}
+
+func (s *server) titleChanged(ctx context.Context, e *lcx.Engine, b *binding) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.detached {
+		return
+	}
+	if b.active != nil {
+		b.active.pendingTitle = e
+		return
+	}
+	s.notifySessionInfo(ctx, e, b, true)
 }
 
 func localCommand(cmd string) bool {
@@ -130,11 +152,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 			case <-titleCtx.Done():
 				return
 			}
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if !b.detached && b.active == nil {
-				s.notifySessionInfo(titleCtx, e, b, true)
-			}
+			s.titleChanged(titleCtx, e, b)
 		},
 	}
 	if review {

@@ -132,6 +132,7 @@ type Engine struct {
 	admissionRevision         uint64
 	workspace                 string
 	repoDir                   string
+	policyDir                 string
 	state                     StateInfo
 	protected                 toolset.Protected
 	worktreeRoot              string
@@ -451,6 +452,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	engine = &Engine{
 		workspace:    workspace,
 		repoDir:      repoDir,
+		policyDir:    loc.policyDir,
 		state:        loc.StateInfo,
 		protected:    loc.protected(),
 		worktreeRoot: worktreeRoot,

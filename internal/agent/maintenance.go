@@ -75,8 +75,8 @@ methods:
 			// No supported protocol has a lossless remote endpoint.
 			continue
 		case "summary":
-			if opts.Summarize != nil && len(opts.Withheld) == 0 && plan.kept < built.Available {
-				action.source, action.cut = in.Transcript[plan.from:plan.cut], plan.cut
+			if opts.Summarize != nil && len(opts.Withheld) == 0 && plan.kept < built.Available && (r == nil || r.trimmed == 0) {
+				action.source, action.cut = in.Transcript[:plan.cut], plan.cut
 				action.before = fixed + plan.before
 				break methods
 			}

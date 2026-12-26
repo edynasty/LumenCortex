@@ -13,7 +13,7 @@ import (
 )
 
 // Auxiliary calls are distinct from main answers. The request ledger records
-// only identity, source range and delivery state, never input or model output.
+// identity, source range, delivery state and numeric usage, never input or model output.
 type auxiliaryRequest struct {
 	SessionID, RunID, Purpose string
 	Model                     config.ModelRef
@@ -65,18 +65,25 @@ func (e *Engine) auxiliaryCompletion(ctx context.Context, cfg *config.Config, r 
 		return "", err
 	}
 	if ctx.Err() != nil {
-		return "", errors.Join(ctx.Err(), e.settleAuxiliary(id, session.RequestFailed, "cancelled"))
+		return "", errors.Join(ctx.Err(), e.settleAuxiliary(id, session.Settlement{To: session.RequestFailed, Reason: "cancelled"}))
 	}
 	reply, err := auxiliaryCall(ctx, client, protocol.ProviderRequest{Messages: messages, MaxTokens: maxOut, DisablePromptCache: true})
+	if conflict := agent.ResponseIdentityConflict(&reply, err); conflict != nil {
+		err = conflict
+	}
 	if err != nil {
 		state := session.RequestUnknown
 		var pe *protocol.ProviderError
 		if errors.As(err, &pe) && pe.PreSend {
 			state = session.RequestFailed
 		}
-		return "", errors.Join(errAuxiliaryUnavailable, e.settleAuxiliary(id, state, "auxiliary_request"))
+		return "", errors.Join(errAuxiliaryUnavailable, e.settleAuxiliary(id, session.Settlement{To: state, Reason: "auxiliary_request"}))
 	}
-	if err := e.settleAuxiliary(id, session.RequestAnswered, ""); err != nil {
+	answer, err := session.AuxiliaryAnswer(reply.Usage, model.Cost)
+	if err != nil {
+		return "", err
+	}
+	if err := e.settleAuxiliary(id, answer); err != nil {
 		return "", err
 	}
 	if ctx.Err() != nil || reply.FinishReason == protocol.FinishLength || len(reply.Message.ToolCalls) > 0 || len(reply.Message.Content) > 64<<10 {
@@ -99,8 +106,18 @@ func auxiliaryCall(ctx context.Context, client protocol.Provider, req protocol.P
 	}()
 	return client.Complete(ctx, req)
 }
-func (e *Engine) settleAuxiliary(id string, to session.RequestState, reason string) error {
+
+func (e *Engine) settleAuxiliary(id string, st session.Settlement) error {
 	ctx, cancel := context.WithTimeout(context.Background(), autoSettleTimeout)
 	defer cancel()
-	return e.store.SettleRequest(ctx, id, session.Settlement{To: to, Reason: reason})
+	return e.store.SettleRequest(ctx, id, st)
+}
+
+// AuxiliaryCost returns the cumulative reference USD for auxiliary calls and
+// whether every possibly delivered request has an exact catalog price.
+func (e *Engine) AuxiliaryCost(ctx context.Context, sessionID string) (float64, bool, error) {
+	if err := e.HostSessionAccess(ctx, sessionID); err != nil {
+		return 0, false, err
+	}
+	return e.store.AuxiliaryCost(ctx, sessionID)
 }

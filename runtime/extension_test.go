@@ -119,6 +119,19 @@ func TestAutoDebuggerAdmissionAndRevocation(t *testing.T) {
 			t.Fatalf("debugger exposed to %+v", tc)
 		}
 	}
+	eff := cfg.Effective()
+	always := eff
+	always.Features.DAP = "always"
+	always.DAP.AllowAttach = true
+	if err := e.ApplyDebugBinding(ctx, id, &always, nil); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := e.DebugGrant(ctx, id); err != nil || !g.Enabled || !g.AllowAttach {
+		t.Fatalf("always grant missing: %+v, %v", g, err)
+	}
+	if err := e.ApplyDebugBinding(ctx, id, &eff, nil); err != nil {
+		t.Fatal(err)
+	}
 	set := extensionSet(t, e, cfg, id, "run", toolset.PolicyFull, true)
 	before, err := json.Marshal(set.Specs(nil))
 	if err != nil || bytes.Contains(before, []byte("debug_start")) || bytes.Count(before, []byte(`"name":"use_extension"`)) != 1 {
@@ -146,6 +159,14 @@ func TestAutoDebuggerAdmissionAndRevocation(t *testing.T) {
 	if err := e.SetDebugGrant(ctx, id, manual); err != nil {
 		t.Fatal(err)
 	}
+	for _, binding := range []*config.Effective{&always, &eff, nil} {
+		if err := e.ApplyDebugBinding(ctx, id, binding, nil); err != nil {
+			t.Fatal(err)
+		}
+		if g, err := e.DebugGrant(ctx, id); err != nil || g != manual {
+			t.Fatalf("binding replaced host authority: %+v, %v", g, err)
+		}
+	}
 	if r, err := set.Execute(ctx, toolset.ToolUseExtension, describe, nil); err != nil || !r.OK {
 		t.Fatalf("describe with manual grant: %+v, %v", r, err)
 	}
@@ -153,6 +174,10 @@ func TestAutoDebuggerAdmissionAndRevocation(t *testing.T) {
 		t.Fatalf("describe widened a manual grant: %+v, %v", g, err)
 	}
 	if err := e.SetDebugGrant(ctx, id, DebugGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	if err := e.ApplyDebugBinding(ctx, id, &always, &on); err != nil {
 		t.Fatal(err)
 	}
 	if r, err := set.Execute(ctx, toolset.ToolUseExtension, describe, nil); err != nil || !r.Denied {

@@ -8,6 +8,16 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 )
 
+func TestStdioServerEnvironmentPrecedenceByPlatform(t *testing.T) {
+	base := map[string]string{"TOOL_MODE": "global", "KEEP": "1"}
+	override := map[string]string{"Tool_Mode": "local"}
+	windows := serverDefaults(base, override, true)
+	unix := serverDefaults(base, override, false)
+	if len(windows) != 1 || windows["KEEP"] != "1" || unix["TOOL_MODE"] != "global" || len(base) != 2 {
+		t.Fatalf("windows=%v unix=%v base=%v", windows, unix, base)
+	}
+}
+
 func TestStdioExecutionEnvironmentDiscoveryAndLaunch(t *testing.T) {
 	workspace := t.TempDir()
 	global := filepath.Join(t.TempDir(), "mcp.json")

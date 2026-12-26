@@ -60,4 +60,57 @@ func TestAutoDebugCommandControlsGatewayAcrossTurns(t *testing.T) {
 	if got := commandTurn(p, draft, "activate"); !strings.Contains(got, "debugger hidden") {
 		t.Fatalf("draft off did not block auto authorization: %s", got)
 	}
+	if got := commandTurn(p, id, "/debug off"); !strings.Contains(got, "Debug: off (auto)") {
+		t.Fatal(got)
+	}
+	for _, method := range []string{"session/load", "session/resume"} {
+		p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":%q,"params":{"sessionId":%q,"cwd":%q,"mcpServers":[]}}`, method, id, p.cwd))
+		for {
+			f := p.read(`"jsonrpc":"2.0"`)
+			if f.Method == "session/update" {
+				continue
+			}
+			if string(f.ID) != "3" || len(f.Error) != 0 {
+				t.Fatalf("%s failed: %s", method, f.Error)
+			}
+			break
+		}
+		p.read("available_commands_update")
+		if got := commandTurn(p, id, "/debug status"); !strings.Contains(got, "Debug: off (auto)") {
+			t.Fatalf("%s lost the explicit veto: %s", method, got)
+		}
+		if got := commandTurn(p, id, "activate"); !strings.Contains(got, "debugger hidden") {
+			t.Fatalf("%s exposed a vetoed debugger: %s", method, got)
+		}
+	}
+	if got := commandTurn(p, id, "/debug on"); !strings.Contains(got, "Debug: on (auto)") {
+		t.Fatalf("cannot lift the binding veto: %s", got)
+	}
+}
+
+func TestAutoDebugRequiresDescribeAfterAlways(t *testing.T) {
+	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		for _, spec := range req.Tools {
+			if spec.Name == "debug_start" {
+				return textAnswer("direct debugger")
+			}
+		}
+		return textAnswer("no direct tools")
+	})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configure := func(mode string, attach bool) {
+		setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"features":{"dap":%q},"trustedWorkspaces":[%q],"dap":{"discover":false,"allowAttach":%t,"adapters":[{"id":"test-local","command":%q,"launch":{"mode":"exec"}}]}}`, mode, p.cwd, attach, exe))
+	}
+	configure("always", true)
+	id := p.newSession(`[]`)
+	if got := commandTurn(p, id, "begin"); !strings.Contains(got, "direct debugger") {
+		t.Fatal(got)
+	}
+	configure("auto", false)
+	if got := commandTurn(p, id, "/debug status"); !strings.Contains(got, "Debug: ready (auto)") {
+		t.Fatalf("old always grant still active: %s", got)
+	}
 }

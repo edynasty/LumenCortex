@@ -9,6 +9,38 @@ import (
 	"testing"
 )
 
+func TestConcurrentFirstOpenSharesOneLock(t *testing.T) {
+	dir := t.TempDir()
+	const writers = 16
+	start := make(chan struct{})
+	type result struct {
+		lock *Lock
+		err  error
+	}
+	results := make(chan result, writers)
+	for range writers {
+		go func() {
+			<-start
+			l, err := TryAcquire(dir, "fresh")
+			results <- result{l, err}
+		}()
+	}
+	close(start)
+	winners := 0
+	for range writers {
+		r := <-results
+		if r.err == nil {
+			defer r.lock.Release()
+			winners++
+		} else if !errors.Is(r.err, ErrHeld) {
+			t.Errorf("first-open contender: %v", r.err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("got %d owners of one lock", winners)
+	}
+}
+
 func TestSameProcessExclusive(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "runs")
 	first, err := TryAcquire(dir, "session_a")

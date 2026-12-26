@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -702,12 +703,27 @@ func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution)
 	// Keep the server's own settings (including resolved credentials) more
 	// specific than global defaults. Sanitize its final PATH as well.
 	if len(cfg.Env) > 0 && len(execution.Env) > 0 {
-		execution.Env = maps.Clone(execution.Env)
-		for name := range cfg.Env {
-			delete(execution.Env, name)
-		}
+		execution.Env = serverDefaults(execution.Env, cfg.Env, runtime.GOOS == "windows")
 	}
 	return execution.ChildEnv(out), nil
+}
+
+// Use the same key identity as Execution.ChildEnv without modifying the
+// shared defaults or duplicating resolved credentials in the override map.
+func serverDefaults(defaults, server map[string]string, fold bool) map[string]string {
+	out := maps.Clone(defaults)
+	for name := range server {
+		if !fold {
+			delete(out, name)
+			continue
+		}
+		for key := range out {
+			if strings.EqualFold(key, name) {
+				delete(out, key)
+			}
+		}
+	}
+	return out
 }
 
 func (c *Client) setLastError(value string) {

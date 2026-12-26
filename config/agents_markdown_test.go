@@ -133,6 +133,24 @@ Last line.
 	}
 }
 
+func TestWorkspacePreflightUsesSelectedGlobalFormat(t *testing.T) {
+	_, global := env(t)
+	ws := canon(t, t.TempDir())
+	path := filepath.Join(global, "lumencortex.yml")
+	writeFile(t, path, fmt.Sprintf("trustedWorkspaces: [%q]\nagents:\n  other-project: {model: other/local}\n", ws))
+	doc, err := ReadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateGlobalForWorkspace(doc.File, ws); err != nil {
+		t.Fatalf("dormant YAML override treated as a JSON definition: %v", err)
+	}
+	writeFile(t, filepath.Join(global, FileName), "{}")
+	if err = ValidateGlobalForWorkspace(doc.File, ws); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("accepted ambiguous global files: %v", err)
+	}
+}
+
 func TestAgentCatalogAllDelegationDisabled(t *testing.T) {
 	_, global := env(t)
 	writeFile(t, filepath.Join(global, "lumencortex.yaml"), `agents:

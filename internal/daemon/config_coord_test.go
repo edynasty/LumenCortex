@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,7 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 		"X-Env": "{env:TEST_HEADER}", "X-Ref": "{secret:TEST_HEADER}",
 	}}
 	file := config.File{Providers: map[string]config.Provider{"p": {Settings: settings}}}
-	view := redactConfigFile(file).Providers["p"].Settings
+	view := redactConfigFile(file, hostapi.APIMinor).Providers["p"].Settings
 	if view == nil || view == settings || view.Headers["X-Literal"] != "[redacted]" ||
 		view.Headers["X-Env"] != "{env:TEST_HEADER}" || view.Headers["X-Ref"] != "{secret:TEST_HEADER}" {
 		t.Fatal("expected independent settings with only literal headers masked")
@@ -67,6 +68,152 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 	view.Headers["X-Literal"] = "edited"
 	if settings.Headers["X-Literal"] != "fixture-value" {
 		t.Fatal("redacted projection changed the source document")
+	}
+}
+
+func TestConfigPatchNegotiatedVersion(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "config-editor", nil)
+	ns := e.handshake(t, token)
+	ws := e.mustOpen(t, token, ns, "open")
+	scope := &hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, config.FileName)
+	// callDaemonRPC sends the latest version regardless of handshake. Use
+	// separate, explicitly versioned sockets for the same principal instead.
+	patch := func(version, id, kind, digest, document string) *hostapi.Error {
+		t.Helper()
+		_, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigPatch,
+			hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: kind, ExpectedDigest: digest, Document: json.RawMessage(document)},
+			&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id})
+		return he
+	}
+	const next = `{"concurrency":{"maxAgents":6}}`
+	for _, tc := range []struct{ name, document string }{
+		{"agent-enabled", `{"agents":{"ask":{"enabled":false}}}`},
+		{"agent-model", `{"agents":{"worker":{"model":"@task"}}}`},
+		{"agent-tier", `{"agents":{"ask":{"serviceTier":"none"}}}`},
+		{"model-tier", `{"providers":{"p":{"models":{"m":{"serviceTier":"priority"}}}}}`},
+		{"provider-tier", `{"providers":{"p":{"settings":{"serviceTier":"none"}}}}`},
+		{"model-efforts", `{"providers":{"p":{"models":{"m":{"reasoning":{"efforts":[]}}}}}}`},
+		{"dap", `{"dap":{"allowEvaluate":false}}`},
+		{"execution", `{"execution":{"watchdog":{"enabled":false}}}`},
+		{"notebooks", `{"features":{"notebooks":"auto"}}`},
+		{"reasoning", `{"reasoning":{"persist":false}}`},
+		{"title", `{"title":{"enabled":false}}`},
+		{"storage", `{"storage":{"mode":"central"}}`},
+		{"compaction", `{"compaction":{"enabled":false}}`},
+		{"skills", `{"skills":{"disabled":["review"]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.document)
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gen := e.d.ConfigGeneration()
+			he := patch("1.8", tc.name, hostapi.ConfigScopeGlobal, config.Digest(raw), next)
+			after, err := os.ReadFile(path)
+			if he == nil || he.Code != hostapi.CodeVersionIncompatible || err != nil || !bytes.Equal(after, raw) || e.d.ConfigGeneration() != gen {
+				t.Fatalf("lossy 1.8 replacement: error=%v, read=%v, unchanged=%v", he, err, bytes.Equal(after, raw))
+			}
+		})
+	}
+
+	// A workspace using 1.9 fields must not lock an unrelated legacy global
+	// document. The old client can still read the effective default and save.
+	project := filepath.Join(e.wsDir, "lumencortex.yaml")
+	yaml := []byte("roles:\n  smol: test/b0\n")
+	if err := os.WriteFile(project, yaml, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"providers":{"test":{"models":{"b0":{}},"settings":{"headers":{"X-Test":"fixture-value"}}}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, he, _ := callDaemonRPCRawVersion(t, e.cli, token, "1.8", hostapi.MethodConfigGet, hostapi.ConfigGetRequest{Scope: scope}, nil)
+	var reply struct{ Result hostapi.ConfigView }
+	if err := json.Unmarshal(raw, &reply); he != nil || err != nil || reply.Result.WorkspaceDigest != config.Digest(yaml) {
+		t.Fatalf("1.8 config.get: %v, %v", he, err)
+	}
+	var oldView struct {
+		Features struct{ Notebooks *bool }
+	}
+	if err := json.Unmarshal(reply.Result.Effective, &oldView); err != nil {
+		t.Fatalf("old editor cannot decode effective configuration: %v", err)
+	}
+	if he := patch("1.8", "legacy", hostapi.ConfigScopeGlobal, reply.Result.GlobalDigest,
+		`{"concurrency":{"maxAgents":6},"providers":{"test":{"models":{"b0":{}},"settings":{"headers":{"X-Test":"[redacted]"}}}}}`); he != nil {
+		t.Fatal(he)
+	}
+	doc, err := config.ReadDocument(path)
+	if err != nil || doc.File.Concurrency.Limits().MaxAgents != 6 || doc.File.Providers["test"].Settings == nil || doc.File.Providers["test"].Settings.Headers["X-Test"] != "fixture-value" {
+		t.Fatalf("legacy edit lost an update or redacted header: %v", err)
+	}
+	if he := patch("1.8", "lossy-yaml", hostapi.ConfigScopeWorkspace, reply.Result.WorkspaceDigest, "{}"); he == nil || he.Code != hostapi.CodeVersionIncompatible {
+		t.Fatalf("legacy workspace replacement: %v", he)
+	}
+	if he := patch("1.9", "reset-yaml", hostapi.ConfigScopeWorkspace, reply.Result.WorkspaceDigest, "{}"); he != nil {
+		t.Fatalf("current editor cannot intentionally remove roles: %v", he)
+	}
+	if doc, err := config.ReadDocument(project); err != nil || doc.File.Roles != nil {
+		t.Fatalf("workspace roles not removed: %v", err)
+	}
+}
+
+func TestConfigGetMarkdownCatalogFitsIPC(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "config-reader", nil)
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const document = `{"providers":{"test":{"models":{"b0":{}}}},"agents":{"ask":{"instructions":"Editable inline prompt"},"helper-0":{"effort":"high","model":"test/b0"}}}`
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agents := filepath.Join(dir, "agents")
+	if err := os.MkdirAll(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("x", hostapi.MaxPageBytes/config.MaxCustomAgents)
+	for i := range config.MaxCustomAgents {
+		md := fmt.Sprintf("---\ndescription: Help with a task.\nenabled: %t\n---\n%s", i%2 == 0, body)
+		if err := os.WriteFile(filepath.Join(agents, fmt.Sprintf("helper-%d.md", i)), []byte(md), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, he, _ := callDaemonRPC[hostapi.ConfigView](t, e.cli, token, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{}, nil)
+	if he != nil {
+		t.Fatal(he)
+	}
+	var eff config.Effective
+	if err := json.Unmarshal(view.Effective, &eff); err != nil {
+		t.Fatal(err)
+	}
+	file, err := config.Parse(view.GlobalDocument)
+	if err != nil || file.Agents["helper-0"].Effort != "high" || file.Agents["ask"].Instructions != "Editable inline prompt" {
+		t.Fatalf("lost editable fields: %v", err)
+	}
+	if ask, ok := eff.Agent("ask"); !ok || ask.Instructions != "Editable inline prompt" {
+		t.Fatal("inline instructions missing from effective view")
+	}
+	for _, group := range [][]config.AgentInfo{eff.Agents, eff.DisabledAgents} {
+		count := 0
+		for _, a := range group {
+			if !a.Markdown {
+				continue
+			}
+			count++
+			if a.Instructions != "" || a.Digest == "" || a.Description != "Help with a task." || len(a.Models) != 1 || a.Models[0].Model != "test/b0" {
+				t.Fatalf("bad Markdown projection for %s", a.ID)
+			}
+		}
+		if count != config.MaxCustomAgents/2 {
+			t.Fatalf("got %d Markdown entries, want %d", count, config.MaxCustomAgents/2)
+		}
 	}
 }
 

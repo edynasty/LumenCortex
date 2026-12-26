@@ -36,7 +36,7 @@ func (d *Daemon) handleConfigSchema(_ context.Context, _ *AuthenticatedClient, r
 	}, nil, nil
 }
 
-func (d *Daemon) handleConfigGet(_ context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
+func (d *Daemon) handleConfigGet(ctx context.Context, client *AuthenticatedClient, req hostapi.IPCRequest) (any, *hostapi.CommandReceipt, error) {
 	var p hostapi.ConfigGetRequest
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
@@ -58,12 +58,28 @@ func (d *Daemon) handleConfigGet(_ context.Context, client *AuthenticatedClient,
 		return nil, nil, mapConfigError(err)
 	}
 
+	minor := effectiveIPCMinor(ctx)
 	globalDoc := cfg.Global()
-	globalRaw, err := json.Marshal(redactConfigFile(globalDoc.File))
+	globalRaw, err := json.Marshal(redactConfigFile(globalDoc.File, minor))
 	if err != nil {
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode global configuration")
 	}
 	eff := cfg.Effective()
+	// These prompts live in separate files, not in the editable documents.
+	// Keep their full-content digests and resolved models, but do not send up
+	// to 128 KiB per definition in every settings or draft read.
+	for _, agents := range [][]config.AgentInfo{eff.Agents, eff.DisabledAgents} {
+		for i := range agents {
+			if agents[i].Markdown {
+				agents[i].Instructions = ""
+			}
+		}
+	}
+	// Older editors decode notebooks as *bool. Omit the new automatic mode
+	// (also the effective default) rather than making every read fail.
+	if minor < 9 && eff.Features.Notebooks == "auto" {
+		eff.Features.Notebooks = ""
+	}
 	effRaw, err := json.Marshal(eff)
 	if err != nil {
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode effective configuration")
@@ -78,7 +94,7 @@ func (d *Daemon) handleConfigGet(_ context.Context, client *AuthenticatedClient,
 	}
 	if wsPath != "" {
 		wsDoc := cfg.Workspace()
-		wsRaw, merr := json.Marshal(redactConfigFile(wsDoc.File))
+		wsRaw, merr := json.Marshal(redactConfigFile(wsDoc.File, minor))
 		if merr != nil {
 			return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode workspace configuration")
 		}
@@ -142,7 +158,23 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigPatch, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		if err := restoreRedactedHeaders(targetPath, p.ExpectedDigest, parsed); err != nil {
+		// A matching digest does not prove that an older typed editor kept
+		// fields it cannot represent. Inspect the target revision, never the
+		// replacement or the merged view. Save still enforces the final CAS.
+		var existing *config.Document
+		if effectiveIPCMinor(ctx) < 9 && p.ExpectedDigest != "" {
+			doc, err := config.ReadDocument(targetPath)
+			if err != nil || doc.Digest != p.ExpectedDigest {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "cannot read the expected configuration revision"))
+			}
+			if configRequiresV19(doc.File) {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(hostapi.NewError(hostapi.CodeVersionIncompatible, "editing this configuration requires Host API 1.9 or later"))
+			}
+			existing = &doc
+		}
+		if err := restoreRedactedHeaders(targetPath, p.ExpectedDigest, parsed, existing); err != nil {
 			d.coordMu.Unlock()
 			return nil, markPreEffect(err)
 		}
@@ -810,13 +842,46 @@ func isSecretRef(v string) bool {
 	return strings.HasPrefix(v, "{env:") && strings.HasSuffix(v, "}") && len(v) > len("{env:}")
 }
 
+// configRequiresV19 identifies settings lost in a pre-1.9 config.File round trip.
+// Both JSON and YAML can contain them. Inspect explicit values, not defaults.
+func configRequiresV19(f config.File) bool {
+	if f.Roles != nil || f.Skills != nil || f.Compaction != nil || f.Reasoning != nil || f.Title != nil || f.Storage != nil {
+		return true
+	}
+	if e := f.Execution; e != nil && (e.SoftTimeoutSeconds != 0 || e.LeaseSeconds != 0 || e.Watchdog != nil || e.PathPrepend != nil || e.Env != nil) {
+		return true
+	}
+	if f.Features != nil && f.Features.Notebooks == "auto" {
+		return true
+	}
+	// Older omitempty encoders drop an explicit false or empty effort ladder.
+	if f.DAP != nil && f.DAP.AllowEvaluate != nil && !*f.DAP.AllowEvaluate {
+		return true
+	}
+	for _, agent := range f.Agents {
+		if agent.Enabled != nil || agent.Model != nil || agent.ServiceTier != "" {
+			return true
+		}
+	}
+	for _, provider := range f.Providers {
+		if provider.Settings != nil && provider.Settings.ServiceTier != "" {
+			return true
+		}
+		for _, model := range provider.Models {
+			if model.ServiceTier != "" || model.Reasoning != nil && model.Reasoning.Efforts != nil && len(model.Reasoning.Efforts) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 const redactedProviderHeader = "[redacted]"
 
 // restoreRedactedHeaders runs under coordMu on the request's private document.
 // Resolve markers only from the target scope and revision, never the merged config.
 // Save still performs its own CAS against concurrent external writers.
-func restoreRedactedHeaders(path, expectedDigest string, parsed config.File) error {
-	var existingDoc *config.Document
+func restoreRedactedHeaders(path, expectedDigest string, parsed config.File, existingDoc *config.Document) error {
 	for id, prov := range parsed.Providers {
 		if prov.Settings == nil {
 			continue
@@ -842,7 +907,12 @@ func restoreRedactedHeaders(path, expectedDigest string, parsed config.File) err
 	return nil
 }
 
-func redactConfigFile(f config.File) config.File {
+func redactConfigFile(f config.File, minor int) config.File {
+	if minor < 9 && f.Features != nil && f.Features.Notebooks == "auto" {
+		features := *f.Features
+		features.Notebooks = ""
+		f.Features = &features
+	}
 	if len(f.Providers) == 0 {
 		return f
 	}

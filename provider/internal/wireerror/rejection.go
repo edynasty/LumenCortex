@@ -95,6 +95,18 @@ func (s Sent) Rejected(raw []byte) protocol.Reason {
 	// A beta header can carry unrelated opt-ins. A generic rejection of the
 	// header is not proof that the fast-mode beta was refused.
 	betaHeader := strings.EqualFold(p.Param, "anthropic-beta")
+	msg := strings.TrimSpace(p.Message)
+	if s.FastMode && (p.Param == "" || betaHeader || strings.EqualFold(p.Param, FastModeBeta)) && betaValue.MatchString(msg) {
+		return protocol.ReasonServiceTierUnsupported
+	}
+	for _, pattern := range []*regexp.Regexp{reasonFirst, fieldFirst} {
+		if match := pattern.FindStringSubmatch(msg); match != nil {
+			if p.Param != "" && !strings.EqualFold(match[1], p.Param) && !(betaHeader && strings.EqualFold(match[1], FastModeBeta)) {
+				return ""
+			}
+			return s.reason(match[1])
+		}
+	}
 	if p.Param != "" && !betaHeader {
 		switch strings.ToLower(p.Code) {
 		case "unknown_parameter", "unsupported_parameter", "unsupported_value", "invalid_value", "invalid_parameter", "extra_forbidden":
@@ -107,15 +119,6 @@ func (s Sent) Rejected(raw []byte) protocol.Reason {
 			}
 		}
 		return ""
-	}
-	msg := strings.TrimSpace(p.Message)
-	if s.FastMode && betaValue.MatchString(msg) {
-		return protocol.ReasonServiceTierUnsupported
-	}
-	for _, pattern := range []*regexp.Regexp{reasonFirst, fieldFirst} {
-		if match := pattern.FindStringSubmatch(msg); match != nil && (!betaHeader || strings.EqualFold(match[1], FastModeBeta)) {
-			return s.reason(match[1])
-		}
 	}
 	return ""
 }

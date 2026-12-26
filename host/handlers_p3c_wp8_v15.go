@@ -1237,6 +1237,9 @@ func handleWP8EventsHistorySearch(ctx context.Context, h *callEnv, _ json.RawMes
 			if e.Cursor > high {
 				break
 			}
+			if omitEvent(h.cc.HostAPIMinor, e.Type) {
+				continue
+			}
 			v := h.envelope(e, boundary)
 			if !wp8EventMatches(v, a.Search) {
 				continue

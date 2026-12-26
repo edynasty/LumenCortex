@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,6 +60,71 @@ func TestToolPolicyReadIsPureAndReportsLegacyDenyOnly(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(legacyPath); err != nil || len(raw) != len(`{"disabled":["write_file"]}`) {
 		t.Fatalf("the legacy file changed: %q %v", raw, err)
+	}
+}
+
+func TestProjectStorageCannotResetToolPolicy(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		t.Run(fmt.Sprintf("custom=%t", custom), func(t *testing.T) {
+			isolatedState(t)
+			ws := newWorkspace(t)
+			customRoot := ""
+			if custom {
+				customRoot = fmt.Sprintf(`,"dir":%q`, newWorkspace(t))
+			}
+			useGlobalConfig(t, fmt.Sprintf(`{"trustedWorkspaces":[%q],"storage":{"mode":"central"%s}}`, ws, customRoot))
+			central := openWorkspace(t, ws)
+			if _, err := central.UpdateToolPolicy(t.Context(), 0, []string{"bash"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ws, "lumencortex.yaml"), []byte("storage: {mode: workspace}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			probe, err := WorkspaceToolPolicy(t.Context(), ws)
+			if err != nil || probe.Revision != 1 || !equalStrings(probe.DisabledToolIDs, []string{"bash"}) {
+				t.Fatalf("workspace preview lost prior denial: %+v, %v", probe, err)
+			}
+			local := openWorkspace(t, ws)
+			if local.StateInfo().Mode != StateLegacy {
+				t.Fatal("project override did not select its own database")
+			}
+			if _, err := local.UpdateToolPolicy(t.Context(), 1, []string{"bash", "write_file"}); err != nil {
+				t.Fatal(err)
+			}
+			policy, err := central.ToolPolicy(t.Context())
+			if err != nil || policy.Revision != 2 || !equalStrings(policy.DisabledToolIDs, []string{"bash", "write_file"}) {
+				t.Fatalf("independent databases diverged: %+v, %v", policy, err)
+			}
+		})
+	}
+}
+
+func TestLegacyCorePolicySurvivesFirstCentralSave(t *testing.T) {
+	isolatedState(t)
+	ws := newWorkspace(t)
+	useGlobalConfig(t, `{"storage":{"mode":"workspace"}}`)
+	e := openWorkspace(t, ws)
+	// An older Core saved the policy beside the workspace database.
+	old := toolPolicyFile{Version: toolPolicyVersion, Revision: 4, DisabledToolIDs: []string{"bash"}, Source: ToolPolicySourceCore}
+	old.Digest = toolPolicyFileDigest(&old)
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.repoDir, toolPolicyFileName), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := e.ToolPolicy(t.Context())
+	if err != nil || policy.Revision != 4 || !equalStrings(policy.DisabledToolIDs, []string{"bash"}) {
+		t.Fatalf("missed legacy Core policy: %+v, %v", policy, err)
+	}
+	if _, err := e.UpdateToolPolicy(t.Context(), 4, []string{"write_file"}); err != nil {
+		t.Fatal(err)
+	}
+	useGlobalConfig(t, `{"storage":{"mode":"central"}}`)
+	policy, err = WorkspaceToolPolicy(t.Context(), ws)
+	if err != nil || policy.Revision != 5 || !equalStrings(policy.DisabledToolIDs, []string{"write_file"}) {
+		t.Fatalf("lost explicit policy edit on reopen: %+v, %v", policy, err)
 	}
 }
 

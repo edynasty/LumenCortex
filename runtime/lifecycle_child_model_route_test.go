@@ -23,12 +23,15 @@ func TestReservedWorkerKeepsItsModelRoute(t *testing.T) {
 	const two = `"models": [{"model": "test/b62"}, {"model":"test/b63"}]`
 	base := catalogWithAgents(delegationAgents)
 	withBackup := strings.Replace(base, one, two, 1)
+	noTier := strings.Replace(withBackup, two, `"serviceTier":"none", `+two, 1)
 	for _, tc := range []struct {
 		name, initial, next string
 		outage, refuse      bool
 	}{
 		{"upstream_id", base, strings.Replace(base, `"b62": {"modelID": "b62"}`, `"b62": {"modelID": "b63"}`, 1), false, true},
 		{"new_failover", base, withBackup, true, true},
+		{"agent_tier_escalation", noTier, strings.Replace(noTier, `"serviceTier":"none"`, `"serviceTier":"priority"`, 1), false, true},
+		{"fallback_tier_escalation", withBackup, strings.Replace(withBackup, `"b63": {"modelID": "b63"}`, `"b63": {"modelID": "b63", "serviceTier":"priority"}`, 1), true, true},
 		{"delegation_withdrawn", base, strings.Replace(base, `"fixer": {"use": "delegation"`, `"fixer": {"use": "conversation"`, 1), false, true},
 		{"policy_narrowed_before_first_start", base, strings.Replace(base, `"policy": "workspace"`, `"policy": "read-only"`, 1), false, true},
 		{"recorded_failover", withBackup, strings.Replace(withBackup, `"Talks."`, `"Still talks."`, 1), true, false},

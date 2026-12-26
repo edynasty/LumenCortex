@@ -236,6 +236,7 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 		Version                                                   int
 		ContextLimit, OutputReserve, EffectiveMargin, UsableLimit *int
 		WindowStartSeq                                            *int64
+		ShakeBeforeSeq                                            int64 // absent in older budgets and unshaken windows
 		LimitSource                                               string
 		System, State, Tools, History                             *int
 	}
@@ -251,7 +252,7 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 	usable := int64(*budget.ContextLimit) - int64(*budget.OutputReserve) - int64(*budget.EffectiveMargin)
 	total := int64(*budget.System) + int64(*budget.State) + int64(*budget.Tools) + int64(*budget.History)
 	if usable <= 0 || usable != int64(*budget.UsableLimit) || total != s.Used.Int64 ||
-		budget.WindowStartSeq == nil || *budget.WindowStartSeq < 0 || s.AnsweredSeq.Int64 < *budget.WindowStartSeq ||
+		budget.WindowStartSeq == nil || *budget.WindowStartSeq < 0 || budget.ShakeBeforeSeq < 0 || s.AnsweredSeq.Int64 < *budget.WindowStartSeq ||
 		(s.FirstSeq.Valid && s.FirstSeq.Int64 < *budget.WindowStartSeq) {
 		return out
 	}
@@ -264,11 +265,14 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 		out.Segments[i].ContextTokens = contextQuantity(*n, "estimated")
 	}
 	out.SampleStatus = "available"
-	if knownFloor && *budget.WindowStartSeq < s.WindowFloor {
+	// A manual shake changes the durable projection without moving the floor.
+	// Keep the old breakdown for estimation, but not its occupancy on resume.
+	if knownFloor && (*budget.WindowStartSeq < s.WindowFloor ||
+		(*budget.WindowStartSeq == s.WindowFloor && budget.ShakeBeforeSeq < s.ShakeBeforeSeq)) {
 		out.SampleRelation = "prior_window"
 	}
 	if knownFloor && out.SampleRelation != "prior_window" && *budget.WindowStartSeq == s.WindowFloor &&
-		(!s.LastSeq.Valid || s.LastSeq.Int64 >= s.WindowFloor) {
+		budget.ShakeBeforeSeq == s.ShakeBeforeSeq && (!s.LastSeq.Valid || s.LastSeq.Int64 >= s.WindowFloor) {
 		out.SampleRelation = "current_window"
 		if total <= usable {
 			ratio := float64(total) / float64(usable)

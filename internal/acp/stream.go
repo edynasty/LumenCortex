@@ -91,7 +91,7 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 			consistent := complete.SessionRequests == b.meter.baseline.Requests+int64(complete.Spend.ModelRequests)
 			b.meter.cost = prior.settled(complete.Spend, consistent)
 			if capacity := b.selection.contextSize(complete.Model); capacity > 0 && used > 0 {
-				p.emit(b.usageUpdate(capacity, used))
+				p.emit(b.usageUpdate(ctx, capacity, used))
 			}
 		case "tool.start", "tool.output", "tool.end":
 			var tool toolEvent

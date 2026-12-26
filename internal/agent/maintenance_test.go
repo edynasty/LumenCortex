@@ -71,7 +71,7 @@ func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
 				t.Fatalf("bad suffix: %+v, %v", report, err)
 			}
 			if method == "summary" {
-				if calls != 1 || report.Method != "summary" || state.Handoff == nil || state.Handoff.LastSeq >= state.WindowStartSeq {
+				if calls != 1 || report.Method != "summary" || state.Handoff == nil || state.Handoff.LastSeq != state.WindowStartSeq-1 {
 					t.Fatalf("missing summary or invalid source: %+v, calls %d", report, calls)
 				}
 			} else {
@@ -108,6 +108,9 @@ func TestAutoHandoffOnlyAtDispatchAndNeverWhenWithheld(t *testing.T) {
 	if err != nil || res.Status != StatusCompleted || len(p.seen) != 2 || calls != 1 || s.ts.Handoff == nil || !slices.Contains(s.reasons, taskstate.ReasonContextCompact) {
 		t.Fatalf("handoff: %v %v, requests %d, summaries %d, reasons %v", res.Status, err, len(p.seen), calls, s.reasons)
 	}
+	if s.ts.Handoff.LastSeq != s.ts.WindowStartSeq-1 {
+		t.Fatalf("handoff ends at %d but retained suffix starts at %d", s.ts.Handoff.LastSeq, s.ts.WindowStartSeq)
+	}
 	for _, req := range p.seen {
 		wire, _ := json.Marshal(req.Messages)
 		if !strings.Contains(taskBlock(req), "handoff-marker") || !strings.Contains(string(wire), "turn-11") || strings.Contains(string(wire), "turn-00") || !strings.Contains(string(wire), "unread request") {
@@ -125,6 +128,106 @@ func TestAutoHandoffOnlyAtDispatchAndNeverWhenWithheld(t *testing.T) {
 	raw, _ := json.Marshal(proj.Window.Messages)
 	if err != nil || strings.Contains(string(raw), "handoff-marker") || !strings.Contains(string(raw), "turn-11") || calls != 1 {
 		t.Fatalf("withheld projection leaked or lost recent context: %v", err)
+	}
+}
+
+func TestAutoHandoffKeepsWriteBeforeFirstGateRejection(t *testing.T) {
+	s := compactRepairStore{newState("pending-gate")}
+	s.seed(t, nil, []byte(openUnits))
+	s.messages = append(s.messages,
+		protocol.Message{Role: "assistant", Content: "ack"},
+		protocol.Message{Role: "user", Content: strings.Repeat("ab ", 8000)},
+		protocol.Message{Role: "assistant", Content: "ack"},
+		protocol.Message{Role: "user", Content: "fix the file"},
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("fix", "write_file", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "fix", Name: "write_file", Content: "written file"})
+	for i := range 3 {
+		id := fmt.Sprint("read", i)
+		s.messages = append(s.messages,
+			protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "read_file", `{}`)}},
+			protocol.Message{Role: "tool", ToolCallID: id, Name: "read_file", Content: strings.Repeat("ab ", 700)})
+	}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+	m := testModel(testRef, p)
+	m.Context, m.Output = 24000, 2000
+	l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+	opts := Options{Session: testRef, MaxSteps: 1,
+		Compaction: config.Compaction{ThresholdPercent: 30, KeepRecentTokens: 900, MethodOrder: []string{"summary", "trim"}},
+		Summarize: func(_ context.Context, first, last int64, text, _ string) (string, error) {
+			if first != 0 || last >= 5 || strings.Contains(text, "written file") {
+				t.Errorf("pending write included in handoff %d..%d", first, last)
+			}
+			return "old conversation", nil
+		},
+	}
+	res, err := l.Run(t.Context(), s.state.ID, opts)
+	if res.Status != StatusInterrupted || len(blockedRows(s.memoryStore)) != 1 || s.ts.Handoff == nil || s.ts.WindowStartSeq > 5 {
+		t.Fatalf("expected a cut before the write and one rejection: %v, %v, start %d, handoff %+v", res.Status, err, s.ts.WindowStartSeq, s.ts.Handoff)
+	}
+	r := &run{ts: s.ts}
+	if err := r.load(t.Context(), s, s.state.ID, nil, m.Context); err != nil {
+		t.Fatal(err)
+	}
+	repair, err := r.deriveRepairContext(t.Context(), s, s.state.ID)
+	if err != nil || !repair.Active || repair.OriginalMinRequiredSeq != 5 || repair.OriginalEvidence.ToolCallID != "fix" {
+		t.Fatalf("cold repair lost the write: %+v, %v", repair, err)
+	}
+}
+
+func TestManualHandoffCoversWholeGroupsOutsideAndInsideHold(t *testing.T) {
+	s := newState("coverage")
+	for i := range 9 {
+		s.messages = append(s.messages, protocol.Message{Role: "user", Content: fmt.Sprintf("row-%d ", i) + strings.Repeat("界", 1600)})
+	}
+	s.messages = append(s.messages,
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("a", "read_file", `{"path":"private-argument"}`), call("b", "read_file", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "a", Content: "result-A " + strings.Repeat("界", 1600)},
+		protocol.Message{Role: "tool", ToolCallID: "b", Content: "result-B"},
+		protocol.Message{Role: "user", Content: "late instruction"},
+		protocol.Message{Role: "assistant", Content: "ack"},
+		protocol.Message{Role: "user", Content: "unread"})
+	opts := Options{Compaction: config.Compaction{KeepRecentTokens: 1}, Summarize: func(_ context.Context, first, last int64, text, _ string) (string, error) {
+		if first != 0 || last != 13 || len(text) > 24<<10 || !utf8.ValidString(text) || strings.Contains(text, "private-argument") || strings.Contains(text, "unread") {
+			t.Fatalf("bad handoff source %d..%d, %d bytes", first, last, len(text))
+		}
+		for i, m := range s.messages[:14] {
+			marker, _, _ := strings.Cut(m.Content, " ")
+			if !strings.Contains(text, fmt.Sprintf("%d %s: %s", i, m.Role, marker)) {
+				t.Errorf("missing source row %d (%s)", i, m.Role)
+			}
+		}
+		return "covered", nil
+	}}
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 100000}, window.Calibration{}, 0, 2, opts, "summary", "")
+	if err != nil || report.Method != "summary" || report.FirstSeq != 14 || s.ts.Handoff == nil || s.ts.Handoff.LastSeq != 13 {
+		t.Fatalf("expected full coverage up to retained assistant: %+v, %v", report, err)
+	}
+}
+
+func TestManualHandoffDeclinesIncompleteSources(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rows    int
+		context int
+	}{
+		{"too many rows for labels", 3000, 200000},
+		{"older groups no longer in memory", 150, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newState("incomplete")
+			for range tc.rows {
+				s.messages = append(s.messages, protocol.Message{Role: "user", Content: "row"})
+			}
+			s.messages = append(s.messages, protocol.Message{Role: "assistant", Content: "ack"}, protocol.Message{Role: "user", Content: "unread"})
+			opts := Options{Compaction: config.Compaction{KeepRecentTokens: 1}, Summarize: func(context.Context, int64, int64, string, string) (string, error) {
+				t.Fatal("must not ask for a partial handoff")
+				return "", nil
+			}}
+			report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: tc.context}, window.Calibration{}, 0, 0, opts, "summary", "")
+			if err != nil || report.Method != "trim" || report.FirstSeq < 1 || s.ts.Handoff != nil {
+				t.Fatalf("incomplete source did not fall back to trim: %+v, %v", report, err)
+			}
+		})
 	}
 }
 

@@ -92,7 +92,7 @@ describe("ProviderSettingsPanel", () => {
     const text = screen.getByRole("textbox", { name: /Role routing/ });
     expect((text as HTMLTextAreaElement).value).toContain("roles:");
     await user.click(screen.getByRole("button", { name: "Move down 1" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(within(text.parentElement!).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("global", {
       ...file, catalog: { ...file.catalog, roles: { default: ["p/b:high", "p/a:low"], audit: "p/a" } },
     }));
@@ -107,6 +107,7 @@ describe("ProviderSettingsPanel", () => {
     renderPanel({ onError });
     await user.click(await screen.findByRole("button", { name: /Role routing.*YAML/ }));
     const input = screen.getByRole("textbox", { name: /Role routing/ });
+    const editor = within(input.parentElement!);
     for (const text of [
       "roles: {default: p/a}", "providers: {}\nmodel: p/a", "providers: {}\nproviders: {}",
       "providers: {p: {settings: {typo: 7}}}", "providers: {}\nroles: {smol: []}",
@@ -114,13 +115,13 @@ describe("ProviderSettingsPanel", () => {
     ]) {
       fireEvent.change(input, { target: { value: text } });
       expect(input).toHaveAttribute("aria-invalid", "true");
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(editor.getByRole("button", { name: "Save" })).toBeDisabled();
     }
     expect(draftStore.get("", "advanced")).toBeUndefined();
     expect(onError).not.toHaveBeenCalled();
     expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "providers: {p: {models: {a: {}}}}\nroles: {default: p/a}" } });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(editor.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("offers only Anthropic tiers and preserves the model override when editing the provider", async () => {

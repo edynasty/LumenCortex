@@ -31,6 +31,28 @@ func jobRow(id, state string, created time.Time) Job {
 	}
 }
 
+func TestJobCancelClaimPreservesEarlierRequest(t *testing.T) {
+	ctx := t.Context()
+	store := openJobsStore(t)
+	job := jobRow("job_cancel", JobRunning, time.Now())
+	if err := store.InsertJob(ctx, job, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.RequestJobCancel(ctx, job.ID, "session revoked"); err != nil || !ok {
+		t.Fatalf("request cancel: ok=%v err=%v", ok, err)
+	}
+	requested, reason := true, "lease_expired"
+	won, err := store.UpdateJob(ctx, job.ID, JobRunning, JobChange{
+		State: JobRunning, ExpectedRunnerID: job.RunnerID, CancelRequested: &requested, Error: &reason,
+	})
+	if err != nil || won {
+		t.Fatalf("lease claimed an already cancelled job: won=%v err=%v", won, err)
+	}
+	if row, err := store.GetJob(ctx, job.ID); err != nil || !row.CancelRequested || row.Error != "session revoked" {
+		t.Fatalf("original request lost: %+v err=%v", row, err)
+	}
+}
+
 // The queue's reads and its guarded writes: a row is inserted queued, listed newest first under each
 // filter, counted by state, and moved by exactly one compare-and-set.
 func TestJobRowsRoundTripAndFilters(t *testing.T) {

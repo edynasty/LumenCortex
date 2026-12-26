@@ -417,6 +417,7 @@ type ContextBudget struct {
 	EffectiveMargin int    `json:"effectiveMargin"`
 	UsableLimit     int    `json:"usableLimit"`
 	WindowStartSeq  int64  `json:"windowStartSeq"`
+	ShakeBeforeSeq  int64  `json:"shakeBeforeSeq,omitempty"`
 	System          int    `json:"system"`
 	State           int    `json:"state"`
 	Tools           int    `json:"tools"`

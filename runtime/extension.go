@@ -9,11 +9,17 @@ import (
 	"github.com/edynasty/LumenCortex/internal/workflow"
 )
 
-// Presence matters: a disabled host grant is a veto, not a request to discover
-// and grant again. Automatic grants are retired when their configuration changes.
+type debugGrantSource uint8
+
+const (
+	debugHost      debugGrantSource = iota // SetDebugGrant, including an explicit veto
+	debugBinding                           // binding configuration or slash command
+	debugAutomatic                         // use_extension describe
+)
+
 type debugAuthority struct {
 	DebugGrant
-	automatic bool
+	source debugGrantSource
 }
 
 func notebookIndexAllowed(mode config.NotebookMode, allow, deny []string, wf *workflow.Snapshot) bool {
@@ -36,9 +42,7 @@ func notebookIndexAllowed(mode config.NotebookMode, allow, deny []string, wf *wo
 	return true
 }
 
-// ReleaseDebugGrant retires a binding on close, rebind or mode downgrade. An
-// explicit /debug off instead records a durable-in-this-engine host veto via
-// SetDebugGrant, which this operation must not clear.
+// ReleaseDebugGrant retires an enabled grant without clearing a veto.
 func (e *Engine) ReleaseDebugGrant(ctx context.Context, id string) error {
 	if e.dapManager == nil {
 		return ErrDebugDisabled
@@ -55,6 +59,65 @@ func (e *Engine) ReleaseDebugGrant(ctx context.Context, id string) error {
 	cleanup := e.dapManager.RevokeOwner(id)
 	e.dapMu.Unlock()
 	return cleanup()
+}
+
+// ApplyDebugBinding reconciles a session binding's configuration and optional
+// /debug choice. A nil configuration releases the binding, not a host grant.
+func (e *Engine) ApplyDebugBinding(ctx context.Context, id string, eff *config.Effective, requested *bool) error {
+	if e.dapManager == nil {
+		return ErrDebugDisabled
+	}
+	if err := e.runtimeEventAccess(ctx, id); err != nil {
+		return err
+	}
+	var allowed DebugGrant
+	if eff != nil {
+		allowed = ConfiguredDebugGrant(*eff, true)
+	}
+	e.dapMu.Lock()
+	old, exists := e.dapGrants[id]
+	next := debugAuthority{source: debugBinding}
+	keep := true
+	switch {
+	case exists && old.source == debugHost:
+		// Never turn a host restriction into a discoverable absence.
+		next = old
+		if allowed.Enabled && old.Enabled {
+			next.Enabled = config.Enabled(requested, true)
+			next.AllowAttach = next.Enabled && old.AllowAttach && allowed.AllowAttach
+			next.AllowEvaluate = next.Enabled && old.AllowEvaluate && allowed.AllowEvaluate
+		}
+	case exists && !old.Enabled && !config.Enabled(requested, false):
+		// Only an explicit /debug on can lift a binding veto after rebind.
+		next = old
+	case !allowed.Enabled:
+		keep = false
+	case requested != nil:
+		if *requested {
+			next.DebugGrant = allowed
+		}
+	case eff.Features.DAP == "always":
+		next.DebugGrant = allowed
+	case eff.Features.DAP == "auto" && old.source == debugAutomatic && old.DebugGrant == allowed:
+		next = old
+	default:
+		// An equally permissive always grant still cannot skip describe.
+		keep = false
+	}
+	if !keep {
+		delete(e.dapGrants, id)
+	} else if !exists || old != next {
+		e.dapGrants[id] = next
+	}
+	var cleanup func() error
+	if old.Enabled && (!next.Enabled || old.AllowAttach && !next.AllowAttach || old.AllowEvaluate && !next.AllowEvaluate) {
+		cleanup = e.dapManager.RevokeOwner(id)
+	}
+	e.dapMu.Unlock()
+	if cleanup != nil {
+		return cleanup()
+	}
+	return nil
 }
 
 func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Effective, set *toolset.Set, preview bool) error {
@@ -81,7 +144,7 @@ func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Eff
 		e.dapMu.Lock()
 		current, exists := e.dapGrants[id]
 		var cleanup func() error
-		if !preview && current.automatic && current.DebugGrant != grant {
+		if !preview && current.source == debugAutomatic && current.DebugGrant != grant {
 			delete(e.dapGrants, id)
 			exists = false
 			cleanup = e.dapManager.RevokeOwner(id)
@@ -94,7 +157,7 @@ func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Eff
 		}
 		if grant.Enabled && (!exists || current.Enabled) {
 			opts.Debugger = runDebugger{engine: e, life: ctx, sessionID: id, runID: p.runID}
-		} else if !auto && !current.automatic {
+		} else if !auto && current.source != debugAutomatic {
 			if err := e.debugTools(ctx, id, p.runID, p.policy, p.trusted, set); err != nil {
 				return err
 			}
@@ -142,7 +205,7 @@ func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Eff
 		if !describe {
 			return toolset.ErrExtensionInactive
 		}
-		e.dapGrants[id] = debugAuthority{DebugGrant: grant, automatic: true}
+		e.dapGrants[id] = debugAuthority{DebugGrant: grant, source: debugAutomatic}
 		return nil
 	}
 	return set.BindExtensions(opts)

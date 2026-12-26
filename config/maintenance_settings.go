@@ -128,15 +128,14 @@ func (c *Config) storageSettings() (Storage, error) {
 	if w := c.workspace.File.Storage; w != nil && c.eff.Trusted && w.Mode != "" {
 		out.Mode = w.Mode
 	}
-	if out.Mode == "workspace" {
-		out.Dir = ""
-	}
 	return out, nil
 }
 
 // ReadStorage selects a location before opening the database. Unlike Load,
 // it needs neither the provider catalog nor a scan of agents or skills. Empty
 // mode preserves automatic recognition of an existing legacy workspace DB.
+// Dir always identifies the global central root for workspace tool policy,
+// even if the selected database itself is project-local.
 func ReadStorage(workspace string) (Storage, error) {
 	dir, err := GlobalDir()
 	if err != nil {
@@ -247,6 +246,9 @@ func (c *Config) mergeMaintenance(drop func(string, string)) error {
 	}
 	if st.Mode == "" {
 		st.Mode = "central"
+	}
+	if st.Mode == "workspace" {
+		st.Dir = ""
 	}
 	e.Storage = st
 	if _, err = e.AuxiliaryModel(e.Compaction.Model); err != nil {

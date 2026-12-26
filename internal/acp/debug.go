@@ -7,13 +7,12 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// The Engine is shared, but grants are owned by a single binding. A downgrade
-// or rebind must retire the previous grant, including its running adapters.
+// A downgrade or rebind retires binding-owned grants and running adapters.
 func (b *binding) revokeDebug(ctx context.Context) error {
 	if !b.debugGranted {
 		return nil
 	}
-	if err := b.ws.engine.ReleaseDebugGrant(ctx, b.id); err != nil {
+	if err := b.ws.engine.ApplyDebugBinding(ctx, b.id, nil, nil); err != nil {
 		return err
 	}
 	b.debugGranted = false
@@ -24,33 +23,17 @@ func (b *binding) applyDebug(ctx context.Context, e *lcx.Engine, eff config.Effe
 	if b.selection.mode != config.PolicyFull || !lcx.ConfiguredDebugGrant(eff, true).Enabled {
 		return b.revokeDebug(ctx)
 	}
-	auto := eff.Features.DAP == "auto"
-	if auto && !debugAdapterAvailable(e.DebugAdapters()) {
+	if eff.Features.DAP == "on-demand" && b.debug == nil {
 		return b.revokeDebug(ctx)
 	}
-	if !config.Enabled(b.debug, true) {
-		// Record a veto even when /debug off preceded the very first turn:
-		// a missing grant is otherwise eligible for automatic activation.
-		if err := e.SetDebugGrant(ctx, b.id, lcx.DebugGrant{}); err != nil {
-			return err
-		}
-		b.debugGranted = false
-		return nil
-	}
-	if auto && b.debug == nil {
-		// The binding owns any subsequent describe grant. Do not grant on
-		// discovery, or overwrite an existing grant on the next turn.
-		b.debugGranted = true
-		return nil
-	}
-	grant := lcx.ConfiguredDebugGrant(eff, config.Enabled(b.debug, false))
-	if !grant.Enabled {
+	if eff.Features.DAP == "auto" && config.Enabled(b.debug, true) && !debugAdapterAvailable(e.DebugAdapters()) {
 		return b.revokeDebug(ctx)
 	}
-	if err := e.SetDebugGrant(ctx, b.id, grant); err != nil {
+	if err := e.ApplyDebugBinding(ctx, b.id, &eff, b.debug); err != nil {
 		return err
 	}
-	b.debugGranted = true
+	// Include a possible describe grant acquired later during this turn.
+	b.debugGranted = config.Enabled(b.debug, true)
 	return nil
 }
 

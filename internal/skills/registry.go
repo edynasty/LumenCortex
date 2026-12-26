@@ -20,6 +20,9 @@ import (
 
 var skillIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
+// ErrDisabledByConfig means an enable operation cannot change the effective state.
+var ErrDisabledByConfig = errors.New("remove this skill from skills.disabled before enabling it")
+
 // Registry reads skills from the roots of two scopes. Within a scope the roots are in precedence
 // order; across scopes the project scope overrides the global one. Only a scope's LumenCortex root
 // is written; the enablement of every skill of a scope, wherever it lives, is kept in that scope's
@@ -110,21 +113,38 @@ func (r *Registry) WithConfig(s config.Skills) *Registry {
 		return view
 	}
 	seen := make(map[string]bool, len(r.global)+len(r.project)+len(s.Roots))
+	var dirs []os.FileInfo
+	add := func(path string) bool {
+		if seen[path] {
+			return false
+		}
+		seen[path] = true
+		// A second spelling (including a symlink or case alias) of a
+		// project root must not make it eligible as an untrusted global.
+		if info, err := os.Stat(path); err == nil {
+			for _, dir := range dirs {
+				if os.SameFile(info, dir) {
+					return false
+				}
+			}
+			dirs = append(dirs, info)
+		}
+		return true
+	}
 	for _, root := range r.global {
-		seen[root.Path] = true
+		add(root.Path)
 	}
 	for _, root := range r.project {
-		seen[root.Path] = true
+		add(root.Path)
 	}
 	view.global = make([]Root, len(r.global), len(r.global)+len(s.Roots))
 	copy(view.global, r.global)
 	home, _ := os.UserHomeDir()
 	omp := config.OMPAgentDirForHome(home)
 	for _, path := range s.Roots {
-		if seen[path] {
+		if !add(path) {
 			continue
 		}
-		seen[path] = true
 		// The Host contract represents other read-only Agent Skills roots as agents.
 		source := SourceAgents
 		switch {
@@ -332,6 +352,9 @@ func (r *Registry) SetEnabled(scope, id string, enabled bool) error {
 		if _, ok := global[id]; !ok {
 			return fmt.Errorf("skill is not defined in global scope: %s: %w", id, os.ErrNotExist)
 		}
+	}
+	if enabled && r.disabled[id] {
+		return ErrDisabledByConfig
 	}
 	state, err := loadState(r.statePath(scope))
 	if err != nil {

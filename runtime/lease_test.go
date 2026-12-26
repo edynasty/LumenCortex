@@ -3,6 +3,9 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,53 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestLeaseIdleProofExcludesRunBeforeBeginRun(t *testing.T) {
+	workspace := t.TempDir()
+	owner := openEngineAt(t, workspace)
+	other := openEngineAt(t, workspace)
+	h := newTestSession(t, owner, "lease owner")
+	ctx := t.Context()
+	pending, err := other.acquireRun(ctx, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pending.Release()
+	if release := owner.lockIdleLeaseOwner(ctx, h.ID); release != nil {
+		release()
+		t.Fatal("session was considered idle between lock acquisition and BeginRun")
+	}
+	if err := pending.Release(); err != nil {
+		t.Fatal(err)
+	}
+	release := owner.lockIdleLeaseOwner(ctx, h.ID)
+	if release == nil {
+		t.Fatal("free session did not permit reclamation")
+	}
+	lock, err := other.acquireRun(ctx, h.ID)
+	release()
+	if !errors.Is(err, ErrRunHeld) {
+		_ = lock.Release()
+		t.Fatalf("run was not excluded during reclamation: %v", err)
+	}
+	lock, err = other.acquireRun(ctx, h.ID)
+	if err != nil {
+		t.Fatalf("reclamation retained ownership: %v", err)
+	}
+	_ = lock.Release()
+}
+
+func TestLeaseIdleProofFailsClosedOnLockError(t *testing.T) {
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "lease owner")
+	if err := os.MkdirAll(filepath.Join(e.runDir(), h.ID+".lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if release := e.lockIdleLeaseOwner(t.Context(), h.ID); release != nil {
+		release()
+		t.Fatal("inaccessible lock was treated as proof of idleness")
+	}
+}
 
 func TestWatchdogVerdictHasNoToolOrTranscriptAuthority(t *testing.T) {
 	useGlobalConfig(t, `{"roles":{"default":"test/main","smol":"test/judge"},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"main":{},"judge":{}}}}}`)

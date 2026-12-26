@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -418,6 +419,40 @@ type Settlement struct {
 	// contract in the same transaction as the settlement. It is valid only for an unknown target: a request that was sent
 	// and then failed is unknown, never failed.
 	Retry *RetryObservation
+}
+
+// AuxiliaryAnswer records a numeric receipt on the request itself. SettleRequest's
+// admitted-to-terminal transition commits the charge exactly once, even when the
+// caller subsequently discards an unusable answer. Never reprice it on resume.
+func AuxiliaryAnswer(u protocol.Usage, price *config.Cost) (Settlement, error) {
+	receipt := struct {
+		Prompt     int64    `json:"promptTokens"`
+		Completion int64    `json:"completionTokens"`
+		Total      int64    `json:"totalTokens"`
+		CostUSD    *float64 `json:"costUsd,omitempty"`
+	}{Prompt: u.PromptTokens, Completion: u.CompletionTokens, Total: max(u.TotalTokens, u.PromptTokens+u.CompletionTokens)}
+	// As for main requests, legacy counters without input coverage are uncertain.
+	// Only an exact catalog price is usable; estimates need no local token count.
+	if price != nil && u.InputUsage != nil {
+		if usd, exact := price.PriceUsage(u, 0, 0); exact && usd >= 0 && !math.IsInf(usd, 1) {
+			receipt.CostUSD = &usd
+		}
+	}
+	decision, err := json.Marshal(receipt)
+	return Settlement{To: RequestAnswered, Decision: decision}, err
+}
+
+// AuxiliaryCost is a session-wide snapshot, independent of main usage, steps and
+// prompt calibration. Only proven pre-send failures can be ignored. An admitted,
+// unknown, legacy or unpriced request makes the entire total unavailable.
+func (s *Store) AuxiliaryCost(ctx context.Context, sessionID string) (float64, bool, error) {
+	var total sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN count(*) = count(usd) THEN total(usd) END FROM (
+		SELECT CASE WHEN state = 'answered' AND json_type(decision_json, '$.costUsd') IN ('integer','real')
+			THEN json_extract(decision_json, '$.costUsd') END AS usd
+		FROM request_envelopes WHERE session_id = ? AND purpose IN (?, ?, ?) AND state <> 'failed'
+	)`, sessionID, PurposeCompaction, PurposeTitle, PurposeWatchdog).Scan(&total)
+	return total.Float64, total.Valid, err
 }
 
 // SettleRequest ends an admitted request. The allowed moves are admitted -> unknown, admitted -> failed

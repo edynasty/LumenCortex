@@ -23,8 +23,8 @@ import (
 // The workspace tool policy (Host API 1.1, HP-P1C C3) is Core's own record of the tool ids the user
 // switched off. It is deny-only by construction: a policy can remove a tool from every run's catalog
 // and can never add one, so it is safe to read from project content and never needs to be trusted to
-// widen anything. It lives in the protected state directory beside the database, never in the
-// project, and after the one-time import of the Desktop file only Core writes it.
+// widen anything. Its authority is the global central workspace root (or an explicit host
+// RepoDir), independent of a project's choice of database location.
 const (
 	// ToolPolicyLegacyPath is the Desktop file Core imports once, relative to the workspace.
 	ToolPolicyLegacyPath = ".lumencortex/tool-permissions.json"
@@ -121,21 +121,29 @@ func WorkspaceToolPolicy(ctx context.Context, workspace string) (ToolPolicy, err
 	if err != nil {
 		return ToolPolicy{}, err
 	}
-	return readToolPolicy(ctx, canonical, loc.Path)
+	return readToolPolicy(ctx, canonical, loc.policyDir)
 }
 
 // ToolPolicy reads the workspace's effective policy. It never writes: a Host that is not performing
 // an authorized mutation must not change Core state, so an unimported Desktop file is reported as-is
 // (deny-only, so reading it cannot widen authority) and imported later by UpdateToolPolicy.
 func (e *Engine) ToolPolicy(ctx context.Context) (ToolPolicy, error) {
-	return readToolPolicy(ctx, e.projectID(), e.repoDir)
+	return readToolPolicy(ctx, e.projectID(), e.policyDir)
 }
 
 func readToolPolicy(ctx context.Context, workspace, repoDir string) (ToolPolicy, error) {
 	if err := ctx.Err(); err != nil {
 		return ToolPolicy{}, err
 	}
-	stored, ok, err := readToolPolicyFile(repoDir)
+	legacy := filepath.Join(workspace, legacyDirName)
+	stored, ok, err := readStoredToolPolicy(repoDir)
+	if err == nil && !ok && repoDir != legacy {
+		// Honor pre-existing legacy denials until the first central commit.
+		if err := checkStateEntry(legacy, true); err != nil {
+			return ToolPolicy{}, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
+		}
+		stored, ok, err = readStoredToolPolicy(legacy)
+	}
 	if err != nil {
 		return ToolPolicy{}, err
 	}
@@ -147,13 +155,6 @@ func readToolPolicy(ctx context.Context, workspace, repoDir string) (ToolPolicy,
 		stored.LegacyChanged = changed
 		return stored, nil
 	}
-	if marker, err := readToolPolicyMarker(repoDir); err != nil {
-		return ToolPolicy{}, err
-	} else if marker != nil {
-		// A previous import recorded its evidence but the policy it recorded is gone. Reading an empty
-		// table here would silently re-enable every tool the user disabled.
-		return ToolPolicy{}, fmt.Errorf("%w: the imported policy is missing", ErrToolPolicyUnavailable)
-	}
 	ids, digest, exists, err := readLegacyToolPermissions(workspace)
 	if err != nil {
 		return ToolPolicy{}, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
@@ -162,6 +163,19 @@ func readToolPolicy(ctx context.Context, workspace, repoDir string) (ToolPolicy,
 		return ToolPolicy{Source: ToolPolicySourceDefault}, nil
 	}
 	return ToolPolicy{DisabledToolIDs: ids, Source: ToolPolicySourceLegacy, LegacyPath: ToolPolicyLegacyPath, LegacyDigest: digest}, nil
+}
+
+func readStoredToolPolicy(dir string) (ToolPolicy, bool, error) {
+	p, ok, err := readToolPolicyFile(dir)
+	if err != nil || ok {
+		return p, ok, err
+	}
+	marker, err := readToolPolicyMarker(dir)
+	if err == nil && marker != nil {
+		// An imported policy may not silently revert to a changed project file.
+		err = fmt.Errorf("%w: the imported policy is missing", ErrToolPolicyUnavailable)
+	}
+	return ToolPolicy{}, false, err
 }
 
 // UpdateToolPolicy is the one Core write path. Preparation (reading the current state and parsing
@@ -243,7 +257,7 @@ func (e *Engine) CommitToolPolicy(ctx context.Context, commit *ToolPolicyCommit)
 		return ToolPolicy{}, err
 	}
 	raw = append(raw, '\n')
-	if err := writeToolPolicyAtomic(filepath.Join(e.repoDir, toolPolicyFileName), raw); err != nil {
+	if err := writeToolPolicyAtomic(filepath.Join(e.policyDir, toolPolicyFileName), raw); err != nil {
 		return ToolPolicy{}, err
 	}
 	return ToolPolicy{
@@ -318,7 +332,7 @@ func (e *Engine) writeToolPolicyMarker(m *toolPolicyMarker) error {
 	if err != nil {
 		return err
 	}
-	return writeToolPolicyAtomic(filepath.Join(e.repoDir, toolPolicyMarkerFileName), append(raw, '\n'))
+	return writeToolPolicyAtomic(filepath.Join(e.policyDir, toolPolicyMarkerFileName), append(raw, '\n'))
 }
 
 // legacyPolicyChanged reports whether the desktop file still matches what Core recorded. An absent

@@ -389,6 +389,30 @@ func TestConfiguredSkillRootsPreserveOrderAndDenyOverrides(t *testing.T) {
 	}
 }
 
+func TestConfiguredRootAliasPreservesProjectTrust(t *testing.T) {
+	project, extra := t.TempDir(), t.TempDir()
+	writeSkill(t, filepath.Join(project, "project-only"), "local instructions")
+	writeSkill(t, filepath.Join(extra, "global-only"), "global instructions")
+	alias := func(dir string) string {
+		path := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(dir, path); err != nil {
+			t.Skipf("directory symlinks unavailable: %v", err)
+		}
+		return path
+	}
+	r := lcRegistry(t, t.TempDir(), project).WithConfig(config.Skills{Roots: []string{alias(project), extra, alias(extra)}})
+	if roots := r.Roots(ScopeGlobal); len(roots) != 2 || roots[1].Path != extra {
+		t.Fatalf("physical duplicates: %+v", roots)
+	}
+	if list, err := r.Eligible(false); err != nil || len(list) != 1 || list[0].ID != "global-only" {
+		t.Fatalf("untrusted view: %+v, %v", list, err)
+	}
+	if list, err := r.Eligible(true); err != nil || len(list) != 2 || list[0].ID != "global-only" || list[0].Scope != ScopeGlobal ||
+		list[1].ID != "project-only" || list[1].Scope != ScopeProject {
+		t.Fatalf("trusted view: %+v, %v", list, err)
+	}
+}
+
 func TestOMPGlobalSkillRoot(t *testing.T) {
 	home, workspace, override := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)

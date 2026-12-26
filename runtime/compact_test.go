@@ -12,6 +12,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -89,6 +90,47 @@ func TestCompactContextPreservesStateEvidenceAndHistory(t *testing.T) {
 	fenceSession(t, e, h.ID)
 	if _, err := e.CompactContext(ctx, h.ID, ref); !errors.Is(err, session.ErrFenced) {
 		t.Fatalf("fence: %v", err)
+	}
+}
+
+func TestManualShakeInvalidatesWindowUntilNextAnswer(t *testing.T) {
+	ctx := t.Context()
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"compaction":{"keepRecentTokens":1024}`), `"context": 8000`, `"context": 64000`))
+	e, root := gitEngine(t)
+	put(t, filepath.Join(root, "history.txt"), strings.Repeat("large receipt line with many words and details about the previous task\n", 160))
+	ref := bindRef(e, "a", &threadProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("history", "read_file", `{"path":"history.txt"}`)),
+	}})
+	h := newTestSession(t, e, "read history")
+	if _, err := e.putTaskState(ctx, h.ID, taskstate.ReasonUser, taskstate.State{}, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, e, h.ID, AgentOptions{}); r.Status != "completed" {
+		t.Fatal(r.Status)
+	}
+	before, err := e.ObserveContextWindow(ctx, h.ID)
+	if err != nil || before.SampleRelation != "current_window" || before.Occupancy == nil {
+		t.Fatalf("initial window: %+v %v", before, err)
+	}
+	report, err := e.CompactContextWith(ctx, h.ID, ref, "shake", "")
+	if err != nil || report.Method != "shake" || report.After >= report.Before {
+		t.Fatalf("manual shake: %+v %v", report, err)
+	}
+	other := openEngineAt(t, root)
+	stale, err := other.ObserveContextWindow(ctx, h.ID)
+	if err != nil || stale.WindowStartSeq != before.WindowStartSeq || stale.SampleRelation != "prior_window" || stale.Occupancy != nil {
+		t.Fatalf("pre-shake sample on restart: %+v %v", stale, err)
+	}
+	if used, err := other.EstimateContextWindow(ctx, h.ID, ref); err != nil || used != report.After {
+		t.Fatalf("resumed estimate: %d, want %d, err=%v", used, report.After, err)
+	}
+	bindRef(other, "a", &threadProvider{})
+	if r := run(t, other, h.ID, AgentOptions{Interactive: true, Input: "resume"}); r.Status != "completed" {
+		t.Fatal(r.Status)
+	}
+	current, err := other.ObserveContextWindow(ctx, h.ID)
+	if err != nil || current.SampleRelation != "current_window" || current.Occupancy == nil || current.AnsweredSeq == before.AnsweredSeq {
+		t.Fatalf("post-shake sample: %+v %v", current, err)
 	}
 }
 

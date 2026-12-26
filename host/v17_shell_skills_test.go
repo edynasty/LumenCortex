@@ -194,6 +194,31 @@ func TestV17SessionToolOutputs(t *testing.T) {
 	}
 }
 
+func TestV17ConfiguredSkillCannotBeEnabled(t *testing.T) {
+	f := newP4Fixture(t, true)
+	if err := f.engine.SaveSkill(skills.ScopeProject, "locked", "project instructions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.SetSkillEnabled(skills.ScopeProject, "locked", false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.ws, "lumencortex.yaml")
+	if err := os.WriteFile(path, []byte("skills: {disabled: [locked]}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := hostapi.SkillsSetEnabledRequest{Scope: f.scope(), AttachmentID: f.attachment, SkillScope: "workspace", ID: "locked", Enabled: true}
+	if _, err := v17Call(t, f, hostapi.MethodSkillsSetEnabled, "blocked-enable", r); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("expected configuration refusal: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.engine.Skills(skills.ScopeProject)
+	if err != nil || len(items) != 1 || items[0].ID != r.ID || items[0].Enabled {
+		t.Fatalf("refusal left a latent enable: %+v, %v", items, err)
+	}
+}
+
 func TestV17WorkspaceSkills(t *testing.T) {
 	f := newP4Fixture(t, true)
 	r := hostapi.SkillsSaveRequest{Scope: f.scope(), AttachmentID: f.attachment, SkillScope: "workspace", ID: "fixture", Content: "---\ndescription: Local fixture\n---\nprivate-skill-body"}

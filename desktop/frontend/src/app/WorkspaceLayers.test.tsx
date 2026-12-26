@@ -117,7 +117,7 @@ describe("the settings tab keeps unsaved edits while the project is open", () =>
     // A different project remounts the view, so the draft belongs to the previous project and is gone.
     rerender(<WorkspaceLayers {...layers({ workspace: "/other", config: { ...config, workspace: "/other" } as ConfigState, route: { kind: "settings", pane: "general" } as WorkspaceRoute })} />);
     const other = within(host).getByRole("region", { name: labels.settings });
-    expect((within(other).getAllByRole("spinbutton")[0] as HTMLInputElement).value).toBe("4");
+    expect(within(other).getAllByRole("spinbutton")[0]).toHaveValue(config.concurrency.current.maxAgents);
   });
 
   it("moves the same view, draft included, into the IDE's settings editor and back", async () => {

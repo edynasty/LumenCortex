@@ -23,10 +23,11 @@ func (rj *runningJob) observe(s LeaseSnapshot) LeaseSnapshot {
 	now := time.Now()
 	s.Elapsed = now.Sub(rj.lease.started)
 	s.Alive = commandAlive(rj.cmd)
-	stdout, n := rj.output.stdout.activity(now)
-	stderr, m := rj.output.stderr.activity(now)
+	stdout, n, outTotal := rj.output.stdout.activity(now)
+	stderr, m, errTotal := rj.output.stderr.activity(now)
 	s.StdoutTail, s.StderrTail = stdout, stderr
 	s.RecentBytes = n + m
+	s.outputBytes = outTotal + errTotal
 	if pre := rj.lease.foreground; pre != nil {
 		s.RecentBytes += pre.Recent(now)
 	}
@@ -34,11 +35,11 @@ func (rj *runningJob) observe(s LeaseSnapshot) LeaseSnapshot {
 	return s
 }
 
-func (s *outStream) activity(now time.Time) (string, int64) {
+func (s *outStream) activity(now time.Time) (string, int64, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tail := s.tail[max(0, len(s.tail)-leaseTailBytes):]
-	return strings.ToValidUTF8(string(tail), ""), s.recent.Recent(now)
+	return strings.ToValidUTF8(string(tail), ""), s.recent.Recent(now), s.total
 }
 
 // A prompt is evidence for the judge, not a reason to stop a command. Avoid

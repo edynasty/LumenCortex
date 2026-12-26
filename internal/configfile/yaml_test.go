@@ -57,6 +57,31 @@ func TestYAMLHeaderSurvivesRemovingFirstKey(t *testing.T) {
 	}
 }
 
+func TestYAMLSequenceCommentsFollowRetainedValues(t *testing.T) {
+	prev := []byte(`args:
+  - drop # obsolete
+  - 'x' # first
+  - last # moved
+  - x # second
+command: [run]
+`)
+	data := []byte(`{"args":["new","x","x","last"],"command":"run"}`)
+	out, err := Encode("mcp.yaml", prev, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `args:
+  - new
+  - 'x' # first
+  - x # second
+  - last # moved
+command: run
+`
+	if string(out) != want {
+		t.Fatalf("comments, quotes or scalar shape changed:\n%s", out)
+	}
+}
+
 func TestYAMLEncodePreservesTypesAndEditsCollections(t *testing.T) {
 	prev := []byte("# owner\nz: [keep, change, remove] # list\nconfig:\n  a: 'before' # note\n  b: |\n    line 1\n    line 2\n  obsolete: gone\n")
 	data := []byte(`{"z":["keep","true"],"config":{"a":"after","b":"new\ntext\n","null":null},"enabled":false,"size":9007199254740993,"args":["yes","2026-01-02","@role","{env:KEY}","01",0.25]}`)

@@ -336,6 +336,14 @@ type agentDefinition struct {
 	markdown bool
 }
 
+// Before specialist IDs became built-ins, even a JSON entry containing just
+// instructions, models or effort defined a conversation agent. New overrides
+// use the singular model, serviceTier or enabled to disambiguate that shape.
+func (a Agent) legacySpecialist(id string) bool {
+	return !isCoreAgent(id) && a.Model == nil && a.Enabled == nil && a.ServiceTier == "" &&
+		(a.Instructions != "" || a.Models != nil || a.Effort != "")
+}
+
 func (a *Agent) override(o Agent) {
 	a.Instructions = cmp.Or(o.Instructions, a.Instructions)
 	a.Effort = cmp.Or(o.Effort, a.Effort)
@@ -383,7 +391,8 @@ func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what 
 			case layer.source == "global" && sources[id] == "workspace" && (a.hasIdentity() || a.Instructions != ""):
 				// A global inline definition cannot hide a trusted project file.
 				continue
-			case !yaml && (a.hasIdentity() || !builtin && (!base.markdown || a.Instructions != "")):
+			case !yaml && (a.hasIdentity() || !builtin && (!base.markdown || a.Instructions != "") ||
+				builtin && !base.markdown && a.legacySpecialist(id)):
 				// Legacy custom entries replace the definition whole.
 				base = agentDefinition{Agent: a, custom: true}
 			default:

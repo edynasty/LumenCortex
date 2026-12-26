@@ -172,6 +172,77 @@ func TestChildEffortAdmittedAtExecutionAndProposalRequest(t *testing.T) {
 	}
 }
 
+func TestChildRoleEffortFailoverAndRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name, primary, fallback, parent, max, lock, suggestion, wantFirst, wantSecond string
+	}{
+		{"distinct", "high", "low", "high", "", "", "", "high", "low"},
+		{"higher_fallback", "low", "high", "high", "", "", "", "low", "high"},
+		{"parent_ceiling", "low", "high", "medium", "", "", "", "low", "medium"},
+		{"host_ceiling", "low", "high", "high", "medium", "", "", "low", "medium"},
+		{"host_lock", "high", "low", "high", "", "medium", "", "medium", "medium"},
+		{"suggestion", "high", "low", "high", "", "", "medium", "medium", "medium"},
+		{"fallback_auto", "high", "auto", "high", "", "", "", "high", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := fmt.Sprintf(`{"roles":{"default":"test/a","smol":["test/b:%s","test/c:%s"]},
+				"effort":{"default":"low","subagentMax":"max"},
+				"providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1"},"models":{
+					"a":{"reasoning":{"format":"reasoning-effort","efforts":["low","medium","high"]}},
+					"b":{"reasoning":{"format":"reasoning-effort","efforts":["low","medium","high"]}},
+					"c":{"serviceTier":"none","reasoning":{"format":"reasoning-effort","efforts":["low","medium","high"]}}
+				}}}}`, tc.primary, tc.fallback)
+			useGlobalConfig(t, catalog)
+			e := openTestEngine(t)
+			s, err := NewRunSupervisor(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			bindRef(e, "a", &effortSpawnParent{suggestion: tc.suggestion})
+			var first string
+			bindRef(e, "b", &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				first = req.ReasoningEffort
+				return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, Status: 503, RetryAfter: time.Hour, Err: errors.New("offline")}
+			}})
+			second := &recordingProvider{final: "done"}
+			bindRef(e, "c", second)
+			ctx := context.Background()
+			parent := newTestSession(t, e, "inspect")
+			_, err = s.Start(ctx, parent.ID, AgentOptions{Policy: "full", MaxSteps: 5, Effort: config.Effort(tc.parent),
+				ChildExecution: &ChildExecutionOptions{Effort: config.Effort(tc.lock), EffortMax: config.Effort(tc.max)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitInactive(t, s, parent.ID)
+			edges, err := e.store.AllChildRelations(ctx, parent.ID)
+			if err != nil || len(edges) != 1 {
+				t.Fatalf("child relations: %+v err=%v", edges, err)
+			}
+			id := edges[0].ChildSessionID
+			waitInactive(t, s, id)
+			if first != tc.wantFirst || len(second.requests) != 1 || second.requests[0].ReasoningEffort != tc.wantSecond || second.requests[0].ServiceTier != "" {
+				t.Fatalf("primary effort=%q, fallback=%+v; want %s then %s without a tier", first, second.requests, tc.wantFirst, tc.wantSecond)
+			}
+			var opts AgentOptions
+			if err := e.restoreChildEffort(ctx, id, &opts); err != nil || opts.ModelRef != "test/c" || string(opts.Effort) != tc.wantSecond {
+				t.Fatalf("restored fallback %q/%q: %v", opts.ModelRef, opts.Effort, err)
+			}
+			if tc.name == "distinct" {
+				for _, changed := range []string{
+					strings.Replace(catalog, "test/c:low", "test/c:high", 1),
+					strings.Replace(catalog, `"serviceTier":"none"`, `"serviceTier":"priority"`, 1),
+				} {
+					useGlobalConfig(t, changed)
+					if err := e.restoreChildEffort(ctx, id, &AgentOptions{}); !errors.Is(err, ErrChildLaunchContract) {
+						t.Fatalf("accepted changed fallback grant: %v", err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestChildEffortSecondEngineRestoresDispatchedFallback(t *testing.T) {
 	ctx := context.Background()
 	catalog := childEffortCatalog("medium", "high", "reasoning-effort", true)
@@ -228,6 +299,50 @@ func TestChildEffortSecondEngineRestoresDispatchedFallback(t *testing.T) {
 		t.Fatalf("restore alone constructed %d clients", builds.Load())
 	}
 	checkEffortReceipt(t, peer, id, "test/c", "child_profile", "medium", "medium")
+
+	// A pre-role reservation sent one effort on every candidate. A newly
+	// configured fallback effort cannot enlarge that grant, nor can a tier.
+	useGlobalConfig(t, catalog)
+	c, err := peer.store.ChildLaunch(ctx, id)
+	if err != nil || c == nil {
+		t.Fatalf("child contract: %+v %v", c, err)
+	}
+	cfg, err := config.Load(peer.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := peer.originalChildPlan(ctx, cfg, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.effort, plan.effortFor = config.Effort(c.Effort), nil
+	c.RouteDigest, err = plan.childRouteDigest(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A launch contract cannot be updated. Seed a separate V1 child at
+	// reservation time and obtain its own dispatched fallback receipt.
+	edge := session.Relation{ParentSessionID: parent, Kind: RelationSubagent, Launch: c}
+	child, err := e.createLinkedSession(ctx, SessionOptions{Goal: "legacy inspect", Metadata: map[string]any{session.MetadataKeySubagent: map[string]any{"parentSessionId": parent, "mode": "read-only"}}}, &edge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = child.ID
+	legacy := strings.Replace(catalog, `{"model":"test/c"}`, `{"model":"test/c","effort":"high"}`, 1)
+	useGlobalConfig(t, legacy)
+	if _, err := s.Start(ctx, id, ctrl.childOptions("test/b", config.AgentExplore)); err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, id)
+	checkEffortReceipt(t, peer, id, "test/c", "child_profile", "medium", "medium")
+	opts = AgentOptions{}
+	if err := peer.restoreChildEffort(ctx, id, &opts); err != nil || opts.ModelRef != "test/c" || opts.Effort != "medium" {
+		t.Fatalf("legacy fallback: %q/%q %v", opts.ModelRef, opts.Effort, err)
+	}
+	useGlobalConfig(t, strings.Replace(legacy, `"modelID":"c"`, `"modelID":"c","serviceTier":"priority"`, 1))
+	if err := peer.restoreChildEffort(ctx, id, &AgentOptions{}); !errors.Is(err, ErrChildLaunchContract) {
+		t.Fatalf("accepted legacy tier escalation: %v", err)
+	}
 }
 
 func TestLegacyChildEffortContractStaysAbsentAndCannotStart(t *testing.T) {

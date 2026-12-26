@@ -172,6 +172,8 @@ type stateLocation struct {
 	StateInfo
 	// external is where this workspace's external state is or would be, whichever mode was chosen.
 	external string
+	// A workspace storage override may move history, never tool authority.
+	policyDir string
 	// legacy is <workspace>/.lumencortex.
 	legacy string
 	// Only an explicit workspace selection may bootstrap project-local state.
@@ -216,6 +218,7 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 	loc := stateLocation{
 		StateInfo: StateInfo{Mode: StateExternal, Path: external, Workspace: canonical},
 		external:  external,
+		policyDir: external,
 		legacy:    filepath.Join(canonical, legacyDirName),
 	}
 
@@ -226,6 +229,7 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 		}
 		// Pin an existing parent even when the state directory has not been created yet.
 		loc.Path = editing.CanonicalPath(abs)
+		loc.policyDir = loc.Path
 		if sameDirectory(loc.Path, loc.legacy) {
 			loc.Mode = StateLegacy
 		}
@@ -236,20 +240,21 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 	if err != nil {
 		return "", stateLocation{}, fmt.Errorf("%w: %w", ErrStorageConfig, err)
 	}
-	if storage.Mode == "workspace" {
-		loc.Mode, loc.Path = StateLegacy, loc.legacy
-		loc.createWorkspace = true
-		return canonical, loc, loc.refuseCarried(ctx)
-	}
 	if storage.Dir != "" {
 		root := editing.CanonicalPath(storage.Dir)
 		parent := filepath.Join(root, "workspaces")
 		loc.Path = filepath.Join(parent, workspaceKey(canonical))
+		loc.policyDir = loc.Path
 		for _, dir := range []string{parent, loc.Path} {
 			if err := checkStateEntry(dir, true); err != nil {
 				return "", stateLocation{}, err
 			}
 		}
+	}
+	if storage.Mode == "workspace" {
+		loc.Mode, loc.Path = StateLegacy, loc.legacy
+		loc.createWorkspace = true
+		return canonical, loc, loc.refuseCarried(ctx)
 	}
 	legacyExists, err := databaseExists(loc.legacy)
 	if err != nil {
@@ -282,6 +287,9 @@ func (l stateLocation) protected() toolset.Protected {
 	if l.Mode == StateExternal && l.Path != l.external {
 		trees = append(trees, l.Path)
 	}
+	if l.policyDir != "" && l.policyDir != l.external && l.policyDir != l.Path {
+		trees = append(trees, l.policyDir)
+	}
 	return toolset.Protected{Trees: trees, Legacy: l.legacy}
 }
 
@@ -307,29 +315,23 @@ func (l stateLocation) refuseCarried(ctx context.Context) error {
 			return err
 		}
 	}
-	exists, err := databaseExists(l.Path)
-	if err != nil {
-		return err
-	}
-	if exists || l.createWorkspace {
-		// Check the index even for a deleted working copy: writing it again would expose history
-		// on the next git add -u, regardless of .gitignore.
-		file := filepath.Join(l.Path, stateDBFile)
-		dir := l.Path
-		if l.Mode == StateLegacy {
-			dir = l.Workspace
-			// A nested repository has its own index. A clean parent says nothing about it.
-			if _, err := os.Lstat(filepath.Join(l.Path, ".git")); err == nil {
-				if err := refuseTracked(ctx, l.Path, file, l.createWorkspace); err != nil {
-					return err
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
+	// A deleted working copy (even the entire state tree) can still be indexed.
+	// Recreating it would expose history on the next git add -u despite .gitignore.
+	file := filepath.Join(l.Path, stateDBFile)
+	dir := l.Path
+	if l.Mode == StateLegacy {
+		dir = l.Workspace
+		// A nested repository has its own index. A clean parent says nothing about it.
+		if _, err := os.Lstat(filepath.Join(l.Path, ".git")); err == nil {
+			if err := refuseTracked(ctx, l.Path, file, l.createWorkspace); err != nil {
 				return err
 			}
-		}
-		if err := refuseTracked(ctx, dir, file, l.createWorkspace); err != nil {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	}
+	if err := refuseTracked(ctx, dir, file, l.createWorkspace || l.Mode == StateExternal); err != nil {
+		return err
 	}
 	for _, name := range []string{stateDBFile, stateDBFile + "-wal", stateDBFile + "-shm", stateDBFile + "-journal", "db.lock", "bind.lock", "checkpoint.lock", "checkpoint.pending", "checkpoint.pending.tmp"} {
 		if err := checkStateEntry(filepath.Join(l.Path, name), false); err != nil {
@@ -337,7 +339,7 @@ func (l stateLocation) refuseCarried(ctx context.Context) error {
 		}
 	}
 	if l.Mode == StateLegacy {
-		for _, name := range []string{"backups", "runs", "outputs", "jobs", "logs", "mcp-catalog", "eval", "eval-workspaces"} {
+		for _, name := range []string{"backups", "runs", "titles", "outputs", "jobs", "logs", "mcp-catalog", "eval", "eval-workspaces"} {
 			if err := checkStateEntry(filepath.Join(l.Path, name), true); err != nil {
 				return err
 			}
@@ -438,11 +440,21 @@ func sameDirectory(a, b string) bool {
 // gitProbeTimeout bounds the one git process that checks whether a database is tracked.
 const gitProbeTimeout = 10 * time.Second
 
-// Explicit workspace storage requires a working index probe in a Git checkout. Automatic
+// Explicit storage requires a working index probe in a Git checkout. Automatic
 // legacy discovery retains ADR-0016's behavior on machines without Git.
 func refuseTracked(ctx context.Context, dir, file string, requireGit bool) error {
-	if !insideRepository(dir) {
-		return nil
+	// Run Git at the nearest repository root, not in a possibly missing state directory.
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitProbeTimeout)
 	defer cancel()
@@ -465,20 +477,6 @@ func refuseTracked(ctx context.Context, dir, file string, requireGit bool) error
 		return fmt.Errorf("%w: %s", ErrRepositoryCarriedState, file)
 	}
 	return nil
-}
-
-// insideRepository reports whether dir or an ancestor has a .git entry.
-func insideRepository(dir string) bool {
-	for {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return false
-		}
-		dir = parent
-	}
 }
 
 // gitProbeEnv is the environment without variables that would point git at another repository.

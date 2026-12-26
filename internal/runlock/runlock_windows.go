@@ -7,7 +7,16 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
+
+const lockOpenFlags = 0
+
+func singleLink(f *os.File, _ os.FileInfo) bool {
+	var attrs windows.ByHandleFileInformation
+	return windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &attrs) == nil && attrs.NumberOfLinks == 1
+}
 
 const (
 	lockfileFailImmediately = 0x1

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/configfile"
@@ -165,7 +166,7 @@ func validateForPath(path string, cfg File) error {
 }
 
 func encodeConfig(path string, previous, data []byte) ([]byte, error) {
-	raw, err := configfile.Encode(path, previous, data)
+	raw, err := configfile.EncodeWithShape(path, previous, data, preserveRoleChainShape)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
@@ -173,6 +174,31 @@ func encodeConfig(path string, previous, data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: configuration larger than %d bytes", ErrInvalidConfig, maxFileBytes)
 	}
 	return raw, nil
+}
+
+// RoleChain.MarshalJSON writes single candidates as strings. Only these two
+// fields also accept sequences; an agent's @role must always be a scalar.
+func preserveRoleChainShape(old, next map[string]any) {
+	preserve := func(before, after map[string]any, key string) {
+		if _, list := before[key].([]any); !list {
+			return
+		}
+		if candidate, ok := after[key].(string); ok && strings.Contains(candidate, "/") {
+			after[key] = []any{candidate}
+		}
+	}
+	roles, _ := next["roles"].(map[string]any)
+	oldRoles, _ := old["roles"].(map[string]any)
+	for name := range roles {
+		preserve(oldRoles, roles, name)
+	}
+	agents, _ := next["agents"].(map[string]any)
+	oldAgents, _ := old["agents"].(map[string]any)
+	for id, agent := range agents {
+		before, _ := oldAgents[id].(map[string]any)
+		after, _ := agent.(map[string]any)
+		preserve(before, after, "model")
+	}
 }
 
 // lockSave takes the per-file save lock. The lock file lives in the user's cache directory, named

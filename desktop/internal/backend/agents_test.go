@@ -295,6 +295,28 @@ func TestDisabledWorkspaceMarkdownCannotBePromotedToGlobalAgent(t *testing.T) {
 	}
 }
 
+func TestBuiltinSpecialistJSONEditKeepsDelegationCeiling(t *testing.T) {
+	useCatalogDir(t)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"reviewer", "security-reviewer"} {
+		entry := findAgent(t, catalog, id)
+		entry.Instructions = "Review only changed files."
+		catalog, err = r.SaveAgent(catalog.GlobalDigest, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := findAgent(t, catalog, id)
+		if !got.Builtin || got.ForConversation || got.Disabled != entry.Disabled || got.Policy != "read-only" || got.Instructions != entry.Instructions {
+			t.Fatalf("specialist changed after saving: %+v", got)
+		}
+	}
+}
+
 func TestLegacySpecialistCopyRemainsCustom(t *testing.T) {
 	path := useConfigDir(t)
 	writeFile(t, path, `{"agents":{"reviewer":{"name":"Custom reviewer","instructions":"Keep this."}}}`)

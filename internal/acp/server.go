@@ -112,8 +112,9 @@ type binding struct {
 }
 
 type turn struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel       context.CancelFunc
+	done         chan struct{}
+	pendingTitle *lcx.Engine // invalidation only; guarded by binding.mu
 }
 
 func (b *binding) stop(join bool) {

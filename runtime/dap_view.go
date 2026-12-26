@@ -96,10 +96,17 @@ func (e *Engine) DebugView(ctx context.Context, c DebugControl, kind string, ref
 }
 
 func (e *Engine) DebugGrant(ctx context.Context, id string) (DebugGrant, error) {
+	grant, _, err := e.LookupDebugGrant(ctx, id)
+	return grant, err
+}
+
+// LookupDebugGrant distinguishes an explicit veto from an unactivated session.
+func (e *Engine) LookupDebugGrant(ctx context.Context, id string) (DebugGrant, bool, error) {
 	if err := e.runtimeEventAccess(ctx, id); err != nil {
-		return DebugGrant{}, err
+		return DebugGrant{}, false, err
 	}
 	e.dapMu.Lock()
 	defer e.dapMu.Unlock()
-	return e.dapGrants[id].DebugGrant, nil
+	grant, exists := e.dapGrants[id]
+	return grant.DebugGrant, exists, nil
 }

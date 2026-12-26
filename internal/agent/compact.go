@@ -82,8 +82,8 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 			}
 		}
 	}
-	if method == "summary" && p.kept+fixed < usable {
-		h := summarizePrefix(ctx, opts, *state, rows[p.from:p.cut], focus)
+	if method == "summary" && r.trimmed == 0 && p.from < p.cut && p.kept+fixed < usable {
+		h := summarizePrefix(ctx, opts, *state, rows[:p.cut], focus)
 		if err := ctx.Err(); err != nil {
 			return Compaction{}, err
 		}
@@ -112,6 +112,21 @@ func (r *run) maintenanceFloor(rows []window.Entry, repair repairContext, requir
 	}
 	if r != nil {
 		floor = minPositiveSeq(floor, r.pendingImage-1)
+		if !repair.Active {
+			// A first rejection will need the first proven or uncertain write
+			// of this turn, even if only reads followed it. Include folded groups.
+			sm := newRepairStateMachine()
+			if r.hasBaseSM {
+				sm = r.baseSM
+			}
+			for _, g := range r.historyGroups {
+				if sm.preBlockFloorSeq >= 0 {
+					break
+				}
+				sm.step(g)
+			}
+			floor = minPositiveSeq(floor, sm.preBlockFloorSeq)
+		}
 		if r.trimmed > 0 && (floor < rows[0].Seq || latestAtomicStepSeq(rows) < 0) {
 			return r.ts.WindowStartSeq
 		}
@@ -119,7 +134,8 @@ func (r *run) maintenanceFloor(rows []window.Entry, repair repairContext, requir
 	return floor
 }
 
-// from and cut are row offsets. Only [from,cut) is eligible for maintenance.
+// The held window is priced from row offset from. Advancing the durable
+// start removes all rows before cut, including those outside the hold.
 type suffixPlan struct {
 	from, cut    int
 	before, kept int
@@ -171,28 +187,29 @@ func summarizePrefix(ctx context.Context, opts Options, state taskstate.State, r
 	if previous := handoffText(state, opts); previous != "" {
 		b.WriteString(previous)
 		b.WriteByte('\n')
-		first = state.Handoff.FirstSeq
+		if state.Handoff.LastSeq+1 == first {
+			first = state.Handoff.FirstSeq
+		}
 	}
-	last := int64(-1)
-	for _, row := range rows {
+	// Both ends are group boundaries. Share the remaining budget across all
+	// rows (including empty call headers), or decline the entire handoff.
+	hasText := false
+	for i, row := range rows {
 		m := row.Msg
-		if m.Content == "" {
-			continue
+		share := (limit - b.Len()) / (len(rows) - i)
+		n, _ := fmt.Fprintf(&b, "%d %s: ", row.Seq, m.Role)
+		room := min(4096, share-n-1)
+		if room < min(len(m.Content), utf8.UTFMax+len("…")) {
+			return nil
 		}
-		label := fmt.Sprintf("%d %s: ", row.Seq, m.Role)
-		room := min(4096, limit-b.Len()-len(label)-1)
-		if room < utf8.UTFMax {
-			break
-		}
-		text := capUTF8WithEllipsis(m.Content, room)
-		b.WriteString(label)
-		b.WriteString(text)
+		b.WriteString(capUTF8WithEllipsis(m.Content, room))
 		b.WriteByte('\n')
-		last = row.Seq
+		hasText = hasText || m.Content != ""
 	}
-	if last < 0 {
+	if !hasText {
 		return nil
 	}
+	last := rows[len(rows)-1].Seq
 	text, err := opts.Summarize(ctx, first, last, b.String(), focus)
 	if err != nil || len(text) > maxHandoffBytes || !utf8.ValidString(text) || strings.TrimSpace(text) == "" {
 		return nil

@@ -244,7 +244,7 @@ func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocu
 	if err := checkReasoning(next, other, kind); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	if err := checkReferences(next, other); err != nil {
+	if err := checkReferences(next, other, kind, state.Trusted, state.Warnings); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
 	encoded, err := json.Marshal(next)
@@ -446,9 +446,26 @@ func checkReasoning(file, other config.File, kind string) error {
 	return config.ValidateProviderReasoning(providers)
 }
 
-// Report orphaned references before sending the patch. Core checks the merged candidate again,
-// including trust, protocol and the exact interpretation of effort suffixes.
-func checkReferences(edited, other config.File) error {
+// Report orphaned references before sending the patch. Always check the draft itself. For a
+// global save, protect workspace selections Core accepted, not overrides it explicitly dropped.
+func checkReferences(edited, other config.File, kind string, trusted bool, warnings []ConfigWarning) error {
+	var ignored map[string]bool
+	if kind == "global" && !trusted {
+		// Untrusted projects may select global models but cannot supply any of their own.
+		other.Providers = nil
+		ignored = make(map[string]bool, len(warnings))
+		for _, warning := range warnings {
+			if warning.Code == config.WarnUntrustedOverride {
+				ignored[warning.Key] = true
+			}
+		}
+		if ignored["model"] {
+			other.Model = ""
+		}
+		if ignored["failover"] {
+			other.Failover = nil
+		}
+	}
 	defined := map[config.ModelRef]bool{}
 	for _, f := range []config.File{edited, other} {
 		for id, p := range f.Providers {
@@ -469,9 +486,13 @@ func checkReferences(edited, other config.File) error {
 		}
 		return nil
 	}
-	for _, f := range []config.File{edited, other} {
+	checkFile := func(f config.File, skip map[string]bool) error {
 		for name, chain := range f.Roles {
-			if err := checkChain("roles."+name, chain); err != nil {
+			key := "roles." + name
+			if skip[key] {
+				continue
+			}
+			if err := checkChain(key, chain); err != nil {
 				return err
 			}
 		}
@@ -484,6 +505,9 @@ func checkReferences(edited, other config.File) error {
 		// An agent's list is a reference too (ADR-0009): Core refuses to load a file that names a
 		// model the merged catalog no longer has, so a provider edit must not orphan one.
 		for id, agent := range f.Agents {
+			if skip["agents."+id] {
+				continue
+			}
 			if len(agent.Model) != 1 || !strings.HasPrefix(agent.Model[0], "@") || strings.Contains(agent.Model[0], "/") {
 				if err := checkChain("agents."+id+".model", agent.Model); err != nil {
 					return err
@@ -495,8 +519,12 @@ func checkReferences(edited, other config.File) error {
 				}
 			}
 		}
+		return nil
 	}
-	return nil
+	if err := checkFile(edited, nil); err != nil {
+		return err
+	}
+	return checkFile(other, ignored)
 }
 
 // otherScopeFile is the file of the scope that is not being saved, from the same config.get view, so

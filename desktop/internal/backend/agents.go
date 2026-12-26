@@ -290,6 +290,15 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 		}
 		agent.Models = nil
 	}
+	// An unmarked JSON entry with only legacy fields used to be a custom
+	// conversation agent. Keep the new built-in's identity across a reload.
+	if merged.Builtin && !overridesOnly && agent.Enabled == nil && agent.ServiceTier == "" && len(agent.Model) == 0 && !agentIsEmpty(agent) {
+		switch id {
+		case config.AgentReviewer, config.AgentSonic, config.AgentSecurityReviewer, config.AgentThreadHistorian:
+			enabled := id == config.AgentReviewer || id == config.AgentSonic
+			agent.Enabled = &enabled
+		}
+	}
 	if next.Agents == nil {
 		next.Agents = map[string]config.Agent{}
 	}
@@ -299,7 +308,7 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 	} else {
 		next.Agents[id] = agent
 	}
-	if err := checkReferences(next, workspace); err != nil {
+	if err := checkReferences(next, workspace, "global", eff.Trusted, eff.Warnings); err != nil {
 		return AgentCatalog{}, err
 	}
 	return r.patchAgentGlobalFile(globalDigest, next)

@@ -60,8 +60,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	if err != nil {
 		return nil, err
 	}
-	plan.effort, plan.effortFor = effort, nil
-	routeDigest, err := plan.childRouteDigest(effort)
+	plan.reserveChildEfforts(policy, effort)
+	routeDigest, err := plan.childRouteDigest(childRouteVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -141,10 +141,11 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	}, nil
 }
 
-// childRouteDigest fingerprints the model route a child would send through: the candidate models in send order with
-// their upstream identity, endpoint, cache policy, reasoning format and efforts, and the judge when auto applies. It
-// stores no credential reference, header or raw endpoint.
-func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
+const childRouteVersion = 2
+
+// childRouteDigest fingerprints the ordered candidates, including their effective service
+// tiers and effort grants, and the judge when auto applies. It stores no credentials.
+func (p *modelPlan) childRouteDigest(version int) (string, error) {
 	type route struct {
 		Ref         config.ModelRef
 		ModelID     string
@@ -156,6 +157,7 @@ func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
 		ToolCalling bool
 		Default     config.Effort
 		Efforts     []config.Effort
+		ServiceTier string `json:"serviceTier,omitempty"`
 	}
 	entry := func(m config.ResolvedModel, effort config.Effort) route {
 		return route{Ref: m.Ref, ModelID: m.ModelID, Package: m.Package, BaseURL: m.BaseURL, Endpoint: m.Endpoint,
@@ -163,10 +165,14 @@ func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
 	}
 	routes := make([]route, 0, len(p.candidates))
 	for _, m := range p.candidates {
-		routes = append(routes, entry(m, cmp.Or(override, p.effortFor[m.Ref], p.effort)))
+		r := entry(m, cmp.Or(p.effortFor[m.Ref], p.effort))
+		if tier := p.models[m.Ref].ServiceTier; tier != "none" {
+			r.ServiceTier = tier
+		}
+		routes = append(routes, r)
 	}
 	var judge *route
-	if p.needsAuto(override) && p.auto != nil && p.auto.judge.Ref != "" {
+	if p.needsAuto("") && p.auto != nil && p.auto.judge.Ref != "" {
 		j := entry(p.auto.judge, "")
 		judge = &j
 	}
@@ -174,11 +180,31 @@ func (p *modelPlan) childRouteDigest(override config.Effort) (string, error) {
 		Version    int
 		Candidates []route
 		Judge      *route
-	}{1, routes, judge})
+	}{version, routes, judge})
 	if err != nil {
 		return "", err
 	}
 	return config.Digest(raw), nil
+}
+
+// verifyChildRoute leaves the verified efforts on the plan for dispatch or recovery.
+func (p *modelPlan) verifyChildRoute(c *session.ChildLaunchContract) error {
+	p.reserveChildEfforts(c.ChildEffort, config.Effort(c.Effort))
+	digest, err := p.childRouteDigest(childRouteVersion)
+	if err != nil || digest == c.RouteDigest {
+		return err
+	}
+	// V1 applied one effort to the entire chain and never granted a service tier.
+	// A nonempty wire tier remains in the hash, so it cannot match a V1 record.
+	p.effortFor = nil
+	digest, err = p.childRouteDigest(1)
+	if err != nil {
+		return err
+	}
+	if digest != c.RouteDigest {
+		return fmt.Errorf("%w: the child model route changed since reservation", ErrChildLaunchContract)
+	}
+	return nil
 }
 
 // A new reservation or successor must qualify for its launch kind. Only a
@@ -235,14 +261,11 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 			return refuse("recovered model no longer in reserved route")
 		}
 	}
-	reserved := config.Effort(c.Effort)
-	routePlan.effort, routePlan.effortFor = reserved, nil
-	routeDigest, err := routePlan.childRouteDigest(reserved)
-	if err != nil {
+	if err := routePlan.verifyChildRoute(c); err != nil {
 		return err
 	}
-	if c.RouteDigest != routeDigest {
-		return refuse("the child model route changed since reservation")
+	if routePlan.models[plan.session].ServiceTier != plan.models[plan.session].ServiceTier {
+		return refuse("the recovered model service tier changed")
 	}
 	if !native || opts.parentSessionID != c.ParentID || !opts.disableMCP || !opts.disableSubagents || opts.EvalEnabled && !c.EvalEnabled {
 		return refuse("the native launch identity or grant changed")
@@ -263,7 +286,8 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 	if routePlan.resolved.PromptCache != c.Cache {
 		return refuse("the cache policy changed since reservation")
 	}
-	if err := applyChildEffort(plan, opts, c); err != nil {
+	reserved := cmp.Or(routePlan.effortFor[plan.session], routePlan.effort)
+	if err := applyChildEffort(plan, opts, c, reserved); err != nil {
 		return err
 	}
 	plan.auto.max = agent.CappedAutoEffort(plan.auto.max, config.Effort(c.AutoCeiling))

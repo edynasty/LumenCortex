@@ -142,7 +142,7 @@ type candidateProjection struct {
 }
 
 // contextBudget accounts for the final sent prefix.
-func (p candidateProjection) contextBudget(defaultContext bool, floor int64) *ContextBudget {
+func (p candidateProjection) contextBudget(defaultContext bool, floor, shakeBeforeSeq int64) *ContextBudget {
 	if len(p.Window.Messages) < len(p.System)+1 {
 		return nil
 	}
@@ -162,7 +162,8 @@ func (p candidateProjection) contextBudget(defaultContext bool, floor int64) *Co
 	return &ContextBudget{
 		Version: 1, ContextLimit: p.Budget.Context, LimitSource: source,
 		OutputReserve: p.Budget.Output, EffectiveMargin: p.Budget.Margin, UsableLimit: p.UsableInput,
-		WindowStartSeq: floor, System: system, State: state, Tools: p.ToolTokens, History: history,
+		WindowStartSeq: floor, ShakeBeforeSeq: shakeBeforeSeq,
+		System: system, State: state, Tools: p.ToolTokens, History: history,
 	}
 }
 
@@ -1660,7 +1661,7 @@ candidateLoop:
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				displayThought: stream.displayText(),
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
-				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
+				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq, r.ts.ShakeBeforeSeq), view: proj.view}, nil
 		}
 		stream.reset()
 		var providerErr *protocol.ProviderError

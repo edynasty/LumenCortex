@@ -167,6 +167,27 @@ func TestMigrateSubagentModel(t *testing.T) {
 	}
 }
 
+func TestLegacySpecialistsRemainConversationAgents(t *testing.T) {
+	e, err := loadedGlobal(t, withAgents(`{
+		"reviewer":{"instructions":"Keep my reviewer."},
+		"security-reviewer":{"effort":"high"},
+		"sonic":{"models":[{"model":"deepseek/coder"}]},
+		"thread-historian":{"enabled":true,"effort":"low"}
+	}`), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{AgentReviewer, AgentSecurityReviewer, AgentSonic} {
+		a, ok := e.Agent(id)
+		if !ok || a.Builtin || !a.ForConversation() || a.ForDelegation() {
+			t.Fatalf("legacy identity changed: %s %+v", id, a)
+		}
+	}
+	if a, ok := e.Agent(AgentThreadHistorian); !ok || !a.Builtin || !a.ForDelegation() {
+		t.Fatalf("explicit override lost built-in bounds: %+v", a)
+	}
+}
+
 func TestAgentCatalogDefaultsAndReferences(t *testing.T) {
 	e, err := loadedGlobal(t, withAgents(`{
 	  "reviewer": {"description": "Reviews.", "use": "delegation", "policy": "read-only", "effort": "high"},

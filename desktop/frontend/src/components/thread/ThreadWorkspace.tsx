@@ -1,6 +1,6 @@
 import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useEffect, useRef } from "react";
-import type { FormEvent, ReactNode, Ref } from "react";
+import type { ComponentProps, FormEvent, ReactNode, Ref } from "react";
 import { isChildSession } from "../../lib/session-ui";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
@@ -13,7 +13,7 @@ import { Icon } from "../primitives/Icon";
 import { ApprovalCard } from "./ApprovalCard";
 import { MessageItem } from "./MessageItem";
 import { useSettledThrough } from "./drawn-messages";
-import type { RememberLabels, RememberNote } from "./RememberAction";
+import type { RememberNote } from "./RememberAction";
 import { ThreadIntro, type ThreadResolution } from "./ThreadIntro";
 import { ThreadOutcome } from "./ThreadOutcome";
 import { ThreadProgress } from "./ThreadProgress";
@@ -74,30 +74,21 @@ type Props = {
   onOpenChanges?: () => void;
   onOpenInIde?: () => void;
   textareaRef: Ref<HTMLTextAreaElement>;
-  labels: SignalLabels & {
+  labels: SignalLabels & ComponentProps<typeof MessageItem>["labels"] & {
     newTask: string; running: string;
-    noMessages: string; finalAnswer: string; quotes: string;
+    noMessages: string; finalAnswer: string;
     /** Code blocks in the transcript: copy and fold (CP-F11). */
     code: CodeBlockLabels;
     outcomeDone: string; outcomeChecks: string; outcomeCopyFinal: string; outcomeOpenChanges: string; outcomeOpenInIde: string;
     start: string;
-    roleUser: string; roleAssistant: string;
-    roleTool: string; roleSystem: string;
     approvalTitle: string; gateApprove: string; gateApproveContinue: string;
     loadEarlier: string; backToLatest: string; historyWindow: string;
     localRuntime: string; worktreeRuntime: string; runtimeUnknown: string;
     plan: string;
     planRunning: string; planWaiting: string; planSubagents: string; planSubagentsOpen: string; planSubagentUnnamed: string;
-    copy: string; copied: string;
     retry: string; retryCurrentSettingsHint?: string; failureTitle: string; childRestartHint: string;
-    workTitle: string; workCalls: string;
-    showOutput: string; hideOutput: string;
-    messageThought: string;
-    runningElsewhereNotice: string; runtimeNotice: string; messageOmitted: string; messageOmittedBody: (size: string) => string;
-    originToolInterrupted: string; originToolInterruptedBody: string;
-    originCompletionBlocked: string; originResume: string; originTurn: string;
-    originImported: string; originImportedNotice: string; originImportedMarker: string; originRuntimeRecord: string;
-  } & RememberLabels;
+    runningElsewhereNotice: string;
+  };
   // The composer's own copy (app copy + the config-dependent picker placeholder).
   composerLabels: ComposerCopy;
   onGoalChange: (value: string) => void;

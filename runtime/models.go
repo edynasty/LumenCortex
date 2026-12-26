@@ -210,7 +210,9 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 		if !req.manual || req.child || req.model == "" {
 			plan.failover = append(plan.failover, m.Model)
 		}
-		if m.Effort != "" && m.Effort != plan.effort {
+		// A child replaces the default with its reserved primary effort. Even an
+		// entry equal to today's default can then be a distinct fallback.
+		if m.Effort != "" && (req.child || m.Effort != plan.effort) {
 			plan.effortFor[m.Model] = m.Effort
 		}
 	}

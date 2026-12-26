@@ -24,6 +24,7 @@ type LeaseSnapshot struct {
 	Alive, Interactive      bool
 	RecentBytes             int64
 	StdoutTail, StderrTail  string
+	outputBytes             int64 // monotonic, unlike the rolling recent window
 }
 
 // Mutable lease state is protected by Manager.mu. The job's waitCommand owns
@@ -204,19 +205,32 @@ func (m *Manager) checkLease(rj *runningJob) {
 		defer cancel()
 		decision := "escalate"
 		if meta.Escalated {
-			if m.sessionActive == nil || !m.sessionActive(ctx, meta.SessionID) {
-				decision = "lease_expired"
+			if m.lockIdleOwner != nil {
+				if release := m.lockIdleOwner(ctx, meta.SessionID); release != nil {
+					defer release()
+					decision = "lease_expired"
+				}
 			}
-		} else if snap := rj.observe(meta); snap.Alive && ctx.Err() == nil {
-			decision = m.watchdog(ctx, snap)
+		} else {
+			meta = rj.observe(meta)
+			if meta.Alive && ctx.Err() == nil {
+				decision = m.watchdog(ctx, meta)
+			}
 		}
-		m.applyDecision(ctx, rj, generation, decision)
+		m.applyDecision(ctx, rj, generation, meta, decision)
 	})
 }
 
-func (m *Manager) applyDecision(ctx context.Context, rj *runningJob, generation uint64, decision string) {
+func (m *Manager) applyDecision(ctx context.Context, rj *runningJob, generation uint64, sample LeaseSnapshot, decision string) {
 	rj.startMu.Lock()
 	defer rj.startMu.Unlock()
+	if decision == "terminate" {
+		// The prompt can remain on stderr even as stdout makes progress.
+		fresh := rj.observe(sample)
+		if !fresh.Alive || !fresh.Interactive || fresh.outputBytes != sample.outputBytes {
+			decision = "escalate"
+		}
+	}
 	m.mu.Lock()
 	l := rj.lease
 	l.busy = false
@@ -232,18 +246,44 @@ func (m *Manager) applyDecision(ctx context.Context, rj *runningJob, generation 
 	case !l.meta.Escalated && decision == "renew":
 		l.meta.Renewals++
 		l.schedule(time.Now().Add(l.period), false)
-	case !l.meta.Escalated && decision == "terminate":
-		l.stop()
+	case !l.meta.Escalated && decision == "terminate", l.meta.Escalated && decision == "lease_expired":
+		reason := "lease_expired"
+		if !l.meta.Escalated {
+			reason = "watchdog_terminate"
+		}
+		l.timer.Stop() // keep the probe context alive for the guarded write
 		m.mu.Unlock()
-		m.stopLocked(rj, stopReason{kind: stopLease, message: "watchdog_terminate"})
-		return
-	case l.meta.Escalated && decision == "lease_expired":
-		l.stop()
-		m.mu.Unlock()
-		m.stopLocked(rj, stopReason{kind: stopLease, message: "lease_expired"})
-		return
+		if m.commitLeaseStop(ctx, rj, reason) {
+			return
+		}
+		m.mu.Lock()
+		if m.leasedLocked(rj) && l.generation == generation {
+			l.schedule(time.Now().Add(m.leaseGrace), true)
+		}
 	default:
 		l.schedule(time.Now().Add(m.leaseGrace), true)
 	}
 	m.mu.Unlock()
+}
+
+// startMu orders the stop against local cancellation and extension. The row
+// CAS orders it against another Engine's cancellation or session revocation.
+func (m *Manager) commitLeaseStop(ctx context.Context, rj *runningJob, reason string) bool {
+	requested := true
+	won, err := m.store.UpdateJob(ctx, rj.jobID, session.JobRunning, session.JobChange{
+		ExpectedRunnerID: m.runnerID, State: session.JobRunning, CancelRequested: &requested, Error: &reason,
+	})
+	if err != nil {
+		return false
+	}
+	stop := stopReason{kind: stopLease, message: reason}
+	if !won {
+		row, err := m.store.GetJob(ctx, rj.jobID)
+		if err != nil || row.RunnerID != m.runnerID || row.State != session.JobRunning || !row.CancelRequested {
+			return false
+		}
+		stop = stopReason{kind: stopCancel, message: cancelMessage(row.Error)}
+	}
+	m.stopLocked(rj, stop)
+	return true
 }

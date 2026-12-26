@@ -13,16 +13,26 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
-func (e *Engine) leaseSessionActive(ctx context.Context, id string) bool {
-	e.runsMu.Lock()
-	local := e.runs[id] != nil && !e.closing
-	e.runsMu.Unlock()
-	if local {
-		return true
+// A run can already hold the lock before BeginRun changes the durable status.
+// Keep that same lock through the lease stop, not just a snapshot of ownership.
+func (e *Engine) lockIdleLeaseOwner(ctx context.Context, id string) func() {
+	lock, err := e.acquireRun(ctx, id)
+	if err != nil {
+		return nil
 	}
-	obs, err := e.ObserveRun(ctx, nil, id)
-	// A busy store cannot prove the owner is idle; defer reclamation.
-	return err != nil || obs.Owner == "foreign"
+	release := func() {
+		if err := lock.Release(); err != nil {
+			e.log.Error("release lease owner lock", "session_id", id, "error", err)
+		}
+	}
+	e.runsMu.Lock()
+	busy := e.runs[id] != nil || e.closing
+	e.runsMu.Unlock()
+	if busy || ctx.Err() != nil {
+		release()
+		return nil
+	}
+	return release
 }
 
 func (e *Engine) permitWatchdog(sessionID, runID string) bool {

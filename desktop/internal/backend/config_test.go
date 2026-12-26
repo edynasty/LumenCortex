@@ -514,6 +514,70 @@ providers:
 	}
 }
 
+func TestGlobalSavesRespectWorkspaceRoleTrust(t *testing.T) {
+	global := filepath.Join(filepath.Dir(useConfigDir(t)), "lumencortex.yaml")
+	workspace := canonicalDir(t)
+	project := filepath.Join(workspace, "lumencortex.yaml")
+	writeFile(t, global, `providers:
+  p:
+    settings: {baseURL: 'http://127.0.0.1:1/v1'}
+    models: {a: {}, b: {}, c: {}}
+roles:
+  default: p/a
+  smol: p/c
+`)
+	const local = `roles:
+  smol: missing/model
+  audit: p/b:low
+providers:
+  local:
+    models: {only: {}}
+`
+	writeFile(t, project, local)
+	r := openRuntime(t, workspace)
+	doc, err := r.ProviderCatalogScope("global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := doc.Catalog.Providers["p"]
+	p.Name = "Edited"
+	doc.Catalog.Providers["p"] = p
+	saved, err := r.SaveProviderCatalogScope("global", doc)
+	if err != nil || saved.Catalog.Providers["p"].Name != "Edited" {
+		t.Fatalf("global provider edit with ignored workspace role: %+v, %v", saved, err)
+	}
+	catalog, err := r.SaveAgent(saved.Digest, AgentEntry{ID: "ask", Effort: "medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findAgent(t, catalog, "ask").Effort != "medium" || findAgent(t, catalog, "explore").FirstModel != "p/c" {
+		t.Fatal("agent edit or global smol fallback did not survive reload")
+	}
+	before := readFile(t, global)
+	for _, key := range []string{"b", "c"} {
+		// b is selected by the accepted workspace role; c by the global fallback of the rejected one.
+		doc, err := r.ProviderCatalogScope("global")
+		if err != nil {
+			t.Fatal(err)
+		}
+		delete(doc.Catalog.Providers["p"].Models, key)
+		if _, err := r.SaveProviderCatalogScope("global", doc); !errors.Is(err, config.ErrInvalidConfig) || !strings.Contains(err.Error(), "p/"+key) {
+			t.Fatalf("removed an effective role candidate p/%s: %v", key, err)
+		}
+	}
+	doc, err = r.ProviderCatalogScope("global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Catalog.Roles["smol"] = config.RoleChain{"local/only"}
+	if _, err := r.SaveProviderCatalogScope("global", doc); !errors.Is(err, config.ErrInvalidConfig) || !strings.Contains(err.Error(), "local/only") {
+		t.Fatalf("untrusted workspace provider satisfied a global role: %v", err)
+	}
+	if readFile(t, global) != before || readFile(t, project) != local {
+		t.Fatal("refused edits changed configuration or a global save touched the project")
+	}
+}
+
 func TestSaveProviderCatalogScopeCreatesMissingFile(t *testing.T) {
 	configPath := useConfigDir(t)
 	r := newTestRuntime(t)

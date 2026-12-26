@@ -9,6 +9,12 @@ import (
 	"syscall"
 )
 
+const lockOpenFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+
+func singleLink(_ *os.File, info os.FileInfo) bool {
+	return info.Sys().(*syscall.Stat_t).Nlink == 1
+}
+
 func lockExclusive(f *os.File) error { return flock(f, syscall.LOCK_EX) }
 
 func lockShared(f *os.File) error { return flock(f, syscall.LOCK_SH) }

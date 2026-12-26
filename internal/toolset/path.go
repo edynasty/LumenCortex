@@ -36,7 +36,7 @@ type Protected struct {
 // Protected.Legacy, that hold or guard state: the database and its sidecars, the locks, the run
 // locks, the backups, the checkpoint marker, the kept command output, and the copy a migration leaves.
 var legacyStateGlobs = []string{
-	"lumencortex.db*", "db.lock", "bind.lock", "checkpoint.lock", "runs", "backups", "checkpoint.pending*", "legacy-state-*",
+	"lumencortex.db*", "db.lock", "bind.lock", "checkpoint.lock", lockDirName, titleLockDirName, "backups", "checkpoint.pending*", "legacy-state-*",
 	"eval", "eval-workspaces", "outputs", "jobs", "logs", "mcp-catalog", "tool-policy.json", "tool-policy.migration", ".gitignore",
 }
 
@@ -108,7 +108,7 @@ func (s *Set) resolve(input string, allowMissing bool) (string, string, error) {
 // compared first, without regard to case; identity (device and inode, or the Windows file index) is
 // compared after, for the anchor and every directory above it in the workspace, which also catches a
 // hard link, a case or Unicode spelling the file system folds, and a path through a protected
-// directory whose contents are not listed (runs).
+// directory whose contents are not listed (runs and titles).
 func (s *Set) guard(anchor, full string) error {
 	if s.protected.WP8 {
 		rel, err := filepath.Rel(s.realWorkspace, full)
@@ -202,16 +202,18 @@ func sameAsAny(info os.FileInfo, entries []os.FileInfo) bool {
 	return false
 }
 
-// lockDirName is the directory of run and lease lock files. It gains a file per session and is never
-// pruned, so its files are not listed: they are empty, and a path into the directory is refused by the
-// directory's own identity (guard) and name.
-const lockDirName = "runs"
+// These directories accumulate diagnostic lock files per session. Protect them by
+// directory identity and name without counting each lock against the walk limit.
+const (
+	lockDirName      = "runs"
+	titleLockDirName = "titles"
+)
 
-// entries lists every protected file and directory that exists now, except the files inside a runs
-// directory. Entries that vanish during the walk are skipped: they cannot be reached either.
+// entries lists protected state except the contents of the lock directories.
+// Entries that vanish during the walk are skipped: they cannot be reached either.
 func (p Protected) entries() ([]os.FileInfo, error) {
 	var out []os.FileInfo
-	walk := func(root string) error {
+	walk := func(root, stateDir string) error {
 		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -222,14 +224,16 @@ func (p Protected) entries() ([]os.FileInfo, error) {
 			if info, err := d.Info(); err == nil {
 				out = append(out, info)
 			}
-			if d.IsDir() && strings.EqualFold(d.Name(), lockDirName) && (path == root || filepath.Dir(path) == root) {
+			if d.IsDir() && (strings.EqualFold(d.Name(), lockDirName) || strings.EqualFold(d.Name(), titleLockDirName)) &&
+				filepath.Dir(path) == stateDir {
 				return filepath.SkipDir
 			}
 			return nil
 		})
 	}
 	for _, tree := range p.Trees {
-		if err := walk(realOf(tree)); err != nil {
+		dir := realOf(tree)
+		if err := walk(dir, dir); err != nil {
 			return nil, err
 		}
 	}
@@ -239,7 +243,7 @@ func (p Protected) entries() ([]os.FileInfo, error) {
 		if err == nil {
 			for _, child := range children {
 				if matchesLegacy(child.Name()) {
-					if err := walk(filepath.Join(legacy, child.Name())); err != nil {
+					if err := walk(filepath.Join(legacy, child.Name()), legacy); err != nil {
 						return nil, err
 					}
 				}

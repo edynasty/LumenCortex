@@ -92,8 +92,10 @@ type Options struct {
 	Swept func(ctx context.Context, cutoff time.Time) error
 	// These callbacks run outside manager locks and must respect cancellation.
 	// Watchdog returns renew, terminate or escalate. Other answers escalate.
-	Watchdog      func(context.Context, LeaseSnapshot) string
-	SessionActive func(context.Context, string) bool
+	Watchdog func(context.Context, LeaseSnapshot) string
+	// LockIdleOwner returns a release function only when it can exclude new
+	// runs until reclamation commits. A missing callback or nil result defers it.
+	LockIdleOwner func(context.Context, string) func()
 }
 
 // Spec is one submission. Source defaults to host; SessionID may be empty for a host job.
@@ -126,7 +128,7 @@ type Manager struct {
 	swept    func(context.Context, time.Time) error
 
 	watchdog      func(context.Context, LeaseSnapshot) string
-	sessionActive func(context.Context, string) bool
+	lockIdleOwner func(context.Context, string) func()
 	leaseGrace    time.Duration
 	pending       map[string]*agentAdmission
 
@@ -218,7 +220,7 @@ func New(opts Options) (*Manager, error) {
 		now:           now,
 		swept:         opts.Swept,
 		watchdog:      opts.Watchdog,
-		sessionActive: opts.SessionActive,
+		lockIdleOwner: opts.LockIdleOwner,
 		leaseGrace:    120 * time.Second,
 		pending:       make(map[string]*agentAdmission),
 		start:         startCommand,

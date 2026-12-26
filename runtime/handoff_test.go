@@ -6,8 +6,46 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestAuxiliaryCostTracksDeliveryNotAcceptance(t *testing.T) {
+	useGlobalConfig(t, `{"model":"test/a","title":{"enabled":false},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"cost":{"input":1,"output":2}}}}}}`)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "account for discarded replies")
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		switch n {
+		case 1:
+			return protocol.ProviderResponse{}, &protocol.ProviderError{PreSend: true}
+		case 2:
+			return protocol.ProviderResponse{FinishReason: protocol.FinishLength, Usage: protocol.Usage{
+				PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12,
+				InputUsage: &protocol.InputUsage{Ordinary: protocol.TokenBucket{Known: 1, Tokens: 10}, Read: protocol.TokenBucket{Known: 1}, WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1},
+			}}, nil
+		default:
+			// Conflicting upstream identities disprove a pre-send classification.
+			return protocol.ProviderResponse{}, &protocol.ProviderError{PreSend: true, Diagnostic: protocol.DiagnosticConflictingResponseID}
+		}
+	}})
+	ctx := t.Context()
+	for i, want := range []struct {
+		usd      float64
+		complete bool
+	}{{0, true}, {14e-6, true}, {0, false}} {
+		if _, err := e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: h.ID, Purpose: session.PurposeWatchdog, Model: ref, MaxTokens: 256, Data: "status"}); err == nil {
+			t.Fatalf("call %d accepted", i+1)
+		}
+		if usd, complete, err := e.AuxiliaryCost(ctx, h.ID); err != nil || usd != want.usd || complete != want.complete {
+			t.Fatalf("call %d: got %v, %t, %v; want %+v", i+1, usd, complete, err, want)
+		}
+	}
+}
 
 func TestExplicitCompactionHandoff(t *testing.T) {
 	useGlobalConfig(t, `{"roles":{"default":"test/a","smol":"test/b"},"title":{"enabled":false},"compaction":{"keepRecentTokens":2000},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"limit":{"context":64000,"output":2048}},"b":{}}}}}`)

@@ -30,7 +30,7 @@ func handleEventsHistory(ctx context.Context, h *callEnv, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	page, err := h.engine.QueryRuntimeEvents(ctx, runtime.RuntimeEventQuery{
+	page, err := h.queryEventPage(ctx, runtime.RuntimeEventQuery{
 		SessionID: sessionID, Type: req.Type, After: after, Limit: hostapi.ClampLimit(req.Limit, 200),
 	})
 	if errors.Is(err, runtime.ErrEventCursorExpired) {
@@ -89,6 +89,9 @@ func handleEventsDetail(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	details, err := h.engine.GetRuntimeEventDetails(ctx, req.Scope.SessionID, req.EventID)
 	if err != nil {
 		return nil, err
+	}
+	if omitEvent(h.cc.HostAPIMinor, details.Event.Type) {
+		return nil, hostapi.NewError(hostapi.CodeNotFound, "")
 	}
 	b := h.cursorBinding("", hostapi.CursorSchemaV11)
 	out := hostapi.EventDetailView{Event: h.envelope(details.Event, b)}

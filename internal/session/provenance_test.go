@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -100,6 +101,55 @@ func reach(t *testing.T, store *Store, session, id, purpose string, state Reques
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestAuxiliaryCostUsesOneTerminalReceiptPerRequest(t *testing.T) {
+	ctx := t.Context()
+	s := provStore(t)
+	gapSession(t, s, "s", "running", "")
+	gapSession(t, s, "other", "running", "")
+	admit(t, s, mainAdmission("s", "main"))
+	admit(t, s, RequestAdmission{SessionID: "other", RequestID: "elsewhere", Purpose: PurposeCompaction})
+	check := func(want float64, complete bool) {
+		t.Helper()
+		if got, ok, err := s.AuxiliaryCost(ctx, "s"); err != nil || got != want || ok != complete {
+			t.Fatalf("auxiliary cost = %v, %t, %v; want %v, %t", got, ok, err, want, complete)
+		}
+	}
+	check(0, true)
+	admit(t, s, RequestAdmission{SessionID: "s", RequestID: "summary", Purpose: PurposeCompaction})
+	check(0, false)
+	read := 1.0
+	usage := protocol.Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, InputUsage: &protocol.InputUsage{
+		Ordinary: protocol.TokenBucket{Tokens: 7, Known: 1}, Read: protocol.TokenBucket{Tokens: 3, Known: 1},
+		WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+	}}
+	answer, err := AuxiliaryAnswer(usage, &config.Cost{Input: 2, Output: 4, CacheRead: &read})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "summary", answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "summary", answer); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("repeated answer: %v", err)
+	}
+	check(25e-6, true)
+	env, err := s.Request(ctx, "summary")
+	var receipt protocol.Usage
+	if err != nil || json.Unmarshal(env.Decision, &receipt) != nil || receipt.PromptTokens != 10 || receipt.CompletionTokens != 2 || receipt.TotalTokens != 12 {
+		t.Fatalf("lost auxiliary usage: %s, %v", env.Decision, err)
+	}
+	admit(t, s, RequestAdmission{SessionID: "s", RequestID: "title", Purpose: PurposeTitle})
+	if err := s.SettleRequest(ctx, "title", Settlement{To: RequestFailed, Reason: "pre_send"}); err != nil {
+		t.Fatal(err)
+	}
+	check(25e-6, true)
+	admit(t, s, RequestAdmission{SessionID: "s", RequestID: "watchdog", Purpose: PurposeWatchdog})
+	if err := s.SettleRequest(ctx, "watchdog", Settlement{To: RequestUnknown, Reason: "timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	check(0, false)
 }
 
 var allRequestStates = []RequestState{RequestAdmitted, RequestAnswered, RequestFailed, RequestUnknown}

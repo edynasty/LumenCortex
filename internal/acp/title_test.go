@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -8,7 +9,48 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
+
+func TestPendingTitleSurvivesCancelledSuccessor(t *testing.T) {
+	isolatedHome(t)
+	e, err := lcx.Open(lcx.Options{Workspace: t.TempDir(), RepoDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	h, err := e.NewSession(t.Context(), lcx.SessionOptions{Goal: "Committed title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(chan map[string]any, 8)
+	s := &server{connection: &connection{out: out}}
+	b := &binding{id: h.ID, active: &turn{done: make(chan struct{})}, lastTitle: "Old title"}
+	s.titleChanged(t.Context(), e, b)
+	if len(out) != 0 {
+		t.Fatal("raced the active turn's own session update")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.finishTurn(t.Context(), ctx, b, json.RawMessage("2"), promptResponse{}, nil)
+	if len(out) != 2 {
+		t.Fatalf("want cancellation followed by a deferred title, got %d frames", len(out))
+	}
+	if reply := <-out; reply["result"].(promptResponse).StopReason != "cancelled" {
+		t.Fatalf("bad reply: %v", reply)
+	}
+	update := (<-out)["params"].(map[string]any)["update"].(map[string]any)
+	if update["sessionUpdate"] != "session_info_update" || update["title"] != "Committed title" {
+		t.Fatal(update)
+	}
+	s.titleChanged(t.Context(), e, b)
+	b.detach()
+	b.lastTitle = "stale"
+	s.titleChanged(t.Context(), e, b)
+	if len(out) != 0 {
+		t.Fatal("duplicate or detached title notification")
+	}
+}
 
 func TestAsyncTitleAfterPromptReply(t *testing.T) {
 	release := make(chan struct{})

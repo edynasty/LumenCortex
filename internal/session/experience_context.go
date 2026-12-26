@@ -164,6 +164,7 @@ type ContextWindowSample struct {
 	RequestID, RunID, LinkedRequestID, Mode        string
 	CurrentRunID, Status                           string
 	RunEpoch, StateVersion, WindowFloor            int64
+	ShakeBeforeSeq                                 int64
 	Step, AnsweredSeq, FirstSeq, LastSeq           sql.NullInt64
 	DroppedGroups, Used                            sql.NullInt64
 	ResetFloor, ResetVersion                       sql.NullInt64
@@ -195,14 +196,16 @@ func (s *Store) ReadContextWindowSample(ctx context.Context, id string) (Context
 		FROM sessions WHERE id=?`, id).Scan(&out.CurrentRunID, &out.RunEpoch, &out.Status); err != nil {
 		return out, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT version, CASE
-		WHEN json_valid(json)=1 THEN CASE
-			WHEN json_type(json)='object' THEN CASE
-				WHEN json_type(json,'$.windowStartSeq')='integer' THEN json_extract(json,'$.windowStartSeq')
-				WHEN json_type(json,'$.windowStartSeq') IS NULL THEN 0 ELSE -1 END
-			ELSE -1 END
-		ELSE -1 END
-		FROM task_states WHERE session_id=? ORDER BY version DESC LIMIT 1`, id).Scan(&out.StateVersion, &out.WindowFloor)
+	err = tx.QueryRowContext(ctx, `SELECT version,
+		CASE WHEN j IS NULL THEN -1
+			WHEN json_type(j,'$.windowStartSeq')='integer' THEN json_extract(j,'$.windowStartSeq')
+			WHEN json_type(j,'$.windowStartSeq') IS NULL THEN 0 ELSE -1 END,
+		CASE WHEN j IS NULL THEN -1
+			WHEN json_type(j,'$.shakeBeforeSeq')='integer' THEN json_extract(j,'$.shakeBeforeSeq')
+			WHEN json_type(j,'$.shakeBeforeSeq') IS NULL THEN 0 ELSE -1 END
+		FROM (SELECT version, CASE WHEN json_valid(json)=1 THEN CASE WHEN json_type(json)='object' THEN json END END AS j
+			FROM task_states WHERE session_id=? ORDER BY version DESC LIMIT 1)`, id).
+		Scan(&out.StateVersion, &out.WindowFloor, &out.ShakeBeforeSeq)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}

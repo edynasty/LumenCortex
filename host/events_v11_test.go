@@ -4,17 +4,142 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/hostclient"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
+
+func TestPre19HistoryAndStreamsSkipOptionalInvalidations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	h := newHarness(t, answer("done"), harnessOptions{trusted: true})
+	if err := os.WriteFile(filepath.Join(h.workspace, config.FileName), []byte(`{"compaction":{"keepRecentTokens":1024}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := h.session("Review the parser")
+	scope := h.client.Session(s.SessionID)
+	old := h.newTransport(t)
+	old.SetGrants(hostapi.SupportedCapabilities())
+	call := func(method string, request, response any) {
+		t.Helper()
+		raw := must[[]byte](t)(json.Marshal(request))
+		out := must[json.RawMessage](t)(old.Call(ctx, method, raw))
+		if err := json.Unmarshal(out, response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var hs hostapi.HandshakeResponse
+	call(hostapi.MethodHandshake, hostapi.HandshakeRequest{HostAPI: "1.8", ClientName: "legacy"}, &hs)
+	if hs.HostAPI != "1.8" {
+		t.Fatalf("negotiated %s", hs.HostAPI)
+	}
+	request := must[[]byte](t)(json.Marshal(hostapi.SubscribeEventsRequest{Scope: scope}))
+	legacy := must[hostapi.Stream](t)(old.Stream(ctx, hostapi.MethodSubscribeEvents, request))
+	defer legacy.Close()
+	scoped := must[hostapi.Stream](t)(old.Stream(ctx, hostapi.MethodSubscribeEventsScoped, request))
+	defer scoped.Close()
+
+	// The title is asynchronous. Wait for the current client's notification
+	// before compacting and publishing the old client's final visible marker.
+	titles := must[*hostclient.ScopedSubscription](t)(h.client.SubscribeEventsScoped(ctx, hostapi.SubscribeEventsScopedRequest{Scope: scope, Type: "session.title"}))
+	defer titles.Close()
+	must[hostapi.ScopedStreamOpen](t)(titles.Open(ctx))
+	h.settle(must[hostapi.CommandReceipt](t)(h.client.StartIntent(ctx, hostapi.StartIntentRequest{Scope: scope, CommandID: "legacy-events", Mode: hostapi.ModeInteractive})))
+	title := must[hostapi.ScopedStreamItem](t)(titles.Next(ctx))
+	if title.Event == nil || title.Event.Type != "session.title" {
+		t.Fatalf("missing current title: %+v", title)
+	}
+	peer := wp8R3Peer(t, h)
+	for range 4 {
+		for _, msg := range []protocol.Message{{Role: "user", Content: strings.Repeat("history ", 1500)}, {Role: "assistant", Content: "ok"}} {
+			must[int64](t)(peer.AppendMessage(ctx, s.SessionID, msg.Role, msg))
+		}
+	}
+	must[runtime.Compaction](t)(h.engine.CompactContextWith(ctx, s.SessionID, "test/m0", "trim", ""))
+	current := must[hostapi.EventsHistoryPage](t)(h.client.EventsHistory(ctx, hostapi.EventsHistoryRequest{Scope: scope}))
+	if len(current.Events) == 0 || current.Events[len(current.Events)-1].Type != "context.compacted" {
+		t.Fatalf("missing current compaction: %+v", current.Events)
+	}
+	for _, typ := range []string{"session.title", "context.compacted"} {
+		var filtered hostapi.EventsHistoryPage
+		call(hostapi.MethodEventsHistory, hostapi.EventsHistoryRequest{Scope: scope, Type: typ}, &filtered)
+		if len(filtered.Events) != 0 || filtered.HasMore || filtered.NextCursor == "" || filtered.NextCursor != filtered.HighWatermark {
+			t.Fatalf("legacy %s filter did not reach the end: %+v", typ, filtered)
+		}
+		var search hostapi.WP8EventsHistorySearchResponse
+		call(hostapi.MethodWP8EventsHistorySearch, hostapi.WP8EventsHistorySearchRequest{Scope: scope, Search: typ}, &search)
+		if len(search.Events) != 0 || search.HasMore || search.NextCursor == "" {
+			t.Fatalf("legacy search returned %s or lost its cursor: %+v", typ, search)
+		}
+		var resumed hostapi.WP8EventsHistorySearchResponse
+		call(hostapi.MethodWP8EventsHistorySearch, hostapi.WP8EventsHistorySearchRequest{Scope: scope, Search: typ, After: search.NextCursor}, &resumed)
+		if len(resumed.Events) != 0 || resumed.HasMore {
+			t.Fatalf("legacy search replayed %s: %+v", typ, resumed)
+		}
+	}
+	detail := must[[]byte](t)(json.Marshal(hostapi.EventDetailRequest{Scope: scope, EventID: title.Event.ID}))
+	if _, err := old.Call(ctx, hostapi.MethodEventsDetail, detail); hostapi.CodeOf(err) != hostapi.CodeNotFound {
+		t.Fatalf("legacy detail revealed hidden notification: %v", err)
+	}
+	if _, err := h.engine.ResetContext(ctx, s.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	// An SDK pinned to 1.8 knows neither new type nor its optional class.
+	known := func(typ string) bool { return typ != "session.title" && typ != "context.compacted" }
+	all := must[hostapi.EventsHistoryPage](t)(h.client.EventsHistory(ctx, hostapi.EventsHistoryRequest{Scope: scope}))
+	var visible []hostapi.EventEnvelope
+	for _, ev := range all.Events {
+		if known(ev.Type) {
+			visible = append(visible, ev)
+		}
+	}
+	for _, test := range []struct {
+		stream  hostapi.Stream
+		history string
+	}{{legacy, hostapi.MethodQueryEvents}, {scoped, hostapi.MethodEventsHistory}} {
+		tracker := hostclient.NewTrackerWithClasses(known, func(string) string { return hostapi.EventClassRequired })
+		var last string
+		for {
+			var item hostapi.ScopedStreamItem
+			if err := json.Unmarshal(must[json.RawMessage](t)(test.stream.Recv(ctx)), &item); err != nil {
+				t.Fatal(err)
+			}
+			if tracker.ObserveScopedStream(item) == hostclient.ActionResync || item.Kind == hostapi.StreamGap {
+				t.Fatalf("%s stream lost continuity: %+v", test.history, item)
+			}
+			if item.Event != nil && item.Event.Type == "context.reset" {
+				last = item.Event.Cursor
+				break
+			}
+		}
+		for i, want := range visible {
+			var page hostapi.EventsHistoryPage
+			call(test.history, hostapi.EventsHistoryRequest{Scope: scope, After: tracker.After(), Limit: 1}, &page)
+			if tracker.ObserveHistoryPage(page) == hostclient.ActionResync || len(page.Events) != 1 || page.NextCursor == tracker.After() {
+				t.Fatalf("%s stalled on a hidden page: %+v", test.history, page)
+			}
+			ev := page.Events[0]
+			if tracker.ObserveHistory(ev) != hostclient.ActionApply || ev.ID != want.ID || ev.Type != want.Type || page.HasMore != (i+1 < len(visible)) {
+				t.Fatalf("%s row %d: got %+v, want %s (%s)", test.history, i, page, want.Type, want.ID)
+			}
+			tracker.MarkApplied(ev)
+			tracker.HistoryDone(page)
+		}
+		if last == "" || tracker.After() != last || tracker.ReadOnly() {
+			t.Fatalf("%s did not resume to the stream's cursor: %s, want %s", test.history, tracker.After(), last)
+		}
+	}
+}
 
 // tamperPosition rewrites the position of an opaque cursor, keeping its binding (HP1-F07: a cursor is
 // not authentication; a position the store never committed is still refused).

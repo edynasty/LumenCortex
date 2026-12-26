@@ -112,6 +112,12 @@ func yamlValue(n *yaml.Node) (any, error) {
 // Encode applies a complete JSON snapshot to the previous YAML syntax tree.
 // Unchanged documents retain even their original whitespace and line endings.
 func Encode(path string, previous, jsonBytes []byte) ([]byte, error) {
+	return EncodeWithShape(path, previous, jsonBytes, nil)
+}
+
+// EncodeWithShape lets the schema owner restore equivalent YAML forms lost
+// during JSON marshaling before both the no-op check and round-trip validation.
+func EncodeWithShape(path string, previous, jsonBytes []byte, restore func(old, next map[string]any)) ([]byte, error) {
 	if !IsYAML(path) {
 		return jsonBytes, nil
 	}
@@ -122,15 +128,19 @@ func Encode(path string, previous, jsonBytes []byte) ([]byte, error) {
 		return nil, errors.New("expected one JSON object for YAML encoding")
 	}
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{}}}
+	var oldValue any
 	if previous != nil {
-		old, oldValue, err := parseYAML(previous)
+		var err error
+		doc, oldValue, err = parseYAML(previous)
 		if err != nil {
 			return nil, err
+		}
+		if restore != nil {
+			restore(oldValue.(map[string]any), value)
 		}
 		if reflect.DeepEqual(oldValue, value) {
 			return previous, nil
 		}
-		doc = old
 		// yaml.v3 may attach a file header to the first mapping key.
 		if entries := doc.Content[0].Content; len(entries) > 0 {
 			first := entries[0]
@@ -139,7 +149,7 @@ func Encode(path string, previous, jsonBytes []byte) ([]byte, error) {
 			}
 		}
 	}
-	update(doc.Content[0], value)
+	update(doc.Content[0], oldValue, value)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -155,7 +165,7 @@ func Encode(path string, previous, jsonBytes []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func update(n *yaml.Node, value any) {
+func update(n *yaml.Node, previous, value any) {
 	old := *n
 	*n = yaml.Node{HeadComment: old.HeadComment, LineComment: old.LineComment, FootComment: old.FootComment}
 	switch v := value.(type) {
@@ -164,10 +174,11 @@ func update(n *yaml.Node, value any) {
 		if old.Kind == n.Kind {
 			n.Style = old.Style
 			n.Content = old.Content[:0]
+			before := previous.(map[string]any)
 			for i := 0; i < len(old.Content); i += 2 {
 				k, child := old.Content[i], old.Content[i+1]
 				if next, ok := v[k.Value]; ok {
-					update(child, next)
+					update(child, before[k.Value], next)
 					n.Content = append(n.Content, k, child)
 				}
 			}
@@ -185,21 +196,17 @@ func update(n *yaml.Node, value any) {
 		for _, name := range slices.Sorted(maps.Keys(added)) {
 			key, child := new(yaml.Node), new(yaml.Node)
 			key.SetString(name)
-			update(child, v[name])
+			update(child, nil, v[name])
 			n.Content = append(n.Content, key, child)
 		}
 	case []any:
 		n.Kind, n.Tag = yaml.SequenceNode, "!!seq"
 		if old.Kind == n.Kind {
 			n.Style = old.Style
-			n.Content = old.Content[:min(len(old.Content), len(v))]
+			n.Content = old.Content
 		}
-		for i, item := range v {
-			if i == len(n.Content) {
-				n.Content = append(n.Content, new(yaml.Node))
-			}
-			update(n.Content[i], item)
-		}
+		before, _ := previous.([]any)
+		n.Content = updateSequence(n.Content, before, v)
 	case string:
 		n.SetString(v)
 		if old.Kind == n.Kind && old.ShortTag() == "!!str" {
@@ -215,4 +222,58 @@ func update(n *yaml.Node, value any) {
 	case nil:
 		n.Kind, n.Tag, n.Value = yaml.ScalarNode, "!!null", "null"
 	}
+}
+
+// Reserve retained items before updating any position. Equal items consume
+// their original nodes in order, so a duplicate never reuses a node twice.
+func updateSequence(nodes []*yaml.Node, before, after []any) []*yaml.Node {
+	if reflect.DeepEqual(before, after) {
+		return nodes
+	}
+	out := make([]*yaml.Node, len(after))
+	positions := make(map[any][]int, len(before))
+	for i, item := range before {
+		key := sequenceKey(item)
+		positions[key] = append(positions[key], i)
+	}
+	for i, item := range after {
+		if len(before) == 0 {
+			break
+		}
+		key := sequenceKey(item)
+		if matches := positions[key]; len(matches) != 0 {
+			j := matches[0]
+			positions[key] = matches[1:]
+			out[i], nodes[j] = nodes[j], nil
+			if !reflect.DeepEqual(before[j], item) {
+				update(out[i], before[j], item)
+			}
+		}
+	}
+	for i, item := range after {
+		if out[i] != nil {
+			continue
+		}
+		// An edited collection can still contain unchanged, annotated fields.
+		// New scalars must not inherit comments from deleted items.
+		if i < len(nodes) && nodes[i] != nil && nodes[i].Kind != yaml.ScalarNode && reflect.TypeOf(before[i]) == reflect.TypeOf(item) {
+			out[i] = nodes[i]
+			update(out[i], before[i], item)
+			continue
+		}
+		out[i] = new(yaml.Node)
+		update(out[i], nil, item)
+	}
+	return out
+}
+
+func sequenceKey(item any) any {
+	switch item.(type) {
+	case map[string]any, []any:
+		// Containers in the validated JSON data model are not comparable.
+		type collection string
+		data, _ := json.Marshal(item)
+		return collection(data)
+	}
+	return item
 }

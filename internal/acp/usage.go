@@ -148,14 +148,19 @@ func (s *server) updateWindow(ctx context.Context, b *binding) {
 			return
 		}
 	}
-	s.updateContext(ctx, b.id, b.usageUpdate(size, used))
+	s.updateContext(ctx, b.id, b.usageUpdate(ctx, size, used))
 }
 
-func (b *binding) usageUpdate(size int, used int64) map[string]any {
+func (b *binding) usageUpdate(ctx context.Context, size int, used int64) map[string]any {
 	b.meter.windowUsed = used
 	u := map[string]any{"sessionUpdate": "usage_update", "size": size, "used": used}
-	if c := b.meter.cost; c.priced && !c.incomplete && c.usd >= 0 && !math.IsInf(c.usd, 1) {
-		u["cost"] = map[string]any{"amount": c.usd, "currency": "USD"}
+	// The loop's cumulative spend excludes auxiliary requests. Add their durable
+	// snapshot only for this frame, never to the next turn's main baseline.
+	if c := b.meter.cost; c.priced && !c.incomplete {
+		aux, complete, err := b.ws.engine.AuxiliaryCost(ctx, b.id)
+		if usd := c.usd + aux; err == nil && complete && usd >= 0 && !math.IsInf(usd, 1) {
+			u["cost"] = map[string]any{"amount": usd, "currency": "USD"}
+		}
 	}
 	return u
 }

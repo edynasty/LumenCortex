@@ -19,7 +19,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-func leaseManager(t *testing.T, seconds int, w config.Watchdog, judge func(context.Context, LeaseSnapshot) string, active func(context.Context, string) bool) *Manager {
+func leaseManager(t *testing.T, seconds int, w config.Watchdog, judge func(context.Context, LeaseSnapshot) string, lockIdle func(context.Context, string) func()) *Manager {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := session.Open(filepath.Join(dir, "state"))
@@ -34,7 +34,7 @@ func leaseManager(t *testing.T, seconds int, w config.Watchdog, judge func(conte
 	limits.LeaseSeconds, limits.Watchdog = seconds, &w
 	m, err := New(Options{
 		Store: store, StateDir: dir, Limits: func() config.Execution { return limits.Limits() },
-		Watchdog: judge, SessionActive: active,
+		Watchdog: judge, LockIdleOwner: lockIdle,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -95,17 +95,21 @@ func expireLease(t *testing.T, m *Manager, id string) {
 
 func TestLeaseRenewLimitActivityAndExpiry(t *testing.T) {
 	var judgments, probes atomic.Int32
+	released := make(chan struct{})
 	maxRenewals := 1
 	seen := make(chan LeaseSnapshot, 2)
 	m := leaseManager(t, 1, config.Watchdog{MaxRenewals: &maxRenewals}, func(_ context.Context, s LeaseSnapshot) string {
 		judgments.Add(1)
 		seen <- s
 		return "renew"
-	}, func(_ context.Context, sid string) bool {
+	}, func(_ context.Context, sid string) func() {
 		if sid != "owner" {
 			t.Errorf("wrong session: %q", sid)
 		}
-		return probes.Add(1) == 1
+		if probes.Add(1) == 1 {
+			return nil
+		}
+		return func() { close(released) }
 	})
 	job := submitLease(t, m, "owner")
 	first := awaitFault(t, seen)
@@ -131,6 +135,7 @@ func TestLeaseRenewLimitActivityAndExpiry(t *testing.T) {
 	})
 	expireLease(t, m, job.ID)
 	row := waitState(t, m, job.ID, session.JobCancelled, 5*time.Second)
+	awaitFault(t, released)
 	if row.Error != "lease_expired" || judgments.Load() != 1 || probes.Load() != 2 || !groupGone(row.PID) {
 		t.Fatalf("lease expiry: %+v judgments=%d probes=%d", row, judgments.Load(), probes.Load())
 	}
@@ -166,6 +171,96 @@ func TestLeasePromotionIncludesElapsedTimeAndReapsGroup(t *testing.T) {
 	row := waitState(t, m, id, session.JobCancelled, 5*time.Second)
 	if row.Error != "watchdog_terminate" || row.PID <= 0 || processAlive(row.PID) || waitStoppedGroup(row.PID) != nil {
 		t.Fatalf("watchdog did not terminate the group: %+v", row)
+	}
+}
+
+func TestLeaseWatchdogDiscardsTerminateAfterProgress(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	m := leaseManager(t, 60, config.Watchdog{}, func(ctx context.Context, s LeaseSnapshot) string {
+		if !s.Interactive || s.RecentBytes != 0 {
+			t.Errorf("expected a stalled prompt at judgment: %+v", s)
+		}
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "terminate"
+	}, nil)
+	ws := t.TempDir()
+	job, err := m.Submit(t.Context(), Spec{
+		Command:   `printf 'Password: ' >&2; while [ ! -f resume ]; do sleep 0.02; done; printf 'resumed'; exec sleep 30`,
+		Workspace: ws, RunID: "lease-run", SessionID: "owner", Source: session.JobSourceAgent, WatchdogAllowed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Interactive })
+	// Age the prompt out of the rolling minute without losing its retained tail.
+	m.mu.Lock()
+	stderr := m.active[job.ID].output.stderr
+	m.mu.Unlock()
+	stderr.mu.Lock()
+	stderr.recent = &shell.OutputActivity{}
+	stderr.mu.Unlock()
+	expireLease(t, m, job.ID)
+	awaitFault(t, entered)
+	if err := os.WriteFile(filepath.Join(ws, "resume"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Interactive && s.StdoutTail == "resumed" })
+	unblock()
+	awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Alive && s.Escalated })
+	if row, err := m.Get(t.Context(), job.ID); err != nil || row.State != session.JobRunning || row.CancelRequested {
+		t.Fatalf("stale verdict cancelled a progressing process: %+v err=%v", row, err)
+	}
+}
+
+func TestLeaseHonorsEarlierDurableCancellation(t *testing.T) {
+	for _, reason := range []string{"cancelled", "session revoked"} {
+		t.Run(reason, func(t *testing.T) {
+			released := make(chan struct{})
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			pause := func(ctx context.Context) {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			m := leaseManager(t, 60, config.Watchdog{}, func(ctx context.Context, _ LeaseSnapshot) string {
+				if reason == "session revoked" {
+					return "escalate"
+				}
+				pause(ctx)
+				return "terminate"
+			}, func(ctx context.Context, _ string) func() {
+				pause(ctx)
+				return func() { close(released) }
+			})
+			job := submitLease(t, m, "owner")
+			expireLease(t, m, job.ID)
+			if reason == "session revoked" {
+				awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Escalated })
+				expireLease(t, m, job.ID)
+			}
+			awaitFault(t, entered)
+			if ok, err := m.store.RequestJobCancel(t.Context(), job.ID, reason); err != nil || !ok {
+				t.Fatalf("record cancellation: ok=%v err=%v", ok, err)
+			}
+			unblock()
+			if reason == "session revoked" {
+				awaitFault(t, released)
+			}
+			row := waitState(t, m, job.ID, session.JobCancelled, 5*time.Second)
+			if row.Error != reason || !row.CancelRequested || !groupGone(row.PID) {
+				t.Fatalf("lease replaced an earlier cancellation: %+v", row)
+			}
+		})
 	}
 }
 
@@ -324,7 +419,7 @@ func TestLeaseOutputTailAndPrompts(t *testing.T) {
 	now := time.Now()
 	s.recent.Add(now.Add(-2*time.Minute), 9000)
 	s.recent.Add(now, 3)
-	tail, recent := s.activity(now)
+	tail, recent, _ := s.activity(now)
 	if len(tail) != leaseTailBytes || !strings.HasSuffix(tail, "end") || recent != 3 {
 		t.Fatalf("unbounded output or stale activity: %d/%d", len(tail), recent)
 	}

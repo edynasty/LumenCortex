@@ -104,6 +104,9 @@ func TestServiceTierRejectionRequiresSentOptionAndExplicitHTTP400(t *testing.T) 
 		want            protocol.Reason
 	}{
 		{chat, "priority", `{"error":{"param":"service_tier","code":"unsupported_parameter"}}`, 400, refused},
+		{chat, "priority", `{"error":{"param":"service_tier","message":"Unknown field: service_tier"}}`, 400, refused},
+		{responses, "priority", `{"error":{"param":"service_tier","message":"Unknown field: prompt_cache_key"}}`, 400, ""},
+		{messages, "priority", `{"error":{"param":"speed","message":"Unknown field: speed"}}`, 400, refused},
 		{responses, "flex", `{"error":{"message":"Unsupported parameter: 'service_tier' is not supported with this model."}}`, 400, refused},
 		{chat, "auto", `{"detail":[{"loc":["body","service_tier"],"type":"extra_forbidden"}]}`, 400, refused},
 		{messages, "priority", `{"error":{"type":"invalid_request_error","message":"speed: Extra inputs are not permitted"}}`, 400, refused},

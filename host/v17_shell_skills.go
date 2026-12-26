@@ -195,6 +195,8 @@ func v17SkillResult(ctx context.Context, h *callEnv, status string, err error) (
 	case err == nil:
 		commandeffect.Mark(ctx)
 		return hostapi.SkillMutationView{Status: status}, nil
+	case errors.Is(err, skills.ErrDisabledByConfig):
+		return nil, hostapi.NewError(hostapi.CodePreconditionFailed, skills.ErrDisabledByConfig.Error())
 	case errors.Is(err, skills.ErrPartialDelete):
 		commandeffect.Mark(ctx)
 		h.markEffectInProgress()

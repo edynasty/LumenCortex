@@ -13,7 +13,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - `/fast [on|off|flex|default|status]` 查看或切换服务档。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
 - SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 传递可见思考。`reasoning.persist` 默认 `true`，只保留已接纳回复的展示文本，供历史回放。隐藏推理、签名和密文不持久化；实时推送与展示存储可分别关闭。
 - 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.yaml` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
-- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。
+- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。 在 Desktop 重新启用前，需先从 `skills.disabled` 移除该 ID；被拒绝的启用操作不会修改原有开关。
 - 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/fast`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
@@ -31,12 +31,16 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 [完整 YAML 示例](configuration-example.md) 可放在全局目录。受信任项目可覆盖 `compaction`、`title`、`reasoning.persist` 与存储模式。辅助模型可能产生费用；请求数、Token 或费用设有硬上限时，不额外发起这些请求。
 
+已计量的摘要、标题和看门狗请求会计入下一次 ACP `usage_update.cost` 累计费用，不改变主回合 Token 数和窗口校准。交付或计价不确定时，省略累计费用。
+
 - `compaction.enabled` 默认开启。触发水位为校准后可用输入的 85%（10–100），`modelThresholds` 中精确模型优先于 `provider/*`，再回退到 `thresholdPercent`。`keepRecentTokens` 目标保留最近 64,000 tokens，尊重原子组与物理容量。禁用自动维护也不能突破硬上限。
 - `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。先在请求视图中折叠早期文件和命令收据。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
+- Desktop 的 `config.get` 返回 Markdown Agent 目录，不复制指令正文；正文在 Markdown 文件中编辑。Host API 1.9 之前的客户端仍可读取配置，但保存无法无损回写的文档时会收到 `VERSION_INCOMPATIBLE`，需升级客户端。
 - `title.enabled` 默认开启。首个交互回合完成后后台生成标题，不阻塞答复、不覆盖手动命名。`title.model` 默认 `@smol`，无显式轻量模型时使用清洗后的首句；`title.icons` 支持 `none`（默认）、`emoji`。标题更新通过 `session_info_update` 通知。
 - `reasoning.persist: false` 停止新增展示记录，不删除旧数据；实时推送由 `features.reasoningStream` 单独控制。历史展示文本不进入任何后续请求、摘要、恢复或子代理。
 - Host API 1.9 在 `session.messageViews` 中增加可选 `displayThought`，Desktop 与正文分开展示，旧版协议不返回该字段。每条展示记录最多保存 64 KiB，Host 省略超过 16 KiB 的整段展示内容。已撤回消息不返回展示文本。
 - `storage.mode: central` 按规范工作区路径分库，默认 `~/.local/state/lumencortex/workspaces/<key>/`，支持 `XDG_STATE_HOME`。仅全局 `storage.dir` 可改集中根目录。`workspace` 使用项目 `.lumencortex/`，首次建库写入忽略规则 `*`，拒绝读取被 Git 追踪的库。选择路径不搬迁数据，未显式指定时保留旧库发现规则。
+- 工具禁用策略保存在全局指定的集中工作区目录，不随受信任项目的数据库模式切换。首次向集中目录保存策略之前，仍沿用项目内的旧禁用记录。
 
 ### 日常功能开关
 
