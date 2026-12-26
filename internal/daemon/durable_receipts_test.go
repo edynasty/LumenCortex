@@ -450,7 +450,7 @@ func TestWPB2GlobalPostSideEffectErrorsAndWPB1LiveWorkspaceRotation(t *testing.T
 	_, he, _ = callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tok, hostapi.MethodConfigPatch, hostapi.ConfigPatchRequest{
 		ScopeKind:      hostapi.ConfigScopeGlobal,
 		ExpectedDigest: cfgGet.GlobalDigest,
-		Document:       json.RawMessage(`{"model":"test/b0"}`),
+		Document:       json.RawMessage(`{"model":"test/b0","providers":{"test":{"models":{"b0":{}}}}}`),
 	}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "b2-cfg-patch"})
 	if he == nil || he.Code != hostapi.CodeOutcomeUnknown {
 		t.Fatalf("config.patch post-effect error: got %v, want OUTCOME_UNKNOWN", he)

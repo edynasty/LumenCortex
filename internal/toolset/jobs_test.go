@@ -738,7 +738,12 @@ func TestBackgroundShellLifetimeCeiling(t *testing.T) {
 		name string
 		sec  float64
 		want time.Duration
-	}{{"renewable", 0, 0}, {"shorter", 7, 7 * time.Second}, {"longer", 7200, time.Hour}, {"equal", 3600, time.Hour}} {
+	}{
+		{"renewable", 0, 0}, {"shorter", 7, 7 * time.Second},
+		{"longer than lease", 7200, config.DefaultShellMaxTimeoutSeconds * time.Second},
+		{"equal to lease", 3600, config.DefaultShellMaxTimeoutSeconds * time.Second},
+		{"equal to cap", config.DefaultShellMaxTimeoutSeconds, config.DefaultShellMaxTimeoutSeconds * time.Second},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := map[string]any{"mode": "background", "command": "echo bounded"}
 			if tc.sec != 0 {

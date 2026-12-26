@@ -229,7 +229,7 @@ func TestP2Final03SettlementTruthRecoveryRevocationAndGlobalMatrix(t *testing.T)
 		patchReq := hostapi.ConfigPatchRequest{
 			ScopeKind:      hostapi.ConfigScopeGlobal,
 			ExpectedDigest: cfgBefore.GlobalDigest,
-			Document:       json.RawMessage(`{"model":"deepseek/v4.1"}`),
+			Document:       json.RawMessage(`{"model":"deepseek/v4.1","providers":{"deepseek":{"models":{"v4.1":{}}}}}`),
 		}
 		meta := &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "global-settle-fail"}
 		_, he, _ = callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tok, hostapi.MethodConfigPatch, patchReq, meta)

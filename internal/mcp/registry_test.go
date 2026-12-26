@@ -545,8 +545,21 @@ func TestInvalidToolPermissionIsRejected(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewRegistry(t.TempDir(), path); err == nil || !strings.Contains(err.Error(), `tools["echo"].permission`) {
+	if _, _, err := ReadConfigDocument(path); err == nil || !strings.Contains(err.Error(), `tools["echo"].permission`) {
 		t.Fatalf("load error = %v", err)
+	}
+	root := t.TempDir()
+	loaded, err := NewRegistry(root, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.Close()
+	trustedProject(loaded, true)
+	if states, err := loaded.States(root); err != nil || len(states) != 1 || states[0].ID != "helper" || states[0].Running || states[0].LastError == "" {
+		t.Fatalf("invalid permission not quarantined: %+v, %v", states, err)
+	}
+	if _, err := loaded.Start(t.Context(), "helper", root); !errors.Is(err, ErrServerDisabled) {
+		t.Fatalf("invalid permission admitted: %v", err)
 	}
 }
 
