@@ -94,7 +94,8 @@ type Options struct {
 	// Watchdog can renew a progressing lease. All other answers escalate.
 	Watchdog func(context.Context, LeaseSnapshot) string
 	// LeaseExpiring receives metadata only, once on entry to a grace period.
-	LeaseExpiring func(LeaseSnapshot)
+	// Check current at publication, after waiting for other writers.
+	LeaseExpiring func(snapshot LeaseSnapshot, current func() bool)
 	// LockIdleOwner returns a release function only when it can exclude new
 	// runs until reclamation commits. A missing callback or nil result defers it.
 	LockIdleOwner func(context.Context, string) func()
@@ -130,7 +131,7 @@ type Manager struct {
 	swept    func(context.Context, time.Time) error
 
 	watchdog      func(context.Context, LeaseSnapshot) string
-	leaseExpiring func(LeaseSnapshot)
+	leaseExpiring func(LeaseSnapshot, func() bool)
 	lockIdleOwner func(context.Context, string) func()
 	leaseGrace    time.Duration
 	pending       map[string]*agentAdmission
@@ -456,7 +457,7 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 	if maxBytes <= 0 {
 		maxBytes = 64 << 10
 	}
-	out := Output{JobID: id, State: job.State}
+	out := Output{Job: job}
 	m.mu.Lock()
 	active := m.active[id]
 	m.mu.Unlock()
@@ -472,7 +473,7 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 		if err != nil {
 			return Output{}, err
 		}
-		out.State = job.State
+		out.Job = job
 	}
 	dir := m.jobDir(id)
 	out.Stdout, err = readStream(dir, "stdout", maxBytes, job.StdoutBytes, job.OutputTruncated)

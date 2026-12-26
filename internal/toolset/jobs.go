@@ -65,8 +65,10 @@ type JobStream struct {
 	Omitted int64 `json:"omitted"`
 }
 
-// JobOutput is a job's stdout and stderr as they stand: a running job's partial output is readable.
+// JobOutput carries the job snapshot that was read with the streams. A
+// terminal snapshot also identifies the disposition acknowledged by Output.
 type JobOutput struct {
+	Job    JobInfo
 	Stdout JobStream
 	Stderr JobStream
 }
@@ -177,12 +179,14 @@ func leaseFields(out map[string]any, lease jobs.LeaseSnapshot) {
 	out["interactivePrompt"] = lease.Interactive
 }
 
-func (s *Set) addLease(out map[string]any, id string) {
+func (s *Set) addLease(out map[string]any, id string) (escalated bool) {
 	if s.leases != nil {
 		if lease, ok := s.leases.Lease(id); ok {
 			leaseFields(out, lease)
+			return lease.Escalated
 		}
 	}
+	return false
 }
 
 func (s *Set) jobExtend(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -228,17 +232,31 @@ func (s *Set) jobStatus(ctx context.Context, args map[string]any, _ func(protoco
 	if id == "" {
 		return protocol.ToolResult{}, errors.New("job_id is required")
 	}
-	job, err := s.jobs.Get(ctx, id)
+	out, err := s.jobs.Output(ctx, id)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	content, err := s.jobContent(ctx, job)
-	if err != nil {
-		return protocol.ToolResult{}, err
+	job := out.Job
+	content := map[string]any{
+		"jobId":      job.ID,
+		"state":      job.State,
+		"command":    job.Command,
+		"durationMs": job.Duration(time.Now().UTC()).Milliseconds(),
+		"stdout":     jobStream(out.Stdout),
+		"stderr":     jobStream(out.Stderr),
+	}
+	if job.State == "running" {
+		s.addLease(content, job.ID)
+	}
+	if job.ExitCode != nil {
+		content["exitCode"] = *job.ExitCode
+	}
+	if job.Error != "" {
+		content["error"] = job.Error
 	}
 	return protocol.ToolResult{
 		OK:               true,
-		Content:          content,
+		Content:          jobReceipt(ctx, content),
 		MutatesWorkspace: job.Terminal(),
 	}, nil
 }
@@ -296,30 +314,56 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 			ids = append(ids, job.ID)
 		}
 	}
-	finished, ok, err := s.jobs.Wait(ctx, ids, timeout)
-	if err != nil {
-		return protocol.ToolResult{}, err
-	}
+	until := time.Now().Add(timeout)
 	states := make([]map[string]any, 0, len(ids))
-	terminal, verified := false, false
-	for _, id := range ids {
-		job, err := s.jobs.Get(ctx, id)
+	var finished JobInfo
+	var ok, terminal bool
+	for {
+		if err := ctx.Err(); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		winner, done, err := s.jobs.Wait(ctx, ids, timeout)
 		if err != nil {
 			return protocol.ToolResult{}, err
 		}
-		entry := map[string]any{"jobId": job.ID, "state": job.State}
-		if job.State == "running" {
-			s.addLease(entry, job.ID)
-		}
-		if job.ExitCode != nil {
-			entry["exitCode"] = *job.ExitCode
-		}
-		states = append(states, entry)
-		if job.Terminal() {
-			terminal = true
-			if id == finished.ID && job.ID == id && job.State == finished.State {
-				verified = true
+		states = states[:0]
+		terminal = false
+		var selected JobInfo
+		var escalated bool
+		for _, id := range ids {
+			job, err := s.jobs.Get(ctx, id)
+			if err != nil {
+				return protocol.ToolResult{}, err
 			}
+			entry := map[string]any{"jobId": job.ID, "state": job.State}
+			inGrace := job.State == session.JobRunning && s.addLease(entry, job.ID)
+			if job.ExitCode != nil {
+				entry["exitCode"] = *job.ExitCode
+			}
+			states = append(states, entry)
+			terminal = terminal || job.Terminal()
+			if id == winner.ID && job.ID == id {
+				selected, escalated = job, inGrace
+			}
+		}
+		if done && (!selected.Terminal() || selected.State != winner.State) {
+			return protocol.ToolResult{}, errors.New("job_wait could not verify the finished job")
+		}
+		if winner.ID == "" {
+			break
+		}
+		if selected.ID == "" || !done && winner.State != session.JobRunning {
+			return protocol.ToolResult{}, errors.New("job_wait could not verify the selected job")
+		}
+		// A selected lease may finish or be extended before the scoped read.
+		// Only the former can consume output; renewal keeps the original deadline.
+		if selected.Terminal() || escalated {
+			finished, ok = selected, selected.Terminal()
+			break
+		}
+		timeout = time.Until(until)
+		if timeout <= 0 {
+			break
 		}
 	}
 	sort.SliceStable(states, func(i, j int) bool { return fmt.Sprint(states[i]["jobId"]) < fmt.Sprint(states[j]["jobId"]) })
@@ -331,11 +375,6 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 		content["leaseDecisionJobId"] = finished.ID
 	}
 	if ok {
-		// Output records disposition. Only consume a named winner whose terminal
-		// state the session-scoped read above confirmed, never every terminal job.
-		if !verified {
-			return protocol.ToolResult{}, errors.New("job_wait could not verify the finished job")
-		}
 		content["finished"] = finished.ID
 		content["state"] = finished.State
 		if finished.ExitCode != nil {
@@ -357,7 +396,8 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 				defer cancel()
 			}
 			var out JobOutput
-			if err = pull.Err(); err == nil {
+			err := pull.Err()
+			if err == nil {
 				out, err = s.jobs.Output(pull, finished.ID)
 			}
 			switch {
@@ -425,32 +465,6 @@ func (s *Set) jobList(ctx context.Context, _ map[string]any, _ func(protocol.Too
 	}
 	content, _ := json.Marshal(map[string]any{"jobs": out, "count": len(out)})
 	return protocol.ToolResult{OK: true, Content: string(content)}, nil
-}
-
-// jobContent is one job as JSON: the record plus the bounded head and tail of its output.
-func (s *Set) jobContent(ctx context.Context, job JobInfo) (string, error) {
-	out, err := s.jobs.Output(ctx, job.ID)
-	if err != nil {
-		return "", err
-	}
-	content := map[string]any{
-		"jobId":      job.ID,
-		"state":      job.State,
-		"command":    job.Command,
-		"durationMs": job.Duration(time.Now().UTC()).Milliseconds(),
-		"stdout":     jobStream(out.Stdout),
-		"stderr":     jobStream(out.Stderr),
-	}
-	if job.State == "running" {
-		s.addLease(content, job.ID)
-	}
-	if job.ExitCode != nil {
-		content["exitCode"] = *job.ExitCode
-	}
-	if job.Error != "" {
-		content["error"] = job.Error
-	}
-	return jobReceipt(ctx, content), nil
 }
 
 func jobStream(stream JobStream) map[string]any {

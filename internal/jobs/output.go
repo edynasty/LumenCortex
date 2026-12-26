@@ -27,10 +27,9 @@ type Stream struct {
 // Output is a job's stdout and stderr as they are now: a running job's partial output is readable
 // before it ends.
 type Output struct {
-	JobID  string `json:"jobId"`
-	State  string `json:"state"`
-	Stdout Stream `json:"stdout"`
-	Stderr Stream `json:"stderr"`
+	Job    `json:"-"` // the exact snapshot used to read and acknowledge these streams
+	Stdout Stream     `json:"stdout"`
+	Stderr Stream     `json:"stderr"`
 }
 
 // jobOutput writes one job's stdout and stderr to <dir>/stdout.head, stdout.tail, stderr.head and

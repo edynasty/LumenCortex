@@ -206,15 +206,13 @@ func (m *Manager) graceLocked(rj *runningJob) {
 	if m.leaseExpiring == nil {
 		return
 	}
-	generation := l.generation
+	meta, generation := l.meta, l.generation
 	m.wg.Go(func() {
-		m.mu.Lock()
-		current := m.leasedLocked(rj) && l.generation == generation
-		meta := l.meta
-		m.mu.Unlock()
-		if current {
-			m.leaseExpiring(meta)
-		}
+		m.leaseExpiring(meta, func() bool {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.leasedLocked(rj) && l.generation == generation
+		})
 	})
 }
 

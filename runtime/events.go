@@ -475,6 +475,12 @@ func (b *eventBus) subscribeSessionInternal(buffer int, sessionID, filter string
 func (b *eventBus) publish(eventType, sessionID string, payload any) Event {
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
+	return b.publishLocked(eventType, sessionID, payload)
+}
+
+// publishLocked requires writeMu, including when a live hint first needs to
+// validate its generation in the serialized publication order.
+func (b *eventBus) publishLocked(eventType, sessionID string, payload any) Event {
 	b.mu.Lock()
 	closed := b.closed
 	b.mu.Unlock()

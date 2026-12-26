@@ -31,7 +31,10 @@ func (j receiptJobs) Wait(context.Context, []string, time.Duration) (JobInfo, bo
 	return j.winner, true, nil
 }
 
-func (j receiptJobs) Output(context.Context, string) (JobOutput, error) { return j.output, nil }
+func (j receiptJobs) Output(ctx context.Context, id string) (JobOutput, error) {
+	j.output.Job, _ = j.Get(ctx, id)
+	return j.output, nil
+}
 
 func TestStepBudgetJobReceipts(t *testing.T) {
 	text := strings.Repeat("<&好\U00020000\"\\\n", 500)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -60,6 +61,7 @@ func (j testJobs) Output(ctx context.Context, id string) (JobOutput, error) {
 		return JobOutput{}, err
 	}
 	return JobOutput{
+		Job:    jobInfo(out.Job),
 		Stdout: JobStream{Head: out.Stdout.Head, Tail: out.Stdout.Tail, Total: out.Stdout.Total, Truncated: out.Stdout.Truncated, Omitted: out.Stdout.Omitted},
 		Stderr: JobStream{Head: out.Stderr.Head, Tail: out.Stderr.Tail, Total: out.Stderr.Total, Truncated: out.Stderr.Truncated, Omitted: out.Stderr.Omitted},
 	}, nil
@@ -335,6 +337,63 @@ func TestJobWaitConsumesOnlyAuthorizedWinner(t *testing.T) {
 	}
 }
 
+// Wait selects the job while in grace. The scoped read sees either a
+// terminal result or an extension that happened after the selection.
+type leaseTransitionJobs struct {
+	*waitOutputProbe
+	jobLeases
+	waits []time.Duration
+}
+
+func (j *leaseTransitionJobs) Wait(_ context.Context, ids []string, timeout time.Duration) (JobInfo, bool, error) {
+	j.waits = append(j.waits, timeout)
+	if len(j.waits) == 1 {
+		time.Sleep(250 * time.Millisecond)
+		return JobInfo{ID: ids[0], State: session.JobRunning}, false, nil
+	}
+	return JobInfo{}, false, nil
+}
+
+func (j *leaseTransitionJobs) Lease(id string) (jobs.LeaseSnapshot, bool) {
+	return jobs.LeaseSnapshot{JobID: id, ExpiresAt: time.Now().Add(time.Minute)}, true
+}
+
+func TestJobWaitRevalidatesLeaseWinner(t *testing.T) {
+	for _, state := range []string{session.JobFailed, session.JobRunning} {
+		t.Run(state, func(t *testing.T) {
+			job := JobInfo{ID: "selected", State: state}
+			code := 9
+			if job.Terminal() {
+				job.ExitCode, job.Error = &code, "exit status 9"
+			}
+			queue := receiptJobs{winner: job, output: JobOutput{Stderr: JobStream{Head: "diagnostic", Total: 10}}}
+			controller := &leaseTransitionJobs{waitOutputProbe: &waitOutputProbe{JobController: queue}}
+			set, err := New(Options{Workspace: t.TempDir(), Policy: PolicyFull, Jobs: controller})
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				args := map[string]any{"job_ids": []any{job.ID}, "timeout_sec": 1}
+				res, err := set.Execute(WithJobOutput(t.Context()), "job_wait", args, nil)
+				if err != nil || !res.OK {
+					t.Fatalf("wait: %+v %v", res, err)
+				}
+				got := decode(t, res)
+				entry := got["jobs"].([]any)[0].(map[string]any)
+				if got["leaseDecisionJobId"] != nil || entry["state"] != state || entry["jobId"] != job.ID {
+					t.Fatalf("stale decision: %s", res.Content)
+				}
+				if job.Terminal() {
+					if !res.MutatesWorkspace || len(controller.waits) != 1 || len(controller.reads) != 1 || controller.reads[0] != job.ID || got["finished"] != job.ID || got["state"] != state || got["exitCode"] != float64(code) || got["error"] != job.Error || got["timedOut"] != false || got["stderr"].(map[string]any)["head"] != "diagnostic" {
+						t.Fatalf("lost completion: %s", res.Content)
+					}
+				} else if res.MutatesWorkspace || len(controller.waits) != 2 || controller.waits[1] != 750*time.Millisecond || len(controller.reads) != 0 || got["timedOut"] != true || got["finished"] != nil || entry["leaseEscalated"] != false {
+					t.Fatalf("renewed lease: waits=%v reads=%v receipt=%s", controller.waits, controller.reads, res.Content)
+				}
+			})
+		})
+	}
+}
 func TestJobWaitReturnsTheFinishedJob(t *testing.T) {
 	workspace := t.TempDir()
 	set, _ := jobSet(t, workspace, func(manager *jobs.Manager) JobController {

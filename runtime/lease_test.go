@@ -173,6 +173,121 @@ func TestLeaseAssessmentPreservesAuxiliaryCostAcrossTurns(t *testing.T) {
 	}
 }
 
+// The binding's ownership check and Manager.Output initially see a running
+// row. Only the retained-output refresh sees the real terminal record.
+type retiringJobStore struct {
+	jobs.Store
+	reads int
+}
+
+func (s *retiringJobStore) GetJob(ctx context.Context, id string) (session.Job, error) {
+	row, err := s.Store.GetJob(ctx, id)
+	s.reads++
+	if s.reads <= 2 {
+		row.State, row.ExitCode, row.Error, row.FinishedAt = session.JobRunning, nil, "", time.Time{}
+		row.StdoutBytes, row.StderrBytes = 0, 0
+	}
+	return row, err
+}
+
+func TestJobStatusRetirementMatchesDisposition(t *testing.T) {
+	skipWithoutSh(t)
+	e := openTestEngine(t)
+	ctx := t.Context()
+	for _, name := range []string{"job_status", "job_output"} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestSession(t, e, name)
+			job, err := e.SubmitJob(ctx, JobRequest{SessionID: h.ID, Command: "printf result; printf diagnostic >&2; exit 7"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := waitJobState(t, e, job.ID, session.JobFailed, 5*time.Second)
+			reader, err := jobs.New(jobs.Options{Store: &retiringJobStore{Store: e.store}, StateDir: e.repoDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			binding := runJobs{engine: e, manager: reader, sessionID: h.ID}
+			tools, err := toolset.New(toolset.Options{Workspace: e.workspace, Policy: toolset.PolicyFull, Jobs: binding})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := tools.Execute(ctx, name, map[string]any{"job_id": job.ID}, nil)
+			var receipt struct {
+				JobID, State, Error string
+				ExitCode            int
+				Stdout, Stderr      toolset.JobStream
+			}
+			if err != nil || !res.OK || !res.MutatesWorkspace || json.Unmarshal([]byte(res.Content), &receipt) != nil || receipt.JobID != job.ID || receipt.State != session.JobFailed || receipt.ExitCode != 7 || receipt.Error == "" || receipt.Error != done.Error || receipt.Stdout.Head != "result" || receipt.Stderr.Head != "diagnostic" {
+				t.Fatalf("inconsistent terminal output: %+v %v", res, err)
+			}
+			state, err := e.TaskState(ctx, h.ID)
+			if err != nil || len(state.Notifications) != 1 || state.Notifications[0].SourceID != job.ID || state.Notifications[0].Disposition != "read" {
+				t.Fatalf("receipt did not acknowledge the same job: %+v %v", state.Notifications, err)
+			}
+		})
+	}
+}
+
+func TestLeasePublicationDropsExtensionWhileWriterBlocked(t *testing.T) {
+	skipWithoutSh(t)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "delayed lease hint")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	entered, returned := make(chan struct{}), make(chan struct{})
+	m, err := jobs.New(jobs.Options{
+		Store: e.store, StateDir: t.TempDir(),
+		Limits: func() config.Execution { return (&config.Execution{LeaseSeconds: 1}).Limits() },
+		LeaseExpiring: func(s jobs.LeaseSnapshot, current func() bool) {
+			close(entered)
+			e.publishLeaseExpiring(s, current)
+			close(returned)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	events, unsubscribe := e.Events(8)
+	defer unsubscribe()
+	func() {
+		e.events.writeMu.Lock()
+		defer e.events.writeMu.Unlock()
+		// A deadline on the submission itself would replace the renewable lease.
+		job, err := m.Submit(t.Context(), jobs.Spec{SessionID: h.ID, RunID: "owner", Workspace: e.workspace, Command: "exec sleep 30", Source: session.JobSourceAgent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("lease did not enter publication")
+		}
+		if s, err := m.Extend(ctx, h.ID, job.ID, time.Minute); err != nil || s.Escalated {
+			t.Fatalf("extension blocked by publication: %+v, %v", s, err)
+		}
+	}()
+	select {
+	case <-returned:
+	case <-ctx.Done():
+		t.Fatal("lease publication did not finish")
+	}
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == "job.lease_expiring" {
+				t.Fatalf("published stale hint: %s", ev.Data)
+			}
+		default:
+			return
+		}
+	}
+}
+
 func TestLeaseEscalationWakesJobWaitAndPublishesLiveMetadata(t *testing.T) {
 	skipWithoutSh(t)
 	useGlobalConfig(t, `{"execution":{"leaseSeconds":1,"watchdog":{"enabled":false}}}`)

@@ -113,16 +113,24 @@ func (e *Engine) openJobs() (*jobs.Manager, error) {
 		Swept:         e.sweepOutputs,
 		Watchdog:      e.judgeLease,
 		LockIdleOwner: e.lockIdleLeaseOwner,
-		LeaseExpiring: func(s jobs.LeaseSnapshot) {
-			e.events.publish("job.lease_expiring", s.SessionID, map[string]any{
-				"jobId": s.JobID, "sessionId": s.SessionID, "runId": s.RunID, "decisionBy": s.ExpiresAt.Unix(),
-			})
-		},
+		LeaseExpiring: e.publishLeaseExpiring,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return manager, nil
+}
+
+func (e *Engine) publishLeaseExpiring(s jobs.LeaseSnapshot, current func() bool) {
+	// A previous event may have blocked on storage while the lease changed.
+	// The manager lock is held only inside current, never across event I/O.
+	e.events.writeMu.Lock()
+	defer e.events.writeMu.Unlock()
+	if current() {
+		e.events.publishLocked("job.lease_expiring", s.SessionID, map[string]any{
+			"jobId": s.JobID, "sessionId": s.SessionID, "runId": s.RunID, "decisionBy": s.ExpiresAt.Unix(),
+		})
+	}
 }
 
 // jobStateChanged publishes one committed job transition on the event bus and records it in the
@@ -183,19 +191,13 @@ func (e *Engine) JobOutput(ctx context.Context, id string) (JobOutput, error) {
 	if err != nil {
 		return JobOutput{}, err
 	}
-	if session.JobTerminal(out.State) {
-		job, err := e.jobs.Get(ctx, id)
-		if err != nil {
+	if session.JobTerminal(out.State) && out.SessionID != "" {
+		if err := e.store.ReadJobDisposition(ctx, out.SessionID, id, out.State); err != nil {
 			return JobOutput{}, err
-		}
-		if job.SessionID != "" {
-			if err := e.store.ReadJobDisposition(ctx, job.SessionID, id, out.State); err != nil {
-				return JobOutput{}, err
-			}
 		}
 	}
 	return JobOutput{
-		JobID:  out.JobID,
+		JobID:  out.ID,
 		State:  out.State,
 		Stdout: JobStream{Head: out.Stdout.Head, Tail: out.Stdout.Tail, Total: out.Stdout.Total, Truncated: out.Stdout.Truncated, Omitted: out.Stdout.Omitted},
 		Stderr: JobStream{Head: out.Stderr.Head, Tail: out.Stderr.Tail, Total: out.Stderr.Total, Truncated: out.Stderr.Truncated, Omitted: out.Stderr.Omitted},
@@ -395,6 +397,7 @@ func (r runJobs) Output(ctx context.Context, id string) (toolset.JobOutput, erro
 		return toolset.JobOutput{}, err
 	}
 	return toolset.JobOutput{
+		Job:    runJobInfo(out.Job),
 		Stdout: toolset.JobStream{Head: out.Stdout.Head, Tail: out.Stdout.Tail, Total: out.Stdout.Total, Truncated: out.Stdout.Truncated, Omitted: out.Stdout.Omitted},
 		Stderr: toolset.JobStream{Head: out.Stderr.Head, Tail: out.Stderr.Tail, Total: out.Stderr.Total, Truncated: out.Stderr.Truncated, Omitted: out.Stderr.Omitted},
 	}, nil
