@@ -140,6 +140,8 @@ type Config struct {
 	BlockedByTrust bool   `json:"blockedByTrust,omitempty"`
 	// clientOwned is set only by WithClientServers, never by a configuration document.
 	clientOwned bool
+	// invalid marks a disabled startup record, not a user-editable server.
+	invalid bool
 }
 
 // SessionBinding ties a server's sessions to the LumenCortex session that drove them. It exists for

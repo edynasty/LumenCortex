@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -141,6 +142,37 @@ func waitState(t *testing.T, manager *Manager, language, want string, timeout ti
 	}
 	t.Fatalf("%s never reached %q; last %+v", language, want, last)
 	return last
+}
+
+func TestManagerExcludesProviderEnvAndRetiresChangedBindings(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, dir, config.FileName, `{"providers":{"p":{"settings":{"apiKey":"{env:FAKE_LSP_START_LOG}"}}}}`)
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "unexpected.log")
+	t.Setenv("FAKE_LSP_START_LOG", log)
+	opts := Options{Workspace: t.TempDir(), Servers: []LanguageServer{goServer()}, Execution: cfg.Effective().Execution}
+	writeWorkspaceFile(t, opts.Workspace, "main.go", "package main\n")
+	m := newTestManager(t, opts)
+	if _, err := m.Hover(t.Context(), "main.go", 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("language server inherited a provider credential")
+	}
+	if !m.MatchesLaunch(opts) {
+		t.Fatal("same launch environment unexpectedly invalidated")
+	}
+	opts.Execution = config.Execution{}
+	if m.MatchesLaunch(opts) {
+		t.Fatal("process reused across a provider environment change")
+	}
 }
 
 func TestManagerStartsOnFirstRequestAndReusesTheServer(t *testing.T) {

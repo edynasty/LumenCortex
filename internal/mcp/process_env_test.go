@@ -3,19 +3,70 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
 )
 
-func TestStdioServerEnvironmentPrecedenceByPlatform(t *testing.T) {
-	base := map[string]string{"TOOL_MODE": "global", "KEEP": "1"}
-	override := map[string]string{"Tool_Mode": "local"}
-	windows := serverDefaults(base, override, true)
-	unix := serverDefaults(base, override, false)
-	if len(windows) != 1 || windows["KEEP"] != "1" || unix["TOOL_MODE"] != "global" || len(base) != 2 {
-		t.Fatalf("windows=%v unix=%v base=%v", windows, unix, base)
+func TestStdioProviderEnvRequiresExplicitForwarding(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(`{"providers":{
+		"p":{"settings":{"apiKey":"{env:LCX_MCP_TEST_HOST_ONLY}"}},
+		"q":{"settings":{"apiKey":"{env:TERM}"}}
+	}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LCX_MCP_TEST_HOST_ONLY", "provider-marker")
+	settings := cfg.Effective().Execution
+	var sensitive credentials
+	server := Config{Env: map[string]string{"ALIAS": "{env:LCX_MCP_TEST_HOST_ONLY}"}}
+	env, err := resolvedEnv(server, &sensitive, settings)
+	if err != nil || slices.Contains(env, "LCX_MCP_TEST_HOST_ONLY=provider-marker") || !slices.Contains(env, "ALIAS=provider-marker") || !sensitive.contains("provider-marker") {
+		t.Fatal("stdio server inherited a provider key or lost its explicit reference")
+	}
+	server.Env = map[string]string{"LCX_MCP_TEST_HOST_ONLY": "{env:LCX_MCP_TEST_HOST_ONLY}"}
+	env, err = resolvedEnv(server, &sensitive, settings)
+	if err != nil || !slices.Contains(env, "LCX_MCP_TEST_HOST_ONLY=provider-marker") {
+		t.Fatal("explicit same-name forwarding was filtered as inheritance")
+	}
+	t.Setenv("TERM", "provider-marker")
+	workspace := t.TempDir()
+	client := helperConfig("probe", "environment probe")
+	client.Args = []string{"-test.run=^TestClientAllowlistHelper$"}
+	client.Env = map[string]string{"LCX_MCP_HELPER": "1"}
+	ctx, registry, err := WithClientServers(t.Context(), workspace, "session", []Config{client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetExecution(func() config.Execution { return settings })
+	result, err := registry.CallTool(ctx, workspace, client.ID, "host_environment", nil)
+	if err != nil || len(result.Content) != 1 || result.Content[0].Text != "value=" {
+		t.Fatalf("client-owned stdio environment isolation failed: %v", err)
+	}
+}
+
+func TestClientAllowlistHelper(t *testing.T) {
+	if os.Getenv("LCX_MCP_HELPER") != "1" {
+		return
+	}
+	// The existing host_environment tool reports the value of this variable.
+	if term, ok := os.LookupEnv("TERM"); ok {
+		t.Setenv("LCX_MCP_TEST_HOST_ONLY", term)
+	}
+	TestHelperMCPServer(t)
 }
 
 func TestStdioExecutionEnvironmentDiscoveryAndLaunch(t *testing.T) {

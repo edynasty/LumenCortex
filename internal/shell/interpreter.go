@@ -57,8 +57,8 @@ func Bash() Interpreter {
 }
 
 // Command prepares both foreground and queued shells. Login profiles (notably
-// macOS path_helper) can reorder or replace PATH, so restore the vetted PATH
-// after login. Never interpolate environment values into the shell program.
+// macOS path_helper) can reorder or replace PATH. Apply only the configured
+// prefix after login, without exposing it to path_helper's shell parser.
 func (i Interpreter) Command(dir, script string, execution config.Execution) (*exec.Cmd, error) {
 	if i.IsZero() {
 		i = System()
@@ -73,18 +73,15 @@ func (i Interpreter) Command(dir, script string, execution config.Execution) (*e
 	// The managed process installs Cmd.Cancel for whole-group termination.
 	cmd := exec.CommandContext(context.Background(), i.Path, i.Args...)
 	cmd.Dir = dir
-	cmd.Env = execution.ChildEnv(cmd.Environ())
+	var prefix string
 	if len(execution.PathPrepend) > 0 && runtime.GOOS != "windows" && len(i.Args) == 1 && i.Args[0] == "-lc" {
-		for index, entry := range cmd.Env {
-			if path, ok := strings.CutPrefix(entry, "PATH="); ok {
-				// macOS login profiles eval path_helper's shell source. Do not
-				// expose user-supplied PATH bytes to that second parser.
-				cmd.Env[index] = "__LCX_PROCESS_PATH=" + path
-				cmd.Env = append(cmd.Env, "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
-				script = `export PATH="$__LCX_PROCESS_PATH"; unset __LCX_PROCESS_PATH; ` + script
-				break
-			}
-		}
+		prefix = execution.PathPrefix()
+		execution.PathPrepend = nil
+	}
+	cmd.Env = execution.ChildEnv(cmd.Environ())
+	if prefix != "" {
+		cmd.Env = append(cmd.Env, "__LCX_PROCESS_PATH="+prefix)
+		script = `export PATH="${__LCX_PROCESS_PATH}${PATH:+:$PATH}"; unset __LCX_PROCESS_PATH; ` + script
 	}
 	cmd.Args = append(cmd.Args, script)
 	return cmd, nil

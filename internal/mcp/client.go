@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,10 +107,7 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 	}
 	cfg.Workspace = workspace
 
-	execution := opts.execution
-	if cfg.clientOwned {
-		execution = config.Execution{}
-	}
+	execution := cfg.stdioExecution(opts.execution)
 	path, err := execution.LookPath(cfg.Command)
 	if err != nil {
 		return nil, fmt.Errorf("mcp server %s: command %q is not available: %w", cfg.ID, cfg.Command, err)
@@ -662,13 +657,22 @@ func (c *Client) failAllPending(err error) {
 	}
 }
 
-// Trusted files inherit the runtime environment and resolve references at spawn.
+// Client approval is not a grant of the host's configured directories or
+// variables. Keep credential exclusions even for the minimal allowlist.
+func (cfg Config) stdioExecution(execution config.Execution) config.Execution {
+	if cfg.clientOwned {
+		execution.PathPrepend, execution.Env = nil, nil
+	}
+	return execution
+}
+
+// Trusted files inherit non-provider variables and resolve explicit references at spawn.
 // Client-supplied processes get only a minimal launch environment plus their
 // approved literals, not the host's provider keys or other arbitrary variables.
 func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution) ([]string, error) {
 	var out []string
 	if cfg.clientOwned {
-		out = make([]string, 0, len(cfg.Env)+8)
+		out = make([]string, 0, 13)
 		for _, name := range []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP", "PATHEXT"} {
 			if value, ok := os.LookupEnv(name); ok {
 				out = append(out, name+"="+value)
@@ -677,6 +681,10 @@ func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution)
 	} else {
 		out = os.Environ()
 	}
+	if len(cfg.Env) == 0 {
+		return execution.ChildEnv(out), nil
+	}
+	local := make(map[string]string, len(cfg.Env))
 	names := make([]string, 0, len(cfg.Env))
 	for name := range cfg.Env {
 		names = append(names, name)
@@ -705,32 +713,9 @@ func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution)
 				sensitive.addHeader(value)
 			}
 		}
-		out = append(out, name+"="+value)
+		local[name] = value
 	}
-	// Keep the server's own settings (including resolved credentials) more
-	// specific than global defaults. Sanitize its final PATH as well.
-	if len(cfg.Env) > 0 && len(execution.Env) > 0 {
-		execution.Env = serverDefaults(execution.Env, cfg.Env, runtime.GOOS == "windows")
-	}
-	return execution.ChildEnv(out), nil
-}
-
-// Use the same key identity as Execution.ChildEnv without modifying the
-// shared defaults or duplicating resolved credentials in the override map.
-func serverDefaults(defaults, server map[string]string, fold bool) map[string]string {
-	out := maps.Clone(defaults)
-	for name := range server {
-		if !fold {
-			delete(out, name)
-			continue
-		}
-		for key := range out {
-			if strings.EqualFold(key, name) {
-				delete(out, key)
-			}
-		}
-	}
-	return out
+	return execution.ChildEnvWithOverrides(out, local), nil
 }
 
 func (c *Client) setLastError(value string) {

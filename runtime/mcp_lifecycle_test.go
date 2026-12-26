@@ -710,6 +710,53 @@ func TestSetCapabilityEnabledKeepsBoundSessionTools(t *testing.T) {
 	}
 }
 
+func TestMCPLegacyGlobalRecordIsolation(t *testing.T) {
+	for _, ext := range []string{"json", "yaml"} {
+		t.Run(ext, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			helperEnv(t, "")
+			useGlobalMCP(t, map[string]any{
+				"credential": map[string]any{"command": "helper", "env": map[string]string{"API_KEY": "private-marker"}},
+				"endpoint":   map[string]any{"type": "http", "url": "https://example.invalid/?token=private-marker"},
+				"future":     map[string]any{"command": "helper", "futureConstraint": "private-marker"},
+				"malformed":  map[string]any{"command": "helper", "headers": []string{"private-marker"}},
+				"other":      mcpTestServerConfig(t, "other", map[string]any{"env": map[string]string{"BYPASS_PROXY": "1", "MAX_TOKENS": "4096"}}),
+			})
+			dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lumencortex")
+			path := filepath.Join(dir, "mcp."+ext)
+			if ext == "yaml" {
+				if err := os.Rename(filepath.Join(dir, "mcp.json"), path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine := openEngineWithGlobalConfig(t, t.TempDir())
+			states, err := engine.MCPServerStates(t.Context(), "")
+			if err != nil || len(states) != 5 || strings.Contains(mustJSON(states), "private-marker") || strings.Contains(mustJSON(engine.MCPConfigs()), "private-marker") {
+				t.Fatal("invalid servers disappeared or exposed their unsafe configuration")
+			}
+			for _, state := range states {
+				if state.ID == "other" {
+					continue
+				}
+				if state.Enabled || state.Running || state.Tools != 0 || !strings.Contains(state.LastError, "invalid") {
+					t.Fatalf("invalid server %q is not safely disabled and reported", state.ID)
+				}
+				if _, err := engine.mcpRegistry.Start(t.Context(), state.ID, engine.workspace); err == nil || strings.Contains(err.Error(), "private-marker") {
+					t.Fatal("quarantined server started or exposed credentials")
+				}
+			}
+			const ordinary = "result 1 of 4096"
+			result, err := engine.mcpRegistry.CallTool(t.Context(), engine.workspace, "other", "echo", map[string]any{"text": ordinary})
+			if err != nil || len(result.Content) != 1 || result.Content[0].Text != ordinary {
+				t.Fatalf("valid sibling or ordinary output withheld: %v", err)
+			}
+			if _, _, err := mcp.ReadConfigDocument(path); err == nil || strings.Contains(err.Error(), "private-marker") {
+				t.Fatal("startup isolation weakened strict document validation")
+			}
+		})
+	}
+}
+
 // ADR-0021 D5: a binding outside the include list that is already on disk (written before the rule, or
 // by hand) does not stop the file from loading: the other servers stay usable, and that entry refuses
 // to start with an error naming the tool, reported in its state before and after the attempt.

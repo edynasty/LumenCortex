@@ -23,16 +23,12 @@ type diskServer struct {
 	Type string  `json:"type"`
 }
 
-type diskConfig struct {
-	Servers map[string]diskServer `json:"servers"`
-}
-
 // encoding/json alone folds field names, accepts null scalars and silently
 // overwrites duplicate keys. Check the exact file shape before decoding into
 // Go values. Recursion is bounded by the schema, not by the input document.
 var diskFields = func() map[reflect.Type]map[string]reflect.Type {
 	out := make(map[reflect.Type]map[string]reflect.Type)
-	for _, typ := range []reflect.Type{reflect.TypeFor[diskConfig](), reflect.TypeFor[diskServer](), reflect.TypeFor[SessionBinding](), reflect.TypeFor[ToolConfig]()} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[diskServer](), reflect.TypeFor[SessionBinding](), reflect.TypeFor[ToolConfig]()} {
 		fields := make(map[string]reflect.Type)
 		for _, field := range reflect.VisibleFields(typ) {
 			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
@@ -105,6 +101,12 @@ func validDiskValue(dec *json.Decoder, typ reflect.Type) bool {
 // ParseConfigDocument validates an already bounded/pinned file image without
 // re-opening its path or resolving any credentials. Path selects the syntax.
 func ParseConfigDocument(path string, raw []byte) (map[string]Config, error) {
+	return parseConfigDocument(path, raw, false)
+}
+
+// Only startup may quarantine a bad record. Keep the envelope and server
+// identities strict in both modes: an ambiguous layer has no safe precedence.
+func parseConfigDocument(path string, raw []byte, isolate bool) (map[string]Config, error) {
 	if len(raw) > MaxConfigBytes {
 		return nil, errors.New("mcp configuration exceeds runtime limit")
 	}
@@ -112,16 +114,92 @@ func ParseConfigDocument(path string, raw []byte) (map[string]Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var file diskConfig
 	dec := json.NewDecoder(bytes.NewReader(data))
+	consume := func(want any) bool {
+		token, err := dec.Token()
+		return err == nil && token == want
+	}
+	invalid := errors.New("invalid MCP configuration: expected one document with unique server IDs")
+	if !utf8.Valid(data) || !consume(json.Delim('{')) {
+		return nil, invalid
+	}
+	configs := make(map[string]Config)
+	if dec.More() {
+		if !consume("servers") || !consume(json.Delim('{')) {
+			return nil, invalid
+		}
+		var record json.RawMessage
+		for dec.More() {
+			key, err := dec.Token()
+			id, ok := key.(string)
+			if err != nil || !ok || !serverIDPattern.MatchString(id) {
+				return nil, invalid
+			}
+			if len(configs) >= MaxServers {
+				return nil, errors.New("mcp configuration contains too many servers")
+			}
+			if _, duplicate := configs[id]; duplicate || dec.Decode(&record) != nil {
+				return nil, invalid
+			}
+			cfg, err := parseDiskServer(id, record)
+			if err != nil {
+				if !isolate {
+					return nil, err
+				}
+				// Retain the ID to shadow lower layers, but never keep the
+				// invalid command, credentials or untrusted diagnostic text.
+				cfg = Config{ID: id, Disabled: true, invalid: true}
+			}
+			configs[id] = cfg
+		}
+		if !consume(json.Delim('}')) {
+			return nil, invalid
+		}
+	}
+	if !consume(json.Delim('}')) {
+		return nil, invalid
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return configs, nil
+}
+
+func parseDiskServer(id string, raw json.RawMessage) (Config, error) {
+	var entry diskServer
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if !utf8.Valid(data) || !validDiskValue(dec, reflect.TypeFor[diskConfig]()) {
-		return nil, errors.New("invalid MCP configuration: unknown, duplicate or invalid field")
+	if !validDiskValue(dec, reflect.TypeFor[diskServer]()) || json.Unmarshal(raw, &entry) != nil {
+		return Config{}, fmt.Errorf("mcp server %q: unknown, duplicate or invalid field", id)
 	}
-	if _, err := dec.Token(); err != io.EOF || json.Unmarshal(data, &file) != nil {
-		return nil, errors.New("invalid MCP configuration: expected one document with typed fields")
+	if entry.ID != nil && *entry.ID != id {
+		return Config{}, errors.New("invalid or mismatched mcp server id")
 	}
-	return file.configs()
+	cfg := entry.Config
+	cfg.ID = id
+	if entry.Type != "" {
+		if entry.Type != TransportStdio && entry.Type != "http" && entry.Type != TransportSSE {
+			return Config{}, fmt.Errorf("mcp server %q: type must be stdio, http or sse", id)
+		}
+		transport := Config{Transport: Transport(entry.Type)}.transport()
+		if cfg.Transport != "" && cfg.transport() != transport {
+			return Config{}, fmt.Errorf("mcp server %q: conflicting type and transport", id)
+		}
+		cfg.Transport = transport
+	}
+	if cfg.ProtocolMode == "" {
+		cfg.ProtocolMode = ModeLegacy
+	}
+	if cfg.ProtocolMode != ModeLegacy && cfg.ProtocolMode != ModeModern {
+		return Config{}, fmt.Errorf("mcp server %q: unsupported protocol mode", id)
+	}
+	if err := validateFileCredentials(cfg); err != nil {
+		return Config{}, err
+	}
+	if err := validateConfig(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, validateTools(cfg)
 }
 
 func referenceOnly(value string, header bool) bool {
@@ -151,8 +229,8 @@ func validReferences(value string, header bool) bool {
 	}
 }
 
-// Redaction's credentialName deliberately overmatches. In a process environment
-// KEY, PWD, SESSION and similar names are also ordinary non-credential settings.
+// In a process environment KEY, PWD, SESSION and similar names are also
+// ordinary non-credential settings, so require references for a narrower set.
 var credentialEnvName = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET(_?KEY)?|PASSWORD|TOKEN|BEARER|CREDENTIALS?)$`)
 
 // File credentials must stay references. This rule does not apply to private,

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // credentials is confined to one live connection. Reject a reflected reply
@@ -17,14 +20,14 @@ type credentials struct {
 	http   bool
 }
 
+// Match complete field components, including common unseparated spellings.
+// AUTH in Author, KEY in monkey, PASS in BYPASS and TOKEN in TOKENS are not
+// credentials. Preserve camel-case names such as providerToken and apiKey.
+var credentialComponent = regexp.MustCompile(`(?i)(^|[^a-z0-9])(auth(orization)?|bearer|cookie|credentials?|((api|access|private|secret|signing|subscription)?key)(id)?|pass(wd|word)?|pwd|secret|clientsecret|session(id)?|signature|(access|auth|bearer|id|refresh)?token)($|[^a-z0-9])`)
+var credentialCamelCase = regexp.MustCompile(`[a-z0-9](Auth(orization)?|Bearer|Cookie|Credentials?|Key|Pass(wd|word)?|Pwd|Secret|Session|Signature|Token)($|[^a-z])`)
+
 func credentialName(name string) bool {
-	name = strings.ToUpper(name)
-	for _, hint := range []string{"AUTH", "BEARER", "COOKIE", "CREDENTIAL", "KEY", "PASS", "PWD", "SECRET", "SESSION", "SIGNATURE", "TOKEN"} {
-		if strings.Contains(name, hint) {
-			return true
-		}
-	}
-	return false
+	return credentialComponent.MatchString(name) || credentialCamelCase.MatchString(name)
 }
 
 // A client-provided process environment also carries ordinary switches.
@@ -65,12 +68,20 @@ func (values credentials) contains(text string) bool {
 		if values.http || len(value) >= 4 || text == value {
 			return true
 		}
-		for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
-			return strings.ContainsRune(" \t\r\n,;:=\"'()[]", r)
-		}) {
-			if word == value {
+		// A short value need not be a word itself (e.g. "a!"). Inspect
+		// the surrounding runes, not a fixed list of ASCII separators.
+		for start := 0; ; {
+			i := strings.Index(text[start:], value)
+			if i < 0 {
+				break
+			}
+			i += start
+			before, _ := utf8.DecodeLastRuneInString(text[:i])
+			after, _ := utf8.DecodeRuneInString(text[i+len(value):])
+			if !unicode.IsLetter(before) && !unicode.IsDigit(before) && !unicode.IsLetter(after) && !unicode.IsDigit(after) {
 				return true
 			}
+			start = i + 1
 		}
 	}
 	return false

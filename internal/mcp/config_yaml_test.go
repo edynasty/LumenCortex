@@ -223,6 +223,83 @@ func TestStdioStoredSecretRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMCPStoredShortSecretReflection(t *testing.T) {
+	store := isolatedMCPStore(t)
+	for _, value := range []string{"x", "ab", "a!", "123"} {
+		if err := store.Set("fixture", value); err != nil {
+			t.Fatal(err)
+		}
+		var sensitive credentials
+		cfg := Config{Env: map[string]string{"CUSTOM": "{secret:fixture}"}}
+		if _, err := resolvedEnv(cfg, &sensitive, config.Execution{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"/" + value + ".", "<" + value + ">", "—" + value + "！", "foo" + value + "bar;" + value + "?"} {
+			if sensitive.check(envelope{Result: []byte(`{"text":"` + text + `"}`)}) == nil || sensitive.check(envelope{Error: &rpcError{Message: text}}) == nil {
+				t.Fatal("punctuation hid a reflected short credential")
+			}
+		}
+	}
+}
+
+func TestMCPQuarantinedProjectStillShadowsGlobal(t *testing.T) {
+	store := isolatedMCPStore(t)
+	ws := t.TempDir()
+	global := filepath.Join(filepath.Dir(store.Path()), "mcp.json")
+	project := filepath.Join(ws, "mcp.yaml")
+	server := helperConfig("same", "global-helper")
+	server.Env = map[string]string{"LCX_MCP_HELPER": "1"}
+	writeConfigFile(t, global, server)
+	const bad = "servers:\n  same:\n    command: local-helper\n    env: {API_KEY: private-marker}\n"
+	writeMCPFixture(t, project, bad)
+	r, err := NewLayeredRegistry(ws, global, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	trust := trustedProject(r, false)
+	if status, err := r.Start(t.Context(), "same", ws); err != nil || !status.Running || status.Scope != ScopeGlobal {
+		t.Fatalf("untrusted project displaced a valid global server: %v", err)
+	}
+	trust.Store(true)
+	if states, err := r.States(ws); err != nil || len(states) != 1 || states[0].Scope != ScopeProject || states[0].Running || states[0].Tools != 0 || states[0].LastError == "" {
+		t.Fatal("quarantined project server inherited the global client or catalog")
+	}
+	if _, err := r.Start(t.Context(), "same", ws); !errors.Is(err, ErrServerDisabled) || r.permitsClient(ws, "same", AgentToolName("same", "echo")) {
+		t.Fatal("invalid override resurrected a global or client server")
+	}
+	if err := r.Upsert(Config{ID: "other", Command: "helper"}); err == nil || strings.Contains(err.Error(), "private-marker") {
+		t.Fatal("quarantined image was reused for a scope write")
+	}
+	if got, err := os.ReadFile(project); err != nil || string(got) != bad {
+		t.Fatal("invalid record was silently dropped or normalized on disk")
+	}
+	trust.Store(false)
+	if got := r.Configs(); len(got) != 1 || got[0].Scope != ScopeGlobal || got[0].Name != "global-helper" {
+		t.Fatal("an untrusted project displaced a valid global server")
+	}
+}
+
+func TestMCPStartupRefusesAmbiguousDocument(t *testing.T) {
+	isolatedMCPStore(t)
+	global := filepath.Join(t.TempDir(), "mcp.json")
+	for _, raw := range []string{
+		`{"servers":{"a":{"command":"helper"},"a":{"disabled":true}}}`,
+		`{"servers":{},"servers":{"a":{"command":"helper"}}}`,
+		`{"servers":{},"unknown":"private-marker"}`,
+		`{"servers":{}} {}`,
+		`{"servers":{"a":{"command":"helper"}`,
+	} {
+		writeMCPFixture(t, global, raw)
+		if reg, err := NewLayeredRegistry(t.TempDir(), global, ""); err == nil {
+			reg.Close()
+			t.Fatal("startup accepted ambiguous MCP layer")
+		} else if strings.Contains(err.Error(), "private-marker") {
+			t.Fatal("MCP diagnostic exposed a document value")
+		}
+	}
+}
+
 func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 	isolatedMCPStore(t)
 	for _, ext := range []string{".yaml", ".json"} {
@@ -244,6 +321,9 @@ func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 			`{"command":"helper","env":{"MODE":"{secret:bad name}"}}`,
 			`{"command":"helper","env":{"TOKEN":"foo{secret:abc}"}}`,
 			`{"type":"http","url":"https://example.test/?token=private-marker"}`,
+			`{"type":"http","url":"https://example.test/?accessToken=private-marker"}`,
+			`{"type":"http","url":"https://example.test/?api_key=private-marker"}`,
+			`{"type":"http","url":"https://example.test/","headers":{"X-ApiKey":"private-marker"}}`,
 			`{"type":"http","url":"https://example.test/","headers":{"Authorization":"Bearer private-marker"}}`,
 			`{"type":"http","url":"https://example.test/","headers":{"Authorization":"Bearer {secret:bad name}"}}`,
 		} {

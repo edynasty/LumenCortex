@@ -142,13 +142,13 @@ func NewManager(opts Options) (*Manager, error) {
 	if len(servers) == 0 {
 		servers = DefaultServers()
 	}
+	execution := opts.Execution
+	execution.PathPrepend = slices.Clone(execution.PathPrepend)
+	execution.Env = maps.Clone(execution.Env)
 	m := &Manager{
-		workspace: root,
-		catalog:   opts.Servers,
-		execution: config.Execution{
-			PathPrepend: slices.Clone(opts.Execution.PathPrepend),
-			Env:         maps.Clone(opts.Execution.Env),
-		},
+		workspace:      root,
+		catalog:        opts.Servers,
+		execution:      execution,
 		byLanguage:     map[string]*server{},
 		logger:         opts.Logger,
 		idleTimeout:    opts.IdleTimeout,
@@ -199,8 +199,7 @@ func NewManager(opts Options) (*Manager, error) {
 // MatchesLaunch reports whether the cached paths and running processes belong to
 // this catalog and child environment. Tuning alone can be changed by Configure.
 func (m *Manager) MatchesLaunch(opts Options) bool {
-	return slices.Equal(m.execution.PathPrepend, opts.Execution.PathPrepend) &&
-		maps.Equal(m.execution.Env, opts.Execution.Env) &&
+	return m.execution.SameProcessEnv(opts.Execution) &&
 		slices.EqualFunc(m.catalog, opts.Servers, func(a, b LanguageServer) bool {
 			return a.Language == b.Language && a.Name == b.Name && a.Command == b.Command &&
 				slices.Equal(a.Args, b.Args) && slices.Equal(a.Extensions, b.Extensions) && slices.Equal(a.Markers, b.Markers)

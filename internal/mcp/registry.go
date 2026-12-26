@@ -483,7 +483,7 @@ func (r *Registry) publishStopped(s *server, reason string) {
 }
 
 // SetExecution supplies global process settings at stdio discovery and start.
-// A client-owned registry never inherits them.
+// Client-owned launches apply only the credential exclusions.
 func (r *Registry) SetExecution(load func() config.Execution) {
 	r.trustMu.Lock()
 	r.execution = load
@@ -1446,6 +1446,12 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 	configs := r.effectiveConfigsLocked(effTrusted)
 	snapshots := make([]snapshot, 0, len(configs))
 	for _, cfg := range configs {
+		if cfg.invalid {
+			// A previously active layer can still own this lifecycle key.
+			// Its client and catalog do not belong to the quarantined entry.
+			snapshots = append(snapshots, snapshot{cfg: cfg})
+			continue
+		}
 		key := instanceKey(workspace, cfg.ID)
 		_, lifeEntry, _ := r.configEntryLocked(cfg.Scope, cfg.ID)
 		catPath := r.catalogPath(key, cfg)
@@ -1493,7 +1499,11 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 			Tools:          entry.tools,
 			LastError:      entry.lastErr,
 		}
-		state.Requirements = requirementsFor(cfg, entry.srv == nil, execution)
+		if cfg.invalid {
+			state.LastError = "invalid MCP server configuration; correct the entry in the configuration file"
+		} else {
+			state.Requirements = requirementsFor(cfg, entry.srv == nil, execution)
+		}
 		// An entry whose session binding breaks the include rule loaded from disk but cannot start; its
 		// state says why before anything tries.
 		if err := cfg.bindingError(); err != nil && state.LastError == "" {
@@ -1512,10 +1522,7 @@ func requirementsFor(cfg Config, static bool, execution func() config.Execution)
 	requirements.MissingEnv = cfg.MissingEnv()
 	switch cfg.transport() {
 	case TransportStdio:
-		var settings config.Execution
-		if !cfg.clientOwned {
-			settings = execution()
-		}
+		settings := cfg.stdioExecution(execution())
 		if _, err := settings.LookPath(cfg.Command); err != nil {
 			requirements.MissingBinary = cfg.Command
 		}
@@ -1613,7 +1620,7 @@ func (r *Registry) agentTools(workspace string, reserved *engineNames) ([]AgentT
 	}
 	servers := make([]source, 0, len(configs))
 	for _, cfg := range configs {
-		if reserved != nil && !cfg.Disabled && !cfg.BlockedByTrust {
+		if reserved != nil && (!cfg.Disabled || cfg.invalid) && !cfg.BlockedByTrust {
 			reserved.ids[cfg.ID] = true
 		}
 		// An entry whose session binding breaks the include rule cannot start, so its catalog is not
@@ -2615,50 +2622,17 @@ func lockMCPConfigFile(path string) (func(), error) {
 	}
 }
 
+// Only a registry being opened may use this quarantined view. Catalog proofs
+// and every edit read the strict, complete document instead.
 func loadConfigFile(path string) (map[string]Config, error) {
-	c, _, e := readBoundedScopeDocument(path)
-	return c, e
-}
-
-func (file diskConfig) configs() (map[string]Config, error) {
-	if len(file.Servers) > MaxServers {
-		return nil, errors.New("mcp configuration contains too many servers")
+	raw, present, err := boundedScopeBytes(path)
+	if err != nil {
+		return nil, err
 	}
-	configs := make(map[string]Config, len(file.Servers))
-	for id, entry := range file.Servers {
-		cfg := entry.Config
-		if !serverIDPattern.MatchString(id) || (entry.ID != nil && *entry.ID != id) {
-			return nil, errors.New("invalid or mismatched mcp server id")
-		}
-		cfg.ID = id
-		if entry.Type != "" {
-			if entry.Type != TransportStdio && entry.Type != "http" && entry.Type != TransportSSE {
-				return nil, fmt.Errorf("mcp server %q: type must be stdio, http or sse", id)
-			}
-			transport := Config{Transport: Transport(entry.Type)}.transport()
-			if cfg.Transport != "" && cfg.transport() != transport {
-				return nil, fmt.Errorf("mcp server %q: conflicting type and transport", id)
-			}
-			cfg.Transport = transport
-		}
-		if cfg.ProtocolMode == "" {
-			cfg.ProtocolMode = ModeLegacy
-		}
-		if cfg.ProtocolMode != ModeLegacy && cfg.ProtocolMode != ModeModern {
-			return nil, fmt.Errorf("mcp server %q: unsupported protocol mode", id)
-		}
-		if err := validateFileCredentials(cfg); err != nil {
-			return nil, err
-		}
-		if err := validateConfig(cfg); err != nil {
-			return nil, err
-		}
-		if err := validateTools(cfg); err != nil {
-			return nil, err
-		}
-		configs[cfg.ID] = cfg
+	if !present {
+		return map[string]Config{}, nil
 	}
-	return configs, nil
+	return parseConfigDocument(path, raw, true)
 }
 
 // validateTools rejects a tools entry whose permission is not one this runtime can enforce, naming

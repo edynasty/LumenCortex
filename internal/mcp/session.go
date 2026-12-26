@@ -826,7 +826,7 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string, gen ui
 		}
 		return client, nil
 	default:
-		if !cfg.clientOwned && s.registry != nil {
+		if s.registry != nil {
 			opts.execution = s.registry.executionSettings()
 		}
 		client, err := startClient(startCtx, spawn, opts)
@@ -2392,4 +2392,3 @@ func (s *server) lastError() string {
 	defer s.mu.Unlock()
 	return s.lastErr
 }
-
