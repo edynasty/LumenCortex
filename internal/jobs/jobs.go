@@ -91,8 +91,10 @@ type Options struct {
 	// jobs' ages with it.
 	Swept func(ctx context.Context, cutoff time.Time) error
 	// These callbacks run outside manager locks and must respect cancellation.
-	// Watchdog returns renew, terminate or escalate. Other answers escalate.
+	// Watchdog can renew a progressing lease. All other answers escalate.
 	Watchdog func(context.Context, LeaseSnapshot) string
+	// LeaseExpiring receives metadata only, once on entry to a grace period.
+	LeaseExpiring func(LeaseSnapshot)
 	// LockIdleOwner returns a release function only when it can exclude new
 	// runs until reclamation commits. A missing callback or nil result defers it.
 	LockIdleOwner func(context.Context, string) func()
@@ -128,6 +130,7 @@ type Manager struct {
 	swept    func(context.Context, time.Time) error
 
 	watchdog      func(context.Context, LeaseSnapshot) string
+	leaseExpiring func(LeaseSnapshot)
 	lockIdleOwner func(context.Context, string) func()
 	leaseGrace    time.Duration
 	pending       map[string]*agentAdmission
@@ -220,6 +223,7 @@ func New(opts Options) (*Manager, error) {
 		now:           now,
 		swept:         opts.Swept,
 		watchdog:      opts.Watchdog,
+		leaseExpiring: opts.LeaseExpiring,
 		lockIdleOwner: opts.LockIdleOwner,
 		leaseGrace:    120 * time.Second,
 		pending:       make(map[string]*agentAdmission),
@@ -460,6 +464,16 @@ func (m *Manager) Output(ctx context.Context, id string, maxBytes int) (Output, 
 		out.Stdout, out.Stderr = active.output.Read(maxBytes)
 		return out, nil
 	}
+	// The worker commits final counts before removing its live buffers. If it
+	// finished between GetJob and the lookup, never read the retained files
+	// using the old running row's zero counts (or acknowledge missing output).
+	if !session.JobTerminal(job.State) {
+		job, err = m.store.GetJob(ctx, id)
+		if err != nil {
+			return Output{}, err
+		}
+		out.State = job.State
+	}
 	dir := m.jobDir(id)
 	out.Stdout, err = readStream(dir, "stdout", maxBytes, job.StdoutBytes, job.OutputTruncated)
 	if err != nil {
@@ -539,7 +553,7 @@ func (m *Manager) waitStopped(ctx context.Context, id string, deadline time.Time
 		return Job{}, err
 	}
 	if remaining := time.Until(deadline); remaining > 0 {
-		job, ended, err := m.wait(ctx, []string{id}, remaining, true)
+		job, ended, err := m.wait(ctx, []string{id}, remaining, waitForStop)
 		if err != nil {
 			return Job{}, err
 		}
@@ -724,12 +738,24 @@ func (m *Manager) cancelJobs(ctx context.Context, active []Job, reason string) (
 // their own committed transitions; all rows are also polled for external transitions. An empty id list
 // waits for nothing.
 func (m *Manager) Wait(ctx context.Context, ids []string, timeout time.Duration) (Job, bool, error) {
-	return m.wait(ctx, ids, timeout, false)
+	return m.wait(ctx, ids, timeout, waitForTerminal)
 }
 
-// wait is Wait. With reconcile, a watched job whose foreign owner is confirmed dead is settled as
-// outcome_unknown first; a cancel waiter uses it, so a dead owner does not hold the caller to the bound.
-func (m *Manager) wait(ctx context.Context, ids []string, timeout time.Duration, reconcile bool) (Job, bool, error) {
+// WaitForDecision also wakes an agent for a watched lease in grace. The bool
+// means terminal; a running job with false needs attention, zero means timeout.
+func (m *Manager) WaitForDecision(ctx context.Context, ids []string, timeout time.Duration) (Job, bool, error) {
+	return m.wait(ctx, ids, timeout, waitForDecision)
+}
+
+type waitMode int
+
+const (
+	waitForTerminal waitMode = iota
+	waitForDecision
+	waitForStop // settle confirmed dead foreign owners before reporting a stop
+)
+
+func (m *Manager) wait(ctx context.Context, ids []string, timeout time.Duration, mode waitMode) (Job, bool, error) {
 	if len(ids) == 0 {
 		return Job{}, false, nil
 	}
@@ -746,14 +772,26 @@ func (m *Manager) wait(ctx context.Context, ids []string, timeout time.Duration,
 	ticker := time.NewTicker(cancelPollInterval)
 	defer ticker.Stop()
 	for {
+		var attention Job
 		for _, id := range ids {
-			job, err := m.readOrReconcileJob(ctx, id, reconcile)
+			job, err := m.readOrReconcileJob(ctx, id, mode == waitForStop)
 			if err != nil {
 				return Job{}, false, err
 			}
 			if session.JobTerminal(job.State) {
 				return job, true, nil
 			}
+			if mode == waitForDecision && attention.ID == "" && job.State == session.JobRunning && !job.CancelRequested && job.RunnerID == m.runnerID {
+				m.mu.Lock()
+				rj := m.active[id]
+				if m.leasedLocked(rj) && rj.lease.meta.Escalated {
+					attention = job
+				}
+				m.mu.Unlock()
+			}
+		}
+		if attention.ID != "" {
+			return attention, false, ctx.Err()
 		}
 		select {
 		case <-ctx.Done():
@@ -1407,8 +1445,12 @@ func (m *Manager) watch(ids []string) (*watcher, func()) {
 func (m *Manager) wake(job Job) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.wakeLocked(job.ID)
+}
+
+func (m *Manager) wakeLocked(id string) {
 	for _, w := range m.watchers {
-		if !w.ids[job.ID] {
+		if !w.ids[id] {
 			continue
 		}
 		select {

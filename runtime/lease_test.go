@@ -13,6 +13,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -68,16 +69,9 @@ func TestWatchdogVerdictHasNoToolOrTranscriptAuthority(t *testing.T) {
 	e := openTestEngine(t)
 	h := newTestSession(t, e, "job owner")
 	ctx := t.Context()
-	answer := ""
-	judge := &exitProvider{fn: func(ctx context.Context, n int, r protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		raw, _ := json.Marshal(r.Messages)
-		if _, ok := ctx.Deadline(); !ok || len(r.Tools) != 0 || len(r.Echo) != 0 || r.MaxTokens > 256 || !r.DisablePromptCache || strings.Contains(string(raw), "untrusted-output") {
-			t.Errorf("unsafe watchdog request: %s", raw)
-		}
-		if countRows(t, e, `select count(*) from request_envelopes where purpose='watchdog' and state='admitted' and session_id=?`, h.ID) != 1 {
-			t.Error("sent without admission")
-		}
-		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: answer}}, nil
+	judge := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		t.Fatal("watchdog contacted a provider")
+		return protocol.ProviderResponse{}, nil
 	}}
 	bindRef(e, "judge", judge)
 	s := jobs.LeaseSnapshot{SessionID: h.ID, RunID: "run-lease", Alive: true, RecentBytes: 120, Elapsed: time.Hour, StdoutTail: "untrusted-output", StderrTail: "untrusted-output"}
@@ -86,27 +80,150 @@ func TestWatchdogVerdictHasNoToolOrTranscriptAuthority(t *testing.T) {
 	}
 	s.WatchdogAllowed = true
 	for _, tc := range []struct {
-		answer, want string
-		interactive  bool
-	}{{`{"decision":"renew"}`, "renew", false}, {`{"decision":"terminate"}`, "escalate", false}, {`{"decision":"terminate"}`, "terminate", true}, {`{"decision":"renew"}`, "escalate", true}, {`{"decision":"renew","command":"x"}`, "escalate", false}, {`{"decision":"escalate","decision":"terminate"}`, "escalate", true}, {"bad-json", "escalate", false}} {
-		answer = tc.answer
-		s.Interactive = tc.interactive
-		if s.Interactive {
-			s.RecentBytes = 0
-		}
-		if result := e.judgeLease(ctx, s); result != tc.want {
-			t.Errorf("%s + prompt=%t: verdict %s", answer, s.Interactive, result)
+		alive, interactive bool
+		bytes              int64
+		renewals           int
+		want               string
+	}{
+		{true, false, 120, 0, "renew"},
+		{true, false, 0, 0, "escalate"},
+		{true, true, 0, 0, "escalate"},
+		{true, true, 120, 0, "escalate"},
+		{false, false, 120, 0, "escalate"},
+		{true, false, 120, config.DefaultMaxRenewals, "escalate"},
+	} {
+		s.Alive, s.Interactive, s.RecentBytes, s.Renewals = tc.alive, tc.interactive, tc.bytes, tc.renewals
+		if got := e.judgeLease(ctx, s); got != tc.want {
+			t.Errorf("%+v: verdict %q", tc, got)
 		}
 	}
-	if judge.n != 7 || countRows(t, e, `select count(*) from request_envelopes where session_id=? and purpose='watchdog' and state='answered'`, h.ID) != 7 || countRows(t, e, `select count(*) from session_messages where session_id=? and role='assistant'`, h.ID) != 0 {
-		t.Errorf("verdict stored or not settled: calls=%d", judge.n)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	s.Renewals = 0
+	if got := e.judgeLease(cancelled, s); got != "escalate" {
+		t.Fatalf("cancelled assessment: %s", got)
+	}
+	if judge.n != 0 || countRows(t, e, `select count(*) from request_envelopes where session_id=? and purpose='watchdog'`, h.ID) != 0 || countRows(t, e, `select count(*) from session_messages where session_id=? and role='assistant'`, h.ID) != 0 {
+		t.Errorf("local assessment left a request or a transcript entry: calls=%d", judge.n)
 	}
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: h.ID, Purpose: session.PurposeWatchdog, Model: "test/judge", Budget: config.Budget{CostLimitUSD: 1}, MaxTokens: 256})
-	if err == nil || judge.n != 7 {
+	if err == nil || judge.n != 0 {
 		t.Fatal("watchdog bypassed hard cost limit")
+	}
+}
+
+// The title outlives its turn while manual summary owns the run lock. A peer
+// can reconcile only after the summary settles and must spare the live title.
+func TestLeaseAssessmentPreservesAuxiliaryCostAcrossTurns(t *testing.T) {
+	ctx := t.Context()
+	started, release, updated := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	priced := func(text string) protocol.ProviderResponse {
+		r := finalResponse(text)
+		r.Usage = protocol.Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, InputUsage: &protocol.InputUsage{
+			Ordinary: protocol.TokenBucket{Known: 1, Tokens: 10}, Read: protocol.TokenBucket{Known: 1}, WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+		}}
+		return r
+	}
+	e := titleEngine(t, `{"roles":{"default":"test/a","smol":"test/b"},"compaction":{"model":"test/c","keepRecentTokens":2000},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"limit":{"context":64000,"output":2048}},"b":{"cost":{"input":1,"output":2}},"c":{"cost":{"input":1,"output":2}}}}}}`, &exitProvider{fn: func(ctx context.Context, _ int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		close(started)
+		select {
+		case <-release:
+			return priced("Check progress"), nil
+		case <-ctx.Done():
+			return protocol.ProviderResponse{}, ctx.Err()
+		}
+	}})
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "lease", Input: "Check progress."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := openEngineAt(t, e.workspace)
+	if r := run(t, e, h.ID, AgentOptions{Interactive: true, OnTitle: func(context.Context) { close(updated) }}); r.Status != "completed" {
+		t.Fatal(r.Status)
+	}
+	waitTitle(t, started)
+	compactHistory(t, e, h.ID, 28)
+	bindRef(e, "c", &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if _, err := peer.ResetContext(ctx, h.ID); !errors.Is(err, ErrRunHeld) {
+			t.Fatalf("reconciliation crossed summary lock: %v", err)
+		}
+		if got := e.judgeLease(ctx, jobs.LeaseSnapshot{SessionID: h.ID, WatchdogAllowed: true, Alive: true, Elapsed: time.Hour, RecentBytes: 64}); got != "renew" {
+			t.Fatalf("active job: %s", got)
+		}
+		return priced(`{"goal":"check progress","decisions":"","changes":"","pending":""}`), nil
+	}})
+	if report, err := e.CompactContextWith(ctx, h.ID, "test/a", "summary", ""); err != nil || report.Method != "summary" {
+		t.Fatalf("summary: %+v, %v", report, err)
+	}
+	bindRef(peer, "a", completingProvider("done"))
+	if r, err := peer.RunAgent(ctx, h.ID, AgentOptions{Interactive: true, Input: "continue"}); err != nil || r.Status != "completed" {
+		t.Fatalf("peer turn: %s %v", r.Status, err)
+	}
+	if countRows(t, peer, `SELECT count(*) FROM request_envelopes WHERE session_id=? AND purpose='title' AND state='admitted'`, h.ID) != 1 {
+		t.Fatal("peer reconciliation lost the live title")
+	}
+	close(release)
+	waitTitle(t, updated)
+	if usd, complete, err := peer.AuxiliaryCost(ctx, h.ID); err != nil || !complete || usd != 28e-6 {
+		t.Fatalf("title + summary cost after peer turn: %v %t %v", usd, complete, err)
+	}
+}
+
+func TestLeaseEscalationWakesJobWaitAndPublishesLiveMetadata(t *testing.T) {
+	skipWithoutSh(t)
+	useGlobalConfig(t, `{"execution":{"leaseSeconds":1,"watchdog":{"enabled":false}}}`)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "lease decision")
+	ctx := t.Context()
+	events, unsubscribe := e.Events(32)
+	defer unsubscribe()
+	binding := e.runJobs(h.ID, "lease-owner", e.workspace)
+	tools, err := toolset.New(toolset.Options{Workspace: e.workspace, Policy: toolset.PolicyFull, Jobs: binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := binding.Submit(ctx, "printf private-output; exec sleep 30", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.CancelJob(ctx, job.ID)
+	wait, cancel := context.WithTimeout(toolset.WithJobOutput(ctx), 6*time.Second)
+	defer cancel()
+	res, err := tools.Execute(wait, "job_wait", map[string]any{"timeout_sec": 20}, nil)
+	var receipt struct {
+		TimedOut                 *bool
+		LeaseDecisionJobID       string
+		Finished, Stdout, Stderr json.RawMessage
+		Jobs                     []struct {
+			JobID, State   string
+			LeaseEscalated bool
+			LeaseExpiresAt time.Time
+		}
+	}
+	if err != nil || !res.OK || res.MutatesWorkspace || json.Unmarshal([]byte(res.Content), &receipt) != nil || receipt.TimedOut == nil || *receipt.TimedOut || receipt.LeaseDecisionJobID != job.ID || receipt.Finished != nil || receipt.Stdout != nil || receipt.Stderr != nil || strings.Contains(res.Content, "private-output") || len(receipt.Jobs) != 1 {
+		t.Fatalf("lease wait consumed output or reported a terminal/timeout: %+v %v", res, err)
+	}
+	entry := receipt.Jobs[0]
+	if entry.JobID != job.ID || entry.State != session.JobRunning || !entry.LeaseEscalated || time.Until(entry.LeaseExpiresAt) < time.Minute {
+		t.Fatalf("no live grace period: %+v", entry)
+	}
+	for {
+		select {
+		case <-wait.Done():
+			t.Fatal("missing live lease alert")
+		case ev := <-events:
+			if ev.Type != "job.lease_expiring" {
+				continue
+			}
+			var data map[string]any
+			if ev.SessionID != h.ID || ev.RunID != "lease-owner" || ev.Cursor != 0 || ev.Reliability != "live" || json.Unmarshal(ev.Data, &data) != nil || len(data) != 4 || data["jobId"] != job.ID || data["sessionId"] != h.ID || data["runId"] != ev.RunID || data["decisionBy"] != float64(entry.LeaseExpiresAt.Unix()) {
+				t.Fatalf("invalid alert: %+v %s", ev, ev.Data)
+			}
+			return
+		}
 	}
 }

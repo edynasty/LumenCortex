@@ -111,10 +111,14 @@ func TestLeaseRenewLimitActivityAndExpiry(t *testing.T) {
 		}
 		return func() { close(released) }
 	})
-	job := submitLease(t, m, "owner")
+	job, err := m.Submit(t.Context(), Spec{Command: `printf 'ready'; printf 'working' >&2; exec sleep 30`, Workspace: t.TempDir(),
+		RunID: "lease-run", SessionID: "owner", Source: session.JobSourceAgent, WatchdogAllowed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	first := awaitFault(t, seen)
-	if first.SessionID != "owner" || first.RunID != job.RunID || !first.WatchdogAllowed || !first.Alive || !first.Interactive ||
-		first.Elapsed < time.Second || first.RecentBytes != int64(len("readyPassword: ")) || first.StdoutTail != "ready" || first.StderrTail != "Password: " {
+	if first.SessionID != "owner" || first.RunID != job.RunID || !first.WatchdogAllowed || !first.Alive || first.Interactive ||
+		first.Elapsed < time.Second || first.RecentBytes != int64(len("readyworking")) || first.StdoutTail != "ready" || first.StderrTail != "working" {
 		t.Fatalf("watchdog lacked process or output evidence: %+v", first)
 	}
 	renewed := awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Renewals == 1 })
@@ -126,7 +130,7 @@ func TestLeaseRenewLimitActivityAndExpiry(t *testing.T) {
 	if remaining := time.Until(grace.ExpiresAt); remaining < 115*time.Second || remaining > 120*time.Second {
 		t.Fatalf("wrong grace: %v", remaining)
 	}
-	if got := m.Expiring("owner"); len(got) != 1 || got[0].JobID != job.ID || !got[0].Interactive || got[0].RecentBytes == 0 || got[0].StderrTail != "" || got[0].StdoutTail != "" || len(m.Expiring("stranger")) != 0 || len(m.Expiring("")) != 0 {
+	if got := m.Expiring("owner"); len(got) != 1 || got[0].JobID != job.ID || got[0].Interactive || got[0].RecentBytes == 0 || got[0].StderrTail != "" || got[0].StdoutTail != "" || len(m.Expiring("stranger")) != 0 || len(m.Expiring("")) != 0 {
 		t.Fatalf("reminders not isolated or not metadata-only: %+v", got)
 	}
 	expireLease(t, m, job.ID)
@@ -149,7 +153,7 @@ func TestLeasePromotionIncludesElapsedTimeAndReapsGroup(t *testing.T) {
 	m := leaseManager(t, 1, config.Watchdog{}, func(_ context.Context, s LeaseSnapshot) string {
 		seen <- s
 		return "terminate"
-	}, nil)
+	}, func(context.Context, string) func() { return func() {} })
 	ws := t.TempDir()
 	r := shell.New(ws)
 	r.Interpreter = shell.System()
@@ -168,9 +172,11 @@ func TestLeasePromotionIncludesElapsedTimeAndReapsGroup(t *testing.T) {
 	if !s.ExpiresAt.Equal(start.Add(time.Second)) || !s.Interactive || !s.Alive || s.WatchdogAllowed || s.RecentBytes != int64(len("continue? [y/N] ")) {
 		t.Fatalf("promotion reset the lease, authority or activity: %+v", s)
 	}
+	awaitLease(t, m, id, func(s LeaseSnapshot) bool { return s.Escalated && s.Alive && s.Interactive })
+	expireLease(t, m, id)
 	row := waitState(t, m, id, session.JobCancelled, 5*time.Second)
-	if row.Error != "watchdog_terminate" || row.PID <= 0 || processAlive(row.PID) || waitStoppedGroup(row.PID) != nil {
-		t.Fatalf("watchdog did not terminate the group: %+v", row)
+	if row.Error != "lease_expired" || row.PID <= 0 || processAlive(row.PID) || waitStoppedGroup(row.PID) != nil {
+		t.Fatalf("idle owner did not reclaim the group after grace: %+v", row)
 	}
 }
 
@@ -361,6 +367,92 @@ func TestLeaseEscalationAndShutdown(t *testing.T) {
 			row, err := m.Get(t.Context(), job.ID)
 			if err != nil || row.State != session.JobCancelled || row.Error != "engine closed" || !groupGone(row.PID) {
 				t.Fatalf("shutdown: %+v err=%v", row, err)
+			}
+		})
+	}
+}
+
+func TestLeaseLateIdleProofCannotReclaimNewGeneration(t *testing.T) {
+	entered, resume, released := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	m := leaseManager(t, 60, config.Watchdog{}, nil, func(context.Context, string) func() {
+		close(entered)
+		<-resume // the owner lock was acquired just as the agent extended
+		return func() { close(released) }
+	})
+	job := submitLease(t, m, "owner")
+	expireLease(t, m, job.ID)
+	awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Escalated })
+	expireLease(t, m, job.ID)
+	awaitFault(t, entered)
+	extended, err := m.Extend(t.Context(), "owner", job.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	awaitFault(t, released)
+	s, ok := m.Lease(job.ID)
+	if !ok || !s.Alive || s.Escalated || !s.ExpiresAt.Equal(extended.ExpiresAt) {
+		t.Fatalf("stale owner probe changed a newer lease: %+v", s)
+	}
+	if row, err := m.Get(t.Context(), job.ID); err != nil || row.State != session.JobRunning || row.CancelRequested {
+		t.Fatalf("stale owner probe requested cancellation: %+v %v", row, err)
+	}
+}
+
+func TestLeaseCannotReuseProgressOrOverrideNewerDecision(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		name := "automatic"
+		if manual {
+			name = "manual"
+		}
+		t.Run(name, func(t *testing.T) {
+			entered, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			var calls atomic.Int32
+			m := leaseManager(t, 60, config.Watchdog{}, func(context.Context, LeaseSnapshot) string {
+				if calls.Add(1) == 1 && manual {
+					close(entered)
+					<-resume // deliberately return a late renewal despite cancellation
+				}
+				return "renew"
+			}, nil)
+			job, err := m.Submit(t.Context(), Spec{Command: "printf ready; exec sleep 30", Workspace: t.TempDir(),
+				RunID: "run", SessionID: "owner", Source: session.JobSourceAgent, WatchdogAllowed: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Alive && s.RecentBytes == 5 })
+			expireLease(t, m, job.ID)
+			want := 1
+			if manual {
+				awaitFault(t, entered)
+				extended, err := m.Extend(t.Context(), "owner", job.ID, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
+				want = 0
+				awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					return s.ExpiresAt.Equal(extended.ExpiresAt) && !m.active[job.ID].lease.busy
+				})
+			} else {
+				awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Renewals == 1 })
+			}
+			expireLease(t, m, job.ID)
+			grace := awaitLease(t, m, job.ID, func(s LeaseSnapshot) bool { return s.Escalated })
+			if grace.Renewals != want || !grace.Alive || grace.RecentBytes != 5 {
+				t.Fatalf("spent the same progress twice: %+v", grace)
+			}
+			if row, ended, err := m.WaitForDecision(t.Context(), []string{job.ID}, time.Second); err != nil || ended || row.ID != job.ID || row.State != session.JobRunning {
+				t.Fatalf("missed pre-existing escalation: %+v %t %v", row, ended, err)
+			}
+			if row, ended, err := m.Wait(t.Context(), []string{job.ID}, time.Millisecond); err != nil || ended || row.ID != "" {
+				t.Fatalf("ordinary terminal wait consumed escalation: %+v %t %v", row, ended, err)
 			}
 		})
 	}

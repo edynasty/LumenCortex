@@ -399,8 +399,8 @@ func TestManagedShellLeaseUsesConfiguredTimingAndSessionFence(t *testing.T) {
 		t.Fatalf("wrong initial lease: %+v %v, receipt=%s", job, err, result.Content)
 	}
 	args := map[string]any{"job_id": job.ID}
-	if _, err := bind(other.ID).Execute(ctx, "job_extend", args, nil); err == nil {
-		t.Fatal("extended another session's lease")
+	if r, err := bind(other.ID).Execute(ctx, "job_extend", args, nil); err != nil || r.OK || !r.Denied || !strings.Contains(r.Content, "renewable lease") || strings.Contains(r.Content, owner.ID) {
+		t.Fatalf("cross-session extension was not refused privately: %+v, %v", r, err)
 	}
 	renewed, err := tools.Execute(ctx, "job_extend", args, nil)
 	if err != nil || !renewed.OK {

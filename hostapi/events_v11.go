@@ -147,6 +147,7 @@ var publicEventClasses = map[string]string{
 	"subagent.spawned":             EventClassRequired,
 	"subagent.stopped":             EventClassRequired,
 	"subagent.event":               EventClassHint,
+	"job.lease_expiring":           EventClassHint,
 	"cognition.finalized":          EventClassOptional,
 	"cognition.maintained":         EventClassOptional,
 	"cognition.inheritance.failed": EventClassOptional,

@@ -97,29 +97,29 @@ func (s *Set) BindDebugger(controller DebugController) error {
 		s.add(protocol.ToolSpec{Name: def.name, Description: def.description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(params, required...)}, func(ctx context.Context, values map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 			for k := range values {
 				if _, ok := params[k]; !ok {
-					return protocol.ToolResult{}, fmt.Errorf("unknown debugger parameter %s", k)
+					return protocol.ToolResult{}, methodArgumentError("unknown debugger parameter " + k)
 				}
 			}
 			for _, key := range required {
 				if _, ok := values[key]; !ok {
-					return protocol.ToolResult{}, fmt.Errorf("missing debugger parameter %s", key)
+					return protocol.ToolResult{}, methodArgumentError("missing debugger parameter " + key)
 				}
 			}
 			raw, err := json.Marshal(values)
 			if err != nil {
-				return protocol.ToolResult{}, err
+				return protocol.ToolResult{}, methodArgumentError(err.Error())
 			}
 			if len(raw) > 64<<10 {
-				return protocol.ToolResult{}, errors.New("debugger arguments too large")
+				return protocol.ToolResult{}, methodArgumentError("debugger arguments too large")
 			}
 			var args debugToolArgs
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.DisallowUnknownFields()
 			if err = decoder.Decode(&args); err != nil {
-				return protocol.ToolResult{}, err
+				return protocol.ToolResult{}, methodArgumentError(err.Error())
 			}
 			if def.name != "debug_start" && (args.ID == "" || args.Epoch == 0) {
-				return protocol.ToolResult{}, errors.New("debug_id and epoch required")
+				return protocol.ToolResult{}, methodArgumentError("debug_id and epoch required")
 			}
 			c := debugger.Control{DebugID: args.ID, Epoch: args.Epoch, ThreadID: args.Thread}
 			var value any
@@ -160,11 +160,11 @@ func (s *Set) BindDebugger(controller DebugController) error {
 					c.Action = "pause"
 				case "debug_continue":
 					if c.Action != "configure" && c.Action != "continue" {
-						return protocol.ToolResult{}, errors.New("invalid continue action")
+						return protocol.ToolResult{}, methodArgumentError("invalid continue action")
 					}
 				case "debug_step":
 					if c.Action != "step_over" && c.Action != "step_into" && c.Action != "step_out" {
-						return protocol.ToolResult{}, errors.New("invalid step action")
+						return protocol.ToolResult{}, methodArgumentError("invalid step action")
 					}
 				}
 				if err == nil {

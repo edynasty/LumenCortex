@@ -198,7 +198,9 @@ func New(opts Options) (*Set, error) {
 	if opts.ShellTimeout > 0 {
 		shellTimeout = opts.ShellTimeout
 	}
-	shellTimeout = min(shellTimeout, shellMaxTimeout)
+	if opts.Jobs == nil || opts.ShellMaxTimeout > 0 || opts.ShellTimeout > 0 {
+		shellTimeout = min(shellTimeout, shellMaxTimeout)
+	}
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
 	if policy == PolicyWorkspace {
 		s.approveExec = opts.ApproveExec
@@ -442,7 +444,7 @@ func bashSpec(interp shell.Interpreter, handoff time.Duration) protocol.ToolSpec
 	if handoff > 0 {
 		bashParams["mode"] = map[string]any{"type": "string", "enum": []string{"foreground", "background"}}
 		bashParams["yield_sec"] = map[string]any{"type": "integer", "minimum": 1, "maximum": maxShellYieldSeconds,
-			"description": "Foreground only: request an earlier handoff, never postpone it. The same process continues; do not restart it."}
+			"description": "Foreground wait before handoff, bounded by the lease and hard limits. The same process continues; do not restart it."}
 		description += fmt.Sprintf(` Foreground commands still running after %ds normally return a job ID and partial output. mode "background" submits immediately. Do independent work, then job_wait by ID if offered. Active jobs block task completion. Job output keeps head and tail only.`, int(handoff/time.Second))
 	}
 	return protocol.ToolSpec{Name: protocol.ToolBash, Description: description, Permission: "exec", MutatesWorkspace: true, Parameters: obj(bashParams, "command")}

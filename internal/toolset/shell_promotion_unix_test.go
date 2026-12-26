@@ -104,8 +104,8 @@ func TestShellYieldPromotesOnceWithinOriginalLifetime(t *testing.T) {
 	if partial["leaseExpiresAt"] != nil || partial["recentOutputBytes"].(float64) < 70008 {
 		t.Fatalf("unexpected lease or missing activity on hard timeout: %v", partial["leaseExpiresAt"])
 	}
-	if _, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id}, nil); err == nil {
-		t.Fatal("extended an explicit timeout")
+	if r, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id}, nil); err != nil || r.OK || !r.Denied || !strings.Contains(r.Content, "renewable lease") {
+		t.Fatalf("explicit timeout was not refused: %+v, %v", r, err)
 	}
 	wait, err := s.Execute(WithJobOutput(ctx), "job_wait", map[string]any{"job_ids": []any{id}}, nil)
 	if err != nil || !wait.OK || !wait.MutatesWorkspace {
@@ -222,8 +222,7 @@ func TestJobExtendAndWaitPreserveProgressWithoutReadingOutput(t *testing.T) {
 	s.foregroundWait = 300 * time.Millisecond
 	ctx := t.Context()
 	result, err := s.Execute(WithResultBudget(ctx, 700), "bash", map[string]any{
-		"command":   `printf 'first%70000slast' ''; echo private >&2; exec sleep 30`,
-		"yield_sec": float64(300),
+		"command": `printf 'first%70000slast' ''; echo private >&2; exec sleep 30`,
 	}, nil)
 	if err != nil || !result.OK || !fitsResult(result.Content, 700) {
 		t.Fatalf("promotion failed or exceeded budget: %v, bytes=%d", err, len(result.Content))
@@ -236,9 +235,14 @@ func TestJobExtendAndWaitPreserveProgressWithoutReadingOutput(t *testing.T) {
 	if !ok || !strings.HasSuffix(stdout["tail"].(string), "last") || stdout["total"] != float64(70009) || partial["recentOutputBytes"] != float64(70017) || partial["durationNanos"].(float64) < float64(s.foregroundWait) {
 		t.Fatalf("missing progress: %v", partial)
 	}
+	for _, invalid := range []map[string]any{{}, {"job_id": 2}, {"job_id": id, "session_id": "other"}} {
+		if r, err := s.Execute(ctx, "job_extend", invalid, nil); err != nil || r.OK || !r.Denied || decode(t, r)["error"] == nil || r.MutatesWorkspace {
+			t.Fatalf("invalid extension %v: %+v, %v", invalid, r, err)
+		}
+	}
 	for _, bad := range []any{nil, "3", true, -1, 0.5, 86401} {
-		if _, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id, "seconds": bad}, nil); err == nil {
-			t.Fatalf("accepted invalid extension %v", bad)
+		if r, err := s.Execute(ctx, "job_extend", map[string]any{"job_id": id, "seconds": bad}, nil); err != nil || r.OK || !r.Denied || !strings.Contains(r.Content, "seconds") || r.MutatesWorkspace {
+			t.Fatalf("invalid extension %v: %+v, %v", bad, r, err)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -279,8 +283,8 @@ func TestJobExtendAndWaitPreserveProgressWithoutReadingOutput(t *testing.T) {
 	if err != nil || !stopped.OK || decode(t, stopped)["cancelled"] != true {
 		t.Fatalf("cancel extended job: %+v %v", stopped, err)
 	}
-	if _, err := s.Execute(ctx, "job_extend", args, nil); err == nil {
-		t.Fatal("resurrected a cancelled job")
+	if r, err := s.Execute(ctx, "job_extend", args, nil); err != nil || r.OK || !r.Denied || !strings.Contains(r.Content, "renewable lease") {
+		t.Fatalf("cancelled job was not refused: %+v, %v", r, err)
 	}
 }
 

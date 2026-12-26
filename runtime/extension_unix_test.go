@@ -3,12 +3,41 @@
 package runtime
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/debugger/dapfake"
 	"github.com/edynasty/LumenCortex/internal/toolset"
+	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestHostRunDebuggerOutlivesPreparation(t *testing.T) {
+	for _, mode := range []string{"on-demand", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			e, id, root := fakeDebugEngine(t, dapfake.Config{})
+			useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), `{`, `{"trustedWorkspaces":[`+quoteJSON(e.workspace)+`],"features":{"dap":"`+mode+`"},`, 1))
+			params := `{"adapter_id":"fake","program":` + quoteJSON(filepath.Join(root, "fixture.c")) + `}`
+			responses := []protocol.ProviderResponse{toolCallResponse("launch", "debug_start", params)}
+			if mode == "auto" {
+				if err := e.ReleaseDebugGrant(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				responses = []protocol.ProviderResponse{
+					toolCallResponse("describe", "use_extension", `{"action":"describe","extension":"debugger"}`),
+					toolCallResponse("launch", "use_extension", `{"action":"call","extension":"debugger","method":"debug_start","params":`+params+`}`),
+				}
+			}
+			run, requests := hostToolRequests(t, e, id, responses...)
+			result := lastToolResult(requests[len(requests)-1], "launch")
+			var snap DebugSnapshot
+			if err := json.Unmarshal([]byte(result), &snap); err != nil || snap.ID == "" || snap.RunID != run.RunID || snap.Owner != "agent" {
+				t.Fatalf("launch was not owned by admitted run %s: %s (%v)", run.RunID, result, err)
+			}
+		})
+	}
+}
 
 func TestAutoDebuggerNextRunLaunchAndHostRevoke(t *testing.T) {
 	ctx := t.Context()

@@ -119,6 +119,64 @@ func TestUnreadableJobOutputDoesNotReportPartialSuccess(t *testing.T) {
 	}
 }
 
+func TestOutputRefreshesCountsWhenWorkerRetiresAfterRead(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing=%t", missing), func(t *testing.T) {
+			_, store, dir := newManager(t, defaultLimits())
+			ctx := t.Context()
+			now := time.Now().UTC()
+			row := Job{ID: "job_race", Command: "echo result", Workspace: dir, Source: session.JobSourceHost,
+				State: session.JobRunning, CreatedAt: now, StartedAt: now, RunnerID: "runner", RunnerPID: os.Getpid()}
+			if err := store.InsertJob(ctx, row, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			// Retire the buffers after the read acquired its running snapshot, but
+			// before Output gets to inspect the local worker map.
+			var m *Manager
+			var rj *runningJob
+			retire := sync.OnceFunc(func() {
+				if err := rj.output.Close(); err != nil {
+					t.Fatal(err)
+				}
+				n, stderr, truncated := rj.output.Totals()
+				if moved, err := store.UpdateJob(ctx, row.ID, session.JobRunning, session.JobChange{
+					State: session.JobCompleted, FinishedAt: &now, StdoutBytes: &n, StderrBytes: &stderr, OutputTruncated: &truncated,
+				}); !moved || err != nil {
+					t.Fatalf("retire: %t, %v", moved, err)
+				}
+				m.removeRunning(row.ID, rj)
+				if missing {
+					if err := os.Remove(filepath.Join(m.jobDir(row.ID), "stderr.tail")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			var err error
+			m, err = New(Options{StateDir: dir, Store: e1ObserveStore{Store: store, onGet: func(string) { retire() }}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			out, err := newJobOutput(m.jobDir(row.ID), 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rj = &runningJob{jobID: row.ID, output: out, settled: make(chan struct{})}
+			m.active[row.ID] = rj
+			_, _ = out.stdout.Write([]byte(strings.Repeat("x", 1600)))
+			_, _ = out.stderr.Write([]byte("done"))
+			got, err := m.Output(ctx, row.ID, 1024)
+			if missing {
+				if err == nil || got != (Output{}) {
+					t.Fatalf("acknowledged unavailable retained output: %+v, %v", got, err)
+				}
+			} else if err != nil || got.State != session.JobCompleted || !got.Stdout.Truncated || got.Stdout.Total != 1600 || got.Stdout.Omitted != 576 || got.Stderr.Total != 4 || got.Stderr.Tail != "done" {
+				t.Fatalf("mixed running snapshot and completed streams: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestQueueLimitRefusesSubmission(t *testing.T) {
 	limits := defaultLimits()
 	limits.MaxConcurrentJobs = 1

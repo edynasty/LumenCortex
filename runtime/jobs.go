@@ -105,13 +105,19 @@ func jobInfo(job session.Job) JobInfo {
 // recovered, and before the Engine accepts a submission.
 func (e *Engine) openJobs() (*jobs.Manager, error) {
 	manager, err := jobs.New(jobs.Options{
-		Store:    e.store,
-		StateDir: e.repoDir,
-		Limits:   e.executionLimits,
-		Logger:   e.log,
-		Notify:   func(job session.Job) { e.jobStateChanged(job) },
-		Swept:    e.sweepOutputs,
-		Watchdog: e.judgeLease, LockIdleOwner: e.lockIdleLeaseOwner,
+		Store:         e.store,
+		StateDir:      e.repoDir,
+		Limits:        e.executionLimits,
+		Logger:        e.log,
+		Notify:        func(job session.Job) { e.jobStateChanged(job) },
+		Swept:         e.sweepOutputs,
+		Watchdog:      e.judgeLease,
+		LockIdleOwner: e.lockIdleLeaseOwner,
+		LeaseExpiring: func(s jobs.LeaseSnapshot) {
+			e.events.publish("job.lease_expiring", s.SessionID, map[string]any{
+				"jobId": s.JobID, "sessionId": s.SessionID, "runId": s.RunID, "decisionBy": s.ExpiresAt.Unix(),
+			})
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -404,9 +410,8 @@ func (r runJobs) Lease(id string) (jobs.LeaseSnapshot, bool) {
 }
 
 func (r runJobs) Extend(ctx context.Context, id string, by time.Duration) (jobs.LeaseSnapshot, error) {
-	if _, err := r.own(ctx, id); err != nil {
-		return jobs.LeaseSnapshot{}, err
-	}
+	// Manager.Extend checks both live and durable ownership. Let it return the
+	// same ErrNotFound for foreign, absent and nonrenewable jobs.
 	withdrawn, err := r.engine.store.SessionWithdrawn(ctx, r.sessionID)
 	if err != nil {
 		return jobs.LeaseSnapshot{}, err
@@ -461,9 +466,8 @@ func (r runJobs) Active(ctx context.Context) ([]toolset.JobInfo, error) {
 	return out, nil
 }
 
-// Wait blocks until one of the named jobs is terminal, the timeout passes or ctx ends. The outcome is
-// logged: a run that spent its budget waiting is visible in the diagnostics log, with the job that
-// ended (if any) and how long the wait took.
+// Wait wakes for a terminal job or an expiring lease. Only a terminal job
+// returns true; a nonempty ID with false requests a decision, not output.
 func (r runJobs) Wait(ctx context.Context, ids []string, timeout time.Duration) (toolset.JobInfo, bool, error) {
 	for _, id := range ids {
 		if _, err := r.own(ctx, id); err != nil {
@@ -471,13 +475,13 @@ func (r runJobs) Wait(ctx context.Context, ids []string, timeout time.Duration) 
 		}
 	}
 	started := time.Now()
-	job, ok, err := r.manager.Wait(ctx, ids, timeout)
+	job, ok, err := r.manager.WaitForDecision(ctx, ids, timeout)
 	if err != nil {
 		return toolset.JobInfo{}, false, err
 	}
 	if r.logger != nil {
-		attrs := map[string]any{"waited_ms": time.Since(started).Milliseconds(), "timed_out": !ok}
-		if ok {
+		attrs := map[string]any{"waited_ms": time.Since(started).Milliseconds(), "timed_out": job.ID == ""}
+		if job.ID != "" {
 			attrs["job_id"], attrs["state"] = job.ID, job.State
 		}
 		r.log(ctx, "job.wait", attrs, nil)

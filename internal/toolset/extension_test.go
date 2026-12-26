@@ -4,20 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
 type extensionNotes struct {
 	stubNotebooks
-	writes int
+	writes   int
+	writeErr error
 }
 
 func (n *extensionNotes) Update(_ context.Context, u NotebookUpdate) (any, error) {
 	n.writes++
+	if n.writeErr != nil {
+		return nil, n.writeErr
+	}
 	if u.Expected != -1 {
 		return nil, &NotebookConflict{CurrentVersion: 7}
 	}
@@ -88,10 +94,24 @@ func TestExtensionGatewayUsesOriginalHandlersAndImmutableCatalog(t *testing.T) {
 	if !bytes.Equal(gotJSON, wantJSON) {
 		t.Fatalf("incomplete notebook schemas: %s, want %s", gotJSON, wantJSON)
 	}
+	gateway := set.Specs([]string{ToolUseExtension})
+	t.Logf("notebook schema estimates: direct=%d gateway=%d describe tool row=%d", window.Estimate(want), window.Estimate(gateway), window.Estimate(protocol.Message{Role: "tool", Name: ToolUseExtension, ToolCallID: "describe", Content: result.Content}))
+	list := map[string]any{"action": "call", "extension": "notebook", "method": "notebook_list"}
+	if method, values := ResolveExtension(ToolUseExtension, list); method != "notebook_list" || values == nil || len(values) != 0 {
+		t.Fatalf("omitted params lost method identity: %q %+v", method, values)
+	}
+	if r, err := set.Execute(ctx, ToolUseExtension, list, nil); err != nil || !r.OK {
+		t.Fatalf("omitted params: %+v, %v", r, err)
+	}
 	if _, err := set.Execute(ctx, "notebook_update", params, nil); err == nil {
 		t.Fatal("method became callable outside the gateway")
 	}
 	for _, forged := range []map[string]any{
+		{"action": "describe", "extension": "notebook", "params": map[string]any{}},
+		{"action": "call", "extension": "notebook", "method": "notebook_list", "params": nil},
+		{"action": "call", "extension": "notebook", "method": "notebook_list", "session_id": "other"},
+		{"action": "call", "extension": "notebook", "method": "notebook_update"},
+		{"action": "call", "extension": "notebook", "method": "notebook_update", "params": map[string]any{"notebook": "n", "op": "replace", "content": "x"}},
 		{"action": "call", "extension": "debugger", "method": "notebook_update", "params": params},
 		{"action": "call", "extension": "notebook", "method": "bash", "params": params},
 		{"action": "call", "extension": "notebook", "method": "notebook_update", "params": params, "session_id": "other"},
@@ -99,7 +119,7 @@ func TestExtensionGatewayUsesOriginalHandlersAndImmutableCatalog(t *testing.T) {
 		{"action": "call", "extension": "notebook", "method": "notebook_update", "params": map[string]any{"notebook": "n", "op": "create"}},
 		{"action": "call", "extension": "notebook", "method": "notebook_update", "params": map[string]any{"notebook": "n", "op": "create", "content": "x", "session_id": "other"}},
 	} {
-		if r, err := set.Execute(ctx, ToolUseExtension, forged, nil); err == nil && !r.Denied || store.writes != 0 {
+		if r, err := set.Execute(ctx, ToolUseExtension, forged, nil); err != nil || r.OK || !r.Denied || !json.Valid([]byte(r.Content)) || store.writes != 0 {
 			t.Fatalf("forged call reached a handler: %v, %+v, %v", forged, r, err)
 		}
 	}
@@ -111,6 +131,10 @@ func TestExtensionGatewayUsesOriginalHandlersAndImmutableCatalog(t *testing.T) {
 	result, err = set.Execute(ctx, ToolUseExtension, call, nil)
 	if err != nil || result.OK || !strings.Contains(result.Content, `"currentVersion":7`) {
 		t.Fatalf("conflict was not preserved: %+v, %v", result, err)
+	}
+	store.writeErr = errors.New("write receipt lost")
+	if r, err := set.Execute(ctx, ToolUseExtension, call, nil); !errors.Is(err, store.writeErr) || r.Denied || store.writes != 3 {
+		t.Fatalf("uncertain write treated as a validation failure: %+v, %v", r, err)
 	}
 	if !bytes.Equal(before, prefix()) {
 		t.Fatal("activation or dispatch changed provider schemas or order")

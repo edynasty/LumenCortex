@@ -652,7 +652,7 @@ func durableEvent(kind, sessionID string) bool {
 		return false
 	}
 	switch kind {
-	case "tool.output", "llm.delta", "model.output", "dap.output", "debug.module", "shell.output", "eval.output", "subagent.event":
+	case "tool.output", "llm.delta", "model.output", "dap.output", "debug.module", "shell.output", "eval.output", "subagent.event", "job.lease_expiring":
 		return false
 	case "edit.committed", "edit.conflict":
 		// An edit event is live: Desktop's diff view and any subscriber see the new revision at once, and

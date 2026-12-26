@@ -1,16 +1,11 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/jobs"
-	"github.com/edynasty/LumenCortex/internal/session"
 )
 
 // A run can already hold the lock before BeginRun changes the durable status.
@@ -42,52 +37,24 @@ func (e *Engine) permitWatchdog(sessionID, runID string) bool {
 	return owner != nil && owner.watchdogRun == runID && runID != "" && !e.closing
 }
 
-// A watchdog gets a closed set of observations, not arbitrary console text:
-// terminal output is untrusted and may contain credentials or instructions.
+// Lease activity is local evidence, not a provider request. Neither silence
+// nor a prompt proves a deadlock; only the idle-owner path may reclaim a job.
 func (e *Engine) judgeLease(ctx context.Context, s jobs.LeaseSnapshot) string {
-	if !s.Alive || !s.WatchdogAllowed {
+	if ctx.Err() != nil || !s.WatchdogAllowed || !s.Alive || s.Interactive || s.RecentBytes <= 0 || s.Elapsed <= 0 {
 		return "escalate"
 	}
+	// A saved disable or lower cap can withdraw permission, never expand the
+	// grant and ceiling captured at admission by the run and job manager.
 	cfg, err := config.Load(e.workspace)
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return "escalate"
 	}
-	eff := cfg.Effective()
-	w := eff.Execution.Watchdog
-	if !config.Enabled(w.Enabled, false) {
+	w := cfg.Effective().Execution.Watchdog
+	if !config.Enabled(w.Enabled, false) || s.Renewals >= *w.MaxRenewals {
 		return "escalate"
 	}
-	ref, err := eff.AuxiliaryModel(w.Model)
-	if err != nil || ref == "" {
-		return "escalate"
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(w.TimeoutSeconds)*time.Second)
-	defer cancel()
-	input := fmt.Sprintf("processAlive=%t elapsedSeconds=%d recentOutputBytes=%d interactivePrompt=%t renewals=%d", s.Alive, int64(s.Elapsed.Seconds()), s.RecentBytes, s.Interactive, s.Renewals)
-	answer, err := e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: s.SessionID, RunID: s.RunID, Purpose: session.PurposeWatchdog, Model: ref, Instruction: watchdogInstruction, Data: input, MaxTokens: 256})
-	if err != nil {
-		return "escalate"
-	}
-	// Accept one unambiguous field only. In particular, never let a second
-	// decision key turn an escalation into a termination.
-	var decision bytes.Buffer
-	if json.Compact(&decision, []byte(answer)) != nil {
-		return "escalate"
-	}
-	switch decision.String() {
-	case `{"decision":"renew"}`:
-		if !s.Interactive {
-			return "renew"
-		}
-	case `{"decision":"terminate"}`:
-		if s.Interactive && s.RecentBytes == 0 {
-			return "terminate"
-		}
-	}
-	return "escalate"
+	return "renew"
 }
-
-const watchdogInstruction = `Judge a running non-interactive background process. Return only {"decision":"renew"}, {"decision":"terminate"} or {"decision":"escalate"}. Renew for healthy progress. Terminate only for a confirmed blocking prompt with no progress. Silence alone is not a deadlock. If uncertain, escalate to the owning conversation.`
 
 func (g runJobGate) LeaseWarnings(sessionID string) []agent.LeaseWarning {
 	var out []agent.LeaseWarning

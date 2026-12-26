@@ -696,6 +696,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if !opts.disableMCP && !child && !maintenance {
 		mcpRegistry = e.mcpRegistry
 		clientMCP = mcp.ClientRegistry(ctx, e.workspace, sessionID)
+		if clientMCP != nil {
+			clientMCP.SetExecution(e.executionLimits)
+		}
 	}
 	// Execution tasks and read-only subagents are never interactive (ADR-0006 D3): a child run works its
 	// goal to the completion gate whatever its options say.
@@ -735,11 +738,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	discover := func(ctx context.Context) {
 		e.discoverMCPCatalogs(ctx, mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
+	life := ctx
 	if opts.hostStart == nil {
 		discover(ctx)
+	} else {
+		// StartHostRun cancels preparation when it returns, not the admitted run.
+		life = opts.hostStart.owner
 	}
 	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
+		life:        life,
 		workUnits:   workUnits,
 		approveExec: approve,
 		cfg:         cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,

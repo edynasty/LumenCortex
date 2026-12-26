@@ -99,9 +99,15 @@ func (m *Manager) Lease(id string) (LeaseSnapshot, bool) {
 		m.mu.Unlock()
 		return LeaseSnapshot{}, false
 	}
-	meta := rj.lease.meta
+	meta, generation := rj.lease.meta, rj.lease.generation
 	m.mu.Unlock()
-	return rj.observe(meta), true
+	observed := rj.observe(meta)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.leasedLocked(rj) || rj.lease.generation != generation {
+		return LeaseSnapshot{}, false
+	}
+	return observed, true
 }
 
 // Expiring returns only escalated jobs awaiting this session's decision.
@@ -160,6 +166,7 @@ func (m *Manager) Extend(ctx context.Context, sessionID, id string, by time.Dura
 		return LeaseSnapshot{}, session.ErrNotFound
 	}
 	rj.startMu.Lock()
+	stdout, stderr, _ := rj.output.Totals()
 	m.mu.Lock()
 	if err = ctx.Err(); err == nil && !m.leasedLocked(rj) {
 		err = session.ErrNotFound
@@ -177,11 +184,38 @@ func (m *Manager) Extend(ctx context.Context, sessionID, id string, by time.Dura
 	if !l.meta.Escalated && l.meta.ExpiresAt.After(base) {
 		base = l.meta.ExpiresAt
 	}
+	l.meta.outputBytes = stdout + stderr
 	l.schedule(base.Add(by), false)
 	meta := l.meta
 	m.mu.Unlock()
 	rj.startMu.Unlock()
 	return rj.observe(meta), nil
+}
+
+// Start a grace period once, then move its deadline while the owner stays
+// busy. Wake waiters even when there is no external subscriber. The notice
+// carries no console data and must not outlive a superseding lease generation.
+func (m *Manager) graceLocked(rj *runningJob) {
+	l := rj.lease
+	first := !l.meta.Escalated
+	l.schedule(time.Now().Add(m.leaseGrace), true)
+	if !first {
+		return
+	}
+	m.wakeLocked(rj.jobID)
+	if m.leaseExpiring == nil {
+		return
+	}
+	generation := l.generation
+	m.wg.Go(func() {
+		m.mu.Lock()
+		current := m.leasedLocked(rj) && l.generation == generation
+		meta := l.meta
+		m.mu.Unlock()
+		if current {
+			m.leaseExpiring(meta)
+		}
+	})
 }
 
 // checkLease is called by the process monitor. The same timer bounds a probe:
@@ -194,7 +228,7 @@ func (m *Manager) checkLease(rj *runningJob) {
 		return // stopped, or Extend won the race with delivery of an old tick
 	}
 	if l.busy || !l.meta.Escalated && (m.watchdog == nil || l.meta.Renewals >= l.maxRenewals) {
-		l.schedule(time.Now().Add(m.leaseGrace), true)
+		m.graceLocked(rj)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), l.probeTimeout)
@@ -224,10 +258,10 @@ func (m *Manager) checkLease(rj *runningJob) {
 func (m *Manager) applyDecision(ctx context.Context, rj *runningJob, generation uint64, sample LeaseSnapshot, decision string) {
 	rj.startMu.Lock()
 	defer rj.startMu.Unlock()
-	if decision == "terminate" {
-		// The prompt can remain on stderr even as stdout makes progress.
+	if decision == "renew" {
+		// Output may have stalled or turned into a prompt during assessment.
 		fresh := rj.observe(sample)
-		if !fresh.Alive || !fresh.Interactive || fresh.outputBytes != sample.outputBytes {
+		if !fresh.Alive || fresh.Interactive || fresh.RecentBytes == 0 {
 			decision = "escalate"
 		}
 	}
@@ -243,33 +277,32 @@ func (m *Manager) applyDecision(ctx context.Context, rj *runningJob, generation 
 		decision = "escalate"
 	}
 	switch {
-	case !l.meta.Escalated && decision == "renew":
+	case !l.meta.Escalated && decision == "renew" && sample.WatchdogAllowed && !sample.Interactive && sample.RecentBytes > 0 && sample.outputBytes > l.meta.outputBytes:
+		// A rolling minute can span several short leases. Never spend the
+		// same bytes twice, even when the earlier extension was manual.
+		l.meta.outputBytes = sample.outputBytes
 		l.meta.Renewals++
 		l.schedule(time.Now().Add(l.period), false)
-	case !l.meta.Escalated && decision == "terminate", l.meta.Escalated && decision == "lease_expired":
-		reason := "lease_expired"
-		if !l.meta.Escalated {
-			reason = "watchdog_terminate"
-		}
+	case l.meta.Escalated && decision == "lease_expired":
 		l.timer.Stop() // keep the probe context alive for the guarded write
 		m.mu.Unlock()
-		if m.commitLeaseStop(ctx, rj, reason) {
+		if m.commitLeaseStop(ctx, rj) {
 			return
 		}
 		m.mu.Lock()
 		if m.leasedLocked(rj) && l.generation == generation {
-			l.schedule(time.Now().Add(m.leaseGrace), true)
+			m.graceLocked(rj)
 		}
 	default:
-		l.schedule(time.Now().Add(m.leaseGrace), true)
+		m.graceLocked(rj)
 	}
 	m.mu.Unlock()
 }
 
 // startMu orders the stop against local cancellation and extension. The row
 // CAS orders it against another Engine's cancellation or session revocation.
-func (m *Manager) commitLeaseStop(ctx context.Context, rj *runningJob, reason string) bool {
-	requested := true
+func (m *Manager) commitLeaseStop(ctx context.Context, rj *runningJob) bool {
+	requested, reason := true, "lease_expired"
 	won, err := m.store.UpdateJob(ctx, rj.jobID, session.JobRunning, session.JobChange{
 		ExpectedRunnerID: m.runnerID, State: session.JobRunning, CancelRequested: &requested, Error: &reason,
 	})

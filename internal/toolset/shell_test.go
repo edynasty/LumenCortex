@@ -11,9 +11,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestManagedTimeoutAndLeaseAreIndependent(t *testing.T) {
+	for _, tc := range []struct{ lease, limit, requested, hard int }{
+		{10, 240, 180, 180}, {3600, 90, 120, 90}, {3600, 90, 0, 3600},
+	} {
+		execution := config.Execution{LeaseSeconds: tc.lease, ShellMaxTimeoutSeconds: tc.limit}
+		s, err := New(Options{Workspace: t.TempDir(), Policy: PolicyFull, Jobs: testJobs{}, Shell: &shell.Runner{Execution: execution}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{}
+		if tc.requested > 0 {
+			args["timeout_sec"] = tc.requested
+		}
+		got, _, ok, err := s.shellTimeout(t.Context(), args)
+		if err != nil || !ok || got != time.Duration(tc.hard)*time.Second {
+			t.Errorf("%+v: got %s: %v", tc, got, err)
+		}
+	}
+}
 
 func gitRepo(t *testing.T) string {
 	t.Helper()

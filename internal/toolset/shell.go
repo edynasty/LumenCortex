@@ -27,15 +27,14 @@ func bashDescription(interp shell.Interpreter) string {
 	return "Run a command in the workspace with bounded retained output. " + runs + " At a hard timeout the process group is terminated; partial effects are possible."
 }
 
-// ShellTimeouts resolves the initial lifetime and cap for the executor and
-// capability registry. Only a managed job without a hard limit can renew.
+// ShellTimeouts returns the initial lifetime and the cap for explicit
+// timeout_sec requests. A managed job's renewable lease is not a hard cap.
 func ShellTimeouts(execution config.Execution, managed bool) (time.Duration, time.Duration) {
 	if managed {
-		if execution.LeaseSeconds <= 0 {
+		if execution.LeaseSeconds <= 0 || execution.ShellMaxTimeoutSeconds <= 0 {
 			execution = execution.Limits()
 		}
-		lease := time.Duration(execution.LeaseSeconds) * time.Second
-		return lease, lease
+		return time.Duration(execution.LeaseSeconds) * time.Second, time.Duration(execution.ShellMaxTimeoutSeconds) * time.Second
 	}
 	if execution.ShellTimeoutSeconds <= 0 || execution.ShellMaxTimeoutSeconds <= 0 {
 		execution = execution.Limits()
@@ -61,12 +60,9 @@ func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout ti
 		if !ok || n < 1 || n > maxShellTimeoutSeconds {
 			return 0, "", false, fmt.Errorf("timeout_sec must be a whole number of seconds from 1 to %d", maxShellTimeoutSeconds)
 		}
-		timeout, source = time.Duration(n)*time.Second, "argument"
+		timeout, source = min(time.Duration(n)*time.Second, s.shellMaxTimeout), "argument"
 	} else {
 		timeout, source = s.shellTimeoutDefault, "config"
-	}
-	if s.shellMaxTimeout > 0 && timeout > s.shellMaxTimeout {
-		timeout = s.shellMaxTimeout
 	}
 	if deadline, ok := shellDeadline(ctx); ok {
 		remaining := time.Until(deadline)
@@ -82,7 +78,7 @@ func (s *Set) shellTimeout(ctx context.Context, args map[string]any) (timeout ti
 
 const maxShellTimeoutSeconds = config.MaxShellTimeoutSeconds
 
-// A call may ask for an earlier handoff, never a later one.
+// The foreground interval is part of the lifetime, not an extension of it.
 const maxShellYieldSeconds = 300
 
 func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(protocol.ToolOutput)) (protocol.ToolResult, error) {
@@ -105,7 +101,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		if !ok || n < 1 || n > maxShellYieldSeconds {
 			return protocol.ToolResult{}, fmt.Errorf("yield_sec must be a whole number of seconds from 1 to %d", maxShellYieldSeconds)
 		}
-		wait = min(wait, time.Duration(n)*time.Second)
+		wait = time.Duration(n) * time.Second
 	}
 	timeout, source, left, err := s.shellTimeout(ctx, args)
 	if err != nil {
@@ -152,7 +148,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	}
 	// Hand off before the first lease expires, even when the configured
 	// foreground window would otherwise consume the entire lease.
-	if renewable && timeout <= s.foregroundWait {
+	if renewable && timeout <= wait {
 		wait = min(wait, timeout/2)
 	}
 	var promote func(context.Context, *shell.Foreground) (string, error)

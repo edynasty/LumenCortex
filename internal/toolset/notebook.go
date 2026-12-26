@@ -110,7 +110,7 @@ func (s *Set) listNotebooks(ctx context.Context, args map[string]any, _ func(pro
 func (s *Set) readNotebook(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	notebook := strings.TrimSpace(stringArg(args, "notebook"))
 	if notebook == "" {
-		return protocol.ToolResult{}, errors.New("notebook is required")
+		return protocol.ToolResult{}, methodArgumentError("notebook is required")
 	}
 	result, err := s.notebooks.Read(ctx, strings.TrimSpace(stringArg(args, "session_id")), notebook, strings.TrimSpace(stringArg(args, "section")))
 	if err != nil {
@@ -131,31 +131,31 @@ func (s *Set) updateNotebook(ctx context.Context, args map[string]any, _ func(pr
 	case nil:
 	case float64:
 		if v < 1 || v != float64(int64(v)) {
-			return protocol.ToolResult{}, errors.New("expected_version must be a positive integer")
+			return protocol.ToolResult{}, methodArgumentError("expected_version must be a positive integer")
 		}
 		update.Expected = int64(v)
 	case int:
 		if v < 1 {
-			return protocol.ToolResult{}, errors.New("expected_version must be a positive integer")
+			return protocol.ToolResult{}, methodArgumentError("expected_version must be a positive integer")
 		}
 		update.Expected = int64(v)
 	case int64:
 		if v < 1 {
-			return protocol.ToolResult{}, errors.New("expected_version must be a positive integer")
+			return protocol.ToolResult{}, methodArgumentError("expected_version must be a positive integer")
 		}
 		update.Expected = v
 	default:
-		return protocol.ToolResult{}, errors.New("expected_version must be a positive integer")
+		return protocol.ToolResult{}, methodArgumentError("expected_version must be a positive integer")
 	}
 	switch {
 	case update.Notebook == "":
-		return protocol.ToolResult{}, errors.New("notebook is required")
+		return protocol.ToolResult{}, methodArgumentError("notebook is required")
 	case update.Op != "create" && update.Op != "replace" && update.Op != "append" && update.Op != "section":
-		return protocol.ToolResult{}, errors.New("op must be create, replace, append or section")
+		return protocol.ToolResult{}, methodArgumentError("op must be create, replace, append or section")
 	case update.Op == "replace" && update.Expected < 0:
-		return protocol.ToolResult{}, errors.New("replace needs expected_version: read the notebook first")
+		return protocol.ToolResult{}, methodArgumentError("replace needs expected_version: read the notebook first")
 	case update.Op == "section" && update.Section == "":
-		return protocol.ToolResult{}, errors.New("section is required for op section")
+		return protocol.ToolResult{}, methodArgumentError("section is required for op section")
 	}
 	result, err := s.notebooks.Update(ctx, update)
 	if err != nil {

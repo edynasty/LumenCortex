@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/jobs"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -80,8 +81,8 @@ type JobController interface {
 	Cancel(ctx context.Context, id string) (JobInfo, error)
 	List(ctx context.Context, limit int) ([]JobInfo, error)
 	Active(ctx context.Context) ([]JobInfo, error)
-	// Wait returns as soon as one of the named jobs is terminal, the timeout passes or ctx ends. An
-	// empty id list waits for the run's active jobs instead.
+	// Wait reports a terminal job with true, a lease needing attention with
+	// a running job and false, or timeout with an empty job and false.
 	Wait(ctx context.Context, ids []string, timeout time.Duration) (JobInfo, bool, error)
 }
 
@@ -113,8 +114,8 @@ func (s *Set) registerJobTools() {
 	s.add(protocol.ToolSpec{Name: "job_output", Description: "Read the bounded stdout and stderr of this session's job; consuming a terminal result records its disposition.", Permission: "exec", Parameters: obj(map[string]any{"job_id": str()}, "job_id")}, s.jobStatus)
 	s.add(protocol.ToolSpec{
 		Name: "job_wait",
-		Description: "Wait until one of the named background jobs ends, or any active job of this run when no id is " +
-			"given. Returns states, active leases and, when job_status or job_output is available, the finished job's " +
+		Description: "Wait until a named job ends or needs a lease decision (all active jobs of this run if no id is given). " +
+			"Returns states, active leases and, when job_status or job_output is available, the finished job's " +
 			"bounded stdout and stderr (head and tail). A wait timeout (timeout_sec or the run's remaining time) " +
 			"returns no output and never cancels the job.",
 		Permission: "exec",
@@ -185,25 +186,25 @@ func (s *Set) addLease(out map[string]any, id string) {
 }
 
 func (s *Set) jobExtend(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return protocol.ToolResult{}, err
+	}
 	for key := range args {
 		if key != "job_id" && key != "seconds" {
-			return protocol.ToolResult{}, errors.New("unexpected job_extend argument")
+			return rejectedToolCall("unexpected job_extend argument")
 		}
 	}
 	id, _ := args["job_id"].(string)
 	if id == "" {
-		return protocol.ToolResult{}, errors.New("job_id is required")
+		return rejectedToolCall("job_id is required")
 	}
 	var by time.Duration
 	if raw, present := args["seconds"]; present {
 		seconds, ok := wholeArg(raw)
 		if !ok || seconds < 0 || seconds > maxShellTimeoutSeconds {
-			return protocol.ToolResult{}, fmt.Errorf("seconds must be an integer between 0 and %d", maxShellTimeoutSeconds)
+			return rejectedToolCall(fmt.Sprintf("seconds must be an integer between 0 and %d", maxShellTimeoutSeconds))
 		}
 		by = time.Duration(seconds) * time.Second
-	}
-	if err := ctx.Err(); err != nil {
-		return protocol.ToolResult{}, err
 	}
 	if deadline, limited := protocol.ToolDeadline(ctx); limited {
 		var cancel context.CancelFunc
@@ -211,6 +212,9 @@ func (s *Set) jobExtend(ctx context.Context, args map[string]any, _ func(protoco
 		defer cancel()
 	}
 	lease, err := s.leases.Extend(ctx, id, by)
+	if errors.Is(err, session.ErrNotFound) {
+		return rejectedToolCall("no running job with a renewable lease in this session for this job_id")
+	}
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
@@ -320,8 +324,11 @@ func (s *Set) jobWait(ctx context.Context, args map[string]any, _ func(protocol.
 	}
 	sort.SliceStable(states, func(i, j int) bool { return fmt.Sprint(states[i]["jobId"]) < fmt.Sprint(states[j]["jobId"]) })
 	content := map[string]any{
-		"timedOut": !ok,
+		"timedOut": !ok && finished.ID == "",
 		"jobs":     states,
+	}
+	if !ok && finished.ID != "" {
+		content["leaseDecisionJobId"] = finished.ID
 	}
 	if ok {
 		// Output records disposition. Only consume a named winner whose terminal

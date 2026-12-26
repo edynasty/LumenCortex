@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -120,7 +119,7 @@ func (e *Engine) ApplyDebugBinding(ctx context.Context, id string, eff *config.E
 	return nil
 }
 
-func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Effective, set *toolset.Set, preview bool) error {
+func (e *Engine) bindExtensions(life context.Context, p toolPlan, eff *config.Effective, set *toolset.Set, preview bool) error {
 	id := p.sessionID
 	opts := toolset.ExtensionOptions{Allow: p.allow, Deny: p.deny}
 	if eff.Features.Notebooks == "auto" {
@@ -156,18 +155,18 @@ func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Eff
 			}
 		}
 		if grant.Enabled && (!exists || current.Enabled) {
-			opts.Debugger = runDebugger{engine: e, life: ctx, sessionID: id, runID: p.runID}
+			opts.Debugger = runDebugger{engine: e, life: life, sessionID: id, runID: p.runID}
 		} else if !auto && current.source != debugAutomatic {
-			if err := e.debugTools(ctx, id, p.runID, p.policy, p.trusted, set); err != nil {
+			if err := e.debugTools(life, id, p.runID, p.policy, p.trusted, set); err != nil {
 				return err
 			}
 		}
 	}
 	opts.Access = func(call context.Context, domain string, describe bool) error {
 		if preview || id == "" {
-			return errors.New("extensions require a running session")
+			return toolset.ErrExtensionDisabled
 		}
-		if err := ctx.Err(); err != nil {
+		if err := life.Err(); err != nil {
 			return err
 		}
 		if domain == "notebook" {
@@ -189,7 +188,7 @@ func (e *Engine) bindExtensions(ctx context.Context, p toolPlan, eff *config.Eff
 		if err := call.Err(); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
+		if err := life.Err(); err != nil {
 			return err
 		}
 		if e.dapContext.Err() != nil {

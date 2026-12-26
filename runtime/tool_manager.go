@@ -18,6 +18,7 @@ import (
 // preview. A real run supplies the admitted posture; a child reservation supplies
 // its explicit ceiling. Only a preview without either may consult activation.
 type toolPlan struct {
+	life                                          context.Context // retained controllers only; preparation uses the caller's context
 	cfg                                           *config.Config
 	workspace, sessionID, parentID, runID, policy string
 	trusted, maintenance, eval, tasks             bool
@@ -142,6 +143,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	if err != nil {
 		return nil, err
 	}
+	life := cmp.Or(p.life, ctx)
 	// A direct RunAgent may still own an earlier child's notifications. A
 	// supervised root needs the pull surface before its first spawn, not after.
 	hub := child || p.subagents != nil || p.tasks
@@ -156,7 +158,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		if !child {
 			set.BindTaskInspector(threads.inspectTask)
 		}
-		if err := set.BindWorkerMessages(runMessenger{engine: e, life: ctx, root: cmp.Or(p.parentID, p.sessionID), sender: p.sessionID}); err != nil {
+		if err := set.BindWorkerMessages(runMessenger{engine: e, life: life, root: cmp.Or(p.parentID, p.sessionID), sender: p.sessionID}); err != nil {
 			return nil, err
 		}
 	}
@@ -172,7 +174,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 			return nil, err
 		}
 	}
-	if err := e.bindExtensions(ctx, p, &eff, set, preview); err != nil {
+	if err := e.bindExtensions(life, p, &eff, set, preview); err != nil {
 		return nil, err
 	}
 	return set, nil

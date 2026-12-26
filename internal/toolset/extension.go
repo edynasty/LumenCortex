@@ -19,11 +19,26 @@ var (
 	ErrExtensionDisabled = errors.New("extension is disabled or not authorized")
 )
 
-func extensionAccessFailure(err error) (protocol.ToolResult, error) {
-	if errors.Is(err, ErrExtensionInactive) || errors.Is(err, ErrExtensionDisabled) {
-		r, marshalErr := jsonResult(map[string]string{"error": err.Error()})
-		r.OK, r.Denied = false, true
-		return r, marshalErr
+// Only validation before a method calls its controller can prove no effect.
+// Direct tools retain their error contract; the gateway settles a refusal.
+type methodArgumentError string
+
+func (e methodArgumentError) Error() string { return string(e) }
+
+func rejectedToolCall(reason string) (protocol.ToolResult, error) {
+	r, err := jsonResult(map[string]string{"error": reason})
+	r.OK, r.Denied = false, true
+	return r, err
+}
+
+func extensionAccessFailure(domain string, err error) (protocol.ToolResult, error) {
+	switch {
+	case errors.Is(err, ErrExtensionInactive):
+		// Activation is deliberately process-local. Give a resumed session the
+		// exact discovery request, never infer authority from old transcripts.
+		return rejectedToolCall(fmt.Sprintf(`%s: use_extension({"action":"describe","extension":%q})`, err, domain))
+	case errors.Is(err, ErrExtensionDisabled):
+		return rejectedToolCall(err.Error())
 	}
 	return protocol.ToolResult{}, err
 }
@@ -147,12 +162,17 @@ func WithExtensionAllowlist(ctx context.Context, allow []string) context.Context
 // ResolveExtension shares the exact envelope parser between the agent (hooks,
 // lineage and policy) and dispatch. Only a registered method can be executed.
 func ResolveExtension(name string, args map[string]any) (string, map[string]any) {
-	if name == ToolUseExtension && len(args) == 4 && args["action"] == "call" {
+	if name == ToolUseExtension && args["action"] == "call" {
 		domain, _ := args["extension"].(string)
 		method, _ := args["method"].(string)
-		params, _ := args["params"].(map[string]any)
-		if params != nil && extensionMethod(domain, method) {
-			return method, params
+		if extensionMethod(domain, method) {
+			raw, present := args["params"]
+			if !present && len(args) == 3 {
+				return method, map[string]any{}
+			}
+			if params, _ := raw.(map[string]any); params != nil && len(args) == 4 {
+				return method, params
+			}
 		}
 	}
 	return name, args
@@ -179,7 +199,7 @@ func (g *extensionGateway) execute(ctx context.Context, args map[string]any, out
 			return denied, nil
 		}
 		if err := g.access(ctx, domain, true); err != nil {
-			return extensionAccessFailure(err)
+			return extensionAccessFailure(domain, err)
 		}
 		result := map[string]any{"extension": domain, "methods": specs}
 		if domain == "debugger" {
@@ -189,16 +209,20 @@ func (g *extensionGateway) execute(ctx context.Context, args map[string]any, out
 	}
 	method, params := ResolveExtension(ToolUseExtension, args)
 	if method == ToolUseExtension {
-		return protocol.ToolResult{}, errors.New("use_extension requires describe with extension only, or call with extension, method and params object")
+		return rejectedToolCall("use_extension requires describe with extension only, or call with extension, method and optional params object")
 	}
 	if !slices.Contains(g.allowed, method) || (allow != nil && !slices.Contains(allow, method)) {
 		return denied, nil
 	}
 	if err := ValidateToolArgs(g.methods.tools[method].spec, params); err != nil {
-		return protocol.ToolResult{}, err
+		return rejectedToolCall(err.Error())
 	}
 	if err := g.access(ctx, domain, false); err != nil {
-		return extensionAccessFailure(err)
+		return extensionAccessFailure(domain, err)
 	}
-	return g.methods.Execute(ctx, method, params, out)
+	result, err := g.methods.Execute(ctx, method, params, out)
+	if invalid, ok := err.(methodArgumentError); ok {
+		return rejectedToolCall(invalid.Error())
+	}
+	return result, err
 }
