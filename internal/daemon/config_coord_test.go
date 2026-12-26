@@ -17,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/pluginapi"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -55,6 +56,7 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 	settings := &config.ProviderSettings{Headers: map[string]string{
 		"X-Literal": "fixture-value", "X-Empty": "",
 		"X-Env": "{env:TEST_HEADER}", "X-Ref": "{secret:TEST_HEADER}",
+		"X-Trailing": "{env:A} fixture-secret}", "X-Bad-Env": "{env:9INVALID}", "X-Bad-Secret": "{secret:_invalid}",
 	}}
 	file := config.File{Providers: map[string]config.Provider{"p": {Settings: settings}}}
 	view := redactConfigFile(file, hostapi.APIMinor).Providers["p"].Settings
@@ -62,12 +64,134 @@ func TestV17ConfigRedactionPreservesSource(t *testing.T) {
 		view.Headers["X-Env"] != "{env:TEST_HEADER}" || view.Headers["X-Ref"] != "{secret:TEST_HEADER}" {
 		t.Fatal("expected independent settings with only literal headers masked")
 	}
+	for _, key := range []string{"X-Trailing", "X-Bad-Env", "X-Bad-Secret"} {
+		if view.Headers[key] != "[redacted]" {
+			t.Fatalf("invalid reference in %s was not masked", key)
+		}
+	}
 	if value, ok := view.Headers["X-Empty"]; !ok || value != "" {
 		t.Fatal("explicit empty header missing or masked")
 	}
 	view.Headers["X-Literal"] = "edited"
 	if settings.Headers["X-Literal"] != "fixture-value" {
 		t.Fatal("redacted projection changed the source document")
+	}
+}
+
+func TestMCPConfigMaskedDocumentRoundTrip(t *testing.T) {
+	for _, ext := range []string{"json", "yaml"} {
+		for _, kind := range []string{hostapi.ConfigScopeGlobal, hostapi.ConfigScopeWorkspace} {
+			t.Run(kind+"/"+ext, func(t *testing.T) {
+				e := p2oNewEnv(t, nil)
+				principal, token := e.register(t, "mcp-editor", nil)
+				ns := e.handshake(t, token)
+				dir, err := config.GlobalDir()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kind == hostapi.ConfigScopeWorkspace {
+					dir = e.wsDir
+				}
+				path := filepath.Join(dir, "mcp."+ext)
+				const endpoint = "https://example.invalid/mcp?monkey=banana"
+				initial := `{"servers":{"runner":{"command":"helper","args":["serve"],"env":{"MODE":"fixture-mode","BLANK":"","REF":"{env:FOO}","SUFFIX":"{env:A} fixture-secret}"}},"web":{"type":"http","url":"` + endpoint + `","headers":{"Authorization":"Bearer {secret:fixture.service}","X-Author":"fixture-author","X-Custom":"{env:A} fixture-value}"}}}}`
+				if ext == "yaml" {
+					initial = `servers:
+  runner:
+    command: helper
+    args: [serve]
+    env: {MODE: fixture-mode, BLANK: '', REF: '{env:FOO}', SUFFIX: '{env:A} fixture-secret}'}
+  web:
+    type: http
+    url: ` + endpoint + `
+    headers:
+      Authorization: 'Bearer {secret:fixture.service}' # keep rotation
+      X-Author: fixture-author
+      X-Custom: '{env:A} fixture-value}'
+`
+				}
+				if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+					t.Fatal(err)
+				}
+				ws := e.mustOpen(t, token, ns, "open")
+				var scope *hostapi.Scope
+				if kind == hostapi.ConfigScopeWorkspace {
+					scope = &hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+				}
+				view, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, token, hostapi.MethodMCPConfigGet,
+					hostapi.MCPConfigGetRequest{ScopeKind: kind, Scope: scope}, nil)
+				if he != nil || view.Digest == "" || bytes.Contains(view.Servers, []byte("fixture")) {
+					t.Fatalf("masked get failed or exposed a value: %v", he)
+				}
+				var servers map[string]mcp.Config
+				if err := json.Unmarshal(view.Servers, &servers); err != nil {
+					t.Fatal(err)
+				}
+				runner, web := servers["runner"], servers["web"]
+				if runner.Env["MODE"] != "[redacted]" || runner.Env["REF"] != "{env:FOO}" || web.Headers["Authorization"] != "[redacted]" {
+					t.Fatal("unexpected masking of template or literal")
+				}
+				update := func(id, expected string) (hostapi.MCPConfigView, *hostapi.Error) {
+					t.Helper()
+					v, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, token, hostapi.MethodMCPConfigUpdate,
+						hostapi.MCPConfigUpdateRequest{ScopeKind: kind, Scope: scope, ExpectedDigest: expected, Servers: mustRawJSON(t, servers)},
+						&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id})
+					return v, he
+				}
+				runner.Name = "renamed"
+				servers["runner"] = runner
+				saved, he := update("edit", view.Digest)
+				if he != nil || saved.Digest == view.Digest || bytes.Contains(saved.Servers, []byte("fixture")) ||
+					strings.Contains(p2flGlobal(t, e.d, ns, "edit", principal).ResultJSON, "fixture") {
+					t.Fatalf("masked save failed or leaked in response/receipt: %v", he)
+				}
+				disk, digest := p4MCPDisk(t, path)
+				env, headers := disk["runner"].Env, disk["web"].Headers
+				if blank, present := env["BLANK"]; !present || blank != "" || digest != saved.Digest || disk["runner"].Name != runner.Name ||
+					env["MODE"] != "fixture-mode" || env["SUFFIX"] != "{env:A} fixture-secret}" || env["REF"] != "{env:FOO}" ||
+					headers["Authorization"] != "Bearer {secret:fixture.service}" || headers["X-Author"] != "fixture-author" || headers["X-Custom"] != "{env:A} fixture-value}" {
+					t.Fatal("MCP round trip changed an untouched env or header slot")
+				}
+				if _, he := update("stale", view.Digest); he == nil || he.Code != hostapi.CodePreconditionFailed {
+					t.Fatal("stale masked document passed CAS")
+				}
+				web.URL = "https://other.invalid"
+				servers["web"] = web
+				if _, he := update("rebind", digest); he == nil || he.Code != hostapi.CodeInvalidArgument {
+					t.Fatal("masked credentials rebound to a different server")
+				}
+				web.URL = endpoint
+				servers["web"] = web
+				runner.Env["UNKNOWN"] = "[redacted]"
+				if _, he := update("unknown", digest); he == nil || he.Code != hostapi.CodeInvalidArgument {
+					t.Fatal("masked nonexistent env key accepted")
+				}
+				delete(runner.Env, "UNKNOWN")
+				previous, err := os.ReadFile(path)
+				if err != nil || bytes.Contains(previous, []byte("[redacted]")) || (ext == "yaml" && !bytes.Contains(previous, []byte("# keep rotation"))) {
+					t.Fatal("marker saved or YAML comment lost")
+				}
+				// Slip a disk edit between the private restore and publication.
+				external := bytes.ReplaceAll(previous, []byte("fixture-mode"), []byte("other-mode"))
+				e.d.coordMu.Lock()
+				e.d.testMCPSave = func(path string, configs map[string]mcp.Config, expected string) (string, error) {
+					if err := os.WriteFile(path, external, 0600); err != nil {
+						return "", err
+					}
+					if kind == hostapi.ConfigScopeGlobal {
+						return mcp.SaveConfigCAS(path, configs, expected)
+					}
+					return mcp.SaveProjectConfigCAS(path, configs, expected)
+				}
+				e.d.coordMu.Unlock()
+				if _, he := update("race", digest); he == nil || he.Code != hostapi.CodePreconditionFailed {
+					t.Fatalf("publication lost the final CAS: %v", he)
+				}
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, external) {
+					t.Fatal("masked edit overwrote a concurrent writer")
+				}
+			})
+		}
 	}
 }
 

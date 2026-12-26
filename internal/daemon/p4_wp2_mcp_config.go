@@ -129,7 +129,7 @@ func p4MCPDigest(raw []byte) string {
 // Read a bounded, pinned image. Check the exact bytes before parsing: even
 // an invalid external edit supersedes the client's CAS. Refuse fields the
 // typed writer would silently discard rather than overwrite a newer format.
-func readP4MCPConfig(path, kind string, expected *string) (map[string]mcp.Config, string, error) {
+func readMCPConfigRevision(path, kind string, expected *string) (map[string]mcp.Config, string, error) {
 	if kind == hostapi.ConfigScopeGlobal {
 		parent, err := safefs.CanonicalCatalogDirectory(filepath.Dir(path))
 		if err != nil {
@@ -160,6 +160,14 @@ func readP4MCPConfig(path, kind string, expected *string) (map[string]mcp.Config
 	servers, err := mcp.ParseConfigDocument(path, raw)
 	if err != nil {
 		return nil, "", invalidP4MCPConfig()
+	}
+	return servers, digest, nil
+}
+
+func readP4MCPConfig(path, kind string, expected *string) (map[string]mcp.Config, string, error) {
+	servers, digest, err := readMCPConfigRevision(path, kind, expected)
+	if err != nil {
+		return nil, "", err
 	}
 	for id, c := range servers {
 		if c.ProtocolMode == "" {

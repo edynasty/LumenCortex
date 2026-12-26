@@ -394,12 +394,13 @@ func (d *Daemon) handleMCPConfigGet(_ context.Context, client *AuthenticatedClie
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
+	d.coordMu.Lock()
 	path, scopeKind, _, err := d.resolveMCPConfigTarget(client, p.Scope, p.ScopeKind)
 	if err != nil {
+		d.coordMu.Unlock()
 		return nil, nil, err
 	}
-	d.coordMu.Lock()
-	servers, digest, rerr := mcp.ReadConfigDocument(path)
+	servers, digest, rerr := readMCPConfigRevision(path, scopeKind, nil)
 	gen := d.ConfigGeneration()
 	d.coordMu.Unlock()
 	if rerr != nil {
@@ -491,6 +492,9 @@ func (d *Daemon) commitMCPConfig(ctx context.Context, client *AuthenticatedClien
 			d.coordMu.Unlock()
 			return nil, err
 		}
+	} else if err := restoreMCPValues(path, w.kind, w.expected, servers); err != nil {
+		d.coordMu.Unlock()
+		return nil, markPreEffect(err)
 	}
 	scope := mcp.ScopeProject
 	targets := make(map[string]*runtime.Engine)
@@ -559,10 +563,7 @@ func (d *Daemon) commitMCPConfig(ctx context.Context, client *AuthenticatedClien
 		if errors.Is(serr, mcp.ErrConfigConflict) {
 			return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "MCP configuration changed concurrently"))
 		}
-		if w.record != nil {
-			return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "MCP configuration cannot be saved"))
-		}
-		return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, serr.Error()))
+		return nil, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "MCP configuration cannot be saved"))
 	}
 	gen := d.BumpConfigGeneration()
 	// Order live publication with disk CAS. No release waits under coordMu.
@@ -839,7 +840,8 @@ func isSecretRef(v string) bool {
 	if _, ok := config.SecretName(v); ok {
 		return true
 	}
-	return strings.HasPrefix(v, "{env:") && strings.HasSuffix(v, "}") && len(v) > len("{env:}")
+	_, ok := config.EnvName(v)
+	return ok
 }
 
 // configRequiresV19 identifies settings lost in a pre-1.9 config.File round trip.
@@ -936,33 +938,70 @@ func redactConfigFile(f config.File, minor int) config.File {
 	return out
 }
 
+const redactedMCPValue = "[redacted]"
+
 func redactMCPServers(servers map[string]mcp.Config) map[string]mcp.Config {
+	mask := func(values map[string]string) map[string]string {
+		out := maps.Clone(values)
+		for key, value := range out {
+			if !isSecretRef(value) {
+				out[key] = redactedMCPValue
+			}
+		}
+		return out
+	}
 	out := make(map[string]mcp.Config, len(servers))
 	for id, cfg := range servers {
-		cp := cfg
-		if len(cfg.Headers) > 0 {
-			hdrs := make(map[string]string, len(cfg.Headers))
-			for k, v := range cfg.Headers {
-				if isSecretRef(v) {
-					hdrs[k] = v
-				} else {
-					hdrs[k] = "[redacted]"
-				}
-			}
-			cp.Headers = hdrs
-		}
-		if len(cfg.Env) > 0 {
-			env := make(map[string]string, len(cfg.Env))
-			for k, v := range cfg.Env {
-				if isSecretRef(v) {
-					env[k] = v
-				} else {
-					env[k] = "[redacted]"
-				}
-			}
-			cp.Env = env
-		}
-		out[id] = cp
+		cfg.Headers, cfg.Env = mask(cfg.Headers), mask(cfg.Env)
+		out[id] = cfg
 	}
 	return out
+}
+
+// A legacy document marker preserves only a masked slot on the same server,
+// never a value from another scope, revision, endpoint or executable. Resolve
+// on the private request under coordMu; publication still checks the disk CAS.
+func restoreMCPValues(path, kind, expected string, servers map[string]mcp.Config) error {
+	masked := func(values map[string]string) bool {
+		for _, value := range values {
+			if value == redactedMCPValue {
+				return true
+			}
+		}
+		return false
+	}
+	var current map[string]mcp.Config
+	for id, cfg := range servers {
+		if id != strings.TrimSpace(id) || cfg.ID != "" && cfg.ID != id {
+			return invalidP4MCPConfig()
+		}
+		if !masked(cfg.Env) && !masked(cfg.Headers) {
+			continue
+		}
+		if current == nil {
+			var err error
+			current, _, err = readMCPConfigRevision(path, kind, &expected)
+			if err != nil {
+				return err
+			}
+		}
+		old, exists := current[id]
+		if !exists || old.Transport != cfg.Transport || old.Command != cfg.Command || old.URL != cfg.URL ||
+			old.Command != strings.TrimSpace(cfg.Command) || old.URL != strings.TrimSpace(cfg.URL) || !slices.Equal(old.Args, cfg.Args) {
+			return invalidP4MCPConfig()
+		}
+		for _, slots := range []struct{ next, prior map[string]string }{{cfg.Env, old.Env}, {cfg.Headers, old.Headers}} {
+			for key, value := range slots.next {
+				if value != redactedMCPValue {
+					continue
+				}
+				original, ok := slots.prior[key]
+				if !ok || original == redactedMCPValue || isSecretRef(original) {
+					return invalidP4MCPConfig()
+				}
+				slots.next[key] = original
+			}
+		}
+	}
+	return nil
 }
