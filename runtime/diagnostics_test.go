@@ -351,10 +351,13 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 	request("b")
 	engine.events.publish("provider.failover", sessionID, map[string]any{"step": 1, "class": "capacity", "error": "too large"})
 	engine.events.publish("provider.retry", sessionID, map[string]any{"step": 1, "retry": 1})
+	for _, event := range []string{"provider.cache_fallback", "provider.tier_fallback"} {
+		request("a")
+		engine.events.publish(event, sessionID, map[string]any{"step": 1, "modelRef": "test/a"})
+	}
 	request("a")
 	engine.events.publish("llm.complete", sessionID, map[string]any{"step": 1, "provider": "test", "model": "a"})
-	// session.start from newTestSession plus the ten events above, the last being llm.complete.
-	waitForRecords(t, engine, sessionID, 11)
+	waitForRecords(t, engine, sessionID, 15)
 	spans, err := engine.DiagnosticTrace(context.Background(), sessionID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -369,7 +372,7 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 		}
 		got = append(got, span.Model+":"+span.Status+":"+span.ErrorCode)
 	}
-	want := []string{"a:error:availability", "b:error:capacity", "b:error:capacity", "a:ok:"}
+	want := []string{"a:error:availability", "b:error:capacity", "b:error:capacity", "a:error:bad_request", "a:error:bad_request", "a:ok:"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("request spans = %v, want %v", got, want)
 	}

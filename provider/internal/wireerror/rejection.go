@@ -47,6 +47,10 @@ func (s Sent) rejectedValue(field, value string) protocol.Reason {
 		if !strings.EqualFold(value, s.ServiceTier) {
 			return ""
 		}
+	case "prompt_cache_retention":
+		if !strings.EqualFold(value, "24h") {
+			return ""
+		}
 	case "speed":
 		if !strings.EqualFold(value, "fast") {
 			return ""
@@ -70,14 +74,16 @@ const (
 )
 
 var (
-	reasonFirst = regexp.MustCompile(prefix + `(?:` + bad + `(?: request)?(?: ` + kind + `)?(?: supplied)?|` +
+	// Match a named rejected value before the less specific field-only forms.
+	unsupportedValue = regexp.MustCompile(prefix + `(?:(?:invalid|unsupported) value[: ]+)?` + field + ` does not support ` + quote + `(\w+)` + quote + `(?:$|[.,; ])`)
+	reasonFirst      = regexp.MustCompile(prefix + `(?:` + bad + `(?: request)?(?: ` + kind + `)?(?: supplied)?|` +
 		`(?:this )?model does not support(?: the)?(?: parameter)?|` + extra + `)[: =]+` + field + `(?:$|[.](?:$| )|[: ,;])`)
 	// Prefer the rejection itself ("is not supported") to parsing "is" as an option value.
 	fieldFirst = regexp.MustCompile(prefix + `(?:the )?(?:` + kind + ` )?` + field + `[: =]+(?:(?:parameter|field|argument|` + quote + `(\w+)` + quote + `) )??` + reason + `\b`)
 	valueOnly  = regexp.MustCompile(prefix + `(?:invalid|unsupported|unexpected) value[: =]+` + quote + `(\w+)` + quote + `(?:$|[.,;](?:$| ))`)
 	// A structured param may be the only place the field is named. Never
 	// accept a rejection of another field buried in an unrelated message.
-	reasonOnly      = regexp.MustCompile(prefix + `(?:` + reason + `|` + bad + `)(?: (?:for|by|with|on) this (?:model|endpoint|provider|api))?\.?$`)
+	reasonOnly      = regexp.MustCompile(prefix + `(?:` + quote + `(\w+)` + quote + ` )??(?:` + reason + `|` + bad + `)(?: (?:for|by|with|on) this (?:model|endpoint|provider|api))?\.?$`)
 	betaValue       = regexp.MustCompile(prefix + bad + ` (?:value(?:s|\(s\))? for (?:the )?)?` + betaHeaderName + `(?: value)?:? +` + betaToken)
 	betaFirst       = regexp.MustCompile(prefix + `(?:` + betaHeaderName + `: +)?` + bad + ` (?:value(?:s|\(s\))?|beta(?: flag| header| feature)?):? +` + betaToken)
 	betaHeaderFirst = regexp.MustCompile(prefix + betaHeaderName + `: +` + quote + FastModeBeta + quote + `[: ]+` + reason + `\b`)
@@ -145,7 +151,7 @@ func (s Sent) Rejected(raw []byte) protocol.Reason {
 			return protocol.ReasonServiceTierUnsupported
 		}
 	}
-	for _, pattern := range []*regexp.Regexp{reasonFirst, fieldFirst} {
+	for _, pattern := range []*regexp.Regexp{unsupportedValue, reasonFirst, fieldFirst} {
 		if match := pattern.FindStringSubmatch(msg); match != nil {
 			if p.Param != "" && !strings.EqualFold(match[1], p.Param) && !(betaHeader && strings.EqualFold(match[1], FastModeBeta)) {
 				return ""
@@ -160,6 +166,12 @@ func (s Sent) Rejected(raw []byte) protocol.Reason {
 		if match := valueOnly.FindStringSubmatch(msg); match != nil {
 			return s.rejectedValue(p.Param, match[1])
 		}
+		if match := reasonOnly.FindStringSubmatch(msg); match != nil {
+			if match[1] != "" {
+				return s.rejectedValue(p.Param, match[1])
+			}
+			return s.reason(p.Param)
+		}
 		var code string
 		_ = json.Unmarshal(p.Code, &code)
 		if code == "" {
@@ -167,9 +179,6 @@ func (s Sent) Rejected(raw []byte) protocol.Reason {
 		}
 		switch strings.ToLower(code) {
 		case "unknown_parameter", "unsupported_parameter", "unsupported_value", "invalid_value", "invalid_parameter", "extra_forbidden", "unknown_field", "unsupported_field":
-			return s.reason(p.Param)
-		}
-		if reasonOnly.MatchString(msg) {
 			return s.reason(p.Param)
 		}
 	}

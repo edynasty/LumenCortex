@@ -228,18 +228,20 @@ func (b *traceBuilder) apply(record diag.Record, sessionID string) {
 		}
 		delete(b.requests, span.ID)
 		closeSpan(span, record.Time, TraceOK, "", false)
-	case "provider.failover", "window.capacity_retry":
-		// A failed request never completes: the failover event closes it, with the error class the
-		// run used to pick the next model; a capacity rejection retried on the same model closes it
-		// through window.capacity_retry instead.
+	case "provider.failover", "window.capacity_retry", "provider.cache_fallback", "provider.tier_fallback":
+		// A rejected attempt never emits llm.complete. Close it before the
+		// replacement attempt reuses the same step and possibly the same model.
 		span := b.openRequest(runID, requestSpanID(runID, sessionID, step))
 		if span == nil {
 			return
 		}
 		delete(b.requests, span.ID)
 		class := nestedText(attrs, "data", "class")
-		if record.Msg == "window.capacity_retry" {
+		switch record.Msg {
+		case "window.capacity_retry":
 			class = "capacity"
+		case "provider.cache_fallback", "provider.tier_fallback":
+			class = "bad_request"
 		}
 		closeSpan(span, record.Time, TraceError, class, false)
 	case "tool.start":

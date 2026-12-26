@@ -22,6 +22,8 @@ func TestOnlyRejectedSentCacheParametersTriggerAnAdaptation(t *testing.T) {
 		{"24h", `{"error":{"message":"Unknown parameter: prompt_cache_retention.days"}}`, 400, ""},
 		{"24h", `{"error":{"message":"prompt_cache_key is not supported"}}`, 401, ""},
 		{"24h", `{"error":{"message":"The parameter 'prompt_cache_retention' is not supported with this model."}}`, 400, protocol.ReasonRetentionUnsupported},
+		{"24h", `{"error":{"param":"prompt_cache_retention","message":"'24h' is not supported for this model."}}`, 400, protocol.ReasonRetentionUnsupported},
+		{"24h", `{"error":{"param":"prompt_cache_retention","message":"'1h' is not supported for this model."}}`, 400, ""},
 		{"24h", `{"error":{"message":"Unknown parameter: 'prompt_cache_key'."}}`, 400, protocol.ReasonCacheUnsupported},
 		{"", `{"error":{"message":"Unknown parameter: 'prompt_cache_key'."}}`, 400, ""},
 	} {

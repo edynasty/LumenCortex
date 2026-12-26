@@ -116,6 +116,12 @@ func (c RetryContract) encode() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Several bounded maps of long escaped model IDs can still fill the
+	// column. Optional wire hints must never prevent charging or settlement.
+	if len(raw) > 65536 && (len(c.CacheOff)+len(c.RetentionOff)+len(c.TierOff) > 0) {
+		c.CacheOff, c.RetentionOff, c.TierOff = nil, nil, nil
+		return c.encode()
+	}
 	if len(raw) > 65536 {
 		return "", invalid("retry contract exceeds 65536 bytes")
 	}
@@ -270,6 +276,25 @@ func (s *Store) ChargeRecovery(ctx context.Context, owner RunOwner, requestID st
 	})
 }
 
+// Optional rejections have no timestamps. Evict deterministically when full,
+// keeping the just-observed refusal; never evict a cooldown or a legacy grant.
+func makeRefusalRoom[V any](m map[config.ModelRef]V, ref config.ModelRef, capacity int) bool {
+	if _, found := m[ref]; found || len(m) < capacity {
+		return true
+	}
+	var victim config.ModelRef
+	for k := range m {
+		if victim == "" || k < victim {
+			victim = k
+		}
+	}
+	if victim == "" {
+		return false
+	}
+	delete(m, victim)
+	return true
+}
+
 // applyRetryObservation folds a host observation of a failed main request into the owner's contract. An availability
 // failure owes a recovery and may set an explicit not-before instant for the model; option refusals record only
 // the rejected option. Neither spends an allowance.
@@ -289,7 +314,9 @@ func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 		if c.TierOff == nil {
 			c.TierOff = make(map[config.ModelRef][]string)
 		}
-		c.TierOff[obs.Model] = append(c.TierOff[obs.Model], tier)
+		if makeRefusalRoom(c.TierOff, obs.Model, maxRetryContractRefs-len(c.LegacyTierOff)) {
+			c.TierOff[obs.Model] = append(c.TierOff[obs.Model], tier)
+		}
 	}
 	if obs.CacheUnsupported {
 		refusals := &c.CacheOff
@@ -299,6 +326,7 @@ func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 		if *refusals == nil {
 			*refusals = map[config.ModelRef]bool{}
 		}
+		makeRefusalRoom(*refusals, obs.Model, maxRetryContractRefs)
 		(*refusals)[obs.Model] = true
 	}
 }

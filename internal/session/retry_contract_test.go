@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,6 +45,74 @@ func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
 	}
 	if _, err := (RetryContract{Limit: 1, NotBefore: map[config.ModelRef]time.Time{"bad\x01ref": time.Unix(1, 0)}}).encode(); err == nil {
 		t.Fatal("a control character in a model key was encoded")
+	}
+}
+
+func TestRefusalHistoryCannotBlockFreshTurnSettlement(t *testing.T) {
+	ctx := t.Context()
+	store, err := Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	gapSession(t, store, "s", "completed", "")
+	c := RetryContract{Limit: 2, Used: 1}
+	for i := range maxRetryContractRefs {
+		ref := config.ModelRef(fmt.Sprintf("p/m%d", i))
+		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true})
+		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true, RetentionOnly: true})
+		applyRetryObservation(&c, RetryObservation{Model: ref, TierUnsupported: "priority"})
+	}
+	raw, err := c.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE sessions SET retry_contract_json = ? WHERE id = 's'`, raw); err != nil {
+		t.Fatal(err)
+	}
+	admission, err := store.AdmitRun(ctx, "s", "turn", CognitionInherit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginRun(ctx, "s", RunStart{RunID: "turn", Admission: &admission, RetryLimit: &c.Limit, Input: &protocol.Message{Role: "user", Content: "continue"}}); err != nil {
+		t.Fatal(err)
+	}
+	owner := RunOwner{SessionID: "s", RunID: "turn", Epoch: 1}
+	for i, obs := range []RetryObservation{{CacheUnsupported: true, RetentionOnly: true}, {CacheUnsupported: true}, {TierUnsupported: "flex"}} {
+		id := fmt.Sprintf("attempt%d", i)
+		a := mainAdmission("s", id)
+		a.RunID, obs.Owner, obs.Model = owner.RunID, owner, "p/new"
+		admit(t, store, a)
+		if err := store.SettleRequest(ctx, id, Settlement{To: RequestUnknown, Reason: "option", Retry: &obs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := mainAdmission("s", "retry")
+	a.RunID = owner.RunID
+	admit(t, store, a)
+	if _, err := store.AppendAnswered(ctx, "s", "retry", protocol.Message{Role: "assistant", Content: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Get(ctx, "s")
+	if err != nil || got.Retry == nil || got.Retry.Used != 0 || got.Retry.Limit != 2 || !got.Retry.CacheOff["p/new"] || !got.Retry.RetentionOff["p/new"] || !got.Retry.RefusesTier("p/new", "flex") {
+		t.Fatalf("refusals corrupted retry accounting: %v, %+v", err, got.Retry)
+	}
+}
+
+func TestOversizeOptionalRefusalsPreserveMandatoryRetryState(t *testing.T) {
+	until := time.Now().UTC().Add(time.Minute)
+	c := RetryContract{Limit: 3, Used: 2, Pending: true, NotBefore: map[config.ModelRef]time.Time{"p/m": until}}
+	for i := range maxRetryContractRefs {
+		ref := config.ModelRef(fmt.Sprintf("p/%d%s", i, strings.Repeat("&", 185)))
+		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true})
+	}
+	raw, err := c.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeRetryContract(raw)
+	if err != nil || len(raw) > 65536 || got.Used != 2 || got.Limit != 3 || !got.Pending || !got.NotBefore["p/m"].Equal(until) {
+		t.Fatalf("mandatory state lost on overflow: %v", err)
 	}
 }
 
