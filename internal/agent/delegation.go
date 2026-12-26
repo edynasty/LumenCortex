@@ -103,7 +103,7 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 	}
 	var payload map[string]any
 	if grant == DelegationPropose {
-		bounds := &taskstate.TaskBounds{MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep,
+		bounds := &taskstate.TaskBounds{Source: opts.DelegatedSource, MaxSteps: opts.MaxSteps, MaxToolCallsPerStep: opts.MaxToolCallsPerStep,
 			MaxTokens: opts.MaxTokens, ToolDenylist: slices.Clone(opts.ToolDenylist), DeadlineKnown: true}
 		inputs := opts.DelegatedEffort
 		inputs.Suggestion = suggestion

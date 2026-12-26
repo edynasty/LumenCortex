@@ -46,10 +46,18 @@ type connection struct {
 }
 
 func (c *connection) send(msg map[string]any) {
+	c.sendContext(context.Background(), msg)
+}
+
+func (c *connection) sendContext(ctx context.Context, msg map[string]any) {
+	if ctx.Err() != nil {
+		return
+	}
 	msg["jsonrpc"] = "2.0"
 	select {
 	case c.out <- msg:
 	case <-c.closed:
+	case <-ctx.Done():
 	}
 }
 
@@ -76,7 +84,11 @@ func (c *connection) reply(id json.RawMessage, result any, problem *rpcError) {
 }
 
 func (c *connection) update(id string, update map[string]any) {
-	c.send(map[string]any{"method": "session/update", "params": map[string]any{"sessionId": id, "update": update}})
+	c.updateContext(context.Background(), id, update)
+}
+
+func (c *connection) updateContext(ctx context.Context, id string, update map[string]any) {
+	c.sendContext(ctx, map[string]any{"method": "session/update", "params": map[string]any{"sessionId": id, "update": update}})
 }
 
 func (c *connection) request(ctx context.Context, method string, params map[string]any) json.RawMessage {
@@ -87,7 +99,7 @@ func (c *connection) request(ctx context.Context, method string, params map[stri
 	c.pending[id] = reply
 	c.pendingMu.Unlock()
 	defer func() { c.pendingMu.Lock(); delete(c.pending, id); c.pendingMu.Unlock() }()
-	c.send(map[string]any{"method": method, "id": id, "params": params})
+	c.sendContext(ctx, map[string]any{"method": method, "id": id, "params": params})
 	select {
 	case <-ctx.Done():
 		return nil

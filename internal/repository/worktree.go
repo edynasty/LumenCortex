@@ -25,19 +25,12 @@ type GitWorktree struct {
 }
 
 func (s *Service) GitRoot(ctx context.Context) (string, error) {
-	raw, _, err := runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	root := strings.TrimSpace(string(raw))
-	if root == "" {
-		return "", errors.New("git repository root is empty")
-	}
-	return filepath.Clean(root), nil
+	info, err := s.inspectGitRepo(ctx)
+	return info.topLevel, err
 }
 
 func (s *Service) GitWorktrees(ctx context.Context) ([]GitWorktree, error) {
-	raw, _, err := runBounded(ctx, s.workspace, MaxWorktreeOutputBytes, "git", "worktree", "list", "--porcelain")
+	raw, _, err := s.runDiffPairGit(ctx, MaxWorktreeOutputBytes, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +131,7 @@ type WorktreeStatus struct {
 // lost. An over-long ignored listing is kept as a prefix; any ignored entry already
 // stops the safe default.
 func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error) {
-	raw, truncated, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}
@@ -147,7 +140,7 @@ func (s *Service) GitWorktreeStatus(ctx context.Context) (WorktreeStatus, error)
 	}
 	// Traditional mode with normal untracked listing collapses an ignored directory
 	// into one entry, so node_modules stays one line.
-	ignoredRaw, ignoredTruncated, err := runBoundedEnv(ctx, s.workspace, MaxStatusBytes, readOnlyGit, "git", "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")
+	ignoredRaw, ignoredTruncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal")
 	if err != nil {
 		return WorktreeStatus{}, err
 	}

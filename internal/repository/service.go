@@ -26,7 +26,8 @@ const (
 )
 
 type Service struct {
-	workspace string
+	workspace     string
+	workspaceInfo os.FileInfo
 	// stateDir, when set, is an absolute private directory no inspection may read or hash (see WithInspectionStateDir).
 	stateDir          string
 	workspaceExcludes []string
@@ -97,18 +98,18 @@ func New(workspace string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-		if err != nil {
-			return nil, err
-		}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
 		return nil, errors.New("workspace is not a directory")
 	}
-	return &Service{workspace: abs}, nil
+	return &Service{workspace: abs, workspaceInfo: info}, nil
 }
 
 func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
-	raw, _, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, sanitizedGitEnv(), snapshotGit(),
-		noReplaceGitArgs("status", "--porcelain=v1", "-z", "--untracked-files=all")...)
+	raw, _, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
 		return GitStatus{}, err
 	}
@@ -132,8 +133,7 @@ func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
 	if err != nil || truncated || !isValidGitOID(string(head)) {
 		return "", false
 	}
-	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, env, git,
-		"status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil || truncated {
 		return "", false
 	}
@@ -171,7 +171,7 @@ func parseStatus(raw []byte) []GitFileStatus {
 }
 
 func (s *Service) GitDiff(ctx context.Context, relative string, staged bool) (GitDiff, error) {
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3"}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "--ignore-submodules=dirty", "--submodule=short"}
 	if staged {
 		args = append(args, "--cached")
 	}
@@ -185,7 +185,7 @@ func (s *Service) GitDiff(ctx context.Context, relative string, staged bool) (Gi
 		relative = filepath.ToSlash(rel)
 		args = append(args, "--", relative)
 	}
-	raw, truncated, err := runBoundedExactEnv(ctx, s.workspace, MaxDiffBytes, sanitizedGitEnv(), snapshotGit(), diffPairGitArgs(args...)...)
+	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxDiffBytes, diffPairGitArgs(args...)...)
 	if err != nil {
 		return GitDiff{}, err
 	}
@@ -216,27 +216,6 @@ func (s *Service) OwnsGitCheckout(ctx context.Context, checkout *Service, branch
 	}
 	parent, err := os.Stat(filepath.Dir(gitDir))
 	if err != nil || !os.SameFile(parent, registered) {
-		return false
-	}
-	backlink := filepath.Join(gitDir, "gitdir")
-	info, err := os.Lstat(backlink)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<10 {
-		return false
-	}
-	raw, err := os.ReadFile(backlink)
-	if err != nil {
-		return false
-	}
-	target := strings.TrimSuffix(string(raw), "\n")
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(gitDir, target)
-	}
-	linked, err := os.Lstat(target)
-	if err != nil || !linked.Mode().IsRegular() {
-		return false
-	}
-	actual, err := os.Lstat(filepath.Join(checkout.workspace, ".git"))
-	if err != nil || !os.SameFile(linked, actual) {
 		return false
 	}
 	ref, cut, err := checkout.runDiffPairGit(ctx, 8<<10, "symbolic-ref", "-q", "HEAD")
@@ -510,48 +489,14 @@ func noReplaceGitEnv(extra ...string) []string {
 	return append(out, extra...)
 }
 
-// sanitizedGitEnv returns a copy of os.Environ() with Git external-helper, hook, diff, replace-ref,
-// and config-injection variables stripped and read-only isolation variables forced.
+// Read commands select a checkout by directory, never by inherited Git state
+// (including a caller's private index, object store, config or trace targets).
 func sanitizedGitEnv() []string {
-	strippedExact := map[string]bool{
-		"GIT_EXTERNAL_DIFF":      true,
-		"GIT_CONFIG_PARAMETERS":  true,
-		"GIT_CONFIG_COUNT":       true,
-		"GIT_CONFIG_GLOBAL":      true,
-		"GIT_CONFIG_SYSTEM":      true,
-		"GIT_CONFIG_NOSYSTEM":    true,
-		"GIT_ATTR_NOSYSTEM":      true,
-		"GIT_DIFF_OPTS":          true,
-		"GIT_TEXTCONV":           true,
-		"GIT_SSH":                true,
-		"GIT_SSH_COMMAND":        true,
-		"GIT_ASKPASS":            true,
-		"SSH_ASKPASS":            true,
-		"GIT_PAGER":              true,
-		"PAGER":                  true,
-		"GIT_EDITOR":             true,
-		"GIT_SEQUENCE_EDITOR":    true,
-		"GIT_OPTIONAL_LOCKS":     true,
-		"GIT_NO_LAZY_FETCH":      true,
-		"GIT_TERMINAL_PROMPT":    true,
-		"GIT_TEMPLATE_DIR":       true,
-		"GIT_EXEC_PATH":          true,
-		"GIT_LITERAL_PATHSPECS":  true,
-		"GIT_GLOB_PATHSPECS":     true,
-		"GIT_NOGLOB_PATHSPECS":   true,
-		"GIT_ICASE_PATHSPECS":    true,
-		"GIT_ATTR_SOURCE":        true,
-		"GIT_NO_REPLACE_OBJECTS": true,
-		"GIT_REPLACE_REF_BASE":   true,
-	}
-	base := os.Environ()
-	out := make([]string, 0, len(base)+10)
-	for _, entry := range base {
-		k, _, ok := strings.Cut(entry, "=")
-		if !ok {
-			continue
-		}
-		if strippedExact[k] || strings.HasPrefix(k, "GIT_CONFIG_KEY_") || strings.HasPrefix(k, "GIT_CONFIG_VALUE_") {
+	env := os.Environ()
+	out := env[:0]
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if len(key) >= 4 && strings.EqualFold(key[:4], "GIT_") || strings.EqualFold(key, "SSH_ASKPASS") || strings.EqualFold(key, "PAGER") {
 			continue
 		}
 		out = append(out, entry)
@@ -559,12 +504,19 @@ func sanitizedGitEnv() []string {
 	return append(out,
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_NO_LAZY_FETCH=1",
+		"GIT_ALLOW_PROTOCOL=",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_ATTR_NOSYSTEM=1",
-		"GIT_CONFIG_COUNT=0",
 		"GIT_LITERAL_PATHSPECS=1",
 		"GIT_NO_REPLACE_OBJECTS=1",
+		"GIT_PAGER=cat",
+		"GIT_CONFIG_COUNT=5",
+		"GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false",
+		"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1="+os.DevNull,
+		"GIT_CONFIG_KEY_2=status.submoduleSummary", "GIT_CONFIG_VALUE_2=false",
+		"GIT_CONFIG_KEY_3=submodule.recurse", "GIT_CONFIG_VALUE_3=false",
+		"GIT_CONFIG_KEY_4=core.useReplaceRefs", "GIT_CONFIG_VALUE_4=false",
 	)
 }

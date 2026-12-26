@@ -106,8 +106,10 @@ func (c *Config) mergeSources(selected string, drop func(key, what string)) erro
 // be selectable against this catalog, including its delegated agent routes.
 func (c *Config) validateSource(id string, s Source) error {
 	path := "sources." + id
-	if s.Model != "" && !hasModel(c.providers, s.Model) {
-		return fmt.Errorf("%w: %s.model %q: %w", ErrInvalidConfig, path, s.Model, ErrUnknownModel)
+	if s.Model != "" {
+		if err := validateAgentModels(path+".model", []AgentModel{{Model: s.Model}}, c.providers); err != nil {
+			return err
+		}
 	}
 	for i, ref := range s.Failover {
 		if !hasModel(c.providers, ref) {

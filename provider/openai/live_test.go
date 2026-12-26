@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -81,6 +83,25 @@ func TestOpenAILiveSSE(t *testing.T) {
 				t.Fatalf("deltas=%+v text=%q echo=%q", got, out.Message.Content, out.Echo.Data())
 			}
 		})
+	}
+}
+
+func TestLiveTaggedOutputEstimateIsLocal(t *testing.T) {
+	const hidden = "private-prefix"
+	original := protocol.Message{Role: "assistant", Content: "<think>" + strings.Repeat(hidden, 200) + "</think>ok"}
+	out := protocol.ProviderResponse{Message: original, Meta: &protocol.ResponseMeta{}}
+	var output streamOutput
+	output.settle(&out, "")
+	if out.Message.Content != "ok" || !out.Echo.IsZero() || out.ObservedOutputTokensEstimate != window.Estimate(original) || out.Usage != (protocol.Usage{}) {
+		t.Fatalf("content=%q estimate=%d usage=%+v", out.Message.Content, out.ObservedOutputTokensEstimate, out.Usage)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded protocol.ProviderResponse
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.ObservedOutputTokensEstimate != 0 || strings.Contains(string(raw), hidden) {
+		t.Fatalf("private output or local estimate escaped: %s err=%v", raw, err)
 	}
 }
 

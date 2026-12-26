@@ -225,7 +225,7 @@ func (e *Engine) reconcileRecoveryOwner(ctx context.Context, c ChildRecoveryComm
 }
 
 func recoveryOptions(c *session.ChildLaunchContract) AgentOptions {
-	opts := AgentOptions{Policy: c.Policy, parentSessionID: c.ParentID, childAgent: c.Agent, SystemPrompt: explorePrompt, disableSubagents: true, disableMCP: true, Deadline: c.Deadline, MaxSteps: c.MaxSteps, MaxTokens: c.MaxTokens, MaxToolCallsPerStep: c.MaxToolCallsPerStep, Temperature: c.Temperature}
+	opts := AgentOptions{Source: c.Source, Policy: c.Policy, parentSessionID: c.ParentID, childAgent: c.Agent, SystemPrompt: explorePrompt, disableSubagents: true, disableMCP: true, Deadline: c.Deadline, MaxSteps: c.MaxSteps, MaxTokens: c.MaxTokens, MaxToolCallsPerStep: c.MaxToolCallsPerStep, Temperature: c.Temperature}
 	if c.Kind == RelationExecution {
 		opts.SystemPrompt = workerPrompt + "\n" + policyAuthority(toolset.PolicyWorkspace)
 	}

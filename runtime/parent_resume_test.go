@@ -510,6 +510,9 @@ func TestParentResumePreservesChildContractToolsAndEnforcement(t *testing.T) {
 	})
 
 	t.Run("readonly_subagent_stays_readonly_under_allowlisted_parent", func(t *testing.T) {
+		// The resuming parent uses the default profile. Only the original child profile
+		// has the second candidate, so resolving the wrong source changes the route digest.
+		useGlobalConfig(t, `{"sources":{"team":{"agentModels":{"explore":[{"model":"test/b0"},{"model":"test/b62"}]}}},`+strings.TrimPrefix(boundCatalog("test/b0"), "{"))
 		ctx := context.Background()
 		root, _ := taskRepo(t)
 		e, s := openTaskEngine(t, root)
@@ -531,7 +534,8 @@ func TestParentResumePreservesChildContractToolsAndEnforcement(t *testing.T) {
 			return finalResponse("ro done"), nil
 		}}
 		parent := newParentSession(t, e, childProv)
-		spawnCtrl := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{MaxSteps: 1}}
+		bindRef(e, "b62", &answering{final: "unexpected fallback"})
+		spawnCtrl := subagentController{supervisor: s, parentID: parent, parentOpts: AgentOptions{Source: "team", MaxSteps: 1}}
 		childID := recoveryReadChild(t, &spawnCtrl, "RO-CHILD:inspect")
 		waitInactive(t, s, childID)
 

@@ -86,9 +86,15 @@ func startHTTPClientWithOptions(ctx context.Context, cfg Config, opts clientOpti
 		if rawURL != cfg.URL {
 			// The parser quotes the URL and the part it rejects (a userinfo, a port), which here carry an
 			// expanded {env:NAME} value: the error names the configured URL and withholds the reason.
-			return nil, fmt.Errorf("mcp server %q: url %q is not a valid endpoint once its {env:} references are expanded", cfg.ID, cfg.URL)
+			return nil, fmt.Errorf("mcp server %q: url %q is not a valid endpoint once its {env:} references are expanded", cfg.ID, displayEndpoint(cfg))
 		}
-		return nil, fmt.Errorf("mcp server %q: %w", cfg.ID, err)
+		return nil, fmt.Errorf("mcp server %q: invalid endpoint", cfg.ID)
+	}
+	if cfg.clientOwned {
+		secrets.add(cfg.URL)
+	}
+	if err := secrets.addEndpointQuery(endpoint); err != nil {
+		return nil, err
 	}
 	client := &HTTPClient{cfg: cfg, endpoint: endpoint, socket: socket, onToolsListChanged: opts.onToolsListChanged}
 	client.lifetime, client.stop = context.WithCancelCause(context.Background())
@@ -282,10 +288,12 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 		if err != nil {
 			return nil, err
 		}
-		defer c.stream.remove(id)
 	}
 	resp, err := c.send(requestCtx, http.MethodPost, bytes.NewReader(raw))
 	if err != nil {
+		if pending != nil {
+			c.stream.take(id)
+		}
 		return nil, err
 	}
 	if !expectsReply {
@@ -298,6 +306,14 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 		select {
 		case reply = <-pending:
 		case <-requestCtx.Done():
+			// Only the owner that beats the GET reader to the pending entry
+			// can cancel. The accepted POST no longer carries caller cancellation.
+			if c.stream.take(id) != nil && ctx.Err() != nil && c.lifetime.Err() == nil && payload["method"] != "initialize" {
+				_ = c.sendStreamControl(map[string]any{
+					"jsonrpc": "2.0", "method": "notifications/cancelled",
+					"params": c.requestParams(map[string]any{"requestId": id, "reason": ctx.Err().Error()}),
+				})
+			}
 			return nil, requestCtx.Err()
 		}
 	} else {
@@ -360,7 +376,7 @@ func (c *HTTPClient) send(ctx context.Context, method string, body io.Reader) (*
 		if isTransportFailure(err) {
 			failure = ErrClosed
 		}
-		return nil, fmt.Errorf("mcp http %s %s: %w", c.cfg.ID, c.displayURL(), failure)
+		return nil, fmt.Errorf("mcp http %s %s: %w", c.cfg.ID, displayEndpoint(c.cfg), failure)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		resp.Body.Close()
@@ -369,11 +385,58 @@ func (c *HTTPClient) send(ctx context.Context, method string, body io.Reader) (*
 	return resp, nil
 }
 
-func (c *HTTPClient) displayURL() string {
-	if c.cfg.clientOwned {
+// Query parameter names are provider-defined. Keep both forms: a server may
+// echo the wire value or the value after form decoding. This runs before the
+// first POST, also for the endpoint supplied by a legacy SSE server.
+func (values *credentials) addEndpointQuery(endpoint *url.URL) error {
+	if endpoint.RawQuery == "" {
+		return nil
+	}
+	// An untrusted endpoint event must not make each reply scan an
+	// unbounded number of distinct credentials.
+	if strings.Count(endpoint.RawQuery, "&") >= 128 {
+		return errors.New("too many mcp endpoint query parameters")
+	}
+	for pair := range strings.SplitSeq(endpoint.RawQuery, "&") {
+		key, raw, ok := strings.Cut(pair, "=")
+		if !ok {
+			raw = pair
+		}
+		name, _ := url.QueryUnescape(key)
+		values.addEnv(name, raw)
+		if decoded, err := url.QueryUnescape(raw); err == nil && decoded != raw {
+			values.addEnv(name, decoded)
+		}
+	}
+	return nil
+}
+
+// Preserve diagnosable references, never literal credentials. Work on the
+// template, not a parsed URL: even an invalid expanded port needs a safe error.
+func displayEndpoint(cfg Config) string {
+	if cfg.clientOwned {
 		return ""
 	}
-	return c.cfg.URL
+	raw, _, _ := strings.Cut(cfg.URL, "#")
+	base, query, _ := strings.Cut(raw, "?")
+	if _, rest, ok := strings.Cut(base, "://"); ok {
+		authority, _, _ := strings.Cut(rest, "/")
+		if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+			_, password, _ := strings.Cut(authority[:i], ":")
+			if password == "" || envReference.FindString(password) != password {
+				return ""
+			}
+		}
+	}
+	if query != "" {
+		for pair := range strings.SplitSeq(query, "&") {
+			_, value, _ := strings.Cut(pair, "=")
+			if value == "" || envReference.FindString(value) != value {
+				return base
+			}
+		}
+	}
+	return raw
 }
 
 func (c *HTTPClient) applyHeaders(request *http.Request) error {
@@ -515,7 +578,7 @@ func (c *HTTPClient) Status() Status {
 	return Status{
 		ID:              c.cfg.ID,
 		Name:            c.cfg.Name,
-		URL:             c.displayURL(),
+		URL:             displayEndpoint(c.cfg),
 		Transport:       c.cfg.transport(),
 		Workspace:       c.cfg.Workspace,
 		ProtocolMode:    c.cfg.ProtocolMode,

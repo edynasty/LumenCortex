@@ -865,6 +865,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		Decisions:               decisions,
 		Interactive:             interactive,
 		Delegation:              delegation,
+		DelegatedSource:         effective.ActiveSource,
 		TaskAgents:              plan.taskAgents,
 		RunID:                   runID,
 		WorkerRoot:              cmp.Or(opts.parentSessionID, sessionID),

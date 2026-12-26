@@ -125,8 +125,8 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	}
 	return &session.ChildLaunchContract{
 		Version: 1, ChildID: r.ChildSessionID, RouteDigest: routeDigest, Kind: r.Kind, ParentID: r.ParentSessionID, Agent: plan.agentID, Model: string(plan.session),
-		ChildEffort: policy,
-		RoleDigest:  config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
+		Source: opts.Source, ChildEffort: policy,
+		RoleDigest: config.Digest(role), Policy: plan.grant.Policy, SpawnRef: r.SpawnRef,
 		// The exhaustive ceiling already excludes workspace-disabled tools. Do not
 		// copy an unrelated workspace policy into the size-bounded contract.
 		Tools: names, Deny: sortedUnion(protocol.CanonicalToolNames(opts.ToolDenylist), nil), NoDelegation: true, NoMCP: true, EvalEnabled: opts.EvalEnabled, CognitionCeiling: cognition,
@@ -209,6 +209,9 @@ func (e *Engine) verifyFirstLaunch(ctx context.Context, sessionID string, cfg *c
 		return nil
 	}
 	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrChildLaunchContract, why) }
+	if opts.Source != c.Source {
+		return refuse("the child source changed since reservation")
+	}
 	if !plan.permitsChildPolicy(c, opts.recovery) || c.RouteDigest == "" {
 		return refuse("unverified child model route or delegation grant")
 	}

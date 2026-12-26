@@ -50,6 +50,7 @@ type server struct {
 	cfg       Config
 	scope     string
 	current   session
+	unwatch   func() bool
 	removed   bool
 	deleted   bool
 	starting  bool
@@ -385,7 +386,7 @@ func (s *server) status(trusted bool) Status {
 			ID:           cfg.ID,
 			Name:         cfg.Name,
 			Command:      cfg.Command,
-			URL:          cfg.URL,
+			URL:          displayEndpoint(cfg),
 			Transport:    cfg.transport(),
 			Workspace:    s.workspace,
 			ProtocolMode: cfg.ProtocolMode,
@@ -682,6 +683,12 @@ func (s *server) finishStart(ctx context.Context, done chan struct{}, cfg Config
 	var startTicket catalogWriteTicket
 	if err == nil {
 		s.current = started
+		if client, ok := started.(*HTTPClient); ok && client.stream != nil {
+			// The GET can end between calls. Release off the reader goroutine
+			// because Close joins that reader. dropClient checks client identity
+			// if a concurrent stop or replacement already took this generation.
+			s.unwatch = context.AfterFunc(client.lifetime, func() { s.dropClient(client) })
+		}
 		if s.registry != nil {
 			s.registry.liveEpoch++
 			s.liveGeneration = s.registry.liveEpoch
@@ -2133,6 +2140,10 @@ type release struct {
 // longer describes the entry, so it closes that client instead of installing it; the release keeps the
 // old generation so it joins exactly the starts that raced it.
 func (s *server) takeLocked() release {
+	if s.unwatch != nil {
+		s.unwatch()
+		s.unwatch = nil
+	}
 	if s.lifecycleCancel != nil {
 		s.lifecycleCancel()
 		s.lifecycleCancel = nil

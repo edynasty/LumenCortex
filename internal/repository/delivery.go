@@ -411,8 +411,8 @@ func (s *Service) deliveryGitMissing(ctx context.Context, d *taskstate.DeliveryC
 			missing = append(missing, "commit with delivered changes is required")
 		}
 		// Only declared files must be clean; without a file list the contract covers the workspace.
-		args = append(noReplaceGitArgs("--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"), paths...)
-		dirty, cut, err := runBoundedExactEnv(ctx, s.workspace, MaxStatusBytes, noReplaceGitEnv(readOnlyGit...), snapshotGit(), args...)
+		args = append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--"}, paths...)
+		dirty, cut, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, args...)
 		if err != nil || cut {
 			return nil, fmt.Errorf("commit status unavailable: %v (truncated=%t)", err, cut)
 		}

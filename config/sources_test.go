@@ -120,6 +120,7 @@ func TestSourcesRejectInvalidRoutesEvenWhenInactive(t *testing.T) {
 	}{
 		{`{"activeSource":"missing"}`, "activeSource", false},
 		{`{"sources":{"bad":{"model":"p/missing"}}}`, "sources.bad.model", true},
+		{`{"sources":{"bad":{"model":"p/judge"}}}`, "does not call tools", false},
 		{`{"sources":{"bad":{"failover":["p/base","p/missing"]}}}`, "sources.bad.failover", true},
 		{`{"sources":{"bad":{"agentModels":{"worker":["p/base","p/missing"]}}}}`, "sources.bad.agentModels.worker", true},
 		{`{"sources":{"bad":{"agentModels":{"missing":["p/base"]}}}}`, "unknown agent", false},

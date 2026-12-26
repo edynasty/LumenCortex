@@ -11,7 +11,7 @@ import (
 const MaxBlobFileBytes = 4 << 20
 
 // FileBlobs returns, for each workspace-relative path, the git blob id its current content would have
-// in this workspace (`git hash-object`, which applies the repository's clean filters), or "" when the
+// in this workspace (`git hash-object` without external filters), or "" when the
 // path is not a regular file of at most MaxBlobFileBytes whose real location, symlinks resolved, is
 // inside the workspace, or when it could not be hashed. It is how note cites record and later compare
 // a file's state (ADR-0010 D1, D4): "" refuses a cite and marks a recorded one stale. It never stores
@@ -61,7 +61,7 @@ func (s *Service) hashable(realWorkspace, p string) bool {
 
 func (s *Service) hashObjects(ctx context.Context, files []string) ([]string, bool) {
 	args := append([]string{"hash-object", "--"}, files...)
-	raw, _, err := runBoundedEnv(ctx, s.workspace, 128*len(files)+256, readOnlyGit, snapshotGit(), args...)
+	raw, _, err := s.runWorktreeRead(ctx, nil, 128*len(files)+256, args...)
 	if err != nil {
 		return nil, false
 	}

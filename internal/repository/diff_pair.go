@@ -246,42 +246,28 @@ func (s *Service) runDiffPairGitInDir(ctx context.Context, dir string, maxBytes 
 }
 
 func (s *Service) inspectGitRepo(ctx context.Context) (gitRepoInfo, error) {
-	raw, truncated, err := s.runDiffPairGit(ctx, 64<<10, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--show-prefix")
+	raw, truncated, err := s.runDiffPairGit(ctx, 64<<10, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--show-prefix")
 	if err != nil || truncated {
 		if err != nil {
 			return gitRepoInfo{}, fmt.Errorf("%w: %v", ErrNotGitRepository, err)
 		}
 		return gitRepoInfo{}, ErrNotGitRepository
 	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
-	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "true" {
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 4 || lines[0] != "true" || !filepath.IsAbs(lines[1]) || !filepath.IsAbs(lines[2]) {
 		return gitRepoInfo{}, ErrNotGitRepository
 	}
-	topLevel := strings.TrimRight(lines[1], "\r")
-	gitDir := strings.TrimRight(lines[2], "\r")
-	if topLevel == "" || gitDir == "" {
-		return gitRepoInfo{}, ErrNotGitRepository
+	info := gitRepoInfo{topLevel: filepath.Clean(lines[1]), gitDir: filepath.Clean(lines[2]), prefix: lines[3]}
+	if info.prefix != "" && (!strings.HasSuffix(info.prefix, "/") || !isValidGitRepoPath(strings.TrimSuffix(info.prefix, "/"))) {
+		return gitRepoInfo{}, ErrGitDiffPairForbiddenPath
 	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(s.workspace, gitDir)
+	// Git can report a different work tree via core.worktree, and a .git
+	// file can point to another checkout's index even when the top matches.
+	checkout, err := os.Stat(filepath.Join(info.topLevel, filepath.FromSlash(info.prefix)))
+	if err != nil || !os.SameFile(checkout, s.workspaceInfo) || !info.ownsGitDir() {
+		return gitRepoInfo{}, ErrGitDiffPairForbiddenPath
 	}
-	prefix := ""
-	if len(lines) >= 4 {
-		prefix = strings.TrimRight(lines[3], "\r")
-		if prefix != "" {
-			if !strings.HasSuffix(prefix, "/") {
-				prefix += "/"
-			}
-			if !isValidGitRepoPath(strings.TrimSuffix(prefix, "/")) {
-				return gitRepoInfo{}, fmt.Errorf("%w: invalid repository checkout prefix", ErrGitDiffPairForbiddenPath)
-			}
-		}
-	}
-	return gitRepoInfo{
-		topLevel: filepath.Clean(topLevel),
-		gitDir:   filepath.Clean(gitDir),
-		prefix:   prefix,
-	}, nil
+	return info, nil
 }
 
 func (r gitRepoInfo) repoPath(checkoutRel string) string {

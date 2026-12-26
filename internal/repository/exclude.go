@@ -36,9 +36,9 @@ func (s *Service) EnsureLocalExclude(ctx context.Context, target string) error {
 		return nil
 	}
 
-	raw, _, err := runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	raw, _, err := s.runDiffPairGit(ctx, 8<<10, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		raw, _, err = runBounded(ctx, s.workspace, 8<<10, "git", "rev-parse", "--git-common-dir")
+		raw, _, err = s.runDiffPairGit(ctx, 8<<10, "rev-parse", "--git-common-dir")
 		if err != nil {
 			return err
 		}

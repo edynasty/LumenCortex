@@ -120,6 +120,12 @@ func (e *Engine) WP8OpenCheckout(ctx context.Context, id string) (WP8Checkout, e
 	if err != nil {
 		return WP8Checkout{}, ErrWP8CheckoutUnavailable
 	}
+	if binding.Kind == RuntimeWorktree && !e.repo.OwnsGitCheckout(ctx, repo, binding.Branch) {
+		if err := ctx.Err(); err != nil {
+			return WP8Checkout{}, err
+		}
+		return WP8Checkout{}, ErrWP8CheckoutUnavailable
+	}
 	protected := e.protected
 	protected.WP8 = true
 	return WP8Checkout{root: root, identity: key, protected: protected, repo: repo, sessionID: id, branch: binding.Branch, worktree: binding.Kind == RuntimeWorktree}, nil

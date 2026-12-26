@@ -248,7 +248,7 @@ func proposalStartOptions(task taskstate.Task) (AgentOptions, error) {
 	if b == nil || !b.DeadlineKnown {
 		return AgentOptions{}, fmt.Errorf("proposal %s has no recorded deadline policy: %w", task.ID, ErrChildLaunchContract)
 	}
-	opts := AgentOptions{MaxSteps: b.MaxSteps, MaxToolCallsPerStep: b.MaxToolCallsPerStep, MaxTokens: b.MaxTokens,
+	opts := AgentOptions{Source: b.Source, MaxSteps: b.MaxSteps, MaxToolCallsPerStep: b.MaxToolCallsPerStep, MaxTokens: b.MaxTokens,
 		ToolDenylist: slices.Clone(b.ToolDenylist)}
 	if b.ChildEffort == nil || b.ChildEffort.RequestID == "" {
 		return AgentOptions{}, fmt.Errorf("proposal %s has no recorded parent effort basis: %w", task.ID, ErrChildLaunchContract)

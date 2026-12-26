@@ -227,6 +227,8 @@ type Options struct {
 	// execution tasks through Loop.Tasks. It is independent of the run's tool policy and is checked
 	// again when the tool executes.
 	Delegation string
+	// DelegatedSource is the host's routing selection, never a start_task argument.
+	DelegatedSource string `json:"-"`
 	// TaskAgents are the catalog agents start_task may run (ADR-0009 A3): delegation use, workspace
 	// ceiling. They form the tool's agent enum; an empty list offers no agent parameter (worker runs).
 	TaskAgents []config.AgentInfo

@@ -64,7 +64,7 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 			if problem := b.selectSource(arg); problem != nil {
 				return problem
 			}
-			s.update(b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": b.selection.describe()["configOptions"]})
+			s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": b.selection.describe()["configOptions"]})
 		}
 		c := b.selection
 		fmt.Fprintf(&out, "Source: %s\nModel: %s", cmp.Or(c.source, baseSource), c.model)
@@ -77,7 +77,7 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 	} else if err := s.debugCommand(ctx, b, arg, &out); err != nil {
 		return err
 	}
-	s.update(b.id, map[string]any{"sessionUpdate": "agent_message_chunk", "content": textBlock(out.String())})
+	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "agent_message_chunk", "content": textBlock(out.String())})
 	return nil
 }
 
@@ -95,7 +95,9 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 		if err := b.revokeDebug(ctx); err != nil {
 			return failed("Cannot release debugger")
 		}
-		b.debug = new(bool)
+		if arg == "off" {
+			b.debug = new(bool)
+		}
 	}
 	if !available {
 		if arg == "on" {

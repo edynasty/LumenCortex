@@ -824,8 +824,8 @@ func ResponseIdentityConflict(response *protocol.ProviderResponse, callErr error
 	if diag == "" {
 		return nil
 	}
-	observed := 0
-	if response.Message.Content != "" || len(response.Message.ToolCalls) != 0 {
+	observed := response.ObservedOutputTokensEstimate
+	if observed == 0 && (response.Message.Content != "" || len(response.Message.ToolCalls) != 0) {
 		observed = window.Estimate(response.Message)
 	}
 	if pe != nil && callErr == pe && !pe.PreSend && pe.Diagnostic == diag && pe.ObservedOutputTokensEstimate >= observed {
@@ -894,7 +894,9 @@ func (l *Loop) send(
 	// After the failover chain has ended once, the step is recovering: every failure goes to
 	// recoverFrom. exhausted holds the candidates capacity rejected for good; they are not sent again.
 	var down outage
-	recovering := r.resumeRecovery
+	// A resumed retry owes a charge, but has no in-memory outage candidates.
+	// Sweep local projections until one can dispatch, then resume recovery.
+	recovering := false
 	exhausted := map[int]bool{}
 	pendingRetry := r.resumeRecovery
 	r.resumeRecovery = false
@@ -945,7 +947,6 @@ func (l *Loop) send(
 		}
 		floorRelaxedMode = true
 		recovering = false
-		pendingRetry = false
 		return bestIdx, true
 	}
 
@@ -1491,6 +1492,7 @@ candidateLoop:
 			down.retries++
 			r.recoveryUsed++
 			pendingRetry = false
+			recovering = true
 		}
 		usage.Requests++
 		started := time.Now()
@@ -1504,7 +1506,11 @@ candidateLoop:
 		if err == nil {
 			// Meter every completed request, even one with no usable assistant message.
 			addUsage(usage, response.Usage)
-			r.spend.record(m, response.Usage, built.Tokens, window.Estimate(response.Message))
+			output := response.ObservedOutputTokensEstimate
+			if output == 0 {
+				output = window.Estimate(response.Message)
+			}
+			r.spend.record(m, response.Usage, built.Tokens, output)
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			l.Health.Success(cand.Ref)
 			discard := !retriedEmpty && response.FinishReason != protocol.FinishLength &&

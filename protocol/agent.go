@@ -186,6 +186,9 @@ type ProviderResponse struct {
 	Meta         *ResponseMeta `json:"meta,omitempty"`
 	// Echo is what the adapter needs back with Message in the rest of this turn; zero when none.
 	Echo Echo `json:"-"`
+	// ObservedOutputTokensEstimate is a local estimate of the whole message before
+	// filtering. Zero means estimate Message instead. It is never provider usage.
+	ObservedOutputTokensEstimate int `json:"-"`
 }
 
 type Provider interface {

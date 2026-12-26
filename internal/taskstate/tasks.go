@@ -48,8 +48,9 @@ type Task struct {
 	WorkUnitID string `json:"workUnitId,omitempty"`
 }
 
-// TaskBounds are the run bounds a proposed task inherits from the run that proposed it.
+// TaskBounds record the proposing run's routing profile and execution limits for later approval.
 type TaskBounds struct {
+	Source              string   `json:"source,omitempty"`
 	MaxSteps            int      `json:"maxSteps,omitempty"`
 	MaxToolCallsPerStep int      `json:"maxToolCallsPerStep,omitempty"`
 	MaxTokens           int      `json:"maxTokens,omitempty"`

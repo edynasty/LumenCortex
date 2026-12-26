@@ -19,7 +19,7 @@ func (s *Service) WP8GitStatus(ctx context.Context) ([]GitFileStatus, bool, erro
 		}
 		return nil, false, err
 	}
-	raw, cut, err := s.runDiffPairGit(ctx, MaxStatusBytes, "status", "--no-renames", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+	raw, cut, err := s.runWorktreeRead(ctx, &info, MaxStatusBytes, "status", "--no-renames", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
 	if err != nil {
 		return nil, false, err
 	}
@@ -65,7 +65,7 @@ func (s *Service) WP8GitPatch(ctx context.Context, path string, staged bool, gua
 	if info.prefix != "" {
 		relative = "--relative=" + info.prefix
 	}
-	args := []string{"diff", "--raw", "-z", "--patch", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", relative, "--submodule=short", "--unified=3"}
+	args := []string{"diff", "--raw", "-z", "--patch", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", relative, "--submodule=short", "--ignore-submodules=dirty", "--unified=3"}
 	if staged {
 		args = append(args, "--cached")
 	}
@@ -78,7 +78,7 @@ func (s *Service) WP8GitPatch(ctx context.Context, path string, staged bool, gua
 		}
 		args = append(args, path)
 	}
-	raw, cut, err := s.runDiffPairGit(ctx, MaxDiffBytes, args...)
+	raw, cut, err := s.runWorktreeRead(ctx, &info, MaxDiffBytes, args...)
 	if err != nil {
 		return v, err
 	}

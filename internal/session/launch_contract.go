@@ -32,6 +32,7 @@ type ChildLaunchContract struct {
 	ParentID            string             `json:"parentId"`
 	Kind                string             `json:"kind"`
 	Agent               string             `json:"agent"`
+	Source              string             `json:"source,omitempty"`
 	Model               string             `json:"model"`
 	RoleDigest          string             `json:"roleDigest"`
 	RouteDigest         string             `json:"routeDigest,omitempty"`

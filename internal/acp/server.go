@@ -223,7 +223,9 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			return invalid(err.Error())
 		}
 		if key == "mode" && value != "full" {
-			b.debug = nil
+			if b.debug != nil && *b.debug {
+				b.debug = nil
+			}
 			if err := b.revokeDebug(ctx); err != nil {
 				return failed("Cannot release debugger")
 			}

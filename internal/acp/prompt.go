@@ -103,7 +103,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	}
 	c := b.selection
 	subagents := config.Enabled(eff.Features.Subagents, true)
-	feed := newLiveFeed(eff.Features)
+	feed := newLiveFeed(ctx, eff.Features)
 	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: c.source, OnDelta: feed.send}
 	if review {
 		subagents = false
@@ -122,7 +122,15 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		}
 	}
 	result, err := e.RunAgentObserved(ctx, b.id, opts, func(readCtx context.Context, after int64, events <-chan lcx.Event) error {
-		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) { s.update(b.id, u) })
+		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) {
+			// Keep the bounded terminal tool receipt on cancellation, but never
+			// strand a provider behind an unread stream or approval frame.
+			outCtx := ctx
+			if u["sessionUpdate"] == "tool_call_update" && u["status"] != "in_progress" {
+				outCtx = readCtx
+			}
+			s.updateContext(outCtx, b.id, u)
+		})
 		defer close(feed.stopped)
 		p.seq, p.feed = after, feed
 		return p.stream(readCtx, events, c.contextSize)

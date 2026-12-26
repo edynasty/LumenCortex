@@ -44,7 +44,10 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, size f
 					return err
 				}
 				pending, waiting = protocol.StreamDelta{}, false
-				p.feed.ack <- struct{}{}
+				select {
+				case p.feed.ack <- struct{}{}:
+				case <-p.feed.cancelled:
+				}
 				continue
 			}
 		} else {

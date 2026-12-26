@@ -11,8 +11,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Legacy SSE uses one server-to-client stream for the entire connection.
@@ -34,10 +36,12 @@ func (s *sseStream) register(id int64) (<-chan envelope, error) {
 	return ch, nil
 }
 
-func (s *sseStream) remove(id int64) {
+func (s *sseStream) take(id int64) chan envelope {
 	s.mu.Lock()
+	ch := s.pending[id]
 	delete(s.pending, id)
 	s.mu.Unlock()
+	return ch
 }
 
 func (s *sseStream) pendingCount() int {
@@ -86,6 +90,10 @@ func (c *HTTPClient) openStream(ctx context.Context) (err error) {
 		resp.Body.Close()
 		return errors.New("mcp sse endpoint must have the same origin as the event stream")
 	}
+	if err := c.secrets.addEndpointQuery(endpoint); err != nil {
+		resp.Body.Close()
+		return err
+	}
 	c.endpoint = endpoint
 	c.stream = &sseStream{done: make(chan struct{}), pending: make(map[int64]chan envelope)}
 	go c.readStream(reader, resp.Body)
@@ -104,11 +112,7 @@ func (c *HTTPClient) readStream(reader *eventReader, body io.Closer) {
 			}
 			return
 		}
-		c.stream.mu.Lock()
-		ch := c.stream.pending[id]
-		delete(c.stream.pending, id)
-		c.stream.mu.Unlock()
-		if ch != nil {
+		if ch := c.stream.take(id); ch != nil {
 			ch <- reply
 		}
 	}
@@ -132,6 +136,10 @@ func (c *HTTPClient) nextReply(reader *eventReader) (int64, envelope, error) {
 		if msg.Method != "" {
 			if len(msg.ID) == 0 || bytes.Equal(msg.ID, []byte("null")) {
 				c.handleServerNotification(msg)
+			} else if c.stream != nil {
+				if err := c.replyToStreamRequest(msg); err != nil {
+					return 0, envelope{}, err
+				}
 			}
 			continue
 		}
@@ -139,6 +147,43 @@ func (c *HTTPClient) nextReply(reader *eventReader) (int64, envelope, error) {
 			return id, msg, nil
 		}
 	}
+}
+
+func (c *HTTPClient) replyToStreamRequest(msg envelope) error {
+	// Do not round-trip through float64 or reinterpret an inbound id as a
+	// pending outbound request, even if the two peers picked the same id.
+	payload := map[string]any{"jsonrpc": "2.0", "id": msg.ID}
+	switch msg.Method {
+	case "ping":
+		payload["result"] = map[string]any{}
+	case "roots/list":
+		payload["result"] = map[string]any{"roots": []map[string]any{{
+			"uri": fileURI(c.cfg.Workspace), "name": filepath.Base(c.cfg.Workspace),
+		}}}
+	default:
+		payload["error"] = &rpcError{Code: -32601, Message: "client request not supported by LumenCortex"}
+	}
+	return c.sendStreamControl(payload)
+}
+
+// The GET reader or an already admitted POST owns this one-way send. Close
+// joins both, so never re-enter post and recursively take requests.RLock.
+func (c *HTTPClient) sendStreamControl(payload map[string]any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if len(raw) > MaxMessageBytes {
+		return ErrMessageTooLarge
+	}
+	ctx, cancel := context.WithTimeout(c.lifetime, time.Second)
+	defer cancel()
+	resp, err := c.send(ctx, http.MethodPost, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
 }
 
 func isEventStream(resp *http.Response) bool {

@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
 	"github.com/edynasty/LumenCortex/provider/internal/sse"
@@ -639,6 +640,9 @@ func (o *streamOutput) settle(out *protocol.ProviderResponse, echo string) {
 	if p == nil {
 		return
 	}
+	// Keep the original output size for missing-usage accounting, not the
+	// original content. Reported usage remains authoritative.
+	out.ObservedOutputTokensEstimate = window.Estimate(out.Message)
 	said, leaked := p.result()
 	out.Message.Content = strings.TrimSpace(said)
 	if o.send != nil {

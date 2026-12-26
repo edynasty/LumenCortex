@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -128,6 +131,76 @@ func TestImageHistoryFailoverAndRecovery(t *testing.T) {
 			replayAll(t, store)
 		})
 	}
+}
+
+// Bind the answer to the current run so SQLite clears its pending recovery.
+type imageRecoveryStore struct {
+	realSQLiteAgentStore
+	owner session.RunOwner
+}
+
+func (s imageRecoveryStore) AppendAnswered(ctx context.Context, _ string, requestID string, msg protocol.Message) (int64, error) {
+	return s.s.AppendAnsweredForRun(ctx, s.owner, requestID, msg)
+}
+
+func TestImageHistoryResumesPendingRecovery(t *testing.T) {
+	ctx := t.Context()
+	db, err := session.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const id = "image-recovery"
+	const vision config.ModelRef = "test/vision"
+	if err := db.Create(ctx, session.Session{ID: id, Goal: "describe the image", Status: "created"}); err != nil {
+		t.Fatal(err)
+	}
+	text := &scriptedProvider{}
+	camera := &rejectingProvider{class: protocol.ClassAvailability}
+	camera.responses = []protocol.ProviderResponse{answer("recovered")}
+	models := map[config.ModelRef]Model{testRef: testModel(testRef, text), vision: imageModel(vision, camera)}
+	history := imageHistory()
+	limit := 1
+	for _, runID := range []string{"first", "resume"} {
+		start := session.RunStart{RunID: runID, RetryLimit: &limit}
+		if runID == "first" {
+			start.Input = &history[0]
+		}
+		started, _, err := db.BeginRun(ctx, id, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := session.RunOwner{SessionID: id, RunID: runID, Epoch: started.RunEpoch}
+		store := imageRecoveryStore{realSQLiteAgentStore{s: db}, owner}
+		opts := Options{Session: testRef, Failover: []config.ModelRef{vision}, MaxSteps: 1, Interactive: true,
+			RunID: runID, RecoveryOwner: owner, RecoveryState: started.Retry}
+		if runID == "first" {
+			for _, msg := range history[1:] {
+				if _, _, err := store.AppendMessage(ctx, id, msg, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else {
+			if started.Retry == nil || !started.Retry.Pending || started.Retry.Used != 0 {
+				t.Fatalf("expected an uncharged pending retry, got %+v", started.Retry)
+			}
+			opts.Recovery = Recovery{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+		}
+		loop := Loop{Store: store, Tools: fakeTools{}, Models: models}
+		res, err := loop.Run(ctx, id, opts)
+		if runID == "first" {
+			if err == nil || res.Status != StatusInterrupted || len(camera.seen) != 1 {
+				t.Fatalf("first: result=%+v err=%v vision=%d", res, err, len(camera.seen))
+			}
+		} else if err != nil || res.Final != "recovered" || len(camera.seen) != 2 || res.Spend.ModelRequests != 1 {
+			t.Fatalf("resume: result=%+v err=%v vision=%d", res, err, len(camera.seen))
+		}
+	}
+	got, err := db.Get(ctx, id)
+	if err != nil || got.Retry == nil || got.Retry.Used != 1 || got.Retry.Pending || len(text.seen) != 0 {
+		t.Fatalf("retry=%+v err=%v text=%d", got.Retry, err, len(text.seen))
+	}
+	assertImageSent(t, camera.seen[1])
 }
 
 func TestImageFloorDistinctFromOptionalHistory(t *testing.T) {
