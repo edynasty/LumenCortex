@@ -63,10 +63,28 @@ func TestParseHandoffRequiresCompleteUnambiguousEvidence(t *testing.T) {
 		strings.Replace(body, `"changes":""`, `"goal":"dup","changes":""`, 1),
 		strings.Replace(body, `"changes":""`, `"changes":null`, 1),
 		strings.Replace(body, "verify", "signature=PRIVATE", 1),
+		"draft: <think>" + body + "</think>", "<THINKING>" + body, body + "</reasoning>",
 	} {
 		if got, err := parseHandoff(input); err == nil || got != "" {
 			t.Errorf("accepted unsafe or partial handoff: %q", got)
 		}
+	}
+}
+
+func TestPrivateCompactionDraftDoesNotMoveWindow(t *testing.T) {
+	useGlobalConfig(t, `{"roles":{"default":"test/a","smol":"test/b"},"title":{"enabled":false},"compaction":{"keepRecentTokens":2000},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{},"b":{}}}}}`)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "preserve visible context")
+	compactHistory(t, e, h.ID, 28)
+	before := taskStateOf(t, e, h.ID)
+	judge := &exitProvider{fn: func(_ context.Context, _ int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		return finalResponse(`<think>{"goal":"private draft","changes":"","decisions":"","pending":""}</think>`), nil
+	}}
+	bindRef(e, "b", judge)
+	report, err := e.CompactContextWith(t.Context(), h.ID, "test/a", "summary", "")
+	after := taskStateOf(t, e, h.ID)
+	if err != nil || judge.n != 1 || report.Method != "" || report.Before != report.After || before.WindowStartSeq != after.WindowStartSeq || after.Handoff != nil {
+		t.Fatalf("private draft affected history: %+v, err %v, calls %d", report, err, judge.n)
 	}
 }
 

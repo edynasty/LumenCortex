@@ -1,12 +1,15 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 )
 
 // ErrTaskStateConflict reports a Task State write whose base is no longer the newest version: another
@@ -111,7 +114,7 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if w.Reason == "" || !json.Valid(w.JSON) {
 		return 0, errors.New("task state write needs a reason and valid JSON")
 	}
-	if w.Reason == "context_compact" {
+	if w.Reason == taskstate.ReasonContextCompact {
 		// This host action must not race a withdrawal between reading the
 		// transcript and recording the new floor, even with no new edges.
 		if _, fenced, err := sessionFence(ctx, q, sessionID); err != nil {
@@ -120,7 +123,9 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 			return 0, ErrFenced
 		}
 	}
-	if len(w.Edges) > 0 {
+	// The accepted request already used the projected transcript. Its own
+	// receipt boundary may advance unless a new fence has since arrived.
+	if len(w.Edges) > 0 || w.Reason == taskstate.ReasonAutomaticShake {
 		fenced, err := commitFenced(ctx, q, sessionID, w.Edges)
 		if err != nil {
 			return 0, err
@@ -136,6 +141,11 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if newest != w.Base {
 		return 0, fmt.Errorf("%w: base %d, newest %d", ErrTaskStateConflict, w.Base, newest)
 	}
+	if w.Reason == taskstate.ReasonAutomaticShake {
+		if err := validateAutomaticShake(ctx, q, sessionID, w); err != nil {
+			return 0, err
+		}
+	}
 	version := w.Base + 1
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := q.ExecContext(ctx, `INSERT INTO task_states(session_id, version, created_at, reason, json) VALUES(?, ?, ?, ?, ?)`,
@@ -145,7 +155,7 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if _, err := q.ExecContext(ctx, `DELETE FROM task_states WHERE session_id = ? AND version <= ? AND version <> (SELECT context_base_version FROM sessions WHERE id=?)`, sessionID, version-taskStateHistory, sessionID); err != nil {
 		return 0, err
 	}
-	if w.Reason == "context_reset" || w.Reason == "context_compact" {
+	if w.Reason == taskstate.ReasonContextReset || w.Reason == taskstate.ReasonContextCompact {
 		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0 WHERE id=?`, sessionID); err != nil {
 			return 0, err
 		}
@@ -162,6 +172,40 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 		return 0, err
 	}
 	return version, nil
+}
+
+// Check the canonical version against its base in the same transaction. A
+// shake cannot move the manual floor, replace a handoff or apply other edits.
+func validateAutomaticShake(ctx context.Context, q querier, sessionID string, w TaskStateWrite) error {
+	if w.InboxThrough != 0 || len(w.Edges) != 0 {
+		return invalid("automatic shake cannot consume edits or add edges")
+	}
+	var raw []byte
+	if w.Base != 0 {
+		if err := q.QueryRowContext(ctx, `SELECT json FROM task_states WHERE session_id=? AND version=?`, sessionID, w.Base).Scan(&raw); err != nil {
+			return err
+		}
+	}
+	base, err := taskstate.Decode(w.Base, raw)
+	if err != nil {
+		return err
+	}
+	next, err := taskstate.Decode(w.Base, w.JSON)
+	if err != nil {
+		return err
+	}
+	if next.ShakeBeforeSeq <= base.ShakeBeforeSeq {
+		return invalid("automatic shake must advance the receipt boundary")
+	}
+	base.ShakeBeforeSeq = next.ShakeBeforeSeq
+	expected, err := base.Encode()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(expected, w.JSON) {
+		return invalid("automatic shake changed other task state")
+	}
+	return nil
 }
 
 // appendMessageRow inserts one transcript row at the session's next seq and touches updated_at. It runs

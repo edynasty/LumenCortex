@@ -98,7 +98,12 @@ func (e *Engine) auxiliaryCompletion(ctx context.Context, cfg *config.Config, r 
 	if ctx.Err() != nil {
 		return "", errors.Join(ctx.Err(), e.settleAuxiliary(id, session.Settlement{To: session.RequestFailed, Reason: "cancelled"}))
 	}
-	reply, err := auxiliaryCall(ctx, client, protocol.ProviderRequest{Messages: messages, MaxTokens: maxOut, ReasoningEffort: string(effort), DisablePromptCache: true})
+	// Use the provider's visible-output projection even for tool-free JSON
+	// replies. Auxiliary output is never displayed or streamed to the host.
+	reply, err := auxiliaryCall(ctx, client, protocol.ProviderRequest{
+		Messages: messages, MaxTokens: maxOut, ReasoningEffort: string(effort), DisablePromptCache: true,
+		OnDelta: func(protocol.StreamDelta) {},
+	})
 	if conflict := agent.ResponseIdentityConflict(&reply, err); conflict != nil {
 		err = conflict
 	}

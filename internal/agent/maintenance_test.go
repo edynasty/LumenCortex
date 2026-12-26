@@ -184,7 +184,7 @@ func TestManualHandoffCoversWholeGroupsOutsideAndInsideHold(t *testing.T) {
 		s.messages = append(s.messages, protocol.Message{Role: "user", Content: fmt.Sprintf("row-%d ", i) + strings.Repeat("界", 1600)})
 	}
 	s.messages = append(s.messages,
-		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("a", "read_file", `{"path":"private-argument"}`), call("b", "bash", `{"command":"go test ./pkg","token":"secret-value","reasoning":"private-thought"}`)}},
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("a", "read_file", `{"path":"private-argument"}`), call("b", "bash", `{"command":"go test ./pkg","token":"secret-value","reasoning":"private-thought","nested":[{"signature":"private-signature","encrypted_content":"private-cipher","command":"deploy --token private-flag"}]}`)}},
 		protocol.Message{Role: "tool", ToolCallID: "a", Content: "result-A " + strings.Repeat("界", 1600)},
 		protocol.Message{Role: "tool", ToolCallID: "b", Content: "result-B"},
 		protocol.Message{Role: "user", Content: "late instruction"},
@@ -194,7 +194,8 @@ func TestManualHandoffCoversWholeGroupsOutsideAndInsideHold(t *testing.T) {
 		if first != 0 || last != 13 || len(text) > 24<<10 || !utf8.ValidString(text) || !strings.Contains(text, `read_file {"path":"private-argument"}`) || strings.Contains(text, "unread") {
 			t.Fatalf("bad handoff source %d..%d, %d bytes", first, last, len(text))
 		}
-		if !strings.Contains(text, `"command":"go test ./pkg"`) || strings.Contains(text, "secret-value") || strings.Contains(text, "private-thought") {
+		if !strings.Contains(text, `"command":"go test ./pkg"`) || strings.Contains(text, "secret-value") || strings.Contains(text, "private-thought") ||
+			strings.Contains(text, "private-signature") || strings.Contains(text, "private-cipher") || strings.Contains(text, "private-flag") {
 			t.Fatal("handoff dropped the public command or leaked a private argument field")
 		}
 		for i, m := range s.messages[:14] {

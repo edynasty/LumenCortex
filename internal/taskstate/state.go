@@ -24,6 +24,7 @@ const (
 	ReasonUser           = "user"
 	ReasonContextReset   = "context_reset"
 	ReasonContextCompact = "context_compact"
+	ReasonAutomaticShake = "automatic_shake"
 	ReasonApply          = "apply"
 	// ReasonToolPrefix is followed by the tool whose result changed the state.
 	ReasonToolPrefix = "tool:"

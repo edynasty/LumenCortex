@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -45,9 +46,15 @@ func (e *Engine) summarizer(cfg *config.Config, eff config.Effective, sessionID,
 	}
 }
 
+var privateWrapper = regexp.MustCompile(`(?i)</?(?:think|thinking|reasoning|scratchpad|echo)\b`)
+
 // Tolerate wrapping prose, Markdown fences and labeled plain text, not
 // arbitrary prose. A malformed answer must never authorize a history cut.
 func parseHandoff(answer string) (string, error) {
+	// Check the entire response before peeling prose off the JSON object.
+	if privateWrapper.MatchString(answer) {
+		return "", errAuxiliaryUnavailable
+	}
 	fields := make(map[string]string, 4)
 	add := func(key, value string) bool {
 		key = strings.ToLower(strings.Trim(key, " -*\t"))

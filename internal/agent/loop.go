@@ -473,9 +473,14 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		// Only the accepted request can advance the durable shake projection.
 		// The answer is already terminal: never settle or resend it on write failure.
 		if answered.shakeBefore > r.ts.ShakeBeforeSeq {
-			next := r.ts
+			// Work-unit activation and other pending edits belong to their own
+			// commits. Only the shake boundary may change in this version.
+			next, err := taskstate.Decode(r.ts.Version, r.saved)
+			if err != nil {
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
 			next.ShakeBeforeSeq = answered.shakeBefore
-			if err := l.putTaskState(ctx, sessionID, r, &TaskStateChange{Reason: taskstate.ReasonContextCompact, Next: next}); err != nil {
+			if err := l.putTaskState(ctx, sessionID, r, &TaskStateChange{Reason: taskstate.ReasonAutomaticShake, Next: next}); err != nil {
 				if ctx.Err() != nil {
 					return l.exit(ctx, state, usage, exitFor(protocol.ClassCancelled, ctx.Err()))
 				}

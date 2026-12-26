@@ -28,11 +28,15 @@ func EventPayload(raw []byte) json.RawMessage {
 }
 
 var fieldAssignment = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_-]*)["']?\s*[:=]`)
+var credentialFlag = regexp.MustCompile(`(?i)--[a-z0-9_-]*(?:token|api[-_]?key|password|passwd|passphrase|secret|credential|authorization|cookie)(?:[=\s]|$)`)
 
 // MaskEventText also handles inline headers, shell assignments and credential
 // fields in pasted JSON. A value may contain spaces, quotes or newlines: never
 // guess its end when this text would be shown for consent or replayed.
 func MaskEventText(s string) string {
+	if strings.Contains(s, "--") && credentialFlag.MatchString(s) {
+		return Redacted
+	}
 	if strings.ContainsAny(s, ":=") {
 		for rest := s; rest != ""; {
 			match := fieldAssignment.FindStringSubmatchIndex(rest)
@@ -52,6 +56,7 @@ func privateEventKey(key string) bool {
 	key = normalizedKey(key)
 	return strings.Contains(key, "reasoning") || strings.Contains(key, "thinking") ||
 		strings.Contains(key, "scratchpad") || strings.Contains(key, "chainofthought") ||
+		key == "signature" || key == "encryptedcontent" ||
 		key == "echo" || key == "environment" || key == "env"
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -108,5 +109,93 @@ func TestStartProjectsAThreadThatReadARevokedSource(t *testing.T) {
 	}
 	if res, err := engine.runAgentWith(ctx, r.ID, &threadProvider{}, AgentOptions{Input: "once more", MaxSteps: 2}); err != nil || res.Status != "completed" {
 		t.Fatalf("later run of the projected thread %+v %v", res, err)
+	}
+}
+
+func TestAutomaticShakeOnProjectedReader(t *testing.T) {
+	for _, reopen := range []bool{false, true} {
+		name := "acknowledged"
+		if reopen {
+			name = "revoked again after answer"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			useGlobalConfig(t, modelConfig(`"title":{"enabled":false},"compaction":{"thresholdPercent":45,"keepRecentTokens":1024,"methodOrder":["shake","trim"]}`))
+			e := openTestEngine(t)
+			source := newTestSession(t, e, "source-private-text")
+			ref := bindRef(e, "c", &threadProvider{})
+			if res, err := e.RunAgent(ctx, source.ID, AgentOptions{ModelRef: ref, Input: "source-private-text", MaxSteps: 2}); err != nil || res.Status != "completed" {
+				t.Fatalf("source run: %s %v", res.Status, err)
+			}
+			r := newTestSession(t, e, "continue without withdrawn material")
+			// A prior, unrelated receipt must have a recorded answer: a bare
+			// assistant fixture would isolate the reader for incomplete lineage.
+			seq, err := e.store.AppendMessage(ctx, r.ID, "user", protocol.Message{Role: "user", Content: "read record"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.store.AdmitRequest(ctx, session.RequestAdmission{SessionID: r.ID, RequestID: "previous", Purpose: session.PurposeMain, FirstSeq: &seq, LastSeq: &seq, LineageComplete: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = e.store.AppendAnswered(ctx, r.ID, "previous", toolCalls(tc("record", "read_file", `{"path":"record.go"}`)).Message); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"path":"record.go","content":"` + strings.Repeat("original-record ", 5300) + `"}`
+			receipt, _, err := e.store.CommitToolResult(ctx, session.ToolCommit{SessionID: r.ID, Message: protocol.Message{Role: "tool", Name: "read_file", ToolCallID: "record", Content: body}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Stop immediately after the read, before any answer can expose it.
+			bindRef(e, "c", &threadProvider{responses: []protocol.ProviderResponse{toolCalls(tc("source", "read_thread", `{"id":"`+source.ID+`"}`))}})
+			if first, err := e.RunAgent(ctx, r.ID, AgentOptions{ModelRef: ref, Input: "read thread", MaxSteps: 1}); first.Status != "interrupted" {
+				t.Fatalf("expected interruption after the read: %s %v", first.Status, err)
+			}
+			if _, err = e.store.RevokeSession(ctx, source.ID, "user_revoked"); err != nil {
+				t.Fatal(err)
+			}
+			if p, err := e.store.Projection(ctx, r.ID); err != nil || !p.Open || p.Isolated != "" || len(p.Withheld) != 1 {
+				t.Fatalf("expected a projectable reader: %+v %v", p, err)
+			}
+			next := &threadProvider{}
+			bindRef(e, "c", next)
+			committed := 0
+			res, err := e.RunAgent(ctx, r.ID, AgentOptions{ModelRef: ref, Input: "continue", Interactive: true, MaxSteps: 2, OnDelta: func(d protocol.StreamDelta) {
+				if !d.Committed {
+					return
+				}
+				committed++
+				if reopen {
+					// Serialize a second fence between AppendAnswered and the
+					// shake transaction, without cancelling the run context.
+					if _, err := e.store.RevokeSession(ctx, source.ID, "user_revoked"); err != nil {
+						t.Error(err)
+					}
+				}
+			}})
+			if committed != 1 || len(next.requests) != 1 || lastToolResult(next.requests[0], "source") != window.WithheldContent || !strings.Contains(lastToolResult(next.requests[0], "record"), "omittedBytes") {
+				t.Fatalf("expected one accepted, shaken and withheld request: commits=%d requests=%d status=%s err=%v", committed, len(next.requests), res.Status, err)
+			}
+			state, loadErr := e.loadTaskState(ctx, r.ID)
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if reopen {
+				if !errors.Is(err, session.ErrFenced) || res.Status != "failed" || state.ShakeBeforeSeq != 0 {
+					t.Fatalf("reopened fence: status=%s shake=%d err=%v", res.Status, state.ShakeBeforeSeq, err)
+				}
+				return
+			}
+			if err != nil || res.Status != "completed" || state.ShakeBeforeSeq <= receipt || state.WindowStartSeq != 0 {
+				t.Fatalf("projected continuation: status=%s shake=%d floor=%d err=%v", res.Status, state.ShakeBeforeSeq, state.WindowStartSeq, err)
+			}
+			state.ShakeBeforeSeq++
+			state.WindowStartSeq++
+			if _, err := e.putTaskState(ctx, r.ID, taskstate.ReasonContextCompact, state, 0, nil); !errors.Is(err, session.ErrFenced) {
+				t.Fatalf("manual compact admitted on a withdrawn reader: %v", err)
+			}
+			if _, err := e.putTaskState(ctx, r.ID, taskstate.ReasonAutomaticShake, state, 0, nil); !errors.Is(err, session.ErrInvalid) {
+				t.Fatalf("automatic shake admitted a manual floor change: %v", err)
+			}
+		})
 	}
 }
