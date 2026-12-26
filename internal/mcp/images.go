@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,6 +32,9 @@ func (msg *envelope) withinLimit(size int) bool {
 	if msg.Method != "" || msg.Error != nil || size > maxReplyBytes {
 		return false
 	}
+	// This cheap structural preflight is only an upper bound. Charge all
+	// unrecognized fields (including ignored metadata) after decoding.
+	msg.extra = size - MaxMessageBytes
 	run := 0
 	for _, b := range msg.Result {
 		if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '+' || b == '/' {
@@ -47,9 +52,9 @@ func (msg *envelope) withinLimit(size int) bool {
 // decodeResult runs after credential reflection checks on the original reply.
 // An explicit server limit applies to the whole wire result, images included.
 // Otherwise charge the text cap only after detaching the image bytes.
-func (cfg Config) decodeResult(raw json.RawMessage, dst any) error {
+func (cfg Config) decodeResult(raw json.RawMessage, extra int, dst any) error {
 	result, tool := dst.(*CallToolResult)
-	if !tool && len(raw) > MaxMessageBytes {
+	if !tool && (extra > 0 || len(raw) > MaxMessageBytes) {
 		return ErrMessageTooLarge
 	}
 	if tool && cfg.MaxResultBytes > 0 && len(raw) > cfg.maxResultBytes() {
@@ -68,7 +73,15 @@ func (cfg Config) decodeResult(raw json.RawMessage, dst any) error {
 	if !tool {
 		return nil
 	}
-	decoded.images = decoded.ExtractImages()
+	if cfg.Session != nil {
+		decoded.boundID = sessionIDFromResult(decoded, cfg.Session.SessionIDField)
+	}
+	var media imageCollector
+	decoded.detach(&media)
+	if extra > media.payloadBytes {
+		return ErrMessageTooLarge
+	}
+	decoded.images = media.images
 	text, err := json.Marshal(decoded)
 	if err != nil {
 		return err
@@ -90,6 +103,11 @@ func (r *CallToolResult) ExtractImages() []protocol.Image {
 		return images
 	}
 	var x imageCollector
+	r.detach(&x)
+	return x.images
+}
+
+func (r *CallToolResult) detach(x *imageCollector) {
 	for i := range r.Content {
 		c := &r.Content[i]
 		if c.Type == "image" || c.Data != "" && isImageMIME(c.MimeType) {
@@ -127,12 +145,12 @@ func (r *CallToolResult) ExtractImages() []protocol.Image {
 		}
 		x.scrubJSON(r.StructuredContent)
 	}
-	return x.images
 }
 
 type imageCollector struct {
-	images    []protocol.Image
-	summaries map[string]string
+	payloadBytes int
+	images       []protocol.Image
+	summaries    map[string]string
 }
 
 func isImageMIME(mime string) bool {
@@ -150,7 +168,11 @@ func (x *imageCollector) payload(mime, data string) string {
 		mime, _, _ = strings.Cut(header, ";")
 		data = body
 	}
+	x.payloadBytes += len(data)
 	if summary == "" {
+		if mime == "" {
+			mime = sniffBlob(data)
+		}
 		img := protocol.Image{MIMEType: strings.ToLower(strings.TrimSpace(mime)), Data: data}
 		for _, previous := range x.images {
 			if previous.Data == data {
@@ -180,7 +202,10 @@ func (x *imageCollector) payload(mime, data string) string {
 			}
 		}
 	}
-	if data != "" {
+	// Bad, short image values are often unrelated ordinary identifiers.
+	// An exact whole-field mirror must at least span the 12-byte signature
+	// probe. Embedded matches below use the stricter 32-character minimum.
+	if len(data) >= 16 {
 		if x.summaries == nil {
 			x.summaries = make(map[string]string)
 		}
@@ -230,10 +255,31 @@ func (x *imageCollector) inline(s string) string {
 	}
 }
 
+// ResourceContents.mimeType is optional. Sniff only the signature; the
+// standard protocol image validator still checks the entire attachment.
+func sniffBlob(data string) string {
+	if len(data) < 16 {
+		return ""
+	}
+	var prefix [12]byte
+	n, err := base64.StdEncoding.Decode(prefix[:], []byte(data[:16]))
+	if err != nil {
+		return ""
+	}
+	mime := http.DetectContentType(prefix[:n])
+	if isImageMIME(mime) {
+		return mime
+	}
+	return ""
+}
+
 func (x *imageCollector) structured(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
 		mime, _ := v["mimeType"].(string)
+		if blob, ok := v["blob"].(string); ok && mime == "" {
+			mime = sniffBlob(blob)
+		}
 		if v["type"] == "image" || isImageMIME(mime) {
 			for _, key := range []string{"data", "blob", "base64"} {
 				if data, ok := v[key].(string); ok {

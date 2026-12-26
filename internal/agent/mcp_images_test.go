@@ -205,13 +205,66 @@ func TestMCPImageBudgetIncludesEscapedSourceLabel(t *testing.T) {
 	share := cost + window.Estimate(original.Content)
 	for _, spare := range []int{0, -1} {
 		result := original
-		images, charged := takeMCPImages(c, &result, nil, 1, share+spare)
+		images, charged := takeMCPImages(c, &result, nil, 1, share+spare, nil)
 		if len(result.Images) != 0 || result.Content != original.Content {
 			t.Fatal("result no longer safe for observers")
 		}
 		if spare < 0 && (len(images) != 0 || charged != 0) || spare == 0 && (!slices.Equal(images, original.Images) || charged != cost) {
 			t.Fatalf("spare=%d, charged=%d, images=%d", spare, charged, len(images))
 		}
+	}
+}
+
+func TestMCPImageUsesDisplayBudgetNotHookResult(t *testing.T) {
+	c := call("capture", "mcp__s__read", `{}`)
+	native := protocol.ToolResult{OK: true, Content: strings.Repeat("report ", 20000), Images: imageInput().Images}
+	preview := `{"truncated":true}`
+	if imgs, cost := takeMCPImages(c, &native, nil, 1, 1024, &preview); len(imgs) != 1 || cost <= 0 || len(native.Images) != 0 || len(native.Content) != 140000 {
+		t.Fatal("display cap dropped a fitting screenshot or shortened the hook result")
+	}
+}
+
+func TestMCPGatewayRejectionWithholdsPixelsAndRetriesText(t *testing.T) {
+	for _, class := range []protocol.ErrorClass{protocol.ClassCapacity, protocol.ClassBadRequest} {
+		t.Run(string(class), func(t *testing.T) {
+			const name = "mcp__s__read"
+			img := imageInput().Images[0]
+			store := envStore("camera")
+			tools := &tierTools{fn: func(context.Context, string, map[string]any) (protocol.ToolResult, error) {
+				return protocol.ToolResult{OK: true, Content: "screenshot summary", Images: []protocol.Image{img}}, nil
+			}}
+			provider := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				if n == 1 {
+					return toolStep(call("snap", name, `{}`)), nil
+				}
+				rows := toolRows(req.Messages)
+				if len(rows) != 1 || rows[0].Content != "screenshot summary" || (n == 2) != (len(rows[0].Images) == 1) {
+					t.Fatalf("request %d: wrong group or attachment", n)
+				}
+				if n == 2 {
+					return protocol.ProviderResponse{}, &protocol.ProviderError{Class: class, Status: 400, Err: errors.New("echo: " + img.Data)}
+				}
+				return answerOf("using text"), nil
+			}}
+			l := Loop{Models: map[config.ModelRef]Model{testRef: imageModel(testRef, provider)}, Tools: tools, Store: store, Emit: func(e Event) {
+				b, _ := json.Marshal(e)
+				if bytes.Contains(b, []byte(img.Data)) {
+					t.Errorf("gateway image echo in %s", e.Type)
+				}
+			}}
+			res, err := l.Run(t.Context(), "camera", Options{Session: testRef, RunID: "run", MaxSteps: 2})
+			saved, _ := json.Marshal(store.cause)
+			if bytes.Contains(saved, []byte(img.Data)) || err != nil && strings.Contains(err.Error(), img.Data) {
+				t.Fatal("error retained screen data")
+			}
+			if class == protocol.ClassBadRequest {
+				if err == nil || provider.n != 2 || res.Status != StatusFailed {
+					t.Fatalf("classification lost: %v %s", err, res.Status)
+				}
+			} else if err != nil || res.Final != "using text" || provider.n != 3 {
+				t.Fatalf("retry: %v %s requests=%d", err, res.Status, provider.n)
+			}
+		})
 	}
 }
 

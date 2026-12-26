@@ -1,6 +1,9 @@
 package window
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // Calibration maps local estimates to input tokens for a single model route.
 // The observation is a whole prompt, including tools, hidden echo cost (never
@@ -11,23 +14,49 @@ type Calibration struct {
 	Observed  int64
 }
 
-func (c Calibration) factor() float64 {
+func (c Calibration) factor() (uint64, uint64) {
 	if c.Estimated <= 0 || c.Observed <= c.Estimated {
-		return 1
+		return 1, 1
 	}
-	return min(2.5, float64(c.Observed)/float64(c.Estimated))
+	n, d := uint64(c.Observed), uint64(c.Estimated)
+	if n > 2*d && n-2*d > d/2 {
+		return 5, 2
+	}
+	return n, d
+}
+
+// Keep equality exact even when a provider returns counters near the int64
+// limit. A rounded-up float quotient could incorrectly admit one more token.
+func scaleCeil(value int, num, den uint64) int {
+	if value <= 0 || num == den {
+		return value
+	}
+	hi, lo := bits.Mul64(uint64(value), num)
+	if hi >= den {
+		return math.MaxInt
+	}
+	q, r := bits.Div64(hi, lo, den)
+	if q >= math.MaxInt {
+		return math.MaxInt
+	}
+	if r != 0 {
+		q++
+	}
+	return int(q)
 }
 
 // Limit is in local tokens. Under measured pressure, equality with the
 // physical input ceiling is already a cut, not a reason to wait one step.
 func (c Calibration) Limit(usable int) int {
-	if f := c.factor(); f > 1 && usable > 0 {
-		return int(math.Ceil(float64(usable)/f)) - 1
+	n, d := c.factor()
+	if n > d && usable > 0 {
+		return scaleCeil(usable, d, n) - 1
 	}
 	return usable
 }
 
 // Project estimates physical use for a local view; it is not billed usage.
 func (c Calibration) Project(estimated int) int {
-	return int(math.Ceil(float64(estimated) * c.factor()))
+	n, d := c.factor()
+	return scaleCeil(estimated, n, d)
 }

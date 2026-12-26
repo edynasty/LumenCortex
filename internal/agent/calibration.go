@@ -39,5 +39,5 @@ func (r *run) followupRoom(a attempt) int {
 	if b == nil {
 		return a.Window.Available
 	}
-	return r.calibration[a.Model.Ref].Limit(a.unscaledInput) - b.System - b.State - b.Tools
+	return r.calibration[a.Model.Ref].Limit(a.unscaledInput) - a.gateSlack - b.System - b.State - b.Tools
 }

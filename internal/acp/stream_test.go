@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edynasty/LumenCortex/config"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -100,7 +99,7 @@ func TestStreamBoundariesUsageAndEventGaps(t *testing.T) {
 	send("tool.end", `{"toolCallId":"x","ok":true}`)
 	close(events)
 	b := &binding{selection: selection{catalog: []catalogModel{{ref: "a", context: 128}, {ref: "b", context: 256}}}}
-	if err := p.stream(t.Context(), events, b, &config.Config{}); err != nil {
+	if err := p.stream(t.Context(), events, b); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"usage_update", "agent_message_chunk:plan", "tool_call:x:in_progress", "tool_call_update:x:in_progress", "tool_call_update:x:failed",
@@ -126,7 +125,7 @@ func TestInterruptedToolWithoutCommittedResult(t *testing.T) {
 	events <- lcx.Event{SessionID: "s", Type: "tool.start", Data: json.RawMessage(`{"toolCallId":"x","args":{}}`)}
 	events <- lcx.Event{SessionID: "s", Type: "tool.end", Data: json.RawMessage(`{"toolCallId":"x","ok":false,"stopped":true,"error":"PRIVATE storage failure"}`)}
 	close(events)
-	if err := p.stream(t.Context(), events, &binding{}, &config.Config{}); err != nil {
+	if err := p.stream(t.Context(), events, &binding{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := projectedSequence(updates); !slices.Equal(got, []string{"tool_call:x:in_progress", "tool_call_update:x:failed"}) || updates[1]["rawOutput"] != "" {

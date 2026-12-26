@@ -222,13 +222,16 @@ func executionContext(ctx context.Context, opts AgentOptions) (context.Context, 
 }
 
 type AgentResult struct {
-	SessionID   string         `json:"sessionId"`
-	Status      string         `json:"status"`
-	ExitKind    string         `json:"-"` // in-process terminal cause, never a later run's session row
-	Final       string         `json:"final,omitempty"`
-	Usage       protocol.Usage `json:"usage"`
-	WaitingGate bool           `json:"waitingGate,omitempty"`
-	Workflow    any            `json:"workflow,omitempty"`
+	SessionID string         `json:"sessionId"`
+	Status    string         `json:"status"`
+	ExitKind  string         `json:"-"` // in-process terminal cause, never a later run's session row
+	Final     string         `json:"final,omitempty"`
+	Usage     protocol.Usage `json:"usage"`
+	// InitialUsage is the committed Start snapshot for RunAgentObserved.
+	// Only the lock owner knows this turn's baseline across ACP bindings.
+	InitialUsage json.RawMessage `json:"-"`
+	WaitingGate  bool            `json:"waitingGate,omitempty"`
+	Workflow     any             `json:"workflow,omitempty"`
 	// Spend is what the run used against its budget: tool calls, model requests, and tokens and cost
 	// split into known, estimated and unknown (ADR-0019 §6).
 	Spend agent.Spend `json:"spend"`
@@ -330,7 +333,9 @@ func (run *preparedRun) executeObserved(ctx context.Context, after int64, observ
 			err = readErr
 		}
 	}()
-	return run.execute(ctx)
+	result, err := run.execute(ctx)
+	result.InitialUsage = run.info.Usage
+	return result, err
 }
 
 // preparedRun is a Start whose pre-run writes are done: the loop only has to execute.

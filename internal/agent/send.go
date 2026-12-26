@@ -76,6 +76,7 @@ type attempt struct {
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
 	unscaledInput int
+	gateSlack     int
 	// Base is what Window followed; set when the run keeps window starts or Window left groups out.
 	Base windowBase
 	// Prefix is the digest of the answered request when its echo is bound to it; StaleEcho the rows whose
@@ -512,6 +513,18 @@ func projectCandidate(
 	if !m.acceptsImages() {
 		transcript = withoutToolImages(transcript)
 	}
+	proj, dec, err := projectEpoch(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
+	if m.acceptsImages() && errors.Is(err, window.ErrOverflow) {
+		// A 413 retry or a smaller allocation can still carry the complete
+		// tool exchange without the optional pixels. Never drop user images.
+		if slices.ContainsFunc(transcript, func(e window.Entry) bool { return e.Msg.Role == "tool" && len(e.Msg.Images) > 0 }) {
+			return projectEpoch(r, cand, m, opts, canonical, withoutToolImages(transcript), repair, minRequiredSeq)
+		}
+	}
+	return proj, dec, err
+}
+
+func projectEpoch(r *run, cand Candidate, m Model, opts Options, canonical canonicalStepInput, transcript []window.Entry, repair repairContext, minRequiredSeq int64) (candidateProjection, Decision, error) {
 	proj, prefixDec, err := projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if canonical.epochSeq == 0 || err == nil && canonical.keepsEpoch(proj.Window) || err != nil && !errors.Is(err, window.ErrOverflow) {
 		return proj, prefixDec, err
@@ -620,6 +633,11 @@ func projectRows(
 	compactFixed := window.Fixed(window.Input{System: compactSystem, State: compactState, ToolTokens: compactToolTokens})
 
 	poolBeforeSlack := cand.Context - outBudget - guard
+	if r != nil {
+		// Convert the entire input pool to local units before reserving gate
+		// slack. Otherwise the reserve itself can evict the repair floor.
+		poolBeforeSlack = r.calibration[cand.Ref].Limit(poolBeforeSlack)
+	}
 
 	txGroups, err := window.Groups(transcript)
 	if err != nil {
@@ -659,16 +677,10 @@ func projectRows(
 	effSlackCompact := EffectiveGateSlack(poolBeforeSlack, compactFixed, baseSlackCompact, requiredRepairTokens, repair)
 
 	// Step 5: Final Margin and UsableInput for both modes (incorporating per-candidate CapacityRetry cap).
-	marginFull := guard + effSlackFull
-	marginCompact := guard + effSlackCompact
+	baseMargin := cand.Context - outBudget - poolBeforeSlack
+	marginFull := baseMargin + effSlackFull
+	marginCompact := baseMargin + effSlackCompact
 	if r != nil {
-		// Calibrate the *whole* prompt before subtracting the fixed prefix.
-		// Keep Context and all measured segment sizes in their original units;
-		// the effective margin in the decision ledger accounts for the discount.
-		cal := r.calibration[cand.Ref]
-		pool := cand.Context - outBudget
-		marginFull = pool - cal.Limit(pool-marginFull)
-		marginCompact = pool - cal.Limit(pool-marginCompact)
 		if limit, ok := r.transcriptCap[cand.Ref]; ok {
 			marginFull = max(marginFull, cand.Context-outBudget-fullFixed-limit)
 			marginCompact = max(marginCompact, cand.Context-outBudget-compactFixed-limit)
@@ -1052,6 +1064,11 @@ func (l *Loop) send(
 		}
 		if !recovering {
 			class := protocol.ClassCapacity
+			// A route-specific discount says nothing about the usable inputs
+			// of its peers. Preserve larger-only routing for a provider refusal.
+			if cal := r.calibration[cand.Ref]; !retried[cand.Ref] && cal.Estimated > 0 && cal.Observed > cal.Estimated {
+				class = calibratedOverflow
+			}
 			// With image history a text model must produce an image-free window.
 			// Its failure to do so cannot rule out a smaller vision candidate
 			// with more usable input room (for example, a lower output reserve).
@@ -1535,6 +1552,7 @@ candidateLoop:
 			completed := map[string]any{
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
+				"sessionRequests": usage.Requests, "spend": *r.spend,
 			}
 			if discard {
 				stream.reset()
@@ -1577,7 +1595,7 @@ candidateLoop:
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
-				unscaledInput: cand.Context - proj.Budget.Output - proj.GuardTokens - proj.EffectiveGateSlack,
+				unscaledInput: cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
 		stream.reset()

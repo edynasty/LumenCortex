@@ -42,6 +42,9 @@ func PlanCompaction(ctx context.Context, store Store, id string, state taskstate
 	floor := unreadSeq(r.transcript)
 	if repair.Active {
 		floor = minPositiveSeq(floor, repair.MinRequiredSeq)
+		// The transient repair floor may advance after a successful fix. A
+		// restart must still be able to reconstruct the original causal chain.
+		floor = minPositiveSeq(floor, repair.OriginalMinRequiredSeq)
 	}
 	if r.pendingImage > 0 {
 		floor = minPositiveSeq(floor, r.pendingImage-1)

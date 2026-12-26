@@ -114,6 +114,45 @@ func TestMCPImageRedactionDoesNotDropOrdinaryResources(t *testing.T) {
 	}
 }
 
+func TestMCPResourceSniffAndUnredactedBinding(t *testing.T) {
+	data := screenshotPNG(2, 3)
+	result := CallToolResult{Content: []ToolContent{
+		{Type: "image", MimeType: "image/png", Data: "abc"},
+		{Type: "resource", Resource: map[string]any{"uri": "file:///unknown", "blob": data}},
+		{Type: "resource", Resource: map[string]any{"uri": "file:///plain", "blob": "QUJDREVGR0hJSktM"}},
+	}, StructuredContent: map[string]any{"id": "abc"}}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Session: &SessionBinding{SessionIDField: "id"}}
+	var out CallToolResult
+	if err := cfg.decodeResult(raw, 0, &out); err != nil {
+		t.Fatal(err)
+	}
+	imgs := out.ExtractImages()
+	clean, _ := json.Marshal(out)
+	if len(imgs) != 1 || imgs[0].Data != data || imgs[0].MIMEType != "image/png" || bytes.Contains(clean, []byte(data)) || out.Content[2].Resource["blob"] != "QUJDREVGR0hJSktM" {
+		t.Fatal("failed to distinguish image from opaque resource")
+	}
+	var srv server
+	srv.recordBoundStartLocked(cfg.Session, out, nil)
+	if out.StructuredContent["id"] != "abc" || len(srv.boundSessions) != 1 || srv.boundSessions[0] != "abc" {
+		t.Fatal("invalid image changed binding ID")
+	}
+}
+
+func TestMCPExtraFrameBudgetOnlyForIdentifiedMedia(t *testing.T) {
+	data := largeScreenshot()
+	for _, result := range []string{`{"_meta":{"trace":"` + data + `"}}`, `{"content":[{"type":"image","data":"` + screenshotPNG(2, 2) + `","mimeType":"image/png"}],"ignored":"` + data + `"}`} {
+		msg := envelope{Result: json.RawMessage(result)}
+		var tool CallToolResult
+		if msg.withinLimit(len(result)+32) && !errors.Is((Config{}).decodeResult(msg.Result, msg.extra, &tool), ErrMessageTooLarge) {
+			t.Fatal("ignored metadata borrowed the image allowance")
+		}
+	}
+}
+
 func TestMCPImageRPCErrorRedaction(t *testing.T) {
 	data := screenshotPNG(8, 8)
 	cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {

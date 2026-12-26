@@ -141,7 +141,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		})
 		defer close(feed.stopped)
 		p.seq, p.feed = after, feed
-		return p.stream(readCtx, events, b, cfg)
+		return p.stream(readCtx, events, b)
 	})
 	response.Usage = b.meter.finish(result, priorCost)
 	switch {

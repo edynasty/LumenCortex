@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -78,6 +81,75 @@ func TestObservedPromptCutsOnceBeforeNextDispatch(t *testing.T) {
 		}
 	}
 	assertAllStepsVerify(t, raw)
+}
+
+type measuredStore struct{ *memoryStore }
+
+func (s measuredStore) LatestPromptSample(_ context.Context, _ string, route string) (window.Calibration, error) {
+	if route == "expensive" {
+		return window.Calibration{Estimated: 100, Observed: 160}, nil
+	}
+	return window.Calibration{}, nil
+}
+
+func TestLocalCalibrationDoesNotRuleOutEqualContextFallback(t *testing.T) {
+	const id = "same-window"
+	store := measuredStore{newState(id)}
+	// Above the discounted route's room, below the peer's 3368-token room.
+	store.messages[0].Content = strings.Repeat("ab ", 2800)
+	const other config.ModelRef = "test/fallback"
+	a, b := &scriptedProvider{}, &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("fits")}}
+	primary, backup := testModel(testRef, a), testModel(other, b)
+	primary.Context, primary.Output, primary.RouteDigest = 8000, 1000, "expensive"
+	backup.Context, backup.Output, backup.RouteDigest = 8000, 1000, "alternative"
+	l := Loop{Models: map[config.ModelRef]Model{testRef: primary, other: backup}, Store: store, Tools: &tierTools{}}
+	result, err := l.Run(t.Context(), id, Options{Session: testRef, Failover: []config.ModelRef{other}, Interactive: true})
+	if err != nil || result.Final != "fits" || len(a.seen) != 0 || len(b.seen) != 1 || b.seen[0].Messages[len(b.seen[0].Messages)-1].Content != store.messages[0].Content {
+		t.Fatalf("local routing: %s %v (%d/%d requests)", result.Status, err, len(a.seen), len(b.seen))
+	}
+	raw, _ := json.Marshal(store.steps[1])
+	assertAllStepsVerify(t, []json.RawMessage{raw})
+}
+
+func TestCalibratedGateLeavesRoomForRequiredGroup(t *testing.T) {
+	cand, m := holdModel(testRef, 8000)
+	sample := window.Calibration{Estimated: 100, Observed: 135}
+	r := &run{}
+	r.calibration = map[config.ModelRef]window.Calibration{testRef: sample}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: strings.Repeat("ab ", 4540)}}
+	rows := []window.Entry{{Seq: 5, Msg: protocol.Message{Role: "user", Content: strings.Repeat("xy ", 55)}}}
+	for _, repair := range []repairContext{noRepair, {Active: true, MinRequiredSeq: 5}} {
+		p, _, err := projectCandidate(r, cand, m, Options{}, canonical, rows, repair, 5)
+		if err != nil || p.Window.FirstSeq != 5 || p.Window.Tokens+p.EffectiveGateSlack > sample.Limit(8000-1000-512) {
+			t.Fatalf("gate reserved from nominal instead of calibrated pool: %v; %+v", err, p.Budget)
+		}
+	}
+}
+
+type compactRepairStore struct{ *memoryStore }
+
+func (compactRepairStore) ListAnsweredExecutions(context.Context, string, int64) ([]session.AnsweredExecutionSummary, error) {
+	return []session.AnsweredExecutionSummary{{AnsweredSeq: 5, ExecutionID: "fix", ToolCallID: "fix", ToolName: "write_file", PreRef: "files:1:sha256:" + strings.Repeat("a", 64), PostRef: "files:1:sha256:" + strings.Repeat("b", 64) + ";cm=proven", Outcome: session.OutcomeComplete, Coverage: session.CoverageComplete}}, nil
+}
+
+func TestManualCutKeepsOriginalRepairAnchorAfterProvenFix(t *testing.T) {
+	s := compactRepairStore{newState("repair")}
+	s.messages = append(s.messages,
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("before", "write_file", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "before", Name: "write_file", Content: strings.Repeat("ab ", 3300)},
+		protocol.Message{Role: "assistant", Content: "proposal"},
+		protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "still broken"},
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("fix", "write_file", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "fix", Name: "write_file", Content: "ok"})
+	ctx := t.Context()
+	before, err := StreamRepairContextFromStore(ctx, s, "repair", 0)
+	if err != nil || before.Stage != RepairStageProvenProgress || before.OriginalMinRequiredSeq != 1 || before.MinRequiredSeq != 4 {
+		t.Fatalf("repair fixture: %+v %v", before, err)
+	}
+	cut, err := PlanCompaction(ctx, s, "repair", taskstate.State{}, "repair", window.Budget{Context: 8000, Output: 1000}, window.Calibration{}, 500, 4)
+	if err != nil || cut.FirstSeq != 1 {
+		t.Fatalf("cut broke original gate anchor: %+v %v", cut, err)
+	}
 }
 
 func TestLiveImageMemoryBoundDoesNotDiscardUserInput(t *testing.T) {

@@ -2268,7 +2268,10 @@ func (r release) closeContext(ctx context.Context) error {
 // Record under the same lock as detach. A reply that could not be joined by
 // detach (or never supplied an ID) must not be mistaken for a clean release.
 func (s *server) recordBoundStartLocked(binding *SessionBinding, result CallToolResult, callErr error) {
-	id := sessionIDFromResult(result, binding.SessionIDField)
+	id := result.boundID
+	if id == "" {
+		id = sessionIDFromResult(result, binding.SessionIDField)
+	}
 	if callErr != nil || (!result.IsError && id == "") {
 		s.boundUnknown = true
 	}

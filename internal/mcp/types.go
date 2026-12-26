@@ -188,6 +188,7 @@ type CallToolResult struct {
 	StructuredContent map[string]any   `json:"structuredContent,omitempty"`
 	IsError           bool             `json:"isError,omitempty"`
 	images            []protocol.Image // detached from the serializable result at the transport boundary
+	boundID           string           // original server ID for teardown, never a redacted display value
 }
 
 type Status struct {
@@ -233,10 +234,12 @@ type envelope struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
+	extra   int             // bytes that must be accounted for by identified media, not ignored JSON
 }
 
 type response struct {
 	result json.RawMessage
+	extra  int
 	err    error
 }
 

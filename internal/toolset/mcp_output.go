@@ -90,7 +90,8 @@ func (s *Set) mcpResult(ctx context.Context, binding mcp.AgentTool, result mcp.C
 		out.Content = content
 		return out
 	}
-	out.Content = s.mcpPreview(ctx, raw, tokens, result.IsError, notice)
+	preview := s.mcpPreview(ctx, raw, tokens, result.IsError, notice)
+	out.Content = splitReceipt(ctx, string(raw), preview)
 	return out
 }
 

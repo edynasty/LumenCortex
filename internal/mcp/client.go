@@ -262,7 +262,7 @@ func (c *Client) request(ctx context.Context, method string, params map[string]a
 		if res.err != nil {
 			return res.err
 		}
-		return c.cfg.decodeResult(res.result, result)
+		return c.cfg.decodeResult(res.result, res.extra, result)
 	case <-ctx.Done():
 		if c.removePending(id) {
 			_ = c.Notify("notifications/cancelled", map[string]any{
@@ -500,7 +500,7 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 		} else if msg.Error != nil {
 			ch <- response{err: msg.Error}
 		} else {
-			ch <- response{result: msg.Result}
+			ch <- response{result: msg.Result, extra: msg.extra}
 		}
 	}
 }

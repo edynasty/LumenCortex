@@ -9,6 +9,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 func TestPromptUsageTerminations(t *testing.T) {
@@ -132,6 +133,29 @@ func TestPromptUsageResumeAndLocalCommand(t *testing.T) {
 	p.read("available_commands_update")
 	turn("/source", nil)
 	turn("second", map[string]int64{"inputTokens": 12, "outputTokens": 3, "totalTokens": 15})
+}
+
+func TestUsageStartsAtAdmissionNotBinding(t *testing.T) {
+	meter := usageMeter{baseline: protocol.Usage{Requests: 1, PromptTokens: 30}}
+	result := lcx.AgentResult{InitialUsage: json.RawMessage(`{"requests":2,"promptTokens":130,"completionTokens":25}`), Usage: protocol.Usage{Requests: 3, PromptTokens: 150, CompletionTokens: 26}}
+	result.Spend.ModelRequests = 1
+	result.Spend.KnownCostUSD = .1
+	got := meter.finish(result, sessionCost{priced: true, usd: 1})
+	if got == nil || got.InputTokens != 20 || got.OutputTokens != 1 || got.TotalTokens != 21 || !meter.cost.incomplete {
+		t.Fatalf("foreign prompt charged to this turn: %+v, %+v", got, meter.cost)
+	}
+}
+
+func TestUsageUpdateNeverCountsOnlySuccessfulRetries(t *testing.T) {
+	var updates []map[string]any
+	p := transcriptProjection(nil, &updates)
+	b := &binding{selection: selection{catalog: []catalogModel{{ref: "a", context: 128}}}}
+	events := make(chan lcx.Event, 1)
+	events <- lcx.Event{SessionID: "s", Type: "llm.complete", Data: json.RawMessage(`{"modelRef":"a","usage":{"promptTokens":37},"sessionRequests":2,"spend":{"modelRequests":2,"knownCostUsd":0.01,"uncertainUsageRequests":1}}`)}
+	close(events)
+	if err := p.stream(t.Context(), events, b); err != nil || len(updates) != 1 || updates[0]["used"] != int64(37) || updates[0]["cost"] != nil {
+		t.Fatalf("reported partial price: %v %v", updates, err)
+	}
 }
 
 func TestPromptUsageBounds(t *testing.T) {

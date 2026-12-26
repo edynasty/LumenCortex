@@ -332,7 +332,7 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 	if reply.Error != nil {
 		return nil, reply.Error
 	}
-	return resp.Header, c.cfg.decodeResult(reply.Result, result)
+	return resp.Header, c.cfg.decodeResult(reply.Result, reply.extra, result)
 }
 
 func (c *HTTPClient) send(ctx context.Context, method string, body io.Reader) (*http.Response, error) {

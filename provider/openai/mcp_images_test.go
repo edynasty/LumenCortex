@@ -8,6 +8,17 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+func TestEmptyToolContentIsExplicit(t *testing.T) {
+	wire := mustRequest(t, protocol.ProviderRequest{Messages: []protocol.Message{
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "x", Name: "mcp__s__read"}}},
+		{Role: "tool", ToolCallID: "x", Name: "mcp__s__read"},
+	}}, false, "", "")
+	raw, err := json.Marshal(wire.Messages[1])
+	if err != nil || !strings.Contains(string(raw), `"content":""`) {
+		t.Fatalf("missing required tool content: %s %v", raw, err)
+	}
+}
+
 func TestMCPImagesFollowCompleteToolGroup(t *testing.T) {
 	const tool = "mcp__browser__capture"
 	png := protocol.Image{MIMEType: "image/png", Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}

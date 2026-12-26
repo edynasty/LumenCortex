@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"math"
 
-	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/protocol"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -91,36 +91,29 @@ func (m *usageMeter) resume(raw json.RawMessage, previous *binding) {
 	}
 }
 
-func (c *sessionCost) record(cfg *config.Config, ref config.ModelRef, usage protocol.Usage) {
-	if c.incomplete {
-		return
+// A request can be billed without a completion event. Use the loop's full
+// spend at this point, including ambiguous dispatches, rather than adding
+// event prices from a bounded stream. Never expose a partial sum as a total.
+func (prior sessionCost) settled(spend agent.Spend, consistent bool) sessionCost {
+	if !consistent || spend.ModelRequests == 0 || spend.UnknownCostRequests != 0 || spend.UncertainUsageRequests != 0 || spend.EstimatedCostUSD != 0 {
+		return sessionCost{incomplete: true}
 	}
-	model, err := cfg.Resolve(ref)
-	if err != nil || model.Cost == nil {
-		c.incomplete = true
-		return
-	}
-	// PriceUsage applies cache tariffs to the disjoint buckets. Its provisional
-	// estimates (including fallback window sizes) aren't known catalog costs.
-	amount, exact := model.Cost.PriceUsage(usage, 0, 0)
-	c.usd += amount
-	c.priced, c.incomplete = exact, !exact
+	prior.usd += spend.KnownCostUSD
+	prior.priced = true
+	return prior
 }
 
 func (m *usageMeter) finish(result lcx.AgentResult, prior sessionCost) *promptUsage {
-	u := turnUsage(m.baseline, result.Usage)
-	if u == nil {
-		return nil
+	var start protocol.Usage
+	if len(result.InitialUsage) > 0 {
+		_ = json.Unmarshal(result.InitialUsage, &start)
 	}
-	m.baseline = result.Usage
-	// The bounded event stream can lose completions. Replace this run's live
-	// subtotal with its authoritative spend, never add the same requests twice.
-	s := result.Spend
-	prior.usd += s.KnownCostUSD
-	prior.priced = s.ModelRequests > 0
-	prior.incomplete = m.cost.incomplete || !prior.priced || s.UnknownCostRequests > 0 || s.EstimatedCostUSD != 0
-	m.cost = prior
-	return u
+	if u := turnUsage(start, result.Usage); u != nil {
+		m.cost = prior.settled(result.Spend, start.Requests == m.baseline.Requests)
+		m.baseline = result.Usage
+		return u
+	}
+	return nil
 }
 
 func (b *binding) usageUpdate(size int, used int64) map[string]any {

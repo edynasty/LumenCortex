@@ -691,7 +691,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				toolResult       protocol.ToolResult
 				images           []protocol.Image
 				observedOverride *protocol.ToolResult
-				receiptPreview   string
+				receiptPreview   *string
 				x                *execution
 				post             *session.ExecutionResult
 				edges            []session.DerivedEdge
@@ -846,7 +846,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						}
 						if len(toolResult.Images) != 0 {
 							var cost int
-							images, cost = takeMCPImages(call, &toolResult, toolErr, imageSlots, share)
+							images, cost = takeMCPImages(call, &toolResult, toolErr, imageSlots, share, receiptPreview)
 							imageSlots -= len(images)
 							share -= cost     // optional hook advice may use only the space left over
 							remaining -= cost // later calls are charged for the text separately
@@ -929,8 +929,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			postHook := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterToolCall, HookRequest{
 				Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
 			})
-			if receiptPreview != "" {
-				toolResult.Content = receiptPreview // observed still holds the native receipt
+			if receiptPreview != nil {
+				toolResult.Content = *receiptPreview // observed still holds the native receipt
 			}
 			if feedback := postHook.FeedbackText(); feedback != "" {
 				// Optional advice may not displace a visible read or a receipt.
@@ -1130,7 +1130,7 @@ func (l *Loop) putTaskState(ctx context.Context, sessionID string, r *run, chang
 
 // takeMCPImages detaches pixels before hooks, lineage or execution settlement see
 // the result. Enforce the grant and budget even for custom Tools implementations.
-func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr error, slots, share int) ([]protocol.Image, int) {
+func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr error, slots, share int, preview *string) ([]protocol.Image, int) {
 	images := result.Images
 	result.Images = nil
 	if toolErr != nil || !result.OK || result.Denied || result.Interrupted || len(images) > slots ||
@@ -1138,7 +1138,11 @@ func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr 
 		return nil, 0
 	}
 	cost := window.Estimate(protocol.MCPImageMessage(call.ID, images))
-	if cost+window.Estimate(result.Content) > share {
+	text := result.Content
+	if preview != nil {
+		text = *preview
+	}
+	if cost+window.Estimate(text) > share {
 		return nil, 0
 	}
 	return images, cost

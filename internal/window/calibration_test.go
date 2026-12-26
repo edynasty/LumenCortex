@@ -3,6 +3,11 @@ package window
 import "testing"
 
 func TestPromptCalibrationDiscountsOnlyMeasuredUnderestimates(t *testing.T) {
+	for _, c := range []Calibration{{Estimated: 5000, Observed: 7000}, {Estimated: 5e18, Observed: 7e18}} {
+		if c.Limit(10752) != 7679 || c.Project(7680) != 10752 {
+			t.Errorf("%+v let an exact ceiling through", c)
+		}
+	}
 	for _, tc := range []struct {
 		sample            Calibration
 		limit, projection int

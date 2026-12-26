@@ -231,7 +231,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	var toolImages []contentPart
 	for i, message := range req.Messages {
 		wire := wireMessage[any]{Role: message.Role, Name: message.Name, ToolCallID: message.ToolCallID}
-		if message.Content != "" || message.Role == "tool" && len(message.Images) != 0 {
+		if message.Content != "" || message.Role == "tool" {
 			wire.Content = message.Content
 		}
 		if len(message.Images) != 0 {

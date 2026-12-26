@@ -14,7 +14,7 @@ type resultBudgetKey struct{}
 type callBudget struct {
 	owner   string
 	tokens  int
-	preview *string
+	preview **string // nil preview versus an explicitly empty display
 }
 
 // WithResultBudget gives a top-level tool its share of a new assistant group's
@@ -27,7 +27,7 @@ func WithResultBudget(ctx context.Context, tokens int) context.Context {
 // WithTranscriptBudget separates the display copy of a receipt from its native
 // result. Only the owning synchronous Execute call may populate preview. When
 // nil, the caller is the consumer of the view and gets it directly instead.
-func WithTranscriptBudget(ctx context.Context, tokens int, preview *string) context.Context {
+func WithTranscriptBudget(ctx context.Context, tokens int, preview **string) context.Context {
 	return context.WithValue(ctx, resultBudgetKey{}, callBudget{protocol.ToolCallID(ctx), max(0, tokens), preview})
 }
 

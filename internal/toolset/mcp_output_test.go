@@ -56,6 +56,22 @@ func TestMCPImageShareIncludesSourceAndOmitsUnsupportedAttachments(t *testing.T)
 	}
 }
 
+func TestMCPTruncationKeepsNativeWorkflowFacts(t *testing.T) {
+	s := &Set{}
+	for _, budget := range []int{0, 5000} {
+		var preview *string
+		ctx := WithTranscriptBudget(t.Context(), budget, &preview)
+		result := s.mcpResult(ctx, mcp.AgentTool{}, mcp.CallToolResult{StructuredContent: map[string]any{"passed": true}, Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("a", 40000)}}})
+		var native mcp.CallToolResult
+		if json.Unmarshal([]byte(result.Content), &native) != nil || native.StructuredContent["passed"] != true || len(native.Content) != 1 || len(native.Content[0].Text) != 40000 {
+			t.Fatal("workflow saw the display receipt")
+		}
+		if preview == nil || budget == 0 && *preview != "" || budget > 0 && (!strings.Contains(*preview, `"truncated":true`) || window.Estimate(*preview) > budget) {
+			t.Fatalf("missing or unbounded preview for %d", budget)
+		}
+	}
+}
+
 func TestMCPPreviewRespectsTinySharesAndKeepsTextWhenUncut(t *testing.T) {
 	s := &Set{}
 	ctx := t.Context()

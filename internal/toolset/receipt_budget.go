@@ -65,7 +65,7 @@ func receiptSuffix(s string, n int) string {
 // replace the original receipt observed by a post hook.
 func splitReceipt(ctx context.Context, original, preview string) string {
 	if b, ok := ctx.Value(resultBudgetKey{}).(callBudget); ok && b.preview != nil && b.owner == protocol.ToolCallID(ctx) {
-		*b.preview = preview
+		*b.preview = &preview
 		return original
 	}
 	return preview

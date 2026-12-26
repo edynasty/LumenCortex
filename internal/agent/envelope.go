@@ -565,5 +565,18 @@ func (l *Loop) complete(ctx context.Context, sessionID string, stream attemptStr
 			active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought})
 		}
 	}
-	return m.Client.Complete(ctx, req)
+	response, err = m.Client.Complete(ctx, req)
+	if err != nil && hasImages(req.Messages) {
+		// Gateway diagnostics may echo the rejected wire body, including
+		// inline pixels. Keep the adapter's classification and accounting,
+		// not its free-form message or error chain, on any failure path.
+		var pe *protocol.ProviderError
+		safe := protocol.ProviderError{Class: Classify(ctx, err)}
+		if errors.As(err, &pe) {
+			safe = *pe
+		}
+		safe.Err = errors.New("provider request with images failed; response detail withheld")
+		err = &safe
+	}
+	return response, err
 }

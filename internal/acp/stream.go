@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/protocol"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -17,7 +18,8 @@ type toolEvent struct {
 	OK    *bool          `json:"ok"`
 }
 
-func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *binding, cfg *config.Config) error {
+func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *binding) error {
+	prior := b.meter.cost
 	var request struct {
 		Model  config.ModelRef `json:"modelRef"`
 		Tokens int64           `json:"windowTokens"`
@@ -72,8 +74,10 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 			}
 		case "llm.complete":
 			var complete struct {
-				Model config.ModelRef `json:"modelRef"`
-				Usage protocol.Usage  `json:"usage"`
+				Model           config.ModelRef `json:"modelRef"`
+				Usage           protocol.Usage  `json:"usage"`
+				Spend           agent.Spend     `json:"spend"`
+				SessionRequests int64           `json:"sessionRequests"`
 			}
 			if json.Unmarshal(event.Data, &complete) != nil || complete.Model == "" {
 				continue
@@ -83,7 +87,8 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 				used = request.Tokens
 			}
 			request.Tokens = 0
-			b.meter.cost.record(cfg, complete.Model, complete.Usage)
+			consistent := complete.SessionRequests == b.meter.baseline.Requests+int64(complete.Spend.ModelRequests)
+			b.meter.cost = prior.settled(complete.Spend, consistent)
 			if capacity := b.selection.contextSize(complete.Model); capacity > 0 && used > 0 {
 				p.emit(b.usageUpdate(capacity, used))
 			}
