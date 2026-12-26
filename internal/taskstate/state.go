@@ -51,8 +51,11 @@ type State struct {
 	Workflow *workflow.Snapshot `json:"workflow,omitempty"`
 	Progress Progress           `json:"progress"`
 	// WindowStartSeq is the lowest transcript seq a request may use. Only migration 0003,
-	// manual compaction and a context reset move it, and never backwards.
+	// compaction and a context reset move it, and never backwards.
 	WindowStartSeq int64 `json:"windowStartSeq"`
+	// Private maintenance state is stored by Encode, never by host JSON or RenderBlock.
+	Handoff        *Handoff `json:"-"`
+	ShakeBeforeSeq int64    `json:"-"`
 	// Tasks are the execution tasks the thread proposed or started (tasks.go).
 	Tasks []Task `json:"tasks,omitempty"`
 	// TaskResults is the task_result delivery cursor: the delivered mark of each execution child.
@@ -77,14 +80,30 @@ type State struct {
 	Verification *VerificationRecord `json:"verification,omitempty"`
 }
 
+// Handoff is derived from visible messages in the inclusive source range.
+// It is neither a user brief nor verified evidence.
+type Handoff struct {
+	FirstSeq int64  `json:"firstSeq"`
+	LastSeq  int64  `json:"lastSeq"`
+	Text     string `json:"text"`
+}
+
+type storedState struct {
+	State
+	Handoff        *Handoff `json:"handoff,omitempty"`
+	ShakeBeforeSeq int64    `json:"shakeBeforeSeq,omitempty"`
+}
+
 // Decode reads one stored version. Empty raw is the empty state of a session without a version.
 func Decode(version int64, raw []byte) (State, error) {
-	var s State
+	var stored storedState
 	if len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, &s); err != nil {
+		if err := json.Unmarshal(raw, &stored); err != nil {
 			return State{}, fmt.Errorf("decode task state v%d: %w", version, err)
 		}
 	}
+	s := stored.State
+	s.Handoff, s.ShakeBeforeSeq = stored.Handoff, stored.ShakeBeforeSeq
 	s.Version = version
 	if s.Resolution.State == "" {
 		s.Resolution.State = ResolutionOpen
@@ -94,7 +113,7 @@ func Decode(version int64, raw []byte) (State, error) {
 
 // Encode is the stored JSON of s.
 func (s State) Encode() (json.RawMessage, error) {
-	return json.Marshal(s)
+	return json.Marshal(storedState{State: s, Handoff: s.Handoff, ShakeBeforeSeq: s.ShakeBeforeSeq})
 }
 
 // Clone returns a deep copy of s.

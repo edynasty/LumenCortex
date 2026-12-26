@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -28,13 +30,16 @@ var ErrStateBindingMismatch = session.ErrStateBindingMismatch
 // (ADR-0016). Open wrote nothing; the file is neither read as history nor deleted.
 var ErrRepositoryCarriedState = errors.New("the workspace database is tracked by Git and is not trusted as state")
 
+// ErrStorageConfig means the state location could not be determined. Open did not write anything.
+var ErrStorageConfig = errors.New("cannot determine workspace storage from configuration")
+
 // StateMode says where an Engine's runtime state lives.
 type StateMode string
 
 const (
 	// StateExternal: <state root>/lumencortex/workspaces/<key>, outside the workspace, decided by Core.
 	StateExternal StateMode = "external"
-	// StateLegacy: <workspace>/.lumencortex, an earlier build's database opened in place.
+	// StateLegacy: <workspace>/.lumencortex, explicitly selected or discovered in place.
 	StateLegacy StateMode = "legacy"
 )
 
@@ -169,6 +174,8 @@ type stateLocation struct {
 	external string
 	// legacy is <workspace>/.lumencortex.
 	legacy string
+	// Only an explicit workspace selection may bootstrap project-local state.
+	createWorkspace bool
 }
 
 // databaseExists reports whether dir holds lumencortex.db. Any failure other than absence is an
@@ -185,19 +192,12 @@ func databaseExists(dir string) (bool, error) {
 	}
 }
 
-// locateState returns the canonical workspace and decides which directory holds its state:
-//
-//   - Options.RepoDir, when set, uses the directory the caller named (tests and self-checks);
-//   - otherwise <canonical workspace>/.lumencortex when it holds lumencortex.db (legacy, opened in
-//     place);
-//   - otherwise the external directory, created by Open.
-//
-// Every spelling of one directory resolves to the same canonical workspace and the same state key.
-// The Engine keeps that canonical path as its one resource root, so an alias retargeted after Open
-// cannot move its reads, configuration or Git worktrees to another directory.
-//
-// A legacy or RepoDir database that Git tracks is refused. It writes nothing.
+// locateState is read-only, including on first open. RepoDir takes precedence over configuration.
+// With no explicit location, keep ADR-0016 discovery: existing external, existing legacy, new external.
 func locateState(ctx context.Context, opts Options) (string, stateLocation, error) {
+	if err := ctx.Err(); err != nil {
+		return "", stateLocation{}, err
+	}
 	workspace := opts.Workspace
 	if workspace == "" {
 		var err error
@@ -205,11 +205,7 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 			return "", stateLocation{}, err
 		}
 	}
-	workspace, err := filepath.Abs(workspace)
-	if err != nil {
-		return "", stateLocation{}, err
-	}
-	canonical, err := canonicalPath(workspace)
+	canonical, err := CanonicalWorkspacePath(workspace)
 	if err != nil {
 		return "", stateLocation{}, fmt.Errorf("workspace %s: %w", workspace, err)
 	}
@@ -236,21 +232,43 @@ func locateState(ctx context.Context, opts Options) (string, stateLocation, erro
 		return canonical, loc, loc.refuseCarried(ctx)
 	}
 
-	externalExists, err := databaseExists(external)
+	storage, err := config.ReadStorage(canonical)
 	if err != nil {
-		return "", stateLocation{}, err
+		return "", stateLocation{}, fmt.Errorf("%w: %w", ErrStorageConfig, err)
+	}
+	if storage.Mode == "workspace" {
+		loc.Mode, loc.Path = StateLegacy, loc.legacy
+		loc.createWorkspace = true
+		return canonical, loc, loc.refuseCarried(ctx)
+	}
+	if storage.Dir != "" {
+		root := editing.CanonicalPath(storage.Dir)
+		parent := filepath.Join(root, "workspaces")
+		loc.Path = filepath.Join(parent, workspaceKey(canonical))
+		for _, dir := range []string{parent, loc.Path} {
+			if err := checkStateEntry(dir, true); err != nil {
+				return "", stateLocation{}, err
+			}
+		}
 	}
 	legacyExists, err := databaseExists(loc.legacy)
 	if err != nil {
 		return "", stateLocation{}, err
 	}
-	switch {
-	case externalExists:
-		if legacyExists {
-			loc.LegacyResidue = loc.legacy
+	if legacyExists {
+		if storage.Mode == "" {
+			exists, err := databaseExists(external)
+			if err != nil {
+				return "", stateLocation{}, err
+			}
+			if !exists {
+				loc.Mode, loc.Path = StateLegacy, loc.legacy
+				return canonical, loc, loc.refuseCarried(ctx)
+			}
 		}
-	case legacyExists:
-		loc.Mode, loc.Path = StateLegacy, loc.legacy
+		loc.LegacyResidue = loc.legacy
+	}
+	if storage.Dir != "" {
 		return canonical, loc, loc.refuseCarried(ctx)
 	}
 	return canonical, loc, nil
@@ -267,20 +285,141 @@ func (l stateLocation) protected() toolset.Protected {
 	return toolset.Protected{Trees: trees, Legacy: l.legacy}
 }
 
-// refuseCarried returns ErrRepositoryCarriedState when the chosen database is tracked by Git.
-func (l stateLocation) refuseCarried(ctx context.Context) error {
-	exists, err := databaseExists(l.Path)
-	if err != nil || !exists {
-		return err
+// Never follow repository-controlled links to state, including files SQLite or the lock manager
+// may open before it can verify the workspace binding.
+func checkStateEntry(path string, directory bool) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	tracked, err := trackedByGit(ctx, filepath.Join(l.Path, stateDBFile))
 	if err != nil {
 		return err
 	}
-	if tracked {
-		return fmt.Errorf("%w: %s", ErrRepositoryCarriedState, filepath.Join(l.Path, stateDBFile))
+	if directory && info.IsDir() || !directory && info.Mode().IsRegular() && !stateHardLink(path, info) {
+		return nil
+	}
+	return fmt.Errorf("refusing linked or invalid state path: %s", path)
+}
+
+func (l stateLocation) refuseCarried(ctx context.Context) error {
+	if l.Mode == StateLegacy {
+		if err := checkStateEntry(l.legacy, true); err != nil {
+			return err
+		}
+	}
+	exists, err := databaseExists(l.Path)
+	if err != nil {
+		return err
+	}
+	if exists || l.createWorkspace {
+		// Check the index even for a deleted working copy: writing it again would expose history
+		// on the next git add -u, regardless of .gitignore.
+		file := filepath.Join(l.Path, stateDBFile)
+		dir := l.Path
+		if l.Mode == StateLegacy {
+			dir = l.Workspace
+			// A nested repository has its own index. A clean parent says nothing about it.
+			if _, err := os.Lstat(filepath.Join(l.Path, ".git")); err == nil {
+				if err := refuseTracked(ctx, l.Path, file, l.createWorkspace); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if err := refuseTracked(ctx, dir, file, l.createWorkspace); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{stateDBFile, stateDBFile + "-wal", stateDBFile + "-shm", stateDBFile + "-journal", "db.lock", "bind.lock", "checkpoint.lock", "checkpoint.pending", "checkpoint.pending.tmp"} {
+		if err := checkStateEntry(filepath.Join(l.Path, name), false); err != nil {
+			return err
+		}
+	}
+	if l.Mode == StateLegacy {
+		for _, name := range []string{"backups", "runs", "outputs", "jobs", "logs", "mcp-catalog", "eval", "eval-workspaces"} {
+			if err := checkStateEntry(filepath.Join(l.Path, name), true); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// prepare creates the selected directory only on the write path. Existing databases, including
+// refused bindings and legacy stores, never cause a project file to be rewritten.
+func (l stateLocation) prepare() error {
+	if l.Mode == StateExternal {
+		return os.MkdirAll(l.Path, 0o700)
+	}
+	if !l.createWorkspace {
+		return nil
+	}
+	exists, err := databaseExists(l.Path)
+	if err != nil || exists {
+		return err
+	}
+	root, err := os.OpenRoot(l.Workspace)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(legacyDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := checkStateEntry(l.Path, true); err != nil {
+		return err
+	}
+	dir, err := root.OpenRoot(legacyDirName)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return ensureStateIgnored(dir)
+}
+
+// Append through the same regular, unlinked descriptor that was checked. Never truncate or
+// replace a project file. A final '*' must follow any earlier negations.
+func ensureStateIgnored(dir *os.Root) error {
+	const name = ".gitignore"
+	path := filepath.Join(dir.Name(), name)
+	if err := checkStateEntry(path, false); err != nil {
+		return err
+	}
+	f, err := dir.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_APPEND|stateOpenFlags, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	entry, err := dir.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, entry) || stateHardLink(path, info) {
+		return fmt.Errorf("refusing linked or changed %s", path)
+	}
+	// Git ignores oversized exclude files. Leave room for the separator and rule.
+	if info.Size() > (100<<20)-3 {
+		return fmt.Errorf("%s is too large for Git", path)
+	}
+	var tail [4]byte
+	n, err := f.ReadAt(tail[:min(info.Size(), 4)], max(info.Size()-4, 0))
+	if err != nil {
+		return err
+	}
+	last := bytes.TrimSuffix(bytes.TrimSuffix(tail[:n], []byte("\n")), []byte("\r"))
+	if bytes.Equal(last, []byte("*")) || bytes.HasSuffix(last, []byte("\n*")) {
+		return nil
+	}
+	rule := "*\n"
+	if n > 0 && tail[n-1] != '\n' {
+		rule = "\n*\n"
+	}
+	if _, err := f.WriteString(rule); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // sameDirectory reports whether a and b are one directory, by identity when both exist.
@@ -299,30 +438,33 @@ func sameDirectory(a, b string) bool {
 // gitProbeTimeout bounds the one git process that checks whether a database is tracked.
 const gitProbeTimeout = 10 * time.Second
 
-// trackedByGit reports whether the file is tracked by the Git repository that contains it. A file
-// outside any repository, or a machine without git, is untracked. A repository in which git fails
-// for any other reason is an error: the file is then neither adopted nor assumed safe.
-func trackedByGit(ctx context.Context, file string) (bool, error) {
-	dir := filepath.Dir(file)
+// Explicit workspace storage requires a working index probe in a Git checkout. Automatic
+// legacy discovery retains ADR-0016's behavior on machines without Git.
+func refuseTracked(ctx context.Context, dir, file string, requireGit bool) error {
 	if !insideRepository(dir) {
-		return false, nil
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitProbeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "--error-unmatch", "--", filepath.Base(file))
-	cmd.Env = gitProbeEnv()
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, exec.ErrNotFound):
-		return false, nil
-	case errors.As(err, &exit) && exit.ExitCode() == 1:
-		return false, nil // pathspec did not match: not tracked
-	default:
-		return false, fmt.Errorf("cannot tell whether %s is tracked by Git, so it is not opened: %w: %s", file, err, strings.TrimSpace(string(out)))
+	rel, err := filepath.Rel(dir, file)
+	if err != nil {
+		return err
 	}
+	// Sidecars can hold session data too. Use exact paths, including case variants on folding volumes.
+	key := ":(icase,literal)" + filepath.ToSlash(rel)
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "--", key, key+"-wal", key+"-shm", key+"-journal")
+	cmd.Env = gitProbeEnv()
+	out, err := cmd.Output()
+	if !requireGit && errors.Is(err, exec.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot tell whether %s is tracked by Git, so it is not opened: %w", file, err)
+	}
+	if len(out) != 0 {
+		return fmt.Errorf("%w: %s", ErrRepositoryCarriedState, file)
+	}
+	return nil
 }
 
 // insideRepository reports whether dir or an ancestor has a .git entry.
@@ -344,7 +486,8 @@ func gitProbeEnv() []string {
 	env := make([]string, 0, len(os.Environ())+1)
 	for _, kv := range os.Environ() {
 		switch name, _, _ := strings.Cut(kv, "="); name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES":
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES",
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
 		default:
 			env = append(env, kv)
 		}

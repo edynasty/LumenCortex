@@ -29,7 +29,7 @@ data: {"type":"response.output_text.done","output_index":1,"text":"<think>hidden
 event: response.completed
 data: {"type":"response.completed","response":{"id":"resp_1","status":"completed",
 data: "output":[` + responsesPrivateItem + `,{"type":"message","content":[{"type":"output_text","text":"<think>hidden</think>ok!"}]}],"usage":{"output_tokens":9,"output_tokens_details":{"reasoning_tokens":4},"total_tokens":21}}}`
-	var text, thought strings.Builder
+	var text, thought, display strings.Builder
 	c := wireResponsesClient(t, true)
 	out, err := c.readResponses(strings.NewReader(stream), protocol.ProviderRequest{OnDelta: func(d protocol.StreamDelta) {
 		if (d.Text == "") == (d.Thought == "") {
@@ -37,9 +37,15 @@ data: "output":[` + responsesPrivateItem + `,{"type":"message","content":[{"type
 		}
 		text.WriteString(d.Text)
 		thought.WriteString(d.Thought)
+		if !d.LiveOnly {
+			display.WriteString(d.Thought)
+		}
 	}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if display.String() != "private-" {
+		t.Fatal("only the summary delta may enter display history")
 	}
 	if text.String() != "ok!" || out.Message.Content != "ok!" || out.FinishReason != "stop" || thought.String() != "private-livehidden" ||
 		!slices.Contains(out.Meta.Diagnostics, protocol.DiagnosticEOFWithoutTrailingBlankLine) || out.Echo.IsZero() ||

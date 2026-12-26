@@ -44,6 +44,10 @@
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-md); line-height: var(--leading-read);
 }
 .msg-assistant { color: var(--fg-2); position: relative; }
+.msg-thought { color: var(--fg-3); font-size: var(--text-sm); line-height: var(--leading-read); }
+.msg-thought > summary { width: fit-content; cursor: pointer; }
+.msg-thought > summary:hover, .msg-thought > summary:focus-visible { color: var(--fg-2); }
+.msg-thought > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-system { color: var(--fg-3); font-size: var(--text-sm); }
 /* Copy affordance: quiet, present on hover and for keyboard focus. */
 .msg-actions { display: flex; min-height: 22px; margin-top: -6px; }

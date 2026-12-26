@@ -69,6 +69,8 @@ type attempt struct {
 	Elapsed    time.Duration
 	AnsweredAt time.Time // Before synchronous events, accounting and prefix bookkeeping.
 	Window     window.Result
+	// Display only. Keep this out of Response and all subsequent model input.
+	displayThought string
 	// RequestID is the admitted envelope of the request that was answered, and Lineage whether the
 	// store kept that envelope lineage-complete (a cut ref list lowers it).
 	RequestID string
@@ -133,6 +135,8 @@ type candidateProjection struct {
 	Budget                 window.Budget
 	Window                 window.Result
 	Echo                   []protocol.Echo
+	maintenance            maintenance
+	handoff                bool
 	StaleEcho              []int64
 	view                   runView
 }
@@ -511,9 +515,31 @@ func projectCandidate(
 	repair repairContext,
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
+	if r != nil && len(transcript) > 0 {
+		if shake := max(r.ts.ShakeBeforeSeq, r.shakeBeforeSeq); shake > 0 {
+			floor := r.maintenanceFloor(transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
+			transcript, _ = window.Shake(transcript, min(shake, floor))
+		}
+	}
 	transcript = r.echoTokensFor(transcript, cand.Ref)
 	if !m.acceptsImages() {
 		transcript = withoutToolImages(transcript)
+	}
+	// A handoff is a request-only supplement. Never feed it to epochInput:
+	// that would write a second copy into a durable context delta.
+	if r != nil {
+		if text := handoffText(r.ts, opts); text != "" {
+			with := canonical
+			with.State.Content += text
+			if with.epochSeq != 0 {
+				with.current.Text += text
+			}
+			p, d, err := projectEpoch(r, cand, m, opts, with, transcript, repair, minRequiredSeq)
+			if err == nil && p.Window.FirstSeq <= unreadSeq(transcript) {
+				p.handoff = true
+				return p, d, nil
+			}
+		}
 	}
 	proj, dec, err := projectEpoch(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if m.acceptsImages() && errors.Is(err, window.ErrOverflow) {
@@ -741,6 +767,10 @@ func projectRows(
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
+	built, action, err := r.maintainWindow(candIn, candBudget, built, txGroups, repair, cand.Ref, opts)
+	if err != nil {
+		return candidateProjection{}, Decision{}, err
+	}
 	var echo []protocol.Echo
 	var staleEcho []int64
 	var view runView
@@ -780,6 +810,7 @@ func projectRows(
 		Budget:             candBudget,
 		Window:             built,
 		Echo:               echo,
+		maintenance:        action,
 		StaleEcho:          staleEcho,
 		view:               view,
 	}, prefixDec, nil
@@ -1327,13 +1358,31 @@ candidateLoop:
 				continue candidateLoop
 			}
 			dropped := built.Dropped + r.trimmed
-			if dropped > 0 && !compactHookFired {
+			if (dropped > 0 || proj.maintenance.shakeBefore > 0) && !compactHookFired {
 				pre := l.runHook(ctx, sessionID, opts.RunID, verify.EventBeforeCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
 				if pre.Denied() {
 					return attempt{}, &ExitCause{Status: StatusInterrupted, Kind: "hook_denied", Err: errors.New(hookFeedback(pre))}
 				}
 				compactHookFired = true
+				if proj.maintenance.source != nil && opts.Summarize != nil {
+					err := l.commitHandoff(ctx, sessionID, r, cand, m, opts, canonical, repair, minReqSeq, turnProgressSeq, &proj, &prefixDec)
+					opts.Summarize = nil // at most once across all retries and candidate changes this step
+					if ctx.Err() != nil {
+						cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
+						return attempt{}, &cancelled
+					}
+					if err != nil {
+						return attempt{}, storeExit(err)
+					}
+					if taskStateVersion != r.ts.Version {
+						taskStateVersion = r.ts.Version
+						groups -= built.Dropped
+						built = proj.Window
+					}
+				}
+				r.shakeBeforeSeq = max(r.shakeBeforeSeq, proj.maintenance.shakeBefore)
 				l.runHook(ctx, sessionID, opts.RunID, verify.EventAfterCompact, HookRequest{Step: step, Detail: map[string]any{"droppedGroups": dropped}})
+				dropped = built.Dropped + r.trimmed
 			}
 			if !canonical.omitView {
 				err := l.observeView(ctx, sessionID, r, &proj)
@@ -1499,6 +1548,9 @@ candidateLoop:
 		built.Tokens += proj.view.tokens
 		requestID := projection.RequestID
 		stream := attemptStream{step: int(step), requestID: requestID, onDelta: opts.OnDelta}
+		if opts.PersistThoughts {
+			stream.display = new(strings.Builder)
+		}
 		attempts++
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
@@ -1606,7 +1658,8 @@ candidateLoop:
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
-				unscaledInput: cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
+				displayThought: stream.displayText(),
+				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
 		stream.reset()

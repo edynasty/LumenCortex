@@ -44,7 +44,7 @@ func TestOpenAILiveSSE(t *testing.T) {
 				{`{"content":"nk>乙</think>丙</THINKING>maybe"}`},
 				{`{"content":" <THINK>丁</THINK> 回答 "}`},
 			},
-			want: []protocol.StreamDelta{{Thought: "native"}, {Thought: "甲"}, {Thought: "乙丙"}, {Thought: "maybe 丁"}, {Text: "回答"}},
+			want: []protocol.StreamDelta{{Thought: "native"}, {Thought: "甲", LiveOnly: true}, {Thought: "乙丙", LiveOnly: true}, {Thought: "maybe 丁", LiveOnly: true}, {Text: "回答"}},
 			text: "回答", echo: "native\n甲乙丙maybe 丁",
 		},
 	} {
@@ -123,6 +123,9 @@ func TestLiveReasoningEveryRuneBoundary(t *testing.T) {
 			if !utf8.ValidString(d.Text) || !utf8.ValidString(d.Thought) || (d.Text == "") == (d.Thought == "") {
 				t.Fatalf("invalid fragment: %+v", d)
 			}
+			if d.LiveOnly != (d.Thought != "") {
+				t.Fatal("stripped thought was not isolated from display history")
+			}
 			text.WriteString(d.Text)
 			thought.WriteString(d.Thought)
 			if !strings.HasPrefix(tc.text, text.String()) || !strings.HasPrefix(tc.thought, thought.String()) {
@@ -172,7 +175,7 @@ func TestOpenAILiveRejectedOrNonStreaming(t *testing.T) {
 				if err != nil || len(got) != 0 || out.Message.Content != "answer" || !out.Echo.IsZero() {
 					t.Fatalf("err=%v deltas=%+v text=%q", err, got, out.Message.Content)
 				}
-			} else if providerError(t, err).Reason != tc.reason || !slices.Equal(got, []protocol.StreamDelta{{Thought: "partial"}}) || out.Message.Content != "" {
+			} else if providerError(t, err).Reason != tc.reason || !slices.Equal(got, []protocol.StreamDelta{{Thought: "partial", LiveOnly: true}}) || out.Message.Content != "" {
 				t.Fatalf("err=%v deltas=%+v text=%q", err, got, out.Message.Content)
 			}
 		})

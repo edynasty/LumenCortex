@@ -45,6 +45,7 @@ export function useRuntimeEvents({
       event.type === "run.started" ||
       event.type === "run.stopped" ||
       event.type === "session.complete" ||
+      event.type === "session.title" ||
       event.type === "session.interrupted" ||
       event.type === "workflow.gate_waiting" ||
       event.type === "workflow.approved"

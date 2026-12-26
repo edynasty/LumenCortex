@@ -49,6 +49,8 @@ type HostMessageQuery struct {
 	Limit           int
 	MaxContentBytes int
 	MaxPageBytes    int
+	// Only clients with a separate display slot may request public thought text.
+	IncludeDisplayThoughts bool
 }
 
 // HostMessage is one typed, bounded projection of a stored row.
@@ -60,6 +62,7 @@ type HostMessage struct {
 	ContentType     string
 	Text            string
 	TextBytes       int
+	DisplayThought  string `json:"-"`
 	RowBytes        int
 	ToolCalls       []HostToolCall
 	ToolCallID      string
@@ -167,10 +170,17 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 	if err != nil {
 		return HostMessagePage{}, err
 	}
+	var thoughts map[int64]string
+	if q.IncludeDisplayThoughts && len(seqs) > 0 && projection.Isolated == "" && !projection.Open {
+		thoughts, err = e.store.DisplayThoughts(ctx, sessionID, seqs[len(seqs)-1], seqs[0])
+		if err != nil {
+			return HostMessagePage{}, err
+		}
+	}
 	page := HostMessagePage{Withheld: projection.Isolated, Messages: make([]HostMessage, 0, len(refs))}
-	// Oldest first within the page, like the legacy transcript.
-	for i := len(refs) - 1; i >= 0; i-- {
-		ref := refs[i]
+	// Account for display details newest first so the cursor never skips a row.
+	remaining := maxPage
+	for _, ref := range refs {
 		row, loaded := bySeq[ref.Seq]
 		var (
 			entry    HostMessage
@@ -191,9 +201,24 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 		} else if withheld {
 			entry = HostMessage{Seq: ref.Seq, Kind: entry.Kind, Origin: entry.Origin, RowBytes: entry.RowBytes,
 				ContentState: HostContentWithheld}
+		} else if entry.ContentState == HostContentVisible && (entry.Kind == HostMessageAssistant || entry.Kind == HostMessageToolCall) {
+			if thought := thoughts[ref.Seq]; len(thought) <= maxContent {
+				entry.DisplayThought = thought
+			}
+		}
+		if len(thoughts) > 0 {
+			remaining -= maxHostProjectionOverhead + len(row.JSON) + len(entry.DisplayThought)
+			if remaining < 0 {
+				if len(page.Messages) > 0 {
+					hasMore = true
+					break
+				}
+				entry.DisplayThought = ""
+			}
 		}
 		page.Messages = append(page.Messages, entry)
 	}
+	slices.Reverse(page.Messages)
 	if len(page.Messages) > 0 {
 		page.NextBefore = page.Messages[0].Seq
 	} else {

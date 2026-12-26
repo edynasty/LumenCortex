@@ -4,7 +4,7 @@ Program debugging is separate from Agent safe-boundary stepping. The original P0
 
 ## CLI and ACP sessions
 
-Set `features.dap` in `lumencortex.json`. For example, to let an ACP user opt in without granting attach or arbitrary expression evaluation, put this in the global configuration:
+Set `features.dap` in `lumencortex.yaml` or legacy `lumencortex.json`. For example, to let an ACP user opt in without granting attach or arbitrary expression evaluation, put this in the global configuration:
 
 ```json
 {
@@ -21,11 +21,12 @@ Set `features.dap` in `lumencortex.json`. For example, to let an ACP user opt in
 
 - `off` (default): no debugger manager, adapter discovery or session grant. `/debug on` cannot override it.
 - `on-demand`: in a trusted workspace, ACP `/debug on` grants the current session access. A normal prompt, including one asking to debug a program, does not. The non-interactive CLI has no slash commands, so `agent` and `resume` do not grant access in this mode.
+- `auto`: a trusted full-access session with an available adapter may activate debugging with `use_extension` (`action: "describe"`, `extension: "debugger"`), then invoke a listed method using `action: "call"`. `/debug off` prevents automatic activation.
 - `always`: grant access automatically in trusted CLI `agent`/`resume` and ACP sessions. This does not launch a target.
 
 In ACP, `/debug status` checks the current state. `/debug off` revokes access and closes owned adapters, including in `always` mode. The override lasts for the current session binding, not a future binding, and never edits the configuration. `/debug on` can enable it again if permitted. Grants do not carry over to other sessions. The Agent sees `debug_start` and related tools only with a grant, workspace trust and `full` policy, subject to normal tool filters.
 
-Only the global `dap` settings supply adapter commands and permissions. When enabled in a trusted workspace, discovery probes installed LLDB, Delve, debugpy and js-debug at engine open, even before an on-demand grant. It installs nothing. Set `discover` to `false` to use only `dap.adapters`: give each entry a unique `id`, a `language` and an absolute executable `command` (or see IntelliJ MCP below). A configured ID takes precedence over the matching preset. The manager defaults to 4 concurrent targets (1–16) and a 900-second lifetime (1–3600). Discovery does not guarantee that the platform sandbox will admit a launch.
+Only the global `dap` settings supply adapter commands and permissions. When enabled in a trusted workspace, discovery probes installed LLDB, Delve, debugpy and js-debug at engine open, even before an on-demand grant. It installs nothing. Set `discover` to `false` to use only `dap.adapters`: give each entry a unique `id`, a `language` and an absolute executable `command` (or see IntelliJ MCP below). A configured ID takes precedence over the matching preset. The manager defaults to 4 concurrent targets (1–16) and a 3600-second lifetime (1–3600) in trusted projects. Expression evaluation defaults on there; set `allowEvaluate: false` to disable it. Discovery does not guarantee that the platform sandbox will admit a launch.
 
 `allowAttach` permits only a target prepared by the same run in its sandbox, never an arbitrary PID or endpoint. With `allowEvaluate` off, the Agent can still read a visible variable by name, but cannot evaluate arbitrary expressions or set conditional breakpoints. Both permissions default to false.
 

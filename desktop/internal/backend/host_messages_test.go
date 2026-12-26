@@ -11,6 +11,25 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
+func TestPageMessageKeepsDisplayThoughtSeparate(t *testing.T) {
+	for _, kind := range []string{hostapi.MessageKindAssistant, hostapi.MessageKindToolCall} {
+		view := hostapi.MessageViewEntry{Kind: kind, ContentState: hostapi.ContentVisible, Text: "reply", DisplayThought: "public detail"}
+		got := pageMessage("s", view)
+		view.DisplayThought = ""
+		plain := pageMessage("s", view)
+		if got.DisplayThought != "public detail" || string(got.JSON) != string(plain.JSON) || !strings.Contains(string(got.JSON), "reply") {
+			t.Fatalf("display detail changed the answer: %+v", got)
+		}
+		view.DisplayThought = "withdrawn"
+		for _, state := range []string{hostapi.ContentWithheld, hostapi.ContentOmitted, hostapi.ContentUnavailable, "unknown"} {
+			view.ContentState = state
+			if got := pageMessage("s", view); got.DisplayThought != "" || strings.Contains(string(got.JSON), "withdrawn") {
+				t.Fatalf("%s entry exposed a thought", state)
+			}
+		}
+	}
+}
+
 // DT-08: the conversation's transcript page comes from the Host's typed session.messageViews (the raw
 // session.messages page is embedded-only). The user's words and the reply arrive as the page's row
 // shape; a text over the projection's bound arrives as its size without content; paging continues from

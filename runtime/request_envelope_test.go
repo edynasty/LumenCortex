@@ -183,6 +183,11 @@ func TestEmptyReplySQLite(t *testing.T) {
 			last := envs[calls-1]
 			if calls == 2 {
 				first := envs[0]
+				// Compare the complete replayable request, not the attempt-local callback.
+				if sent[0].OnDelta == nil || sent[1].OnDelta == nil {
+					t.Fatal("retry omitted the private-tag filter")
+				}
+				sent[0].OnDelta, sent[1].OnDelta = nil, nil
 				if first.State != "unknown" || first.Reason.String != "empty_response" || first.Answered.Valid ||
 					first.Step != 1 || first.Attempt != 0 || first.ID == last.ID || first.RunID != last.RunID ||
 					first.Lineage != 1 || first.First != last.First || first.Last != last.Last || !reflect.DeepEqual(sent[0], sent[1]) {

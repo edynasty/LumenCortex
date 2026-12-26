@@ -107,6 +107,8 @@ type binding struct {
 	meter        usageMeter
 	mu           sync.Mutex
 	active       *turn
+	detached     bool
+	lastTitle    string // owned by the active turn, otherwise protected by mu
 }
 
 type turn struct {
@@ -124,6 +126,12 @@ func (b *binding) stop(join bool) {
 			<-t.done
 		}
 	}
+}
+
+func (b *binding) detach() {
+	b.mu.Lock()
+	b.detached = true
+	b.mu.Unlock()
 }
 
 func (b *binding) busy() bool {
@@ -210,6 +218,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			if err := b.revokeDebug(ctx); err != nil {
 				return failed("Cannot release debugger")
 			}
+			b.detach()
 			delete(s.sessions, p.ID)
 		}
 		if f.ID != nil {
@@ -337,6 +346,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		if err := prev.revokeDebug(ctx); err != nil {
 			return failed("Cannot release debugger")
 		}
+		prev.detach()
 	}
 	b.agentID = agentID
 	s.sessions[b.id] = b

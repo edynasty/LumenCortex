@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../../types";
 import { useRuntimeEvents } from "./useRuntimeEvents";
@@ -37,6 +37,20 @@ describe("useRuntimeEvents", () => {
     }), { initialProps: { selectedSessionId: "session-1" } });
     rerender({ selectedSessionId: "session-2" });
     expect(mocks.watch.mock.calls).toEqual([["session-1"], ["session-2"]]);
+  });
+
+  it("refreshes the sidebar from Core when the title arrives after the turn", async () => {
+    const setWorkspaceState = vi.fn();
+    const snapshot = { sessions: [{ id: "session-1", title: "Port the parser" }] };
+    mocks.state.mockResolvedValue(snapshot);
+    renderHook(() => useRuntimeEvents({
+      selectedSessionId: "session-1",
+      setWorkspaceState,
+      refreshLSPStatus: vi.fn(),
+      handleSessionRuntimeEvent: vi.fn(),
+    }));
+    await act(async () => { emit("session.title", "session-1"); });
+    expect(setWorkspaceState).toHaveBeenCalledWith(snapshot);
   });
 
   // Core changes a server's state on its own (an idle stop, a crash, an eviction) and says so with a

@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 8
+	APIMinor = 9
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -48,6 +48,9 @@ const SchemaV17ID = "lc.hostapi.v1.7"
 
 // SchemaV18ID identifies the additive provider probe contract; wire protocol remains 1.0.
 const SchemaV18ID = "lc.hostapi.v1.8"
+
+// SchemaV19ID adds a display-only text field to typed message views.
+const SchemaV19ID = "lc.hostapi.v1.9"
 
 // Transport kinds a handshake reports.
 const (

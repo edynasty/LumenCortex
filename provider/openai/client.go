@@ -705,7 +705,7 @@ func (o *streamOutput) consume(text string, final bool) {
 				n = p.bare.Len()
 			}
 			if n > p.sent {
-				o.send(protocol.StreamDelta{Thought: p.bare.String()[p.sent:n]})
+				o.send(protocol.StreamDelta{Thought: p.bare.String()[p.sent:n], LiveOnly: true})
 				p.sent = n
 			}
 		}
@@ -726,7 +726,7 @@ func (o *streamOutput) settle(out *protocol.ProviderResponse, echo string) {
 	out.Message.Content = strings.TrimSpace(said)
 	if o.send != nil {
 		if p.sent < len(leaked) {
-			o.send(protocol.StreamDelta{Thought: leaked[p.sent:]})
+			o.send(protocol.StreamDelta{Thought: leaked[p.sent:], LiveOnly: true})
 		}
 		if out.Message.Content != "" {
 			o.send(protocol.StreamDelta{Text: out.Message.Content})

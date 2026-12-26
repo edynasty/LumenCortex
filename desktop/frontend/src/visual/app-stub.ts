@@ -187,7 +187,7 @@ const transcripts: Record<string, Message[]> = {
   ],
   [recent.id]: [
     { sessionId: recent.id, seq: 0, role: "user", json: { content: "Improve review diff rendering." } },
-    { sessionId: recent.id, seq: 1, role: "assistant", json: { content: recent.final } },
+    { sessionId: recent.id, seq: 1, role: "assistant", json: { content: recent.final }, displayThought: "Compared the left and right gutters at narrow widths." },
     // FIXTURE DATA: an answer with code fences, so the visual harness shows highlighted code (DT-03b).
     { sessionId: recent.id, seq: 2, role: "user", json: { content: "Show me the change." } },
     { sessionId: recent.id, seq: 3, role: "assistant", json: { content: [

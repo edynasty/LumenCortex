@@ -109,7 +109,7 @@ Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/
 
 在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx-go`、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx-go --version`（也可用 `-v` 或 `version`）只打印一行版本，不打开工作区。
 
-ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。流式思考仅实时透传，设置 `LCX_ACP_THOUGHT_STREAM=0` 后也不向客户端发送。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
+ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。`reasoning.persist: false` 停止保存供历史展示的可见思考，`LCX_ACP_THOUGHT_STREAM=0` 关闭实时推送。历史思考不回填模型输入。[YAML 示例](docs/configuration-example.md) 包括任务租约、`/compact`、存储与标题配置。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
 
 ## 开发与验证
 

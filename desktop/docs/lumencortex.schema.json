@@ -431,6 +431,75 @@
           "items": {"type": "string", "minLength": 1}
         }
       }
+    },
+    "compaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatic maintenance; the hard context bound is always enforced."
+        },
+        "thresholdPercent": {"type": "integer", "minimum": 10,"maximum": 100,"default": 85},
+        "modelThresholds": {
+          "type": "object",
+          "propertyNames": {"pattern": "^[^*/\\s]+/(\\*|[^*/\\s]+)$"},
+          "additionalProperties": {"type": "integer", "minimum": 10,"maximum": 100}
+        },
+        "keepRecentTokens": {"type": "integer", "minimum": 1,"maximum": 100000000,"default": 64000},
+        "methodOrder": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {"enum": ["shake", "remote", "summary", "trim"]},
+          "default": ["shake", "remote", "summary", "trim"]
+        },
+        "model": {
+          "description": "A role (e.g. @smol) or a catalog reference.",
+          "type": "string",
+          "pattern": "^(@[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[^/\\s]+/[^/\\s]+)$",
+          "default": "@smol"
+        }
+      }
+    },
+    "reasoning": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "persist": {
+          "type": "boolean",
+          "default": true,
+          "description": "Store only displayable thought text for local history. Never replay it into model input."
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["central", "workspace"],"default": "central"},
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Global only. Absolute central state root or ~/ path. Workspaces get separate keyed directories."
+        }
+      }
+    },
+    "title": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "model": {
+          "description": "A role (e.g. @smol) or a catalog reference.",
+          "type": "string",
+          "pattern": "^(@[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[^/\\s]+/[^/\\s]+)$",
+          "default": "@smol"
+        },
+        "icons": {"enum": ["none", "emoji"],"default": "none"}
+      }
     }
   },
   "$defs": {

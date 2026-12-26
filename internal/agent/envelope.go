@@ -530,6 +530,15 @@ type attemptStream struct {
 	step      int
 	requestID string
 	onDelta   func(protocol.StreamDelta)
+	display   *strings.Builder
+}
+
+func (s attemptStream) displayText() string {
+	if s.display == nil {
+		return ""
+	}
+	// A byte limit can split the last UTF-8 rune.
+	return strings.ToValidUTF8(s.display.String(), "")
 }
 
 func (s attemptStream) emit(d protocol.StreamDelta) {
@@ -561,14 +570,17 @@ func (l *Loop) complete(ctx context.Context, sessionID string, stream attemptStr
 			panic(recovered)
 		}
 	}()
-	if stream.onDelta != nil {
-		// A provider may keep a request copy. Revoke its synchronous callback
-		// on return, before the loop decides whether to accept the response.
-		active := stream
-		defer func() { active = attemptStream{} }()
-		req.OnDelta = func(d protocol.StreamDelta) {
-			active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought})
+	// Always use the live path: adapters must strip private tags even with no
+	// observer and persistence disabled. Revoke retained callbacks on return.
+	active := stream
+	defer func() { active = attemptStream{} }()
+	req.OnDelta = func(d protocol.StreamDelta) {
+		if b := active.display; b != nil && !d.LiveOnly && d.Thought != "" {
+			if room := session.MaxDisplayThoughtBytes - b.Len(); room > 0 {
+				b.WriteString(d.Thought[:min(room, len(d.Thought))])
+			}
 		}
+		active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought, LiveOnly: d.LiveOnly})
 	}
 	response, err = m.Client.Complete(ctx, req)
 	if err != nil && hasImages(req.Messages) {

@@ -81,6 +81,23 @@ func TestDaemonDrainResultProjectsWorkspaceRevisionPerMinor(t *testing.T) {
 	}
 }
 
+func TestDisplayThoughtIsNegotiatedSeparatelyFromAnswer(t *testing.T) {
+	const fixture = `{"messages":[{"seq":1,"kind":"assistant","contentState":"visible","text":"answer","displayThought":"public summary","rowBytes":45},{"seq":2,"kind":"tool_call","contentState":"visible","rowBytes":52,"displayThought":"second summary"}],"hasMore":true,"nextBefore":1}`
+	for minor := 1; minor <= hostapi.APIMinor; minor++ {
+		raw, err := ProjectResponse(minor, hostapi.MethodMessageViews, json.RawMessage(fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p hostapi.MessageViewsPage
+		if err := json.Unmarshal(raw, &p); err != nil || len(p.Messages) != 2 || !p.HasMore || p.NextBefore != 1 || p.Messages[0].Text != "answer" || p.Messages[1].Text != "" {
+			t.Fatalf("1.%d: lost answer or cursor: %s", minor, raw)
+		}
+		if minor < 9 && strings.Contains(string(raw), "displayThought") || minor >= 9 && (p.Messages[0].DisplayThought != "public summary" || p.Messages[1].DisplayThought != "second summary") {
+			t.Fatalf("1.%d: wrong display scope: %s", minor, raw)
+		}
+	}
+}
+
 func TestRecoveryPlanWorktreeDigestProjection(t *testing.T) {
 	canonical := mustJSON(t, hostapi.RecoveryChildPlanResult{Entries: []hostapi.RecoveryPlanEntry{
 		{ChildID: "worktree", Reason: "candidate", WorktreeDigest: "sha256:" + strings.Repeat("a", 64)},

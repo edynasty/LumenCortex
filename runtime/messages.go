@@ -11,6 +11,8 @@ type MessagePage struct {
 	Messages   []Message `json:"messages"`
 	HasMore    bool      `json:"hasMore"`
 	NextBefore int64     `json:"nextBefore"`
+	// Only DisplayMessagePage reads these. Never include them in a transcript export.
+	DisplayThoughts map[int64]string `json:"-"`
 }
 
 func (e *Engine) MessagePage(ctx context.Context, sessionID string, beforeSeq int64, limit int) (MessagePage, error) {
@@ -38,6 +40,20 @@ func (e *Engine) MessagePage(ctx context.Context, sessionID string, beforeSeq in
 		HasMore:    hasMore,
 		NextBefore: nextBefore,
 	}, nil
+}
+
+// DisplayMessagePage adds a separate, fenced display channel for interactive history readers.
+// Live streams reconcile against MessagePage, which never reads this column.
+func (e *Engine) DisplayMessagePage(ctx context.Context, sessionID string, beforeSeq int64, limit int) (MessagePage, error) {
+	page, err := e.MessagePage(ctx, sessionID, beforeSeq, limit)
+	if err != nil || len(page.Messages) == 0 {
+		return page, err
+	}
+	page.DisplayThoughts, err = e.store.DisplayThoughts(ctx, sessionID, page.NextBefore, page.Messages[len(page.Messages)-1].Seq)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	return page, nil
 }
 
 // hostMessages converts transcript rows for a host read and marks the rows no run sends again

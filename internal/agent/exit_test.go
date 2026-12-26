@@ -56,7 +56,7 @@ func (s *faultStore) AppendMessage(ctx context.Context, id string, m protocol.Me
 }
 
 // AppendAnswered is where the loop stores an assistant row now: the same fault hook applies to it.
-func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m protocol.Message) (int64, error) {
+func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m protocol.Message, displayThought string) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -65,7 +65,7 @@ func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m
 			return 0, err
 		}
 	}
-	return s.memoryStore.AppendAnswered(ctx, id, requestID, m)
+	return s.memoryStore.AppendAnswered(ctx, id, requestID, m, displayThought)
 }
 
 // CommitToolResult is where the loop stores a tool row now: the same fault hook applies to it.

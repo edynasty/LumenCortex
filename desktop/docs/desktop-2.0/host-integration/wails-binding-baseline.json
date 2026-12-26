@@ -5991,6 +5991,7 @@
         "seq int64",
         "role string",
         "json encoding/json.RawMessage",
+        "displayThought string ,omitempty",
         "withheld bool ,omitempty",
         "contentOmitted bool ,omitempty",
         "contentBytes int ,omitempty"

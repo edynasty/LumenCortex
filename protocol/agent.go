@@ -142,7 +142,10 @@ type Usage struct {
 // the step and request identity and closes speculative output with Reset or
 // Committed (the latter identifies the persisted, observable assistant row).
 type StreamDelta struct {
-	Text, Thought    string `json:"-"`
+	Text, Thought string `json:"-"`
+	// LiveOnly marks private fragments (raw reasoning or text stripped from a
+	// response). They may be observed live but must never enter display history.
+	LiveOnly         bool   `json:"-"`
 	Step             int    `json:"-"`
 	RequestID        string `json:"-"`
 	Reset, Committed bool   `json:"-"`

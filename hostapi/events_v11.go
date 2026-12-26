@@ -66,6 +66,8 @@ var publicEventClasses = map[string]string{
 	"run.started":            EventClassRequired,
 	"run.stopped":            EventClassRequired,
 	"session.complete":       EventClassRequired,
+	"session.title":          EventClassOptional,
+	"context.compacted":      EventClassOptional,
 	"session.interrupted":    EventClassRequired,
 	"session.imported":       EventClassRequired,
 	"session.isolated":       EventClassRequired,

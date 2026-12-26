@@ -5,12 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/edynasty/LumenCortex/internal/diag"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -25,23 +23,7 @@ func visibleSessions(ctx context.Context, e *lcx.Engine, ids []string) ([]lcx.Se
 	return rows, err
 }
 
-// A title is also shown outside the conversation. Mask before clipping: a
-// credential at the truncation boundary might otherwise no longer match.
-var privateTitleField = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:[a-z0-9_-]*(?:api[_-]?key|token|password|passwd|secret|credential|authorization|cookie)|reasoning(?:_content)?|thinking|scratchpad|chain[_-]?of[_-]?thought)["']?\s*[:=]|<(?:think|thinking|reasoning|scratchpad)>|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
-
-func title(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	if privateTitleField.MatchString(line) {
-		return diag.Redacted
-	}
-	line = diag.MaskEventText(line)
-	for i := range line {
-		if i >= 160 {
-			return strings.TrimSpace(line[:i]) + "…"
-		}
-	}
-	return strings.TrimSpace(line)
-}
+func title(text string) string { return lcx.SafeSessionTitle(text) }
 
 func sessionSummary(info lcx.SessionInfo) (string, string) {
 	var meta struct{ UI struct{ Title string } }
@@ -52,13 +34,17 @@ func sessionSummary(info lcx.SessionInfo) (string, string) {
 	return title(name), info.UpdatedAt.UTC().Format(time.RFC3339Nano)
 }
 
-func (s *server) notifySessionInfo(ctx context.Context, e *lcx.Engine, id string) {
-	rows, err := visibleSessions(ctx, e, []string{id})
+func (s *server) notifySessionInfo(ctx context.Context, e *lcx.Engine, b *binding, titleOnly bool) {
+	rows, err := visibleSessions(ctx, e, []string{b.id})
 	if err != nil || len(rows) == 0 {
 		return // A revoked or unconfirmed row must not be disclosed.
 	}
 	name, updated := sessionSummary(rows[0])
-	s.updateContext(ctx, id, map[string]any{"sessionUpdate": "session_info_update", "title": name, "updatedAt": updated})
+	if titleOnly && name == b.lastTitle {
+		return
+	}
+	b.lastTitle = name
+	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "session_info_update", "title": name, "updatedAt": updated})
 }
 
 type cursor struct{ Cwd, Updated, ID string }

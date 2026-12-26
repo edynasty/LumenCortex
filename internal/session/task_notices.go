@@ -157,7 +157,7 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 			if err != nil {
 				return err
 			}
-			seq, err := appendMessageRow(ctx, conn, owner.SessionID, msg.Role, raw)
+			seq, err := appendMessageRow(ctx, conn, owner.SessionID, msg.Role, raw, "")
 			if err != nil {
 				return err
 			}

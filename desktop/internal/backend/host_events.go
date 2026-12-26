@@ -215,6 +215,7 @@ var desktopReviewedPublishedEvents = map[string]bool{
 	"provider.retry_stopped": true, "run.started": true, "run.stopped": true, "schedule.changed": true,
 	"schedule.fired": true, "session.complete": true, "session.imported": true, "session.interrupted": true,
 	"session.isolated": true, "session.message": true, "session.projected": true, "session.start": true,
+	"session.title": true, "context.compacted": true,
 	"shell.output": true, "skills.error": true, "skills.loaded": true, "source.revoked": true,
 	"subagent.event": true, "subagent.spawned": true, "subagent.stopped": true, "task.delivered": true,
 	"task.lease.claimed": true, "task.lease.error": true, "task.lease.expired": true, "task.lease.rejected": true,

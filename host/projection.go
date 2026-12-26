@@ -64,7 +64,10 @@ func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if before == 0 {
 		before = -1
 	}
-	page, err := h.engine.HostMessagePage(ctx, req.Scope.SessionID, runtime.HostMessageQuery{Before: before, Limit: hostapi.ClampLimit(req.Limit, 50), MaxContentBytes: hostapi.MaxProjectionTextBytes, MaxPageBytes: hostapi.MaxProjectionPageBytes})
+	page, err := h.engine.HostMessagePage(ctx, req.Scope.SessionID, runtime.HostMessageQuery{
+		Before: before, Limit: hostapi.ClampLimit(req.Limit, 50), IncludeDisplayThoughts: h.cc.HostAPIMinor >= 9,
+		MaxContentBytes: hostapi.MaxProjectionTextBytes, MaxPageBytes: hostapi.MaxProjectionPageBytes,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +77,7 @@ func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	}
 	for _, m := range page.Messages {
 		v := hostapi.MessageViewEntry{Seq: m.Seq, Kind: m.Kind, Origin: m.Origin, ContentState: m.ContentState, ContentType: m.ContentType, Text: m.Text, TextBytes: m.TextBytes, RowBytes: m.RowBytes, ToolCallID: m.ToolCallID, ToolName: m.ToolName, ToolOutputBytes: m.ToolOutputBytes, Omitted: m.Omitted}
+		v.DisplayThought = m.DisplayThought
 		for _, c := range m.ToolCalls {
 			v.ToolCalls = append(v.ToolCalls, hostapi.MessageToolCallView(c))
 		}

@@ -128,10 +128,14 @@ type Effective struct {
 	// Workspace is the workspace directory after symlink resolution, "" when none was given.
 	Workspace string
 	// Trusted reports whether Workspace is listed in the global trustedWorkspaces.
-	Trusted  bool
-	Features Features
-	Skills   Skills
-	Roles    map[string][]AgentModel
+	Trusted    bool
+	Features   Features
+	Skills     Skills
+	Compaction Compaction
+	Reasoning  ReasoningDisplay
+	Title      Title
+	Storage    Storage
+	Roles      map[string][]AgentModel
 	// Sources contains the profiles permitted by workspace trust. ActiveSource has
 	// already been applied to Model, Failover, EffortDefault and Agents.
 	Sources      map[string]Source
@@ -350,6 +354,9 @@ func (c *Config) Effective() Effective {
 	}
 	e.Features = e.Features.clone()
 	e.Skills = e.Skills.clone()
+	e.Compaction = e.Compaction.clone()
+	e.Title.Enabled = cloneFlag(e.Title.Enabled)
+	e.Reasoning.Persist = cloneFlag(e.Reasoning.Persist)
 	e.Execution.PathPrepend, e.Execution.Env = slices.Clone(e.Execution.PathPrepend), maps.Clone(e.Execution.Env)
 	e.Execution.Watchdog = e.Execution.Watchdog.clone()
 	e.Sources = cloneSources(e.Sources)

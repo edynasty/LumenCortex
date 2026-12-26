@@ -90,7 +90,7 @@ func seedR204RangeOnRealSQLite(
 				Role:      "assistant",
 				ToolCalls: []protocol.ToolCall{{ID: tcID, Name: toolName, Arguments: argsRaw}},
 			}
-			aSeq, err := st.AppendAnswered(ctx, sid, reqID, asst)
+			aSeq, err := st.AppendAnswered(ctx, sid, reqID, asst, "")
 			if err != nil {
 				t.Fatal(err)
 			}

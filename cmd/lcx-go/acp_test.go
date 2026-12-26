@@ -250,7 +250,7 @@ func acpWorkspace(t *testing.T, handler http.HandlerFunc, effort string) string 
 		effort = fmt.Sprintf(`"effort":{"default":%q},`, effort)
 	}
 	writeConfig(t, global, fmt.Sprintf(`{
-	  "model":"local/m", %s
+	  "model":"local/m", "reasoning":{"persist":false}, %s
 	  "providers":{"local":{"settings":{"baseURL":%q},"models":{
 	    "a":{"modelID":"alternate","limit":{"context":64000,"output":1024},"reasoning":{"format":"reasoning-effort","efforts":["low","high"]}},
 	    "m":{"modelID":"primary","limit":{"context":32000,"output":1024},"reasoning":{"format":"reasoning-effort","efforts":["low","medium"]}},
@@ -449,8 +449,8 @@ func (c *acpClient) turn(text, answer string, size, used int, read bool) {
 }
 
 func TestACPTurnsAndRestart(t *testing.T) {
-	// This client opts out even for live frames. Other clients may receive
-	// private thought deltas, but never on a subsequent load.
+	// Opt out of both display storage (acpWorkspace) and live delivery.
+	// The default-on SDK fixture separately checks summary vs. private deltas.
 	t.Setenv("LCX_ACP_THOUGHT_STREAM", "0")
 	var step atomic.Int32
 	secondTurn := make(chan acpObject, 1)

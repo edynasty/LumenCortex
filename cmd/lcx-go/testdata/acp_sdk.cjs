@@ -11,6 +11,7 @@ const {
   LCX_SDK_ROOT: root, LCX_SDK_BIN: bin, LCX_SDK_WORKSPACE: cwd,
   LCX_SDK_ACK: ackURL, LCX_SDK_THOUGHT: thought, LCX_SDK_PNG: png,
   LCX_SDK_PASEO_URL: paseoURL, LCX_SDK_ROUTING: routing,
+  LCX_SDK_MAINTENANCE: maintenance,
   ELECTRON_RUN_AS_NODE, ...env
 } = process.env;
 const paseo = createRequire(root + '/node_modules/@getpaseo/cli/dist/index.js');
@@ -45,9 +46,13 @@ async function exercise(child) {
   const permissions = [];
   const chunks = kind => updates.filter(u => u.sessionUpdate === kind).map(u => u.content.text).join('');
   let acknowledged = false;
+  const title = maintenance && Promise.withResolvers();
   const client = new sdk.ClientSideConnection(() => ({
-    async sessionUpdate({ update }) {
+    async sessionUpdate({ sessionId, update }) {
       updates.push(update);
+      if (title && update.sessionUpdate === 'session_info_update' && update.title === 'SDK archive audit') {
+        title.resolve({ sessionId, update });
+      }
       if (!acknowledged && chunks('agent_thought_chunk') === thought && chunks('agent_message_chunk') === 'Checking') {
         acknowledged = true;
         await fetch(ackURL, { method: 'POST' });
@@ -81,6 +86,55 @@ async function exercise(child) {
     assert.equal(response.stopReason, 'end_turn');
     return response.usage;
   }
+  if (maintenance) {
+    await prompt('Check the archive.');
+    assert.equal(chunks('agent_message_chunk'), 'Archive ready.');
+    assert.equal(chunks('agent_thought_chunk'), `Public SDK ${thought}summary.`);
+    assert(!JSON.stringify(updates).includes(`enc-${thought}`));
+    assert(updates.some(u => u.sessionUpdate === 'session_info_update' && u.title === 'Check the archive.'));
+    assert.equal((await fetch(ackURL, { method: 'POST' })).status, 204);
+    const generated = await title.promise;
+    assert.equal(generated.sessionId, sessionId);
+    assert(Number.isFinite(Date.parse(generated.update.updatedAt)));
+
+    async function replay() {
+      updates.length = 0;
+      schema.zLoadSessionResponse.parse(await client.loadSession({ sessionId, cwd, mcpServers: [] }));
+      assert.equal(chunks('agent_thought_chunk'), 'Public SDK summary.');
+      assert(!JSON.stringify(updates).includes(thought));
+      assert(chunks('agent_message_chunk').startsWith('Archive ready.'));
+    }
+    async function compact(command, expected) {
+      assert.equal(await prompt(`/compact ${command}`), undefined);
+      const report = chunks('agent_message_chunk');
+      assert(report.includes(`Method: ${expected}.`), report);
+      const [, before, after] = report.match(/\((\d+) -> (\d+) tokens of \d+\)/);
+      assert(Number(before) > Number(after), report);
+      assert.equal(updates.find(u => u.sessionUpdate === 'usage_update').used, Number(after));
+      assert.equal(chunks('agent_thought_chunk'), '');
+    }
+    await replay();
+    await select('model', 'local/main');
+    const passage = ' ordinary archive passage.'.repeat(520);
+    await prompt('Summary source.' + passage);
+    assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'archive_read' && u.status === 'completed'));
+    await prompt('Keep this turn.');
+    await compact('shake', 'shake');
+    await prompt('Latest checkpoint.');
+    await compact('summary focus on API changes', 'summary');
+    await prompt('Remote source.' + passage);
+    await prompt('Remote checkpoint.');
+    await compact('remote', 'trim');
+    await prompt('Trim source.' + passage);
+    await prompt('Trim checkpoint.');
+    await compact('trim', 'trim');
+    await prompt('Verify the suffix.');
+    assert.equal(chunks('agent_message_chunk'), 'Noted.');
+    await replay();
+    assert(chunks('user_message_chunk').includes('Summary source.'));
+    await client.unstable_closeSession({ sessionId });
+    return;
+  }
   const changed = () => updates.find(u => u.sessionUpdate === 'config_option_update');
   if (routing) {
     checkTier(session, 'local/first', 'none');
@@ -103,6 +157,7 @@ async function exercise(child) {
   const commands = updates.find(u => u.sessionUpdate === 'available_commands_update').availableCommands;
   assert.deepEqual(commands.map(c => c.name), ['fast', 'debug', 'review', 'compact']);
   assert.equal(commands[0].input.hint, '[on|off|flex|default|status]');
+  assert.equal(commands[3].input.hint, '[shake|summary|remote|trim] [focus]');
   const windows = () => updates.filter(u => u.sessionUpdate === 'usage_update');
   function checkWindow(update, used, microUSD) {
     assert.equal(update.used, used);

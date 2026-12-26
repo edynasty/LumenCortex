@@ -187,6 +187,7 @@ type Engine struct {
 	// fences and waits for them (revoke.go). runsMu guards it.
 	runsMu  sync.Mutex
 	runs    map[string]*trackedRun
+	titles  map[string]*trackedRun // detached first-turn work; same cancellation and drain as runs
 	closing bool
 	// schedules fires the workspace's timers (ADR-0019 §4). schedMu guards the job queue and the
 	// supervisor it fires into: the host binds both after Open, and the scheduler is told when they
@@ -314,8 +315,8 @@ func Open(opts Options) (*Engine, error) {
 }
 
 // OpenContext opens the workspace engine. Core decides where its state lives (ADR-0016): the
-// external state of the workspace, the legacy <workspace>/.lumencortex database opened in place
-// when that is all there is, or Options.RepoDir. The state is bound to the canonical workspace path,
+// configured central or workspace location, automatic discovery when unconfigured, or Options.RepoDir.
+// ErrStorageConfig refuses an indeterminate location before any writes. The state is bound to the canonical workspace path,
 // and every resource of the Engine (the state, configuration, file guard, shell, editing engine,
 // MCP and skill roots, Git worktree root and default checkout) is rooted at that same canonical
 // path: an alias retargeted after Open cannot move them to another directory.
@@ -348,10 +349,8 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	// retargeted after Open cannot move its reads, configuration or worktrees.
 	repoDir := loc.Path
 	worktreeRoot := filepath.Join(filepath.Dir(workspace), "."+filepath.Base(workspace)+".lumencortex-worktrees")
-	if loc.Mode == StateExternal {
-		if err := os.MkdirAll(repoDir, 0o700); err != nil {
-			return nil, fmt.Errorf("create the state directory: %w", err)
-		}
+	if err := loc.prepare(); err != nil {
+		return nil, fmt.Errorf("prepare the state directory: %w", err)
 	}
 	store, err := session.OpenBound(ctx, repoDir, session.Binding{CanonicalPath: loc.Workspace, CoreVersion: GoRuntimePreviewVersion})
 	if err != nil {
@@ -658,6 +657,9 @@ func (e *Engine) Close() error {
 func (e *Engine) beginShutdownLocked() <-chan struct{} {
 	if e.shutdownDone == nil {
 		e.closing = true
+		for _, job := range e.titles {
+			job.cancel()
+		}
 		if e.schedules != nil {
 			e.schedules.BeginClose()
 		}

@@ -136,7 +136,7 @@ func (b *responsesBuilder) apply(event responsesEvent) error {
 		b.observed += int64(len(delta))
 		if event.Type == "response.reasoning_summary_text.delta" || event.Type == "response.reasoning_text.delta" {
 			if b.send != nil {
-				b.send(protocol.StreamDelta{Thought: delta})
+				b.send(protocol.StreamDelta{Thought: delta, LiveOnly: event.Type == "response.reasoning_text.delta"})
 			}
 			return nil
 		}

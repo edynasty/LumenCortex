@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/commandeffect"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
 )
@@ -15,17 +18,26 @@ type Compaction = agent.Compaction
 // CompactContext advances only the durable lower bound on future prompts.
 // No messages, validity evidence, inbox edits or model usage are rewritten.
 func (e *Engine) CompactContext(ctx context.Context, id string, ref config.ModelRef) (Compaction, error) {
-	return e.contextPlan(ctx, id, ref, true)
+	return e.CompactContextWith(ctx, id, ref, "", "")
+}
+
+// CompactContextWith applies one manual strategy under the session lock. The
+// unqualified command stays deterministic; summary is an explicit model call.
+func (e *Engine) CompactContextWith(ctx context.Context, id string, ref config.ModelRef, method, focus string) (Compaction, error) {
+	if !slices.Contains([]string{"", "shake", "remote", "summary", "trim"}, method) || len(focus) > 4096 {
+		return Compaction{}, errors.New("invalid compaction method or focus")
+	}
+	return e.contextPlan(ctx, id, ref, true, method, focus)
 }
 
 // EstimateContextWindow prices the current durable suffix without advancing
 // it, starting tools or contacting a provider. Pre-cut samples are stale.
 func (e *Engine) EstimateContextWindow(ctx context.Context, id string, ref config.ModelRef) (int, error) {
-	report, err := e.contextPlan(ctx, id, ref, false)
+	report, err := e.contextPlan(ctx, id, ref, false, "", "")
 	return report.Before, err
 }
 
-func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef, commit bool) (Compaction, error) {
+func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef, commit bool, method, focus string) (Compaction, error) {
 	lock, err := e.acquireRun(ctx, id)
 	if err != nil {
 		return Compaction{}, err
@@ -73,12 +85,27 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 		}
 	}
 	budget := window.Budget{Context: model.Context, Output: model.Output, Margin: agent.GuardTokens(model.Context, model.Package, toolTokens)}
-	report, err := agent.PlanCompaction(ctx, agentStore{store: e.store}, id, state, row.Goal, budget, cal, prefix, start)
+	projection, err := e.store.Projection(ctx, id)
 	if err != nil {
 		return Compaction{}, err
 	}
-	if commit && report.FirstSeq > state.WindowStartSeq {
-		state.WindowStartSeq = report.FirstSeq
+	if projection.Isolated != "" || projection.Open {
+		return Compaction{}, session.ErrFenced
+	}
+	eff := cfg.Effective()
+	opts := agent.Options{Withheld: projection.Withheld, Compaction: eff.Compaction}
+	if commit && method == "summary" && len(projection.Withheld) == 0 {
+		opts.Summarize = e.summarizer(cfg, eff, id, "", runBudget(model.Profile, eff.Execution.Budget, nil))
+	}
+	before := state
+	report, err := agent.PlanMaintenance(ctx, agentStore{store: e.store}, id, &state, row.Goal, budget, cal, prefix, start, opts, method, focus)
+	if err != nil {
+		return Compaction{}, err
+	}
+	if commit && !taskstate.SameContent(before, state) {
+		if err := ctx.Err(); err != nil {
+			return Compaction{}, err
+		}
 		if _, err = e.putTaskState(ctx, id, taskstate.ReasonContextCompact, state, 0, nil); err != nil {
 			return Compaction{}, err
 		}

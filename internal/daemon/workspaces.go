@@ -1094,7 +1094,7 @@ func classifyWorkspaceOpenFault(err error) (string, hostapi.Code) {
 	switch {
 	case errors.Is(err, migrate.ErrSchemaTooNew):
 		return hostapi.WorkspaceStateBlockedSchema, hostapi.CodeSchemaTooNew
-	case errors.Is(err, runtime.ErrStateBindingMismatch), errors.Is(err, runtime.ErrRepositoryCarriedState):
+	case errors.Is(err, runtime.ErrStateBindingMismatch), errors.Is(err, runtime.ErrRepositoryCarriedState), errors.Is(err, runtime.ErrStorageConfig):
 		return hostapi.WorkspaceStateNeedsRepair, hostapi.CodePreconditionFailed
 	default:
 		return hostapi.WorkspaceStateOpenFailed, hostapi.CodeUnavailable
@@ -1106,6 +1106,9 @@ func faultErrorForOpen(code hostapi.Code, err error) *hostapi.Error {
 	case hostapi.CodeSchemaTooNew:
 		return hostapi.NewError(hostapi.CodeSchemaTooNew, "workspace database schema is newer than this daemon")
 	case hostapi.CodePreconditionFailed:
+		if errors.Is(err, runtime.ErrStorageConfig) {
+			return hostapi.NewError(code, "cannot determine storage location; repair the global or workspace configuration before opening")
+		}
 		return hostapi.NewError(hostapi.CodePreconditionFailed, "workspace state binding or repository state requires repair")
 	default:
 		return hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("failed to open workspace: %v", sanitizeOpenError(err)))
@@ -1151,9 +1154,10 @@ func markEffectUncertain(err error) error {
 
 // isNoWriteEngineOpenRefusal reports runtime.OpenContext refusals documented as writing nothing and
 // opening no Engine: schema too new, schema lock unavailable, state bound to another workspace, and
-// repository-carried state.
+// repository-carried state or an indeterminate storage configuration.
 func isNoWriteEngineOpenRefusal(err error) bool {
-	return errors.Is(err, runtime.ErrSchemaTooNew) ||
+	return errors.Is(err, runtime.ErrStorageConfig) ||
+		errors.Is(err, runtime.ErrSchemaTooNew) ||
 		errors.Is(err, runtime.ErrDatabaseInUse) ||
 		errors.Is(err, runtime.ErrStateBindingMismatch) ||
 		errors.Is(err, runtime.ErrRepositoryCarriedState)

@@ -1,5 +1,7 @@
 # ADR-0020: The agent's working notebook
 
+> Current amendment: Notebooks use `use_extension` by default. A method still requires its own grant, hook checks and provenance accounting. The transport does not elevate the caller or rewrite the provider tool prefix.
+
 - **Status:** Accepted
 - **Date:** 2026-11-01
 - **Owners:** project maintainers

@@ -2,9 +2,113 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestDisplayHistoryIsOptInBoundedAndFenced(t *testing.T) {
+	useGlobalConfig(t, `{"roles":{"default":"test/a"},"title":{"enabled":false},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{}}}}}`)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "inspect files")
+	ctx := t.Context()
+	const detail = "display-"
+	long := detail + strings.Repeat("z", MaxHostMessageText)
+	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			req.OnDelta(protocol.StreamDelta{Thought: detail + "tool"})
+			return toolCalls(tc("call", "list_dir", `{"path":"."}`)), nil
+		}
+		req.OnDelta(protocol.StreamDelta{Thought: long})
+		return finalResponse("reply"), nil
+	}})
+	if result := run(t, e, h.ID, AgentOptions{Interactive: true, MaxSteps: 3}); result.Final != "reply" {
+		t.Fatalf("run: %s", result.Status)
+	}
+	last, err := e.DisplayMessagePage(ctx, h.ID, -1, 1)
+	if err != nil || len(last.DisplayThoughts) != 1 || last.DisplayThoughts[last.NextBefore] != long {
+		t.Fatalf("wrong tail detail: %d rows, %v", len(last.DisplayThoughts), err)
+	}
+	older, err := e.DisplayMessagePage(ctx, h.ID, last.NextBefore, 100)
+	if err != nil || len(older.DisplayThoughts) != 1 {
+		t.Fatalf("older details: %v %v", older.DisplayThoughts, err)
+	}
+	plain, err := e.MessagePage(ctx, h.ID, -1, 100)
+	if err != nil || len(plain.DisplayThoughts) != 0 {
+		t.Fatalf("ordinary transcript read display details: %v", err)
+	}
+	q := HostMessageQuery{Before: -1}
+	read := func() HostMessagePage {
+		t.Helper()
+		page, err := e.HostMessagePage(ctx, h.ID, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	baseline := read()
+	q.IncludeDisplayThoughts = true
+	shown := read()
+	toolIndex := -1
+	for i, m := range shown.Messages {
+		if baseline.Messages[i].DisplayThought != "" || baseline.Messages[i].Text != m.Text {
+			t.Fatal("display detail crossed into ordinary host projection or changed the answer")
+		}
+		switch m.Kind {
+		case HostMessageToolCall:
+			toolIndex = i
+			if m.DisplayThought != detail+"tool" || older.DisplayThoughts[m.Seq] != m.DisplayThought {
+				t.Fatal("tool step lost its own display detail")
+			}
+		case HostMessageAssistant:
+			if m.Text != "reply" || m.DisplayThought != "" {
+				t.Fatal("oversized detail truncated or displaced the answer")
+			}
+		default:
+			if m.DisplayThought != "" {
+				t.Fatal("detail attached to a non-assistant row")
+			}
+		}
+	}
+	if toolIndex < 0 || toolIndex+1 >= len(shown.Messages) {
+		t.Fatal("tool step or result missing")
+	}
+	// The rows alone fit exactly, but the tool step's detail moves it to the next page.
+	for _, m := range shown.Messages[toolIndex:] {
+		q.MaxPageBytes += maxHostProjectionOverhead + m.RowBytes
+	}
+	newest := read()
+	if !newest.HasMore || newest.NextBefore != shown.Messages[toolIndex+1].Seq {
+		t.Fatalf("unexpected display cursor %d", newest.NextBefore)
+	}
+	q.Before = newest.NextBefore
+	previous := read()
+	if len(previous.Messages) == 0 || previous.Messages[len(previous.Messages)-1].DisplayThought != detail+"tool" {
+		t.Fatal("display budget skipped the tool step")
+	}
+	q.Before, q.MaxPageBytes = -1, 0
+	for _, page := range []any{last, older, plain, shown} {
+		raw, err := json.Marshal(page)
+		if err != nil || strings.Contains(string(raw), detail) {
+			t.Fatalf("display text leaked into JSON export: %v", err)
+		}
+	}
+	if _, err := e.RevokeSource(ctx, SourceSession, h.ID, "user_revoked"); err != nil {
+		t.Fatal(err)
+	}
+	fenced, err := e.DisplayMessagePage(ctx, h.ID, -1, 100)
+	if err != nil || len(fenced.DisplayThoughts) != 0 {
+		t.Fatalf("revoked display history: %v", err)
+	}
+	for _, m := range read().Messages {
+		if m.DisplayThought != "" || m.ContentState != HostContentUnavailable {
+			t.Fatalf("revoked row %d exposed content", m.Seq)
+		}
+	}
+}
 
 func TestMessagePageLoadsNewestThenOlderWithoutOverlap(t *testing.T) {
 	engine, err := Open(Options{Workspace: t.TempDir()})

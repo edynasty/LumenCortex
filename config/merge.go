@@ -208,6 +208,9 @@ func (c *Config) merge(source string) error {
 	if err := c.mergeRoles(drop); err != nil {
 		return err
 	}
+	if err := c.mergeMaintenance(drop); err != nil {
+		return err
+	}
 	return c.eff.resolveAuxiliaries()
 }
 
@@ -396,6 +399,22 @@ func cloneFile(f File) File {
 	out := f
 	out.Failover = slices.Clone(f.Failover)
 	out.Roles = cloneRoles(f.Roles)
+	if f.Compaction != nil {
+		v := f.Compaction.clone()
+		out.Compaction = &v
+	}
+	if f.Storage != nil {
+		v := *f.Storage
+		out.Storage = &v
+	}
+	if f.Title != nil {
+		v := *f.Title
+		v.Enabled = cloneFlag(v.Enabled)
+		out.Title = &v
+	}
+	if f.Reasoning != nil {
+		out.Reasoning = &ReasoningDisplay{Persist: cloneFlag(f.Reasoning.Persist)}
+	}
 	if f.Skills != nil {
 		s := f.Skills.clone()
 		out.Skills = &s

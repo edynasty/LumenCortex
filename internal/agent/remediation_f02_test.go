@@ -86,7 +86,10 @@ func (a realSQLiteAgentStore) ChargeRecovery(ctx context.Context, owner session.
 	return a.s.ChargeRecovery(ctx, owner, id)
 }
 
-func (a realSQLiteAgentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
+func (a realSQLiteAgentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string) (int64, error) {
+	if displayThought != "" {
+		return 0, fmt.Errorf("display history requires a run-bound store")
+	}
 	return a.s.AppendAnswered(ctx, sessionID, requestID, m)
 }
 
@@ -227,7 +230,7 @@ func TestF02LiveAndColdSQLiteResumeRepairFloorParity(t *testing.T) {
 			Role:      "assistant",
 			ToolCalls: []protocol.ToolCall{{ID: tcID, Name: "bash", Arguments: json.RawMessage(`{"command":"make test"}`)}},
 		}
-		aSeq, err := store.AppendAnswered(ctx, sid, reqID, asst)
+		aSeq, err := store.AppendAnswered(ctx, sid, reqID, asst, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +293,7 @@ func TestF02LiveAndColdSQLiteResumeRepairFloorParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	propMsg := protocol.Message{Role: "assistant", Content: "All tests fixed."}
-	propSeq, err := store.AppendAnswered(ctx, sid, req41, propMsg)
+	propSeq, err := store.AppendAnswered(ctx, sid, req41, propMsg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +413,7 @@ func TestF02MultiToolCallAttributionAndUserResetOnRealSQLite(t *testing.T) {
 			{ID: "m1-bash", Name: "bash", Arguments: json.RawMessage(`{"command":"go test"}`)},
 		},
 	}
-	seqA1, err := store.AppendAnswered(ctx, sid, "req-m1", asst1)
+	seqA1, err := store.AppendAnswered(ctx, sid, "req-m1", asst1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +562,7 @@ func TestF02HistoryOverflowStreamsFromRealSQLite(t *testing.T) {
 		Role:      "assistant",
 		ToolCalls: []protocol.ToolCall{{ID: "s-tc-0", Name: "bash", Arguments: json.RawMessage(`{"command":"true"}`)}},
 	}
-	firstMutSeq, err := store.AppendAnswered(ctx, sid, "req-s0", asst0)
+	firstMutSeq, err := store.AppendAnswered(ctx, sid, "req-s0", asst0, "")
 	if err != nil {
 		t.Fatal(err)
 	}

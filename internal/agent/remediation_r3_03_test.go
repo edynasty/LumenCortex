@@ -222,7 +222,7 @@ func TestR303GatedLedgerNamesTheExecutingCallLiveAndCold(t *testing.T) {
 		{ID: "c-read", Name: "read_file", Arguments: json.RawMessage(`{"path":"fix.go"}`)},
 		{ID: "c-write", Name: "write_file", Arguments: json.RawMessage(`{"path":"fix.go","content":"package p"}`)},
 	}}
-	aSeq, err := st.AppendAnswered(ctx, sid, reqID, asst)
+	aSeq, err := st.AppendAnswered(ctx, sid, reqID, asst, "")
 	if err != nil {
 		t.Fatal(err)
 	}

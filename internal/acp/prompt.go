@@ -36,7 +36,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	b.mu.Unlock()
 	go func() {
 		defer cancel()
-		response, problem := s.run(ctx, b, input, cmd, arg)
+		response, problem := s.run(ctx, b, input, cmd, arg, t.done)
 		b.mu.Lock()
 		if ctx.Err() != nil {
 			response.StopReason, problem = "cancelled", nil
@@ -53,7 +53,7 @@ func localCommand(cmd string) bool {
 	return cmd == "fast" || cmd == "debug" || cmd == "compact"
 }
 
-func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, arg string) (promptResponse, *rpcError) {
+func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, arg string, replied <-chan struct{}) (promptResponse, *rpcError) {
 	var response promptResponse
 	if localCommand(cmd) {
 		response.StopReason = "end_turn"
@@ -122,6 +122,20 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		Interactive: true, Input: input.text, Images: input.images, Policy: c.mode,
 		ModelRef: c.model, ManualModel: c.manual, Effort: c.override, ServiceTier: c.tierOverride,
 		Subagents: &subagents, OnDelta: feed.send,
+		TitleFromGoal: true,
+		OnTitle: func(titleCtx context.Context) {
+			// Never race the prompt's own summary or send to a replacement binding.
+			select {
+			case <-replied:
+			case <-titleCtx.Done():
+				return
+			}
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if !b.detached && b.active == nil {
+				s.notifySessionInfo(titleCtx, e, b, true)
+			}
+		},
 	}
 	if review {
 		subagents = false
@@ -174,7 +188,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		return response, turnFailure(result.ExitKind, err)
 	}
 	if response.StopReason != "cancelled" {
-		s.notifySessionInfo(ctx, e, b.id)
+		s.notifySessionInfo(ctx, e, b, false)
 	}
 	return response, nil
 }

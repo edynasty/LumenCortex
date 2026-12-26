@@ -396,7 +396,7 @@ func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state
 		if err != nil {
 			return err
 		}
-		seq, err = appendMessageRow(ctx, conn, owner.SessionID, notice.Role, raw)
+		seq, err = appendMessageRow(ctx, conn, owner.SessionID, notice.Role, raw, "")
 		if err != nil {
 			return err
 		}

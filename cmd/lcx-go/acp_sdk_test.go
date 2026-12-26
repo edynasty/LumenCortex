@@ -185,6 +185,7 @@ func TestACPPaseoSDK(t *testing.T) {
 	defer srv.Close()
 	writeConfig(t, filepath.Join(filepath.Dir(global), "lumencortex.yaml"), fmt.Sprintf(`roles:
   default: [local/red, local/blue]
+reasoning: {persist: false}
 providers:
   local:
     settings: {baseURL: %q}
@@ -217,6 +218,121 @@ providers:
 		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
 	}
 	acpState(t, true)
+}
+
+func TestACPPaseoSDKMaintenance(t *testing.T) {
+	global, ws := paseoSDKEnv(t)
+	writeConfig(t, filepath.Join(ws, "archive.txt"), strings.Repeat("sdk-receipt-body\n", 200))
+	// Hold the title until the SDK has seen the first prompt response. A
+	// synchronous title or a notification piggybacked on that turn cannot pass.
+	replied := make(chan struct{}, 1)
+	var nativeCalls atomic.Int32
+	native := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/replied" && r.Method == http.MethodPost {
+			select {
+			case replied <- struct{}{}:
+			default:
+				t.Error("repeated prompt acknowledgement")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if nativeCalls.Add(1) != 1 || r.URL.Path != "/v1/responses" {
+			t.Error("unexpected native model request")
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"Public SDK "}`+"\n\n")
+		fmt.Fprint(w, `data: {"type":"response.reasoning_text.delta","output_index":0,"delta":"`+acpPrivate+`"}`+"\n\n")
+		fmt.Fprint(w, `data: {"type":"response.reasoning_summary_text.delta","output_index":0,"summary_index":0,"delta":"summary."}`+"\n\n")
+		fmt.Fprint(w, `data: {"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Archive ready."}`+"\n\n")
+		fmt.Fprint(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","id":"rs_sdk","encrypted_content":"enc-`+acpPrivate+`","summary":[{"type":"summary_text","text":"final-`+acpPrivate+`"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Archive ready."}]}],"usage":{"input_tokens":100,"output_tokens":20,"total_tokens":120}}}`+"\n\n")
+	}))
+	defer native.Close()
+	chat := newScriptedSSEServer(t, func(step int, body map[string]any) sseReply {
+		raw, _ := json.Marshal(body)
+		has := func(text string) bool { return bytes.Contains(raw, []byte(text)) }
+		if has(acpPrivate) || has("Public SDK") {
+			t.Errorf("request %d leaked private or display-only data", step)
+		}
+		if step == 0 || step == 5 {
+			if body["model"] != "small" || body["tools"] != nil {
+				t.Errorf("request %d: expected a tool-free @smol call", step)
+			}
+		} else if body["model"] != "main" {
+			t.Errorf("request %d: wrong main model", step)
+		}
+		switch step {
+		case 0:
+			if !has("plain-text session title") || !has("Check the archive.") || has("Archive ready.") {
+				t.Error("incorrect title source")
+			}
+			select {
+			case <-replied:
+			case <-time.After(5 * time.Second):
+				t.Error("title blocked the prompt response")
+			}
+			return sseReply{Text: "SDK archive audit"}
+		case 1:
+			if !has("Archive ready.") {
+				t.Error("load lost the public answer")
+			}
+			return sseReply{ToolCalls: []sseToolCall{{ID: "archive_read", Name: "read_file", Args: map[string]string{"path": "archive.txt"}}}}
+		case 2:
+			if !strings.Contains(wireToolOutputByID(body, "archive_read"), "sdk-receipt-body") {
+				t.Error("missing original tool receipt")
+			}
+		case 4:
+			if !strings.Contains(wireToolOutputByID(body, "archive_read"), "omittedBytes") || has("sdk-receipt-body") {
+				t.Error("shake did not project the old receipt to metadata")
+			}
+		case 5:
+			if !has("handoff") || !has("focus on API changes") || !has("Archive ready.") || !has("Summary source.") || has("Latest checkpoint.") || has("sdk-receipt-body") {
+				t.Error("summary received the wrong focus or transcript range")
+			}
+			return sseReply{Text: `{"goal":"review","decisions":"sdk-handoff-decision","changes":"api.go","pending":"verify"}`}
+		case 6:
+			if !has("sdk-handoff-decision") || !has("Latest checkpoint.") || has("Summary source.") {
+				t.Error("summary did not replace the old prefix and keep the latest checkpoint")
+			}
+		case 8:
+			if has("Remote source.") || !has("Remote checkpoint.") {
+				t.Error("remote fallback did not trim the old prefix")
+			}
+		case 10:
+			if has("Trim source.") || !has("Trim checkpoint.") {
+				t.Error("trim did not retain just the recent suffix")
+			}
+		}
+		return sseReply{Text: "Noted."}
+	})
+	writeConfig(t, filepath.Join(filepath.Dir(global), "lumencortex.yaml"), fmt.Sprintf(`roles:
+  default: native/coder
+  smol: local/small
+storage: {mode: workspace}
+compaction: {keepRecentTokens: 512}
+providers:
+  native:
+    package: openai-responses
+    settings: {baseURL: %q}
+    models: {coder: {modalities: {input: [text, image]}}}
+  local:
+    settings: {baseURL: %q}
+    models: {main: {}, small: {}}
+`, native.URL, chat.URL))
+	runPaseoSDK(t, ws, "LCX_SDK_MAINTENANCE=1", "LCX_SDK_ACK="+native.URL+"/replied")
+	if nativeCalls.Load() != 1 || len(chat.requests()) != 11 {
+		t.Fatal("expected one native answer, nine Chat steps, one title and one handoff")
+	}
+	state := acpState(t, true)
+	if state != filepath.Join(ws, ".lumencortex") {
+		t.Fatalf("unexpected workspace state directory: %s", state)
+	}
+	ignore, err := os.ReadFile(filepath.Join(state, ".gitignore"))
+	if err != nil || strings.TrimSpace(string(ignore)) != "*" {
+		t.Fatalf("workspace state is not ignored: %q, %v", ignore, err)
+	}
 }
 
 // Run the same wire assertions with a portable stdio client and with Paseo's

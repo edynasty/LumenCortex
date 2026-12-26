@@ -35,7 +35,10 @@ type Protected struct {
 // legacyStateGlobs are the names, matched case-insensitively against the first component under
 // Protected.Legacy, that hold or guard state: the database and its sidecars, the locks, the run
 // locks, the backups, the checkpoint marker, the kept command output, and the copy a migration leaves.
-var legacyStateGlobs = []string{"lumencortex.db*", "db.lock", "bind.lock", "checkpoint.lock", "runs", "backups", "checkpoint.pending*", "legacy-state-*", "eval", "eval-workspaces", "outputs"}
+var legacyStateGlobs = []string{
+	"lumencortex.db*", "db.lock", "bind.lock", "checkpoint.lock", "runs", "backups", "checkpoint.pending*", "legacy-state-*",
+	"eval", "eval-workspaces", "outputs", "jobs", "logs", "mcp-catalog", "tool-policy.json", "tool-policy.migration", ".gitignore",
+}
 
 // maxProtectedEntries bounds the walk that collects the files whose identity is compared. State
 // directories hold a few dozen files; more than this is refused rather than guessed at.

@@ -1067,6 +1067,20 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("button", { name: /^Effort:/ })).toHaveAccessibleName("Effort: Effort fixed");
   });
 
+  test("a saved summary toggles separately from the assistant answer", async ({ page }) => {
+    await open(page, "", 1180);
+    await openThread(page, "Improve review diff rendering");
+    const toggle = page.locator("summary").filter({ hasText: /^Thinking$/ });
+    const detail = page.getByText("Compared the left and right gutters at narrow widths.", { exact: true });
+    await expect(toggle).toBeVisible();
+    await expect(detail).toBeHidden();
+    await toggle.press("Enter");
+    await expect(detail).toBeVisible();
+    await expect(page.getByText(/Diff rows now keep their gutter width/).first()).toBeVisible();
+    await toggle.click();
+    await expect(detail).toBeHidden();
+  });
+
   test("picking Auto is keyboard reachable and sends effort auto to the bridge", async ({ page }) => {
     await open(page, "", 1180);
     await openThread(page, "Improve review diff rendering");

@@ -11,7 +11,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - **默认模式是 `full`，包括执行命令。** `LCX_ACP_DEFAULT_MODE=workspace` 允许直接编辑工作区，执行命令需通过 `session/request_permission`：仅本次、当前绑定内允许命令或拒绝。拒绝作为失败工具结果交回模型继续决策；取消会放弃审批并忽略迟到回复。角色权限上限仍生效，授权不扩展到 MCP 或调试器。只读探索用 `read-only`。
 - 回合间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `service_tier`。手选模型只在该模型重试；[角色链](go-provider.zh-CN.md#yaml角色链与加速档)在本轮工具调用中优先保留已成功应答的候选。
 - `/fast [on|off|flex|default|status]` 查看或切换服务档。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
-- SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 只实时传输；客户端仍可能展示或保存收到的内容，不可信客户端应关闭该开关。
+- SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 传递可见思考。`reasoning.persist` 默认 `true`，只保留已接纳回复的展示文本，供历史回放。隐藏推理、签名和密文不持久化；实时推送与展示存储可分别关闭。
 - 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.yaml` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
 - `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。
 - 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/fast`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
@@ -19,13 +19,24 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
 
 - 有计量时，`session/prompt` 在 `usage` 中返回**本回合**用量，取消时也包含已结算部分。`inputTokens` 含缓存输入，`cachedReadTokens`、`cachedWriteTokens` 和 `thoughtTokens` 是分项，不另加。未知分项省略，已知的零保留。`usage_update.cost` 是按模型目录价估算的累计美元费用，不是实付账单；本轮或历史余额无法可靠计价时不报。
-- `/compact` 即时报告压缩前后的预估占比并更新进度条。后续请求从持久化的新起点开始，目标保留约 30% 可用输入预算的最近历史；优先保留完整工具组、未读消息和修复中的必要证据。不调用模型或工具，不生成摘要、不删历史，不清空 Task State 或有效性证据。
+- `/compact` 延续不调用模型的确定性裁剪，目标保留约 30% 可用输入预算；`/compact [shake|summary|remote|trim] [侧重]` 可指定策略。即时更新占比估算，优先保留完整工具组、未读消息和修复证据，不删除转录、Task State 或有效性记录。
 
 窗口对 Base64 等连续高密度 ASCII 串提高权重。会话按模型路由记录最近一次实测输入与整份请求估算的比值，低估时收紧预算（最多按 2.5 倍计算），重启后仍生效。未遇预算压力时保持前缀，达到阈值后按半窗滑动。校准用于预测，无法保证首次请求或内容突变时完全没有误差。
 
-切源或切模型时同步刷新模型、推理档位与上下文容量；手动锁定的推理档位也会限制可用的图片路由。真实回合通过 `session_info_update` 更新可见标题和最后活动时间，本地命令不创建空会话。认证失败、限流、上游暂不可用、配置和窗口超限各有明确提示，不转述网关错误正文。
+切模型时同步刷新模型、推理档位与上下文容量；手动锁定的推理档位也会限制可用的图片路由。真实回合通过 `session_info_update` 更新可见标题和最后活动时间，本地命令不创建空会话。认证失败、限流、上游暂不可用、配置和窗口超限各有明确提示，不转述网关错误正文。
 
 [缓存策略](go-provider.zh-CN.md#提示词缓存与会话亲和)跟随当前路由。降级重发独立登记请求，不额外消耗 Agent 步。亲和键跨回合稳定，不包含原始会话 ID，显式请求头可覆盖。进度条表示当前窗口，`session/prompt.usage` 表示本回合，已知的目录成本为累计值。即便不同路由使用同一个上游模型名也不跨模型回传推理；仅插入运行时通知不会结束当前工具回合。
+
+### 上下文维护、标题与存储
+
+[完整 YAML 示例](configuration-example.md) 可放在全局目录。受信任项目可覆盖 `compaction`、`title`、`reasoning.persist` 与存储模式。辅助模型可能产生费用；请求数、Token 或费用设有硬上限时，不额外发起这些请求。
+
+- `compaction.enabled` 默认开启。触发水位为校准后可用输入的 85%（10–100），`modelThresholds` 中精确模型优先于 `provider/*`，再回退到 `thresholdPercent`。`keepRecentTokens` 目标保留最近 64,000 tokens，尊重原子组与物理容量。禁用自动维护也不能突破硬上限。
+- `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。先在请求视图中折叠早期文件和命令收据。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
+- `title.enabled` 默认开启。首个交互回合完成后后台生成标题，不阻塞答复、不覆盖手动命名。`title.model` 默认 `@smol`，无显式轻量模型时使用清洗后的首句；`title.icons` 支持 `none`（默认）、`emoji`。标题更新通过 `session_info_update` 通知。
+- `reasoning.persist: false` 停止新增展示记录，不删除旧数据；实时推送由 `features.reasoningStream` 单独控制。历史展示文本不进入任何后续请求、摘要、恢复或子代理。
+- Host API 1.9 在 `session.messageViews` 中增加可选 `displayThought`，Desktop 与正文分开展示，旧版协议不返回该字段。每条展示记录最多保存 64 KiB，Host 省略超过 16 KiB 的整段展示内容。已撤回消息不返回展示文本。
+- `storage.mode: central` 按规范工作区路径分库，默认 `~/.local/state/lumencortex/workspaces/<key>/`，支持 `XDG_STATE_HOME`。仅全局 `storage.dir` 可改集中根目录。`workspace` 使用项目 `.lumencortex/`，首次建库写入忽略规则 `*`，拒绝读取被 Git 追踪的库。选择路径不搬迁数据，未显式指定时保留旧库发现规则。
 
 ### 日常功能开关
 
@@ -39,7 +50,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
 | CLI 首次退出自检 | `LCX_FIRST_EXIT_AUDIT=1` 启用，仅适用于自主 CLI 任务。 |
-| `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，不启用存储或重放。 |
+| `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，`reasoning.persist` 单独控制历史展示存储。 |
 
 ## 一次 Run 如何工作
 

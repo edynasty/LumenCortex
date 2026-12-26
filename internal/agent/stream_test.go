@@ -48,7 +48,7 @@ func TestLoopDeltaCommitsBeforeToolsAndStaysRunLocal(t *testing.T) {
 			order = append(order, e.Type)
 		}
 	}}
-	opts := Options{Session: testRef, MaxSteps: 2, MaxToolCallsPerStep: 1, OnDelta: func(d protocol.StreamDelta) {
+	opts := Options{Session: testRef, MaxSteps: 2, MaxToolCallsPerStep: 1, PersistThoughts: true, OnDelta: func(d protocol.StreamDelta) {
 		deltas = append(deltas, d)
 		if d.Committed {
 			env := store.request(d.RequestID)
@@ -64,6 +64,9 @@ func TestLoopDeltaCommitsBeforeToolsAndStaysRunLocal(t *testing.T) {
 	}
 	late(protocol.StreamDelta{Thought: "after-run"})
 	first, second := store.requests[0], store.requests[1]
+	if len(store.thoughts) != 1 || store.thoughts[*first.AnsweredSeq] != thought {
+		t.Fatal("tool step's display thought was lost or copied into a subsequent answer")
+	}
 	want := []protocol.StreamDelta{
 		{Step: 1, RequestID: first.RequestID, Thought: thought},
 		{Step: 1, RequestID: first.RequestID, Text: fragment},
@@ -83,6 +86,23 @@ func TestLoopDeltaCommitsBeforeToolsAndStaysRunLocal(t *testing.T) {
 		if strings.Contains(string(raw), secret) || strings.Contains(fmt.Sprint(events), secret) {
 			t.Error("speculative data escaped into durable records or public events")
 		}
+	}
+}
+
+func TestDisplayThoughtBoundWithoutObserver(t *testing.T) {
+	store := envStore("stream-bound")
+	prefix := strings.Repeat("x", session.MaxDisplayThoughtBytes-2)
+	p := &funcProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		req.OnDelta(protocol.StreamDelta{Thought: "raw", LiveOnly: true})
+		req.OnDelta(protocol.StreamDelta{Thought: prefix})
+		req.OnDelta(protocol.StreamDelta{Thought: "\u6587"})
+		req.OnDelta(protocol.StreamDelta{Thought: "tail"})
+		return answerOf("done"), nil
+	}}
+	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}
+	result, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 1, PersistThoughts: true})
+	if err != nil || result.Final != "done" || len(store.thoughts) != 1 || store.thoughts[1] != prefix {
+		t.Fatalf("display history did not keep the complete UTF-8 prefix: bytes=%d err=%v", len(store.thoughts[1]), err)
 	}
 }
 
@@ -113,7 +133,7 @@ func TestLoopDeltaResetsBeforeRetryOrFailover(t *testing.T) {
 				return answerOf("done"), nil
 			}}
 			models := testModels(p)
-			opts := Options{Session: testRef, MaxSteps: 1, OnDelta: func(d protocol.StreamDelta) { deltas = append(deltas, d) }}
+			opts := Options{Session: testRef, MaxSteps: 1, PersistThoughts: true, OnDelta: func(d protocol.StreamDelta) { deltas = append(deltas, d) }}
 			if kind == "availability" {
 				opts.Recovery = Recovery{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxRetries: 1}
 			} else if kind != "empty" {
@@ -140,6 +160,9 @@ func TestLoopDeltaResetsBeforeRetryOrFailover(t *testing.T) {
 				{Step: 1, RequestID: first.RequestID, Reset: true},
 				{Step: 1, RequestID: second.RequestID, Text: "done"},
 				{Step: 1, RequestID: second.RequestID, Committed: true, Seq: *second.AnsweredSeq},
+			}
+			if len(store.thoughts) != 0 {
+				t.Fatal("discarded fragments reached the accepted retry")
 			}
 			if first.State != session.RequestUnknown || !slices.Equal(deltas, want) {
 				t.Fatalf("deltas=%+v states=%v", deltas, states(store.envelopes()))
@@ -175,12 +198,15 @@ func TestLoopDeltaResetsUnstoredAnswer(t *testing.T) {
 				loop.Store = &faultStore{memoryStore: store, failAppend: func(protocol.Message) error { return errors.New("disk full") }}
 			}
 			var deltas []protocol.StreamDelta
-			_, err := loop.Run(ctx, store.state.ID, Options{Session: testRef, MaxSteps: 1, OnDelta: func(d protocol.StreamDelta) {
+			_, err := loop.Run(ctx, store.state.ID, Options{Session: testRef, MaxSteps: 1, PersistThoughts: true, OnDelta: func(d protocol.StreamDelta) {
 				deltas = append(deltas, d)
 				if kind == "observer-panic" && d.Thought != "" {
 					panic(d.Thought)
 				}
 			}})
+			if len(store.thoughts) != 0 {
+				t.Fatal("uncommitted thought was saved")
+			}
 			if err == nil || len(store.messages) != 1 || len(store.requests) != 1 || store.requests[0].State != session.RequestUnknown {
 				t.Fatalf("err=%v messages=%v states=%v", err, store.messages, states(store.envelopes()))
 			}

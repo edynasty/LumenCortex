@@ -30,7 +30,7 @@ var builtinCommands = []slashCommand{
 	{Name: "fast", Description: "Inspect or change the service tier for this session", Input: commandInput{"[on|off|flex|default|status]"}},
 	{Name: "debug", Description: "Inspect or change the session debugger grant", Input: commandInput{"[on|off|status]"}},
 	{Name: "review", Description: "Review uncommitted changes without editing files"},
-	{Name: "compact", Description: "Trim older context window history while keeping Task State and recent turns"},
+	{Name: "compact", Description: "Maintain context while keeping Task State and recent turns", Input: commandInput{"[shake|summary|remote|trim] [focus]"}},
 }
 
 func builtin(id string) bool {
@@ -166,8 +166,12 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 	var out strings.Builder
 	if cmd == "compact" {
 		s.commandConfig(ctx, b)
-		if arg != "" {
-			return invalid("Usage: /compact")
+		method, focus := arg, ""
+		if i := strings.IndexFunc(arg, unicode.IsSpace); i >= 0 {
+			method, focus = arg[:i], strings.TrimSpace(arg[i:])
+		}
+		if !slices.Contains([]string{"", "shake", "remote", "summary", "trim"}, method) || len(focus) > 4096 {
+			return invalid("Usage: /compact [shake|summary|remote|trim] [focus up to 4096 bytes]")
 		}
 		size := b.selection.contextSize(b.selection.model)
 		var report lcx.Compaction
@@ -177,7 +181,7 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 				return problem
 			}
 			var err error
-			report, err = e.CompactContext(ctx, b.id, b.selection.model)
+			report, err = e.CompactContextWith(ctx, b.id, b.selection.model, method, focus)
 			if errors.Is(err, lcx.ErrRunHeld) {
 				return busy
 			}
@@ -190,6 +194,11 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 			return invalid("Select a model with a context limit before compacting")
 		}
 		fmt.Fprintf(&out, "Context window (estimated): %.1f%% -> %.1f%% (%d -> %d tokens of %d). Task State and transcript retained.", 100*float64(report.Before)/float64(size), 100*float64(report.After)/float64(size), report.Before, report.After, size)
+		if report.Method != "" {
+			fmt.Fprintf(&out, " Method: %s.", report.Method)
+		} else if method != "" {
+			out.WriteString(" No eligible older groups or supported method.")
+		}
 		s.updateContext(ctx, b.id, b.usageUpdate(size, int64(report.After)))
 	} else if cmd == "fast" {
 		if problem := s.fastCommand(ctx, b, arg, &out); problem != nil {

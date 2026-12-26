@@ -6,7 +6,7 @@ DAP 调试的是 Agent 正在开发或运行的目标程序；暂停 Agent 自�
 
 ## CLI 与 ACP 会话
 
-在 `lumencortex.json` 中设置 `features.dap`。例如，希望在 ACP 中按需开启调试，但不允许附加进程或执行任意表达式，可在全局配置中写入：
+在 `lumencortex.yaml` 或兼容的 `lumencortex.json` 中设置 `features.dap`。例如，希望在 ACP 中按需开启调试，但不允许附加进程或执行任意表达式，可在全局配置中写入：
 
 ```json
 {
@@ -23,11 +23,12 @@ DAP 调试的是 Agent 正在开发或运行的目标程序；暂停 Agent 自�
 
 - `off`（默认）：不创建调试管理器、不探测适配器、不授权。`/debug on` 不能绕过此设置。
 - `on-demand`：在受信任的工作区中，必须通过 ACP 的 `/debug on` 明确授权当前会话。普通提示词即使要求调试，也不会触发授权。非交互式 CLI 不支持斜杠命令，因此此模式下 `agent` 和 `resume` 不会自动获得调试权限。
+- `auto`：受信任、`full` 且适配器可用时，模型可用 `use_extension` 的 `action: "describe"`、`extension: "debugger"` 激活调试，再用 `action: "call"` 调指定方法。`/debug off` 阻止自动激活。
 - `always`：在受信任的工作区中，CLI 的 `agent`、`resume` 和 ACP 会话自动获得权限，但不会自动启动目标程序。
 
 在 ACP 中，`/debug status` 查看当前状态，`/debug off` 撤销授权并关闭本会话拥有的适配器，对 `always` 也有效。该操作仅影响当前会话绑定，不修改配置，也不影响后续重新绑定；策略允许时可用 `/debug on` 再次开启。授权不跨会话共享。只有工作区受信任、会话已授权且策略为 `full` 时，Agent 才能看到 `debug_start` 等调试工具，常规工具过滤规则仍然生效。
 
-适配器命令和权限只读取全局 `dap` 配置。在受信任的工作区启用调试后，引擎打开时默认探测已安装的 LLDB、Delve、debugpy 和 js-debug；即使按需授权尚未开启，也会探测，但不会安装软件。将 `discover` 设为 `false` 可仅使用 `dap.adapters`，每项指定唯一的 `id`、`language` 和可执行文件绝对路径 `command`（IntelliJ MCP 配置见下文）。自定义适配器优先于同名预设。默认最多同时调试 4 个目标（可设 1–16），最长运行 900 秒（可设 1–3600）。探测成功不代表平台沙箱一定允许启动。
+适配器命令和权限只读取全局 `dap` 配置。在受信任的工作区启用调试后，引擎打开时默认探测已安装的 LLDB、Delve、debugpy 和 js-debug；即使按需授权尚未开启，也会探测，但不会安装软件。将 `discover` 设为 `false` 可仅使用 `dap.adapters`，每项指定唯一的 `id`、`language` 和可执行文件绝对路径 `command`（IntelliJ MCP 配置见下文）。自定义适配器优先于同名预设。默认最多同时调试 4 个目标（可设 1–16），受信任工作区默认运行上限 3600 秒（可设 1–3600），表达式求值默认允许，`allowEvaluate: false` 可关闭。探测成功不代表平台沙箱一定允许启动。
 
 `allowAttach` 只允许附加到当前 Run 在同一沙箱内预先启动的目标，不能指定任意 PID 或网络端点。关闭 `allowEvaluate` 时仍可按名称读取可见变量，但不能执行任意表达式或设置条件断点。两项权限默认均关闭。
 

@@ -83,7 +83,7 @@ func TestPromptLiveDeltaAndSerialSuffix(t *testing.T) {
 					t.Error("missing live callback")
 					return textAnswer("missing")
 				}
-				req.OnDelta(protocol.StreamDelta{Thought: "IN_MEMORY_ONLY"})
+				req.OnDelta(protocol.StreamDelta{Thought: "IN_MEMORY_ONLY", LiveOnly: true})
 				req.OnDelta(protocol.StreamDelta{Text: "看"})
 				select {
 				case <-received:
@@ -149,6 +149,58 @@ func TestPromptLiveDeltaAndSerialSuffix(t *testing.T) {
 			}
 			p.read("available_commands_update")
 		})
+	}
+}
+
+func TestSessionLoadShowsOnlyAcceptedDisplayThoughtOnce(t *testing.T) {
+	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		for _, m := range req.Messages {
+			if strings.Contains(m.Content, "display-only") || strings.Contains(m.Content, "live-only") {
+				t.Error("thought was sent back to the model")
+			}
+		}
+		if slices.ContainsFunc(req.Messages, func(m protocol.Message) bool {
+			return m.Role == "user" && strings.Contains(m.Content, "FOLLOWUP_DISPLAY_TEST")
+		}) {
+			return textAnswer("continued")
+		}
+		req.OnDelta(protocol.StreamDelta{Thought: "live-only", LiveOnly: true})
+		req.OnDelta(protocol.StreamDelta{Thought: "display-"})
+		req.OnDelta(protocol.StreamDelta{Thought: "only"})
+		return textAnswer("answer")
+	})
+	t.Setenv("LCX_ACP_THOUGHT_STREAM", "1")
+	setConfig(t, `{"model":"local/m","title":{"enabled":false},"providers":{"local":{"models":{"m":{}}}}}`)
+	id := p.newSession(`[]`)
+	p.ask(id, `{"type":"text","text":"look"}`)
+	if live := p.finish("end_turn"); strings.Count(live, "agent_thought_chunk") != 3 || strings.Count(live, "display-") != 1 || strings.Count(live, "live-only") != 1 {
+		t.Fatalf("lost or duplicate live deltas: %s", live)
+	}
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":6,"method":"session/load","params":{"cwd":%q,"sessionId":%q,"mcpServers":[]}}`, p.cwd, id))
+	var got []string
+	for {
+		f := p.read(`"jsonrpc":"2.0"`)
+		if f.Method != "session/update" {
+			if string(f.ID) != "6" || len(f.Result) == 0 {
+				t.Fatalf("load failed: %s", f.Error)
+			}
+			break
+		}
+		var event struct{ Update map[string]any }
+		if err := json.Unmarshal(f.Params, &event); err != nil {
+			t.Fatal(err)
+		}
+		if kind := event.Update["sessionUpdate"]; kind == "agent_thought_chunk" || kind == "agent_message_chunk" {
+			got = append(got, kind.(string)+":"+event.Update["content"].(map[string]any)["text"].(string))
+		}
+	}
+	if !slices.Equal(got, []string{"agent_thought_chunk:display-only", "agent_message_chunk:answer"}) {
+		t.Fatalf("history: %q", got)
+	}
+	p.read("available_commands_update")
+	p.ask(id, `{"type":"text","text":"FOLLOWUP_DISPLAY_TEST"}`)
+	if next := p.finish("end_turn"); strings.Contains(next, "agent_thought_chunk") || !strings.Contains(next, "continued") {
+		t.Fatalf("history leaked into next live turn: %s", next)
 	}
 }
 

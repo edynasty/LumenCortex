@@ -80,6 +80,10 @@ func (s *Store) Projection(ctx context.Context, sessionID string) (Projection, e
 		return Projection{}, err
 	}
 	defer tx.Rollback()
+	return readProjection(ctx, tx, sessionID)
+}
+
+func readProjection(ctx context.Context, tx *sql.Tx, sessionID string) (Projection, error) {
 	var p Projection
 	var newest sql.NullInt64
 	var open, revoked int64
@@ -241,9 +245,11 @@ func withheldRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]
 	}
 	for seq, epoch := range withheld {
 		var one int
+		// A durable handoff may restate a read outside every later main
+		// request's suffix. Its own input interval is also an exposure.
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM request_envelopes
-			WHERE session_id = ? AND state = 'answered' AND purpose = ? AND first_seq <= ? AND last_seq >= ? AND fence_epoch < ? LIMIT 1`,
-			sessionID, PurposeMain, seq, seq, epoch).Scan(&one)
+			WHERE session_id = ? AND state = 'answered' AND purpose IN (?, ?) AND first_seq <= ? AND last_seq >= ? AND fence_epoch < ? LIMIT 1`,
+			sessionID, PurposeMain, PurposeCompaction, seq, seq, epoch).Scan(&one)
 		switch {
 		case err == nil:
 			return nil, IsolatedExposed, nil

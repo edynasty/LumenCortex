@@ -20,6 +20,16 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// Each attempt installs a distinct stream callback. Everything else, including
+// the in-memory Echo and tool definitions, must survive an empty retry intact.
+func sameRetryInput(a, b protocol.ProviderRequest) bool {
+	if a.OnDelta == nil || b.OnDelta == nil {
+		return false
+	}
+	a.OnDelta, b.OnDelta = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
 func TestEmptyRetryPreservesViewAndResetsOnlyAtNextStep(t *testing.T) {
 	store, tools, events := envStore("empty-view"), &countingTools{}, &eventLog{}
 	p := &scriptedProvider{responses: []protocol.ProviderResponse{
@@ -36,7 +46,7 @@ func TestEmptyRetryPreservesViewAndResetsOnlyAtNextStep(t *testing.T) {
 		t.Fatalf("steps: err=%v final=%q sends=%d tools=%d reads=%d", err, res.Final, len(p.seen), tools.calls.Load(), reads)
 	}
 	for _, i := range []int{0, 2} {
-		if !reflect.DeepEqual(p.seen[i], p.seen[i+1]) {
+		if !sameRetryInput(p.seen[i], p.seen[i+1]) {
 			t.Fatalf("changed prefix on retry of step %d", i/2+1)
 		}
 	}
@@ -349,7 +359,7 @@ func TestEmptyRetryKeepsLatestViewUnderBudgetPressure(t *testing.T) {
 		t.Fatalf("cause=%v sends=%d", cause, len(p.seen))
 	}
 	first := p.seen[0].Messages
-	if len(first) != len(base.Window.Messages)+1 || first[len(first)-1].Content != "latest" || !reflect.DeepEqual(p.seen[0], p.seen[1]) ||
+	if len(first) != len(base.Window.Messages)+1 || first[len(first)-1].Content != "latest" || !sameRetryInput(p.seen[0], p.seen[1]) ||
 		!slices.Contains(store.requests[1].Refs, "v:note:fresh") {
 		t.Fatalf("sent observations or references drifted: %v -> %v", store.requests[0].Refs, store.requests[1].Refs)
 	}

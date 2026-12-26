@@ -22,6 +22,7 @@ type memoryStore struct {
 	mu       sync.Mutex
 	state    SessionState
 	messages []protocol.Message
+	thoughts map[int64]string
 	steps    map[int64]any
 	cause    map[string]any // sessions.error_json as last written
 
@@ -228,7 +229,7 @@ func (s *memoryStore) AdmitRequest(_ context.Context, a session.RequestAdmission
 	s.requests = append(s.requests, &env)
 	return env, s.admitErr
 }
-func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID string, m protocol.Message) (int64, error) {
+func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID string, m protocol.Message, displayThought string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	env := s.request(requestID)
@@ -241,6 +242,12 @@ func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID stri
 	}
 	s.messages = append(s.messages, m)
 	seq := int64(len(s.messages) - 1)
+	if displayThought != "" {
+		if s.thoughts == nil {
+			s.thoughts = make(map[int64]string)
+		}
+		s.thoughts[seq] = displayThought
+	}
 	env.State, env.AnsweredSeq = session.RequestAnswered, &seq
 	return seq, nil
 }
@@ -527,13 +534,6 @@ func TestLoopRejectsPrematureFinal(t *testing.T) {
 	if last := next[len(next)-1]; last.Origin != protocol.OriginCompletionBlocked {
 		t.Fatalf("request after the blocked final ends with %+v, want the correction", last)
 	}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 type cancelProvider struct{}

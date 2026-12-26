@@ -218,6 +218,11 @@ func validateTyped(f File) error {
 	if err := validateSkills(f.Skills); err != nil {
 		return err
 	}
+	if f.Storage != nil {
+		if _, err := storageDir(f.Storage.Dir); err != nil {
+			return err
+		}
+	}
 	return validateDAP(f.DAP)
 }
 

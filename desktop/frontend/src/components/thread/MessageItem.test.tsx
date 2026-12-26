@@ -16,6 +16,7 @@ const labels = {
   copy: t.copy,
   copied: t.copied,
   runtimeNotice: t.runtimeNotice,
+  messageThought: t.messageThought,
   messageOmitted: t.messageOmitted,
   messageOmittedBody: t.messageOmittedBody,
   originToolInterrupted: t.originToolInterrupted,
@@ -71,6 +72,35 @@ it("Q8: never shows a user bubble for a raw row with a top-level runtime origin"
   expect(container.querySelector(".msg-user-bubble")).toBeNull();
   rerender(<MessageItem labels={labels} message={row("user", { role: "user", content: "Runtime rejected completion", origin: "" })} />);
   expect(container.querySelector(".msg-user-bubble")).toHaveTextContent("Runtime rejected completion");
+});
+
+describe("MessageItem display thoughts", () => {
+  it("keeps the read-only disclosure out of the clipboard and the saved note", async () => {
+    const user = userEvent.setup();
+    const onRemember = vi.fn().mockResolvedValue("");
+    const message = { ...row("assistant", { content: "the answer" }), displayThought: "[detail](https://example.org)" };
+    render(<MessageItem labels={labels} message={message} onRemember={onRemember} />);
+    const detail = screen.getByText(message.displayThought);
+    expect(detail.closest("details")).not.toHaveAttribute("open");
+    await user.click(screen.getByText(t.messageThought));
+    expect(detail).toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
+    await user.click(screen.getByRole("button", { name: t.copy }));
+    expect(await navigator.clipboard.readText()).toBe("the answer");
+    await user.click(screen.getByRole("button", { name: t.rememberTitle }));
+    await user.click(screen.getByRole("button", { name: t.rememberSave }));
+    expect(onRemember).toHaveBeenCalledWith("the answer");
+  });
+
+  it("shows tool-only thinking without answer actions and hides it on withdrawal", () => {
+    const message = { ...row("tool_call", { content: "" }), displayThought: "checking files" };
+    const { rerender } = render(<MessageItem labels={labels} message={message} onRemember={vi.fn()} />);
+    expect(screen.getByText(message.displayThought)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("(empty message)")).toBeNull();
+    rerender(<MessageItem labels={labels} message={{ ...message, withheld: true }} />);
+    expect(screen.queryByText(message.displayThought)).toBeNull();
+  });
 });
 
 describe("MessageItem Remember", () => {

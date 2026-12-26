@@ -446,6 +446,11 @@ func TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins(t *testing.T) {
 		t.Fatalf("workspace config.patch with trustedWorkspaces: got %v, want INVALID_ARGUMENT", globalOnlyErr)
 	}
 
+	_, storageErr, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tokAdmin, hostapi.MethodConfigPatch,
+		hostapi.ConfigPatchRequest{Scope: &ws1Scope, ScopeKind: hostapi.ConfigScopeWorkspace, Document: json.RawMessage(`{"storage":{"dir":"~/private-state"}}`)}, cmd("patch-ws-storage-dir"))
+	if storageErr == nil || storageErr.Code != hostapi.CodeInvalidArgument || !strings.Contains(storageErr.Message, "storage.dir") {
+		t.Fatalf("project state redirect: %v", storageErr)
+	}
 	// Valid workspace config.patch succeeds.
 	wsPatch, he, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tokAdmin, hostapi.MethodConfigPatch,
 		hostapi.ConfigPatchRequest{

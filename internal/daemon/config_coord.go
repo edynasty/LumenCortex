@@ -754,6 +754,9 @@ func rejectWorkspaceGlobalOnlyKeys(f config.File) error {
 	if f.DAP != nil {
 		bad = append(bad, "dap")
 	}
+	if f.Storage != nil && f.Storage.Dir != "" {
+		bad = append(bad, "storage.dir")
+	}
 	if f.Skills != nil && len(f.Skills.Roots) != 0 {
 		bad = append(bad, "skills.roots")
 	}

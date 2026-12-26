@@ -48,6 +48,7 @@ func newProjection(ctx context.Context, e *lcx.Engine, id, cwd string, emit func
 func replay(ctx context.Context, e *lcx.Engine, id, cwd string, emit func(map[string]any)) error {
 	p := newProjection(ctx, e, id, cwd, emit)
 	p.history = true
+	p.page = e.DisplayMessagePage
 	// ToolResult.OK lives in the bounded, metadata-only event journal, not
 	// the message body. A pruned prefix cannot be aligned to reused call IDs.
 	q := lcx.RuntimeEventQuery{SessionID: id, Type: "tool.end", Limit: 500}
@@ -87,7 +88,7 @@ func (p *projection) advance(ctx context.Context, until *toolEvent) error {
 	}
 	last := tail.Messages[0].Seq
 	if last > p.seq && (!tail.HasMore || last == p.seq+1) {
-		p.project(tail.Messages[0], until)
+		p.project(tail.Messages[0], tail.DisplayThoughts[last], until)
 		return p.denied
 	}
 	for p.seq < last && p.denied == nil {
@@ -98,7 +99,7 @@ func (p *projection) advance(ctx context.Context, until *toolEvent) error {
 			return err
 		}
 		for _, row := range page.Messages {
-			if row.Seq > p.seq && p.project(row, until) {
+			if row.Seq > p.seq && p.project(row, page.DisplayThoughts[row.Seq], until) {
 				return p.denied
 			}
 		}
@@ -109,7 +110,7 @@ func (p *projection) advance(ctx context.Context, until *toolEvent) error {
 
 // project returns true at the call or result corresponding to a live event.
 // Transcript JSON and provider metadata never go on the wire as a whole.
-func (p *projection) project(row lcx.Message, until *toolEvent) bool {
+func (p *projection) project(row lcx.Message, thought string, until *toolEvent) bool {
 	p.seq = row.Seq
 	var m protocol.Message
 	if row.Withheld || json.Unmarshal(row.JSON, &m) != nil {
@@ -136,6 +137,9 @@ func (p *projection) project(row lcx.Message, until *toolEvent) bool {
 	case "assistant":
 		clear(p.calls)
 		if p.history {
+			if thought != "" {
+				p.emit(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": textBlock(diag.MaskEventText(thought))})
+			}
 			m.Content = diag.MaskEventText(m.Content)
 		}
 		p.assistant(row.Seq, m.Content)

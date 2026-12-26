@@ -171,7 +171,7 @@ func TestF03ColdResumeLongGatedTurnSurvivesOnRealSQLite(t *testing.T) {
 				callID := fmt.Sprintf("b%d", i)
 				aSeq, err := seedStore.AppendAnswered(ctx, sid, req.RequestID, protocol.Message{
 					Role: "assistant", ToolCalls: []protocol.ToolCall{call(callID, "bash", `{"command":"go test ./..."}`)},
-				})
+				}, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -285,7 +285,7 @@ func TestF03FailoverFirstGuardAndAllScenarios(t *testing.T) {
 			cid := fmt.Sprintf("b%d", i)
 			_, _ = store.AppendAnswered(context.Background(), "f03-32-200", req.RequestID, protocol.Message{
 				Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"true"}`)},
-			})
+			}, "")
 			exID := fmt.Sprintf("ex-%d", i)
 			_ = store.AdmitExecution(context.Background(), session.ExecutionAdmission{
 				SessionID: "f03-32-200", ExecutionID: exID, RequestID: req.RequestID,
@@ -351,7 +351,7 @@ func TestF03FailoverFirstGuardAndAllScenarios(t *testing.T) {
 			cid := fmt.Sprintf("b%d", i)
 			_, _ = store.AppendAnswered(context.Background(), "f03-503", req.RequestID, protocol.Message{
 				Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"true"}`)},
-			})
+			}, "")
 			exID := fmt.Sprintf("ex503-%d", i)
 			_ = store.AdmitExecution(context.Background(), session.ExecutionAdmission{
 				SessionID: "f03-503", ExecutionID: exID, RequestID: req.RequestID,
@@ -457,7 +457,7 @@ func TestF03FailoverFirstGuardAndAllScenarios(t *testing.T) {
 			cid := fmt.Sprintf("bg%d", i)
 			_, err = store.AppendAnswered(ctx, sid, req.RequestID, protocol.Message{
 				Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"true"}`)},
-			})
+			}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -593,7 +593,7 @@ func TestF03FailoverFirstGuardAndAllScenarios(t *testing.T) {
 			cid := fmt.Sprintf("br%d", i)
 			_, _ = store1.AppendAnswered(ctx, sid, req.RequestID, protocol.Message{
 				Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"true"}`)},
-			})
+			}, "")
 			exID := fmt.Sprintf("exr-%d", i)
 			_ = store1.AdmitExecution(ctx, session.ExecutionAdmission{
 				SessionID: sid, RunID: "run-1", ExecutionID: exID, RequestID: req.RequestID,

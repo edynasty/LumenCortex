@@ -166,12 +166,12 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 
 // appendMessageRow inserts one transcript row at the session's next seq and touches updated_at. It runs
 // on the caller's transaction or connection and takes no other lock.
-func appendMessageRow(ctx context.Context, q querier, sessionID, role string, raw []byte) (int64, error) {
+func appendMessageRow(ctx context.Context, q querier, sessionID, role string, raw []byte, displayThought string) (int64, error) {
 	var seq int64
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), -1) + 1 FROM session_messages WHERE session_id = ?`, sessionID).Scan(&seq); err != nil {
 		return 0, err
 	}
-	if _, err := q.ExecContext(ctx, `INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, ?, ?, ?)`, sessionID, seq, role, string(raw)); err != nil {
+	if _, err := q.ExecContext(ctx, `INSERT INTO session_messages(session_id, seq, role, json, reasoning_text) VALUES(?, ?, ?, ?, ?)`, sessionID, seq, role, string(raw), displayThought); err != nil {
 		return 0, err
 	}
 	if _, err := q.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, now(), sessionID); err != nil {
@@ -201,7 +201,7 @@ func (s *Store) AppendMessageTaskState(ctx context.Context, sessionID, role stri
 		return 0, 0, err
 	}
 	defer tx.Rollback()
-	seq, err := appendMessageRow(ctx, tx, sessionID, role, raw)
+	seq, err := appendMessageRow(ctx, tx, sessionID, role, raw, "")
 	if err != nil {
 		return 0, 0, err
 	}

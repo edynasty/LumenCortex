@@ -29,6 +29,11 @@ type AgentOptions struct {
 	// never rewrites the shared configuration or another session's defaults.
 	Source    string `json:"-"`
 	Subagents *bool  `json:"-"` // explicit host override for supervised roots
+	// OnTitle runs after the first interactive turn's title commits. Its context
+	// belongs to the Engine, not the prompt. The host must honor cancellation.
+	OnTitle func(context.Context) `json:"-"`
+	// TitleFromGoal uses the host's original label instead of expanded skill or review instructions.
+	TitleFromGoal bool `json:"-"`
 	// Both callbacks are run-local host authority, never session or child state.
 	OnDelta          func(protocol.StreamDelta)                         `json:"-"`
 	ApproveExec      func(context.Context, string, map[string]any) bool `json:"-"`
@@ -350,6 +355,7 @@ type preparedRun struct {
 	// info is the session as the Start transaction committed it: running, with the
 	// new identity and the previous outcome cleared.
 	info        SessionInfo
+	title       *titleRequest
 	hostStart   *hostRunStart
 	finishOwned func()
 	// delivery is the pending record the Start committed, nil without a delivery contract.
@@ -468,6 +474,9 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 			err = errors.Join(err, r.engine.store.RecordInterruptedWorktree(persist, r.loopOpts.RecoveryOwner, digest))
 		}
 		cancel()
+	}
+	if err == nil && result.Status == agent.StatusCompleted && r.title != nil {
+		r.engine.startTitle(ctx, r.title)
 	}
 	return AgentResult{
 		SessionID:   result.SessionID,
@@ -855,7 +864,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		decisions = append(decisions, instructionsDecision(text))
 	}
 	loopOpts := agent.Options{
+		Compaction:              effective.Compaction,
 		OnDelta:                 opts.OnDelta,
+		PersistThoughts:         interactive && config.Enabled(effective.Reasoning.Persist, true),
 		MaxSteps:                opts.MaxSteps,
 		MaxToolCallsPerStep:     opts.MaxToolCallsPerStep,
 		RecordExperienceActions: cognitionOn && !maintenance,
@@ -1017,6 +1028,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if opts.Input != "" || len(opts.Images) > 0 {
 		start.Input = &protocol.Message{Role: "user", Content: opts.Input, Images: opts.Images}
 	}
+	if !child && !maintenance && config.Enabled(effective.Compaction.Enabled, true) && len(withheld) == 0 {
+		loopOpts.Summarize = e.summarizer(cfg, effective, sessionID, runID, budget)
+	}
 	loopOpts.Resumed = state.Status == "interrupted"
 	if testHookBeforeBeginRun != nil {
 		testHookBeforeBeginRun()
@@ -1092,8 +1106,13 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if opts.parentSessionID != "" {
 		_, _ = e.DispatchExecutionHook(ctx, LifecycleRequest{Event: LifecycleAfterSubagentStart, SessionID: opts.parentSessionID, RunID: runID, Detail: map[string]any{"childSessionId": sessionID}})
 	}
+	var title *titleRequest
+	if interactive && !maintenance && committed.RunEpoch == 1 && config.Enabled(effective.Title.Enabled, true) {
+		title = newTitleRequest(cfg, effective, committed, budget, opts.TitleFromGoal, opts.OnTitle)
+	}
 	return &preparedRun{
 		engine:          e,
+		title:           title,
 		sessionID:       sessionID,
 		info:            sessionInfo(committed),
 		hostStart:       opts.hostStart,
@@ -1348,14 +1367,14 @@ func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission
 	return env, err
 }
 
-func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, message protocol.Message) (int64, error) {
+func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string) (int64, error) {
 	if testHookBeforeAnswer != nil {
 		testHookBeforeAnswer()
 	}
 	if s.owner.SessionID != sessionID {
 		return 0, session.ErrRunSuperseded
 	}
-	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message)
+	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message, displayThought)
 }
 
 func (s agentStore) ChargeRecovery(ctx context.Context, owner session.RunOwner, requestID string) error {

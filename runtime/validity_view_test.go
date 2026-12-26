@@ -28,7 +28,7 @@ func latestObservation(req protocol.ProviderRequest) string {
 func TestValidityLongRun(t *testing.T) {
 	// Pin the original direct notebook surface: this fixture positions the
 	// repair verdict immediately before a physical Hold boundary.
-	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"features":{"notebooks":true},"checks":{"api":{"kind":"test","command":"test -f api.go","required":false},"red":{"kind":"test","command":"test -f fixed","required":false}}`), `"context": 8000`, `"context": 32000`))
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"compaction":{"enabled":false},"features":{"notebooks":true},"checks":{"api":{"kind":"test","command":"test -f api.go","required":false},"red":{"kind":"test","command":"test -f fixed","required":false}}`), `"context": 8000`, `"context": 32000`))
 	e, root := gitEngine(t)
 	put(t, filepath.Join(root, "api.go"), "package v1\n")
 	put(t, filepath.Join(root, "big.txt"), strings.Repeat("a line of a big file\n", 700))

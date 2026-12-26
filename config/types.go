@@ -137,6 +137,10 @@ type File struct {
 	Agents       map[string]Agent     `json:"agents,omitempty"`
 	Features     *Features            `json:"features,omitempty"`
 	Skills       *Skills              `json:"skills,omitempty"`
+	Compaction   *Compaction          `json:"compaction,omitempty"`
+	Reasoning    *ReasoningDisplay    `json:"reasoning,omitempty"`
+	Title        *Title               `json:"title,omitempty"`
+	Storage      *Storage             `json:"storage,omitempty"`
 	Sources      map[string]Source    `json:"sources,omitzero"`
 	ActiveSource string               `json:"activeSource,omitempty"`
 	Concurrency  *Concurrency         `json:"concurrency,omitempty"`

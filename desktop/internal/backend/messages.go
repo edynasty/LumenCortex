@@ -18,6 +18,7 @@ type PageMessage struct {
 	Seq            int64           `json:"seq"`
 	Role           string          `json:"role"`
 	JSON           json.RawMessage `json:"json"`
+	DisplayThought string          `json:"displayThought,omitempty"`
 	Withheld       bool            `json:"withheld,omitempty"`
 	ContentOmitted bool            `json:"contentOmitted,omitempty"`
 	ContentBytes   int             `json:"contentBytes,omitempty"`
@@ -107,6 +108,10 @@ func pageMessage(sessionID string, m hostapi.MessageViewEntry) PageMessage {
 		out.Withheld = true
 	} else {
 		text = m.Text
+		// Never seed the rendered message JSON (copy, notes and answers) with display text.
+		if m.Origin == "" && (m.Kind == hostapi.MessageKindAssistant || m.Kind == hostapi.MessageKindToolCall) {
+			out.DisplayThought = m.DisplayThought
+		}
 	}
 	if text != "" || m.Kind != hostapi.MessageKindAssistant || len(m.ToolCalls) == 0 {
 		row.Content = &text

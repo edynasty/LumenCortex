@@ -93,7 +93,7 @@ type HistoryGroupMeta struct {
 //
 // windowStarts holds, for each base whose last answered request left groups out, the first row of that
 // request's window. Later windows behind the same base start there again (heldStart). Only an answer
-// changes it, and it goes when the run returns; TaskState.windowStartSeq is never moved.
+// changes it, and it goes when the run returns. A committed handoff starts a new suffix.
 //
 // turn is the run memory of the current turn: for each assistant row this run produced after the
 // last user row, the model that produced it and the echo the adapter returned with it. It is never
@@ -118,6 +118,8 @@ type runTranscript struct {
 	// One past the first unanswered image row. Keep the floor even if trimming the
 	// transcript or appending a runtime notice would otherwise hide the input.
 	pendingImage int64
+	// Automatic shake is a run-local projection; explicit shake is session-scoped.
+	shakeBeforeSeq int64
 }
 
 type turnEntry struct {
@@ -936,10 +938,15 @@ func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 	for _, g := range groups[:keep] {
 		rows += len(g)
 	}
+	r.discardRows(rows)
+	r.trimmed += keep
+	return window.Groups(r.transcript)
+}
+
+func (r *run) discardRows(rows int) {
 	n := copy(r.transcript, r.transcript[rows:])
 	clear(r.transcript[n:])
 	r.transcript = r.transcript[:n]
-	r.trimmed += keep
 	for seq := range r.turn {
 		if n == 0 || seq < r.transcript[0].Seq {
 			delete(r.turn, seq)
@@ -950,7 +957,6 @@ func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 			delete(r.mutations, seq)
 		}
 	}
-	return window.Groups(r.transcript)
 }
 
 // cloneForTurnPreview constructs an in-memory preview transcript with the current turn's EchoTokens

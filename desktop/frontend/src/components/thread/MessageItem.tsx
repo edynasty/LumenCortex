@@ -29,6 +29,7 @@ type Labels = {
   copy: string;
   copied: string;
   runtimeNotice: string;
+  messageThought: string;
   /** A row larger than the Host's message bound arrives without its content. */
   messageOmitted: string;
   messageOmittedBody: (size: string) => string;
@@ -132,10 +133,17 @@ function StoredMessage({ message, labels, onRemember, settled = false }: Props) 
     return <WorkGroup messages={[message]} labels={labels} />;
   }
 
-  // An assistant row that only calls tools has no text: its calls show in the work group that follows.
+  const thought = !message.withheld && (message.role === "assistant" || message.role === "tool_call") && message.displayThought && (
+    <details className="msg-thought">
+      <summary>{labels.messageThought}</summary>
+      <div>{message.displayThought}</div>
+    </details>
+  );
+  // A tool-only step has no answer to copy or remember. Its calls appear in the following work group.
   if (message.role === "assistant" && typeof payload.content !== "string" && Array.isArray(payload.tool_calls)) {
-    return null;
+    return thought || null;
   }
+  if (thought && !content) return thought;
 
   if (message.role === "user") {
     // ⌘L excerpts sent with the message fold under their header (CP-F02); the text stays exactly as sent.
@@ -169,6 +177,7 @@ function StoredMessage({ message, labels, onRemember, settled = false }: Props) 
 
   return (
     <div className={`msg-assistant${arrival}`} aria-label={labels.roleAssistant}>
+      {thought}
       <Markdown text={content || "(empty message)"} />
       {content && (
         <div className="msg-actions">

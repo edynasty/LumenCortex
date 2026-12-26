@@ -172,6 +172,38 @@ func TestProjectionWithholdsAnUnansweredReadAndIsAcknowledged(t *testing.T) {
 	}
 }
 
+func TestRevocationAfterHandoffDoesNotRestoreSource(t *testing.T) {
+	ctx := t.Context()
+	store := provStore(t)
+	for _, id := range []string{"source", "covered", "earlier"} {
+		gapSession(t, store, id, "idle", "")
+	}
+	sourceThread(t, store, "source")
+	for _, id := range []string{"covered", "earlier"} {
+		userRow(t, store, id, protocol.Message{Content: "read source"})
+		row := readSource(t, store, id, id+"-read", "read", "source")
+		if id == "earlier" {
+			row--
+		}
+		a := RequestAdmission{SessionID: id, RequestID: id + "-summary", Purpose: PurposeCompaction, FirstSeq: i64(0), LastSeq: &row, LineageComplete: true}
+		if _, err := store.AdmitRequest(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SettleRequest(ctx, a.RequestID, Settlement{To: RequestAnswered}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.RevokeSession(ctx, "source", "user_revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if p := projection(t, store, "covered"); p.Isolated != IsolatedExposed {
+		t.Fatalf("handoff could disclose revoked source: %+v", p)
+	}
+	if p := projection(t, store, "earlier"); p.Isolated != "" || !reflect.DeepEqual(p.Withheld, []int64{newest(t, store, "earlier")}) {
+		t.Fatalf("unrelated handoff blocked withholding: %+v", p)
+	}
+}
+
 // Two hops: a read x and answered; m read a and answered nothing since. Revoking x reaches a through
 // its edge and m through a's. a is exposed and stays isolated; m is projected with its read of a
 // withheld - a's answer restates x, and that row is the only place m holds it.

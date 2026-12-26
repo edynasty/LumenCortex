@@ -1,5 +1,7 @@
 # ADR-0004: M2.3 model runtime cutover decisions
 
+> Current amendment: Only **user-visible** streamed thought text from an accepted answer may be retained, in `session_messages.reasoning_text`, under `reasoning.persist` (default true). Display readers enforce withdrawal; no replay for inference, no incorporation into prompts, Task State, compaction, handoff, or recovery. Hidden reasoning, provider Echo, ciphertext and signatures remain memory-only.
+
 - **Status:** Accepted
 - **Date:** 2026-10-14
 - **Owners:** project owner (explicit approval of D1–D6)

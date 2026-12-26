@@ -92,6 +92,7 @@ type Props = {
     retry: string; retryCurrentSettingsHint?: string; failureTitle: string; childRestartHint: string;
     workTitle: string; workCalls: string;
     showOutput: string; hideOutput: string;
+    messageThought: string;
     runningElsewhereNotice: string; runtimeNotice: string; messageOmitted: string; messageOmittedBody: (size: string) => string;
     originToolInterrupted: string; originToolInterruptedBody: string;
     originCompletionBlocked: string; originResume: string; originTurn: string;

@@ -127,6 +127,42 @@ WHERE id = ? AND json_type(metadata_json) IN ('object', 'null')
 `, patch, patch)
 }
 
+// A generated title cites the original user row even after a newer turn starts.
+// Never use a projected fence or a reused session ID to authorize that source.
+const titleEligible = `id = ? AND created_at = ?
+	AND json_type(metadata_json) IN ('object','null')
+	AND COALESCE(json_type(metadata_json, '$.ui'), 'object') = 'object'
+	AND json_type(metadata_json, '$.ui.title') IS NULL
+	AND json_type(metadata_json, '$.import') IS NULL
+	AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind = 'session' AND scope_ref = sessions.id)`
+
+// TitleSource returns only a bounded text prefix, never attachments or model output.
+func (s *Store) TitleSource(ctx context.Context, id string, created time.Time, fromGoal bool) (string, error) {
+	var text string
+	err := s.db.QueryRowContext(ctx, `SELECT substr(CASE WHEN ? THEN goal ELSE
+		(SELECT json_extract(json, '$.content') FROM session_messages
+		 WHERE session_id = sessions.id AND seq = 0 AND role = 'user') END, 1, 1024)
+		FROM sessions WHERE `+titleEligible, fromGoal, id, created.Format(time.RFC3339Nano)).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
+}
+
+// SetTitleIfAbsent serializes the source fence and the user-title check with the
+// write. Materializing the existing list label does not reorder the session list.
+func (s *Store) SetTitleIfAbsent(ctx context.Context, id string, created time.Time, title string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+		metadata_json = json_set(CASE WHEN json_type(metadata_json) = 'null' THEN '{}' ELSE metadata_json END, '$.ui.title', ?),
+		updated_at = CASE WHEN goal = ? THEN updated_at ELSE ? END
+		WHERE `+titleEligible, title, title, now(), id, created.Format(time.RFC3339Nano))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n != 0, err
+}
+
 // SetCoreMetadataKey sets one core-owned metadata key (runtime, subagent or import).
 func (s *Store) SetCoreMetadataKey(ctx context.Context, sessionID, key string, value json.RawMessage) error {
 	if !IsCoreMetadataKey(key) {

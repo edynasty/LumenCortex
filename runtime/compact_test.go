@@ -94,7 +94,8 @@ func TestCompactContextPreservesStateEvidenceAndHistory(t *testing.T) {
 
 func TestPromptCalibrationResumesOnlyFromLinkedRoute(t *testing.T) {
 	ctx := t.Context()
-	useGlobalConfig(t, strings.ReplaceAll(modelConfig(""), `"context": 8000`, `"context": 64000`))
+	// Measure only main requests; a handoff has a different prompt and budget.
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"compaction":{"methodOrder":["trim"]}`), `"context": 8000`, `"context": 64000`))
 	e, root := gitEngine(t)
 	h := newTestSession(t, e, "calibration")
 	compactHistory(t, e, h.ID, 30)

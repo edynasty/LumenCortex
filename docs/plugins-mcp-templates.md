@@ -87,7 +87,7 @@ servers:
     headers: {Authorization: "Bearer {env:DOCS_TOKEN}"}
 ```
 
-Local stdio commands, shell commands, language servers and debug adapters share the global `execution.pathPrepend` and non-secret `execution.env`. A repository cannot supply those settings.
+Local stdio commands, shell commands, language servers and debug adapters share the global `execution.pathPrepend` and non-secret `execution.env`. A repository cannot supply those settings. See [the global YAML example](configuration-example.md). Job leases do not change MCP request timeouts. A saved history display is never a source of MCP arguments.
 
 ```json
 {

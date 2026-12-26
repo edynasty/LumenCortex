@@ -1,5 +1,7 @@
 # ADR-0019: Execution runtime — tool timeouts, run deadlines, background jobs, timers, diagnostics, run budgets (schema v8)
 
+> Current amendment: Managed agent commands yield after 60 s by default; the original process may continue under a renewable 3600 s lease. Supersedes the implicit foreground kill timeout for renewable jobs. Explicit hard timeouts, run deadlines, cancellation and withdrawal take priority. Lease expiry invokes a bounded judge or gives the owner a grace period. See [job controls](../agent-runtime.md).
+
 [ADR-0025](0025-subagent-recovery-contract.md) specifies the successor lifecycle: an ordinary
 turn and an explicit Run stop are different events. Run epochs fence terminal writes; a later
 execution never acquires authority to kill a process from a stored PID. The descriptions of

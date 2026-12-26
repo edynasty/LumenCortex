@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 33 persists child_run_spend.uncertain_usage without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 33 {
+	// Format 34 adds display-only thought text without changing cognition posture.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 34 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

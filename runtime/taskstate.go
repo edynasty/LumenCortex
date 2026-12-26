@@ -64,6 +64,8 @@ func (e *Engine) TaskState(ctx context.Context, sessionID string) (TaskStateInfo
 		return TaskStateInfo{}, err
 	}
 	state.Apply(edits)
+	// A model handoff is not an authoritative task edit or host view.
+	state.Handoff = nil
 	info := TaskStateInfo{SessionID: sessionID, Version: state.Version, PendingEdits: len(edits), State: state}
 	info.Notifications, err = e.store.TaskNotifications(ctx, sessionID)
 	if err != nil {
@@ -168,8 +170,10 @@ func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateI
 	if err != nil {
 		return TaskStateInfo{}, err
 	}
-	if next > state.WindowStartSeq {
-		state.WindowStartSeq = next
+	if next > state.WindowStartSeq || state.Handoff != nil || state.ShakeBeforeSeq != 0 {
+		state.WindowStartSeq = max(next, state.WindowStartSeq)
+		state.Handoff = nil
+		state.ShakeBeforeSeq = 0
 		if _, err := e.putTaskState(ctx, sessionID, taskstate.ReasonContextReset, state, 0, nil); err != nil {
 			return TaskStateInfo{}, err
 		}

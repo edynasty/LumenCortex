@@ -139,8 +139,8 @@ type imageRecoveryStore struct {
 	owner session.RunOwner
 }
 
-func (s imageRecoveryStore) AppendAnswered(ctx context.Context, _ string, requestID string, msg protocol.Message) (int64, error) {
-	return s.s.AppendAnsweredForRun(ctx, s.owner, requestID, msg)
+func (s imageRecoveryStore) AppendAnswered(ctx context.Context, _ string, requestID string, msg protocol.Message, displayThought string) (int64, error) {
+	return s.s.AppendAnsweredForRun(ctx, s.owner, requestID, msg, displayThought)
 }
 
 func TestImageHistoryResumesPendingRecovery(t *testing.T) {

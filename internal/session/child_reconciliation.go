@@ -76,7 +76,7 @@ func (s *Store) reconcileNativeChild(ctx context.Context, parentID, id, runID st
 			out.Decision = ChildNeedsRepair
 			return nil
 		}
-		n, err := reconcileIn(ctx, conn, id)
+		n, err := s.reconcileIn(ctx, conn, id)
 		if err != nil {
 			return err
 		}

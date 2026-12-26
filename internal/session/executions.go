@@ -352,7 +352,7 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		if fenced {
 			return commitThen{ErrFenced}
 		}
-		if seq, err = appendMessageRow(ctx, conn, c.SessionID, "tool", raw); err != nil {
+		if seq, err = appendMessageRow(ctx, conn, c.SessionID, "tool", raw, ""); err != nil {
 			return err
 		}
 		if taskState != nil {

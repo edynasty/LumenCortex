@@ -167,6 +167,11 @@ func (e *Engine) cancelRuns(ctx context.Context, match func(sessionID string) bo
 			runs = append(runs, run)
 		}
 	}
+	for id, job := range e.titles {
+		if match(id) {
+			runs = append(runs, job)
+		}
+	}
 	e.runsMu.Unlock()
 	for _, run := range runs {
 		run.cancel()

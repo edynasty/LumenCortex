@@ -14,9 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -71,6 +75,34 @@ func TestP2OpusF04TypedEngineOpenRefusalSettlesRejected(t *testing.T) {
 		t.Fatalf("replay after fault cleared re-executed: %v", he)
 	}
 	e.mustOpen(t, tok, ns, "open-fresh")
+}
+
+func TestStorageConfigRefusalCanBeRepairedAndRetried(t *testing.T) {
+	var e *p2oEnv
+	e = p2oNewEnv(t, p2oRealEngine(&e))
+	_, tok := e.register(t, "storage", nil)
+	ns := e.handshake(t, tok)
+	// Untrusted projects cannot choose the storage location.
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, config.FileName)
+	if err := os.WriteFile(path, []byte(`{"storage":"private-value"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, he := e.openWS(t, tok, ns, "broken-storage")
+	if p2oCode(he) != hostapi.CodePreconditionFailed || !strings.Contains(he.Message, "configuration") || strings.Contains(he.Message, "private-value") {
+		t.Fatalf("configuration refusal: %v", he)
+	}
+	r, rerr := e.receipt(t, tok, hostapi.Scope{}, ns, "broken-storage")
+	if rerr != nil || r.Phase != hostapi.PhaseRejected || r.Error == nil || r.Error.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("receipt = %+v, %v", r, rerr)
+	}
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.mustOpen(t, tok, ns, "fixed-storage")
 }
 
 // An untyped Engine-open failure cannot be proven pre-effect (runtime.Open may have started

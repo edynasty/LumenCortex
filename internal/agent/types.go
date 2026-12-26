@@ -69,7 +69,7 @@ type Store interface {
 	// AppendAnswered stores the assistant message of an admitted main request and marks the
 	// request answered in one transaction. session.ErrFenced means the message was not stored and
 	// the envelope is committed as unknown.
-	AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error)
+	AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string) (int64, error)
 	// SettleRequest ends an admitted request that produced no stored answer.
 	SettleRequest(ctx context.Context, requestID string, st session.Settlement) error
 	// AdmitExecution durably records that a side-effect tool is about to run (ADR-0018, plan T1-S4).
@@ -156,9 +156,10 @@ type SystemLayer struct {
 
 // Options is a run's fixed inputs.
 type Options struct {
-	// OnDelta observes admitted main requests synchronously. Speculative text and
-	// thoughts are run-local, never transcript rows or public events.
+	// OnDelta observes admitted main requests synchronously, never via public events.
 	OnDelta func(protocol.StreamDelta) `json:"-"`
+	// PersistThoughts saves only the accepted attempt's public thought deltas for display.
+	PersistThoughts bool
 	// MaxSteps: positive is explicit, -1 is unlimited; zero uses config.DefaultMaxSteps.
 	MaxSteps int
 	// MaxToolCallsPerStep truncates batches only when explicitly positive; nonpositive is unlimited.
@@ -217,6 +218,10 @@ type Options struct {
 	// rows stay in the window with the same role, tool call id and order, and their content replaced
 	// (window.Withhold). Sorted ascending.
 	Withheld []int64
+	// A zero policy keeps physical window selection only. Summarize is never
+	// called by the projection solver, including candidate and turn previews.
+	Compaction config.Compaction
+	Summarize  Summarize `json:"-"`
 	// Interactive marks a conversation turn (ADR-0006 D3). Without a host workflow, a text answer then
 	// ends the run completed: open work units and unpassed required checks stay obligations of the
 	// thread instead of blocking the answer. A run that changed the workspace still has its required

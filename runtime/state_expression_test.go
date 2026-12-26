@@ -281,7 +281,8 @@ func TestRebuiltRequestsExpressTheDurableState(t *testing.T) {
 		"capacity refusal": {first: []protocol.ToolCall{note}, class: protocol.ClassCapacity},
 	} {
 		t.Run(name, func(t *testing.T) {
-			useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"failover": ["test/b"]`), `"context": 8000`, `"context": 64000`))
+			// The oracle interprets main requests; handoffs are not main requests.
+			useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"failover": ["test/b"],"compaction":{"methodOrder":["trim"]}`), `"context": 8000`, `"context": 64000`))
 			e, root := gitEngine(t)
 			if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte(strings.Repeat("a line of a big file\n", 700)), 0o600); err != nil {
 				t.Fatal(err)

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -55,7 +57,7 @@ func (s *Store) Reconcile(ctx context.Context, sessionID string) (inserted int, 
 		}
 	}()
 
-	inserted, err = reconcileIn(ctx, conn, sessionID)
+	inserted, err = s.reconcileIn(ctx, conn, sessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -67,7 +69,7 @@ func (s *Store) Reconcile(ctx context.Context, sessionID string) (inserted int, 
 }
 
 // reconcileIn is the body of Reconcile, run inside the caller's open write transaction.
-func reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserted int, err error) {
+func (s *Store) reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserted int, err error) {
 	var status string
 	if err := conn.QueryRowContext(ctx, `SELECT status FROM sessions WHERE id = ?`, sessionID).Scan(&status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -147,7 +149,7 @@ func reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserte
 			}
 		}
 	}
-	if err := reconcileProvenance(ctx, conn, sessionID, now); err != nil {
+	if err := s.reconcileProvenance(ctx, conn, sessionID, now); err != nil {
 		return 0, err
 	}
 	if status == "running" {
@@ -197,7 +199,7 @@ func (s *Store) ReconcileOnOpen(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		_, err = reconcileIn(ctx, conn, id)
+		_, err = s.reconcileIn(ctx, conn, id)
 		return err
 	})
 }
@@ -407,14 +409,34 @@ func (s *Store) Delete(ctx context.Context, sessionIDs ...string) error {
 	return tx.Commit()
 }
 
-// reconcileProvenance settles the envelopes and executions a crashed or cancelled run left admitted.
-// It runs on Reconcile's transaction and connection; the caller holds the session's run lock, so no
-// live run of this session can own an admitted row. Only 'admitted' rows are selected, which is what
-// makes it idempotent and leaves every terminal row as it was.
-func reconcileProvenance(ctx context.Context, conn *sql.Conn, sessionID, at string) error {
+func (s *Store) titleLockDir() string { return filepath.Join(filepath.Dir(s.path), "titles") }
+
+// AcquireTitle marks a detached request as live independently of the main run
+// lock. A successor may start immediately, even from another Engine.
+func (s *Store) AcquireTitle(id string) (*runlock.Lock, error) {
+	return runlock.TryAcquire(s.titleLockDir(), id)
+}
+
+// RemoveTitleLock drops the diagnostic lock file after session deletion.
+func (s *Store) RemoveTitleLock(id string) { _ = runlock.Remove(s.titleLockDir(), id) }
+
+// A crashed title provider loses its lock, so Reconcile settles its envelope
+// as unknown just like an abandoned main request. Never wait on a live title.
+func (s *Store) reconcileProvenance(ctx context.Context, conn *sql.Conn, sessionID, at string) error {
+	var live bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM request_envelopes WHERE session_id = ? AND state = 'admitted' AND purpose = ?)`, sessionID, PurposeTitle).Scan(&live); err != nil {
+		return err
+	}
+	if live {
+		var err error
+		live, err = runlock.ExclusiveHeld(s.titleLockDir(), sessionID)
+		if err != nil {
+			return err
+		}
+	}
 	if _, err := conn.ExecContext(ctx,
-		`UPDATE request_envelopes SET state = 'unknown', reason = ?, updated_at = ? WHERE session_id = ? AND state = 'admitted'`,
-		ReasonRestartNoAnswer, at, sessionID); err != nil {
+		`UPDATE request_envelopes SET state = 'unknown', reason = ?, updated_at = ? WHERE session_id = ? AND state = 'admitted' AND NOT (? AND purpose = ?)`,
+		ReasonRestartNoAnswer, at, sessionID, live, PurposeTitle); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx,

@@ -408,7 +408,7 @@ func TestDesktopKnowsExactReviewedEventTypes(t *testing.T) {
 		return hostapi.EventEnvelope{ID: fmt.Sprintf("e%d", cursor), Type: eventType, SchemaVersion: 1,
 			Reliability: hostapi.ReliabilityDurable, Cursor: fmt.Sprintf("c%d", cursor)}
 	}
-	for _, eventType := range []string{"session.complete", "agent.steer.applied", "task_state.changed"} {
+	for _, eventType := range []string{"session.complete", "agent.steer.applied", "task_state.changed", "session.title", "context.compacted"} {
 		if got := hostclient.NewTracker(desktopKnowsEvent).ObserveHistory(durable(eventType)); got != hostclient.ActionApply {
 			t.Errorf("reviewed %q: %v, want apply", eventType, got)
 		}

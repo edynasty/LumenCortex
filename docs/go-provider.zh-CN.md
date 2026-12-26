@@ -41,7 +41,7 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 按上游实际支持情况填写模型 ID、上下文、输出、模态及档位。`baseURL` 以 `/v1` 结尾时追加 `/responses`，否则追加 `/v1/responses`；发现模型用同级 `/models`，显式 `endpoint` 优先。固定 `store: false`。系统消息按原顺序映射到 developer；图片用 `input_image`，调用与工具结果用 `call_id` 配对。未指定档位不发送 `reasoning`。`reasoning-object`（默认）和 `reasoning-effort` 均编码为 `reasoning.effort`；可声明 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 中受支持的档位。
 
-SSE 正文与思考增量分离。`input_tokens` 已含 `input_tokens_details.cached_tokens`，`output_tokens` 已含 `output_tokens_details.reasoning_tokens`，分项不重复相加。`max_output_tokens` 截断时不得执行未完成的工具批次。推理项仅在同模型同轮工具续接时从内存回传；摘要和加密字段均不写入 SQLite、日志或恢复数据。
+SSE 正文与思考增量分离。`input_tokens` 已含 `input_tokens_details.cached_tokens`，`output_tokens` 已含 `output_tokens_details.reasoning_tokens`，分项不重复相加。`max_output_tokens` 截断时不得执行未完成的工具批次。推理项仅在同模型同轮工具续接时从内存回传；完整推理项、签名和密文不存储、不记日志；仅流式可见摘要文本可以单独保存供历史展示。
 
 ### YAML、角色链与加速档
 
@@ -92,7 +92,7 @@ Provider 请求重试发生在同一个执行 Step 内，不额外增加 Agent S
 
 ## 流式响应
 
-可选的 `ProviderRequest.OnDelta` 同步接收 SSE 正文与思考片段。使用实时回调时，OpenAI 兼容接口的前导思考标签一律按私有内容处理，包括最终回答。Anthropic 签名和脱敏思考块不作为正文展示。循环单独通知重置和提交，以提交的可见回复为准。回调和增量不进入序列化记录。
+可选的 `ProviderRequest.OnDelta` 同步接收 SSE 正文与思考片段。使用实时回调时，OpenAI 兼容接口的前导思考标签一律按私有内容处理，包括最终回答。Anthropic 签名和脱敏思考块不作为正文展示。循环单独通知重置和提交，以提交的可见回复为准。回调不序列化。`reasoning.persist: false` 关闭已接纳回复的可见思考展示列写入。后续请求、压缩交接和恢复均不读取该展示列。
 
 OpenAI 兼容接口的 `timeoutSeconds` 限制单次 HTTP 请求总时长，`idleTimeoutSeconds` 默认 120 秒。等待响应头期间已有静默计时；收到响应头和每次读到响应字节时重置，包括仅有推理内容的数据。它不是首个可见 Token 的总时限。结束信号之后改用独立的有限排空计时。等待响应头超时不能证明请求未送达：适配器不自行重发，运行时记录用量不确定，按可用性恢复额度和硬性预算决定是否继续。宿主取消仍按取消处理。
 

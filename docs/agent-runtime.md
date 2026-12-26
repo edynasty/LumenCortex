@@ -13,7 +13,7 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - **The default is `full`**, including command execution. Set `LCX_ACP_DEFAULT_MODE=workspace` for workspace edits with command approval, or `read-only` for exploration. An eligible workspace-mode command requires `session/request_permission`: allow this call, allow commands for this binding, or deny. Denial returns a failed tool result so the model can continue. Cancellation abandons the prompt and ignores late replies. A role ceiling still applies; this is not a generic MCP or debugger grant.
 - Change `mode`, `model`, `thought_level` or `service_tier` between turns. A manual model pick disables cross-model failover; [role chains](go-provider.md#role-chains-and-fast-mode) keep a serving alternate for the rest of a tool turn.
 - `/fast [on|off|flex|default|status]` controls the service tier for this binding. `/debug [on|off|status]` reports adapter availability and controls the session grant. Turning it off revokes live debugging; a draft first receives its grant on the next model turn. `/review` uses bounded, protected Git status and patches, including untracked file names, to request a severity-ordered report. It restricts that turn to read/search tools without changing the ordinary session mode.
-- During SSE, `agent_message_chunk` updates share a `messageId` per attempt. Committed rows supply only any missing suffix. A discarded attempt is marked with `_meta["lumencortex/streamReset"] = true` and the replacement has a new ID. `agent_thought_chunk` is transient; a client may still display or record what it receives. Disable it for untrusted clients.
+- During SSE, `agent_message_chunk` updates share a `messageId` per attempt. Committed rows supply only any missing suffix. A discarded attempt is marked with `_meta["lumencortex/streamReset"] = true` and the replacement has a new ID. `agent_thought_chunk` carries display text. `reasoning.persist` defaults to `true`: the accepted attempt’s visible thought text can be shown in history. Hidden reasoning, encrypted items and signatures are never saved. Disable persistence and streaming separately when required.
 - `mcpServers` **supplements** global and trusted workspace `mcp.yaml` tools. Only `full` mode can start a client server, after `session/request_permission` for one turn or the current binding. Declining or lacking permission never hides the configured tools; their usual policy checks still apply. Enabled configured servers take precedence. See [MCP configuration](plugins-mcp-templates.md#mcpjson-fields).
 - `session/new`, `session/load` and `session/resume` advertise enabled, eligible skills after the four built-ins. Disabling `read_skill` in the workspace tool policy hides skill commands and stops slash expansion. The menu refreshes on prompts and picker changes when eligibility or descriptions change. Global precedence: `<globalDir>/skills`, `~/.agents/skills`, then `skills.roots` in order (absolute paths or `~/`, global only, read-only). Trusted `.lumencortex/skills` then `.agents/skills` override globals. `skills.disabled` from either scope excludes IDs from prompts, commands and reads. Limit: 512 per root.
 - Start a prompt with `/<skill-id> [instructions]` to ask the model to call `read_skill` first. This is a normal turn, including any attached images, not a permission grant. `/fast`, `/debug`, `/review` and `/compact` remain reserved. Unknown names and existing absolute paths remain ordinary input.
@@ -21,13 +21,23 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - One prompt runs per session. `session/update` carries assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
 
 - `session/prompt` returns `usage` for this turn when metered, including partial usage on cancellation. `inputTokens` includes cached input. `cachedReadTokens`, `cachedWriteTokens` and `thoughtTokens` are breakdowns, not additions. Missing means unknown; a reported zero is preserved. `usage_update.cost` is a cumulative USD **catalog estimate**, not a bill. It is omitted if a request or an earlier session balance cannot be priced reliably.
-- `/compact` reports estimated before/after occupancy and updates the context gauge. It advances the durable start of future prompts to a recent suffix targeting 30% of usable input. Whole tool exchanges, unread messages and active repair evidence take precedence. It does not run a model or tools, summarize or erase scrollback, or clear Task State or validity evidence.
+- `/compact` keeps the original deterministic, no-model cut to about 30% of usable input. `/compact [shake|summary|remote|trim] [focus]` chooses a strategy. Whole tool exchanges, unread messages and repair evidence take precedence. The gauge shows estimates; scrollback, Task State and validity evidence are not erased.
 
 Window estimates charge more for dense, unbroken ASCII such as Base64. For each model route in a session, the latest measured input / local whole-prompt estimate can tighten the usable budget (up to 2.5×). This survives restarts. The same prefix stays in place until budget pressure requires a half-window cut. This is predictive: a new tokenizer or a change of content can still surprise the estimator.
 
-Switching source or model refreshes the model, supported reasoning levels and the context gauge together. Image routing also respects a manually locked reasoning level. A real prompt publishes `session_info_update` with the visible title and last activity time; local commands do not create a conversation. Authentication, rate limits, upstream unavailability, configuration errors and context limits have distinct diagnostics without quoting gateway bodies.
+Switching models refreshes the model, supported reasoning levels and the context gauge together. Image routing also respects a manually locked reasoning level. A real prompt publishes `session_info_update` with the visible title and last activity time; local commands do not create a conversation. Authentication, rate limits, upstream unavailability, configuration errors and context limits have distinct diagnostics without quoting gateway bodies.
 
 The [cache policy](go-provider.md#prompt-caching-and-session-affinity) follows the selected route. A cache retry has a separate request envelope, not another agent step. Sessions reuse a stable non-identifying key; an operator can override either header. The usage gauge is per window, `session/prompt.usage` is per turn, and catalog cost is cumulative when known. Switching to another model never forwards earlier reasoning, even if both providers use the same upstream model name. Runtime notices alone do not end an in-progress tool turn.
+
+### Context maintenance and titles
+
+The [YAML example](configuration-example.md) sets the global defaults. Trusted projects may override `compaction`, `title`, `reasoning.persist` and the storage mode. Model-assisted operations may use paid requests. A hard request, token or cost ceiling prevents these auxiliary sends.
+
+- `compaction.enabled` defaults to true. The trigger is 85% of calibrated input capacity (10–100). Exact `modelThresholds` entries take precedence over `provider/*` and `thresholdPercent`. `keepRecentTokens` targets 64,000 recent tokens, respecting complete groups and physical limits. The hard context limit still applies when disabled.
+- `methodOrder` defaults to `shake`, `remote`, `summary`, `trim`. Shake shortens old file and command receipts in the projection only. No current transport advertises lossless remote compaction, so remote is skipped without a request. Summary asks `compaction.model` (default `@smol`) for goals, decisions, changes and pending work. `/compact summary API compatibility` focuses that handoff. A handoff is not verification evidence. Trim needs no model. Reset discards both the handoff and the projection boundary.
+- `title.enabled` defaults to true. Title generation after the first interactive turn does not hold up the answer or overwrite a manual name. Select `title.model` (default `@smol`) and `title.icons` (`none` or `emoji`). With no configured lightweight role, use a cleaned first line. The session list receives `session_info_update` when a title is set.
+- `reasoning.persist: false` stops new history display writes; it is not a purge. The independent `features.reasoningStream` flag controls live ACP delivery. Past display text is never sent to a model, even during summary, resume or delegation.
+- Host API 1.9 adds optional `displayThought` to `session.messageViews`. Desktop displays it separately from the answer. Earlier versions omit it. The per-answer storage cap is 64 KiB; typed Host views omit a display block over 16 KiB. Withheld messages never carry one.
 
 ### Daily features
 
@@ -41,7 +51,7 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
 | Autonomous CLI audit | `LCX_FIRST_EXIT_AUDIT=1` enables the optional first-exit check, never in interactive turns. |
-| `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. It never enables storage or replay. |
+| `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. `reasoning.persist` separately controls storage for display. |
 
 ## Runtime loop
 
@@ -693,10 +703,10 @@ A 100k-node CI benchmark currently measures a single-node graph update at 129.11
 
 ## SQLite storage
 
-The runtime uses one workspace-local database:
+By default `storage.mode: central` uses one private directory per canonical workspace. `storage.dir` changes the central root in global settings only. Existing legacy stores remain discoverable when no location is specified. `workspace` keeps state under `.lumencortex/`, writes `*` to its `.gitignore` on first creation and refuses Git-tracked databases. This option does not migrate data.
 
 ```text
-.lumencortex/lumencortex.db
+${XDG_STATE_HOME:-~/.local/state}/lumencortex/workspaces/<key>/lumencortex.db
 ```
 
 Important tables:

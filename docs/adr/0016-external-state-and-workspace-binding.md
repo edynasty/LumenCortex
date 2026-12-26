@@ -1,5 +1,7 @@
 # ADR-0016: External state, workspace binding and the protected-path guard
 
+> Current amendment: Central storage remains the default. The global `storage.dir` selects the central root. `storage.mode: workspace` explicitly selects private project state, not a migration; protect it with `.gitignore` and keep rejecting Git-carried databases. Only a trusted project may override the mode.
+
 - **Status:** Accepted
 - **Date:** 2026-10-25
 - **Owners:** project owner

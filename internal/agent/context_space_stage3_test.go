@@ -316,7 +316,7 @@ func TestT3A_RepairFloorFailoverAndControlledWindowOverflow(t *testing.T) {
 			Role:      "assistant",
 			ToolCalls: []protocol.ToolCall{call("w1", "write_file", `{"path":"a.go","content":"v2"}`)},
 		}
-		seq1, err := store.AppendAnswered(context.Background(), "t3a1", req1.RequestID, assistantEdit)
+		seq1, err := store.AppendAnswered(context.Background(), "t3a1", req1.RequestID, assistantEdit, "")
 		if err != nil || seq1 != 1 {
 			t.Fatalf("seq1=%d err=%v", seq1, err)
 		}
@@ -406,7 +406,7 @@ func TestT3A_RepairFloorFailoverAndControlledWindowOverflow(t *testing.T) {
 		seqBash, err := store.AppendAnswered(context.Background(), "t3a2a", reqU.RequestID, protocol.Message{
 			Role:      "assistant",
 			ToolCalls: []protocol.ToolCall{call("b1", "bash", `{"command":"./gen.sh"}`)},
-		})
+		}, "")
 		if err != nil {
 			t.Fatal(err)
 		}

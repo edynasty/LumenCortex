@@ -268,6 +268,11 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		if err != nil {
 			return err
 		}
+		// Unlike the main loop, a title always cites the original first row.
+		// Projecting a later run must never make that source eligible again.
+		if a.Purpose == PurposeTitle && epoch != 0 {
+			fenced = true
+		}
 		env.FenceEpoch = epoch
 		var reason, prefix any
 		if fenced {
@@ -319,24 +324,25 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 // admission the message is NOT stored: the envelope becomes 'unknown' (reason fenced_before_answer),
 // that is committed, and ErrFenced is returned. T3 may refine this branch; until then it fails closed.
 func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
-	return s.appendAnswered(ctx, sessionID, requestID, m, nil)
+	return s.appendAnswered(ctx, sessionID, requestID, m, "", nil)
 }
 
 // AppendAnsweredForRun is AppendAnswered bound to the run that sent the request. The answer is stored only while the
 // owner's run and epoch still own the session and the request belongs to that run; then the owner's recovery owed is
 // cleared in the same transaction. A superseded owner gets ErrRunSuperseded and nothing is written.
-func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message) (int64, error) {
+// displayThought is the accepted attempt's display-only stream, never part of m or a replay input.
+func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message, displayThought string) (int64, error) {
 	if err := checkID("session id", owner.SessionID); err != nil {
 		return 0, err
 	}
 	if err := checkID("run id", owner.RunID); err != nil {
 		return 0, err
 	}
-	return s.appendAnswered(ctx, owner.SessionID, requestID, m, &owner)
+	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner)
 }
 
 // appendAnswered stores an answer. A nil owner is the unbound form and clears no recovery contract.
-func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, owner *RunOwner) (int64, error) {
+func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, owner *RunOwner) (int64, error) {
 	if m.Role != "assistant" {
 		return 0, invalid("AppendAnswered stores an assistant message, not %q", m.Role)
 	}
@@ -371,7 +377,7 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 			}
 			return commitThen{ErrFenced}
 		}
-		if seq, err = appendMessageRow(ctx, conn, sessionID, "assistant", raw); err != nil {
+		if seq, err = appendMessageRow(ctx, conn, sessionID, "assistant", raw, displayThought); err != nil {
 			return err
 		}
 		at := now()

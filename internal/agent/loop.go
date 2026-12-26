@@ -457,7 +457,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		calls = preserveToolArguments(calls)
 		assistant.ToolCalls = calls
-		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant)
+		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought)
 		if err != nil {
 			stream.reset()
 			if errors.Is(err, session.ErrFenced) {

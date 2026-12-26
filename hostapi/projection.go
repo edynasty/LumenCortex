@@ -84,15 +84,18 @@ type MessageViewEntry struct {
 	Kind string `json:"kind"`
 	// Origin is the stored runtime origin when the row was written by the runtime, else empty. It
 	// describes server-side authorship and is never taken from a request.
-	Origin       string                `json:"origin,omitempty"`
-	ContentState string                `json:"contentState"`
-	ContentType  string                `json:"contentType,omitempty"`
-	Text         string                `json:"text,omitempty"`
-	TextBytes    int                   `json:"textBytes,omitempty"`
-	RowBytes     int                   `json:"rowBytes"`
-	ToolCalls    []MessageToolCallView `json:"toolCalls,omitempty"`
-	ToolCallID   string                `json:"toolCallId,omitempty"`
-	ToolName     string                `json:"toolName,omitempty"`
+	Origin       string `json:"origin,omitempty"`
+	ContentState string `json:"contentState"`
+	ContentType  string `json:"contentType,omitempty"`
+	Text         string `json:"text,omitempty"`
+	// DisplayThought (1.9) is optional presentation text, never part of Text,
+	// a transcript export, an instruction, a memory or a provider input.
+	DisplayThought string                `json:"displayThought,omitempty"`
+	TextBytes      int                   `json:"textBytes,omitempty"`
+	RowBytes       int                   `json:"rowBytes"`
+	ToolCalls      []MessageToolCallView `json:"toolCalls,omitempty"`
+	ToolCallID     string                `json:"toolCallId,omitempty"`
+	ToolName       string                `json:"toolName,omitempty"`
 	// ToolOutputBytes reports a tool result's stored output size; its text is not part of this
 	// projection (a detail read is a separate grant).
 	ToolOutputBytes int `json:"toolOutputBytes,omitempty"`

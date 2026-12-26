@@ -1,5 +1,7 @@
 # ADR-0006: Task context, resolution and conversational execution
 
+> Current amendment: Maintenance may condense old observations, preserve an untrusted handoff and advance a durable lower bound. A handoff is not a user decision, fact, task edit or verification. Never read display-only thought fields during compaction. A context reset retires the handoff and shake boundary.
+
 For the lifetime of explicitly backgrounded work across conversation turns and the distinction
 between a Run-scoped child and a Session-scoped one, see [ADR-0025](0025-subagent-recovery-contract.md).
 
