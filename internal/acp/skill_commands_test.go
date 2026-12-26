@@ -41,7 +41,7 @@ func readCommandMenu(p *peer, id string, skills ...string) map[string]string {
 	if f.Method != "session/update" || json.Unmarshal(f.Params, &msg) != nil || msg.SessionID != id || strings.Contains(string(f.Params), "PRIVATE") {
 		p.t.Fatal("invalid or sensitive command update")
 	}
-	want := append([]string{"source", "debug", "review", "compact"}, skills...)
+	want := append([]string{"fast", "debug", "review", "compact"}, skills...)
 	if len(msg.Update.AvailableCommands) != len(want) {
 		p.t.Fatalf("want %v, got %s", want, f.Params)
 	}
@@ -79,7 +79,7 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 	writeCommandSkill(t, global, "lcx-private", strings.Repeat("x", 148)+" API_KEY=PRIVATE")
 	writeCommandSkill(t, global, "lcx-long", strings.Repeat("文", 200))
 	writeCommandSkill(t, global, "tmp", "Root directory collision")
-	for _, id := range []string{"source", "debug", "review", "compact"} {
+	for _, id := range []string{"fast", "debug", "review", "compact"} {
 		writeCommandSkill(t, global, id, "PRIVATE-builtin")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "skills-state.json"), []byte(`{"skills":{"lcx-disabled":{"enabled":false}}}`), 0600); err != nil {
@@ -96,7 +96,7 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 	if desc["lcx-demo"] != "Global choice" || len(desc["lcx-long"]) > 165 || !strings.HasSuffix(desc["lcx-long"], "…") {
 		t.Fatalf("unsafe or shadowed descriptions: %v", desc)
 	}
-	if got := commandTurn(p, id, "/source"); !strings.Contains(got, "Source: ") || strings.Contains(got, "available_commands_update") {
+	if got := commandTurn(p, id, "/fast"); !strings.Contains(got, "Fast: ") || strings.Contains(got, "available_commands_update") {
 		t.Fatalf("shadowed built-in or duplicate menu: %s", got)
 	}
 	if _, err := os.Stat(filepath.Join(p.cwd, ".lumencortex")); !os.IsNotExist(err) {
@@ -174,7 +174,7 @@ func TestSkillCommandsHonorWorkspaceToolPolicy(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	p.ask(id, `{"type":"text","text":"/source"}`)
+	p.ask(id, `{"type":"text","text":"/fast"}`)
 	readCommandMenu(p, id, "lcx-off")
 	p.finish("end_turn")
 	e, err := lcx.Open(lcx.Options{Workspace: p.cwd, DeferScheduler: true})

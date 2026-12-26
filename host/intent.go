@@ -56,6 +56,7 @@ func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentReq
 		req.Delegation = "none"
 	}
 	opts := runtime.AgentOptions{Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort), Policy: string(req.Policy), Interactive: req.Mode == hostapi.ModeInteractive, Delegation: req.Delegation, ToolDenylist: req.DeniedToolIDs}
+	opts.ManualModel = req.ModelRef != ""
 	namespace, command := req.CommandNamespace, req.CommandID
 	if h.cc.CommandMeta != nil {
 		if namespace == "" {

@@ -26,6 +26,7 @@ type chatRequest struct {
 	MaxTokens       int                `json:"max_tokens,omitempty"`
 	Reasoning       *reasoningOptions  `json:"reasoning,omitempty"`
 	ReasoningEffort string             `json:"reasoning_effort,omitempty"`
+	ServiceTier     string             `json:"service_tier,omitempty"`
 	Thinking        *thinkingOptions   `json:"thinking,omitempty"`
 	Stream          bool               `json:"stream,omitempty"`
 	StreamOptions   *streamOpts        `json:"stream_options,omitempty"`
@@ -227,6 +228,13 @@ func appendImageParts(parts []contentPart, message protocol.Message) []contentPa
 	return parts
 }
 
+func wireServiceTier(tier string) string {
+	if tier == "none" {
+		return ""
+	}
+	return tier
+}
+
 func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) (chatRequest, error) {
 	messages := make([]wireMessage[any], 0, len(req.Messages))
 	var toolImages []contentPart
@@ -281,6 +289,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 	out := chatRequest{
 		Model: model, Messages: messages, Tools: tools, ToolChoice: toolChoice,
 		Temperature: req.Temperature, MaxTokens: req.MaxTokens, Stream: stream,
+		ServiceTier: wireServiceTier(req.ServiceTier),
 	}
 	applyReasoning(&out, reasoningFormat, req.ReasoningEffort)
 	if stream {

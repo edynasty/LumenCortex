@@ -46,7 +46,7 @@ func (j rootJournal) saveScope(ctx context.Context, target []byte, expected stri
 	if len(target) > MaxConfigBytes {
 		return before("size", errAuthorityCapacity)
 	}
-	next, e := parseConfigBytes(target)
+	next, e := ParseConfigDocument(src.doc, target)
 	if e != nil {
 		return before("validate", e)
 	}

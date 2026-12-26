@@ -114,7 +114,7 @@ func TestResolveDefaultsAndWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ModelID != "bare" || m.Context != 32768 || m.Output != 4096 || !m.ToolCalling || m.ReasoningFormat != "none" ||
+	if m.ModelID != "bare" || m.Context != DefaultContext || m.Output != DefaultOutput || !m.ToolCalling || m.ReasoningFormat != "none" ||
 		m.ReasoningEcho != "none" || m.IdleTimeout.Seconds() != 120 || m.RequestTimeout != 0 || len(m.InputModalities) != 1 ||
 		m.InputModalities[0] != "text" || len(m.Warnings) != 2 || m.APIKeyRef != "" {
 		t.Fatalf("defaults=%+v", m)

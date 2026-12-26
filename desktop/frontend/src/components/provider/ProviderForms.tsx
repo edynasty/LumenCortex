@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { ReasoningEffortChoices } from "../../types";
+import type { ProviderPackage, ReasoningEffortChoices } from "../../types";
+import { ServiceTierField } from "./ServiceTierField";
+import { tierChoices } from "./catalog-draft";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
 import { DraftBar, draftBarLabels } from "../settings/DraftBar";
@@ -97,13 +99,18 @@ export function ProviderForm({
             ariaLabel={t.package}
             size="sm"
             value={draft.package}
-            onChange={(value) => onChange({ ...draft, package: value })}
+            onChange={(value) => onChange({
+              ...draft, package: value,
+              serviceTier: tierChoices(value).includes(draft.serviceTier ?? "") ? draft.serviceTier : undefined,
+            })}
             options={(Object.keys(t.protocols) as ProviderDraft["package"][]).map((value) => ({
               value, label: t.protocols[value], title: t.protocols[value],
             }))}
           />
           <span className="field-help">{protocol.hint}</span>
         </div>
+        <ServiceTierField labels={labels} pkg={draft.package} value={draft.serviceTier} disabled={saving}
+          onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
         <label className="field span-2">
           <span className="field-label">{t.baseUrl}</span>
           <input className="input mono" value={draft.baseURL} onChange={(event) => onChange({ ...draft, baseURL: event.target.value })} placeholder={protocol.baseURL} />
@@ -158,6 +165,7 @@ export function ProviderForm({
 export function ModelForm({
   t,
   labels,
+  pkg,
   formats,
   efforts,
   error,
@@ -175,6 +183,7 @@ export function ModelForm({
   // Core's values for this provider's package: the format choices and the level list. Never a
   // hard-coded list here. The effort levels' names come from the app copy, so a level is never
   // spelled twice.
+  pkg: ProviderPackage;
   formats: string[];
   efforts: ReasoningEffortChoices;
   // Core's refusal, shown where the edit happened instead of only in the app's error banner.
@@ -206,6 +215,8 @@ export function ModelForm({
           <span className="field-label">{t.output}</span>
           <input className="input" inputMode="numeric" value={draft.output} onChange={(event) => onChange({ ...draft, output: event.target.value })} placeholder="8192" />
         </label>
+        <ServiceTierField labels={labels} pkg={pkg} value={draft.serviceTier} disabled={saving}
+          onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
         <div className="field span-2">
           <span className="field-label">{t.reasoningFormat}</span>
           {formats.length === 0 ? (

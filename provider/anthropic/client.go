@@ -20,6 +20,7 @@ import (
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
 	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
 	"github.com/edynasty/LumenCortex/provider/internal/sse"
+	"github.com/edynasty/LumenCortex/provider/internal/wireerror"
 )
 
 const (
@@ -105,11 +106,11 @@ func (e *TimeoutError) Error() string {
 var ErrNoEndpoint = errors.New("provider has no endpoint or baseURL: set providers.<id>.settings.baseURL or endpoint")
 
 type HTTPError struct {
-	StatusCode       int
-	Status           string
-	Body             string
-	RetryAfter       time.Duration
-	cacheUnsupported bool
+	StatusCode int
+	Status     string
+	Body       string
+	RetryAfter time.Duration
+	rejection  protocol.Reason
 }
 
 func (e *HTTPError) Error() string {
@@ -276,8 +277,8 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 		switch {
 		case code == http.StatusRequestEntityTooLarge:
 			out.Class = protocol.ClassCapacity
-		case code == http.StatusBadRequest && httpErr.cacheUnsupported:
-			out.Class, out.Reason = protocol.ClassBadRequest, protocol.ReasonCacheUnsupported
+		case code == http.StatusBadRequest && httpErr.rejection != "":
+			out.Class, out.Reason = protocol.ClassBadRequest, httpErr.rejection
 		case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
 			out.Class = protocol.ClassCapacity
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
@@ -529,8 +530,13 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	}
 	httpReq.Header.Set("anthropic-version", defaultAnthropicVersion)
 	for key, value := range c.headers {
-		httpReq.Header.Set(key, value)
+		if strings.EqualFold(key, "anthropic-beta") {
+			httpReq.Header.Add(key, value)
+		} else {
+			httpReq.Header.Set(key, value)
+		}
 	}
+	setFastMode(httpReq.Header, wireReq.Speed == "fast")
 	if cacheEnabled {
 		sessioncache.SetHeaders(httpReq.Header, req.CacheAffinity, "X-Claude-Code-Session-Id", "X-Session-ID")
 	}
@@ -813,12 +819,52 @@ func (c *Client) drainAfterTerminal(
 func (c *Client) readHTTPError(resp *http.Response, req *messagesRequest, marked bool) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	// Classify before redaction: a short credential can also occur in an error code.
-	unsupported := marked && resp.StatusCode == http.StatusBadRequest && req.sentCacheField(rejectedCacheField(raw), c.cacheTTL)
+	var rejection protocol.Reason
+	if resp.StatusCode == http.StatusBadRequest {
+		if marked && req.sentCacheField(rejectedCacheField(raw), c.cacheTTL) {
+			rejection = protocol.ReasonCacheUnsupported
+		} else if req.Speed == "fast" {
+			rejection = wireerror.Sent{FastMode: true}.Rejected(raw)
+		}
+	}
 	return &HTTPError{
-		cacheUnsupported: unsupported,
-		StatusCode:       resp.StatusCode,
-		Status:           c.redact(resp.Status),
-		Body:             c.redact(strings.TrimSpace(string(raw))),
-		RetryAfter:       retryafter.Parse(resp.Header, time.Now()),
+		rejection:  rejection,
+		StatusCode: resp.StatusCode,
+		Status:     c.redact(resp.Status),
+		Body:       c.redact(strings.TrimSpace(string(raw))),
+		RetryAfter: retryafter.Parse(resp.Header, time.Now()),
+	}
+}
+
+// The speed field and its beta token belong to the same attempt. A downgraded
+// request must not reintroduce a refused token through configured headers.
+func setFastMode(header http.Header, fast bool) {
+	const name = "anthropic-beta"
+	values := header.Values(name)
+	if len(values) == 0 {
+		if fast {
+			header.Set(name, wireerror.FastModeBeta)
+		}
+		return
+	}
+	if !fast && len(values) == 1 && !strings.Contains(strings.ToLower(values[0]), wireerror.FastModeBeta) {
+		return
+	}
+	var tokens []string
+	for _, value := range values {
+		for part := range strings.SplitSeq(value, ",") {
+			token := strings.TrimSpace(part)
+			if token != "" && !strings.EqualFold(token, wireerror.FastModeBeta) {
+				tokens = append(tokens, token)
+			}
+		}
+	}
+	if fast {
+		tokens = append(tokens, wireerror.FastModeBeta)
+	}
+	if len(tokens) == 0 {
+		header.Del(name)
+	} else {
+		header.Set(name, strings.Join(tokens, ","))
 	}
 }

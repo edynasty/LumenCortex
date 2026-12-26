@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+
+	"github.com/edynasty/LumenCortex/internal/configfile"
 )
 
 // Warning codes.
@@ -65,6 +67,17 @@ func Digest(raw []byte) string {
 // ReadDocument reads and validates one configuration file. A missing file is an empty document
 // with an empty digest. Only regular files are read, at most 1 MiB, through symlinks.
 func ReadDocument(path string) (Document, error) {
+	if isConfigName(filepath.Base(path)) {
+		selected, err := configfile.Select(path)
+		if err != nil {
+			return Document{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+		}
+		path = selected
+	}
+	return readSelectedDocument(path)
+}
+
+func readSelectedDocument(path string) (Document, error) {
 	doc := Document{Path: path}
 	raw, err := readBounded(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -73,7 +86,7 @@ func ReadDocument(path string) (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("config %s: %w", path, err)
 	}
-	f, err := Parse(raw)
+	f, err := ParseDocument(path, raw)
 	if err != nil {
 		return Document{}, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -109,11 +122,14 @@ func readBounded(path string) ([]byte, error) {
 type Effective struct {
 	// GlobalDir holds lumencortex.json, mcp.json and skills/.
 	GlobalDir string
+	// Selected files, including the extension chosen for host edits.
+	GlobalPath, WorkspacePath string
 	// Workspace is the workspace directory after symlink resolution, "" when none was given.
 	Workspace string
 	// Trusted reports whether Workspace is listed in the global trustedWorkspaces.
 	Trusted  bool
 	Features Features
+	Roles    map[string][]AgentModel
 	// Sources contains the profiles permitted by workspace trust. ActiveSource has
 	// already been applied to Model, Failover, EffortDefault and Agents.
 	Sources      map[string]Source
@@ -220,9 +236,12 @@ func (c *Config) mergeWorkspace(workspace, source string) (*Config, error) {
 		if c.eff.Workspace, err = canonical(workspace); err != nil {
 			return nil, fmt.Errorf("config: workspace %s: %w", workspace, err)
 		}
-		wsPath := filepath.Join(c.eff.Workspace, FileName)
+		wsPath, err := configfile.Select(filepath.Join(c.eff.Workspace, FileName))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+		}
 		if !sameFile(wsPath, c.global.Path) {
-			if c.workspace, err = ReadDocument(wsPath); err != nil {
+			if c.workspace, err = readSelectedDocument(wsPath); err != nil {
 				return nil, err
 			}
 		} else {
@@ -230,6 +249,7 @@ func (c *Config) mergeWorkspace(workspace, source string) (*Config, error) {
 		}
 		c.eff.Trusted = isTrusted(c.eff.Workspace, c.global.File.TrustedWorkspaces)
 	}
+	c.eff.GlobalPath, c.eff.WorkspacePath = c.global.Path, c.workspace.Path
 	if err := c.merge(source); err != nil {
 		return nil, err
 	}
@@ -315,6 +335,12 @@ func (c *Config) Workspace() Document { return cloneDocument(c.workspace) }
 func (c *Config) Effective() Effective {
 	e := c.eff
 	e.Failover = slices.Clone(e.Failover)
+	if c.eff.Roles != nil {
+		e.Roles = make(map[string][]AgentModel, len(c.eff.Roles))
+		for name, list := range c.eff.Roles {
+			e.Roles[name] = slices.Clone(list)
+		}
+	}
 	e.Features = e.Features.clone()
 	e.Sources = cloneSources(e.Sources)
 	e.DAP = e.DAP.clone()

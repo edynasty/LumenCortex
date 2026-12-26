@@ -40,6 +40,9 @@
 .provider-effort input:disabled { cursor: not-allowed; }
 .provider-effort:has(input:disabled) { color: var(--fg-4); cursor: not-allowed; }
 
+.provider-path { overflow-wrap: anywhere; }
+.provider-roles { display: grid; gap: var(--sp-2); container: agents-page / inline-size; }
+.provider-roles > .field { min-width: 0; }
 .provider-advanced { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
 .provider-advanced-toggle { display: flex; align-items: center; gap: 6px; min-height: 34px; width: 100%; padding: 0 7px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-3); font-size: var(--text-xs); text-align: left; cursor: pointer; }
 .provider-advanced-toggle:hover { background: var(--state-hover); color: var(--fg); }

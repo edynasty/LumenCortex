@@ -94,6 +94,19 @@ describe("AgentsPage", () => {
     draftStore.reset();
   });
 
+  it("edits an agent's YAML role and service tier without copying the effective candidate list", async () => {
+    const user = userEvent.setup();
+    const controller = renderPage(builtins, { globalPath: "/cfg/lumencortex.yaml", roles: ["audit"] });
+    expect(screen.getByRole("textbox", { name: new RegExp(t.agentsInstructions) })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: t.agentsNew })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: t.modelRole }));
+    await user.click(screen.getByRole("option", { name: "@audit" }));
+    await user.click(screen.getByRole("button", { name: t.serviceTier }));
+    await user.click(screen.getByRole("option", { name: t.serviceTierFast }));
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: "ask", role: "@audit", serviceTier: "priority", models: null }));
+  });
+
   it("lists the four built-ins with a badge and a custom agent", () => {
     renderPage([...builtins, reviewer]);
     const list = screen.getByRole("list", { name: t.agentsSelectHint });

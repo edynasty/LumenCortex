@@ -59,6 +59,12 @@ func findFloorRelaxedDecisions(t *testing.T, rawSteps []json.RawMessage) []Decis
 }
 
 // TestF03LiveLongGatedTurnSurvivesViaFloorRelaxation solidifies Opus 5.5's live long-gated-turn probe:
+func repairModels32K(p protocol.Provider) map[config.ModelRef]Model {
+	m := testModel(testRef, p)
+	m.Context, m.Output = 32768, 4096
+	return map[config.ModelRef]Model{testRef: m}
+}
+
 // 10 and 40 shell steps (~1K tokens each) followed by a completion-gate refusal on a single 32K model.
 // For 10 steps, strict MinRequiredSeq fits without relaxation; for 40 steps, strict MinRequiredSeq
 // overflows 32K and enters controlled Floor Relaxation with an explicit workspace re-inspection notice
@@ -82,7 +88,7 @@ func TestF03LiveLongGatedTurnSurvivesViaFloorRelaxation(t *testing.T) {
 				}
 			}}
 			tools := f03BigShell{out: strings.Repeat("ok   github.com/acme/pkg/sub 0.12s\n", 100)}
-			res, err := (&Loop{Models: testModels(provider), Store: store, Tools: tools, Jobs: jobs}).Run(
+			res, err := (&Loop{Models: repairModels32K(provider), Store: store, Tools: tools, Jobs: jobs}).Run(
 				context.Background(),
 				store.state.ID,
 				Options{Session: testRef, MaxSteps: steps + 6, RunID: "run-f03-live"},

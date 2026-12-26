@@ -3,49 +3,45 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"github.com/edynasty/LumenCortex/config"
-	"github.com/edynasty/LumenCortex/internal/safefs"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/configfile"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
-func typedProjectScope(path string) bool {
-	return (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && filepath.Base(filepath.Dir(path)) == ".lumencortex" && filepath.Base(path) == config.MCPFileName
-}
-
-// The caller already owns a specific workspace. Its fixed project document
-// can never become a Global document edit, even when it is not yet enrolled.
+// A fixed project document can never become a global edit, even when it is
+// not enrolled. Only the workspace spelling may be an alias; never follow a
+// .lumencortex directory or the document leaf through a symlink.
 func pinProjectScope(path string) (*safefs.PinnedCatalogDocument, string, error) {
-	if !typedProjectScope(path) {
-		return nil, "", errAuthorityUnknown
+	root := projectRoot(path)
+	ws, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, "", err
 	}
-	ws, e := filepath.EvalSymlinks(filepath.Dir(filepath.Dir(path)))
-	if e != nil {
-		return nil, "", e
+	parent := ws
+	if filepath.Dir(path) != root {
+		r, err := safefs.Open(ws)
+		if err != nil {
+			return nil, "", err
+		}
+		defer r.Close()
+		if err = r.MkdirAll(".lumencortex"); err != nil {
+			return nil, "", err
+		}
+		parent = filepath.Join(ws, ".lumencortex")
 	}
-	ws, e = filepath.Abs(ws)
-	if e != nil {
-		return nil, "", e
+	fixed := filepath.Join(parent, filepath.Base(path))
+	pin, err := safefs.PinCatalogDocument(fixed)
+	if err != nil {
+		return nil, "", err
 	}
-	root, e := safefs.Open(ws)
-	if e != nil {
-		return nil, "", e
-	}
-	defer root.Close()
-	if e = root.MkdirAll(".lumencortex"); e != nil {
-		return nil, "", e
-	}
-	fixed := filepath.Join(ws, ".lumencortex", config.MCPFileName)
-	pin, e := safefs.PinCatalogDocument(fixed)
-	if e != nil {
-		return nil, "", e
-	}
-	gd, e := config.GlobalDir()
-	if e != nil {
+	gd, err := config.GlobalDir()
+	if err != nil {
 		pin.Close()
-		return nil, "", e
+		return nil, "", err
 	}
 	if gp, er := filepath.EvalSymlinks(gd); er == nil {
 		g, er := safefs.PhysicalCatalogDirectory(gp)
@@ -62,88 +58,136 @@ func pinProjectScope(path string) (*safefs.PinnedCatalogDocument, string, error)
 	}
 	return pin, fixed, nil
 }
-func fixedScopeSnapshot(pin *safefs.PinnedCatalogDocument) (map[string]Config, string, error) {
-	b, there, e := pin.Read(MaxConfigBytes)
-	if e != nil {
-		return nil, "", e
+
+// CAS replacement and legacy registry deltas share one physical target and
+// one advisory lock, held across read, comment merge and atomic publication.
+type scopeWriter struct {
+	path   string
+	pin    *safefs.PinnedCatalogDocument
+	unlock func()
+}
+
+func openScopeWriter(path string, project bool) (*scopeWriter, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
 	}
-	if !there {
+	w := new(scopeWriter)
+	if project && scopeDocumentName(abs) && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		w.pin, w.path, err = pinProjectScope(abs)
+	} else {
+		w.path, err = scopeWriteTarget(abs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	w.unlock, err = lockMCPConfigFile(w.path)
+	if err != nil {
+		if w.pin != nil {
+			w.pin.Close()
+		}
+		return nil, err
+	}
+	if err := checkScopeSelection(abs, project); err != nil {
+		w.close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func (w *scopeWriter) close() {
+	w.unlock()
+	if w.pin != nil {
+		w.pin.Close()
+	}
+}
+
+func scopeSnapshot(path string, pin *safefs.PinnedCatalogDocument) (map[string]Config, string, error) {
+	raw, digest, err := scopeBytes(path, pin)
+	if err != nil {
+		return nil, "", err
+	}
+	if digest == "" {
 		return map[string]Config{}, "", nil
 	}
-	c, e := parseConfigBytes(b)
-	return c, configDigest(b), e
+	configs, err := ParseConfigDocument(path, raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return configs, digest, nil
 }
-func fixedProjectPublish(pin *safefs.PinnedCatalogDocument, fixed string, raw []byte, expected string) (string, error) {
-	p := safefs.NewPublication(fixed, expected, configDigest(raw))
-	if used, q, e := writeEnrolledScopeKind(context.Background(), fixed, raw, expected, 1); used {
-		if e != nil {
-			return "", e
+
+func (w *scopeWriter) publish(servers map[string]Config, expected string) (string, error) {
+	p := safefs.NewPublication(w.path, expected, "")
+	for _, c := range servers {
+		if err := validateFileCredentials(c); err != nil {
+			return "", p.Rejected("credentials", err)
+		}
+	}
+	var data []byte
+	var err error
+	if configfile.IsYAML(w.path) {
+		data, err = json.Marshal(ConfigFile{Servers: servers})
+	} else {
+		data, err = json.MarshalIndent(ConfigFile{Servers: servers}, "", "  ")
+		data = append(data, '\n')
+	}
+	if err != nil {
+		return "", p.Rejected("marshal", err)
+	}
+	kind := -1
+	if w.pin != nil {
+		kind = 1
+	}
+	if used, q, err := writeEnrolledScopeKind(context.Background(), w.path, data, expected, kind); used {
+		if err != nil {
+			return "", err
 		}
 		return q.Target, nil
 	}
-	_, actual, e := fixedScopeSnapshot(pin)
-	if e != nil {
-		return "", p.Rejected("physical-project", e)
+	previous, actual, err := scopeBytes(w.path, w.pin)
+	if err != nil {
+		return "", p.Rejected("read-current-mcp", err)
 	}
 	if actual != expected {
 		return "", p.Conflict(ErrConfigConflict)
 	}
-	q, e := pin.Publish(p, raw)
-	if e != nil {
-		return "", e
+	if w.pin != nil && actual != "" {
+		if _, err := ParseConfigDocument(w.path, previous); err != nil {
+			return "", p.Rejected("physical-project", err)
+		}
 	}
-	return q.Target, nil
+	raw, err := encodeScope(w.path, previous, data)
+	if err != nil {
+		return "", p.Rejected("encode-mcp", err)
+	}
+	p.Target = configDigest(raw)
+	if w.pin != nil {
+		p, err = w.pin.Publish(p, raw)
+	} else {
+		p, err = safefs.PublishDocument(p, raw)
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.Target, nil
 }
-func projectCASBytes(path string, raw []byte, expected string) (string, error) {
-	p := safefs.NewPublication(path, expected, configDigest(raw))
-	pin, fixed, e := pinProjectScope(path)
-	if e != nil {
-		return "", p.Rejected("project-document", e)
-	}
-	defer pin.Close()
-	unlock, e := lockMCPConfigFile(fixed)
-	if e != nil {
-		return "", p.Rejected("legacy-cooperative-lock", e)
-	}
-	defer unlock()
-	return fixedProjectPublish(pin, fixed, raw, expected)
-}
+
 func mutateScoped(scope, path string, f func(map[string]Config) error) (map[string]Config, error) {
-	if scope == ScopeGlobal || !typedProjectScope(path) {
-		return mutateConfigFileLocked(path, f)
+	w, err := openScopeWriter(path, scope != ScopeGlobal)
+	if err != nil {
+		return nil, err
 	}
-	pin, fixed, e := pinProjectScope(path)
-	if e != nil {
-		return nil, e
+	defer w.close()
+	m, d, err := scopeSnapshot(w.path, w.pin)
+	if err != nil {
+		return nil, err
 	}
-	defer pin.Close()
-	u, e := lockMCPConfigFile(fixed)
-	if e != nil {
-		return nil, e
+	if err := f(m); err != nil {
+		return nil, err
 	}
-	defer u()
-	m, d, e := fixedScopeSnapshot(pin)
-	if e != nil {
-		return nil, e
-	}
-	if e = f(m); e != nil {
-		return nil, e
-	}
-	clean := map[string]Config{}
-	for id, c := range m {
-		c.Scope, c.Workspace, c.BlockedByTrust = "", "", false
-		clean[id] = c
-	}
-	raw, e := json.MarshalIndent(ConfigFile{Servers: clean}, "", "  ")
-	if e != nil {
-		return nil, e
-	}
-	raw = append(raw, '\n')
-	if len(raw) > MaxConfigBytes {
-		return nil, errors.New("mcp configuration exceeds runtime limit")
-	}
-	if _, e = fixedProjectPublish(pin, fixed, raw, d); e != nil {
-		return nil, e
+	if _, err := w.publish(m, d); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

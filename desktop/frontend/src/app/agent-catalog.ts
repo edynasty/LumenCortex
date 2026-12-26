@@ -198,6 +198,7 @@ export function sameAgentDraft(a: AgentEntry, b: AgentEntry): boolean {
   return a.id === b.id && a.name === b.name && (a.description ?? "") === (b.description ?? "")
     && a.use === b.use && a.policy === b.policy && a.delegation === b.delegation
     && a.instructions === b.instructions && (a.effort ?? "") === (b.effort ?? "")
+    && (a.role ?? "") === (b.role ?? "") && (a.serviceTier ?? "") === (b.serviceTier ?? "")
     && sameModels(a.models, b.models);
 }
 

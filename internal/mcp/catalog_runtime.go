@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/edynasty/LumenCortex/config"
-	"github.com/edynasty/LumenCortex/internal/safefs"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/configfile"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 // CatalogParticipantSet is an opened operating resource, NOT an authorization
@@ -33,6 +35,23 @@ func OpenCatalogParticipants(ws, dir, global, project, trustDoc string) (*Catalo
 	if dir == "" || !filepath.IsAbs(dir) || !outsideWorkspace(ws, dir) || global == "" || project == "" || trustDoc == "" {
 		return nil, errNoDeploymentGate
 	}
+	// Select before deriving participant identities: the physical parent and
+	// exact leaf (including extension) are both part of each authority key.
+	global, e := configfile.Select(global)
+	if e != nil {
+		return nil, e
+	}
+	project, e = projectDocument(ws, project)
+	if e != nil {
+		return nil, e
+	}
+	if e := checkLayerSeparation(global, project); e != nil {
+		return nil, e
+	}
+	trustDoc, e = configfile.Select(trustDoc)
+	if e != nil {
+		return nil, e
+	}
 	// Only the configured application directory is a supported alias here;
 	// neither authority directories nor workspace/project leaves are followed.
 	if gd, er := config.GlobalDir(); er == nil {
@@ -40,11 +59,14 @@ func OpenCatalogParticipants(ws, dir, global, project, trustDoc string) (*Catalo
 		if er != nil {
 			return nil, er
 		}
-		if filepath.Dir(global) == gd && filepath.Base(global) == config.MCPFileName {
-			global = filepath.Join(real, config.MCPFileName)
+		if filepath.Dir(global) == gd && scopeDocumentName(global) {
+			global = filepath.Join(real, filepath.Base(global))
 		}
-		if filepath.Dir(trustDoc) == gd && filepath.Base(trustDoc) == config.FileName {
-			trustDoc = filepath.Join(real, config.FileName)
+		if filepath.Dir(trustDoc) == gd {
+			switch filepath.Base(trustDoc) {
+			case config.FileName, "lumencortex.yaml", "lumencortex.yml":
+				trustDoc = filepath.Join(real, filepath.Base(trustDoc))
+			}
 		}
 	}
 	w, e := safefs.PhysicalCatalogDirectory(ws)

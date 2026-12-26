@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
@@ -90,12 +91,12 @@ func fenceTrust(t *trustTable, store func(*trustTable) error) error {
 
 type membershipObservation struct{ live, missing, spellings map[string]bool }
 
-func observeMembership(raw []byte, present bool, key string, legacy bool) (membershipObservation, error) {
+func observeMembership(path string, raw []byte, present bool, key string, legacy bool) (membershipObservation, error) {
 	o := membershipObservation{map[string]bool{}, map[string]bool{}, map[string]bool{}}
 	if !present {
 		return o, nil
 	}
-	f, e := membershipFile(raw, legacy)
+	f, e := membershipFile(path, raw, legacy)
 	if e != nil {
 		return o, e
 	}
@@ -242,25 +243,12 @@ func scopeDoc(path string) ([]byte, bool, error) {
 	defer p.Close()
 	return p.Read(maxFileBytes)
 }
-func planMembership(raw []byte, present bool, key string) (map[string]bool, error) {
-	return planMembershipMode(raw, present, key, false)
-}
-func planMembershipMode(raw []byte, present bool, key string, legacy bool) (map[string]bool, error) {
-	if !present {
-		return map[string]bool{}, nil
-	}
-	f, e := membershipFile(raw, legacy)
-	if e != nil {
-		return nil, e
-	}
-	return physicalMembership(f.TrustedWorkspaces, key)
-}
 
 // Parse the retired field only for the migration's fingerprinted preimage (or
 // that exact prepared preimage on recovery). Normal config parsing is unchanged.
-func membershipFile(raw []byte, legacy bool) (File, error) {
-	f, e := Parse(raw)
-	if !legacy || !errors.Is(e, ErrSubagentModelRetired) {
+func membershipFile(path string, raw []byte, legacy bool) (File, error) {
+	f, e := ParseDocument(path, raw)
+	if !legacy || configfile.IsYAML(path) || !errors.Is(e, ErrSubagentModelRetired) {
 		return f, e
 	}
 	v, er := decodeGeneric(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")))
@@ -322,7 +310,7 @@ func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []by
 	if e != nil {
 		return eb("read-trust", e)
 	}
-	prevDoc, targetDoc := docWitness(old, present), docWitness(newRaw, true)
+	prevDoc := docWitness(old, present)
 	if t.quarantine != 0 {
 		return eb("quarantined", errTrustUnknown)
 	}
@@ -335,11 +323,19 @@ func (j trustJournal) saveWithMode(ctx context.Context, path string, newRaw []by
 	if t.prep != nil {
 		return eb("prepare-trust", errTrustBusy)
 	}
-	before, e := observeMembership(old, present, j.key, legacyMigration)
+	before, e := observeMembership(path, old, present, j.key, legacyMigration)
 	if e != nil {
 		return eb("previous-membership", e)
 	}
-	after, e := observeMembership(newRaw, true, j.key, false)
+	newRaw, e = encodeConfig(path, old, newRaw)
+	if e != nil {
+		return eb("encode", e)
+	}
+	if configfile.IsYAML(path) {
+		p.Target = Digest(newRaw)
+	}
+	targetDoc := docWitness(newRaw, true)
+	after, e := observeMembership(path, newRaw, true, j.key, false)
 	if e != nil {
 		return eb("target-membership", e)
 	}
@@ -422,7 +418,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		return fenceTrust(t, j.store)
 	}
 	if t.prep == nil {
-		obs, e := observeMembership(raw, present, j.key, false)
+		obs, e := observeMembership(path, raw, present, j.key, false)
 		if e != nil {
 			return e
 		}
@@ -431,7 +427,7 @@ func (j trustJournal) recover(ctx context.Context, path string) error {
 		}
 		return nil
 	} // No enrollment or grant from reconstructed historical keys.
-	obs, e := observeMembership(raw, present, j.key, doc == t.prep.prevDoc)
+	obs, e := observeMembership(path, raw, present, j.key, doc == t.prep.prevDoc)
 	if e != nil {
 		return e
 	}

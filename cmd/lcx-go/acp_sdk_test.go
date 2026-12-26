@@ -72,9 +72,21 @@ func TestACPPaseoSDK(t *testing.T) {
 			affinity.Store(key)
 		}
 		if key == "" || affinity.Load() != key {
-			t.Error("affinity lost on follow-up or source switch")
+			t.Error("affinity lost on follow-up or model switch")
+		}
+		var tier any
+		if n <= 2 {
+			tier = "default"
+		} else if n > 5 {
+			tier = "flex"
+		}
+		if body["service_tier"] != tier {
+			t.Errorf("request %d: service_tier=%v, want %v", n, body["service_tier"], tier)
 		}
 		if n == 4 || n == 5 {
+			if body["speed"] != "fast" || strings.Count(r.Header.Get("anthropic-beta"), "fast-mode-2026-02-01") != 1 {
+				t.Error("missing Anthropic Fast mode or duplicate beta flag")
+			}
 			if r.Header.Get("X-Claude-Code-Session-Id") != key || !bytes.Contains(raw, []byte(`"cache_control"`)) || bytes.Contains(raw, []byte(`"ttl":"1h"`)) {
 				t.Error("missing default Anthropic ephemeral cache or affinity")
 			}
@@ -120,7 +132,7 @@ func TestACPPaseoSDK(t *testing.T) {
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Verified."},"finish_reason":"stop"}]}`+"\n\n")
 		case 3:
 			if !bytes.Contains(raw, []byte("Verified.")) || !bytes.Contains(raw, []byte("Continue here.")) {
-				t.Error("/source lost the conversation or consumed a provider turn")
+				t.Error("model switch or /fast lost the conversation or consumed a provider turn")
 			}
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Switched."},"finish_reason":"stop"}]}`+"\n\n")
 		case 4, 5:
@@ -171,24 +183,108 @@ func TestACPPaseoSDK(t *testing.T) {
 		fmt.Fprintf(w, `data: {"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d},"completion_tokens_details":{"reasoning_tokens":%d}}}`+"\n\ndata: [DONE]\n\n", in, out, in+out, read, thought)
 	}))
 	defer srv.Close()
-	writeConfig(t, global, fmt.Sprintf(`{
-	  "model":"local/red", "activeSource":"red",
-	  "sources":{"red":{"model":"local/red"},"blue":{"model":"local/blue"}},
-	  "providers":{"local":{"settings":{"baseURL":%q},"models":{
-	    "red":{"modelID":"red-model","modalities":{"input":["text","image"]},"cost":{"input":4,"output":8,"cacheRead":1}},
-	    "blue":{"modelID":"blue-model","modalities":{"input":["text","image"]},"cost":{"input":2,"output":8,"cacheRead":1}}
-	  }},"messages":{"package":"anthropic-messages","settings":{"baseURL":%q},"models":{
-	    "cache":{"modelID":"cache-model","limit":{"context":64000,"output":4096},"modalities":{"input":["text","image"]},"cost":{"input":2,"output":5,"cacheRead":1,"cacheWrite":4}}
-	  }},"native":{"package":"openai-responses","settings":{"baseURL":%q,"promptCache":"24h"},"models":{
-	    "coder":{"modelID":"native-model","reasoning":{"efforts":["minimal","low","medium","high","xhigh","max"]},"limit":{"context":128000,"output":4096},"modalities":{"input":["text","image"]},"cost":{"input":2,"output":5,"cacheRead":1}}
-	  }}}
-	}`, srv.URL, srv.URL, srv.URL))
+	writeConfig(t, filepath.Join(filepath.Dir(global), "lumencortex.yaml"), fmt.Sprintf(`roles:
+  default: [local/red, local/blue]
+providers:
+  local:
+    settings: {baseURL: %q}
+    models:
+      red: {modelID: red-model, modalities: {input: [text, image]}, cost: {input: 4, output: 8, cacheRead: 1}}
+      blue: {modelID: blue-model, modalities: {input: [text, image]}, cost: {input: 2, output: 8, cacheRead: 1}}
+  messages:
+    package: anthropic-messages
+    settings: {baseURL: %q}
+    models:
+      cache:
+        modelID: cache-model
+        limit: {context: 64000, output: 4096}
+        modalities: {input: [text, image]}
+        cost: {input: 2, output: 5, cacheRead: 1, cacheWrite: 4}
+  native:
+    package: openai-responses
+    settings: {baseURL: %q, promptCache: 24h}
+    models:
+      coder:
+        modelID: native-model
+        reasoning: {efforts: [minimal, low, medium, high, xhigh, max]}
+        limit: {context: 128000, output: 4096}
+        modalities: {input: [text, image]}
+        cost: {input: 2, output: 5, cacheRead: 1}
+`, srv.URL, srv.URL, srv.URL))
 
 	runPaseoSDK(t, ws, "LCX_SDK_ACK="+srv.URL+"/observed")
 	if got := requests.Load(); got != 8 {
 		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
 	}
 	acpState(t, true)
+}
+
+// Run the same wire assertions with a portable stdio client and with Paseo's
+// SDK. The first turn must survive both an outage and a rejected service tier.
+func TestACPYAMLRoleFastFallback(t *testing.T) {
+	for _, client := range []string{"stdio", "PaseoSDK"} {
+		t.Run(client, func(t *testing.T) {
+			env := isolatedCLIEnv
+			if client == "PaseoSDK" {
+				env = paseoSDKEnv
+			}
+			global, ws := env(t)
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(os.Getenv("HOME"), "cache"))
+			t.Setenv("PI_CODING_AGENT_DIR", "")
+			t.Setenv("LCX_DISABLE_STREAMING", "false")
+			t.Setenv("LCX_ACP_DEFAULT_MODE", "workspace")
+			writeConfig(t, filepath.Join(ws, "note.txt"), "file-evidence")
+			provider := newScriptedSSEServer(t, func(step int, _ map[string]any) sseReply {
+				switch step {
+				case 0:
+					return sseReply{StatusCode: http.StatusServiceUnavailable}
+				case 1:
+					return sseReply{StatusCode: http.StatusBadRequest, ErrorBody: `{"error":{"param":"service_tier","code":"unsupported_parameter"}}`}
+				case 2:
+					return sseReply{ToolCalls: []sseToolCall{{ID: "route_read", Name: "read_file", Args: map[string]string{"path": "note.txt"}}}}
+				default:
+					return sseReply{Text: "Routed."}
+				}
+			})
+			writeConfig(t, filepath.Join(filepath.Dir(global), "lumencortex.yml"), fmt.Sprintf(`roles:
+  default: [local/first:low, local/second:high]
+providers:
+  local:
+    settings: {baseURL: %q}
+    models:
+      first: {reasoning: {format: reasoning-effort, efforts: [low]}}
+      second: {reasoning: {format: reasoning-effort, efforts: [high]}}
+`, provider.URL))
+			if client == "PaseoSDK" {
+				runPaseoSDK(t, ws, "LCX_SDK_ROUTING=1")
+			} else {
+				c := startACP(t)
+				c.bind("session/new", ws)
+				c.call("session/prompt", acpPrompt(c.sid, "/fast on"))
+				c.turn("Check the file.", "<read><done><agent>Routed.", 128000, 20, true)
+				c.call("session/set_config_option", acpObject{"sessionId": c.sid, "configId": "model", "value": "local/second"})
+				c.turn("Follow up.", "<agent>Routed.", 128000, 20, false)
+				c.stop()
+			}
+			reqs := provider.requests()
+			if len(reqs) != 5 {
+				t.Fatalf("want primary, backup, downgrade, tool continuation and follow-up; got %d requests", len(reqs))
+			}
+			for i, req := range reqs {
+				model, effort := "second", "high"
+				if i == 0 {
+					model, effort = "first", "low"
+				}
+				tier, present := req.Body["service_tier"]
+				if req.Body["model"] != model || req.Body["reasoning_effort"] != effort || present != (i < 2) || present && tier != "priority" {
+					t.Errorf("request %d: model=%v effort=%v tier=%v", i, req.Body["model"], req.Body["reasoning_effort"], tier)
+				}
+			}
+			if !strings.Contains(wireToolOutputByID(reqs[3].Body, "route_read"), "file-evidence") {
+				t.Error("backup lost the tool result after service tier downgrade")
+			}
+		})
+	}
 }
 
 func runPaseoSDK(t *testing.T, ws string, extraEnv ...string) {

@@ -131,7 +131,7 @@ func TestPromptUsageResumeAndLocalCommand(t *testing.T) {
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/resume","params":{"cwd":%q,"sessionId":%q,"mcpServers":[]}}`, p.cwd, id))
 	p.read(`"result"`)
 	p.read("available_commands_update")
-	turn("/source", nil)
+	turn("/fast", nil)
 	turn("second", map[string]int64{"inputTokens": 12, "outputTokens": 3, "totalTokens": 15})
 }
 

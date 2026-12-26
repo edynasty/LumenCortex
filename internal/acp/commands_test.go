@@ -30,43 +30,51 @@ func (p testProvider) EffortEncoding(level string) string {
 	return ""
 }
 
-func TestSourceSwitchAndBindingIsolation(t *testing.T) {
+func TestFastSwitchAndBindingIsolation(t *testing.T) {
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
-		return textAnswer("effort=" + req.ReasoningEffort)
+		return textAnswer("effort=" + req.ReasoningEffort + " tier=" + req.ServiceTier + ".")
 	})
-	setConfig(t, `{"model":"local/a","providers":{"local":{"models":{
+	setConfig(t, `{"roles":{"default":["local/a:low","local/b:high"]},"providers":{"local":{"settings":{"serviceTier":"flex"},"models":{
 		"a":{"reasoning":{"format":"reasoning-effort","efforts":["low"]}},
 		"b":{"reasoning":{"format":"reasoning-effort","efforts":["high"]}}
-	}}},"sources":{"fast":{"model":"local/a","effort":"low"},"deep":{"name":"Deep","model":"local/b","effort":"high"}},"activeSource":"fast"}`)
+	}}},"agents":{"agent":{"serviceTier":"default"}}}`)
 	first := p.newSession(`[]`)
 	second := p.newSession(`[]`)
-	if got := commandTurn(p, first, "/source"); !strings.Contains(got, "fast") || !strings.Contains(got, "deep: Deep") {
+	if got := commandTurn(p, first, "/fast"); !strings.Contains(got, "service tier: default") || strings.Contains(got, "config_option_update") {
 		t.Fatal(got)
 	}
-	if got := commandTurn(p, first, "/source deep"); !strings.Contains(got, "config_option_update") || !strings.Contains(got, `"currentValue":"local/b"`) || !strings.Contains(got, `"currentValue":"high"`) {
-		t.Fatal(got)
+	for _, tc := range [][2]string{{"flex", "flex"}, {"default", "default"}, {"off", "none"}, {"on", "priority"}} {
+		got := commandTurn(p, first, "/fast "+tc[0])
+		if !strings.Contains(got, "config_option_update") || !strings.Contains(got, `"currentValue":"`+tc[1]+`"`) || !strings.Contains(got, `"currentValue":"low"`) || strings.Contains(got, `"id":"source"`) {
+			t.Fatal(got)
+		}
 	}
 	p.send(`{"jsonrpc":"2.0","id":2,"method":"session/list"}`)
 	p.read(`"sessions":[]`)
-	if got := commandTurn(p, first, "check"); !strings.Contains(got, "effort=high") {
+	if got := commandTurn(p, first, "check"); !strings.Contains(got, "effort=low tier=priority.") {
 		t.Fatal(got)
 	}
-	if got := commandTurn(p, second, "check"); !strings.Contains(got, "effort=low") {
+	if got := commandTurn(p, second, "check"); !strings.Contains(got, "effort=low tier=default.") {
 		t.Fatal(got)
 	}
-	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"source","value":"fast"}}`, first))
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"service_tier","value":"none"}}`, first))
 	p.read(`"config_option_update"`)
-	p.read(`"sessionUpdate":"usage_update"`)
-	r := p.read(`"currentValue":"fast"`)
+	r := p.read(`"currentValue":"none"`)
 	if !strings.Contains(string(r.Result), `"currentValue":"low"`) || !strings.Contains(string(r.Result), `"currentValue":"local/a"`) {
 		t.Fatal(string(r.Result))
 	}
-	if got := commandTurn(p, first, "check again"); !strings.Contains(got, "effort=low") {
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"model","value":"local/b"}}`, first))
+	p.read(`"config_option_update"`)
+	p.read(`"sessionUpdate":"usage_update"`)
+	p.read(`"currentValue":"high"`)
+	if got := commandTurn(p, first, "check again"); !strings.Contains(got, "effort=high tier=.") {
 		t.Fatal(got)
 	}
-	p.ask(first, `{"type":"text","text":"/source missing"}`)
+	p.ask(first, `{"type":"text","text":"/fast missing"}`)
 	p.read(`"code":-32602`)
-	if got := commandTurn(p, first, "/source"); !strings.Contains(got, "Source: fast") {
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"source","value":"old"}}`, first))
+	p.read(`"code":-32602`)
+	if got := commandTurn(p, first, "/fast status"); !strings.Contains(got, "Fast: off (service tier: none)") || !strings.Contains(got, "Model: local/b") {
 		t.Fatal(got)
 	}
 }
@@ -97,6 +105,9 @@ func TestOnDemandDebugCommand(t *testing.T) {
 
 func TestReviewUsesProtectedReadOnlyDiff(t *testing.T) {
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		if req.ServiceTier != "priority" {
+			t.Errorf("review lost session service tier: %q", req.ServiceTier)
+		}
 		if len(req.Tools) == 0 {
 			t.Error("no inspection tools")
 		}
@@ -135,6 +146,7 @@ func TestReviewUsesProtectedReadOnlyDiff(t *testing.T) {
 	write("a.txt", "unstaged-change\n")
 	write("extra.txt", "untracked\n")
 	id := p.newSession(`[{"name":"blocked","command":"never-launch"}]`)
+	commandTurn(p, id, "/fast on")
 	if got := commandTurn(p, id, "/review"); !strings.Contains(got, "Findings: none.") {
 		t.Fatal(got)
 	}

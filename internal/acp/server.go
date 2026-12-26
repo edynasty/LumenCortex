@@ -229,11 +229,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		case "session/set_mode":
 			key, value = "mode", p.Mode
 		}
-		if key == "source" {
-			if err := b.selectSource(value); err != nil {
-				return err
-			}
-		} else if err := b.selection.set(key, value); err != nil {
+		if err := b.selection.set(key, value); err != nil {
 			return invalid(err.Error())
 		}
 		if key == "mode" && value != "full" {
@@ -262,7 +258,7 @@ func (s *server) notifySelection(ctx context.Context, b *binding, key string) an
 		s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": b.selection.mode})
 	}
 	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
-	if key == "source" || key == "model" {
+	if key == "model" {
 		s.updateWindow(ctx, b)
 	}
 	s.commandConfig(ctx, b)

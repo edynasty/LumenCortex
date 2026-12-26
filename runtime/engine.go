@@ -20,6 +20,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalruntime"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/debugger"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/editing"
@@ -375,20 +376,29 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		return nil, err
 	}
 	globalMCPPath := ""
+	var trustPath string
 	skillGlobalDir := ""
 	pluginStatePath := ""
 	// F9: the one global directory, the same on every OS. Files in directories earlier builds
 	// used are reported by config.Load and are not read.
 	if globalDir, dirErr := config.GlobalDir(); dirErr == nil {
-		globalMCPPath = filepath.Join(globalDir, config.MCPFileName)
+		globalMCPPath, err = configfile.Select(filepath.Join(globalDir, config.MCPFileName))
+		if err == nil {
+			trustPath, err = configfile.Select(filepath.Join(globalDir, config.FileName))
+		}
+		if err != nil {
+			_ = store.Close()
+			return nil, err
+		}
 		skillGlobalDir = globalDir
 		pluginStatePath = filepath.Join(globalDir, PluginStateFileName)
 	}
-	mcpRegistry, err := mcp.NewLayeredRegistry(
-		workspace,
-		globalMCPPath,
-		filepath.Join(workspace, legacyDirName, "mcp.json"),
-	)
+	projectMCPPath, err := mcp.ProjectConfigPath(workspace)
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	mcpRegistry, err := mcp.NewLayeredRegistry(workspace, globalMCPPath, projectMCPPath)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
@@ -411,7 +421,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	var participating *mcp.CatalogParticipantSet
 	var catalogStartupErr error
 	if loc.Mode == StateExternal && globalMCPPath != "" && resolve != nil {
-		participating, err = resolve(ctx, workspace, catalogDir, globalMCPPath, filepath.Join(workspace, legacyDirName, "mcp.json"), filepath.Join(skillGlobalDir, config.FileName))
+		participating, err = resolve(ctx, workspace, catalogDir, globalMCPPath, projectMCPPath, trustPath)
 	}
 	if err != nil {
 		mcpRegistry.DisableManagedCatalog(err)

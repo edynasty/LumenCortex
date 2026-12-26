@@ -110,7 +110,7 @@ func TestRequestSystemBlocksForSeveralSystemMessages(t *testing.T) {
 // limit the factory passed, else the documented default.
 func TestMaxTokensAlwaysPresent(t *testing.T) {
 	req := protocol.ProviderRequest{Messages: []protocol.Message{{Role: "user", Content: "hi"}}}
-	if got := mustBody(t, req, 0)["max_tokens"]; got != float64(4096) {
+	if got := mustBody(t, req, 0)["max_tokens"]; got != float64(config.DefaultOutput) {
 		t.Fatalf("documented default: %v", got)
 	}
 	if got := mustBody(t, req, 777)["max_tokens"]; got != float64(777) {

@@ -11,9 +11,8 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// This file is the Desktop adapter over Core's config package. Core is the one reader, merger and
-// writer of lumencortex.json; nothing here parses, merges or validates configuration on its own
-// beyond translating between Core's File and the v1-shaped editing DTO the provider panel uses.
+// The daemon owns the on-disk format, merge, validation and CAS. Its config.get/config.patch
+// documents are JSON even when the selected file is YAML.
 
 // ProviderConfigFilename is the name of the global and the workspace configuration file.
 const ProviderConfigFilename = config.FileName
@@ -38,15 +37,16 @@ type ConfigWarning = config.Warning
 
 // ConfigState is what the UI needs to pick a model and to explain what Core ignored.
 type ConfigState struct {
-	Workspace    string          `json:"workspace"`
-	Trusted      bool            `json:"trusted"`
-	Model        string          `json:"model"`
-	Failover     []string        `json:"failover"`
-	Models       []ModelInfo     `json:"models"`
-	Warnings     []ConfigWarning `json:"warnings"`
-	GlobalPath   string          `json:"globalPath"`
-	GlobalDigest string          `json:"globalDigest"`
-	Concurrency  Concurrency     `json:"concurrency"`
+	Workspace     string          `json:"workspace"`
+	Trusted       bool            `json:"trusted"`
+	Model         string          `json:"model"`
+	Failover      []string        `json:"failover"`
+	Models        []ModelInfo     `json:"models"`
+	Warnings      []ConfigWarning `json:"warnings"`
+	GlobalPath    string          `json:"globalPath"`
+	WorkspacePath string          `json:"workspacePath,omitempty"`
+	GlobalDigest  string          `json:"globalDigest"`
+	Concurrency   Concurrency     `json:"concurrency"`
 }
 
 // AgentConcurrency is Core's concurrency object (ADR-0008): global only, read at every run start.
@@ -76,6 +76,7 @@ type ProviderCatalogDocument struct {
 type ProviderCatalog struct {
 	Schema    string                        `json:"$schema,omitempty"`
 	Model     string                        `json:"model,omitempty"`
+	Roles     map[string]config.RoleChain   `json:"roles,omitempty"`
 	Providers map[string]ProviderDefinition `json:"providers"`
 }
 
@@ -91,15 +92,17 @@ type ProviderDefinition struct {
 
 // ProviderSettings holds the editable connection fields. APIKey is an {env:NAME} reference, never a key.
 type ProviderSettings struct {
-	BaseURL  string `json:"baseURL,omitempty"`
-	Endpoint string `json:"endpoint,omitempty"`
-	APIKey   string `json:"apiKey,omitempty"`
+	BaseURL     string `json:"baseURL,omitempty"`
+	Endpoint    string `json:"endpoint,omitempty"`
+	APIKey      string `json:"apiKey,omitempty"`
+	ServiceTier string `json:"serviceTier,omitempty"`
 }
 
 // RenamedFrom, set only by a rename, names the model key this entry had in the file that was read.
 type ProviderModel struct {
 	Name        string          `json:"name,omitempty"`
 	ModelID     string          `json:"modelID,omitempty"`
+	ServiceTier string          `json:"serviceTier,omitempty"`
 	Limit       *ModelLimit     `json:"limit,omitempty"`
 	Reasoning   *ModelReasoning `json:"reasoning,omitempty"`
 	RenamedFrom string          `json:"renamedFrom,omitempty"`
@@ -112,7 +115,7 @@ type ModelReasoning struct {
 	// Core for the list instead of hard-coding it.
 	Format string `json:"format,omitempty"`
 	// Efforts lists the levels the model accepts, lowest first.
-	Efforts []string `json:"efforts,omitempty"`
+	Efforts []string `json:"efforts,omitzero"`
 }
 
 type ModelLimit struct {
@@ -174,7 +177,7 @@ func (r *Runtime) currentWorkspace() string {
 
 // ProviderCatalogScope reads one file raw, without the merge, for editing.
 func (r *Runtime) ProviderCatalogScope(scope string) (ProviderCatalogDocument, error) {
-	_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+	state, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
@@ -190,7 +193,14 @@ func (r *Runtime) ProviderCatalogScope(scope string) (ProviderCatalogDocument, e
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	return ProviderCatalogDocument{Scope: kind, Digest: digest, Catalog: catalogFromFile(f)}, nil
+	return ProviderCatalogDocument{Scope: kind, Path: state.scopePath(kind), Digest: digest, Catalog: catalogFromFile(f)}, nil
+}
+
+func (state ConfigState) scopePath(kind string) string {
+	if kind == "workspace" {
+		return state.WorkspacePath
+	}
+	return state.GlobalPath
 }
 
 func normalizedScope(scope string) string {
@@ -205,7 +215,7 @@ func normalizedScope(scope string) string {
 // changed since doc.Digest was read is config.ErrConflict and stays as it is.
 func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocument) (ProviderCatalogDocument, error) {
 	kind := normalizedScope(scope)
-	_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
+	state, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
@@ -216,8 +226,8 @@ func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocu
 	if len(raw) == 0 {
 		return ProviderCatalogDocument{}, ErrNoWorkspace
 	}
-	if digest != doc.Digest {
-		return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodePreconditionFailed, "configuration digest changed")
+	if digest != doc.Digest || (doc.Path != "" && doc.Path != state.scopePath(kind)) || (doc.Scope != "" && doc.Scope != kind) {
+		return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodePreconditionFailed, config.ErrConflict.Error())
 	}
 	var f config.File
 	if err := json.Unmarshal(raw, &f); err != nil {
@@ -249,24 +259,24 @@ func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocu
 }
 
 func catalogFromFile(f config.File) ProviderCatalog {
-	catalog := ProviderCatalog{Schema: f.Schema, Model: string(f.Model), Providers: map[string]ProviderDefinition{}}
+	catalog := ProviderCatalog{Schema: f.Schema, Model: string(f.Model), Roles: f.Roles, Providers: map[string]ProviderDefinition{}}
 	if catalog.Schema == "" {
 		catalog.Schema = ProviderConfigSchema
 	}
 	for id, p := range f.Providers {
 		def := ProviderDefinition{Name: p.Name, Package: p.Package}
 		if p.Settings != nil {
-			def.Settings = ProviderSettings{BaseURL: p.Settings.BaseURL, Endpoint: p.Settings.Endpoint, APIKey: p.Settings.APIKey}
+			def.Settings = ProviderSettings{BaseURL: p.Settings.BaseURL, Endpoint: p.Settings.Endpoint, APIKey: p.Settings.APIKey, ServiceTier: p.Settings.ServiceTier}
 		}
 		if len(p.Models) > 0 {
 			def.Models = make(map[string]ProviderModel, len(p.Models))
 		}
 		for key, m := range p.Models {
-			model := ProviderModel{Name: m.Name, ModelID: m.ModelID}
+			model := ProviderModel{Name: m.Name, ModelID: m.ModelID, ServiceTier: m.ServiceTier}
 			if m.Limit != nil && (m.Limit.Context > 0 || m.Limit.Output > 0) {
 				model.Limit = &ModelLimit{Context: m.Limit.Context, Output: m.Limit.Output}
 			}
-			if m.Reasoning != nil && (m.Reasoning.Format != "" || len(m.Reasoning.Efforts) > 0) {
+			if m.Reasoning != nil && (m.Reasoning.Format != "" || m.Reasoning.Efforts != nil) {
 				model.Reasoning = &ModelReasoning{Format: m.Reasoning.Format, Efforts: effortStrings(m.Reasoning.Efforts)}
 			}
 			def.Models[key] = model
@@ -284,6 +294,7 @@ func catalogFromFile(f config.File) ProviderCatalog {
 func applyCatalog(existing config.File, dto ProviderCatalog) (config.File, error) {
 	out := existing
 	out.Model = config.ModelRef(strings.TrimSpace(dto.Model))
+	out.Roles = dto.Roles
 	if out.Schema == "" {
 		out.Schema = ProviderConfigSchema
 	}
@@ -314,6 +325,7 @@ func applyCatalog(existing config.File, dto ProviderCatalog) (config.File, error
 			}
 			model.Name = dm.Name
 			model.ModelID = dm.ModelID
+			model.ServiceTier = dm.ServiceTier
 			model.Limit = nil
 			if dm.Limit != nil && (dm.Limit.Context > 0 || dm.Limit.Output > 0) {
 				model.Limit = &config.Limit{Context: dm.Limit.Context, Output: dm.Limit.Output}
@@ -347,6 +359,7 @@ func overlaySettings(existing *config.ProviderSettings, dto ProviderSettings) *c
 		return nil
 	}
 	s.BaseURL, s.Endpoint, s.APIKey = dto.BaseURL, dto.Endpoint, dto.APIKey
+	s.ServiceTier = dto.ServiceTier
 	return &s
 }
 
@@ -361,13 +374,16 @@ func overlayReasoning(existing *config.Reasoning, dto *ModelReasoning) *config.R
 	r.Format, r.Efforts = "", nil
 	if dto != nil {
 		r.Format = strings.ToLower(strings.TrimSpace(dto.Format))
+		if dto.Efforts != nil {
+			r.Efforts = make([]config.Effort, 0, len(dto.Efforts))
+		}
 		for _, level := range dto.Efforts {
 			if level = strings.TrimSpace(level); level != "" {
 				r.Efforts = append(r.Efforts, config.Effort(level))
 			}
 		}
 	}
-	if r.Format == "" && len(r.Efforts) == 0 && r.Echo == "" {
+	if r.Format == "" && r.Efforts == nil && r.Echo == "" {
 		return nil
 	}
 	return &r
@@ -375,7 +391,7 @@ func overlayReasoning(existing *config.Reasoning, dto *ModelReasoning) *config.R
 
 // effortStrings renders a model's effort levels for the DTO; nil when it declares none.
 func effortStrings(efforts []config.Effort) []string {
-	if len(efforts) == 0 {
+	if efforts == nil {
 		return nil
 	}
 	out := make([]string, len(efforts))
@@ -430,10 +446,8 @@ func checkReasoning(file, other config.File, kind string) error {
 	return config.ValidateProviderReasoning(providers)
 }
 
-// checkReferences refuses a save that would leave a model reference, in either file, pointing at a
-// model no file defines any more. The daemon's config.patch publishes such a file (it checks the
-// schema only) and every later config.get then refuses the whole configuration, so Desktop must not
-// send it.
+// Report orphaned references before sending the patch. Core checks the merged candidate again,
+// including trust, protocol and the exact interpretation of effort suffixes.
 func checkReferences(edited, other config.File) error {
 	defined := map[config.ModelRef]bool{}
 	for _, f := range []config.File{edited, other} {
@@ -443,7 +457,24 @@ func checkReferences(edited, other config.File) error {
 			}
 		}
 	}
+	checkChain := func(key string, chain config.RoleChain) error {
+		for i, candidate := range chain {
+			if defined[config.ModelRef(candidate)] {
+				continue
+			}
+			if j := strings.LastIndexByte(candidate, ':'); j >= 0 && defined[config.ModelRef(candidate[:j])] {
+				continue
+			}
+			return fmt.Errorf("%w: model %s is still listed by %s[%d]", config.ErrInvalidConfig, candidate, key, i)
+		}
+		return nil
+	}
 	for _, f := range []config.File{edited, other} {
+		for name, chain := range f.Roles {
+			if err := checkChain("roles."+name, chain); err != nil {
+				return err
+			}
+		}
 		refs := append([]config.ModelRef{f.Model}, f.Failover...)
 		for _, ref := range refs {
 			if ref != "" && !defined[ref] {
@@ -453,6 +484,11 @@ func checkReferences(edited, other config.File) error {
 		// An agent's list is a reference too (ADR-0009): Core refuses to load a file that names a
 		// model the merged catalog no longer has, so a provider edit must not orphan one.
 		for id, agent := range f.Agents {
+			if len(agent.Model) != 1 || !strings.HasPrefix(agent.Model[0], "@") || strings.Contains(agent.Model[0], "/") {
+				if err := checkChain("agents."+id+".model", agent.Model); err != nil {
+					return err
+				}
+			}
 			for i, candidate := range agent.Models {
 				if !defined[candidate.Model] {
 					return fmt.Errorf("%w: model %s is still listed by agent %s (models[%d])", config.ErrInvalidConfig, candidate.Model, id, i)

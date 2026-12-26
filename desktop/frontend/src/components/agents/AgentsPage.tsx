@@ -45,6 +45,7 @@ const CHANGED = "\u0000";
  */
 export function AgentsPage({ labels, agents, models, recentModelRefs, effortOptions, onOpenProviders, prompt }: Props) {
   const workspace = prompt.workspace;
+  const overridesOnly = /\.ya?ml$/i.test(agents.globalPath ?? "");
   // Reopened with unsaved edits: the editor opens on the agent they were made to.
   const [restored] = useState(() => draftStore.get(workspace, "agent")?.target);
   const [selectedId, setSelectedId] = useState<string | null>(() =>
@@ -152,7 +153,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     try {
       // A built-in's override is removed by saving it empty; Core then has nothing to override.
       await agents.save({
-        ...value, instructions: "", effort: undefined, models: null,
+        ...value, instructions: "", effort: undefined, models: null, role: undefined, serviceTier: undefined,
       });
       draft.discard();
       setError("");
@@ -186,7 +187,8 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   return (
     <div className="agents-page">
       <header className="agents-head">
-        <p>{labels.agentsLede}</p>
+        <p>{overridesOnly ? labels.agentOverrideHint : labels.agentsLede}</p>
+        {agents.globalPath && <p className="agents-prompt-path mono" title={agents.globalPath}>{agents.globalPath}</p>}
         {agents.loadError && (
           <p className="agents-warning" role="alert">
             <Icon name="failed" size={13} />
@@ -227,7 +229,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
               </button>
             </li>
           ))}
-          <li>
+          {!overridesOnly && <li>
             <button
               type="button"
               className={`agents-row is-add ${creating ? "is-selected" : ""}`}
@@ -238,8 +240,8 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
               <Icon name="plus" size={14} />
               <span>{labels.agentsNew}</span>
             </button>
-          </li>
-          <li>
+          </li>}
+          {!overridesOnly && <li>
             <button
               type="button"
               className={`agents-row is-add ${presets.open ? "is-selected" : ""}`}
@@ -251,11 +253,13 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
               <Icon name="preset" size={14} />
               <span>{labels.agentsPresetsOpen}</span>
             </button>
-          </li>
+          </li>}
         </ul>
 
         <AgentEditor
           labels={labels}
+          overridesOnly={overridesOnly}
+          roles={agents.roles}
           draft={value}
           prompt={prompt}
           creating={creating}

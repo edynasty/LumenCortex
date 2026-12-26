@@ -53,8 +53,12 @@ func (r *Runtime) daemonEffective(ctx context.Context) (config.Effective, hostap
 	return eff, view, err
 }
 
-// daemonGlobalPath is where the global file is shown to be; it names the path and reads nothing.
-func daemonGlobalPath() string {
+// Prefer the daemon's actual selected document, including its extension. Older daemons only
+// support JSON and did not send the path. Neither branch reads a local configuration file.
+func daemonGlobalPath(eff config.Effective) string {
+	if eff.GlobalPath != "" {
+		return eff.GlobalPath
+	}
 	if globalDir, err := config.GlobalDir(); err == nil {
 		return globalDir + "/" + config.FileName
 	}
@@ -69,7 +73,11 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 	}
 	state := ConfigState{Workspace: workspaceID, Trusted: view.Trusted, Model: string(eff.Model), Failover: []string{}, Models: eff.Catalog, Warnings: append([]ConfigWarning{}, eff.Warnings...), GlobalDigest: view.GlobalDigest,
 		Concurrency: Concurrency{Current: eff.Concurrency, Default: (*config.Concurrency)(nil).Limits(), Max: AgentConcurrency{MaxAgents: config.MaxMaxAgents, MaxChildrenPerParent: config.MaxMaxChildrenPerParent}}}
-	state.GlobalPath = daemonGlobalPath()
+	state.GlobalPath = daemonGlobalPath(eff)
+	state.WorkspacePath = eff.WorkspacePath
+	if state.WorkspacePath == "" && eff.Workspace != "" {
+		state.WorkspacePath = eff.Workspace + "/" + config.FileName
+	}
 	for _, ref := range eff.Failover {
 		state.Failover = append(state.Failover, string(ref))
 	}

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,11 +20,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
-// ErrConfigConflict reports an optimistic CAS mismatch when saving mcp.json.
+// ErrConfigConflict reports an optimistic CAS mismatch when saving an MCP document.
 var ErrConfigConflict = errors.New("mcp config file changed concurrently")
 
 // ErrSaveUnpublished certifies this attempt did not publish its target bytes.
@@ -337,15 +337,23 @@ func NewLayeredRegistry(workspace, globalConfigPath, projectConfigPath string) (
 		return nil, err
 	}
 	if projectConfigPath == "" {
-		projectConfigPath = filepath.Join(root, ".lumencortex", "mcp.json")
+		projectConfigPath, err = ProjectConfigPath(root)
+	} else if projectConfigPath, err = filepath.Abs(projectConfigPath); err == nil {
+		projectConfigPath, err = projectDocument(root, projectConfigPath)
 	}
-	projectConfigPath, err = filepath.Abs(projectConfigPath)
 	if err != nil {
 		return nil, err
 	}
 	if globalConfigPath != "" {
 		globalConfigPath, err = filepath.Abs(globalConfigPath)
 		if err != nil {
+			return nil, err
+		}
+		globalConfigPath, err = configfile.Select(globalConfigPath)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkLayerSeparation(globalConfigPath, projectConfigPath); err != nil {
 			return nil, err
 		}
 	}
@@ -2474,13 +2482,17 @@ func configDigest(raw []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// ReadConfigDocument reads and validates an mcp.json file and returns its validated servers map and
+// ReadConfigDocument returns the validated servers and the original file's
 // "sha256:..." CAS digest. A missing file returns an empty map and empty digest.
 func ReadConfigDocument(path string) (map[string]Config, string, error) {
-	return readBoundedScopeDocument(path)
+	selected, err := configfile.Select(path)
+	if err != nil {
+		return nil, "", err
+	}
+	return readBoundedScopeDocument(selected)
 }
 
-// SaveConfigCAS validates servers and writes mcp.json atomically under an advisory lock and
+// SaveConfigCAS validates servers and writes the file atomically under an advisory lock and
 // optimistic CAS digest check (HP-P2 C7 single-writer coordinator).
 func SaveConfigCAS(path string, servers map[string]Config, expected string) (string, error) {
 	return saveScopeCAS(path, servers, expected, false)
@@ -2537,62 +2549,22 @@ func saveScopeCASOnce(path string, servers map[string]Config, expectedDigest str
 		if err := ValidateConfig(cfg); err != nil {
 			return "", err
 		}
-		if err := validateTools(cfg); err != nil {
-			return "", err
-		}
 		clean[cfg.ID] = cfg
 	}
-	raw, err := json.MarshalIndent(ConfigFile{Servers: clean}, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	raw = append(raw, '\n')
-	if len(raw) > MaxConfigBytes {
-		return "", errors.New("mcp configuration exceeds runtime limit")
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if project && typedProjectScope(abs) {
-		prepublish = false
-		return projectCASBytes(abs, raw, expectedDigest)
-	}
-	abs, err = scopeWriteTarget(abs)
-	if err != nil {
-		return "", err
-	}
-	p.Document, p.Target = abs, configDigest(raw)
-	unlock, err := lockMCPConfigFile(abs)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-
-	if used, q, e := writeEnrolledScope(context.Background(), abs, raw, expectedDigest); used {
-		prepublish = false
-		if e != nil {
-			return "", e
+	if !project {
+		selected, err := configfile.Select(path)
+		if err != nil {
+			return "", err
 		}
-		return q.Target, nil
+		path = selected
 	}
-	b, there, rerr := boundedScopeBytes(abs)
-	if rerr != nil {
-		return "", rerr
-	}
-	curDigest := ""
-	if there {
-		curDigest = configDigest(b)
-	}
-	if curDigest != expectedDigest {
-		return "", ErrConfigConflict
-	}
-	prepublish = false
-	p, err = safefs.PublishDocument(p, raw)
+	writer, err := openScopeWriter(path, project)
 	if err != nil {
 		return "", err
 	}
-	return p.Target, nil
+	defer writer.close()
+	prepublish = false
+	return writer.publish(clean, expectedDigest)
 }
 
 func lockMCPConfigFile(path string) (func(), error) {
@@ -2624,30 +2596,17 @@ func loadConfigFile(path string) (map[string]Config, error) {
 	return c, e
 }
 
-func parseConfigBytes(raw []byte) (map[string]Config, error) {
-	configs := make(map[string]Config)
-	if len(raw) > MaxConfigBytes {
-		return nil, errors.New("mcp configuration exceeds runtime limit")
-	}
-	// Keep the file-only type shorthand out of the host record and the catalog
-	// identity. Both spellings describe the same connection after decoding.
-	var file struct {
-		Servers map[string]struct {
-			Config
-			Type string `json:"type"`
-		} `json:"servers"`
-	}
-	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, err
-	}
+func (file diskConfig) configs() (map[string]Config, error) {
 	if len(file.Servers) > MaxServers {
 		return nil, errors.New("mcp configuration contains too many servers")
 	}
+	configs := make(map[string]Config, len(file.Servers))
 	for id, entry := range file.Servers {
 		cfg := entry.Config
-		if cfg.ID == "" {
-			cfg.ID = id
+		if !serverIDPattern.MatchString(id) || (entry.ID != nil && *entry.ID != id) {
+			return nil, errors.New("invalid or mismatched mcp server id")
 		}
+		cfg.ID = id
 		if entry.Type != "" {
 			if entry.Type != TransportStdio && entry.Type != "http" && entry.Type != TransportSSE {
 				return nil, fmt.Errorf("mcp server %q: type must be stdio, http or sse", id)
@@ -2658,14 +2617,14 @@ func parseConfigBytes(raw []byte) (map[string]Config, error) {
 			}
 			cfg.Transport = transport
 		}
-		cfg.Workspace = ""
-		cfg.Scope = ""
-		cfg.BlockedByTrust = false
-		if !serverIDPattern.MatchString(cfg.ID) {
-			return nil, fmt.Errorf("invalid mcp server configuration: %s", id)
-		}
 		if cfg.ProtocolMode == "" {
 			cfg.ProtocolMode = ModeLegacy
+		}
+		if cfg.ProtocolMode != ModeLegacy && cfg.ProtocolMode != ModeModern {
+			return nil, fmt.Errorf("mcp server %q: unsupported protocol mode", id)
+		}
+		if err := validateFileCredentials(cfg); err != nil {
+			return nil, err
 		}
 		if err := validateConfig(cfg); err != nil {
 			return nil, err
@@ -2697,70 +2656,6 @@ func validateTools(cfg Config) error {
 		}
 	}
 	return nil
-}
-
-func saveConfigFile(path string, configs map[string]Config) error {
-	_, expected, e := readBoundedScopeDocument(path)
-	if e != nil {
-		return e
-	}
-	return saveConfigFileExpected(path, configs, expected)
-}
-func saveConfigFileExpected(path string, configs map[string]Config, expected string) error {
-	p := safefs.NewPublication(path, expected, "")
-	if strings.TrimSpace(path) == "" {
-		return p.Rejected("target-name", errors.New("mcp config path is unavailable"))
-	}
-	servers := make(map[string]Config, len(configs))
-	for id, cfg := range configs {
-		cfg.Workspace = ""
-		cfg.Scope = ""
-		cfg.BlockedByTrust = false
-		servers[id] = cfg
-	}
-	raw, err := json.MarshalIndent(ConfigFile{Servers: servers}, "", "  ")
-	if err != nil {
-		return p.Rejected("marshal", err)
-	}
-	raw = append(raw, '\n')
-	if len(raw) > MaxConfigBytes {
-		return p.Rejected("size", errors.New("mcp configuration exceeds runtime limit"))
-	}
-	p.Target = configDigest(raw)
-	if handled, _, e := writeEnrolledScope(context.Background(), path, raw, expected); handled {
-		return e
-	}
-	_, err = safefs.PublishDocument(p, raw)
-	return err
-}
-
-// mutateConfigFileLocked holds the shared advisory file lock across read-current -> apply-delta ->
-// atomic write so legacy UpsertScope/DeleteScope coordinate cleanly with Daemon SaveConfigFileCAS (Opus F05).
-func mutateConfigFileLocked(path string, mutate func(disk map[string]Config) error) (map[string]Config, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	abs, err = scopeWriteTarget(abs)
-	if err != nil {
-		return nil, err
-	}
-	unlock, err := lockMCPConfigFile(abs)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	disk, expected, err := readBoundedScopeDocument(abs)
-	if err != nil {
-		return nil, err
-	}
-	if err := mutate(disk); err != nil {
-		return nil, err
-	}
-	if err := saveConfigFileExpected(abs, disk, expected); err != nil {
-		return nil, err
-	}
-	return disk, nil
 }
 
 func listingConfigs(configs map[string]Config, scope string, blocked bool) []Config {
@@ -2844,7 +2739,7 @@ func sanitizeToolPart(value string, maxLen int) string {
 // describes its entry, minus the limits — with env and headers hashed as configured: an {env:NAME}
 // reference, never the value it resolves to. For a project entry it also covers the exposure — the
 // include list, the tools overrides, disabled and the session binding (which names tools the runtime
-// calls itself) — because the project mcp.json is a file a run can write: an exposure edit that did not
+// calls itself) — because the project MCP file is one a run can write: an exposure edit that did not
 // come through the registry withdraws the catalog until the host starts the server again, and one that
 // did is re-recorded by rerecordCatalogs (ADR-0013, ADR-0021 D3).
 // A global definition without env or headers keeps the fingerprint it had before they were covered.

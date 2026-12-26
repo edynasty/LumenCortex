@@ -16,7 +16,7 @@ type Options = {
   session: Pick<Session, "modelRef"> | undefined;
   sessionId: string;
   // The model the user last chose, already checked against the configured models. A new task
-  // starts on it instead of the configured default; an open session keeps its pinned model.
+  // uses it only without an agent route: a remembered pick must not silently disable failover.
   preferred?: string;
   // The selected agent's first model and whether it differs from the thread's pinned agent: Core
   // resolves the agent's list before the default (internal/agent/policy.go ResolveModelRef).
@@ -33,7 +33,7 @@ export function useModelSelection({ config, session, sessionId, preferred, agent
   const explicit: ExplicitModel =
     chosen.scope === sessionId && chosen.ref
       ? chosen
-      : sessionId === "" && preferred && preferred !== baselineModel(session, config.model, baseline)
+      : sessionId === "" && !agentFirst && preferred && preferred !== baselineModel(session, config.model, baseline)
         ? { scope: "", ref: preferred }
         : noExplicitModel;
   const modelRef = displayedModel(explicit, sessionId, session, config.model, baseline);
@@ -48,6 +48,8 @@ export function useModelSelection({ config, session, sessionId, preferred, agent
     modelRef,
     selectModel,
     resetModelChoice: reset,
-    agentModelRef: () => explicitModelRef(explicit, sessionId, session),
+    // A switched agent supersedes the old pin. Picking that same model now is an explicit
+    // override, not acceptance of the new agent's route.
+    agentModelRef: () => explicitModelRef(explicit, sessionId, agentSwitched ? undefined : session),
   };
 }

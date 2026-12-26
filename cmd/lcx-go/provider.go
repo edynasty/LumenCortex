@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -71,8 +70,7 @@ func preflight(workspace string, warn io.Writer, newSession bool) error {
 		return nil
 	}
 	if eff.Model == "" {
-		msg := fmt.Sprintf(`no model is configured: set "model" (provider/model) and the provider in %s`,
-			filepath.Join(eff.GlobalDir, config.FileName))
+		msg := fmt.Sprintf("no model is configured: set roles.default (provider/model) and the provider in %s", eff.GlobalPath)
 		if len(set) > 0 {
 			msg += fmt.Sprintf("; the environment variables %v are no longer read", set)
 		}

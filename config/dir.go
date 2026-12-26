@@ -13,7 +13,11 @@ const (
 	appDirName    = "lumencortex"
 )
 
-// GlobalDir is the one global configuration root for lumencortex.json, mcp.json and skills/ on
+func isConfigName(name string) bool {
+	return name == FileName || name == "lumencortex.yaml" || name == "lumencortex.yml"
+}
+
+// GlobalDir is the one global configuration root for Core, MCP and skills/ on
 // every OS (F9): $XDG_CONFIG_HOME/lumencortex when XDG_CONFIG_HOME is an absolute path, else
 // ~/.config/lumencortex. It does not create the directory.
 func GlobalDir() (string, error) {
@@ -41,7 +45,7 @@ func legacyDirs() []string {
 	return dirs
 }
 
-// LegacyWarnings reports each lumencortex.json, mcp.json or skills/ found in a directory earlier
+// LegacyWarnings reports each Core or MCP config or skills/ found in a directory earlier
 // builds used that is not globalDir, with the path to move it to. It reads nothing from those
 // files and moves nothing (§8.3). Load includes these in Effective.Warnings.
 func LegacyWarnings(globalDir string) []Warning {
@@ -52,7 +56,7 @@ func LegacyWarnings(globalDir string) []Warning {
 			continue
 		}
 		seen[dir] = true
-		for _, name := range []string{FileName, MCPFileName, SkillsDirName} {
+		for _, name := range []string{"lumencortex.yaml", "lumencortex.yml", FileName, "mcp.yaml", "mcp.yml", MCPFileName, SkillsDirName} {
 			old := filepath.Join(dir, name)
 			info, err := os.Lstat(old)
 			if err != nil {

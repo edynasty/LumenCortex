@@ -56,6 +56,9 @@ type AgentOptions struct {
 	// re-pins the session (rule model.user); empty keeps the pinned model, or pins the agent's first
 	// model (else the configured default) on a session that has none.
 	ModelRef config.ModelRef `json:"modelRef,omitempty"`
+	// ManualModel marks an explicit picker selection rather than a role's current primary.
+	ManualModel bool   `json:"-"`
+	ServiceTier string `json:"serviceTier,omitempty"`
 	// Effort overrides the configured default reasoning effort for this run: "" (the default),
 	// none, minimal, low, medium, high, xhigh, max, or auto (classify this turn before its first request; the
 	// resolved level then acts as the run's default).
@@ -615,6 +618,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	plan, err := resolveModelPlan(cfg, startRequest{
 		model: opts.ModelRef, storedModel: stored, effort: opts.Effort,
+		manual: opts.ManualModel, tier: opts.ServiceTier,
 		agent: strings.TrimSpace(opts.Agent), storedAgent: row.AgentID, defaultAgent: defaultAgent, child: child, parentAgent: parentAgent,
 		grant: agent.AgentGrant{Policy: policy, Delegation: delegation},
 	})

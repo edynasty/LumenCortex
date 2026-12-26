@@ -78,6 +78,7 @@ type messagesRequest struct {
 	Temperature  *float64        `json:"temperature,omitempty"`
 	Thinking     *thinkingConfig `json:"thinking,omitempty"`
 	OutputConfig *outputConfig   `json:"output_config,omitempty"`
+	Speed        string          `json:"speed,omitempty"`
 	Stream       bool            `json:"stream,omitempty"`
 }
 
@@ -236,6 +237,9 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 		Model:     model,
 		MaxTokens: maxTokens,
 		Messages:  messages,
+	}
+	if req.ServiceTier == "priority" {
+		out.Speed = "fast"
 	}
 	if len(system) == 1 {
 		out.System = mustJSON(system[0])

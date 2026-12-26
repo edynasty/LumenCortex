@@ -55,11 +55,8 @@ func scopeWriteTarget(abs string) (string, error) {
 
 // This route coordinates already-authorized document writes. A sidecar requires
 // participation or refusal; discovering one does NOT admit a cold reader or enroll.
-func writeEnrolledScope(ctx context.Context, path string, target []byte, expected string) (bool, safefs.Publication, error) {
-	return writeEnrolledScopeKind(ctx, path, target, expected, -1)
-}
-func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, expected string, wantKind int) (bool, safefs.Publication, error) {
-	p := safefs.NewPublication(path, expected, configDigest(target))
+func writeEnrolledScopeKind(ctx context.Context, path string, jsonBytes []byte, expected string, wantKind int) (bool, safefs.Publication, error) {
+	p := safefs.NewPublication(path, expected, "")
 	rej := func(s string, e error) (bool, safefs.Publication, error) { return true, p, p.Rejected(s, e) }
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return false, p, nil
@@ -99,7 +96,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 	if e != nil {
 		return rej("incompatible-or-unverified-scope", e)
 	}
-	if filepath.Base(path) != "mcp.json" || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || scopeVolatile.Denied(s.key, s.inc) {
+	if !scopeDocumentName(path) || (wantKind >= 0 && s.kind != wantKind) || s.quarantine != 0 || scopeVolatile.Denied(s.key, s.inc) {
 		return rej("unknown-scope", errAuthorityUnknown)
 	}
 	f, e := safefs.PinCatalogDocument(path)
@@ -125,7 +122,7 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 		return rej("pending-scope", errAuthorityUnknown)
 	}
 	if present {
-		oldEntries, e = parseConfigBytes(old)
+		oldEntries, e = ParseConfigDocument(path, old)
 		if e != nil {
 			return rej("old-config", e)
 		}
@@ -133,7 +130,12 @@ func writeEnrolledScopeKind(ctx context.Context, path string, target []byte, exp
 	if actual != expected {
 		return true, p, p.Conflict(ErrConfigConflict)
 	}
-	next, e := parseConfigBytes(target)
+	target, e := encodeScope(path, old, jsonBytes)
+	if e != nil {
+		return rej("encode-mcp", e)
+	}
+	p.Target = configDigest(target)
+	next, e := ParseConfigDocument(path, target)
 	if e != nil {
 		return rej("target-mcp", e)
 	}

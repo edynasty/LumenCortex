@@ -122,6 +122,7 @@ type run struct {
 	cacheUnsupported map[config.ModelRef]bool
 	// Some gateways accept standard keys but reject extended retention.
 	retentionUnsupported map[config.ModelRef]bool
+	tierUnsupported      map[config.ModelRef]bool
 	affinity             string
 	// reviewed: the single independent review of this run already ran.
 	reviewed bool
@@ -277,6 +278,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.recoveryUsed, r.resumeRecovery = c.Used, c.Pending
 		r.cacheUnsupported = maps.Clone(c.CacheOff)
 		r.retentionUnsupported = maps.Clone(c.RetentionOff)
+		r.tierUnsupported = maps.Clone(c.TierOff)
 		if c.Limit == 0 {
 			opts.Recovery = Recovery{}
 		} else {
@@ -312,6 +314,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendRow(seq, notice)
 	}
 
+	var served config.ModelRef
 	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
 		if err := ctx.Err(); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -381,6 +384,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: err})
 		}
 		canonical := canonicalStepInput{
+			preferred:     served,
 			SystemPrompt:  opts.SystemPrompt,
 			Layers:        opts.SystemLayers,
 			Instructions:  opts.Instructions,
@@ -448,6 +452,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
 		stream.emit(protocol.StreamDelta{Committed: true, Seq: seq})
+		served = answered.Model.Ref
 		if stepCalls < len(response.Message.ToolCalls) {
 			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": stepCalls})
 		}

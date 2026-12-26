@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigState, ProviderCatalogDocument, ProviderCatalogScope } from "../../types";
@@ -79,6 +79,67 @@ describe("ProviderSettingsPanel", () => {
       set: false,
     });
   });
+  it("edits YAML role order with per-candidate effort and saves it against the selected file", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:yaml", { p: { models: { a: {}, b: {} } } });
+    file.path = "/work/selected/lumencortex.yml";
+    file.catalog.roles = { default: ["p/a:low", "p/b:high"], audit: "p/a" };
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: /Role routing.*YAML/ }));
+    expect(screen.getByText(file.path)).toBeInTheDocument();
+    const text = screen.getByRole("textbox", { name: /Role routing/ });
+    expect((text as HTMLTextAreaElement).value).toContain("roles:");
+    await user.click(screen.getByRole("button", { name: "Move down 1" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("global", {
+      ...file, catalog: { ...file.catalog, roles: { default: ["p/b:high", "p/a:low"], audit: "p/a" } },
+    }));
+  });
+
+  it("rejects malformed or unsafe YAML without saving it or echoing a key into the draft store", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:yaml", { p: { models: { a: {} } } });
+    file.path = "/work/selected/lumencortex.yaml";
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    const onError = vi.fn();
+    renderPanel({ onError });
+    await user.click(await screen.findByRole("button", { name: /Role routing.*YAML/ }));
+    const input = screen.getByRole("textbox", { name: /Role routing/ });
+    for (const text of [
+      "roles: {default: p/a}", "providers: {}\nmodel: p/a", "providers: {}\nproviders: {}",
+      "providers: {p: {settings: {typo: 7}}}", "providers: {}\nroles: {smol: []}",
+      "providers: {p: {settings: {apiKey: NEVER-PRINT}}}",
+    ]) {
+      fireEvent.change(input, { target: { value: text } });
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    }
+    expect(draftStore.get("", "advanced")).toBeUndefined();
+    expect(onError).not.toHaveBeenCalled();
+    expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "providers: {p: {models: {a: {}}}}\nroles: {default: p/a}" } });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("offers only Anthropic tiers and preserves the model override when editing the provider", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:one", { p: { package: "anthropic-messages", models: { a: { serviceTier: "none" } } } });
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel();
+    const edits = await screen.findAllByRole("button", { name: "Edit" });
+    await user.click(edits[0]);
+    await user.click(screen.getByRole("button", { name: "Service tier" }));
+    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(["Inherit", "Standard (omit)", "Fast (priority)"]);
+    await user.click(screen.getByRole("option", { name: "Fast (priority)" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p).toMatchObject({
+      settings: { serviceTier: "priority" }, models: { a: { serviceTier: "none" } },
+    });
+  });
+
   it("hydrates a safe DeepSeek preset without exposing a literal secret field", async () => {
     const user = userEvent.setup();
     renderPanel();

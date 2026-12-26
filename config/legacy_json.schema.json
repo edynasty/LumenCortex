@@ -1,0 +1,156 @@
+{
+  "properties": {
+    "model": {
+      "description": "Default model for new sessions as provider/model; resolved against providers after the workspace file is merged over the global file.",
+      "$ref": "#/$defs/modelRef"
+    },
+    "failover": {
+      "description": "Model refs tried, in order, after the session model within one request. Availability errors (408, 409, 429, 5xx, transport errors, idle timeout) move to the next entry; a context-length error moves only to an entry with a larger limit.context; auth and other 4xx errors never move. Models without tool calling or too small for the request are skipped. Absent → no failover.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/modelRef"},
+      "uniqueItems": true,
+      "maxItems": 8
+    },
+    "activeSource": {
+      "description": "Default routing profile id. A session selection overrides this id, not the result of applying this profile. Ignored in untrusted workspaces.",
+      "$ref": "#/$defs/sourceId"
+    },
+    "sources": {
+      "description": "Routing profiles. Trusted workspaces may add profiles and override fields by id. Untrusted workspace profiles are ignored. All model and agent references must exist in the merged catalog, including in inactive profiles.",
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/sourceId"},
+      "additionalProperties": {"$ref": "#/$defs/source"}
+    },
+    "checks": {
+      "description": "Evaluator checks keyed by check id; core runs them and records eval_results with provenance 'runtime'. Global and workspace checks merge by id (workspace wins); workspace checks are honoured only for trusted workspaces and ignored with a warning otherwise.",
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]*$"},
+      "additionalProperties": {"$ref": "#/$defs/check"}
+    }
+  },
+  "$defs": {
+    "sourceId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "source": {
+      "description": "Selected fields override the base routing defaults. Setting model or failover also replaces the default agent's candidate list unless agentModels.agent is specified.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1,"maxLength": 128,"pattern": "\\S"},
+        "description": {"type": "string", "maxLength": 1024},
+        "model": {"$ref": "#/$defs/modelRef"},
+        "failover": {
+          "description": "Ordered replacement for the base failover chain. An empty list clears it.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/modelRef"},
+          "uniqueItems": true,
+          "maxItems": 8
+        },
+        "effort": {"$ref": "#/$defs/effortRequest"},
+        "agentModels": {
+          "description": "Override only the candidate lists of known agents. Each candidate is a model ref or an object with model and optional effort. An empty list returns the agent to inherited routing. A workspace agentModels object replaces that profile's global overrides.",
+          "type": "object",
+          "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
+          "maxProperties": 20,
+          "additionalProperties": {"type": "array", "maxItems": 8,"items": {"oneOf": [{"$ref": "#/$defs/modelRef"},{"$ref": "#/$defs/agentModel"}]}}
+        }
+      }
+    },
+    "agentModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model"],
+      "properties": {
+        "model": {"$ref": "#/$defs/modelRef"},
+        "effort": {
+          "description": "Effort for this candidate. Absent → the agent's effort, then effort.default.",
+          "$ref": "#/$defs/effortRequest"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "description": "test/build/semantic run command in the workspace and pass on exit 0; a semantic check decides the semantic verification level and never counts as execution evidence alone; schema validates files against schema.",
+          "enum": ["test", "build", "schema", "semantic"]
+        },
+        "command": {
+          "description": "Shell command run from the workspace root (test/build).",
+          "type": "string",
+          "minLength": 1
+        },
+        "schema": {
+          "description": "Workspace-relative path of the JSON Schema used by a schema check.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Workspace-relative files the definition depends on, approved by content. A schema check lists the files it validates. A semantic check MUST name the expected-truth files its command reads (a committed oracle, a fixture, a data table), including one the program opens from inside itself; the runtime never infers an oracle from the command text, and a semantic check that does not declare them decides nothing. A semantic command that carries its own expectation (grep -q '42' answer.txt, an inline script with the expected values) declares the self-contained mode explicitly as \"files\": [].",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "timeoutSeconds": {
+          "description": "Kill the check after this many seconds and record status error. Default 600.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "required": {
+          "description": "Whether a failing result blocks completion of the work unit. Default true.",
+          "type": "boolean"
+        }
+      },
+      "if": {"properties": {"kind": {"const": "schema"}}},
+      "then": {"properties": {"schema": true,"files": true},"required": ["schema", "files"]},
+      "else": {"properties": {"command": true},"required": ["command"]}
+    }
+  },
+  "agent": {
+    "name": {
+      "description": "Display name, unique regardless of case. Absent → the id.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "description": {
+      "description": "When to use the agent. The model selects delegation agents by this text, so it is required for them. At most 280 bytes.",
+      "type": "string",
+      "maxLength": 280
+    },
+    "use": {
+      "description": "conversation: runs threads the user starts; delegation: runs only as a child (spawn_subagent when policy is read-only, start_task when workspace); both. Absent → conversation.",
+      "enum": ["conversation", "delegation", "both"]
+    },
+    "policy": {
+      "description": "Ceiling of the run's tool policy: the run gets the lower of the grant and this. Absent → full (no cap). An agent used for delegation must set read-only or workspace.",
+      "enum": ["read-only", "workspace", "full"]
+    },
+    "delegation": {
+      "description": "Ceiling of a conversation's start_task grant: none, propose or isolated. Absent → isolated (no cap). Not allowed for delegation-only agents: children never delegate.",
+      "enum": ["none", "propose", "isolated"]
+    },
+    "instructions": {
+      "description": "Plain text appended as the last system message of every request the agent makes. It cannot change tools, policy or delegation. At most 16 KiB.",
+      "type": "string",
+      "maxLength": 16384
+    },
+    "models": {
+      "description": "Ordered model candidates: the first is the model a new session pins, the rest are tried in order after the pinned model under the failover rules. Absent → inherit: a conversation pins model and falls back through failover; a child uses its parent's effective list.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {"$ref": "#/$defs/agentModel"}
+    }
+  },
+  "features": {
+    "firstExitAudit": {
+      "type": "boolean",
+      "default": false,
+      "description": "Audit the first exit of autonomous runs only. LCX_FIRST_EXIT_AUDIT takes precedence."
+    }
+  }
+}

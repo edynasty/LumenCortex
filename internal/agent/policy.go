@@ -634,6 +634,7 @@ type candidateLimits struct {
 }
 
 type candidatesInputs struct {
+	Preferred           config.ModelRef                     `json:"preferred,omitempty"`
 	Session             config.ModelRef                     `json:"session"`
 	Failover            []config.ModelRef                   `json:"failover"`
 	Models              map[config.ModelRef]candidateLimits `json:"models"`
@@ -756,9 +757,29 @@ func CandidatesByStaticPrefixDecision(
 	unavailable []config.ModelRef,
 	cooldownMs map[config.ModelRef]int64,
 ) ([]Candidate, Decision) {
+	return candidatesWithPreference(session, failover, models, compactFixed, guards, maxTokens, unavailable, cooldownMs, "")
+}
+
+// Shift only the last serving candidate. The configured pin, relative order
+// of alternatives and explicit health/cooldown constraints remain intact.
+func preferServed(cands []Candidate, preferred config.ModelRef) {
+	if preferred == "" {
+		return
+	}
+	for i, c := range cands {
+		if c.Ref == preferred {
+			copy(cands[1:i+1], cands[:i])
+			cands[0] = c
+			return
+		}
+	}
+}
+
+func candidatesWithPreference(session config.ModelRef, failover []config.ModelRef, models map[config.ModelRef]Candidate, compactFixed, guards map[config.ModelRef]int, maxTokens int, unavailable []config.ModelRef, cooldownMs map[config.ModelRef]int64, preferred config.ModelRef) ([]Candidate, Decision) {
 	failover = sliceOrEmpty(failover)
 	unavailable = sliceOrEmpty(unavailable)
 	cands := CandidatesByStaticPrefix(session, failover, models, compactFixed, guards, maxTokens, nil)
+	preferServed(cands, preferred)
 	rule := RuleModelCandidates
 	if len(unavailable) > 0 || len(cooldownMs) > 0 {
 		rule = RuleModelCandidatesRetained
@@ -783,6 +804,7 @@ func CandidatesByStaticPrefixDecision(
 			Session:             session,
 			Failover:            failover,
 			Models:              limits,
+			Preferred:           preferred,
 			CompactFixedByModel: cf,
 			GuardByModel:        gd,
 			MaxTokens:           maxTokens,
@@ -961,7 +983,8 @@ func EffectiveContext(configured int) (int, string) {
 }
 
 type defaultContextInputs struct {
-	Ref config.ModelRef `json:"ref"`
+	Version int             `json:"version,omitempty"`
+	Ref     config.ModelRef `json:"ref"`
 	// Configured is the model's limit.context; 0 because it is absent.
 	Configured int `json:"configured"`
 }
@@ -974,7 +997,7 @@ type defaultContextOutput struct {
 // model configures no limit.context; context is the value the budget used.
 func DefaultContextDecision(ref config.ModelRef, context int) Decision {
 	return newDecision(DecisionWindow, RuleWindowDefaultContext,
-		defaultContextInputs{Ref: ref}, defaultContextOutput{Context: context})
+		defaultContextInputs{Version: 2, Ref: ref}, defaultContextOutput{Context: context})
 }
 
 type windowBudget struct {
@@ -1149,6 +1172,7 @@ func ReplayDecision(d Decision) error {
 				avail = nil
 			}
 			got = CandidatesByStaticPrefix(in.Session, in.Failover, models, in.CompactFixedByModel, in.GuardByModel, in.MaxTokens, avail)
+			preferServed(got, in.Preferred)
 		} else {
 			avail := availableExcept(in.Unavailable)
 			if d.Rule == RuleModelCandidatesRetained {
@@ -1239,7 +1263,15 @@ func ReplayDecision(d Decision) error {
 		if err := decodeDecision(d, &in, &out); err != nil {
 			return err
 		}
-		if context, rule := EffectiveContext(in.Configured); rule != d.Rule || context != out.Context {
+		context, rule := EffectiveContext(in.Configured)
+		switch in.Version {
+		case 0: // Unversioned decisions used the original 32K fallback.
+			context = 32768
+		case 2:
+		default:
+			return fmt.Errorf("%s: unsupported version %d", d.Rule, in.Version)
+		}
+		if rule != d.Rule || context != out.Context {
 			return fmt.Errorf("%s: recomputed context %d via %q, logged %d", d.Rule, context, rule, out.Context)
 		}
 	case d.Kind == DecisionFailover && d.Rule == RuleFailoverRecovery:

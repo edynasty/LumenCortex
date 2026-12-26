@@ -450,6 +450,70 @@ func TestSaveProviderCatalogScopeConflictLeavesFileUnchanged(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogSelectedYAMLAndRoleCAS(t *testing.T) {
+	legacy := useConfigDir(t)
+	global := filepath.Join(filepath.Dir(legacy), "lumencortex.yml")
+	workspace := canonicalDir(t)
+	project := filepath.Join(workspace, "lumencortex.yaml")
+	writeFile(t, global, `# routing
+roles:
+  default: [p/a:low, p/b:high]
+  audit: p/b
+providers:
+  p:
+    settings: {baseURL: 'http://127.0.0.1:1/v1', serviceTier: priority}
+    models:
+      a: {serviceTier: none, reasoning: {efforts: []}}
+      b: {}
+`)
+	writeFile(t, project, "# local\nroles:\n  smol: p/a:low\n")
+	r := openRuntime(t, workspace)
+	state, err := r.ConfigState()
+	if err != nil || state.GlobalPath != global || state.WorkspacePath != project || state.Model != "p/a" || !reflect.DeepEqual(state.Failover, []string{"p/b"}) {
+		t.Fatalf("selected files or effective default: %+v, %v", state, err)
+	}
+	doc, err := r.ProviderCatalogScope("global")
+	if err != nil || doc.Path != global || doc.Catalog.Model != "" || doc.Catalog.Providers["p"].Settings.ServiceTier != "priority" || doc.Catalog.Providers["p"].Models["a"].ServiceTier != "none" {
+		t.Fatalf("read global: %+v, %v", doc, err)
+	}
+	provider := doc.Catalog.Providers["p"]
+	provider.Settings.ServiceTier = "flex"
+	model := provider.Models["a"]
+	model.ServiceTier = "priority"
+	provider.Models["a"] = model
+	doc.Catalog.Providers["p"] = provider
+	doc.Catalog.Roles["default"] = config.RoleChain{"p/b:high", "p/a:low"}
+	saved, err := r.SaveProviderCatalogScope("global", doc)
+	if err != nil || saved.Digest == doc.Digest || saved.Path != global || !reflect.DeepEqual(saved.Catalog.Roles, doc.Catalog.Roles) {
+		t.Fatalf("save global: %+v, %v", saved, err)
+	}
+	raw := readFile(t, global)
+	if !strings.Contains(raw, "# routing") || !strings.Contains(raw, "serviceTier: flex") || !strings.Contains(raw, "serviceTier: priority") || !strings.Contains(raw, "efforts: []") {
+		t.Fatalf("missing YAML metadata or explicit overrides:\n%s", raw)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("unexpected JSON sibling: %v", err)
+	}
+	if _, err := r.SaveProviderCatalogScope("global", doc); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("stale global edit: %v", err)
+	}
+	delete(saved.Catalog.Providers["p"].Models, "a")
+	if _, err := r.SaveProviderCatalogScope("global", saved); !errors.Is(err, config.ErrInvalidConfig) || readFile(t, global) != raw {
+		t.Fatalf("orphaned role candidate: %v", err)
+	}
+	ws, err := r.ProviderCatalogScope("workspace")
+	if err != nil || ws.Path != project {
+		t.Fatalf("read project: %+v, %v", ws, err)
+	}
+	ws.Catalog.Roles["smol"] = config.RoleChain{"p/b:medium"}
+	if _, err := r.SaveProviderCatalogScope("workspace", ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, project); !strings.Contains(got, "# local") || !strings.Contains(got, "p/b:medium") || readFile(t, global) != raw {
+		t.Fatalf("wrong project edit:\n%s", got)
+	}
+}
+
 func TestSaveProviderCatalogScopeCreatesMissingFile(t *testing.T) {
 	configPath := useConfigDir(t)
 	r := newTestRuntime(t)

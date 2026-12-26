@@ -64,6 +64,9 @@ func (p *CatalogTrustParticipant) original() bool {
 	if p == nil {
 		return false
 	}
+	if selected, err := configSavePath(p.doc); err != nil || selected != p.doc {
+		return false
+	}
 	k, e := safefs.PhysicalCatalogDirectory(filepath.Dir(p.doc))
 	return e == nil && k == p.docParent
 }
@@ -102,7 +105,7 @@ func (p *CatalogTrustParticipant) TryHold(ctx context.Context) (*CatalogTrustSna
 	if !t.permitsObservation(d, present) {
 		return bad(fenceTrust(t, j.store))
 	}
-	obs, e := observeMembership(raw, present, p.key, false)
+	obs, e := observeMembership(p.doc, raw, present, p.key, false)
 	if e != nil {
 		return bad(e)
 	}
@@ -227,10 +230,10 @@ func participatingGlobal(path string) (*CatalogTrustParticipant, bool, error) {
 	if e != nil {
 		return nil, false, e
 	}
-	global := filepath.Join(gd, FileName)
-	if filepath.Base(path) != filepath.Base(global) {
+	if !isConfigName(filepath.Base(path)) {
 		return nil, false, nil
 	}
+	global := filepath.Join(gd, filepath.Base(path))
 	a, ae := os.Stat(filepath.Dir(path))
 	b, be := os.Stat(filepath.Dir(global))
 	if ae != nil || be != nil {

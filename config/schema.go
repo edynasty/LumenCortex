@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/docs"
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
@@ -22,9 +24,8 @@ const schemaURL = "https://raw.githubusercontent.com/edynasty/LumenCortex/main/d
 const maxFileBytes = 1 << 20
 
 var (
-	schemaOnce sync.Once
-	schema     *jsonschema.Schema
-	schemaErr  error
+	publicSchema = sync.OnceValues(func() (*jsonschema.Schema, error) { return compileSchema(docs.ConfigSchema) })
+	jsonSchema   = sync.OnceValues(legacySchema)
 )
 
 // SchemaBytes returns a defensive copy of Core's canonical embedded lumencortex.schema.json.
@@ -37,16 +38,45 @@ func SchemaDigest() string {
 	return Digest(docs.ConfigSchema)
 }
 
-func compiledSchema() (*jsonschema.Schema, error) {
-	schemaOnce.Do(func() {
-		c := jsonschema.NewCompiler()
-		c.Draft = jsonschema.Draft2020
-		if schemaErr = c.AddResource(schemaURL, bytes.NewReader(docs.ConfigSchema)); schemaErr != nil {
-			return
+func compileSchema(raw []byte) (*jsonschema.Schema, error) {
+	c := jsonschema.NewCompiler()
+	c.Draft = jsonschema.Draft2020
+	if err := c.AddResource(schemaURL, bytes.NewReader(raw)); err != nil {
+		return nil, err
+	}
+	return c.Compile(schemaURL)
+}
+
+// Keep legacy keys validated without advertising them to new editors.
+//
+//go:embed legacy_json.schema.json
+var legacyJSON []byte
+
+func legacySchema() (*jsonschema.Schema, error) {
+	var root map[string]any
+	var extra map[string]map[string]any
+	if err := json.Unmarshal(docs.ConfigSchema, &root); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(legacyJSON, &extra); err != nil {
+		return nil, err
+	}
+	props := root["properties"].(map[string]any)
+	defs := root["$defs"].(map[string]any)
+	for key, fields := range map[string]map[string]any{
+		"properties": props, "$defs": defs,
+		"agent":    defs["agent"].(map[string]any)["properties"].(map[string]any),
+		"features": props["features"].(map[string]any)["properties"].(map[string]any),
+	} {
+		for name, rule := range extra[key] {
+			fields[name] = rule
 		}
-		schema, schemaErr = c.Compile(schemaURL)
-	})
-	return schema, schemaErr
+	}
+	raw, err := json.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
+	return compileSchema(raw)
 }
 
 // Violation is one schema failure: where it is and which keyword failed.
@@ -88,6 +118,22 @@ const maxReportedViolations = 8
 // Parse decodes a document and validates it against the schema. Unknown keys, literal API keys and
 // every other schema violation are errors; the result is the typed document.
 func Parse(raw []byte) (File, error) {
+	return parse(raw, false)
+}
+
+// ParseDocument validates the syntax selected by path before decoding the typed document.
+func ParseDocument(path string, raw []byte) (File, error) {
+	if !configfile.IsYAML(path) {
+		return Parse(raw)
+	}
+	data, err := configfile.JSON(path, raw)
+	if err != nil {
+		return File{}, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	return parse(data, true)
+}
+
+func parse(raw []byte, yaml bool) (File, error) {
 	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	generic, err := decodeGeneric(raw)
 	if err != nil {
@@ -99,7 +145,7 @@ func Parse(raw []byte) (File, error) {
 			return File{}, fmt.Errorf("%w: %w", ErrInvalidConfig, ErrSubagentModelRetired)
 		}
 	}
-	if err := validateGeneric(generic); err != nil {
+	if err := validateAgainst(generic, yaml); err != nil {
 		return File{}, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -116,6 +162,13 @@ func Parse(raw []byte) (File, error) {
 
 // Validate checks a typed document against the schema, as Save does before writing.
 func Validate(f File) error {
+	return validateDocument(f, false)
+}
+
+// ValidateYAML checks a document against the public (non-legacy) configuration grammar.
+func ValidateYAML(f File) error { return validateDocument(f, true) }
+
+func validateDocument(f File, yaml bool) error {
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
@@ -124,13 +177,16 @@ func Validate(f File) error {
 	if err != nil {
 		return err
 	}
-	if err := validateGeneric(generic); err != nil {
+	if err := validateAgainst(generic, yaml); err != nil {
 		return err
 	}
 	return validateTyped(f)
 }
 
 func validateTyped(f File) error {
+	if err := validateRoles(f); err != nil {
+		return err
+	}
 	if err := validateModelRefBounds(f); err != nil {
 		return err
 	}
@@ -250,8 +306,12 @@ func decodeGeneric(raw []byte) (any, error) {
 	return v, nil
 }
 
-func validateGeneric(v any) error {
-	s, err := compiledSchema()
+func validateAgainst(v any, yaml bool) error {
+	compiled := jsonSchema
+	if yaml {
+		compiled = publicSchema
+	}
+	s, err := compiled()
 	if err != nil {
 		return fmt.Errorf("config schema: %w", err)
 	}

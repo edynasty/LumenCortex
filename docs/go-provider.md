@@ -10,7 +10,7 @@ github.com/edynasty/LumenCortex/provider/anthropic # Anthropic Messages
 ```
 
 `provider.FromModel(m, provider.Options{})` is the Engine's default `ProviderFactory`: it reads the
-provider's `package` from `lumencortex.json` and builds the matching adapter. `openai-compatible`
+provider's `package` from `lumencortex.yaml` and builds the matching adapter. `openai-compatible`
 (absent, empty and the legacy ids included) selects the chat-completions client for OpenAI-compatible
 gateways, local vLLM servers and compatible providers; `openai-responses` selects the native
 Responses client; `anthropic-messages` selects the Anthropic
@@ -75,7 +75,7 @@ Configured headers win regardless of case. The upstream decides eligibility, act
 
 ```json
 {
-  "model": "native/coder",
+  "roles": {"default": "native/coder"},
   "providers": {
     "native": {
       "package": "openai-responses",
@@ -113,7 +113,7 @@ adapter, all inside the adapter:
   become `tool_use` blocks. A protocol tool row carries no success flag, so `is_error` is omitted
   rather than guessed - the result text states failures;
 - `max_tokens` is required by the API, so it is always sent: the run's value, else the model's
-  `limit.output`, else 4096. A run's value above a configured `limit.output` is refused before sending.
+  `limit.output`, else the inferred family limit or 16384. A run's value above a configured `limit.output` is refused before sending.
   For a legacy budget-encoded model the runtime plans the output from the effort the request sends. An
   explicit effort (a run's `AgentOptions.Effort` or a locked override) is never fitted: it is refused with
   `cannot faithfully represent` when the candidate's `reasoning.efforts` or adapter does not carry that exact
@@ -173,15 +173,15 @@ result, err := engine.RunAgent(ctx, sessionID, runtime.AgentOptions{
 })
 ```
 
-`Engine.RunAgent` and `RunSupervisor.Start` take no provider. The model comes from the configuration (`lumencortex.json`):
+`Engine.RunAgent` and `RunSupervisor.Start` take no provider. The model comes from the configuration (`lumencortex.yaml`):
 
 | Rule logged | When | Effect on `sessions.model_ref` |
 | --- | --- | --- |
 | `model.user` | `AgentOptions.ModelRef` differs from the pinned model | written |
 | `model.session` | the session is pinned and no different model was requested | none |
-| `model.default` | the session has no pin (a new session, or one created before migration 0002) | the configured `model` is written |
+| `model.default` | the session has no pin (a new session, or one created before migration 0002) | the configured default is written |
 
-Changing the global `model` therefore never moves an existing session. `failover` never writes the pin; a read-only child starts on the first model of the `explore` agent's `models` list, an execution task on the first of `worker`'s, else on its parent's pin (never the model that last answered the parent). The Start builds a client for the session model and every `failover` model before it writes anything (`ErrUnknownModel`, `ErrModelWithoutToolCalling`, `ErrInvalidEffort`, a missing key variable or a missing `baseURL`/`endpoint` all leave the session as it was).
+Changing the default therefore never moves an existing session. Failover never writes the pin. Child agents start on their role’s first model, not the last provider that answered the parent.
 
 Each step record in `agent_steps.json` carries a `decisions` list (`model.*`, `model.candidates`, `effort.*`, `failover.<class>`); every entry holds the inputs its rule read and recomputes to its output with `agent.ReplayDecision`. `effort.auto` is the exception: its classifier input (the user and assistant text) is deliberately not persisted, so replay checks the decision's invariants (a known source, a concrete level at or below the ceiling, a non-negative input length) instead of re-running the classification.
 
@@ -298,7 +298,7 @@ Hosts use the same reads through `Engine.ReadThread(ctx, id)` and `Engine.Recall
 
 The preview CLI can now run the Go harness directly:
 
-The CLI takes its provider and model from `lumencortex.json` (see [Configuration](#configuration)):
+The CLI takes its provider and model from `lumencortex.yaml` (see [Configuration](#configuration)):
 
 ```bash
 export DEEPSEEK_API_KEY='...'   # the variable the config's {env:DEEPSEEK_API_KEY} names
@@ -362,12 +362,12 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
 
 | File | Location |
 | --- | --- |
-| global `lumencortex.json`, `mcp.json`, `skills/` | `GlobalDir`: `$XDG_CONFIG_HOME/lumencortex` when `XDG_CONFIG_HOME` is an absolute path, else `~/.config/lumencortex`, on every OS |
-| workspace `lumencortex.json` | `<workspace>/lumencortex.json` |
+| global `lumencortex.yaml`, `mcp.yaml`, `skills/` | `GlobalDir`: `$XDG_CONFIG_HOME/lumencortex` when `XDG_CONFIG_HOME` is an absolute path, else `~/.config/lumencortex`, on every OS |
+| workspace `lumencortex.yaml`, `mcp.yaml` | workspace root |
 
-- `config.Load(workspace)` merges workspace over global: `model`, `failover` and `effort` replace; `providers` merge by id, field by field, with `headers` replacing the global set (an explicit `"headers": {}` clears it); `checks` merge by id; `agents` merge by id (below). Unknown keys are errors.
-- Trust: only a workspace listed (absolute path, compared after symlink resolution) in the **global** `trustedWorkspaces` may define `providers`, `checks` or agents. Any other workspace may set only `model`, `failover`, `effort` and the `models`/`effort` of an agent that already exists, and only to models of global providers. `effort.auto.model` is a model reference too: an untrusted workspace may name only a global provider's model; otherwise the judge model is dropped with a warning and the heuristic classifier applies. Everything else a workspace sets is dropped and reported in `Effective().Warnings` (code `untrusted_override`, `errors.Is(w.Err, config.ErrUntrustedOverride)`), with the `trustedWorkspaces` entry to add. The CLI prints these warnings to stderr.
-- Agents (ADR-0009): `agents` is the agent catalog. Built-ins `ask` (conversation, read-only, no delegation), `agent` (conversation, no cap), `explore` (read-only children) and `worker` (execution tasks) always exist; a file may set only their `instructions`, `effort` and `models`. Up to 16 custom agents with `name`, `description`, `use` (`conversation`/`delegation`/`both`), `policy` and `delegation` ceilings, `instructions` (≤16 KiB), `effort` and an ordered `models` list (≤8, unique, each `{model, effort?}`). A delegation agent must cap `policy` at `read-only` or `workspace` and describe itself. Every listed model must be in the merged catalog and the first must call tools. A trusted workspace replaces a custom agent whole and overrides a built-in field by field. `Effective().Agents` lists the merged catalog (built-ins first) with each agent's `Source` and `Digest`. An agent without its own list pins `model` on a new session and falls back through `failover`, as before agents had lists.
+- Use `.yaml`, `.yml` or legacy `.json` in each directory. YAML and JSON together are ambiguous. Saves compare the original SHA-256, preserve YAML comments and block scalars, and replace the file atomically with mode 0600. Unknown keys fail validation. Workspace providers override global fields by ID; `headers` replaces the entire map.
+- Only a workspace in global `trustedWorkspaces` may supply providers, instructions or execution settings that require trust. Untrusted model selections must refer to the global catalog. Ignored overrides appear in `Effective().Warnings`. `execution`, `lsp`, `dap` and `concurrency` are global only.
+- Agent definitions live in `agents/<id>.md`. Use the `agents` table for `enabled`, `model`, `effort` and `serviceTier` overrides. See [Agent runtime](agent-runtime.md) for discovery and authority.
 - Agents at Start (ADR-0009 A2): `AgentOptions.Agent` names the thread's agent and `SessionInfo.Agent` reports it. A session pins its agent like its model (rules `agent.user`/`agent.session`/`agent.default`); switching agent re-pins the model to the new agent's first model (`model.agent`) unless the same Start sets `ModelRef`. An agent that is not in the catalog, a delegation-only agent requested for a thread, and a session whose pinned agent was removed are refused before anything is written (`ErrUnknownAgent`, `ErrAgentNotForConversation`); a removed agent never falls back to another one. Candidates are the pinned model, then the agent's list (a child whose agent has none uses its parent agent's list, else `failover`); each candidate's effort is its list entry, else the agent's `effort`, else `effort.default`, and `AgentOptions.Effort` overrides all of them for that thread only: children do not inherit it. The agent's `policy`/`delegation` ceilings cap the host's grant (one `agent` decision records grant, ceilings and result); its instructions are appended after the default and skills prompts and logged as digest and length only (`instructions.appended`). `AgentOptions.Instructions` was removed: instructions are configuration. The CLI reads `LCX_AGENT`.
 - Agents for children (ADR-0009 A3): `spawn_subagent {goal, agent?}` offers the read-only delegation agents, `start_task {objective, agent?}` the workspace ones, as a closed enum plus `- id: description` lines; omitted, they run `explore`/`worker`. The child pins the agent at its first Start. A proposal records the agent and the proposing run's bounds, and `StartProposedTask` applies them. An agent that is no longer eligible is refused (`ErrUnknownAgent`, `ErrAgentUseMismatch`) before anything is created. `SubagentNode.agent` and `TaskResult.agent` name it.
 - `subagentModel` is retired: a file that sets it fails to load with `config.ErrSubagentModelRetired`, which names the replacement. `config.MigrateSubagentModel(path)` rewrites such a file (the model becomes the `explore` and `worker` list unless the file already gives one) through `Save` with the read digest.
@@ -401,24 +401,36 @@ One schema, [`lumencortex.schema.json`](lumencortex.schema.json), describes both
 - `config.Save(path, file, expectedDigest)` validates against the schema, takes a per-file lock, compares the file's digest with `expectedDigest` (`config.ErrConflict`), writes a temporary file and renames it. The digest comes from `Document.Digest` of `ReadDocument`/`Config.Global()`/`Config.Workspace()`; `""` means the file did not exist.
 - Files in directories earlier builds used (`os.UserConfigDir()/lumencortex`, `~/.config/lumencortex` when not `GlobalDir`) are reported in `Effective().Warnings` (code `legacy_global_path`) with the path to move them to. They are not read, moved or deleted.
 
-Consumed by the runtime: `model`, `failover`, `agents` (models, effort, instructions and authority), `effort.default`/`effort.auto`, `concurrency`, `execution` (shell, jobs, log level, explicit budgets and retry), `lsp`, provider endpoint/auth/timeout settings, model limits/tool-calling/reasoning formats, and approved `checks`. An untrusted workspace's checks are dropped with a `checks.<id>` warning.
+`features` controls tool assembly. Adapter commands remain global-only.
 
-### Routing profiles and tool availability
+### Role chains and Fast mode
 
-`features`, `sources` and `activeSource` may be set globally or in a trusted workspace. An untrusted workspace cannot change them. Adapter commands (`dap` and `lsp`) are global-only even when trusted. For example, with `team` models already in `providers`:
+Use a single `provider/model[:effort]` or an ordered list. The first tool-capable catalog model in reference order supplies a missing `default`. Missing roles inherit `default`. Quote `"@role"` in YAML; use model keys, not upstream model IDs.
 
-```json
-{
-  "features": {"lsp": true, "dap": "on-demand", "notebooks": false},
-  "activeSource": "daily",
-  "sources": {
-    "daily": {"name": "Daily", "model": "team/fast", "failover": ["team/large"], "effort": "auto"},
-    "deep": {"model": "team/large", "agentModels": {"explore": [{"model": "team/fast"}]}}
-  }
-}
+```yaml
+providers:
+  native:
+    package: openai-responses
+    settings:
+      baseURL: https://api.openai.com/v1
+      apiKey: "{env:OPENAI_API_KEY}"
+      serviceTier: default
+    models:
+      coder: {modelID: gpt-5}
+      quick: {modelID: gpt-5-mini}
+roles:
+  default: [native/coder:high, native/quick:low]
+  smol: native/quick:low
+  slow: native/coder:high
+agents:
+  reviewer: {model: "@slow", serviceTier: priority}
 ```
 
-Each profile overlays the merged base, **not** the previously selected profile. Omitted fields inherit; `failover: []` clears the base chain. `agentModels` uses existing agent IDs and ordered `{model, effort?}` entries. References must name catalog models, including in inactive profiles. `config.LoadSource(cwd, id)` and `AgentOptions.Source` select a route without editing either file. A selected agent's own model list takes precedence; child runs inherit the source.
+Availability failures and capacity constraints can move a turn to another candidate. A successful alternate stays preferred through that tool turn; it does not rewrite the session pin. Explicit model picks in ACP or the UI retry only that model. Legacy JSON routes (including the selected profile) are read in memory; new documents use `roles`.
+
+From most to least specific: ACP `service_tier` / `/fast`, agent, model, provider. `none` omits the option. OpenAI accepts `auto`, `default`, `flex`, `scale`, `priority` and `ultrafast`. Anthropic maps `priority` to `speed: fast` plus the Fast beta header. Hard dollar limits suppress nonstandard pricing. A specific 400 refusal retries without the option under normal admission and metering, then remembers the refusal for that model in this session. Unsupported cross-protocol overrides are omitted.
+
+Known families supply missing limits, input modalities and reasoning levels; explicit settings win. Unknown models reserve 16,384 output tokens in a 128,000-token context by default. These estimates do not guarantee gateway capabilities.
 
 ## Security
 

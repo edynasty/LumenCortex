@@ -7,6 +7,8 @@ import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DraftBar, draftBarLabels } from "../settings/DraftBar";
 import { ProviderCatalogList } from "./ProviderCatalogList";
+import { RoleEditor } from "./RoleEditor";
+import { catalogText } from "./catalog-draft";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { providerPresets } from "./provider-presets";
 import { useProviderSettingsController } from "./useProviderSettingsController";
@@ -56,7 +58,7 @@ export function ProviderSettingsPanel({
     startAddProvider,
     removeProvider,
     removeModel,
-    saveAdvancedJSON,
+    saveAdvanced: saveAdvanced,
   } = controller;
   const labels = copy[locale];
 
@@ -74,8 +76,7 @@ export function ProviderSettingsPanel({
         />
         <span className="pane-hint">
           {scope === "global" ? t.globalHint : t.projectHint}
-          {" · "}
-          <span className="mono">{scope === "global" ? t.globalPath : t.projectPath}</span>
+          {controller.path && <> · <span className="mono provider-path">{controller.path}</span></>}
         </span>
       </div>
 
@@ -112,16 +113,29 @@ export function ProviderSettingsPanel({
               onClick={() => setAdvancedOpen((value) => !value)}
             >
               <Icon name={advancedOpen ? "collapse" : "expand"} size={14} />
-              {t.advanced}
+              {t.advanced} · {controller.yaml ? "YAML" : "JSON"}
               {/* Folded with unsaved edits: the mark stays on the toggle. */}
               {!advancedOpen && advancedDirty && <span className="draft-mark" role="img" aria-label={labels.draftUnsaved} title={labels.draftUnsaved} />}
             </button>
 
             {advancedOpen && (
               <div className="provider-advanced-body">
+                {controller.advancedCatalog && (
+                  <RoleEditor
+                    key={scope}
+                    catalog={controller.advancedCatalog}
+                    models={config.models ?? []}
+                    workspace={scope === "workspace"}
+                    labels={labels}
+                    disabled={saving || advancedStale}
+                    onChange={(next) => setAdvancedText(catalogText(next, controller.yaml))}
+                  />
+                )}
                 <p>{t.advancedHint}</p>
                 <textarea
                   aria-label={t.advanced}
+                  aria-invalid={!controller.advancedCatalog}
+                  disabled={saving}
                   value={advancedText}
                   onChange={(event) => setAdvancedText(event.target.value)}
                   spellCheck={false}
@@ -131,9 +145,9 @@ export function ProviderSettingsPanel({
                   labels={draftBarLabels(labels)}
                   dirty={advancedDirty}
                   saving={saving}
-                  invalid={advancedStale ? t.advancedStale : undefined}
+                  invalid={advancedStale ? t.advancedStale : !controller.advancedCatalog ? t.invalidDraft : undefined}
                   effect={labels.effectNextRun}
-                  onSave={saveAdvancedJSON}
+                  onSave={saveAdvanced}
                   onDiscard={discardAdvanced}
                   pending={controller.pendingIn === "advanced" ? controller.pending : null}
                 />

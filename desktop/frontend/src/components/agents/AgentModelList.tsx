@@ -1,7 +1,7 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AgentEffort, AgentModelItem } from "../../types";
 import { AGENT_LIMITS } from "../../app/agent-catalog";
-import { effortChoicesFor } from "../../app/model-selection";
+import { EFFORT_ORDER, effortChoicesFor } from "../../app/model-selection";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { MenuPicker } from "../composer/MenuPicker";
@@ -20,7 +20,8 @@ type Props = {
   efforts: (string[] | undefined)[];
   readOnly: boolean;
   onChange: (next: AgentModelItem[]) => void;
-  onOpenProviders: () => void;
+  onOpenProviders?: () => void;
+  roleChain?: boolean;
 };
 
 /**
@@ -28,8 +29,11 @@ type Props = {
  * declares; the order is Core's failover order, so the first model must call tools.
  */
 export function AgentModelList({
-  labels, models, recentModelRefs, candidates, efforts, readOnly, onChange, onOpenProviders,
+  labels, models, recentModelRefs, candidates, efforts, readOnly, onChange, onOpenProviders, roleChain,
 }: Props) {
+  const full = !roleChain && candidates.length >= AGENT_LIMITS.models;
+  const used = new Set(candidates.map((item) => item.model));
+  const nextModel = models.find((item) => !item.disabled && !used.has(item.value));
   function move(index: number, delta: number) {
     const target = index + delta;
     if (target < 0 || target >= candidates.length) return;
@@ -42,9 +46,9 @@ export function AgentModelList({
     <div className="field">
       <span className="field-label">
         {labels.agentsModels}
-        <span className="agents-counter">{candidates.length}/{AGENT_LIMITS.models}</span>
+        {!roleChain && <span className="agents-counter">{candidates.length}/{AGENT_LIMITS.models}</span>}
       </span>
-      {candidates.length === 0 && <small className="agents-note">{labels.agentsModelsInherit}</small>}
+      {candidates.length === 0 && <small className="agents-note">{roleChain ? labels.roleInherited : labels.agentsModelsInherit}</small>}
       <ol className="agents-models" aria-label={labels.agentsModels}>
         {candidates.map((candidate, index) => (
           <li className="agents-model-row" key={`${candidate.model}-${index}`}>
@@ -52,7 +56,7 @@ export function AgentModelList({
             <ModelPicker
               ariaLabel={`${labels.agentsModels} ${index + 1}`}
               value={candidate.model}
-              options={models}
+              options={models.filter((item) => item.value === candidate.model || !used.has(item.value))}
               placeholder={labels.noModels}
               searchLabel={labels.modelSearch}
               emptyLabel={labels.noModelMatches}
@@ -64,7 +68,7 @@ export function AgentModelList({
                 next[index] = { ...next[index], model };
                 onChange(next);
               }}
-              footer={{ label: labels.providerSettings, onSelect: onOpenProviders }}
+              footer={onOpenProviders ? { label: labels.providerSettings, onSelect: onOpenProviders } : undefined}
             />
             <MenuPicker
               ariaLabel={`${labels.agentsModelEffort} ${index + 1}`}
@@ -72,7 +76,10 @@ export function AgentModelList({
               placeholder={labels.effortDefault}
               disabled={readOnly}
               options={effortMenuOptions(
-                effortChoicesFor([efforts[index]], candidate.effort as AgentEffort | undefined),
+                [
+                  ...(roleChain || candidate.effort === "auto" ? [{ level: "auto" as const, clampedFor: [] }] : []),
+                  ...effortChoicesFor([efforts[index] ?? (roleChain ? EFFORT_ORDER : undefined)], candidate.effort),
+                ],
                 [efforts[index]],
                 labels,
               )}
@@ -121,13 +128,13 @@ export function AgentModelList({
         <Button
           size="sm"
           variant="ghost"
-          disabled={readOnly || candidates.length >= AGENT_LIMITS.models}
-          title={candidates.length >= AGENT_LIMITS.models ? labels.agentsModelsLimit : labels.agentsModelAdd}
-          onClick={() => onChange([...candidates, { model: models[0]?.value ?? "" }])}
+          disabled={readOnly || full || !nextModel}
+          title={full ? labels.agentsModelsLimit : labels.agentsModelAdd}
+          onClick={() => nextModel && onChange([...candidates, { model: nextModel.value }])}
         >
           <Icon name="plus" size={13} />{labels.agentsModelAdd}
         </Button>
-        <small className="agents-note">{labels.agentsModelsHint}</small>
+        <small className="agents-note">{roleChain ? labels.roleHint : labels.agentsModelsHint}</small>
       </div>
     </div>
   );

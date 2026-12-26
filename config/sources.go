@@ -95,6 +95,7 @@ func (c *Config) mergeSources(selected string, drop func(key, what string)) erro
 		// The default agent's own list would otherwise shadow the selected
 		// model/failover. Explicit agentModels.agent still outranks both.
 		if override || (a.ID == AgentDefault && (s.Model != "" || s.Failover != nil)) {
+			a.role = ""
 			a.Models = models
 			a.Digest = agentDigest(*a)
 		}
@@ -118,10 +119,14 @@ func (c *Config) validateSource(id string, s Source) error {
 	}
 	for _, agent := range sortedKeys(s.AgentModels) {
 		at := path + ".agentModels." + agent
-		if !slices.ContainsFunc(c.eff.Agents, func(a AgentInfo) bool { return a.ID == agent }) {
+		i := slices.IndexFunc(c.eff.Agents, func(a AgentInfo) bool { return a.ID == agent })
+		if i < 0 {
 			return invalid("%s: unknown agent", at)
 		}
 		if err := validateAgentModels(at, s.AgentModels[agent], c.providers); err != nil {
+			return err
+		}
+		if err := validateAgentTier(at, c.eff.Agents[i].ServiceTier, s.AgentModels[agent], c.providers); err != nil {
 			return err
 		}
 	}

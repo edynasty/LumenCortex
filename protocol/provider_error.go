@@ -50,6 +50,8 @@ const (
 	// ReasonCacheUnsupported: a structured HTTP 400 rejected explicit cache markers.
 	ReasonCacheUnsupported     Reason = "cache_parameter_unsupported"
 	ReasonRetentionUnsupported Reason = "cache_retention_unsupported"
+	// ReasonServiceTierUnsupported: HTTP 400 explicitly rejected a sent tier or fast-mode option.
+	ReasonServiceTierUnsupported Reason = "service_tier_unsupported"
 )
 
 // ProviderError is what an adapter returns for every failed Complete. One Complete is one HTTP

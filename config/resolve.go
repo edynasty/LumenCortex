@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// Defaults the schema documents for absent model settings.
+// Fallbacks for models with neither configured limits nor known family metadata.
 const (
-	DefaultContext     = 32768
-	DefaultOutput      = 4096
+	DefaultContext     = 128000
+	DefaultOutput      = 16384
 	DefaultIdleTimeout = 120 * time.Second
 )
 
@@ -26,6 +26,8 @@ type ResolvedModel struct {
 	ModelID string
 	// PromptCache is the effective policy: model, then provider, then the protocol default.
 	PromptCache string
+	// ServiceTier is the model override or the provider tier. "none" explicitly disables it.
+	ServiceTier string
 	// Package is the provider's wire protocol, normalized (NormalizePackage): it selects the
 	// adapter the provider package dispatcher builds.
 	Package  string
@@ -37,8 +39,7 @@ type ResolvedModel struct {
 	// carry tokens, so they are kept out of JSON.
 	Headers         map[string]string `json:"-"`
 	Context, Output int
-	// ReasoningFormat is the model's reasoning.format, resolved to the provider package's default
-	// when the model declares none.
+	// ReasoningFormat is the model's reasoning.format, inferred from family and package if absent.
 	ReasoningFormat string
 	ReasoningEcho   string
 	Efforts         []Effort
@@ -48,15 +49,15 @@ type ResolvedModel struct {
 	RequestTimeout time.Duration
 	IdleTimeout    time.Duration
 	Warnings       []Warning
-	// OutputSet reports that limit.output is configured. When false, Output is DefaultOutput and
-	// the runtime reserves it but sends no max_tokens (D4).
+	// OutputSet reports an explicit limit.output. An inferred output is a reservation,
+	// not a request to send max_tokens (D4).
 	OutputSet bool
 	// Cost is the model's price; nil when none is configured (its cost is unknown).
 	Cost *Cost
 	// Profile is the model's execution profile; nil uses the default presentation and limits.
 	Profile *ModelProfile
-	// ContextSet reports that limit.context is configured. When false, Context is DefaultContext and
-	// the runtime logs rule window.default_context with every request it budgets on it (design §5).
+	// ContextSet reports an explicit or catalog window. Only the unknown-model fallback
+	// uses the replayable window.default_context rule.
 	ContextSet bool
 }
 
@@ -73,6 +74,8 @@ type ResolvedProvider struct {
 	APIKeyRef string
 	// PromptCache applies to models that do not override the provider policy.
 	PromptCache string
+	// ServiceTier applies to models that do not override the provider tier.
+	ServiceTier string
 	// Headers are sent with every request; they may carry tokens and stay out of JSON.
 	Headers        map[string]string `json:"-"`
 	RequestTimeout time.Duration
@@ -123,6 +126,7 @@ func (m ResolvedModel) ResolveAPIKey(r CredentialResolver) (string, error) {
 
 // ModelInfo describes a catalog model for pickers. It carries no credential and no header.
 type ModelInfo struct {
+	Package         string   `json:"-"`
 	Ref             ModelRef `json:"ref"`
 	ProviderName    string   `json:"providerName"`
 	ModelName       string   `json:"modelName"`
@@ -133,6 +137,7 @@ type ModelInfo struct {
 	InputModalities []string `json:"inputModalities"`
 	ReasoningFormat string   `json:"reasoningFormat"`
 	Efforts         []Effort `json:"efforts,omitempty"`
+	ServiceTier     string   `json:"serviceTier,omitempty"`
 	// APIKeyEnv names the variable; APIKeySet tells whether it is set. Never its value.
 	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
 	APIKeySet bool   `json:"apiKeySet"`
@@ -148,10 +153,11 @@ func (c *Config) Catalog() []ModelInfo {
 				continue
 			}
 			out = append(out, ModelInfo{
-				Ref: m.Ref, ProviderName: m.ProviderName, ModelName: m.ModelName, ModelID: m.ModelID,
+				Package: m.Package,
+				Ref:     m.Ref, ProviderName: m.ProviderName, ModelName: m.ModelName, ModelID: m.ModelID,
 				Context: m.Context, Output: m.Output, ToolCalling: m.ToolCalling,
 				InputModalities: m.InputModalities, ReasoningFormat: m.ReasoningFormat, Efforts: m.Efforts,
-				APIKeyEnv: m.APIKeyEnv(), APIKeySet: m.APIKeySet(nil),
+				ServiceTier: m.ServiceTier, APIKeyEnv: m.APIKeyEnv(), APIKeySet: m.APIKeySet(nil),
 			})
 		}
 	}
@@ -172,10 +178,10 @@ func (c *Config) Provider(id string) (ResolvedProvider, error) {
 	out := ResolvedProvider{ID: id, Name: orDefault(p.Name, id), Package: pkg, IdleTimeout: DefaultIdleTimeout}
 	if s := p.Settings; s != nil {
 		out.BaseURL, out.Endpoint, out.APIKeyRef = s.BaseURL, s.Endpoint, s.APIKey
-		if err := validatePromptCache(id, "", pkg, s.PromptCache); err != nil {
+		if err := validateModelPolicies(id, "", pkg, s.PromptCache, s.ServiceTier); err != nil {
 			return ResolvedProvider{}, err
 		}
-		out.PromptCache = s.PromptCache
+		out.PromptCache, out.ServiceTier = s.PromptCache, s.ServiceTier
 		out.Headers = cloneSettings(*s).Headers
 		if s.TimeoutSeconds > 0 {
 			out.RequestTimeout = time.Duration(s.TimeoutSeconds) * time.Second
@@ -203,12 +209,13 @@ func validatePromptCaches(providers map[string]Provider, merged bool) error {
 			return fmt.Errorf("provider %s: %w", pid, err)
 		}
 		if s := p.Settings; s != nil {
-			if err := validatePromptCache(pid, "", pkg, s.PromptCache); err != nil {
+			if err := validateModelPolicies(pid, "", pkg, s.PromptCache, s.ServiceTier); err != nil {
 				return err
 			}
 		}
 		for _, key := range sortedKeys(p.Models) {
-			if err := validatePromptCache(pid, key, pkg, p.Models[key].PromptCache); err != nil {
+			m := p.Models[key]
+			if err := validateModelPolicies(pid, key, pkg, m.PromptCache, m.ServiceTier); err != nil {
 				return err
 			}
 		}
@@ -216,21 +223,29 @@ func validatePromptCaches(providers map[string]Provider, merged bool) error {
 	return nil
 }
 
-func validatePromptCache(pid, key, pkg, policy string) error {
+func validateModelPolicies(pid, key, pkg, policy, tier string) error {
 	extended := "24h"
 	if pkg == PackageAnthropicMessages {
 		extended = "1h"
 	}
+	where := func() string {
+		if key == "" {
+			return "settings"
+		}
+		return "models." + key
+	}
 	switch policy {
 	case "", "off", "5m", extended:
-		return nil
+	default:
+		return fmt.Errorf("%w: providers.%s.%s.promptCache: %q is not accepted by package %s (accepted: off, 5m, %s)",
+			ErrInvalidConfig, pid, where(), policy, pkg, extended)
 	}
-	where := "settings"
-	if key != "" {
-		where = "models." + key
+	if tier != "" {
+		if err := ValidateServiceTier(pkg, tier); err != nil {
+			return fmt.Errorf("providers.%s.%s.serviceTier: %w", pid, where(), err)
+		}
 	}
-	return fmt.Errorf("%w: providers.%s.%s.promptCache: %q is not accepted by package %s (accepted: off, 5m, %s)",
-		ErrInvalidConfig, pid, where, policy, pkg, extended)
+	return nil
 }
 
 // Resolve returns the settings of one catalog model, or ErrUnknownModel.
@@ -251,39 +266,46 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	if err != nil {
 		return ResolvedModel{}, err
 	}
-	if err := validatePromptCache(pid, key, prov.Package, m.PromptCache); err != nil {
+	if err := validateModelPolicies(pid, key, prov.Package, m.PromptCache, m.ServiceTier); err != nil {
 		return ResolvedModel{}, err
 	}
 
+	modelID := orDefault(m.ModelID, key)
+	family := lookupModelFamily(modelID)
 	out := ResolvedModel{
 		Ref: ref, ProviderID: pid, ProviderName: prov.Name,
-		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: orDefault(m.ModelID, key),
+		ModelKey: key, ModelName: orDefault(m.Name, key), ModelID: modelID,
 		PromptCache: orDefault(m.PromptCache, prov.PromptCache),
+		ServiceTier: orDefault(m.ServiceTier, prov.ServiceTier),
 		Context:     DefaultContext, Output: DefaultOutput,
-		ReasoningFormat: defaultReasoningFormat(prov.Package), ToolCalling: true,
-		InputModalities: []string{"text"},
-		Package:         prov.Package,
-		BaseURL:         prov.BaseURL, Endpoint: prov.Endpoint, APIKeyRef: prov.APIKeyRef,
+		ReasoningFormat: defaultReasoningFormat(prov.Package, family, m.Reasoning), ToolCalling: true,
+		Package: prov.Package,
+		BaseURL: prov.BaseURL, Endpoint: prov.Endpoint, APIKeyRef: prov.APIKeyRef,
 		Headers: prov.Headers, RequestTimeout: prov.RequestTimeout, IdleTimeout: prov.IdleTimeout,
 	}
+	if family != nil {
+		out.Context, out.Output, out.ContextSet = family.context, family.output, true
+	}
 	if m.Limit != nil && m.Limit.Context > 0 {
-		out.Context = m.Limit.Context
-		out.ContextSet = true
-	} else {
-		out.Warnings = append(out.Warnings, limitWarning(ref, "limit.context", DefaultContext))
+		out.Context, out.ContextSet = m.Limit.Context, true
+	} else if family == nil {
+		out.Warnings = append(out.Warnings, limitWarning(ref, "limit.context", out.Context))
 	}
 	if m.Limit != nil && m.Limit.Output > 0 {
-		out.Output = m.Limit.Output
-		out.OutputSet = true
+		out.Output, out.OutputSet = m.Limit.Output, true
 	} else {
-		out.Warnings = append(out.Warnings, limitWarning(ref, "limit.output", DefaultOutput))
+		// An inferred reservation must leave input room on smaller gateway windows.
+		out.Output = min(out.Output, max(1, out.Context/2))
+		if family == nil {
+			out.Warnings = append(out.Warnings, limitWarning(ref, "limit.output", out.Output))
+		}
 	}
 	if r := m.Reasoning; r != nil {
-		if r.Format != "" {
-			out.ReasoningFormat = r.Format
-		}
 		out.Efforts = slices.Clone(r.Efforts)
 		out.ReasoningEcho = r.Echo
+	}
+	if family != nil && out.Efforts == nil {
+		out.Efforts = family.defaultEfforts(out.ReasoningFormat)
 	}
 	if out.ReasoningEcho == "" {
 		out.ReasoningEcho = ReasoningEchoNone
@@ -296,6 +318,10 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	}
 	if m.Modalities != nil && len(m.Modalities.Input) > 0 {
 		out.InputModalities = slices.Clone(m.Modalities.Input)
+	} else if family != nil && family.image {
+		out.InputModalities = []string{"text", "image"}
+	} else {
+		out.InputModalities = []string{"text"}
 	}
 	out.Cost = m.Cost.clone()
 	if m.Profile != nil {

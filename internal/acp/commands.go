@@ -1,7 +1,6 @@
 package acp
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,8 +16,6 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const baseSource = "@default" // outside the configured source ID grammar
-
 type commandInput struct {
 	Hint string `json:"hint"`
 }
@@ -30,7 +27,7 @@ type slashCommand struct {
 }
 
 var builtinCommands = []slashCommand{
-	{Name: "source", Description: "List or switch source profiles for this session", Input: commandInput{"[id]"}},
+	{Name: "fast", Description: "Inspect or change the service tier for this session", Input: commandInput{"[on|off|flex|default|status]"}},
 	{Name: "debug", Description: "Inspect or change the session debugger grant", Input: commandInput{"[on|off|status]"}},
 	{Name: "review", Description: "Review uncommitted changes without editing files"},
 	{Name: "compact", Description: "Trim older context window history while keeping Task State and recent turns"},
@@ -87,7 +84,7 @@ func (s *server) setCommands(ctx context.Context, b *binding, commands []slashCo
 // Recheck trust and skill state at each prompt and picker change. Never reuse a
 // previously advertised skill when the current configuration cannot be loaded.
 func (s *server) commandConfig(ctx context.Context, b *binding) (*config.Config, config.Effective) {
-	cfg, err := config.LoadSource(b.ws.cwd, b.selection.source)
+	cfg, err := config.Load(b.ws.cwd)
 	if err != nil {
 		s.setCommands(ctx, b, builtinCommands)
 		return nil, config.Effective{}
@@ -134,23 +131,34 @@ func (b *binding) expandSkill(text string) string {
 	return prompt
 }
 
-func (b *binding) selectSource(id string) *rpcError {
-	if id == "" {
-		return invalid("A source profile ID is required")
+func (s *server) fastCommand(ctx context.Context, b *binding, arg string, out *strings.Builder) *rpcError {
+	var tier string
+	switch arg {
+	case "", "status":
+		s.commandConfig(ctx, b)
+	case "on":
+		tier = "priority"
+	case "off":
+		tier = "none"
+	case "flex", "default":
+		tier = arg
+	default:
+		return invalid("Usage: /fast [on|off|flex|default|status]")
 	}
-	if id == baseSource && b.selection.baseAvailable {
-		id = ""
+	if b.selection.model == "" {
+		return configurationError
 	}
-	cfg, err := config.LoadSource(b.ws.cwd, id)
-	if err != nil {
-		return invalid("Unknown or unavailable source profile")
+	if tier != "" {
+		if err := b.selection.set("service_tier", tier); err != nil {
+			return invalid(err.Error())
+		}
+		s.notifySelection(ctx, b, "service_tier")
 	}
-	selection, err := newSelection(pickerCatalog(cfg), b.selection.mode, "", b.agentID)
-	if err != nil || selection.model == "" {
-		return invalid("Source has no tool-capable model")
+	state := "off"
+	if b.selection.tier == "priority" {
+		state = "on"
 	}
-	selection.baseAvailable = b.selection.baseAvailable
-	b.selection = selection
+	fmt.Fprintf(out, "Fast: %s (service tier: %s)\nModel: %s", state, b.selection.tier, b.selection.model)
 	return nil
 }
 
@@ -183,22 +191,9 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 		}
 		fmt.Fprintf(&out, "Context window (estimated): %.1f%% -> %.1f%% (%d -> %d tokens of %d). Task State and transcript retained.", 100*float64(report.Before)/float64(size), 100*float64(report.After)/float64(size), report.Before, report.After, size)
 		s.updateContext(ctx, b.id, b.usageUpdate(size, int64(report.After)))
-	} else if cmd == "source" {
-		if arg != "" {
-			if problem := b.selectSource(arg); problem != nil {
-				return problem
-			}
-			s.notifySelection(ctx, b, "source")
-		} else {
-			s.commandConfig(ctx, b)
-		}
-		c := b.selection
-		fmt.Fprintf(&out, "Source: %s\nModel: %s", cmp.Or(c.source, baseSource), c.model)
-		if len(c.sources) == 0 {
-			out.WriteString("\nNo source profiles configured.")
-		}
-		for _, o := range c.sources {
-			fmt.Fprintf(&out, "\n- %s: %s", o["value"], o["name"])
+	} else if cmd == "fast" {
+		if problem := s.fastCommand(ctx, b, arg, &out); problem != nil {
+			return problem
 		}
 	} else if err := s.debugCommand(ctx, b, arg, &out); err != nil {
 		return err

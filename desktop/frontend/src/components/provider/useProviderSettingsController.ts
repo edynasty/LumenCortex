@@ -11,6 +11,7 @@ import type {
 } from "../../types";
 import { draftStore, sameDraft, useDraft, type PendingSwitch } from "../settings/draft-store";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
+import { candidates, catalogText, parseCatalog, renameRoleModels, withRole } from "./catalog-draft";
 import { useProviderRuntimeActions, type ProviderNotice } from "./useProviderRuntimeActions";
 import type { ProviderPreset } from "./provider-presets";
 import {
@@ -38,8 +39,8 @@ function initialScope(workspace: string): ProviderCatalogScope {
   return localStorage.getItem(scopeStorageKey(workspace)) === "workspace" ? "workspace" : "global";
 }
 
-/** The advanced JSON draft: the text, and the digest of the file it was written against. */
-export type AdvancedDraft = { text: string; digest: string };
+/** The draft stays bound to both the format/path and content identity it was based on. */
+export type AdvancedDraft = { text: string; digest: string; path: string; catalog: ProviderCatalog };
 const sameAdvanced = (a: AdvancedDraft, b: AdvancedDraft) => a.text === b.text;
 
 /** The pane's three draft editors; a question about dropping one is asked in its own bar. */
@@ -104,7 +105,7 @@ type Options = {
 
 /**
  * The provider panes' shared controller: scope, catalog, the three drafts (provider form, model form,
- * advanced JSON) and runtime actions. A draft lives in the draft store (docs/desktop-2.0/module-1-shell/
+ * advanced catalog) and runtime actions. A draft lives in the draft store (docs/desktop-2.0/module-1-shell/
  * DESIGN.md §7.3), so a remounted pane reopens the form it belongs to; a switch that would drop one asks
  * first in that form's save bar.
  */
@@ -141,6 +142,9 @@ export type ProviderSettingsController = {
   modelError: string;
   advancedOpen: boolean;
   setAdvancedOpen: (value: boolean | ((current: boolean) => boolean)) => void;
+  path: string;
+  yaml: boolean;
+  advancedCatalog?: ProviderCatalog;
   advancedText: string;
   setAdvancedText: (text: string) => void;
   advancedDirty: boolean;
@@ -168,7 +172,7 @@ export type ProviderSettingsController = {
   testConnection: (providerId: string, draftApiKey?: string) => Promise<void>;
   discoverModels: (providerId: string) => Promise<void>;
   reloadCatalog: () => Promise<void>;
-  saveAdvancedJSON: () => Promise<boolean>;
+  saveAdvanced: () => Promise<boolean>;
 };
 
 export function useProviderSettingsController({
@@ -284,17 +288,37 @@ export function useProviderSettingsController({
     project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready,
   });
 
+  const path = loaded?.scope === scope ? loaded.file.path : "";
+  const yaml = /\.ya?ml$/i.test(path);
   const advancedBaseline = useMemo<AdvancedDraft>(
-    () => ({ text: JSON.stringify(catalog, null, 2), digest: loaded?.file.digest ?? "" }),
-    [catalog, loaded],
+    () => ({ text: catalogText(catalog, yaml), digest: loaded?.file.digest ?? "", path, catalog }),
+    [catalog, loaded, yaml, path],
   );
   const advanced = useDraft({
     project: workspace, editor: "advanced", target: scope, baseline: advancedBaseline, equals: sameAdvanced, ready,
   });
+  // Invalid text may contain a pasted key. It lives only with this input, never in the shared
+  // draft store, errors or a bridge request. A corrected draft retains its original CAS target.
+  const [invalid, setInvalid] = useState<Omit<AdvancedDraft, "catalog"> | null>(null);
+  const advancedCatalog = invalid ? undefined : advanced.value.catalog;
+  const draftVersion = invalid ?? advanced.value;
+  const advancedDirty = advanced.dirty || invalid !== null;
+  const advancedStale = advancedDirty && Boolean(loaded) &&
+    (draftVersion.digest !== loaded?.file.digest || draftVersion.path !== path);
+  function setAdvancedText(text: string) {
+    const parsed = parseCatalog(text, yaml);
+    const edit = { text, digest: draftVersion.digest, path: draftVersion.path };
+    if (!parsed) {
+      setInvalid(edit);
+      return;
+    }
+    setInvalid(null);
+    advanced.set({ ...edit, catalog: parsed });
+  }
 
   // A switch that would drop a form's unsaved edits waits for the user, asked in that form's bar.
   const [queued, setQueued] = useState<{ drop: ProviderFormEditor[]; run: () => void } | null>(null);
-  const drafts = { provider, model, advanced };
+  const drafts = { provider, model, advanced: { dirty: advancedDirty, target: scope } };
   function guard(drop: { editor: ProviderFormEditor; keep?: string }[], run: () => void) {
     const lost = drop
       .filter(({ editor, keep }) => drafts[editor].dirty && drafts[editor].target !== keep)
@@ -310,6 +334,7 @@ export function useProviderSettingsController({
   const pending: PendingSwitch | null = queued && {
     onConfirm: () => {
       for (const editor of queued.drop) draftStore.clear(workspace, editor);
+      if (queued.drop.includes("advanced")) setInvalid(null);
       setQueued(null);
       queued.run();
     },
@@ -357,7 +382,7 @@ export function useProviderSettingsController({
 
   // onFailure receives a refusal where the edit happened (the model form); a file-level problem
   // such as a conflict still goes to the app's notice, because it is not about that field. `digest`
-  // is the version the edit was made against when it is not the file shown (the advanced JSON).
+  // is the original version for an advanced draft that survived a reload.
   async function saveCatalog(next: ProviderCatalog, onFailure?: (message: string) => void, digest?: string): Promise<boolean> {
     if (!loaded || loaded.scope !== scope) return false;
     const forScope = scope;
@@ -387,7 +412,7 @@ export function useProviderSettingsController({
   }
 
   // The credential section writes the file behind the panel's back (direct-input save/remove);
-  // this re-reads it so the digest and advanced JSON stay current. No draft is in flight:
+  // this re-reads it so the digest and advanced editor stay current. No draft is in flight:
   // the section is only rendered while no provider edit is open.
   async function reloadCatalog() {
     const forScope = scope;
@@ -454,6 +479,7 @@ export function useProviderSettingsController({
     const previous = previousId ? next.providers[previousId] : undefined;
 
     if (previousId && previousId !== id) {
+      renameRoleModels(next, (ref) => ref.startsWith(`${previousId}/`) ? id + ref.slice(previousId.length) : ref);
       delete next.providers[previousId];
       if (next.model?.startsWith(previousId + "/")) {
         next.model = id + next.model.slice(previousId.length);
@@ -468,6 +494,7 @@ export function useProviderSettingsController({
       settings: {
         baseURL: draft.baseURL.trim() || undefined,
         endpoint: draft.endpoint.trim() || undefined,
+        serviceTier: draft.serviceTier || undefined,
         // An env name wins; otherwise a loaded {secret:NAME} reference is kept as-is.
         apiKey: envReference(draft.apiKey) ?? (draft.secretRef || undefined),
       },
@@ -545,6 +572,8 @@ export function useProviderSettingsController({
 
     const oldModelId = editingModel.modelId;
     if (oldModelId && oldModelId !== modelId) {
+      const prefix = `${editingModel.providerId}/`;
+      renameRoleModels(next, (ref) => ref === prefix + oldModelId ? prefix + modelId : ref);
       delete target.models[oldModelId];
       if (next.model === editingModel.providerId + "/" + oldModelId) {
         next.model = editingModel.providerId + "/" + modelId;
@@ -582,8 +611,15 @@ export function useProviderSettingsController({
   async function setDefaultModel(providerId: string, modelId: string) {
     const next = cloneCatalog(catalog);
     const ref = providerId + "/" + modelId;
-    next.model = next.model === ref ? undefined : ref;
-    await saveCatalog(next);
+    if (!yaml && next.model && !next.roles?.default) {
+      next.model = ref;
+      await saveCatalog(next);
+      return;
+    }
+    const chain = candidates(next.roles?.default, next);
+    const selected = chain.find((item) => item.model === ref);
+    const remaining = selected ? chain.filter((item) => item.model !== ref) : chain.slice(1);
+    await saveCatalog(withRole(next, "default", [selected ?? { model: ref }, ...remaining]));
   }
 
   const {
@@ -602,16 +638,9 @@ export function useProviderSettingsController({
 
   // The edit is saved against the version it began from: Core refuses it as a conflict when the file
   // changed since, instead of the whole-file replacement dropping that change.
-  async function saveAdvancedJSON(): Promise<boolean> {
-    let parsed: ProviderCatalog;
-    try {
-      parsed = JSON.parse(advanced.value.text) as ProviderCatalog;
-      parsed.providers ||= {};
-    } catch (err) {
-      onError(String(err));
-      return false;
-    }
-    if (!(await saveCatalog(parsed, undefined, advanced.value.digest))) return false;
+  async function saveAdvanced(): Promise<boolean> {
+    if (!advancedCatalog || advancedStale) return false;
+    if (!(await saveCatalog(advancedCatalog, undefined, advanced.value.digest))) return false;
     advanced.discard();
     return true;
   }
@@ -645,11 +674,17 @@ export function useProviderSettingsController({
     modelError,
     advancedOpen,
     setAdvancedOpen,
-    advancedText: advanced.value.text,
-    setAdvancedText: (text) => advanced.set((current) => ({ ...current, text })),
-    advancedDirty: advanced.dirty,
-    advancedStale: advanced.dirty && Boolean(loaded) && advanced.value.digest !== loaded?.file.digest,
-    discardAdvanced: advanced.discard,
+    path,
+    yaml,
+    advancedCatalog,
+    advancedText: draftVersion.text,
+    setAdvancedText,
+    advancedDirty,
+    advancedStale,
+    discardAdvanced: () => {
+      setInvalid(null);
+      advanced.discard();
+    },
     deleteTarget,
     setDeleteTarget,
     providerAction,
@@ -669,6 +704,6 @@ export function useProviderSettingsController({
     testConnection,
     discoverModels,
     reloadCatalog,
-    saveAdvancedJSON,
+    saveAdvanced: saveAdvanced,
   };
 }

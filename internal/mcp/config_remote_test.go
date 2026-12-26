@@ -137,7 +137,7 @@ func TestMCPFileRejectsInconsistentTransport(t *testing.T) {
 		`{"type":"sse","url":"unix:///private.sock"}`,
 		`{"type":"http","url":"https://example.com/{secret:private}"}`,
 	} {
-		if _, err := parseConfigBytes([]byte(`{"servers":{"bad":` + entry + `}}`)); err == nil || !strings.Contains(err.Error(), "bad") || strings.Contains(err.Error(), "private") {
+		if _, err := ParseConfigDocument(config.MCPFileName, []byte(`{"servers":{"bad":` + entry + `}}`)); err == nil || !strings.Contains(err.Error(), "bad") || strings.Contains(err.Error(), "private") {
 			t.Fatal("incorrect or disclosing MCP file diagnostic")
 		}
 	}

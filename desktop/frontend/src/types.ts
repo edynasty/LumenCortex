@@ -849,6 +849,7 @@ export type CredentialStatus = {
 };
 
 export type ProviderModel = {
+  serviceTier?: string;
   name?: string;
   modelID?: string;
   limit?: { context?: number; output?: number };
@@ -863,6 +864,7 @@ export type ProviderDefinition = {
   name?: string;
   package?: ProviderPackage;
   settings?: {
+    serviceTier?: string;
     baseURL?: string;
     endpoint?: string;
     apiKey?: string;
@@ -872,9 +874,12 @@ export type ProviderDefinition = {
   renamedFrom?: string;
 };
 
+export type RoleChain = string | string[];
+
 export type ProviderCatalog = {
   $schema?: string;
   model?: string;
+  roles?: Record<string, RoleChain>;
   providers: Record<string, ProviderDefinition>;
 };
 
@@ -901,6 +906,7 @@ export type ModelInfo = {
   inputModalities: string[];
   reasoningFormat: string;
   efforts?: string[];
+  serviceTier?: string;
   apiKeyEnv?: string;
   apiKeySet: boolean;
 };
@@ -924,6 +930,7 @@ export type ConfigState = {
   models: ModelInfo[];
   warnings: ConfigWarning[];
   globalPath: string;
+  workspacePath?: string;
   globalDigest: string;
   concurrency: ConcurrencyState;
 };
@@ -987,6 +994,9 @@ export type AgentEntry = {
   delegation: AgentDelegation;
   instructions: string;
   effort?: AgentEffort;
+  role?: string;
+  serviceTier?: string;
+  firstModel?: string;
   models: AgentModelItem[] | null;
   builtin: boolean;
   source: AgentSource;
@@ -1057,6 +1067,7 @@ export type EffectivePrompt = {
 };
 
 export type AgentCatalog = {
+  roles?: string[];
   agents: AgentEntry[];
   limits: AgentLimits;
   globalPath: string;

@@ -12,10 +12,15 @@ import (
 // to its own physical parent and fixed filename, not the destination of a link.
 func SaveWorkspace(path string, cfg File, expected string) (string, error) {
 	q := safefs.NewPublication(path, expected, "")
-	if filepath.Base(path) != FileName {
+	if !isConfigName(filepath.Base(path)) {
 		return "", q.Rejected("workspace-entry", ErrInvalidConfig)
 	}
-	if e := Validate(cfg); e != nil {
+	path, e := configSavePath(path)
+	if e != nil {
+		return "", q.Rejected("select-document", e)
+	}
+	q.Document = path
+	if e := validateForPath(path, cfg); e != nil {
 		return "", q.Rejected("validate", e)
 	}
 	if len(cfg.Providers) > 0 {
@@ -37,7 +42,6 @@ func SaveWorkspace(path string, cfg File, expected string) (string, error) {
 	if e != nil {
 		return "", q.Rejected("marshal", e)
 	}
-	q.Target = Digest(raw)
 	// The strong pinned-write path is a local Unix primitive. On other platforms
 	// refuse alias-unsafe mutation rather than grant another document's authority.
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
@@ -90,6 +94,11 @@ func SaveWorkspace(path string, cfg File, expected string) (string, error) {
 	if d != expected {
 		return "", q.Conflict(ErrConflict)
 	}
+	raw, e = encodeConfig(path, b, raw)
+	if e != nil {
+		return "", q.Rejected("encode", e)
+	}
+	q.Target = Digest(raw)
 	q, e = p.Publish(q, raw)
 	if e != nil {
 		return "", e

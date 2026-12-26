@@ -19,6 +19,7 @@ type responsesRequest struct {
 	ToolChoice      string            `json:"tool_choice,omitempty"`
 	Temperature     *float64          `json:"temperature,omitempty"`
 	MaxOutputTokens int               `json:"max_output_tokens,omitempty"`
+	ServiceTier     string            `json:"service_tier,omitempty"`
 	Reasoning       *reasoningOptions `json:"reasoning,omitempty"`
 	Include         []string          `json:"include,omitempty"`
 }
@@ -60,6 +61,7 @@ func (c *Client) marshalResponses(req protocol.ProviderRequest, cache cacheField
 		cacheFields: cache, Model: c.model, Stream: c.stream, Store: false,
 		Input: make([]any, 0, len(req.Messages)), ToolChoice: req.ToolChoice,
 		Temperature: req.Temperature, MaxOutputTokens: req.MaxTokens,
+		ServiceTier: wireServiceTier(req.ServiceTier),
 	}
 	for _, spec := range req.Tools {
 		out.Tools = append(out.Tools, responsesTool{Type: "function", Strict: false,

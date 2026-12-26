@@ -157,6 +157,7 @@ type ProviderRequest struct {
 	Temperature        *float64          `json:"temperature,omitempty"`
 	MaxTokens          int               `json:"maxTokens,omitempty"`
 	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
+	ServiceTier        string            `json:"-"`
 	DisablePromptCache bool              `json:"-"`
 	// CacheAffinity is an opaque session digest, never the session ID. A
 	// retention refusal can leave standard cache keys and affinity usable.

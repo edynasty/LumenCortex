@@ -34,7 +34,7 @@ export function useComposerAgents({ catalog, config, session, sessionId, preferr
     session,
     sessionId,
     preferred,
-    agentFirst: agent.selected?.models?.[0]?.model,
+    agentFirst: agent.selected?.firstModel ?? agent.selected?.models?.[0]?.model,
     agentSwitched: Boolean(session?.agent && session.agent !== agent.agentId),
   });
   return { agent, modelRef, selectModel, resetModelChoice, agentModelRef };

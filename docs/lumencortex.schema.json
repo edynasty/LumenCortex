@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/edynasty/LumenCortex/main/docs/lumencortex.schema.json",
   "title": "LumenCortex configuration",
-  "description": "One file format for the global catalog (~/.config/lumencortex/lumencortex.json) and the workspace override (<workspace>/lumencortex.json), read by core and edited by Desktop. Unknown keys are rejected.",
+  "description": "Global and workspace lumencortex.yaml (or .yml). Keep exactly one configuration file per location. Legacy JSON is also accepted.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -15,37 +15,45 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "lsp": { "type": "boolean", "default": true, "description": "Discover and expose language server tools." },
-        "dap": { "enum": ["off", "on-demand", "always"], "default": "off", "description": "Disable debugging, require a session grant, or enable automatically in trusted workspaces. Adapter definitions are global only." },
-        "subagents": { "type": "boolean", "description": "Enable native delegation. Defaults to enabled for interactive sessions; the CLI may override this with LCX_SUBAGENTS." },
-        "cognition": { "type": "boolean", "description": "Enable persistent cognition when supported by the host." },
-        "notebooks": { "type": "boolean", "default": true, "description": "Expose notebook tools." },
-        "workUnits": { "type": "boolean", "default": true, "description": "Expose work unit tools outside host-managed workflows." },
-        "bashPipeProbe": { "type": "boolean", "default": true, "description": "Probe shell pipelines for failures in intermediate stages." },
-        "reasoningStream": { "type": "boolean", "default": true, "description": "Allow live, non-persistent thought deltas for interactive clients. LCX_ACP_THOUGHT_STREAM takes precedence." },
-        "firstExitAudit": { "type": "boolean", "default": false, "description": "Audit the first exit of autonomous runs only. LCX_FIRST_EXIT_AUDIT takes precedence." }
+        "lsp": {
+          "type": "boolean",
+          "default": true,
+          "description": "Discover and expose language server tools."
+        },
+        "dap": {
+          "enum": ["off", "on-demand", "always"],
+          "default": "off",
+          "description": "Disable debugging, require a session grant, or enable automatically in trusted workspaces. Adapter definitions are global only."
+        },
+        "subagents": {
+          "type": "boolean",
+          "description": "Enable native delegation. Defaults to enabled for interactive sessions; the CLI may override this with LCX_SUBAGENTS."
+        },
+        "cognition": {
+          "type": "boolean",
+          "description": "Enable persistent cognition when supported by the host."
+        },
+        "notebooks": {
+          "type": "boolean",
+          "default": true,
+          "description": "Expose notebook tools."
+        },
+        "workUnits": {
+          "type": "boolean",
+          "default": true,
+          "description": "Expose work unit tools outside host-managed workflows."
+        },
+        "bashPipeProbe": {
+          "type": "boolean",
+          "default": true,
+          "description": "Probe shell pipelines for failures in intermediate stages."
+        },
+        "reasoningStream": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow live, non-persistent thought deltas for interactive clients. LCX_ACP_THOUGHT_STREAM takes precedence."
+        }
       }
-    },
-    "activeSource": {
-      "description": "Default routing profile id. A session selection overrides this id, not the result of applying this profile. Ignored in untrusted workspaces.",
-      "$ref": "#/$defs/sourceId"
-    },
-    "sources": {
-      "description": "Routing profiles. Trusted workspaces may add profiles and override fields by id. Untrusted workspace profiles are ignored. All model and agent references must exist in the merged catalog, including in inactive profiles.",
-      "type": "object",
-      "propertyNames": { "$ref": "#/$defs/sourceId" },
-      "additionalProperties": { "$ref": "#/$defs/source" }
-    },
-    "model": {
-      "description": "Default model for new sessions as provider/model; resolved against providers after the workspace file is merged over the global file.",
-      "$ref": "#/$defs/modelRef"
-    },
-    "failover": {
-      "description": "Model refs tried, in order, after the session model within one request. Availability errors (408, 409, 429, 5xx, transport errors, idle timeout) move to the next entry; a context-length error moves only to an entry with a larger limit.context; auth and other 4xx errors never move. Models without tool calling or too small for the request are skipped. Absent → no failover.",
-      "type": "array",
-      "items": { "$ref": "#/$defs/modelRef" },
-      "uniqueItems": true,
-      "maxItems": 8
     },
     "effort": {
       "description": "Reasoning effort policy. Absent → no reasoning parameter is sent (provider default).",
@@ -84,11 +92,11 @@
       }
     },
     "agents": {
-      "description": "Agent catalog (ADR-0009). An agent is a named run preset: instructions, an ordered list of model candidates with their effort, and an authority ceiling. Built-ins: ask (conversation, read-only, no delegation), agent (conversation, the default, no cap), explore (spawn_subagent default, read-only) and worker (start_task default, workspace); a built-in accepts only instructions, effort and models. Up to 16 custom agents. A trusted workspace may add or replace custom agents and override built-ins; any other workspace may set only models and effort of an existing agent, to models of global providers.",
+      "description": "Override a built-in or trusted Markdown agent by ID.",
       "type": "object",
-      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
       "maxProperties": 20,
-      "additionalProperties": { "$ref": "#/$defs/agent" }
+      "additionalProperties": {"$ref": "#/$defs/agent"}
     },
     "concurrency": {
       "description": "Agent concurrency of one LumenCortex process. Read from the global file only (ignored with a warning in a workspace file): it bounds the machine's resources, not one project's. Read at every run start, so a change applies to the next run; running agents are never stopped by a lower limit. A start beyond a limit is refused at once, never queued.",
@@ -279,7 +287,7 @@
         "servers": {
           "description": "Language server catalog keyed by language id, merged over the built-in one (go: gopls, typescript: typescript-language-server, python: pyright-langserver, rust: rust-analyzer). An entry with no extensions or markers keeps the built-in ones of its language.",
           "type": "object",
-          "propertyNames": { "pattern": "^[a-z][a-z0-9+-]{0,39}$" },
+          "propertyNames": {"pattern": "^[a-z][a-z0-9+-]{0,39}$"},
           "maxProperties": 32,
           "additionalProperties": {
             "type": "object",
@@ -296,19 +304,19 @@
                 "description": "Arguments passed to the command.",
                 "type": "array",
                 "maxItems": 32,
-                "items": { "type": "string", "maxLength": 1024 }
+                "items": {"type": "string", "maxLength": 1024}
               },
               "extensions": {
                 "description": "File extensions this server serves, with the leading dot. A request for another extension does not reach it.",
                 "type": "array",
                 "maxItems": 64,
-                "items": { "type": "string", "pattern": "^\\.[A-Za-z0-9.+-]{1,16}$" }
+                "items": {"type": "string", "pattern": "^\\.[A-Za-z0-9.+-]{1,16}$"}
               },
               "markers": {
                 "description": "File names at the workspace root that show the workspace holds this language (go.mod, Cargo.toml).",
                 "type": "array",
                 "maxItems": 64,
-                "items": { "type": "string", "minLength": 1, "maxLength": 255 }
+                "items": {"type": "string", "minLength": 1,"maxLength": 255}
               }
             }
           }
@@ -320,75 +328,43 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "discover": { "type": "boolean", "default": true, "description": "Probe installed debugger presets without installing anything." },
-        "maxSessions": { "type": "integer", "minimum": 1, "maximum": 16, "default": 4 },
-        "lifetimeSeconds": { "type": "integer", "minimum": 1, "maximum": 3600, "default": 900 },
-        "allowAttach": { "type": "boolean", "default": false },
-        "allowEvaluate": { "type": "boolean", "default": false },
+        "discover": {
+          "type": "boolean",
+          "default": true,
+          "description": "Probe installed debugger presets without installing anything."
+        },
+        "maxSessions": {"type": "integer", "minimum": 1,"maximum": 16,"default": 4},
+        "lifetimeSeconds": {"type": "integer", "minimum": 1,"maximum": 3600,"default": 900},
+        "allowAttach": {"type": "boolean", "default": false},
+        "allowEvaluate": {"type": "boolean", "default": false},
         "adapters": {
           "description": "Custom adapters with unique ids. A configured adapter takes precedence over the matching preset.",
           "type": "array",
           "maxItems": 32,
-          "items": { "$ref": "#/$defs/dapAdapter" }
+          "items": {"$ref": "#/$defs/dapAdapter"}
         }
       }
     },
     "providers": {
       "description": "Provider catalog keyed by provider id (the part before '/' in a model ref). In a workspace file this key is honoured only when the workspace is listed in the global trustedWorkspaces; entries then merge field by field over the global entry with the same id, and an entry that changes a global provider's baseURL or endpoint must set its own apiKey. Untrusted workspace entries are ignored with a warning.",
       "type": "object",
-      "propertyNames": { "pattern": "^[^/\\s]+$", "maxLength": 64 },
-      "additionalProperties": { "$ref": "#/$defs/provider" }
-    },
-    "checks": {
-      "description": "Evaluator checks keyed by check id; core runs them and records eval_results with provenance 'runtime'. Global and workspace checks merge by id (workspace wins); workspace checks are honoured only for trusted workspaces and ignored with a warning otherwise.",
-      "type": "object",
-      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
-      "additionalProperties": { "$ref": "#/$defs/check" }
+      "propertyNames": {"pattern": "^[^/\\s]+$", "maxLength": 64},
+      "additionalProperties": {"$ref": "#/$defs/provider"}
     },
     "trustedWorkspaces": {
-      "description": "Read from the global file only (ignored with a warning in a workspace file). A listed workspace (absolute path, compared after symlink resolution) may define providers, checks and agents in its own lumencortex.json; any other workspace may only set model, failover, effort (including effort.auto.model, which must name a model of a global provider) and the models and effort of existing agents, and only to models of global providers.",
+      "description": "Global trust list of absolute workspace paths. Project providers, agent definitions and privileged feature overrides require trust.",
       "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^(/|[A-Za-z]:[\\\\/])"
-      },
+      "items": {"type": "string", "pattern": "^(/|[A-Za-z]:[\\\\/])"},
       "uniqueItems": true
+    },
+    "roles": {
+      "description": "Per-role routing. Missing roles use default. The first tool model is used when no default is set.",
+      "type": "object",
+      "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+      "additionalProperties": {"$ref": "#/$defs/roleChain"}
     }
   },
   "$defs": {
-    "sourceId": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-    },
-    "source": {
-      "description": "Selected fields override the base routing defaults. Setting model or failover also replaces the default agent's candidate list unless agentModels.agent is specified.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
-        "description": { "type": "string", "maxLength": 1024 },
-        "model": { "$ref": "#/$defs/modelRef" },
-        "failover": {
-          "description": "Ordered replacement for the base failover chain. An empty list clears it.",
-          "type": "array",
-          "items": { "$ref": "#/$defs/modelRef" },
-          "uniqueItems": true,
-          "maxItems": 8
-        },
-        "effort": { "$ref": "#/$defs/effortRequest" },
-        "agentModels": {
-          "description": "Override only the candidate lists of known agents. Each candidate is a model ref or an object with model and optional effort. An empty list returns the agent to inherited routing. A workspace agentModels object replaces that profile's global overrides.",
-          "type": "object",
-          "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,39}$" },
-          "maxProperties": 20,
-          "additionalProperties": {
-            "type": "array",
-            "maxItems": 8,
-            "items": { "oneOf": [{ "$ref": "#/$defs/modelRef" }, { "$ref": "#/$defs/agentModel" }] }
-          }
-        }
-      }
-    },
     "dapPath": {
       "description": "Absolute host path, never resolved relative to the workspace or through PATH.",
       "type": "string",
@@ -401,26 +377,38 @@
       "additionalProperties": false,
       "required": ["id"],
       "properties": {
-        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$" },
-        "language": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "command": { "$ref": "#/$defs/dapPath" },
-        "args": { "type": "array", "maxItems": 128, "items": { "type": "string", "pattern": "^[^\\x00]*$", "maxLength": 8192 } },
-        "readPaths": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/dapPath" } },
-        "launch": { "type": "object", "description": "Host-owned, adapter-specific launch options, at most 64 KiB." },
-        "loopback": { "type": "boolean" },
-        "transport": { "enum": ["stdio", "unix"] },
-        "attach": { "type": "object", "description": "Host-owned, adapter-specific attach options, at most 64 KiB." },
-        "attachPidField": { "enum": ["pid", "processId"] },
-        "mcpServer": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$"},
+        "language": {"type": "string", "minLength": 1,"maxLength": 64},
+        "command": {"$ref": "#/$defs/dapPath"},
+        "args": {"type": "array", "maxItems": 128,"items": {"type": "string", "pattern": "^[^\\x00]*$", "maxLength": 8192}},
+        "readPaths": {"type": "array", "maxItems": 64,"items": {"$ref": "#/$defs/dapPath"}},
+        "launch": {
+          "type": "object",
+          "description": "Host-owned, adapter-specific launch options, at most 64 KiB."
+        },
+        "loopback": {"type": "boolean"},
+        "transport": {"enum": ["stdio", "unix"]},
+        "attach": {
+          "type": "object",
+          "description": "Host-owned, adapter-specific attach options, at most 64 KiB."
+        },
+        "attachPidField": {"enum": ["pid", "processId"]},
+        "mcpServer": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"}
       },
-      "if": { "required": ["mcpServer"] },
+      "if": {"required": ["mcpServer"]},
       "then": {
         "properties": {
-          "command": false, "args": false, "readPaths": false, "launch": false, "loopback": false,
-          "transport": false, "attach": false, "attachPidField": false
+          "command": false,
+          "args": false,
+          "readPaths": false,
+          "launch": false,
+          "loopback": false,
+          "transport": false,
+          "attach": false,
+          "attachPidField": false
         }
       },
-      "else": { "required": ["command"] }
+      "else": {"required": ["command"]}
     },
     "modelRef": {
       "description": "provider/model: provider id (at most 64 UTF-8 bytes) and model key (at most 192 UTF-8 bytes), exactly one '/'.",
@@ -437,57 +425,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": {
-          "description": "Display name, unique regardless of case. Absent → the id.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40
-        },
-        "description": {
-          "description": "When to use the agent. The model selects delegation agents by this text, so it is required for them. At most 280 bytes.",
-          "type": "string",
-          "maxLength": 280
-        },
-        "use": {
-          "description": "conversation: runs threads the user starts; delegation: runs only as a child (spawn_subagent when policy is read-only, start_task when workspace); both. Absent → conversation.",
-          "enum": ["conversation", "delegation", "both"]
-        },
-        "policy": {
-          "description": "Ceiling of the run's tool policy: the run gets the lower of the grant and this. Absent → full (no cap). An agent used for delegation must set read-only or workspace.",
-          "enum": ["read-only", "workspace", "full"]
-        },
-        "delegation": {
-          "description": "Ceiling of a conversation's start_task grant: none, propose or isolated. Absent → isolated (no cap). Not allowed for delegation-only agents: children never delegate.",
-          "enum": ["none", "propose", "isolated"]
-        },
-        "instructions": {
-          "description": "Plain text appended as the last system message of every request the agent makes. It cannot change tools, policy or delegation. At most 16 KiB.",
-          "type": "string",
-          "maxLength": 16384
-        },
-        "effort": {
-          "description": "Default effort of every candidate without its own. A child uses its own profile before falling back to the parent's dispatched effort. The parent and host ceilings still apply.",
-          "$ref": "#/$defs/effortRequest"
-        },
-        "models": {
-          "description": "Ordered model candidates: the first is the model a new session pins, the rest are tried in order after the pinned model under the failover rules. Absent → inherit: a conversation pins model and falls back through failover; a child uses its parent's effective list.",
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 8,
-          "items": { "$ref": "#/$defs/agentModel" }
-        }
-      }
-    },
-    "agentModel": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["model"],
-      "properties": {
-        "model": { "$ref": "#/$defs/modelRef" },
-        "effort": {
-          "description": "Effort for this candidate. Absent → the agent's effort, then effort.default.",
-          "$ref": "#/$defs/effortRequest"
-        }
+        "enabled": {"type": "boolean"},
+        "model": {"oneOf": [{"type": "string", "pattern": "^@[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},{"$ref": "#/$defs/roleChain"}]},
+        "effort": {"$ref": "#/$defs/effortRequest"},
+        "serviceTier": {"$ref": "#/$defs/serviceTier"}
       }
     },
     "effortRequest": {
@@ -509,7 +450,14 @@
         },
         "package": {
           "description": "Wire protocol. openai-compatible (absent, empty and the legacy ids included) selects Chat Completions; openai-responses selects OpenAI Responses; anthropic-messages selects Anthropic Messages.",
-          "enum": ["", "openai-compatible", "openai-responses", "anthropic-messages", "@opencode/ai/providers/openai-compatible", "@ai-sdk/openai-compatible"]
+          "enum": [
+            "",
+            "openai-compatible",
+            "openai-responses",
+            "anthropic-messages",
+            "@opencode/ai/providers/openai-compatible",
+            "@ai-sdk/openai-compatible"
+          ]
         },
         "settings": {
           "description": "Connection settings for the provider client.",
@@ -535,7 +483,7 @@
               "description": "Extra HTTP headers sent with every request (e.g. OpenRouter HTTP-Referer/X-Title).",
               "type": "object",
               "maxProperties": 16,
-              "additionalProperties": { "type": "string" }
+              "additionalProperties": {"type": "string"}
             },
             "promptCache": {
               "description": "Default cache policy for this provider's models. Empty or absent uses the protocol default.",
@@ -552,14 +500,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 600
-            }
+            },
+            "serviceTier": {"$ref": "#/$defs/serviceTier"}
           }
         },
         "models": {
           "description": "Models keyed by model key (the part after '/' in a model ref).",
           "type": "object",
-          "propertyNames": { "pattern": "^[^/]+$", "maxLength": 192 },
-          "additionalProperties": { "$ref": "#/$defs/model" }
+          "propertyNames": {"pattern": "^[^/]+$", "maxLength": 192},
+          "additionalProperties": {"$ref": "#/$defs/model"}
         }
       }
     },
@@ -601,21 +550,21 @@
               "minimum": 1,
               "maximum": 100
             },
-            "budget": { "$ref": "#/properties/execution/properties/budget" }
+            "budget": {"$ref": "#/properties/execution/properties/budget"}
           }
         },
         "limit": {
-          "description": "Token limits used by the context window builder. Absent → runtime uses context 32768 / output 4096 and logs a warning.",
+          "description": "Model family reference limits, or 128000 input context / 16384 reserved output for unknown models.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "context": {
-              "description": "Context window in tokens. Absent → 32768 with a warning.",
+              "description": "Total context window in tokens.",
               "type": "integer",
               "minimum": 1
             },
             "output": {
-              "description": "Maximum output tokens reserved per request. Absent → 4096 with a warning.",
+              "description": "Maximum output tokens reserved per request.",
               "type": "integer",
               "minimum": 1
             }
@@ -633,7 +582,7 @@
             "efforts": {
               "description": "Effort levels the model accepts. A requested effort is raised to the lowest listed level not below it, or lowered to the highest listed level when the request is above all of them. Absent → the effort is passed to reasoning.format unchanged. With format adaptive the list may hold only low, medium, high, xhigh and max: adaptive thinking cannot be turned off and has no minimal.",
               "type": "array",
-              "items": { "$ref": "#/$defs/effort" },
+              "items": {"$ref": "#/$defs/effort"},
               "uniqueItems": true
             },
             "echo": {
@@ -651,14 +600,14 @@
           "type": "boolean"
         },
         "modalities": {
-          "description": "Accepted input modalities. Absent → text only. Core never sends image parts to a model that does not list image.",
+          "description": "Explicit input formats override family defaults. Unknown models accept text by default.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "input": {
               "description": "Input modalities the model accepts.",
               "type": "array",
-              "items": { "enum": ["text", "image"] },
+              "items": {"enum": ["text", "image"]},
               "uniqueItems": true,
               "minItems": 1
             }
@@ -670,53 +619,45 @@
           "additionalProperties": false,
           "required": ["input", "output"],
           "properties": {
-            "input": { "description": "USD per million ordinary input (prompt) tokens.", "type": "number", "minimum": 0 },
-            "output": { "description": "USD per million output (completion) tokens.", "type": "number", "minimum": 0 },
-            "cacheRead": { "description": "Optional effective USD per million cached input tokens read for this model and configured cache TTL.", "type": "number", "minimum": 0 },
-            "cacheWrite": { "description": "Optional effective USD per million input tokens written to cache for this model and configured cache TTL.", "type": "number", "minimum": 0 }
+            "input": {
+              "description": "USD per million ordinary input (prompt) tokens.",
+              "type": "number",
+              "minimum": 0
+            },
+            "output": {
+              "description": "USD per million output (completion) tokens.",
+              "type": "number",
+              "minimum": 0
+            },
+            "cacheRead": {
+              "description": "Optional effective USD per million cached input tokens read for this model and configured cache TTL.",
+              "type": "number",
+              "minimum": 0
+            },
+            "cacheWrite": {
+              "description": "Optional effective USD per million input tokens written to cache for this model and configured cache TTL.",
+              "type": "number",
+              "minimum": 0
+            }
           }
-        }
+        },
+        "serviceTier": {"$ref": "#/$defs/serviceTier"}
       }
     },
-    "check": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind"],
-      "properties": {
-        "kind": {
-          "description": "test/build/semantic run command in the workspace and pass on exit 0; a semantic check decides the semantic verification level and never counts as execution evidence alone; schema validates files against schema.",
-          "enum": ["test", "build", "schema", "semantic"]
-        },
-        "command": {
-          "description": "Shell command run from the workspace root (test/build).",
-          "type": "string",
-          "minLength": 1
-        },
-        "schema": {
-          "description": "Workspace-relative path of the JSON Schema used by a schema check.",
-          "type": "string"
-        },
-        "files": {
-          "description": "Workspace-relative files the definition depends on, approved by content. A schema check lists the files it validates. A semantic check MUST name the expected-truth files its command reads (a committed oracle, a fixture, a data table), including one the program opens from inside itself; the runtime never infers an oracle from the command text, and a semantic check that does not declare them decides nothing. A semantic command that carries its own expectation (grep -q '42' answer.txt, an inline script with the expected values) declares the self-contained mode explicitly as \"files\": [].",
-          "type": "array",
-          "items": { "type": "string" }
-        },
-        "timeoutSeconds": {
-          "description": "Kill the check after this many seconds and record status error. Default 600.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3600
-        },
-        "required": {
-          "description": "Whether a failing result blocks completion of the work unit. Default true.",
-          "type": "boolean"
-        }
-      },
-      "if": {
-        "properties": { "kind": { "const": "schema" } }
-      },
-      "then": { "properties": { "schema": true, "files": true }, "required": ["schema", "files"] },
-      "else": { "properties": { "command": true }, "required": ["command"] }
+    "roleChain": {
+      "description": "Ordered provider/model[:effort] candidates. Quote @role when selecting a role for an agent.",
+      "oneOf": [
+        {"$ref": "#/$defs/candidate"},
+        {"type": "array", "minItems": 1,"uniqueItems": true,"items": {"$ref": "#/$defs/candidate"}}
+      ]
+    },
+    "candidate": {
+      "type": "string",
+      "pattern": "^[^/\\s]+/[^/\\s]+$"
+    },
+    "serviceTier": {
+      "enum": ["", "none", "auto", "default", "flex", "scale", "priority", "ultrafast"],
+      "description": "Inherit when empty; none disables acceleration. Anthropic supports priority (fast) only."
     }
   }
 }

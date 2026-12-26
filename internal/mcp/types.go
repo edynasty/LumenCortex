@@ -95,7 +95,7 @@ const (
 )
 
 type Config struct {
-	ID   string `json:"id"`
+	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
 	// Transport is "stdio" (default), "streamable-http" or "sse".
 	Transport Transport `json:"transport,omitempty"`

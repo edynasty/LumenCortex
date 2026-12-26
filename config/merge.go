@@ -46,6 +46,9 @@ func MergeProviderSettings(global *ProviderSettings, ws ProviderSettings, truste
 	if ws.PromptCache != "" {
 		out.PromptCache = ws.PromptCache
 	}
+	if ws.ServiceTier != "" {
+		out.ServiceTier = ws.ServiceTier
+	}
 	if ws.TimeoutSeconds != 0 {
 		out.TimeoutSeconds = ws.TimeoutSeconds
 	}
@@ -210,7 +213,10 @@ func (c *Config) merge(source string) error {
 		}
 	}
 	c.eff.Checks = checks
-	return c.mergeSources(source, drop)
+	if err := c.mergeSources(source, drop); err != nil {
+		return err
+	}
+	return c.mergeRoles(drop)
 }
 
 func (c *Config) untrustedWarning(key, what string) Warning {
@@ -315,6 +321,9 @@ func mergeModel(base, ws Model) Model {
 	if ws.PromptCache != "" {
 		out.PromptCache = ws.PromptCache
 	}
+	if ws.ServiceTier != "" {
+		out.ServiceTier = ws.ServiceTier
+	}
 	if ws.Limit != nil {
 		l := Limit{}
 		if out.Limit != nil {
@@ -336,7 +345,7 @@ func mergeModel(base, ws Model) Model {
 		if ws.Reasoning.Format != "" {
 			r.Format = ws.Reasoning.Format
 		}
-		if len(ws.Reasoning.Efforts) > 0 {
+		if ws.Reasoning.Efforts != nil {
 			r.Efforts = slices.Clone(ws.Reasoning.Efforts)
 		}
 		if ws.Reasoning.Echo != "" {
@@ -373,6 +382,7 @@ func cloneDocument(d Document) Document {
 func cloneFile(f File) File {
 	out := f
 	out.Failover = slices.Clone(f.Failover)
+	out.Roles = cloneRoles(f.Roles)
 	out.Effort = cloneEffortPolicy(f.Effort)
 	out.Agents = cloneAgents(f.Agents)
 	out.Sources = cloneSources(f.Sources)

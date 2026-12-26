@@ -4,6 +4,7 @@ import { Icon } from "../primitives/Icon";
 import { ModelForm, ProviderForm } from "./ProviderForms";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { effortLabel } from "./provider-reasoning";
+import { candidates } from "./catalog-draft";
 import { ProviderCredentialSection } from "./ProviderCredentialSection";
 import { noticeKey } from "./useProviderRuntimeActions";
 import type { ProviderSettingsController } from "./useProviderSettingsController";
@@ -70,9 +71,11 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
       reveal={controller.reveal?.form === "provider" ? controller.reveal.seq : 0}
     />
   );
+  const localPrimary = candidates(catalog.roles?.default, catalog)[0]?.model ?? catalog.model;
   const modelForm = (
     <ModelForm
       t={t}
+      pkg={controller.packageFor(selectedProviderId)}
       labels={labels}
       formats={reasoningFormats}
       efforts={reasoningEfforts}
@@ -209,7 +212,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                 <ul className="provider-model-list">
                   {models.map(([modelId, model]) => {
                     const ref = `${selectedProviderId}/${modelId}`;
-                    const localDefault = catalog.model === ref;
+                    const localDefault = localPrimary === ref;
                     const effectiveDefault = effectiveModel === ref;
                     const editing =
                       editingModel?.providerId === selectedProviderId && editingModel.modelId === modelId;

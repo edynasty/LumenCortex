@@ -20,6 +20,8 @@ const BUILTIN_CATALOG: AgentCatalog = {
  * file's current one.
  */
 export type AgentCatalogController = {
+  roles?: string[];
+  globalPath?: string;
   /** The merged catalog, built-ins first. */
   agents: AgentEntry[];
   limits: AgentLimits;
@@ -102,6 +104,8 @@ export function useAgentCatalog({ workspace }: { workspace: string }): AgentCata
   return {
     agents: catalog.agents,
     limits: catalog.limits,
+    globalPath: catalog.globalPath,
+    roles: catalog.roles,
     loadError: loadError || undefined,
     loading,
     save,

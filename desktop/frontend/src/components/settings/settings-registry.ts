@@ -60,7 +60,7 @@ const DEFINITIONS: readonly Definition[] = [
     id: "models", pane: "models", title: "settingsModels", scopes: ["global", "project"], effect: "nextRun",
     keywords: [
       "provider", "model", "api key", "key", "base url", "endpoint", "openai", "anthropic", "deepseek", "openrouter",
-      "context window", "reasoning", "advanced json", "提供商", "模型", "密钥", "接口地址", "上下文", "推理", "高级",
+      "context window", "reasoning", "advanced json", "yaml", "roles", "service tier", "提供商", "模型", "密钥", "接口地址", "上下文", "推理", "高级", "角色", "服务档位",
     ],
   },
   {
@@ -95,7 +95,7 @@ const DEFINITIONS: readonly Definition[] = [
   },
   {
     id: "workspace", pane: "workspace", title: "settingsTrust", scopes: ["global"], effect: "nextRun",
-    keywords: ["trust", "trusted", "untrusted", "security", "lumencortex.json", "config file", "信任", "受信任", "安全", "配置文件"],
+    keywords: ["trust", "trusted", "untrusted", "security", "lumencortex.yaml", "lumencortex.yml", "lumencortex.json", "config file", "信任", "受信任", "安全", "配置文件"],
   },
   {
     id: "shortcuts", pane: "shortcuts", title: "settingsShortcuts", scopes: [],

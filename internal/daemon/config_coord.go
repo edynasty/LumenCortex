@@ -16,6 +16,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/host"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 	"github.com/edynasty/LumenCortex/runtime"
@@ -124,6 +125,10 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		targetPath = filepath.Join(wsPath, config.FileName)
 	}
 
+	targetPath, err := configfile.Select(targetPath)
+	if err != nil {
+		return nil, nil, mapConfigError(err)
+	}
 	parsed, err := config.Parse(p.Document)
 	if err != nil {
 		return nil, nil, mapConfigError(err)
@@ -192,7 +197,10 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 	if err != nil {
 		return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
 	}
-	globalPath := filepath.Join(gdir, config.FileName)
+	globalPath, err := configfile.Select(filepath.Join(gdir, config.FileName))
+	if err != nil {
+		return nil, nil, mapConfigError(err)
+	}
 
 	digest := PlainIntentDigest(hostapi.MethodConfigTrustSet, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigTrustSet, req, digest, func(effect *GlobalEffect) (any, error) {
@@ -683,7 +691,11 @@ func (d *Daemon) resolveMCPConfigTarget(client *AuthenticatedClient, scope *host
 		if gerr != nil {
 			return "", "", nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
 		}
-		return filepath.Join(gdir, config.MCPFileName), hostapi.ConfigScopeGlobal, nil, nil
+		path, err := configfile.Select(filepath.Join(gdir, config.MCPFileName))
+		if err != nil {
+			return "", "", nil, invalidP4MCPConfig()
+		}
+		return path, hostapi.ConfigScopeGlobal, nil, nil
 	case hostapi.ConfigScopeWorkspace:
 		if scope == nil || strings.TrimSpace(scope.WorkspaceID) == "" {
 			return "", "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scope.workspaceId is required for workspace MCP config")
@@ -692,7 +704,11 @@ func (d *Daemon) resolveMCPConfigTarget(client *AuthenticatedClient, scope *host
 		if aerr != nil {
 			return "", "", nil, aerr
 		}
-		return filepath.Join(wsPath, ".lumencortex", config.MCPFileName), hostapi.ConfigScopeWorkspace, wsEng, nil
+		path, err := mcp.ProjectConfigPath(wsPath)
+		if err != nil {
+			return "", "", nil, invalidP4MCPConfig()
+		}
+		return path, hostapi.ConfigScopeWorkspace, wsEng, nil
 	default:
 		return "", "", nil, hostapi.NewError(hostapi.CodeInvalidArgument, "scopeKind must be \"global\" or \"workspace\"")
 	}

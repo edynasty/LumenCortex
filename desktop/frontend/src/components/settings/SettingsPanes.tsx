@@ -202,7 +202,7 @@ export function WorkspacePane({ labels, workspace, config, trusting, onTrust }: 
         <div>
           <strong>{config.trusted ? labels.settingsTrusted : labels.settingsUntrusted}</strong>
           <p>{config.trusted ? labels.settingsTrustedBody : labels.settingsUntrustedBody}</p>
-          <p className="mono muted">{workspace}</p>
+          <p className="mono muted">{config.workspacePath || workspace}</p>
           {!config.trusted && (
             <div className="editor-actions">
               <Button size="sm" variant="primary" disabled={trusting} onClick={onTrust}>

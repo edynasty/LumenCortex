@@ -87,7 +87,7 @@ func TestR202LiveGatedRepairPhase40StepsSurvivesOnRealSQLite(t *testing.T) {
 			}}
 			tools := f03BigShell{out: strings.Repeat("ok   github.com/acme/pkg/sub 0.12s\n", 100)}
 			want := tc.before + 1 + tc.after + 1
-			res, err := (&Loop{Models: testModels(prov), Store: store, Tools: tools, Jobs: jobs}).Run(
+			res, err := (&Loop{Models: repairModels32K(prov), Store: store, Tools: tools, Jobs: jobs}).Run(
 				ctx, sid, Options{Session: testRef, MaxSteps: want + 4, RunID: "run-r202"},
 			)
 			if err != nil || res.Status != StatusCompleted {

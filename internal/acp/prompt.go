@@ -50,7 +50,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 }
 
 func localCommand(cmd string) bool {
-	return cmd == "source" || cmd == "debug" || cmd == "compact"
+	return cmd == "fast" || cmd == "debug" || cmd == "compact"
 }
 
 func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, arg string) (promptResponse, *rpcError) {
@@ -118,7 +118,11 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 	}
 	subagents := config.Enabled(eff.Features.Subagents, true)
 	feed := newLiveFeed(ctx, eff.Features)
-	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: c.source, OnDelta: feed.send}
+	opts := lcx.AgentOptions{
+		Interactive: true, Input: input.text, Images: input.images, Policy: c.mode,
+		ModelRef: c.model, ManualModel: c.manual, Effort: c.override, ServiceTier: c.tierOverride,
+		Subagents: &subagents, OnDelta: feed.send,
+	}
 	if review {
 		subagents = false
 		opts.Policy = config.PolicyReadOnly

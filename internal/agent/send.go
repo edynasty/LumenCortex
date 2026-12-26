@@ -45,6 +45,7 @@ type Model struct {
 	// RouteDigest binds the configured route without storing its address or credentials.
 	RouteDigest string
 	CacheTTL    string
+	ServiceTier string
 	// Presentation holds this candidate model's explicit ToolDescriptions and Feedback preferences.
 	Presentation PresentationOptions
 }
@@ -89,6 +90,7 @@ type attempt struct {
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
 // candidate-specific projection (ADR-0024 §4.2).
 type canonicalStepInput struct {
+	preferred     config.ModelRef
 	SystemPrompt  string
 	Layers        []SystemLayer
 	Instructions  string
@@ -827,7 +829,7 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 			cooldownMs[ref] = ceilMs(delay)
 		}
 	}
-	return CandidatesByStaticPrefixDecision(opts.Session, opts.Failover, models, compactFixed, guards, opts.MaxTokens, l.Health.Unavailable(refs), cooldownMs)
+	return candidatesWithPreference(opts.Session, opts.Failover, models, compactFixed, guards, opts.MaxTokens, l.Health.Unavailable(refs), cooldownMs, canonical.preferred)
 }
 
 // ResponseIdentityConflict checks both sources of upstream identity evidence for
@@ -1392,6 +1394,11 @@ candidateLoop:
 				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
 				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo,
 			}
+			// Catalog prices are standard rates. Do not assume a nonstandard
+			// multiplier under a hard cost ceiling.
+			if !r.tierUnsupported[cand.Ref] && m.ServiceTier != "none" && (opts.Budget.CostLimitUSD <= 0 || m.ServiceTier == "default") {
+				req.ServiceTier = m.ServiceTier
+			}
 			req.DisablePromptCache = m.CacheTTL == "off" || r.cacheUnsupported[cand.Ref] ||
 				(opts.Budget.CostLimitUSD > 0 &&
 					(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
@@ -1624,14 +1631,15 @@ candidateLoop:
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		}
 		class := Classify(ctx, err)
+		tierRefused := class == protocol.ClassBadRequest && hasProviderErr && !preSendRefused && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonServiceTierUnsupported && req.ServiceTier != ""
 		cache400 := class == protocol.ClassBadRequest && !req.DisablePromptCache && hasProviderErr && providerErr.Status == 400
 		cacheRefused := cache400 && providerErr.Reason == protocol.ReasonCacheUnsupported
 		retentionRefused := cache400 && providerErr.Reason == protocol.ReasonRetentionUnsupported && m.CacheTTL == "24h" && !req.OmitCacheRetention
 		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))
-		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused || retentionRefused) {
-			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
+		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused || retentionRefused || tierRefused) {
+			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref, TierUnsupported: tierRefused,
 				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused || retentionRefused, RetentionOnly: retentionRefused}
 			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
 				obs.NotBefore = time.Now().UTC().Add(delay)
@@ -1650,16 +1658,19 @@ candidateLoop:
 			cause := exitFor(class, ctx.Err())
 			return attempt{}, &cause
 		}
-		if (cacheRefused || retentionRefused) && ctx.Err() == nil {
+		if (cacheRefused || retentionRefused || tierRefused) && ctx.Err() == nil {
+			event := "provider.cache_fallback"
 			refusals := &r.cacheUnsupported
-			if retentionRefused {
+			if tierRefused {
+				event, refusals = "provider.tier_fallback", &r.tierUnsupported
+			} else if retentionRefused {
 				refusals = &r.retentionUnsupported
 			}
 			if *refusals == nil {
 				*refusals = make(map[config.ModelRef]bool)
 			}
 			(*refusals)[cand.Ref] = true
-			l.emit("provider.cache_fallback", sessionID, map[string]any{
+			l.emit(event, sessionID, map[string]any{
 				"step": step, "modelRef": cand.Ref, "candidateIndex": i, "reason": providerErr.Reason,
 			})
 			continue

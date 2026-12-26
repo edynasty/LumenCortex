@@ -23,6 +23,7 @@ import (
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
 	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
 	"github.com/edynasty/LumenCortex/provider/internal/sse"
+	"github.com/edynasty/LumenCortex/provider/internal/wireerror"
 )
 
 const (
@@ -114,11 +115,11 @@ func (e *TimeoutError) Error() string {
 var ErrNoEndpoint = errors.New("provider has no endpoint or baseURL: set providers.<id>.settings.baseURL or endpoint")
 
 type HTTPError struct {
-	cacheReason protocol.Reason
-	StatusCode  int
-	Status      string
-	Body        string
-	RetryAfter  time.Duration
+	rejection  protocol.Reason
+	StatusCode int
+	Status     string
+	Body       string
+	RetryAfter time.Duration
 }
 
 func (e *HTTPError) Error() string {
@@ -314,8 +315,8 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 			out.Class = protocol.ClassCapacity
 		case code == http.StatusBadRequest && containsAny(body, capacityMarkers):
 			out.Class = protocol.ClassCapacity
-		case code == http.StatusBadRequest && httpErr.cacheReason != "":
-			out.Class, out.Reason = protocol.ClassBadRequest, httpErr.cacheReason
+		case code == http.StatusBadRequest && httpErr.rejection != "":
+			out.Class, out.Reason = protocol.ClassBadRequest, httpErr.rejection
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
 			out.Class = protocol.ClassAuth
 		case code == http.StatusRequestTimeout:
@@ -610,7 +611,11 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, cache))
+		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, wireerror.Sent{
+			CacheKey:       cache.PromptCacheKey != "",
+			CacheRetention: cache.PromptCacheRetention != "",
+			ServiceTier:    wireServiceTier(req.ServiceTier) != "",
+		}))
 	}
 	if err := c.validateContentType(resp); err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)
@@ -1129,17 +1134,17 @@ func (c *Client) drainAfterTerminal(
 
 // readHTTPError reads a failed response. No credential the client sent reaches the error: every
 // occurrence of one in the status or the body is redacted before the error is built.
-func (c *Client) readHTTPError(resp *http.Response, cache cacheFields) error {
+func (c *Client) readHTTPError(resp *http.Response, sent wireerror.Sent) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var rejection protocol.Reason
 	if resp.StatusCode == http.StatusBadRequest {
-		rejection = cache.rejected(string(raw))
+		rejection = sent.Rejected(raw)
 	}
 	return &HTTPError{
-		cacheReason: rejection,
-		StatusCode:  resp.StatusCode,
-		Status:      c.redact(resp.Status),
-		Body:        c.redact(strings.TrimSpace(string(raw))),
-		RetryAfter:  retryafter.Parse(resp.Header, time.Now()),
+		rejection:  rejection,
+		StatusCode: resp.StatusCode,
+		Status:     c.redact(resp.Status),
+		Body:       c.redact(strings.TrimSpace(string(raw))),
+		RetryAfter: retryafter.Parse(resp.Header, time.Now()),
 	}
 }

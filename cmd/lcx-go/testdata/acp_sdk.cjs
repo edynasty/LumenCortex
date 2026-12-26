@@ -10,7 +10,7 @@ const { Readable, Writable } = require('node:stream');
 const {
   LCX_SDK_ROOT: root, LCX_SDK_BIN: bin, LCX_SDK_WORKSPACE: cwd,
   LCX_SDK_ACK: ackURL, LCX_SDK_THOUGHT: thought, LCX_SDK_PNG: png,
-  LCX_SDK_PASEO_URL: paseoURL,
+  LCX_SDK_PASEO_URL: paseoURL, LCX_SDK_ROUTING: routing,
   ELECTRON_RUN_AS_NODE, ...env
 } = process.env;
 const paseo = createRequire(root + '/node_modules/@getpaseo/cli/dist/index.js');
@@ -27,12 +27,17 @@ const sdk = paseo(name);
 // JSON-RPC results. Apply its own response schemas on that side, too.
 const schema = paseo(path.join(path.dirname(entry), 'schema/zod.gen.js'));
 
-function checkSource({ configOptions }, expected) {
-  const source = configOptions.find(option => option.id === 'source');
-  assert.equal(source.type, 'select');
-  assert.equal(source.currentValue, expected);
-  for (const id of ['red', 'blue']) assert(source.options.some(option => option.value === id));
-  assert.equal(configOptions.find(option => option.id === 'model').currentValue, 'local/' + expected);
+function checkTier({ configOptions }, model, expected) {
+  assert(!configOptions.some(option => option.id === 'source'));
+  assert.equal(configOptions.find(option => option.id === 'model').currentValue, model);
+  const tier = configOptions.find(option => option.id === 'service_tier');
+  assert.equal(tier.type, 'select');
+  assert.equal(tier.category, undefined);
+  assert.equal(tier.currentValue, expected);
+  const choices = model.startsWith('messages/')
+    ? ['none', 'priority']
+    : ['auto', 'default', 'flex', 'scale', 'priority', 'ultrafast', 'none'];
+  assert.deepEqual(tier.options.map(option => option.value).sort(), choices.sort());
 }
 
 async function exercise(child) {
@@ -60,15 +65,14 @@ async function exercise(child) {
   assert.equal(init.protocolVersion, 1);
   assert.equal(init.agentCapabilities.mcpCapabilities.http, true);
   assert.equal(init.agentCapabilities.mcpCapabilities.sse, true);
-  assert.equal(init.agentCapabilities.promptCapabilities.image, true);
+  if (!routing) assert.equal(init.agentCapabilities.promptCapabilities.image, true);
   const session = schema.zNewSessionResponse.parse(await client.newSession({ cwd, mcpServers: [] }));
   const { sessionId } = session;
   assert.equal(session.modes.currentModeId, 'workspace');
-  checkSource(session, 'red');
-  const selected = await client.setSessionConfigOption({ sessionId, configId: 'source', value: 'blue' });
-  checkSource(schema.zSetSessionConfigOptionResponse.parse(selected), 'blue');
-  const commands = updates.find(u => u.sessionUpdate === 'available_commands_update').availableCommands;
-  assert.deepEqual(commands.map(c => c.name), ['source', 'debug', 'review', 'compact']);
+  async function select(configId, value) {
+    return schema.zSetSessionConfigOptionResponse.parse(
+      await client.setSessionConfigOption({ sessionId, configId, value }));
+  }
 
   async function prompt(text, ...extra) {
     updates.length = 0;
@@ -77,6 +81,28 @@ async function exercise(child) {
     assert.equal(response.stopReason, 'end_turn');
     return response.usage;
   }
+  const changed = () => updates.find(u => u.sessionUpdate === 'config_option_update');
+  if (routing) {
+    checkTier(session, 'local/first', 'none');
+    assert.equal(session.configOptions.find(o => o.id === 'thought_level').currentValue, 'low');
+    assert.equal(await prompt('/fast on'), undefined);
+    checkTier(changed(), 'local/first', 'priority');
+    await prompt('Check the file.');
+    assert.equal(chunks('agent_message_chunk'), 'Routed.');
+    assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'route_read' && u.status === 'completed'));
+    const backup = await select('model', 'local/second');
+    assert.equal(backup.configOptions.find(o => o.id === 'thought_level').currentValue, 'high');
+    await prompt('Follow up.');
+    assert.equal(chunks('agent_message_chunk'), 'Routed.');
+    await client.unstable_closeSession({ sessionId });
+    return;
+  }
+  checkTier(session, 'local/red', 'none');
+  checkTier(await select('model', 'local/blue'), 'local/blue', 'none');
+  checkTier(await select('service_tier', 'default'), 'local/blue', 'default');
+  const commands = updates.find(u => u.sessionUpdate === 'available_commands_update').availableCommands;
+  assert.deepEqual(commands.map(c => c.name), ['fast', 'debug', 'review', 'compact']);
+  assert.equal(commands[0].input.hint, '[on|off|flex|default|status]');
   const windows = () => updates.filter(u => u.sessionUpdate === 'usage_update');
   function checkWindow(update, used, microUSD) {
     assert.equal(update.used, used);
@@ -103,8 +129,9 @@ async function exercise(child) {
   });
   assert(updates.some(u => u.sessionUpdate === 'tool_call_update' && u.toolCallId === 'sdk_bash' && u.status === 'completed'));
 
-  assert.equal(await prompt('/source red'), undefined);
-  checkSource(updates.find(u => u.sessionUpdate === 'config_option_update'), 'red');
+  checkTier(await select('model', 'local/red'), 'local/red', 'default');
+  assert.equal(await prompt('/fast off'), undefined);
+  checkTier(changed(), 'local/red', 'none');
   assert.deepEqual(await prompt('Continue here.'), {
     inputTokens: 300, outputTokens: 17, totalTokens: 317, cachedReadTokens: 0, thoughtTokens: 0,
   });
@@ -118,7 +145,12 @@ async function exercise(child) {
   assert(!updates.some(u => u.sessionUpdate === 'agent_thought_chunk'));
   assert(!JSON.stringify(updates).includes(thought));
 
-  await client.setSessionConfigOption({ sessionId, configId: 'model', value: 'messages/cache' });
+  assert.equal(await prompt('/fast flex'), undefined);
+  checkTier(changed(), 'local/red', 'flex');
+  checkTier(await select('model', 'messages/cache'), 'messages/cache', 'none');
+  await assert.rejects(select('service_tier', 'flex'), err => err.code === -32602);
+  assert.equal(await prompt('/fast on'), undefined);
+  checkTier(changed(), 'messages/cache', 'priority');
   assert.deepEqual(await prompt('Archive this passage. ' + 'ordinary context words. '.repeat(3200)), {
     inputTokens: 26500, outputTokens: 17, totalTokens: 26517, cachedReadTokens: 1000, cachedWriteTokens: 500,
   });
@@ -135,12 +167,13 @@ async function exercise(child) {
   assert(after.used > 0 && after.used < before.used, `compact: ${before.used} -> ${after.used}`);
   assert.deepEqual(after.cost, before.cost);
 
-  const native = schema.zSetSessionConfigOptionResponse.parse(
-    await client.setSessionConfigOption({ sessionId, configId: 'model', value: 'native/coder' }));
+  const native = await select('model', 'native/coder');
+  checkTier(native, 'native/coder', 'priority');
+  checkTier(await select('service_tier', 'flex'), 'native/coder', 'flex');
   assert.equal(windows().at(-1).size, 128000);
   assert.deepEqual(native.configOptions.find(o => o.id === 'thought_level').options.map(o => o.value),
     ['auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-  await client.setSessionConfigOption({sessionId, configId: 'thought_level', value: 'xhigh'});
+  await select('thought_level', 'xhigh');
   assert.deepEqual(await prompt('Read it again.', {type: 'image', mimeType: 'image/png', data: png}), {
     inputTokens: 2200, outputTokens: 84, totalTokens: 2284, cachedReadTokens: 2000, thoughtTokens: 60,
   });
@@ -198,7 +231,7 @@ async function exerciseSkillsAndMCP(child) {
     const received = await menu.promise;
     assert.deepEqual(order, ['response', 'menu']);
     assert.equal(received.sessionId, sessionId ?? response.sessionId);
-    assert.deepEqual(received.names.slice(0, 4), ['source', 'debug', 'review', 'compact']);
+    assert.deepEqual(received.names.slice(0, 4), ['fast', 'debug', 'review', 'compact']);
     assert.deepEqual(received.names.slice(4).sort(), ['sdk-global', 'sdk-omp', 'sdk-project']);
     return response;
   }

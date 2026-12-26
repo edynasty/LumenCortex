@@ -5,6 +5,7 @@ export type ProviderDraft = {
   name: string;
   package: ProviderPackage;
   packageEdited?: boolean;
+  serviceTier?: string;
   baseURL: string;
   endpoint: string;
   apiKey: string;
@@ -17,12 +18,15 @@ export type ModelDraft = {
   id: string;
   name: string;
   modelID: string;
+  serviceTier?: string;
   context: string;
   output: string;
   // reasoning.format, "" for the provider package's default. The options come from Core.
   format: string;
   // reasoning.efforts: the levels this model accepts, in Core's order.
   efforts: string[];
+  // Explicit [] disables family inference and differs from an omitted list.
+  explicitEmptyEfforts?: boolean;
 };
 
 export type DeleteTarget =
@@ -95,6 +99,7 @@ export function providerToDraft(id: string, provider: ProviderDefinition, inheri
     id,
     name: provider.name || "",
     package: displayPackage(provider.package || inherited),
+    serviceTier: provider.settings?.serviceTier,
     baseURL: provider.settings?.baseURL || "",
     endpoint: provider.settings?.endpoint || "",
     apiKey: envReferenceName(provider.settings?.apiKey || ""),
@@ -107,10 +112,12 @@ export function modelToDraft(id: string, model: ProviderModel): ModelDraft {
     id,
     name: model.name || "",
     modelID: model.modelID || "",
+    serviceTier: model.serviceTier,
     context: model.limit?.context ? String(model.limit.context) : "",
     output: model.limit?.output ? String(model.limit.output) : "",
     format: model.reasoning?.format || "",
     efforts: model.reasoning?.efforts ? [...model.reasoning.efforts] : [],
+    explicitEmptyEfforts: model.reasoning?.efforts?.length === 0,
   };
 }
 
@@ -127,14 +134,13 @@ export function modelFromDraft(draft: ModelDraft): ProviderModel {
 
   // No format and no levels leave no reasoning object: an echo-only object in the file keeps its
   // echo, because the backend merges what this DTO carries into the entry it read.
-  const reasoning =
-    draft.format || draft.efforts.length
-      ? { format: draft.format || undefined, efforts: draft.efforts.length ? draft.efforts : undefined }
-      : undefined;
+  const efforts = draft.efforts.length || draft.explicitEmptyEfforts ? draft.efforts : undefined;
+  const reasoning = draft.format || efforts ? { format: draft.format || undefined, efforts } : undefined;
 
   return {
     name: draft.name.trim() || undefined,
     modelID: draft.modelID.trim() || undefined,
+    serviceTier: draft.serviceTier || undefined,
     limit,
     reasoning,
   };

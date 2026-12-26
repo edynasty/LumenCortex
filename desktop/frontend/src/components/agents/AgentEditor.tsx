@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { AgentDelegation, AgentEffort, AgentEntry, AgentModelItem, AgentPolicy, AgentUse } from "../../types";
+import type { AgentDelegation, AgentEffort, AgentEntry, AgentPolicy, AgentUse } from "../../types";
 import { AGENT_LIMITS, agentName, utf8Bytes } from "../../app/agent-catalog";
 import { effortChoicesFor, type EffortChoice } from "../../app/model-selection";
 import { Button } from "../primitives/Button";
@@ -11,6 +11,9 @@ import type { PickerOption } from "../composer/ComposerPickers";
 import { AgentModelList, type AgentModelOption } from "./AgentModelList";
 import { effortMenuOptions } from "./agent-effort";
 import { EffectivePromptPanel } from "./EffectivePromptPanel";
+import { ServiceTierField } from "../provider/ServiceTierField";
+import { standardRoles } from "../provider/catalog-draft";
+import { DesktopSelect } from "../primitives/Select";
 import "./agents.css";
 
 /** What the effective-prompt tab needs beyond the draft: the workspace, its trust and a session. */
@@ -23,6 +26,8 @@ export type AgentPromptContext = {
 };
 
 export type AgentEditorProps = {
+  overridesOnly?: boolean;
+  roles?: string[];
   labels: AppCopy;
   draft: AgentEntry;
   prompt: AgentPromptContext;
@@ -53,12 +58,12 @@ export type AgentEditorProps = {
  */
 export function AgentEditor({
   labels, draft, prompt, creating, dirty, saving, error, deleteConfirm, models, recentModelRefs, effortOptions,
-  onOpenProviders, onChange, onDuplicate, onReset, onDeleteRequest, onDeleteConfirm, onDeleteCancel, bar,
+  onOpenProviders, onChange, onDuplicate, onReset, onDeleteRequest, onDeleteConfirm, onDeleteCancel, bar, overridesOnly, roles,
 }: AgentEditorProps) {
   // The editor's two views: the settings form, and the prompt Core would send for this agent.
   const [tab, setTab] = useState<"settings" | "prompt">("settings");
   const builtin = Boolean(draft.builtin);
-  const locked = builtin || !draft.editable;
+  const locked = builtin || overridesOnly || !draft.editable;
   // Instructions, effort and the model list stay editable on a built-in; only a workspace definition is read-only.
   const readOnly = !draft.editable;
   const counter = utf8Bytes(draft.instructions);
@@ -90,17 +95,7 @@ export function AgentEditor({
   // Core clears the delegation of every non-conversation agent: it never delegates further.
   const delegationFixed = draft.use !== "conversation";
 
-  function setModels(next: AgentModelItem[]) {
-    onChange({ ...draft, models: next.length ? next : null });
-  }
-
-  function move(index: number, delta: number) {
-    const next = [...candidates];
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target], next[index]];
-    setModels(next);
-  }
+  const roleChoices = [...new Set([...standardRoles, ...(roles ?? []).slice().sort(), ...(draft.role ? [draft.role.slice(1)] : [])])];
 
   return (
     <section className="agents-editor" aria-label={title}>
@@ -109,10 +104,10 @@ export function AgentEditor({
           <strong>{title}</strong>
         </div>
         <div className="agents-editor-actions">
-          <Button size="sm" variant="ghost" disabled={saving || creating || !draft.editable} onClick={onDuplicate}>
+          {!overridesOnly && <Button size="sm" variant="ghost" disabled={saving || creating || !draft.editable} onClick={onDuplicate}>
             <Icon name="copy" size={13} />{labels.agentsDuplicate}
-          </Button>
-          {builtin ? (
+          </Button>}
+          {builtin || overridesOnly ? (
             <Button size="sm" variant="ghost" disabled={saving || !draft.editable} title={labels.agentsResetHint} onClick={onReset}>
               <Icon name="refresh" size={13} />{labels.agentsReset}
             </Button>
@@ -267,14 +262,33 @@ export function AgentEditor({
             <textarea
               className="input agents-instructions"
               value={draft.instructions}
-              disabled={readOnly}
+              disabled={readOnly || overridesOnly}
               placeholder={labels.agentsInstructionsPlaceholder}
               onChange={(event) => onChange({ ...draft, instructions: event.target.value })}
             />
             <small className="agents-note">{labels.agentsInstructionsNote}</small>
           </label>
 
-          <AgentModelList
+          <div className="form-grid">
+            <ServiceTierField labels={labels} value={draft.serviceTier} disabled={readOnly}
+              onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
+            <div className="field">
+              <span className="field-label">{labels.modelRole}</span>
+              <DesktopSelect
+                ariaLabel={labels.modelRole}
+                placeholder={labels.roleCandidates}
+                disabled={readOnly}
+                value={draft.role ?? ""}
+                options={[
+                  { value: "", label: labels.roleCandidates },
+                  ...roleChoices.map((name) => ({ value: `@${name}`, label: `@${name}` })),
+                ]}
+                onChange={(role) => onChange({ ...draft, role: role || undefined, models: role ? null : draft.models })}
+              />
+            </div>
+          </div>
+
+          {!draft.role && <AgentModelList
             labels={labels}
             models={models}
             recentModelRefs={recentModelRefs}
@@ -283,7 +297,7 @@ export function AgentEditor({
             readOnly={readOnly}
             onChange={(next) => onChange({ ...draft, models: next.length ? next : null })}
             onOpenProviders={onOpenProviders}
-          />
+          />}
 
           {error && <p className="agents-error" role="alert"><Icon name="failed" size={13} /><span>{error}</span></p>}
         </>

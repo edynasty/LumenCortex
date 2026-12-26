@@ -26,7 +26,7 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 ```json
 {
-  "model": "native/coder",
+  "roles": {"default": "native/coder"},
   "providers": {
     "native": {
       "package": "openai-responses",
@@ -43,22 +43,32 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 SSE 正文与思考增量分离。`input_tokens` 已含 `input_tokens_details.cached_tokens`，`output_tokens` 已含 `output_tokens_details.reasoning_tokens`，分项不重复相加。`max_output_tokens` 截断时不得执行未完成的工具批次。推理项仅在同模型同轮工具续接时从内存回传；摘要和加密字段均不写入 SQLite、日志或恢复数据。
 
-### 路由与工具开关
+### YAML、角色链与加速档
 
-全局或受信任工作区可以设置 `features`、`sources` 和 `activeSource`。未信任工作区的这些设置会被忽略并告警。即使工作区已受信任，适配器命令（`dap`、`lsp`）也只能全局设置。假设 `providers` 中已有以下 `team` 模型：
+在全局配置目录或工作区根目录使用 `lumencortex.yaml`、`.yml` 或旧 `.json`；同目录不要混用 YAML 和 JSON。MCP 文件同理。保存会核对原始字节摘要，保留 YAML 注释和块样式，以 0600 原子替换。旧 JSON 的主模型、备选与选中路由在内存中兼容，不要求改写原文件。
 
-```json
-{
-  "features": {"lsp": true, "dap": "on-demand", "notebooks": false},
-  "activeSource": "daily",
-  "sources": {
-    "daily": {"name": "Daily", "model": "team/fast", "failover": ["team/large"], "effort": "auto"},
-    "deep": {"model": "team/large", "agentModels": {"explore": [{"model": "team/fast"}]}}
-  }
-}
+```yaml
+providers:
+  native:
+    package: openai-responses
+    settings:
+      baseURL: https://api.openai.com/v1
+      apiKey: "{env:OPENAI_API_KEY}"
+      serviceTier: default
+    models:
+      coder: {modelID: gpt-5}
+      quick: {modelID: gpt-5-mini}
+roles:
+  default: [native/coder:high, native/quick:low]
+  smol: native/quick:low
+  slow: native/coder:high
+agents:
+  reviewer: {model: "@slow", serviceTier: priority}
 ```
 
-每次选择均从合并后的基础配置覆盖，不叠加上一份 Profile。省略的字段继承基础配置，`failover: []` 明确清空候选链。`agentModels` 以已有 Agent ID 为键，使用有序 `{model, effort?}` 列表；包括未启用的源在内，模型引用都要存在于目录。`config.LoadSource(cwd, id)` 和 `AgentOptions.Source` 可切换路由，不改配置文件。角色自己的候选列表优先，子代理继承所选源。
+角色值是 `provider/model[:effort]` 或按序候选数组，引用目录键而非上游 ID。缺少 default 时按引用名排序选首个支持工具的模型，其他缺省角色继承 default。YAML 的 `@角色` 须加引号。可用性故障或窗口不足时按候选顺序切换；成功应答的备选在本轮工具链内优先，不改会话主选。ACP 或 UI 手选具体模型后只重试该模型。已知家族补齐缺省窗口、输出、模态与推理档位；显式配置优先。未知模型缺省为 128000 上下文、16384 输出。
+
+服务档按 ACP `service_tier` / `/fast`、Agent、模型、Provider 依次取首个非空值；`none` 不发字段。OpenAI 支持 auto、default、flex、scale、priority、ultrafast；Anthropic 仅将 priority 映射为 `speed: fast` 和 Fast beta 请求头。跨协议备选忽略不支持的覆盖档。硬费用预算禁用非标准计价档。上游明确以 400 拒绝时按请求准入和计量规则剥离后重发，该会话记住该模型的降级状态。
 
 ## 图片输入
 

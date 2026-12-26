@@ -3,7 +3,6 @@ package acp
 import (
 	"cmp"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -25,17 +24,19 @@ type catalogModel struct {
 	efforts   []config.Effort
 	preferred config.Effort
 	image     bool
+	pkg       string
+	tier      string
 }
 
 type selection struct {
-	mode          string
-	source        string
-	baseAvailable bool
-	sources       []map[string]any
-	model         config.ModelRef
-	effort        config.Effort
-	override      config.Effort  // empty preserves Core's per-candidate default and failover rules
-	catalog       []catalogModel // immutable, ordered by ref
+	mode         string
+	model        config.ModelRef
+	manual       bool // only an explicit model selection disables role failover
+	effort       config.Effort
+	override     config.Effort // empty preserves Core's per-candidate default and failover rules
+	tier         string
+	tierOverride string         // empty inherits each candidate's configured service tier
+	catalog      []catalogModel // immutable, ordered by ref
 }
 
 // The configured effort list may exceed what the chosen wire format encodes.
@@ -60,16 +61,6 @@ func pickerCatalog(cfg *config.Config) config.Effective {
 
 func newSelection(eff config.Effective, mode string, pinned config.ModelRef, agentID string) (selection, error) {
 	var c selection
-	c.source = eff.ActiveSource
-	c.baseAvailable = c.source == ""
-	for _, id := range slices.Sorted(maps.Keys(eff.Sources)) {
-		source := eff.Sources[id]
-		o := map[string]any{"value": id, "name": cmp.Or(source.Name, id)}
-		if source.Description != "" {
-			o["description"] = source.Description
-		}
-		c.sources = append(c.sources, o)
-	}
 	profile, _ := eff.Agent(cmp.Or(agentID, config.AgentDefault))
 	var first config.ModelRef
 	if len(profile.Models) > 0 {
@@ -85,6 +76,11 @@ func newSelection(eff config.Effective, mode string, pinned config.ModelRef, age
 		}
 		entry := catalogModel{ref: m.Ref, name: cmp.Or(m.ModelName, string(m.Ref)), context: m.Context}
 		entry.image = slices.Contains(m.InputModalities, "image")
+		entry.pkg = m.Package
+		entry.tier = cmp.Or(profile.ServiceTier, m.ServiceTier, "none")
+		if config.ValidateServiceTier(m.Package, entry.tier) != nil {
+			entry.tier = "none" // A cross-protocol candidate cannot inherit every agent tier.
+		}
 		entry.preferred = cmp.Or(profile.Effort, eff.EffortDefault)
 		for _, candidate := range profile.Models {
 			if candidate.Model == m.Ref && candidate.Effort != "" {
@@ -137,6 +133,9 @@ func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agent
 	if slices.Contains(primary.InputModalities, "image") {
 		return true
 	}
+	if c.manual {
+		return false
+	}
 	eligible := func(ref config.ModelRef) bool {
 		m, err := cfg.Resolve(ref)
 		if err != nil || !m.ToolCalling || !slices.Contains(m.InputModalities, "image") {
@@ -157,6 +156,10 @@ func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agent
 
 func (c *selection) selectModel(m *catalogModel) {
 	c.model = m.ref
+	if config.ValidateServiceTier(m.pkg, c.tierOverride) != nil {
+		c.tierOverride = ""
+	}
+	c.tier = cmp.Or(c.tierOverride, m.tier)
 	if c.override.IsLevel() && !slices.Contains(m.efforts, c.override) {
 		c.override = "" // fall back to this route's default, not an explicit auto request
 	}
@@ -182,6 +185,13 @@ func (c *selection) set(key, value string) error {
 			return errors.New("model is unavailable or does not support tool calling")
 		}
 		c.selectModel(m)
+		c.manual = true
+	case "service_tier":
+		m := c.lookup(c.model)
+		if m == nil || value == "" || config.ValidateServiceTier(m.pkg, value) != nil {
+			return errors.New("unsupported service tier for the current model")
+		}
+		c.tier, c.tierOverride = value, value
 	case "thought_level":
 		level := config.Effort(value)
 		m := c.lookup(c.model)
@@ -216,16 +226,6 @@ func (c selection) describe() map[string]any {
 		modeOptions = append(modeOptions, map[string]any{"value": mode.id, "name": mode.name})
 	}
 	options := []map[string]any{selectOption("mode", "Mode", c.mode, modeOptions)}
-	if len(c.sources) >= 2 || c.baseAvailable && len(c.sources) == 1 {
-		choices, current := c.sources, c.source
-		if c.baseAvailable {
-			current = cmp.Or(current, baseSource)
-			choices = append([]map[string]any{{"value": baseSource, "name": "Configured defaults"}}, choices...)
-		}
-		o := selectOption("source", "Source Profile", current, choices)
-		delete(o, "category") // ACP reserves categories for standard pickers.
-		options = append(options, o)
-	}
 	result := map[string]any{
 		"modes":         map[string]any{"currentModeId": c.mode, "availableModes": modes},
 		"configOptions": options,
@@ -259,10 +259,25 @@ func (c selection) describe() map[string]any {
 	for _, e := range current.efforts {
 		effortOptions = append(effortOptions, map[string]any{"value": string(e), "name": effortLabel(e)})
 	}
+	tiers := config.ServiceTiers(current.pkg)
+	tierOptions := make([]map[string]any, 0, len(tiers))
+	for _, tier := range tiers {
+		name := tier
+		switch tier {
+		case "priority":
+			name = "Fast (priority)"
+		case "none":
+			name = "Standard (none)"
+		}
+		tierOptions = append(tierOptions, map[string]any{"value": tier, "name": name})
+	}
+	tierOption := selectOption("service_tier", "Service Tier", c.tier, tierOptions)
+	delete(tierOption, "category") // ACP reserves categories for standard pickers.
 	result["models"] = map[string]any{"currentModelId": string(c.model), "availableModels": models}
 	result["configOptions"] = append(options,
 		selectOption("model", "Model", string(c.model), modelOptions),
 		selectOption("thought_level", "Reasoning Effort", string(c.effort), effortOptions),
+		tierOption,
 	)
 	return result
 }

@@ -216,7 +216,7 @@ func (c *acpClient) bind(method, cwd string) (acpResult, []acpUpdate) {
 	if method == "session/new" {
 		c.sid = r.SessionID
 	}
-	if c.sid == "" || r.Models.CurrentModelID == "" || r.Modes.CurrentModeID == "" || len(r.ConfigOptions) != 3 {
+	if c.sid == "" || r.Models.CurrentModelID == "" || r.Modes.CurrentModeID == "" || len(r.ConfigOptions) != 4 {
 		c.t.Fatalf("%s: incomplete session: %+v", method, r)
 	}
 	if method != "session/load" && len(updates) != 0 {
@@ -232,7 +232,7 @@ func (c *acpClient) bind(method, cwd string) (acpResult, []acpUpdate) {
 		}
 		names = append(names, command.Name)
 	}
-	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || !slices.Equal(names, []string{"source", "debug", "review", "compact"}) {
+	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || !slices.Equal(names, []string{"fast", "debug", "review", "compact"}) {
 		c.t.Fatalf("%s: expected immediate command list after result, got %+v", method, f)
 	}
 	return r, updates
@@ -305,9 +305,13 @@ func TestACPVersion(t *testing.T) {
 
 func checkACPOptions(t *testing.T, r acpResult, mode, model, effort string, levels []string) {
 	t.Helper()
-	current := map[string]string{"mode": mode, "model": model, "thought_level": effort}
+	current := map[string]string{"mode": mode, "model": model, "thought_level": effort, "service_tier": "none"}
 	for _, opt := range r.ConfigOptions {
-		if opt.Category != opt.ID || opt.Type != "select" || opt.CurrentValue == "" || opt.CurrentValue != current[opt.ID] {
+		category := opt.ID
+		if opt.ID == "service_tier" {
+			category = "" // ACP reserves categories for its standard pickers.
+		}
+		if opt.Category != category || opt.Type != "select" || opt.CurrentValue == "" || opt.CurrentValue != current[opt.ID] {
 			t.Fatalf("unexpected option: %+v; want %v", opt, current)
 		}
 		delete(current, opt.ID)

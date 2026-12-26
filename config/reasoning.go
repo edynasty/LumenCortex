@@ -50,18 +50,51 @@ func ReasoningFormats(pkg string) []string {
 	return slices.Clone(reasoningFormats[normalized])
 }
 
-// defaultReasoningFormat is the resolved reasoning.format of a model that declares none: the
-// package default. Responses encodes requested efforts as an object; selecting the encoding
-// does not by itself request an effort. Anthropic's empty format selects budget encoding.
-func defaultReasoningFormat(pkg string) string {
+// An inferred effort ladder needs a usable wire format. Never change an
+// explicit encoding, or infer an encoding foreign to the selected package.
+func defaultReasoningFormat(pkg string, family *modelFamily, r *Reasoning) string {
+	if r != nil && r.Format != "" {
+		return r.Format
+	}
 	switch pkg {
 	case PackageAnthropicMessages:
+		if family != nil && strings.HasPrefix(family.prefix, "claude-") {
+			// An existing declaration that allows disabling thinking uses budget encoding.
+			if r == nil || (!slices.Contains(r.Efforts, EffortNone) && !slices.Contains(r.Efforts, EffortMinimal)) {
+				return ReasoningAdaptive
+			}
+		}
 		return ""
 	case PackageOpenAIResponses:
 		return ReasoningObject
 	default:
-		return ReasoningNone
+		if family == nil {
+			return ReasoningNone
+		}
+		if strings.HasPrefix(family.prefix, "deepseek-") {
+			return ReasoningDeepSeek
+		}
+		return ReasoningEffortField
 	}
+}
+
+func (family *modelFamily) defaultEfforts(format string) []Effort {
+	if format == ReasoningNone {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(family.efforts), func(e Effort) bool {
+		switch format {
+		case ReasoningAdaptive:
+			return !slices.Contains(adaptiveEfforts, e)
+		case ReasoningDeepSeek:
+			return !slices.Contains(deepSeekEfforts, e)
+		case ReasoningEffortField:
+			return e == EffortNone
+		case "": // Anthropic budget encoding.
+			return e != EffortNone && !slices.Contains(standardEfforts, e)
+		}
+		return false
+	})
 }
 
 // adaptiveEfforts are the levels adaptive thinking's output_config.effort accepts: it has no "off"

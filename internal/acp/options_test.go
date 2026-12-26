@@ -43,7 +43,7 @@ func TestSelectionMirrorsPickerStateWithoutCredentials(t *testing.T) {
 	models := d["models"].(map[string]any)
 	available := models["availableModels"].([]map[string]any)
 	options := d["configOptions"].([]map[string]any)
-	if models["currentModelId"] != "p/z" || len(available) != 3 || len(options) != 3 {
+	if models["currentModelId"] != "p/z" || len(available) != 3 || len(options) != 4 {
 		t.Fatalf("unexpected pickers: %s", raw)
 	}
 	for i, want := range []struct{ id, value string }{{"mode", "workspace"}, {"model", "p/z"}, {"thought_level", "high"}} {
@@ -51,6 +51,9 @@ func TestSelectionMirrorsPickerStateWithoutCredentials(t *testing.T) {
 		if o["type"] != "select" || o["id"] != want.id || o["category"] != want.id || o["currentValue"] != want.value {
 			t.Errorf("unexpected option: %v", o)
 		}
+	}
+	if o := options[3]; o["type"] != "select" || o["id"] != "service_tier" || o["category"] != nil || o["currentValue"] != "none" {
+		t.Fatalf("expected generic service tier option: %v", o)
 	}
 	modelOptions := options[1]["options"].([]map[string]any)
 	for i, ref := range []string{"p/z", "p/a", "p/b"} {
@@ -101,6 +104,38 @@ func TestSelectionChangesRetainOnlySupportedEffort(t *testing.T) {
 	}
 }
 
+func TestSelectionTierFollowsProtocolAndExplicitModelOnly(t *testing.T) {
+	eff := pickerFixture()
+	eff.Catalog[2].ServiceTier = "scale"
+	eff.Catalog = append(eff.Catalog, config.ModelInfo{Ref: "other/msg", Package: config.PackageAnthropicMessages, ToolCalling: true, ServiceTier: "priority"})
+	c, err := newSelection(eff, "full", "p/z", "")
+	if err != nil || c.tier != "scale" || c.tierOverride != "" || c.manual {
+		t.Fatalf("initial model tier or automatic route: %+v, %v", c, err)
+	}
+	if err := c.set("service_tier", "flex"); err != nil || c.manual || c.tierOverride != "flex" {
+		t.Fatalf("changing tier pinned the model or lost the override: %+v, %v", c, err)
+	}
+	if err := c.set("model", "other/msg"); err != nil || !c.manual || c.tierOverride != "" || c.tier != "priority" {
+		t.Fatalf("protocol change did not restore configured tier: %+v, %v", c, err)
+	}
+	option := c.describe()["configOptions"].([]map[string]any)[3]
+	values := option["options"].([]map[string]any)
+	if option["currentValue"] != "priority" || len(values) != 2 || values[0]["value"] != "none" || values[1]["value"] != "priority" {
+		t.Fatalf("wrong Anthropic options: %v", option)
+	}
+	for _, invalid := range []string{"", "flex", "default", "secret"} {
+		if err := c.set("service_tier", invalid); err == nil || strings.Contains(err.Error(), "secret") || c.tier != "priority" || c.tierOverride != "" {
+			t.Fatalf("accepted or leaked invalid tier: %+v, %v", c, err)
+		}
+	}
+	if err := c.set("service_tier", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.set("model", "p/z"); err != nil || c.tier != "none" || c.tierOverride != "none" {
+		t.Fatalf("explicit off lost across compatible model switch: %+v, %v", c, err)
+	}
+}
+
 func TestSelectionProbeAndStalePin(t *testing.T) {
 	if _, err := newSelection(config.Effective{}, "bad-mode", "", ""); err == nil {
 		t.Fatal("accepted invalid default permission mode")
@@ -109,8 +144,8 @@ func TestSelectionProbeAndStalePin(t *testing.T) {
 	if err != nil || c.model != "" || c.describe()["models"] != nil || len(c.describe()["configOptions"].([]map[string]any)) != 1 {
 		t.Fatalf("probe without models: %v, %v", c.describe(), err)
 	}
-	if c.set("thought_level", "auto") == nil {
-		t.Fatal("accepted effort without a model")
+	if c.set("thought_level", "auto") == nil || c.set("service_tier", "none") == nil {
+		t.Fatal("accepted effort or tier without a model")
 	}
 	eff := pickerFixture()
 	c, err = newSelection(eff, "full", "removed/model", "")

@@ -296,7 +296,7 @@ func writeConfigFile(t *testing.T, path string, configs ...Config) {
 	for _, cfg := range configs {
 		servers[cfg.ID] = cfg
 	}
-	if err := saveConfigFile(path, servers); err != nil {
+	if _, err := SaveConfigCAS(path, servers, ""); err != nil {
 		t.Fatal(err)
 	}
 }

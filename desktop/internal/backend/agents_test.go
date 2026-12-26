@@ -136,6 +136,50 @@ func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 	}
 }
 
+func TestYAMLAgentOverrideKeepsRoleSymbolic(t *testing.T) {
+	path := filepath.Join(filepath.Dir(useConfigDir(t)), "lumencortex.yaml")
+	writeFile(t, path, `# agent overrides
+providers:
+  p:
+    settings: {baseURL: 'http://127.0.0.1:1/v1'}
+    models: {a: {}, b: {}}
+roles:
+  default: p/a
+  audit: [p/b:high, p/a:low]
+agents:
+  ask: {model: '@audit', serviceTier: priority, enabled: true}
+`)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	catalog, err := r.Agents()
+	if err != nil || catalog.GlobalPath != path || !slices.Contains(catalog.Roles, "audit") {
+		t.Fatalf("agent catalog: %+v, %v", catalog, err)
+	}
+	ask := findAgent(t, catalog, "ask")
+	if ask.Role != "@audit" || ask.FirstModel != "p/b" || ask.Models != nil || ask.ServiceTier != "priority" {
+		t.Fatalf("role flattened or tier missing: %+v", ask)
+	}
+	ask.ServiceTier = "none"
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := readFile(t, path)
+	if !strings.Contains(raw, "@audit") || !strings.Contains(raw, "# agent overrides") || !strings.Contains(raw, "enabled: true") || !strings.Contains(raw, "serviceTier: none") || strings.Contains(raw, "instructions:") {
+		t.Fatalf("override did not survive editing:\n%s", raw)
+	}
+	ask.Role = ""
+	ask.Models = []AgentModelItem{{Model: "p/a", Effort: "high"}, {Model: "p/b"}}
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := findAgent(t, catalog, "ask")
+	if entry.Role != "" || entry.FirstModel != "p/a" || !slices.Equal(entry.Models, ask.Models) || !strings.Contains(readFile(t, path), "p/a:high") {
+		t.Fatalf("concrete route lost: %+v", entry)
+	}
+}
+
 func TestSaveAgentRefusesBuiltinFixedFields(t *testing.T) {
 	useCatalogDir(t)
 	r := newTestRuntime(t)

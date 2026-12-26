@@ -127,7 +127,8 @@ func migrateSubagentModel(path string, saveMigration func(string, File, string, 
 		if entry == nil {
 			entry = map[string]any{}
 		}
-		if _, set := entry["models"]; !set {
+		_, hasModel := entry["model"]
+		if _, set := entry["models"]; !set && !hasModel {
 			entry["models"] = []any{map[string]any{"model": ref}}
 		}
 		agents[id] = entry
@@ -148,7 +149,7 @@ func migrateSubagentModel(path string, saveMigration func(string, File, string, 
 }
 
 // Agent is one entry of a file's agents object. Absent fields mean "not set": a built-in keeps its
-// fixed value, a custom agent its default. Built-ins accept only Instructions, Effort and Models.
+// fixed value, a custom agent its default. A built-in's authority cannot be overridden.
 type Agent struct {
 	Name        string   `json:"name,omitempty"`
 	Description string   `json:"description,omitempty"`
@@ -161,9 +162,11 @@ type Agent struct {
 	Delegation   string `json:"delegation,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	// Effort is the default effort of every candidate without its own, "auto" included.
-	Effort Effort `json:"effort,omitempty"`
-	// Models are the agent's ordered candidates. Absent: the agent inherits a list (the default
-	// list for conversations, the parent's effective list for children).
+	Effort      Effort `json:"effort,omitempty"`
+	ServiceTier string `json:"serviceTier,omitempty"`
+	Enabled     *bool  `json:"enabled,omitempty"`
+	// Model selects @role or an ordered chain. Models is the legacy JSON spelling.
+	Model  RoleChain    `json:"model,omitempty"`
 	Models []AgentModel `json:"models,omitempty"`
 }
 
@@ -200,6 +203,8 @@ type AgentInfo struct {
 	Delegation   string
 	Instructions string
 	Effort       Effort
+	ServiceTier  string
+	role         string // explicit role, resolved after source selection
 	// Models is the agent's own list, nil when it inherits one.
 	Models  []AgentModel
 	Builtin bool
@@ -251,7 +256,7 @@ func validateAgents(agents map[string]Agent) error {
 			for field, set := range map[string]bool{"name": a.Name != "", "description": a.Description != "",
 				"use": a.Use != "", "policy": a.Policy != "", "delegation": a.Delegation != ""} {
 				if set {
-					return invalid("%s: the built-in agent %q accepts only instructions, effort and models", at(field), id)
+					return invalid("%s: this field is fixed for built-in agent %q", at(field), id)
 				}
 			}
 		} else {
@@ -313,12 +318,8 @@ func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what 
 		exists = exists || IsBuiltinAgent(id)
 		if !c.eff.Trusted {
 			onlyModels := wa.Name == "" && wa.Description == "" && wa.Use == "" && wa.Policy == "" &&
-				wa.Delegation == "" && wa.Instructions == ""
-			refs := make([]ModelRef, len(wa.Models))
-			for i, m := range wa.Models {
-				refs[i] = m.Model
-			}
-			if !exists || !onlyModels || !allModels(providers, refs) {
+				wa.Delegation == "" && wa.Instructions == "" && wa.ServiceTier == "" && wa.Enabled == nil
+			if !exists || !onlyModels || !wa.knownModels(providers) {
 				drop("agents."+id, "agent "+id)
 				continue
 			}
@@ -331,8 +332,14 @@ func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what 
 			if wa.Effort != "" {
 				base.Effort = wa.Effort
 			}
-			if wa.Models != nil {
-				base.Models = wa.Models
+			if wa.ServiceTier != "" {
+				base.ServiceTier = wa.ServiceTier
+			}
+			if wa.Enabled != nil {
+				base.Enabled = wa.Enabled
+			}
+			if wa.Model != nil || wa.Models != nil {
+				base.Model, base.Models = wa.Model, wa.Models
 			}
 			wa = base
 		}
@@ -389,7 +396,20 @@ func agentCatalog(defs map[string]Agent, sources map[string]string, providers ma
 			return nil, invalid("agents %q and %q have the same name %q", other, a.ID, a.Name)
 		}
 		names[key] = a.ID
-		if err := validateAgentModels("agents."+a.ID+".models", a.Models, providers); err != nil {
+		def := defs[a.ID]
+		a.ServiceTier = def.ServiceTier
+		a.role = def.Model.role()
+		path := "agents." + a.ID
+		if def.Model != nil && a.role == "" {
+			models, err := resolveChain(path+".model", def.Model, providers)
+			if err != nil {
+				return nil, err
+			}
+			a.Models = models
+		} else if err := validateAgentModels(path+".models", a.Models, providers); err != nil {
+			return nil, err
+		}
+		if err := validateAgentTier(path, a.ServiceTier, a.Models, providers); err != nil {
 			return nil, err
 		}
 		a.Digest = agentDigest(*a)
@@ -418,7 +438,9 @@ func agentDigest(a AgentInfo) string {
 		Use                                                     AgentUse
 		Effort                                                  Effort
 		Models                                                  []AgentModel
-	}{a.ID, a.Name, a.Description, a.Policy, a.Delegation, a.Instructions, a.Use, a.Effort, a.Models})
+		ServiceTier                                             string `json:",omitempty"`
+		Role                                                    string `json:",omitempty"`
+	}{a.ID, a.Name, a.Description, a.Policy, a.Delegation, a.Instructions, a.Use, a.Effort, a.Models, a.ServiceTier, a.role})
 	if err != nil {
 		panic(err) // plain strings and slices always encode
 	}
@@ -427,6 +449,11 @@ func agentDigest(a AgentInfo) string {
 }
 
 func cloneAgent(a Agent) Agent {
+	if a.Enabled != nil {
+		enabled := *a.Enabled
+		a.Enabled = &enabled
+	}
+	a.Model = slices.Clone(a.Model)
 	a.Models = slices.Clone(a.Models)
 	return a
 }

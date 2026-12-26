@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/cognition"
@@ -26,8 +25,7 @@ func governorCurator(workspace string) (*cognition.LLMGovernorCurator, error) {
 	}
 	eff := cfg.Effective()
 	if eff.Model == "" {
-		return nil, fmt.Errorf(`--curator needs a configured model: set "model" (provider/model) in %s`,
-			filepath.Join(eff.GlobalDir, config.FileName))
+		return nil, fmt.Errorf("--curator needs a configured model: set roles.default (provider/model) in %s", eff.GlobalPath)
 	}
 	model, err := cfg.Resolve(eff.Model)
 	if err != nil {

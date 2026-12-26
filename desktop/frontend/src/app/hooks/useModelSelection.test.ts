@@ -70,6 +70,16 @@ describe("useModelSelection", () => {
     expect(result.current.agentModelRef()).toBeUndefined();
   });
 
+  it("does not turn a remembered model into a manual override of an agent role", () => {
+    const { result } = renderHook(() => useModelSelection({
+      config: { model: "test/d" }, session: undefined, sessionId: "", agentFirst: "test/plan", preferred: "test/other",
+    }));
+    expect(result.current.modelRef).toBe("test/plan");
+    expect(result.current.agentModelRef()).toBeUndefined();
+    act(() => result.current.selectModel("test/other"));
+    expect(result.current.agentModelRef()).toBe("test/other");
+  });
+
   it("follows a switched agent's list over the session pin", () => {
     const { result } = renderHook(() => useModelSelection({
       config: { model: "test/d" }, session: { modelRef: "test/a" }, sessionId: "s1", agentFirst: "test/x", agentSwitched: true,
@@ -77,5 +87,7 @@ describe("useModelSelection", () => {
     expect(result.current.modelRef).toBe("test/x");
     // The session's pin is not the model the next turn will run, so nothing is sent for it.
     expect(result.current.agentModelRef()).toBeUndefined();
+    act(() => result.current.selectModel("test/a"));
+    expect(result.current.agentModelRef()).toBe("test/a");
   });
 });

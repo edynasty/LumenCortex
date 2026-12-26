@@ -360,6 +360,14 @@ func TestDecisionReplay(t *testing.T) {
 		t.Fatalf("next=%d", next)
 	}
 	defaultContext := DefaultContextDecision("p/a", config.DefaultContext)
+	legacy := newDecision(DecisionWindow, RuleWindowDefaultContext, defaultContextInputs{Ref: "p/a"}, defaultContextOutput{Context: 32768})
+	if err := ReplayDecision(legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Output = defaultContext.Output
+	if ReplayDecision(legacy) == nil {
+		t.Fatal("new budget replayed under the old rule")
+	}
 	for _, d := range []Decision{model, candidates, effort, failover, defaultContext} {
 		if err := ReplayDecision(d); err != nil {
 			t.Errorf("%s: %v", d.Rule, err)

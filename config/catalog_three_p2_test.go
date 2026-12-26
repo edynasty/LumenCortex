@@ -227,7 +227,7 @@ func TestThreeP2SettledMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		obs, err := observeMembership(image, true, j.key, false)
+		obs, err := observeMembership(doc, image, true, j.key, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +264,7 @@ func TestThreeP2SettledMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		obs, err := observeMembership(image, true, j.key, false)
+		obs, err := observeMembership(doc, image, true, j.key, false)
 		if err != nil {
 			t.Fatal(err)
 		}

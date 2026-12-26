@@ -44,14 +44,18 @@ type AgentModelItem struct {
 // AgentEntry is one catalog agent as the page reads and edits it. Models nil means the agent
 // inherits a list (the default list for conversations, the parent's list for children).
 type AgentEntry struct {
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Description     string           `json:"description,omitempty"`
-	Use             string           `json:"use"`
-	Policy          string           `json:"policy"`
-	Delegation      string           `json:"delegation"`
-	Instructions    string           `json:"instructions"`
-	Effort          string           `json:"effort,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	Use          string `json:"use"`
+	Policy       string `json:"policy"`
+	Delegation   string `json:"delegation"`
+	Instructions string `json:"instructions"`
+	Effort       string `json:"effort,omitempty"`
+	Role         string `json:"role,omitempty"`
+	ServiceTier  string `json:"serviceTier,omitempty"`
+	// FirstModel is resolved by Core. Models is the editable list, never a flattened @role.
+	FirstModel      string           `json:"firstModel,omitempty"`
 	Models          []AgentModelItem `json:"models"`
 	Builtin         bool             `json:"builtin"`
 	Source          string           `json:"source"`
@@ -94,6 +98,7 @@ type AgentCatalog struct {
 	Limits       AgentLimits  `json:"limits"`
 	GlobalPath   string       `json:"globalPath"`
 	GlobalDigest string       `json:"globalDigest"`
+	Roles        []string     `json:"roles,omitempty"`
 }
 
 // Agents returns the daemon's merged catalog (config.get).
@@ -102,7 +107,39 @@ func (r *Runtime) Agents() (AgentCatalog, error) {
 	if err != nil {
 		return AgentCatalog{}, err
 	}
-	return agentCatalogFromEffective(eff, daemonGlobalPath(), view.GlobalDigest), nil
+	var file config.File
+	if err := json.Unmarshal(view.GlobalDocument, &file); err != nil {
+		return AgentCatalog{}, err
+	}
+	catalog := agentCatalogFromEffective(eff, daemonGlobalPath(eff), view.GlobalDigest)
+	for name := range file.Roles {
+		catalog.Roles = append(catalog.Roles, name)
+	}
+	for i := range catalog.Agents {
+		entry := &catalog.Agents[i]
+		if !entry.Editable {
+			continue
+		}
+		// The effective catalog expands roles to candidates. Editing an unrelated field must
+		// not pin those candidates (or a Markdown agent's defaults) into the global file.
+		override := file.Agents[entry.ID]
+		if len(override.Model) == 1 && strings.HasPrefix(override.Model[0], "@") && !strings.Contains(override.Model[0], "/") {
+			entry.Role = override.Model[0]
+			entry.Models = nil
+		}
+		if len(override.Model) == 0 && len(override.Models) == 0 {
+			entry.Models = nil
+		}
+		if yamlPath(catalog.GlobalPath) {
+			entry.Effort = string(override.Effort)
+			entry.ServiceTier = override.ServiceTier
+		}
+	}
+	return catalog, nil
+}
+
+func yamlPath(path string) bool {
+	return strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
 }
 
 // AgentPresets lists the compiled-in specialists (ADR-0009 A4) for the Agents page. They are not
@@ -150,10 +187,11 @@ func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest st
 		entry := AgentEntry{
 			ID: info.ID, Name: info.Name, Description: info.Description, Use: string(info.Use),
 			Policy: info.Policy, Delegation: info.Delegation, Instructions: info.Instructions,
-			Effort: string(info.Effort), Builtin: info.Builtin, Source: info.Source, Digest: info.Digest,
+			Effort: string(info.Effort), ServiceTier: info.ServiceTier, Builtin: info.Builtin, Source: info.Source, Digest: info.Digest,
 			ForConversation: info.ForConversation(), Editable: info.Source != "workspace",
 		}
-		if info.Models != nil {
+		if len(info.Models) > 0 {
+			entry.FirstModel = string(info.Models[0].Model)
 			entry.Models = make([]AgentModelItem, len(info.Models))
 			for i, m := range info.Models {
 				entry.Models[i] = AgentModelItem{Model: string(m.Model), Effort: string(m.Effort)}
@@ -188,14 +226,50 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 	if entry.ID != "" && known && merged.Source == "workspace" {
 		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrWorkspaceAgent, entry.ID)
 	}
-	agent, id, err := agentForSave(next.Agents, entry, merged)
+	var agent config.Agent
+	id := entry.ID
+	if yamlPath(eff.GlobalPath) {
+		// YAML agents are overrides, not inline definitions. Never copy prompt text or
+		// authority ceilings out of the effective view into the user's configuration.
+		if !known {
+			return AgentCatalog{}, ErrAgentNotFound
+		}
+		if err := builtinFixedFieldsUnchanged(entry, merged); err != nil {
+			return AgentCatalog{}, err
+		}
+		if entry.Instructions != "" && entry.Instructions != merged.Instructions {
+			return AgentCatalog{}, fmt.Errorf("%w: instructions belong in the agent definition", ErrInvalidAgent)
+		}
+		agent.Effort = config.Effort(entry.Effort)
+		agent.Models, err = agentModels(entry.Models)
+	} else {
+		agent, id, err = agentForSave(next.Agents, entry, merged)
+	}
 	if err != nil {
 		return AgentCatalog{}, err
+	}
+	previous := next.Agents[id]
+	agent.Enabled = previous.Enabled
+	agent.ServiceTier = entry.ServiceTier
+	if entry.Role != "" {
+		if !strings.HasPrefix(entry.Role, "@") || strings.Contains(entry.Role, "/") || len(agent.Models) != 0 {
+			return AgentCatalog{}, fmt.Errorf("%w: choose a role or an ordered model list", ErrInvalidAgent)
+		}
+		agent.Model = config.RoleChain{entry.Role}
+	} else if yamlPath(eff.GlobalPath) || len(previous.Model) != 0 {
+		for _, item := range agent.Models {
+			candidate := string(item.Model)
+			if item.Effort != "" {
+				candidate += ":" + string(item.Effort)
+			}
+			agent.Model = append(agent.Model, candidate)
+		}
+		agent.Models = nil
 	}
 	if next.Agents == nil {
 		next.Agents = map[string]config.Agent{}
 	}
-	if agentIsEmpty(agent) && known && merged.Builtin {
+	if agentIsEmpty(agent) && known && (merged.Builtin || yamlPath(eff.GlobalPath)) {
 		// A built-in with nothing overridden is no entry at all: the catalog already has its defaults.
 		delete(next.Agents, id)
 	} else {
@@ -216,7 +290,7 @@ func (r *Runtime) agentGlobalFile(globalDigest string) (config.Effective, config
 		return config.Effective{}, config.File{}, config.File{}, err
 	}
 	if view.GlobalDigest != globalDigest {
-		return config.Effective{}, config.File{}, config.File{}, fmt.Errorf("%w: %s", config.ErrConflict, daemonGlobalPath())
+		return config.Effective{}, config.File{}, config.File{}, fmt.Errorf("%w: %s", config.ErrConflict, daemonGlobalPath(eff))
 	}
 	var file config.File
 	if len(view.GlobalDocument) > 0 {
@@ -403,7 +477,8 @@ func agentModels(items []AgentModelItem) ([]config.AgentModel, error) {
 
 func agentIsEmpty(agent config.Agent) bool {
 	return agent.Name == "" && agent.Description == "" && agent.Use == "" && agent.Policy == "" &&
-		agent.Delegation == "" && agent.Instructions == "" && agent.Effort == "" && len(agent.Models) == 0
+		agent.Delegation == "" && agent.Instructions == "" && agent.Effort == "" && len(agent.Models) == 0 &&
+		agent.Enabled == nil && agent.ServiceTier == "" && len(agent.Model) == 0
 }
 
 // newAgentID derives a catalog id from the name: lower-case ASCII, digits and single dashes,

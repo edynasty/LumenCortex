@@ -63,7 +63,7 @@ func TestSessionInfoTracksCommittedListAcrossResume(t *testing.T) {
 		}
 		previous = at
 	}
-	if got := commandTurn(p, id, "/source"); strings.Contains(got, "session_info_update") {
+	if got := commandTurn(p, id, "/fast"); strings.Contains(got, "session_info_update") {
 		t.Fatal("local probe fabricated a timestamp")
 	}
 }
@@ -150,6 +150,37 @@ func TestTurnFailuresAreClassifiedWithoutUpstreamText(t *testing.T) {
 	}
 }
 
+func TestManualModelOutageDoesNotUseAnotherRoleCandidate(t *testing.T) {
+	p := factoryPeer(t, nil)
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "chosen" {
+			t.Errorf("sent a manually pinned turn to %q: %v", req.Model, err)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, `{"error":{"message":"temporarily unavailable"}}`)
+	}))
+	defer h.Close()
+	setConfig(t, fmt.Sprintf(`{"roles":{"default":["local/primary","local/chosen"]},"execution":{"retry":{"disabled":true}},"providers":{"local":{"settings":{"baseURL":%q},"models":{"primary":{},"chosen":{}}}}}`, h.URL))
+	id := p.newSession(`[]`)
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/set_model","params":{"sessionId":%q,"modelId":"local/chosen"}}`, id))
+	p.read(`"currentValue":"local/chosen"`)
+	p.read("usage_update")
+	p.read(`"id":2`)
+	commandTurn(p, id, "/fast on")
+	p.ask(id, `{"type":"text","text":"go"}`)
+	for {
+		f := p.read(`"jsonrpc":"2.0"`)
+		if f.Method == "session/update" {
+			continue
+		}
+		if !bytes.Contains(f.Error, []byte(`"code":-32053`)) {
+			t.Fatalf("expected the selected model's outage: %s", f.Error)
+		}
+		break
+	}
+}
+
 func TestInvalidConfigurationDoesNotCommitDraft(t *testing.T) {
 	p := factoryPeer(t, nil)
 	id := p.newSession(`[]`)
@@ -171,8 +202,7 @@ func TestResponsesRouteSwitchesModelWindowEffortAndVision(t *testing.T) {
 			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "seen"}, Usage: protocol.Usage{PromptTokens: 81, CompletionTokens: 1}}
 		}), nil
 	})
-	setConfig(t, `{"model":"local/text","sources":{"vision":{"model":"native/vision","effort":"low","failover":[]}},
-		"failover":["native/vision"],"providers":{
+	setConfig(t, `{"roles":{"default":["local/text","native/vision:low"]},"providers":{
 			"local":{"models":{"text":{"limit":{"context":32000},"reasoning":{"format":"reasoning-effort","efforts":["high"]}}}},
 			"native":{"package":"openai-responses","models":{"vision":{"limit":{"context":96000},"reasoning":{"efforts":["low"]},"modalities":{"input":["text","image"]}}}}
 		}}`)
@@ -185,8 +215,10 @@ func TestResponsesRouteSwitchesModelWindowEffortAndVision(t *testing.T) {
 	p.read(`"code":-32602`)
 	p.send(`{"jsonrpc":"2.0","id":3,"method":"session/list"}`)
 	p.read(`"sessions":[]`)
-	switches := commandTurn(p, id, "/source vision")
-	for _, want := range []string{`"currentValue":"native/vision"`, `"currentValue":"low"`, `"contextWindow":96000`, `"supportsImageInput":true`, `"size":96000`, `"used":0`, `"value":"@default"`} {
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"session/set_model","params":{"sessionId":%q,"modelId":"native/vision"}}`, id))
+	switches := string(p.read("config_option_update").Params) + string(p.read("usage_update").Params)
+	p.read(`"id":5`)
+	for _, want := range []string{`"currentValue":"native/vision"`, `"currentValue":"low"`, `"contextWindow":96000`, `"supportsImageInput":true`, `"size":96000`, `"used":0`, `"id":"service_tier"`} {
 		if !strings.Contains(switches, want) {
 			t.Fatalf("missing %s in %s", want, switches)
 		}

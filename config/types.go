@@ -128,16 +128,17 @@ const (
 // "absent". Failover and ProviderSettings.Headers are the exceptions: a non-nil empty value is
 // written as [] or {} and replaces the global list or header set with none.
 type File struct {
-	Schema       string            `json:"$schema,omitempty"`
-	Model        ModelRef          `json:"model,omitempty"`
-	Failover     []ModelRef        `json:"failover,omitempty"`
-	Effort       *EffortPolicy     `json:"effort,omitempty"`
-	Agents       map[string]Agent  `json:"agents,omitempty"`
-	Features     *Features         `json:"features,omitempty"`
-	Sources      map[string]Source `json:"sources,omitzero"`
-	ActiveSource string            `json:"activeSource,omitempty"`
-	Concurrency  *Concurrency      `json:"concurrency,omitempty"`
-	Execution    *Execution        `json:"execution,omitempty"`
+	Schema       string               `json:"$schema,omitempty"`
+	Roles        map[string]RoleChain `json:"roles,omitzero"`
+	Model        ModelRef             `json:"model,omitempty"`
+	Failover     []ModelRef           `json:"failover,omitempty"`
+	Effort       *EffortPolicy        `json:"effort,omitempty"`
+	Agents       map[string]Agent     `json:"agents,omitempty"`
+	Features     *Features            `json:"features,omitempty"`
+	Sources      map[string]Source    `json:"sources,omitzero"`
+	ActiveSource string               `json:"activeSource,omitempty"`
+	Concurrency  *Concurrency         `json:"concurrency,omitempty"`
+	Execution    *Execution           `json:"execution,omitempty"`
 	// WorktreeQuarantine bounds the recoverable worktree quarantine vault (ADR-0005). Global file only.
 	WorktreeQuarantine *WorktreeQuarantine `json:"worktreeQuarantine,omitempty"`
 	LSP                *LSP                `json:"lsp,omitempty"`
@@ -538,6 +539,7 @@ type ProviderSettings struct {
 	APIKey             string            `json:"apiKey,omitempty"` // {env:NAME} or {secret:NAME}, never a literal key
 	Headers            map[string]string `json:"headers,omitempty"`
 	PromptCache        string            `json:"promptCache,omitempty"`
+	ServiceTier        string            `json:"serviceTier,omitempty"`
 	TimeoutSeconds     int               `json:"timeoutSeconds,omitempty"`
 	IdleTimeoutSeconds int               `json:"idleTimeoutSeconds,omitempty"`
 }
@@ -560,6 +562,7 @@ type Model struct {
 	Name        string      `json:"name,omitempty"`
 	ModelID     string      `json:"modelID,omitempty"`
 	PromptCache string      `json:"promptCache,omitempty"`
+	ServiceTier string      `json:"serviceTier,omitempty"`
 	Limit       *Limit      `json:"limit,omitempty"`
 	Reasoning   *Reasoning  `json:"reasoning,omitempty"`
 	ToolCalling *bool       `json:"toolCalling,omitempty"`
@@ -618,7 +621,7 @@ type Limit struct {
 // Reasoning describes how effort is sent and how reasoning output is handled.
 type Reasoning struct {
 	Format  string   `json:"format,omitempty"`
-	Efforts []Effort `json:"efforts,omitempty"`
+	Efforts []Effort `json:"efforts,omitzero"`
 	Echo    string   `json:"echo,omitempty"`
 }
 

@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/edynasty/LumenCortex/config"
-	"github.com/edynasty/LumenCortex/internal/safefs"
-	"io"
 	"math"
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 type scopeRowV2 struct {
@@ -254,21 +254,12 @@ func (s *scopeTableV2) abortUnattempted(txn, doc string) error {
 }
 
 func scopeDocImage(path string) (string, error) {
-	f, e := os.Open(path)
-	if errors.Is(e, os.ErrNotExist) {
+	raw, present, err := boundedScopeBytes(path)
+	if err != nil {
+		return "", err
+	}
+	if !present {
 		return chash([]byte("lc.catalog.config.v2\x00\x00")), nil
-	}
-	if e != nil {
-		return "", e
-	}
-	defer f.Close()
-	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size() > MaxConfigBytes {
-		return "", errAuthorityUnknown
-	}
-	raw, e := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
-	if e != nil || len(raw) > MaxConfigBytes {
-		return "", errAuthorityUnknown
 	}
 	return chash(append([]byte("lc.catalog.config.v2\x00\x01"), raw...)), nil
 }
@@ -366,37 +357,22 @@ func claimCapture(s, cl []any) catalogCapture {
 }
 
 func readBoundedScopeDocument(path string) (map[string]Config, string, error) {
-	raw, there, e := boundedScopeBytes(path)
-	if e != nil {
-		return nil, "", e
-	}
-	if !there {
-		return map[string]Config{}, "", nil
-	}
-	c, e := parseConfigBytes(raw)
-	if e != nil {
-		return nil, "", e
-	}
-	return c, configDigest(raw), nil
+	return scopeSnapshot(path, nil)
 }
 func boundedScopeBytes(path string) ([]byte, bool, error) {
-	f, e := os.Open(path)
-	if errors.Is(e, os.ErrNotExist) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
-	if e != nil {
-		return nil, false, e
+	if err != nil {
+		return nil, false, err
 	}
-	defer f.Close()
-	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Size() > MaxConfigBytes {
-		return nil, false, errAuthorityUnknown
+	// Never block on a FIFO or read a replacement swapped in after stat.
+	raw, err := safefs.ReadRegular(path, info, MaxConfigBytes)
+	if err != nil {
+		return nil, false, errors.Join(errAuthorityUnknown, err)
 	}
-	b, e := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
-	if e != nil || len(b) > MaxConfigBytes {
-		return nil, false, errAuthorityUnknown
-	}
-	return b, true, nil
+	return raw, true, nil
 }
 
 type scopeProofSource struct {
@@ -417,6 +393,9 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 		return lockedScope{}, errAuthorityUnknown
 	}
 	if s.executionWorkspace != "" {
+		if err := checkScopeSelection(s.doc, s.kind == 1); err != nil {
+			return lockedScope{}, errors.Join(errAuthorityUnknown, err)
+		}
 		_, key, er := safefs.CatalogDocumentAddress(s.doc, "scope")
 		if er != nil || key != s.key {
 			return lockedScope{}, errAuthorityUnknown
@@ -470,7 +449,7 @@ func (s scopeProofSource) readFor(recovery bool) (lockedScope, error) {
 		return lockedScope{}, errors.Join(errAuthorityUnknown, er)
 	}
 	if present {
-		actual, e = parseConfigBytes(raw)
+		actual, e = ParseConfigDocument(s.doc, raw)
 	}
 	if e != nil || len(actual) != len(t.rows) {
 		l.Close()

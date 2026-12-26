@@ -49,8 +49,9 @@ export const providerCopy = {
     default: "默认",
     setDefault: "设为默认",
     noModels: "还没有模型",
-    advanced: "高级配置 JSON",
-    advancedHint: "常规配置请使用上面的图形界面；只有需要批量编辑时才使用 JSON。",
+    advanced: "角色路由与高级配置",
+    advancedHint: "仅编辑以下提供商与角色。保存时保留文件中的其他配置和已有注释。API Key 只填引用。",
+    invalidDraft: "请检查配置语法、字段名、角色候选和密钥引用。必须保留 providers 对象。",
     advancedStale: "开始编辑后文件已变化，保存会覆盖那次修改。放弃后可看到最新内容。",
     inherited: "当前运行时会合并全局配置和项目覆盖。",
     deleteProviderConfirm: "删除这个 Provider 及其模型？",
@@ -60,8 +61,6 @@ export const providerCopy = {
     modelIdConflict: "这个模型 ID 已存在。",
     invalidModelId: "模型 ID 不能为空，也不能包含 /。",
     loading: "正在读取配置…",
-    globalPath: "~/.config/lumencortex/lumencortex.json",
-    projectPath: "项目根目录/lumencortex.json",
     protocols: {
       "openai-compatible": "OpenAI Compatible",
       "openai-responses": "OpenAI Responses",
@@ -98,7 +97,7 @@ export const providerCopy = {
     ,reasoningFormatDefault: "包默认"
     ,reasoningFormatHint: "由协议决定可选值：Anthropic Messages 可选 adaptive（模型自行决定思考量），其他协议按各自的方式传递档位。"
     ,reasoningEfforts: "支持的档位"
-    ,reasoningEffortsHint: "不勾选表示不限制：请求的档位原样传给模型。"
+    ,reasoningEffortsHint: "留空时使用模型家族的默认档位（如有）。"
     ,reasoningAdaptiveNoNone: "adaptive 思考无法关闭，也没有「极低」档，因此不能包含「无」和「极低」。"
     ,reasoningNoOptions: "这个协议没有可选的推理格式。"
   },
@@ -150,8 +149,9 @@ export const providerCopy = {
     default: "Default",
     setDefault: "Set default",
     noModels: "No models yet",
-    advanced: "Advanced JSON",
-    advancedHint: "Use the graphical controls above for normal editing. JSON is intended for bulk or advanced edits.",
+    advanced: "Role routing and advanced settings",
+    advancedHint: "Edit only the providers and roles shown here. Saving keeps other settings and existing file comments. Use references for API keys.",
+    invalidDraft: "Check the syntax, field names, role candidates and key references. Keep the providers object.",
     advancedStale: "The file changed after you began editing; saving would overwrite that change. Discard to see the current file.",
     inherited: "Runtime uses the merged result of global settings and project overrides.",
     deleteProviderConfirm: "Delete this provider and all of its models?",
@@ -161,8 +161,6 @@ export const providerCopy = {
     modelIdConflict: "This model ID already exists.",
     invalidModelId: "Model ID is required and cannot contain /.",
     loading: "Loading provider settings…",
-    globalPath: "~/.config/lumencortex/lumencortex.json",
-    projectPath: "project/lumencortex.json",
     protocols: {
       "openai-compatible": "OpenAI Compatible",
       "openai-responses": "OpenAI Responses",
@@ -199,7 +197,7 @@ export const providerCopy = {
     ,reasoningFormatDefault: "Package default"
     ,reasoningFormatHint: "The protocol decides the choices: Anthropic Messages offers adaptive (the model decides how much to think); other protocols send the level their own way."
     ,reasoningEfforts: "Accepted levels"
-    ,reasoningEffortsHint: "Nothing ticked means no restriction: the requested level is passed to the model as it is."
+    ,reasoningEffortsHint: "Leave empty to use the model family's default levels where available."
     ,reasoningAdaptiveNoNone: "Adaptive thinking cannot be turned off and has no Minimal level, so None and Minimal are not available."
     ,reasoningNoOptions: "This protocol has no reasoning format to choose."
   }

@@ -338,9 +338,14 @@ func TestFailedRequestMovesNoWindow(t *testing.T) {
 		}
 		return next(small)
 	}}
-	pl := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	pl := &funcProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if first := sentFirst(large); first != 0 {
 			t.Errorf("the large model starts at %d", first)
+		}
+		// A serving backup is now sticky. Make it unavailable on its next
+		// request to force the same retry of the refused smaller window.
+		if n%2 == 0 {
+			return protocol.ProviderResponse{}, unavailable(protocol.ReasonServerError, 503, 0)
 		}
 		return next(large)
 	}}

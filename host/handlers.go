@@ -656,6 +656,7 @@ func handleStartExecution(ctx context.Context, h *callEnv, raw json.RawMessage) 
 	opts := runtime.AgentOptions{
 		Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort),
 		Policy: string(req.Policy), Interactive: req.Interactive,
+		ManualModel: req.ModelRef != "",
 	}
 	return h.startHost(ctx, req.Scope, req.CommandNamespace, req.CommandID, intentOf(req), hostapi.CapExecutionStart, req.RequiredCapabilities, opts, nil)
 }

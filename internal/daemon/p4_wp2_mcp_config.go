@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -158,24 +157,11 @@ func readP4MCPConfig(path, kind string, expected *string) (map[string]mcp.Config
 	if !present {
 		return map[string]mcp.Config{}, "", nil
 	}
-	var doc struct {
-		Servers map[string]map[string]json.RawMessage `json:"servers,omitempty"`
-	}
-	if host.DecodeStrict(raw, &doc) != nil || len(doc.Servers) > mcp.MaxServers {
+	servers, err := mcp.ParseConfigDocument(path, raw)
+	if err != nil {
 		return nil, "", invalidP4MCPConfig()
 	}
-	servers := make(map[string]mcp.Config, len(doc.Servers))
-	for id, fields := range doc.Servers {
-		// mcp.json permits the map key to supply the otherwise required id.
-		// Keep all other fields strict, including duplicate nested map keys.
-		if _, ok := fields["id"]; !ok {
-			fields["id"], _ = json.Marshal(id)
-		}
-		record, err := json.Marshal(fields)
-		var c mcp.Config
-		if err != nil || host.DecodeStrict(record, &c) != nil || c.ID != id {
-			return nil, "", invalidP4MCPConfig()
-		}
+	for id, c := range servers {
 		if c.ProtocolMode == "" {
 			c.ProtocolMode = mcp.ModeLegacy
 		}

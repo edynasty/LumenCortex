@@ -16,9 +16,9 @@ describe("configuration warnings", () => {
     ]);
     expect(view.lines).toEqual([
       "Found /old/lumencortex.json in a legacy location; it is not read. Move it to /new/lumencortex.json.",
-      "Found /repo/.lumencortex/cognition.json. Its provider, category and health settings are ignored; configure models in lumencortex.json.",
+      "Found /repo/.lumencortex/cognition.json. Its provider, category and health settings are ignored; set models in the main configuration file.",
       "a/b.output is not set; the default is used.",
-      "concurrency in the project file is ignored: it is read from the global lumencortex.json only.",
+      "concurrency in the project file is ignored: it is read from the global configuration only.",
       "Core says hello",
     ]);
     expect(viewWarnings(copy.en, [{ code: "default_limit", key: "a/b.output", message: "m" }], true).lines).toEqual([]);

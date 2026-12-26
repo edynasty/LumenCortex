@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 )
@@ -30,8 +31,8 @@ const saveLockWait = 5 * time.Second
 // step (the temporary file was removed and the target file on disk was not modified, Opus O03).
 var ErrSaveUnpublished = safefs.ErrSaveUnpublished
 
-// Save validates cfg against the schema and writes it to path. It is the only way core writes
-// lumencortex.json.
+// Save validates cfg against the selected schema and writes it in the document's
+// original format. An existing YAML document retains comments and block styles.
 //
 // expectedDigest is the Document.Digest the caller read, or "" when the file did not exist. If the
 // digest of the file now on disk differs, nothing is written and ErrConflict results, so a
@@ -54,7 +55,12 @@ func saveConfig(path string, cfg File, expectedDigest string, legacyMigration bo
 }
 func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigration bool) (string, error) {
 	p := safefs.NewPublication(path, expectedDigest, "")
-	if err := Validate(cfg); err != nil {
+	path, err := configSavePath(path)
+	if err != nil {
+		return "", p.Rejected("select-document", err)
+	}
+	p.Document = path
+	if err := validateForPath(path, cfg); err != nil {
 		return "", p.Rejected("validate", err)
 	}
 	raw, err := marshalFile(cfg)
@@ -67,7 +73,7 @@ func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigratio
 	}
 	// Only a workspace can omit a package to inherit another protocol. A
 	// global provider without a package is always Chat Completions.
-	if gd, e := GlobalDir(); e == nil && path == filepath.Join(gd, FileName) {
+	if gd, e := GlobalDir(); e == nil && isConfigName(filepath.Base(path)) && (filepath.Dir(path) == gd || sameDir(filepath.Dir(path), gd)) {
 		if err := validatePromptCaches(cfg.Providers, true); err != nil {
 			return "", p.Rejected("validate", err)
 		}
@@ -97,15 +103,19 @@ func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigratio
 		return q.Target, nil
 	}
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		if isConfigName(filepath.Base(resolved)) && configfile.IsYAML(resolved) != configfile.IsYAML(original) {
+			return "", p.Rejected("format-alias", ErrInvalidConfig)
+		}
 		path = resolved
 	}
-	p.Document, p.Target = path, Digest(raw)
+	p.Document = path
 	unlock, err := lockSave(path)
 	if err != nil {
 		return "", p.Rejected("lock", err)
 	}
 	defer unlock()
-	if err := checkDigest(path, expectedDigest); err != nil {
+	previous, err := readExpected(path, expectedDigest)
+	if err != nil {
 		if errors.Is(err, ErrConflict) {
 			return "", p.Conflict(err)
 		}
@@ -121,11 +131,48 @@ func saveConfigOnce(path string, cfg File, expectedDigest string, legacyMigratio
 		}
 		return q.Target, nil
 	}
+	raw, err = encodeConfig(original, previous, raw)
+	if err != nil {
+		return "", p.Rejected("encode", err)
+	}
+	p.Target = Digest(raw)
 	p, err = safefs.PublishDocument(p, raw)
 	if err != nil {
 		return "", err
 	}
 	return p.Target, nil
+}
+
+func configSavePath(path string) (string, error) {
+	if !isConfigName(filepath.Base(path)) {
+		return path, nil
+	}
+	selected, err := configfile.Select(path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	if selected != path && configfile.IsYAML(path) {
+		return "", fmt.Errorf("%w: %s is not the selected configuration; use %s", ErrInvalidConfig, path, selected)
+	}
+	return selected, nil
+}
+
+func validateForPath(path string, cfg File) error {
+	if configfile.IsYAML(path) {
+		return ValidateYAML(cfg)
+	}
+	return Validate(cfg)
+}
+
+func encodeConfig(path string, previous, data []byte) ([]byte, error) {
+	raw, err := configfile.Encode(path, previous, data)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	if len(raw) > maxFileBytes {
+		return nil, fmt.Errorf("%w: configuration larger than %d bytes", ErrInvalidConfig, maxFileBytes)
+	}
+	return raw, nil
 }
 
 // lockSave takes the per-file save lock. The lock file lives in the user's cache directory, named
@@ -137,13 +184,26 @@ func lockSave(path string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("config save: lock: %w", err)
 	}
-	sum := sha256.Sum256([]byte(path))
+	// Creation of two different extensions must not race into ambiguity.
+	identity := path
+	if isConfigName(filepath.Base(path)) {
+		identity = filepath.Join(filepath.Dir(path), FileName)
+	}
+	sum := sha256.Sum256([]byte(identity))
 	dir := filepath.Join(cache, appDirName, "config-locks")
 	id := hex.EncodeToString(sum[:16])
 	deadline := time.Now().Add(saveLockWait)
 	for {
 		l, err := runlock.TryAcquire(dir, id)
 		if err == nil {
+			selected, e := configSavePath(path)
+			if e != nil || selected != path {
+				_ = l.Release()
+				if e != nil {
+					return nil, e
+				}
+				return nil, ErrConflict
+			}
 			return func() { _ = l.Release() }, nil
 		}
 		if !errors.Is(err, runlock.ErrHeld) {
@@ -156,20 +216,20 @@ func lockSave(path string) (func(), error) {
 	}
 }
 
-func checkDigest(path, expected string) error {
+func readExpected(path, expected string) ([]byte, error) {
 	current := ""
 	raw, err := readBounded(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return fmt.Errorf("config save: reading current %s: %w", path, err)
+		return nil, fmt.Errorf("config save: reading current %s: %w", path, err)
 	default:
 		current = Digest(raw)
 	}
 	if current != expected {
-		return fmt.Errorf("%w: %s", ErrConflict, path)
+		return nil, fmt.Errorf("%w: %s", ErrConflict, path)
 	}
-	return nil
+	return raw, nil
 }
 
 func marshalFile(cfg File) ([]byte, error) {

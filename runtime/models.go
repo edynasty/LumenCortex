@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,8 @@ func defaultProviderFactory(m config.ResolvedModel) (protocol.Provider, error) {
 // startRequest is what planModels reads from the Start besides configuration.
 type startRequest struct {
 	model, storedModel config.ModelRef
+	manual             bool
+	tier               string
 	effort             config.Effort
 	// agent is the host's choice, storedAgent the session's pin and defaultAgent the launch kind's
 	// default (agent for a thread, explore or worker for a child).
@@ -199,7 +202,14 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 		plan.effort = def.Effort
 	}
 	for _, m := range list {
-		plan.failover = append(plan.failover, m.Model)
+		if req.manual && !req.child && req.model != "" && m.Model != ref {
+			continue
+		}
+		// Preserve the complete configured chain in decision evidence. Candidate
+		// construction de-duplicates the pinned reference before dispatch.
+		if !req.manual || req.child || req.model == "" {
+			plan.failover = append(plan.failover, m.Model)
+		}
 		if m.Effort != "" && m.Effort != plan.effort {
 			plan.effortFor[m.Model] = m.Effort
 		}
@@ -213,6 +223,13 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 			if m, err = cfg.Resolve(candidate); err != nil {
 				return nil, fmt.Errorf("agent %s model %s: %w", agentID, candidate, err)
 			}
+		}
+		tier := cmp.Or(req.tier, def.ServiceTier, m.ServiceTier)
+		if err := config.ValidateServiceTier(m.Package, tier); err != nil {
+			if candidate == ref && req.tier != "" {
+				return nil, err
+			}
+			tier = ""
 		}
 		var pres agent.PresentationOptions
 		if m.Profile != nil {
@@ -228,6 +245,7 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 			InputModalities: m.InputModalities,
 			ProviderPkg:     m.Package, Presentation: pres,
 			RouteDigest: modelRouteDigest(m), CacheTTL: m.PromptCache,
+			ServiceTier: tier,
 		}
 		plan.candidates = append(plan.candidates, m)
 		plan.models[candidate] = built
