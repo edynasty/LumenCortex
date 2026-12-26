@@ -68,7 +68,7 @@ agents:
 
 角色值是 `provider/model[:effort]` 或按序候选数组，引用目录键而非上游 ID。缺少 default 时按引用名排序选首个支持工具的模型，其他缺省角色继承 default。YAML 的 `@角色` 须加引号。可用性故障或窗口不足时按候选顺序切换；成功应答的备选在本轮工具链内优先，不改会话主选。ACP 或 UI 手选具体模型后只重试该模型。已知家族补齐缺省窗口、输出、模态与推理档位；显式配置优先。未知模型缺省为 128000 上下文、16384 输出。
 
-服务档按 ACP `service_tier` / `/fast`、Agent、模型、Provider 依次取首个非空值；`none` 不发字段。OpenAI 支持 auto、default、flex、scale、priority、ultrafast；Anthropic 仅将 priority 映射为 `speed: fast` 和 Fast beta 请求头。跨协议备选忽略不支持的覆盖档。硬费用预算禁用非标准计价档。上游明确以 400 拒绝时按请求准入和计量规则剥离后重发，该会话记住该模型的降级状态。
+服务档按 ACP `service_tier` / `/fast`、Agent、模型、Provider 依次取首个非空值；`none` 不发字段。OpenAI 支持 auto、default、flex、scale、priority、ultrafast；Anthropic 仅将 priority 映射为 `speed: fast` 和 Fast beta 请求头。跨协议备选忽略不支持的覆盖档。硬费用预算禁用非标准计价档。上游明确以 400 拒绝时按请求准入和计量规则剥离后重发。按模型与服务档组合记忆拒绝，与缓存限制分开记录。非标准档不按标准单价记为已知费用。
 
 ## 图片输入
 
@@ -93,6 +93,8 @@ Provider 请求重试发生在同一个执行 Step 内，不额外增加 Agent S
 ## 流式响应
 
 可选的 `ProviderRequest.OnDelta` 同步接收 SSE 正文与思考片段。使用实时回调时，OpenAI 兼容接口的前导思考标签一律按私有内容处理，包括最终回答。Anthropic 签名和脱敏思考块不作为正文展示。循环单独通知重置和提交，以提交的可见回复为准。回调不序列化。`reasoning.persist: false` 关闭已接纳回复的可见思考展示列写入。后续请求、压缩交接和恢复均不读取该展示列。
+
+原始 `reasoning_content` 和私有思考标签仅实时透传，即使关闭回显也不保存。展示列只保留已接纳的公开思考文本（如公开摘要），上限 64 KiB，不切断 UTF-8 字符。
 
 OpenAI 兼容接口的 `timeoutSeconds` 限制单次 HTTP 请求总时长，`idleTimeoutSeconds` 默认 120 秒。等待响应头期间已有静默计时；收到响应头和每次读到响应字节时重置，包括仅有推理内容的数据。它不是首个可见 Token 的总时限。结束信号之后改用独立的有限排空计时。等待响应头超时不能证明请求未送达：适配器不自行重发，运行时记录用量不确定，按可用性恢复额度和硬性预算决定是否继续。宿主取消仍按取消处理。
 

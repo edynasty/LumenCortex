@@ -8,6 +8,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 - 提供绝对路径 `cwd` 和 `mcpServers`（通常为 `[]`）。`session/new` 只读有效模型目录并在内存预留 ID。首次 `session/prompt` 才打开工作区、写入首条输入，探针直接关闭不会建库。`session/list` 指定 `cwd` 时打开对应库，省略时只列本进程已打开的库；下一页把 `nextCursor` 作为 `cursor` 传回。
 - `session/load` 在响应前按序回放可见消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知可用命令。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。
+- 同一进程重新加载或恢复仍绑定的会话时，保留有效的模型、推理档位、服务档与调试选择，不恢复已移除的模型或已被收回的授权。受信任配置启用调试后可直接使用 `/debug`，无需重启 ACP。
 - **默认模式是 `full`，包括执行命令。** `LCX_ACP_DEFAULT_MODE=workspace` 允许直接编辑工作区，执行命令需通过 `session/request_permission`：仅本次、当前绑定内允许命令或拒绝。拒绝作为失败工具结果交回模型继续决策；取消会放弃审批并忽略迟到回复。角色权限上限仍生效，授权不扩展到 MCP 或调试器。只读探索用 `read-only`。
 - 回合间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `service_tier`。手选模型只在该模型重试；[角色链](go-provider.zh-CN.md#yaml角色链与加速档)在本轮工具调用中优先保留已成功应答的候选。
 - `/fast [on|off|flex|default|status]` 查看或切换服务档。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
@@ -31,15 +32,19 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 [完整 YAML 示例](configuration-example.md) 可放在全局目录。受信任项目可覆盖 `compaction`、`title`、`reasoning.persist` 与存储模式。辅助模型可能产生费用；请求数、Token 或费用设有硬上限时，不额外发起这些请求。
 
-已计量的摘要、标题和看门狗请求会计入下一次 ACP `usage_update.cost` 累计费用，不改变主回合 Token 数和窗口校准。交付或计价不确定时，省略累计费用。
+已计量的摘要和标题请求会计入下一次 ACP `usage_update.cost` 累计费用，不改变主回合 Token 数和窗口校准。交付或计价不确定时，省略累计费用。
 
 - `compaction.enabled` 默认开启。触发水位为校准后可用输入的 85%（10–100），`modelThresholds` 中精确模型优先于 `provider/*`，再回退到 `thresholdPercent`。`keepRecentTokens` 目标保留最近 64,000 tokens，尊重原子组与物理容量。禁用自动维护也不能突破硬上限。
 - `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。先在请求视图中折叠早期文件和命令收据。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
+- 显式指定的策略不可用或无进展时保持原窗口，不改用裁剪。仅自动维护按配置顺延。已提交的折叠边界跨回合复用；摘要从有权读取的原始消息、参数和收据限量取样，不使用折叠存根。设有请求数、Token 或费用硬预算时不调用辅助模型生成摘要。
 - Desktop 的 `config.get` 返回 Markdown Agent 目录，不复制指令正文；正文在 Markdown 文件中编辑。Host API 1.9 之前的客户端仍可读取配置，但保存无法无损回写的文档时会收到 `VERSION_INCOMPATIBLE`，需升级客户端。
 - `title.enabled` 默认开启。首个交互回合完成后后台生成标题，不阻塞答复、不覆盖手动命名。`title.model` 默认 `@smol`，无显式轻量模型时使用清洗后的首句；`title.icons` 支持 `none`（默认）、`emoji`。标题更新通过 `session_info_update` 通知。
+- 首回合中断后，下一个完成的回合仍可生成标题。敏感内容不会以脱敏占位符存为标题。标题和摘要遵循候选模型的推理档位，未受信任的项目不能改写辅助模型路由。
 - `reasoning.persist: false` 停止新增展示记录，不删除旧数据；实时推送由 `features.reasoningStream` 单独控制。历史展示文本不进入任何后续请求、摘要、恢复或子代理。
 - Host API 1.9 在 `session.messageViews` 中增加可选 `displayThought`，Desktop 与正文分开展示，旧版协议不返回该字段。每条展示记录最多保存 64 KiB，Host 省略超过 16 KiB 的整段展示内容。已撤回消息不返回展示文本。
+- Desktop 将无正文的助手工具调用与对应收据归组。`detail_required` 只标识调用，不披露结果正文；它与超长省略、隐私撤回分别展示。
 - `storage.mode: central` 按规范工作区路径分库，默认 `~/.local/state/lumencortex/workspaces/<key>/`，支持 `XDG_STATE_HOME`。仅全局 `storage.dir` 可改集中根目录。`workspace` 使用项目 `.lumencortex/`，首次建库写入忽略规则 `*`，拒绝读取被 Git 追踪的库。选择路径不搬迁数据，未显式指定时保留旧库发现规则。
+- 禁用工具策略独立存于 `$XDG_STATE_HOME/lumencortex/tool-policies/<workspace-key>/`（默认根 `~/.local/state`），不随历史目录迁移。更换旧版自定义根目录前，请按原配置逐个打开工作区以承接旧策略；只读预览不迁移。无法核验旧策略时设置页拒绝切换。手改文件会绕过检查，此时请先恢复旧目录并打开工作区。宿主显式指定的 `RepoDir` 仍独立隔离。
 - 工具禁用策略保存在全局指定的集中工作区目录，不随受信任项目的数据库模式切换。首次向集中目录保存策略之前，仍沿用项目内的旧禁用记录。
 
 ### 日常功能开关
@@ -105,9 +110,9 @@ Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回�
 
 非 Git 目录下，即使未安装 Git，也可用有界的元数据扫描区分工作树是否变化。缺少 Git 时，工作区或任一物理祖先目录存在 `.git` 就不回退；权限拒绝和执行异常仍按可能变化处理。扫描跳过私有状态和忽略的重目录，不跟随符号链接，超过 4096 个条目或 100 毫秒即放弃。不能确定时仍按可能变化处理。摘要不是内容证明，Bash 仍会使运行时证据因效果未知而失效。
 
-有受管队列时，前台 `bash` 在 `execution.softTimeoutSeconds`（默认 60 秒）或更短的 `yield_sec` 让出，原进程转为 Job 并返回进度。`mode: "background"` 直接提交后台。可能转后台的命令不参与精确回放。`execution.leaseSeconds`（默认 3600 秒，兼容旧 shell 超时字段）从进程启动计时；显式 `timeout_sec` 与运行硬截止不能续期。
+有受管队列时，前台 `bash` 默认等待 `execution.softTimeoutSeconds`（60 秒），可用 `yield_sec` 显式改为 1–300 秒。等待计入总时限，不延长截止时间。让出后原进程转为 Job；`mode: "background"` 直接提交后台。可能转后台的命令不参与精确回放。`execution.leaseSeconds`（默认 3600 秒）从进程启动计时；显式 `timeout_sec` 受 `execution.shellMaxTimeoutSeconds` 限制，与运行硬截止一样不能续期。
 
-租约到期后 `execution.watchdog` 默认在 `@smol` 可用时启用，无工具，限 15 秒（`timeoutSeconds`），最多自动续期 4 次（`maxRenewals`），只传进度和阻塞特征，不发送终端原文。有模型硬预算时不另发请求。禁用、判断不确定或续期次数用完，由所属会话在 120 秒宽限期调用 `job_extend` 或 `job_cancel`；仅过期且会话空闲才按 `lease_expired` 回收。
+`execution.watchdog` 在本地判断进度，不调用模型；兼容字段 `model` 仅在未指定 `enabled` 时决定是否默认启用。获准运行的进程仍存活、有新增输出且未检测到交互提示时，最多自动续期 `maxRenewals` 次（默认 4 次）。否则唤醒 `job_wait`，由所属会话在 120 秒内调用 `job_extend` 或 `job_cancel`。Host 提供实时 `job.lease_expiring` 提示，ACP 用 `session_info_update` 的 `_meta["lumencortex/leaseExpiring"]` 发送任务 ID 和 Unix 决策截止时间。仅宽限期已过且会话空闲时按 `lease_expired` 回收。
 
 `auto` 模式通过 `use_extension` 调用：先 `action: "describe"`、`extension: "notebook"`（受信任且允许调试时也可选 `"debugger"`），再以 `action: "call"`、同一扩展名、`method`、`params` 执行。说明只进入结果，不改顶层工具前缀；`/debug off` 撤销调试授权。
 
@@ -121,7 +126,11 @@ Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回�
 
 按优先级从受信任项目 `.lumencortex/agents/`、`.agents/agents/` 和全局 `<globalDir>/agents/`、`~/.agents/agents/` 加载 `<id>.md`。用 YAML 前言声明 name、description、use、policy、model、effort、serviceTier、enabled，正文是 Markdown 指令。`agents.<id>` 只需覆写 enabled、model、effort 或 serviceTier。支持 128 个自定义角色，描述 4096 字节，正文 128 KiB，委派工具展示目录限 6 KiB。
 
+共享 `.agents/agents` 中的不兼容文件逐项告警并跳过，原生目录仍严格校验。受信任项目的 Markdown 前言优先于全局覆盖。专职子代理显式配置的档位可以高于父级单步自动分类，但仍受父级显式上限、宿主限制和 `effort.subagentMax` 约束。Git 工作树不能隔离命令，委派的工作区写入者不继承完整 Shell 权限。
+
 全局并发默认值 / 上限：Agent 16 / 64，每父会话子任务 8 / 32，后台命令 16 / 64，语言服务器 16 / 32。LSP 启动、请求、空闲分别 45、30、1800 秒。受信任工作区默认调试会话 3600 秒且允许求值，可显式关闭。GUI 启动的工具链可通过全局 `execution.pathPrepend` 与非敏感 `execution.env` 补齐环境。
+
+Unix 下在登录 Shell 初始化 PATH 后再前插配置目录。工具子进程不再自动继承绑定给 Provider 的凭据；如特定受信任 MCP 服务需要凭据，请单独显式引用。
 
 LSP、MCP 工具只有在对应服务可用且当前权限允许时才会提供。所有工具都经过同一个权限门禁。
 

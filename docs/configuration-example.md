@@ -38,7 +38,7 @@ execution:
   env: {LANG: en_US.UTF-8}
   softTimeoutSeconds: 60
   leaseSeconds: 3600
-  watchdog: {enabled: true, model: "@smol", maxRenewals: 4, timeoutSeconds: 15}
+  watchdog: {enabled: true, maxRenewals: 4, timeoutSeconds: 15}
 compaction:
   thresholdPercent: 85
   modelThresholds: {"public/*": 85, public/small: 80}
@@ -50,6 +50,6 @@ storage: {mode: central}
 title: {enabled: true, model: "@smol", icons: none}
 ```
 
-A role reference starts with `@` and must be quoted in YAML. Concrete candidates use exactly one slash. To opt out of model-assisted maintenance, remove `summary` from `methodOrder` and disable the watchdog and title generator. Changing `storage.mode` selects a location; it does not copy databases.
+A role reference starts with `@` and must be quoted in YAML. Concrete candidates use exactly one slash. To opt out of model-assisted maintenance, remove `summary` from `methodOrder` and disable `title.enabled`. The job watchdog runs locally. Changing `storage.mode` selects a location; it does not copy databases.
 
-`@` 开头的角色引用要加引号。只需本地维护时可移除 `summary`，并关闭 `execution.watchdog.enabled` 与 `title.enabled`。切换存储位置不搬迁数据库。更多说明：[运行时](agent-runtime.zh-CN.md) · [模型](go-provider.zh-CN.md) · [技能与 MCP](plugins-mcp-templates.zh-CN.md)。
+`@` 开头的角色引用要加引号。只需本地维护时可移除 `summary`，并关闭 `title.enabled`。作业看门狗在本地运行。切换存储位置不搬迁数据库。更多说明：[运行时](agent-runtime.zh-CN.md) · [模型](go-provider.zh-CN.md) · [技能与 MCP](plugins-mcp-templates.zh-CN.md)。

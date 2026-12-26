@@ -260,10 +260,10 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Allow automatic lease review with an available lightweight model."
+              "description": "Allow bounded automatic renewals on local evidence of progress. No model request is made."
             },
             "model": {
-              "description": "A role (e.g. @smol) or a catalog reference.",
+              "description": "Compatibility setting: availability of this role or model determines the default when enabled is omitted.",
               "type": "string",
               "pattern": "^(@[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[^/\\s]+/[^/\\s]+)$",
               "default": "@smol"

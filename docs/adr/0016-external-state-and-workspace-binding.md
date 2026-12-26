@@ -88,7 +88,7 @@ Only the database, its locks, run locks and backups moved.
 
 `read_file`, `list_dir`, `write_file`, `replace_in_file`, `apply_patch` and `lsp_rename` refuse
 (`toolset.ErrProtectedPath`) the external state tree (and an explicit `RepoDir`) and, in
-`<workspace>/.lumencortex`, the state files: `lumencortex.db*`, `db.lock`, `bind.lock`, `runs/`,
+`<workspace>/.lumencortex`, the state files: `lumencortex.db*`, `db.lock`, `bind.lock`, `runs/`, `titles/`,
 `backups/`, `checkpoint.pending*`, `legacy-state-*`. The legacy files stay protected after the external
 state took over. Project configuration beside them is not protected.
 
@@ -96,11 +96,9 @@ The guard resolves the real path and compares it, without regard to case, agains
 compares **file identity** (`os.SameFile`: device and inode, or the Windows file index) of the existing
 part of the path and every directory above it in the workspace and, after the open, of the descriptor.
 Identity covers hard links, case and normalization spellings the file system folds, and a path swapped
-between validation and open. The files inside `runs/` are not listed: the directory gains a lock file
-per session and is never pruned, and listing them made every file-tool call cost time in proportion to
-the number of sessions and refuse every call past 4096 entries. A path into `runs/` is refused by the
-directory's name and identity; a hard link to one of its lock files (empty apart from a diagnostic
-pid and time, and only creatable with `shell`) is not. A write opens without truncating and truncates
+between validation and open. Single-link files do not require listing historical session locks.
+For possible hard-link aliases the guard checks lock identities in `runs/` and `titles/` with a
+4096-entry bound and refuses an unprovable lookup. A write opens without truncating and truncates
 only after the identity check, so a refused write changes nothing. `apply_patch` validates a delete
 again immediately before removing.
 
@@ -118,13 +116,20 @@ CORE-REQ-02, through `toolset.ReadHostFile`) runs this same guard, not a copy: t
 same descriptor identity check, and the descriptor re-checked against the path's resolution inside the
 checkout. It refuses state with `runtime.ErrProtectedPath`, which aliases `toolset.ErrProtectedPath`.
 
+Read-only LSP requests check the workspace path before launch and read the document through the
+guarded reader when synchronizing with the language server. Tool results cannot expose protected
+locations. This does not sandbox the language server's independent indexing.
+
+Tool policy uses a workspace identity under the user's state root independent of `storage.dir`.
+Read-only probes do not migrate data. A bound open can carry forward an older custom-root policy;
+settings refuse to leave a denylist behind. Explicit host state directories stay isolated.
+
 ## Not provided
 
 **This is not a sandbox.** `shell` runs with the user's permissions and can open the database, change
 the environment, or create links with any name. The guard narrows what the file tools can do; it does
 not isolate the process. OS-level isolation is outside this decision. The guard also leaves
-`search_text`, `find_files`, the git tools and the read-only `lsp_*` tools unguarded (they only read
-and ask a language server; `lsp_rename` is guarded, above), and does not close a swap of a parent
+repository search and Git operations to their own policies and does not close a swap of a parent
 directory for the final `os.Remove` of a patch delete.
 
 ## Alternatives considered

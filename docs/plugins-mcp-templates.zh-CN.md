@@ -6,6 +6,8 @@ MCP 用于把外部工具或服务接入 LumenCortex。Plugin/模板提供配置
 
 在全局目录与受信任工作区根目录使用 `mcp.yaml` 或 `mcp.yml`，兼容 `mcp.json` 与旧项目目录 `.lumencortex/`。每个作用域只保留一份。保存时比较含注释在内的文件摘要。全局 `execution.pathPrepend`、非敏感 `execution.env` 供本地 stdio、Shell、语言服务器和调试适配器共用，工作区不能注入。 参见[全局 YAML 示例](configuration-example.md)。作业租约不改变 MCP 请求超时，历史思考展示也不作为 MCP 参数来源。
 
+读取已有配置时，能唯一识别但配置错误的服务单独禁用并报告原因，不影响其他服务；文档有歧义仍拒绝加载。保存时对整份新配置严格校验。只有摘要一致、服务及字段位置未变时，`[redacted]` 才表示保留原值。冲突后请重载；更换凭据请提供明确引用，不要复制脱敏占位符。
+
 配置的 `servers` 以服务名为键。`type` 支持 `stdio`（默认，使用 `command`、`args`、`env`）、`http`（Streamable HTTP）和 `sse`（旧式事件流）。远程服务设置 `url` 和可选 `headers`，仍兼容 `transport: "streamable-http"` 及其 Unix 套接字。HTTP 可接收 JSON 或 SSE 响应；旧式 SSE 经长连接 GET 发现同源 POST 端点，不跨域转发凭据。
 
 全局配置中的请求头可引用 `{env:NAME}` 或 `{secret:NAME}`，例如 `"Authorization": "Bearer {secret:SEARCH_TOKEN}"`。在连接或发请求时解析，不把密钥明文写进 URL、配置或目录。

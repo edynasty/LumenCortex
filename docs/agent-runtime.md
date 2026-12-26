@@ -10,6 +10,7 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 
 - Supply an absolute `cwd` and `mcpServers` (normally `[]`). `session/new` reads the effective model catalog and reserves an ID in memory. The first `session/prompt` opens the workspace and commits the first input once. Closing a probe creates no database. `session/list` with `cwd` opens that store; without it, listing covers only stores already open in this process. Follow `nextCursor` with `cursor` for subsequent pages.
 - `session/load` replays visible messages and tool calls/results before replying. It skips withheld rows and internal instructions; it never recovers hidden reasoning. `session/resume` binds without replay. Each binding announces commands immediately after the response. `session/close` cancels the active turn and drops the binding, not the saved transcript. EOF, SIGINT and SIGTERM cancel runs and close engines.
+- Reloading or resuming a still-bound session keeps valid model, effort, tier and debug choices. A removed model or a withdrawn grant is not restored from stale settings. Use `/debug` after enabling debugging in trusted configuration; restarting the ACP process is not required.
 - **The default is `full`**, including command execution. Set `LCX_ACP_DEFAULT_MODE=workspace` for workspace edits with command approval, or `read-only` for exploration. An eligible workspace-mode command requires `session/request_permission`: allow this call, allow commands for this binding, or deny. Denial returns a failed tool result so the model can continue. Cancellation abandons the prompt and ignores late replies. A role ceiling still applies; this is not a generic MCP or debugger grant.
 - Change `mode`, `model`, `thought_level` or `service_tier` between turns. A manual model pick disables cross-model failover; [role chains](go-provider.md#role-chains-and-fast-mode) keep a serving alternate for the rest of a tool turn.
 - `/fast [on|off|flex|default|status]` controls the service tier for this binding. `/debug [on|off|status]` reports adapter availability and controls the session grant. Turning it off revokes live debugging; a draft first receives its grant on the next model turn. `/review` uses bounded, protected Git status and patches, including untracked file names, to request a severity-ordered report. It restricts that turn to read/search tools without changing the ordinary session mode.
@@ -33,13 +34,16 @@ The [cache policy](go-provider.md#prompt-caching-and-session-affinity) follows t
 
 The [YAML example](configuration-example.md) sets the global defaults. Trusted projects may override `compaction`, `title`, `reasoning.persist` and the storage mode. Model-assisted operations may use paid requests. A hard request, token or cost ceiling prevents these auxiliary sends.
 
-ACP includes metered summaries, titles and watchdog decisions in the next cumulative `usage_update.cost`. These separate requests do not change the main turn's token counts or its context calibration. When delivery or pricing is uncertain the cumulative cost is omitted.
+ACP includes metered summaries and titles in the next cumulative `usage_update.cost`. These separate requests do not change the main turn's token counts or its context calibration. When delivery or pricing is uncertain the cumulative cost is omitted.
 
 - `compaction.enabled` defaults to true. The trigger is 85% of calibrated input capacity (10–100). Exact `modelThresholds` entries take precedence over `provider/*` and `thresholdPercent`. `keepRecentTokens` targets 64,000 recent tokens, respecting complete groups and physical limits. The hard context limit still applies when disabled.
 - `methodOrder` defaults to `shake`, `remote`, `summary`, `trim`. Shake shortens old file and command receipts in the projection only. No current transport advertises lossless remote compaction, so remote is skipped without a request. Summary asks `compaction.model` (default `@smol`) for goals, decisions, changes and pending work. `/compact summary API compatibility` focuses that handoff. A handoff is not verification evidence. Trim needs no model. Reset discards both the handoff and the projection boundary.
+- An explicit method that cannot make progress leaves the window unchanged. Only automatic maintenance falls through to another configured strategy. Committed shake boundaries survive the next turn. Summaries use a bounded sample of the original authorized messages, arguments and receipts, not the shortened display. A hard request, token or cost limit disables auxiliary summarization.
 - `title.enabled` defaults to true. Title generation after the first interactive turn does not hold up the answer or overwrite a manual name. Select `title.model` (default `@smol`) and `title.icons` (`none` or `emoji`). With no configured lightweight role, use a cleaned first line. The session list receives `session_info_update` when a title is set.
+- If the first turn was interrupted, the next completed turn can still supply the title. Sensitive text is omitted, not saved as a redaction marker. Titles and summaries honor the auxiliary candidate's effort; untrusted projects cannot redirect these calls.
 - `reasoning.persist: false` stops new history display writes; it is not a purge. The independent `features.reasoningStream` flag controls live ACP delivery. Past display text is never sent to a model, even during summary, resume or delegation.
 - Host API 1.9 adds optional `displayThought` to `session.messageViews`. Desktop displays it separately from the answer. Earlier versions omit it. The per-answer storage cap is 64 KiB; typed Host views omit a display block over 16 KiB. Withheld messages never carry one.
+- Desktop groups tool-only assistant steps with their receipts. A result marked `detail_required` identifies the call without disclosing its body. A size omission and a withheld message are distinct states.
 
 ### Daily features
 
@@ -223,11 +227,11 @@ For a successful foreground Bash command, `pipe` lists the final pipeline's stag
 
 Outside Git, a bounded metadata scan can distinguish an unchanged workspace from a changed one, even when Git is not installed. Without Git, a `.git` entry in the workspace or any physical ancestor rules out this fallback. Permission and execution errors still count as possible changes. The scan skips private state and heavy ignored trees, does not follow symlinks, and gives up after 4096 entries or 100 ms. An inconclusive scan counts as a possible change. This is not a content proof: Bash still invalidates runtime evidence with unknown effects.
 
-With managed jobs, `bash` gives the caller back control after `execution.softTimeoutSeconds` (60 s) or an earlier `yield_sec`. The same process continues under a job ID.
-The initial lease runs from process start (`execution.leaseSeconds`, 3600 s; old shell timeouts are read for compatibility). Explicit `timeout_sec` and hard run deadlines cannot be extended. To submit
-immediately, use `mode: "background"` instead. Commands that may yield are not eligible for exact replay.
+With managed jobs, `bash` waits `execution.softTimeoutSeconds` (default 60 s) unless `yield_sec` explicitly selects 1–300 s. The wait counts toward the lifetime; it never extends a deadline. The same process continues under a job ID. Use `mode: "background"` to submit immediately. Commands that may yield are not eligible for exact replay.
 
-At expiry `execution.watchdog` can consult `@smol` without tools (default when available, `timeoutSeconds: 15`, `maxRenewals: 4`). It receives progress and prompt indicators, not console text. Hard model budgets disable this call. Uncertain decisions, disabled checks and exhausted renewals give the owning session a 120-second grace period to call `job_extend` or `job_cancel`. The running process is reclaimed as `lease_expired` only if the grace period has elapsed and the session is idle.
+The initial lease runs from process start (`execution.leaseSeconds`, default 3600 s). An explicit `timeout_sec` is capped by `execution.shellMaxTimeoutSeconds`. Neither that timeout nor a hard run deadline is renewable.
+
+`execution.watchdog` checks progress locally, with no model call. Its existing `model` setting only determines the default enablement when `enabled` is absent. A permitted live process with fresh output and no interactive prompt can renew up to `maxRenewals` times (default 4). Otherwise `job_wait` wakes and the owner has 120 seconds to call `job_extend` or `job_cancel`. Host emits the live hint `job.lease_expiring`; ACP sends `session_info_update` with `_meta["lumencortex/leaseExpiring"]` (job ID and Unix decision deadline). Only an expired grace period and an idle owner allow reclamation as `lease_expired`.
 
 When a `bash` stream is longer than its result can show, the result adds `middle` (`handle`, `from`, `to`) to
 the stream, and `read_output` returns that range in pages of at most 32 KiB, optionally from the next literal
@@ -567,9 +571,13 @@ Compare changed endpoints with their callers. Cite each incompatible change.
 
 The file can also specify `effort`, `serviceTier` and `enabled`. Override just those fields or `model` in `agents.<id>`. Limits: 128 custom agents, 4096 bytes per description, 128 KiB per instruction body. The delegation description stays within 6 KiB.
 
+In shared `.agents/agents` directories incompatible files produce a warning and are skipped individually. Native agent directories remain strict. Trusted project Markdown fields override global settings. A specialist's explicitly configured effort can exceed a parent's automatic step classification, never its explicit cap, a host ceiling or `effort.subagentMax`. A Git worktree does not sandbox commands; delegated workspace writers do not inherit full shell access.
+
 Desktop's `config.get` lists Markdown agents without copying their instruction bodies. Edit the body in the Markdown file. Clients older than Host API 1.9 can still read settings, but must upgrade to save a document containing settings they cannot preserve (`VERSION_INCOMPATIBLE`).
 
 Global limits (default / maximum): agents 16 / 64, children per parent 8 / 32, concurrent jobs 16 / 64, LSP servers 16 / 32. LSP startup, request and idle limits default to 45, 30 and 1800 seconds. Only trusted workspaces default to debugger evaluation and 3600-second sessions. Explicit refusal wins. Use `execution.pathPrepend` and non-secret `execution.env` globally for GUI-launched toolchains.
+
+On Unix, configured directories precede the login shell's initialized PATH. Bound provider credentials are excluded from inherited tool environments. Forward credentials to a specific trusted MCP server only through explicit references.
 
 ```text
 Main Agent
@@ -708,6 +716,8 @@ A 100k-node CI benchmark currently measures a single-node graph update at 129.11
 ## SQLite storage
 
 By default `storage.mode: central` uses one private directory per canonical workspace. `storage.dir` changes the central root in global settings only. Existing legacy stores remain discoverable when no location is specified. `workspace` keeps state under `.lumencortex/`, writes `*` to its `.gitignore` on first creation and refuses Git-tracked databases. This option does not migrate data.
+
+Tool denials are independent of the history location: they live under `$XDG_STATE_HOME/lumencortex/tool-policies/<workspace-key>/` (default `~/.local/state`). Before changing a pre-upgrade custom root, open each workspace once with the old settings to carry its policy forward. A preview does not migrate it. Settings refuses a move if it cannot verify the old policies. A manual file edit bypasses that check: restore the old root and open the workspaces first. Explicit host `RepoDir` stores stay isolated.
 
 Tool denials remain in the global central workspace directory even when a trusted project switches its database to `workspace`. Existing project-local denials remain effective until the first central policy save.
 

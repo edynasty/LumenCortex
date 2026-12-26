@@ -79,6 +79,8 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 
 Use `mcp.yaml` or `mcp.yml` in the global configuration directory or trusted workspace root. Legacy `mcp.json` and the old project location `.lumencortex/` remain supported. Keep one file per scope. Duplicate fields, unknown keys, conflicting paths and literal credentials are refused. Save compares the original byte digest, including comments.
 
+When loading an existing file, a bad server with an unambiguous identity is disabled with a diagnostic; other servers remain usable. Ambiguous documents still fail closed. Saves validate the full replacement. A masked field (`[redacted]`) means “keep the original value” only in its original server and slot with a matching digest. Reload after a conflict. To change a credential, supply an explicit reference rather than moving the mask.
+
 ```yaml
 servers:
   docs:
