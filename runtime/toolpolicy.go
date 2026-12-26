@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -113,33 +114,47 @@ type ToolPolicyCommit struct {
 // not prevented (P1C does not promise cross-process CAS).
 var toolPolicyMu sync.Mutex
 
+// WorkspaceToolPolicy lets a client preview the default workspace policy
+// before the first turn without opening a database or importing legacy state.
+func WorkspaceToolPolicy(ctx context.Context, workspace string) (ToolPolicy, error) {
+	canonical, loc, err := locateState(ctx, Options{Workspace: workspace})
+	if err != nil {
+		return ToolPolicy{}, err
+	}
+	return readToolPolicy(ctx, canonical, loc.Path)
+}
+
 // ToolPolicy reads the workspace's effective policy. It never writes: a Host that is not performing
 // an authorized mutation must not change Core state, so an unimported Desktop file is reported as-is
 // (deny-only, so reading it cannot widen authority) and imported later by UpdateToolPolicy.
 func (e *Engine) ToolPolicy(ctx context.Context) (ToolPolicy, error) {
+	return readToolPolicy(ctx, e.projectID(), e.repoDir)
+}
+
+func readToolPolicy(ctx context.Context, workspace, repoDir string) (ToolPolicy, error) {
 	if err := ctx.Err(); err != nil {
 		return ToolPolicy{}, err
 	}
-	stored, ok, err := e.readToolPolicyFile()
+	stored, ok, err := readToolPolicyFile(repoDir)
 	if err != nil {
 		return ToolPolicy{}, err
 	}
 	if ok {
-		changed, err := e.legacyPolicyChanged(stored.LegacyDigest)
+		changed, err := legacyPolicyChanged(workspace, stored.LegacyDigest)
 		if err != nil {
 			return ToolPolicy{}, err
 		}
 		stored.LegacyChanged = changed
 		return stored, nil
 	}
-	if marker, err := e.readToolPolicyMarker(); err != nil {
+	if marker, err := readToolPolicyMarker(repoDir); err != nil {
 		return ToolPolicy{}, err
 	} else if marker != nil {
 		// A previous import recorded its evidence but the policy it recorded is gone. Reading an empty
 		// table here would silently re-enable every tool the user disabled.
 		return ToolPolicy{}, fmt.Errorf("%w: the imported policy is missing", ErrToolPolicyUnavailable)
 	}
-	ids, digest, exists, err := readLegacyToolPermissions(e.projectID())
+	ids, digest, exists, err := readLegacyToolPermissions(workspace)
 	if err != nil {
 		return ToolPolicy{}, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
 	}
@@ -239,16 +254,16 @@ func (e *Engine) CommitToolPolicy(ctx context.Context, commit *ToolPolicyCommit)
 
 // readToolPolicyFile reads Core's record without writing. A corrupt or externally edited record fails
 // closed: it must never be reported as an empty policy.
-func (e *Engine) readToolPolicyFile() (ToolPolicy, bool, error) {
-	raw, err := os.ReadFile(filepath.Join(e.repoDir, toolPolicyFileName))
+func readToolPolicyFile(repoDir string) (ToolPolicy, bool, error) {
+	raw, err := safefs.ReadRegular(filepath.Join(repoDir, toolPolicyFileName), nil, MaxToolPolicyFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return ToolPolicy{}, false, nil
 	}
+	if errors.Is(err, safefs.ErrLimit) {
+		return ToolPolicy{}, false, fmt.Errorf("%w: the stored policy exceeds its size limit", ErrToolPolicyUnavailable)
+	}
 	if err != nil {
 		return ToolPolicy{}, false, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
-	}
-	if len(raw) > MaxToolPolicyFileBytes {
-		return ToolPolicy{}, false, fmt.Errorf("%w: the stored policy exceeds its size limit", ErrToolPolicyUnavailable)
 	}
 	var f toolPolicyFile
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
@@ -283,8 +298,8 @@ func toolPolicyFileDigest(f *toolPolicyFile) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (e *Engine) readToolPolicyMarker() (*toolPolicyMarker, error) {
-	raw, err := os.ReadFile(filepath.Join(e.repoDir, toolPolicyMarkerFileName))
+func readToolPolicyMarker(repoDir string) (*toolPolicyMarker, error) {
+	raw, err := safefs.ReadRegular(filepath.Join(repoDir, toolPolicyMarkerFileName), nil, MaxToolPolicyFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -308,8 +323,8 @@ func (e *Engine) writeToolPolicyMarker(m *toolPolicyMarker) error {
 
 // legacyPolicyChanged reports whether the desktop file still matches what Core recorded. An absent
 // file after an import is treated as a change: the evidence Core migrates from is gone.
-func (e *Engine) legacyPolicyChanged(recorded string) (bool, error) {
-	_, digest, exists, err := readLegacyToolPermissions(e.projectID())
+func legacyPolicyChanged(workspace, recorded string) (bool, error) {
+	_, digest, exists, err := readLegacyToolPermissions(workspace)
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrToolPolicyUnavailable, err)
 	}
@@ -356,12 +371,9 @@ func readLegacyToolPermissions(workspace string) (ids []string, digest string, e
 	if info.Size() > MaxToolPolicyLegacyBytes {
 		return nil, "", false, fmt.Errorf("%s exceeds its size limit", ToolPolicyLegacyPath)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := safefs.ReadRegular(path, info, MaxToolPolicyLegacyBytes)
 	if err != nil {
 		return nil, "", false, err
-	}
-	if len(raw) > MaxToolPolicyLegacyBytes {
-		return nil, "", false, fmt.Errorf("%s exceeds its size limit", ToolPolicyLegacyPath)
 	}
 	// The file cannot have become a symlink or left the workspace between the checks above: the
 	// resolved path must still be exactly the workspace's file.

@@ -838,30 +838,27 @@ func specBytes(specs []protocol.ToolSpec) int {
 // wait is bounded in total, and the calls run concurrently so N cold servers cost one handshake, not N.
 func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Registry, workspace string, allowlist, denylist []string) {
 	// One discovery deadline, but no shared process, credentials or catalog cache.
-	type target struct {
-		owner *mcp.Registry
-		id    string
+	var missing []mcp.Discovery
+	var configured map[string]bool
+	if engine != nil && client != nil {
+		configured = make(map[string]bool)
+		for _, cfg := range engine.Configs() {
+			configured[cfg.ID] = !cfg.Disabled && !cfg.BlockedByTrust
+		}
 	}
-	var missing []target
-	var configured map[string]mcp.Config
 	for _, registry := range []*mcp.Registry{engine, client} {
 		if registry == nil {
 			continue
 		}
-		configs := map[string]mcp.Config{}
-		for _, cfg := range registry.Configs() {
-			configs[cfg.ID] = cfg
-		}
 		for _, id := range registry.MissingCatalogs(workspace) {
-			if cfg, ok := configured[id]; ok && !cfg.Disabled && !cfg.BlockedByTrust {
+			if registry == client && configured[id] {
 				e.log.Warn("skipping client MCP server: ID already enabled in mcp.json")
 				continue
 			}
-			if cfg, ok := configs[id]; ok && mcpServerOfferable(cfg, allowlist, denylist) {
-				missing = append(missing, target{registry, id})
+			if start, cfg, ok := registry.PlanDiscovery(id); ok && mcpServerOfferable(cfg, allowlist, denylist) {
+				missing = append(missing, start)
 			}
 		}
-		configured = configs
 	}
 	if len(missing) == 0 {
 		return
@@ -872,7 +869,7 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 	for _, server := range missing {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			_, _ = server.owner.Start(discoverCtx, server.id, workspace)
+			_ = server.Start(discoverCtx, workspace)
 		}()
 	}
 	for range missing {

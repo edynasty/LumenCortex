@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -302,6 +303,27 @@ func (r *Registry) SetEnabled(scope, id string, enabled bool) error {
 	return saveState(r.statePath(scope), state)
 }
 
+// Eligible lists only usable metadata. Unlike Prompt it neither builds system
+// text nor reads untrusted project bodies to produce a withheld-skills report.
+func (r *Registry) Eligible(includeProject bool) ([]Skill, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	items, _, err := r.rawEffective(includeProject)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Skill, 0, len(items))
+	for _, item := range items {
+		if item.eligible() {
+			out = append(out, item.Skill)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (s Skill) eligible() bool { return s.Enabled && s.Error == "" }
+
 // Prompt returns the skills catalog of a run and the immutable snapshot of eligible skills it offers.
 // The catalog names each enabled skill and its description, nothing more: a skill's instructions
 // reach the model only when it loads them with read_skill (progressive disclosure), while Eligible
@@ -338,7 +360,7 @@ func (r *Registry) Prompt(opts PromptOptions) (PromptResult, error) {
 	compactStopped := false
 	compactListed := 0
 	for _, item := range sortedRaw(items) {
-		if !item.Enabled || item.Error != "" {
+		if !item.eligible() {
 			continue
 		}
 		result.Eligible = append(result.Eligible, SnapshottedSkill{
@@ -667,7 +689,7 @@ func scanRoot(root Root, scope string) ([]rawSkill, bool, error) {
 			out = append(out, item)
 			continue
 		}
-		raw, err := os.ReadFile(item.Path)
+		raw, err := safefs.ReadRegular(item.Path, info, MaxSkillBytes)
 		if err != nil {
 			item.Error = err.Error()
 			out = append(out, item)
@@ -717,15 +739,15 @@ func loadState(path string) (stateFile, error) {
 	if path == "" {
 		return state, nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := safefs.ReadRegular(path, nil, MaxStateBytes)
 	if os.IsNotExist(err) {
 		return state, nil
 	}
+	if errors.Is(err, safefs.ErrLimit) {
+		return state, errors.New("skill state exceeds runtime limit")
+	}
 	if err != nil {
 		return state, err
-	}
-	if len(raw) > MaxStateBytes {
-		return state, errors.New("skill state exceeds runtime limit")
 	}
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return state, err

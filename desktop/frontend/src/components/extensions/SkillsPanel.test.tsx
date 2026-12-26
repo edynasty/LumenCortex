@@ -318,6 +318,29 @@ describe("SkillsPanel", () => {
     expect(summary).toHaveTextContent("Runs get a catalog");
   });
 
+  it("applies project denials but not grants to untrusted global skills", async () => {
+    setupScopes({
+      global: [{ ...lcGlobal, enabled: false }, claudeDuplicate, agentsLinked],
+      effective: [lcGlobal, { ...agentsLinked, enabled: false }, projectClaude],
+    });
+    renderPanel({ trusted: false });
+    await showScope("Effective");
+    expect(await screen.findByText("Docs style")).toBeInTheDocument();
+    expect(document.querySelector(".skill-summary")).toHaveTextContent("0 enabled skills reach runs");
+  });
+
+  it("counts the global fallback when an untrusted project shadows it", async () => {
+    const fallback = { ...projectOwned, scope: "global" as const, source: "omp" as const, readOnly: true };
+    setupScopes({
+      global: [fallback],
+      effective: [projectOwned, projectClaude],
+    });
+    renderPanel({ trusted: false });
+    await showScope("Effective");
+    expect(await screen.findByText("Docs style")).toBeInTheDocument();
+    expect(document.querySelector(".skill-summary")).toHaveTextContent("1 enabled skills reach runs");
+  });
+
   it("marks a project skill as not loaded while the workspace is untrusted", async () => {
     setupScopes({ project: [projectClaude] });
     renderPanel({ trusted: false });

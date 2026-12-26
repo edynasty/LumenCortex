@@ -49,6 +49,7 @@ func TestMain(m *testing.M) {
 		os.Setenv(name, home)
 	}
 	os.Setenv("AppData", filepath.Join(home, "AppData"))
+	os.Unsetenv("PI_CODING_AGENT_DIR")
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	os.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
 	code := m.Run()

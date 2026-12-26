@@ -22,6 +22,8 @@ import (
 
 var ErrLimit = errors.New("safe filesystem traversal or byte limit exceeded")
 
+const nonblock = unix.O_NONBLOCK
+
 type Root struct {
 	mu sync.RWMutex
 	fd int

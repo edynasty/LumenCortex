@@ -1244,6 +1244,64 @@ func (r *Registry) Start(ctx context.Context, id, workspace string) (Status, err
 	return srv.status(r.projectTrusted()), nil
 }
 
+// Discovery pins the registry and definition the run filtered. No endpoint,
+// command or client credential needs to leave the registry for a cold start.
+type Discovery struct {
+	owner *Registry
+	id    string
+	life  uint64
+}
+
+// PlanDiscovery returns a start handle and only the fields used by tool filters.
+func (r *Registry) PlanDiscovery(id string) (Discovery, Config, bool) {
+	seq, trusted := r.sampleProjectTrust()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.closed {
+		trusted = r.acceptTrustObservationLocked(seq, trusted)
+		cfg, scope, ok := r.resolveLocked(id, trusted)
+		if ok && scope == ScopeGlobal && !cfg.Disabled && !cfg.HostOnly {
+			_, entry, _ := r.configEntryLocked(scope, id)
+			return Discovery{r, id, entry.life}, Config{ID: id, Include: slices.Clone(cfg.Include)}, true
+		}
+	}
+	return Discovery{}, Config{}, false
+}
+
+// Start cannot authorize a project definition after a trust or config change.
+func (d Discovery) Start(ctx context.Context, workspace string) error {
+	r := d.owner
+	workspace, err := r.runtimeWorkspace(workspace)
+	if err != nil {
+		return err
+	}
+	ctx = safefs.WithCatalogRetry(ctx)
+	r.managedTrigger(ctx)
+	seq, trusted := r.sampleProjectTrust()
+	r.mu.Lock()
+	trusted = r.acceptTrustObservationLocked(seq, trusted)
+	cfg, scope, ok := r.resolveLocked(d.id, trusted)
+	if r.closed || !ok || scope != ScopeGlobal || cfg.HostOnly || r.cfgLife[cfgLifeKey{scope, d.id}].life != d.life {
+		r.mu.Unlock()
+		return ErrAgentToolDenied
+	}
+	srv, err := r.configuredServerLocked(d.id, workspace, seq, trusted)
+	if err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	// Claim the exact definition under both locks. The handshake runs unlocked.
+	srv.mu.Lock()
+	finish, err := srv.beginEnsureLocked(ctx)
+	srv.mu.Unlock()
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	_, err = finish()
+	return err
+}
+
 func (r *Registry) Stop(id, workspace string) error {
 	workspace, err := r.runtimeWorkspace(workspace)
 	if err != nil {
@@ -1821,6 +1879,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	}
 	preInstance := srv.instanceID
 	preGen := srv.gen
+	preBinding := srv.bindSerial
 	preCatalogGen := srv.catalogGen
 	preCurrent := srv.current
 	var preLiveTools []Tool
@@ -1906,7 +1965,19 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	if err := callCtx.Err(); err != nil {
 		return CallToolResult{}, err
 	}
-	client, err := srv.ensure(callCtx)
+	// A policy callback or a concurrent listing can reconfigure a cold entry.
+	// Never spawn that replacement before the post-slot check can reject it.
+	srv.mu.Lock()
+	if srv.bindSerial != preBinding || srv.gen != preGen {
+		srv.mu.Unlock()
+		return CallToolResult{}, ambiguous
+	}
+	finish, err := srv.beginEnsureLocked(callCtx)
+	srv.mu.Unlock()
+	if err != nil {
+		return CallToolResult{}, err
+	}
+	client, err := finish()
 	if err != nil {
 		return CallToolResult{}, err
 	}
@@ -2823,7 +2894,7 @@ func (r *Registry) MissingCatalogs(workspace string) []string {
 	}
 	var missing []string
 	for _, state := range states {
-		if !state.Enabled || state.BlockedByTrust || !state.Requirements.Empty() {
+		if state.Scope != ScopeGlobal || !state.Enabled || state.BlockedByTrust || !state.Requirements.Empty() {
 			continue
 		}
 		if srv := r.tracked(workspace, state.ID); srv != nil {

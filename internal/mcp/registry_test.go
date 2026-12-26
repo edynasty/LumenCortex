@@ -841,6 +841,88 @@ func TestAgentAliasCheckedAgainAfterAdmission(t *testing.T) {
 	}
 }
 
+func TestDiscoveryNeverStartsNewlyTrustedProjectShadow(t *testing.T) {
+	var projectStarts atomic.Int32
+	project, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+		if msg.Method == "initialize" {
+			projectStarts.Add(1)
+		}
+		return remoteMCPDefault(msg)
+	})
+	global, _ := remoteMCPFixture(t, TransportHTTP, nil)
+	global.Headers, project.Headers = nil, nil
+	ws := t.TempDir()
+	r, err := NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	trust := trustedProject(r, false)
+	if err := r.UpsertScope(ScopeGlobal, global); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpsertScope(ScopeProject, project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AgentTools(ws); err != nil { // a filtered run left a cold global entry
+		t.Fatal(err)
+	}
+	pending, _, ok := r.PlanDiscovery(global.ID)
+	if !ok {
+		t.Fatal("missing global discovery")
+	}
+	if missing := r.MissingCatalogs(ws); len(missing) != 1 || missing[0] != global.ID {
+		t.Fatalf("missing global catalog: %v", missing)
+	}
+	trust.Store(true)
+	if missing := r.MissingCatalogs(ws); len(missing) != 0 {
+		t.Fatalf("cold project inherited global discovery: %v", missing)
+	}
+	if err := pending.Start(t.Context(), ws); !errors.Is(err, ErrAgentToolDenied) || projectStarts.Load() != 0 {
+		t.Fatalf("stale discovery admitted a project: %v", err)
+	}
+	if _, err := r.Start(t.Context(), project.ID, ws); err != nil || projectStarts.Load() != 1 {
+		t.Fatalf("explicit host start failed: %v", err)
+	}
+}
+
+func TestDiscoveryPinsPrivateClientDefinition(t *testing.T) {
+	ws := t.TempDir()
+	var starts [2]atomic.Int32
+	var plans [2]Discovery
+	for i := range plans {
+		cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, r *http.Request, msg envelope) any {
+			if msg.Method == "initialize" {
+				starts[i].Add(1)
+				if r.Header.Get("Authorization") != "Bearer "+remoteFixtureToken {
+					t.Error("authorized client lost its header")
+				}
+			}
+			return remoteMCPDefault(msg)
+		})
+		_, client, err := WithClientServers(t.Context(), ws, "turn", []Config{cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, filter, ok := client.PlanDiscovery(cfg.ID)
+		if !ok || filter.ID != cfg.ID || filter.URL != "" || len(filter.Headers) != 0 {
+			t.Fatal("missing or unredacted discovery filter")
+		}
+		plans[i] = plan
+		if i == 0 {
+			client.Close()
+		} else {
+			defer client.Close()
+		}
+	}
+	if err := plans[0].Start(t.Context(), ws); !errors.Is(err, ErrAgentToolDenied) || starts[0].Load()+starts[1].Load() != 0 {
+		t.Fatalf("closed binding started a server: %v", err)
+	}
+	if err := plans[1].Start(t.Context(), ws); err != nil || starts[1].Load() != 1 {
+		t.Fatalf("new binding could not start its server: %v", err)
+	}
+}
+
 func TestClientGrantIsForOneRootAndSession(t *testing.T) {
 	root := t.TempDir()
 	ctx, client, err := WithClientServers(t.Context(), root, "parent", nil)

@@ -44,6 +44,7 @@ func newTestRuntime(t testing.TB) *Runtime {
 }
 
 func isolateEnv(home string) {
+	os.Unsetenv("PI_CODING_AGENT_DIR")
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))

@@ -42,18 +42,22 @@ func builtin(id string) bool {
 
 // Project exactly the runtime's eligible IDs, including skills outside the inline
 // prompt budget. Neither skill bodies nor filesystem locations belong in a binding.
-func availableCommands(eff config.Effective) []slashCommand {
+func availableCommands(ctx context.Context, eff config.Effective) []slashCommand {
+	policy, err := lcx.WorkspaceToolPolicy(ctx, eff.Workspace)
+	if err != nil || policy.LegacyChanged || slices.Contains(policy.DisabledToolIDs, "read_skill") {
+		return builtinCommands
+	}
 	home, _ := os.UserHomeDir()
 	registry, err := skills.NewRegistry(skills.DefaultRoots(eff.GlobalDir, home, eff.Workspace))
 	if err != nil {
 		return builtinCommands
 	}
-	catalog, err := registry.Prompt(skills.PromptOptions{IncludeProject: eff.Trusted})
+	eligible, err := registry.Eligible(eff.Trusted)
 	if err != nil {
 		return builtinCommands
 	}
-	commands := slices.Grow(builtinCommands, len(catalog.Eligible))
-	for _, skill := range catalog.Eligible {
+	commands := slices.Grow(builtinCommands, len(eligible))
+	for _, skill := range eligible {
 		if builtin(skill.ID) {
 			continue
 		}
@@ -89,7 +93,7 @@ func (s *server) commandConfig(ctx context.Context, b *binding) (*config.Config,
 		return nil, config.Effective{}
 	}
 	eff := cfg.Effective()
-	s.setCommands(ctx, b, availableCommands(eff))
+	s.setCommands(ctx, b, availableCommands(ctx, eff))
 	return cfg, eff
 }
 

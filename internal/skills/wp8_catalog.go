@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 // WP8CatalogEntry keeps the snapshot content and physical identity internal.
@@ -221,27 +222,8 @@ func wp8ReadSkill(root Root, dir string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > MaxSkillBytes {
-		return 0, "", ErrWP8CatalogUnavailable
-	}
-	f, err := os.Open(target)
-	if err != nil {
-		return 0, "", err
-	}
-	defer f.Close()
-	actual, err := f.Stat()
-	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(fi, actual) {
-		return 0, "", ErrWP8CatalogUnavailable
-	}
-	// Endpoints can change while the registry is read by another process.
-	// Bound the read itself and reject if the observation visibly changed.
-	raw, err := io.ReadAll(io.LimitReader(f, MaxSkillBytes+1))
-	if err != nil {
-		return 0, "", err
-	}
-	end, err := f.Stat()
-	if err != nil || len(raw) > MaxSkillBytes || int64(len(raw)) != actual.Size() ||
-		end.Size() != actual.Size() || !end.ModTime().Equal(actual.ModTime()) || !utf8.Valid(raw) {
+	raw, err := safefs.ReadRegular(target, fi, MaxSkillBytes)
+	if err != nil || !utf8.Valid(raw) {
 		return 0, "", ErrWP8CatalogUnavailable
 	}
 	return int64(len(raw)), string(raw), nil

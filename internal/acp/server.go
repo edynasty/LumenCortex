@@ -349,6 +349,6 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		result["sessionId"] = b.id
 	}
 	s.reply(f.ID, result, nil)
-	s.setCommands(ctx, b, availableCommands(effective))
+	s.setCommands(ctx, b, availableCommands(ctx, effective))
 	return nil
 }

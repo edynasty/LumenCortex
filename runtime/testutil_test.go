@@ -47,6 +47,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("AppData", filepath.Join(home, "AppData"))
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	if owner { // a helper keeps the state root and the global catalog its parent test wrote
+		os.Unsetenv("PI_CODING_AGENT_DIR")
 		os.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
 		// Only the owner writes the shared file: os.WriteFile truncates first, so a helper starting
 		// beside another helper's running Engine would let that Engine read an empty document.

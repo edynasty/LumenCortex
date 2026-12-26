@@ -11,6 +11,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 func writeCommandSkill(t *testing.T, root, id, description string) {
@@ -137,6 +138,57 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 			break
 		}
 		readCommandMenu(p, id, untrusted...)
+	}
+}
+
+func TestSkillCommandsHonorWorkspaceToolPolicy(t *testing.T) {
+	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		if slices.ContainsFunc(req.Tools, func(tool protocol.ToolSpec) bool { return tool.Name == "read_skill" }) {
+			t.Error("read_skill reached model despite denial")
+		}
+		for i := len(req.Messages) - 1; i >= 0; i-- {
+			if msg := req.Messages[i]; msg.Role == "user" {
+				return textAnswer("received: " + msg.Content)
+			}
+		}
+		return textAnswer("no user input")
+	})
+	writeCommandSkill(t, filepath.Join(os.Getenv("HOME"), ".agents", "skills"), "lcx-off", "Not available")
+	path := filepath.Join(p.cwd, lcx.ToolPolicyLegacyPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"disabled":["read_skill"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":%q,"mcpServers":[]}}`, p.cwd))
+	var draft struct{ SessionID string }
+	if json.Unmarshal(p.read(`"id":1`).Result, &draft) != nil || draft.SessionID == "" {
+		t.Fatal("missing draft ID")
+	}
+	id := draft.SessionID
+	readCommandMenu(p, id)
+	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_STATE_HOME"), "lumencortex", "workspaces")); !os.IsNotExist(err) {
+		t.Fatal("policy preview created workspace state")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	p.ask(id, `{"type":"text","text":"/source"}`)
+	readCommandMenu(p, id, "lcx-off")
+	p.finish("end_turn")
+	e, err := lcx.Open(lcx.Options{Workspace: p.cwd, DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.UpdateToolPolicy(t.Context(), 0, []string{"read_skill"})
+	if closeErr := e.Close(); err != nil || closeErr != nil {
+		t.Fatalf("write Core policy: %v, close: %v", err, closeErr)
+	}
+	p.ask(id, `{"type":"text","text":"/lcx-off task"}`)
+	readCommandMenu(p, id)
+	if got := p.finish("end_turn"); !strings.Contains(got, "received: /lcx-off task") {
+		t.Fatalf("disabled command expanded: %s", got)
 	}
 }
 

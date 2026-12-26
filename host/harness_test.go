@@ -58,6 +58,12 @@ func blocking() (p *scripted, started, release chan struct{}) {
 	return p, started, release
 }
 
+// Isolate both Host test packages before any fixture sets a private OMP root.
+func TestMain(m *testing.M) {
+	os.Unsetenv("PI_CODING_AGENT_DIR")
+	os.Exit(m.Run())
+}
+
 type harness struct {
 	t          *testing.T
 	workspace  string

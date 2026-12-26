@@ -196,6 +196,23 @@ func TestSkillPromptWithholdsProjectScopeWithoutTrust(t *testing.T) {
 // Skills installed for other tools are read in place: a linked skill directory is followed, the
 // LumenCortex root wins a conflict and the loser is listed as shadowed, a broken link is reported,
 // and nothing LumenCortex does (save, delete, disable) writes into another tool's directory.
+func TestEligibleDoesNotInspectUntrustedProjectBodies(t *testing.T) {
+	global := filepath.Join(t.TempDir(), "skills")
+	project := filepath.Join(t.TempDir(), "skills")
+	writeSkill(t, filepath.Join(global, "visible"), "global")
+	writeSkill(t, filepath.Join(global, "oversized"), strings.Repeat("x", MaxSkillBytes+1))
+	if err := os.WriteFile(project, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := lcRegistry(t, global, project)
+	if items, err := r.Eligible(false); err != nil || len(items) != 1 || items[0].ID != "visible" {
+		t.Fatalf("untrusted project interfered with global discovery: %v %v", items, err)
+	}
+	if _, err := r.Eligible(true); err == nil {
+		t.Fatal("a broken trusted skill root must be reported")
+	}
+}
+
 func TestExternalRootsAreReadInPlace(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	home, err := filepath.EvalSymlinks(t.TempDir()) // RealPath is resolved; macOS temp dirs are links

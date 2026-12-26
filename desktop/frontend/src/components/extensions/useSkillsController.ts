@@ -97,10 +97,12 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
   const editable = Boolean(selected && !selected.readOnly && !blocked);
   const canToggle = Boolean(selected && !blocked);
   /** How many skills a run of this workspace actually receives (trusted project roots only). */
-  const reachable = useMemo(
-    () => effective.filter((skill) => skill.enabled && !skill.error && (trusted || skill.scope === "global")).length,
-    [effective, trusted]
-  );
+  const reachable = useMemo(() => {
+    if (trusted) return effective.filter((skill) => skill.enabled && !skillBlocked(skill)).length;
+    // An untrusted project may opt out, but cannot enable or replace a global winner.
+    const enabled = new Set(effective.filter((skill) => skill.enabled).map((skill) => skill.id));
+    return globalSkills.filter((skill) => skill.enabled && !skillBlocked(skill) && enabled.has(skill.id)).length;
+  }, [effective, globalSkills, trusted]);
 
   const target = creating ? newTarget(view) : selectedKey;
   const loading = Boolean(selected && !blocked && loaded?.key !== selectedKey);

@@ -8,6 +8,9 @@ import (
 )
 
 var ErrLimit = errors.New("safe filesystem limit exceeded")
+
+const nonblock = 0
+
 var errUnsupported = errors.New("descriptor-relative filesystem requires Linux or macOS")
 
 type Root struct{}
