@@ -521,14 +521,49 @@ func settleReason(class protocol.ErrorClass) string {
 	}
 }
 
+type attemptStream struct {
+	step      int
+	requestID string
+	onDelta   func(protocol.StreamDelta)
+}
+
+func (s attemptStream) emit(d protocol.StreamDelta) {
+	if s.onDelta == nil {
+		return
+	}
+	// A consumer may panic with the fragment itself. Never let that value
+	// reach the run's persisted panic report.
+	defer func() {
+		if recover() != nil {
+			panic("stream observer panicked")
+		}
+	}()
+	d.Step, d.RequestID = s.step, s.requestID
+	s.onDelta(d)
+}
+
+func (s attemptStream) reset() {
+	s.emit(protocol.StreamDelta{Reset: true})
+}
+
 // complete calls the model. A panic inside the client settles the envelope before it propagates to the
 // run's panic exit: the request may have been sent.
-func (l *Loop) complete(ctx context.Context, sessionID, requestID string, m Model, req protocol.ProviderRequest) (response protocol.ProviderResponse, err error) {
+func (l *Loop) complete(ctx context.Context, sessionID string, stream attemptStream, m Model, req protocol.ProviderRequest) (response protocol.ProviderResponse, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			l.settle(sessionID, requestID, reasonPanic)
+			l.settle(sessionID, stream.requestID, reasonPanic)
+			stream.reset()
 			panic(recovered)
 		}
 	}()
+	if stream.onDelta != nil {
+		// A provider may keep a request copy. Revoke its synchronous callback
+		// on return, before the loop decides whether to accept the response.
+		active := stream
+		defer func() { active = attemptStream{} }()
+		req.OnDelta = func(d protocol.StreamDelta) {
+			active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought})
+		}
+	}
 	return m.Client.Complete(ctx, req)
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 type literal struct {
@@ -143,4 +145,32 @@ func (c *connection) approvedServers(ctx context.Context, b *binding) []mcp.Conf
 		approved = append(approved, cfg)
 	}
 	return approved
+}
+
+// Called only at the effective dispatch boundary, with the arguments that
+// would run (after tool guards). Never persist or pass the grant to a child.
+func (s *server) executionApproval(b *binding, e *lcx.Engine) func(context.Context, string, map[string]any) bool {
+	return func(ctx context.Context, name string, args map[string]any) bool {
+		if ctx.Err() != nil || e.HostSessionAccess(ctx, b.id) != nil {
+			return false
+		}
+		if b.execAlways {
+			return true
+		}
+		call := toolCall(b.ws.cwd, protocol.ToolCallID(ctx), name, args)
+		delete(call, "sessionUpdate")
+		call["status"] = "pending"
+		call["kind"] = "execute"
+		if command, ok := args["command"].(string); ok {
+			call["title"] = "Run: " + command
+		}
+		switch s.permission(ctx, b.id, call, "Allow this command", "Allow commands for this session") {
+		case "allow-always":
+			b.execAlways = true
+		case "allow-once":
+		default:
+			return false
+		}
+		return ctx.Err() == nil && e.HostSessionAccess(ctx, b.id) == nil
+	}
 }

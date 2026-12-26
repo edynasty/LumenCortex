@@ -26,8 +26,11 @@ import (
 type AgentOptions struct {
 	// Source selects a configured route for this run and its children. It
 	// never rewrites the shared configuration or another session's defaults.
-	Source           string `json:"-"`
-	Subagents        *bool  `json:"-"` // explicit host override for supervised roots
+	Source    string `json:"-"`
+	Subagents *bool  `json:"-"` // explicit host override for supervised roots
+	// Both callbacks are run-local host authority, never session or child state.
+	OnDelta          func(protocol.StreamDelta)                         `json:"-"`
+	ApproveExec      func(context.Context, string, map[string]any) bool `json:"-"`
 	observer         func(context.Context, int64, <-chan Event) error
 	recoveryRevision string // exact post-reconcile subject bound to this admission
 	// Cognition is resolved once at Runtime admission, before preparation can
@@ -677,10 +680,22 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	// Execution tasks and read-only subagents are never interactive (ADR-0006 D3): a child run works its
 	// goal to the completion gate whatever its options say.
-	interactive := opts.Interactive && opts.parentSessionID == ""
+	interactive := opts.Interactive && !child
+	authority := policyAuthority(policy)
+	approve := opts.ApproveExec
+	// An approval can narrow a root's full authority to individual commands.
+	// It cannot raise a configured agent, inherited child or host policy cap.
+	if !interactive || opts.Policy != toolset.PolicyWorkspace || policy != toolset.PolicyWorkspace || intent != nil || maintenance {
+		approve = nil
+	} else if profile, ok := effective.Agent(plan.agentID); !ok || profile.Policy != config.PolicyFull {
+		approve = nil
+	}
+	if approve != nil {
+		authority = "Workspace edits are allowed. Commands require the user's approval. If denied, continue without that action."
+	}
 	systemPrompt := opts.SystemPrompt
 	if systemPrompt == "" {
-		systemPrompt = agent.SystemPrompt(interactive, policyAuthority(policy))
+		systemPrompt = agent.SystemPrompt(interactive, authority)
 	}
 	// The system prefix is assembled once, from this Start's configuration: the base prompt, the
 	// instruction files (project ones only in a trusted workspace), the skills catalog and the
@@ -703,8 +718,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
-		workUnits: workUnits,
-		cfg:       cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,
+		workUnits:   workUnits,
+		approveExec: approve,
+		cfg:         cfg, workspace: agentWorkspace, sessionID: sessionID, runID: runID, parentID: opts.parentSessionID,
 		policy: policy, trusted: plan.trusted, cognition: &cognitionOn, maintenance: maintenance,
 		subagents: opts.subagents, tasks: opts.tasks != nil, spawnAgents: plan.spawnAgents,
 		allow: opts.ToolAllowlist, deny: opts.ToolDenylist, skills: newSkillReader(prompt.Skills.Eligible),
@@ -826,6 +842,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		decisions = append(decisions, instructionsDecision(text))
 	}
 	loopOpts := agent.Options{
+		OnDelta:                 opts.OnDelta,
 		MaxSteps:                opts.MaxSteps,
 		MaxToolCallsPerStep:     opts.MaxToolCallsPerStep,
 		RecordExperienceActions: cognitionOn && !maintenance,

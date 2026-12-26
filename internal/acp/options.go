@@ -3,6 +3,7 @@ package acp
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -28,6 +29,9 @@ type catalogModel struct {
 
 type selection struct {
 	mode          string
+	source        string
+	baseAvailable bool
+	sources       []map[string]any
 	model         config.ModelRef
 	effort        config.Effort
 	override      config.Effort  // empty preserves Core's per-candidate default and failover rules
@@ -57,6 +61,16 @@ func pickerCatalog(cfg *config.Config) config.Effective {
 
 func newSelection(eff config.Effective, mode string, pinned config.ModelRef, agentID string) (selection, error) {
 	var c selection
+	c.source = eff.ActiveSource
+	c.baseAvailable = c.source == ""
+	for _, id := range slices.Sorted(maps.Keys(eff.Sources)) {
+		source := eff.Sources[id]
+		o := map[string]any{"value": id, "name": cmp.Or(source.Name, id)}
+		if source.Description != "" {
+			o["description"] = source.Description
+		}
+		c.sources = append(c.sources, o)
+	}
 	profile, _ := eff.Agent(cmp.Or(agentID, config.AgentDefault))
 	var first config.ModelRef
 	if len(profile.Models) > 0 {
@@ -182,6 +196,16 @@ func (c selection) describe() map[string]any {
 		modeOptions = append(modeOptions, map[string]any{"value": mode.id, "name": mode.name})
 	}
 	options := []map[string]any{selectOption("mode", "Mode", c.mode, modeOptions)}
+	if len(c.sources) >= 2 {
+		choices, current := c.sources, c.source
+		if c.baseAvailable {
+			current = cmp.Or(current, baseSource)
+			choices = append([]map[string]any{{"value": baseSource, "name": "Configured defaults"}}, choices...)
+		}
+		o := selectOption("source", "Source Profile", current, choices)
+		delete(o, "category") // ACP reserves categories for standard pickers.
+		options = append(options, o)
+	}
 	result := map[string]any{
 		"modes":         map[string]any{"currentModeId": c.mode, "availableModes": modes},
 		"configOptions": options,

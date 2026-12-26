@@ -20,7 +20,11 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	if err != nil {
 		return invalid(err.Error())
 	}
-	if b.selection.model == "" {
+	var cmd, arg string
+	if len(blocks) == 1 && len(input.images) == 0 {
+		cmd, arg = command(input.text)
+	}
+	if b.selection.model == "" && cmd != "source" && cmd != "debug" {
 		return invalid("No tool-capable model is configured for this workspace")
 	}
 	if len(input.images) > 0 && !b.selection.imageFallback && !b.selection.lookup(b.selection.model).image {
@@ -35,7 +39,7 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	b.mu.Unlock()
 	go func() {
 		defer cancel()
-		stop, problem := s.run(ctx, b, input)
+		stop, problem := s.run(ctx, b, input, cmd, arg)
 		b.mu.Lock()
 		if ctx.Err() != nil {
 			stop, problem = "cancelled", nil
@@ -48,8 +52,15 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	return nil
 }
 
-func (s *server) run(ctx context.Context, b *binding, input promptInput) (string, *rpcError) {
-	if len(b.servers) != 0 {
+func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, arg string) (string, *rpcError) {
+	if cmd == "source" || cmd == "debug" {
+		return "end_turn", s.localCommand(ctx, b, cmd, arg)
+	}
+	review := cmd == "review"
+	if review && arg != "" {
+		return "", invalid("Usage: /review")
+	}
+	if !review && len(b.servers) != 0 {
 		approved := s.approvedServers(ctx, b)
 		if ctx.Err() != nil {
 			return "cancelled", nil
@@ -66,6 +77,13 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput) (string
 	if problem != nil {
 		return "", problem
 	}
+	if review {
+		var problem *rpcError
+		input.text, problem = reviewInput(ctx, e, b)
+		if problem != nil {
+			return "", problem
+		}
+	}
 	if b.draft != nil {
 		opts := *b.draft
 		opts.Goal, opts.Input, opts.Images = cmp.Or(title(input.text), "Image attachment"), input.text, input.images
@@ -75,7 +93,7 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput) (string
 		b.draft = nil
 		input = promptInput{} // NewSession already committed the first user row.
 	}
-	cfg, loadErr := config.LoadSource(b.ws.cwd, b.source)
+	cfg, loadErr := config.LoadSource(b.ws.cwd, b.selection.source)
 	if loadErr != nil {
 		return "", failed("Cannot resolve the workspace source profile")
 	}
@@ -85,7 +103,15 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput) (string
 	}
 	c := b.selection
 	subagents := config.Enabled(eff.Features.Subagents, true)
-	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: b.source}
+	feed := newLiveFeed(eff.Features)
+	opts := lcx.AgentOptions{Interactive: true, Input: input.text, Images: input.images, ModelRef: c.model, Effort: c.override, Policy: c.mode, Subagents: &subagents, Source: c.source, OnDelta: feed.send}
+	if review {
+		subagents = false
+		opts.Policy = config.PolicyReadOnly
+		opts.ToolAllowlist = []string{"read_file", "find_files", "list_dir", "search_text"}
+	} else if c.mode == config.PolicyWorkspace {
+		opts.ApproveExec = s.executionApproval(b, e)
+	}
 	if enabled := eff.Features.Cognition; enabled != nil {
 		opts.Cognition = lcx.CognitionDisabled
 		if *enabled {
@@ -97,7 +123,8 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput) (string
 	}
 	result, err := e.RunAgentObserved(ctx, b.id, opts, func(readCtx context.Context, after int64, events <-chan lcx.Event) error {
 		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) { s.update(b.id, u) })
-		p.seq = after
+		defer close(feed.stopped)
+		p.seq, p.feed = after, feed
 		return p.stream(readCtx, events, c.contextSize)
 	})
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {

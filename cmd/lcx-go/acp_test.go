@@ -224,8 +224,16 @@ func (c *acpClient) bind(method, cwd string) (acpResult, []acpUpdate) {
 	}
 	f := c.read()
 	u := f.Params.Update
-	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || u.AvailableCommands == nil || len(u.AvailableCommands) != 0 {
-		c.t.Fatalf("%s: expected immediate empty commands after result, got %+v", method, f)
+	var names []string
+	for _, data := range u.AvailableCommands {
+		var command struct{ Name, Description string }
+		if json.Unmarshal(data, &command) != nil || command.Description == "" {
+			c.t.Fatal("invalid command description")
+		}
+		names = append(names, command.Name)
+	}
+	if f.Method != "session/update" || u.SessionUpdate != "available_commands_update" || !slices.Equal(names, []string{"source", "debug", "review"}) {
+		c.t.Fatalf("%s: expected immediate command list after result, got %+v", method, f)
 	}
 	return r, updates
 }
@@ -437,6 +445,9 @@ func (c *acpClient) turn(text, answer string, size, used int, read bool) {
 }
 
 func TestACPTurnsAndRestart(t *testing.T) {
+	// This client opts out even for live frames. Other clients may receive
+	// private thought deltas, but never on a subsequent load.
+	t.Setenv("LCX_ACP_THOUGHT_STREAM", "0")
 	var step atomic.Int32
 	secondTurn := make(chan acpObject, 1)
 	ws := acpWorkspace(t, func(w http.ResponseWriter, r *http.Request) {

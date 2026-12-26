@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +34,10 @@ type Options struct {
 	Workspace string
 	Policy    string
 	Shell     *shell.Runner
+	// ApproveExec is a run-local, one-call decision for interactive workspace
+	// commands. The host supplies it only on interactive root runs. It sees
+	// the effective arguments after lifecycle guards, never an MCP request.
+	ApproveExec func(context.Context, string, map[string]any) bool
 	// LSP is the workspace's language servers as this run reaches them (lsp.Manager.ForRun): whether a
 	// call may start a server is decided there, by the workspace's trust (ADR-0013).
 	LSP        *lsp.Access
@@ -94,6 +100,7 @@ type Set struct {
 	workspace       string
 	realWorkspace   string
 	policy          string
+	approveExec     func(context.Context, string, map[string]any) bool
 	shell           *shell.Runner
 	repository      *repository.Service
 	lsp             *lsp.Access
@@ -184,6 +191,9 @@ func New(opts Options) (*Set, error) {
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(opts.ShellTimeout, opts.ShellMaxTimeout, opts.Jobs != nil)
 	s := &Set{workspace: root, realWorkspace: real, policy: policy, shell: runner, repository: repoService, lsp: opts.LSP, mcp: opts.MCP, currentMCP: opts.CurrentMCP, subagents: opts.Subagents, subagentAgents: opts.SubagentAgents, threads: opts.Threads, knowledge: opts.Knowledge, skills: opts.Skills, notebooks: opts.Notebook, protected: opts.Protected, shellTimeoutDefault: shellTimeout, shellMaxTimeout: shellMaxTimeout, jobs: opts.Jobs, outputs: opts.Outputs, wakeups: opts.Wakeups, log: newToolsetLogger(opts.Logger), sessionID: opts.SessionID, events: opts.Events, tools: map[string]tool{}}
+	if policy == PolicyWorkspace {
+		s.approveExec = opts.ApproveExec
+	}
 	s.noWorkUnits = opts.NoWorkUnits
 	s.noBashPipeProbe = opts.NoBashPipeProbe
 	s.foregroundWait = maxShellYieldSeconds * time.Second
@@ -246,7 +256,7 @@ func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 			}
 			spec.Permission = mcpEffectiveToolPermission(live)
 		}
-		if !s.policyAllows(spec) {
+		if !s.policyAllows(spec) && !s.RequiresExecApproval(name) {
 			continue
 		}
 		effective[name] = spec
@@ -290,6 +300,27 @@ func (s *Set) Catalog() []CatalogTool {
 	return out
 }
 
+// RequiresExecApproval identifies the command surface offered only for an
+// interactive decision. It is not a standing grant for nested callbacks.
+func (s *Set) RequiresExecApproval(name string) bool {
+	if s.approveExec == nil {
+		return false
+	}
+	switch name {
+	case protocol.ToolBash, ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_list":
+		return true
+	}
+	return false
+}
+
+type withoutExecApprovalKey struct{}
+
+// WithoutExecApproval prevents a nested dispatch from using the interactive
+// command channel, even when the caller wraps the set behind a narrower API.
+func WithoutExecApproval(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutExecApprovalKey{}, true)
+}
+
 func (s *Set) Execute(ctx context.Context, name string, args map[string]any, onOutput func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	t, ok := s.tools[name]
 	if !ok {
@@ -299,7 +330,25 @@ func (s *Set) Execute(ctx context.Context, name string, args map[string]any, onO
 	// boundary (CallAgentTool -> AllowTool) so a tool narrowed after registration is not
 	// erroneously rejected by a frozen registration-time spec while still failing closed.
 	if t.mcpServer == "" && !s.policyAllows(t.spec) {
-		return protocol.ToolResult{OK: false, Denied: true, Permission: t.spec.Permission, Content: `{"error":"tool denied by policy"}`}, nil
+		if !s.RequiresExecApproval(name) || ctx.Value(withoutExecApprovalKey{}) != nil {
+			return protocol.ToolResult{Denied: true, Permission: t.spec.Permission, Content: `{"error":"tool denied by policy"}`}, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		// The approver can decide, not rewrite the arguments that passed the
+		// guards. job_ids is the command surface's only non-scalar argument.
+		view := maps.Clone(args)
+		if ids, ok := args["job_ids"].([]any); ok {
+			view["job_ids"] = slices.Clone(ids)
+		}
+		approved := s.approveExec(ctx, name, view)
+		if err := ctx.Err(); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if !approved {
+			return protocol.ToolResult{Denied: true, Permission: t.spec.Permission, Content: `{"error":"execution denied by user"}`}, nil
+		}
 	}
 	return t.execute(ctx, args, onOutput)
 }

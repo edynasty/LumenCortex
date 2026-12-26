@@ -1455,6 +1455,7 @@ candidateLoop:
 		built := proj.Window
 		built.Tokens += proj.view.tokens
 		requestID := projection.RequestID
+		stream := attemptStream{step: int(step), requestID: requestID, onDelta: opts.OnDelta}
 		attempts++
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
@@ -1465,12 +1466,14 @@ candidateLoop:
 		})
 		if err := ctx.Err(); err != nil {
 			l.settleFailed(sessionID, requestID, reasonCancelled)
+			stream.reset()
 			cause := exitFor(protocol.ClassCancelled, err)
 			return attempt{}, &cause
 		}
 		if pendingRetry {
 			if opts.RecoveryState != nil {
 				if err := l.Store.ChargeRecovery(ctx, opts.RecoveryOwner, requestID); err != nil {
+					stream.reset()
 					if serr := l.settleWithin(ctx, requestID, session.Settlement{To: session.RequestFailed, Reason: "recovery_not_dispatched"}); serr != nil {
 						err = errors.Join(err, serr)
 					}
@@ -1491,7 +1494,7 @@ candidateLoop:
 		}
 		usage.Requests++
 		started := time.Now()
-		response, err := l.complete(ctx, sessionID, requestID, m, req)
+		response, err := l.complete(ctx, sessionID, stream, m, req)
 		answeredAt := time.Now()
 		elapsed := answeredAt.Sub(started)
 		conflict := ResponseIdentityConflict(&response, err)
@@ -1511,6 +1514,7 @@ candidateLoop:
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 			}
 			if discard {
+				stream.reset()
 				completed["discarded"] = KindEmptyResponse
 				completed["requestId"] = requestID
 			}
@@ -1552,6 +1556,7 @@ candidateLoop:
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq), view: proj.view}, nil
 		}
+		stream.reset()
 		var providerErr *protocol.ProviderError
 		hasProviderErr := errors.As(err, &providerErr)
 		preSendRefused := hasProviderErr && providerErr.PreSend

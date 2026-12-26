@@ -189,11 +189,12 @@ func callbackSpec(spec protocol.ToolSpec) bool {
 	return callbackAllowedBuiltins[name]
 }
 
-// An explicit application is already in the host-authorized main run; it may
-// execute a foreground bash action. Eval cells keep their narrower sandbox.
+// An explicit application can replay foreground bash only with a standing
+// command grant. A workspace prompt is for one top-level call, not replay.
 func (d *callbackDispatcher) allowed(spec protocol.ToolSpec) bool {
 	if d.application && spec.Name == protocol.ToolBash {
-		return true
+		gate, ok := d.loop.Tools.(interface{ RequiresExecApproval(string) bool })
+		return !ok || !gate.RequiresExecApproval(spec.Name)
 	}
 	return callbackSpec(spec)
 }
@@ -362,7 +363,7 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 		}
 		entry.ExecutionID = x.id
 	}
-	toolCtx := protocol.WithToolCallID(ctx, callID)
+	toolCtx := protocol.WithToolCallID(toolset.WithoutExecApproval(ctx), callID)
 	if pre.Args != nil {
 		toolCtx = protocol.WithReplacedArgs(toolCtx)
 	}

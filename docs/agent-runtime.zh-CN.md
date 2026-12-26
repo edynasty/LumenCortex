@@ -7,8 +7,11 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 把外部 Agent 命令设为 `lcx-go acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 64 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx-go --version`、`-v`、`version` 打印单行 `lcx-go <版本号>` 后退出。两个入口都不会把启动目录当作工作区。
 
 - 提供绝对路径 `cwd` 和 `mcpServers`（通常为 `[]`）。`session/new` 只读有效模型目录并在内存预留 ID。首次 `session/prompt` 才打开工作区、写入首条输入，探针直接关闭不会建库。`session/list` 指定 `cwd` 时打开对应库，省略时只列本进程已打开的库；下一页把 `nextCursor` 作为 `cursor` 传回。
-- `session/load` 在响应前按序回放库中可见的用户消息、助手消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知空命令列表。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。
-- **默认模式是 `full`，包括执行命令。** 可在启动前设置 `LCX_ACP_DEFAULT_MODE=workspace`（可编辑工作区，不可执行 shell）或 `read-only`（只读探索）。回合间使用 `session/set_mode`、`session/set_model` 或 `session/set_config_option`（`mode`、`model`、`thought_level`）。只列支持工具调用的模型和对应适配器能编码的推理档位，另含 `auto`。优先使用会话已选模型，其次是 Agent 首选模型、全局默认模型。未手动选择推理档位时沿用 Core 对各候选模型的默认策略。Provider 凭据沿用 Core 配置，不写入提示词。
+- `session/load` 在响应前按序回放可见消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知可用命令。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。
+- **默认模式是 `full`，包括执行命令。** `LCX_ACP_DEFAULT_MODE=workspace` 允许直接编辑工作区，执行命令需通过 `session/request_permission`：仅本次、当前绑定内允许命令或拒绝。拒绝作为失败工具结果交回模型继续决策；取消会放弃审批并忽略迟到回复。角色权限上限仍生效，授权不扩展到 MCP 或调试器。只读探索用 `read-only`。
+- 回合之间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `source`，也可用 `session/set_mode`、`session/set_model`。选择器只列支持工具调用的模型和适配器能编码的推理档位，另含 `auto`。加载时优先使用已保存的模型。配置至少两个 `sources` 时，**Source Profile** 可联动切换模型、备用链、委派角色和默认推理档位。Provider 凭据通过 Core 配置，不写入提示词。
+- `/source [id]` 查看或切换模型路由。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
+- SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 只实时传输；客户端仍可能展示或保存收到的内容，不可信客户端应关闭该开关。
 - 客户端 `mcpServers` 中受支持的条目替代当轮默认 MCP 目录，支持 stdio、Streamable HTTP、旧式 SSE。仅 `full` 模式通过 `session/request_permission` 请求本轮或本次绑定内的启动授权；其他模式、拒绝或客户端不支持授权时均不启动。客户端凭据与授权不落盘。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
@@ -25,6 +28,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
 | `firstExitAudit` | 默认关。`LCX_FIRST_EXIT_AUDIT=0` 或 `1` 可覆写，仅适用于自主 CLI 任务，交互回合不触发。 |
+| `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，不启用存储或重放。 |
 
 ## 一次 Run 如何工作
 

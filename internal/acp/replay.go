@@ -26,6 +26,8 @@ type projection struct {
 	calls    map[string]*pendingCall
 	outcomes map[string][]bool
 	denied   error
+	feed     *liveFeed
+	live     partialMessage
 }
 
 func newProjection(ctx context.Context, e *lcx.Engine, id, cwd string, emit func(map[string]any)) *projection {
@@ -133,9 +135,7 @@ func (p *projection) project(row lcx.Message, until *toolEvent) bool {
 		}
 	case "assistant":
 		clear(p.calls)
-		if m.Content != "" {
-			p.emit(map[string]any{"sessionUpdate": "agent_message_chunk", "content": textBlock(m.Content)})
-		}
+		p.assistant(row.Seq, m.Content)
 		if len(m.ToolCalls) != 0 && p.calls == nil {
 			p.calls = make(map[string]*pendingCall, len(m.ToolCalls))
 		}

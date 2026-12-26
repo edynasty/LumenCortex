@@ -84,7 +84,8 @@ type binding struct {
 	id           string
 	ws           *workspace
 	selection    selection
-	source       string
+	agentID      string
+	execAlways   bool
 	debug        *bool
 	debugGranted bool
 	servers      []mcp.Config
@@ -214,10 +215,15 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		case "session/set_mode":
 			key, value = "mode", p.Mode
 		}
-		if err := b.selection.set(key, value); err != nil {
+		if key == "source" {
+			if err := b.selectSource(value); err != nil {
+				return err
+			}
+		} else if err := b.selection.set(key, value); err != nil {
 			return invalid(err.Error())
 		}
 		if key == "mode" && value != "full" {
+			b.debug = nil
 			if err := b.revokeDebug(ctx); err != nil {
 				return failed("Cannot release debugger")
 			}
@@ -303,13 +309,13 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 			return failed("Cannot release debugger")
 		}
 	}
-	b.source = effective.ActiveSource
+	b.agentID = agentID
 	s.sessions[b.id] = b
 	result := b.selection.describe()
 	if b.draft != nil {
 		result["sessionId"] = b.id
 	}
 	s.reply(f.ID, result, nil)
-	s.update(b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []string{}})
+	s.update(b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": availableCommands()})
 	return nil
 }

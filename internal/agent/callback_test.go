@@ -13,6 +13,7 @@ import (
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -98,6 +99,34 @@ func TestCallbackToolsIsTheSandboxSubset(t *testing.T) {
 		if slices.Contains(names, denied) {
 			t.Fatalf("%s must not be offered to a cell: %v", denied, names)
 		}
+	}
+}
+
+func TestExperienceCannotBorrowInteractiveBashApproval(t *testing.T) {
+	for _, policy := range []string{toolset.PolicyWorkspace, toolset.PolicyFull} {
+		t.Run(policy, func(t *testing.T) {
+			tools, err := toolset.New(toolset.Options{
+				Workspace: t.TempDir(), Policy: policy,
+				ApproveExec: func(context.Context, string, map[string]any) bool {
+					t.Fatal("nested callback requested a top-level grant")
+					return true
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &callbackDispatcher{loop: &Loop{Tools: tools}, application: true, run: &run{}, spend: &Spend{}, journal: &callbackJournal{}}
+			specs, err := d.Tools(t.Context())
+			if err != nil || !containsTool(specs, "read_file") || containsTool(specs, protocol.ToolBash) != (policy == toolset.PolicyFull) {
+				t.Fatalf("nested capabilities: bash=%v, err=%v", containsTool(specs, protocol.ToolBash), err)
+			}
+			if policy == toolset.PolicyWorkspace {
+				result, err := d.Call(t.Context(), protocol.ToolBash, map[string]any{"command": "echo nested"})
+				if err != nil || !result.Denied || result.Permission != "sandbox" || d.spend.ToolCalls != 0 {
+					t.Fatalf("nested bash reached admission: %+v, err=%v, calls=%d", result, err, d.spend.ToolCalls)
+				}
+			}
+		})
 	}
 }
 

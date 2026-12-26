@@ -549,8 +549,10 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	}
 	reader := activityReader{r: resp.Body, touch: touch, paused: &idlePaused}
 	var out protocol.ProviderResponse
+	var output streamOutput
 	if c.stream {
-		out, err = c.readStream(ctx, attemptCtx, cancel, stopIdle, reader)
+		output.send = req.OnDelta
+		out, err = c.readStream(ctx, attemptCtx, cancel, stopIdle, reader, &output)
 	} else {
 		out, err = c.readJSON(reader)
 	}
@@ -566,72 +568,140 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	if malformedDSMLToolStop(out, req) {
 		return protocol.ProviderResponse{}, errMalformedDSMLToolStop
 	}
-	c.reclassifyLeakedReasoning(&out)
+	// Direct callers historically keep literal tags in no-tool deliverables.
+	// A live request, including its JSON fallback, must settle to exactly the
+	// same safe content as its callback, even when it did not call a tool.
+	if len(out.Message.ToolCalls) != 0 || req.OnDelta != nil {
+		output.settle(&out, c.echo)
+	}
 	return out, nil
 }
 
-// reclassifyLeakedReasoning moves reasoning a gateway left at the head of a tool-call step's text into
-// the step's reasoning echo, before anything stores or publishes the step: reasoning is never persisted
-// (design §4.6). A reply without tool calls is the deliverable, which may legitimately hold such tags,
-// and stays as it is.
-func (c *Client) reclassifyLeakedReasoning(out *protocol.ProviderResponse) {
-	if len(out.Message.ToolCalls) == 0 {
+// streamOutput observes the existing wire builder, never a second copy of the
+// stream. The same parser handles single-shot replies and arbitrary SSE cuts.
+type streamOutput struct {
+	send        func(protocol.StreamDelta)
+	plain       bool
+	start, seen int
+	prefix      *reasoningPrefix
+}
+
+func (o *streamOutput) consume(text string, final bool) {
+	if !o.plain && o.prefix == nil {
+		// Skip only new spacing and formatting marks (including BOMs). Keep the
+		// original bytes until we know whether this is ordinary prose.
+		head := strings.TrimLeftFunc(text[o.start:], func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+		})
+		o.start = len(text) - len(head)
+		const marker = "<think"
+		if !final && len(head) < len(marker) && strings.EqualFold(head, marker[:len(head)]) {
+			return
+		}
+		if hasTagPrefix(head, marker) {
+			o.prefix = &reasoningPrefix{pos: o.start, end: o.start}
+			o.seen = o.start
+		} else {
+			o.plain = true
+		}
+	}
+	if o.plain {
+		if o.send != nil && o.seen < len(text) {
+			o.send(protocol.StreamDelta{Text: text[o.seen:]})
+		}
+	} else {
+		p := o.prefix
+		// Match TrimSpace on the complete tagged input without rescanning a
+		// growing tail of whitespace on each chunk.
+		if n := len(strings.TrimRightFunc(text[o.seen:], unicode.IsSpace)); n != 0 {
+			p.end = o.seen + n
+		}
+		p.consume(text[:p.end], final)
+		if o.send != nil && !final {
+			// A closing tag can reclassify ALL text between blocks as hidden.
+			// Only the definite thought prefix is safe to publish before EOF.
+			n := p.from
+			if p.ambiguous || p.from == p.to {
+				n = p.bare.Len()
+			}
+			if n > p.sent {
+				o.send(protocol.StreamDelta{Thought: p.bare.String()[p.sent:n]})
+				p.sent = n
+			}
+		}
+	}
+	o.seen = len(text)
+}
+
+func (o *streamOutput) settle(out *protocol.ProviderResponse, echo string) {
+	o.consume(out.Message.Content, true)
+	p := o.prefix
+	if p == nil {
 		return
 	}
-	// A BOM or a zero-width formatting mark is not visible prose before the block.
-	text := strings.TrimLeftFunc(out.Message.Content, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
-	})
-	if !hasTagPrefix(text, "<think") {
-		return
+	said, leaked := p.result()
+	out.Message.Content = strings.TrimSpace(said)
+	if o.send != nil {
+		if p.sent < len(leaked) {
+			o.send(protocol.StreamDelta{Thought: leaked[p.sent:]})
+		}
+		if out.Message.Content != "" {
+			o.send(protocol.StreamDelta{Text: out.Message.Content})
+		}
 	}
-	said, leaked := splitLeakedReasoning(strings.TrimSpace(text))
 	if prior := out.Echo.Data(); len(prior) > 0 {
 		leaked = string(prior) + "\n" + leaked
 	}
-	out.Message.Content, out.Echo = strings.TrimSpace(said), responseEcho(c.echo, leaked)
+	out.Echo = responseEcho(echo, leaked)
 	out.Meta.AppendDiagnostic(protocol.DiagnosticPrefixThinkingCandidate)
 }
 
-// splitLeakedReasoning splits text, which starts with an opening tag, in one pass and drops the tags. A
-// block ends when every tag opened in it was closed by its own closing tag, innermost first; said is the
-// text behind the last block that ended, up to a tag that opens another. A closing tag that is damaged or
-// matches no open one means the blocks cannot be told from the text, and all of it is leaked.
-func splitLeakedReasoning(text string) (said, leaked string) {
-	var bare strings.Builder // text without its tags
-	var open []string        // the names of the open tags, outermost first
-	from, to := 0, 0         // the part of bare that is said; to is -1 while it runs on
-	ambiguous := false
-	for {
-		at, tag := nextReasoningTag(text)
-		bare.WriteString(text[:at])
+// A block ends when every tag opened in it was closed by its own closing
+// tag, innermost first. A damaged or unmatched close makes all text hidden.
+type reasoningPrefix struct {
+	pos, end  int             // unparsed range in the original content
+	bare      strings.Builder // text without its tags
+	open      []string        // names of open tags, outermost first
+	from, to  int             // possible visible span in bare; -1 means open-ended
+	ambiguous bool
+	sent      int // bytes of bare already sent as thought
+}
+
+func (p *reasoningPrefix) consume(text string, final bool) {
+	for p.pos < len(text) {
+		at, tag := nextReasoningTag(text[p.pos:], final)
+		p.bare.WriteString(text[p.pos : p.pos+at])
+		p.pos += at
 		if tag.size == 0 {
 			break
 		}
-		text = text[at+tag.size:]
-		switch last := len(open) - 1; {
+		p.pos += tag.size
+		switch last := len(p.open) - 1; {
 		case !tag.closes:
-			if last < 0 && to < 0 {
-				to = bare.Len()
+			if last < 0 && p.to < 0 {
+				p.to = p.bare.Len()
 			}
-			open = append(open, tag.name)
-		case last < 0 || tag.damaged || open[last] != tag.name:
-			ambiguous = true
+			p.open = append(p.open, tag.name)
+		case last < 0 || tag.damaged || p.open[last] != tag.name:
+			p.ambiguous = true
 		default:
-			open = open[:last]
+			p.open = p.open[:last]
 			if last == 0 {
-				from, to = bare.Len(), -1
+				p.from, p.to = p.bare.Len(), -1
 			}
 		}
 	}
-	all := bare.String()
-	if ambiguous {
+}
+
+func (p *reasoningPrefix) result() (said, leaked string) {
+	all := p.bare.String()
+	if p.ambiguous {
 		return "", all
 	}
-	if to < 0 {
-		to = len(all)
+	if p.to < 0 {
+		p.to = len(all)
 	}
-	return all[from:to], all[:from] + all[to:]
+	return all[p.from:p.to], all[:p.from] + all[p.to:]
 }
 
 // reasoningTag is a thinking or think tag. Gateways also send tags without their closing bracket, which
@@ -647,15 +717,18 @@ func hasTagPrefix(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
-// nextReasoningTag returns the first reasoning tag of text and where it is; len(text) and no tag when
-// there is none.
-func nextReasoningTag(text string) (int, reasoningTag) {
+// Leave a partial tag for the next chunk, including a complete name whose
+// closing bracket may still arrive. At EOF apply the damaged-tag rules.
+func nextReasoningTag(text string, final bool) (int, reasoningTag) {
 	for at := 0; at < len(text); at++ {
 		if text[at] != '<' {
 			continue
 		}
 		rest, closes := strings.CutPrefix(text[at+1:], "/")
 		for _, name := range []string{"thinking", "think"} {
+			if !final && len(rest) <= len(name) && strings.EqualFold(rest, name[:len(rest)]) {
+				return at, reasoningTag{}
+			}
 			if hasTagPrefix(rest, name) {
 				after, whole := strings.CutPrefix(rest[len(name):], ">")
 				return at, reasoningTag{name: name, closes: closes, damaged: !whole, size: len(text) - at - len(after)}
@@ -789,6 +862,7 @@ func (c *Client) readStream(
 	cancel context.CancelCauseFunc,
 	stopIdle func(),
 	body io.Reader,
+	output *streamOutput,
 ) (protocol.ProviderResponse, error) {
 	cr := &countingReader{r: body, maxBytes: c.maxResponseBytes}
 	sseReader := sse.NewReader(cr, sse.Config{})
@@ -865,6 +939,14 @@ func (c *Client) readStream(
 		}
 		if applyErr := builder.apply(event); applyErr != nil {
 			return protocol.ProviderResponse{}, wrapObservedOutput(malformed(applyErr), builder.observedOutputBytes)
+		}
+		if output.send != nil {
+			for _, choice := range event.Choices {
+				if thought := choice.Delta.ReasoningContent; thought != "" {
+					output.send(protocol.StreamDelta{Thought: thought})
+				}
+			}
+			output.consume(builder.content.String(), false)
 		}
 		if builder.finished && !graceActive {
 			graceActive = true

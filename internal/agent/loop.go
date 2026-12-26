@@ -410,20 +410,26 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		response := answered.Response
 		assistant := response.Message
 		assistant.Role = "assistant"
+		stream := attemptStream{step: int(step), requestID: answered.RequestID, onDelta: opts.OnDelta}
+		if err := ctx.Err(); err != nil {
+			l.settle(sessionID, answered.RequestID, reasonCancelled)
+			stream.reset()
+			return l.exit(ctx, state, usage, exitFor(protocol.ClassCancelled, err))
+		}
 		calls := assistant.ToolCalls
 		if opts.MaxToolCallsPerStep > 0 && len(calls) > opts.MaxToolCallsPerStep {
 			calls = calls[:opts.MaxToolCallsPerStep]
-			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": len(calls)})
 		}
+		stepCalls := len(calls)
 		if room := spend.toolRoom(opts.Budget); room >= 0 && len(calls) > room {
 			// The calls past the budget are not stored or run: the next step's admission ends the run.
 			calls = calls[:room]
-			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": len(calls), "reason": KindBudgetToolCalls})
 		}
 		calls = preserveToolArguments(calls)
 		assistant.ToolCalls = calls
 		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant)
 		if err != nil {
+			stream.reset()
 			if errors.Is(err, session.ErrFenced) {
 				// The store committed the envelope as unknown and kept the message out: nothing more
 				// is sent or run for this session (R-1).
@@ -433,6 +439,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			// settlement is left to Reconcile.
 			l.settle(sessionID, answered.RequestID, reasonAnswerNotSaved)
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		}
+		stream.emit(protocol.StreamDelta{Committed: true, Seq: seq})
+		if stepCalls < len(response.Message.ToolCalls) {
+			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": stepCalls})
+		}
+		if len(calls) < stepCalls {
+			l.emit("tools.deferred", sessionID, map[string]any{"step": step, "requested": len(response.Message.ToolCalls), "executing": len(calls), "reason": KindBudgetToolCalls})
 		}
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)

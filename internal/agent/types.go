@@ -156,6 +156,9 @@ type SystemLayer struct {
 
 // Options is a run's fixed inputs.
 type Options struct {
+	// OnDelta observes admitted main requests synchronously. Speculative text and
+	// thoughts are run-local, never transcript rows or public events.
+	OnDelta func(protocol.StreamDelta) `json:"-"`
 	// MaxSteps: positive is explicit, -1 is unlimited; zero uses config.DefaultMaxSteps.
 	MaxSteps int
 	// MaxToolCallsPerStep truncates batches only when explicitly positive; nonpositive is unlimited.

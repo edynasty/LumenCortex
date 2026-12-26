@@ -324,6 +324,37 @@ func TestKeptOutputEndsAtTheHandoff(t *testing.T) {
 // read_output shows what bash printed, so a policy without bash has neither; and it takes no argument
 // its schema refuses.
 func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
+	t.Run("workspace approval is per output read", func(t *testing.T) {
+		ws := t.TempDir()
+		allowRead := false
+		set, err := New(Options{
+			Workspace: ws, Policy: PolicyWorkspace,
+			Outputs: testOutputs{outputs.New(t.TempDir(), outputs.DefaultLimits), "session_a"},
+			ApproveExec: func(_ context.Context, name string, args map[string]any) bool {
+				return name == protocol.ToolBash || name == ToolReadOutput && allowRead
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec, ok := findSpec(set.Specs(nil), ToolReadOutput); !ok || spec.Permission != "exec" {
+			t.Fatalf("missing exec-tier output reader: %+v", spec)
+		}
+		put32K(t, ws, "big", 40_000)
+		res, err := set.Execute(offered, protocol.ToolBash, map[string]any{"command": "cat big"}, nil)
+		if err != nil || !res.OK {
+			t.Fatalf("capture: %+v %v", res, err)
+		}
+		handle, from, _ := span(t, decode(t, res)["stdout"].(map[string]any), "middle")
+		args := map[string]any{"handle": handle, "offset": float64(from)}
+		if denied, err := set.Execute(offered, ToolReadOutput, args, nil); err != nil || !denied.Denied || denied.Permission != "exec" {
+			t.Fatalf("bash approval leaked into read_output: %+v %v", denied, err)
+		}
+		allowRead = true
+		if read, err := set.Execute(offered, ToolReadOutput, args, nil); err != nil || !read.OK {
+			t.Fatalf("approved read_output: %+v %v", read, err)
+		}
+	})
 	for policy, want := range map[string]bool{PolicyReadOnly: false, PolicyWorkspace: false, PolicyFull: true} {
 		s, _, _ := outputSet(t, outputs.DefaultLimits, policy)
 		names := map[string]bool{}

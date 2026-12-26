@@ -556,7 +556,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	reader := activityReader{r: resp.Body, touch: touch, paused: &idlePaused}
 	var out protocol.ProviderResponse
 	if c.stream {
-		out, err = c.readStream(ctx, attemptCtx, cancel, stopIdle, reader)
+		out, err = c.readStream(ctx, attemptCtx, cancel, stopIdle, reader, req.OnDelta)
 	} else {
 		out, err = c.readJSON(reader)
 	}
@@ -677,10 +677,11 @@ func (c *Client) readStream(
 	cancel context.CancelCauseFunc,
 	stopIdle func(),
 	body io.Reader,
+	onDelta func(protocol.StreamDelta),
 ) (protocol.ProviderResponse, error) {
 	cr := &countingReader{r: body, maxBytes: c.maxResponseBytes}
 	sseReader := sse.NewReader(cr, sse.Config{})
-	builder := streamBuilder{maxBytes: c.maxResponseBytes}
+	builder := streamBuilder{maxBytes: c.maxResponseBytes, onDelta: onDelta}
 	stopped := false
 	eofWithoutBlankLine := false
 

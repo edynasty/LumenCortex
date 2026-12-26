@@ -23,6 +23,7 @@ type toolPlan struct {
 	workspace, sessionID, parentID, runID, policy string
 	trusted, maintenance, eval, tasks             bool
 	workUnits                                     bool // a host workflow or existing unit state requires the tools
+	approveExec                                   func(context.Context, string, map[string]any) bool
 	cognition                                     *bool
 	allow, deny                                   []string
 	subagents                                     toolset.SubagentController
@@ -104,7 +105,8 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	eff := p.cfg.Effective()
 	opts := toolset.Options{
 		Workspace: p.workspace, Policy: p.policy, SessionID: p.sessionID,
-		Shell: runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
+		ApproveExec: p.approveExec,
+		Shell:       runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
 		JobOutputBytes:  eff.Execution.JobOutputBytes,
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),

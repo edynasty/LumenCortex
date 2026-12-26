@@ -226,9 +226,17 @@ func TestSolResidualD5Spec02LivePolicyAdmissionAndFailClosed(t *testing.T) {
 		Policy:     PolicyWorkspace,
 		MCP:        reg,
 		CurrentMCP: func() *mcp.Registry { return reg },
+		ApproveExec: func(context.Context, string, map[string]any) bool {
+			t.Error("MCP must never enter interactive command approval")
+			return true
+		},
 	})
 	if err != nil {
 		t.Fatalf("New workspace: %v", err)
+	}
+
+	if _, shown := findSpec(wsSet.Specs(nil), "mcp__srv__inspect"); shown {
+		t.Fatal("workspace command approval exposed an exec MCP tool")
 	}
 
 	// Ordinary non-MCP policy check remains intact (bash denied under read-only).
@@ -284,6 +292,9 @@ func TestSolResidualD5Spec02LivePolicyAdmissionAndFailClosed(t *testing.T) {
 	}
 	if res, err := roSet.Execute(context.Background(), "mcp__srv__inspect", map[string]any{}, nil); err != nil || !res.Denied {
 		t.Fatalf("expected escalated inspect denied under read-only, got %+v err=%v", res, err)
+	}
+	if res, err := wsSet.Execute(t.Context(), "mcp__srv__inspect", nil, nil); err != nil || !res.Denied || res.Permission != mcp.PermissionExec {
+		t.Fatalf("workspace approval bypassed live exec escalation: %+v err=%v", res, err)
 	}
 	if res, err := wsSet.Execute(replayCtx, "mcp__srv__inspect", map[string]any{}, nil); err != nil || !res.Denied {
 		t.Fatalf("expected escalated inspect denied under replay constraint, got %+v err=%v", res, err)

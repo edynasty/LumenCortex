@@ -22,9 +22,41 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, size f
 		Model  config.ModelRef `json:"modelRef"`
 		Tokens int64           `json:"windowTokens"`
 	}
-	for event := range events {
+	var live <-chan protocol.StreamDelta
+	if p.feed != nil {
+		live = p.feed.updates
+	}
+	var pending protocol.StreamDelta
+	var waiting bool
+	for {
 		if p.denied != nil {
 			return p.denied
+		}
+		// The producer waits for an acknowledgement. Drain earlier tool
+		// events before a new chunk; the next tool cannot overtake a commit.
+		var event lcx.Event
+		var ok bool
+		if waiting {
+			select {
+			case event, ok = <-events:
+			default:
+				if err := p.delta(ctx, pending); err != nil {
+					return err
+				}
+				pending, waiting = protocol.StreamDelta{}, false
+				p.feed.ack <- struct{}{}
+				continue
+			}
+		} else {
+			select {
+			case event, ok = <-events:
+			case pending = <-live:
+				waiting = true
+				continue
+			}
+		}
+		if !ok {
+			break
 		}
 		if event.SessionID != p.id {
 			continue

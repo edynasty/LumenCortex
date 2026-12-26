@@ -8,7 +8,7 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 密钥应通过环境变量或安全配置提供，不应写入仓库或日志。
 
-`lcx-go agent` 和 `resume` 默认独立运行。`LCX_SUBAGENTS=1` 仅为本次调用启用受监督的只读探索，可按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。下次 `resume` 需重新显式启用。
+`lcx-go agent` 和 `resume` 默认独立运行。`features.subagents` 可启用受监督的只读探索，`LCX_SUBAGENTS=0` 或 `1` 可为本次调用覆写。按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。
 
 ### 路由与工具开关
 
@@ -48,6 +48,8 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 Provider 请求重试发生在同一个执行 Step 内，不额外增加 Agent Step。重试等待必须响应取消和 Deadline。
 
 ## 流式响应
+
+可选的 `ProviderRequest.OnDelta` 同步接收 SSE 正文与思考片段。使用实时回调时，OpenAI 兼容接口的前导思考标签一律按私有内容处理，包括最终回答。Anthropic 签名和脱敏思考块不作为正文展示。循环单独通知重置和提交，以提交的可见回复为准。回调和增量不进入序列化记录。
 
 OpenAI 兼容接口的 `timeoutSeconds` 限制单次 HTTP 请求总时长，`idleTimeoutSeconds` 默认 120 秒。等待响应头期间已有静默计时；收到响应头和每次读到响应字节时重置，包括仅有推理内容的数据。它不是首个可见 Token 的总时限。结束信号之后改用独立的有限排空计时。等待响应头超时不能证明请求未送达：适配器不自行重发，运行时记录用量不确定，按可用性恢复额度和硬性预算决定是否继续。宿主取消仍按取消处理。
 

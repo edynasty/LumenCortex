@@ -508,6 +508,7 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 	}
 	finish := mapStopReason(resp.StopReason)
 	message := protocol.Message{Role: "assistant"}
+	var text strings.Builder
 	var thinking []json.RawMessage
 	for _, raw := range resp.Content {
 		var head struct {
@@ -522,7 +523,7 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 			if err := json.Unmarshal(raw, &block); err != nil {
 				return protocol.ProviderResponse{}, err
 			}
-			message.Content += block.Text
+			text.WriteString(block.Text)
 		case "tool_use":
 			var block toolUseBlock
 			if err := json.Unmarshal(raw, &block); err != nil {
@@ -543,6 +544,7 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 			thinking = append(thinking, raw)
 		}
 	}
+	message.Content = text.String()
 	summary := resp.Usage.summary()
 	meta := &protocol.ResponseMeta{
 		Model:                     strings.TrimSpace(resp.Model),
@@ -648,9 +650,13 @@ type streamBlock struct {
 	thinking  strings.Builder
 	signature strings.Builder
 	hasSigned bool
+	stopped   bool
+	emitted   int
 }
 
 type streamBuilder struct {
+	onDelta             func(protocol.StreamDelta)
+	nextBlock           int
 	blocks              map[int]*streamBlock
 	stopReason          string
 	usage               responseUsage
@@ -744,8 +750,32 @@ func (b *streamBuilder) apply(event streamEvent) error {
 		if err := json.Unmarshal(event.ContentBlock, &head); err != nil {
 			return err
 		}
+		// Some streams repeat an empty text start as a heartbeat. It may
+		// neither replace a different block type nor restart consumed text.
+		if block.kind != "" && (block.kind != "text" || head.Type != "text" || block.stopped || block.text.Len() != 0) {
+			return fmt.Errorf("provider restarted content block index %d", event.Index)
+		}
 		block.kind = head.Type
 		switch head.Type {
+		case "text", "thinking":
+			// Usually empty, but some gateways include the first fragment in the start.
+			var start deltaEvent
+			if err := json.Unmarshal(event.ContentBlock, &start); err != nil {
+				return err
+			}
+			if head.Type == "text" {
+				if err := b.appendOutput(&block.text, start.Text); err != nil {
+					return err
+				}
+			} else {
+				if err := b.appendOutput(&block.thinking, start.Thinking); err != nil {
+					return err
+				}
+				if err := b.reserve(len(start.Signature)); err != nil {
+					return err
+				}
+				block.signature.WriteString(start.Signature)
+			}
 		case "tool_use":
 			var start struct {
 				ID   string `json:"id"`
@@ -791,25 +821,22 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			}
 		}
 		block := b.block(event.Index)
+		if block.stopped {
+			return fmt.Errorf("provider streamed delta after content block stop at index %d", event.Index)
+		}
 		switch delta.Type {
 		case "text_delta":
-			if err := b.reserve(len(delta.Text)); err != nil {
+			if err := b.appendOutput(&block.text, delta.Text); err != nil {
 				return err
 			}
-			block.text.WriteString(delta.Text)
-			b.observedOutputBytes += int64(len(delta.Text))
 		case "input_json_delta":
-			if err := b.reserve(len(delta.PartialJSON)); err != nil {
+			if err := b.appendOutput(&block.input, delta.PartialJSON); err != nil {
 				return err
 			}
-			block.input.WriteString(delta.PartialJSON)
-			b.observedOutputBytes += int64(len(delta.PartialJSON))
 		case "thinking_delta":
-			if err := b.reserve(len(delta.Thinking)); err != nil {
+			if err := b.appendOutput(&block.thinking, delta.Thinking); err != nil {
 				return err
 			}
-			block.thinking.WriteString(delta.Thinking)
-			b.observedOutputBytes += int64(len(delta.Thinking))
 		case "signature_delta":
 			if err := b.reserve(len(delta.Signature)); err != nil {
 				return err
@@ -818,7 +845,9 @@ func (b *streamBuilder) apply(event streamEvent) error {
 			block.hasSigned = true
 		}
 	case "content_block_stop":
-		// Nothing to fold: the block is complete in place.
+		if block := b.blocks[event.Index]; block != nil {
+			block.stopped = true
+		}
 	case "message_delta":
 		if len(event.Delta) > 0 {
 			var delta struct {
@@ -839,7 +868,48 @@ func (b *streamBuilder) apply(event streamEvent) error {
 	default:
 		// Unknown event types are ignored: the API adds keepalives and annotations without notice.
 	}
+	if b.onDelta != nil && event.Index == b.nextBlock {
+		// A later block may arrive first. Never expose it ahead of a missing or
+		// still-growing predecessor, even if the transport interleaves deltas.
+		for {
+			block := b.blocks[b.nextBlock]
+			if block == nil || block.kind == "" {
+				break
+			}
+			block.emit(b.onDelta)
+			if !block.stopped && (block.kind == "text" || block.kind == "thinking") {
+				break
+			}
+			b.nextBlock++
+		}
+	}
 	return nil
+}
+
+func (b *streamBuilder) appendOutput(dst *strings.Builder, fragment string) error {
+	if err := b.reserve(len(fragment)); err != nil {
+		return err
+	}
+	dst.WriteString(fragment)
+	b.observedOutputBytes += int64(len(fragment))
+	return nil
+}
+
+// Only the payload selected by the block type is observable. Signatures,
+// redacted blocks and tool input belong exclusively to response assembly.
+func (b *streamBlock) emit(send func(protocol.StreamDelta)) {
+	switch b.kind {
+	case "text":
+		if b.emitted < b.text.Len() {
+			send(protocol.StreamDelta{Text: b.text.String()[b.emitted:]})
+			b.emitted = b.text.Len()
+		}
+	case "thinking":
+		if b.emitted < b.thinking.Len() {
+			send(protocol.StreamDelta{Thought: b.thinking.String()[b.emitted:]})
+			b.emitted = b.thinking.Len()
+		}
+	}
 }
 
 // result assembles the protocol response from the folded events.
@@ -858,12 +928,13 @@ func (b *streamBuilder) resultWithMeta(drainStatus string, extraDiags ...string)
 	}
 	sort.Ints(indexes)
 	message := protocol.Message{Role: "assistant"}
+	var text strings.Builder
 	var thinking []json.RawMessage
 	for _, index := range indexes {
 		block := b.blocks[index]
 		switch block.kind {
 		case "text":
-			message.Content += block.text.String()
+			text.WriteString(block.text.String())
 		case "tool_use":
 			if strings.TrimSpace(block.name) == "" {
 				return protocol.ProviderResponse{}, &malformedError{
@@ -888,6 +959,16 @@ func (b *streamBuilder) resultWithMeta(drainStatus string, extraDiags ...string)
 				Type string `json:"type"`
 				Data string `json:"data"`
 			}{Type: "redacted_thinking", Data: block.data}))
+		}
+	}
+	message.Content = text.String()
+	if b.onDelta != nil {
+		// Some gateways omit stop events or use sparse indexes. Only the
+		// terminal message makes their remaining block order definitive.
+		for _, index := range indexes {
+			if index >= b.nextBlock {
+				b.blocks[index].emit(b.onDelta)
+			}
 		}
 	}
 	summary := b.usage.summary()

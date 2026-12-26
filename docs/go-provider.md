@@ -65,6 +65,8 @@ the declared model/endpoint supports Anthropic prompt caching. A workspace value
 an inherited cache policy. With an active hard cost limit, requests opt out when either cache rate
 is missing; independent review requests always opt out.
 
+`ProviderRequest.OnDelta` optionally receives synchronous SSE text and thought fragments. A live OpenAI-compatible request treats leading thinking tags as private, including on final answers. Anthropic signatures and redacted blocks are not display text. The loop signals discarded attempts and commits separately; only the committed public response is authoritative. The callback and fragments are never serialized.
+
 ## Image input
 
 Set `"modalities": {"input": ["text", "image"]}` on each tool-calling model that accepts pictures. Missing `modalities` means text only. A request with images can use an eligible fallback instead of its text-only primary. If no candidate can accept the images, the turn fails explicitly rather than stripping them or sending them to a text route. This also applies to images still in the history window.
@@ -284,12 +286,12 @@ Resume an existing Session:
 go run ./cmd/lcx-go resume session_xxx
 ```
 
-`agent` and `resume` are standalone by default. `LCX_SUBAGENTS=1` opts this invocation into supervised
+`agent` and `resume` are standalone by default. Set `features.subagents` or override it per invocation with `LCX_SUBAGENTS=1` for supervised
 read-only exploration (`spawn_subagent`, `wait_subagent`, `list_subagents`, `resume_subagent`, subject to
 policy). The command waits for child shutdown and returns the parent's normal JSON result, including on
 failure. No agent scheduler or isolated write delegation is enabled. A child inherits the execution limits
 as **its own** budget, not a share of a pooled cap; parent `spend` excludes children. Leave this off if one
-hard aggregate spending cap is required. A later `resume` needs its own opt-in.
+hard aggregate spending cap is required. `LCX_SUBAGENTS=0` overrides an enabled setting.
 
 Use a Workflow Contract:
 
