@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -76,15 +77,21 @@ func main() {
 		_ = f.Close()
 		os.Exit(0)
 
-	case "create_empty_wait_then_write":
-		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if err != nil {
-			if errors.Is(err, os.ErrExist) {
-				os.Exit(10)
-			}
-			os.Exit(2)
-		}
-		if !ready() {
+ 	case "create_empty_wait_then_write", "rewrite_same_after_signal":
+ 		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+ 		if err != nil {
+ 			if errors.Is(err, os.ErrExist) {
+ 				os.Exit(10)
+ 			}
+ 			os.Exit(2)
+ 		}
+ 		if mode == "rewrite_same_after_signal" {
+ 			// WriteAt leaves the offset at zero for the second, identical write below.
+ 			if _, err := f.WriteAt(payload, 0); err != nil {
+ 				os.Exit(4)
+ 			}
+ 		}
+ 		if !ready() {
 			_ = f.Close()
 			os.Exit(2)
 		}
@@ -174,6 +181,8 @@ func main() {
 		stagedPublishRefused = "staged_publish_refused"
 		// The external file was complete when LC read it; LC replaced the bytes it had read.
 		lcReplacedReadForeign = "lc_replaced_read_foreign"
+		// Darwin can report a write even when both reads saw the complete external payload.
+		sameContentConflict = "same_content_conflict"
 		// The external write landed before LC's swap; LC wrote nothing to the destination.
 		inplaceRefusedBeforeTruncate = "inplace_refused_before_truncate"
 		// The external write overlapped LC's swap window; LC restored the intact foreign bytes.
@@ -281,6 +290,18 @@ func main() {
 			return hardlinkRefused
 		case exclusive || atomic:
 			t.Fatalf("unexpected existing-file failure: exclusive=%v atomic=%v err=%v rec=%+v", exclusive, atomic, commitErr, rec)
+		case runtime.GOOS == "darwin" && rf.OldSHA256 == foreignSHA:
+			// A vnode write event alone can veto the swap. Require the original and
+			// current revisions, disk and both receipts to agree on a clean refusal.
+			conflict, ok := AsError(commitErr)
+			rev := RevOf(foreign)
+			if !ok || conflict.Code != CodeConflict || conflict.Path != "shared.txt" ||
+				conflict.Rev != rev || conflict.CurrentRev != rev || f.OldRev != rev ||
+				!clean || rf.PublishState != PublishExternalModification || rf.RolledBack ||
+				f.Changed || f.RolledBack || !bytes.Equal(got, foreign) {
+				t.Fatalf("same-content write conflict mismatch: err=%v result=%+v rec=%+v disk=%q", commitErr, f, rec, got)
+			}
+			return sameContentConflict
 		case rf.OldSHA256 != emptySHA || rf.PublishState != PublishExternalModification:
 			t.Fatalf("existing-file conflict invariant violated: err=%v rec=%+v", commitErr, rec)
 		case !rec.DirtyFailure:
@@ -433,6 +454,15 @@ func main() {
 		})
 	}
 
+	if runtime.GOOS == "darwin" {
+		t.Run("same_content_write_before_swap", func(t *testing.T) {
+			requireExistingFileUpdate(t)
+			if got := runRound(t, false, "rewrite_same_after_signal", afterTruncate, true); got != sameContentConflict {
+				t.Fatalf("outcome %q, want %q", got, sameContentConflict)
+			}
+		})
+	}
+
 	// The two processes race from the release point on. Each step names the outcomes its release
 	// point leaves possible: what LC had already observed or done when the external process was let
 	// go rules the others out.
@@ -495,10 +525,10 @@ func main() {
 	// are excluded from valid outcomes.
 	t.Run("concurrent_two_syscall_allow_create_stress", func(t *testing.T) {
 		for _, step := range []raceStep{
-			{"excl_after_signal", beforeCommit, append(append([]string{lcReplacedReadForeign}, staged...), inPlace...)},
+			{"excl_after_signal", beforeCommit, append(append([]string{lcReplacedReadForeign, sameContentConflict}, staged...), inPlace...)},
 			{"excl_after_signal", afterPrepare, staged},
 			{"excl_after_signal", beforePublish, staged},
-			{"create_empty_wait_then_write", beforeCommit, append([]string{lcReplacedReadForeign}, inPlace...)},
+			{"create_empty_wait_then_write", beforeCommit, append([]string{lcReplacedReadForeign, sameContentConflict}, inPlace...)},
 			{"create_empty_wait_then_write", afterPrepare, inPlace},
 			{"create_empty_wait_then_write", afterTruncate, []string{inplaceRefusedBeforeTruncate, inplaceOverlapForeignWhole, externalWriteAfterVerified, displacedOpenFDAfterVerified}},
 			{"create_empty_wait_then_write", afterWriteClose, []string{inplaceOverlapForeignWhole, externalWriteAfterVerified, displacedOpenFDAfterVerified}},
