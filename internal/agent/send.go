@@ -1156,6 +1156,19 @@ candidateLoop:
 	for i := 0; ; {
 		cand := cands[i]
 		m := l.Models[cand.Ref]
+		// Resolve the attempt on the candidate copy. Catalog prices cover only
+		// standard service. A hard ceiling suppresses unpriced options; otherwise
+		// account their tokens but never claim a standard tariff, even on failure.
+		if m.ServiceTier == "none" || r.tierUnsupported[cand.Ref] || opts.RecoveryState.RefusesTier(cand.Ref, m.ServiceTier) {
+			m.ServiceTier = ""
+		}
+		if m.ServiceTier != "" && m.ServiceTier != "default" {
+			if opts.Budget.CostLimitUSD > 0 {
+				m.ServiceTier = ""
+			} else {
+				m.Price = nil
+			}
+		}
 		if err := r.loadCalibration(ctx, l.Store, sessionID, m); err != nil {
 			return attempt{}, storeExit(err)
 		}
@@ -1442,12 +1455,7 @@ candidateLoop:
 			messages, echo := proj.view.wire(built, proj.Echo)
 			req = protocol.ProviderRequest{
 				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
-				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo,
-			}
-			// Catalog prices are standard rates. Do not assume a nonstandard
-			// multiplier under a hard cost ceiling.
-			if !r.tierUnsupported[cand.Ref] && m.ServiceTier != "none" && (opts.Budget.CostLimitUSD <= 0 || m.ServiceTier == "default") {
-				req.ServiceTier = m.ServiceTier
+				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo, ServiceTier: m.ServiceTier,
 			}
 			req.DisablePromptCache = m.CacheTTL == "off" || r.cacheUnsupported[cand.Ref] ||
 				(opts.Budget.CostLimitUSD > 0 &&
@@ -1693,8 +1701,11 @@ candidateLoop:
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))
 		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused || retentionRefused || tierRefused) {
-			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref, TierUnsupported: tierRefused,
+			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
 				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused || retentionRefused, RetentionOnly: retentionRefused}
+			if tierRefused {
+				obs.TierUnsupported = req.ServiceTier
+			}
 			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
 				obs.NotBefore = time.Now().UTC().Add(delay)
 			}

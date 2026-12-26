@@ -614,7 +614,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, wireerror.Sent{
 			CacheKey:       cache.PromptCacheKey != "",
 			CacheRetention: cache.PromptCacheRetention != "",
-			ServiceTier:    wireServiceTier(req.ServiceTier) != "",
+			ServiceTier:    wireServiceTier(req.ServiceTier),
 		}))
 	}
 	if err := c.validateContentType(resp); err != nil {

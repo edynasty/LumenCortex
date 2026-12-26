@@ -278,7 +278,6 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.recoveryUsed, r.resumeRecovery = c.Used, c.Pending
 		r.cacheUnsupported = maps.Clone(c.CacheOff)
 		r.retentionUnsupported = maps.Clone(c.RetentionOff)
-		r.tierUnsupported = maps.Clone(c.TierOff)
 		if c.Limit == 0 {
 			opts.Recovery = Recovery{}
 		} else {

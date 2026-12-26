@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -26,7 +27,7 @@ const maxRetryContractRefs = 64
 
 // RetryContract is the session's durable recovery allowance: how many recovery requests its contract admits, how
 // many it has spent, whether a recovery is owed after an availability failure, the explicit provider not-before
-// instants per model, and the models that refused cache control. It holds no provider text, request or reasoning.
+// instants per model, and explicit cache and tier refusals. It holds no provider text, request or reasoning.
 type RetryContract struct {
 	Limit        int                           `json:"limit"`
 	Used         int                           `json:"used"`
@@ -34,7 +35,15 @@ type RetryContract struct {
 	NotBefore    map[config.ModelRef]time.Time `json:"notBefore,omitempty"`
 	CacheOff     map[config.ModelRef]bool      `json:"cacheOff,omitempty"`
 	RetentionOff map[config.ModelRef]bool      `json:"retentionOff,omitempty"`
-	TierOff      map[config.ModelRef]bool      `json:"tierOff,omitempty"`
+	TierOff      map[config.ModelRef][]string  `json:"tierOffByValue,omitempty"`
+	// Old records lack a tier identity. Honor their model-wide opt-out without
+	// attributing it to a made-up tier. New observations never write it.
+	LegacyTierOff map[config.ModelRef]bool `json:"tierOff,omitempty"`
+}
+
+// RefusesTier reports whether this session already tried and dropped the option.
+func (c *RetryContract) RefusesTier(ref config.ModelRef, tier string) bool {
+	return c != nil && (c.LegacyTierOff[ref] || slices.Contains(c.TierOff[ref], tier))
 }
 
 // RetryObservation is the host's bounded report of a failed main request: the owner it was sent for, the model it
@@ -45,8 +54,8 @@ type RetryObservation struct {
 	AvailableFailure bool
 	NotBefore        time.Time
 	CacheUnsupported bool
-	TierUnsupported  bool
-	RetentionOnly    bool // reject extended retention but keep the cache key
+	TierUnsupported  string // exact rejected request option, never provider text
+	RetentionOnly    bool   // reject extended retention but keep the cache key
 }
 
 // validate checks the contract's bounds: non-negative counts, and model keys that split into a bounded provider id
@@ -55,7 +64,7 @@ func (c RetryContract) validate() error {
 	if c.Limit < 0 || c.Used < 0 {
 		return invalid("retry contract limit %d and used %d must not be negative", c.Limit, c.Used)
 	}
-	if len(c.NotBefore) > maxRetryContractRefs || len(c.CacheOff) > maxRetryContractRefs || len(c.RetentionOff) > maxRetryContractRefs || len(c.TierOff) > maxRetryContractRefs {
+	if len(c.NotBefore) > maxRetryContractRefs || len(c.CacheOff) > maxRetryContractRefs || len(c.RetentionOff) > maxRetryContractRefs || len(c.TierOff)+len(c.LegacyTierOff) > maxRetryContractRefs {
 		return invalid("retry contract records at most %d models", maxRetryContractRefs)
 	}
 	for ref := range c.NotBefore {
@@ -63,7 +72,17 @@ func (c RetryContract) validate() error {
 			return err
 		}
 	}
-	for _, refusals := range []map[config.ModelRef]bool{c.CacheOff, c.RetentionOff, c.TierOff} {
+	for ref, tiers := range c.TierOff {
+		if err := checkRetryRef(ref); err != nil {
+			return err
+		}
+		for i, tier := range tiers {
+			if !validRefusedTier(tier) || slices.Contains(tiers[:i], tier) {
+				return invalid("invalid or duplicate refused service tier")
+			}
+		}
+	}
+	for _, refusals := range []map[config.ModelRef]bool{c.CacheOff, c.RetentionOff, c.LegacyTierOff} {
 		for ref := range refusals {
 			if err := checkRetryRef(ref); err != nil {
 				return err
@@ -71,6 +90,12 @@ func (c RetryContract) validate() error {
 		}
 	}
 	return nil
+}
+
+// All current wire tiers are in the OpenAI set, including Anthropic's
+// priority (sent as speed=fast). Neither inheritance nor none sends an option.
+func validRefusedTier(tier string) bool {
+	return tier != "" && tier != "none" && config.ValidateServiceTier(config.PackageOpenAICompatible, tier) == nil
 }
 
 func checkRetryRef(ref config.ModelRef) error {
@@ -246,8 +271,8 @@ func (s *Store) ChargeRecovery(ctx context.Context, owner RunOwner, requestID st
 }
 
 // applyRetryObservation folds a host observation of a failed main request into the owner's contract. An availability
-// failure owes a recovery and may set an explicit not-before instant for the model; a cache refusal records the
-// opt-out for the model. Neither spends an allowance.
+// failure owes a recovery and may set an explicit not-before instant for the model; option refusals record only
+// the rejected option. Neither spends an allowance.
 func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 	if obs.AvailableFailure {
 		c.Pending = true
@@ -260,11 +285,15 @@ func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 			}
 		}
 	}
-	if obs.CacheUnsupported || obs.TierUnsupported {
+	if tier := obs.TierUnsupported; tier != "" && !c.RefusesTier(obs.Model, tier) {
+		if c.TierOff == nil {
+			c.TierOff = make(map[config.ModelRef][]string)
+		}
+		c.TierOff[obs.Model] = append(c.TierOff[obs.Model], tier)
+	}
+	if obs.CacheUnsupported {
 		refusals := &c.CacheOff
-		if obs.TierUnsupported {
-			refusals = &c.TierOff
-		} else if obs.RetentionOnly {
+		if obs.RetentionOnly {
 			refusals = &c.RetentionOff
 		}
 		if *refusals == nil {
@@ -282,7 +311,11 @@ func validateRetryObservation(obs RetryObservation) error {
 	if err := checkID("run id", obs.Owner.RunID); err != nil {
 		return err
 	}
-	if obs.AvailableFailure == (obs.CacheUnsupported || obs.TierUnsupported) || obs.CacheUnsupported && obs.TierUnsupported || obs.RetentionOnly && !obs.CacheUnsupported {
+	tierRefusal := obs.TierUnsupported != ""
+	if tierRefusal && !validRefusedTier(obs.TierUnsupported) {
+		return invalid("invalid refused service tier")
+	}
+	if obs.AvailableFailure == (obs.CacheUnsupported || tierRefusal) || obs.CacheUnsupported && tierRefusal || obs.RetentionOnly && !obs.CacheUnsupported {
 		return invalid("a retry observation names exactly one of an availability failure, a cache refusal or a tier refusal")
 	}
 	if !obs.AvailableFailure && !obs.NotBefore.IsZero() {
@@ -345,7 +378,10 @@ func nextRetryContract(ctx context.Context, conn *sql.Conn, current Session, adm
 	case current.Retry == nil:
 		next = RetryContract{Limit: limit}
 	case freshTurn:
-		next = RetryContract{Limit: limit, NotBefore: current.Retry.NotBefore, TierOff: current.Retry.TierOff}
+		// Only the allowance resets. Provider cooldowns and option refusals
+		// belong to the session, not to the turn that observed them.
+		next = *current.Retry
+		next.Limit, next.Used, next.Pending = limit, 0, false
 	default:
 		next = *current.Retry
 		if limit < next.Limit {

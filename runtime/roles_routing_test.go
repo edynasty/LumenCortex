@@ -51,4 +51,13 @@ func TestRoleRouteManualIsolationAndTierMemory(t *testing.T) {
 	if len(sent) != 3 || sent[0] != "priority" || sent[1] != "" || sent[2] != "" {
 		t.Fatalf("tier history: %q", sent)
 	}
+	for _, tier := range []string{"flex", "priority"} {
+		res := run(t, e, role.ID, AgentOptions{ModelRef: "test/b", ManualModel: true, Input: "switch tier", Interactive: true, ServiceTier: tier})
+		if res.Final != "ok" {
+			t.Fatalf("switch tier: %+v", res)
+		}
+	}
+	if len(sent) != 5 || sent[3] != "flex" || sent[4] != "" {
+		t.Fatalf("a refusal must follow the tier across turns: %q", sent)
+	}
 }

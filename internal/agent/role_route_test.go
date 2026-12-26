@@ -42,6 +42,49 @@ func TestServedRoleCandidateSurvivesCooldownExpiryWithinTurn(t *testing.T) {
 	}
 }
 
+func TestServiceTierAccountingFollowsTheSentOption(t *testing.T) {
+	for _, tc := range []struct {
+		tier     string
+		wantSent string
+		limit    float64
+		unknown  int
+	}{
+		{"priority", "priority", 0, 1}, {"fast", "fast", 0, 1}, {"flex", "flex", 0, 1},
+		{"auto", "auto", 0, 1}, {"scale", "scale", 0, 1}, {"ultrafast", "ultrafast", 0, 1}, {"future", "future", 0, 1},
+		{"default", "default", 0, 0}, {"none", "", 0, 0}, {"priority", "", 2, 0},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			answer := answerOf("ok")
+			answer.Usage = completeFlatUsage(400_000, 100_000)
+			p := &flakyProvider{script: []any{answer}}
+			m := testModel(testRef, p)
+			m.ServiceTier, m.Price = tc.tier, &config.Cost{Input: 1, Output: 6}
+			l := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: newState("tier"), Tools: fakeTools{}}
+			res, err := l.Run(t.Context(), "tier", Options{Session: testRef, RunID: "run", Interactive: true, MaxSteps: 1, Budget: config.Budget{CostLimitUSD: tc.limit}})
+			s := res.Spend
+			if err != nil || len(p.seen) != 1 || p.seen[0].ServiceTier != tc.wantSent || s.KnownTokens != 500_000 || s.UncertainUsageRequests != 0 ||
+				s.UnknownCostRequests != tc.unknown || s.KnownCostUSD != float64(1-tc.unknown) || s.EstimatedCostUSD != 0 {
+				t.Fatalf("tier=%q limit=%g spend=%+v err=%v", tc.tier, tc.limit, s, err)
+			}
+		})
+	}
+}
+
+func TestServiceTierRejectionRestoresStandardPricingOnlyForRetry(t *testing.T) {
+	answer := answerOf("ok")
+	answer.Usage = completeFlatUsage(400_000, 100_000)
+	p := &flakyProvider{script: []any{&protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonServiceTierUnsupported}, answer}}
+	m := testModel(testRef, p)
+	m.ServiceTier, m.Price = "flex", &config.Cost{Input: 1, Output: 6}
+	l := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: newState("tier"), Tools: fakeTools{}}
+	res, err := l.Run(t.Context(), "tier", Options{Session: testRef, RunID: "run", Interactive: true, MaxSteps: 1})
+	s := res.Spend
+	if err != nil || len(p.seen) != 2 || p.seen[0].ServiceTier != "flex" || p.seen[1].ServiceTier != "" || s.ModelRequests != 2 || s.UnknownCostRequests != 1 ||
+		s.UncertainUsageRequests != 1 || s.KnownCostUSD != 1 || s.EstimatedCostUSD != 0 {
+		t.Fatalf("tier fallback spend=%+v err=%v", s, err)
+	}
+}
+
 func TestServiceTierAdaptationHonorsAdmissionAndHardCostLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

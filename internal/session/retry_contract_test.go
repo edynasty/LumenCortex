@@ -31,6 +31,11 @@ func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
 		`{"limit":1,"used":-2}`,
 		`{"limit":1,"used":0,"cacheOff":{"no-slash":true}}`,
 		`{"limit":1,"used":0,"retentionOff":{"no-slash":true}}`,
+		`{"limit":1,"used":0,"tierOff":{"no-slash":true}}`,
+		`{"limit":1,"used":0,"tierOffByValue":{"no-slash":["priority"]}}`,
+		`{"limit":1,"used":0,"tierOffByValue":{"p/m":["none"]}}`,
+		`{"limit":1,"used":0,"tierOffByValue":{"p/m":["provider text"]}}`,
+		`{"limit":1,"used":0,"tierOffByValue":{"p/m":["flex","flex"]}}`,
 		`{"limit":1,"used":0,"cacheOff":{"p/` + strings.Repeat("m", config.MaxModelKeyBytes+1) + `":true}}`,
 	} {
 		if _, err := decodeRetryContract(bad); err == nil {
@@ -39,6 +44,25 @@ func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
 	}
 	if _, err := (RetryContract{Limit: 1, NotBefore: map[config.ModelRef]time.Time{"bad\x01ref": time.Unix(1, 0)}}).encode(); err == nil {
 		t.Fatal("a control character in a model key was encoded")
+	}
+}
+
+func TestRetryContractPreservesLegacyTierOptOut(t *testing.T) {
+	c, err := decodeRetryContract(`{"limit":2,"used":1,"tierOff":{"p/old":true}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []string{"priority", "flex", "priority"} {
+		applyRetryObservation(c, RetryObservation{Model: "p/new", TierUnsupported: tier})
+	}
+	raw, err := c.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := decodeRetryContract(raw)
+	if err != nil || back.Used != 1 || !back.RefusesTier("p/old", "priority") || !back.RefusesTier("p/old", "default") ||
+		!back.RefusesTier("p/new", "priority") || !back.RefusesTier("p/new", "flex") || back.RefusesTier("p/new", "default") || back.RefusesTier("p/other", "flex") {
+		t.Fatalf("incorrectly scoped tier refusals: %+v err=%v", back, err)
 	}
 }
 
@@ -238,6 +262,18 @@ func TestRetryContractStartNarrowsAndResetsOnlyNewTurns(t *testing.T) {
 	if _, err := store.AppendAnswered(ctx, "s", "req-1", protocol.Message{Role: "assistant", Content: "x"}); err == nil {
 		t.Fatal("an unknown request was answered")
 	}
+	for id, obs := range map[string]RetryObservation{
+		"cache":     {Model: "p/cache", CacheUnsupported: true},
+		"retention": {Model: "p/m", CacheUnsupported: true, RetentionOnly: true},
+		"tier":      {Model: "p/m", TierUnsupported: "priority"},
+	} {
+		a := mainAdmission("s", id)
+		a.RunID, obs.Owner = owner.RunID, owner
+		admit(t, store, a)
+		if err := store.SettleRequest(ctx, id, Settlement{To: RequestUnknown, Reason: "x", Retry: &obs}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := store.Update(ctx, "s", Patch{Status: statusPtr("completed")}); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +296,9 @@ func TestRetryContractStartNarrowsAndResetsOnlyNewTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if got, _ := store.Get(ctx, "s"); got.Retry == nil || got.Retry.Limit != 2 || got.Retry.NotBefore["p/m"].IsZero() {
+	if got, _ := store.Get(ctx, "s"); got.Retry == nil || got.Retry.Limit != 2 || got.Retry.NotBefore["p/m"].IsZero() ||
+		!got.Retry.CacheOff["p/cache"] || !got.Retry.RetentionOff["p/m"] || got.Retry.CacheOff["p/m"] ||
+		!got.Retry.RefusesTier("p/m", "priority") || got.Retry.RefusesTier("p/m", "flex") {
 		t.Fatalf("contract after reopen: %+v", got.Retry)
 	}
 }
