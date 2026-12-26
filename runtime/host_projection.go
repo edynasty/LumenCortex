@@ -285,12 +285,6 @@ func projectHostRow(row session.Message, maxText int) HostMessage {
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageUnknown, HostContentUnavailable, "unknown_origin"
 		return entry
 	}
-	text := func(s string) (string, int, bool) {
-		if len(s) > maxText {
-			return "", len(s), false
-		}
-		return s, len(s), true
-	}
 	switch {
 	case m.Origin == protocol.OriginTaskResult || (m.Origin == protocol.OriginRuntimeNotice && strings.HasPrefix(m.Content, protocol.TaskResultHeader+"\n")):
 		entry.Kind, entry.ContentType, entry.ContentState = HostMessageTaskResult, "application/json", HostContentVisible
@@ -340,31 +334,26 @@ func projectHostRow(row session.Message, maxText int) HostMessage {
 	case m.Origin != "":
 		// Any other runtime-authored row is a notice, never user input. Its raw text is not public.
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageRuntimeNotice, HostContentOmitted, "not_public_text"
-	case m.Role == "user":
-		entry.Kind, entry.ContentType = HostMessageUserInput, "text/plain"
-		if t, n, ok := text(m.Content); ok {
-			entry.Text, entry.TextBytes, entry.ContentState = t, n, HostContentVisible
-		} else {
-			entry.TextBytes, entry.ContentState, entry.Omitted = n, HostContentOmitted, "size"
+	case m.Role == "user" || m.Role == "assistant":
+		entry.Kind = HostMessageUserInput
+		if m.Role == "assistant" {
+			entry.Kind = HostMessageAssistant
+			if len(m.ToolCalls) > 0 {
+				entry.Kind = HostMessageToolCall
+			}
 		}
-	case m.Role == "assistant":
-		entry.ContentType = "text/plain"
-		if len(m.ToolCalls) > 0 {
-			entry.Kind, entry.ContentState = HostMessageToolCall, HostContentVisible
+		// A tool preamble is subject to the same all-or-nothing text bound as a reply.
+		entry.ContentType, entry.TextBytes = "text/plain", len(m.Content)
+		if entry.TextBytes > maxText {
+			entry.ContentState, entry.Omitted = HostContentOmitted, "size"
+			return entry
+		}
+		entry.Text, entry.ContentState = m.Content, HostContentVisible
+		if entry.Kind == HostMessageToolCall {
 			entry.ToolCalls = make([]HostToolCall, 0, len(m.ToolCalls))
 			for _, call := range m.ToolCalls {
 				entry.ToolCalls = append(entry.ToolCalls, HostToolCall{ID: call.ID, Name: call.Name, ArgsBytes: len(call.Arguments)})
 			}
-			if len(m.Content) > 0 {
-				entry.Text, entry.TextBytes, _ = text(m.Content)
-			}
-			return entry
-		}
-		entry.Kind = HostMessageAssistant
-		if t, n, ok := text(m.Content); ok {
-			entry.Text, entry.TextBytes, entry.ContentState = t, n, HostContentVisible
-		} else {
-			entry.TextBytes, entry.ContentState, entry.Omitted = n, HostContentOmitted, "size"
 		}
 	default:
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageUnknown, HostContentUnavailable, "unknown_role"

@@ -1,0 +1,13 @@
+[
+  {
+    "sessionId": "s", "seq": 1, "role": "assistant",
+    "json": {
+      "role": "assistant", "content": null,
+      "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "read_file" } }]
+    }
+  },
+  {
+    "sessionId": "s", "seq": 2, "role": "tool",
+    "json": { "role": "tool", "content": "", "name": "read_file", "tool_call_id": "c1" }
+  }
+]

@@ -20,17 +20,22 @@ type ToolMetadata = {
   failed: boolean;
 };
 
-function parseCall(message: Message, commands?: ReadonlyMap<string, string>): { name: string; content: string; command: string } {
+type ToolIdentity = { name: string; content: string; id: string; command: string };
+
+function parseCall(message: Message, commands?: ReadonlyMap<string, string>): ToolIdentity {
   const payload =
     message.json && typeof message.json === "object" && !Array.isArray(message.json)
       ? (message.json as Record<string, unknown>)
       : {};
-  const content = typeof payload.content === "string" ? payload.content : JSON.stringify(payload);
-  const name = typeof payload.name === "string" ? payload.name : "";
-  return { name, content, command: commands?.get(String(payload.tool_call_id)) ?? "" };
+  // session.messageViews supplies identity, not tool output. Never offer the envelope as output.
+  const content = typeof payload.content === "string" ? payload.content : "";
+  const id = typeof payload.tool_call_id === "string" ? payload.tool_call_id : "";
+  const name = typeof payload.name === "string" && payload.name ? payload.name : id;
+  return { name, content, id, command: commands?.get(id) ?? "" };
 }
 
 function metadata(content: string, called: string): ToolMetadata {
+  if (!content) return { target: "", isPath: false, detail: "", failed: false };
   try {
     const parsed = JSON.parse(content) as Record<string, unknown>;
     const path = typeof parsed.path === "string" ? parsed.path : "";
@@ -69,10 +74,11 @@ function kindIcon(name: string): IconName {
   return "tool";
 }
 
-function ToolRow({ name, content, command, labels }: { name: string; content: string; command: string; labels: WorkLabels }) {
+function ToolRow({ name, id, content, command, labels }: ToolIdentity & { labels: WorkLabels }) {
   const [open, setOpen] = useState(false);
   const meta = metadata(content, command);
   const hasOutput = Boolean(content.trim());
+  const target = meta.target || (id !== name ? id : "");
 
   return (
     <li className={`tool-row ${meta.failed ? "is-error" : ""}`}>
@@ -84,7 +90,7 @@ function ToolRow({ name, content, command, labels }: { name: string; content: st
           <span className="tool-verb">{name}</span>
           {meta.isPath
             ? <PathLabel path={meta.target} />
-            : <code className="tool-target mono" title={meta.target}>{meta.target}</code>}
+            : target && <code className="tool-target mono" title={target}>{target}</code>}
           {meta.detail && <span className={`tool-detail ${meta.failed ? "is-bad" : ""}`}>{meta.detail}</span>}
           <span className="tool-spacer" />
           {hasOutput && (
@@ -144,7 +150,7 @@ export function WorkGroup({ messages, commands, live, settled = false, labels }:
       {expanded && (
         <ol className="tool-list">
           {calls.map((call, index) => (
-            <ToolRow key={index} name={call.name} content={call.content} command={call.command} labels={labels} />
+            <ToolRow key={index} {...call} labels={labels} />
           ))}
         </ol>
       )}

@@ -208,8 +208,8 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSessionsIdle(t, r, session.ID)
-	// Under daemon IPC, MessagePage projects session.messageViews (which omits runtime_notice /
-	// task_result body text), so verify delivery count via the projected row origin. A task records only
+	// Other runtime records (including Task State updates) have the same origin as a first
+	// delivery, so count only the Host's typed task results. A task records only
 	// proposed/started (Core internal/taskstate TaskProposed/TaskStarted); the child's completion is the
 	// subagent tree's, asserted above.
 	page, err := r.MessagePage(ctx, session.ID, -1, 200)
@@ -218,11 +218,14 @@ func TestDelegationGrantProposalStartAndDelivery(t *testing.T) {
 	}
 	taskNoticeRows := 0
 	for _, m := range page.Messages {
-		var row protocol.Message
+		var row viewRow
 		if err := json.Unmarshal(m.JSON, &row); err != nil {
 			t.Fatal(err)
 		}
-		if row.Origin == protocol.OriginTaskResult || row.Origin == protocol.OriginRuntimeNotice {
+		if row.Kind == hostapi.MessageKindTaskResult {
+			if row.Role != "system" || (row.Origin != protocol.OriginTaskResult && row.Origin != protocol.OriginRuntimeNotice) || row.Content == nil || *row.Content != "" {
+				t.Fatalf("unexpected task notice: %s", m.JSON)
+			}
 			taskNoticeRows++
 		}
 	}

@@ -25,6 +25,7 @@ export function messagePayload(value: unknown): Record<string, unknown> {
  */
 function callCommands(message: Message): ReadonlyMap<string, string> {
   const commands = new Map<string, string>();
+  if (message.withheld || message.contentOmitted) return commands;
   const calls = messagePayload(message.json).tool_calls;
   for (const call of Array.isArray(calls) ? calls : []) {
     const { id, arguments: args } = messagePayload(call);
@@ -58,8 +59,9 @@ export function groupEntries(messages: Message[], running: boolean, overrides: M
     work = [];
   };
   for (const message of messages) {
-    // A row the Host did not carry (too large) shows on its own line, not as an empty call in a group.
-    const isWork = message.role === "tool" && !message.contentOmitted && !messageOrigin(message) && !overrides.has(message);
+    // A public tool identity is work even without output. Fenced, oversized and runtime
+    // rows have their own notices and must not be paired with a command.
+    const isWork = message.role === "tool" && !message.withheld && !message.contentOmitted && !messageOrigin(message) && !overrides.has(message);
     if (isWork) {
       work.push(message);
       continue;

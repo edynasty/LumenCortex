@@ -10,9 +10,9 @@ import (
 // PageMessage is one transcript row the conversation shows. JSON is the row in the shape the page
 // renders (role, content, origin, name, tool_calls), built from the Host's typed projection
 // (session.messageViews): no stored Core row crosses the daemon boundary. Text the projection does not
-// carry (tool call arguments, tool output, runtime notice text) is absent, never invented. A row whose
-// content the Host omits (over its size bound, or with no public shape) arrives as ContentOmitted with
-// its size and a null JSON. Withheld marks a row a fence withholds; it is shown without its content.
+// carry (tool call arguments, tool output, runtime notice text) is absent, never invented. A public
+// tool identity or notice origin still forms a row. ContentOmitted and null JSON mean there is no
+// renderable row (size bound or unavailable). Withheld marks content hidden by a fence.
 type PageMessage struct {
 	SessionID      string          `json:"sessionId"`
 	Seq            int64           `json:"seq"`
@@ -53,10 +53,11 @@ func (r *Runtime) MessagePage(ctx context.Context, sessionID string, beforeSeq i
 	return out, nil
 }
 
-// viewRow is the page's row shape. Every field is optional: an absent one is not carried by the Host.
+// viewRow is the page's row shape. Null content denotes a tool-only assistant turn.
 type viewRow struct {
 	Role       string         `json:"role"`
-	Content    *string        `json:"content,omitempty"`
+	Content    *string        `json:"content"`
+	Kind       string         `json:"kind,omitempty"`
 	Origin     string         `json:"origin,omitempty"`
 	Name       string         `json:"name,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
@@ -77,7 +78,7 @@ func viewRole(kind string) string {
 	switch kind {
 	case hostapi.MessageKindUserInput:
 		return "user"
-	case hostapi.MessageKindAssistant:
+	case hostapi.MessageKindAssistant, hostapi.MessageKindToolCall:
 		return "assistant"
 	case hostapi.MessageKindToolResult:
 		return "tool"
@@ -89,9 +90,39 @@ func viewRole(kind string) string {
 
 func pageMessage(sessionID string, m hostapi.MessageViewEntry) PageMessage {
 	out := PageMessage{SessionID: sessionID, Seq: m.Seq, Role: viewRole(m.Kind)}
-	switch m.ContentState {
-	case hostapi.ContentVisible, hostapi.ContentWithheld:
-	default: // omitted, unavailable or a state this client does not know: the Host carried no content
+	text := ""
+	row := viewRow{Role: out.Role, Content: &text, Origin: m.Origin}
+	// Only these two omissions have public metadata the conversation can render. A size
+	// omission, an unavailable row or a future content state must not take either path.
+	visible := m.ContentState == hostapi.ContentVisible
+	switch {
+	case m.ContentState == hostapi.ContentWithheld:
+		out.Withheld = true
+	case m.Kind == hostapi.MessageKindToolResult && (visible || m.ContentState == hostapi.ContentOmitted && m.Omitted == "detail_required"):
+		row.Name, row.ToolCallID = m.ToolName, m.ToolCallID
+	case m.Kind == hostapi.MessageKindRuntimeNotice && (visible || m.ContentState == hostapi.ContentOmitted && m.Omitted == "not_public_text"),
+		m.Kind == hostapi.MessageKindTaskResult && visible:
+		// A task result's first delivery shares the runtime_notice origin with other records.
+		row.Kind = m.Kind
+		if row.Origin == "" {
+			row.Origin = m.Kind
+		}
+	case visible && m.Kind == hostapi.MessageKindUserInput:
+		text = m.Text
+	case visible && out.Role == "assistant":
+		text = m.Text
+		if m.Origin == "" {
+			out.DisplayThought = m.DisplayThought
+		}
+		if text == "" && len(m.ToolCalls) > 0 {
+			row.Content = nil
+		}
+		for _, c := range m.ToolCalls {
+			call := viewToolCall{ID: c.ID, Type: "function"}
+			call.Function.Name = c.Name
+			row.ToolCalls = append(row.ToolCalls, call)
+		}
+	default:
 		out.ContentOmitted = true
 		out.ContentBytes = m.TextBytes
 		if out.ContentBytes == 0 {
@@ -99,36 +130,6 @@ func pageMessage(sessionID string, m hostapi.MessageViewEntry) PageMessage {
 		}
 		out.JSON = json.RawMessage("null")
 		return out
-	}
-	// content is always a string (empty when withheld or not carried), except for an assistant row that
-	// only calls tools: the page shows that row's calls in the work group that follows it.
-	row := viewRow{Role: out.Role, Origin: m.Origin}
-	text := ""
-	if m.ContentState == hostapi.ContentWithheld {
-		out.Withheld = true
-	} else {
-		text = m.Text
-		// Never seed the rendered message JSON (copy, notes and answers) with display text.
-		if m.Origin == "" && (m.Kind == hostapi.MessageKindAssistant || m.Kind == hostapi.MessageKindToolCall) {
-			out.DisplayThought = m.DisplayThought
-		}
-	}
-	if text != "" || m.Kind != hostapi.MessageKindAssistant || len(m.ToolCalls) == 0 {
-		row.Content = &text
-	}
-	switch m.Kind {
-	case hostapi.MessageKindToolResult:
-		row.Name, row.ToolCallID = m.ToolName, m.ToolCallID
-	case hostapi.MessageKindAssistant:
-		for _, c := range m.ToolCalls {
-			call := viewToolCall{ID: c.ID, Type: "function"}
-			call.Function.Name = c.Name
-			row.ToolCalls = append(row.ToolCalls, call)
-		}
-	case hostapi.MessageKindRuntimeNotice, hostapi.MessageKindTaskResult:
-		if row.Origin == "" {
-			row.Origin = m.Kind
-		}
 	}
 	out.JSON, _ = json.Marshal(row)
 	return out

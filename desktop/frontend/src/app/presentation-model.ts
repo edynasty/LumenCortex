@@ -173,6 +173,8 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     runningElsewhereNotice: labels.runningElsewhereNotice,
     runtimeNotice: labels.runtimeNotice,
     messageThought: labels.messageThought,
+    messageWithheld: labels.messageWithheld,
+    originTaskResult: labels.originTaskResult,
     messageOmitted: labels.messageOmitted,
     messageOmittedBody: labels.messageOmittedBody,
     originToolInterrupted: labels.originToolInterrupted,

@@ -17,6 +17,8 @@ const labels = {
   copied: t.copied,
   runtimeNotice: t.runtimeNotice,
   messageThought: t.messageThought,
+  messageWithheld: t.messageWithheld,
+  originTaskResult: t.originTaskResult,
   messageOmitted: t.messageOmitted,
   messageOmittedBody: t.messageOmittedBody,
   originToolInterrupted: t.originToolInterrupted,
@@ -93,13 +95,15 @@ describe("MessageItem display thoughts", () => {
   });
 
   it("shows tool-only thinking without answer actions and hides it on withdrawal", () => {
-    const message = { ...row("tool_call", { content: "" }), displayThought: "checking files" };
+    const message = { ...row("assistant", { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "read_file" } }] }), displayThought: "checking files" };
     const { rerender } = render(<MessageItem labels={labels} message={message} onRemember={vi.fn()} />);
     expect(screen.getByText(message.displayThought)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("(empty message)")).toBeNull();
     rerender(<MessageItem labels={labels} message={{ ...message, withheld: true }} />);
     expect(screen.queryByText(message.displayThought)).toBeNull();
+    expect(screen.getByRole("note")).toHaveTextContent(t.messageWithheld);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -152,6 +156,15 @@ describe("MessageItem runtime rows", () => {
     expect(container.querySelector(".work-group")).toBeNull();
     expect(screen.getByText(t.originToolInterrupted)).toBeTruthy();
     expect(screen.getByText(t.originToolInterruptedBody)).toBeTruthy();
+  });
+
+  it("distinguishes public notice markers without needing a body or claiming they are oversized", () => {
+    const marker = { role: "system", origin: "runtime_notice", content: "" };
+    const { rerender } = render(<MessageItem labels={labels} message={row("system", { ...marker, kind: "runtime_notice" })} />);
+    expect(screen.getByRole("note").textContent).toBe(t.originRuntimeRecord);
+    rerender(<MessageItem labels={labels} message={row("system", { ...marker, kind: "task_result" })} />);
+    expect(screen.getByRole("note").textContent).toBe(t.originTaskResult);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("renders completion_blocked as a notice with the stored reason, not as a user message", () => {
@@ -226,6 +239,14 @@ describe("MessageItem rows the Host did not carry", () => {
 });
 
 describe("groupEntries with a row the Host did not carry", () => {
+  it("keeps a withheld tool out of work groups and hides any residual identity, output and thoughts", () => {
+    const hidden = { ...row("tool", { name: "private-tool", content: "private output" }), withheld: true, displayThought: "private thought" };
+    expect(groupEntries([hidden], true, new Map()).map((entry) => entry.kind)).toEqual(["message"]);
+    const { container } = render(<MessageItem labels={labels} message={hidden} onRemember={vi.fn()} />);
+    expect(container.textContent).toBe(t.messageWithheld);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("keeps a too-large tool row out of the work group so it is not drawn as an empty call", () => {
     const call = row("tool", { role: "tool", name: "read_file", content: "{}" });
     const big: Message = { sessionId: "s", seq: 9, role: "tool", json: null, contentOmitted: true, contentBytes: 2 << 20 };

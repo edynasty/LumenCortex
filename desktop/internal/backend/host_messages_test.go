@@ -2,8 +2,10 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +29,86 @@ func TestPageMessageKeepsDisplayThoughtSeparate(t *testing.T) {
 				t.Fatalf("%s entry exposed a thought", state)
 			}
 		}
+	}
+}
+
+func TestPageMessageOnlyCarriesPublicParts(t *testing.T) {
+	for _, tt := range []struct {
+		kind, state, reason, origin string
+		want                        string
+	}{
+		{hostapi.MessageKindToolResult, hostapi.ContentOmitted, "detail_required", "", `{"role":"tool","content":"","name":"read_file","tool_call_id":"c1"}`},
+		{hostapi.MessageKindRuntimeNotice, hostapi.ContentOmitted, "not_public_text", "completion_blocked", `{"role":"system","content":"","kind":"runtime_notice","origin":"completion_blocked"}`},
+		{hostapi.MessageKindRuntimeNotice, hostapi.ContentVisible, "", "", `{"role":"system","content":"","kind":"runtime_notice","origin":"runtime_notice"}`},
+		{hostapi.MessageKindTaskResult, hostapi.ContentVisible, "", "runtime_notice", `{"role":"system","content":"","kind":"task_result","origin":"runtime_notice"}`},
+		{hostapi.MessageKindToolCall, hostapi.ContentWithheld, "", "", `{"role":"assistant","content":""}`},
+		{hostapi.MessageKindToolResult, hostapi.ContentWithheld, "detail_required", "", `{"role":"tool","content":""}`},
+		{hostapi.MessageKindToolResult, hostapi.ContentUnavailable, "detail_required", "", "null"},
+		{hostapi.MessageKindToolResult, hostapi.ContentOmitted, "size", "", "null"},
+		{hostapi.MessageKindToolResult, hostapi.ContentOmitted, "not_public_text", "", "null"},
+		{hostapi.MessageKindRuntimeNotice, "future", "not_public_text", "", "null"},
+		{hostapi.MessageKindToolCall, hostapi.ContentOmitted, "size", "", "null"},
+	} {
+		view := hostapi.MessageViewEntry{Kind: tt.kind, ContentState: tt.state, Omitted: tt.reason, Origin: tt.origin,
+			Text: "private", DisplayThought: "private", RowBytes: 20000, ToolName: "read_file", ToolCallID: "c1",
+			ToolCalls: []hostapi.MessageToolCallView{{ID: "c1", Name: "private"}}}
+		got := pageMessage("s", view)
+		if string(got.JSON) != tt.want || got.DisplayThought != "" || got.Withheld != (tt.state == hostapi.ContentWithheld) || got.ContentOmitted != (tt.want == "null") || (got.ContentOmitted && got.ContentBytes != view.RowBytes) {
+			t.Fatalf("%s/%s/%s projected as %+v, want %s", tt.kind, tt.state, tt.reason, got, tt.want)
+		}
+	}
+}
+
+func TestPageMessageToolPreambleIsSeparateFromCalls(t *testing.T) {
+	view := hostapi.MessageViewEntry{Kind: hostapi.MessageKindToolCall, ContentState: hostapi.ContentVisible,
+		Text: "Checking files", DisplayThought: "public detail", ToolCalls: []hostapi.MessageToolCallView{{ID: "c1", Name: "read_file", ArgsBytes: 22}, {ID: "c2", Name: "list_dir"}}}
+	got := pageMessage("s", view)
+	var row viewRow
+	if err := json.Unmarshal(got.JSON, &row); err != nil {
+		t.Fatal(err)
+	}
+	if got.Role != "assistant" || row.Role != got.Role || row.Content == nil || *row.Content != view.Text || got.DisplayThought != view.DisplayThought || strings.Contains(string(got.JSON), view.DisplayThought) || len(row.ToolCalls) != 2 {
+		t.Fatalf("incorrect assistant turn: %+v", got)
+	}
+	for i, call := range row.ToolCalls {
+		if call.ID != view.ToolCalls[i].ID || call.Function.Name != view.ToolCalls[i].Name || call.Type != "function" {
+			t.Fatalf("call %d: %+v", i, call)
+		}
+	}
+}
+
+// WorkGroup.test.tsx renders this same wire fixture. The daemon test checks the complete
+// pair, not a hand-picked subset of fields: no output, arguments or other detail may leak.
+func assertProjectedToolTurn(t *testing.T, r *Runtime, sessionID string) {
+	t.Helper()
+	page, err := r.MessagePage(t.Context(), sessionID, -1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(page.Messages, func(m PageMessage) bool { return m.Role == "tool" })
+	if i < 1 {
+		t.Fatal("missing paired tool turn from session.messageViews")
+	}
+	pair := page.Messages[i-1 : i+1]
+	for j := range pair {
+		if pair[j].SessionID != sessionID || pair[j].Seq != int64(j+1) {
+			t.Fatalf("unexpected tool turn at seq %d", pair[j].Seq)
+		}
+		pair[j].SessionID = "s"
+	}
+	wire, err := json.Marshal(pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readFile(t, "testdata/tool-turn.json")), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("session.messageViews does not match the WorkGroup transcript: %s", wire)
 	}
 }
 

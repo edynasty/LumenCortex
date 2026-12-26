@@ -137,22 +137,23 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 	// runtime_notice) after the user's follow-up: Core's recovery evidence that the cancelled command's
 	// outcome is unknown. It is never the user's words; the page shows it as a runtime record, and the
 	// follow-up stays the only user turn after the tool row.
-	// Through the Host API 1.7 session.messageViews projection, tool_call/tool_result/runtime_notice
-	// rows carry their projected kinds and omit raw text/arguments.
-	if want := "user,tool_call,tool,user,system,assistant"; strings.Join(roles, ",") != want && strings.Join(roles, ",") != "user,tool_call,,user,,assistant" {
+	if want := "user,assistant,tool,user,system,assistant"; strings.Join(roles, ",") != want {
 		for i, m := range got {
 			t.Logf("row %d role=%s origin=%q content=%.80q", i, m.Role, m.Origin, m.Content)
 		}
 		t.Fatalf("roles = %v, want %s", roles, want)
 	}
-	if !rows[2].ContentOmitted {
-		t.Fatalf("tool row = %+v, want omitted projection row", rows[2])
+	if len(got[1].ToolCalls) != 1 || got[1].ToolCalls[0].ID != "sleep-1" || got[1].Content != "" || strings.Contains(string(rows[1].JSON), "echo ready") {
+		t.Fatalf("assistant row lost its call or exposed arguments: %s", rows[1].JSON)
+	}
+	if rows[2].ContentOmitted || got[2].ToolCallID != "sleep-1" || got[2].Origin != "tool_interrupted" || got[2].Content != "" {
+		t.Fatalf("interrupted result lost its identity or exposed output: %s", rows[2].JSON)
 	}
 	if got[3].Content != "now check the result" || got[3].Origin != "" {
 		t.Fatalf("follow-up row = %+v", got[3])
 	}
-	if !rows[4].ContentOmitted {
-		t.Fatalf("row 4 = %+v, want omitted runtime notice projection row", rows[4])
+	if rows[4].ContentOmitted || got[4].Origin != "runtime_notice" || got[4].Content != "" {
+		t.Fatalf("recovery notice lost its origin or exposed its body: %s", rows[4].JSON)
 	}
 
 	mu.Lock()

@@ -1,5 +1,10 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import toolTurn from "../../../../internal/backend/testdata/tool-turn.json";
+import { threadWorkspaceLabels } from "../../app/presentation-model";
+import { copy } from "../../lib/i18n/app-copy";
+import { MessageItem } from "./MessageItem";
 import type { Message } from "../../types";
 import { groupEntries } from "./thread-entries";
 import { WorkGroup } from "./WorkGroup";
@@ -8,6 +13,28 @@ const labels = { workTitle: "Work", workCalls: "{count} calls", showOutput: "Sho
 const row = (seq: number, role: string, json: unknown): Message => ({ sessionId: "s", seq, role, json }) as Message;
 const call = (id: string, args: unknown) => ({ id, name: "bash", arguments: args });
 const result = (seq: number, id: string, content: string) => row(seq, "tool", { role: "tool", tool_call_id: id, name: "bash", content });
+
+// The real-daemon TestHostEventDetailIsCoresDetail/MessageViewsToolTurn checks this
+// complete pair against the actual Desktop MessagePage wire response.
+it("renders the daemon tool turn once, with its identity but no answer or output actions", async () => {
+  const user = userEvent.setup();
+  const t = threadWorkspaceLabels(copy.en, "");
+  const entries = groupEntries(toolTurn, false, new Map());
+  expect(entries.map((entry) => entry.kind)).toEqual(["message", "work"]);
+  const { container } = render(<>
+    {entries.map((entry) => entry.kind === "work"
+      ? <WorkGroup key={entry.messages[0].seq} messages={entry.messages} commands={entry.commands} live={entry.live} labels={t} />
+      : <MessageItem key={entry.message.seq} message={entry.message} labels={t} />)}
+  </>);
+  expect(container.querySelector(".msg-assistant, .notice-line")).toBeNull();
+  const head = screen.getByRole("button", { name: /read_file/ });
+  expect(head).toHaveAttribute("aria-expanded", "false");
+  await user.click(head);
+  expect(screen.getByRole("listitem")).toHaveTextContent("read_file");
+  expect(screen.getByText("c1")).toBeVisible();
+  expect(screen.getAllByRole("button")).toEqual([head]);
+  expect(container.textContent).not.toMatch(/empty message|tool_call|arguments|\{\}/);
+});
 
 describe("WorkGroup command line", () => {
   const calls = row(1, "assistant", {

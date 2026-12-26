@@ -7,8 +7,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestHostToolPreambleHasAnExplicitSizeBoundary(t *testing.T) {
+	content := strings.Repeat("a", MaxHostMessageText-2) + "界"
+	msg := protocol.Message{Role: "assistant", Content: content, ToolCalls: []protocol.ToolCall{tc("c", "read_file", `{"path":"private"}`)}}
+	body, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := session.Message{Role: msg.Role, JSON: body}
+	if m := projectHostRow(row, MaxHostMessageText); m.Kind != HostMessageToolCall || m.ContentState != HostContentOmitted || m.Omitted != "size" || m.TextBytes != len(content) || m.Text != "" {
+		t.Fatalf("oversized preamble: kind=%q state=%q reason=%q bytes=%d text=%d", m.Kind, m.ContentState, m.Omitted, m.TextBytes, len(m.Text))
+	}
+	if m := projectHostRow(row, len(content)); m.ContentState != HostContentVisible || m.Text != content || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "c" {
+		t.Fatal("preamble at the byte limit lost its text or call")
+	}
+
+	// The paged reader skips oversized stored JSON entirely: it can only report the role and row size.
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "read")
+	if _, err := e.store.AppendMessage(t.Context(), h.ID, msg.Role, msg); err != nil {
+		t.Fatal(err)
+	}
+	page, err := e.HostMessagePage(t.Context(), h.ID, HostMessageQuery{Before: -1, Limit: 1, IncludeDisplayThoughts: true})
+	if err != nil || len(page.Messages) != 1 {
+		t.Fatalf("oversized page: %d rows, %v", len(page.Messages), err)
+	}
+	if m := page.Messages[0]; m.ContentState != HostContentOmitted || m.Omitted != "size" || m.RowBytes != len(body) || m.Text != "" || m.DisplayThought != "" || len(m.ToolCalls) != 0 {
+		t.Fatal("oversized stored row lost its omission marker or carried content")
+	}
+}
 
 func TestDisplayHistoryIsOptInBoundedAndFenced(t *testing.T) {
 	useGlobalConfig(t, `{"roles":{"default":"test/a"},"title":{"enabled":false},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{}}}}}`)

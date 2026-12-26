@@ -30,6 +30,8 @@ type Labels = {
   copied: string;
   runtimeNotice: string;
   messageThought: string;
+  messageWithheld: string;
+  originTaskResult: string;
   /** A row larger than the Host's message bound arrives without its content. */
   messageOmitted: string;
   messageOmittedBody: (size: string) => string;
@@ -69,19 +71,20 @@ function CopyAction({ text, labels }: { text: string; labels: Pick<Labels, "copy
 }
 
 export function MessageItem(props: Props) {
-  if (props.message.contentOmitted) return <OmittedMessage message={props.message} labels={props.labels} />;
+  if (props.message.withheld || props.message.contentOmitted) return <OmittedMessage message={props.message} labels={props.labels} />;
   return <StoredMessage {...props} />;
 }
 
-// A row the Host did not carry: say so instead of drawing an empty turn (its JSON is null).
+// Do not pass a withheld or missing payload to Markdown, clipboard, notes or a tool group.
 function OmittedMessage({ message, labels }: Pick<Props, "message" | "labels">) {
+  const title = message.withheld ? labels.messageWithheld : labels.messageOmitted;
   const size = message.contentBytes ? formatByteSize(message.contentBytes) : "";
   return (
-    <div className="notice-line tone-info" role="note" aria-label={`${labels.runtimeNotice}: ${labels.messageOmitted}`}>
+    <div className="notice-line tone-info" role="note" aria-label={`${labels.runtimeNotice}: ${title}`}>
       <Icon name="file" size={14} />
       <span className="notice-line-body">
-        <strong>{labels.messageOmitted}</strong>
-        <p>{labels.messageOmittedBody(size)}</p>
+        <strong>{title}</strong>
+        {!message.withheld && <p>{labels.messageOmittedBody(size)}</p>}
       </span>
     </div>
   );
@@ -92,7 +95,7 @@ function StoredMessage({ message, labels, onRemember, settled = false }: Props) 
   const [noting, setNoting] = useState(false);
   const [saved, setSaved] = useState(false);
   const payload = messagePayload(message.json);
-  const content = typeof payload.content === "string" ? payload.content : JSON.stringify(payload, null, 2);
+  const content = typeof payload.content === "string" ? payload.content : "";
   const origin = typeof payload.origin === "string" ? payload.origin : "";
   const canRemember = Boolean(onRemember && content.trim());
   const rememberButton = canRemember && <RememberButton saved={saved} labels={labels} onOpen={() => setNoting(true)} />;
@@ -112,7 +115,9 @@ function StoredMessage({ message, labels, onRemember, settled = false }: Props) 
 
   // Rows the runtime wrote are notices, not turns: a quiet line keyed by origin.
   if (origin) {
-    const notice = runtimeNotice(labels, origin, content);
+    const notice = payload.kind === "task_result"
+      ? { title: labels.originTaskResult, body: "" }
+      : runtimeNotice(labels, origin, content);
     const tone = origin === "tool_interrupted" || origin === "completion_blocked" ? "warn" : "info";
     return (
       <div
@@ -133,14 +138,14 @@ function StoredMessage({ message, labels, onRemember, settled = false }: Props) 
     return <WorkGroup messages={[message]} labels={labels} />;
   }
 
-  const thought = !message.withheld && (message.role === "assistant" || message.role === "tool_call") && message.displayThought && (
+  const thought = message.role === "assistant" && message.displayThought && (
     <details className="msg-thought">
       <summary>{labels.messageThought}</summary>
       <div>{message.displayThought}</div>
     </details>
   );
   // A tool-only step has no answer to copy or remember. Its calls appear in the following work group.
-  if (message.role === "assistant" && typeof payload.content !== "string" && Array.isArray(payload.tool_calls)) {
+  if (message.role === "assistant" && !content && Array.isArray(payload.tool_calls)) {
     return thought || null;
   }
   if (thought && !content) return thought;

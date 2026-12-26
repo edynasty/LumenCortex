@@ -44,6 +44,12 @@ func TestHostEventDetailIsCoresDetail(t *testing.T) {
 	}
 	waitRunReleased(t, r, session.ID)
 
+	// The conversation gets only the public pair, even though the separate event detail
+	// grant below can retrieve both the actual arguments and the file contents.
+	t.Run("MessageViewsToolTurn", func(t *testing.T) {
+		assertProjectedToolTurn(t, r, session.ID)
+	})
+
 	history, err := r.EventsHistory(ctx, session.ID, "", 200)
 	if err != nil {
 		t.Fatal(err)
