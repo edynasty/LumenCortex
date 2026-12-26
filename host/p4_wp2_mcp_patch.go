@@ -218,9 +218,11 @@ func validP4MCPRecordPatch(p *hostapi.MCPConfigRecordPatch) bool {
 	if p.Transport != nil {
 		c.Transport = mcp.Transport(*p.Transport)
 	}
-	if c.Transport == mcp.TransportHTTP {
+	if c.Transport == mcp.TransportHTTP || c.Transport == "http" || c.Transport == mcp.TransportSSE {
 		if p.URL == nil {
-			c.URL = "inherited"
+			// Preflight has no disk record. Model a valid inherited endpoint;
+			// the real URL is checked on the merged record after CAS.
+			c.URL = "https://inherited.invalid/mcp"
 		}
 	} else if p.Command == nil {
 		c.Command = "inherited"

@@ -521,6 +521,9 @@ func TestP4WP2R2MCPStaticAdmission(t *testing.T) {
 		"transport":        {Transport: strPtr(canary)},
 		"protocol":         {ProtocolMode: strPtr(canary)},
 		"http-command":     {Transport: strPtr(mcp.TransportHTTP), Command: command},
+		"sse-command":      {Transport: strPtr(mcp.TransportSSE), Command: command},
+		"http-bad-url":     {Transport: strPtr(mcp.TransportHTTP), URL: strPtr("not-an-endpoint")},
+		"sse-empty-url":    {Transport: strPtr(mcp.TransportSSE), URL: strPtr("")},
 		"stdio-url":        {Transport: strPtr(mcp.TransportStdio), URL: url},
 		"command-url":      {Command: command, URL: url},
 		"call-negative":    {CallTimeoutSeconds: intPtr(-1)},
@@ -550,6 +553,8 @@ func TestP4WP2R2MCPStaticAdmission(t *testing.T) {
 	for name, p := range map[string]patch{
 		"name-only":     {Name: strPtr("Runner")},
 		"http-only":     {Transport: strPtr(mcp.TransportHTTP)},
+		"http-alias":    {Transport: strPtr("http")},
+		"sse-only":      {Transport: strPtr(mcp.TransportSSE)},
 		"url-only":      {URL: url},
 		"env-only":      {Env: secrets{"KEY": {Value: envRef}}},
 		"secret-only":   {Headers: secrets{"X-Key": {Value: secretRef}}},
