@@ -18,7 +18,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
-// session is what the registry drives: the stdio client or the Streamable HTTP client.
+// session is what the registry drives: a stdio, Streamable HTTP or SSE client.
 type session interface {
 	Request(ctx context.Context, method string, params map[string]any, result any) error
 	Notify(method string, params map[string]any) error
@@ -391,6 +391,9 @@ func (s *server) status(trusted bool) Status {
 			ProtocolMode: cfg.ProtocolMode,
 			Running:      false,
 		}
+	}
+	if cfg.clientOwned {
+		status.URL = ""
 	}
 	status.Scope = scope
 	status.BlockedByTrust = scope == ScopeProject && !trusted
@@ -807,7 +810,7 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string, gen ui
 		},
 	}
 	switch cfg.transport() {
-	case TransportHTTP:
+	case TransportHTTP, TransportSSE:
 		client, err := startHTTPClientWithOptions(startCtx, spawn, opts)
 		if err != nil {
 			return nil, err

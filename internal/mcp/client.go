@@ -40,6 +40,7 @@ type clientOptions struct {
 
 type Client struct {
 	cfg         Config
+	secrets     credentials
 	cmd         *exec.Cmd
 	process     *shell.ManagedProcess
 	processDone chan struct{}
@@ -100,7 +101,8 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 	}
 	cfg.Workspace = workspace
 
-	env, err := resolvedEnv(cfg.Env)
+	var secrets credentials
+	env, err := resolvedEnv(cfg, &secrets)
 	if err != nil {
 		return nil, err
 	}
@@ -108,9 +110,7 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 	procCtx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(procCtx, cfg.Command, cfg.Args...)
 	cmd.Dir = workspace
-	// A server inherits the runtime's environment; an explicit Env entry replaces one variable and is
-	// resolved from "{env:NAME}" references only at start, so no credential is persisted.
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = env
 	stdinReader, stdin, err := os.Pipe()
 	if err != nil {
 		cancel()
@@ -146,6 +146,7 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 
 	client := &Client{
 		cfg:                cfg,
+		secrets:            secrets,
 		cmd:                cmd,
 		process:            process,
 		processDone:        make(chan struct{}),
@@ -500,7 +501,9 @@ func (c *Client) readLoop(stderr *boundedBuffer) {
 		if !ok {
 			continue
 		}
-		if msg.Error != nil {
+		if err := c.secrets.check(msg); err != nil {
+			ch <- response{err: err}
+		} else if msg.Error != nil {
 			ch <- response{err: msg.Error}
 		} else {
 			ch <- response{result: msg.Result}
@@ -615,22 +618,36 @@ func (c *Client) failAllPending(err error) {
 	}
 }
 
-// resolvedEnv resolves the "{env:NAME}" references of a server's environment. A missing variable is
-// an *ErrMissingEnv naming it; no value is ever put in an error or a log line.
-func resolvedEnv(env map[string]string) ([]string, error) {
-	if len(env) == 0 {
-		return nil, nil
+// Trusted files inherit the runtime environment and resolve references at spawn.
+// Client-supplied processes get only a minimal launch environment plus their
+// approved literals, not the host's provider keys or other arbitrary variables.
+func resolvedEnv(cfg Config, sensitive *credentials) ([]string, error) {
+	var out []string
+	if cfg.clientOwned {
+		out = make([]string, 0, len(cfg.Env)+8)
+		for _, name := range []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP", "PATHEXT"} {
+			if value, ok := os.LookupEnv(name); ok {
+				out = append(out, name+"="+value)
+			}
+		}
+	} else {
+		out = os.Environ()
 	}
-	names := make([]string, 0, len(env))
-	for name := range env {
+	names := make([]string, 0, len(cfg.Env))
+	for name := range cfg.Env {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	out := make([]string, 0, len(names))
 	for _, name := range names {
-		value, err := resolveEnvReference(env[name])
-		if err != nil {
-			return nil, err
+		value := cfg.Env[name]
+		if cfg.clientOwned {
+			sensitive.addEnv(name, value)
+		} else {
+			var err error
+			value, err = expandEnvValues(value, sensitive)
+			if err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, name+"="+value)
 	}

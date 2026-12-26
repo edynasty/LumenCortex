@@ -30,6 +30,8 @@ const (
 	// TransportHTTP speaks MCP Streamable HTTP to URL. A URL of the form unix:///abs/socket reaches
 	// an HTTP endpoint served on a Unix socket (HTTP path /mcp, Host localhost).
 	TransportHTTP = "streamable-http"
+	// TransportSSE uses the legacy MCP event stream and its advertised POST endpoint.
+	TransportSSE = "sse"
 )
 
 // Per-server execution limits. A configuration may lower them; the defaults apply when a field is
@@ -93,16 +95,15 @@ const (
 type Config struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
-	// Transport is "stdio" (default) or "streamable-http".
+	// Transport is "stdio" (default), "streamable-http" or "sse".
 	Transport Transport `json:"transport,omitempty"`
 	// Command and Args name the stdio server process.
 	Command string   `json:"command,omitempty"`
 	Args    []string `json:"args,omitempty"`
-	// URL is the Streamable HTTP endpoint of a remote or local-http server. unix:///abs/socket reaches
-	// an endpoint served on a Unix socket.
+	// URL is the remote endpoint. Streamable HTTP also supports unix:///abs/socket.
 	URL string `json:"url,omitempty"`
-	// Headers are sent with every HTTP request. A value may be an environment reference
-	// ("{env:NAME}"), resolved when the request is made; the resolved value is never persisted.
+	// Headers are sent with every HTTP request. {env:NAME} and {secret:NAME} are resolved
+	// only at request time, never in the stored configuration.
 	Headers map[string]string `json:"headers,omitempty"`
 	// Env is the environment of a stdio server. A value may be an environment reference
 	// ("{env:NAME}"), resolved when the process starts.
@@ -135,6 +136,8 @@ type Config struct {
 	// Scope and BlockedByTrust describe a listed configuration; they are never persisted.
 	Scope          string `json:"scope,omitempty"`
 	BlockedByTrust bool   `json:"blockedByTrust,omitempty"`
+	// clientOwned is set only by WithClientServers, never by a configuration document.
+	clientOwned bool
 }
 
 // SessionBinding ties a server's sessions to the LumenCortex session that drove them. It exists for
@@ -236,6 +239,10 @@ var envReference = regexp.MustCompile(`\{env:([A-Za-z_][A-Za-z0-9_]*)\}`)
 // expandEnv replaces every "{env:NAME}" reference in value with the environment. A reference to an
 // unset or empty variable is an *ErrMissingEnv naming the variable and never the value.
 func expandEnv(value string) (string, error) {
+	return expandEnvValues(value, nil)
+}
+
+func expandEnvValues(value string, sensitive *credentials) (string, error) {
 	if !strings.Contains(value, "{env:") {
 		return value, nil
 	}
@@ -249,6 +256,9 @@ func expandEnv(value string) (string, error) {
 			}
 			return ""
 		}
+		if sensitive != nil {
+			sensitive.add(resolved)
+		}
 		return resolved
 	})
 	if missing != "" {
@@ -256,9 +266,6 @@ func expandEnv(value string) (string, error) {
 	}
 	return out, nil
 }
-
-// resolveEnvReference is expandEnv for a value that is entirely a reference or a literal.
-func resolveEnvReference(value string) (string, error) { return expandEnv(value) }
 
 // envRequirements lists the environment variables a configuration references, sorted and unique. It
 // is what an availability check reports without starting anything.
@@ -296,10 +303,14 @@ func (c Config) MissingEnv() []string {
 }
 
 func (c Config) transport() Transport {
-	if c.Transport == "" {
+	switch c.Transport {
+	case "":
 		return TransportStdio
+	case "http":
+		return TransportHTTP
+	default:
+		return c.Transport
 	}
-	return c.Transport
 }
 
 func (c Config) callTimeout() time.Duration {
@@ -382,17 +393,29 @@ func validateConfig(cfg Config) error {
 			return fmt.Errorf("mcp server %q: command is required for the stdio transport", cfg.ID)
 		}
 		if strings.TrimSpace(cfg.URL) != "" {
-			return fmt.Errorf("mcp server %q: url is only valid for the streamable-http transport", cfg.ID)
+			return fmt.Errorf("mcp server %q: url is only valid for HTTP or SSE", cfg.ID)
 		}
-	case TransportHTTP:
+	case TransportHTTP, TransportSSE:
 		if strings.TrimSpace(cfg.URL) == "" {
-			return fmt.Errorf("mcp server %q: url is required for the streamable-http transport", cfg.ID)
+			return fmt.Errorf("mcp server %q: url is required for the %s transport", cfg.ID, cfg.transport())
 		}
 		if strings.TrimSpace(cfg.Command) != "" {
 			return fmt.Errorf("mcp server %q: command is only valid for the stdio transport", cfg.ID)
 		}
+		if strings.Contains(cfg.URL, "{secret:") {
+			return fmt.Errorf("mcp server %q: secret references belong in headers, not the url", cfg.ID)
+		}
+		if !strings.Contains(cfg.URL, "{env:") {
+			endpoint, socket, err := parseEndpoint(cfg.URL)
+			if err != nil || endpoint.User != nil || endpoint.Hostname() == "" || (socket != "" && cfg.transport() != TransportHTTP) {
+				return fmt.Errorf("mcp server %q: invalid url for %s transport", cfg.ID, cfg.transport())
+			}
+		}
+		if !validHeaders(cfg.Headers) {
+			return fmt.Errorf("mcp server %q: invalid or duplicate HTTP header", cfg.ID)
+		}
 	default:
-		return fmt.Errorf("mcp server %q: transport must be %q or %q", cfg.ID, TransportStdio, TransportHTTP)
+		return fmt.Errorf("mcp server %q: transport must be %q, %q or %q", cfg.ID, TransportStdio, TransportHTTP, TransportSSE)
 	}
 	if cfg.CallTimeoutSeconds < 0 || time.Duration(cfg.CallTimeoutSeconds)*time.Second > MaxCallTimeout {
 		return fmt.Errorf("mcp server %q: callTimeoutSeconds must be between 0 and %d", cfg.ID, int(MaxCallTimeout.Seconds()))

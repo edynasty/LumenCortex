@@ -54,7 +54,7 @@ The current Core `main` carries the Go Agent Harness code baseline `208ad6b`.
 - Workspace file reading, search, writing, exact replacement, and validated multi-file patches.
 - Workflow Contracts with Facts, Actions, Routes, Outcomes, Gates, approval, and delivery verification.
 - Tool permissions, workspace trust, bounded shell output, and managed process lifecycle.
-- MCP over stdio and HTTP, LSP navigation, diagnostics and guarded symbol rename, Skills, Subagents, and parallel Sessions.
+- MCP over stdio, Streamable HTTP and SSE, LSP navigation, diagnostics and guarded symbol rename, Skills, Subagents, and parallel Sessions.
 
 ### Editing and code intelligence
 

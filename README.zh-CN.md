@@ -56,7 +56,7 @@ Go Engine 是正式生产 Runtime 实现。`cmd/lcx-go` 是当前从源码运行
 - Workspace 文件读取、搜索、写入、精确替换和经过校验的多文件 Patch。
 - Workflow Contract：Facts、Actions、Routes、Outcomes、Gates、审批和交付验证。
 - 工具权限、Workspace Trust、有界 Shell 输出和托管进程生命周期。
-- 支持 stdio / HTTP 的 MCP、LSP 导航、诊断与受保护的符号 Rename、Skills、Subagents 和并行 Session。
+- 支持 stdio、Streamable HTTP、SSE 的 MCP，LSP 导航、诊断与受保护的符号 Rename、Skills、Subagents 和并行 Session。
 
 ### 编辑与代码智能
 

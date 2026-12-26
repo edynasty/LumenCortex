@@ -11,8 +11,21 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - Supply an absolute `cwd` and `mcpServers` (normally `[]`). `session/new` reads the effective model catalog and reserves an ID in memory. The first `session/prompt` opens the workspace and commits the first input once. Closing a probe creates no database. `session/list` with `cwd` opens that store; without it, listing covers only stores already open in this process. Follow `nextCursor` with `cursor` for subsequent pages.
 - `session/load` replays visible user and assistant messages and tool calls/results from the store before replying. It skips withheld rows and internal instructions; it never recovers hidden reasoning. `session/resume` binds without replay. Each binding announces an empty command list immediately after the response. `session/close` cancels an active turn and drops the binding, not the saved transcript. EOF, SIGINT and SIGTERM cancel runs and close engines.
 - **The default is `full`**, including command execution. Set `LCX_ACP_DEFAULT_MODE=workspace` (workspace edits without shell access) or `read-only` (exploration) before starting the process to narrow it. Use `session/set_mode`, `session/set_model` or `session/set_config_option` (`mode`, `model`, `thought_level`) between turns. The picker lists tool-capable models and only reasoning levels supported by their adapters, plus `auto`. A saved model takes precedence over the agent's primary model, then the global default. Until explicitly selected, reasoning effort follows Core's per-model defaults. Configure provider credentials through Core, not the ACP prompt.
-- A nonempty client MCP list replaces the configured MCP catalog for that turn. Only stdio servers are supported. In `full` mode each launch needs an explicit one-turn `session/request_permission` grant. Other modes, denied requests and unsupported permission requests do not launch client servers. Neither the server configuration nor grants are saved.
+- Supported entries in `mcpServers` replace the default catalog for that turn. ACP accepts stdio, Streamable HTTP and legacy SSE. In `full` mode a `session/request_permission` grant covers one turn or this binding only. Other modes, denied requests and unsupported permission requests do not launch client servers. Neither client credentials nor grants are saved. See [MCP configuration](plugins-mcp-templates.md#mcpjson-fields).
 - Prompts accept text, resource links (labels, not automatic downloads) and embedded text resources. Images and binary resources are rejected. One prompt runs per session. `session/update` carries committed assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
+
+### Daily features
+
+In global or trusted workspace `lumencortex.json`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.
+
+| Key | Default and scope |
+| --- | --- |
+| `lsp`, `notebooks`, `workUnits` | On. Disabling LSP skips discovery; disabling notebooks also skips the index. An existing workflow or work-unit state retains its tools. |
+| `dap` | `off`; `on-demand` or `always` requires trust. [Adapter commands](dap-debugger.md) are global-only. |
+| `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
+| `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
+| `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
+| `firstExitAudit` | Off; `LCX_FIRST_EXIT_AUDIT=0` or `1` overrides it for autonomous CLI runs only, never interactive turns. |
 
 ## Runtime loop
 

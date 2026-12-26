@@ -3,45 +3,82 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
 )
 
-type clientServer struct {
-	Type    string   `json:"type"`
-	Name    string   `json:"name"`
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-	Env     []struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
-	} `json:"env"`
+type literal struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
-func clientServers(cwd string, servers []clientServer) ([]mcp.Config, *rpcError) {
-	if len(servers) > mcp.MaxServers {
-		return nil, invalid("Too many MCP servers")
-	}
+func clientServers(cwd string, servers []json.RawMessage, diagnostics io.Writer) ([]mcp.Config, *rpcError) {
 	var configs []mcp.Config
-	for _, server := range servers {
-		if server.Type != "" && server.Type != "stdio" {
-			return nil, invalid("Only stdio MCP servers are supported")
+	for _, raw := range servers {
+		// Only decode the discriminator first: unknown future transports may use
+		// an entirely different representation for headers, args or credentials.
+		var server struct{ Name, Type string }
+		if json.Unmarshal(raw, &server) != nil {
+			return nil, invalid("Invalid MCP server")
 		}
-		// LookPath happens before cmd.Dir. Leave bare PATH names unchanged.
-		if server.Command != "" && !filepath.IsAbs(server.Command) && filepath.Base(server.Command) != server.Command {
-			server.Command = filepath.Join(cwd, server.Command)
-		}
-		// Standard stdio servers use initialize/initialized, not server/discover.
-		cfg := mcp.Config{ID: server.Name, Command: server.Command, Args: server.Args, ProtocolMode: mcp.ModeLegacy, Env: make(map[string]string, len(server.Env))}
-		for _, env := range server.Env {
-			if _, exists := cfg.Env[env.Name]; exists || env.Name == "" || strings.ContainsAny(env.Name, "=\x00") || strings.Contains(env.Value, "{env:") || strings.ContainsRune(env.Value, 0) {
-				return nil, invalid("Invalid MCP environment; supply unique literal values")
+		cfg := mcp.Config{ID: server.Name, ProtocolMode: mcp.ModeLegacy}
+		switch server.Type {
+		case "", "stdio":
+			var local struct {
+				Command string
+				Args    []string
+				Env     []literal
 			}
-			cfg.Env[env.Name] = env.Value
+			if json.Unmarshal(raw, &local) != nil {
+				return nil, invalid("Invalid stdio MCP server")
+			}
+			cfg.Command, cfg.Args = local.Command, local.Args
+			// LookPath happens before cmd.Dir. Leave bare PATH names unchanged.
+			if cfg.Command != "" && !filepath.IsAbs(cfg.Command) && filepath.Base(cfg.Command) != cfg.Command {
+				cfg.Command = filepath.Join(cwd, cfg.Command)
+			}
+			cfg.Env = make(map[string]string, len(local.Env))
+			for _, env := range local.Env {
+				if _, ok := cfg.Env[env.Name]; ok || env.Name == "" || strings.ContainsAny(env.Name, "=\x00") {
+					return nil, invalid("Invalid or duplicate MCP environment name")
+				}
+				cfg.Env[env.Name] = env.Value
+			}
+		case "http", "sse":
+			var remote struct {
+				URL     string
+				Headers []literal
+			}
+			if json.Unmarshal(raw, &remote) != nil {
+				return nil, invalid("Invalid remote MCP server")
+			}
+			cfg.Transport = mcp.TransportHTTP
+			if server.Type == "sse" {
+				cfg.Transport = mcp.TransportSSE
+			}
+			cfg.URL = remote.URL
+			cfg.Headers = make(map[string]string, len(remote.Headers))
+			for _, header := range remote.Headers {
+				key := http.CanonicalHeaderKey(header.Name)
+				if _, ok := cfg.Headers[key]; ok {
+					return nil, invalid("Duplicate MCP header")
+				}
+				cfg.Headers[key] = header.Value
+			}
+		default:
+			fmt.Fprintf(diagnostics, "lcx-go: skipping unknown MCP server name=%.64q type=%.64q\n", server.Name, server.Type)
+			continue
 		}
 		configs = append(configs, cfg)
+		if len(configs) > mcp.MaxServers {
+			return nil, invalid("Too many MCP servers")
+		}
 	}
 	if err := mcp.ValidateClientServers(configs); err != nil {
 		return nil, invalid(err.Error())
@@ -49,35 +86,61 @@ func clientServers(cwd string, servers []clientServer) ([]mcp.Config, *rpcError)
 	return configs, nil
 }
 
-// Client commands aren't permission grants. Never start one on a probe, echo
-// its environment/arguments (which may carry secrets), or persist approval.
+// Missing, unsupported, cancelled and malformed replies never confer authority.
+func (c *connection) permission(ctx context.Context, id string, call map[string]any, once, always string) string {
+	raw := c.request(ctx, "session/request_permission", map[string]any{
+		"sessionId": id, "toolCall": call,
+		"options": []map[string]string{
+			{"kind": "allow_once", "optionId": "allow-once", "name": once},
+			{"kind": "allow_always", "optionId": "allow-always", "name": always},
+			{"kind": "reject_once", "optionId": "reject-once", "name": "Reject"},
+		},
+	})
+	var response struct {
+		Outcome struct {
+			Outcome string `json:"outcome"`
+			ID      string `json:"optionId"`
+		} `json:"outcome"`
+	}
+	if ctx.Err() == nil && json.Unmarshal(raw, &response) == nil && response.Outcome.Outcome == "selected" {
+		return response.Outcome.ID
+	}
+	return ""
+}
+
+// Never start a client command on a probe, echo its credentials, or persist
+// approval. A fresh binding (including load/resume) starts without grants.
 func (c *connection) approvedServers(ctx context.Context, b *binding) []mcp.Config {
-	var approved []mcp.Config
 	if b.selection.mode != "full" {
 		return nil
 	}
+	var approved []mcp.Config
 	for _, cfg := range b.servers {
 		if ctx.Err() != nil {
 			break
 		}
-		request := map[string]any{
-			"sessionId": b.id,
-			"toolCall":  map[string]any{"toolCallId": "mcp-start-" + cfg.ID, "kind": "execute", "title": "Start client MCP server: " + cfg.ID, "status": "pending", "rawInput": map[string]any{"command": cfg.Command}},
-			"options": []map[string]string{
-				{"kind": "allow_once", "optionId": "allow-once", "name": "Allow for this turn"},
-				{"kind": "reject_once", "optionId": "reject-once", "name": "Do not start"},
-			},
+		if !b.approved[cfg.ID] {
+			input := map[string]any{"command": cfg.Command}
+			if cfg.URL != "" {
+				u, err := url.Parse(cfg.URL)
+				if err != nil {
+					continue
+				}
+				input = map[string]any{"origin": u.Scheme + "://" + u.Host}
+			}
+			call := map[string]any{"toolCallId": "mcp-start-" + cfg.ID, "kind": "execute", "title": "Start client MCP server: " + cfg.ID, "status": "pending", "rawInput": input}
+			switch c.permission(ctx, b.id, call, "Allow for this turn", "Allow this server for this session") {
+			case "allow-always":
+				if b.approved == nil {
+					b.approved = make(map[string]bool)
+				}
+				b.approved[cfg.ID] = true
+			case "allow-once":
+			default:
+				continue
+			}
 		}
-		raw := c.request(ctx, "session/request_permission", request)
-		var permission struct {
-			Outcome struct {
-				Outcome string `json:"outcome"`
-				ID      string `json:"optionId"`
-			} `json:"outcome"`
-		}
-		if json.Unmarshal(raw, &permission) == nil && permission.Outcome.Outcome == "selected" && permission.Outcome.ID == "allow-once" {
-			approved = append(approved, cfg)
-		}
+		approved = append(approved, cfg)
 	}
 	return approved
 }

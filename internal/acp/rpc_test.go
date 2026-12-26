@@ -160,7 +160,13 @@ func testPeer(t *testing.T, provider testProvider) *peer {
 	}
 	p := &peer{t, b, bufio.NewReader(b), cwd}
 	p.send(`{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":1}}`)
-	p.read(`"protocolVersion":1`)
+	init := p.read(`"protocolVersion":1`)
+	var caps struct {
+		AgentCapabilities struct{ MCPCapabilities struct{ HTTP, SSE bool } }
+	}
+	if json.Unmarshal(init.Result, &caps) != nil || !caps.AgentCapabilities.MCPCapabilities.HTTP || !caps.AgentCapabilities.MCPCapabilities.SSE {
+		t.Fatal("missing remote MCP capabilities")
+	}
 	return p
 }
 

@@ -98,12 +98,9 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 }
 ```
 
-- `transport` is `stdio` (default: `command`, `args`, `env`) or `streamable-http` (`url`, `headers`). A
-  `unix:///abs/socket` url reaches an HTTP endpoint served on a Unix socket (path `/mcp`, Host
-  `localhost`) — the form CodeBridge's local daemon accepts.
-- A credential is only ever an `{env:NAME}` reference. It is resolved when a process starts or a request
-  is made; the value is never written to a file, an error, an event or a log (a failed request names the
-  configured url, the reference unexpanded).
+- `type` selects `stdio` (default: `command`, `args`, `env`), `http` (Streamable HTTP) or `sse` (legacy event stream). For remote servers set `url` and optional `headers`. `transport: "streamable-http"` remains supported, including `unix:///abs/socket` (path `/mcp`, Host `localhost`). HTTP accepts JSON or SSE responses; legacy SSE discovers a same-origin POST endpoint on a persistent GET. Credentials are not forwarded across redirects.
+- In global `mcp.json` use `{env:NAME}` or `{secret:NAME}` in headers, e.g. `"Authorization": "Bearer {secret:SEARCH_TOKEN}"`. Keep credentials out of URLs and literal settings. Header values are resolved at connection/request time, not stored in the catalog.
+- ACP clients can propose stdio, HTTP and SSE servers. Supply literal `env` and `headers` as arrays of `{name, value}`, not references to the agent host's credentials. Full mode asks before starting a server: allow for one turn, allow until this session binding closes or is replaced, or reject. Approval never applies to other sessions or survives a restart. Unknown transport types are skipped with a diagnostic.
 - `include` is the only set of tools runs may see from the server (empty = every tool it reports); a
   call to a tool outside it is refused.
 - `session` binds a server that controls a long-lived resource to the run:

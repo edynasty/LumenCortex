@@ -87,6 +87,7 @@ type binding struct {
 	debug        *bool
 	debugGranted bool
 	servers      []mcp.Config
+	approved     map[string]bool     // only for this immutable set of client server definitions
 	draft        *lcx.SessionOptions // owned by the active prompt until its first commit
 	mu           sync.Mutex
 	active       *turn
@@ -124,7 +125,7 @@ type params struct {
 	Version int               `json:"protocolVersion"`
 	Cwd     string            `json:"cwd"`
 	ID      string            `json:"sessionId"`
-	Servers []clientServer    `json:"mcpServers"`
+	Servers []json.RawMessage `json:"mcpServers"`
 	Cursor  string            `json:"cursor"`
 	Mode    string            `json:"modeId"`
 	Model   string            `json:"modelId"`
@@ -149,6 +150,7 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 			"authMethods":     []any{},
 			"agentCapabilities": map[string]any{
 				"loadSession":         true,
+				"mcpCapabilities":     map[string]bool{"http": true, "sse": true},
 				"promptCapabilities":  map[string]bool{"embeddedContext": true},
 				"sessionCapabilities": map[string]any{"list": struct{}{}, "resume": struct{}{}, "close": struct{}{}},
 			},
@@ -225,7 +227,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 	if problem != nil {
 		return problem
 	}
-	servers, problem := clientServers(w.cwd, p.Servers)
+	servers, problem := clientServers(w.cwd, p.Servers, s.diagnostics)
 	if problem != nil {
 		return problem
 	}

@@ -1,0 +1,193 @@
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+)
+
+// Legacy SSE uses one server-to-client stream for the entire connection.
+// Each request registers before the POST and unregisters on every exit path.
+type sseStream struct {
+	done    chan struct{}
+	mu      sync.Mutex
+	pending map[int64]chan envelope
+}
+
+func (s *sseStream) register(id int64) (<-chan envelope, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pending) >= MaxPendingRequests {
+		return nil, ErrTooManyPending
+	}
+	ch := make(chan envelope, 1)
+	s.pending[id] = ch
+	return ch, nil
+}
+
+func (s *sseStream) remove(id int64) {
+	s.mu.Lock()
+	delete(s.pending, id)
+	s.mu.Unlock()
+}
+
+func (s *sseStream) pendingCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pending)
+}
+
+func (c *HTTPClient) openStream(ctx context.Context) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The caller owns the GET only until the endpoint arrives. Its startup
+	// deadline must not kill the established stream when start returns.
+	stop := context.AfterFunc(ctx, func() { c.stop(ctx.Err()) })
+	defer func() {
+		stop()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
+	resp, err := c.send(c.lifetime, http.MethodGet, nil)
+	if err != nil {
+		return err
+	}
+	if !isEventStream(resp) {
+		resp.Body.Close()
+		return errors.New("mcp sse expected text/event-stream")
+	}
+	reader := newEventReader(resp.Body)
+	kind, data, err := reader.next()
+	if err != nil {
+		resp.Body.Close()
+		return err
+	}
+	endpoint, err := url.Parse(strings.TrimSpace(string(data)))
+	if kind != "endpoint" || err != nil || endpoint.String() == "" || endpoint.User != nil || endpoint.Opaque != "" {
+		resp.Body.Close()
+		return errors.New("invalid mcp sse endpoint event")
+	}
+	endpoint = c.endpoint.ResolveReference(endpoint)
+	if endpoint.Scheme != c.endpoint.Scheme || !strings.EqualFold(endpoint.Host, c.endpoint.Host) {
+		resp.Body.Close()
+		return errors.New("mcp sse endpoint must have the same origin as the event stream")
+	}
+	c.endpoint = endpoint
+	c.stream = &sseStream{done: make(chan struct{}), pending: make(map[int64]chan envelope)}
+	go c.readStream(reader, resp.Body)
+	return nil
+}
+
+func (c *HTTPClient) readStream(reader *eventReader, body io.Closer) {
+	defer close(c.stream.done)
+	defer body.Close()
+	for {
+		id, reply, err := c.nextReply(reader)
+		if err != nil {
+			if c.lifetime.Err() == nil {
+				c.setLastError(err.Error())
+				c.stop(fmt.Errorf("%w: %w", ErrClosed, err))
+			}
+			return
+		}
+		c.stream.mu.Lock()
+		ch := c.stream.pending[id]
+		delete(c.stream.pending, id)
+		c.stream.mu.Unlock()
+		if ch != nil {
+			ch <- reply
+		}
+	}
+}
+
+// Streamable HTTP and legacy SSE share the same bounded event decoder and
+// notification path. A server-initiated request is not a reply to our id.
+func (c *HTTPClient) nextReply(reader *eventReader) (int64, envelope, error) {
+	for {
+		kind, data, err := reader.next()
+		if err != nil {
+			return 0, envelope{}, err
+		}
+		if kind != "" && kind != "message" {
+			continue
+		}
+		var msg envelope
+		if json.Unmarshal(data, &msg) != nil {
+			continue
+		}
+		if msg.Method != "" {
+			if len(msg.ID) == 0 || bytes.Equal(msg.ID, []byte("null")) {
+				c.handleServerNotification(msg)
+			}
+			continue
+		}
+		if id, err := parseID(msg.ID); err == nil && id > 0 && (msg.Result != nil || msg.Error != nil) {
+			return id, msg, nil
+		}
+	}
+}
+
+func isEventStream(resp *http.Response) bool {
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	return mediaType == "text/event-stream"
+}
+
+type eventReader struct {
+	lines *bufio.Scanner
+	data  []byte
+}
+
+func newEventReader(body io.Reader) *eventReader {
+	lines := bufio.NewScanner(body)
+	lines.Buffer(make([]byte, 64<<10), MaxMessageBytes+len("data: \r\n"))
+	return &eventReader{lines: lines}
+}
+
+// A line without a newline and an event split across many data lines must
+// both be bounded. The returned bytes are valid until the next event.
+func (r *eventReader) next() (string, []byte, error) {
+	var kind string
+	r.data = r.data[:0]
+	for r.lines.Scan() {
+		line := r.lines.Bytes()
+		if len(line) == 0 {
+			if len(r.data) > 0 {
+				return kind, r.data, nil
+			}
+			kind = ""
+			continue
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		value = bytes.TrimPrefix(value, []byte(" "))
+		switch string(field) {
+		case "event":
+			kind = string(value)
+		case "data":
+			if len(value) > MaxMessageBytes || (len(r.data) != 0 && len(r.data)+1+len(value) > MaxMessageBytes) {
+				return "", nil, ErrMessageTooLarge
+			}
+			if len(r.data) != 0 {
+				r.data = append(r.data, '\n')
+			}
+			r.data = append(r.data, value...)
+		}
+	}
+	if errors.Is(r.lines.Err(), bufio.ErrTooLong) {
+		return "", nil, ErrMessageTooLarge
+	}
+	return "", nil, errors.New("mcp event stream ended without a response")
+}

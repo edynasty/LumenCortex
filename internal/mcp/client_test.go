@@ -113,6 +113,15 @@ func TestHelperMCPServer(t *testing.T) {
 				continue
 			}
 			text, _ := args["text"].(string)
+			switch name {
+			case "environment":
+				text = os.Getenv("LCX_MCP_TEST_HOST_ONLY") + ":" + os.Getenv("LCX_MCP_TEST_CLIENT_TOKEN")
+			case "environment_error":
+				errorResponse(id, "failed with credential: "+os.Getenv("LCX_MCP_TEST_CLIENT_TOKEN"))
+				continue
+			case "host_environment":
+				text = "value=" + os.Getenv("LCX_MCP_TEST_HOST_ONLY")
+			}
 			write(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      id,

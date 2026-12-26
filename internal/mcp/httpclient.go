@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,16 +10,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// HTTPClient is an MCP Streamable HTTP client. Each request is one HTTP POST whose body is a single
-// JSON-RPC message; the response is either application/json or a text/event-stream carrying the
-// matching response. A stateful server's Mcp-Session-Id is echoed on later requests.
+// HTTPClient speaks Streamable HTTP (reply on the POST) or legacy SSE
+// (replies on a persistent GET). A stateful server's Mcp-Session-Id is echoed
+// on later requests.
 //
 // The client never retries a request on its own: a tool call has a caller-supplied deadline, and a
 // silent retry could run a side-effecting tool twice.
@@ -44,7 +42,16 @@ type HTTPClient struct {
 
 	onToolsListChanged func()
 
-	closed atomic.Bool
+	// The connection outlives the start context. Close interrupts both the
+	// reader and every admitted POST before joining their owners.
+	lifetime  context.Context
+	stop      context.CancelCauseFunc
+	closeOnce sync.Once
+	requests  sync.RWMutex
+	stream    *sseStream
+
+	secretsMu sync.RWMutex
+	secrets   credentials
 }
 
 // startHTTPClient connects to a Streamable HTTP endpoint and performs the MCP handshake. ctx bounds
@@ -54,7 +61,7 @@ func startHTTPClient(ctx context.Context, cfg Config) (*HTTPClient, error) {
 }
 
 func startHTTPClientWithOptions(ctx context.Context, cfg Config, opts clientOptions) (*HTTPClient, error) {
-	if cfg.transport() != TransportHTTP {
+	if cfg.transport() != TransportHTTP && cfg.transport() != TransportSSE {
 		return nil, fmt.Errorf("mcp server %q: the http client cannot start the %s transport", cfg.ID, cfg.transport())
 	}
 	if err := validateConfig(cfg); err != nil {
@@ -63,12 +70,19 @@ func startHTTPClientWithOptions(ctx context.Context, cfg Config, opts clientOpti
 	if cfg.ProtocolMode == "" {
 		cfg.ProtocolMode = ModeLegacy
 	}
-	rawURL, err := expandEnv(cfg.URL)
+	secrets := credentials{http: true}
+	rawURL, err := expandEnvValues(cfg.URL, &secrets)
 	if err != nil {
 		return nil, fmt.Errorf("mcp server %q: %w", cfg.ID, err)
 	}
 	endpoint, socket, err := parseEndpoint(rawURL)
+	if err == nil && (endpoint.User != nil || endpoint.Hostname() == "" || (socket != "" && cfg.transport() == TransportSSE)) {
+		err = errors.New("invalid expanded endpoint")
+	}
 	if err != nil {
+		if cfg.clientOwned {
+			return nil, errors.New("mcp client server has an invalid endpoint")
+		}
 		if rawURL != cfg.URL {
 			// The parser quotes the URL and the part it rejects (a userinfo, a port), which here carry an
 			// expanded {env:NAME} value: the error names the configured URL and withholds the reason.
@@ -77,11 +91,19 @@ func startHTTPClientWithOptions(ctx context.Context, cfg Config, opts clientOpti
 		return nil, fmt.Errorf("mcp server %q: %w", cfg.ID, err)
 	}
 	client := &HTTPClient{cfg: cfg, endpoint: endpoint, socket: socket, onToolsListChanged: opts.onToolsListChanged}
+	client.lifetime, client.stop = context.WithCancelCause(context.Background())
+	client.secrets = secrets
 	client.client = &http.Client{
 		Transport: client.transport(),
 		// The request context is the only deadline; a global client timeout would cut a long tool call
 		// that its own configuration allows.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if cfg.transport() == TransportSSE {
+		if err := client.openStream(ctx); err != nil {
+			_ = client.Close()
+			return nil, err
+		}
 	}
 	if err := client.negotiate(ctx); err != nil {
 		_ = client.Close()
@@ -173,7 +195,7 @@ func (c *HTTPClient) negotiate(ctx context.Context) error {
 		result.ProtocolVersion = ProtocolLegacy
 	}
 	c.setProtocolVersion(result.ProtocolVersion)
-	return c.Notify("notifications/initialized", map[string]any{})
+	return c.notify(ctx, "notifications/initialized", map[string]any{})
 }
 
 func (c *HTTPClient) setProtocolVersion(version string) {
@@ -194,9 +216,13 @@ func (c *HTTPClient) Request(ctx context.Context, method string, params map[stri
 }
 
 func (c *HTTPClient) Notify(method string, params map[string]any) error {
+	return c.notify(context.Background(), method, params)
+}
+
+func (c *HTTPClient) notify(ctx context.Context, method string, params map[string]any) error {
 	// A notification has no response to wait for. It is sent under a short bound so a server that
 	// never answers cannot hold a run.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, err := c.post(ctx, map[string]any{
 		"jsonrpc": "2.0",
@@ -218,10 +244,29 @@ func (c *HTTPClient) requestParams(params map[string]any) map[string]any {
 
 // post sends one JSON-RPC message and decodes the response into result when result is not nil. A
 // notification gets a body of no interest: the call returns as soon as the server answered.
-func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result any) (http.Header, error) {
-	if c.closed.Load() {
-		return nil, ErrClosed
+func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result any) (headers http.Header, err error) {
+	c.requests.RLock()
+	defer c.requests.RUnlock()
+	if cause := context.Cause(c.lifetime); cause != nil {
+		return nil, cause
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	requestCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.lifetime, cancel)
+	defer func() {
+		stop()
+		cancel()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		} else if err != nil {
+			if cause := context.Cause(c.lifetime); cause != nil {
+				err = cause
+			}
+			c.setLastError(err.Error())
+		}
+	}()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -229,12 +274,67 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 	if len(raw) > MaxMessageBytes {
 		return nil, ErrMessageTooLarge
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.String(), bytes.NewReader(raw))
+	id, expectsReply := payload["id"].(int64)
+	var pending <-chan envelope
+	if c.stream != nil && expectsReply {
+		// The GET may receive the answer before the POST receives its 202.
+		pending, err = c.stream.register(id)
+		if err != nil {
+			return nil, err
+		}
+		defer c.stream.remove(id)
+	}
+	resp, err := c.send(requestCtx, http.MethodPost, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json, text/event-stream")
+	if !expectsReply {
+		resp.Body.Close()
+		return resp.Header, nil
+	}
+	var reply envelope
+	if pending != nil {
+		resp.Body.Close()
+		select {
+		case reply = <-pending:
+		case <-requestCtx.Done():
+			return nil, requestCtx.Err()
+		}
+	} else {
+		defer resp.Body.Close()
+		reply, err = c.readHTTPMessage(resp, id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.secretsMu.RLock()
+	err = c.secrets.check(reply)
+	c.secretsMu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if reply.Error != nil {
+		return nil, reply.Error
+	}
+	if result != nil && !bytes.Equal(reply.Result, []byte("null")) {
+		if err := json.Unmarshal(reply.Result, result); err != nil {
+			return nil, errors.New("invalid mcp response result")
+		}
+	}
+	return resp.Header, nil
+}
+
+func (c *HTTPClient) send(ctx context.Context, method string, body io.Reader) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, c.endpoint.String(), body)
+	if err != nil {
+		return nil, errors.New("invalid mcp http endpoint")
+	}
+	if method == http.MethodGet {
+		request.Header.Set("Accept", "text/event-stream")
+	} else {
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	c.sessionMu.Lock()
 	if c.sessionID != "" {
 		request.Header.Set("Mcp-Session-Id", c.sessionID)
@@ -245,130 +345,90 @@ func (c *HTTPClient) post(ctx context.Context, payload map[string]any, result an
 		request.Header.Set("MCP-Protocol-Version", c.protocolVersion)
 	}
 	c.statusMu.RUnlock()
-	for name, value := range c.cfg.Headers {
-		resolved, err := resolveEnvReference(value)
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set(name, resolved)
-	}
-
-	response, err := c.client.Do(request)
-	if err != nil {
-		// The request went to the expanded endpoint; the error names the configured one, so an
-		// {env:NAME} credential in the URL reaches no error, status or tool result (ADR-0021 D4).
-		if urlErr, ok := err.(*url.Error); ok {
-			urlErr.URL = c.cfg.URL
-		}
-		c.setLastError(err.Error())
+	if err := c.applyHeaders(request); err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
-		statusErr := fmt.Errorf("mcp http %s: %d %s", c.cfg.ID, response.StatusCode, strings.TrimSpace(string(body)))
-		c.setLastError(statusErr.Error())
-		return response.Header, statusErr
-	}
-	if result == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, MaxMessageBytes))
-		return response.Header, nil
-	}
-	expected, _ := payload["id"].(int64)
-	message, err := readHTTPMessage(response, expected, c.handleServerNotification)
+	resp, err := c.client.Do(request)
 	if err != nil {
-		c.setLastError(err.Error())
-		return response.Header, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// net/http errors can contain an expanded URL, a server-supplied
+		// endpoint or arbitrary remote header text. Keep only the safe
+		// configured endpoint and the lifecycle-relevant error class.
+		failure := errors.New("request failed")
+		if isTransportFailure(err) {
+			failure = ErrClosed
+		}
+		return nil, fmt.Errorf("mcp http %s %s: %w", c.cfg.ID, c.displayURL(), failure)
 	}
-	var reply envelope
-	if err := json.Unmarshal(message, &reply); err != nil {
-		c.setLastError(err.Error())
-		return response.Header, err
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("mcp http %s: %d", c.cfg.ID, resp.StatusCode)
 	}
-	if reply.Error != nil {
-		return response.Header, reply.Error
+	return resp, nil
+}
+
+func (c *HTTPClient) displayURL() string {
+	if c.cfg.clientOwned {
+		return ""
 	}
-	if len(reply.Result) == 0 || string(reply.Result) == "null" {
-		return response.Header, nil
+	return c.cfg.URL
+}
+
+func (c *HTTPClient) applyHeaders(request *http.Request) error {
+	if len(c.cfg.Headers) == 0 {
+		return nil
 	}
-	if err := json.Unmarshal(reply.Result, result); err != nil {
-		c.setLastError(err.Error())
-		return response.Header, err
+	// Resolve per request. Retain the previous tokens for this connection:
+	// an SSE peer can reflect a GET credential after the POST token rotates.
+	c.secretsMu.Lock()
+	defer c.secretsMu.Unlock()
+	for name, value := range c.cfg.Headers {
+		resolved, err := resolveHeaderValues(value, &c.secrets)
+		if err != nil {
+			return err
+		}
+		c.secrets.addHeader(resolved)
+		request.Header.Set(name, resolved)
 	}
-	return response.Header, nil
+	return nil
 }
 
 func (c *HTTPClient) handleServerNotification(msg envelope) {
 	if msg.Method != "notifications/tools/list_changed" && msg.Method != "tools/list_changed" {
 		return
 	}
-	if c.onToolsListChanged != nil && !c.closed.Load() {
+	if c.onToolsListChanged != nil && c.lifetime.Err() == nil {
 		c.onToolsListChanged()
 	}
 }
 
-// readHTTPMessage returns the JSON-RPC message carrying the wanted id from a JSON or SSE response.
-// Server notifications inside an SSE stream are forwarded to onNotify before returning.
-func readHTTPMessage(response *http.Response, expected int64, onNotify func(envelope)) ([]byte, error) {
-	contentType := response.Header.Get("Content-Type")
-	if !strings.Contains(contentType, "text/event-stream") {
-		raw, err := io.ReadAll(io.LimitReader(response.Body, MaxMessageBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(raw) > MaxMessageBytes {
-			return nil, ErrMessageTooLarge
-		}
-		if len(bytes.TrimSpace(raw)) == 0 {
-			return nil, errors.New("mcp http response carried no message")
-		}
-		return raw, nil
-	}
-	reader := bufio.NewReaderSize(response.Body, 64<<10)
-	var data bytes.Buffer
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		trimmed := strings.TrimRight(line, "\r\n")
-		switch {
-		case trimmed == "":
-			if data.Len() == 0 {
-				if errors.Is(err, io.EOF) {
-					return nil, errors.New("mcp http event stream ended without a response")
-				}
-				continue
+func (c *HTTPClient) readHTTPMessage(resp *http.Response, expected int64) (envelope, error) {
+	if isEventStream(resp) {
+		reader := newEventReader(resp.Body)
+		for {
+			id, reply, err := c.nextReply(reader)
+			if err != nil || id == expected {
+				return reply, err
 			}
-			payload := append([]byte(nil), data.Bytes()...)
-			data.Reset()
-			var msg envelope
-			if json.Unmarshal(payload, &msg) == nil {
-				if msg.Method != "" && (len(msg.ID) == 0 || string(msg.ID) == "null") {
-					if onNotify != nil {
-						onNotify(msg)
-					}
-				} else if msg.Method == "" && len(msg.ID) > 0 {
-					if id, idErr := parseID(msg.ID); idErr == nil && id == expected {
-						return payload, nil
-					}
-				}
-			}
-		case strings.HasPrefix(trimmed, "data:"):
-			value := strings.TrimPrefix(trimmed, "data:")
-			value = strings.TrimPrefix(value, " ")
-			if data.Len() > 0 {
-				data.WriteByte('\n')
-			}
-			data.WriteString(value)
-			if data.Len() > MaxMessageBytes {
-				return nil, ErrMessageTooLarge
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return nil, errors.New("mcp http event stream ended without a response")
 		}
 	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxMessageBytes+1))
+	if err != nil {
+		return envelope{}, fmt.Errorf("mcp http response interrupted: %w", ErrClosed)
+	}
+	if len(raw) > MaxMessageBytes {
+		return envelope{}, ErrMessageTooLarge
+	}
+	var reply envelope
+	if json.Unmarshal(raw, &reply) != nil || reply.Method != "" || (reply.Result == nil && reply.Error == nil) {
+		return envelope{}, errors.New("invalid mcp http response")
+	}
+	if id, err := parseID(reply.ID); err != nil || id != expected {
+		return envelope{}, errors.New("mcp http response id mismatch")
+	}
+	return reply, nil
 }
 
 func (c *HTTPClient) ListTools(ctx context.Context) ([]Tool, error) {
@@ -455,24 +515,28 @@ func (c *HTTPClient) Status() Status {
 	return Status{
 		ID:              c.cfg.ID,
 		Name:            c.cfg.Name,
-		URL:             c.cfg.URL,
-		Transport:       TransportHTTP,
+		URL:             c.displayURL(),
+		Transport:       c.cfg.transport(),
 		Workspace:       c.cfg.Workspace,
 		ProtocolMode:    c.cfg.ProtocolMode,
 		ProtocolVersion: version,
-		Running:         !c.closed.Load(),
+		Running:         c.lifetime.Err() == nil,
+		PendingRequests: c.stream.pendingCount(),
 		Tools:           toolCount,
 		LastError:       lastError,
 	}
 }
 
 func (c *HTTPClient) Close() error {
-	if c.closed.Swap(true) {
-		return nil
-	}
-	if c.client != nil {
+	c.closeOnce.Do(func() {
+		c.stop(ErrClosed)
+		if c.stream != nil {
+			<-c.stream.done
+		}
+		c.requests.Lock()
 		c.client.CloseIdleConnections()
-	}
+		c.requests.Unlock()
+	})
 	return nil
 }
 
@@ -489,5 +553,3 @@ func (c *HTTPClient) clearLastError() {
 	c.lastError = ""
 	c.statusMu.Unlock()
 }
-
-var _ = strconv.Itoa

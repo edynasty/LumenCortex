@@ -503,11 +503,8 @@ func (r *Registry) acceptTrustObservationLocked(seq uint64, trusted bool) bool {
 }
 
 func (r *Registry) Configs() []Config {
-	trustSeq, trusted := r.sampleProjectTrust()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
-	return r.effectiveConfigsLocked(effTrusted)
+	configs, _ := r.ConfigsScope(ScopeEffective)
+	return configs
 }
 
 // effectiveConfigsLocked lists the configurations that can be started, with their scope. While the
@@ -537,16 +534,24 @@ func (r *Registry) ConfigsScope(scope string) ([]Config, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
+	var configs []Config
 	switch scope {
 	case ScopeGlobal:
-		return listingConfigs(r.globalConfigs, ScopeGlobal, false), nil
+		configs = listingConfigs(r.globalConfigs, ScopeGlobal, false)
 	case ScopeProject:
-		return listingConfigs(r.projectConfigs, ScopeProject, !effTrusted), nil
+		configs = listingConfigs(r.projectConfigs, ScopeProject, !effTrusted)
 	case ScopeEffective, "":
-		return r.effectiveConfigsLocked(effTrusted), nil
+		configs = r.effectiveConfigsLocked(effTrusted)
 	default:
 		return nil, errors.New("unknown mcp config scope")
 	}
+	// Client literals are private to the binding, not a host configuration export.
+	for i, cfg := range configs {
+		if cfg.clientOwned {
+			configs[i].Env, configs[i].Headers, configs[i].Args, configs[i].URL = nil, nil, nil, ""
+		}
+	}
+	return configs, nil
 }
 
 func (r *Registry) Upsert(cfg Config) error {
@@ -1425,7 +1430,7 @@ func requirementsFor(cfg Config, scope string, blocked bool) ConfigRequirements 
 		if raw, err := expandEnv(cfg.URL); err == nil && strings.HasPrefix(raw, "unix://") {
 			socket := strings.TrimPrefix(raw, "unix://")
 			if _, statErr := os.Stat(socket); statErr != nil {
-				requirements.MissingEndpoint = socket
+				requirements.MissingEndpoint = strings.TrimPrefix(cfg.URL, "unix://")
 			}
 		}
 	}
@@ -1782,7 +1787,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	if err != nil {
 		return CallToolResult{}, err
 	}
-	if req.VerifyCatalogFresh && preCfg.transport() == TransportHTTP {
+	if req.VerifyCatalogFresh && (preCfg.transport() == TransportHTTP || preCfg.transport() == TransportSSE) {
 		if rerr := srv.revalidateForReplay(callCtx, client, preInstance, preGen, preCfg); rerr != nil {
 			if callCtx.Err() != nil {
 				return CallToolResult{}, callCtx.Err()
@@ -2428,16 +2433,34 @@ func parseConfigBytes(raw []byte) (map[string]Config, error) {
 	if len(raw) > MaxConfigBytes {
 		return nil, errors.New("mcp configuration exceeds runtime limit")
 	}
-	var file ConfigFile
+	// Keep the file-only type shorthand out of the host record and the catalog
+	// identity. Both spellings describe the same connection after decoding.
+	var file struct {
+		Servers map[string]struct {
+			Config
+			Type string `json:"type"`
+		} `json:"servers"`
+	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, err
 	}
 	if len(file.Servers) > MaxServers {
 		return nil, errors.New("mcp configuration contains too many servers")
 	}
-	for id, cfg := range file.Servers {
+	for id, entry := range file.Servers {
+		cfg := entry.Config
 		if cfg.ID == "" {
 			cfg.ID = id
+		}
+		if entry.Type != "" {
+			if entry.Type != TransportStdio && entry.Type != "http" && entry.Type != TransportSSE {
+				return nil, fmt.Errorf("mcp server %q: type must be stdio, http or sse", id)
+			}
+			transport := Config{Transport: Transport(entry.Type)}.transport()
+			if cfg.Transport != "" && cfg.transport() != transport {
+				return nil, fmt.Errorf("mcp server %q: conflicting type and transport", id)
+			}
+			cfg.Transport = transport
 		}
 		cfg.Workspace = ""
 		cfg.Scope = ""
