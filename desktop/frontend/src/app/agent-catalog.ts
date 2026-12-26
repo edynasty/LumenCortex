@@ -195,6 +195,22 @@ export function emptyAgent(): AgentEntry {
   };
 }
 
+// Mirrors config.defaultAgentRole when a draft drops its explicit route.
+export function inheritedRole(id: string): string {
+  switch (id) {
+    case "ask": return "@plan";
+    case "explore": case "sonic": case "thread-historian": return "@smol";
+    case "worker": return "@task";
+    case "reviewer": case "security-reviewer": return "@slow";
+    default: return "@default";
+  }
+}
+
+// Effort and fallback candidates do not change which provider governs the tier.
+export function samePrimary(a: AgentEntry, b: AgentEntry): boolean {
+  return a.role === b.role && a.models?.[0]?.model === b.models?.[0]?.model;
+}
+
 /** Two drafts are the same when every editable field matches; `digest` and `source` are not edited. */
 export function sameAgentDraft(a: AgentEntry, b: AgentEntry): boolean {
   return a.id === b.id && a.name === b.name && (a.description ?? "") === (b.description ?? "")

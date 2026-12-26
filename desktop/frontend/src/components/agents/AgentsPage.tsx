@@ -3,7 +3,7 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AgentEntry } from "../../types";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
-  agentName, copyAgentName, emptyAgent, sameAgentDraft, validateAgentDraft,
+  agentName, copyAgentName, emptyAgent, inheritedRole, sameAgentDraft, samePrimary, validateAgentDraft,
 } from "../../app/agent-catalog";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import { useAgentPresets } from "../../app/hooks/useAgentPresets";
@@ -40,23 +40,6 @@ function errorText(error: unknown): string {
 const NEW = "";
 /** A switch whose target is not known in advance: with any draft, the save bar asks first. */
 const CHANGED = "\u0000";
-
-// Mirrors config.defaultAgentRole for a draft that drops its explicit route. A missing
-// role falls through to the effective default, including any active source selection.
-function inheritedRole(id: string): string {
-  switch (id) {
-    case "ask": return "@plan";
-    case "explore": case "sonic": case "thread-historian": return "@smol";
-    case "worker": return "@task";
-    case "reviewer": case "security-reviewer": return "@slow";
-    default: return "@default";
-  }
-}
-
-// Changes to effort or fallback candidates don't change which provider governs the tier.
-function samePrimary(a: AgentEntry, b: AgentEntry) {
-  return a.role === b.role && a.models?.[0]?.model === b.models?.[0]?.model;
-}
 
 /**
  * Agents page: Core's merged catalog, including disabled definitions. YAML edits are global
