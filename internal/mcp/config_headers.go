@@ -37,6 +37,21 @@ func validHeaderValue(value string) bool {
 	return true
 }
 
+func resolveMCPSecret(name string) (string, error) {
+	path, err := config.DefaultCredentialStorePath()
+	if err != nil {
+		return "", errors.New("MCP credential store unavailable")
+	}
+	value, err := config.NewFileCredentialStore(path).Resolve(name)
+	if errors.Is(err, config.ErrCredentialNotFound) {
+		return "", fmt.Errorf("MCP secret %q: %w", name, config.ErrCredentialNotFound)
+	}
+	if err != nil || strings.ContainsRune(value, '\x00') {
+		return "", fmt.Errorf("MCP secret %q could not be resolved", name)
+	}
+	return value, nil
+}
+
 func resolveHeader(value string) (string, error) {
 	return resolveHeaderValues(value, nil)
 }
@@ -64,16 +79,10 @@ func resolveHeaderValues(value string, sensitive *credentials) (string, error) {
 				return "", &ErrMissingEnv{Name: name}
 			}
 		} else if name, ok := config.SecretName(ref); ok {
-			path, err := config.DefaultCredentialStorePath()
+			var err error
+			resolved, err = resolveMCPSecret(name)
 			if err != nil {
-				return "", errors.New("MCP header credential store unavailable")
-			}
-			resolved, err = config.NewFileCredentialStore(path).Resolve(name)
-			if errors.Is(err, config.ErrCredentialNotFound) {
-				return "", fmt.Errorf("MCP header secret %q: %w", name, config.ErrCredentialNotFound)
-			}
-			if err != nil {
-				return "", fmt.Errorf("MCP header secret %q could not be resolved", name)
+				return "", err
 			}
 		} else {
 			return "", errors.New("invalid MCP header credential reference")

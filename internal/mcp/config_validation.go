@@ -159,8 +159,13 @@ var credentialEnvName = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|PRIVA
 // client-owned live bindings, whose credentials are never written to disk.
 func validateFileCredentials(c Config) error {
 	for name, value := range c.Env {
+		// The Host accepts a whole secret reference for an environment
+		// variable. It is never interpolated into arguments or URLs.
+		if _, ok := config.SecretName(value); ok {
+			continue
+		}
 		if !validReferences(value, false) || (credentialEnvName.MatchString(name) && value != "" && !referenceOnly(value, false)) {
-			return fmt.Errorf("mcp server %q: invalid env credential; use {env:NAME}", c.ID)
+			return fmt.Errorf("mcp server %q: invalid env credential; use {env:NAME} or {secret:NAME}", c.ID)
 		}
 	}
 	for name, value := range c.Headers {

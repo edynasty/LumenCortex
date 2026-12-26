@@ -103,12 +103,20 @@ func TestV12ArchiveOfARunningSessionWritesNothing(t *testing.T) {
 		t.Fatalf("a refused non-archive patch: %v, want RUN_HELD as ErrRunHeld", err)
 	}
 	_, err = r.UpdateSessionUI(ctx, session.ID, SessionUIPatch{Archived: &archived, Delegation: &delegation})
+	// Inspect while the provider is still blocked: after completion the
+	// title worker is allowed to write the cleaned first line.
+	if row := rowOf(t, r, session.ID); row.Title != "" || row.Archived || pageDelegation(row) != "none" {
+		t.Fatalf("a refused patch wrote a field: %+v", row)
+	}
 	unblock()
 	waitSessionsIdle(t, r, session.ID)
 	if !isHostCode(err, hostapi.CodeNotSupported) {
 		t.Fatalf("archive with a delegation of a running session: %v, want NOT_SUPPORTED", err)
 	}
-	if row := rowOf(t, r, session.ID); row.Title != "" || row.Archived || pageDelegation(row) != "none" {
-		t.Fatalf("a refused patch wrote a field: %+v", row)
+	waitUntil(t, "automatic title after completion", func() bool {
+		return rowOf(t, r, session.ID).Title == "running"
+	})
+	if row := rowOf(t, r, session.ID); row.Archived || pageDelegation(row) != "none" {
+		t.Fatalf("a refused patch took effect on completion: %+v", row)
 	}
 }

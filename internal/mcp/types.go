@@ -107,8 +107,8 @@ type Config struct {
 	// Headers are sent with every HTTP request. {env:NAME} and {secret:NAME} are resolved
 	// only at request time, never in the stored configuration.
 	Headers map[string]string `json:"headers,omitempty"`
-	// Env is the environment of a stdio server. A value may be an environment reference
-	// ("{env:NAME}"), resolved when the process starts.
+	// Env is the stdio environment. Trusted configurations can use {env:NAME}
+	// or a whole {secret:NAME} value, resolved only at process start.
 	Env map[string]string `json:"env,omitempty"`
 	// Workspace is the directory a stdio server runs in; it is set by the runtime, never persisted.
 	Workspace    string       `json:"workspace,omitempty"`

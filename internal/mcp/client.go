@@ -688,7 +688,14 @@ func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution)
 			sensitive.addEnv(name, value)
 		} else {
 			var err error
-			value, err = expandEnvValues(value, sensitive)
+			if secret, ok := config.SecretName(value); ok {
+				value, err = resolveMCPSecret(secret)
+				if err == nil {
+					sensitive.add(value)
+				}
+			} else {
+				value, err = expandEnvValues(value, sensitive)
+			}
 			if err != nil {
 				return nil, err
 			}

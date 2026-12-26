@@ -164,7 +164,7 @@ func TestCloseCancelsActiveAgentBeforeClosingEngine(t *testing.T) {
 }
 
 func TestProviderCatalogResolvesConfiguredModelAndEnvKey(t *testing.T) {
-	useConfigDir(t)
+	configPath := useConfigDir(t)
 	t.Setenv("LCX_TEST_PROVIDER_KEY", "secret-from-env")
 	var gotAuthorization, gotModel string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -213,10 +213,8 @@ func TestProviderCatalogResolvesConfiguredModelAndEnvKey(t *testing.T) {
 	if saved.Catalog.Model != "test/coder" || saved.Catalog.Providers["test"].Models["coder"].ModelID != "real-model-id" {
 		t.Fatalf("unexpected catalog: %#v", saved.Catalog)
 	}
-	// Core's daemon config.get does not serialize filesystem paths; Desktop returns an empty Path
-	// on ProviderCatalogDocument (the provider UI never displays doc.path).
-	if saved.Path != "" {
-		t.Fatalf("unexpected daemon path %q", saved.Path)
+	if saved.Path != configPath || empty.Path != saved.Path {
+		t.Fatalf("global configuration moved: read %q, saved %q, want %q", empty.Path, saved.Path, configPath)
 	}
 
 	session, err := r.CreateSession(ctx, "provider catalog")

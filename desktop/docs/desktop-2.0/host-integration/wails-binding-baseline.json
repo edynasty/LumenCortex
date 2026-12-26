@@ -1051,7 +1051,9 @@
       ],
       "domain": "configuration",
       "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/config.RoleChain"
+      ]
     },
     {
       "method": "GetProviderCredentialStatus",
@@ -2491,7 +2493,9 @@
       ],
       "domain": "configuration",
       "target": "host",
-      "coreTypes": []
+      "coreTypes": [
+        "core/config.RoleChain"
+      ]
     },
     {
       "method": "SaveProviderCredential",
@@ -3359,12 +3363,17 @@
         "inputModalities []string",
         "reasoningFormat string",
         "efforts []core/config.Effort ,omitempty",
+        "serviceTier string ,omitempty",
         "apiKeyEnv string ,omitempty",
         "apiKeySet bool"
       ]
     },
     "core/config.ModelRef": {
       "kind": "string"
+    },
+    "core/config.RoleChain": {
+      "kind": "slice",
+      "customJSON": true
     },
     "core/config.Warning": {
       "kind": "struct",
@@ -4781,7 +4790,7 @@
     "core/internal/mcp.Config": {
       "kind": "struct",
       "fields": [
-        "id string",
+        "id string ,omitempty",
         "name string ,omitempty",
         "transport core/internal/mcp.Transport ,omitempty",
         "command string ,omitempty",
@@ -5373,7 +5382,8 @@
         "agents []desktop/backend.AgentEntry",
         "limits desktop/backend.AgentLimits",
         "globalPath string",
-        "globalDigest string"
+        "globalDigest string",
+        "roles []string ,omitempty"
       ]
     },
     "desktop/backend.AgentConfig": {
@@ -5430,8 +5440,14 @@
         "delegation string",
         "instructions string",
         "effort string ,omitempty",
+        "role string ,omitempty",
+        "serviceTier string ,omitempty",
+        "firstModel string ,omitempty",
         "models []desktop/backend.AgentModelItem",
         "builtin bool",
+        "markdown bool ,omitempty",
+        "disabled bool ,omitempty",
+        "enabled *bool ,omitempty",
         "source string",
         "digest string",
         "forConversation bool",
@@ -5523,6 +5539,7 @@
         "models []core/config.ModelInfo",
         "warnings []core/config.Warning",
         "globalPath string",
+        "workspacePath string ,omitempty",
         "globalDigest string",
         "concurrency desktop/backend.Concurrency"
       ]
@@ -5981,7 +5998,7 @@
       "kind": "struct",
       "fields": [
         "format string ,omitempty",
-        "efforts []string ,omitempty"
+        "efforts []string ,omitzero"
       ]
     },
     "desktop/backend.PageMessage": {
@@ -6170,6 +6187,7 @@
       "fields": [
         "$schema string ,omitempty",
         "model string ,omitempty",
+        "roles map[string]core/config.RoleChain ,omitempty",
         "providers map[string]desktop/backend.ProviderDefinition"
       ]
     },
@@ -6197,6 +6215,7 @@
       "fields": [
         "name string ,omitempty",
         "modelID string ,omitempty",
+        "serviceTier string ,omitempty",
         "limit *desktop/backend.ModelLimit ,omitempty",
         "reasoning *desktop/backend.ModelReasoning ,omitempty",
         "renamedFrom string ,omitempty"
@@ -6207,7 +6226,8 @@
       "fields": [
         "baseURL string ,omitempty",
         "endpoint string ,omitempty",
-        "apiKey string ,omitempty"
+        "apiKey string ,omitempty",
+        "serviceTier string ,omitempty"
       ]
     },
     "desktop/backend.ReasoningEffortChoices": {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,6 +193,36 @@ func TestMCPProjectSelectionAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestStdioStoredSecretRoundTrip(t *testing.T) {
+	store := isolatedMCPStore(t)
+	const name, ref, key = "fixture.private", "{secret:fixture.private}", "LCX_MCP_FIXTURE"
+	for _, suffix := range []string{".json", ".yaml"} {
+		path := filepath.Join(t.TempDir(), "mcp"+suffix)
+		cfg := Config{Command: "helper", Env: map[string]string{key: ref, "MCP_SECRET": ref}}
+		if _, err := SaveConfigCAS(path, map[string]Config{"local": cfg}, ""); err != nil {
+			t.Fatal(err)
+		}
+		servers, _, err := ReadConfigDocument(path)
+		if err != nil || servers["local"].Env[key] != ref {
+			t.Fatalf("reference did not round-trip: %v", err)
+		}
+		for _, marker := range []string{"fixture-first-{env:UNSET}", "fixture-rotated"} {
+			if err := store.Set(name, marker); err != nil {
+				t.Fatal(err)
+			}
+			var sensitive credentials
+			env, err := resolvedEnv(servers["local"], &sensitive, config.Execution{})
+			if err != nil || !slices.Contains(env, key+"="+marker) || !sensitive.contains("echo="+marker) {
+				t.Fatal("launch did not resolve and protect the current opaque value")
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil || bytes.Contains(raw, []byte(marker)) || !bytes.Contains(raw, []byte(ref)) {
+				t.Fatal("resolved secret reached the MCP document")
+			}
+		}
+	}
+}
+
 func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 	isolatedMCPStore(t)
 	for _, ext := range []string{".yaml", ".json"} {
@@ -210,6 +241,8 @@ func TestMCPFileStrictValidationAndRedaction(t *testing.T) {
 			`{"command":"helper","env":{"MODE":"one","MODE":"two"}}`,
 			`{"command":"helper","env":{"API_KEY":"private-marker"}}`,
 			`{"command":"helper","env":{"MODE":"{env:bad name}"}}`,
+			`{"command":"helper","env":{"MODE":"{secret:bad name}"}}`,
+			`{"command":"helper","env":{"TOKEN":"foo{secret:abc}"}}`,
 			`{"type":"http","url":"https://example.test/?token=private-marker"}`,
 			`{"type":"http","url":"https://example.test/","headers":{"Authorization":"Bearer private-marker"}}`,
 			`{"type":"http","url":"https://example.test/","headers":{"Authorization":"Bearer {secret:bad name}"}}`,
