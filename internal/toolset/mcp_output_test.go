@@ -58,12 +58,13 @@ func TestMCPImageShareIncludesSourceAndOmitsUnsupportedAttachments(t *testing.T)
 
 func TestMCPTruncationKeepsNativeWorkflowFacts(t *testing.T) {
 	s := &Set{}
-	for _, budget := range []int{0, 5000} {
+	text := strings.Repeat("a", 60_000)
+	for _, budget := range []int{0, 5000, 100_000} {
 		var preview *string
 		ctx := WithTranscriptBudget(t.Context(), budget, &preview)
-		result := s.mcpResult(ctx, mcp.AgentTool{}, mcp.CallToolResult{StructuredContent: map[string]any{"passed": true}, Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("a", 40000)}}})
+		result := s.mcpResult(ctx, mcp.AgentTool{}, mcp.CallToolResult{StructuredContent: map[string]any{"passed": true}, Content: []mcp.ToolContent{{Type: "text", Text: text}}})
 		var native mcp.CallToolResult
-		if json.Unmarshal([]byte(result.Content), &native) != nil || native.StructuredContent["passed"] != true || len(native.Content) != 1 || len(native.Content[0].Text) != 40000 {
+		if json.Unmarshal([]byte(result.Content), &native) != nil || native.StructuredContent["passed"] != true || len(native.Content) != 1 || native.Content[0].Text != text {
 			t.Fatal("workflow saw the display receipt")
 		}
 		if preview == nil || budget == 0 && *preview != "" || budget > 0 && (!strings.Contains(*preview, `"truncated":true`) || window.Estimate(*preview) > budget) {
@@ -84,9 +85,9 @@ func TestMCPPreviewRespectsTinySharesAndKeepsTextWhenUncut(t *testing.T) {
 		t.Fatal("ordinary MCP reply changed")
 	}
 	large := mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("中\\\"<&>\n", 12000)}}}
-	for _, share := range []int{0, 1, 20, 80, 320, 1600, 12000} {
+	for _, share := range []int{0, 1, 20, 80, 320, 1600, 12000, 100_000} {
 		got := s.mcpResult(WithResultBudget(ctx, share), mcp.AgentTool{}, large)
-		if !got.OK || got.Content != "" && (window.Estimate(got.Content) > share || !json.Valid([]byte(got.Content))) || strings.Contains(got.Content, "read_output") {
+		if !got.OK || len(got.Content) > 50<<10 || got.Content != "" && (window.Estimate(got.Content) > share || !json.Valid([]byte(got.Content))) || strings.Contains(got.Content, "read_output") {
 			t.Fatalf("share %d: invalid view or false paging offer (%d tokens)", share, window.Estimate(got.Content))
 		}
 		if share >= 80 && !strings.Contains(got.Content, `"truncated":true`) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -62,7 +63,7 @@ func (s *Set) mcpResult(ctx context.Context, binding mcp.AgentTool, result mcp.C
 	out := protocol.ToolResult{OK: !result.IsError}
 	tokens := resultBudget(ctx)
 	var content, notice string
-	if len(raw) <= jobHeadBytes+jobTailBytes {
+	if len(raw) <= shell.DefaultInlineBytes {
 		content = string(raw)
 	}
 	if out.OK && len(images) != 0 {
@@ -86,12 +87,12 @@ func (s *Set) mcpResult(ctx context.Context, binding mcp.AgentTool, result mcp.C
 			content = string(raw)
 		}
 	}
-	if content != "" && len(raw) <= jobHeadBytes+jobTailBytes && fitsResult(content, tokens) {
+	if content != "" && len(raw) <= shell.DefaultInlineBytes && fitsResult(content, tokens) {
 		out.Content = content
 		return out
 	}
 	preview := s.mcpPreview(ctx, raw, tokens, result.IsError, notice)
-	out.Content = splitReceipt(ctx, string(raw), preview)
+	out.Content = splitReceipt(ctx, raw, preview)
 	return out
 }
 
@@ -121,16 +122,22 @@ func (s *Set) mcpPreview(ctx context.Context, raw []byte, tokens int, failed boo
 	}
 	// Charge both layers of JSON escaping. Keep the 1:3 split even when the
 	// per-call share, not the native byte limit, was what cut this result.
-	head := string(raw[:min(jobHeadBytes, len(raw))])
-	tail := string(raw[max(0, len(raw)-jobTailBytes):])
-	limit := min(jobHeadBytes+jobTailBytes, len(raw)-1)
+	head := string(raw[:min(shell.DefaultHeadBytes, len(raw))])
+	tail := string(raw[max(0, len(raw)-shell.DefaultTailBytes):])
+	limit := min(shell.DefaultInlineBytes, len(raw)-1)
 	if tokens < limit {
 		limit = min(limit, 3*tokens) // even plain ASCII costs at least one token per three bytes
 	}
-	for n := limit; n > 0; n /= 2 {
+	for n := limit; n > 0; {
 		view["head"], view["tail"] = receiptPrefix(head, n/4), receiptSuffix(tail, n-n/4)
-		if content := string(textJSON(view)); fitsResult(content, tokens) {
+		content := string(textJSON(view))
+		if excess := len(content) - shell.DefaultInlineBytes; excess > 0 {
+			// Include the paging receipt and JSON escaping in the byte budget.
+			n = max(n/2, n-excess)
+		} else if fitsResult(content, tokens) {
 			return content
+		} else {
+			n /= 2
 		}
 	}
 	delete(view, "head")

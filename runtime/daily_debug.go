@@ -19,7 +19,9 @@ func ConfiguredDebug(eff config.Effective) *DebugOptions {
 		return nil
 	}
 	dap := &eff.DAP
+	execution := eff.Execution
 	opts := &DebugOptions{
+		execution:       &execution,
 		Discover:        config.Enabled(dap.Discover, true),
 		MaxSessions:     dap.MaxSessions,
 		LifetimeSeconds: dap.LifetimeSeconds,
@@ -48,5 +50,5 @@ func ConfiguredDebugGrant(eff config.Effective, requested bool) DebugGrant {
 	if !debugModeAllowed(&eff, requested) {
 		return DebugGrant{}
 	}
-	return DebugGrant{Enabled: true, AllowAttach: eff.DAP.AllowAttach, AllowEvaluate: eff.DAP.AllowEvaluate}
+	return DebugGrant{Enabled: true, AllowAttach: eff.DAP.AllowAttach, AllowEvaluate: config.Enabled(eff.DAP.AllowEvaluate, eff.Trusted)}
 }

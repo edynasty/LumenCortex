@@ -128,7 +128,7 @@ type Manager struct {
 	// beforeAdmission is an instance-only seam for deterministic tests: it runs after a job is registered and
 	// before its start admission. Nil in production.
 	beforeAdmission func(jobID string)
-	start           func(string, string, io.Writer, io.Writer) (*execCommand, error)
+	start           func(string, string, io.Writer, io.Writer, config.Execution) (*execCommand, error)
 	watchers        map[uint64]*watcher
 	nextWatcher     uint64
 	queue           chan struct{}
@@ -1008,7 +1008,8 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 	if hook := testHookAfterClaim; hook != nil {
 		hook()
 	}
-	out, err := newJobOutput(m.jobDir(job.ID), m.limits().JobOutputBytes)
+	execution := m.limits()
+	out, err := newJobOutput(m.jobDir(job.ID), execution.JobOutputBytes)
 	if err != nil {
 		m.finish(job, nil, session.JobFailed, intPtr(-1), "job output: "+err.Error())
 		return
@@ -1063,7 +1064,7 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		m.finish(job, nil, session.JobCancelled, intPtr(-1), preStop.message)
 		return
 	}
-	cmd, err := m.start(job.Workspace, job.Command, out.stdout, out.stderr)
+	cmd, err := m.start(job.Workspace, job.Command, out.stdout, out.stderr, execution)
 	if err != nil {
 		rj.startMu.Unlock()
 		_ = out.Close()

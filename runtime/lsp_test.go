@@ -181,6 +181,45 @@ func TestLSPStartsOnDemandAndStops(t *testing.T) {
 	waitProcessGone(t, explicit.PID, 5*time.Second)
 }
 
+func TestLSPExecutionReloadRetiresCachedProcess(t *testing.T) {
+	server := fakeLSPServer(t)
+	workspace := lspWorkspace(t)
+	t.Setenv("PATH", t.TempDir())
+	configure := func(bin, log string) {
+		t.Helper()
+		useGlobalConfig(t, lspConfig(filepath.Base(server), fmt.Sprintf(`"execution":{"pathPrepend":[%q],"env":{"FAKE_LSP_START_LOG":%q}}`, bin, log)))
+	}
+	first := filepath.Join(t.TempDir(), "first.log")
+	configure(filepath.Dir(server), first)
+	engine := openEngineAt(t, workspace)
+	ctx := t.Context()
+	start := func(log string) int {
+		t.Helper()
+		if _, err := engine.LSPHover(ctx, "", "main.go", 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		status, err := engine.LSPStatus(ctx, "")
+		if err != nil || len(status) != 1 || status[0].PID == 0 {
+			t.Fatalf("server status=%+v err=%v", status, err)
+		}
+		data, err := os.ReadFile(log)
+		if err != nil || !strings.HasPrefix(string(data), fmt.Sprintf("%d ", status[0].PID)) {
+			t.Fatalf("server did not receive its configured start log: %q err=%v", data, err)
+		}
+		return status[0].PID
+	}
+	pid := start(first)
+	second := filepath.Join(t.TempDir(), "second.log")
+	configure(filepath.Dir(server), second)
+	next := start(second)
+	waitProcessGone(t, pid, 5*time.Second)
+	configure(t.TempDir(), second)
+	if _, err := engine.LSPHover(ctx, "", "main.go", 1, 1); !errors.Is(err, lsp.ErrUnavailable) {
+		t.Fatalf("a cached server survived removal of its PATH entry: %v", err)
+	}
+	waitProcessGone(t, next, 5*time.Second)
+}
+
 // A workspace whose server command does not exist reports it as unavailable with the reason, and asks
 // nothing of the model: no server is started.
 func TestLSPStatusReportsAMissingServer(t *testing.T) {

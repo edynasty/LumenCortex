@@ -54,7 +54,7 @@ func TestRoleResolutionInheritanceAndColonKeys(t *testing.T) {
 	const global = `{
 		"providers":{"p":{"models":{"a":{},"b":{},"a:low":{},"b:7b":{}}}},
 		"roles":{"default":["p/a:high","p/b:low"],"plan":"p/a:low","smol":"p/b:7b:medium","slow":"p/a:auto","my.route":"p/b:7b"},
-		"agents":{"reviewer":{},"security-reviewer":{},"sonic":{},"thread-historian":{},"helper":{"model":"@my.route"},"direct":{"model":["p/b:max","p/a:none"]}}
+		"agents":{"security-reviewer":{"enabled":true},"thread-historian":{"enabled":true},"helper":{"model":"@my.route"},"direct":{"model":["p/b:max","p/a:none"]}}
 	}`
 	e, err := loadedGlobal(t, global, nil, "")
 	if err != nil {
@@ -129,6 +129,25 @@ func TestRoleAbsentAndMixedLegacyWorkspace(t *testing.T) {
 	}
 	if e.Model != "p/c" || !slices.Equal(e.Role("default"), []AgentModel{{Model: "p/c"}}) || e.Failover == nil || len(e.Failover) != 0 {
 		t.Fatalf("legacy workspace override lost: %v", e.Roles)
+	}
+}
+
+func TestLegacyCatalogKeepsOldChildInheritanceAndRoutesNewSpecialists(t *testing.T) {
+	e, err := loadedGlobal(t, withAgents(`{
+		"agent":{"models":[{"model":"deepseek/coder"}]},
+		"security-reviewer":{"enabled":true},"worker":{"model":"@task"}
+	}`), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := e.Agent(AgentExplore); a.Models != nil {
+		t.Fatalf("legacy explore no longer inherits its parent: %+v", a)
+	}
+	for _, id := range []string{AgentReviewer, AgentSonic, AgentSecurityReviewer, AgentWorker} {
+		a, ok := e.Agent(id)
+		if !ok || !slices.Equal(a.Models, []AgentModel{{Model: "deepseek/chat"}, {Model: "openrouter/sonnet"}}) {
+			t.Fatalf("%s should inherit the legacy default, not the parent override: %+v", id, a)
+		}
 	}
 }
 

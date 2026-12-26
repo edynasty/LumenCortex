@@ -113,6 +113,23 @@ func TestSourceWorkspaceTrust(t *testing.T) {
 	}
 }
 
+func TestSourceKeepsDisabledAgentRouteWithoutEnablingIt(t *testing.T) {
+	global := strings.Replace(sourceCatalog, `"reviewer":{"use"`, `"reviewer":{"enabled":false,"use"`, 1)
+	e, err := loadedGlobal(t, global, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.Agent(AgentReviewer); ok || !slices.Equal(e.Sources["daily"].AgentModels[AgentReviewer], []AgentModel{
+		{Model: "p/other"}, {Model: "p/backup", Effort: EffortLow},
+	}) {
+		t.Fatalf("profile enabled a disabled agent or dropped its saved route: %+v", e.Sources)
+	}
+	bad := strings.Replace(global, `"reviewer":["p/other"`, `"reviewer":["p/missing"`, 1)
+	if _, err := loadedGlobal(t, bad, nil, ""); !errors.Is(err, ErrUnknownModel) {
+		t.Fatalf("disabled agent route not validated: %v", err)
+	}
+}
+
 func TestSourcesRejectInvalidRoutesEvenWhenInactive(t *testing.T) {
 	for _, tc := range []struct {
 		doc, part    string

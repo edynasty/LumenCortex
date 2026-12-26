@@ -29,9 +29,14 @@ func TestConfiguredDebugTrustAndAuthority(t *testing.T) {
 			if (opts != nil) != tc.manager || (opts != nil && !opts.Discover) {
 				t.Fatalf("unexpected adapter discovery: %+v", opts)
 			}
-			want := DebugGrant{Enabled: tc.granted, AllowAttach: tc.granted}
+			want := DebugGrant{Enabled: tc.granted, AllowAttach: tc.granted, AllowEvaluate: tc.granted}
 			if got := ConfiguredDebugGrant(eff, tc.requested); got != want {
 				t.Fatalf("grant = %+v, want %+v", got, want)
+			}
+			eff.DAP.AllowEvaluate = new(bool)
+			want.AllowEvaluate = false
+			if got := ConfiguredDebugGrant(eff, tc.requested); got != want {
+				t.Fatalf("explicit evaluate denial: grant = %+v, want %+v", got, want)
 			}
 		})
 	}

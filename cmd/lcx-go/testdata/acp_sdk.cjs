@@ -232,7 +232,7 @@ async function exerciseSkillsAndMCP(child) {
     assert.deepEqual(order, ['response', 'menu']);
     assert.equal(received.sessionId, sessionId ?? response.sessionId);
     assert.deepEqual(received.names.slice(0, 4), ['fast', 'debug', 'review', 'compact']);
-    assert.deepEqual(received.names.slice(4).sort(), ['sdk-global', 'sdk-omp', 'sdk-project']);
+    assert.deepEqual(received.names.slice(4).sort(), ['sdk-claude', 'sdk-global', 'sdk-omp', 'sdk-project']);
     return response;
   }
   async function prompt(sessionId, text, ...extra) {

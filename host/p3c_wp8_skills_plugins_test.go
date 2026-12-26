@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
@@ -23,6 +24,15 @@ func TestWP8SkillsContentUsesListedOMPIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, nil, harnessOptions{trusted: true, grants: []string{hostapi.CapHandshake, hostapi.CapWorkspace, hostapi.CapWP8SkillsList, hostapi.CapWP8SkillsContent}})
+	cfg, err := config.Load(h.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := cfg.Global()
+	doc.File.Skills = &config.Skills{Roots: []string{filepath.Join(agent, "skills")}}
+	if _, err := config.Save(doc.Path, doc.File, doc.Digest); err != nil {
+		t.Fatal(err)
+	}
 	ctx, ws := t.Context(), h.client.Workspace()
 	listReq := hostapi.WP8SkillsListRequest{Scope: ws, CatalogScope: "global"}
 	list, err := h.client.WP8SkillsList(ctx, listReq)

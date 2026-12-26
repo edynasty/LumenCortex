@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
+import { AGENT_LIMITS } from "../../app/agent-catalog";
 import type { AgentCatalog } from "../../types";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
 import { draftStore } from "./draft-store";
@@ -31,7 +32,7 @@ const plugins: PluginCatalogController = {
 };
 const agentCatalog: AgentCatalog = {
   agents: [],
-  limits: { maxCustom: 16, name: 40, description: 280, instructions: 16 << 10, models: 8, idPattern: "^[a-z][a-z0-9-]{0,39}$" },
+  limits: AGENT_LIMITS,
   globalPath: "/home/lumencortex.json",
   globalDigest: "sha256:g",
 };
@@ -61,9 +62,9 @@ const baseProps: ComponentProps<typeof SettingsSheet> = {
     globalPath: "/home/lumencortex.json",
     globalDigest: "sha256:g",
     concurrency: {
-      current: { maxAgents: 4, maxChildrenPerParent: 3 },
-      default: { maxAgents: 4, maxChildrenPerParent: 3 },
-      max: { maxAgents: 16, maxChildrenPerParent: 8 },
+      current: { maxAgents: 16, maxChildrenPerParent: 8 },
+      default: { maxAgents: 16, maxChildrenPerParent: 8 },
+      max: { maxAgents: 64, maxChildrenPerParent: 32 },
     },
   },
   trusting: false,

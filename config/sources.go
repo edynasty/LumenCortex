@@ -119,14 +119,22 @@ func (c *Config) validateSource(id string, s Source) error {
 	}
 	for _, agent := range sortedKeys(s.AgentModels) {
 		at := path + ".agentModels." + agent
-		i := slices.IndexFunc(c.eff.Agents, func(a AgentInfo) bool { return a.ID == agent })
+		// A saved route is valid while its agent is disabled. Selection still
+		// applies only to the active catalog above; a profile cannot enable it.
+		matches := func(a AgentInfo) bool { return a.ID == agent }
+		catalog := c.eff.Agents
+		i := slices.IndexFunc(catalog, matches)
 		if i < 0 {
-			return invalid("%s: unknown agent", at)
+			catalog = c.eff.DisabledAgents
+			i = slices.IndexFunc(catalog, matches)
+			if i < 0 {
+				return invalid("%s: unknown agent", at)
+			}
 		}
 		if err := validateAgentModels(at, s.AgentModels[agent], c.providers); err != nil {
 			return err
 		}
-		if err := validateAgentTier(at, c.eff.Agents[i].ServiceTier, s.AgentModels[agent], c.providers); err != nil {
+		if err := validateAgentTier(at, catalog[i].ServiceTier, s.AgentModels[agent], c.providers); err != nil {
 			return err
 		}
 	}

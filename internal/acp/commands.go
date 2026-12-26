@@ -49,7 +49,7 @@ func availableCommands(ctx context.Context, eff config.Effective) []slashCommand
 	if err != nil {
 		return builtinCommands
 	}
-	eligible, err := registry.Eligible(eff.Trusted)
+	eligible, err := registry.WithConfig(eff.Skills).Eligible(eff.Trusted)
 	if err != nil {
 		return builtinCommands
 	}

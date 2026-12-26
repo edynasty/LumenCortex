@@ -716,7 +716,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		agentID:           plan.agentID,
 		agentSource:       plan.agentSource,
 		agentInstructions: plan.instructions,
-		skills:            e.skillRegistry,
+		skills:            e.skillRegistry.WithConfig(effective.Skills),
 	})
 	// A server whose tool list was never discovered cannot be offered, so a run that may use MCP
 	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A

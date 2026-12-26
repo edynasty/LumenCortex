@@ -95,7 +95,7 @@
       "description": "Override a built-in or trusted Markdown agent by ID.",
       "type": "object",
       "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
-      "maxProperties": 20,
+      "maxProperties": 136,
       "additionalProperties": {"$ref": "#/$defs/agent"}
     },
     "concurrency": {
@@ -104,16 +104,16 @@
       "additionalProperties": false,
       "properties": {
         "maxAgents": {
-          "description": "Agent runs executing at once in this process: conversation threads and their child agents together. Absent → 4.",
+          "description": "Agent runs executing at once in this process: conversation threads and their child agents together. Absent → 16.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 16
+          "maximum": 64
         },
         "maxChildrenPerParent": {
-          "description": "Child agents (read-only subagents and execution tasks together) one session may have running at once. Children also count against maxAgents. Absent → 3.",
+          "description": "Child agents (read-only subagents and execution tasks together) one session may have running at once. Children also count against maxAgents. Absent → 8.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 8
+          "maximum": 32
         }
       }
     },
@@ -135,10 +135,10 @@
           "maximum": 86400
         },
         "maxConcurrentJobs": {
-          "description": "Background jobs running at once in this process. Absent → 2.",
+          "description": "Background jobs running at once in this process. Absent → 16.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 16
+          "maximum": 64
         },
         "maxQueuedJobs": {
           "description": "Jobs waiting to run. A submission beyond it is refused, never dropped. Absent → 32.",
@@ -147,7 +147,7 @@
           "maximum": 1024
         },
         "jobOutputBytes": {
-          "description": "Output kept per job and stream (stdout, stderr): the head and the tail, the middle cut. Absent → 4194304.",
+          "description": "Output kept per job and stream (stdout, stderr): the head and the tail, the middle cut. Absent → 16777216.",
           "type": "integer",
           "minimum": 65536,
           "maximum": 67108864
@@ -227,6 +227,18 @@
               "maximum": 86400
             }
           }
+        },
+        "pathPrepend": {
+          "description": "Global directories prepended to tool subprocess PATH.",
+          "type": "array",
+          "maxItems": 128,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "env": {
+          "description": "Non-secret child process environment only.",
+          "type": "object",
+          "maxProperties": 256,
+          "additionalProperties": {"type": "string", "maxLength": 32768}
         }
       }
     },
@@ -261,25 +273,25 @@
       "additionalProperties": false,
       "properties": {
         "idleTimeoutSeconds": {
-          "description": "Seconds a language server may stay unused before it is stopped. Absent → 600.",
+          "description": "Seconds a language server may stay unused before it is stopped. Absent → 1800.",
           "type": "integer",
           "minimum": 1,
           "maximum": 86400
         },
         "maxServers": {
-          "description": "Language servers running at once in this process. Starting another stops the least recently used idle server; when every server is busy the call is refused, never queued. Absent → 3.",
+          "description": "Language servers running at once in this process. Starting another stops the least recently used idle server; when every server is busy the call is refused, never queued. Absent → 16.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 8
+          "maximum": 32
         },
         "startTimeoutSeconds": {
-          "description": "Seconds one start may take, from the spawn to the initialize answer. Absent → 20.",
+          "description": "Seconds one start may take, from the spawn to the initialize answer. Absent → 45.",
           "type": "integer",
           "minimum": 1,
           "maximum": 300
         },
         "requestTimeoutSeconds": {
-          "description": "Seconds one language-server request may take; the run's tool deadline bounds it too. Absent → 20.",
+          "description": "Seconds one language-server request may take; the run's tool deadline bounds it too. Absent → 30.",
           "type": "integer",
           "minimum": 1,
           "maximum": 300
@@ -334,9 +346,17 @@
           "description": "Probe installed debugger presets without installing anything."
         },
         "maxSessions": {"type": "integer", "minimum": 1,"maximum": 16,"default": 4},
-        "lifetimeSeconds": {"type": "integer", "minimum": 1,"maximum": 3600,"default": 900},
+        "lifetimeSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "description": "Defaults to 3600 for trusted workspaces, otherwise 900."
+        },
         "allowAttach": {"type": "boolean", "default": false},
-        "allowEvaluate": {"type": "boolean", "default": false},
+        "allowEvaluate": {
+          "type": "boolean",
+          "description": "Defaults to true only in a trusted workspace."
+        },
         "adapters": {
           "description": "Custom adapters with unique ids. A configured adapter takes precedence over the matching preset.",
           "type": "array",
@@ -362,6 +382,23 @@
       "type": "object",
       "propertyNames": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
       "additionalProperties": {"$ref": "#/$defs/roleChain"}
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roots": {
+          "description": "Global only. Additional read-only skill directories, in descending priority after the two defaults. Use absolute paths or ~/.",
+          "type": "array",
+          "maxItems": 128,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "disabled": {
+          "description": "Skill IDs disabled in the global or workspace file are unavailable to tools and prompts.",
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
     }
   },
   "$defs": {

@@ -55,7 +55,7 @@ func TestBuiltinAgentsWithoutConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := c.Effective()
-	if got := agentIDs(e); !slices.Equal(got, []string{AgentAsk, AgentDefault, AgentExplore, AgentWorker}) {
+	if got := agentIDs(e); !slices.Equal(got, []string{AgentAsk, AgentDefault, AgentExplore, AgentWorker, AgentReviewer, AgentSonic}) {
 		t.Fatalf("catalog=%v", got)
 	}
 	ask, _ := e.Agent(AgentAsk)
@@ -67,6 +67,12 @@ func TestBuiltinAgentsWithoutConfiguration(t *testing.T) {
 	def, _ := e.Agent(AgentDefault)
 	if !explore.SpawnEligible() || explore.TaskEligible() || !worker.TaskEligible() || worker.SpawnEligible() || def.ForDelegation() {
 		t.Fatalf("eligibility: explore=%+v worker=%+v agent=%+v", explore, worker, def)
+	}
+	reviewer, _ := e.Agent(AgentReviewer)
+	sonic, _ := e.Agent(AgentSonic)
+	if !reviewer.SpawnEligible() || reviewer.ForConversation() || reviewer.Instructions == "" ||
+		!sonic.TaskEligible() || sonic.ForConversation() || sonic.Effort != EffortLow || sonic.Instructions == "" {
+		t.Fatalf("specialists: reviewer=%+v sonic=%+v", reviewer, sonic)
 	}
 	if !def.Builtin || def.Source != "builtin" || def.Digest == "" {
 		t.Fatalf("agent=%+v", def)
@@ -94,7 +100,7 @@ func TestDelegationAgentRules(t *testing.T) {
 		"delegates further": `{"use": "delegation", "description": "d", "policy": "workspace", "delegation": "none"}`,
 		"blank name":        `{"name": " "}`,
 		"duplicate model":   `{"models": [{"model": "a/b"}, {"model": "a/b", "effort": "low"}]}`,
-		"long description":  fmt.Sprintf(`{"description": %q}`, strings.Repeat("é", 141)),
+		"long description":  fmt.Sprintf(`{"description": %q}`, strings.Repeat("é", MaxAgentDescriptionSize/2+1)),
 	}
 	for name, agent := range cases {
 		if _, err := Parse([]byte(`{"agents": {"x": ` + agent + `}}`)); !errors.Is(err, ErrInvalidConfig) {
@@ -106,7 +112,7 @@ func TestDelegationAgentRules(t *testing.T) {
 		many[i] = fmt.Sprintf(`"a%d": {}`, i)
 	}
 	if _, err := Parse([]byte(`{"agents": {` + strings.Join(many, ",") + `}}`)); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("17 custom agents: %v", err)
+		t.Fatalf("%d custom agents: %v", len(many), err)
 	}
 	// Save refuses what Parse refuses.
 	_, globalDir := env(t)
@@ -170,7 +176,7 @@ func TestAgentCatalogDefaultsAndReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := agentIDs(e); !slices.Equal(got, []string{"ask", "agent", "explore", "worker", "docs", "helper", "reviewer"}) {
+	if got := agentIDs(e); !slices.Equal(got, []string{"ask", "agent", "explore", "worker", "sonic", "docs", "helper", "reviewer"}) {
 		t.Fatalf("catalog order=%v", got)
 	}
 	docs, _ := e.Agent("docs")
@@ -179,7 +185,7 @@ func TestAgentCatalogDefaultsAndReferences(t *testing.T) {
 		t.Fatalf("docs=%+v", docs)
 	}
 	reviewer, _ := e.Agent("reviewer")
-	if reviewer.Name != "reviewer" || reviewer.Delegation != DelegationNone || !reviewer.SpawnEligible() {
+	if reviewer.Builtin || reviewer.Name != "reviewer" || reviewer.Description != "Reviews." || reviewer.Delegation != DelegationNone || !reviewer.SpawnEligible() {
 		t.Fatalf("reviewer=%+v", reviewer)
 	}
 	// An agent that can run as a child never delegates, also when it runs a conversation (ADR-0009 §2).

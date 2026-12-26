@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 func fakeProber(goos string, paths map[string]string, run func(name string, args []string) ([]byte, error)) PresetProber {
@@ -28,6 +33,39 @@ func presetsByID(items []Adapter) map[string]Adapter {
 		out[item.ID] = item
 	}
 	return out
+}
+
+func TestDebugExecutionDiscoveryAndSandboxEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX probe fixture")
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("LCX_HOST_ONLY", "not-for-adapters")
+	script := `#!/bin/sh
+[ "$1" = version ] && [ "${PATH%%:*}" = "$PROBE_BIN" ] || exit 1
+echo "Version: $PROBE_VERSION"
+`
+	if err := os.WriteFile(filepath.Join(bin, "dlv"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	execution := config.Execution{PathPrepend: []string{bin}, Env: map[string]string{
+		"PROBE_BIN": bin, "PROBE_VERSION": "1.27.3", "TMPDIR": "/host/tmp",
+	}}
+	m, err := New(Options{Discover: true, Execution: execution})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if got := presetsByID(m.Adapters())["delve"]; !got.Available || got.Version != "1.27.3" {
+		t.Fatalf("discovery did not use configured PATH and env: %+v", got)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `printf '%s\n' "$PATH" "$PROBE_VERSION" "$HOME" "$TMPDIR" "${LCX_HOST_ONLY-unset}"`)
+	cmd.Env = m.adapterEnv("/workspace", "/private")
+	out, err := cmd.Output()
+	if err != nil || string(out) != bin+":/usr/bin:/bin\n1.27.3\n/workspace\n/private/tmp\nunset\n" {
+		t.Fatalf("unexpected adapter environment: %q err=%v", out, err)
+	}
 }
 
 // TestPresetProbesAreHonest covers lldb resolution and the unavailable cases:

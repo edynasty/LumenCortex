@@ -14,6 +14,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -140,7 +141,7 @@ func TestAgentReadsWhatItsBashResultCut(t *testing.T) {
 		t.Fatalf("a whole result changed: %s", small)
 	}
 	big := stdoutOf(t, lastToolResult(last, "big"))
-	if big.Total < 600_000 || strings.Contains(big.Head+big.Tail, "needle") || big.Middle.From != 8<<10 || big.Middle.To != big.Total-24<<10 {
+	if big.Total < 600_000 || strings.Contains(big.Head+big.Tail, "needle") || big.Middle.From != shell.DefaultHeadBytes || big.Middle.To != big.Total-shell.DefaultTailBytes {
 		t.Fatalf("cut result of %d bytes, middle %+v", big.Total, big.Middle)
 	}
 	if got := lastToolResult(last, "find"); !strings.Contains(got, `needle-in-the-middle\n`) || !strings.Contains(got, `"match":`) {
@@ -377,15 +378,20 @@ func TestSessionDeletionRemovesItsKeptOutput(t *testing.T) {
 	}
 }
 
+// Put the reference only in the retained middle, never in the inline preview.
+func binaryMention(id string) string {
+	return bashArgs(fmt.Sprintf(`printf '%%%ds\000%%s\n' x %s; `, shell.DefaultHeadBytes, id) + bigCommand)
+}
+
 // The page is another transcript copy even when its stream bytes are binary.
 func TestDeletionErasesBinaryOutputMentions(t *testing.T) {
 	skipWithoutSh(t)
 	e, _ := gitEngine(t)
 	victim, owner := newTestSession(t, e, "delete"), newTestSession(t, e, "keep")
-	p := (&scriptedTools{}).call("binary", "bash", fixed(bashArgs(`printf '%12000s\000%s\n' x `+victim.ID+`; `+bigCommand))).
+	p := (&scriptedTools{}).call("binary", "bash", fixed(binaryMention(victim.ID))).
 		call("page", "read_output", func(req protocol.ProviderRequest) string {
 			handle := stdoutOf(t, lastToolResult(req, "binary")).Middle.Handle
-			return `{"handle":"` + handle + `","offset":12000,"limit":64}`
+			return fmt.Sprintf(`{"handle":%q,"offset":%d,"limit":64}`, handle, shell.DefaultHeadBytes)
 		})
 	runTools(t, e, owner.ID, p, AgentOptions{})
 	if got := lastToolResult(p.requests[2], "page"); !strings.Contains(got, `"encoding":"base64"`) {
@@ -419,10 +425,10 @@ func TestDeletionIncludesDerivedOutputCopies(t *testing.T) {
 		return p.Copies
 	}
 	before := count()
-	p := (&scriptedTools{}).call("binary", "bash", fixed(bashArgs(`printf '%12000s\000%s\n' x `+w.free+`; `+bigCommand))).
+	p := (&scriptedTools{}).call("binary", "bash", fixed(binaryMention(w.free))).
 		call("derived", "read_output", func(req protocol.ProviderRequest) string {
 			handle := stdoutOf(t, lastToolResult(req, "binary")).Middle.Handle
-			return `{"handle":"` + handle + `","offset":12000,"limit":256}`
+			return fmt.Sprintf(`{"handle":%q,"offset":%d,"limit":256}`, handle, shell.DefaultHeadBytes)
 		})
 	runTools(t, e, owner.ID, p, AgentOptions{})
 	if got := lastToolResult(p.requests[2], "derived"); !strings.Contains(got, `"encoding":"base64"`) || len(keptFiles(t, e, owner.ID)) != 1 {

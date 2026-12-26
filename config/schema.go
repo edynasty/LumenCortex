@@ -212,6 +212,12 @@ func validateTyped(f File) error {
 	if err := validatePromptCaches(f.Providers, false); err != nil {
 		return err
 	}
+	if err := validateProcessEnv(f.Execution); err != nil {
+		return err
+	}
+	if err := validateSkills(f.Skills); err != nil {
+		return err
+	}
 	return validateDAP(f.DAP)
 }
 

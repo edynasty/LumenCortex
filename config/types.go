@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -135,6 +136,7 @@ type File struct {
 	Effort       *EffortPolicy        `json:"effort,omitempty"`
 	Agents       map[string]Agent     `json:"agents,omitempty"`
 	Features     *Features            `json:"features,omitempty"`
+	Skills       *Skills              `json:"skills,omitempty"`
 	Sources      map[string]Source    `json:"sources,omitzero"`
 	ActiveSource string               `json:"activeSource,omitempty"`
 	Concurrency  *Concurrency         `json:"concurrency,omitempty"`
@@ -171,10 +173,10 @@ type Concurrency struct {
 // Concurrency defaults and schema bounds. Parent plus a full set of children fits the default
 // process limit, so one thread can use all of its child slots on its own.
 const (
-	DefaultMaxAgents            = 4
-	DefaultMaxChildrenPerParent = 3
-	MaxMaxAgents                = 16
-	MaxMaxChildrenPerParent     = 8
+	DefaultMaxAgents            = 16
+	DefaultMaxChildrenPerParent = 8
+	MaxMaxAgents                = 64
+	MaxMaxChildrenPerParent     = 32
 )
 
 // Limits returns c with its defaults applied; a nil c is all defaults. Values outside the schema
@@ -197,6 +199,9 @@ func (c *Concurrency) Limits() Concurrency {
 // background job queue and the diagnostics log. Like Concurrency it is read from the global file only,
 // at every run start and job submission, and a zero field means "absent": the default applies.
 type Execution struct {
+	// Append only to the child environment, never the host's process environment.
+	PathPrepend []string          `json:"pathPrepend,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
 	// ShellTimeoutSeconds is the timeout of a foreground shell call that names none. Absent: the
 	// default, 120 s. It is clamped to ShellMaxTimeoutSeconds.
 	ShellTimeoutSeconds int `json:"shellTimeoutSeconds,omitempty"`
@@ -306,15 +311,15 @@ func (b Budget) Over(o Budget) Budget {
 
 // Execution defaults and schema bounds.
 const (
-	DefaultMaxConcurrentJobs      = 2
+	DefaultMaxConcurrentJobs      = 16
 	DefaultMaxQueuedJobs          = 32
-	DefaultJobOutputBytes         = 4 << 20
+	DefaultJobOutputBytes         = 16 << 20
 	DefaultJobRetentionDays       = 7
 	DefaultLogLevel               = "info"
 	DefaultShellTimeoutSeconds    = 120
 	DefaultShellMaxTimeoutSeconds = 1800
 	MaxShellTimeoutSeconds        = 86400
-	MaxMaxConcurrentJobs          = 16
+	MaxMaxConcurrentJobs          = 64
 	MaxMaxQueuedJobs              = 1024
 	MinJobOutputBytes             = 64 << 10
 	MaxJobOutputBytes             = 64 << 20
@@ -336,6 +341,7 @@ func (e *Execution) Limits() Execution {
 	if e == nil {
 		return out
 	}
+	out.PathPrepend, out.Env = slices.Clone(e.PathPrepend), maps.Clone(e.Env)
 	if e.ShellMaxTimeoutSeconds > 0 {
 		out.ShellMaxTimeoutSeconds = e.ShellMaxTimeoutSeconds
 	}
@@ -447,12 +453,12 @@ type LSPServer struct {
 
 // LSP defaults and schema bounds.
 const (
-	DefaultLSPIdleTimeoutSeconds    = 600
-	DefaultMaxLSPServers            = 3
-	DefaultLSPStartTimeoutSeconds   = 20
-	DefaultLSPRequestTimeoutSeconds = 20
+	DefaultLSPIdleTimeoutSeconds    = 1800
+	DefaultMaxLSPServers            = 16
+	DefaultLSPStartTimeoutSeconds   = 45
+	DefaultLSPRequestTimeoutSeconds = 30
 	MaxLSPIdleTimeoutSeconds        = 86400
-	MaxMaxLSPServers                = 8
+	MaxMaxLSPServers                = 32
 	MaxLSPStartTimeoutSeconds       = 300
 	MaxLSPRequestTimeoutSeconds     = 300
 )

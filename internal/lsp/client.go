@@ -96,10 +96,15 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		return nil, err
 	}
 	cfg.Workspace = workspace
+	path, err := cfg.Execution.LookPath(cfg.Command)
+	if err != nil {
+		return nil, err
+	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, cfg.Command, cfg.Args...)
+	cmd := exec.CommandContext(procCtx, path, cfg.Args...)
 	cmd.Dir = workspace
+	cmd.Env = cfg.Execution.ChildEnv(cmd.Environ())
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()

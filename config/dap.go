@@ -14,7 +14,7 @@ type DAP struct {
 	MaxSessions     int          `json:"maxSessions,omitempty"`
 	LifetimeSeconds int          `json:"lifetimeSeconds,omitempty"`
 	AllowAttach     bool         `json:"allowAttach,omitempty"`
-	AllowEvaluate   bool         `json:"allowEvaluate,omitempty"`
+	AllowEvaluate   *bool        `json:"allowEvaluate,omitempty"`
 	Adapters        []DAPAdapter `json:"adapters,omitzero"`
 }
 
@@ -34,7 +34,7 @@ type DAPAdapter struct {
 	MCPServer      string         `json:"mcpServer,omitempty"`
 }
 
-func (d *DAP) limits() DAP {
+func (d *DAP) limits(trusted bool) DAP {
 	var out DAP
 	if d != nil {
 		out = *d
@@ -44,7 +44,14 @@ func (d *DAP) limits() DAP {
 		out.Discover = &discover
 	}
 	out.MaxSessions = cmp.Or(out.MaxSessions, 4)
-	out.LifetimeSeconds = cmp.Or(out.LifetimeSeconds, 900)
+	if out.AllowEvaluate == nil {
+		out.AllowEvaluate = &trusted
+	}
+	if trusted {
+		out.LifetimeSeconds = cmp.Or(out.LifetimeSeconds, 3600)
+	} else {
+		out.LifetimeSeconds = cmp.Or(out.LifetimeSeconds, 900)
+	}
 	return out
 }
 
@@ -74,6 +81,7 @@ func validateDAP(d *DAP) error {
 
 func (d DAP) clone() DAP {
 	d.Discover = cloneFlag(d.Discover)
+	d.AllowEvaluate = cloneFlag(d.AllowEvaluate)
 	d.Adapters = slices.Clone(d.Adapters)
 	for i := range d.Adapters {
 		a := &d.Adapters[i]

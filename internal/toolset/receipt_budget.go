@@ -63,10 +63,10 @@ func receiptSuffix(s string, n int) string {
 
 // Never let a preview decide a workflow condition, change provenance or
 // replace the original receipt observed by a post hook.
-func splitReceipt(ctx context.Context, original, preview string) string {
+func splitReceipt[T string | []byte](ctx context.Context, original T, preview string) string {
 	if b, ok := ctx.Value(resultBudgetKey{}).(callBudget); ok && b.preview != nil && b.owner == protocol.ToolCallID(ctx) {
 		*b.preview = &preview
-		return original
+		return string(original) // Only a transcript owner needs a full copy of a large MCP result.
 	}
 	return preview
 }

@@ -144,12 +144,35 @@ func TestMCPResourceSniffAndUnredactedBinding(t *testing.T) {
 
 func TestMCPExtraFrameBudgetOnlyForIdentifiedMedia(t *testing.T) {
 	data := largeScreenshot()
+	// Account for ignored envelope fields without allocating a full 32 MiB frame.
+	frameBytes := MaxMessageBytes + len(data)/2
 	for _, result := range []string{`{"_meta":{"trace":"` + data + `"}}`, `{"content":[{"type":"image","data":"` + screenshotPNG(2, 2) + `","mimeType":"image/png"}],"ignored":"` + data + `"}`} {
 		msg := envelope{Result: json.RawMessage(result)}
 		var tool CallToolResult
-		if msg.withinLimit(len(result)+32) && !errors.Is((Config{}).decodeResult(msg.Result, msg.extra, &tool), ErrMessageTooLarge) {
+		if msg.withinLimit(frameBytes) && !errors.Is((Config{}).decodeResult(msg.Result, msg.extra, &tool), ErrMessageTooLarge) {
 			t.Fatal("ignored metadata borrowed the image allowance")
 		}
+	}
+	raw, err := json.Marshal(screenshotResult(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := envelope{Result: raw}
+	var tool CallToolResult
+	if !msg.withinLimit(frameBytes) || (Config{}).decodeResult(raw, msg.extra, &tool) != nil || len(tool.ExtractImages()) != 1 {
+		t.Fatal("identified media could not use the image allowance")
+	}
+}
+
+func TestMCPTextResultAtReceiveLimit(t *testing.T) {
+	const prefix, suffix = `{"content":[{"type":"text","text":"`, `"}]}`
+	const limit = 16 << 20
+	raw := bytes.Repeat([]byte{'a'}, limit)
+	copy(raw, prefix)
+	copy(raw[limit-len(suffix):], suffix)
+	var result CallToolResult
+	if err := (Config{}).decodeResult(raw, 0, &result); err != nil || len(result.Content) != 1 || len(result.Content[0].Text) != limit-len(prefix)-len(suffix) {
+		t.Fatalf("exactly fitting text result rejected or truncated: %v", err)
 	}
 }
 
@@ -227,9 +250,10 @@ func TestMCPImageResultLimitsAndCredentialChecks(t *testing.T) {
 					return remoteMCPDefault(msg)
 				}
 				result := screenshotResult(data)
-				result.Content[0].Name = tc.text
 				if tc.want != nil {
 					result.Content = append(result.Content, ToolContent{Type: "text", Text: tc.text})
+				} else {
+					result.Content[0].Name = tc.text
 				}
 				return result
 			})

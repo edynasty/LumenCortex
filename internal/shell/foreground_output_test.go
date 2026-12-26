@@ -13,7 +13,7 @@ import (
 )
 
 // A command that may move to the background captures more than it returns inline. Output that fits the
-// inline limits (8 KiB of head, 24 KiB of tail) but not the head alone keeps every byte: the two ends
+// inline limits but not the head alone keeps every byte: the two ends
 // still cover the middle.
 func TestPromotableForegroundKeepsUncutOutput(t *testing.T) {
 	var want strings.Builder

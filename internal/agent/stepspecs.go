@@ -112,7 +112,7 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 		add(spec, "task", reason)
 	}
 	var reason string
-	if grant == DelegationNone {
+	if grant == DelegationNone || (in.TaskAgents != nil && len(in.TaskAgents) == 0) {
 		reason = ToolReasonDelegation
 	}
 	add(delegationSpec(grant, in.TaskAgents), "delegation", reason)

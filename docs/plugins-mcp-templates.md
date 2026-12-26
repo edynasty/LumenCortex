@@ -60,7 +60,7 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
   to exit — which is when a server stops what it started — and signals a server that ignores the EOF.
 - `callTimeoutSeconds` (default 120 s), the run's tool deadline and cancellation all bound one call;
   the earliest wins.
-- `maxConcurrentCalls` (default 4) bounds calls in flight. The default result limit is 1 MiB of serialized text after image extraction. An explicit `maxResultBytes` limits the whole incoming result, including encoded media.
+- `maxConcurrentCalls` (default 8) bounds calls in flight. The default result limit is 16 MiB of serialized text after image extraction. An explicit `maxResultBytes` limits the whole incoming result, including encoded media. The transport frame ceiling is 32 MiB.
 - A start failure, a crash or a hung call is a **tool result** with `ok:false` plus a `lastError` in the
   registry. The run continues; the dead client is dropped and the next call starts a fresh process.
 - The tool list a start discovers is cached at `<state>/mcp-catalog/<workspace>/<server>.json`, keyed by
@@ -75,7 +75,19 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
   entry already on disk that breaks it loads but cannot start, with the reason in its `lastError`.
   Deleting an entry through the registry removes its cached lists.
 
-### `mcp.json` fields
+### MCP configuration files
+
+Use `mcp.yaml` or `mcp.yml` in the global configuration directory or trusted workspace root. Legacy `mcp.json` and the old project location `.lumencortex/` remain supported. Keep one file per scope. Duplicate fields, unknown keys, conflicting paths and literal credentials are refused. Save compares the original byte digest, including comments.
+
+```yaml
+servers:
+  docs:
+    type: http
+    url: https://example.org/mcp
+    headers: {Authorization: "Bearer {env:DOCS_TOKEN}"}
+```
+
+Local stdio commands, shell commands, language servers and debug adapters share the global `execution.pathPrepend` and non-secret `execution.env`. A repository cannot supply those settings.
 
 ```json
 {
@@ -119,7 +131,7 @@ Provider cache settings and session headers apply to model requests, not MCP tra
 
 Standard `image` blocks, embedded image resources and image data URLs become short summaries in the text. On a vision route, up to four valid PNG, JPEG, WebP or GIF images per tool group (10 MiB decoded per image) can accompany the result when the step budget allows. Images are priced by dimensions and labelled by `toolCallId`. Pixels are live only. Text-only models, over-budget results and history replay get summaries; call the tool again if the pixels are needed later.
 
-For an accepted result larger than 32 KiB of serialized text, or larger than its step share, expect a bounded head/tail preview, `total` bytes and `kept` bytes. If `read_output` is available and capture succeeds, `outputId` identifies the saved result. Use the supplied `read_output` arguments (`handle`, byte `offset`) to page or search it. The session-private `outputs/` area follows the same withdrawal, cleanup and session isolation rules as shell output. Handles are not permanent links.
+For an accepted result larger than 50 KiB of serialized text, or larger than its step share, expect a bounded head/tail preview, `total` bytes and `kept` bytes. If `read_output` is available and capture succeeds, `outputId` identifies the saved result. Use the supplied `read_output` arguments (`handle`, byte `offset`) to page or search it. The session-private `outputs/` area follows the same withdrawal, cleanup and session isolation rules as shell output. Handles are not permanent links.
 
 ## Templates
 

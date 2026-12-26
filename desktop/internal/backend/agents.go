@@ -12,10 +12,8 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 )
 
-// This file is the Desktop adapter over Core's agent catalog (ADR-0009). Core owns the catalog:
-// the four built-ins and the custom agents of lumencortex.json, the merge with the workspace file,
-// validation and the digest a save is checked against. Desktop only translates between Core's
-// types and the DTO the Agents page edits, and writes the global file through config.patch.
+// Core owns agent discovery, validation and merging. The settings page edits the global
+// document through config.patch; disabled definitions are visible here but never runnable.
 
 const (
 	agentIDPattern        = `^[a-z][a-z0-9-]{0,39}$`
@@ -27,7 +25,7 @@ var agentIDRegexp = regexp.MustCompile(agentIDPattern)
 // Refusals the bridge can distinguish. Core's own errors (invalid configuration, conflict) travel
 // through unchanged so the UI maps them the way it maps every Core refusal.
 var (
-	ErrBuiltinAgent   = errors.New("built-in agents keep their name, use and ceilings; only instructions, effort and models are editable")
+	ErrBuiltinAgent   = errors.New("built-in and Markdown agents keep their definition; only overrides can be edited")
 	ErrAgentLimit     = errors.New("agent limit reached")
 	ErrInvalidAgent   = errors.New("invalid agent")
 	ErrAgentNotFound  = errors.New("agent is not in the catalog")
@@ -58,6 +56,9 @@ type AgentEntry struct {
 	FirstModel      string           `json:"firstModel,omitempty"`
 	Models          []AgentModelItem `json:"models"`
 	Builtin         bool             `json:"builtin"`
+	Markdown        bool             `json:"markdown,omitempty"`
+	Disabled        bool             `json:"disabled,omitempty"` // Effective state, including definition defaults.
+	Enabled         *bool            `json:"enabled,omitempty"`  // Global override; omitted to inherit.
 	Source          string           `json:"source"`
 	Digest          string           `json:"digest"`
 	ForConversation bool             `json:"forConversation"`
@@ -111,29 +112,9 @@ func (r *Runtime) Agents() (AgentCatalog, error) {
 	if err := json.Unmarshal(view.GlobalDocument, &file); err != nil {
 		return AgentCatalog{}, err
 	}
-	catalog := agentCatalogFromEffective(eff, daemonGlobalPath(eff), view.GlobalDigest)
+	catalog := agentCatalogFromEffective(eff, file, daemonGlobalPath(eff), view.GlobalDigest)
 	for name := range file.Roles {
 		catalog.Roles = append(catalog.Roles, name)
-	}
-	for i := range catalog.Agents {
-		entry := &catalog.Agents[i]
-		if !entry.Editable {
-			continue
-		}
-		// The effective catalog expands roles to candidates. Editing an unrelated field must
-		// not pin those candidates (or a Markdown agent's defaults) into the global file.
-		override := file.Agents[entry.ID]
-		if len(override.Model) == 1 && strings.HasPrefix(override.Model[0], "@") && !strings.Contains(override.Model[0], "/") {
-			entry.Role = override.Model[0]
-			entry.Models = nil
-		}
-		if len(override.Model) == 0 && len(override.Models) == 0 {
-			entry.Models = nil
-		}
-		if yamlPath(catalog.GlobalPath) {
-			entry.Effort = string(override.Effort)
-			entry.ServiceTier = override.ServiceTier
-		}
 	}
 	return catalog, nil
 }
@@ -176,22 +157,43 @@ func (r *Runtime) AgentPresets() ([]AgentEntry, error) {
 	return out, nil
 }
 
-func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest string) AgentCatalog {
+func agentCatalogFromEffective(eff config.Effective, file config.File, globalPath, globalDigest string) AgentCatalog {
 	catalog := AgentCatalog{
-		Agents:       make([]AgentEntry, 0, len(eff.Agents)),
+		Agents:       make([]AgentEntry, 0, len(eff.Agents)+len(eff.DisabledAgents)),
 		Limits:       agentLimits(),
 		GlobalPath:   globalPath,
 		GlobalDigest: globalDigest,
 	}
-	for _, info := range eff.Agents {
+	yaml := yamlPath(globalPath)
+	add := func(info config.AgentInfo, disabled bool) {
 		entry := AgentEntry{
 			ID: info.ID, Name: info.Name, Description: info.Description, Use: string(info.Use),
 			Policy: info.Policy, Delegation: info.Delegation, Instructions: info.Instructions,
 			Effort: string(info.Effort), ServiceTier: info.ServiceTier, Builtin: info.Builtin, Source: info.Source, Digest: info.Digest,
-			ForConversation: info.ForConversation(), Editable: info.Source != "workspace",
+			Markdown: info.Markdown, Disabled: disabled, ForConversation: !disabled && info.ForConversation(),
+			Editable: info.Source != "workspace",
 		}
 		if len(info.Models) > 0 {
 			entry.FirstModel = string(info.Models[0].Model)
+		}
+		// Show only the global overrides as editable values. An unrelated edit must not
+		// pin expanded role candidates or copy a Markdown or embedded definition.
+		if entry.Editable {
+			override := file.Agents[info.ID]
+			entry.Enabled = override.Enabled
+			entry.Effort = string(override.Effort)
+			entry.ServiceTier = override.ServiceTier
+			if info.Builtin && !yaml && !info.Markdown {
+				entry.Instructions = override.Instructions
+			}
+			if len(override.Model) == 1 && strings.HasPrefix(override.Model[0], "@") && !strings.Contains(override.Model[0], "/") {
+				entry.Role = override.Model[0]
+				info.Models = nil
+			} else if len(override.Model) == 0 && len(override.Models) == 0 {
+				info.Models = nil
+			}
+		}
+		if len(info.Models) > 0 {
 			entry.Models = make([]AgentModelItem, len(info.Models))
 			for i, m := range info.Models {
 				entry.Models[i] = AgentModelItem{Model: string(m.Model), Effort: string(m.Effort)}
@@ -199,11 +201,29 @@ func agentCatalogFromEffective(eff config.Effective, globalPath, globalDigest st
 		}
 		catalog.Agents = append(catalog.Agents, entry)
 	}
+	for _, info := range eff.Agents {
+		add(info, false)
+	}
+	for _, info := range eff.DisabledAgents {
+		add(info, true)
+	}
 	return catalog
 }
 
-// SaveAgent creates a custom agent (empty ID) or updates one, in the global file. A built-in keeps
-// its name, description, use and ceilings; only its instructions, effort and models are written.
+// Unlike the runtime lookup, the editor must find disabled definitions for re-enabling and reset.
+func agentForEdit(eff config.Effective, id string) (config.AgentInfo, bool) {
+	if info, ok := eff.Agent(id); ok {
+		return info, true
+	}
+	for _, info := range eff.DisabledAgents {
+		if info.ID == id {
+			return info, true
+		}
+	}
+	return config.AgentInfo{}, false
+}
+
+// SaveAgent edits a global override or a legacy inline definition.
 // globalDigest is the GlobalDigest the page last saw: a changed file is config.ErrConflict and
 // nothing is written.
 func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog, error) {
@@ -216,20 +236,23 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 	entry.ID = strings.TrimSpace(entry.ID)
 	entry.Name = strings.TrimSpace(entry.Name)
 	entry.Description = strings.TrimSpace(entry.Description)
-	entry.Instructions = strings.ReplaceAll(entry.Instructions, "\r\n", "\n")
 	entry.Effort = strings.TrimSpace(entry.Effort)
 	entry.Use = strings.TrimSpace(entry.Use)
 	entry.Policy = strings.TrimSpace(entry.Policy)
 	entry.Delegation = strings.TrimSpace(entry.Delegation)
 
-	merged, known := eff.Agent(entry.ID)
-	if entry.ID != "" && known && merged.Source == "workspace" {
+	merged, known := agentForEdit(eff, entry.ID)
+	if entry.ID != "" && !known {
+		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrAgentNotFound, entry.ID)
+	}
+	if merged.Source == "workspace" {
 		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrWorkspaceAgent, entry.ID)
 	}
 	var agent config.Agent
 	id := entry.ID
-	if yamlPath(eff.GlobalPath) {
-		// YAML agents are overrides, not inline definitions. Never copy prompt text or
+	overridesOnly := yamlPath(eff.GlobalPath) || merged.Markdown
+	if overridesOnly {
+		// YAML and Markdown agents are overrides, not inline definitions. Never copy prompt text or
 		// authority ceilings out of the effective view into the user's configuration.
 		if !known {
 			return AgentCatalog{}, ErrAgentNotFound
@@ -243,20 +266,21 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 		agent.Effort = config.Effort(entry.Effort)
 		agent.Models, err = agentModels(entry.Models)
 	} else {
-		agent, id, err = agentForSave(next.Agents, entry, merged)
+		entry.Instructions = strings.ReplaceAll(entry.Instructions, "\r\n", "\n")
+		agent, id, err = agentForSave(eff, entry, merged)
 	}
 	if err != nil {
 		return AgentCatalog{}, err
 	}
 	previous := next.Agents[id]
-	agent.Enabled = previous.Enabled
+	agent.Enabled = entry.Enabled
 	agent.ServiceTier = entry.ServiceTier
 	if entry.Role != "" {
 		if !strings.HasPrefix(entry.Role, "@") || strings.Contains(entry.Role, "/") || len(agent.Models) != 0 {
 			return AgentCatalog{}, fmt.Errorf("%w: choose a role or an ordered model list", ErrInvalidAgent)
 		}
 		agent.Model = config.RoleChain{entry.Role}
-	} else if yamlPath(eff.GlobalPath) || len(previous.Model) != 0 {
+	} else if overridesOnly || len(previous.Model) != 0 {
 		for _, item := range agent.Models {
 			candidate := string(item.Model)
 			if item.Effort != "" {
@@ -269,8 +293,8 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 	if next.Agents == nil {
 		next.Agents = map[string]config.Agent{}
 	}
-	if agentIsEmpty(agent) && known && (merged.Builtin || yamlPath(eff.GlobalPath)) {
-		// A built-in with nothing overridden is no entry at all: the catalog already has its defaults.
+	if agentIsEmpty(agent) && (merged.Builtin || overridesOnly) {
+		// Deleting an empty override restores the definition's defaults, including enabled.
 		delete(next.Agents, id)
 	} else {
 		next.Agents[id] = agent
@@ -328,14 +352,16 @@ func (r *Runtime) DeleteAgent(globalDigest, id string) (AgentCatalog, error) {
 	r.agentsMu.Lock()
 	defer r.agentsMu.Unlock()
 	id = strings.TrimSpace(id)
-	if config.IsBuiltinAgent(id) {
-		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrBuiltinAgent, id)
-	}
 	eff, next, _, err := r.agentGlobalFile(globalDigest)
 	if err != nil {
 		return AgentCatalog{}, err
 	}
-	merged, known := eff.Agent(id)
+	merged, known := agentForEdit(eff, id)
+	// A legacy specialist copy can own a now-reserved ID. Only that custom definition
+	// can be deleted, never a built-in override or the underlying Markdown file.
+	if merged.Markdown || config.IsBuiltinAgent(id) && (!known || merged.Builtin) {
+		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrBuiltinAgent, id)
+	}
 	if !known {
 		return AgentCatalog{}, fmt.Errorf("%w: %s", ErrAgentNotFound, id)
 	}
@@ -354,7 +380,11 @@ func (r *Runtime) DeleteAgent(globalDigest, id string) (AgentCatalog, error) {
 
 // agentForSave validates one save and returns the file entry it becomes. Built-ins may only set
 // instructions, effort and models; custom agents are written whole.
-func agentForSave(agents map[string]config.Agent, entry AgentEntry, merged config.AgentInfo) (config.Agent, string, error) {
+func agentForSave(eff config.Effective, entry AgentEntry, merged config.AgentInfo) (config.Agent, string, error) {
+	// Only the legacy models array has a fixed count. YAML model chains use role routing.
+	if len(entry.Models) > config.MaxAgentModels {
+		return config.Agent{}, "", fmt.Errorf("%w: at most %d models", ErrInvalidAgent, config.MaxAgentModels)
+	}
 	models, err := agentModels(entry.Models)
 	if err != nil {
 		return config.Agent{}, "", err
@@ -366,7 +396,7 @@ func agentForSave(agents map[string]config.Agent, entry AgentEntry, merged confi
 		return config.Agent{}, "", fmt.Errorf("%w: instructions are longer than %d bytes", ErrInvalidAgent, config.MaxAgentInstructions)
 	}
 
-	if entry.ID != "" && config.IsBuiltinAgent(entry.ID) {
+	if merged.Builtin {
 		if err := builtinFixedFieldsUnchanged(entry, merged); err != nil {
 			return config.Agent{}, "", err
 		}
@@ -415,16 +445,19 @@ func agentForSave(agents map[string]config.Agent, entry AgentEntry, merged confi
 
 	id := entry.ID
 	if id == "" {
-		custom := 0
-		for otherID := range agents {
-			if !config.IsBuiltinAgent(otherID) {
-				custom++
+		// Count definitions, including disabled agents and user-owned legacy specialists.
+		taken := make(map[string]bool, len(eff.Agents)+len(eff.DisabledAgents))
+		for _, group := range [][]config.AgentInfo{eff.Agents, eff.DisabledAgents} {
+			for _, info := range group {
+				if !info.Builtin {
+					taken[info.ID] = true
+				}
 			}
 		}
-		if custom >= config.MaxCustomAgents {
+		if len(taken) >= config.MaxCustomAgents {
 			return config.Agent{}, "", ErrAgentLimit
 		}
-		id = newAgentID(entry.Name, agents)
+		id = newAgentID(entry.Name, taken)
 	}
 	return config.Agent{
 		Name: entry.Name, Description: entry.Description, Use: config.AgentUse(use),
@@ -448,9 +481,6 @@ func builtinFixedFieldsUnchanged(entry AgentEntry, merged config.AgentInfo) erro
 func agentModels(items []AgentModelItem) ([]config.AgentModel, error) {
 	if len(items) == 0 {
 		return nil, nil
-	}
-	if len(items) > config.MaxAgentModels {
-		return nil, fmt.Errorf("%w: at most %d models", ErrInvalidAgent, config.MaxAgentModels)
 	}
 	out := make([]config.AgentModel, 0, len(items))
 	seen := map[string]bool{}
@@ -483,7 +513,7 @@ func agentIsEmpty(agent config.Agent) bool {
 
 // newAgentID derives a catalog id from the name: lower-case ASCII, digits and single dashes,
 // starting with a letter, at most 40 characters. A taken id gets a numeric suffix.
-func newAgentID(name string, agents map[string]config.Agent) string {
+func newAgentID(name string, taken map[string]bool) string {
 	base := slugifyAgentID(name)
 	if base == "" {
 		base = "agent"
@@ -494,7 +524,7 @@ func newAgentID(name string, agents map[string]config.Agent) string {
 			suffix := fmt.Sprintf("-%d", i+1)
 			candidate = strings.TrimRight(base[:min(len(base), 40-len(suffix))], "-") + suffix
 		}
-		if _, taken := agents[candidate]; taken || config.IsBuiltinAgent(candidate) {
+		if taken[candidate] || config.IsBuiltinAgent(candidate) {
 			continue
 		}
 		return candidate

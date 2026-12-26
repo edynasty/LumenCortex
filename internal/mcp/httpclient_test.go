@@ -493,6 +493,53 @@ func TestMCPCallRefusesExcludedTool(t *testing.T) {
 	}
 }
 
+func TestMCPDefaultCallSlots(t *testing.T) {
+	const slots = 8
+	entered := make(chan struct{}, slots+1)
+	release := make(chan struct{})
+	cfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, r *http.Request, msg envelope) any {
+		if msg.Method == "tools/call" {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return nil
+			}
+		}
+		return remoteMCPDefault(msg)
+	})
+	registry, root := httpRegistry(t, Config{ID: cfg.ID, URL: cfg.URL})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, slots)
+	for range slots {
+		go func() {
+			_, err := registry.CallTool(ctx, root, cfg.ID, "echo", nil)
+			done <- err
+		}()
+	}
+	for i := range slots {
+		select {
+		case <-entered:
+		case err := <-done:
+			t.Fatalf("call ended before all slots filled: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("only %d calls reached the server", i)
+		}
+	}
+	queued := protocol.WithToolDeadline(ctx, time.Now().Add(80*time.Millisecond))
+	_, err := registry.CallTool(queued, root, cfg.ID, "echo", nil)
+	close(release)
+	if !errors.Is(err, context.DeadlineExceeded) || len(entered) != 0 {
+		t.Fatalf("ninth call did not wait for a slot: err=%v, extra calls=%d", err, len(entered))
+	}
+	for range slots {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // ADR-0021 §3: the run's tool deadline bounds the wait for a call slot. A call queued behind the call
 // holding the server's only slot gives up when its deadline passes, and its tool never reaches the
 // server.

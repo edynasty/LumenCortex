@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 const (
@@ -16,10 +18,10 @@ const (
 // Manager defaults. A server is started by the first request that needs it, reused for the same
 // workspace and language, and stopped once it has been unused for IdleTimeout.
 const (
-	DefaultIdleTimeout    = 10 * time.Minute
-	DefaultMaxServers     = 3
-	DefaultStartTimeout   = 20 * time.Second
-	DefaultRequestTimeout = 20 * time.Second
+	DefaultIdleTimeout    = config.DefaultLSPIdleTimeoutSeconds * time.Second
+	DefaultMaxServers     = config.DefaultMaxLSPServers
+	DefaultStartTimeout   = config.DefaultLSPStartTimeoutSeconds * time.Second
+	DefaultRequestTimeout = config.DefaultLSPRequestTimeoutSeconds * time.Second
 	DefaultBackoffBase    = 500 * time.Millisecond
 	// maxBackoff caps the wait before a crashed or unstartable server is tried again.
 	maxBackoff = 30 * time.Second
@@ -43,7 +45,8 @@ type Config struct {
 	LanguageID string   `json:"languageId,omitempty"`
 	Workspace  string   `json:"workspace"`
 	// StartTimeout bounds the spawn and the initialize handshake; zero uses DefaultStartTimeout.
-	StartTimeout time.Duration `json:"-"`
+	StartTimeout time.Duration    `json:"-"`
+	Execution    config.Execution `json:"-"`
 }
 
 // LanguageServer is one language server a Manager may start: the command, and the files that show
@@ -62,6 +65,7 @@ type LanguageServer struct {
 type Options struct {
 	Workspace      string
 	Servers        []LanguageServer
+	Execution      config.Execution
 	Logger         *slog.Logger
 	IdleTimeout    time.Duration
 	MaxServers     int

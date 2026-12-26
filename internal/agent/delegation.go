@@ -53,9 +53,14 @@ func delegationSpec(grant string, agents []config.AgentInfo) protocol.ToolSpec {
 		"objective": map[string]any{"type": "string", "description": "the complete, self-contained task: what to change and how to know it is done"},
 		"effort":    toolset.ChildEffortParameter(),
 	}
+	required := []string{"objective"}
 	if len(agents) > 0 {
 		description += " Agents that can run it:" + toolset.AgentCatalogLines(agents)
-		properties["agent"] = toolset.AgentParameter(agents, config.AgentWorker)
+		param, optional := toolset.AgentParameter(agents, config.AgentWorker)
+		properties["agent"] = param
+		if !optional {
+			required = append(required, "agent")
+		}
 	}
 	return protocol.ToolSpec{
 		Name:        toolStartTask,
@@ -64,7 +69,7 @@ func delegationSpec(grant string, agents []config.AgentInfo) protocol.ToolSpec {
 		Parameters: map[string]any{
 			"type":                 "object",
 			"properties":           properties,
-			"required":             []string{"objective"},
+			"required":             required,
 			"additionalProperties": false,
 		},
 	}
@@ -84,7 +89,8 @@ func (l *Loop) startTask(ctx context.Context, r *run, opts Options, args map[str
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
 		agentID = config.AgentWorker
-	} else if !slices.Contains(toolset.AgentIDs(opts.TaskAgents), agentID) {
+	}
+	if (opts.TaskAgents != nil || agentID != config.AgentWorker) && !slices.ContainsFunc(opts.TaskAgents, func(a config.AgentInfo) bool { return a.ID == agentID }) {
 		return protocol.ToolResult{OK: false, Content: toolErrorContent(fmt.Sprintf("start_task cannot run agent %q; choose one of: %s",
 			agentID, strings.Join(toolset.AgentIDs(opts.TaskAgents), ", ")))}
 	}

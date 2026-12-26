@@ -82,7 +82,7 @@ Platform limits remain explicit: Linux real-adapter DAP and host/VM cgroup/UID B
 
 LumenCortex supports MCP servers, Skills, and a host-supplied Go Plugin API. The Plugin API is an extension interface, not a public plugin marketplace.
 
-In ACP, approved client MCP tools **add to** the global and trusted workspace `mcp.json` tools. Type `/` to browse enabled skills, including read-only OMP skills from `~/.omp/agent/skills`. Use `/<skill-id> [instructions]` to ask the agent to read and apply one. See [ACP sessions](docs/agent-runtime.md) for trust and naming rules.
+In ACP, approved client MCP tools **add to** the global and trusted workspace `mcp.yaml` tools. Type `/` to browse enabled skills. Add `skills: {roots: ["~/.omp/agent/skills"]}` to the global configuration to include OMP skills read-only. `/<skill-id> [instructions]` asks the agent to read and apply one. See [ACP sessions](docs/agent-runtime.md).
 
 ## Build and try the Go CLI
 
@@ -107,7 +107,7 @@ Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Ch
 
 For Paseo, Zed or an ACP bridge, set the external agent command to `lcx-go` and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx-go --version` (also `-v` or `version`) prints one line without opening a workspace.
 
-ACP defaults to **full command access**. Set `LCX_ACP_DEFAULT_MODE=workspace` for direct workspace edits with interactive command approval, or `read-only` for exploration. Use `/source` to switch [model routes](docs/go-provider.md#routing-profiles-and-tool-availability), `/debug` for trusted debugger access and `/review` to inspect uncommitted changes. Tool-capable vision models accept pasted images. Streamed thoughts are live only; set `LCX_ACP_THOUGHT_STREAM=0` to withhold them from the client too. See [daily features](docs/agent-runtime.md#daily-features) for tool switches and [MCP](docs/plugins-mcp-templates.md) for remote servers.
+ACP defaults to **full command access**. Set `LCX_ACP_DEFAULT_MODE=workspace` for direct workspace edits with interactive command approval, or `read-only` for exploration. Set [role chains](docs/go-provider.md#role-chains-and-fast-mode) in `lumencortex.yaml`. Use `/fast` to change service tier, `/debug` for trusted debugger access and `/review` to inspect uncommitted changes. Tool-capable vision models accept pasted images. Streamed thoughts are live only; set `LCX_ACP_THOUGHT_STREAM=0` to withhold them from the client too. See [daily features](docs/agent-runtime.md#daily-features) for tool switches and [MCP](docs/plugins-mcp-templates.md) for remote servers.
 
 `agent` and `resume` enable Cognition by default, durably in the workspace database.
 On a fresh database, `LCX_COGNITION=0` keeps the non-cognitive tool catalog; on an

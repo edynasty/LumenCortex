@@ -237,10 +237,11 @@ func (e *Engine) builtinCapabilities(view catalogView) []Capability {
 }
 
 type catalogView struct {
-	plan    toolPlan
-	grant   agent.StepToolsInput
-	entries []agent.StepTool
-	lsp     *config.LSP
+	plan      toolPlan
+	grant     agent.StepToolsInput
+	entries   []agent.StepTool
+	lsp       *config.LSP
+	execution config.Execution
 }
 
 // The registry reports the host's maximum grant. Schema cost describes the
@@ -255,7 +256,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 		return catalogView{}, err
 	}
 	eff := cfg.Effective()
-	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry})
+	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry.WithConfig(eff.Skills)})
 	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
 	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
@@ -303,6 +304,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	if config.Enabled(eff.Features.LSP, true) {
 		settings := eff.LSP
 		view.lsp = &settings
+		view.execution = eff.Execution
 	}
 	return view, nil
 }
@@ -316,7 +318,7 @@ func (e *Engine) lspCapabilities(view catalogView, denied map[string]bool) []Cap
 	// Only probe a higher trust level to explain a withheld catalog.
 	blockedByTrust := false
 	if !available && !view.plan.trusted {
-		access := e.lspForRun(view.plan.workspace, true, *view.lsp)
+		access := e.lspForRun(view.plan.workspace, true, *view.lsp, view.execution)
 		blockedByTrust = access != nil && access.Available()
 	}
 	specs := toolset.LSPSpecs()

@@ -84,7 +84,7 @@ Go Engine 是正式生产 Runtime 实现。`cmd/lcx-go` 是当前从源码运行
 
 LumenCortex 支持 MCP Server、Skills，以及由宿主程序提供的 Go Plugin API。Plugin API 是扩展接口，不是面向公众的插件市场。
 
-在 ACP 中，授权的客户端 MCP 工具会与全局、受信任工作区 `mcp.json` 中的工具**同时可用**。输入 `/` 可查看已启用技能，包括从 `~/.omp/agent/skills` 只读发现的 OMP 技能。用 `/<skill-id> [补充指令]` 让 Agent 读取并使用技能。信任与重名规则见 [ACP 会话](docs/agent-runtime.zh-CN.md)。
+ACP 授权的客户端 MCP 工具与全局、受信任项目的 `mcp.yaml` 工具共存。输入 `/` 浏览已启用技能，用 `/<skill-id> [补充指令]` 读取并执行。在全局配置加入 `skills: {roots: ["~/.omp/agent/skills"]}` 可只读接入 OMP 技能。见 [ACP 会话](docs/agent-runtime.zh-CN.md)。
 
 ## 构建与运行 Go CLI
 
@@ -109,7 +109,7 @@ Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/
 
 在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx-go`、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx-go --version`（也可用 `-v` 或 `version`）只打印一行版本，不打开工作区。
 
-ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。用 `/source` 切换[模型路由](docs/go-provider.zh-CN.md#路由与工具开关)，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。流式思考仅实时透传，设置 `LCX_ACP_THOUGHT_STREAM=0` 后也不向客户端发送。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
+ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。流式思考仅实时透传，设置 `LCX_ACP_THOUGHT_STREAM=0` 后也不向客户端发送。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
 
 ## 开发与验证
 

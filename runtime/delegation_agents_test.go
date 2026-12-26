@@ -150,10 +150,10 @@ func TestDelegationToolsOfferOnlyEligibleAgents(t *testing.T) {
 
 	spawn := specOf(t, p.requests[0], "spawn_subagent")
 	task := specOf(t, p.requests[0], "start_task")
-	if got := agentEnum(t, spawn); !slices.Equal(got, []string{config.AgentExplore, "audit"}) {
+	if got := agentEnum(t, spawn); !slices.Equal(got, []string{config.AgentExplore, config.AgentReviewer, "audit"}) {
 		t.Fatalf("spawn_subagent enum %v", got)
 	}
-	if got := agentEnum(t, task); !slices.Equal(got, []string{config.AgentWorker, "fixer"}) {
+	if got := agentEnum(t, task); !slices.Equal(got, []string{config.AgentWorker, config.AgentSonic, "fixer"}) {
 		t.Fatalf("start_task enum %v", got)
 	}
 	if !strings.Contains(spawn.Description, "\n- audit: Audits code for security issues.") || strings.Contains(spawn.Description, "fixer") {
@@ -276,7 +276,7 @@ func TestStartTaskRefusesAnIneligibleAgent(t *testing.T) {
 	worktrees := worktreeCount(t, root)
 
 	startAndWait(t, supervisor, parent, "please start", DelegationIsolated)
-	if len(p.results) != 1 || !strings.Contains(p.results[0], `cannot run agent \"audit\"`) || !strings.Contains(p.results[0], "worker, fixer") {
+	if len(p.results) != 1 || !strings.Contains(p.results[0], `cannot run agent \"audit\"`) || !strings.Contains(p.results[0], "worker, sonic, fixer") {
 		t.Fatalf("tool result %q", p.results)
 	}
 	if _, err := supervisor.startExecutionTask(ctx, parent, "CHILD: fix it", "", "audit", AgentOptions{}); !errors.Is(err, ErrAgentUseMismatch) {

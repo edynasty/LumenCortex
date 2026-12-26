@@ -562,7 +562,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		agentID:           agentID,
 		agentSource:       def.Source,
 		agentInstructions: def.Instructions,
-		skills:            e.skillRegistry,
+		skills:            e.skillRegistry.WithConfig(eff.Skills),
 	})
 
 	result := EffectivePromptResult{

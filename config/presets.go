@@ -6,11 +6,8 @@ import (
 	"strings"
 )
 
-// AgentPresets are the specialist definitions an editor may copy into the catalog (ADR-0009 A4).
-// They are not catalog entries: Core never runs one until the user saves it into lumencortex.json,
-// and the saved copy is ordinary configuration the user owns. The instructions bodies are compiled
-// into the binary; Origin and OMPRole name the oh-my-pi agent and model role each derives from (see
-// THIRD_PARTY_NOTICES.md at the repository root).
+// Built-ins and the legacy editor presets share the same embedded instructions.
+// Origin and OMPRole describe the original oh-my-pi presets (THIRD_PARTY_NOTICES.md).
 //
 //go:embed presets/*.md
 var presetFiles embed.FS
@@ -37,25 +34,40 @@ type presetDef struct {
 // MaxAgentDescriptionSize because Core validates the saved copy again.
 var presetDefs = []presetDef{
 	{
-		id: "reviewer", file: "presets/reviewer.md", name: "Reviewer",
+		id: AgentReviewer, file: "presets/reviewer.md", name: "Reviewer",
 		description: "Read-only review of the current change: verdict, confidence and findings with priority and file:line.",
 		origin:      "reviewer", role: "slow", use: AgentUseBoth, policy: PolicyReadOnly, effort: EffortHigh,
 	},
 	{
-		id: "security-reviewer", file: "presets/security-reviewer.md", name: "Security Reviewer",
+		id: AgentSecurityReviewer, file: "presets/security-reviewer.md", name: "Security Reviewer",
 		description: "Read-only security review: traces attacker sources to sinks, with rule ids, CWE, severity, evidence and remediation.",
 		origin:      "security-reviewer", use: AgentUseBoth, policy: PolicyReadOnly, effort: EffortHigh,
 	},
 	{
-		id: "sonic", file: "presets/sonic.md", name: "Sonic",
+		id: AgentSonic, file: "presets/sonic.md", name: "Sonic",
 		description: "Strictly mechanical edits or data collection with explicit instructions; it makes no scope decisions.",
 		origin:      "sonic", role: "smol", use: AgentUseDelegation, policy: PolicyWorkspace, effort: EffortLow,
 	},
 	{
-		id: "thread-historian", file: "presets/thread-historian.md", name: "Thread Historian",
+		id: AgentThreadHistorian, file: "presets/thread-historian.md", name: "Thread Historian",
 		description: "Reads one historical thread and answers from its evidence, citing the thread and message context.",
 		origin:      "seance", use: AgentUseDelegation, policy: PolicyReadOnly, effort: EffortMedium,
 	},
+}
+
+// Unlike a legacy preset copy, a built-in specialist is a child, not a
+// conversation. Effort follows the selected role except for mechanical edits.
+func builtinSpecialists() []AgentInfo {
+	out := make([]AgentInfo, 0, len(presetDefs))
+	for _, p := range AgentPresets() {
+		a := AgentInfo{ID: p.ID, Name: p.Agent.Name, Description: p.Agent.Description, Instructions: p.Agent.Instructions,
+			Use: AgentUseDelegation, Policy: p.Agent.Policy, Delegation: DelegationNone}
+		if p.ID == AgentSonic {
+			a.Effort = EffortLow
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // AgentPresets returns fresh copies of the compiled-in specialists. The instructions body comes

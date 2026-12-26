@@ -138,11 +138,10 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 		result.Cancelled = true
 		return result, "", err
 	}
-	interp := r.Interpreter
-	if interp.IsZero() {
-		interp = System()
+	cmd, err := r.Interpreter.Command(r.Workspace, command, r.Execution)
+	if err != nil {
+		return result, "", err
 	}
-	cmd := exec.CommandContext(context.Background(), interp.Path, append(slices.Clip(interp.Args), command)...)
 	head, tail := max(0, r.HeadBytes), max(0, r.TailBytes)
 	p := &Foreground{Cmd: cmd, StartedAt: started, done: make(chan struct{}), headLimit: head, tailLimit: tail}
 	if promote != nil {
@@ -152,8 +151,7 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 	inline := int64(p.headLimit + p.tailLimit)
 	p.stdout = foregroundStream{buf: streambuf.New(head, tail), name: "stdout", notify: onChunk, spill: r.Spill, inline: inline}
 	p.stderr = foregroundStream{buf: streambuf.New(head, tail), name: "stderr", notify: onChunk, spill: r.Spill, inline: inline}
-	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = r.Workspace, &p.stdout, &p.stderr, waitDelay
-	var err error
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &p.stdout, &p.stderr, waitDelay
 	p.Process, err = StartManaged(cmd)
 	if err != nil {
 		return result, "", err

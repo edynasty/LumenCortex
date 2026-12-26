@@ -370,7 +370,10 @@ func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
 	global, ws := paseoSDKEnv(t)
 	configDir := filepath.Dir(global)
 	omp := filepath.Join(os.Getenv("HOME"), "custom-omp-agent")
-	for id, dir := range map[string]string{"sdk-omp": omp, "sdk-global": configDir, "sdk-project": filepath.Join(ws, ".lumencortex")} {
+	for id, dir := range map[string]string{
+		"sdk-omp": omp, "sdk-disabled": omp, "sdk-claude": filepath.Join(os.Getenv("HOME"), ".claude"),
+		"sdk-global": configDir, "sdk-project": filepath.Join(ws, ".lumencortex"),
+	} {
 		writeConfig(t, filepath.Join(dir, "skills", id, "SKILL.md"), "---\nname: Display name\ndescription: Inspect a page\n---\n"+id+"-instructions")
 	}
 	chromeURL := sdkMCPServer(t, "chrome", "")
@@ -392,8 +395,8 @@ func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
 			return sseReply{Text: "Inspected."}
 		}
 	})
-	writeConfig(t, global, fmt.Sprintf(`{"trustedWorkspaces":[%q],"model":"local/m","providers":{"local":{
-		"settings":{"baseURL":%q},"models":{"m":{"modalities":{"input":["text","image"]}}}}}}`, ws, provider.URL))
+	writeConfig(t, global, fmt.Sprintf(`{"trustedWorkspaces":[%q],"skills":{"roots":[%q,"~/.claude/skills"],"disabled":["sdk-disabled"]},
+		"model":"local/m","providers":{"local":{"settings":{"baseURL":%q},"models":{"m":{"modalities":{"input":["text","image"]}}}}}}`, ws, filepath.Join(omp, "skills"), provider.URL))
 	runPaseoSDK(t, ws, "PI_CODING_AGENT_DIR="+omp, "LCX_SDK_PASEO_URL="+paseoURL)
 
 	reqs := provider.requests()

@@ -2,7 +2,6 @@ package lsp
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -72,23 +71,6 @@ func normalizeServer(def LanguageServer) LanguageServer {
 		break
 	}
 	return def
-}
-
-// resolveCommand returns the executable a server command names, "" when it is not there. An absolute
-// path is checked directly; a bare name is looked up on PATH.
-func resolveCommand(command string) string {
-	if filepath.IsAbs(command) {
-		info, err := os.Stat(command)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-			return ""
-		}
-		return command
-	}
-	found, err := exec.LookPath(command)
-	if err != nil {
-		return ""
-	}
-	return found
 }
 
 // detectLanguages reports, for every server, whether the workspace holds a marker of its language or

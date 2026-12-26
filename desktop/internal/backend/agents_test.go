@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,8 +41,7 @@ func findAgent(t *testing.T, catalog AgentCatalog, id string) AgentEntry {
 	return AgentEntry{}
 }
 
-// The page reads Core's merged catalog: four built-ins first, each with its fixed ceilings, its
-// eligibility for a conversation and the digest that identifies its definition.
+// Disabled definitions remain visible in settings but cannot be offered for a conversation.
 func TestAgentsListsTheCoreCatalog(t *testing.T) {
 	useCatalogDir(t)
 	r := newTestRuntime(t)
@@ -51,8 +51,20 @@ func TestAgentsListsTheCoreCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := agentIDs(catalog); len(got) != 4 || got[0] != "ask" || got[1] != "agent" || got[2] != "explore" || got[3] != "worker" {
-		t.Fatalf("catalog = %v", got)
+	var active, disabled []string
+	for _, entry := range catalog.Agents {
+		if !entry.Builtin || !entry.Editable || entry.Enabled != nil {
+			t.Fatalf("unexpected built-in: %+v", entry)
+		}
+		if entry.Disabled {
+			disabled = append(disabled, entry.ID)
+		} else {
+			active = append(active, entry.ID)
+		}
+	}
+	if !slices.Equal(active, []string{"ask", "agent", "explore", "worker", "reviewer", "sonic"}) ||
+		!slices.Equal(disabled, []string{"security-reviewer", "thread-historian"}) {
+		t.Fatalf("active = %v, disabled = %v", active, disabled)
 	}
 	ask := findAgent(t, catalog, "ask")
 	if !ask.Builtin || ask.Source != "builtin" || ask.Policy != "read-only" || ask.Delegation != "none" ||
@@ -63,7 +75,7 @@ func TestAgentsListsTheCoreCatalog(t *testing.T) {
 	if explore.ForConversation || explore.Policy != "read-only" || explore.Models != nil {
 		t.Fatalf("explore = %+v", explore)
 	}
-	if catalog.Limits.MaxCustom != 16 || catalog.Limits.Instructions != 16<<10 || catalog.Limits.Models != 8 {
+	if catalog.Limits.MaxCustom != 128 || catalog.Limits.Description != 4096 || catalog.Limits.Instructions != 128<<10 || catalog.Limits.Models != 8 {
 		t.Fatalf("limits = %+v", catalog.Limits)
 	}
 	if catalog.GlobalDigest == "" || catalog.GlobalPath == "" {
@@ -89,7 +101,7 @@ func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(created.Agents) != 5 {
+	if len(created.Agents) != len(catalog.Agents)+1 {
 		t.Fatalf("catalog = %v", agentIDs(created))
 	}
 	custom := findAgent(t, created, "code-reviewer")
@@ -102,7 +114,7 @@ func TestSaveAgentCreatesAndUpdates(t *testing.T) {
 	reopened := newTestRuntime(t)
 	t.Cleanup(func() { reopened.Close() })
 	other, err := reopened.Agents()
-	if err != nil || len(other.Agents) != 5 || findAgent(t, other, "code-reviewer").Instructions != "Lead with the risk." {
+	if err != nil || !slices.Equal(agentIDs(other), agentIDs(created)) || findAgent(t, other, "code-reviewer").Instructions != "Lead with the risk." {
 		t.Fatalf("reopened = %v err=%v", agentIDs(other), err)
 	}
 
@@ -177,6 +189,136 @@ agents:
 	entry := findAgent(t, catalog, "ask")
 	if entry.Role != "" || entry.FirstModel != "p/a" || !slices.Equal(entry.Models, ask.Models) || !strings.Contains(readFile(t, path), "p/a:high") {
 		t.Fatalf("concrete route lost: %+v", entry)
+	}
+}
+
+func TestYAMLAgentRestoreAndReset(t *testing.T) {
+	root := filepath.Dir(useConfigDir(t))
+	path := filepath.Join(root, "lumencortex.yaml")
+	writeFile(t, path, `providers:
+  p:
+    settings: {baseURL: 'http://127.0.0.1:1/v1'}
+    models: {a: {}, b: {}}
+roles:
+  default: p/a
+  audit: p/b
+agents:
+  reviewer: {enabled: false, model: '@audit'}
+`)
+	definition := filepath.Join(root, "agents", "helper.md")
+	const markdown = "---\nname: Helper\nenabled: false\nmodel: '@audit'\neffort: high\n---\nDo not inline this prompt.\n"
+	writeFile(t, definition, markdown)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"reviewer", "security-reviewer", "helper"} {
+		entry := findAgent(t, catalog, id)
+		if !entry.Disabled || entry.ForConversation || !entry.Editable {
+			t.Fatalf("disabled entry: %+v", entry)
+		}
+		if id == "helper" && (!entry.Markdown || entry.Effort != "" || entry.Role != "" || entry.FirstModel != "p/b") {
+			t.Fatalf("Markdown defaults became overrides: %+v", entry)
+		}
+		if id == "reviewer" && (entry.Enabled == nil || *entry.Enabled || entry.Role != "@audit") {
+			t.Fatalf("lost disabled override: %+v", entry)
+		}
+		enabled := true
+		entry.Enabled = &enabled
+		catalog, err = r.SaveAgent(catalog.GlobalDigest, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored := findAgent(t, catalog, id)
+		if restored.Disabled || restored.Enabled == nil || !*restored.Enabled || restored.ForConversation != (id == "helper") {
+			t.Fatalf("restored agent: %+v", restored)
+		}
+	}
+	file, err := config.ReadDocument(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := file.File.Agents["helper"]; got.Enabled == nil || !*got.Enabled || got.Name != "" || got.Instructions != "" || got.Model != nil || got.Effort != "" {
+		t.Fatalf("copied Markdown into override: %+v", got)
+	}
+	if got := file.File.Agents["reviewer"]; got.Instructions != "" || !slices.Equal(got.Model, config.RoleChain{"@audit"}) {
+		t.Fatalf("copied specialist defaults or expanded role: %+v", got)
+	}
+	if _, err := r.DeleteAgent(catalog.GlobalDigest, "helper"); !errors.Is(err, ErrBuiltinAgent) {
+		t.Fatalf("Markdown deletion: %v", err)
+	}
+	for _, id := range []string{"reviewer", "security-reviewer", "helper"} {
+		catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findAgent(t, catalog, id); got.Enabled != nil || got.Disabled != (id != "reviewer") {
+			t.Fatalf("reset did not restore definition: %+v", got)
+		}
+	}
+	if readFile(t, definition) != markdown || strings.Contains(readFile(t, path), "enabled:") {
+		t.Fatal("reset changed Markdown or left an enabled override")
+	}
+}
+
+func TestDisabledWorkspaceMarkdownCannotBePromotedToGlobalAgent(t *testing.T) {
+	path := useCatalogDir(t)
+	workspace := canonicalDir(t)
+	writeFile(t, filepath.Join(workspace, ".lumencortex", "agents", "local-helper.md"), "---\nname: Local helper\nenabled: false\n---\nProject only.\n")
+	r := openRuntime(t, workspace)
+	state, err := r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TrustWorkspace(state.GlobalDigest); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := findAgent(t, catalog, "local-helper")
+	if !entry.Markdown || !entry.Disabled || entry.Editable || entry.Source != "workspace" {
+		t.Fatalf("project definition: %+v", entry)
+	}
+	before := readFile(t, path)
+	enabled := true
+	entry.Enabled = &enabled
+	entry.Editable = true
+	if _, err := r.SaveAgent(catalog.GlobalDigest, entry); !errors.Is(err, ErrWorkspaceAgent) {
+		t.Fatalf("workspace promotion: %v", err)
+	}
+	if readFile(t, path) != before {
+		t.Fatal("workspace agent leaked into global configuration")
+	}
+}
+
+func TestLegacySpecialistCopyRemainsCustom(t *testing.T) {
+	path := useConfigDir(t)
+	writeFile(t, path, `{"agents":{"reviewer":{"name":"Custom reviewer","instructions":"Keep this."}}}`)
+	r := newTestRuntime(t)
+	t.Cleanup(func() { _ = r.Close() })
+	catalog, err := r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := findAgent(t, catalog, "reviewer")
+	entry.Name = "My reviewer"
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findAgent(t, catalog, entry.ID); got.Builtin || got.Name != entry.Name || got.Instructions != "Keep this." {
+		t.Fatalf("legacy copy lost: %+v", got)
+	}
+	catalog, err = r.DeleteAgent(catalog.GlobalDigest, entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findAgent(t, catalog, entry.ID); !got.Builtin || got.ForConversation {
+		t.Fatalf("specialist not restored: %+v", got)
 	}
 }
 
@@ -268,18 +410,23 @@ func TestSaveAgentRefusesUnknownCatalogModel(t *testing.T) {
 }
 
 func TestSaveAgentEnforcesTheCustomLimit(t *testing.T) {
-	useCatalogDir(t)
+	path := useConfigDir(t)
+	var seed strings.Builder
+	seed.WriteString(`{"agents":{"reviewer":{"name":"Legacy reviewer","enabled":false}`)
+	for i := range config.MaxCustomAgents - 2 {
+		fmt.Fprintf(&seed, `,"custom-%d":{"name":"Custom %d"}`, i, i)
+	}
+	seed.WriteString(`}}`)
+	writeFile(t, path, seed.String())
 	r := newTestRuntime(t)
-	t.Cleanup(func() { r.Close() })
+	t.Cleanup(func() { _ = r.Close() })
 	catalog, err := r.Agents()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range config.MaxCustomAgents {
-		catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "Agent " + string(rune('a'+i))})
-		if err != nil {
-			t.Fatalf("create %d: %v", i, err)
-		}
+	catalog, err = r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "Last available"})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := r.SaveAgent(catalog.GlobalDigest, AgentEntry{Name: "One too many"}); !errors.Is(err, ErrAgentLimit) {
 		t.Fatalf("limit err = %v", err)
@@ -302,7 +449,7 @@ func TestDeleteAgentRemovesOnlyCustomAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next.Agents) != 4 {
+	if len(next.Agents) != len(catalog.Agents)-1 {
 		t.Fatalf("catalog = %v", agentIDs(next))
 	}
 	if _, err := r.DeleteAgent(next.GlobalDigest, "temporary"); !errors.Is(err, ErrAgentNotFound) {
@@ -493,13 +640,13 @@ func TestAgentPresetsUseCoreDefinitionsAndOMPRoles(t *testing.T) {
 		historian.ForConversation || historian.Delegation != "none" {
 		t.Fatalf("thread-historian = %+v", historian)
 	}
-	// The presets are drafts, not entries: reading them writes no lumencortex.json.
+	// Reading the legacy templates must not replace the actual built-in specialists.
 	catalog, err := r.Agents()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Agents) != 4 {
-		t.Fatalf("reading presets changed the catalog: %v", agentIDs(catalog))
+	if got := findAgent(t, catalog, "reviewer"); !got.Builtin || got.ForConversation || got.Models != nil {
+		t.Fatalf("reading presets changed the specialist: %+v", got)
 	}
 }
 

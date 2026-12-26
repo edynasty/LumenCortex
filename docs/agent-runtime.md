@@ -11,12 +11,12 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - Supply an absolute `cwd` and `mcpServers` (normally `[]`). `session/new` reads the effective model catalog and reserves an ID in memory. The first `session/prompt` opens the workspace and commits the first input once. Closing a probe creates no database. `session/list` with `cwd` opens that store; without it, listing covers only stores already open in this process. Follow `nextCursor` with `cursor` for subsequent pages.
 - `session/load` replays visible messages and tool calls/results before replying. It skips withheld rows and internal instructions; it never recovers hidden reasoning. `session/resume` binds without replay. Each binding announces commands immediately after the response. `session/close` cancels the active turn and drops the binding, not the saved transcript. EOF, SIGINT and SIGTERM cancel runs and close engines.
 - **The default is `full`**, including command execution. Set `LCX_ACP_DEFAULT_MODE=workspace` for workspace edits with command approval, or `read-only` for exploration. An eligible workspace-mode command requires `session/request_permission`: allow this call, allow commands for this binding, or deny. Denial returns a failed tool result so the model can continue. Cancellation abandons the prompt and ignores late replies. A role ceiling still applies; this is not a generic MCP or debugger grant.
-- Change `mode`, `model`, `thought_level` or `source` between turns via `session/set_config_option`. `session/set_mode` and `session/set_model` are also supported. The picker lists tool-capable models, their wire-supported reasoning levels and `auto`. A stored model takes precedence on load. With at least two `sources`, **Source Profile** reroutes the model, fallback chain, delegated roles and default reasoning level together. Provider credentials belong in Core settings, never in a prompt.
-- `/source [id]` lists or selects a profile. `/debug [on|off|status]` reports adapter availability and controls the session grant. Turning it off revokes live debugging; a draft first receives its grant on the next model turn. `/review` uses bounded, protected Git status and patches, including untracked file names, to request a severity-ordered report. It restricts that turn to read/search tools without changing the ordinary session mode.
+- Change `mode`, `model`, `thought_level` or `service_tier` between turns. A manual model pick disables cross-model failover; [role chains](go-provider.md#role-chains-and-fast-mode) keep a serving alternate for the rest of a tool turn.
+- `/fast [on|off|flex|default|status]` controls the service tier for this binding. `/debug [on|off|status]` reports adapter availability and controls the session grant. Turning it off revokes live debugging; a draft first receives its grant on the next model turn. `/review` uses bounded, protected Git status and patches, including untracked file names, to request a severity-ordered report. It restricts that turn to read/search tools without changing the ordinary session mode.
 - During SSE, `agent_message_chunk` updates share a `messageId` per attempt. Committed rows supply only any missing suffix. A discarded attempt is marked with `_meta["lumencortex/streamReset"] = true` and the replacement has a new ID. `agent_thought_chunk` is transient; a client may still display or record what it receives. Disable it for untrusted clients.
-- `mcpServers` **supplements** global and trusted workspace `mcp.json` tools. Only `full` mode can start a client server, after `session/request_permission` for one turn or the current binding. Declining or lacking permission never hides the configured tools; their usual policy checks still apply. Enabled configured servers take precedence. See [MCP configuration](plugins-mcp-templates.md#mcpjson-fields).
-- `session/new`, `session/load` and `session/resume` advertise enabled, eligible skills after the four built-ins. Disabling `read_skill` in the workspace tool policy hides skill commands and stops slash expansion. The menu refreshes on prompts and picker changes when eligibility or descriptions change. Global precedence (first wins): `<globalDir>/skills`, `~/.agents/skills`, `~/.claude/skills`, then read-only `~/.omp/agent/skills`. An absolute `PI_CODING_AGENT_DIR` replaces `~/.omp/agent`. Only trusted workspaces can supply project skills, which override global IDs.
-- Start a prompt with `/<skill-id> [instructions]` to ask the model to call `read_skill` first. This is a normal turn, including any attached images, not a permission grant. `/source`, `/debug`, `/review` and `/compact` remain reserved. Unknown names and existing absolute paths remain ordinary input.
+- `mcpServers` **supplements** global and trusted workspace `mcp.yaml` tools. Only `full` mode can start a client server, after `session/request_permission` for one turn or the current binding. Declining or lacking permission never hides the configured tools; their usual policy checks still apply. Enabled configured servers take precedence. See [MCP configuration](plugins-mcp-templates.md#mcpjson-fields).
+- `session/new`, `session/load` and `session/resume` advertise enabled, eligible skills after the four built-ins. Disabling `read_skill` in the workspace tool policy hides skill commands and stops slash expansion. The menu refreshes on prompts and picker changes when eligibility or descriptions change. Global precedence: `<globalDir>/skills`, `~/.agents/skills`, then `skills.roots` in order (absolute paths or `~/`, global only, read-only). Trusted `.lumencortex/skills` then `.agents/skills` override globals. `skills.disabled` from either scope excludes IDs from prompts, commands and reads. Limit: 512 per root.
+- Start a prompt with `/<skill-id> [instructions]` to ask the model to call `read_skill` first. This is a normal turn, including any attached images, not a permission grant. `/fast`, `/debug`, `/review` and `/compact` remain reserved. Unknown names and existing absolute paths remain ordinary input.
 - Prompts accept text, resource links (labels, not downloads), embedded text and [images](go-provider.md#image-input) as `image` (`data`, `mimeType`) or `resource` (`uri`, `blob`, `mimeType`). Standard `initialize` precedes `cwd`, so `image` is advertised only for a visible tool-capable image model in the global catalog. The actual session route is checked per request. History shows attachment labels rather than replaying base64.
 - One prompt runs per session. `session/update` carries assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
 
@@ -31,7 +31,7 @@ The [cache policy](go-provider.md#prompt-caching-and-session-affinity) follows t
 
 ### Daily features
 
-In global or trusted workspace `lumencortex.json`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.
+In global or trusted workspace `lumencortex.yaml`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.
 
 | Key | Default and scope |
 | --- | --- |
@@ -40,7 +40,7 @@ In global or trusted workspace `lumencortex.json`, use `features` to change defa
 | `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
 | `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
-| `firstExitAudit` | Off; `LCX_FIRST_EXIT_AUDIT=0` or `1` overrides it for autonomous CLI runs only, never interactive turns. |
+| Autonomous CLI audit | `LCX_FIRST_EXIT_AUDIT=1` enables the optional first-exit check, never in interactive turns. |
 | `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. It never enables storage or replay. |
 
 ## Runtime loop
@@ -217,7 +217,7 @@ immediately, use `mode: "background"` instead. Commands that may yield are not e
 
 When a `bash` stream is longer than its result can show, the result adds `middle` (`handle`, `from`, `to`) to
 the stream, and `read_output` returns that range in pages of at most 32 KiB, optionally from the next literal
-match of `find`. Bytes that were not kept are named as `lost`. The copy holds the first 8 MiB of a stream, at
+match of `find`. Bytes that were not kept are named as `lost`. The copy holds the first 16 MiB of a stream, at
 most 64 MiB per session, and is removed with the session, after `execution.jobRetentionDays`, or when newer
 output needs the room. Only the session that ran the command can read it, and only where `bash` is allowed
 (ADR-0019 §1).
@@ -437,8 +437,8 @@ statuses, err := engine.LSPStatus(ctx, sessionID) // language, root, state, pid,
 
 ## MCP
 
-MCP servers are stdio processes configured in the global `mcp.json` (`<GlobalDir>/mcp.json`) and in
-the project `<workspace>/.lumencortex/mcp.json`:
+Choose `mcp.yaml`, `mcp.yml` or `mcp.json` globally and in the trusted workspace root.
+The legacy `.lumencortex/` location remains supported. Example:
 
 ```json
 {
@@ -459,7 +459,7 @@ global entry overrides it while the workspace is trusted.
 
 ### Project configuration and trust
 
-`<workspace>/.lumencortex/mcp.json` is a project input: it is used only while the workspace is
+A project MCP document is a project input: it is used only while the workspace is
 listed in the global `trustedWorkspaces` (ADR-0013). Trust is evaluated on every start and every
 tool listing, against the Engine workspace and never against a session worktree.
 
@@ -470,7 +470,7 @@ tool listing, against the Engine workspace and never against a session worktree.
   substitution. A project-only id is listed with `scope: "project"` and `blockedByTrust: true`.
 - Withdrawing trust while a project server runs hides its tools from runs (`MCPTools` omits them)
   and refuses new calls, without killing the process.
-- The global `mcp.json` is user-owned and is never gated.
+- The global MCP document is user-owned and is never gated.
 
 ### Tool permissions
 
@@ -532,10 +532,26 @@ oh-my-pi under MIT — see `THIRD_PARTY_NOTICES.md`):
   and end with the minimum useful result for the parent. The workspace authority sentence is part of
   this prompt.
 
-Specialists are ordinary catalog agents: `config.AgentPresets()` returns compiled-in definitions
-(reviewer, security-reviewer, sonic, thread-historian) that an editor copies into
-`lumencortex.json`; `config.ResolveAgentPresets` fills their model lists from the oh-my-pi
-`modelRoles` once, as plain LC lists.
+### Agent definitions and machine limits
+
+`agent` runs the main conversation on `@default`; `ask` plans read-only on `@plan`. The default delegates are `explore` (read-only, `@smol`), `worker` (isolated workspace, `@task`), `reviewer` (read-only, `@slow`) and `sonic` (mechanical edits, `@smol`, low). Enable `security-reviewer` and `thread-historian` explicitly. Disabled IDs are absent from the tool enum. Disabling a default requires an explicit remaining agent; no tool can start a child from an empty catalog.
+
+Trusted workspace `.lumencortex/agents/` and `.agents/agents/` precede `<globalDir>/agents/` and `~/.agents/agents/`. Name each file `<id>.md`. Use YAML frontmatter followed by Markdown instructions. For example:
+
+```markdown
+---
+name: API review
+description: Check API changes and backward compatibility
+use: delegation
+policy: read-only
+model: "@slow"
+---
+Compare changed endpoints with their callers. Cite each incompatible change.
+```
+
+The file can also specify `effort`, `serviceTier` and `enabled`. Override just those fields or `model` in `agents.<id>`. Limits: 128 custom agents, 4096 bytes per description, 128 KiB per instruction body. The delegation description stays within 6 KiB.
+
+Global limits (default / maximum): agents 16 / 64, children per parent 8 / 32, concurrent jobs 16 / 64, LSP servers 16 / 32. LSP startup, request and idle limits default to 45, 30 and 1800 seconds. Only trusted workspaces default to debugger evaluation and 3600-second sessions. Explicit refusal wins. Use `execution.pathPrepend` and non-secret `execution.env` globally for GUI-launched toolchains.
 
 ```text
 Main Agent

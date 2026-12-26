@@ -20,7 +20,7 @@ func TestRegistryMaxSkillsRootTruncationWarningAndSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for i := range 135 {
+	for i := range MaxSkills + 1 {
 		id := fmt.Sprintf("skill-%03d", i)
 		body := fmt.Sprintf("---\nname: %s\ndescription: trigger %03d\n---\nbody-%03d", id, i, i)
 		if err := registry.Save(ScopeGlobal, id, body); err != nil {
@@ -35,7 +35,7 @@ func TestRegistryMaxSkillsRootTruncationWarningAndSnapshot(t *testing.T) {
 	if len(res.Eligible) != MaxSkills {
 		t.Fatalf("Eligible=%d want %d", len(res.Eligible), MaxSkills)
 	}
-	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "128-skill per-root limit") {
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], fmt.Sprintf("%d-skill per-root limit", MaxSkills)) {
 		t.Fatalf("expected MaxSkills truncation warning, got %#v", res.Warnings)
 	}
 	if res.Eligible[0].ID != "skill-000" || res.Eligible[0].Content == "" || !strings.Contains(res.Eligible[0].Content, "body-000") {

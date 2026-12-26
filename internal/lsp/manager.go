@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -37,6 +40,8 @@ var (
 type Manager struct {
 	workspace string
 	order     []string
+	catalog   []LanguageServer
+	execution config.Execution
 
 	mu             sync.Mutex
 	closed         bool
@@ -138,7 +143,12 @@ func NewManager(opts Options) (*Manager, error) {
 		servers = DefaultServers()
 	}
 	m := &Manager{
-		workspace:      root,
+		workspace: root,
+		catalog:   opts.Servers,
+		execution: config.Execution{
+			PathPrepend: slices.Clone(opts.Execution.PathPrepend),
+			Env:         maps.Clone(opts.Execution.Env),
+		},
 		byLanguage:     map[string]*server{},
 		logger:         opts.Logger,
 		idleTimeout:    opts.IdleTimeout,
@@ -184,6 +194,17 @@ func NewManager(opts Options) (*Manager, error) {
 		}
 	}
 	return m, nil
+}
+
+// MatchesLaunch reports whether the cached paths and running processes belong to
+// this catalog and child environment. Tuning alone can be changed by Configure.
+func (m *Manager) MatchesLaunch(opts Options) bool {
+	return slices.Equal(m.execution.PathPrepend, opts.Execution.PathPrepend) &&
+		maps.Equal(m.execution.Env, opts.Execution.Env) &&
+		slices.EqualFunc(m.catalog, opts.Servers, func(a, b LanguageServer) bool {
+			return a.Language == b.Language && a.Name == b.Name && a.Command == b.Command &&
+				slices.Equal(a.Args, b.Args) && slices.Equal(a.Extensions, b.Extensions) && slices.Equal(a.Markers, b.Markers)
+		})
 }
 
 // Configure applies changed tuning to a live manager: the idle timeout, the server limit, the start
@@ -709,6 +730,7 @@ func (m *Manager) client(ctx context.Context, srv *server, force bool, from orig
 	}
 	cfg.Workspace = m.workspace
 	cfg.StartTimeout = startTimeout
+	cfg.Execution = m.execution
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	// Start spawns the process before it looks at ctx, and closing an evicted server takes time.
@@ -1125,12 +1147,12 @@ func (m *Manager) commandPathLocked(command string) string {
 	if path, ok := m.commandPaths[command]; ok {
 		return path
 	}
-	path := resolveCommand(command)
-	if path != "" {
-		// A hit is cached. A miss is looked up again: a server installed while the Engine is open is
-		// then found by the next availability check, at the cost of one PATH scan.
-		m.commandPaths[command] = path
+	path, err := m.execution.LookPath(command)
+	if err != nil {
+		// Retry misses so a server installed while the Engine is open can become available.
+		return ""
 	}
+	m.commandPaths[command] = path
 	return path
 }
 

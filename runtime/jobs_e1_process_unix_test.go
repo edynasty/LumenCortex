@@ -51,6 +51,9 @@ func TestHelperE1JobEngine(t *testing.T) {
 }
 
 func e1RunOwner(t *testing.T) {
+	// TestMain resets the child process's XDG_CONFIG_HOME. Give the owner
+	// two workers so that the third job stays queued until a slot opens.
+	useGlobalConfig(t, `{"execution":{"maxConcurrentJobs":2}}`)
 	workspace, repo := os.Getenv(e1WorkspaceEnv), os.Getenv(e1RepoEnv)
 	engine, err := Open(Options{Workspace: workspace, RepoDir: repo})
 	if err != nil {

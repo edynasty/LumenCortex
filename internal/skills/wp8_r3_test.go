@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 func TestWP8R303SkillSymlinkContainment(t *testing.T) {
@@ -85,6 +87,7 @@ func TestWP8RejectsRedirectedOMPAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r = r.WithConfig(config.Skills{Roots: []string{filepath.Join(agent, "skills")}})
 	cat, err := r.InspectWP8(ScopeGlobal)
 	if err != nil || !cat.Incomplete || len(cat.Entries) != 0 {
 		t.Fatalf("redirected OMP agent: %+v, %v", cat, err)

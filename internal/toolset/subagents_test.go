@@ -48,6 +48,31 @@ func TestSpawnSubagentRunsOnlyEligibleAgents(t *testing.T) {
 	}
 }
 
+func TestDisabledDefaultIsNeverImplicitlyLaunched(t *testing.T) {
+	for _, agents := range [][]config.AgentInfo{{}, {{ID: "reviewer"}}} {
+		recorder := &spawnRecorder{}
+		set, err := New(Options{Workspace: t.TempDir(), Policy: PolicyReadOnly, Subagents: recorder, SubagentAgents: agents})
+		if err != nil {
+			t.Fatal(err)
+		}
+		visible := false
+		for _, s := range set.Specs(nil) {
+			if s.Name == "spawn_subagent" {
+				visible = true
+				if strings.Contains(s.Description, "explore:") {
+					t.Fatal(s.Description)
+				}
+			}
+		}
+		if visible != (len(agents) > 0) {
+			t.Fatalf("spawn visible=%v, agents=%v", visible, agents)
+		}
+		if got, err := set.Execute(t.Context(), "spawn_subagent", map[string]any{"goal": "look"}, nil); (err == nil && got.OK) || len(recorder.agents) != 0 {
+			t.Fatalf("spawned disabled default: %v %+v", recorder.agents, got)
+		}
+	}
+}
+
 // Acceptance 6 (ADR-0009 R.3): the catalog text a delegation tool's description carries is bounded
 // by the catalog limits. A full catalog of custom read-only delegation agents with maximal ids and
 // descriptions is loaded through config and measured.
@@ -59,7 +84,7 @@ func TestAgentCatalogLinesAreBounded(t *testing.T) {
 	const maxID = 40
 	var agents []string
 	for i := 0; i < config.MaxCustomAgents; i++ {
-		id := fmt.Sprintf("a%02d", i) + strings.Repeat("x", maxID-3)
+		id := fmt.Sprintf("a%03d", i) + strings.Repeat("x", maxID-4)
 		agents = append(agents, fmt.Sprintf(`%q: {"use": "delegation", "policy": "read-only", "description": %q}`,
 			id, strings.Repeat("d", config.MaxAgentDescriptionSize)))
 	}
@@ -73,17 +98,19 @@ func TestAgentCatalogLinesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	eligible := cfg.Effective().DelegationAgents(config.AgentInfo.SpawnEligible)
-	if len(eligible) != config.MaxCustomAgents+1 {
+	if len(eligible) != config.MaxCustomAgents+2 {
 		t.Fatalf("eligible %d", len(eligible))
 	}
-	explore := len(AgentCatalogLines(eligible[:1]))
-	got := len(AgentCatalogLines(eligible))
-	// Each custom line is "\n- " + id + ": " + description.
-	bound := explore + config.MaxCustomAgents*(len("\n- ")+maxID+len(": ")+config.MaxAgentDescriptionSize)
-	if got != bound {
-		t.Fatalf("catalog text %d bytes, bound %d", got, bound)
+	lines := AgentCatalogLines(eligible)
+	for _, a := range eligible {
+		if strings.Count(lines, "\n- "+a.ID+": ") != 1 {
+			t.Fatalf("missing or duplicate agent %s", a.ID)
+		}
 	}
-	if got > 6<<10 {
+	if !strings.Contains(lines, ": dd") || !strings.Contains(lines, "- reviewer: ") {
+		t.Fatalf("missing catalog descriptions: %q", lines)
+	}
+	if got := len(lines); got > 6<<10 {
 		t.Fatalf("catalog text %d bytes exceeds the 6 KiB a request may spend on it", got)
 	}
 }

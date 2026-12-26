@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { copy } from "../lib/i18n/app-copy";
 import type { AgentEntry } from "../types";
 import {
-  DELEGATION_ORDER, POLICY_ORDER, underCeiling, validateAgentDraft,
+  DELEGATION_ORDER, POLICY_ORDER, dedupeAgentName, underCeiling, validateAgentDraft,
 } from "./agent-catalog";
 
 const labels = copy.en;
@@ -30,6 +30,26 @@ describe("underCeiling", () => {
   it("caps delegation the same way", () => {
     expect(underCeiling(DELEGATION_ORDER, "isolated", "propose")).toEqual({ allowed: ["none", "propose"], effective: "propose" });
     expect(underCeiling(DELEGATION_ORDER, "isolated", "none")).toEqual({ allowed: ["none"], effective: "none" });
+  });
+});
+
+describe("agent catalog bounds", () => {
+  it("checks UTF-8 bytes at the description and instruction limits", () => {
+    const description = "测".repeat(1365) + "a";
+    const instructions = "测".repeat(43690) + "ab";
+    expect(validateAgentDraft(draft({ description, instructions }), [], labels)).toBe("");
+    expect(validateAgentDraft(draft({ description: description + "x" }), [], labels)).toBe(labels.agentDescriptionTooLong);
+    expect(validateAgentDraft(draft({ instructions: instructions + "x" }), [], labels)).toBe(labels.agentInstructionsTooLong);
+  });
+
+  it("counts disabled custom definitions and allocates unique names past 99", () => {
+    const agents = Array.from({ length: 128 }, (_, i) => draft({
+      id: `copy-${i}`, name: i === 0 ? "Planner" : `Planner ${i + 1}`, disabled: i === 0,
+    }));
+    expect(dedupeAgentName("Planner", agents)).toBe("Planner 129");
+    const added = draft({ id: "", name: "New role" });
+    expect(validateAgentDraft(added, agents, labels)).toBe(labels.agentLimitReached);
+    expect(validateAgentDraft(added, agents.slice(1), labels)).toBe("");
   });
 });
 

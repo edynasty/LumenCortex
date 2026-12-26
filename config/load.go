@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,7 @@ type Effective struct {
 	// Trusted reports whether Workspace is listed in the global trustedWorkspaces.
 	Trusted  bool
 	Features Features
+	Skills   Skills
 	Roles    map[string][]AgentModel
 	// Sources contains the profiles permitted by workspace trust. ActiveSource has
 	// already been applied to Model, Failover, EffortDefault and Agents.
@@ -139,6 +141,9 @@ type Effective struct {
 	// Agents is the merged agent catalog: the built-ins (ask, agent, explore, worker) first, then
 	// the custom agents by id.
 	Agents []AgentInfo
+	// DisabledAgents is for settings editors only. Agent and delegation
+	// lookups must never grant authority from this list.
+	DisabledAgents []AgentInfo
 	// Catalog is the merged provider catalog, sorted by reference: the models a model reference may
 	// name. Preset conversion filters the oh-my-pi roles with it.
 	Catalog       []ModelInfo
@@ -183,8 +188,11 @@ func LoadSource(workspace, source string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: no global directory: %w", err)
 	}
-	c, err := readMerged(globalDir, workspace, source)
+	c, err := readDocuments(globalDir, workspace)
 	if err != nil {
+		return nil, err
+	}
+	if err = c.merge(source); err != nil {
 		return nil, err
 	}
 	c.eff.Warnings = append(c.eff.Warnings, LegacyWarnings(globalDir)...)
@@ -201,16 +209,15 @@ func LoadSource(workspace, source string) (*Config, error) {
 	return c, nil
 }
 
-// readMerged reads and merges the global and workspace documents but skips the legacy
-// filesystem scanning (legacy global paths, cognition.json probes) that full Load performs.
-func readMerged(globalDir, workspace, source string) (*Config, error) {
+// readDocuments resolves trust without enumerating any agent directories.
+func readDocuments(globalDir, workspace string) (*Config, error) {
 	c := &Config{}
 	c.eff.GlobalDir = globalDir
 	var err error
 	if c.global, err = ReadDocument(filepath.Join(globalDir, FileName)); err != nil {
 		return nil, err
 	}
-	return c.mergeWorkspace(workspace, source)
+	return c.readWorkspace(workspace)
 }
 
 // ValidateGlobalForWorkspace checks a proposed global edit (including a trust
@@ -226,11 +233,13 @@ func ValidateGlobalForWorkspace(global File, workspace string) error {
 	}
 	c := &Config{global: Document{Path: filepath.Join(dir, FileName), File: global}}
 	c.eff.GlobalDir = dir
-	_, err = c.mergeWorkspace(workspace, "")
-	return err
+	if _, err = c.readWorkspace(workspace); err != nil {
+		return err
+	}
+	return c.merge("")
 }
 
-func (c *Config) mergeWorkspace(workspace, source string) (*Config, error) {
+func (c *Config) readWorkspace(workspace string) (*Config, error) {
 	var err error
 	if workspace != "" {
 		if c.eff.Workspace, err = canonical(workspace); err != nil {
@@ -250,9 +259,6 @@ func (c *Config) mergeWorkspace(workspace, source string) (*Config, error) {
 		c.eff.Trusted = isTrusted(c.eff.Workspace, c.global.File.TrustedWorkspaces)
 	}
 	c.eff.GlobalPath, c.eff.WorkspacePath = c.global.Path, c.workspace.Path
-	if err := c.merge(source); err != nil {
-		return nil, err
-	}
 	return c, nil
 }
 
@@ -264,10 +270,11 @@ func ReadCheckSettings(workspace string) (map[string]Check, []Warning, bool, err
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("config: no global directory: %w", err)
 	}
-	c, err := readMerged(globalDir, workspace, "")
+	c, err := readDocuments(globalDir, workspace)
 	if err != nil {
 		return nil, nil, false, err
 	}
+	c.mergeChecks()
 	return c.eff.Checks, c.eff.Warnings, c.eff.Trusted, nil
 }
 
@@ -342,9 +349,12 @@ func (c *Config) Effective() Effective {
 		}
 	}
 	e.Features = e.Features.clone()
+	e.Skills = e.Skills.clone()
+	e.Execution.PathPrepend, e.Execution.Env = slices.Clone(e.Execution.PathPrepend), maps.Clone(e.Execution.Env)
 	e.Sources = cloneSources(e.Sources)
 	e.DAP = e.DAP.clone()
 	e.Agents = cloneAgentInfos(e.Agents)
+	e.DisabledAgents = cloneAgentInfos(e.DisabledAgents)
 	e.Catalog = cloneModelInfos(e.Catalog)
 	if e.Auto != nil {
 		auto := *e.Auto

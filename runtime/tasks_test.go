@@ -200,7 +200,7 @@ func gitHead(t *testing.T, root string) string {
 
 func openTaskEngine(t *testing.T, root string) (*Engine, *RunSupervisor) {
 	t.Helper()
-	engine, err := Open(Options{Workspace: root, Budget: Budget{MaxAgents: 8}})
+	engine, err := Open(Options{Workspace: root, Budget: Budget{MaxAgents: config.DefaultMaxAgents}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +610,7 @@ func (p *limitFake) result(id string) string {
 }
 
 // Approved decision 5: read-only subagents and execution children share the per-parent limit
-// (concurrency.maxChildrenPerParent, default 3). A start beyond it is refused without leaving a child,
+// (concurrency.maxChildrenPerParent). A start beyond it is refused without leaving a child,
 // worktree or started record behind, and a slot freed by a subtree Stop admits the waiting proposal.
 func TestExecutionChildrenAndSubagentsShareTheParentLimit(t *testing.T) {
 	const limit = config.DefaultMaxChildrenPerParent

@@ -751,6 +751,12 @@ func rejectWorkspaceGlobalOnlyKeys(f config.File) error {
 	if f.LSP != nil {
 		bad = append(bad, "lsp")
 	}
+	if f.DAP != nil {
+		bad = append(bad, "dap")
+	}
+	if f.Skills != nil && len(f.Skills.Roots) != 0 {
+		bad = append(bad, "skills.roots")
+	}
 	if len(bad) > 0 {
 		return hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("workspace configuration cannot set global-only keys: %s", strings.Join(bad, ", ")))
 	}

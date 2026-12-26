@@ -634,13 +634,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			cutIndex = len(calls) - 1
 		}
 		// Match Hold's half-window target for reducible views. On small windows
-		// let one call use idle space for a normal 32 KiB ASCII preview and its
+		// let one call use idle space for a normal 50 KiB ASCII preview and its
 		// receipt, but never borrow against the history we just sent.
 		available := min(answered.Window.Available, r.followupRoom(answered))
 		remaining := available - window.Estimate(assistant) - response.Echo.Tokens()
 		limit := available / 2
 		if len(calls) == 1 && answered.ContextBudget != nil {
-			limit = max(limit, min(12<<10, remaining-answered.ContextBudget.History))
+			limit = max(limit, min(18<<10, remaining-answered.ContextBudget.History))
 		}
 		remaining = min(remaining, limit)
 		imageSlots := 0

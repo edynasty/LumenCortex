@@ -1,6 +1,7 @@
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentCatalog } from "./useAgentCatalog";
+import { AGENT_LIMITS } from "../agent-catalog";
 import { useAgentSelection } from "./useAgentSelection";
 import type { AgentCatalog, AgentEntry } from "../../types";
 
@@ -19,7 +20,7 @@ function entry(overrides: Partial<AgentEntry> & { id: string }): AgentEntry {
 
 const catalog = (agents: AgentEntry[]): AgentCatalog => ({
   agents,
-  limits: { maxCustom: 16, name: 40, description: 280, instructions: 16 << 10, models: 8, idPattern: "^[a-z][a-z0-9-]{0,39}$" },
+  limits: AGENT_LIMITS,
   globalPath: "/home/lumencortex.json",
   globalDigest: "sha256:g",
 });
@@ -47,14 +48,28 @@ describe("useAgentCatalog", () => {
     mocks.deleteAgent.mockReset();
   });
 
-  it("starts on the four built-ins and replaces them with Core's catalog", async () => {
+  it("starts on the built-ins and replaces them with Core's catalog", async () => {
     mocks.agents.mockResolvedValue(catalog(agents));
     const { result } = renderHook(() => useCatalogWithSelection({ sessionId: "", workspace: "" }));
-    expect(result.current.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "explore", "worker"]);
+    expect(result.current.agents.filter((agent) => !agent.disabled).map((agent) => agent.id))
+      .toEqual(["ask", "agent", "explore", "worker", "reviewer", "sonic"]);
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "explore", "reviewer"]);
     // The composer only offers agents that may run a conversation.
     expect(result.current.composerAgent.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "reviewer"]);
+  });
+
+  it("does not offer disabled pins, even when Agent itself is disabled, and picks up a restored agent", async () => {
+    const disabled = agents.map((agent) => agent.id === "ask" ? agent : { ...agent, disabled: true });
+    mocks.agents.mockResolvedValue(catalog(disabled));
+    const { result } = renderHook(() => useCatalogWithSelection({ sessionId: "s1", pinnedAgent: "reviewer", workspace: "" }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.agentId).toBe("ask");
+    expect(result.current.composerAgent.agents.map((agent) => agent.id)).toEqual(["ask"]);
+    mocks.saveAgent.mockResolvedValue(catalog(agents));
+    await act(async () => { await result.current.save({ ...disabled[3], enabled: true }); });
+    act(() => result.current.select("reviewer"));
+    expect(result.current.agentId).toBe("reviewer");
   });
 
   it("falls back to Agent when the stored id is gone or delegation-only", async () => {
@@ -114,7 +129,8 @@ describe("useAgentCatalog", () => {
     mocks.agents.mockRejectedValue(new Error("Wails bridge is not available"));
     const { result } = renderHook(() => useCatalogWithSelection({ sessionId: "", workspace: "" }));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.agents).toHaveLength(4);
+    expect(result.current.agents.filter((agent) => agent.disabled).map((agent) => agent.id))
+      .toEqual(["security-reviewer", "thread-historian"]);
     expect(result.current.agentId).toBe("agent");
   });
 
@@ -168,13 +184,14 @@ describe("useAgentCatalog", () => {
       ({ workspace }) => useCatalogWithSelection({ sessionId: "", workspace }),
       { initialProps: { workspace: "/w1" } },
     );
-    await waitFor(() => expect(result.current.agents.map((agent) => agent.id)).toContain("reviewer"));
+    await waitFor(() => expect(result.current.composerAgent.agents.map((agent) => agent.id)).toContain("reviewer"));
 
     let resolveSecond: (value: AgentCatalog) => void = () => {};
     mocks.agents.mockReturnValueOnce(new Promise<AgentCatalog>((resolve) => { resolveSecond = resolve; }));
     rerender({ workspace: "/w2" });
     // The previous project's agents are neither shown nor sent while the new read is pending.
-    expect(result.current.agents.map((agent) => agent.id)).toEqual(["ask", "agent", "explore", "worker"]);
+    expect(result.current.agents.filter((agent) => !agent.disabled).map((agent) => agent.id))
+      .toEqual(["ask", "agent", "explore", "worker", "reviewer", "sonic"]);
     expect(result.current.agentId).toBe("agent");
 
     await act(async () => {

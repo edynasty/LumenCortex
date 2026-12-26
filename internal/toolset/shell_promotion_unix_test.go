@@ -115,7 +115,7 @@ func TestShellYieldPromotesOnceWithinOriginalLifetime(t *testing.T) {
 	}
 	stdout := out["stdout"].(map[string]any)
 	head, tail := stdout["head"].(string), stdout["tail"].(string)
-	if !strings.HasPrefix(head, "begin") || !strings.HasSuffix(tail, "end") || len(head)+len(tail) != 32<<10 || stdout["truncated"] != true || stdout["total"] != float64(70008) || stdout["omitted"] != float64(70008-32<<10) {
+	if !strings.HasPrefix(head, "begin") || !strings.HasSuffix(tail, "end") || len(head)+len(tail) != inlineBytes || stdout["truncated"] != true || stdout["total"] != float64(70008) || stdout["omitted"] != float64(70008-inlineBytes) {
 		t.Fatalf("unexpected output: head=%d tail=%d total=%v omitted=%v", len(head), len(tail), stdout["total"], stdout["omitted"])
 	}
 	launches, err := os.ReadFile(filepath.Join(ws, "launches"))

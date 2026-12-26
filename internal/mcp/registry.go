@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/runlock"
 	"github.com/edynasty/LumenCortex/internal/safefs"
@@ -193,6 +193,7 @@ type Registry struct {
 
 	trustMu      sync.RWMutex
 	trust        func() bool
+	execution    func() config.Execution
 	trustObsNext atomic.Uint64
 
 	// onStop is told when the registry stops a server on its own (idle timeout or a crash), so the
@@ -479,6 +480,24 @@ func (r *Registry) publishStopped(s *server, reason string) {
 		cfg, _ := s.config()
 		hook(cfg.ID, s.workspace, reason)
 	}
+}
+
+// SetExecution supplies global process settings at stdio discovery and start.
+// A client-owned registry never inherits them.
+func (r *Registry) SetExecution(load func() config.Execution) {
+	r.trustMu.Lock()
+	r.execution = load
+	r.trustMu.Unlock()
+}
+
+func (r *Registry) executionSettings() config.Execution {
+	r.trustMu.RLock()
+	load := r.execution
+	r.trustMu.RUnlock()
+	if load == nil {
+		return config.Execution{}
+	}
+	return load()
 }
 
 // SetProjectTrust installs the check that reports whether the workspace whose project file this
@@ -1459,6 +1478,7 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 	}
 	r.mu.Unlock()
 
+	execution := sync.OnceValue(r.executionSettings)
 	out := make([]ServerState, 0, len(snapshots))
 	for _, entry := range snapshots {
 		cfg := entry.cfg
@@ -1473,11 +1493,7 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 			Tools:          entry.tools,
 			LastError:      entry.lastErr,
 		}
-		if entry.srv != nil {
-			state.Requirements = entry.srv.configRequirements()
-		} else {
-			state.Requirements = requirementsFor(cfg, cfg.Scope, cfg.BlockedByTrust)
-		}
+		state.Requirements = requirementsFor(cfg, entry.srv == nil, execution)
 		// An entry whose session binding breaks the include rule loaded from disk but cannot start; its
 		// state says why before anything tries.
 		if err := cfg.bindingError(); err != nil && state.LastError == "" {
@@ -1489,17 +1505,25 @@ func (r *Registry) States(workspace string) ([]ServerState, error) {
 	return out, nil
 }
 
-// requirementsFor computes the static requirements of a configuration that has no lifecycle entry.
-func requirementsFor(cfg Config, scope string, blocked bool) ConfigRequirements {
-	requirements := ConfigRequirements{NeedsTrust: scope == ScopeProject}
+// requirementsFor uses the same configuration snapshot and executable lookup
+// for servers with and without a lifecycle entry.
+func requirementsFor(cfg Config, static bool, execution func() config.Execution) ConfigRequirements {
+	requirements := ConfigRequirements{NeedsTrust: cfg.Scope == ScopeProject}
 	requirements.MissingEnv = cfg.MissingEnv()
 	switch cfg.transport() {
 	case TransportStdio:
-		if _, err := exec.LookPath(cfg.Command); err != nil {
+		var settings config.Execution
+		if !cfg.clientOwned {
+			settings = execution()
+		}
+		if _, err := settings.LookPath(cfg.Command); err != nil {
 			requirements.MissingBinary = cfg.Command
 		}
 	case TransportHTTP:
 		// A Unix socket endpoint is a local service: its absence is reported without connecting.
+		if !static {
+			break
+		}
 		if raw, err := expandEnv(cfg.URL); err == nil && strings.HasPrefix(raw, "unix://") {
 			socket := strings.TrimPrefix(raw, "unix://")
 			if _, statErr := os.Stat(socket); statErr != nil {

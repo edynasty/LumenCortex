@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { coreErrorKey } from "../../lib/core-errors";
 import {
-  AGENT_LIMITS, agentName, copyAgentName, emptyAgent, sameAgentDraft, validateAgentDraft,
+  agentName, copyAgentName, emptyAgent, sameAgentDraft, validateAgentDraft,
 } from "../../app/agent-catalog";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import { useAgentPresets } from "../../app/hooks/useAgentPresets";
@@ -36,12 +36,10 @@ const NEW = "";
 const CHANGED = "\u0000";
 
 /**
- * Agents page: Core's merged catalog (the four built-ins first) and the editor for the selected
- * agent. Built-ins keep their name, description, use and ceilings; their instructions, effort and
- * models are editable. A workspace definition is shown read-only, because this page writes the
+ * Agents page: Core's merged catalog, including disabled definitions. YAML edits are global
+ * overrides, never inline definitions. Workspace definitions are read-only because this page writes the
  * global file. The editor is a draft over the catalog entry (docs/desktop-2.0/module-1-shell/DESIGN.md
  * §7.3): it outlives the page, and a selection change with unsaved edits asks first in the save bar.
- * The result of the one-time agents.json import is reported here rather than dropped.
  */
 export function AgentsPage({ labels, agents, models, recentModelRefs, effortOptions, onOpenProviders, prompt }: Props) {
   const workspace = prompt.workspace;
@@ -57,11 +55,13 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
 
   const target = creating ? NEW : selectedId ?? NEW;
   const baseline = (!creating && agents.agents.find((agent) => agent.id === selectedId)) || emptyAgent();
-  const draft = useDraft({ project: workspace, editor: "agent", target, baseline, equals: sameAgentDraft });
+  const draft = useDraft({ project: workspace, editor: "agent", target, baseline, equals: sameAgentDraft, ready: !agents.loading && !agents.loadError });
   const guard = useSwitchGuard(draft);
   const value = draft.value;
   const dirty = draft.dirty && draft.target === target;
-  const custom = agents.agents.filter((agent) => !agent.builtin).length;
+  const full = agents.agents.filter((agent) => !agent.builtin).length >= agents.limits.maxCustom;
+  const overrides = overridesOnly || value.markdown;
+  const problem = dirty ? validateAgentDraft(value, agents.agents, labels, agents.limits) : "";
 
   // A preset becomes an unsaved new agent: the user still reviews and saves it.
   const presets = useAgentPresets({
@@ -101,7 +101,6 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   }
 
   async function save() {
-    const problem = validateAgentDraft(value, agents.agents, labels);
     if (problem) {
       setError(problem);
       return false;
@@ -111,9 +110,10 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     try {
       const next = await agents.save({
         ...value,
+        enabled: value.enabled === !baseline.disabled ? baseline.enabled : value.enabled,
         name: value.name.trim(),
         description: value.description?.trim(),
-        instructions: value.instructions,
+        instructions: overrides ? "" : value.instructions,
         effort: value.effort || undefined,
         models: value.models?.length ? value.models : null,
       });
@@ -151,9 +151,9 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     if (!value.id) return;
     setSaving(true);
     try {
-      // A built-in's override is removed by saving it empty; Core then has nothing to override.
+      // Removing the override restores the definition, which can itself be disabled.
       await agents.save({
-        ...value, instructions: "", effort: undefined, models: null, role: undefined, serviceTier: undefined,
+        ...value, enabled: undefined, instructions: "", effort: undefined, models: null, role: undefined, serviceTier: undefined,
       });
       draft.discard();
       setError("");
@@ -171,7 +171,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
     try {
       const name = copyAgentName(value, agents.agents, labels);
       const next = await agents.save({
-        ...value, id: "", name, builtin: false, source: "global",
+        ...value, id: "", name, builtin: false, source: "global", disabled: false, enabled: undefined,
         instructions: value.instructions, models: value.models,
       });
       const copy = next.agents.find((agent) => !agent.builtin && agent.name === name);
@@ -187,7 +187,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
   return (
     <div className="agents-page">
       <header className="agents-head">
-        <p>{overridesOnly ? labels.agentOverrideHint : labels.agentsLede}</p>
+        <p>{overrides ? labels.agentOverrideHint : labels.agentsLede}</p>
         {agents.globalPath && <p className="agents-prompt-path mono" title={agents.globalPath}>{agents.globalPath}</p>}
         {agents.loadError && (
           <p className="agents-warning" role="alert">
@@ -223,9 +223,11 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
                   <Icon name={agent.policy === "read-only" ? "discussion" : "agents"} size={14} />
                   <span>{agentName(agent, labels)}</span>
                 </span>
-                {agent.builtin
-                  ? <span className="agents-badge">{labels.agentsBuiltin}</span>
-                  : agent.source === "workspace" && <span className="agents-badge">{labels.agentsSourceWorkspace}</span>}
+                {agent.disabled
+                  ? <span className="agents-badge">{labels.disabled}</span>
+                  : agent.builtin
+                    ? <span className="agents-badge">{labels.agentsBuiltin}</span>
+                    : agent.source === "workspace" && <span className="agents-badge">{labels.agentsSourceWorkspace}</span>}
               </button>
             </li>
           ))}
@@ -233,8 +235,8 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
             <button
               type="button"
               className={`agents-row is-add ${creating ? "is-selected" : ""}`}
-              disabled={custom >= AGENT_LIMITS.maxCustom}
-              title={custom >= AGENT_LIMITS.maxCustom ? labels.agentLimitReached : labels.agentsNew}
+              disabled={full}
+              title={full ? labels.agentLimitReached : labels.agentsNew}
               onClick={() => requestOpen(null)}
             >
               <Icon name="plus" size={14} />
@@ -245,8 +247,8 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
             <button
               type="button"
               className={`agents-row is-add ${presets.open ? "is-selected" : ""}`}
-              disabled={custom >= AGENT_LIMITS.maxCustom}
-              title={custom >= AGENT_LIMITS.maxCustom ? labels.agentLimitReached : labels.agentsPresetsOpen}
+              disabled={full}
+              title={full ? labels.agentLimitReached : labels.agentsPresetsOpen}
               aria-expanded={presets.open}
               onClick={() => void presets.toggle()}
             >
@@ -258,7 +260,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
 
         <AgentEditor
           labels={labels}
-          overridesOnly={overridesOnly}
+          overridesOnly={overrides}
           roles={agents.roles}
           draft={value}
           prompt={prompt}
@@ -282,7 +284,7 @@ export function AgentsPage({ labels, agents, models, recentModelRefs, effortOpti
               labels={draftBarLabels(labels)}
               dirty={dirty}
               saving={saving}
-              invalid={dirty ? validateAgentDraft(value, agents.agents, labels) || undefined : undefined}
+              invalid={problem || undefined}
               effect={labels.effectNextRun}
               onSave={save}
               onDiscard={() => {

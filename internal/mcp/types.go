@@ -17,8 +17,8 @@ const (
 	ProtocolLegacy = "2025-11-25"
 	ProtocolModern = "2026-07-28"
 
-	MaxMessageBytes    = 4 << 20
-	MaxToolResultBytes = 1 << 20
+	MaxMessageBytes    = 32 << 20
+	MaxToolResultBytes = 16 << 20
 	MaxPendingRequests = 128
 	MaxTools           = 512
 	MaxToolPages       = 16
@@ -41,7 +41,7 @@ const (
 const (
 	DefaultCallTimeout        = 120 * time.Second
 	DefaultIdleTimeout        = 10 * time.Minute
-	DefaultMaxConcurrentCalls = 4
+	DefaultMaxConcurrentCalls = 8
 	DefaultCatalogTimeout     = 8 * time.Second
 
 	MaxCallTimeout        = time.Hour

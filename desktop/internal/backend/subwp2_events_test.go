@@ -67,9 +67,10 @@ func TestHostHealthReadsAppliedBudgetAndNeverSerializesAPath(t *testing.T) {
 }
 
 func TestHostSkillsReadOMPGlobalSource(t *testing.T) {
-	useConfigDir(t)
+	path := useConfigDir(t)
 	agent := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	writeFile(t, path, fmt.Sprintf(`{"skills":{"roots":[%q]}}`, filepath.Join(agent, "skills")))
 	const body = "# OMP skill\n"
 	writeFile(t, filepath.Join(agent, "skills", "omp-demo", "SKILL.md"), body)
 	r, _ := openHostRuntime(t)
@@ -99,7 +100,7 @@ func TestHostSkillsReadPagesAndBindContentToTheListedSource(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(root, ".agents", "skills", "preferred", "SKILL.md"), "# Shadowed source\n")
 	// Exceed the Host's maximum page of 200 without hitting any per-root limit.
-	for _, source := range []string{".agents", ".claude"} {
+	for _, source := range []string{".agents", ".lumencortex"} {
 		for i := range 100 {
 			writeFile(t, filepath.Join(root, source, "skills", fmt.Sprintf("%s-%03d", source[1:], i), "SKILL.md"), body)
 		}

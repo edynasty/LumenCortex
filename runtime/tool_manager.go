@@ -10,7 +10,6 @@ import (
 	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/session"
-	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -92,10 +91,6 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	if child || p.maintenance {
 		p.registry, p.clientMCP, p.subagents = nil, nil, nil
 	}
-	runner := e.shell
-	if p.workspace != e.workspace {
-		runner = shell.New(p.workspace)
-	}
 	history, err := e.store.HasRecallSource(ctx, p.sessionID)
 	if err != nil {
 		return nil, err
@@ -103,10 +98,12 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	threads := threadReader{engine: e, sessionID: p.sessionID, workspace: p.workspace}
 	shellTimeout, shellMax := shellSettings(p.cfg)
 	eff := p.cfg.Effective()
+	runner := *e.shell
+	runner.Workspace, runner.Execution = p.workspace, eff.Execution
 	opts := toolset.Options{
 		Workspace: p.workspace, Policy: p.policy, SessionID: p.sessionID,
 		ApproveExec: p.approveExec,
-		Shell:       runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
+		Shell:       &runner, ShellTimeout: shellTimeout, ShellMaxTimeout: shellMax,
 		JobOutputBytes:  eff.Execution.JobOutputBytes,
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
@@ -119,7 +116,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		Logger: e.log.With("session_id", p.sessionID, "run_id", p.runID),
 	}
 	if config.Enabled(eff.Features.LSP, true) {
-		opts.LSP = e.lspForRun(p.workspace, p.trusted, eff.LSP)
+		opts.LSP = e.lspForRun(p.workspace, p.trusted, eff.LSP, eff.Execution)
 	}
 	if config.Enabled(eff.Features.Notebooks, true) {
 		opts.Notebook = newNotebookAccess(e, p.sessionID, p.runID)

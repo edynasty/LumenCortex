@@ -1,3 +1,4 @@
+import { AGENT_LIMITS, builtinAgents } from "../app/agent-catalog";
 import type { AppAPI } from "../lib/bridge";
 import type { HubAgent, HubView } from "../lib/hub-types";
 import type {
@@ -164,7 +165,7 @@ export function visualOMPPreview(session: ImportSessionSummary): ImportPreview {
 }
 
 
-// The Agents page's catalog in the visual harness: Core's four built-ins plus one custom agent.
+// This legacy catalog has a custom copy under the specialist ID "reviewer".
 // Mutable, so create/edit/delete flows behave like the Desktop backend without a file.
 const visualAgents: AgentEntry[] = [
   {
@@ -187,6 +188,7 @@ const visualAgents: AgentEntry[] = [
     use: "delegation", policy: "workspace", delegation: "none", instructions: "", models: null,
     builtin: true, source: "builtin", digest: "sha256:worker", forConversation: false, editable: true,
   },
+  ...builtinAgents().filter((agent) => ["sonic", "security-reviewer", "thread-historian"].includes(agent.id)),
   {
     id: "reviewer", name: "Code reviewer", description: "Reads diffs and names risks.",
     use: "conversation", policy: "read-only", delegation: "none",
@@ -197,7 +199,7 @@ const visualAgents: AgentEntry[] = [
 ];
 const visualAgentCatalog = (): AgentCatalog => ({
   agents: structuredClone(visualAgents),
-  limits: { maxCustom: 16, name: 40, description: 280, instructions: 16 << 10, models: 8, idPattern: "^[a-z][a-z0-9-]{0,39}$" },
+  limits: AGENT_LIMITS,
   globalPath: "/home/.config/lumencortex/lumencortex.json",
   globalDigest: "sha256:visual",
 });
@@ -278,9 +280,9 @@ export const visualConfigState: ConfigState = {
   globalPath: "/home/.config/lumencortex/lumencortex.json",
   globalDigest: "sha256:visual",
   concurrency: {
-    current: { maxAgents: 4, maxChildrenPerParent: 3 },
-    default: { maxAgents: 4, maxChildrenPerParent: 3 },
-    max: { maxAgents: 16, maxChildrenPerParent: 8 },
+    current: { maxAgents: 16, maxChildrenPerParent: 8 },
+    default: { maxAgents: 16, maxChildrenPerParent: 8 },
+    max: { maxAgents: 64, maxChildrenPerParent: 32 },
   },
 };
 
@@ -502,7 +504,7 @@ export function visualHubView(rootId: string, root: Session): HubView {
 
 export const health: Health = {
   database: { kind: "workspace_store" },
-  budget: { softBytes: 67108864, hardBytes: 134217728, maxAgents: 4 },
+  budget: { softBytes: 67108864, hardBytes: 134217728, maxAgents: 16 },
   usedBytes: 24117248,
   activeAgents: 1,
   pressure: false,
@@ -1107,6 +1109,7 @@ export function visualAppStub() {
         ...agent,
         id: agent.id || agent.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
         builtin: agent.builtin,
+        disabled: agent.enabled === undefined ? builtinAgents().find((item) => item.id === agent.id)?.disabled : !agent.enabled,
         source: agent.source,
         digest: `sha256:${agent.name}`,
       };

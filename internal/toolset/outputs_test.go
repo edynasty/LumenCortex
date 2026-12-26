@@ -25,7 +25,7 @@ import (
 // offered is the context of a call in a step that offers read_output.
 var offered = WithOutputReader(context.Background())
 
-const inlineBytes = 32 << 10 // what a bash result holds of one stream: 8 KiB of head, 24 KiB of tail
+const inlineBytes = 50 << 10 // bytes of one stream shown before a step's token limit applies
 
 // testOutputs is one session's kept output without the runtime's transcript check.
 type testOutputs struct {
@@ -52,7 +52,7 @@ func outputSet(t *testing.T, limits outputs.Limits, policy string) (*Set, string
 	}
 }
 
-func put32K(t *testing.T, ws, name string, n int) []byte {
+func putStreamFixture(t *testing.T, ws, name string, n int) []byte {
 	t.Helper()
 	out := bytes.Repeat([]byte("0123456789abcde\n"), n/16+1)[:n]
 	for i := 0; i < n; i += 97 {
@@ -95,6 +95,35 @@ func readSpan(t *testing.T, s *Set, handle string, from, to int64) []byte {
 		at += int64(len(data))
 	}
 	return got[:to-from]
+}
+
+func TestMCPInlineBoundaryAndPaging(t *testing.T) {
+	s, _, files := outputSet(t, outputs.DefaultLimits, PolicyFull)
+	const wrapper = `{"content":[{"type":"text","text":""}]}`
+	result := mcp.CallToolResult{Content: []mcp.ToolContent{{Type: "text", Text: strings.Repeat("a", inlineBytes-len(wrapper))}}}
+	full := s.mcpResult(offered, mcp.AgentTool{}, result)
+	if !full.OK || len(full.Content) != inlineBytes || len(files()) != 0 || strings.Contains(full.Content, `"truncated"`) {
+		t.Fatalf("exactly fitting MCP result: bytes=%d, files=%d", len(full.Content), len(files()))
+	}
+	result.Content[0].Text += "b"
+	for _, failed := range []bool{false, true} {
+		result.IsError = failed
+		raw, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s.mcpResult(offered, mcp.AgentTool{}, result)
+		view := decode(t, got)
+		handle, _ := view["outputId"].(string)
+		read, _ := view[ToolReadOutput].(map[string]any)
+		if got.OK == failed || (view["isError"] == true) != failed || view["truncated"] != true || len(got.Content) > inlineBytes ||
+			!outputs.ValidHandle(handle) || read["handle"] != handle || read["offset"] != float64(0) || view["kept"] != float64(len(raw)) {
+			t.Fatalf("bad paging receipt: ok=%v, bytes=%d, kept=%v", got.OK, len(got.Content), view["kept"])
+		}
+		if got := readSpan(t, s, handle, 0, int64(len(raw))); !bytes.Equal(got, raw) {
+			t.Fatal("the paged result did not preserve every byte")
+		}
+	}
 }
 
 func TestMCPKeptTextAtOffsetZeroAndReadableQuota(t *testing.T) {
@@ -195,7 +224,7 @@ func TestBashKeepsExactlyWhatItsResultCuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain.shell.Interpreter = s.shell.Interpreter
-	fits := put32K(t, ws, "fits", inlineBytes)
+	fits := putStreamFixture(t, ws, "fits", inlineBytes)
 	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat fits"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -211,13 +240,13 @@ func TestBashKeepsExactlyWhatItsResultCuts(t *testing.T) {
 		t.Fatalf("a result that holds its output changed, files %q", files())
 	}
 	// A step that does not offer read_output names no handle it could not use.
-	put32K(t, ws, "big", inlineBytes+1)
+	putStreamFixture(t, ws, "big", inlineBytes+1)
 	if res, err := s.Execute(context.Background(), "bash", map[string]any{"command": "cat big"}, nil); err != nil || strings.Contains(res.Content, "out_") || len(files()) != 0 {
 		t.Fatalf("without the reader: files %q %v", files(), err)
 	}
 	for _, n := range []int{inlineBytes + 1, 300_000} {
-		out := put32K(t, ws, "big", n)
-		errOut := put32K(t, ws, "err", n+7)
+		out := putStreamFixture(t, ws, "big", n)
+		errOut := putStreamFixture(t, ws, "err", n+7)
 		res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big; cat err >&2; exit 3"}, nil)
 		if err != nil || res.OK {
 			t.Fatalf("%+v %v", res, err)
@@ -246,7 +275,7 @@ func TestBashKeepsExactlyWhatItsResultCuts(t *testing.T) {
 func TestBashMiddleOwnsCharactersCutAtBothEnds(t *testing.T) {
 	s, ws, _ := outputSet(t, outputs.DefaultLimits, PolicyFull)
 	// One byte of each three-byte character would be shown inline on the two ends.
-	out := strings.Repeat("a", 8<<10-1) + "界中" + strings.Repeat("b", 24<<10-1)
+	out := strings.Repeat("a", shell.DefaultHeadBytes-1) + "界中" + strings.Repeat("b", shell.DefaultTailBytes-1)
 	if err := os.WriteFile(filepath.Join(ws, "big"), []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -256,8 +285,8 @@ func TestBashMiddleOwnsCharactersCutAtBothEnds(t *testing.T) {
 	}
 	view := decode(t, res)["stdout"].(map[string]any)
 	h, from, to := span(t, view, "middle")
-	if from != 8<<10-1 || to-from != int64(len("界中")) {
-		t.Fatalf("middle %d..%d splits characters, want 8191..8197", from, to)
+	if from != shell.DefaultHeadBytes-1 || to-from != int64(len("界中")) {
+		t.Fatalf("middle %d..%d does not cover exactly the two split characters", from, to)
 	}
 	if view["head"].(string)+string(readSpan(t, s, h, from, to))+view["tail"].(string) != out {
 		t.Fatal("head, middle and tail did not reproduce valid UTF-8")
@@ -268,7 +297,7 @@ func TestBashMiddleOwnsCharactersCutAtBothEnds(t *testing.T) {
 func TestBashReportsWhatWasNotKept(t *testing.T) {
 	limits := outputs.Limits{StreamBytes: 40_000, SessionBytes: 1 << 20, SessionFiles: 64, Files: 512}
 	s, ws, _ := outputSet(t, limits, PolicyFull)
-	out := put32K(t, ws, "big", 100_000)
+	out := putStreamFixture(t, ws, "big", 100_000)
 	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)
@@ -276,7 +305,7 @@ func TestBashReportsWhatWasNotKept(t *testing.T) {
 	view := decode(t, res)["stdout"].(map[string]any)
 	handle, from, to := span(t, view, "middle")
 	_, lostFrom, lostTo := span(t, view, "lost")
-	if from != 8<<10 || to != 40_000 || lostFrom != 40_000 || lostTo != 100_000-24<<10 {
+	if from != shell.DefaultHeadBytes || to != 40_000 || lostFrom != 40_000 || lostTo != 100_000-shell.DefaultTailBytes {
 		t.Fatalf("middle %d..%d lost %d..%d", from, to, lostFrom, lostTo)
 	}
 	if !bytes.Equal(readSpan(t, s, handle, from, to), out[from:to]) {
@@ -292,14 +321,14 @@ func TestBashReportsWhatWasNotKept(t *testing.T) {
 
 	// A directory that cannot be written keeps nothing: same exit code, no handle, the whole gap lost.
 	blocked := filepath.Join(ws, "fits")
-	put32K(t, ws, "fits", 1)
+	putStreamFixture(t, ws, "fits", 1)
 	s.outputs = testOutputs{outputs.New(filepath.Join(blocked, "outputs"), limits), "session_a"}
 	res, err = s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
 	if err != nil || !res.OK {
 		t.Fatalf("a full disk changed the command: %+v %v", res, err)
 	}
 	view = decode(t, res)["stdout"].(map[string]any)
-	if _, lostFrom, lostTo := span(t, view, "lost"); view["middle"] != nil || lostFrom != 8<<10 || lostTo != 100_000-24<<10 {
+	if _, lostFrom, lostTo := span(t, view, "lost"); view["middle"] != nil || lostFrom != shell.DefaultHeadBytes || lostTo != 100_000-shell.DefaultTailBytes {
 		t.Fatalf("middle %v lost %v", view["middle"], view["lost"])
 	}
 }
@@ -307,7 +336,7 @@ func TestBashReportsWhatWasNotKept(t *testing.T) {
 // A command stopped by its timeout or by cancellation still names the bytes it wrote before.
 func TestStoppedCommandsKeepTheirOutput(t *testing.T) {
 	s, ws, files := outputSet(t, outputs.DefaultLimits, PolicyFull)
-	out := put32K(t, ws, "big", 200_000)
+	out := putStreamFixture(t, ws, "big", 200_000)
 	check := func(res protocol.ToolResult, err error) {
 		t.Helper()
 		if err != nil || res.OK || !res.Interrupted {
@@ -347,7 +376,7 @@ func TestKeptOutputEndsAtTheHandoff(t *testing.T) {
 	s.registerOutputTool()
 	s.shell.Interpreter.Args = []string{"-c"}
 	s.foregroundWait = 500 * time.Millisecond
-	out := put32K(t, ws, "big", 100_000)
+	out := putStreamFixture(t, ws, "big", 100_000)
 	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big; while [ ! -f go ]; do sleep .01; done; cat big"}, nil)
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)
@@ -393,7 +422,7 @@ func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
 		if spec, ok := findSpec(set.Specs(nil), ToolReadOutput); !ok || spec.Permission != "exec" {
 			t.Fatalf("missing exec-tier output reader: %+v", spec)
 		}
-		put32K(t, ws, "big", 40_000)
+		putStreamFixture(t, ws, "big", inlineBytes+1)
 		res, err := set.Execute(offered, protocol.ToolBash, map[string]any{"command": "cat big"}, nil)
 		if err != nil || !res.OK {
 			t.Fatalf("capture: %+v %v", res, err)
@@ -420,7 +449,7 @@ func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
 		}
 	}
 	s, ws, _ := outputSet(t, outputs.DefaultLimits, PolicyFull)
-	put32K(t, ws, "big", 40_000)
+	putStreamFixture(t, ws, "big", inlineBytes+1)
 	res, err := s.Execute(offered, "bash", map[string]any{"command": "cat big"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -429,7 +458,7 @@ func TestReadOutputSharesBashsPolicyAndChecksItsArguments(t *testing.T) {
 	for _, bad := range []map[string]any{
 		{}, {"offset": nil}, {"offset": 0, "limit": nil}, {"offset": 0, "find": 1}, {"offset": 0, "find": nil},
 		{"offset": 0, "unexpected": true},
-		{"offset": float64(-1)}, {"offset": 1.5}, {"offset": "0"}, {"offset": float64(40_000)}, {"offset": 1e300},
+		{"offset": float64(-1)}, {"offset": 1.5}, {"offset": "0"}, {"offset": float64(inlineBytes + 1)}, {"offset": 1e300},
 		{"offset": float64(0), "limit": float64(0)}, {"offset": float64(0), "limit": float64(outputs.MaxPage + 1)},
 		{"offset": float64(0), "find": strings.Repeat("x", outputs.MaxFind+1)},
 	} {

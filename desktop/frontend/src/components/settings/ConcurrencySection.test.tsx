@@ -22,8 +22,8 @@ const config = (maxAgents: number, maxChildrenPerParent: number): ConfigState =>
   globalDigest: "sha256:g",
   concurrency: {
     current: { maxAgents, maxChildrenPerParent },
-    default: { maxAgents: 4, maxChildrenPerParent: 3 },
-    max: { maxAgents: 16, maxChildrenPerParent: 8 },
+    default: { maxAgents: 16, maxChildrenPerParent: 8 },
+    max: { maxAgents: 64, maxChildrenPerParent: 32 },
   },
 });
 
@@ -40,25 +40,28 @@ describe("ConcurrencySection", () => {
   it("saves edited limits with the digest it read, clamped to Core's bounds, then reloads", async () => {
     const user = userEvent.setup();
     const onConfigChanged = vi.fn();
-    mocks.saveConcurrency.mockResolvedValue(config(16, 2));
-    render(section(config(4, 3), onConfigChanged));
+    mocks.saveConcurrency.mockResolvedValue(config(64, 32));
+    render(section(config(16, 8), onConfigChanged));
 
     const save = screen.getByRole("button", { name: labels.save });
     expect(save).toBeDisabled();
     const agents = screen.getByRole("spinbutton", { name: labels.settingsMaxAgents });
     await user.clear(agents);
-    await user.type(agents, "40");
+    await user.type(agents, "65");
     // Out of range: the bar says why and Save stays off until the field is clamped.
     expect(save).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("16");
+    expect(screen.getByRole("status")).toHaveTextContent("64");
     await user.tab();
-    expect(agents).toHaveValue(16);
+    expect(agents).toHaveValue(64);
     const children = screen.getByRole("spinbutton", { name: labels.settingsMaxChildren });
     await user.clear(children);
-    await user.type(children, "2");
+    await user.type(children, "33");
+    expect(save).toBeDisabled();
+    await user.tab();
+    expect(children).toHaveValue(32);
 
     await user.click(save);
-    expect(mocks.saveConcurrency).toHaveBeenCalledWith("sha256:g", { maxAgents: 16, maxChildrenPerParent: 2 });
+    expect(mocks.saveConcurrency).toHaveBeenCalledWith("sha256:g", { maxAgents: 64, maxChildrenPerParent: 32 });
     expect(onConfigChanged).toHaveBeenCalledTimes(1);
   });
 
@@ -97,14 +100,14 @@ describe("ConcurrencySection", () => {
 
   it("offers the defaults only when the limits differ from them, and Discard drops the edit", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(section(config(4, 3)));
+    const { rerender } = render(section(config(16, 8)));
     expect(screen.getByRole("button", { name: labels.draftRestoreDefaults })).toBeDisabled();
     expect(screen.getByRole("button", { name: labels.draftDiscard })).toBeDisabled();
 
     rerender(section(config(8, 6)));
     await user.click(screen.getByRole("button", { name: labels.draftRestoreDefaults }));
-    expect(screen.getByRole("spinbutton", { name: labels.settingsMaxAgents })).toHaveValue(4);
-    expect(screen.getByRole("spinbutton", { name: labels.settingsMaxChildren })).toHaveValue(3);
+    expect(screen.getByRole("spinbutton", { name: labels.settingsMaxAgents })).toHaveValue(16);
+    expect(screen.getByRole("spinbutton", { name: labels.settingsMaxChildren })).toHaveValue(8);
     expect(screen.getByRole("button", { name: labels.save })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: labels.draftDiscard }));

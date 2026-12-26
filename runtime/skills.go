@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 )
@@ -178,18 +179,36 @@ func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCat
 	return makePage(entry)
 }
 
+// Management requests have no run snapshot. Resolve the current configuration on each
+// request so a Host listing, content lookup or state change never uses stale roots.
+func (e *Engine) currentSkillRegistry() (*skills.Registry, error) {
+	if e.skillRegistry == nil {
+		return nil, errors.New("skill registry is unavailable")
+	}
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	return e.skillRegistry.WithConfig(cfg.Effective().Skills), nil
+}
+
 func (e *Engine) Skills(scope string) ([]Skill, error) {
 	if e.skillRegistry == nil {
 		return []Skill{}, nil
 	}
-	return e.skillRegistry.List(scope)
+	r, err := e.currentSkillRegistry()
+	if err != nil {
+		return nil, err
+	}
+	return r.List(scope)
 }
 
 func (e *Engine) SkillContent(scope, id string) (string, error) {
-	if e.skillRegistry == nil {
-		return "", errors.New("skill registry is unavailable")
+	r, err := e.currentSkillRegistry()
+	if err != nil {
+		return "", err
 	}
-	return e.skillRegistry.Content(scope, id)
+	return r.Content(scope, id)
 }
 
 func (e *Engine) SaveSkill(scope, id, content string) error {
@@ -200,15 +219,17 @@ func (e *Engine) SaveSkill(scope, id, content string) error {
 }
 
 func (e *Engine) DeleteSkill(scope, id string) error {
-	if e.skillRegistry == nil {
-		return errors.New("skill registry is unavailable")
+	r, err := e.currentSkillRegistry()
+	if err != nil {
+		return err
 	}
-	return e.skillRegistry.Delete(scope, id)
+	return r.Delete(scope, id)
 }
 
 func (e *Engine) SetSkillEnabled(scope, id string, enabled bool) error {
-	if e.skillRegistry == nil {
-		return errors.New("skill registry is unavailable")
+	r, err := e.currentSkillRegistry()
+	if err != nil {
+		return err
 	}
-	return e.skillRegistry.SetEnabled(scope, id, enabled)
+	return r.SetEnabled(scope, id, enabled)
 }

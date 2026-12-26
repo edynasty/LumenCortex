@@ -33,6 +33,33 @@ func TestDaemonConfigCredentialsWithoutWorkspaceAndTrust(t *testing.T) {
 	}
 }
 
+func TestDaemonResourceLimitsSurviveConcurrencyEdit(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.open(t)
+	f.trust(t)
+	state, err := f.r.ConfigState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := state.Concurrency
+	if limits.Current != limits.Default || limits.Default != (AgentConcurrency{MaxAgents: 16, MaxChildrenPerParent: 8}) ||
+		limits.Max != (AgentConcurrency{MaxAgents: 64, MaxChildrenPerParent: 32}) {
+		t.Fatalf("unexpected concurrency limits: %+v", limits)
+	}
+	if _, err := f.r.SaveConcurrency(state.GlobalDigest, limits.Max); err != nil {
+		t.Fatal(err)
+	}
+	eff, _, err := f.r.daemonEffective(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eff.Concurrency != limits.Max || eff.Execution.MaxConcurrentJobs != 16 || eff.Execution.JobOutputBytes != 16<<20 ||
+		eff.LSP.MaxServers != 16 || eff.LSP.IdleTimeoutSeconds != 1800 || eff.LSP.StartTimeoutSeconds != 45 || eff.LSP.RequestTimeoutSeconds != 30 ||
+		eff.DAP.LifetimeSeconds != 3600 || eff.DAP.AllowEvaluate == nil || !*eff.DAP.AllowEvaluate {
+		t.Fatalf("unexpected resource limits after save: concurrency=%+v execution=%+v lsp=%+v dap=%+v", eff.Concurrency, eff.Execution, eff.LSP, eff.DAP)
+	}
+}
+
 func TestDaemonCredentialSetIsWriteOnly(t *testing.T) {
 	f := newDaemonFixture(t)
 	f.open(t)

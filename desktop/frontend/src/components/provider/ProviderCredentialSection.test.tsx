@@ -41,9 +41,9 @@ const config: ConfigState = {
   globalPath: "/home/.config/lumencortex/lumencortex.json",
   globalDigest: "sha256:g",
   concurrency: {
-    current: { maxAgents: 4, maxChildrenPerParent: 3 },
-    default: { maxAgents: 4, maxChildrenPerParent: 3 },
-    max: { maxAgents: 16, maxChildrenPerParent: 8 },
+    current: { maxAgents: 16, maxChildrenPerParent: 8 },
+    default: { maxAgents: 16, maxChildrenPerParent: 8 },
+    max: { maxAgents: 64, maxChildrenPerParent: 32 },
   },
 };
 

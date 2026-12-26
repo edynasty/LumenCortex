@@ -56,7 +56,7 @@ func (e *Engine) LSPStop(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return e.retireLSPManager(context.Background(), workspace)
+	return e.retireLSPManager(context.Background(), workspace, nil)
 }
 
 func (e *Engine) LSPHover(ctx context.Context, sessionID, path string, line, character int) (json.RawMessage, error) {
@@ -145,12 +145,13 @@ func (e *Engine) lspManagerFor(workspace string) (*lsp.Manager, error) {
 	if !config.Enabled(eff.Features.LSP, true) {
 		return nil, lsp.ErrUnavailable
 	}
-	return e.lspManager(workspace, eff.LSP)
+	return e.lspManager(workspace, eff.LSP, eff.Execution)
 }
 
-func (e *Engine) lspManager(workspace string, limits config.LSP) (*lsp.Manager, error) {
+func (e *Engine) lspManager(workspace string, limits config.LSP, execution config.Execution) (*lsp.Manager, error) {
 	settings := lsp.Options{
 		Workspace: workspace, Logger: e.log,
+		Execution:      execution,
 		IdleTimeout:    time.Duration(limits.IdleTimeoutSeconds) * time.Second,
 		MaxServers:     limits.MaxServers,
 		StartTimeout:   time.Duration(limits.StartTimeoutSeconds) * time.Second,
@@ -158,28 +159,40 @@ func (e *Engine) lspManager(workspace string, limits config.LSP) (*lsp.Manager, 
 		OnEvent:        e.publishLSPEvent,
 		Servers:        lspServers(limits.Servers),
 	}
-	e.lspMu.Lock()
-	defer e.lspMu.Unlock()
-	if e.lspClosing {
-		return nil, lsp.ErrClosed
+	for {
+		e.lspMu.Lock()
+		if e.lspClosing {
+			e.lspMu.Unlock()
+			return nil, lsp.ErrClosed
+		}
+		manager := e.lspManagers[workspace]
+		if manager == nil {
+			manager, err := lsp.NewManager(settings)
+			if err == nil {
+				e.lspManagers[workspace] = manager
+			}
+			e.lspMu.Unlock()
+			return manager, err
+		}
+		if manager.MatchesLaunch(settings) {
+			manager.Configure(settings)
+			e.lspMu.Unlock()
+			return manager, nil
+		}
+		e.lspMu.Unlock()
+		// Reap the old generation outside the registry lock. Another caller may
+		// have already replaced it by the time we enter the shutdown fence.
+		if err := e.retireLSPManager(context.Background(), workspace, manager); err != nil {
+			return nil, err
+		}
 	}
-	if manager := e.lspManagers[workspace]; manager != nil {
-		manager.Configure(settings)
-		return manager, nil
-	}
-	manager, err := lsp.NewManager(settings)
-	if err != nil {
-		return nil, err
-	}
-	e.lspManagers[workspace] = manager
-	return manager, nil
 }
 
 // lspForRun is the workspace's manager as a run reaches it, nil when there is none. A run in a trusted
 // workspace starts the server a call needs; a run in an untrusted one uses only a server the host
 // started (ADR-0013): a language server loads code from the repository it serves.
-func (e *Engine) lspForRun(workspace string, trusted bool, limits config.LSP) *lsp.Access {
-	manager, err := e.lspManager(workspace, limits)
+func (e *Engine) lspForRun(workspace string, trusted bool, limits config.LSP, execution config.Execution) *lsp.Access {
+	manager, err := e.lspManager(workspace, limits, execution)
 	if err != nil {
 		return nil
 	}
@@ -251,10 +264,10 @@ func normalizeLSPPosition(value int) int {
 // worktree): the manager and its processes are dropped, and a later manager for the same path starts
 // from nothing.
 func (e *Engine) stopLSPWorkspace(ctx context.Context, workspace string) {
-	_ = e.retireLSPManager(ctx, workspace)
+	_ = e.retireLSPManager(ctx, workspace, nil)
 }
 
-func (e *Engine) retireLSPManager(ctx context.Context, workspace string) error {
+func (e *Engine) retireLSPManager(ctx context.Context, workspace string, expected *lsp.Manager) error {
 	// The manager leaves lspManagers before the last process is reaped.
 	release, admitted := e.beginWorkspaceEffect()
 	if !admitted {
@@ -267,6 +280,10 @@ func (e *Engine) retireLSPManager(ctx context.Context, workspace string) error {
 		return lsp.ErrClosed
 	}
 	manager := e.lspManagers[workspace]
+	if expected != nil && manager != expected {
+		e.lspMu.Unlock()
+		return nil
+	}
 	delete(e.lspManagers, workspace)
 	if manager != nil {
 		e.lspRetiring.Add(1)

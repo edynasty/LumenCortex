@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/internal/configfile"
 )
 
 // RoleChain is an ordered list of provider/model[:effort] candidates. An agent
@@ -68,11 +70,11 @@ func defaultAgentRole(id string) string {
 	switch id {
 	case AgentAsk:
 		return "plan"
-	case AgentExplore, "sonic", "thread-historian":
+	case AgentExplore, AgentSonic, AgentThreadHistorian:
 		return "smol"
 	case AgentWorker:
 		return "task"
-	case "reviewer", "security-reviewer":
+	case AgentReviewer, AgentSecurityReviewer:
 		return "slow"
 	default:
 		return "default"
@@ -246,7 +248,9 @@ func (c *Config) mergeRoles(drop func(string, string)) error {
 		}
 		e.Roles[name] = models
 	}
-	explicit := len(e.Roles) != 0
+	// A YAML document always uses role routing, even if its only setting is
+	// a lightweight agent override and default comes from the model catalog.
+	explicit := len(e.Roles) != 0 || configfile.IsYAML(c.global.Path) || configfile.IsYAML(c.workspace.Path)
 	// A legacy workspace file may overlay a global YAML default. Reuse only
 	// the fields the trust checks in merge accepted, beneath the selected source.
 	s := e.Sources[e.ActiveSource]
@@ -257,8 +261,16 @@ func (c *Config) mergeRoles(drop func(string, string)) error {
 		failoverOverride = failoverOverride || w.Failover != nil && e.Failover != nil && slices.Equal(e.Failover, w.Failover)
 	}
 	e.normalizeDefaultRole(modelOverride, failoverOverride)
-	for i := range e.Agents {
-		a := &e.Agents[i]
+	if err := c.bindAgentRoles(e.Agents, explicit); err != nil {
+		return err
+	}
+	return c.bindAgentRoles(e.DisabledAgents, explicit)
+}
+
+func (c *Config) bindAgentRoles(agents []AgentInfo, explicit bool) error {
+	e := &c.eff
+	for i := range agents {
+		a := &agents[i]
 		if len(a.Models) != 0 {
 			continue // concrete candidates already checked by agentCatalog or validateSource
 		}

@@ -9,12 +9,12 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 提供绝对路径 `cwd` 和 `mcpServers`（通常为 `[]`）。`session/new` 只读有效模型目录并在内存预留 ID。首次 `session/prompt` 才打开工作区、写入首条输入，探针直接关闭不会建库。`session/list` 指定 `cwd` 时打开对应库，省略时只列本进程已打开的库；下一页把 `nextCursor` 作为 `cursor` 传回。
 - `session/load` 在响应前按序回放可见消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知可用命令。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。
 - **默认模式是 `full`，包括执行命令。** `LCX_ACP_DEFAULT_MODE=workspace` 允许直接编辑工作区，执行命令需通过 `session/request_permission`：仅本次、当前绑定内允许命令或拒绝。拒绝作为失败工具结果交回模型继续决策；取消会放弃审批并忽略迟到回复。角色权限上限仍生效，授权不扩展到 MCP 或调试器。只读探索用 `read-only`。
-- 回合之间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `source`，也可用 `session/set_mode`、`session/set_model`。选择器只列支持工具调用的模型和适配器能编码的推理档位，另含 `auto`。加载时优先使用已保存的模型。配置至少两个 `sources` 时，**Source Profile** 可联动切换模型、备用链、委派角色和默认推理档位。Provider 凭据通过 Core 配置，不写入提示词。
-- `/source [id]` 查看或切换模型路由。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
+- 回合间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `service_tier`。手选模型只在该模型重试；[角色链](go-provider.zh-CN.md#yaml角色链与加速档)在本轮工具调用中优先保留已成功应答的候选。
+- `/fast [on|off|flex|default|status]` 查看或切换服务档。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
 - SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 只实时传输；客户端仍可能展示或保存收到的内容，不可信客户端应关闭该开关。
-- 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.json` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
-- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局同名技能按以下顺序取首个：`<globalDir>/skills`、`~/.agents/skills`、`~/.claude/skills`、只读的 `~/.omp/agent/skills`。绝对路径 `PI_CODING_AGENT_DIR` 可替换 `~/.omp/agent`。仅受信任工作区的项目技能可用，且优先于同 ID 的全局技能。
-- 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/source`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
+- 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.yaml` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
+- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。
+- 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/fast`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
 
@@ -38,7 +38,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
-| `firstExitAudit` | 默认关。`LCX_FIRST_EXIT_AUDIT=0` 或 `1` 可覆写，仅适用于自主 CLI 任务，交互回合不触发。 |
+| CLI 首次退出自检 | `LCX_FIRST_EXIT_AUDIT=1` 启用，仅适用于自主 CLI 任务。 |
 | `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，不启用存储或重放。 |
 
 ## 一次 Run 如何工作
@@ -94,7 +94,15 @@ Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回�
 
 `job_status` 与 `job_output` 返回相同的有界状态和输出视图，但保留各自的权限与工作流名称。允许其中任一入口、且无需独立调用前守卫时，`job_wait` 可直接返回最先完成任务的有界输出。等候超时不消费输出、不取消任务。读取失败时 `outputError` 与完成信息同时返回。
 
-`bash` 的某个输出流超出结果的显示上限时，结果会在该流里加上 `middle`（`handle`、`from`、`to`）。`read_output` 凭这个句柄分页取回中段，每页最多 32 KiB，也可以用 `find` 跳到下一处字面匹配。没有保存下来的字节标在 `lost` 里。每个流只保存前 8 MiB，每个 Session 最多 64 MiB；删除 Session、超过 `execution.jobRetentionDays`，或需要给新输出腾空间时，保存的内容会被清除。只有执行该命令的 Session 能读取，并且当前权限必须允许 `bash`。
+`bash` 的某个输出流超出结果的显示上限时，结果会在该流里加上 `middle`（`handle`、`from`、`to`）。`read_output` 凭这个句柄分页取回中段，每页最多 32 KiB，也可以用 `find` 跳到下一处字面匹配。没有保存下来的字节标在 `lost` 里。每个流只保存前 16 MiB，每个 Session 最多 64 MiB；删除 Session、超过 `execution.jobRetentionDays`，或需要给新输出腾空间时，保存的内容会被清除。只有执行该命令的 Session 能读取，并且当前权限必须允许 `bash`。
+
+### Agent 定义与主机并发
+
+主会话 `agent` 用 `@default`，只读规划 `ask` 用 `@plan`。默认委派角色为只读搜索 `explore`（`@smol`）、隔离写入 `worker`（`@task`）、只读审查 `reviewer`（`@slow`）、机械修改 `sonic`（`@smol`，low）。`security-reviewer` 和 `thread-historian` 需显式启用。禁用角色不进入工具枚举；禁用默认角色后需指定可用角色。
+
+按优先级从受信任项目 `.lumencortex/agents/`、`.agents/agents/` 和全局 `<globalDir>/agents/`、`~/.agents/agents/` 加载 `<id>.md`。用 YAML 前言声明 name、description、use、policy、model、effort、serviceTier、enabled，正文是 Markdown 指令。`agents.<id>` 只需覆写 enabled、model、effort 或 serviceTier。支持 128 个自定义角色，描述 4096 字节，正文 128 KiB，委派工具展示目录限 6 KiB。
+
+全局并发默认值 / 上限：Agent 16 / 64，每父会话子任务 8 / 32，后台命令 16 / 64，语言服务器 16 / 32。LSP 启动、请求、空闲分别 45、30、1800 秒。受信任工作区默认调试会话 3600 秒且允许求值，可显式关闭。GUI 启动的工具链可通过全局 `execution.pathPrepend` 与非敏感 `execution.env` 补齐环境。
 
 LSP、MCP 工具只有在对应服务可用且当前权限允许时才会提供。所有工具都经过同一个权限门禁。
 

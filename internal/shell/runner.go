@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
 
@@ -47,6 +48,8 @@ type Runner struct {
 	// Interpreter runs the command; the zero value is System (/bin/sh -lc, cmd.exe /C on Windows).
 	// The agent's bash tool sets Bash.
 	Interpreter Interpreter
+	// Execution supplies the per-run child environment, never process-wide settings.
+	Execution config.Execution
 	// Spill, when set, returns the writer that receives a whole stream, from its first byte, once the
 	// result can no longer hold it: at most once per stream, and never for a stream the result holds.
 	// The writer must not fail; it gets what the command wrote until it ended or moved to the background.
@@ -60,8 +63,15 @@ const waitDelay = 2 * time.Second
 // TermGrace is how long a timed-out command's process group has, after SIGTERM, to exit before SIGKILL.
 const TermGrace = 2 * time.Second
 
+// Foreground streams, background job reads and MCP text share the same inline budget.
+const (
+	DefaultInlineBytes = 50 << 10
+	DefaultHeadBytes   = DefaultInlineBytes / 4
+	DefaultTailBytes   = DefaultInlineBytes - DefaultHeadBytes
+)
+
 func New(workspace string) *Runner {
-	return &Runner{Workspace: workspace, HeadBytes: 8 << 10, TailBytes: 24 << 10}
+	return &Runner{Workspace: workspace, HeadBytes: DefaultHeadBytes, TailBytes: DefaultTailBytes}
 }
 
 func (r *Runner) Run(ctx context.Context, command string, onChunk func(StreamEvent)) (Result, error) {

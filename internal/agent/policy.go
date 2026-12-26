@@ -84,9 +84,8 @@ const (
 	RuleInstructionsAppended = "instructions.appended"
 )
 
-// MaxInstructionsBytes bounds an agent's instructions: extra guidance is a few paragraphs, not a
-// second system prompt (config.MaxAgentInstructions).
-const MaxInstructionsBytes = 16 << 10
+// MaxInstructionsBytes keeps admission and decision replay on the same byte bound.
+const MaxInstructionsBytes = config.MaxAgentInstructions
 
 // DefaultUnhealthyFor is how long a model stays out of the candidate list after an availability
 // failure that carried no Retry-After.

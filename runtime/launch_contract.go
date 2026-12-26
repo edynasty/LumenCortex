@@ -84,7 +84,7 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 	if a := opts.parentAdmission; a != nil {
 		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
 	}
-	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry})
+	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry.WithConfig(eff.Skills)})
 	tools, err := e.assembleTools(ctx, toolPlan{
 		cfg: cfg, workspace: workspace, sessionID: r.ChildSessionID, parentID: r.ParentSessionID,
 		workUnits: len(opts.Workflow) > 0 || len(opts.WorkUnits) > 0,

@@ -7,15 +7,13 @@ import type { AppCopy } from "../lib/i18n/app-copy";
 
 /** Core's catalog bounds (config.MaxCustomAgents and friends). */
 export const AGENT_LIMITS: AgentLimits = {
-  maxCustom: 16,
+  maxCustom: 128,
   name: 40,
-  description: 280,
-  instructions: 16 << 10,
+  description: 4096,
+  instructions: 128 << 10,
   models: 8,
   idPattern: "^[a-z][a-z0-9-]{0,39}$",
 };
-
-export const BUILTIN_AGENT_IDS = ["ask", "agent", "explore", "worker"] as const;
 
 /** The agent selector's data: the conversation agents, the selection and the pick handler. */
 export type ComposerAgent = {
@@ -27,8 +25,8 @@ export type ComposerAgent = {
 };
 
 /**
- * The four built-ins as Core defines them, without instructions: the composer must work before the
- * catalog arrives (or when the bridge is unavailable). Core answers with the same entries first.
+ * Default built-ins without instructions, while the catalog loads. Only Core knows which
+ * definitions are enabled in the current configuration.
  */
 export function builtinAgents(): AgentEntry[] {
   const entry = (
@@ -42,6 +40,10 @@ export function builtinAgents(): AgentEntry[] {
     entry("agent", "Agent", "conversation", "full", "isolated", true),
     entry("explore", "Explore", "delegation", "read-only", "none", false),
     entry("worker", "Worker", "delegation", "workspace", "none", false),
+    entry("reviewer", "Reviewer", "delegation", "read-only", "none", false),
+    entry("sonic", "Sonic", "delegation", "workspace", "none", false),
+    { ...entry("security-reviewer", "Security Reviewer", "delegation", "read-only", "none", false), disabled: true },
+    { ...entry("thread-historian", "Thread Historian", "delegation", "read-only", "none", false), disabled: true },
   ];
 }
 
@@ -59,21 +61,24 @@ export function underCeiling<T extends string>(order: readonly T[], grant: T, ce
   return { allowed, effective: allowed.includes(grant) ? grant : allowed[allowed.length - 1] };
 }
 
-/** The agents a composer may run: everything but delegation-only ones (ADR-0009). */
-export function conversationAgents(agents: AgentEntry[]): AgentEntry[] {
-  return agents.filter((agent) => agent.forConversation);
+function canConverse(agent: AgentEntry): boolean {
+  return !agent.disabled && agent.forConversation;
 }
 
-/**
- * A stored or pinned selection that no longer exists, or that cannot run a conversation, falls back
- * to the Agent built-in: the default Core pins when a session names no agent.
- */
+export function conversationAgents(agents: AgentEntry[]): AgentEntry[] {
+  return agents.filter(canConverse);
+}
+
+/** A disabled or missing pin falls back to Agent, or the first eligible conversation agent. */
 export function resolveAgentId(agents: AgentEntry[], id: string | undefined): string {
-  return id && agents.some((agent) => agent.id === id && agent.forConversation) ? id : "agent";
+  if (id && agents.some((agent) => agent.id === id && canConverse(agent))) return id;
+  if (agents.some((agent) => agent.id === "agent" && canConverse(agent))) return "agent";
+  return agents.find(canConverse)?.id ?? "";
 }
 
 /** Built-in names are localized by id; a custom agent keeps the name the user gave it. */
 export function agentName(agent: AgentEntry, labels: AppCopy): string {
+  if (agent.markdown) return agent.name;
   switch (agent.id) {
     case "ask": return labels.agentAskName;
     case "agent": return labels.agentAgentName;
@@ -112,15 +117,14 @@ export function copyAgentName(agent: AgentEntry, agents: AgentEntry[], labels: A
  * Whether a save would pass the page's own validation; Core checks the same bounds and refuses the
  * rest (a delegation agent without a ceiling, a model outside the catalog, a duplicate name).
  */
-export function validateAgentDraft(draft: AgentEntry, agents: AgentEntry[], labels: AppCopy): string {
-  if (draft.builtin) {
-    return utf8Bytes(draft.instructions) > AGENT_LIMITS.instructions ? labels.agentInstructionsTooLong : "";
-  }
+export function validateAgentDraft(draft: AgentEntry, agents: AgentEntry[], labels: AppCopy, limits = AGENT_LIMITS): string {
+  if (utf8Bytes(draft.instructions) > limits.instructions) return labels.agentInstructionsTooLong;
+  if (draft.builtin || draft.markdown) return "";
+  if ((draft.models?.length ?? 0) > limits.models) return labels.agentsModelsLimit;
   const name = draft.name.trim();
   if (!name) return labels.agentNameRequired;
-  if (Array.from(name).length > AGENT_LIMITS.name) return labels.agentNameTooLong;
-  if (utf8Bytes(draft.instructions) > AGENT_LIMITS.instructions) return labels.agentInstructionsTooLong;
-  if (utf8Bytes(draft.description ?? "") > AGENT_LIMITS.description) return labels.agentDescriptionTooLong;
+  if (Array.from(name).length > limits.name) return labels.agentNameTooLong;
+  if (utf8Bytes(draft.description ?? "") > limits.description) return labels.agentDescriptionTooLong;
   // Core treats every non-conversation use as delegation: it never delegates further (the backend
   // clears that field), caps its policy at read-only or workspace, and needs a description the
   // model selects it by.
@@ -128,11 +132,10 @@ export function validateAgentDraft(draft: AgentEntry, agents: AgentEntry[], labe
     if (draft.policy === "full") return labels.agentDelegationPolicy;
     if (!draft.description?.trim()) return labels.agentDelegationNeedsDescription;
   }
-  if ((draft.models?.length ?? 0) > AGENT_LIMITS.models) return labels.agentsModelsLimit;
-  if (agents.some((item) => item.id !== draft.id && item.name.toLowerCase() === name.toLowerCase())) {
+  if ((draft.enabled ?? !draft.disabled) && agents.some((item) => !item.disabled && item.id !== draft.id && item.name.toLowerCase() === name.toLowerCase())) {
     return labels.agentNameTaken;
   }
-  if (!draft.id && agents.filter((item) => !item.builtin).length >= AGENT_LIMITS.maxCustom) {
+  if (!draft.id && agents.filter((item) => !item.builtin).length >= limits.maxCustom) {
     return labels.agentLimitReached;
   }
   return "";
@@ -146,12 +149,11 @@ export function dedupeAgentName(name: string, agents: AgentEntry[]): string {
   const taken = new Set(agents.map((item) => item.name.toLowerCase()));
   const base = name.trim() || "Agent";
   if (!taken.has(base.toLowerCase())) return base;
-  for (let i = 2; i < 100; i += 1) {
+  for (let i = 2; ; i += 1) {
     const suffix = ` ${i}`;
     const candidate = `${base.slice(0, Math.max(1, AGENT_LIMITS.name - suffix.length))}${suffix}`;
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
-  return base;
 }
 
 /**
@@ -198,6 +200,7 @@ export function sameAgentDraft(a: AgentEntry, b: AgentEntry): boolean {
   return a.id === b.id && a.name === b.name && (a.description ?? "") === (b.description ?? "")
     && a.use === b.use && a.policy === b.policy && a.delegation === b.delegation
     && a.instructions === b.instructions && (a.effort ?? "") === (b.effort ?? "")
+    && (a.enabled ?? !a.disabled) === (b.enabled ?? !b.disabled)
     && (a.role ?? "") === (b.role ?? "") && (a.serviceTier ?? "") === (b.serviceTier ?? "")
     && sameModels(a.models, b.models);
 }

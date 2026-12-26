@@ -1,13 +1,12 @@
 package jobs
 
 import (
-	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
@@ -48,10 +47,11 @@ func (c *execCommand) ProcessState() *os.ProcessState { return c.cmd.ProcessStat
 // reaches everything it started and the group dies if this process does. The command runs in dir
 // through the bash tool's interpreter (shell.Bash, ADR-0019 §0), so a background bash call means what a
 // foreground one does.
-func startCommand(dir, command string, stdout, stderr io.Writer) (*execCommand, error) {
-	interp := shell.Bash()
-	cmd := exec.CommandContext(context.Background(), interp.Path, append(slices.Clip(interp.Args), command)...)
-	cmd.Dir = dir
+func startCommand(dir, command string, stdout, stderr io.Writer, execution config.Execution) (*execCommand, error) {
+	cmd, err := shell.Bash().Command(dir, command, execution)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	// A surviving background child must not keep the job open past the grace period.

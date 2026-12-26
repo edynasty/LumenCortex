@@ -60,7 +60,7 @@ func (r *Registry) InspectWP8(scope string) (WP8Catalog, error) {
 		winners := make(map[string]rawSkill, len(g)+len(p))
 		for _, row := range g {
 			if row.ShadowedBy == "" {
-				row.Enabled = enabledIn(projectState, row.ID, row.Enabled)
+				row.Enabled = r.enabledIn(projectState, row.ID, row.Enabled)
 				winners[row.ID] = row
 			}
 		}
@@ -121,6 +121,9 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 	var all []rawSkill
 	incomplete := false
 	winners := map[string]string{}
+	// Multiple configured roots may have the same Host source. Keep only the first
+	// row for each wire identity so selecting a shadowed row cannot read a namesake.
+	listed := map[[2]string]bool{}
 	for _, root := range r.Roots(scope) {
 		if _, err := os.Lstat(root.Path); err == nil && wp8SkillRootRedirects(root) {
 			incomplete = true
@@ -152,7 +155,7 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 			row := rawSkill{dir: dir, Skill: Skill{
 				ID: id, Name: id, Scope: scope, Source: root.Source, Root: root.Path,
 				Path: filepath.Join(dir, "SKILL.md"), Linked: linked, ReadOnly: !root.Writable || linked,
-				Enabled: enabledIn(state, id, true),
+				Enabled: r.enabledIn(state, id, true),
 			}}
 			if linked {
 				real, e := filepath.EvalSymlinks(dir)
@@ -178,13 +181,18 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 					row.Name, row.Description = parseMetadata(id, body)
 				}
 			}
+			count++
+			key := [2]string{root.Source, id}
+			if listed[key] {
+				continue
+			}
+			listed[key] = true
 			if owner, ok := winners[id]; ok {
 				row.ShadowedBy = owner
 			} else {
 				winners[id] = scope + ":" + root.Source
 			}
 			all = append(all, row)
-			count++
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].ID < all[j].ID })

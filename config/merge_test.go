@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -473,11 +474,27 @@ func TestConcurrencyIsReadFromTheGlobalFileOnly(t *testing.T) {
 	}
 }
 
+func TestReadCheckSettingsDoesNotEnumerateMarkdown(t *testing.T) {
+	_, dir := env(t)
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "agents"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "agents", "broken.md"), "---\npolicy: [\n---\ninvalid")
+	writeFile(t, filepath.Join(ws, FileName), `{"checks":{"external":{"kind":"test","command":"never"}}}`)
+	checks, warnings, trusted, err := ReadCheckSettings(ws)
+	if err != nil || trusted || len(checks) != 0 || len(warnings) != 1 || warnings[0].Key != "checks.external" {
+		t.Fatalf("projection: %v %v %t %v", checks, warnings, trusted, err)
+	}
+	if _, err := Load(ws); err == nil {
+		t.Fatal("the complete configuration ignored corrupt Markdown")
+	}
+}
 func TestConcurrencyOutsideItsBoundsIsInvalid(t *testing.T) {
 	for _, raw := range []string{
 		`{"concurrency": {"maxAgents": 0}}`,
-		`{"concurrency": {"maxAgents": 17}}`,
-		`{"concurrency": {"maxChildrenPerParent": 9}}`,
+		`{"concurrency": {"maxAgents": 65}}`,
+		`{"concurrency": {"maxChildrenPerParent": 33}}`,
 		`{"concurrency": {"queue": true}}`,
 	} {
 		if _, err := Parse([]byte(raw)); !errors.Is(err, ErrInvalidConfig) {
@@ -506,7 +523,7 @@ func TestExecutionIsReadFromTheGlobalFileOnly(t *testing.T) {
 	want := Execution{ShellTimeoutSeconds: 90, ShellMaxTimeoutSeconds: 900,
 		MaxConcurrentJobs: 3, MaxQueuedJobs: DefaultMaxQueuedJobs, JobOutputBytes: DefaultJobOutputBytes,
 		JobRetentionDays: DefaultJobRetentionDays, LogLevel: "debug"}
-	if eff.Execution != want {
+	if !reflect.DeepEqual(eff.Execution, want) {
 		t.Fatalf("execution=%+v want %+v", eff.Execution, want)
 	}
 	if len(eff.Warnings) != 1 || eff.Warnings[0].Code != WarnGlobalOnly || eff.Warnings[0].Key != "execution" {
@@ -517,7 +534,7 @@ func TestExecutionIsReadFromTheGlobalFileOnly(t *testing.T) {
 		`{"execution": {"shellTimeoutSeconds": 86401}}`,
 		`{"execution": {"shellMaxTimeoutSeconds": 0}}`,
 		`{"execution": {"shellMaxTimeoutSeconds": 86401}}`,
-		`{"execution": {"maxConcurrentJobs": 17}}`,
+		`{"execution": {"maxConcurrentJobs": 65}}`,
 		`{"execution": {"maxQueuedJobs": 0}}`,
 		`{"execution": {"jobOutputBytes": 1024}}`,
 		`{"execution": {"jobRetentionDays": 366}}`,
@@ -626,7 +643,7 @@ func TestLSPIsReadFromTheGlobalFileOnly(t *testing.T) {
 		`{"lsp": {"idleTimeoutSeconds": 0}}`,
 		`{"lsp": {"idleTimeoutSeconds": 86401}}`,
 		`{"lsp": {"maxServers": 0}}`,
-		`{"lsp": {"maxServers": 9}}`,
+		`{"lsp": {"maxServers": 33}}`,
 		`{"lsp": {"startTimeoutSeconds": 301}}`,
 		`{"lsp": {"requestTimeoutSeconds": 0}}`,
 		`{"lsp": {"workers": 2}}`,

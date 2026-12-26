@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalruntime"
 	"github.com/edynasty/LumenCortex/internal/debugger"
 )
@@ -28,6 +29,9 @@ type DebugOptions struct {
 	// Discover probes the built-in adapter presets (lldb, delve, debugpy,
 	// js-debug) at Open. It never installs anything.
 	Discover bool `json:"discover,omitempty"`
+	// Only ConfiguredDebug supplies a snapshot; a direct host catalog uses
+	// the global execution settings in force when the engine opens.
+	execution *config.Execution
 }
 
 // DebugGrant is host authority for one Session. It is never accepted from tool
@@ -49,7 +53,18 @@ func (e *Engine) initDebug(opts *DebugOptions) error {
 	if opts == nil {
 		return nil
 	}
-	m, err := debugger.New(debugger.Options{Adapters: opts.Adapters, Sandbox: opts.Sandbox, MaxSessions: opts.MaxSessions, Lifetime: time.Duration(opts.LifetimeSeconds) * time.Second, MCP: e.mcpRegistry, Discover: opts.Discover, OnEvent: func(id, event string, data map[string]any) { e.events.publish(event, id, data) }})
+	var execution config.Execution
+	if opts.execution != nil {
+		execution = *opts.execution
+	} else {
+		execution = e.executionLimits()
+	}
+	m, err := debugger.New(debugger.Options{
+		Adapters: opts.Adapters, Sandbox: opts.Sandbox, MaxSessions: opts.MaxSessions,
+		Lifetime: time.Duration(opts.LifetimeSeconds) * time.Second, MCP: e.mcpRegistry,
+		Discover: opts.Discover, Execution: execution,
+		OnEvent: func(id, event string, data map[string]any) { e.events.publish(event, id, data) },
+	})
 	if err != nil {
 		return err
 	}

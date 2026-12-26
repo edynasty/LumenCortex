@@ -62,7 +62,7 @@ func newJobOutput(dir string, limit int) (*jobOutput, error) {
 	if limit < 1024 {
 		limit = 1024
 	}
-	// A quarter of the budget is the head and the rest the tail, like the shell runner's 8 KiB / 24 KiB.
+	// Keep the same one-to-three head/tail ratio as the foreground shell.
 	head := limit / 4
 	tail := limit - head
 	if err := os.MkdirAll(dir, 0o700); err != nil {

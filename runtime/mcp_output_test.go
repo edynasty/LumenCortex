@@ -16,12 +16,13 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/outputs"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // Exercise the HTTP transport, actual registry, per-step grants, transcript
-// projection and the session-backed output reader together. The screenshot is
-// deliberately larger than the normal MCP text limit even before base64.
+// projection and the session-backed output reader together. Both the screenshot
+// and the separately pageable text exceed the former 1 MiB text limit.
 func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 	canvas := image.NewNRGBA(image.Rect(0, 0, 540, 540))
 	_, _ = rand.NewChaCha8([32]byte{1}).Read(canvas.Pix)
@@ -31,7 +32,7 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 	}
 	data := base64.StdEncoding.EncodeToString(buf.Bytes())
 	const needle = "private-middle-of-dom"
-	text := strings.Repeat("before ", 6000) + needle + strings.Repeat(" after", 7000)
+	text := strings.Repeat("before ", 160000) + needle + strings.Repeat(" after", 7000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
@@ -79,9 +80,9 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 	p := (&scriptedTools{}).call("capture", mcp.AgentToolName("browser", "snapshot"), fixed(`{}`)).
 		call("page", "read_output", func(req protocol.ProviderRequest) string {
 			content := lastToolResult(req, "capture")
-			if json.Unmarshal([]byte(content), &receipt) != nil || !receipt.Truncated || receipt.Total <= 64<<10 || receipt.Kept != receipt.Total ||
+			if json.Unmarshal([]byte(content), &receipt) != nil || !receipt.Truncated || receipt.Total <= 1<<20 || receipt.Kept != receipt.Total ||
 				!outputs.ValidHandle(receipt.OutputID) || receipt.ReadOutput.Handle != receipt.OutputID || receipt.ReadOutput.Offset != 0 ||
-				len(receipt.Head) == 0 || len(receipt.Head) > 8<<10 || len(receipt.Tail) == 0 || len(receipt.Tail) > 24<<10 ||
+				len(receipt.Head) == 0 || len(receipt.Head) > shell.DefaultHeadBytes || len(receipt.Tail) == 0 || len(receipt.Tail) > shell.DefaultTailBytes ||
 				strings.Contains(content, needle) || strings.Contains(content, data[:64]) || !strings.Contains(content, "image/png") {
 				t.Fatalf("bad MCP receipt (%d bytes, kept=%d total=%d)", len(content), receipt.Kept, receipt.Total)
 			}

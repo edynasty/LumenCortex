@@ -2,23 +2,26 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/edynasty/LumenCortex/internal/safefs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/internal/configfile"
+	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
 // An agent is a named run preset (ADR-0009): instructions, an ordered list of model candidates
-// with their reasoning effort, and an authority ceiling. Core owns the catalog: four built-ins plus
-// the custom agents of lumencortex.json. A session pins the agent it runs; the launch kind
+// with their reasoning effort, and an authority ceiling. Core merges built-ins, Markdown definitions
+// and configuration overrides. A session pins the agent it runs; the launch kind
 // (conversation, read-only subagent, execution task) still fixes what a child may do.
 
 // AgentUse says where an agent runs.
@@ -47,18 +50,22 @@ const (
 
 // Built-in agent ids. AgentDefault runs a session that names no agent.
 const (
-	AgentAsk     = "ask"
-	AgentDefault = "agent"
-	AgentExplore = "explore"
-	AgentWorker  = "worker"
+	AgentAsk              = "ask"
+	AgentDefault          = "agent"
+	AgentExplore          = "explore"
+	AgentWorker           = "worker"
+	AgentReviewer         = "reviewer"
+	AgentSonic            = "sonic"
+	AgentSecurityReviewer = "security-reviewer"
+	AgentThreadHistorian  = "thread-historian"
 )
 
 // Agent catalog bounds.
 const (
-	MaxCustomAgents         = 16
+	MaxCustomAgents         = 128
 	MaxAgentNameChars       = 40
-	MaxAgentDescriptionSize = 280
-	MaxAgentInstructions    = 16 << 10
+	MaxAgentDescriptionSize = 4096
+	MaxAgentInstructions    = 128 << 10
 	MaxAgentModels          = 8
 )
 
@@ -208,9 +215,11 @@ type AgentInfo struct {
 	// Models is the agent's own list, nil when it inherits one.
 	Models  []AgentModel
 	Builtin bool
+	// Markdown identifies a file-backed definition even after lightweight overrides.
+	Markdown bool
 	// Source is where the definition or its last override came from: builtin, global, workspace.
 	Source string
-	// Digest identifies the definition (every field above except Source): it changes with any edit.
+	// Digest identifies the effective instructions, authority and routing, not provenance.
 	Digest string
 }
 
@@ -228,8 +237,9 @@ func (a AgentInfo) SpawnEligible() bool { return a.ForDelegation() && a.Policy =
 // workspace, the authority every execution task gets.
 func (a AgentInfo) TaskEligible() bool { return a.ForDelegation() && a.Policy == PolicyWorkspace }
 
-// builtinAgents are the fixed fields of the built-ins, in catalog order.
-var builtinAgents = []AgentInfo{
+// The original four IDs were always reserved. Specialist IDs were previously
+// user-owned preset copies, so legacy JSON may still define those in full.
+var coreAgents = []AgentInfo{
 	{ID: AgentAsk, Name: "Ask", Use: AgentUseConversation, Policy: PolicyReadOnly, Delegation: DelegationNone,
 		Description: "Answers questions and helps plan: reads, searches and inspects the workspace, reads Skills, uses read-only MCP tools, and records notes and work units. It cannot change project files or run commands."},
 	{ID: AgentDefault, Name: "Agent", Use: AgentUseConversation, Policy: PolicyFull, Delegation: DelegationIsolated,
@@ -240,19 +250,33 @@ var builtinAgents = []AgentInfo{
 		Description: "Changes files in its own isolated worktree to finish one bounded objective; the user applies the result."},
 }
 
-// IsBuiltinAgent reports whether id is reserved for a built-in agent.
+var builtinAgents = append(coreAgents, builtinSpecialists()...)
+
+// IsBuiltinAgent reports whether Core supplies an agent with this ID, even if disabled.
 func IsBuiltinAgent(id string) bool {
 	return slices.ContainsFunc(builtinAgents, func(a AgentInfo) bool { return a.ID == id })
+}
+
+func isCoreAgent(id string) bool {
+	return slices.ContainsFunc(coreAgents, func(a AgentInfo) bool { return a.ID == id })
+}
+
+func (a Agent) hasIdentity() bool {
+	return a.Name != "" || a.Description != "" || a.Use != "" || a.Policy != "" || a.Delegation != ""
 }
 
 // validateAgents checks what the schema cannot say about one file's agents: the fixed fields of the
 // built-ins, the rules between use, policy and delegation, byte bounds and duplicate candidates.
 func validateAgents(agents map[string]Agent) error {
+	return validateAgentDefinitions(agents, false)
+}
+
+func validateAgentDefinitions(agents map[string]Agent, markdown bool) error {
 	custom := 0
 	for _, id := range sortedKeys(agents) {
 		a := agents[id]
 		at := func(field string) string { return "agents." + id + "." + field }
-		if IsBuiltinAgent(id) {
+		if !markdown && isCoreAgent(id) {
 			for field, set := range map[string]bool{"name": a.Name != "", "description": a.Description != "",
 				"use": a.Use != "", "policy": a.Policy != "", "delegation": a.Delegation != ""} {
 				if set {
@@ -260,7 +284,9 @@ func validateAgents(agents map[string]Agent) error {
 				}
 			}
 		} else {
-			custom++
+			if !IsBuiltinAgent(id) || a.hasIdentity() {
+				custom++
+			}
 			if a.Use != AgentUseConversation && a.Use != "" {
 				if a.Policy != PolicyReadOnly && a.Policy != PolicyWorkspace {
 					return invalid("%s: an agent used for delegation must cap its policy at read-only or workspace", at("policy"))
@@ -299,106 +325,131 @@ func validateAgents(agents map[string]Agent) error {
 	return nil
 }
 
-// mergeAgents applies the workspace's agents over the global ones (design A8, ADR-0009):
-//
-//   - a trusted workspace replaces or adds a custom agent by id and overrides a built-in's
-//     instructions, effort and models field by field;
-//   - an untrusted workspace may set only models and effort of an agent that already exists, and
-//     only to models of global providers; any other entry is dropped with a warning.
-//
-// providers is the global catalog when the workspace is untrusted.
-func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what string)) (map[string]Agent, map[string]string) {
-	defs, sources := map[string]Agent{}, map[string]string{}
-	for id, a := range c.global.File.Agents {
-		defs[id], sources[id] = cloneAgent(a), "global"
-	}
-	for _, id := range sortedKeys(c.workspace.File.Agents) {
-		wa := cloneAgent(c.workspace.File.Agents[id])
-		base, exists := defs[id]
-		exists = exists || IsBuiltinAgent(id)
-		if !c.eff.Trusted {
-			onlyModels := wa.Name == "" && wa.Description == "" && wa.Use == "" && wa.Policy == "" &&
-				wa.Delegation == "" && wa.Instructions == "" && wa.ServiceTier == "" && wa.Enabled == nil
-			if !exists || !onlyModels || !wa.knownModels(providers) {
-				drop("agents."+id, "agent "+id)
-				continue
-			}
-		}
-		if IsBuiltinAgent(id) || !c.eff.Trusted {
-			// Field by field: what the workspace sets wins.
-			if wa.Instructions != "" {
-				base.Instructions = wa.Instructions
-			}
-			if wa.Effort != "" {
-				base.Effort = wa.Effort
-			}
-			if wa.ServiceTier != "" {
-				base.ServiceTier = wa.ServiceTier
-			}
-			if wa.Enabled != nil {
-				base.Enabled = wa.Enabled
-			}
-			if wa.Model != nil || wa.Models != nil {
-				base.Model, base.Models = wa.Model, wa.Models
-			}
-			wa = base
-		}
-		defs[id], sources[id] = wa, "workspace"
-	}
-	return defs, sources
+// WarnAgentNotFound marks a global override whose definition is not available in this workspace.
+const WarnAgentNotFound = "agent_not_found"
+
+// custom distinguishes a legacy, user-owned specialist from a built-in with
+// the same ID. This distinction must survive a later lightweight override.
+type agentDefinition struct {
+	Agent
+	custom   bool
+	markdown bool
 }
 
-// agentCatalog builds the merged catalog: the built-ins with their overrides, then the custom
-// agents by id. Every model reference must be in the merged catalog, an agent's first model must
-// call tools, and names are unique regardless of case.
-func agentCatalog(defs map[string]Agent, sources map[string]string, providers map[string]Provider) ([]AgentInfo, error) {
+func (a *Agent) override(o Agent) {
+	a.Instructions = cmp.Or(o.Instructions, a.Instructions)
+	a.Effort = cmp.Or(o.Effort, a.Effort)
+	a.ServiceTier = cmp.Or(o.ServiceTier, a.ServiceTier)
+	if o.Enabled != nil {
+		a.Enabled = o.Enabled
+	}
+	if o.Model != nil || o.Models != nil {
+		a.Model, a.Models = o.Model, o.Models
+	}
+}
+
+func (c *Config) mergeAgents(providers map[string]Provider, drop func(key, what string)) (map[string]agentDefinition, map[string]string, error) {
+	defs, sources, err := c.markdownAgents()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, layer := range []struct {
+		doc    Document
+		source string
+	}{{c.global, "global"}, {c.workspace, "workspace"}} {
+		yaml := configfile.IsYAML(layer.doc.Path)
+		for _, id := range sortedKeys(layer.doc.File.Agents) {
+			a := layer.doc.File.Agents[id]
+			base, exists := defs[id]
+			builtin := IsBuiltinAgent(id)
+			switch {
+			case layer.source == "workspace" && !c.eff.Trusted:
+				// Untrusted workspaces may choose only among globally known
+				// models, and may never introduce or enable an agent.
+				if (!exists && !builtin) || a.hasIdentity() || a.Instructions != "" || a.ServiceTier != "" || a.Enabled != nil || !a.knownModels(providers) {
+					drop("agents."+id, "agent "+id)
+					continue
+				}
+				base.override(a)
+			case yaml && !exists && !builtin:
+				if layer.source == "workspace" {
+					return nil, nil, invalid("agents.%s: no built-in or Markdown definition", id)
+				}
+				// Global overrides may target a project-local definition. Never
+				// turn a missing definition into a full-access conversation agent.
+				c.eff.Warnings = append(c.eff.Warnings, Warning{Code: WarnAgentNotFound, Path: layer.doc.Path, Key: "agents." + id,
+					Message: fmt.Sprintf("ignored agents.%s: no built-in or Markdown definition in this workspace", id)})
+				continue
+			case layer.source == "global" && sources[id] == "workspace" && (a.hasIdentity() || a.Instructions != ""):
+				// A global inline definition cannot hide a trusted project file.
+				continue
+			case !yaml && (a.hasIdentity() || !builtin && (!base.markdown || a.Instructions != "")):
+				// Legacy custom entries replace the definition whole.
+				base = agentDefinition{Agent: a, custom: true}
+			default:
+				base.override(a)
+			}
+			defs[id] = base
+			if sources[id] != "workspace" {
+				sources[id] = layer.source
+			}
+		}
+	}
+	return defs, sources, nil
+}
+
+func (d agentDefinition) enabled(id string) bool {
+	if d.Enabled != nil {
+		return *d.Enabled
+	}
+	return d.custom || id != AgentSecurityReviewer && id != AgentThreadHistorian
+}
+
+// agentCatalog emits only enabled agents: built-ins first, then custom IDs.
+// Keep disabled entries separately for editors, never for launch or prompts.
+func (c *Config) agentCatalog(defs map[string]agentDefinition, sources map[string]string, providers map[string]Provider) ([]AgentInfo, error) {
 	out := make([]AgentInfo, 0, len(builtinAgents)+len(defs))
 	for _, b := range builtinAgents {
-		info := b
-		info.Builtin, info.Source = true, "builtin"
-		if a, ok := defs[b.ID]; ok {
-			info.Instructions, info.Effort, info.Models = a.Instructions, a.Effort, a.Models
-			info.Source = sources[b.ID]
-		}
-		out = append(out, info)
-	}
-	for _, id := range sortedKeys(defs) {
-		if IsBuiltinAgent(id) {
+		a := defs[b.ID]
+		if a.custom {
 			continue
 		}
+		b.Builtin, b.Source = true, cmp.Or(sources[b.ID], "builtin")
+		b.Name, b.Description = cmp.Or(a.Name, b.Name), cmp.Or(a.Description, b.Description)
+		b.Instructions, b.Effort, b.Models = cmp.Or(a.Instructions, b.Instructions), cmp.Or(a.Effort, b.Effort), a.Models
+		out = append(out, b)
+	}
+	custom := 0
+	for _, id := range sortedKeys(defs) {
 		a := defs[id]
-		info := AgentInfo{ID: id, Name: a.Name, Description: a.Description, Use: a.Use, Policy: a.Policy,
-			Delegation: a.Delegation, Instructions: a.Instructions, Effort: a.Effort, Models: a.Models, Source: sources[id]}
-		if info.Name == "" {
-			info.Name = id
+		if !a.custom {
+			continue
 		}
-		if info.Use == "" {
-			info.Use = AgentUseConversation
+		custom++
+		if custom > MaxCustomAgents {
+			return nil, invalid("agents: at most %d custom agents across all layers", MaxCustomAgents)
 		}
-		if info.Policy == "" {
-			info.Policy = PolicyFull
-		}
-		switch {
-		case info.Use != AgentUseConversation:
-			// An agent that can run as a delegated child never delegates further (ADR-0009 §2), in a
-			// conversation too; validateAgents refuses a delegation field on it.
+		info := AgentInfo{ID: id, Name: cmp.Or(a.Name, id), Description: a.Description, Use: cmp.Or(a.Use, AgentUseConversation),
+			Policy: cmp.Or(a.Policy, PolicyFull), Delegation: cmp.Or(a.Delegation, DelegationIsolated),
+			Instructions: a.Instructions, Effort: a.Effort, Models: a.Models, Source: sources[id]}
+		if info.ForDelegation() {
 			info.Delegation = DelegationNone
-		case info.Delegation == "":
-			info.Delegation = DelegationIsolated
 		}
 		out = append(out, info)
 	}
 	names := map[string]string{}
+	active := out[:0]
 	for i := range out {
 		a := &out[i]
-		key := strings.ToLower(a.Name)
-		if other, dup := names[key]; dup {
-			return nil, invalid("agents %q and %q have the same name %q", other, a.ID, a.Name)
-		}
-		names[key] = a.ID
 		def := defs[a.ID]
+		a.Markdown = def.markdown
 		a.ServiceTier = def.ServiceTier
 		a.role = def.Model.role()
+		// Newly introduced specialists and lightweight overrides follow
+		// @default even in a legacy file with no explicit roles block.
+		if def.Model == nil && def.Models == nil && (a.Builtin && !isCoreAgent(a.ID) || def.Enabled != nil || def.ServiceTier != "") {
+			a.role = defaultAgentRole(a.ID)
+		}
 		path := "agents." + a.ID
 		if def.Model != nil && a.role == "" {
 			models, err := resolveChain(path+".model", def.Model, providers)
@@ -413,8 +464,19 @@ func agentCatalog(defs map[string]Agent, sources map[string]string, providers ma
 			return nil, err
 		}
 		a.Digest = agentDigest(*a)
+		if !def.enabled(a.ID) {
+			c.eff.DisabledAgents = append(c.eff.DisabledAgents, *a)
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(a.Name))
+		if other, dup := names[key]; dup {
+			return nil, invalid("agents %q and %q have the same name %q", other, a.ID, a.Name)
+		}
+		names[key] = a.ID
+		active = append(active, *a)
 	}
-	return out, nil
+	clear(out[len(active):])
+	return active, nil
 }
 
 func validateAgentModels(path string, models []AgentModel, providers map[string]Provider) error {
@@ -479,8 +541,9 @@ func cloneAgentInfos(in []AgentInfo) []AgentInfo {
 
 // DelegationAgents are the catalog agents eligible says a launch kind may run, in catalog order:
 // SpawnEligible for spawn_subagent, TaskEligible for start_task (ADR-0009 A3).
+// A non-nil empty slice tells tool assembly the catalog explicitly has no eligible agents.
 func (e Effective) DelegationAgents(eligible func(AgentInfo) bool) []AgentInfo {
-	var out []AgentInfo
+	out := []AgentInfo{}
 	for _, a := range e.Agents {
 		if eligible(a) {
 			out = append(out, a)

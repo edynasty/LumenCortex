@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/edynasty/LumenCortex/internal/safefs"
 	"io"
 	"net"
-	"os/exec"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/safefs"
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
@@ -828,10 +826,8 @@ func (s *server) start(ctx context.Context, cfg Config, workspace string, gen ui
 		}
 		return client, nil
 	default:
-		if path, err := exec.LookPath(cfg.Command); err != nil {
-			return nil, fmt.Errorf("mcp server %s: command %q is not available: %w", cfg.ID, cfg.Command, err)
-		} else {
-			spawn.Command = path
+		if !cfg.clientOwned && s.registry != nil {
+			opts.execution = s.registry.executionSettings()
 		}
 		client, err := startClient(startCtx, spawn, opts)
 		if err != nil {
@@ -2397,31 +2393,3 @@ func (s *server) lastError() string {
 	return s.lastErr
 }
 
-// missingBinary reports the command a stdio server would need, "" when it resolves.
-func (s *server) missingBinary() string {
-	cfg, _ := s.config()
-	if cfg.transport() != TransportStdio {
-		return ""
-	}
-	if _, err := exec.LookPath(cfg.Command); err != nil {
-		return cfg.Command
-	}
-	return ""
-}
-
-// configRequirements lists what a server needs before it can start, without starting it.
-func (s *server) configRequirements() ConfigRequirements {
-	cfg, scope := s.config()
-	requirements := ConfigRequirements{}
-	if scope == ScopeProject {
-		requirements.NeedsTrust = true
-	}
-	for _, name := range cfg.MissingEnv() {
-		requirements.MissingEnv = append(requirements.MissingEnv, name)
-	}
-	if binary := s.missingBinary(); binary != "" {
-		requirements.MissingBinary = binary
-	}
-	sort.Strings(requirements.MissingEnv)
-	return requirements
-}

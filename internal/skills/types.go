@@ -6,7 +6,7 @@ const (
 	ScopeEffective = "effective"
 
 	// MaxSkills bounds the skills read from one root.
-	MaxSkills     = 128
+	MaxSkills     = 512
 	MaxSkillBytes = 128 << 10
 	MaxStateBytes = 64 << 10
 	// MaxDescriptionBytes is the Agent Skills limit on a description; the catalog carries it whole.
@@ -96,7 +96,7 @@ type PromptResult struct {
 	Eligible []SnapshottedSkill
 	// Withheld are the project skills left out because the workspace is untrusted.
 	Withheld []Skill
-	// Warnings reports non-fatal catalog conditions such as a root exceeding MaxSkills (128).
+	// Warnings reports non-fatal catalog conditions such as a root exceeding MaxSkills.
 	Warnings []string
 }
 

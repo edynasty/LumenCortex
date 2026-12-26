@@ -8,6 +8,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -102,7 +103,7 @@ func mcpErrorContent(ctx context.Context, binding mcp.AgentTool, err error) stri
 		"tool":     binding.ToolName,
 	})
 	tokens := resultBudget(ctx)
-	if marshalErr == nil && len(raw) <= jobHeadBytes+jobTailBytes && fitsResult(string(raw), tokens) {
+	if marshalErr == nil && len(raw) <= shell.DefaultInlineBytes && fitsResult(string(raw), tokens) {
 		return string(raw)
 	}
 	const failure = `{"error":"mcp tool call failed"}`

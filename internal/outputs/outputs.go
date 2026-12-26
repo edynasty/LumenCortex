@@ -37,7 +37,7 @@ type Limits struct {
 	Files int
 }
 
-var DefaultLimits = Limits{StreamBytes: 8 << 20, SessionBytes: 64 << 20, SessionFiles: 64, Files: 512}
+var DefaultLimits = Limits{StreamBytes: 16 << 20, SessionBytes: 64 << 20, SessionFiles: 64, Files: 512}
 
 // streamsPerCommand is the room a capture reserves: stdout and stderr.
 const streamsPerCommand = 2

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AgentDelegation, AgentEffort, AgentEntry, AgentPolicy, AgentUse } from "../../types";
 import { AGENT_LIMITS, agentName, utf8Bytes } from "../../app/agent-catalog";
-import { effortChoicesFor, type EffortChoice } from "../../app/model-selection";
+import { EFFORT_ORDER, effortChoicesFor, type EffortChoice } from "../../app/model-selection";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
@@ -52,9 +52,8 @@ export type AgentEditorProps = {
 };
 
 /**
- * The selected agent's form. A built-in keeps its name, description, use and ceilings (Core refuses
- * to change them); instructions, effort and the ordered model list are editable on every agent. A
- * workspace definition is read-only here: this page writes the global lumincortex.json.
+ * Workspace definitions are read-only. The global YAML editor never copies instructions or
+ * authority from a built-in or Markdown definition into the user's overrides.
  */
 export function AgentEditor({
   labels, draft, prompt, creating, dirty, saving, error, deleteConfirm, models, recentModelRefs, effortOptions,
@@ -63,9 +62,9 @@ export function AgentEditor({
   // The editor's two views: the settings form, and the prompt Core would send for this agent.
   const [tab, setTab] = useState<"settings" | "prompt">("settings");
   const builtin = Boolean(draft.builtin);
-  const locked = builtin || overridesOnly || !draft.editable;
-  // Instructions, effort and the model list stay editable on a built-in; only a workspace definition is read-only.
-  const readOnly = !draft.editable;
+  const readOnly = !draft.editable || saving;
+  const locked = builtin || overridesOnly || readOnly;
+  const enabled = draft.enabled ?? !draft.disabled;
   const counter = utf8Bytes(draft.instructions);
   const candidates = draft.models ?? [];
   // Each effort menu follows the models that may actually run, not the composer's current pick: a
@@ -76,9 +75,12 @@ export function AgentEditor({
   const candidateEfforts = candidates.map(
     (candidate) => models.find((option) => option.value === candidate.model)?.efforts,
   );
-  const defaultChoices: EffortChoice[] = candidates.length
-    ? effortChoicesFor(candidateEfforts, draft.effort)
-    : effortOptions.map((level) => ({ level: level as AgentEffort, clampedFor: [] }));
+  const defaultChoices: EffortChoice[] = overridesOnly
+    ? effortChoicesFor([...candidateEfforts, EFFORT_ORDER], draft.effort)
+    : candidates.length
+      ? effortChoicesFor(candidateEfforts, draft.effort)
+      : effortOptions.map((level) => ({ level: level as AgentEffort, clampedFor: [] }));
+  if (overridesOnly || draft.effort === "auto") defaultChoices.unshift({ level: "auto", clampedFor: [] });
 
   const effortChoices = effortMenuOptions(defaultChoices, candidateEfforts, labels);
   const policyChoices: PickerOption[] = [
@@ -146,7 +148,9 @@ export function AgentEditor({
         </button>
       </div>
 
-      {tab === "prompt" ? (
+      {tab === "prompt" ? draft.disabled ? (
+        <p className="agents-note">{labels.agentPromptDisabled}</p>
+      ) : (
         <EffectivePromptPanel
           labels={labels}
           workspace={prompt.workspace}
@@ -161,6 +165,22 @@ export function AgentEditor({
       ) : (
         <>
           {!draft.editable && <p className="agents-note agents-locked">{labels.agentsWorkspaceLocked}</p>}
+          {!creating && (
+            <div className="setting-row">
+              <span>{labels.agentEnabled}</span>
+              <button
+                type="button"
+                className="switch"
+                role="switch"
+                aria-label={labels.agentEnabled}
+                aria-checked={enabled}
+                disabled={readOnly}
+                onClick={() => onChange({ ...draft, enabled: !enabled })}
+              >
+                <span />
+              </button>
+            </div>
+          )}
 
           {deleteConfirm && (
             <div className="agents-inline-confirm" role="alert">
@@ -293,6 +313,7 @@ export function AgentEditor({
             models={models}
             recentModelRefs={recentModelRefs}
             candidates={candidates}
+            roleChain={overridesOnly}
             efforts={candidateEfforts}
             readOnly={readOnly}
             onChange={(next) => onChange({ ...draft, models: next.length ? next : null })}

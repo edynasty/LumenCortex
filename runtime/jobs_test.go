@@ -227,6 +227,30 @@ func TestJobJournalRowIsContentFree(t *testing.T) {
 	}
 }
 
+func TestRunJobOutputUsesForegroundBudget(t *testing.T) {
+	skipWithoutSh(t)
+	workspace := gitWorkspace(t)
+	engine := openJobsEngine(t, workspace)
+	ctx := t.Context()
+	owner := newTestSession(t, engine, "job output")
+	binding := engine.runJobs(owner.ID, "run_output", workspace)
+	job, err := binding.Submit(ctx, `printf 'start%60000send' ''`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitJobState(t, engine, job.ID, session.JobCompleted, 20*time.Second)
+	out, err := binding.Output(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = 50 << 10
+	stream := out.Stdout
+	if !stream.Truncated || stream.Total != 60008 || stream.Omitted != 60008-limit ||
+		stream.Head != "start"+strings.Repeat(" ", limit/4-5) || stream.Tail != strings.Repeat(" ", 3*limit/4-3)+"end" {
+		t.Fatalf("job output: head=%d tail=%d total=%d omitted=%d", len(stream.Head), len(stream.Tail), stream.Total, stream.Omitted)
+	}
+}
+
 // The binding a run's tools see refuses a job of another session and lists only its own run's active
 // jobs.
 func TestRunJobBindingRefusesOtherSessions(t *testing.T) {

@@ -198,6 +198,7 @@ export function Composer({
 
   // The selected agent's ceiling caps the permission chip to what Core will actually run (ADR-0009).
   const selectedAgent = agent.agents.find((entry) => entry.id === agent.selectedId);
+  const noAgent = !agent.selectedId || selectedAgent?.disabled;
   const policyCap = underCeiling(POLICY_ORDER, policy, selectedAgent?.policy ?? "full");
   const capReason = selectedAgent ? fill(copy.agentCapsControls, { agent: agentName(selectedAgent, copy) }) : undefined;
 
@@ -207,7 +208,7 @@ export function Composer({
   return (
     <form
       className={`composer ${variant === "new" ? "is-new" : ""} ${running ? "is-running" : ""}`}
-      onSubmit={onSubmit}
+      onSubmit={noAgent ? (event) => event.preventDefault() : onSubmit}
     >
       {environment}
       <textarea
@@ -255,7 +256,7 @@ export function Composer({
           ariaLabel={copy.agentSelector}
           collapsible
           value={agent.selectedId}
-          placeholder={copy.agentAgentName}
+          placeholder={noAgent ? copy.agentNoneEnabled : copy.agentAgentName}
           disabled={busy || agent.locked}
           disabledReason={agent.locked ? copy.agentsChildAgentFixed : undefined}
           options={agent.agents.map((entry) => ({
@@ -311,9 +312,9 @@ export function Composer({
           <button
             className="send-btn"
             type="submit"
-            disabled={!canSubmit || busy}
+            disabled={noAgent || !canSubmit || busy}
             aria-label={variant === "new" ? copy.start : copy.resume}
-            title={sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
+            title={noAgent ? copy.agentNoneEnabled : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
           >
             <Icon name="send" size={16} />
           </button>

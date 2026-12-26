@@ -62,14 +62,6 @@ func (c *Config) merge(source string) error {
 	g, w := c.global.File, c.workspace.File
 	trusted := c.eff.Trusted
 
-	checks := cloneChecks(g.Checks)
-	if checks == nil {
-		checks = map[string]Check{}
-	}
-	for id, check := range checks {
-		check.Source = CheckSourceGlobal
-		checks[id] = check
-	}
 	model := g.Model
 	failover := slices.Clone(g.Failover)
 	effort := cloneEffortPolicy(g.Effort)
@@ -129,7 +121,10 @@ func (c *Config) merge(source string) error {
 				c.workspace.Path, c.global.Path),
 		})
 	}
-	c.eff.DAP = g.DAP.limits()
+	c.eff.DAP = g.DAP.limits(trusted)
+	if err := c.mergeSkills(); err != nil {
+		return err
+	}
 	c.eff.Features = Features{DAP: "off"}.over(g.Features)
 	if trusted {
 		c.eff.Features = c.eff.Features.over(w.Features)
@@ -148,15 +143,7 @@ func (c *Config) merge(source string) error {
 	if mergeErr != nil {
 		return mergeErr
 	}
-	for _, id := range sortedKeys(w.Checks) {
-		if !trusted {
-			drop("checks."+id, "check "+id)
-			continue
-		}
-		check := cloneCheck(w.Checks[id])
-		check.Source = CheckSourceWorkspace
-		checks[id] = check
-	}
+	c.mergeChecks()
 
 	// An untrusted workspace may only choose among the models of global providers. Providers is
 	// still the global catalog here, because the loop above dropped every workspace provider.
@@ -167,7 +154,10 @@ func (c *Config) merge(source string) error {
 			drop("model", "model "+string(w.Model))
 		}
 	}
-	agentDefs, agentSources := c.mergeAgents(providers, drop)
+	agentDefs, agentSources, err := c.mergeAgents(providers, drop)
+	if err != nil {
+		return err
+	}
 	if w.Failover != nil {
 		if trusted || allModels(providers, w.Failover) {
 			failover = slices.Clone(w.Failover)
@@ -195,7 +185,7 @@ func (c *Config) merge(source string) error {
 			return fmt.Errorf("%w: model reference %q: %w", ErrInvalidConfig, ref, ErrUnknownModel)
 		}
 	}
-	agents, err := agentCatalog(agentDefs, agentSources, providers)
+	agents, err := c.agentCatalog(agentDefs, agentSources, providers)
 	if err != nil {
 		return err
 	}
@@ -212,13 +202,33 @@ func (c *Config) merge(source string) error {
 			c.eff.SubagentMax = MinEffort(c.eff.SubagentMax, g.Effort.SubagentMax)
 		}
 	}
-	c.eff.Checks = checks
 	if err := c.mergeSources(source, drop); err != nil {
 		return err
 	}
 	return c.mergeRoles(drop)
 }
 
+func (c *Config) mergeChecks() {
+	checks := cloneChecks(c.global.File.Checks)
+	if checks == nil {
+		checks = map[string]Check{}
+	}
+	for id, check := range checks {
+		check.Source = CheckSourceGlobal
+		checks[id] = check
+	}
+	w := c.workspace.File
+	for _, id := range sortedKeys(w.Checks) {
+		if !c.eff.Trusted {
+			c.eff.Warnings = append(c.eff.Warnings, c.untrustedWarning("checks."+id, "check "+id))
+			continue
+		}
+		check := cloneCheck(w.Checks[id])
+		check.Source = CheckSourceWorkspace
+		checks[id] = check
+	}
+	c.eff.Checks = checks
+}
 func (c *Config) untrustedWarning(key, what string) Warning {
 	return Warning{
 		Code: WarnUntrustedOverride, Path: c.workspace.Path, Key: key,
@@ -383,6 +393,10 @@ func cloneFile(f File) File {
 	out := f
 	out.Failover = slices.Clone(f.Failover)
 	out.Roles = cloneRoles(f.Roles)
+	if f.Skills != nil {
+		s := f.Skills.clone()
+		out.Skills = &s
+	}
 	out.Effort = cloneEffortPolicy(f.Effort)
 	out.Agents = cloneAgents(f.Agents)
 	out.Sources = cloneSources(f.Sources)
@@ -400,6 +414,7 @@ func cloneFile(f File) File {
 	}
 	if f.Execution != nil {
 		execution := *f.Execution
+		execution.PathPrepend, execution.Env = slices.Clone(f.Execution.PathPrepend), maps.Clone(f.Execution.Env)
 		if f.Execution.Budget != nil {
 			b := *f.Execution.Budget
 			execution.Budget = &b

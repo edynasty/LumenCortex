@@ -74,6 +74,8 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 	writeCommandSkill(t, filepath.Join(os.Getenv("HOME"), ".agents", "skills"), "lcx-demo", "PRIVATE-shadowed")
 	writeCommandSkill(t, project, "lcx-demo", "Project choice")
 	writeCommandSkill(t, project, "lcx-project", "Project only")
+	writeCommandSkill(t, filepath.Join(os.Getenv("HOME"), ".claude", "skills"), "lcx-optional", "Explicit root")
+	writeCommandSkill(t, filepath.Join(p.cwd, ".claude", "skills"), "lcx-ignored", "PRIVATE-workspace")
 	writeCommandSkill(t, global, "lcx-disabled", "PRIVATE-disabled")
 	writeCommandSkill(t, global, "invalid name", "PRIVATE-invalid")
 	writeCommandSkill(t, global, "lcx-private", strings.Repeat("x", 148)+" API_KEY=PRIVATE")
@@ -102,11 +104,11 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.cwd, ".lumencortex")); !os.IsNotExist(err) {
 		t.Fatal("command discovery created workspace state")
 	}
-	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q]}`, p.cwd))
+	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q],"skills":{"roots":["~/.claude/skills"],"disabled":["lcx-long"]}}`, p.cwd))
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/set_mode","params":{"sessionId":%q,"modeId":"read-only"}}`, id))
 	p.read("current_mode_update")
 	p.read("config_option_update")
-	if got := readCommandMenu(p, id, "lcx-demo", "lcx-long", "lcx-private", "lcx-project", "tmp"); got["lcx-demo"] != "Project choice" {
+	if got := readCommandMenu(p, id, "lcx-demo", "lcx-optional", "lcx-private", "lcx-project", "tmp"); got["lcx-demo"] != "Project choice" {
 		t.Fatal("trusted project did not shadow global")
 	}
 	p.read(`"id":2`)

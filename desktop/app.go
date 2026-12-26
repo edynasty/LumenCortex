@@ -612,19 +612,17 @@ func (a *App) GetBuildInfo() buildInfo {
 	return currentBuildInfo()
 }
 
-// GetAgents returns Core's merged agent catalog: the four built-ins first, then the custom agents.
+// GetAgents includes disabled definitions so the settings page can restore them.
 func (a *App) GetAgents() (backend.AgentCatalog, error) {
 	return a.backend.Agents()
 }
 
-// GetAgentPresets returns the compiled-in specialists the page may start a draft from. They are not
-// in the catalog until the user saves one.
+// GetAgentPresets returns templates for creating custom copies in a legacy catalog.
 func (a *App) GetAgentPresets() ([]backend.AgentEntry, error) {
 	return a.backend.AgentPresets()
 }
 
-// SaveAgent creates a custom agent (empty id) or updates one in the global file. A built-in keeps
-// its name, description, use and ceilings; only its instructions, effort and models are written.
+// SaveAgent updates global overrides or creates a custom agent in a legacy catalog (empty id).
 // globalDigest is the digest the page last read: a changed file is a conflict and nothing is written.
 func (a *App) SaveAgent(globalDigest string, agent backend.AgentEntry) (backend.AgentCatalog, error) {
 	return a.backend.SaveAgent(globalDigest, agent)

@@ -999,6 +999,11 @@ export type AgentEntry = {
   firstModel?: string;
   models: AgentModelItem[] | null;
   builtin: boolean;
+  markdown?: boolean;
+  /** Saved effective state, including the definition's default. */
+  disabled?: boolean;
+  /** Global override; absent inherits the definition's enabled state. */
+  enabled?: boolean;
   source: AgentSource;
   digest: string;
   forConversation: boolean;

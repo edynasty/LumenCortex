@@ -53,7 +53,7 @@
           "description": "Override only the candidate lists of known agents. Each candidate is a model ref or an object with model and optional effort. An empty list returns the agent to inherited routing. A workspace agentModels object replaces that profile's global overrides.",
           "type": "object",
           "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
-          "maxProperties": 20,
+          "maxProperties": 136,
           "additionalProperties": {"type": "array", "maxItems": 8,"items": {"oneOf": [{"$ref": "#/$defs/modelRef"},{"$ref": "#/$defs/agentModel"}]}}
         }
       }
@@ -117,9 +117,9 @@
       "maxLength": 40
     },
     "description": {
-      "description": "When to use the agent. The model selects delegation agents by this text, so it is required for them. At most 280 bytes.",
+      "description": "When to use the agent. The model selects delegation agents by this text, so it is required for them. At most 4096 bytes.",
       "type": "string",
-      "maxLength": 280
+      "maxLength": 4096
     },
     "use": {
       "description": "conversation: runs threads the user starts; delegation: runs only as a child (spawn_subagent when policy is read-only, start_task when workspace); both. Absent → conversation.",
@@ -134,9 +134,9 @@
       "enum": ["none", "propose", "isolated"]
     },
     "instructions": {
-      "description": "Plain text appended as the last system message of every request the agent makes. It cannot change tools, policy or delegation. At most 16 KiB.",
+      "description": "Plain text appended as the last system message of every request the agent makes. It cannot change tools, policy or delegation. At most 131072 bytes.",
       "type": "string",
-      "maxLength": 16384
+      "maxLength": 131072
     },
     "models": {
       "description": "Ordered model candidates: the first is the model a new session pins, the rest are tried in order after the pinned model under the failover rules. Absent → inherit: a conversation pins model and falls back through failover; a child uses its parent's effective list.",

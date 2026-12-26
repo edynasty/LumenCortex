@@ -12,11 +12,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// The output bounds a job tool returns: the same head and tail the shell tool keeps, so a long build's
-// log is readable without flooding the transcript.
 const (
-	jobHeadBytes = 8 << 10
-	jobTailBytes = 24 << 10
 	// jobListLimit bounds job_list: a run's recent jobs, newest first.
 	jobListLimit = 20
 	// maxJobWaitSeconds bounds job_wait's own timeout; the tool deadline bounds it further.

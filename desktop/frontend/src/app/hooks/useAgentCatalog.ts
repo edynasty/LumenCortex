@@ -12,7 +12,7 @@ const BUILTIN_CATALOG: AgentCatalog = {
 /**
  * Core's agent catalog for the open workspace: one per window, read by the Agents page and by every
  * composer's agent choice (useAgentSelection), so an agent saved on the page is offered everywhere at
- * once. Loading never blocks the UI: the four built-ins are the initial state, and an unavailable
+ * once. Loading never blocks the UI: the built-ins are the initial state, and an unavailable
  * bridge (browser demo, tests) keeps them.
  *
  * The catalog is read again after any global-config write (the page calls reload), when the

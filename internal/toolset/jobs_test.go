@@ -55,7 +55,7 @@ func (j testJobs) Output(ctx context.Context, id string) (JobOutput, error) {
 	if _, err := j.own(ctx, id); err != nil {
 		return JobOutput{}, err
 	}
-	out, err := j.manager.Output(ctx, id, 32<<10)
+	out, err := j.manager.Output(ctx, id, shell.DefaultInlineBytes)
 	if err != nil {
 		return JobOutput{}, err
 	}

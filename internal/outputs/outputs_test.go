@@ -54,6 +54,30 @@ func names(t *testing.T, s *Store) []string {
 	return out
 }
 
+func TestDefaultStreamRetentionKeepsLastByteButNotOverflow(t *testing.T) {
+	const limit = 16 << 20
+	s := testStore(t, DefaultLimits)
+	c := s.Capture("session_a")
+	w := c.Writer("stdout")
+	block := bytes.Repeat([]byte{'x'}, 64<<10)
+	for range limit/len(block) - 1 {
+		_, _ = w.Write(block)
+	}
+	_, _ = w.Write(block[:len(block)-1])
+	_, _ = w.Write([]byte("yz"))
+	handle, kept := c.Publish("stdout", limit+1, 0)
+	if err := c.Close(); err != nil || kept != limit {
+		t.Fatalf("kept=%d, err=%v", kept, err)
+	}
+	page, err := s.Read("session_a", handle, Query{Offset: limit - 2, Limit: 3})
+	if err != nil || page.Data != "xy" || page.Next != limit || page.Total != limit+1 {
+		t.Fatalf("last page: %+v, err=%v", page, err)
+	}
+	if _, err := s.Read("session_a", handle, Query{Offset: limit, Limit: 1}); !errors.Is(err, ErrRange) {
+		t.Fatalf("byte past retention limit: %v", err)
+	}
+}
+
 // Following next from offset 0 returns every kept byte once, in order, whatever the chunks it was
 // written in, the page size and the content; text pages never split a character.
 func TestPagesReturnEveryKeptByteOnce(t *testing.T) {

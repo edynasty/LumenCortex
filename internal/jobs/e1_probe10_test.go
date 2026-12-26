@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -74,10 +75,10 @@ func TestE1LocalCancelDuringAdmittedLaunch(t *testing.T) {
 	}
 	entered, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
-	m.start = func(dir, command string, stdout, stderr io.Writer) (*execCommand, error) {
+	m.start = func(dir, command string, stdout, stderr io.Writer, execution config.Execution) (*execCommand, error) {
 		close(entered)
 		<-resume
-		return startCommand(dir, command, stdout, stderr)
+		return startCommand(dir, command, stdout, stderr, execution)
 	}
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)

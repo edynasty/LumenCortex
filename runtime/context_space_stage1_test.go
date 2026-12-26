@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/instructions"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/skills"
@@ -186,16 +187,36 @@ func TestReadSkillFromOMPGlobalRoot(t *testing.T) {
 	dir := filepath.Join(home, ".omp", "agent", "skills", "omp-only")
 	writeFile(t, filepath.Join(dir, "SKILL.md"), "---\ndescription: OMP catalog entry\n---\nOMP_PRIVATE_BODY")
 	f := newPromptFixture(t, false)
+	preview := func() string {
+		t.Helper()
+		prompt, err := f.engine.EffectivePrompt(t.Context(), EffectivePromptRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return layerByKind(t, prompt.Layers, LayerSkills).Text
+	}
+	if before := preview(); strings.Contains(before, "omp-only") || !strings.Contains(before, "global-skill") {
+		t.Fatalf("unexpected default catalog: %s", before)
+	}
+	settings := `"skills":{"roots":["~/.omp/agent/skills"],"disabled":["global-skill"]}`
+	writeFile(t, filepath.Join(f.globalDir, config.FileName), strings.ReplaceAll(modelConfig(settings), `"context": 8000`, `"context": 32768`))
+	if after := preview(); !strings.Contains(after, "omp-only") || strings.Contains(after, "global-skill") {
+		t.Fatalf("preview ignored config change: %s", after)
+	}
 	sess := newTestSession(t, f.engine, "Read an OMP skill")
 	first := true
 	p := funcProvider{fn: func(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if first {
 			first = false
 			catalog := strings.Join(systemContents(req.Messages), "\n")
-			if !strings.Contains(catalog, "omp-only") || strings.Contains(catalog, "OMP_PRIVATE_BODY") {
+			if !strings.Contains(catalog, "omp-only") || strings.Contains(catalog, "OMP_PRIVATE_BODY") || strings.Contains(catalog, "global-skill") {
 				t.Error("expected only the OMP catalog entry before read_skill")
 			}
-			return toolCallResp("read-omp", "read_skill", `{"id":"omp-only"}`), nil
+			response := toolCallResp("read-omp", "read_skill", `{"id":"omp-only"}`)
+			response.Message.ToolCalls = append(response.Message.ToolCalls,
+				protocol.ToolCall{ID: "blocked-id", Name: "read_skill", Arguments: json.RawMessage(`{"id":"global-skill"}`)},
+				protocol.ToolCall{ID: "blocked-search", Name: "read_skill", Arguments: json.RawMessage(`{"query":"global-skill"}`)})
+			return response, nil
 		}
 		return protocol.ProviderResponse{FinishReason: "stop", Message: protocol.Message{Role: "assistant", Content: "ok"}}, nil
 	}}
@@ -203,7 +224,11 @@ func TestReadSkillFromOMPGlobalRoot(t *testing.T) {
 	if _, err := f.engine.RunAgent(t.Context(), sess.ID, AgentOptions{ModelRef: ref, Input: "go", MaxSteps: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadToolResultsByCallID(t, f.engine, sess.ID)["read-omp"]; !strings.Contains(got, "OMP_PRIVATE_BODY") || strings.Contains(got, home) {
+	results := loadToolResultsByCallID(t, f.engine, sess.ID)
+	if !strings.Contains(results["blocked-id"], "unknown skill") || !strings.Contains(results["blocked-search"], `"matched":0`) {
+		t.Fatalf("disabled skill by id=%q search=%q", results["blocked-id"], results["blocked-search"])
+	}
+	if got := results["read-omp"]; !strings.Contains(got, "OMP_PRIVATE_BODY") || strings.Contains(got, home) {
 		t.Fatalf("read_skill result = %q", got)
 	}
 }
@@ -250,7 +275,7 @@ func TestT10_SkillSnapshotLifecyclePaginationAndConcurrency(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 
 	useGlobalConfig(t, strings.ReplaceAll(
-		modelConfig(`"trustedWorkspaces": [`+quoteJSON(workspace)+`]`),
+		modelConfig(`"trustedWorkspaces": [`+quoteJSON(workspace)+`], "skills":{"roots":["~/.claude/skills"]}`),
 		`"context": 8000`, `"context": 128000`,
 	))
 	globalDir, err := globalDirPath()
@@ -262,7 +287,7 @@ func TestT10_SkillSnapshotLifecyclePaginationAndConcurrency(t *testing.T) {
 	rootClaude := filepath.Join(home, ".claude", "skills")
 
 	escaped1K := strings.Repeat(`a<>&"b `, 140) // ~980B raw, >2 KiB JSON-escaped -> exercises 16 KiB page cap!
-	// 80 enabled + 3 to-be-disabled in rootLC (83 <= 128)
+	// 80 enabled + 3 to-be-disabled in rootLC.
 	for i := 1; i <= 80; i++ {
 		id := fmt.Sprintf("skill-%03d", i)
 		desc := fmt.Sprintf("global lc skill %03d", i)
@@ -275,14 +300,14 @@ func TestT10_SkillSnapshotLifecyclePaginationAndConcurrency(t *testing.T) {
 		id := fmt.Sprintf("skill-disabled-%d", i)
 		writeFile(t, filepath.Join(rootLC, id, "SKILL.md"), fmt.Sprintf("---\ndescription: disabled %d\n---\nDISABLED_BODY_%d", i, i))
 	}
-	// 80 enabled in rootAgents + 2 shadowed duplicates of skill-001/skill-002 (82 <= 128)
+	// 80 enabled in rootAgents + 2 shadowed duplicates of skill-001/skill-002.
 	for i := 81; i <= 160; i++ {
 		id := fmt.Sprintf("skill-%03d", i)
 		writeFile(t, filepath.Join(rootAgents, id, "SKILL.md"), fmt.Sprintf("---\ndescription: agents skill %03d\n---\nINITIAL_BODY_%s", i, id))
 	}
 	writeFile(t, filepath.Join(rootAgents, "skill-001", "SKILL.md"), "---\ndescription: shadowed 1\n---\nSHADOWED_1")
 	writeFile(t, filepath.Join(rootAgents, "skill-002", "SKILL.md"), "---\ndescription: shadowed 2\n---\nSHADOWED_2")
-	// 80 enabled in rootClaude (80 <= 128) -> total 240 enabled global skills!
+	// 80 enabled in rootClaude -> total 240 enabled global skills.
 	for i := 161; i <= 240; i++ {
 		id := fmt.Sprintf("skill-%03d", i)
 		writeFile(t, filepath.Join(rootClaude, id, "SKILL.md"), fmt.Sprintf("---\ndescription: claude skill %03d\n---\nINITIAL_BODY_%s", i, id))
@@ -511,7 +536,7 @@ func TestT10_SkillSnapshotLifecyclePaginationAndConcurrency(t *testing.T) {
 	}
 
 	// Step ⑨: Untrusted workspace must withhold project skills and block reading proj-skill-1 by id.
-	useGlobalConfig(t, strings.ReplaceAll(modelConfig(""), `"context": 8000`, `"context": 128000`))
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"skills":{"roots":["~/.claude/skills"]}`), `"context": 8000`, `"context": 128000`))
 	untrustedEngine, err := Open(Options{Workspace: workspace})
 	if err != nil {
 		t.Fatal(err)

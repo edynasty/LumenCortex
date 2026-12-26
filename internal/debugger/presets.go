@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 // PresetProber resolves the host commands of the built-in adapter presets. The
@@ -20,10 +22,16 @@ type PresetProber struct {
 	Run      func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
-// DefaultProber probes the running host.
-func DefaultProber() PresetProber {
-	return PresetProber{GOOS: runtime.GOOS, LookPath: exec.LookPath, Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, name, args...).Output()
+// DefaultProber resolves and launches host probes with the same configured PATH.
+func DefaultProber(execution config.Execution) PresetProber {
+	return PresetProber{GOOS: runtime.GOOS, LookPath: execution.LookPath, Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		path, err := execution.LookPath(name)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.CommandContext(ctx, path, args...)
+		cmd.Env = execution.ChildEnv(cmd.Environ())
+		return cmd.Output()
 	}}
 }
 
@@ -33,7 +41,7 @@ var lldbCandidates = []string{"lldb-dap", "lldb-dap-21", "lldb-dap-20", "lldb-da
 
 // FindLLDB resolves lldb-dap on this host: xcrun on macOS, PATH elsewhere.
 func FindLLDB() (string, error) {
-	return DefaultProber().findLLDB()
+	return DefaultProber(config.Execution{}).findLLDB()
 }
 
 func (p PresetProber) findLLDB() (string, error) {

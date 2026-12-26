@@ -38,7 +38,7 @@ func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 				t.Fatalf("features did not respect overrides: %+v", f)
 			}
 			d := e.DAP
-			if Enabled(d.Discover, true) || d.MaxSessions != 2 || d.LifetimeSeconds != 60 || d.AllowAttach || d.AllowEvaluate || len(d.Adapters) != 1 || d.Adapters[0].ID != "safe" {
+			if Enabled(d.Discover, true) || d.MaxSessions != 2 || d.LifetimeSeconds != 60 || d.AllowAttach || Enabled(d.AllowEvaluate, !trusted) != trusted || len(d.Adapters) != 1 || d.Adapters[0].ID != "safe" {
 				t.Fatalf("workspace modified debugger policy: %+v", d)
 			}
 			if len(e.Warnings) == 0 || e.Warnings[0].Key != "dap" || e.Warnings[0].Code != WarnGlobalOnly {

@@ -97,6 +97,17 @@ describe("ThreadComposer", () => {
     expect(props.onGoalChange).toHaveBeenCalled();
   });
 
+  it("blocks both send paths without a conversation agent and keeps agent settings reachable", async () => {
+    const user = userEvent.setup();
+    const props = renderComposer({ goal: "continue", agent: { agents: [], selectedId: "", onSelect: vi.fn() } });
+    expect(screen.getByRole("button", { name: t.resume })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: t.followUpPlaceholder }), { key: "Enter" });
+    expect(props.onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: `${t.agentSelector}: ${t.agentNoneEnabled}` }));
+    await user.click(screen.getByRole("menuitem", { name: t.manageAgents }));
+    expect(props.onOpenSettings).toHaveBeenCalledWith("agents");
+  });
+
   it("shows a stop control while the agent is running", async () => {
     const user = userEvent.setup();
     const props = renderComposer({ running: true, goal: "continue" });

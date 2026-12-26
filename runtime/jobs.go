@@ -379,7 +379,7 @@ func (r runJobs) Output(ctx context.Context, id string) (toolset.JobOutput, erro
 	if _, err := r.own(ctx, id); err != nil {
 		return toolset.JobOutput{}, err
 	}
-	out, err := r.manager.Output(ctx, id, 32<<10)
+	out, err := r.manager.Output(ctx, id, shell.DefaultInlineBytes)
 	if err != nil {
 		return toolset.JobOutput{}, err
 	}

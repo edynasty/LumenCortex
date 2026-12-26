@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalruntime"
 	"github.com/edynasty/LumenCortex/internal/debugger/dap"
 	"github.com/edynasty/LumenCortex/internal/diag"
@@ -55,6 +57,7 @@ type Adapter struct {
 type Options struct {
 	Adapters    []Adapter
 	Sandbox     evalruntime.SandboxOptions
+	Execution   config.Execution
 	MaxSessions int
 	Lifetime    time.Duration
 	MCP         *mcp.Registry
@@ -184,7 +187,9 @@ func New(opts Options) (*Manager, error) {
 	if opts.Lifetime < time.Second || opts.Lifetime > time.Hour {
 		return nil, errors.New("debug lifetime must be 1s..1h")
 	}
-	m := &Manager{opts: opts, adapters: make(map[string]Adapter), sessions: make(map[string]*session), prober: DefaultProber()}
+	opts.Execution.PathPrepend = slices.Clone(opts.Execution.PathPrepend)
+	opts.Execution.Env = maps.Clone(opts.Execution.Env)
+	m := &Manager{opts: opts, adapters: make(map[string]Adapter), sessions: make(map[string]*session), prober: DefaultProber(opts.Execution)}
 	for _, a := range opts.Adapters {
 		if _, ok := m.adapters[a.ID]; ok {
 			return nil, errors.New("duplicate debug adapter")
@@ -278,6 +283,14 @@ func confined(root, path string) (string, error) {
 	}
 	return resolved, nil
 }
+
+// Unlike discovery, the sandbox never inherits the host environment. The
+// workspace and private temp directory take precedence over global settings.
+func (m *Manager) adapterEnv(root, dir string) []string {
+	env := m.opts.Execution.ChildEnv([]string{"PATH=/usr/bin:/bin"})
+	return append(env, "HOME="+root, "TMPDIR="+filepath.Join(dir, "tmp"))
+}
+
 func (m *Manager) Start(ctx context.Context, opts StartOptions) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
@@ -425,7 +438,12 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (Snapshot, error
 		defer identityRead.Close()
 		defer identityWrite.Close()
 	}
-	cmd, err := evalruntime.ProgramCommand(life, evalruntime.ProgramOptions{Debug: true, Sandbox: m.opts.Sandbox, Executable: a.Command, Args: args, Workspace: root, PrivateDir: s.dir, ReadPaths: a.ReadPaths, Loopback: a.Loopback, Socket: socket, PrepareTarget: prepare, TargetArgs: opts.Args, TargetIdentity: identityWrite, Env: []string{"PATH=/usr/bin:/bin", "HOME=" + root, "TMPDIR=" + filepath.Join(s.dir, "tmp")}, CPUSeconds: int(m.opts.Lifetime.Seconds()), FileBytes: 64 << 20})
+	cmd, err := evalruntime.ProgramCommand(life, evalruntime.ProgramOptions{
+		Debug: true, Sandbox: m.opts.Sandbox, Executable: a.Command, Args: args,
+		Workspace: root, PrivateDir: s.dir, ReadPaths: a.ReadPaths, Loopback: a.Loopback,
+		Socket: socket, PrepareTarget: prepare, TargetArgs: opts.Args, TargetIdentity: identityWrite,
+		Env: m.adapterEnv(root, s.dir), CPUSeconds: int(m.opts.Lifetime.Seconds()), FileBytes: 64 << 20,
+	})
 	if err != nil {
 		return fail(err)
 	}

@@ -18,12 +18,21 @@ const MaxSubagentGoalBytes = 16 << 10
 // AgentCatalogLines are the "- id: description" lines a delegation tool's description lists, one per
 // agent the tool may run (ADR-0009 A3). The model picks by these; nothing else of an agent is shown.
 func AgentCatalogLines(agents []config.AgentInfo) string {
-	var b strings.Builder
+	// Keep all IDs in both the description and the enum. A large Markdown
+	// catalog must not cost half a megabyte on every request.
+	remaining := 6 << 10
 	for _, a := range agents {
+		remaining -= len("\n- : ") + len(a.ID)
+	}
+	var b strings.Builder
+	for i, a := range agents {
 		b.WriteString("\n- ")
 		b.WriteString(a.ID)
 		b.WriteString(": ")
-		b.WriteString(strings.Join(strings.Fields(a.Description), " "))
+		line := truncateUTF8Bytes(strings.TrimSpace(a.Description), remaining/(len(agents)-i))
+		line = strings.Join(strings.Fields(line), " ")
+		b.WriteString(line)
+		remaining -= len(line)
 	}
 	return b.String()
 }
@@ -37,14 +46,16 @@ func AgentIDs(agents []config.AgentInfo) []string {
 	return ids
 }
 
-// AgentParameter is a delegation tool's optional agent parameter: a closed enum of the eligible ids,
-// so the model can only name an agent the launch kind may run.
-func AgentParameter(agents []config.AgentInfo, defaultID string) map[string]any {
-	return map[string]any{
-		"type":        "string",
-		"enum":        AgentIDs(agents),
-		"description": "the agent that runs it; omit for " + defaultID,
+// AgentParameter is a closed enum. Without the built-in default, callers
+// must choose an agent explicitly rather than silently delegating elsewhere.
+func AgentParameter(agents []config.AgentInfo, defaultID string) (map[string]any, bool) {
+	ids := AgentIDs(agents)
+	optional := slices.Contains(ids, defaultID)
+	description := "the agent that runs it"
+	if optional {
+		description += "; omit for " + defaultID
 	}
+	return map[string]any{"type": "string", "enum": ids, "description": description}, optional
 }
 
 // SubagentController runs spawn_subagent's children. agentID is a catalog agent the loop's tool
@@ -72,18 +83,25 @@ func (s *Set) registerSubagentTools() {
 	if s.subagents == nil {
 		return
 	}
-	description := "Spawn one bounded read-only child agent for a focused research, search, diagnostic, or analysis task. Child agents cannot modify files or recursively spawn more agents."
-	properties := map[string]any{"goal": str(), "effort": ChildEffortParameter()}
-	if len(s.subagentAgents) > 0 {
-		description += " Agents that can run it:" + AgentCatalogLines(s.subagentAgents)
-		properties["agent"] = AgentParameter(s.subagentAgents, config.AgentExplore)
+	if s.subagentAgents == nil || len(s.subagentAgents) > 0 {
+		required := []string{"goal"}
+		description := "Spawn one bounded read-only child agent for a focused research, search, diagnostic, or analysis task. Child agents cannot modify files or recursively spawn more agents."
+		properties := map[string]any{"goal": str(), "effort": ChildEffortParameter()}
+		if len(s.subagentAgents) > 0 {
+			description += " Agents that can run it:" + AgentCatalogLines(s.subagentAgents)
+			param, optional := AgentParameter(s.subagentAgents, config.AgentExplore)
+			properties["agent"] = param
+			if !optional {
+				required = append(required, "agent")
+			}
+		}
+		s.add(protocol.ToolSpec{
+			Name:        "spawn_subagent",
+			Description: description,
+			Permission:  "read",
+			Parameters:  obj(properties, required...),
+		}, s.spawnSubagent)
 	}
-	s.add(protocol.ToolSpec{
-		Name:        "spawn_subagent",
-		Description: description,
-		Permission:  "read",
-		Parameters:  obj(properties, "goal"),
-	}, s.spawnSubagent)
 	s.add(protocol.ToolSpec{
 		Name: "resume_subagent", Permission: "read",
 		Description: "Resume one interrupted direct child under this running parent, using the epoch from its recovery plan. Cannot grant authority or undo a user stop. The child stops when this run ends.",
@@ -118,7 +136,8 @@ func (s *Set) spawnSubagent(ctx context.Context, args map[string]any, _ func(pro
 	agentID := strings.TrimSpace(stringArg(args, "agent"))
 	if agentID == "" {
 		agentID = config.AgentExplore
-	} else if !slices.Contains(AgentIDs(s.subagentAgents), agentID) {
+	}
+	if (s.subagentAgents != nil || agentID != config.AgentExplore) && !slices.ContainsFunc(s.subagentAgents, func(a config.AgentInfo) bool { return a.ID == agentID }) {
 		return protocol.ToolResult{}, fmt.Errorf("spawn_subagent cannot run agent %q; choose one of: %s",
 			agentID, strings.Join(AgentIDs(s.subagentAgents), ", "))
 	}

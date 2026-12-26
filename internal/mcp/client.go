@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -19,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
@@ -36,6 +38,7 @@ const closeGrace = 2 * time.Second
 
 type clientOptions struct {
 	onToolsListChanged func()
+	execution          config.Execution
 }
 
 type Client struct {
@@ -105,14 +108,22 @@ func startClient(ctx context.Context, cfg Config, opts clientOptions) (*Client, 
 	}
 	cfg.Workspace = workspace
 
+	execution := opts.execution
+	if cfg.clientOwned {
+		execution = config.Execution{}
+	}
+	path, err := execution.LookPath(cfg.Command)
+	if err != nil {
+		return nil, fmt.Errorf("mcp server %s: command %q is not available: %w", cfg.ID, cfg.Command, err)
+	}
 	var secrets credentials
-	env, err := resolvedEnv(cfg, &secrets)
+	env, err := resolvedEnv(cfg, &secrets, execution)
 	if err != nil {
 		return nil, err
 	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, cfg.Command, cfg.Args...)
+	cmd := exec.CommandContext(procCtx, path, cfg.Args...)
 	cmd.Dir = workspace
 	cmd.Env = env
 	stdinReader, stdin, err := os.Pipe()
@@ -653,7 +664,7 @@ func (c *Client) failAllPending(err error) {
 // Trusted files inherit the runtime environment and resolve references at spawn.
 // Client-supplied processes get only a minimal launch environment plus their
 // approved literals, not the host's provider keys or other arbitrary variables.
-func resolvedEnv(cfg Config, sensitive *credentials) ([]string, error) {
+func resolvedEnv(cfg Config, sensitive *credentials, execution config.Execution) ([]string, error) {
 	var out []string
 	if cfg.clientOwned {
 		out = make([]string, 0, len(cfg.Env)+8)
@@ -688,7 +699,15 @@ func resolvedEnv(cfg Config, sensitive *credentials) ([]string, error) {
 		}
 		out = append(out, name+"="+value)
 	}
-	return out, nil
+	// Keep the server's own settings (including resolved credentials) more
+	// specific than global defaults. Sanitize its final PATH as well.
+	if len(cfg.Env) > 0 && len(execution.Env) > 0 {
+		execution.Env = maps.Clone(execution.Env)
+		for name := range cfg.Env {
+			delete(execution.Env, name)
+		}
+	}
+	return execution.ChildEnv(out), nil
 }
 
 func (c *Client) setLastError(value string) {

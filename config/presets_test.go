@@ -20,8 +20,8 @@ func TestAgentPresetsAreValidCatalogEntries(t *testing.T) {
 		if preset.ID == "" || preset.Agent.Name == "" || preset.Agent.Description == "" {
 			t.Fatalf("preset %+v has no id, name or description", preset)
 		}
-		if IsBuiltinAgent(preset.ID) {
-			t.Fatalf("preset %q reuses a built-in id", preset.ID)
+		if !IsBuiltinAgent(preset.ID) {
+			t.Fatalf("preset %q has no built-in counterpart", preset.ID)
 		}
 		if len(preset.Agent.Description) > MaxAgentDescriptionSize {
 			t.Fatalf("preset %q description is %d bytes", preset.ID, len(preset.Agent.Description))
@@ -46,6 +46,16 @@ func TestAgentPresetsAreValidCatalogEntries(t *testing.T) {
 	}
 	if _, err := Parse(raw); err != nil {
 		t.Fatalf("presets do not round-trip through Parse: %v", err)
+	}
+	e, err := loadedGlobal(t, string(raw), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range presets {
+		a, ok := e.Agent(p.ID)
+		if !ok || a.Builtin || a.Use != p.Agent.Use || a.Policy != p.Agent.Policy || a.Effort != p.Agent.Effort || a.Instructions != p.Agent.Instructions {
+			t.Fatalf("saved preset %q changed: %+v", p.ID, a)
+		}
 	}
 }
 

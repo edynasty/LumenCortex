@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 // lcRegistry is a registry with one writable LumenCortex root per scope.
@@ -219,6 +221,8 @@ func TestExternalRootsAreReadInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	workspace := t.TempDir()
 	globalDir := filepath.Join(home, "config", "lumencortex")
 	shared := filepath.Join(home, "repo", "skills", "linked")
@@ -240,6 +244,7 @@ func TestExternalRootsAreReadInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registry = registry.WithConfig(config.Skills{Roots: []string{filepath.Join(home, ".claude", "skills")}})
 	if err := registry.Save(ScopeGlobal, "dup", "---\ndescription: lumencortex copy\n---\nlc dup"); err != nil {
 		t.Fatal(err)
 	}
@@ -324,14 +329,73 @@ func TestExternalRootsAreReadInPlace(t *testing.T) {
 	}
 }
 
+func TestConfiguredSkillRootsPreserveOrderAndDenyOverrides(t *testing.T) {
+	home, workspace, globalDir := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	first, second := t.TempDir(), t.TempDir()
+	agents := filepath.Join(home, ".agents", "skills")
+	project := filepath.Join(workspace, ".agents", "skills")
+	writeSkill(t, filepath.Join(first, "shared"), "first body")
+	writeSkill(t, filepath.Join(second, "shared"), "second body")
+	writeSkill(t, filepath.Join(second, "blocked"), "global private")
+	writeSkill(t, filepath.Join(project, "blocked"), "project private")
+	writeSkill(t, filepath.Join(project, "local"), "project body")
+	writeSkill(t, filepath.Join(home, ".claude", "skills", "ignored-global"), "not opted in")
+	writeSkill(t, filepath.Join(workspace, ".claude", "skills", "ignored-project"), "not opted in")
+	base, err := NewRegistry(DefaultRoots(globalDir, home, workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := base.WithConfig(config.Skills{
+		Roots:    []string{first, agents, first, project, second},
+		Disabled: []string{"blocked"},
+	})
+	if got := r.Roots(ScopeGlobal); len(got) != 4 || got[1].Path != agents || got[2].Path != first || got[3].Path != second || got[2].Writable || got[3].Writable {
+		t.Fatalf("configured roots: %+v", got)
+	}
+	if err := base.SetEnabled(ScopeProject, "blocked", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, trusted := range []bool{false, true} {
+		p, err := r.Prompt(PromptOptions{IncludeProject: trusted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eligible, err := r.Eligible(trusted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if trusted {
+			want++
+		}
+		if len(p.Eligible) != want || len(eligible) != want || p.Eligible[want-1].Content != "first body" || eligible[want-1].ID != "shared" || strings.Contains(p.Text+p.CompactText, "blocked") {
+			t.Fatalf("trusted=%t prompt=%+v menu=%+v", trusted, p, eligible)
+		}
+		if trusted && (p.Eligible[0].ID != "local" || eligible[0].ID != "local") {
+			t.Fatal("trusted project root was lost")
+		}
+	}
+	cat, err := r.InspectWP8(ScopeGlobal)
+	if err != nil || len(cat.Entries) != 2 || cat.Entries[0].ID != "blocked" || cat.Entries[0].Enabled {
+		t.Fatalf("global Host catalog: %+v, %v", cat, err)
+	}
+	if row, body, ok := cat.ReadWP8Source(ScopeGlobal, SourceAgents, "shared"); !ok || !row.ReadOnly || body != "first body" {
+		t.Fatalf("Host source: %+v, %q", row, body)
+	}
+	if got, err := base.Eligible(true); err != nil || len(got) != 2 || got[0].ID != "blocked" || got[1].ID != "local" {
+		t.Fatalf("default registry changed: %+v, %v", got, err)
+	}
+}
+
 func TestOMPGlobalSkillRoot(t *testing.T) {
-	home, workspace, otherHome, override := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("HOME", otherHome)
-	t.Setenv("USERPROFILE", otherHome)
+	home, workspace, override := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	defaultAgent := filepath.Join(home, ".omp", "agent")
 	for dir, id := range map[string]string{
 		defaultAgent: "default-skill", override: "override-skill",
-		filepath.Join(otherHome, ".omp", "agent"): "wrong-home",
 		filepath.Join(workspace, ".omp", "agent"): "wrong-scope",
 	} {
 		writeSkill(t, filepath.Join(dir, "skills", id), id+" body")
@@ -340,12 +404,17 @@ func TestOMPGlobalSkillRoot(t *testing.T) {
 		{"", defaultAgent, "default-skill"},
 		{"relative/agent", defaultAgent, "default-skill"},
 		{"  " + override + string(filepath.Separator) + ".  ", override, "override-skill"},
+		{override, defaultAgent, "default-skill"},
 	} {
 		t.Setenv("PI_CODING_AGENT_DIR", tc.env)
 		r, err := NewRegistry(DefaultRoots("", home, workspace))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if items, err := r.Eligible(true); err != nil || len(items) != 0 {
+			t.Fatalf("OMP was discovered without opt-in: %+v, %v", items, err)
+		}
+		r = r.WithConfig(config.Skills{Roots: []string{filepath.Join(tc.agent, "skills")}})
 		prompt, err := r.Prompt(PromptOptions{IncludeProject: true})
 		if err != nil || len(prompt.Eligible) != 1 {
 			t.Fatalf("override %q: eligible=%+v, err=%v", tc.env, prompt.Eligible, err)
@@ -364,6 +433,8 @@ func TestOMPGlobalSkillRoot(t *testing.T) {
 func TestOMPSkillPrecedenceAndTrust(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	home, globalDir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	omp := filepath.Join(home, ".omp", "agent", "skills")
 	for _, id := range []string{"first", "second", "third", "external"} {
 		writeSkill(t, filepath.Join(omp, id), "OMP "+id)
@@ -379,6 +450,7 @@ func TestOMPSkillPrecedenceAndTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r = r.WithConfig(config.Skills{Roots: []string{filepath.Join(home, ".claude", "skills"), omp}})
 	all, err := r.List(ScopeGlobal)
 	if err != nil {
 		t.Fatal(err)

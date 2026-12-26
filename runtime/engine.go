@@ -431,7 +431,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		// Operational Catalog failure is advisory; live discovery/Engine still work.
 		// registry keeps independently observable diagnostics rather than external debt.
 	}
-	// DefaultRoots keeps cross-agent skills read-only and the OMP agent root global-only.
+	// Only the base roots live on the Engine. Each run applies its own configuration view.
 	home, _ := os.UserHomeDir()
 	globalSkills, projectSkills := skills.DefaultRoots(skillGlobalDir, home, workspace)
 	skillRegistry, err := skills.NewRegistry(globalSkills, projectSkills)
@@ -483,6 +483,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	if diagLog != nil {
 		engine.log = diagLog.Logger()
 	}
+	mcpRegistry.SetExecution(engine.executionLimits)
 	engine.reportCatalogCleanup("workspace.open", catalogStartupErr)
 	// One editing engine per workspace: a session's read snapshots and the collaboration layer's write
 	// leases outlive a run. Each commit carries its toolset's path guard (editing.Plan.Host), so this
@@ -1260,10 +1261,8 @@ func (s *SessionHandle) RunShell(ctx context.Context, command string) (ShellResu
 		return ShellResult{}, err
 	}
 	defer lease.Release()
-	runner := s.engine.shell
-	if workspace != s.engine.workspace {
-		runner = shell.New(workspace)
-	}
+	runner := *s.engine.shell
+	runner.Workspace, runner.Execution = workspace, s.engine.executionLimits()
 	s.engine.events.publish("tool.start", s.ID, hostShellEvent{"name": "shell", "command": command})
 	result, err := runner.Run(ctx, command, func(chunk shell.StreamEvent) {
 		s.engine.events.publish("tool.output", s.ID, map[string]any{

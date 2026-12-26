@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { AgentCatalog, AgentEntry } from "../../types";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
+import { AGENT_LIMITS } from "../../app/agent-catalog";
 import { draftStore } from "../settings/draft-store";
 import { AgentsPage } from "./AgentsPage";
 
@@ -40,7 +41,7 @@ const reviewer = entry({
 
 const catalog = (agents: AgentEntry[]): AgentCatalog => ({
   agents,
-  limits: { maxCustom: 16, name: 40, description: 280, instructions: 16 << 10, models: 8, idPattern: "^[a-z][a-z0-9-]{0,39}$" },
+  limits: AGENT_LIMITS,
   globalPath: "/home/lumencortex.json",
   globalDigest: "sha256:g",
 });
@@ -107,7 +108,42 @@ describe("AgentsPage", () => {
     expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: "ask", role: "@audit", serviceTier: "priority", models: null }));
   });
 
-  it("lists the four built-ins with a badge and a custom agent", () => {
+  it("restores a disabled specialist through the save bar without requesting a disabled prompt", async () => {
+    const user = userEvent.setup();
+    const specialist = entry({
+      id: "security-reviewer", name: "Security Reviewer", builtin: true, source: "builtin", disabled: true,
+      use: "delegation", forConversation: false, policy: "read-only", delegation: "none", role: "@slow",
+    });
+    const controller = renderPage([...builtins, specialist], { globalPath: "/cfg/lumencortex.yaml" });
+    await user.click(screen.getByRole("button", { name: /Security Reviewer.*Disabled/ }));
+    mocks.effectivePrompt.mockClear();
+    await user.click(screen.getByRole("tab", { name: t.agentsTabPrompt }));
+    expect(screen.getByText(t.agentPromptDisabled)).toBeInTheDocument();
+    expect(mocks.effectivePrompt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: t.agentsTabSettings }));
+    const toggle = screen.getByRole("switch", { name: t.agentEnabled });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(controller.save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: specialist.id, enabled: true, role: "@slow" }));
+  });
+
+  it("edits only overrides of a global Markdown agent and removes the enabled override on reset", async () => {
+    const user = userEvent.setup();
+    const helper = entry({ id: "helper", name: "Helper", markdown: true, enabled: true, instructions: "Keep the definition." });
+    const controller = renderPage([helper], { globalPath: "/cfg/lumencortex.json" });
+    expect(screen.getByDisplayValue(helper.instructions)).toBeDisabled();
+    expect(screen.queryByRole("button", { name: t.agentsDelete })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: t.agentEnabled }));
+    await user.click(screen.getByRole("button", { name: t.save }));
+    expect(controller.save).toHaveBeenCalledWith(expect.objectContaining({ id: helper.id, enabled: false, instructions: "" }));
+    await user.click(screen.getByRole("button", { name: t.agentsReset }));
+    expect(controller.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: helper.id, enabled: undefined, instructions: "" }));
+  });
+
+  it("keeps legacy custom copies distinct from built-ins", () => {
     renderPage([...builtins, reviewer]);
     const list = screen.getByRole("list", { name: t.agentsSelectHint });
     expect(within(list).getByText(t.agentAskName)).toBeInTheDocument();
@@ -254,6 +290,7 @@ describe("AgentsPage", () => {
     await user.click(screen.getByRole("button", { name: /Local helper/ }));
     const editor = screen.getByRole("region", { name: "Local helper" });
     expect(within(editor).getByText(t.agentsWorkspaceLocked)).toBeInTheDocument();
+    expect(within(editor).getByRole("switch", { name: t.agentEnabled })).toBeDisabled();
     expect(within(editor).queryByRole("button", { name: t.save })).toBeNull();
   });
 

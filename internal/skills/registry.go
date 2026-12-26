@@ -25,32 +25,24 @@ var skillIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // is written; the enablement of every skill of a scope, wherever it lives, is kept in that scope's
 // state file beside its LumenCortex root, so another tool's files are never changed.
 type Registry struct {
-	mu      sync.RWMutex
-	global  []Root
-	project []Root
+	mu       *sync.RWMutex // shared by all configuration views of the same writable roots
+	global   []Root
+	project  []Root
+	disabled map[string]bool
 }
 
-// DefaultRoots lists LumenCortex, .agents and .claude in precedence order in both scopes.
-// The OMP agent directory contributes a final global root only. An empty home omits home-relative
-// roots; an absolute PI_CODING_AGENT_DIR is independent of home.
+// DefaultRoots lists only LumenCortex and .agents, in precedence order in both scopes.
 func DefaultRoots(globalDir, home, workspace string) (global, project []Root) {
 	if globalDir != "" {
 		global = append(global, Root{Source: SourceLumenCortex, Path: filepath.Join(globalDir, "skills"), Writable: true})
 	}
 	if home != "" {
-		global = append(global,
-			Root{Source: SourceAgents, Path: filepath.Join(home, ".agents", "skills")},
-			Root{Source: SourceClaude, Path: filepath.Join(home, ".claude", "skills")},
-		)
-	}
-	if dir := config.OMPAgentDirForHome(home); dir != "" {
-		global = append(global, Root{Source: SourceOMP, Path: filepath.Join(dir, "skills")})
+		global = append(global, Root{Source: SourceAgents, Path: filepath.Join(home, ".agents", "skills")})
 	}
 	if workspace != "" {
 		project = append(project,
 			Root{Source: SourceLumenCortex, Path: filepath.Join(workspace, ".lumencortex", "skills"), Writable: true},
 			Root{Source: SourceAgents, Path: filepath.Join(workspace, ".agents", "skills")},
-			Root{Source: SourceClaude, Path: filepath.Join(workspace, ".claude", "skills")},
 		)
 	}
 	return global, project
@@ -98,7 +90,53 @@ func NewRegistry(global, project []Root) (*Registry, error) {
 	if len(g) == 0 && len(p) == 0 {
 		return nil, errors.New("at least one skill root is required")
 	}
-	return &Registry{global: g, project: p}, nil
+	return &Registry{mu: new(sync.RWMutex), global: g, project: p}, nil
+}
+
+// WithConfig derives a view for one effective configuration without mutating the Engine's
+// registry. Project roots retain their trust boundary even if repeated in the global list.
+func (r *Registry) WithConfig(s config.Skills) *Registry {
+	if r == nil || len(s.Roots) == 0 && len(s.Disabled) == 0 {
+		return r
+	}
+	view := &Registry{mu: r.mu, global: r.global, project: r.project}
+	if len(s.Disabled) > 0 {
+		view.disabled = make(map[string]bool, len(s.Disabled))
+		for _, id := range s.Disabled {
+			view.disabled[id] = true
+		}
+	}
+	if len(s.Roots) == 0 {
+		return view
+	}
+	seen := make(map[string]bool, len(r.global)+len(r.project)+len(s.Roots))
+	for _, root := range r.global {
+		seen[root.Path] = true
+	}
+	for _, root := range r.project {
+		seen[root.Path] = true
+	}
+	view.global = make([]Root, len(r.global), len(r.global)+len(s.Roots))
+	copy(view.global, r.global)
+	home, _ := os.UserHomeDir()
+	omp := config.OMPAgentDirForHome(home)
+	for _, path := range s.Roots {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		// The Host contract represents other read-only Agent Skills roots as agents.
+		source := SourceAgents
+		switch {
+		case home != "" && path == filepath.Join(home, ".claude", "skills"):
+			source = SourceClaude
+		case home != "" && path == filepath.Join(home, ".omp", "agent", "skills"),
+			omp != "" && path == filepath.Join(omp, "skills"):
+			source = SourceOMP
+		}
+		view.global = append(view.global, Root{Source: source, Path: path})
+	}
+	return view
 }
 
 // Roots returns a scope's roots in precedence order.
@@ -130,7 +168,7 @@ func (r *Registry) List(scope string) ([]Skill, error) {
 		}
 		out := make([]Skill, 0, len(all))
 		for _, item := range all {
-			item.Enabled = enabledIn(state, item.ID, true)
+			item.Enabled = r.enabledIn(state, item.ID, true)
 			out = append(out, item.Skill)
 		}
 		return out, nil
@@ -347,7 +385,10 @@ func (r *Registry) Prompt(opts PromptOptions) (PromptResult, error) {
 			return PromptResult{}, err
 		}
 		for _, item := range sortedRaw(project) {
-			item.Enabled = enabledIn(state, item.ID, true)
+			if r.disabled[item.ID] {
+				continue
+			}
+			item.Enabled = r.enabledIn(state, item.ID, true)
 			result.Withheld = append(result.Withheld, item.Skill)
 		}
 	}
@@ -524,7 +565,7 @@ func (r *Registry) rawScope(scope string) (map[string]rawSkill, error) {
 			return nil, err
 		}
 		for id, item := range items {
-			item.Enabled = enabledIn(state, id, true)
+			item.Enabled = r.enabledIn(state, id, true)
 			items[id] = item
 		}
 		return items, nil
@@ -562,16 +603,16 @@ func (r *Registry) rawEffective(includeProject bool) (map[string]rawSkill, []str
 	}
 	out := make(map[string]rawSkill, len(global)+len(project))
 	for id, item := range global {
-		item.Enabled = enabledIn(globalState, id, true)
+		item.Enabled = r.enabledIn(globalState, id, true)
 		// A project can opt out of an inherited skill, but only a trusted project may
 		// re-enable one the user disabled globally.
 		if includeProject || item.Enabled {
-			item.Enabled = enabledIn(projectState, id, item.Enabled)
+			item.Enabled = r.enabledIn(projectState, id, item.Enabled)
 		}
 		out[id] = item
 	}
 	for id, item := range project {
-		item.Enabled = enabledIn(projectState, id, true)
+		item.Enabled = r.enabledIn(projectState, id, true)
 		if _, ok := global[id]; ok {
 			item.Overridden = true
 		}
@@ -727,7 +768,10 @@ func (r *Registry) statePath(scope string) string {
 	return filepath.Join(filepath.Dir(root.Path), "skills-state.json")
 }
 
-func enabledIn(state stateFile, id string, fallback bool) bool {
+func (r *Registry) enabledIn(state stateFile, id string, fallback bool) bool {
+	if r.disabled[id] {
+		return false
+	}
 	if entry, ok := state.Skills[id]; ok {
 		return entry.Enabled
 	}
