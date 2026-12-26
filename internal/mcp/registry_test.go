@@ -841,6 +841,77 @@ func TestAgentAliasCheckedAgainAfterAdmission(t *testing.T) {
 	}
 }
 
+func TestClientGrantIsForOneRootAndSession(t *testing.T) {
+	root := t.TempDir()
+	ctx, client, err := WithClientServers(t.Context(), root, "parent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if ClientRegistry(ctx, root, "parent") != client || !client.BoundToClient(ctx, "parent") {
+		t.Fatal("lost grant for the workspace owning the worktree")
+	}
+	if ClientRegistry(ctx, t.TempDir(), "parent") != nil || client.BoundToClient(ctx, "child") || client.BoundToClient(t.Context(), "parent") {
+		t.Fatal("client grant escaped its workspace, session or turn")
+	}
+}
+
+func TestClientAliasRecheckedAfterEngineCatalogAppears(t *testing.T) {
+	var calls atomic.Int32
+	clientCfg, _ := remoteMCPFixture(t, TransportHTTP, func(_ http.ResponseWriter, _ *http.Request, msg envelope) any {
+		if msg.Method == "tools/call" {
+			calls.Add(1)
+		}
+		return remoteMCPDefault(msg)
+	})
+	clientCfg.ID = "a_b"
+	engineCfg, _ := remoteMCPFixture(t, TransportHTTP, nil)
+	engineCfg.ID = "a.b"
+	engineCfg.Headers = nil
+	ws := t.TempDir()
+	engine, err := NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	if err := engine.UpsertScope(ScopeGlobal, engineCfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx, client, err := WithClientServers(t.Context(), ws, "turn", []Config{clientCfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Start(ctx, clientCfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	tools, conflict, err := engine.AgentToolsWithClient(ws, client)
+	if err != nil || conflict || len(tools) != 1 || !tools[0].FromClient {
+		t.Fatalf("unknown engine catalog suppressed a distinct client ID: %v", err)
+	}
+	var admitted bool
+	_, err = client.CallAgentTool(ctx, AgentCallRequest{
+		Workspace: ws, ServerID: clientCfg.ID, ToolName: "echo", AgentToolName: tools[0].Name,
+		PreferredRegistry: engine, ExpectedBindingSerial: tools[0].BindingSerial,
+		AllowTool: func(AgentTool) error {
+			if !admitted {
+				admitted = true
+				if _, err := engine.Start(ctx, engineCfg.ID, ws); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return nil
+		},
+	})
+	if !admitted || !errors.Is(err, ErrAgentToolDenied) || calls.Load() != 0 {
+		t.Fatalf("new engine alias did not fence a waiting client call: %v", err)
+	}
+	tools, conflict, err = engine.AgentToolsWithClient(ws, client)
+	if err != nil || !conflict || len(tools) != 1 || tools[0].FromClient || tools[0].ServerID != engineCfg.ID {
+		t.Fatalf("engine alias did not win after collision: %v", err)
+	}
+}
+
 func TestRegistryCallAgentToolExecutionBoundary(t *testing.T) {
 	t.Setenv("LCX_MCP_HELPER", "1")
 	ctx := context.Background()

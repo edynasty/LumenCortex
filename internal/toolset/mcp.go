@@ -66,14 +66,16 @@ func (s *Set) liveMCPRegistry() *mcp.Registry {
 	return s.mcp
 }
 
+func sameMCPBinding(registered *mcp.AgentTool, live mcp.AgentTool) bool {
+	return registered.FromClient == live.FromClient && registered.BindingSerial == live.BindingSerial &&
+		registered.ServerID == live.ServerID && registered.ToolName == live.ToolName
+}
+
 func (s *Set) liveMCPBindings() map[string]mcp.AgentTool {
-	if s.mcp == nil || s.liveMCPRegistry() != s.mcp {
+	if (s.mcp == nil && s.clientMCP == nil) || s.liveMCPRegistry() != s.mcp {
 		return nil
 	}
-	bindings, err := s.mcp.AgentTools(s.workspace)
-	if err != nil {
-		return nil
-	}
+	bindings, _, _ := s.mcp.AgentToolsWithClient(s.workspace, s.clientMCP)
 	live := make(map[string]mcp.AgentTool, len(bindings))
 	for _, b := range bindings {
 		live[b.Name] = b
@@ -111,9 +113,12 @@ func mcpErrorContent(ctx context.Context, binding mcp.AgentTool, err error) stri
 }
 
 func (s *Set) registerMCPTools() {
-	bindings, err := s.mcp.AgentTools(s.workspace)
+	bindings, shadowed, err := s.mcp.AgentToolsWithClient(s.workspace, s.clientMCP)
+	if shadowed {
+		s.log.Warn("skipping client MCP tools that conflict with the engine catalog")
+	}
 	if err != nil {
-		return
+		s.log.Warn("MCP catalog unavailable; only resolved tools will be registered")
 	}
 	for _, binding := range bindings {
 		binding := binding
@@ -147,18 +152,27 @@ func (s *Set) registerMCPTools() {
 					Content:    mcpErrorContent(ctx, binding, errors.New(reason)),
 				}, nil
 			}
-			liveReg := s.liveMCPRegistry()
-			if liveReg == nil || liveReg != s.mcp {
+			if s.liveMCPRegistry() != s.mcp {
 				return deny(mcp.PermissionExec, "mcp registry is unavailable or reloaded")
 			}
+			liveReg := s.mcp
 			constraint, hasConstraint := mcpExecutionConstraintFromContext(ctx)
 			req := mcp.AgentCallRequest{
-				Workspace:     s.workspace,
-				AgentToolName: binding.Name,
-				ServerID:      binding.ServerID,
-				ToolName:      binding.ToolName,
-				SessionID:     s.sessionID,
-				Args:          args,
+				Workspace:             s.workspace,
+				AgentToolName:         binding.Name,
+				ServerID:              binding.ServerID,
+				ToolName:              binding.ToolName,
+				SessionID:             s.sessionID,
+				Args:                  args,
+				ExpectedScope:         binding.Scope,
+				ExpectedBindingSerial: binding.BindingSerial,
+			}
+			if binding.FromClient {
+				liveReg = s.clientMCP
+				if !liveReg.BoundToClient(ctx, s.sessionID) || constraint.RequireReplayEligible {
+					return deny(mcp.PermissionExec, "client MCP grant does not cover this call")
+				}
+				req.PreferredRegistry = s.mcp
 			}
 			if hasConstraint {
 				if constraint.ExpectedRegistry != nil && liveReg != constraint.ExpectedRegistry {
@@ -172,7 +186,7 @@ func (s *Set) registerMCPTools() {
 				}
 				if constraint.ExpectedBinding != nil {
 					exp := constraint.ExpectedBinding
-					if exp.Name != binding.Name || exp.ServerID != binding.ServerID || exp.ToolName != binding.ToolName {
+					if exp.Name != binding.Name || !sameMCPBinding(exp, binding) {
 						return deny(mcp.PermissionExec, "mcp resolved tool binding mismatch")
 					}
 					req.ExpectedScope = exp.Scope
@@ -183,6 +197,9 @@ func (s *Set) registerMCPTools() {
 				req.VerifyCatalogFresh = constraint.RequireReplayEligible
 			}
 			req.AllowTool = func(live mcp.AgentTool) error {
+				if s.liveMCPRegistry() != s.mcp {
+					return errors.New("mcp registry reloaded during admission")
+				}
 				livePerm := mcpEffectiveToolPermission(live)
 				liveSpec := protocol.ToolSpec{
 					Name:       live.Name,

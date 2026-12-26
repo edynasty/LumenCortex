@@ -66,6 +66,28 @@ func TestHostHealthReadsAppliedBudgetAndNeverSerializesAPath(t *testing.T) {
 	}
 }
 
+func TestHostSkillsReadOMPGlobalSource(t *testing.T) {
+	useConfigDir(t)
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	const body = "# OMP skill\n"
+	writeFile(t, filepath.Join(agent, "skills", "omp-demo", "SKILL.md"), body)
+	r, _ := openHostRuntime(t)
+	trustOpen(t, r)
+	items, err := r.Skills(t.Context(), "effective")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("effective skills: %+v, %v", items, err)
+	}
+	item := items[0]
+	if item.ID != "omp-demo" || item.Scope != "global" || item.Source != "omp" || !item.ReadOnly {
+		t.Fatalf("OMP identity: %+v", item)
+	}
+	identity := SkillContentIdentity{CatalogScope: "effective", SkillScope: item.Scope, Source: item.Source, ID: item.ID, Basis: item.Basis}
+	if content, err := r.SkillContent(t.Context(), identity); err != nil || content != body {
+		t.Fatalf("OMP content %q, err=%v", content, err)
+	}
+}
+
 func TestHostSkillsReadPagesAndBindContentToTheListedSource(t *testing.T) {
 	useConfigDir(t)
 	r, root := openHostRuntime(t)

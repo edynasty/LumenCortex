@@ -73,6 +73,24 @@ func TestWP8R303SkillSymlinkContainment(t *testing.T) {
 	}
 }
 
+func TestWP8RejectsRedirectedOMPAgent(t *testing.T) {
+	home, outside := t.TempDir(), t.TempDir()
+	writeSkill(t, filepath.Join(outside, "skills", "outside"), "private body")
+	agent := filepath.Join(home, "custom-agent")
+	if err := os.Symlink(outside, agent); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	r, err := NewRegistry(DefaultRoots("", home, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := r.InspectWP8(ScopeGlobal)
+	if err != nil || !cat.Incomplete || len(cat.Entries) != 0 {
+		t.Fatalf("redirected OMP agent: %+v, %v", cat, err)
+	}
+}
+
 func TestWP8R303SkillsRootEscapeRejected(t *testing.T) {
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "ws")

@@ -1377,6 +1377,13 @@ test.describe("skills pane: discovered sources and conflicts", () => {
     await expect(list.locator(".skill-badge", { hasText: ".claude" }).first()).toBeVisible();
     await expect(list.getByText("Shadowed by global:lumencortex")).toBeVisible();
     await expect(list.getByText(/broken link/)).toBeVisible();
+    const omp = list.getByRole("button", { name: /Review notes/ });
+    await expect(omp.getByText(".omp")).toBeVisible();
+    await expect(omp.getByText("Read-only")).toBeVisible();
+    await omp.click();
+    const body = pane.locator("textarea.extensions-content");
+    await expect(body).toHaveValue(/Group findings by severity/);
+    await expect(body).not.toBeEditable();
 
     // The effective view is the winner set; the project entry overrides the global one.
     await pane.getByRole("radio", { name: "Effective" }).click();

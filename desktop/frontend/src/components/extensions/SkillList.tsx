@@ -9,6 +9,7 @@ const SOURCE_LABEL: Record<SkillSource, string> = {
   lumencortex: "LumenCortex",
   agents: ".agents",
   claude: ".claude",
+  omp: ".omp",
 };
 
 type Props = {

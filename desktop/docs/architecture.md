@@ -196,7 +196,8 @@ Wails APIs: `GetAgents`, `SaveAgent`, `DeleteAgent`, `GetEffectivePrompt`
 ## Skills
 
 Core discovers skills from LumenCortex's own roots and the cross-agent conventions (ADR-0015):
-`<GlobalDir>/skills`, `~/.agents/skills` and `~/.claude/skills` globally, and
+`<GlobalDir>/skills`, `~/.agents/skills`, `~/.claude/skills` and `~/.omp/agent/skills` globally
+(an absolute `PI_CODING_AGENT_DIR` replaces `~/.omp/agent`), and
 `<workspace>/.lumencortex/skills`, `.agents/skills` and `.claude/skills` for the project. The first
 root of a scope that has an id provides it; the others are listed with `shadowedBy` and never reach
 a run. Foreign roots are read in place: a skill in another tool's directory, or a linked one, is
@@ -212,7 +213,7 @@ name and description and load a body with `read_skill`, so the pane counts the e
 reach a run instead of implying their text is always in the prompt.
 
 Wails APIs: `GetSkills`, `GetSkillContent`, `SaveSkill`, `DeleteSkill`, `SetSkillEnabled`
-(`internal/backend/skills.go`), with typed bridge methods in `frontend/src/lib/bridge.ts`.
+(reads in `internal/backend/subwp2_events.go`), with typed bridge methods in `frontend/src/lib/bridge.ts`.
 
 ## Execution Notebook
 

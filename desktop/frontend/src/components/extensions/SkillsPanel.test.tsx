@@ -186,6 +186,19 @@ describe("SkillsPanel", () => {
     expect(within(owned).queryByText("Read-only")).not.toBeInTheDocument();
   });
 
+  it("shows a read-only OMP badge and requests the listed OMP source", async () => {
+    const omp = skill({ ...lcGlobal, source: "omp", readOnly: true });
+    setupScopes({ global: [omp] });
+    renderPanel();
+    await showScope("Global");
+
+    const row = await screen.findByRole("button", { name: /Go Runtime/ });
+    expect(within(row).getByText(".omp")).toBeInTheDocument();
+    expect(within(row).getByText("Read-only")).toBeInTheDocument();
+    expect(await screen.findByLabelText("SKILL.md content")).toHaveAttribute("readonly");
+    expect(mocks.skillContent).toHaveBeenCalledWith({ catalogScope: "global", skillScope: "global", source: "omp", id: omp.id, basis: omp.basis });
+  });
+
   it("opens a shadowed duplicate's own details without loading the winner's body", async () => {
     setupScopes({ global: [lcGlobal, claudeDuplicate] });
     renderPanel();

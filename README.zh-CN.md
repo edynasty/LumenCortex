@@ -84,6 +84,8 @@ Go Engine 是正式生产 Runtime 实现。`cmd/lcx-go` 是当前从源码运行
 
 LumenCortex 支持 MCP Server、Skills，以及由宿主程序提供的 Go Plugin API。Plugin API 是扩展接口，不是面向公众的插件市场。
 
+在 ACP 中，授权的客户端 MCP 工具会与全局、受信任工作区 `mcp.json` 中的工具**同时可用**。输入 `/` 可查看已启用技能，包括从 `~/.omp/agent/skills` 只读发现的 OMP 技能。用 `/<skill-id> [补充指令]` 让 Agent 读取并使用技能。信任与重名规则见 [ACP 会话](docs/agent-runtime.zh-CN.md)。
+
 ## 构建与运行 Go CLI
 
 环境要求：

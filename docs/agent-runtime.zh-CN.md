@@ -12,7 +12,9 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 回合之间用 `session/set_config_option` 切换 `mode`、`model`、`thought_level` 或 `source`，也可用 `session/set_mode`、`session/set_model`。选择器只列支持工具调用的模型和适配器能编码的推理档位，另含 `auto`。加载时优先使用已保存的模型。配置至少两个 `sources` 时，**Source Profile** 可联动切换模型、备用链、委派角色和默认推理档位。Provider 凭据通过 Core 配置，不写入提示词。
 - `/source [id]` 查看或切换模型路由。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
 - SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 只实时传输；客户端仍可能展示或保存收到的内容，不可信客户端应关闭该开关。
-- 客户端 `mcpServers` 中受支持的条目替代当轮默认 MCP 目录，支持 stdio、Streamable HTTP、旧式 SSE。仅 `full` 模式通过 `session/request_permission` 请求本轮或本次绑定内的启动授权；其他模式、拒绝或客户端不支持授权时均不启动。客户端凭据与授权不落盘。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
+- 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.json` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
+- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局同名技能按以下顺序取首个：`<globalDir>/skills`、`~/.agents/skills`、`~/.claude/skills`、只读的 `~/.omp/agent/skills`。绝对路径 `PI_CODING_AGENT_DIR` 可替换 `~/.omp/agent`。仅受信任工作区的项目技能可用，且优先于同 ID 的全局技能。
+- 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/source`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
 

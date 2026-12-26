@@ -114,14 +114,24 @@ func (c *connection) permission(ctx context.Context, id string, call map[string]
 
 // Never start a client command on a probe, echo its credentials, or persist
 // approval. A fresh binding (including load/resume) starts without grants.
-func (c *connection) approvedServers(ctx context.Context, b *binding) []mcp.Config {
+func (c *server) approvedServers(ctx context.Context, b *binding, e *lcx.Engine) []mcp.Config {
 	if b.selection.mode != "full" {
 		return nil
+	}
+	// Don't ask to start a server whose ID the engine already owns. The
+	// runtime checks again at discovery, assembly and call time.
+	configured := make(map[string]bool)
+	for _, cfg := range e.MCPConfigs() {
+		configured[cfg.ID] = !cfg.Disabled && !cfg.BlockedByTrust
 	}
 	var approved []mcp.Config
 	for _, cfg := range b.servers {
 		if ctx.Err() != nil {
 			break
+		}
+		if configured[cfg.ID] {
+			fmt.Fprintln(c.diagnostics, "lcx-go: skipping client MCP server: ID already enabled in mcp.json")
+			continue
 		}
 		if !b.approved[cfg.ID] {
 			if diag.MaskSecrets(cfg.ID) != cfg.ID || diag.MaskSecrets(cfg.Command) != cfg.Command {

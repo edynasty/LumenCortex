@@ -17,6 +17,18 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
+// Bind warnings and concurrent prompt diagnostics can share a non-thread-safe writer.
+type diagnosticWriter struct {
+	mu  sync.Mutex
+	out io.Writer
+}
+
+func (w *diagnosticWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.Write(p)
+}
+
 type server struct {
 	*connection
 	factory     lcx.ProviderFactory
@@ -84,6 +96,7 @@ type binding struct {
 	id           string
 	ws           *workspace
 	selection    selection
+	commands     []slashCommand
 	agentID      string
 	execAlways   bool
 	debug        *bool
@@ -252,6 +265,7 @@ func (s *server) notifySelection(ctx context.Context, b *binding, key string) an
 	if key == "source" || key == "model" {
 		s.updateWindow(ctx, b)
 	}
+	s.commandConfig(ctx, b)
 	return options
 }
 
@@ -335,6 +349,6 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		result["sessionId"] = b.id
 	}
 	s.reply(f.ID, result, nil)
-	s.update(b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": availableCommands()})
+	s.setCommands(ctx, b, availableCommands(effective))
 	return nil
 }

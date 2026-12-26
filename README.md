@@ -82,6 +82,8 @@ Platform limits remain explicit: Linux real-adapter DAP and host/VM cgroup/UID B
 
 LumenCortex supports MCP servers, Skills, and a host-supplied Go Plugin API. The Plugin API is an extension interface, not a public plugin marketplace.
 
+In ACP, approved client MCP tools **add to** the global and trusted workspace `mcp.json` tools. Type `/` to browse enabled skills, including read-only OMP skills from `~/.omp/agent/skills`. Use `/<skill-id> [instructions]` to ask the agent to read and apply one. See [ACP sessions](docs/agent-runtime.md) for trust and naming rules.
+
 ## Build and try the Go CLI
 
 Requirements:

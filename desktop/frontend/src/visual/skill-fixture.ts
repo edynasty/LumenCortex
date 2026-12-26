@@ -2,7 +2,7 @@ import type { Skill, SkillContentIdentity, SkillScope } from "../types";
 
 /**
  * The visual harness's skill roots and catalogue (ADR-0015): LumenCortex's own directories plus the
- * `.agents` and `.claude` conventions, one linked skill, one broken link, one same-scope duplicate
+ * `.agents`, `.claude` and global OMP roots, one linked skill, one broken link, one same-scope duplicate
  * and one project override. Mutations change this in-memory copy the way Core changes its roots, so
  * toggling, saving and deleting are visible in the harness.
  */
@@ -11,12 +11,22 @@ type HostFlags = "linked" | "readOnly" | "overridden";
 type FixtureSkill = Omit<Skill, "basis" | HostFlags> & Partial<Pick<Skill, HostFlags>> & { content: string };
 
 /** Root precedence within a scope, highest first. */
-const PRECEDENCE = ["lumencortex", "agents", "claude"] as const;
+const PRECEDENCE = ["lumencortex", "agents", "claude", "omp"] as const;
 
 const body = (name: string, description: string, instructions: string[]) =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n# Instructions\n\n${instructions.map((line) => `- ${line}`).join("\n")}\n`;
 
 const seed: FixtureSkill[] = [
+  {
+    id: "review-notes",
+    name: "Review notes",
+    description: "Summarize a code review",
+    scope: "global",
+    source: "omp",
+    readOnly: true,
+    enabled: true,
+    content: body("Review notes", "Summarize a code review", ["Group findings by severity"]),
+  },
   {
     id: "go-runtime",
     name: "Go Runtime",

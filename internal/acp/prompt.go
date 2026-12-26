@@ -64,42 +64,46 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		return response, invalid("Usage: /review")
 	}
 	c := b.selection
-	cfg, loadErr := config.LoadSource(b.ws.cwd, c.source)
-	if loadErr != nil {
+	cfg, eff := s.commandConfig(ctx, b)
+	if cfg == nil {
 		return response, configurationError
 	}
-	eff := cfg.Effective()
 	if len(input.images) > 0 && !c.acceptsImages(cfg, eff, b.agentID) {
 		return response, invalid(agent.ErrImageUnsupported.Error())
-	}
-	if !review && len(b.servers) != 0 {
-		approved := s.approvedServers(ctx, b)
-		if ctx.Err() != nil {
-			response.StopReason = "cancelled"
-			return response, nil
-		}
-		var registry *mcp.Registry
-		var err error
-		ctx, registry, err = mcp.WithClientServers(ctx, b.ws.cwd, b.id, approved)
-		if err != nil {
-			return response, failed("Cannot prepare client MCP servers")
-		}
-		defer registry.Close()
 	}
 	e, problem := b.ws.open(ctx, s.factory)
 	if problem != nil {
 		return response, problem
 	}
+	if !review && len(b.servers) != 0 {
+		approved := s.approvedServers(ctx, b, e)
+		if ctx.Err() != nil {
+			response.StopReason = "cancelled"
+			return response, nil
+		}
+		if len(approved) > 0 {
+			var registry *mcp.Registry
+			var err error
+			ctx, registry, err = mcp.WithClientServers(ctx, b.ws.cwd, b.id, approved)
+			if err != nil {
+				return response, failed("Cannot prepare client MCP servers")
+			}
+			defer registry.Close()
+		}
+	}
+	original := input.text
 	if review {
 		var problem *rpcError
 		input.text, problem = reviewInput(ctx, e, b)
 		if problem != nil {
 			return response, problem
 		}
+	} else {
+		input.text = b.expandSkill(original)
 	}
 	if b.draft != nil {
 		opts := *b.draft
-		opts.Goal, opts.Input, opts.Images = cmp.Or(title(input.text), "Image attachment"), input.text, input.images
+		opts.Goal, opts.Input, opts.Images = cmp.Or(title(original), "Image attachment"), input.text, input.images
 		if review {
 			opts.Goal = "Review uncommitted changes"
 		}

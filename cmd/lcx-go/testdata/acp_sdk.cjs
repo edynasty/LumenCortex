@@ -10,6 +10,7 @@ const { Readable, Writable } = require('node:stream');
 const {
   LCX_SDK_ROOT: root, LCX_SDK_BIN: bin, LCX_SDK_WORKSPACE: cwd,
   LCX_SDK_ACK: ackURL, LCX_SDK_THOUGHT: thought, LCX_SDK_PNG: png,
+  LCX_SDK_PASEO_URL: paseoURL,
   ELECTRON_RUN_AS_NODE, ...env
 } = process.env;
 const paseo = createRequire(root + '/node_modules/@getpaseo/cli/dist/index.js');
@@ -161,9 +162,78 @@ async function exercise(child) {
   await client.unstable_closeSession({ sessionId });
 }
 
+async function exerciseSkillsAndMCP(child) {
+  const stream = sdk.ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
+  // Requests and notifications are dispatched independently by the SDK. Check
+  // ordering on the wire, not by racing their promise continuations.
+  const order = [];
+  stream.readable = stream.readable.pipeThrough(new TransformStream({
+    transform(frame, controller) {
+      if ('result' in frame) order.push('response');
+      if (frame.params?.update?.sessionUpdate === 'available_commands_update') order.push('menu');
+      controller.enqueue(frame);
+    },
+  }));
+  let menu;
+  const permissions = [];
+  const client = new sdk.ClientSideConnection(() => ({
+    async sessionUpdate({ sessionId, update }) {
+      if (update.sessionUpdate === 'available_commands_update') {
+        menu.resolve({ sessionId, names: update.availableCommands.map(c => c.name) });
+      }
+    },
+    async requestPermission(request) {
+      permissions.push(request);
+      const kind = permissions.length === 1 ? 'allow_always' : 'reject_once';
+      const { optionId } = request.options.find(option => option.kind === kind);
+      return { outcome: { outcome: 'selected', optionId } };
+    },
+  }), stream);
+  schema.zInitializeResponse.parse(await client.initialize({ protocolVersion: 1, clientCapabilities: {} }));
+  const mcpServers = [{ type: 'http', name: 'paseo', url: paseoURL, headers: [{ name: 'X-SDK-Binding', value: 'client-only' }] }];
+  async function bind(request, responseSchema, sessionId) {
+    order.length = 0;
+    menu = Promise.withResolvers();
+    const response = responseSchema.parse(await request());
+    const received = await menu.promise;
+    assert.deepEqual(order, ['response', 'menu']);
+    assert.equal(received.sessionId, sessionId ?? response.sessionId);
+    assert.deepEqual(received.names.slice(0, 4), ['source', 'debug', 'review', 'compact']);
+    assert.deepEqual(received.names.slice(4).sort(), ['sdk-global', 'sdk-omp', 'sdk-project']);
+    return response;
+  }
+  async function prompt(sessionId, text, ...extra) {
+    const result = await client.prompt({ sessionId, prompt: [{ type: 'text', text }, ...extra] });
+    assert.equal(schema.zPromptResponse.parse(result).stopReason, 'end_turn');
+  }
+  const { sessionId } = await bind(() => client.newSession({ cwd, mcpServers }), schema.zNewSessionResponse);
+  assert.equal(permissions.length, 0);
+  await prompt(sessionId, '/sdk-omp 检查页面布局', { type: 'image', mimeType: 'image/png', data: png });
+  assert.equal(permissions.length, 1);
+  await prompt(sessionId, 'Inspect both again.');
+  assert.equal(permissions.length, 1);
+
+  // A second session must not inherit the approved client's catalog, even
+  // though it shares the first session's workspace and Engine.
+  const other = await bind(() => client.newSession({ cwd, mcpServers: [] }), schema.zNewSessionResponse);
+  await prompt(other.sessionId, 'Inspect with global tools only.');
+  assert.equal(permissions.length, 1);
+  await client.unstable_closeSession({ sessionId: other.sessionId });
+
+  await bind(() => client.loadSession({ sessionId, cwd, mcpServers }), schema.zLoadSessionResponse, sessionId);
+  await prompt(sessionId, 'Inspect after a fresh binding.');
+  assert.equal(permissions.length, 2);
+  for (const request of permissions) {
+    assert.equal(request.sessionId, sessionId);
+    assert.equal(request.toolCall.rawInput.origin, paseoURL);
+  }
+  await bind(() => client.unstable_resumeSession({ sessionId, cwd, mcpServers: [] }), schema.zResumeSessionResponse, sessionId);
+  await client.unstable_closeSession({ sessionId });
+}
+
 async function main() {
   const child = spawn(bin, ['acp'], {
-    env: { ...env, LCX_TEST_RUN_MAIN: '1', LCX_ACP_DEFAULT_MODE: 'workspace', LCX_DISABLE_RETRIES: 'true' },
+    env: { ...env, LCX_TEST_RUN_MAIN: '1', LCX_ACP_DEFAULT_MODE: paseoURL ? 'full' : 'workspace', LCX_DISABLE_RETRIES: 'true' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
@@ -173,7 +243,8 @@ async function main() {
     process.exitCode = 1;
   }, 18000);
   try {
-    await Promise.race([exercise(child), closed.then(([code, signal]) => {
+    const scenario = paseoURL ? exerciseSkillsAndMCP : exercise;
+    await Promise.race([scenario(child), closed.then(([code, signal]) => {
       throw new Error(`ACP exited during the exchange: ${code} ${signal}`);
     })]);
     child.stdin.end();

@@ -145,6 +145,95 @@ func TestMCPRegisteredAliasCannotFollowAnotherTool(t *testing.T) {
 	}
 }
 
+func TestMergedMCPBindsOwnerAndTurnNotJustAlias(t *testing.T) {
+	ws := t.TempDir()
+	t.Setenv("LCX_TOOLSET_MCP_HELPER", "1")
+	engine, err := mcp.NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	cfg := mcp.Config{ID: "a.b", Command: os.Args[0], Args: []string{"-test.run=TestToolsetMCPServer"}, ProtocolMode: mcp.ModeLegacy, Include: []string{"inspect"}}
+	if err := engine.UpsertScope(mcp.ScopeGlobal, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(t.Context(), cfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	guest := cfg
+	guest.ID, guest.Include = "a_b", nil
+	guest.Env = map[string]string{"LCX_TOOLSET_MCP_HELPER": "1"}
+	ctx, client, err := mcp.WithClientServers(t.Context(), ws, "session", []mcp.Config{guest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Start(ctx, guest.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	current := engine
+	opts := Options{Workspace: ws, SessionID: "session", Policy: PolicyFull, MCP: engine, ClientMCP: client, CurrentMCP: func() *mcp.Registry { return current }}
+	set, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspect, mutate := mcp.AgentToolName(cfg.ID, "inspect"), mcp.AgentToolName(guest.ID, "mutate")
+	check := func(call context.Context, name string, allowed bool) {
+		t.Helper()
+		res, err := set.Execute(call, name, nil, nil)
+		if err != nil || res.OK != allowed || res.Denied == allowed {
+			t.Fatalf("%s allowed=%t: %+v, %v", name, allowed, res, err)
+		}
+	}
+	check(t.Context(), inspect, true)
+	check(ctx, mutate, true)
+	check(t.Context(), mutate, false)
+	check(WithMCPExecutionConstraint(ctx, MCPExecutionConstraint{ExpectedRegistry: engine}), mutate, false)
+	next, other, err := mcp.WithClientServers(ctx, ws, "session", []mcp.Config{guest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	check(next, mutate, false)
+	current = other
+	check(ctx, inspect, false)
+	check(ctx, mutate, false)
+	current = engine
+
+	// The engine now also claims mutate. Neither Specs nor a direct call may
+	// redirect the old client's registered mutation to it (or vice versa).
+	cfg.Include = nil
+	if err := engine.UpsertScope(mcp.ScopeGlobal, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(ctx, cfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, offered := findSpec(set.Specs(nil), mutate); offered {
+		t.Fatal("stale client alias survived an owner change")
+	}
+	check(ctx, mutate, false)
+	check(ctx, inspect, false)
+	set, err = New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	check(ctx, inspect, true)
+	check(ctx, mutate, true)
+	// Recreating a configured server with the same names isn't an idle restart.
+	if err := engine.DeleteScope(mcp.ScopeGlobal, cfg.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.UpsertScope(mcp.ScopeGlobal, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Start(ctx, cfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	check(ctx, inspect, false)
+}
+
 // ADR-0013: an override from the project file of a trusted workspace makes an unannotated tool
 // read-only, so a read-only run sees and can call it, while the tools it does not cover stay exec
 // and are denied.

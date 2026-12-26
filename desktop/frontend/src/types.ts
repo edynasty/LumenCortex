@@ -10,7 +10,7 @@ export type ToolPermissions = {
 export type SkillScope = "global" | "project" | "effective";
 
 /** The directory convention a skill was found in (Core's skills.Source* constants). */
-export type SkillSource = "lumencortex" | "agents" | "claude";
+export type SkillSource = "lumencortex" | "agents" | "claude" | "omp";
 
 /** One skill Core discovered (ADR-0015). `readOnly` is a foreign root or a linked directory. */
 export type Skill = {

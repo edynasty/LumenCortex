@@ -11,21 +11,31 @@ import (
 )
 
 // The oh-my-pi model roles are one-time input for the presets, never a second model-routing
-// system: OMPRoleModels converts them into plain LC model lists and nothing reads OMP at run time.
+// system: OMPRoleModels converts them into plain LC model lists.
 
 // OMPAgentDir returns the oh-my-pi agent directory: PI_CODING_AGENT_DIR when it is set to an
 // absolute path, else ~/.omp/agent. A relative override is ignored, because it would mean a
 // different directory for every process working directory. The session importer uses it to find
 // <dir>/sessions.
 func OMPAgentDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); dir != "" && filepath.IsAbs(dir) {
-		return filepath.Clean(dir), nil
-	}
 	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := OMPAgentDirForHome(home)
+	if dir == "" && err != nil {
 		return "", fmt.Errorf("oh-my-pi agent directory: %w", err)
 	}
-	return filepath.Join(home, ".omp", "agent"), nil
+	return dir, nil
+}
+
+// OMPAgentDirForHome resolves the same override as OMPAgentDir without consulting the process
+// home. With neither an absolute override nor a supplied home there is no agent directory.
+func OMPAgentDirForHome(home string) string {
+	if dir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".omp", "agent")
 }
 
 // OMPConfigPath returns <OMPAgentDir>/config.yml, or "" when the home directory is unknown.

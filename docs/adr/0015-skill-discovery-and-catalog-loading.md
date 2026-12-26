@@ -28,7 +28,7 @@ Each scope has an ordered list of roots (`skills.DefaultRoots`):
 
 | Scope | Roots, highest first | Writable |
 | --- | --- | --- |
-| global | `<GlobalDir>/skills`, `~/.agents/skills`, `~/.claude/skills` | the first only |
+| global | `<GlobalDir>/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.omp/agent/skills` | the first only |
 | project | `<workspace>/.lumencortex/skills`, `<workspace>/.agents/skills`, `<workspace>/.claude/skills` | the first only |
 
 A skill is `<root>/<id>/SKILL.md`, `id` matching `[A-Za-z0-9._-]{1,64}`. Within a scope the first
@@ -36,6 +36,9 @@ root that has an id provides it; the others are listed with `shadowedBy` (`"glob
 and never reach a run. Across scopes the project skill overrides the global one (`overridden`),
 as before. A root path that appears twice (home is the workspace) is read once. A missing root has
 no skills; an unreadable foreign root hides its skills instead of failing the run.
+
+An absolute `PI_CODING_AGENT_DIR` replaces `~/.omp/agent`. Its skills have source `omp` and
+are global only. A project can disable inherited skills, but only a trusted project can re-enable one.
 
 Project discovery reads the workspace root only; it does not walk up to a repository root as OMP
 does. The Engine workspace is normally the repository root, and walking would make the project

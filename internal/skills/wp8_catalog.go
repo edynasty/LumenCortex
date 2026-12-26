@@ -121,7 +121,7 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 	incomplete := false
 	winners := map[string]string{}
 	for _, root := range r.Roots(scope) {
-		if _, err := os.Lstat(root.Path); err == nil && wp8RootRedirects(root.Path) {
+		if _, err := os.Lstat(root.Path); err == nil && wp8SkillRootRedirects(root) {
 			incomplete = true
 			continue
 		}
@@ -165,7 +165,7 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 				}
 			}
 			if row.Error == "" {
-				size, body, e := wp8ReadSkill(root.Path, dir)
+				size, body, e := wp8ReadSkill(root, dir)
 				if os.IsNotExist(e) {
 					continue
 				}
@@ -190,14 +190,14 @@ func (r *Registry) wp8ScanScope(scope string) ([]rawSkill, bool, error) {
 	return all, incomplete, nil
 }
 
-func wp8ReadSkill(root, dir string) (int64, string, error) {
-	if wp8RootRedirects(root) {
+func wp8ReadSkill(root Root, dir string) (int64, string, error) {
+	if wp8SkillRootRedirects(root) {
 		return 0, "", ErrWP8CatalogUnavailable
 	}
 	if _, err := os.Lstat(dir); err != nil {
 		return 0, "", err
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	realRoot, err := filepath.EvalSymlinks(root.Path)
 	if err != nil {
 		return 0, "", err
 	}
@@ -247,8 +247,19 @@ func wp8ReadSkill(root, dir string) (int64, string, error) {
 	return int64(len(raw)), string(raw), nil
 }
 
-// wp8RootRedirects rejects a skills root that is itself a symlink, and any root whose
-// .lumencortex, .agents or .claude path component redirects the configured root elsewhere.
+func wp8SkillRootRedirects(root Root) bool {
+	if wp8RootRedirects(root.Path) {
+		return true
+	}
+	if root.Source != SourceOMP {
+		return false
+	}
+	// The OMP agent directory may have any name under PI_CODING_AGENT_DIR.
+	info, err := os.Lstat(filepath.Dir(root.Path))
+	return err != nil || info.Mode()&os.ModeSymlink != 0
+}
+
+// wp8RootRedirects rejects a symlink at the root or a directory convention redirecting it.
 func wp8RootRedirects(root string) bool {
 	if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink != 0 {
 		return true
@@ -260,7 +271,7 @@ func wp8RootRedirects(root string) bool {
 	cur := filepath.VolumeName(abs) + string(filepath.Separator)
 	for _, part := range strings.Split(strings.TrimPrefix(abs, cur), string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
-		if part != ".lumencortex" && part != ".agents" && part != ".claude" {
+		if part != ".lumencortex" && part != ".agents" && part != ".claude" && part != ".omp" {
 			continue
 		}
 		info, err := os.Lstat(cur)

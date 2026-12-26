@@ -12,30 +12,40 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/mcp"
+)
+
+const (
+	paseoRoot   = "/Applications/Paseo.app/Contents/Resources/app.asar"
+	paseoHelper = "/Applications/Paseo.app/Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)"
+	sdkPNG      = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
 
 // Exercise the actual SDK shipped with Paseo (0.22.4: ACP SDK 0.17.1),
 // without starting the app, installing npm packages or reading user settings.
-func TestACPPaseoSDK(t *testing.T) {
-	const root = "/Applications/Paseo.app/Contents/Resources/app.asar"
-	const helper = "/Applications/Paseo.app/Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)"
-	for _, path := range []string{root, helper} {
+func paseoSDKEnv(t *testing.T) (global, ws string) {
+	t.Helper()
+	for _, path := range []string{paseoRoot, paseoHelper} {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			t.Skip("Paseo's bundled ACP SDK is unavailable")
 		} else if err != nil {
 			t.Fatal(err)
 		}
 	}
-	global, ws := isolatedCLIEnv(t)
-	home := os.Getenv("HOME")
+	return isolatedCLIEnv(t)
+}
+
+func TestACPPaseoSDK(t *testing.T) {
+	global, ws := paseoSDKEnv(t)
 	if err := os.WriteFile(filepath.Join(ws, "sdk-proof.txt"), []byte("allowed-by-sdk"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 	var requests atomic.Int32
 	var affinity atomic.Value
 	observed := make(chan struct{}, 1)
@@ -85,7 +95,7 @@ func TestACPPaseoSDK(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch n {
 		case 1:
-			if !bytes.Contains(raw, []byte(`"image_url"`)) || !bytes.Contains(raw, []byte("data:image/png;base64,"+png)) {
+			if !bytes.Contains(raw, []byte(`"image_url"`)) || !bytes.Contains(raw, []byte("data:image/png;base64,"+sdkPNG)) {
 				t.Error("missing vision input in provider request")
 			}
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"role":"assistant","reasoning_content":"`+acpPrivate+`"}}]}`+"\n\n")
@@ -174,6 +184,16 @@ func TestACPPaseoSDK(t *testing.T) {
 	  }}}
 	}`, srv.URL, srv.URL, srv.URL))
 
+	runPaseoSDK(t, ws, "LCX_SDK_ACK="+srv.URL+"/observed")
+	if got := requests.Load(); got != 8 {
+		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
+	}
+	acpState(t, true)
+}
+
+func runPaseoSDK(t *testing.T, ws string, extraEnv ...string) {
+	t.Helper()
+	home := os.Getenv("HOME")
 	script, err := os.Open("testdata/acp_sdk.cjs")
 	if err != nil {
 		t.Fatal(err)
@@ -185,16 +205,17 @@ func TestACPPaseoSDK(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, helper, "--input-type=commonjs", "-")
+	cmd := exec.CommandContext(ctx, paseoHelper, "--input-type=commonjs", "-")
 	cmd.Dir, cmd.Stdin = home, script
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = []string{
 		"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
 		"XDG_CONFIG_HOME=" + os.Getenv("XDG_CONFIG_HOME"), "XDG_STATE_HOME=" + os.Getenv("XDG_STATE_HOME"),
 		"XDG_CACHE_HOME=" + filepath.Join(home, "cache"), "XDG_DATA_HOME=" + filepath.Join(home, "data"),
-		"ELECTRON_RUN_AS_NODE=1", "LCX_SDK_ROOT=" + root, "LCX_SDK_BIN=" + bin, "LCX_SDK_WORKSPACE=" + ws,
-		"LCX_SDK_ACK=" + srv.URL + "/observed", "LCX_SDK_THOUGHT=" + acpPrivate, "LCX_SDK_PNG=" + png,
+		"ELECTRON_RUN_AS_NODE=1", "LCX_SDK_ROOT=" + paseoRoot, "LCX_SDK_BIN=" + bin, "LCX_SDK_WORKSPACE=" + ws,
+		"LCX_SDK_THOUGHT=" + acpPrivate, "LCX_SDK_PNG=" + sdkPNG,
 	}
+	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 77 {
 		t.Skip("Paseo does not bundle @agentclientprotocol/sdk")
@@ -205,8 +226,115 @@ func TestACPPaseoSDK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Paseo SDK: %v: %s", err, out)
 	}
-	if got := requests.Load(); got != 8 {
-		t.Fatalf("got %d provider requests; want 3 Chat, 2 Messages and 3 Responses, none for local commands", got)
+}
+
+// Both endpoints expose the same unqualified tool. Only the owner can produce
+// its receipt, and a client-only header must never reach the global endpoint.
+func sdkMCPServer(t *testing.T, name, header string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-SDK-Binding") != header {
+			t.Errorf("wrong binding header at %s", name)
+		}
+		var req struct {
+			ID     json.RawMessage
+			Method string
+			Params struct{ Name string }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"` + mcp.ProtocolLegacy + `","capabilities":{"tools":{}}}`
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
+			result = `{"tools":[{"name":"inspect","inputSchema":{"type":"object","properties":{}}}]}`
+		case "tools/call":
+			if req.Params.Name != "inspect" {
+				t.Errorf("%s received tool %q", name, req.Params.Name)
+			}
+			result = `{"content":[{"type":"text","text":"` + name + `-receipt"}]}`
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestACPPaseoSDKSkillsAndMCP(t *testing.T) {
+	global, ws := paseoSDKEnv(t)
+	configDir := filepath.Dir(global)
+	omp := filepath.Join(os.Getenv("HOME"), "custom-omp-agent")
+	for id, dir := range map[string]string{"sdk-omp": omp, "sdk-global": configDir, "sdk-project": filepath.Join(ws, ".lumencortex")} {
+		writeConfig(t, filepath.Join(dir, "skills", id, "SKILL.md"), "---\nname: Display name\ndescription: Inspect a page\n---\n"+id+"-instructions")
 	}
-	acpState(t, true)
+	chromeURL := sdkMCPServer(t, "chrome", "")
+	paseoURL := sdkMCPServer(t, "paseo", "client-only")
+	writeConfig(t, filepath.Join(configDir, "mcp.json"), fmt.Sprintf(`{"servers":{"chrome-devtools":{"type":"http","url":%q}}}`, chromeURL))
+	chrome := mcp.AgentToolName("chrome-devtools", "inspect")
+	paseo := mcp.AgentToolName("paseo", "inspect")
+	provider := newScriptedSSEServer(t, func(step int, body map[string]any) sseReply {
+		switch step {
+		case 0:
+			return sseReply{ToolCalls: []sseToolCall{{ID: "skill", Name: "read_skill", Args: map[string]string{"id": "sdk-omp"}}}}
+		case 1, 3, 5, 7:
+			calls := []sseToolCall{{ID: fmt.Sprintf("chrome_%d", step), Name: chrome, Args: struct{}{}}}
+			if step == 1 || step == 3 {
+				calls = append(calls, sseToolCall{ID: fmt.Sprintf("paseo_%d", step), Name: paseo, Args: struct{}{}})
+			}
+			return sseReply{ToolCalls: calls}
+		default:
+			return sseReply{Text: "Inspected."}
+		}
+	})
+	writeConfig(t, global, fmt.Sprintf(`{"trustedWorkspaces":[%q],"model":"local/m","providers":{"local":{
+		"settings":{"baseURL":%q},"models":{"m":{"modalities":{"input":["text","image"]}}}}}}`, ws, provider.URL))
+	runPaseoSDK(t, ws, "PI_CODING_AGENT_DIR="+omp, "LCX_SDK_PASEO_URL="+paseoURL)
+
+	reqs := provider.requests()
+	if len(reqs) != 9 {
+		t.Fatalf("got %d provider requests; want a skill read and four MCP turns", len(reqs))
+	}
+	for _, req := range reqs {
+		names := wireToolNames(t, req.Body)
+		if !slices.Contains(names, chrome) || slices.Contains(names, paseo) != (req.Step < 5) {
+			t.Errorf("step %d: incorrect MCP scope: %v", req.Step, names)
+		}
+	}
+	first := reqs[0].Body
+	if !slices.Contains(wireToolNames(t, first), "read_skill") || !strings.Contains(wireToolOutputByID(reqs[1].Body, "skill"), "sdk-omp-instructions") {
+		t.Error("read_skill did not expose the selected OMP skill body")
+	}
+	messages, _ := first["messages"].([]any)
+	var instructed bool
+	for _, message := range messages {
+		m, _ := message.(map[string]any)
+		raw, _ := json.Marshal(m["content"])
+		if bytes.Contains(raw, []byte("sdk-omp-instructions")) {
+			t.Error("skill body injected before read_skill")
+		}
+		if m["role"] == "user" && bytes.Contains(raw, []byte("read_skill")) && bytes.Contains(raw, []byte("sdk-omp")) &&
+			bytes.Contains(raw, []byte("检查页面布局")) && bytes.Contains(raw, []byte("data:image/png;base64,"+sdkPNG)) {
+			instructed = true
+		}
+	}
+	if !instructed {
+		t.Error("missing skill instruction, original task or image in user input")
+	}
+	for _, step := range []int{1, 3, 5, 7} {
+		body := reqs[step+1].Body
+		if !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("chrome_%d", step)), "chrome-receipt") ||
+			(step < 5 && !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("paseo_%d", step)), "paseo-receipt")) {
+			t.Errorf("step %d: missing or misrouted MCP tool result", step)
+		}
+	}
 }

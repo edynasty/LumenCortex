@@ -197,6 +197,7 @@ func TestSkillPromptWithholdsProjectScopeWithoutTrust(t *testing.T) {
 // LumenCortex root wins a conflict and the loser is listed as shadowed, a broken link is reported,
 // and nothing LumenCortex does (save, delete, disable) writes into another tool's directory.
 func TestExternalRootsAreReadInPlace(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	home, err := filepath.EvalSymlinks(t.TempDir()) // RealPath is resolved; macOS temp dirs are links
 	if err != nil {
 		t.Fatal(err)
@@ -303,6 +304,120 @@ func TestExternalRootsAreReadInPlace(t *testing.T) {
 	}
 	if body, _ := os.ReadFile(filepath.Join(shared, "SKILL.md")); !strings.Contains(string(body), "linked body") {
 		t.Fatal("the linked skill's files changed")
+	}
+}
+
+func TestOMPGlobalSkillRoot(t *testing.T) {
+	home, workspace, otherHome, override := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", otherHome)
+	t.Setenv("USERPROFILE", otherHome)
+	defaultAgent := filepath.Join(home, ".omp", "agent")
+	for dir, id := range map[string]string{
+		defaultAgent: "default-skill", override: "override-skill",
+		filepath.Join(otherHome, ".omp", "agent"): "wrong-home",
+		filepath.Join(workspace, ".omp", "agent"): "wrong-scope",
+	} {
+		writeSkill(t, filepath.Join(dir, "skills", id), id+" body")
+	}
+	for _, tc := range []struct{ env, agent, id string }{
+		{"", defaultAgent, "default-skill"},
+		{"relative/agent", defaultAgent, "default-skill"},
+		{"  " + override + string(filepath.Separator) + ".  ", override, "override-skill"},
+	} {
+		t.Setenv("PI_CODING_AGENT_DIR", tc.env)
+		r, err := NewRegistry(DefaultRoots("", home, workspace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := r.Prompt(PromptOptions{IncludeProject: true})
+		if err != nil || len(prompt.Eligible) != 1 {
+			t.Fatalf("override %q: eligible=%+v, err=%v", tc.env, prompt.Eligible, err)
+		}
+		got := prompt.Eligible[0]
+		if got.Scope != ScopeGlobal || got.Source != SourceOMP || !got.ReadOnly || got.Root != filepath.Join(tc.agent, "skills") || got.ID != tc.id || got.Content != tc.id+" body" {
+			t.Fatalf("override %q: %+v", tc.env, got)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", "relative/agent")
+	if global, _ := DefaultRoots("", "", workspace); len(global) != 0 {
+		t.Fatalf("empty home picked up global roots: %+v", global)
+	}
+}
+
+func TestOMPSkillPrecedenceAndTrust(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	home, globalDir := t.TempDir(), t.TempDir()
+	omp := filepath.Join(home, ".omp", "agent", "skills")
+	for _, id := range []string{"first", "second", "third", "external"} {
+		writeSkill(t, filepath.Join(omp, id), "OMP "+id)
+	}
+	writeSkill(t, filepath.Join(globalDir, "skills", "first"), "LC")
+	for _, id := range []string{"first", "second"} {
+		writeSkill(t, filepath.Join(home, ".agents", "skills", id), "agents")
+	}
+	for _, id := range []string{"first", "second", "third"} {
+		writeSkill(t, filepath.Join(home, ".claude", "skills", id), "claude")
+	}
+	r, err := NewRegistry(DefaultRoots(globalDir, home, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := r.List(ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shadow := map[string]string{"first": "global:lumencortex", "second": "global:agents", "third": "global:claude", "external": ""}
+	for _, s := range all {
+		if s.Source == SourceOMP {
+			if want, ok := shadow[s.ID]; !ok || s.ShadowedBy != want {
+				t.Fatalf("unexpected shadow: %+v", s)
+			}
+			delete(shadow, s.ID)
+		}
+	}
+	if len(shadow) != 0 {
+		t.Fatalf("missing OMP sources: %v", shadow)
+	}
+	if err := r.SetEnabled(ScopeGlobal, "external", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetEnabled(ScopeProject, "external", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetEnabled(ScopeProject, "first", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, trusted := range []bool{false, true} {
+		p, err := r.Prompt(PromptOptions{IncludeProject: trusted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bodies []string
+		for _, s := range p.Eligible {
+			bodies = append(bodies, s.Content)
+		}
+		want := "agents,claude"
+		if trusted {
+			want = "OMP external," + want
+		}
+		if strings.Join(bodies, ",") != want {
+			t.Fatalf("trusted=%t eligible=%+v", trusted, p.Eligible)
+		}
+	}
+	if err := r.Delete(ScopeGlobal, "external"); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("delete of OMP skill: %v", err)
+	}
+	if err := r.Save(ScopeGlobal, "external", "LC copy"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Content(ScopeGlobal, "external"); err != nil || got != "LC copy" {
+		t.Fatalf("LC copy = %q, %v", got, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(omp, "external", "SKILL.md")); err != nil || string(data) != "OMP external" {
+		t.Fatalf("OMP source changed: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(omp), "skills-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected OMP state file: %v", err)
 	}
 }
 

@@ -42,6 +42,7 @@ type Options struct {
 	// call may start a server is decided there, by the workspace's trust (ADR-0013).
 	LSP        *lsp.Access
 	MCP        *mcp.Registry
+	ClientMCP  *mcp.Registry // approved for this session and turn only
 	CurrentMCP func() *mcp.Registry
 	Subagents  SubagentController
 	// SubagentAgents are the catalog agents spawn_subagent may run (ADR-0009 A3): delegation use,
@@ -105,6 +106,7 @@ type Set struct {
 	repository      *repository.Service
 	lsp             *lsp.Access
 	mcp             *mcp.Registry
+	clientMCP       *mcp.Registry
 	currentMCP      func() *mcp.Registry
 	subagents       SubagentController
 	subagentAgents  []config.AgentInfo
@@ -135,10 +137,9 @@ type Set struct {
 	tools  map[string]tool
 }
 type tool struct {
-	spec      protocol.ToolSpec
-	execute   func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
-	mcpServer string // nonempty only for tools guarded by the live MCP policy
-	mcpTool   string // the raw server name, before lossy alias normalization
+	spec       protocol.ToolSpec
+	execute    func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)
+	mcpBinding *mcp.AgentTool // immutable owner, configuration and raw names, not just the alias
 }
 
 type patch struct {
@@ -195,6 +196,7 @@ func New(opts Options) (*Set, error) {
 	if policy == PolicyWorkspace {
 		s.approveExec = opts.ApproveExec
 	}
+	s.clientMCP = opts.ClientMCP
 	s.noWorkUnits = opts.NoWorkUnits
 	s.noBashPipeProbe = opts.NoBashPipeProbe
 	s.foregroundWait = maxShellYieldSeconds * time.Second
@@ -238,9 +240,9 @@ func (s *Set) Specs(allow []string) []protocol.ToolSpec {
 			continue
 		}
 		spec := t.spec
-		if t.mcpServer != "" {
+		if t.mcpBinding != nil {
 			live := liveMCP[name]
-			if live.ServerID != t.mcpServer || live.ToolName != t.mcpTool {
+			if !sameMCPBinding(t.mcpBinding, live) {
 				continue
 			}
 			spec.Permission = mcpEffectiveToolPermission(live)
@@ -273,11 +275,8 @@ func (s *Set) Catalog() []CatalogTool {
 	liveMCP := s.liveMCPBindings()
 	names := make([]string, 0, len(s.tools))
 	for name, t := range s.tools {
-		if t.mcpServer != "" {
-			live := liveMCP[name]
-			if live.ServerID != t.mcpServer || live.ToolName != t.mcpTool {
-				continue
-			}
+		if t.mcpBinding != nil && !sameMCPBinding(t.mcpBinding, liveMCP[name]) {
+			continue
 		}
 		names = append(names, name)
 	}
@@ -285,9 +284,9 @@ func (s *Set) Catalog() []CatalogTool {
 	out := make([]CatalogTool, 0, len(names))
 	for _, name := range names {
 		source := "builtin"
-		switch server := s.tools[name].mcpServer; {
-		case server != "":
-			source = "mcp:" + server
+		switch binding := s.tools[name].mcpBinding; {
+		case binding != nil:
+			source = "mcp:" + binding.ServerID
 		case strings.HasPrefix(name, "lsp_"):
 			source = "lsp"
 		}
@@ -325,7 +324,7 @@ func (s *Set) Execute(ctx context.Context, name string, args map[string]any, onO
 	// MCP tools enforce policy against the live registry permission inside their execution
 	// boundary (CallAgentTool -> AllowTool) so a tool narrowed after registration is not
 	// erroneously rejected by a frozen registration-time spec while still failing closed.
-	if t.mcpServer == "" && !s.policyAllows(t.spec) {
+	if t.mcpBinding == nil && !s.policyAllows(t.spec) {
 		if !s.RequiresExecApproval(name) || ctx.Value(withoutExecApprovalKey{}) != nil {
 			return protocol.ToolResult{Denied: true, Permission: t.spec.Permission, Content: `{"error":"tool denied by policy"}`}, nil
 		}
@@ -374,7 +373,7 @@ func (s *Set) add(spec protocol.ToolSpec, fn func(context.Context, map[string]an
 }
 
 func (s *Set) addMCP(binding mcp.AgentTool, spec protocol.ToolSpec, fn func(context.Context, map[string]any, func(protocol.ToolOutput)) (protocol.ToolResult, error)) {
-	s.tools[spec.Name] = tool{spec: spec, execute: fn, mcpServer: binding.ServerID, mcpTool: binding.ToolName}
+	s.tools[spec.Name] = tool{spec: spec, execute: fn, mcpBinding: &binding}
 }
 
 // builtinSpecs is the static tool list every run has, before the policy and allowlist filters. It is
@@ -463,7 +462,7 @@ func (s *Set) registerBuiltins(noRecall, singleRead bool) {
 		s.add(spec, handlers[spec.Name])
 	}
 	s.registerLSPTools()
-	if s.mcp != nil {
+	if s.mcp != nil || s.clientMCP != nil {
 		s.registerMCPTools()
 	}
 	if s.subagents != nil {

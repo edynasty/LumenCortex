@@ -141,7 +141,7 @@ func Serve(parent context.Context, in io.ReadCloser, out, diagnostics io.Writer,
 		stopWriting()
 		cancel()
 	}()
-	s := server{connection: c, factory: factory, diagnostics: diagnostics, sessions: make(map[string]*binding), workspaces: make(map[string]*workspace)}
+	s := server{connection: c, factory: factory, diagnostics: &diagnosticWriter{out: diagnostics}, sessions: make(map[string]*binding), workspaces: make(map[string]*workspace)}
 	frames := make(chan frame)
 	readErr := make(chan error, 1)
 	go func() {

@@ -836,16 +836,32 @@ func specBytes(specs []protocol.ToolSpec) int {
 // is recorded as that server's lastError: the server contributes no tools and the run continues. A
 // server the host's tool filters keep from the whole run is not started (mcpServerOfferable). The
 // wait is bounded in total, and the calls run concurrently so N cold servers cost one handshake, not N.
-func (e *Engine) discoverMCPCatalogs(ctx context.Context, registry *mcp.Registry, workspace string, allowlist, denylist []string) {
-	configs := map[string]mcp.Config{}
-	for _, cfg := range registry.Configs() {
-		configs[cfg.ID] = cfg
+func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Registry, workspace string, allowlist, denylist []string) {
+	// One discovery deadline, but no shared process, credentials or catalog cache.
+	type target struct {
+		owner *mcp.Registry
+		id    string
 	}
-	var missing []string
-	for _, serverID := range registry.MissingCatalogs(workspace) {
-		if mcpServerOfferable(configs[serverID], allowlist, denylist) {
-			missing = append(missing, serverID)
+	var missing []target
+	var configured map[string]mcp.Config
+	for _, registry := range []*mcp.Registry{engine, client} {
+		if registry == nil {
+			continue
 		}
+		configs := map[string]mcp.Config{}
+		for _, cfg := range registry.Configs() {
+			configs[cfg.ID] = cfg
+		}
+		for _, id := range registry.MissingCatalogs(workspace) {
+			if cfg, ok := configured[id]; ok && !cfg.Disabled && !cfg.BlockedByTrust {
+				e.log.Warn("skipping client MCP server: ID already enabled in mcp.json")
+				continue
+			}
+			if cfg, ok := configs[id]; ok && mcpServerOfferable(cfg, allowlist, denylist) {
+				missing = append(missing, target{registry, id})
+			}
+		}
+		configured = configs
 	}
 	if len(missing) == 0 {
 		return
@@ -853,11 +869,10 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, registry *mcp.Registry
 	discoverCtx, cancel := context.WithTimeout(ctx, mcpCatalogDiscoveryBudget)
 	defer cancel()
 	done := make(chan struct{}, len(missing))
-	for _, serverID := range missing {
-		serverID := serverID
+	for _, server := range missing {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			_, _ = registry.Start(discoverCtx, serverID, workspace)
+			_, _ = server.owner.Start(discoverCtx, server.id, workspace)
 		}()
 	}
 	for range missing {

@@ -27,6 +27,7 @@ const (
 	SourceLumenCortex = "lumencortex"
 	SourceAgents      = "agents"
 	SourceClaude      = "claude"
+	SourceOMP         = "omp"
 )
 
 // Root is one directory of skills (<root>/<id>/SKILL.md). Within a scope the roots are listed in
@@ -42,8 +43,7 @@ type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Scope       string `json:"scope"`
-	// Source names the root the skill came from (SourceLumenCortex, SourceAgents, SourceClaude) and
-	// Root is that directory.
+	// Source names the directory convention; Root is the directory itself.
 	Source string `json:"source"`
 	Root   string `json:"root"`
 	Path   string `json:"path"`

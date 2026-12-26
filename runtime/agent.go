@@ -678,11 +678,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
-	mcpRegistry := e.mcpRegistry
-	if opts.disableMCP {
-		mcpRegistry = nil
-	} else if client := mcp.ClientRegistry(ctx, e.workspace, sessionID); client != nil {
-		mcpRegistry = client
+	var mcpRegistry, clientMCP *mcp.Registry
+	if !opts.disableMCP && !child && !maintenance {
+		mcpRegistry = e.mcpRegistry
+		clientMCP = mcp.ClientRegistry(ctx, e.workspace, sessionID)
 	}
 	// Execution tasks and read-only subagents are never interactive (ADR-0006 D3): a child run works its
 	// goal to the completion gate whatever its options say.
@@ -719,8 +718,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A
 	// server whose catalog is already recorded costs nothing: this is a no-op in the steady state
 	// (ADR-0021 §3).
-	if mcpRegistry != nil && opts.hostStart == nil {
-		e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
+	discover := func(ctx context.Context) {
+		e.discoverMCPCatalogs(ctx, mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
+	}
+	if opts.hostStart == nil {
+		discover(ctx)
 	}
 	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
@@ -730,7 +732,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		policy: policy, trusted: plan.trusted, cognition: &cognitionOn, maintenance: maintenance,
 		subagents: opts.subagents, tasks: opts.tasks != nil, spawnAgents: plan.spawnAgents,
 		allow: opts.ToolAllowlist, deny: opts.ToolDenylist, skills: newSkillReader(prompt.Skills.Eligible),
-		eval: opts.EvalEnabled, registry: mcpRegistry, ev: ev,
+		eval: opts.EvalEnabled, registry: mcpRegistry, clientMCP: clientMCP, ev: ev,
 	})
 	if err != nil {
 		return nil, err
@@ -1102,9 +1104,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, row.Goal+" "+opts.Input, agentWorkspace, checks, inheritKnowledge)
 			}),
 			BeforeFirstRequest: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
-				if mcpRegistry != nil {
-					e.discoverMCPCatalogs(ctx, mcpRegistry, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
-				}
+				discover(ctx)
 				if err := resolveAuto(ctx); err != nil {
 					return err
 				}

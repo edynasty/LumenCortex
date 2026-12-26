@@ -100,6 +100,7 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 - `type` selects `stdio` (default: `command`, `args`, `env`), `http` (Streamable HTTP) or `sse` (legacy event stream). For remote servers set `url` and optional `headers`. `transport: "streamable-http"` remains supported, including `unix:///abs/socket` (path `/mcp`, Host `localhost`). HTTP accepts JSON or SSE responses; legacy SSE discovers a same-origin POST endpoint on a persistent GET. Credentials are not forwarded across redirects.
 - In global `mcp.json` use `{env:NAME}` or `{secret:NAME}` in headers, e.g. `"Authorization": "Bearer {secret:SEARCH_TOKEN}"`. Keep credentials out of URLs and literal settings. Header values are resolved at connection/request time, not stored in the catalog.
 - ACP clients can propose stdio, HTTP and SSE servers. Supply literal `env` and `headers` as arrays of `{name, value}`, not references to the agent host's credentials. Full mode asks before starting a server: allow for one turn, allow until this session binding closes or is replaced, or reject. Approval never applies to other sessions or survives a restart. Unknown transport types are skipped with a diagnostic.
+- Approved client servers run alongside global and trusted project servers. The engine reuses its own connections; client connections close at turn end. Client definitions, credentials and grants stay in memory and are not inherited by subagents. An enabled configured server reserves its ID even before tool discovery. If distinct IDs produce the same normalized tool name, the configured catalog takes precedence; a name ambiguous there stays unavailable. Other unique tools remain usable. A change of owner invalidates the old binding rather than redirecting a call.
 - `include` is the only set of tools runs may see from the server (empty = every tool it reports); a
   call to a tool outside it is refused.
 - `session` binds a server that controls a long-lived resource to the run:
@@ -110,7 +111,7 @@ disabled with `disabledReason: "denylist"` and keeps them visible.
 Model-visible tool names are `mcp__<server>__<tool>`, so two servers may report the same tool name
 without colliding.
 
-Agent tool names are normalized and length-limited. If two tools would share a name, neither is exposed through that ambiguous name. Rename a server or restrict the included raw tool names to disambiguate it. An existing tool selection cannot silently switch to a different binding when a catalog refreshes. MCP replies reflecting configured credentials are rejected rather than rewritten into a different tool name, schema or session ID.
+Agent tool names are normalized and length-limited. Within one registry, if two tools would share a name, neither is exposed through that ambiguous name. Rename a server or restrict the included raw tool names to disambiguate it. An existing tool selection cannot silently switch to a different binding when a catalog refreshes. MCP replies reflecting configured credentials are rejected rather than rewritten into a different tool name, schema or session ID.
 
 ## Tool results
 

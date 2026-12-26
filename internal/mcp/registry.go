@@ -65,13 +65,16 @@ func (e *AgentToolDeniedError) Is(target error) bool {
 // AgentCallRequest carries the live binding assertions and caller authority predicate evaluated at
 // the MCP execution boundary before invoking the underlying server client.
 type AgentCallRequest struct {
-	Workspace          string
-	AgentToolName      string
-	ServerID           string
-	ToolName           string
-	SessionID          string
-	Args               map[string]any
-	ExpectedScope      string
+	Workspace             string
+	AgentToolName         string
+	ServerID              string
+	ToolName              string
+	SessionID             string
+	Args                  map[string]any
+	ExpectedScope         string
+	ExpectedBindingSerial uint64
+	// A client tool may not displace an enabled server or alias in the engine.
+	PreferredRegistry  *Registry `json:"-"`
 	ExpectedInstance   uint64
 	ExpectedGen        uint64
 	ExpectedCatalogGen uint64
@@ -119,6 +122,10 @@ type AgentTool struct {
 	ToolSource string `json:"toolSource,omitempty"`
 	// ServerInstanceID, ServerGen, and CatalogGen identify the process-local server lifecycle entry,
 	// generation, and validated live catalog revision that produced this AgentTool snapshot.
+	// BindingSerial changes on a spawn configuration or scope change, not on
+	// idle restarts or permission edits. It is meaningful only within its owner.
+	BindingSerial    uint64 `json:"-"`
+	FromClient       bool   `json:"-"`
 	ServerInstanceID uint64 `json:"-"`
 	ServerGen        uint64 `json:"-"`
 	CatalogGen       uint64 `json:"-"`
@@ -1493,6 +1500,10 @@ func (r *Registry) ServerTools(workspace, id string) []Tool {
 // live catalog, a stopped one the catalog a previous start recorded. A server whose configuration
 // lists Include exposes only those tools.
 func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
+	return r.agentTools(workspace, nil)
+}
+
+func (r *Registry) agentTools(workspace string, reserved *engineNames) ([]AgentTool, error) {
 	workspace, err := r.runtimeWorkspace(workspace)
 	if err != nil {
 		return nil, err
@@ -1505,9 +1516,16 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	}
 	effTrusted := r.acceptTrustObservationLocked(trustSeq, trusted)
 	configs := r.effectiveConfigsLocked(effTrusted)
-	servers := make([]*server, 0, len(configs))
-	resolved := make([]Config, 0, len(configs))
+	type source struct {
+		server *server
+		cfg    Config
+		serial uint64
+	}
+	servers := make([]source, 0, len(configs))
 	for _, cfg := range configs {
+		if reserved != nil && !cfg.Disabled && !cfg.BlockedByTrust {
+			reserved.ids[cfg.ID] = true
+		}
 		// An entry whose session binding breaks the include rule cannot start, so its catalog is not
 		// offered either (States reports why).
 		if cfg.Disabled || cfg.HostOnly || (cfg.Scope == ScopeProject && !effTrusted) || cfg.bindingError() != nil {
@@ -1521,8 +1539,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 		if srv == nil {
 			continue
 		}
-		servers = append(servers, srv)
-		resolved = append(resolved, cfg)
+		servers = append(servers, source{srv, cfg, bind.bindSerial})
 	}
 	r.mu.Unlock()
 
@@ -1531,9 +1548,13 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 	// one exposed entry, even when a peer repeats a name with other hints.
 	seen := map[string]bool{}
 	ambiguous := false
-	for index, srv := range servers {
-		cfg := resolved[index]
-		tools, source, instanceID, gen, catalogGen := srv.snapshot()
+	if reserved != nil {
+		// Even an ambiguous engine alias (seen[name] == false) is taken.
+		reserved.aliases = seen
+	}
+	for _, entry := range servers {
+		cfg := entry.cfg
+		tools, source, instanceID, gen, catalogGen := entry.server.snapshot()
 		for _, tool := range tools {
 			if !cfg.included(tool.Name) {
 				continue
@@ -1557,6 +1578,7 @@ func (r *Registry) AgentTools(workspace string) ([]AgentTool, error) {
 				PermissionSource: permissionSource,
 				Scope:            cfg.Scope,
 				ToolSource:       source,
+				BindingSerial:    entry.serial,
 				ServerInstanceID: instanceID,
 				ServerGen:        gen,
 				CatalogGen:       catalogGen,
@@ -1653,7 +1675,7 @@ type aliasPeer struct {
 // not just the first component obtained by splitting on "__". Caller holds r.mu.
 func (r *Registry) aliasPeersLocked(workspace, serverID, alias string, trusted bool) []aliasPeer {
 	var peers []aliasPeer
-	if len(r.globalConfigs)+len(r.projectConfigs) <= 1 {
+	if serverID != "" && len(r.globalConfigs)+len(r.projectConfigs) <= 1 {
 		return nil
 	}
 	// Avoid copying and sorting every configuration for unrelated namespaces.
@@ -1737,6 +1759,9 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	// Pre-ensure gate: validate binding, exposure, instance/generation, and any known catalog
 	// permission BEFORE cold-starting a stopped server.
 	ambiguous := &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp agent tool alias is ambiguous or changed"}
+	if !req.PreferredRegistry.permitsClient(workspace, serverID, expectedName) {
+		return CallToolResult{}, ambiguous
+	}
 	effTrusted, clear := r.lockAgentAlias(workspace, serverID, expectedName)
 	if !clear {
 		r.mu.Unlock()
@@ -1749,7 +1774,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding is no longer active"}
 	}
 	preCfg, preScope, ok := r.resolveLocked(serverID, effTrusted)
-	if !ok || preScope != srv.scope || !sameSpawnConfig(srv.cfg, preCfg) {
+	if !ok || preScope != srv.scope || !sameSpawnConfig(srv.cfg, preCfg) || (req.ExpectedBindingSerial != 0 && req.ExpectedBindingSerial != srv.bindSerial) {
 		srv.mu.Unlock()
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server configuration changed"}
@@ -1911,6 +1936,9 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 	// Post-ensure / post-slot atomic execution-boundary checkpoint (lock order r.mu -> srv.mu):
 	// re-verify live registry membership, trust, scope, spawn config, instance/generation, live tool
 	// presence, and live effective permission immediately before committing s.calls++ and CallTool.
+	if !req.PreferredRegistry.permitsClient(workspace, serverID, expectedName) {
+		return CallToolResult{}, ambiguous
+	}
 	effTrusted, clear = r.lockAgentAlias(workspace, serverID, expectedName)
 	if !clear {
 		r.mu.Unlock()
@@ -1923,7 +1951,7 @@ func (r *Registry) CallAgentTool(ctx context.Context, req AgentCallRequest) (Cal
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server binding changed before execution"}
 	}
 	liveCfg, liveScope, ok := r.resolveLocked(serverID, effTrusted)
-	if !ok || liveScope != srv.scope || !sameSpawnConfig(srv.cfg, liveCfg) || !sameSpawnConfig(liveCfg, preCfg) {
+	if !ok || liveScope != srv.scope || !sameSpawnConfig(srv.cfg, liveCfg) || !sameSpawnConfig(liveCfg, preCfg) || (req.ExpectedBindingSerial != 0 && req.ExpectedBindingSerial != srv.bindSerial) {
 		srv.mu.Unlock()
 		r.mu.Unlock()
 		return CallToolResult{}, &AgentToolDeniedError{Permission: PermissionExec, Reason: "mcp server configuration changed before execution"}

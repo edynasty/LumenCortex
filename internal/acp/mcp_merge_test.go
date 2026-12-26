@@ -1,0 +1,158 @@
+package acp
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
+)
+
+func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	var globalStarts, projectStarts, clientStarts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var f frame
+		if json.NewDecoder(r.Body).Decode(&f) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		site := strings.TrimPrefix(r.URL.Path, "/")
+		counter := map[string]*atomic.Int32{"global": &globalStarts, "project": &projectStarts, "client": &clientStarts}[site]
+		if counter == nil {
+			t.Error("same-ID client contacted despite enabled global server")
+			w.WriteHeader(403)
+			return
+		}
+		var result string
+		switch f.Method {
+		case "initialize":
+			counter.Add(1)
+			result = `{"protocolVersion":"` + mcp.ProtocolLegacy + `","capabilities":{"tools":{}}}`
+		case "tools/list":
+			result = `{"tools":[{"name":"inspect","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}`
+		case "tools/call":
+			if site == "client" {
+				close(started)
+				defer close(stopped)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+					t.Error("cancel did not reach HTTP client")
+				}
+				return
+			}
+			result = `{"content":[{"type":"text","text":"` + site + `-receipt"}]}`
+		default:
+			w.WriteHeader(202)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, f.ID, result)
+	}))
+	t.Cleanup(srv.Close)
+	global, project, guest := mcp.AgentToolName("configured", "inspect"), mcp.AgentToolName("repo", "inspect"), mcp.AgentToolName("paseo", "inspect")
+	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		var names []string
+		for _, tool := range req.Tools {
+			if strings.HasPrefix(tool.Name, "mcp__") {
+				names = append(names, tool.Name)
+			}
+		}
+		if !slices.Contains(names, global) || !slices.Contains(names, project) || !slices.IsSorted(names) {
+			t.Errorf("missing or unstable engine catalog: %v", names)
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == "tool" {
+			return textAnswer("done")
+		}
+		call := func(name string) protocol.ToolCall {
+			return protocol.ToolCall{ID: name, Name: name, Arguments: json.RawMessage(`{}`)}
+		}
+		calls := []protocol.ToolCall{call(global), call(project)}
+		if last.Content == "cancel client" {
+			if len(names) != 3 || !slices.Contains(names, guest) {
+				t.Errorf("authorized client missing from merged catalog: %v", names)
+				return textAnswer("missing client")
+			}
+			calls = []protocol.ToolCall{call(guest)}
+		} else if len(names) != 2 {
+			t.Errorf("client survived permission boundary: %v", names)
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: calls}}
+	})
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q]}`, p.cwd))
+	write := func(root, name, path string) {
+		t.Helper()
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"servers":{%q:{"type":"http","url":%q}}}`, name, srv.URL+path)
+		if err := os.WriteFile(filepath.Join(root, "mcp.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(dir, "configured", "/global")
+	write(filepath.Join(p.cwd, ".lumencortex"), "repo", "/project")
+	// Unlike the user-owned global file, project definitions are writable by
+	// runs. ADR-0021 requires a host discovery for this exact fingerprint.
+	host, err := lcx.OpenContext(t.Context(), lcx.Options{Workspace: p.cwd, DeferScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, startErr := host.MCPStart(t.Context(), "", "repo")
+	if err := host.Close(); err != nil || startErr != nil {
+		t.Fatalf("host discovery: start=%v close=%v", startErr, err)
+	}
+	id := p.newSession(fmt.Sprintf(`[{"name":"configured","type":"http","url":%q},{"name":"paseo","type":"http","url":%q}]`, srv.URL+"/spoof", srv.URL+"/client"))
+	permit := func(option string) {
+		f := p.read("session/request_permission")
+		if !strings.Contains(string(f.Params), "mcp-start-paseo") {
+			t.Fatal("asked for permission to replace an enabled server")
+		}
+		p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":%q}}}`, f.ID, option))
+	}
+	p.ask(id, `{"type":"text","text":"cancel client"}`)
+	permit("allow-once")
+	for {
+		f := p.read(`"session/update"`)
+		if strings.Contains(string(f.Params), `"sessionUpdate":"tool_call"`) {
+			break
+		}
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client call never reached HTTP server")
+	}
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":%q}}`, id))
+	p.finish("cancelled")
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HTTP request outlived cancelled turn")
+	}
+	p.ask(id, `{"type":"text","text":"check both configured tools"}`)
+	permit("reject-once")
+	updates := p.finish("end_turn")
+	// One host discovery and one execution after the host closed. The global
+	// connection discovered in the cancelled turn must still be live.
+	if !strings.Contains(updates, "global-receipt") || !strings.Contains(updates, "project-receipt") || globalStarts.Load() != 1 || projectStarts.Load() != 2 || clientStarts.Load() != 1 {
+		t.Fatalf("lost or restarted a registry after cancel: global=%d project=%d client=%d updates=%.500s", globalStarts.Load(), projectStarts.Load(), clientStarts.Load(), updates)
+	}
+}

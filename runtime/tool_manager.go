@@ -29,7 +29,7 @@ type toolPlan struct {
 	subagents                                     toolset.SubagentController
 	spawnAgents                                   []config.AgentInfo
 	skills                                        toolset.SkillReader
-	registry                                      *mcp.Registry
+	registry, clientMCP                           *mcp.Registry
 	ev                                            *evaluator.Evaluator
 }
 
@@ -90,7 +90,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		}
 	}
 	if child || p.maintenance {
-		p.registry, p.subagents = nil, nil
+		p.registry, p.clientMCP, p.subagents = nil, nil, nil
 	}
 	runner := e.shell
 	if p.workspace != e.workspace {
@@ -111,7 +111,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
 		Jobs:            e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
-		MCP:       p.registry,
+		MCP: p.registry, ClientMCP: p.clientMCP,
 		Subagents: p.subagents, SubagentAgents: p.spawnAgents,
 		Threads: threads, NoRecall: !history, Skills: p.skills,
 		SingleReadFile: agent.HasToolGuards(e.hookRegistryForRun()),
@@ -127,7 +127,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	if !preview {
 		opts.Events = func(kind, sid string, payload map[string]any) { e.events.publish(kind, sid, payload) }
 	}
-	if p.registry != nil && p.registry != mcp.ClientRegistry(ctx, e.workspace, p.sessionID) {
+	if p.registry != nil {
 		opts.CurrentMCP = func() *mcp.Registry { return e.mcpRegistry }
 	}
 	if p.cognition != nil && *p.cognition && !p.maintenance {

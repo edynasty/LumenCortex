@@ -5,38 +5,129 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
+	"github.com/edynasty/LumenCortex/internal/skills"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 const baseSource = "@default" // outside the configured source ID grammar
 
-func availableCommands() []map[string]any {
-	return []map[string]any{
-		{"name": "source", "description": "List or switch source profiles for this session", "input": map[string]string{"hint": "[id]"}},
-		{"name": "debug", "description": "Inspect or change the session debugger grant", "input": map[string]string{"hint": "[on|off|status]"}},
-		{"name": "review", "description": "Review uncommitted changes without editing files"},
-		{"name": "compact", "description": "Trim older context window history while keeping Task State and recent turns"},
-	}
+type commandInput struct {
+	Hint string `json:"hint"`
 }
 
-// Only a standalone text prompt invokes a command. Unknown slash-prefixed
-// strings (in particular absolute file names) are ordinary prompts.
-func command(text string) (string, string) {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "/") {
+type slashCommand struct {
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Input       commandInput `json:"input,omitzero"`
+}
+
+var builtinCommands = []slashCommand{
+	{Name: "source", Description: "List or switch source profiles for this session", Input: commandInput{"[id]"}},
+	{Name: "debug", Description: "Inspect or change the session debugger grant", Input: commandInput{"[on|off|status]"}},
+	{Name: "review", Description: "Review uncommitted changes without editing files"},
+	{Name: "compact", Description: "Trim older context window history while keeping Task State and recent turns"},
+}
+
+func builtin(id string) bool {
+	return slices.ContainsFunc(builtinCommands, func(c slashCommand) bool { return c.Name == id })
+}
+
+// Project exactly the runtime's eligible IDs, including skills outside the inline
+// prompt budget. Neither skill bodies nor filesystem locations belong in a binding.
+func availableCommands(eff config.Effective) []slashCommand {
+	home, _ := os.UserHomeDir()
+	registry, err := skills.NewRegistry(skills.DefaultRoots(eff.GlobalDir, home, eff.Workspace))
+	if err != nil {
+		return builtinCommands
+	}
+	catalog, err := registry.Prompt(skills.PromptOptions{IncludeProject: eff.Trusted})
+	if err != nil {
+		return builtinCommands
+	}
+	commands := slices.Grow(builtinCommands, len(catalog.Eligible))
+	for _, skill := range catalog.Eligible {
+		if builtin(skill.ID) {
+			continue
+		}
+		words := strings.FieldsFunc(skill.Description, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) })
+		description := title(strings.Join(words, " "))
+		if description == "" {
+			description = "Use the " + skill.ID + " skill"
+		}
+		commands = append(commands, slashCommand{Name: skill.ID, Description: description, Input: commandInput{"[instructions]"}})
+	}
+	return commands
+}
+
+func (s *server) setCommands(ctx context.Context, b *binding, commands []slashCommand) {
+	if slices.Equal(b.commands, commands) {
+		return
+	}
+	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands})
+	if ctx.Err() != nil {
+		// Cancellation can race the send. Reconcile on the next prompt.
+		b.commands = nil
+		return
+	}
+	b.commands = commands
+}
+
+// Recheck trust and skill state at each prompt and picker change. Never reuse a
+// previously advertised skill when the current configuration cannot be loaded.
+func (s *server) commandConfig(ctx context.Context, b *binding) (*config.Config, config.Effective) {
+	cfg, err := config.LoadSource(b.ws.cwd, b.selection.source)
+	if err != nil {
+		s.setCommands(ctx, b, builtinCommands)
+		return nil, config.Effective{}
+	}
+	eff := cfg.Effective()
+	s.setCommands(ctx, b, availableCommands(eff))
+	return cfg, eff
+}
+
+func slashParts(text string) (string, string) {
+	body, ok := strings.CutPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "/")
+	if !ok {
 		return "", ""
 	}
-	parts := strings.Fields(text)
-	switch parts[0] {
-	case "/source", "/debug", "/review", "/compact":
-		return parts[0][1:], strings.TrimSpace(text[len(parts[0]):])
+	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
+		return body[:i], body[i:]
+	}
+	return body, ""
+}
+
+// Only a standalone text prompt invokes a built-in. Skill invocations can
+// include attachments and are expanded as ordinary user text, never tool grants.
+func command(text string) (string, string) {
+	id, arg := slashParts(text)
+	if builtin(id) {
+		return id, strings.TrimSpace(arg)
 	}
 	return "", ""
+}
+
+func (b *binding) expandSkill(text string) string {
+	id, arg := slashParts(text)
+	if id == "" || builtin(id) || !slices.ContainsFunc(b.commands, func(c slashCommand) bool { return c.Name == id }) {
+		return text
+	}
+	// A real root-level path (including a symlink) wins over a skill ID.
+	if _, err := os.Lstat("/" + id); !os.IsNotExist(err) {
+		return text
+	}
+	prompt := fmt.Sprintf(`First call read_skill with {"id":%q}. Then follow the skill's instructions to complete the task.`, id)
+	if strings.TrimSpace(arg) != "" {
+		prompt += "\n\nUser instructions:" + arg
+	}
+	return prompt
 }
 
 func (b *binding) selectSource(id string) *rpcError {
@@ -62,6 +153,7 @@ func (b *binding) selectSource(id string) *rpcError {
 func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) *rpcError {
 	var out strings.Builder
 	if cmd == "compact" {
+		s.commandConfig(ctx, b)
 		if arg != "" {
 			return invalid("Usage: /compact")
 		}
@@ -93,6 +185,8 @@ func (s *server) localCommand(ctx context.Context, b *binding, cmd, arg string) 
 				return problem
 			}
 			s.notifySelection(ctx, b, "source")
+		} else {
+			s.commandConfig(ctx, b)
 		}
 		c := b.selection
 		fmt.Fprintf(&out, "Source: %s\nModel: %s", cmp.Or(c.source, baseSource), c.model)
@@ -113,11 +207,10 @@ func (s *server) debugCommand(ctx context.Context, b *binding, arg string, out *
 	if arg != "" && arg != "on" && arg != "off" && arg != "status" {
 		return invalid("Usage: /debug [on|off|status]")
 	}
-	cfg, err := config.LoadSource(b.ws.cwd, b.selection.source)
-	if err != nil {
+	cfg, eff := s.commandConfig(ctx, b)
+	if cfg == nil {
 		return configurationError
 	}
-	eff := cfg.Effective()
 	available := b.selection.mode == config.PolicyFull && lcx.ConfiguredDebugGrant(eff, true).Enabled
 	if arg == "off" || !available {
 		if err := b.revokeDebug(ctx); err != nil {

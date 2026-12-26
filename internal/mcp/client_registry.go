@@ -18,6 +18,60 @@ func ClientRegistry(ctx context.Context, workspace, session string) *Registry {
 	return r
 }
 
+// BoundToClient checks the ACP workspace that granted the turn, which can
+// differ from the working directory of a session running in a worktree.
+func (r *Registry) BoundToClient(ctx context.Context, session string) bool {
+	return r != nil && ClientRegistry(ctx, r.workspace, session) == r
+}
+
+type engineNames struct {
+	ids, aliases map[string]bool
+}
+
+// AgentToolsWithClient overlays a turn's approved tools without transferring
+// configuration, catalogs or process ownership. Engine IDs win even when cold;
+// distinct IDs can share a lossy prefix as long as their full aliases differ.
+func (r *Registry) AgentToolsWithClient(workspace string, client *Registry) (tools []AgentTool, shadowed bool, err error) {
+	var reserved *engineNames
+	if client != nil {
+		reserved = &engineNames{ids: make(map[string]bool)}
+	}
+	if r != nil {
+		tools, err = r.agentTools(workspace, reserved)
+		if err != nil || (reserved != nil && reserved.aliases == nil) { // closed engine
+			return nil, false, err
+		}
+	}
+	if client == nil {
+		return tools, false, nil
+	}
+	guest, err := client.AgentTools(workspace)
+	if err != nil {
+		return tools, false, err
+	}
+	for _, tool := range guest {
+		if _, taken := reserved.aliases[tool.Name]; taken || reserved.ids[tool.ServerID] {
+			shadowed = true
+			continue
+		}
+		tool.FromClient = true
+		tools = append(tools, tool)
+	}
+	return tools, shadowed, nil
+}
+
+// Check precedence before startup and again after waiting for a call slot.
+// Never hold one registry's locks while consulting the other. The call target
+// is fixed at registration; a new conflict can deny it, never redirect it.
+func (r *Registry) permitsClient(workspace, id, alias string) bool {
+	if r == nil {
+		return true
+	}
+	trusted, clear := r.lockAgentAlias(workspace, "", alias)
+	defer r.mu.Unlock()
+	cfg, _, exists := r.resolveLocked(id, trusted)
+	return !r.closed && clear && (!exists || cfg.Disabled)
+}
 func ValidateClientServers(configs []Config) error {
 	if len(configs) > MaxServers {
 		return errors.New("too many MCP servers")

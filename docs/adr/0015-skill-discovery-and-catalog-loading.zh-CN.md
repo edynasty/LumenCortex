@@ -5,6 +5,7 @@
 
 ## 决策
 - Core 维护 Skill Catalog 和来源信息。
+- 全局根按 `<GlobalDir>/skills`、`~/.agents/skills`、`~/.claude/skills`、`~/.omp/agent/skills` 取首个同名技能；仅第一个根可写。绝对路径 `PI_CODING_AGENT_DIR` 替换 `~/.omp/agent`。`omp` 仅是全局来源。项目可禁用继承的技能，只有受信任项目能重新启用。
 - 首先提供有限的名称、说明和调用方式。
 - 任务需要时再读取具体 Skill 内容。
 - 项目 Skills 受工作区信任规则约束。

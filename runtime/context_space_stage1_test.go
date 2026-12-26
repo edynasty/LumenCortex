@@ -178,6 +178,36 @@ func TestT5_ProjectInstructionsOutlineAndAnchoredRead(t *testing.T) {
 	}
 }
 
+func TestReadSkillFromOMPGlobalRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	dir := filepath.Join(home, ".omp", "agent", "skills", "omp-only")
+	writeFile(t, filepath.Join(dir, "SKILL.md"), "---\ndescription: OMP catalog entry\n---\nOMP_PRIVATE_BODY")
+	f := newPromptFixture(t, false)
+	sess := newTestSession(t, f.engine, "Read an OMP skill")
+	first := true
+	p := funcProvider{fn: func(_ context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if first {
+			first = false
+			catalog := strings.Join(systemContents(req.Messages), "\n")
+			if !strings.Contains(catalog, "omp-only") || strings.Contains(catalog, "OMP_PRIVATE_BODY") {
+				t.Error("expected only the OMP catalog entry before read_skill")
+			}
+			return toolCallResp("read-omp", "read_skill", `{"id":"omp-only"}`), nil
+		}
+		return protocol.ProviderResponse{FinishReason: "stop", Message: protocol.Message{Role: "assistant", Content: "ok"}}, nil
+	}}
+	ref := bindRef(f.engine, "a", p)
+	if _, err := f.engine.RunAgent(t.Context(), sess.ID, AgentOptions{ModelRef: ref, Input: "go", MaxSteps: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadToolResultsByCallID(t, f.engine, sess.ID)["read-omp"]; !strings.Contains(got, "OMP_PRIVATE_BODY") || strings.Contains(got, home) {
+		t.Fatalf("read_skill result = %q", got)
+	}
+}
+
 // TestT10_SkillSnapshotLifecyclePaginationAndConcurrency verifies T10 (REV-F02 & RC33-F02) end-to-end
 // through real Engine.RunAgent -> Loop.Run tool execution, Resume snapshot refresh, untrusted withholding,
 // >16 KiB single-entry truncation, and 8-goroutine concurrent -race stress.
@@ -217,6 +247,7 @@ func TestT10_SkillSnapshotLifecyclePaginationAndConcurrency(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 
 	useGlobalConfig(t, strings.ReplaceAll(
 		modelConfig(`"trustedWorkspaces": [`+quoteJSON(workspace)+`]`),

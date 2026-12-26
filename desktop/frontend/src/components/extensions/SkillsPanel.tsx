@@ -17,8 +17,8 @@ type Props = {
 
 /**
  * Skills pane: the discovered skills of a scope with their source and conflicts, the effective
- * set a run receives, and a detail column. Core discovers `~/.agents/skills`, `~/.claude/skills`
- * and their project counterparts; Desktop only presents what it reports (ADR-0015).
+ * set a run receives, and a detail column. Core discovers the roots and determines precedence;
+ * Desktop only presents what it reports (ADR-0015).
  */
 export function SkillsPanel({ workspace, trusted, labels, onError }: Props) {
   const {

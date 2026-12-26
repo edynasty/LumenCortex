@@ -109,6 +109,7 @@ func isolatedHome(t *testing.T) {
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
 		t.Setenv(key, home)
 	}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("LCX_ACP_DEFAULT_MODE", "full")
 	dir, err := config.GlobalDir()
 	if err != nil {

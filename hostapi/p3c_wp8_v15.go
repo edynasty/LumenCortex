@@ -772,9 +772,10 @@ type WP8SkillsContentRequest struct {
 }
 
 func (r *WP8SkillsContentRequest) Validate() error {
-	if !wp8SkillCatalogScopeOK(r.CatalogScope) || (r.SkillScope != "global" && r.SkillScope != "project") ||
+	validSource := r.Source == "lumencortex" || r.Source == "agents" || r.Source == "claude" ||
+		(r.Source == "omp" && r.SkillScope == "global")
+	if !validSource || !wp8SkillCatalogScopeOK(r.CatalogScope) || (r.SkillScope != "global" && r.SkillScope != "project") ||
 		(r.CatalogScope != "effective" && r.CatalogScope != r.SkillScope) ||
-		(r.Source != "lumencortex" && r.Source != "agents" && r.Source != "claude") ||
 		!wp8SkillIDPattern.MatchString(r.ID) || !wp8SkillBasisPattern.MatchString(r.Basis) {
 		return NewError(CodeInvalidArgument, "")
 	}

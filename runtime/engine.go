@@ -421,8 +421,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		// Operational Catalog failure is advisory; live discovery/Engine still work.
 		// registry keeps independently observable diagnostics rather than external debt.
 	}
-	// Skills come from LumenCortex's own directories and, read in place, from the cross-agent ones
-	// other tools install into (~/.agents/skills, ~/.claude/skills and the workspace's).
+	// DefaultRoots keeps cross-agent skills read-only and the OMP agent root global-only.
 	home, _ := os.UserHomeDir()
 	globalSkills, projectSkills := skills.DefaultRoots(skillGlobalDir, home, workspace)
 	skillRegistry, err := skills.NewRegistry(globalSkills, projectSkills)

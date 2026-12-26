@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,9 +29,9 @@ type Registry struct {
 	project []Root
 }
 
-// DefaultRoots are the roots LumenCortex reads: its own directory, then the cross-agent
-// conventions other tools install into (.agents/skills, .claude/skills), for the user (globalDir,
-// home) and for the workspace. An empty argument leaves its roots out.
+// DefaultRoots lists LumenCortex, .agents and .claude in precedence order in both scopes.
+// The OMP agent directory contributes a final global root only. An empty home omits home-relative
+// roots; an absolute PI_CODING_AGENT_DIR is independent of home.
 func DefaultRoots(globalDir, home, workspace string) (global, project []Root) {
 	if globalDir != "" {
 		global = append(global, Root{Source: SourceLumenCortex, Path: filepath.Join(globalDir, "skills"), Writable: true})
@@ -40,6 +41,9 @@ func DefaultRoots(globalDir, home, workspace string) (global, project []Root) {
 			Root{Source: SourceAgents, Path: filepath.Join(home, ".agents", "skills")},
 			Root{Source: SourceClaude, Path: filepath.Join(home, ".claude", "skills")},
 		)
+	}
+	if dir := config.OMPAgentDirForHome(home); dir != "" {
+		global = append(global, Root{Source: SourceOMP, Path: filepath.Join(dir, "skills")})
 	}
 	if workspace != "" {
 		project = append(project,
@@ -536,7 +540,12 @@ func (r *Registry) rawEffective(includeProject bool) (map[string]rawSkill, []str
 	}
 	out := make(map[string]rawSkill, len(global)+len(project))
 	for id, item := range global {
-		item.Enabled = enabledIn(projectState, id, enabledIn(globalState, id, true))
+		item.Enabled = enabledIn(globalState, id, true)
+		// A project can opt out of an inherited skill, but only a trusted project may
+		// re-enable one the user disabled globally.
+		if includeProject || item.Enabled {
+			item.Enabled = enabledIn(projectState, id, item.Enabled)
+		}
 		out[id] = item
 	}
 	for id, item := range project {
