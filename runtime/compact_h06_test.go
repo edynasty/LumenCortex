@@ -8,6 +8,39 @@ import (
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 )
 
+func TestH06ExpansionInvalidatesSampledHold(t *testing.T) {
+	ctx := t.Context()
+	useGlobalConfig(t, modelConfig(`"title":{"enabled":false}`))
+	e := openTestEngine(t)
+	id := newTestSession(t, e, "expand before compact").ID
+	compactHistory(t, e, id, 26)
+	if _, err := e.SetContextSpace(ctx, id, 12000); err != nil {
+		t.Fatal(err)
+	}
+	ref := bindRef(e, "c", &threadProvider{})
+	if r := run(t, e, id, AgentOptions{ModelRef: ref, Input: "continue", Interactive: true, ToolAllowlist: []string{"read_file"}}); r.Status != "completed" {
+		t.Fatal(r.Status)
+	}
+	sample, err := e.store.ReadContextWindowSample(ctx, id)
+	if err != nil || projectContextWindow(sample, false).SampleStatus != "available" || !sample.FirstSeq.Valid || sample.FirstSeq.Int64 <= sample.WindowFloor {
+		t.Fatalf("missing answered narrow sample: first=%v floor=%d err=%v", sample.FirstSeq, sample.WindowFloor, err)
+	}
+	if _, err := e.SetContextSpace(ctx, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.CompactContext(ctx, id, ref)
+	if err != nil || report.Method != "trim" || report.FirstSeq >= sample.FirstSeq.Int64 || report.FirstSeq <= sample.WindowFloor {
+		t.Fatalf("sampled soft hold became durable: sample=%d report=%+v err=%v", sample.FirstSeq.Int64, report, err)
+	}
+	state, err := e.loadTaskState(ctx, id)
+	if err != nil || state.WorkingTokens != 0 || state.WindowStartSeq != report.FirstSeq {
+		t.Fatalf("incorrect committed expansion: working=%d floor=%d err=%v", state.WorkingTokens, state.WindowStartSeq, err)
+	}
+	if again, err := e.CompactContext(ctx, id, ref); err != nil || again.Method != "" || again.FirstSeq != report.FirstSeq {
+		t.Fatalf("second compact reinstated the old sample before inbox consumption: %+v err=%v", again, err)
+	}
+}
+
 func TestH06CompactUsesPendingSpaceAndPreservesInbox(t *testing.T) {
 	ctx := t.Context()
 	useGlobalConfig(t, modelConfig(`"title":{"enabled":false}`))

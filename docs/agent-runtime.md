@@ -168,6 +168,8 @@ An interrupted `probe` may have `outcome_unknown`, but cannot have committed a m
 
 Fences cover both ends of provenance edges, requests and messages from open through the closing answer, and residue `blob` **and** `headBlob`, including deleted files. `Loop.activateConfirmed` skips revoked candidates. On a stale fold at admission, `Loop.send` reloads marks and rebuilds once with a body-free marker; a consumer fence still stops the run. An accepted answer survives abandonment timeout or loss of certification. A fold may reclaim pre-turn history only if the live turn's echo boundary is still available; it cannot restore a trimmed assistant's replay payload from disk.
 
+On retry and Resume, `Store.AdmitRequest` checks direct message and request fences even without live anchors. A revoked closing answer outside the tombstone blocks transmission: masking text alone leaves tool arguments visible. While `/space` is pending, `Engine.contextPlan` discards the old sampled hold and prices from `WindowStartSeq`, including on repeated `/compact` calls.
+
 ### MoveLight: pointers to evicted evidence
 
 For old sessions with `context_base_version > 0` but no reset mark, the later of a retained reset floor and the oldest window start in the last contiguous Task State history bounds recall. This can exclude compacted evidence across a history gap. Empty validity observations keep their snapshot cursor; a cursorless retirement inherits the last validity cursor, not a trailing Light cursor.

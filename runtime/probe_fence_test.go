@@ -13,7 +13,7 @@ import (
 )
 
 func TestH09WithdrawFoldBetweenLiveRequests(t *testing.T) {
-	for _, source := range []string{"request", "message"} {
+	for _, source := range []string{"request", "message", "close request", "close message"} {
 		t.Run(source, func(t *testing.T) { withdrawFoldBetweenLiveRequests(t, source) })
 	}
 }
@@ -21,6 +21,7 @@ func TestH09WithdrawFoldBetweenLiveRequests(t *testing.T) {
 func withdrawFoldBetweenLiveRequests(t *testing.T, source string) {
 	e, _, id := newProbeTrial(t)
 	steps := probeSteps("refuted")
+	closing := source == "close request" || source == "close message"
 	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(e.store.Path())+"?mode=rw")
 	if err != nil {
 		t.Fatal(err)
@@ -38,10 +39,16 @@ func withdrawFoldBetweenLiveRequests(t *testing.T, source string) {
 			m := state.Folds[0]
 			assertProbeView(t, req, m.Anchor)
 			// No revision bump, consumer fence or extra probe operation.
-			ref := fmt.Sprintf("message:%s:%d", id, m.From+1)
-			if source == "request" {
+			seq := m.From
+			if closing {
+				seq = m.Through + 1 // close arguments, including finding, are outside the anchor
+			} else if source == "message" {
+				seq++ // receipt inside the anchor
+			}
+			ref := fmt.Sprintf("message:%s:%d", id, seq)
+			if source == "request" || source == "close request" {
 				if err := db.QueryRowContext(ctx, `SELECT 'request:'||request_id FROM request_envelopes
-					WHERE session_id=? AND answered_seq=? AND purpose='main'`, id, m.From).Scan(&ref); err != nil {
+					WHERE session_id=? AND answered_seq=? AND purpose='main'`, id, seq).Scan(&ref); err != nil {
 					return protocol.ProviderResponse{}, err
 				}
 			}
@@ -52,6 +59,9 @@ func withdrawFoldBetweenLiveRequests(t *testing.T, source string) {
 			next := toolCalls(tc("follow", "read_file", `{"path":"b2.go"}`))
 			next.Echo = protocol.NewEcho("opaque", []byte("bound-to-old-anchor"), 5).BoundToPrefix()
 			return next, nil
+		}
+		if closing {
+			t.Error("revoked closing answer reached the provider outside the withdrawn fold")
 		}
 		assertProbeView(t, req, window.WithheldContent)
 		for _, echo := range req.Echo {
@@ -68,6 +78,23 @@ func withdrawFoldBetweenLiveRequests(t *testing.T, source string) {
 		ModelRef: bindRef(e, "c", p), Policy: "workspace", Interactive: true, MaxSteps: len(steps) + 2,
 		ToolAllowlist: []string{"probe", "write_file", "read_file"},
 	})
+	if closing {
+		if result.Status != "failed" || result.ExitKind != "fenced" || p.n != len(steps)+1 {
+			t.Fatalf("unsafe raw close was not stopped before transmission: %+v sends=%d err=%v", result, p.n, err)
+		}
+		// On restart the mark is already withdrawn: no live revision remains
+		// to trigger another retry. The raw source still needs a fence check.
+		first, last := int64(0), probeState(t, e, id).Folds[0].Through+1
+		for i, spans := range [][][2]int64{nil, {{first, last}}} {
+			// Neither a text-only mask nor an interval not present in the
+			// ledger proves the closing assistant's arguments are absent.
+			if _, err := e.store.AdmitRequest(t.Context(), session.RequestAdmission{RequestID: fmt.Sprintf("after-restart-%d", i), SessionID: id,
+				Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last, Withheld: []int64{last}, WithdrawnFolds: spans}); err != session.ErrFenced {
+				t.Fatalf("raw close admitted on restart: %v", err)
+			}
+		}
+		return
+	}
 	if err != nil || result.Status != "completed" || result.Final != "done" || p.n != len(steps)+2 {
 		t.Fatalf("consumer stopped or provider replayed: status=%s requests=%d err=%v", result.Status, p.n, err)
 	}

@@ -122,7 +122,10 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 		return Compaction{}, err
 	}
 	if working, ok := taskstate.PendingWorkingTokens(edits); ok {
-		state.WorkingTokens = working
+		// The sample can predate the queued aperture, even on a second
+		// compact before the next run consumes the edit. Reprice from the
+		// durable floor rather than making the last soft hold permanent.
+		start, state.WorkingTokens = state.WindowStartSeq, working
 	}
 	if !commit {
 		method = "estimate"

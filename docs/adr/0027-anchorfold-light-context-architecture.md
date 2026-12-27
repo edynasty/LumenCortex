@@ -140,6 +140,8 @@ The last term limits tool previews even when repair borrows toward $H$. Its 18,4
 
 At freeze, reload, Light recall and admission, check source and target refs, the probe's request and message interval (including the closing answer), and both `blob` and `headBlob` in residue, even for deletions. Include frozen input sessions. Discard unsafe pending candidates. On a raced certificate fence, `Loop.send` may rebuild **once** with a body-free replacement before transmission. A consumer fence remains terminal. Failed or timed-out abandonment evidence cannot veto an accepted answer: close without certification. When the current turn boundary has already been trimmed, `Loop.refreshMarks` cannot restore older rows without their run-only echo; with the boundary still present it can reclaim pre-turn history.
 
+`Store.AdmitRequest` rechecks directly fenced messages and answers across the physical window even when no live fold revisions remain. Only an actual tombstone interval hides an assistant's tool arguments. A revoked closing answer lies **outside** the fold: refuse the request rather than transmit the finding. `Engine.contextPlan` also discards the previous sample's soft hold while an aperture edit is pending, pricing from `WindowStartSeq` even on repeated compactions.
+
 ### 5. Net fold savings (Implemented / Validated)
 
 $$

@@ -63,11 +63,12 @@ type Held struct {
 
 // Result is the built request.
 type Result struct {
-	Messages      []protocol.Message
-	Seqs          []int64 // parallel to Messages: physical starts, -1 for System and State
-	FoldRevisions []int64 // live anchors only, in the order sent
-	Shaken        []int64 // receipts actually replaced by metadata, not the proposed boundary
-	FirstSeq      int64   // seq of the oldest included transcript entry; -1 if none
+	Messages       []protocol.Message
+	Seqs           []int64    // parallel to Messages: physical starts, -1 for System and State
+	FoldRevisions  []int64    // live anchors only, in the order sent
+	WithdrawnFolds [][2]int64 `json:"-"` // inclusive physical intervals replaced by content-free markers
+	Shaken         []int64    // receipts actually replaced by metadata, not the proposed boundary
+	FirstSeq       int64      // seq of the oldest included transcript entry; -1 if none
 	// LastSeq is the seq of the newest included transcript entry; -1 if none. The included rows are
 	// the contiguous suffix [FirstSeq, LastSeq] of the transcript: the interval is the whole selection.
 	LastSeq int64
@@ -309,6 +310,8 @@ func Build(in Input, b Budget) (Result, error) {
 			}
 			if e.FoldRevision > 0 {
 				res.FoldRevisions = append(res.FoldRevisions, e.FoldRevision)
+			} else if e.Through != 0 {
+				res.WithdrawnFolds = append(res.WithdrawnFolds, [2]int64{e.Seq, e.Through})
 			}
 		}
 	}

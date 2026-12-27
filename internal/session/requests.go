@@ -73,6 +73,7 @@ type RequestAdmission struct {
 	Notices           NoticeBasis  `json:"-"` // ephemeral; the envelope stores only provenance refs
 	ValidityFence     *int64       `json:"-"` // oldest fence cursor of any request-only observations
 	FoldRevisions     []int64      `json:"-"` // visible anchors, in physical order; never a substitute for the window
+	WithdrawnFolds    [][2]int64   `json:"-"` // whole intervals replaced by fold tombstones on this request only
 	Shaken            []int64      `json:"-"` // actual shortened receipts in this projection, not a watermark
 	Withheld          []int64      `json:"-"` // sorted withdrawn rows; not new envelope data
 	// LineageComplete is the caller's claim; the store only ever lowers it.
@@ -285,7 +286,16 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			if fenced, err = contextFoldsFenced(ctx, conn, a); err != nil {
 				return err
 			}
-			refusal = ErrFoldFenced
+			if fenced {
+				refusal = ErrFoldFenced
+			}
+		}
+		if !fenced && a.FirstSeq != nil {
+			// A fold never covers its closing assistant. Check the remaining
+			// physical rows on every admission, including retry and Resume.
+			if fenced, err = rawSourcesFenced(ctx, conn, a); err != nil {
+				return err
+			}
 		}
 		env.FenceEpoch = epoch
 		var reason, prefix any
@@ -327,6 +337,50 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		return RequestEnvelope{}, err
 	}
 	return env, err
+}
+
+// rawSourcesFenced starts at the sparse source index, not the transcript.
+// A bare Withhold masks text and images, not assistant tool arguments (e.g.
+// probe findings). Only a whole-interval tombstone hides an assistant row.
+func rawSourcesFenced(ctx context.Context, conn *sql.Conn, a RequestAdmission) (bool, error) {
+	var hidden any
+	if len(a.WithdrawnFolds) != 0 && a.Purpose == PurposeMain {
+		spans, err := json.Marshal(a.WithdrawnFolds)
+		if err != nil {
+			return false, err
+		}
+		hidden = string(spans)
+	}
+	rows, err := conn.QueryContext(ctx, `WITH revoked(seq,assistant) AS (
+		SELECT r.answered_seq,1 FROM source_fences f CROSS JOIN request_envelopes r
+		WHERE f.scope_kind='source' AND f.scope_ref GLOB 'request:*'
+		AND r.request_id=substr(f.scope_ref,length('request:')+1) AND r.session_id=?1 AND r.answered_seq BETWEEN ?2 AND ?3
+		UNION ALL SELECT t.seq,t.role='assistant' FROM source_fences f CROSS JOIN session_messages t
+		WHERE f.scope_kind='source' AND f.scope_ref GLOB 'message:*'
+		AND t.session_id=?1 AND t.seq=substr(f.scope_ref,length(?4)+1) AND f.scope_ref=?4||t.seq
+		AND t.seq BETWEEN ?2 AND ?3)
+		SELECT seq,assistant FROM revoked WHERE NOT EXISTS (
+			SELECT 1 FROM json_each(?5) j JOIN session_context_marks m ON m.session_id=?1
+			AND m.from_seq=j.value->>0 AND m.through_seq=j.value->>1
+			WHERE (m.kind='fold' OR m.withdrawn_kind='fold') AND m.from_seq>=?2 AND m.through_seq<=?3
+			AND seq BETWEEN m.from_seq AND m.through_seq
+			AND m.revision>coalesce((SELECT max(revision) FROM session_context_marks WHERE session_id=?1 AND kind='reset'),0))`,
+		a.SessionID, *a.FirstSeq, *a.LastSeq, "message:"+a.SessionID+":", hidden)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int64
+		var assistant bool
+		if err := rows.Scan(&seq, &assistant); err != nil {
+			return false, err
+		}
+		if _, withheld := slices.BinarySearch(a.Withheld, seq); assistant || !withheld {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // AppendAnswered stores the assistant message of a main request and marks the request answered, in
