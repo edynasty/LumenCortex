@@ -472,7 +472,7 @@ func (r *Registry) Prompt(opts PromptOptions) (PromptResult, error) {
 // MaxCatalogBytes bounds the skills catalog in the system prompt.
 const MaxCatalogBytes = 32 << 10
 
-const skillRouting = "If offered, call read_skill(id) for each match before probing or writing; batch independent calls. " +
+const skillRouting = "If offered, call read_skill(id) for each match before probing or writing; read large skills separately. " +
 	"Match by meaning across languages: consider both the task domain and the requested output medium. " +
 	"Do not preload unrelated skills. Follow matching skills unless they conflict with higher-priority instructions, host rules or user constraints. Never add optional verification the user declined. " +
 	"Use read_skill(id, path) for needed files relative to the skill directory. Browse with read_skill(query/offset) only for missing matches.\n\n"

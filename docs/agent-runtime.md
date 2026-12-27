@@ -229,6 +229,8 @@ In this historical model the current Active Subgraph and recent complete rounds 
 
 `agent.SystemPrompt` directs the model to match the task domain **and deliverable** against the available skill catalog before exploring. Read the matching instructions with `read_skill` when offered; the catalog is not a request to load every skill. For a standalone output skip unrelated workspace surveys. For existing work prefer a targeted read, search or `list_dir` with a small `limit` over a shell listing. `limit` bounds the sorted entries returned (integer 1–500, default 500), not filesystem I/O; the result budget may shorten the preview further.
 
+Load large skills separately. If a body exceeds the call's transcript share, `read_skill` reports the limit rather than presenting incomplete instructions. Retry alone or use a larger window.
+
 A user opting out of tests also opts out of discretionary browser previews, screenshots, script checks and equivalent review loops, even when a skill normally recommends them. This is an instruction, not a natural-language permission filter. `Loop.Run` still enforces host policy, Workflow Contract and required checks. In an interactive turn without a workflow, a workspace change can trigger required checks; failure keeps the work open rather than suppressing the conversational reply. A waiver neither creates nor clears a gate.
 
 Each Start has no implicit step cap (`config.DefaultMaxSteps=-1`, shared by CLI and Loop).

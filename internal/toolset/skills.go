@@ -54,7 +54,7 @@ func (s *Set) registerSkillTools() {
 	if s.skills == nil {
 		return
 	}
-	const description = "Call read_skill(id) for each match before probing or writing; batch independent matches for the task domain and output medium across languages. " +
+	const description = "Call read_skill(id) for matches to the task domain and output medium across languages before probing or writing. " +
 		"The id alone loads SKILL.md; add path only for a needed file or directory relative to the skill."
 	if _, ok := s.skills.(SkillCataloger); ok {
 		s.add(protocol.ToolSpec{
@@ -110,7 +110,11 @@ func (s *Set) readSkill(ctx context.Context, args map[string]any, _ func(protoco
 		if err != nil {
 			return protocol.ToolResult{}, err
 		}
-		return jsonResult(result)
+		body, err := jsonResult(result)
+		if err == nil && !fitsResult(body.Content, resultBudget(ctx)) {
+			return protocol.ToolResult{}, errors.New("skill exceeds the step result budget; request it alone or use a larger context")
+		}
+		return body, err
 	}
 
 	cataloger, ok := s.skills.(SkillCataloger)

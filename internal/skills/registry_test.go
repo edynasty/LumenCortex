@@ -130,7 +130,7 @@ func TestSkillPromptIsACatalogAndBounded(t *testing.T) {
 		if firstRead < 0 || !strings.HasPrefix(routing[firstRead:], "read_skill(id)") {
 			t.Fatalf("catalog must direct a matching skill read before browsing: %q", routing)
 		}
-		for _, cue := range []string{"before probing or writing", "across languages", "task domain", "output medium", "batch independent", "host rules", "user constraints", "optional verification", "read_skill(id, path)", "read_skill(query/offset)"} {
+		for _, cue := range []string{"before probing or writing", "across languages", "task domain", "output medium", "read large skills separately", "host rules", "user constraints", "optional verification", "read_skill(id, path)", "read_skill(query/offset)"} {
 			if !strings.Contains(routing, cue) {
 				t.Errorf("catalog missing %q: %q", cue, routing)
 			}

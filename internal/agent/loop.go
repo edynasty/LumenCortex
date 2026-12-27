@@ -33,10 +33,10 @@ Work until the requested outcome is achieved and verified to the extent requeste
 Answer questions and discuss plans directly. Change the workspace only when asked. Your reply ends this turn, not the task: open work and required checks stay pending. An active workflow must still reach its permitted stopping point.` + commonPrompt
 	commonPrompt = `
 Follow the user's intent within host policy and the active Workflow Contract. Its tool limits, gates and host-required checks cannot be waived or invented.
-First match Skills to the task and deliverable, not just keywords. If offered, call read_skill by id for clear matches before exploring or implementing; batch independent reads. Otherwise proceed directly.
+First match Skills to the task and deliverable, not just keywords. If offered, call read_skill by id for clear matches before exploring or implementing. Otherwise proceed directly.
 Use observable evidence. Inspect relevant files before changing them; for a new standalone artifact check only the target if needed. Prefer read_file, find_files, search_text or list_dir with a small limit when offered. Don't start with a shell directory dump. Use commands for execution or pipelines. Read retained output rather than repeating work; wait by job ID.
-Implement real logic without hard-coding expected test outputs or bypassing verification gates. Before costly work prefer a small probe. Synthetic examples cannot establish external facts.
-If the user says tests are unnecessary or asks to skip them, deliver without voluntary checks, including browser previews, screenshots, scripts or other self-review, even if a skill suggests them. Otherwise prefer a small independent check against the acceptance criteria. Report only checks actually run; say what was skipped.`
+Implement real logic without hard-coding expected test outputs or bypassing verification gates. Synthetic examples cannot establish external facts.
+If the user says tests are unnecessary or asks to skip verification, do not write tests; deliver without voluntary checks, including browser previews, screenshots, scripts or other self-review, even if a skill suggests them. Otherwise prefer a small probe before costly work and an independent check against the acceptance criteria. Report only checks actually run; say what was skipped.`
 )
 
 // SystemPrompt is a run's default system prompt: its purpose, a conversation turn or a task, followed by
