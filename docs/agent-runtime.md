@@ -16,15 +16,16 @@ Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line 
 - `/fast [on|off|flex|default|status]` controls the service tier for this binding. `/debug [on|off|status]` reports adapter availability and controls the session grant. Turning it off revokes live debugging; a draft first receives its grant on the next model turn. `/review` uses bounded, protected Git status and patches, including untracked file names, to request a severity-ordered report. It restricts that turn to read/search tools without changing the ordinary session mode.
 - During SSE, `agent_message_chunk` updates share a `messageId` per attempt. Committed rows supply only any missing suffix. A discarded attempt is marked with `_meta["lumencortex/streamReset"] = true` and the replacement has a new ID. `agent_thought_chunk` carries display text. `reasoning.persist` defaults to `true`: the accepted attempt’s visible thought text can be shown in history. Hidden reasoning, encrypted items and signatures are never saved. Disable persistence and streaming separately when required.
 - `mcpServers` **supplements** global and trusted workspace `mcp.yaml` tools. Only `full` mode can start a client server, after `session/request_permission` for one turn or the current binding. Declining or lacking permission never hides the configured tools; their usual policy checks still apply. Enabled configured servers take precedence. See [MCP configuration](plugins-mcp-templates.md#mcpjson-fields).
-- `session/new`, `session/load` and `session/resume` advertise enabled, eligible skills after the four built-ins. Disabling `read_skill` in the workspace tool policy hides skill commands and stops slash expansion. The menu refreshes on prompts and picker changes when eligibility or descriptions change. Global precedence: `<globalDir>/skills`, `~/.agents/skills`, then `skills.roots` in order (absolute paths or `~/`, global only, read-only). Trusted `.lumencortex/skills` then `.agents/skills` override globals. `skills.disabled` from either scope excludes IDs from prompts, commands and reads. Remove the ID from `skills.disabled` before enabling it in Desktop. A rejected enable does not change the saved toggle. Limit: 512 per root.
-- Start a prompt with `/<skill-id> [instructions]` to ask the model to call `read_skill` first. This is a normal turn, including any attached images, not a permission grant. `/fast`, `/debug`, `/review` and `/compact` remain reserved. Unknown names and existing absolute paths remain ordinary input.
+- `session/new`, `session/load` and `session/resume` advertise enabled, eligible skills after the built-in commands. Disabling `read_skill` in the workspace tool policy hides skill commands and stops slash expansion. The menu refreshes on prompts and picker changes when eligibility or descriptions change. Global precedence: `<globalDir>/skills`, `~/.agents/skills`, then `skills.roots` in order (absolute paths or `~/`, global only, read-only). Trusted `.lumencortex/skills` then `.agents/skills` override globals. `skills.disabled` from either scope excludes IDs from prompts, commands and reads. Remove the ID from `skills.disabled` before enabling it in Desktop. A rejected enable does not change the saved toggle. Limit: 512 per root.
+- Start a prompt with `/<skill-id> [instructions]` to ask the model to call `read_skill` first. This is a normal turn, including any attached images, not a permission grant. `/fast`, `/debug`, `/review`, `/compact` and `/space` remain reserved. Unknown names and existing absolute paths remain ordinary input.
 - Prompts accept text, resource links (labels, not downloads), embedded text and [images](go-provider.md#image-input) as `image` (`data`, `mimeType`) or `resource` (`uri`, `blob`, `mimeType`). Standard `initialize` precedes `cwd`, so `image` is advertised only for a visible tool-capable image model in the global catalog. The actual session route is checked per request. History shows attachment labels rather than replaying base64.
 - One prompt runs per session. `session/update` carries assistant text, tool progress, bounded and redacted tool results, and per-request `used` input tokens against model context `size`. Send `session/cancel` as a notification; the original prompt returns `cancelled` after cleanup. Normal completion returns `end_turn`, output truncation `max_tokens`, and a step or request limit `max_turn_requests`.
 
 - `session/prompt` returns `usage` for this turn when metered, including partial usage on cancellation. `inputTokens` includes cached input. `cachedReadTokens`, `cachedWriteTokens` and `thoughtTokens` are breakdowns, not additions. Missing means unknown; a reported zero is preserved. `usage_update.cost` is a cumulative USD **catalog estimate**, not a bill. It is omitted if a request or an earlier session balance cannot be priced reliably.
 - `/compact` keeps the original deterministic, no-model cut to about 30% of usable input. `/compact [shake|summary|remote|trim] [focus]` chooses a strategy. Whole tool exchanges, unread messages and repair evidence take precedence. The gauge shows estimates; scrollback, Task State and validity evidence are not erased.
+- `/space` or `/space status` shows the session's desired working size (including pending changes) and durable history limits. Set a decimal token target of at least 8,000, e.g. `/space 272k`, `/space 320k`, `/space 640k`, `/space 1m` or `/space 272000`. `/space auto` and `/space reset` clear the target (0), not the context. This is a local control, not a model turn. A draft keeps the setting in memory until its first run. For a stored session, `Engine.ContextSpace` reads policy and `Engine.SetContextSpace` queues updates in `task_state_inbox` for the next step boundary or `Start`. It does not replace or interrupt an active prompt or resize an in-flight request.
 
-Window estimates charge more for dense, unbroken ASCII such as Base64. For each model route in a session, the latest measured input / local whole-prompt estimate can tighten the usable budget (up to 2.5×). This survives restarts. The same prefix stays in place until budget pressure requires a half-window cut. This is predictive: a new tokenizer or a change of content can still surprise the estimator.
+Window estimates charge more for dense, unbroken ASCII such as Base64. For each model route in a session, the latest measured input / local whole-prompt estimate can tighten the usable budget (up to 2.5×). This survives restarts. A held suffix can stay in place across steps; the maintenance and hard capacity rules below determine cuts. This is predictive: a new tokenizer or a change of content can still surprise the estimator.
 
 Switching models refreshes the model, supported reasoning levels and the context gauge together. Image routing also respects a manually locked reasoning level. A real prompt publishes `session_info_update` with the visible title and last activity time; local commands do not create a conversation. Authentication, rate limits, upstream unavailability, configuration errors and context limits have distinct diagnostics without quoting gateway bodies.
 
@@ -36,7 +37,7 @@ The [YAML example](configuration-example.md) sets the global defaults. Trusted p
 
 ACP includes metered summaries and titles in the next cumulative `usage_update.cost`. These separate requests do not change the main turn's token counts or its context calibration. When delivery or pricing is uncertain the cumulative cost is omitted.
 
-- `compaction.enabled` defaults to true. The trigger is 85% of calibrated input capacity (10–100). Exact `modelThresholds` entries take precedence over `provider/*` and `thresholdPercent`. `keepRecentTokens` targets 64,000 recent tokens, respecting complete groups and physical limits. The hard context limit still applies when disabled.
+- `compaction.enabled` defaults to true. The watermark uses calibrated usable input. `modelThresholds` and `keepRecentTokens` control when to act and how much recent history to target (equations below). The hard context limit still applies when disabled.
 - `methodOrder` defaults to `shake`, `remote`, `summary`, `trim`. Shake shortens old file and command receipts in the projection only. No current transport advertises lossless remote compaction, so remote is skipped without a request. Summary asks `compaction.model` (default `@smol`) for goals, decisions, changes and pending work. `/compact summary API compatibility` focuses that handoff. A handoff is not verification evidence. Trim needs no model. Reset discards both the handoff and the projection boundary.
 - An explicit method that cannot make progress leaves the window unchanged. Only automatic maintenance falls through to another configured strategy. Committed shake boundaries survive the next turn. Summaries use a bounded sample of the original authorized messages, arguments and receipts, not the shortened display. A hard request, token or cost limit disables auxiliary summarization.
 - `title.enabled` defaults to true. Title generation after the first interactive turn does not hold up the answer or overwrite a manual name. Select `title.model` (default `@smol`) and `title.icons` (`none` or `emoji`). With no configured lightweight role, use a cleaned first line. The session list receives `session_info_update` when a title is set.
@@ -44,6 +45,104 @@ ACP includes metered summaries and titles in the next cumulative `usage_update.c
 - `reasoning.persist: false` stops new history display writes; it is not a purge. The independent `features.reasoningStream` flag controls live ACP delivery. Past display text is never sent to a model, even during summary, resume or delegation.
 - Host API 1.9 adds optional `displayThought` to `session.messageViews`. Desktop displays it separately from the answer. Earlier versions omit it. The per-answer storage cap is 64 KiB; typed Host views omit a display block over 16 KiB. Withheld messages never carry one.
 - Desktop groups tool-only assistant steps with their receipts. A result marked `detail_required` identifies the call without disclosing its body. A size omission and a withheld message are distinct states.
+
+### Working space and candidate budgets
+
+[ADR-0027](adr/0027-anchorfold-light-context-architecture.md) defines the decision. This section describes the active Go path. Both live and retired validity observations use `OriginContextView`: they are request-only, do not end current-turn echo or acknowledge notices, and precede a trailing gate correction.
+
+A change to `WorkingTokens` invalidates soft `windowStarts`. The run retains transcript bodies against physical `l.maxContext()`, not $W$. A binding soft aperture selects a reversible `window.Hold` suffix and can trim that selection automatically under pressure, without a new durable shake or automatic handoff. Changing the aperture does not advance `WindowStartSeq` or `ShakeBeforeSeq`. Expansion can bring `FirstSeq` back to 0 only if that history is still available, authorized and fits. It cannot undo a prior durable cut or recover original receipts behind an existing shake. Explicit `/compact` is a separate maintenance operation.
+
+| Symbol | Unit | Meaning |
+|---|---|---|
+| $C,O,W$ | upstream BPE tokens | Physical `cand.Context`, `OutputBudget`, session `WorkingTokens` (0 = auto). |
+| $X,G(X),K_{\text{cfg}}$ | upstream BPE tokens | Guard input ($C$ or $W$), tokenizer/protocol reserve, explicit `keepRecentTokens`. The indicator is 1 only for `anthropic-messages` with at least one tool. |
+| $P,S_{\text{eff}},T_{\text{retry}},H$ | local estimator units | Calibrated physical input pool, effective gate slack, per-candidate transcript cap after `CapacityRetry` (unbounded if absent), hard usable ceiling. |
+| $F,A,N,U$ | local estimator units | Fixed System + State + Tools, guarded soft target, fixed prefix plus required suffix, usable input. `Available` is $U-F$ for a successful build. |
+| $g,\text{Last}(g),s_{\text{repair}},s_{\text{unread}}$ | atomic group; sequence numbers | Group, its last sequence, active `minRequiredSeq`, and `unreadSeq`. $\min^+$ ignores absent (negative) values; **0 is valid**. No required groups means $N=F$. |
+| $\theta$; $M,K_0,K$ | percent; local estimator units | Trigger percentage; watermark, initial and effective recent-history targets. Savings, projected usage and step room below are also local, not billed tokens. |
+
+`internal/window/calibration.go` → `Calibration.Limit` converts BPE ceilings to local units. With no underestimation or a nonpositive ceiling it returns the input. Otherwise, for ceiling $x$ and latest whole-prompt observed/estimated ratio $r$ capped at 2.5, it returns $\lceil x/r \rceil-1$ (strictly below equality). The margin is a balancing field, not an upstream token measurement.
+
+#### 1. Soft aperture and elastic repair
+
+`internal/agent/policy.go` → `GuardTokens`, `OutputBudget`, `BaseGateSlack`, `EffectiveGateSlack`, `workingAperture`, `usableInput`; `internal/agent/send.go` → `projectRows`. Compute both `ModeFull` and `ModeCompact` independently before `WindowPrefixDecision`. `Engine.EstimateContextWindow` reuses the last answered prefix cost via `maintenanceInputs` in `runtime/compact.go` without starting tools. An empty catalog `[]` counts in $F$ but incurs no tool surcharge. Explicit target tool descriptions take precedence over sampled mode; explicit feedback controls gate slack. A preview is not a receipt.
+
+$$
+G(X) = \max(\lfloor X / 16 \rfloor, 512) + 512 \cdot \mathbb{I}[\text{pkg} = \text{anthropic-messages} \land n_{\text{tools}} > 0]
+$$
+
+$$
+P = \text{cal.Limit}\big(C - O - G(C)\big), \qquad H = \min\big(P - S_{\text{eff}}(P, F, \dots),\ F + T_{\text{retry}}\big)
+$$
+
+$$
+A = \text{cal.Limit}\big(W - G(W)\big), \qquad N = F + \sum_{\text{Last}(g) \ge \min^+(s_{\text{repair}}, s_{\text{unread}})} \text{tokens}(g)
+$$
+
+$$
+U = \begin{cases} H, & W \le 0 \lor W \ge C \\ \min\big(H,\ \max(F + 1024,\ A,\ N)\big), & 0 < W < C \end{cases}, \qquad \text{EffectiveMargin} = C - O - U
+$$
+
+- Outside repair, reserve at most one quarter of nonnegative $P-F$, rounded down, capped by `BaseGateSlack` (1,950 for compact feedback, 7,718 for detailed). Immediately after `OriginCompletionBlocked` reserve zero; later restore at most the base from room left after $F$ and required repair groups. Neither the 1,024-unit allowance nor repair can exceed $H$. If required history cannot fit, the existing overflow, failover and controlled floor-relaxation rules still apply.
+- Count complete groups with `window.GroupTokens`, including the latest assistant exchange and unread results or unconsumed user inputs. Do **not** include `epochSeq - 1` in $N$: an early `note_write` may constrain the State representation, not enlarge $U$.
+- $W$ is an input target, not a second physical context: subtract neither $O$ nor $G(C)$ from $W$. At 1:1 calibration with no tool surcharge, $C=1{,}000{,}000$ and $W=272{,}000$ give $A=255{,}000$; $255{,}000+7{,}718=262{,}718<272{,}000$. This is arithmetic, not a pricing guarantee.
+- HostAPI 1.5–1.9: `ContextLimit = C`, `UsableLimit = ContextLimit - OutputReserve - EffectiveMargin = U`, `Used = System + State + Tools + History <= UsableLimit`. A sent view counts in History. The identities do not turn an estimate into reported usage.
+
+#### 2. Watermark and recent history
+
+`internal/agent/maintenance.go` → `maintenanceWatermark`, `keepRecentTokens`, `maintainWindow`; `internal/agent/compact.go` → `planSuffix`, `PlanMaintenance`. Exact model overrides provider wildcard, then `thresholdPercent` (default 85, range 10–100).
+
+$$
+M = \left\lceil \frac{U \cdot \theta}{100} \right\rceil
+$$
+
+$$
+K_0 = \begin{cases}
+\text{cal.Limit}(K_{\text{cfg}}), & K_{\text{cfg}} \text{ explicitly configured} \\
+\min\!\big(\text{cal.Limit}(200{,}000),\ \max(\text{cal.Limit}(64{,}000),\ \lfloor (M - F)/4 \rfloor)\big), & W > 0 \text{ (default adaptive keep)} \\
+\text{cal.Limit}(64{,}000), & W \le 0 \text{ (default keep)}
+\end{cases}
+$$
+
+The defaults above apply to resolved configuration. Raw `agent.Options` with $W=0$ and `KeepRecentTokens=0` preserve the legacy half-window fallback ($K_0=0$). Skip voluntary maintenance if disabled, below $M$, or if $F \ge M$. Otherwise use $K=K_0$ unless $K_0 \le 0 \lor K_0 \ge M - F$; then use $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$. This keeps an oversized default from pinning an 8K window (F-06). The adaptive branch tests **positive** $W$, even when $W \ge C$ bypasses the aperture. Whole groups and protected floors take precedence over the target. Bare `/compact` retains its separate 30% target.
+
+#### 3. Net savings before changing the prefix
+
+`internal/agent/maintenance.go` → `minCutSavings`, `maintainWindow`, `commitHandoff`. `plan.before` and `plan.kept` price visible history before and after a proposed cut; previously held-out rows earn no credit. $\text{After}$ is the projected total including fixed costs and replacement overhead.
+
+$$
+\Delta_{\min}(U, F) = \min\!\big(16{,}384,\ \lceil \max(0, U - F) / 10 \rceil\big)
+$$
+
+$$
+\Delta_{\text{net}} = F + \text{plan.before} - \text{After}
+$$
+
+For a held window, `forcedCut := built.Dropped > 0 && (in.Hold.Start < 0 || built.FirstSeq > in.Hold.Start)`. Merely reporting dropped groups again is not a new cut.
+
+| Operation | Admission rule |
+|---|---|
+| Voluntary watermark trim, shake or handoff | Require $\Delta_{\text{net}} \ge \Delta_{\min}(U,F)$ **and** $\text{After}<M$. Rebuild to price a shake, including its stubs. `fitsView` charges optional observations to $\text{After}$ and omits a view that would breach the ceiling. |
+| Voluntary automatic summary | Also require $\text{plan.before} - \text{plan.kept} \ge \max(\Delta_{\min}(U,F), 4{,}096)$ before calling a model. Charge the mandatory `handoffText` stub first, then reprice the returned text before committing; reject a replacement that fails either net test or loses another group. |
+| `forcedCut` | Do not veto necessary selection with the voluntary thresholds. Ordinary fit, source, spend and repair checks remain. |
+| Explicit `/compact`, source retraction, `CapacityRetry` | Independent paths; the voluntary guard cannot block them. |
+
+For example, a floor at sequence 3 may pin over 200K units while exposing only about 2K for removal. A 16,384-unit minimum rejects that voluntary cut before any summary request.
+
+#### 4. Tool-result room per step
+
+`internal/agent/calibration.go` → `followupRoom`, `stepRoom`; `internal/agent/loop.go` → `Loop.Run`. Use the answered window's available history space and the follow-up allowance under the latest route calibration (falling back to available space without a budget).
+
+$$
+\text{StepRoom} = \begin{cases}
+\min(\text{Window.Available},\ \text{followupRoom}), & W \le 0 \lor W \ge C \\
+\min\!\big(\text{Window.Available},\ \text{followupRoom},\ \max(A - F,\ 18{,}432)\big), & 0 < W < C
+\end{cases}
+$$
+
+The last term limits tool previews even when repair borrows toward $H$. Its 18,432-unit floor cannot override either tighter limit. This is the pool **before** assistant, echo and receipt costs and sharing among calls, not a guaranteed result size.
+
+Offline regression coverage: `TestWorkingTokensProjection` (both mode budgets), `TestWorkingTokensAdaptiveRetention`, `TestEstimateContextWindowSampleGuards`, `TestVoluntaryCutPricesFinalObservation`, `TestWorkingTokensReversible` (1M → 272K → 640K → auto), `TestWorkingTokensRepairRoom` and `TestWorkingTokensEarlyNote`; [voluntary, forced and explicit maintenance](../internal/agent/maintenance_test.go) (`TestVoluntaryCutNeedsNetHeadroom`, `TestManualMaintenanceSummaryAndFallbacks`), [8K projection](../internal/agent/context_space_stage3_test.go) (`TestProjectCandidate8KModelClampsCompactSlackWithoutFalseOverflow`) and [observed windows](../runtime/context_graph_test.go) (`TestContextWindowProjectionLatestAnsweredAndReset`).
 
 ### Daily features
 

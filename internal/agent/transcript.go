@@ -820,6 +820,23 @@ func unreadSeq(transcript []window.Entry) int64 {
 	return -1
 }
 
+// suffixTokens charges the complete group containing floor, including its
+// aligned Echo. A negative floor imposes no suffix requirement.
+func suffixTokens(groups [][]window.Entry, floor int64) int {
+	if floor < 0 {
+		return 0
+	}
+	n := 0
+	for i := len(groups) - 1; i >= 0; i-- {
+		g := groups[i]
+		if g[len(g)-1].Seq < floor {
+			break
+		}
+		n += window.GroupTokens(g)
+	}
+	return n
+}
+
 // clearEcho returns transcript without the echo tokens of the rows drop names, itself when there are none.
 func clearEcho(transcript []window.Entry, drop func(seq int64) bool) (out []window.Entry, cleared bool) {
 	out = transcript

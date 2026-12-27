@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,6 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/skills"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -31,6 +34,7 @@ var builtinCommands = []slashCommand{
 	{Name: "debug", Description: "Inspect or change the session debugger grant", Input: commandInput{"[on|off|status]"}},
 	{Name: "review", Description: "Review uncommitted changes without editing files"},
 	{Name: "compact", Description: "Maintain context while keeping Task State and recent turns", Input: commandInput{"[shake|summary|remote|trim] [focus]"}},
+	{Name: "space", Description: "Inspect or set the session's soft context limit", Input: commandInput{"[status|<tokens>|auto|reset]"}},
 }
 
 func builtin(id string) bool {
@@ -139,6 +143,75 @@ func (b *binding) expandSkill(text string) string {
 		prompt += "\n\nUser instructions:" + arg
 	}
 	return prompt
+}
+
+func parseSpace(arg string) (tokens int, set bool, problem *rpcError) {
+	switch arg {
+	case "", "status":
+		return 0, false, nil
+	case "auto", "reset":
+		return 0, true, nil
+	}
+	multiplier := 1
+	switch arg[len(arg)-1] {
+	case 'k', 'K':
+		arg, multiplier = arg[:len(arg)-1], 1000
+	case 'm', 'M':
+		arg, multiplier = arg[:len(arg)-1], 1_000_000
+	}
+	n, err := strconv.ParseUint(arg, 10, strconv.IntSize)
+	if err != nil || n > uint64(math.MaxInt/multiplier) || int(n)*multiplier < taskstate.MinWorkingTokens {
+		return 0, false, invalid("Usage: /space [status|<tokens>|auto|reset] (at least 8000 tokens, e.g. 272k or 1m)")
+	}
+	return int(n) * multiplier, true, nil
+}
+
+// The dispatcher serializes /space commands, but a prompt may be creating the
+// first session row concurrently. Never touch that prompt's selection or meter.
+func (s *server) spaceCommand(ctx context.Context, b *binding, arg string) *rpcError {
+	tokens, set, problem := parseSpace(arg)
+	if problem != nil {
+		return problem
+	}
+	b.mu.Lock()
+	draft := b.draft != nil
+	if draft && set {
+		b.draftSpace = tokens
+	}
+	status := lcx.ContextSpaceStatus{WorkingTokens: b.draftSpace}
+	b.mu.Unlock()
+	if !draft {
+		e, problem := b.ws.open(ctx, s.factory)
+		if problem != nil {
+			return problem
+		}
+		var err error
+		if set {
+			status, err = e.SetContextSpace(ctx, b.id, tokens)
+		} else {
+			status, err = e.ContextSpace(ctx, b.id)
+		}
+		if err != nil {
+			return failed("Cannot access the session context limit")
+		}
+	}
+	var out strings.Builder
+	out.WriteString("Space: ")
+	if status.WorkingTokens == 0 {
+		out.WriteString("auto")
+	} else {
+		fmt.Fprintf(&out, "%d tokens", status.WorkingTokens)
+	}
+	if draft {
+		out.WriteString(" (draft; applies on first run)")
+	} else {
+		if status.Pending {
+			out.WriteString(" (pending next step or run)")
+		}
+		fmt.Fprintf(&out, "\nDurable windowStartSeq: %d; shakeBeforeSeq: %d", status.WindowStartSeq, status.ShakeBeforeSeq)
+	}
+	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "agent_message_chunk", "content": textBlock(out.String())})
+	return nil
 }
 
 func (s *server) fastCommand(ctx context.Context, b *binding, arg string, out *strings.Builder) *rpcError {

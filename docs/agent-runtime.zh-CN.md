@@ -14,15 +14,16 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - `/fast [on|off|flex|default|status]` 查看或切换服务档。`/debug [on|off|status]` 查看适配器状态并控制本会话授权。关闭时撤回授权、回收调试进程；草稿会话在首次调用模型时应用授权。`/review` 使用受保护、有界的 Git 状态和补丁（含未跟踪文件名）请求按严重度排序的审查报告；仅本回合限定为只读文件与检索工具，不改变日常会话模式。
 - SSE 期间同一请求的 `agent_message_chunk` 共用 `messageId`。落库时只补缺失后缀。被丢弃的尝试标记 `_meta["lumencortex/streamReset"] = true`，重试使用新 ID。`agent_thought_chunk` 传递可见思考。`reasoning.persist` 默认 `true`，只保留已接纳回复的展示文本，供历史回放。隐藏推理、签名和密文不持久化；实时推送与展示存储可分别关闭。
 - 客户端 `mcpServers` **追加到**全局及受信任工作区的 `mcp.yaml` 工具目录。仅 `full` 模式通过 `session/request_permission` 获取本轮或本次绑定内的启动授权。拒绝或不支持授权不影响原有工具，它们仍受各自策略约束。已启用的配置服务优先。详见 [MCP 配置](plugins-mcp-templates.zh-CN.md)。
-- `session/new`、`session/load`、`session/resume` 在四个内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。 在 Desktop 重新启用前，需先从 `skills.disabled` 移除该 ID；被拒绝的启用操作不会修改原有开关。
-- 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/fast`、`/debug`、`/review`、`/compact` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
+- `session/new`、`session/load`、`session/resume` 在内置命令后列出已启用且可用的技能。工作区工具策略禁用 `read_skill` 时，技能命令不显示也不展开。提交提示或更改选择器时重新核对，准入或描述变化才刷新菜单。全局优先级为 `<globalDir>/skills`、`~/.agents/skills`、`skills.roots` 数组顺序（绝对路径或 `~/`，仅全局配置，只读）。可信项目的 `.lumencortex/skills`、`.agents/skills` 优先于全局。每根最多 512 项。`skills.disabled` 合并两侧禁用 ID，不进入提示、菜单或 `read_skill`。 在 Desktop 重新启用前，需先从 `skills.disabled` 移除该 ID；被拒绝的启用操作不会修改原有开关。
+- 以 `/<skill-id> [补充指令]` 开始提示，让模型先调用 `read_skill`。这仍是保留图片附件的普通回合，不增加权限。`/fast`、`/debug`、`/review`、`/compact`、`/space` 为保留命令；未知名称和已存在的绝对路径按普通输入处理。
 - 输入支持文本、资源链接（仅作标注，不自动下载）、嵌入文本和[图片](go-provider.zh-CN.md#图片输入)。图片用 `image`（`data`、`mimeType`）或 `resource`（`uri`、`blob`、`mimeType`）。标准 `initialize` 早于 `cwd`，仅在全局目录存在支持工具调用和图片的模型时声明 `image`。发送时按会话实际路由校验。历史回放只显示图片摘要，不回送 Base64。
 - 同一会话一次只能运行一轮。`session/update` 发送助手文本、工具进度、限长脱敏的工具结果、最近请求的输入 Token 数 `used` 及模型上下文上限 `size`。发送 `session/cancel` 通知后，原请求等运行安全收尾再返回 `cancelled`；正常完成返回 `end_turn`，输出截断返回 `max_tokens`，达到步数或请求数上限返回 `max_turn_requests`。
 
 - 有计量时，`session/prompt` 在 `usage` 中返回**本回合**用量，取消时也包含已结算部分。`inputTokens` 含缓存输入，`cachedReadTokens`、`cachedWriteTokens` 和 `thoughtTokens` 是分项，不另加。未知分项省略，已知的零保留。`usage_update.cost` 是按模型目录价估算的累计美元费用，不是实付账单；本轮或历史余额无法可靠计价时不报。
 - `/compact` 延续不调用模型的确定性裁剪，目标保留约 30% 可用输入预算；`/compact [shake|summary|remote|trim] [侧重]` 可指定策略。即时更新占比估算，优先保留完整工具组、未读消息和修复证据，不删除转录、Task State 或有效性记录。
+- `/space` 或 `/space status` 查看会话目标窗口（含排队中的更改）和已有持久化历史边界。用至少 8,000 的十进制 Token 数设置，例如 `/space 272k`、`/space 320k`、`/space 640k`、`/space 1m` 或 `/space 272000`。`/space auto` 和 `/space reset` 清除目标值（0），不重置上下文。这是本地控制操作，不发起模型回合。草稿在首次运行前仅把设置保留在内存中。已保存的会话由 `Engine.ContextSpace` 读取策略，`Engine.SetContextSpace` 将更改排入 `task_state_inbox`，在下一个步骤边界或 `Start` 时应用。它不替换或打断活动提示，也不改变在途请求。
 
-窗口对 Base64 等连续高密度 ASCII 串提高权重。会话按模型路由记录最近一次实测输入与整份请求估算的比值，低估时收紧预算（最多按 2.5 倍计算），重启后仍生效。未遇预算压力时保持前缀，达到阈值后按半窗滑动。校准用于预测，无法保证首次请求或内容突变时完全没有误差。
+窗口对 Base64 等连续高密度 ASCII 串提高权重。会话按模型路由记录最近一次实测输入与整份请求估算的比值，低估时收紧预算（最多按 2.5 倍计算），重启后仍生效。可跨步保持同一后缀，具体裁剪取决于下述维护规则和硬容量限制。校准用于预测，无法保证首次请求或内容突变时完全没有误差。
 
 切模型时同步刷新模型、推理档位与上下文容量；手动锁定的推理档位也会限制可用的图片路由。真实回合通过 `session_info_update` 更新可见标题和最后活动时间，本地命令不创建空会话。认证失败、限流、上游暂不可用、配置和窗口超限各有明确提示，不转述网关错误正文。
 
@@ -34,7 +35,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 已计量的摘要和标题请求会计入下一次 ACP `usage_update.cost` 累计费用，不改变主回合 Token 数和窗口校准。交付或计价不确定时，省略累计费用。
 
-- `compaction.enabled` 默认开启。触发水位为校准后可用输入的 85%（10–100），`modelThresholds` 中精确模型优先于 `provider/*`，再回退到 `thresholdPercent`。`keepRecentTokens` 目标保留最近 64,000 tokens，尊重原子组与物理容量。禁用自动维护也不能突破硬上限。
+- `compaction.enabled` 默认开启。水位按校准后的可用输入计算。`modelThresholds` 和 `keepRecentTokens` 控制触发时机与近期历史保留目标（公式见下文）。禁用自动维护也不能突破硬上限。
 - `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。先在请求视图中折叠早期文件和命令收据。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
 - 显式指定的策略不可用或无进展时保持原窗口，不改用裁剪。仅自动维护按配置顺延。已提交的折叠边界跨回合复用；摘要从有权读取的原始消息、参数和收据限量取样，不使用折叠存根。设有请求数、Token 或费用硬预算时不调用辅助模型生成摘要。
 - Desktop 的 `config.get` 返回 Markdown Agent 目录，不复制指令正文；正文在 Markdown 文件中编辑。Host API 1.9 之前的客户端仍可读取配置，但保存无法无损回写的文档时会收到 `VERSION_INCOMPATIBLE`，需升级客户端。
@@ -46,6 +47,104 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - `storage.mode: central` 按规范工作区路径分库，默认 `~/.local/state/lumencortex/workspaces/<key>/`，支持 `XDG_STATE_HOME`。仅全局 `storage.dir` 可改集中根目录。`workspace` 使用项目 `.lumencortex/`，首次建库写入忽略规则 `*`，拒绝读取被 Git 追踪的库。选择路径不搬迁数据，未显式指定时保留旧库发现规则。
 - 禁用工具策略独立存于 `$XDG_STATE_HOME/lumencortex/tool-policies/<workspace-key>/`（默认根 `~/.local/state`），不随历史目录迁移。更换旧版自定义根目录前，请按原配置逐个打开工作区以承接旧策略；只读预览不迁移。无法核验旧策略时设置页拒绝切换。手改文件会绕过检查，此时请先恢复旧目录并打开工作区。宿主显式指定的 `RepoDir` 仍独立隔离。
 - 工具禁用策略保存在全局指定的集中工作区目录，不随受信任项目的数据库模式切换。首次向集中目录保存策略之前，仍沿用项目内的旧禁用记录。
+
+### 工作窗口与候选预算
+
+[ADR-0027](adr/0027-anchorfold-light-context-architecture.zh-CN.md) 记录架构决策。此处描述当前 Go 路径。实时与退役的有效性观察都使用 `OriginContextView`：只进入请求，不终止本回合 echo，不确认通知，插入位置在末尾门禁更正之前。
+
+`WorkingTokens` 变化时清除软起点 `windowStarts`。运行中的转录正文按物理 `l.maxContext()` 保留，不按 $W$ 缩小。软窗口形成约束时，通过 `window.Hold` 可逆地选择后缀；有压力时可自动缩短该后缀，不新增持久化 shake，也不自动生成交接。调整软窗口不推进 `WindowStartSeq` 或 `ShakeBeforeSeq`。只有历史仍可用、仍获授权且能放下时，扩窗才可使 `FirstSeq` 回到 0；扩窗不能撤销已有的持久化裁剪，也不能还原已被 shake 缩写的回执。显式 `/compact` 是独立的维护操作。
+
+| 符号 | 单位 | 含义 |
+|---|---|---|
+| $C,O,W$ | 上游 BPE Token | 物理容量 `cand.Context`、输出预留 `OutputBudget`、会话 `WorkingTokens`（0 = auto）。 |
+| $X,G(X),K_{\text{cfg}}$ | 上游 BPE Token | 保护量的输入（$C$ 或 $W$）、分词与协议保护量、显式配置的 `keepRecentTokens`。仅当协议包为 `anthropic-messages` 且工具数大于 0 时，指示函数取 1。 |
+| $P,S_{\text{eff}},T_{\text{retry}},H$ | 本地估算单位 | 校准后的物理输入池、门禁实际预留、`CapacityRetry` 后的候选转录上限（缺省无限制）、可用输入硬上限。 |
+| $F,A,N,U$ | 本地估算单位 | 固定前缀 System + State + Tools、扣除保护量的软目标、前缀加必需后缀、可用输入。构建成功时 `Available` 为 $U-F$。 |
+| $g,\text{Last}(g),s_{\text{repair}},s_{\text{unread}}$ | 原子组；序号 | 原子组、组末序号、生效的 `minRequiredSeq`、`unreadSeq`。$\min^+$ 忽略表示缺失的负值；**0 是有效序号**。没有必需组时 $N=F$。 |
+| $\theta$；$M,K_0,K$ | 百分比；本地估算单位 | 触发百分比；水位、初始和实际近期历史保留目标。下文的节省量、投影用量与单步空间也用本地单位，不是计费量。 |
+
+`internal/window/calibration.go` 的 `Calibration.Limit` 把 BPE 上限换算成本地单位。没有低估或上限非正时原值返回；否则，设上限为 $x$，最近一次整份请求实测量与估算量之比为 $r$（最高 2.5），返回 $\lceil x/r \rceil-1$，不取相等边界。余量是预算平衡项，不是上游实测 Token 数。
+
+#### 1. 软窗口与弹性修复
+
+`internal/agent/policy.go` → `GuardTokens`、`OutputBudget`、`BaseGateSlack`、`EffectiveGateSlack`、`workingAperture`、`usableInput`；`internal/agent/send.go` → `projectRows`。在 `WindowPrefixDecision` 之前分别对 `ModeFull` 和 `ModeCompact` 计算。`Engine.EstimateContextWindow` 通过 `runtime/compact.go` 的 `maintenanceInputs` 复用上次应答的前缀成本，不启动工具。空工具表 `[]` 计入 $F$，不触发工具保护量；目标模型的显式工具描述模式优先于采样模式，显式反馈格式优先决定门禁预留。预览不是请求回执。
+
+$$
+G(X) = \max(\lfloor X / 16 \rfloor, 512) + 512 \cdot \mathbb{I}[\text{pkg} = \text{anthropic-messages} \land n_{\text{tools}} > 0]
+$$
+
+$$
+P = \text{cal.Limit}\big(C - O - G(C)\big), \qquad H = \min\big(P - S_{\text{eff}}(P, F, \dots),\ F + T_{\text{retry}}\big)
+$$
+
+$$
+A = \text{cal.Limit}\big(W - G(W)\big), \qquad N = F + \sum_{\text{Last}(g) \ge \min^+(s_{\text{repair}}, s_{\text{unread}})} \text{tokens}(g)
+$$
+
+$$
+U = \begin{cases} H, & W \le 0 \lor W \ge C \\ \min\big(H,\ \max(F + 1024,\ A,\ N)\big), & 0 < W < C \end{cases}, \qquad \text{EffectiveMargin} = C - O - U
+$$
+
+- 非修复时，将非负的 $P-F$ 除以 4 向下取整，最多预留 `BaseGateSlack`（紧凑反馈 1,950，详细反馈 7,718）。刚收到 `OriginCompletionBlocked` 时预留为零；后续从扣除 $F$ 和必需修复组后的剩余空间中恢复，最多到基础预留。1,024 单位的保底空间和修复借用均不能突破 $H$。必需历史仍放不下时，沿用溢出、故障转移和受控放宽下界规则。
+- 用 `window.GroupTokens` 按完整组计入最近的助手交互、未读结果或尚未消费的用户输入。$N$ **不计** `epochSeq - 1`：早期 `note_write` 可以约束 State 表示方式，不能因此放大 $U$。
+- $W$ 是输入目标，不是第二个物理容量；不从 $W$ 再扣 $O$ 或 $G(C)$。校准为 1:1、无额外工具保护量、$C=1{,}000{,}000$、$W=272{,}000$ 时，$A=255{,}000$，且 $255{,}000+7{,}718=262{,}718<272{,}000$。这是算例，不保证计费档位。
+- HostAPI 1.5–1.9：`ContextLimit = C`，`UsableLimit = ContextLimit - OutputReserve - EffectiveMargin = U`，`Used = System + State + Tools + History <= UsableLimit`。发送的视图计入 History。上述恒等式不把估算值当成上游实测值。
+
+#### 2. 水位与近期历史
+
+`internal/agent/maintenance.go` → `maintenanceWatermark`、`keepRecentTokens`、`maintainWindow`；`internal/agent/compact.go` → `planSuffix`、`PlanMaintenance`。精确模型配置优先，其次是供应商通配符，最后是 `thresholdPercent`（默认 85，范围 10–100）。
+
+$$
+M = \left\lceil \frac{U \cdot \theta}{100} \right\rceil
+$$
+
+$$
+K_0 = \begin{cases}
+\text{cal.Limit}(K_{\text{cfg}}), & K_{\text{cfg}} \text{ explicitly configured} \\
+\min\!\big(\text{cal.Limit}(200{,}000),\ \max(\text{cal.Limit}(64{,}000),\ \lfloor (M - F)/4 \rfloor)\big), & W > 0 \text{ (default adaptive keep)} \\
+\text{cal.Limit}(64{,}000), & W \le 0 \text{ (default keep)}
+\end{cases}
+$$
+
+以上默认值指已解析的配置。直接传入未解析的 `agent.Options` 且 $W=0$、`KeepRecentTokens=0` 时，沿用 $K_0=0$ 的半窗回退。禁用自动维护、未达到 $M$ 或 $F \ge M$ 时，跳过自愿维护。否则通常取 $K=K_0$；若 $K_0 \le 0 \lor K_0 \ge M - F$，改取 $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$，避免默认值过大锁死 8K 小窗口（F-06）。自适应分支判断的是 **$W$ 是否为正**，即使 $W \ge C$ 不限制软窗口也一样。完整组与受保护下界优先于保留目标。不带参数的 `/compact` 仍单独使用 30% 目标。
+
+#### 3. 改写前缀前的净节省门槛
+
+`internal/agent/maintenance.go` → `minCutSavings`、`maintainWindow`、`commitHandoff`。`plan.before` 和 `plan.kept` 分别计量拟裁剪前后可见的历史；已被 Hold 排除的行不重复计入收益。$\text{After}$ 是包含固定成本和替换开销的投影总量。
+
+$$
+\Delta_{\min}(U, F) = \min\!\big(16{,}384,\ \lceil \max(0, U - F) / 10 \rceil\big)
+$$
+
+$$
+\Delta_{\text{net}} = F + \text{plan.before} - \text{After}
+$$
+
+有 Hold 时，`forcedCut := built.Dropped > 0 && (in.Hold.Start < 0 || built.FirstSeq > in.Hold.Start)`。重复报告已丢弃的组不等于再次裁剪。
+
+| 操作 | 准入条件 |
+|---|---|
+| 自愿水位裁剪、shake 或交接 | 同时要求 $\Delta_{\text{net}} \ge \Delta_{\min}(U,F)$ **且** $\text{After}<M$。shake 必须重建投影，计入存根开销。`fitsView` 将可选视图也计入 $\text{After}$；若超过上限，则不发送该视图。 |
+| 自愿自动摘要 | 调用模型前还要求 $\text{plan.before} - \text{plan.kept} \ge \max(\Delta_{\min}(U,F), 4{,}096)$。先计入必需的 `handoffText` 存根，提交前按返回正文重新计价；任一净收益条件不满足或需多丢一组时，拒绝替换。 |
+| `forcedCut` | 不用自愿门槛阻止必要选窗；容量、来源、费用与修复约束仍有效。 |
+| 显式 `/compact`、来源撤回重投影、`CapacityRetry` | 各有独立路径，不受自愿门槛阻挡。 |
+
+例如，下界为序号 3 时可能固定超过 200K 单位的历史，仅能移除约 2K。若门槛为 16,384，调用摘要模型前就会放弃这次自愿裁剪。
+
+#### 4. 单步工具结果空间
+
+`internal/agent/calibration.go` → `followupRoom`、`stepRoom`；`internal/agent/loop.go` → `Loop.Run`。取已应答窗口的历史容量和按最新路由校准计算的后续空间；缺少预算记录时，后者回退到可用历史容量。
+
+$$
+\text{StepRoom} = \begin{cases}
+\min(\text{Window.Available},\ \text{followupRoom}), & W \le 0 \lor W \ge C \\
+\min\!\big(\text{Window.Available},\ \text{followupRoom},\ \max(A - F,\ 18{,}432)\big), & 0 < W < C
+\end{cases}
+$$
+
+即使修复向 $H$ 借用空间，最后一项仍限制工具预览。该项的 18,432 单位下限不能覆盖前两项中更紧的限制。这是扣除助手消息、echo 和回执成本并在调用间分配**之前**的总池，不是单条结果的保证额度。
+
+离线回归覆盖：`TestWorkingTokensProjection`（两种投影的预算）、`TestWorkingTokensAdaptiveRetention`、`TestEstimateContextWindowSampleGuards`、`TestVoluntaryCutPricesFinalObservation`、`TestWorkingTokensReversible`（1M → 272K → 640K → auto）、`TestWorkingTokensRepairRoom`、`TestWorkingTokensEarlyNote`；[自愿、强制与显式维护](../internal/agent/maintenance_test.go)（`TestVoluntaryCutNeedsNetHeadroom`、`TestManualMaintenanceSummaryAndFallbacks`）、[8K 投影](../internal/agent/context_space_stage3_test.go)（`TestProjectCandidate8KModelClampsCompactSlackWithoutFalseOverflow`）和[已观测窗口](../runtime/context_graph_test.go)（`TestContextWindowProjectionLatestAnsweredAndReset`）。
 
 ### 日常功能开关
 

@@ -251,7 +251,9 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 	}
 	usable := int64(*budget.ContextLimit) - int64(*budget.OutputReserve) - int64(*budget.EffectiveMargin)
 	total := int64(*budget.System) + int64(*budget.State) + int64(*budget.Tools) + int64(*budget.History)
-	if usable <= 0 || usable != int64(*budget.UsableLimit) || total != s.Used.Int64 ||
+	// ContextLimit stays physical. The admitted margin already includes any
+	// session aperture; never substitute a later policy for this observation.
+	if usable <= 0 || usable != int64(*budget.UsableLimit) || total != s.Used.Int64 || total > usable ||
 		budget.WindowStartSeq == nil || *budget.WindowStartSeq < 0 || budget.ShakeBeforeSeq < 0 || s.AnsweredSeq.Int64 < *budget.WindowStartSeq ||
 		(s.FirstSeq.Valid && s.FirstSeq.Int64 < *budget.WindowStartSeq) {
 		return out
@@ -274,10 +276,8 @@ func projectContextWindow(s session.ContextWindowSample, live bool) ContextWindo
 	if knownFloor && out.SampleRelation != "prior_window" && *budget.WindowStartSeq == s.WindowFloor &&
 		budget.ShakeBeforeSeq == s.ShakeBeforeSeq && (!s.LastSeq.Valid || s.LastSeq.Int64 >= s.WindowFloor) {
 		out.SampleRelation = "current_window"
-		if total <= usable {
-			ratio := float64(total) / float64(usable)
-			out.Occupancy = &ratio
-		}
+		ratio := float64(total) / float64(usable)
+		out.Occupancy = &ratio
 	}
 	return out
 }

@@ -13,9 +13,6 @@ import (
 )
 
 func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, blocks []json.RawMessage) *rpcError {
-	if b.busy() {
-		return busy
-	}
 	input, err := parsePrompt(blocks)
 	if err != nil {
 		return invalid(err.Error())
@@ -23,6 +20,20 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	var cmd, arg string
 	if len(blocks) == 1 && len(input.images) == 0 {
 		cmd, arg = command(input.text)
+	} else if name, _ := slashParts(input.text); name == "space" {
+		return invalid("Use /space as a standalone text command")
+	}
+	// A control frame has its own reply, never a turn or cancel handle. Keep
+	// the dispatch order even while the current run waits on a provider.
+	if cmd == "space" {
+		if problem := s.spaceCommand(parent, b, arg); problem != nil {
+			return problem
+		}
+		s.reply(id, promptResponse{StopReason: "end_turn"}, nil)
+		return nil
+	}
+	if b.busy() {
+		return busy
 	}
 	if b.selection.model == "" && !localCommand(cmd) {
 		return configurationError
@@ -137,8 +148,22 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		if _, err := e.NewSession(ctx, opts); err != nil {
 			return response, failed("Cannot create session")
 		}
+		// Publish the transition only after the draft preference is queued so
+		// a concurrent /space can never be overwritten by the older choice.
+		b.mu.Lock()
 		b.draft = nil
+		var spaceErr error
+		if b.draftSpace != 0 {
+			// The session now exists. Cancelling the model turn must not lose
+			// an independently acknowledged draft setting.
+			_, spaceErr = e.SetContextSpace(context.WithoutCancel(ctx), b.id, b.draftSpace)
+			b.draftSpace = 0
+		}
+		b.mu.Unlock()
 		s.watchLeaseHints(e, b)
+		if spaceErr != nil {
+			return response, failed("Cannot queue the draft context limit")
+		}
 		input = promptInput{} // NewSession already committed the first user row.
 	}
 	if err := b.applyDebug(ctx, e, eff); err != nil {

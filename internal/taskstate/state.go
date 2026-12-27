@@ -57,6 +57,7 @@ type State struct {
 	// Private maintenance state is stored by Encode, never by host JSON or RenderBlock.
 	Handoff        *Handoff `json:"-"`
 	ShakeBeforeSeq int64    `json:"-"`
+	WorkingTokens  int      `json:"-"` // session aperture in upstream tokens; zero selects the model limit
 	// Tasks are the execution tasks the thread proposed or started (tasks.go).
 	Tasks []Task `json:"tasks,omitempty"`
 	// TaskResults is the task_result delivery cursor: the delivered mark of each execution child.
@@ -93,6 +94,7 @@ type storedState struct {
 	State
 	Handoff        *Handoff `json:"handoff,omitempty"`
 	ShakeBeforeSeq int64    `json:"shakeBeforeSeq,omitempty"`
+	WorkingTokens  int      `json:"workingTokens,omitempty"`
 }
 
 // Decode reads one stored version. Empty raw is the empty state of a session without a version.
@@ -105,6 +107,7 @@ func Decode(version int64, raw []byte) (State, error) {
 	}
 	s := stored.State
 	s.Handoff, s.ShakeBeforeSeq = stored.Handoff, stored.ShakeBeforeSeq
+	s.WorkingTokens = stored.WorkingTokens
 	s.Version = version
 	if s.Resolution.State == "" {
 		s.Resolution.State = ResolutionOpen
@@ -114,7 +117,7 @@ func Decode(version int64, raw []byte) (State, error) {
 
 // Encode is the stored JSON of s.
 func (s State) Encode() (json.RawMessage, error) {
-	return json.Marshal(storedState{State: s, Handoff: s.Handoff, ShakeBeforeSeq: s.ShakeBeforeSeq})
+	return json.Marshal(storedState{State: s, Handoff: s.Handoff, ShakeBeforeSeq: s.ShakeBeforeSeq, WorkingTokens: s.WorkingTokens})
 }
 
 // Clone returns a deep copy of s.

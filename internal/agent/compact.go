@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -27,16 +28,25 @@ type Compaction struct {
 // repair floor as a new run. The host owns the session lock and checks fences.
 // It does not assemble tools or contact a provider to price a manual cut.
 func PlanCompaction(ctx context.Context, store Store, id string, state taskstate.State, goal string, budget window.Budget, cal window.Calibration, systemAndTools int, held int64) (Compaction, error) {
-	return PlanMaintenance(ctx, store, id, &state, goal, budget, cal, systemAndTools, held, Options{}, "", "")
+	return PlanMaintenance(ctx, store, id, &state, goal, budget, cal, MaintenancePrefix{Tokens: systemAndTools}, held, Options{}, "", "")
 }
 
 // Summarize receives only the bounded public transcript and its inclusive
 // evidence interval. The runtime owns admission, settlement and output parsing.
 type Summarize func(ctx context.Context, firstSeq, lastSeq int64, transcript, focus string) (string, error)
 
+// MaintenancePrefix prices the last known system and tools without starting
+// extensions. Mode and provider package select the same reserves as dispatch.
+type MaintenancePrefix struct {
+	Tokens       int
+	ToolPresence int // guard indicator (0 or 1), not the serialized catalog cost
+	ProviderPkg  string
+	Mode         ProjectionMode
+}
+
 // PlanMaintenance prepares a manual action. The host commits the updated state
 // under the session lock. An unqualified request keeps the legacy 30% target.
-func PlanMaintenance(ctx context.Context, store Store, id string, state *taskstate.State, goal string, budget window.Budget, cal window.Calibration, systemAndTools int, held int64, opts Options, method, focus string) (Compaction, error) {
+func PlanMaintenance(ctx context.Context, store Store, id string, state *taskstate.State, goal string, budget window.Budget, cal window.Calibration, prefix MaintenancePrefix, held int64, opts Options, method, focus string) (Compaction, error) {
 	wf, err := state.RestoreWorkflow()
 	if err != nil {
 		return Compaction{}, err
@@ -60,14 +70,46 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 		return Compaction{}, err
 	}
 	block := taskstate.Render(goal, *state, wf)
-	price := func(s taskstate.State) int {
-		return systemAndTools + window.Estimate(protocol.Message{Role: "user", Content: block + handoffText(s, opts)})
+	stateMessage := func(s taskstate.State) protocol.Message {
+		return protocol.Message{Role: "user", Content: block + handoffText(s, opts)}
 	}
+	price := func(s taskstate.State) int { return prefix.Tokens + window.Estimate(stateMessage(s)) }
 	fixed := price(*state)
 	usable := cal.Limit(budget.Context - budget.Output - budget.Margin)
+	aperture := workingAperture(state.WorkingTokens, budget.Context, prefix.ProviderPkg, prefix.ToolPresence, cal)
+	if aperture > 0 || method == "estimate" {
+		base := BaseGateSlack(Model{}, opts.Presentation, prefix.Mode)
+		required := suffixTokens(groups, repair.MinRequiredSeq)
+		slack := EffectiveGateSlack(usable, fixed, base, required, repair)
+		need := minPositiveSeq(repair.MinRequiredSeq, unreadSeq(rows))
+		usable = usableInput(usable-slack, fixed, aperture, suffixTokens(groups, need))
+		if method == "estimate" {
+			// A prior sample's hold can belong to a different aperture. A new
+			// run starts from the durable floor, just like this cold projection.
+			budget.Margin = budget.Context - budget.Output - usable
+			in := window.Input{State: stateMessage(*state), ToolTokens: prefix.Tokens, Transcript: rows,
+				Hold: &window.Hold{Start: -1, Floor: need}}
+			built, err := window.Build(in, budget)
+			if err != nil {
+				return out, err
+			}
+			r.calibration = map[config.ModelRef]window.Calibration{opts.Session: cal}
+			built, _, err = r.maintainWindow(in, budget, built, groups, repair, opts.Session, opts)
+			if err != nil {
+				return out, err
+			}
+			out.FirstSeq, out.Before = built.FirstSeq, cal.Project(built.Tokens)
+			out.After = out.Before
+			return out, nil
+		}
+	}
 	target := max(0, usable*3/10-fixed)
-	if keep := cal.Limit(opts.Compaction.KeepRecentTokens); method != "" && keep > 0 && keep < usable-fixed {
-		target = keep
+	if method != "" {
+		if m := maintenanceWatermark(usable, opts.Compaction.Threshold(opts.Session)); state.WorkingTokens > 0 && m > fixed {
+			target = keepRecentTokens(opts.Compaction, cal, state.WorkingTokens, m, fixed, usable-fixed)
+		} else if keep := cal.Limit(opts.Compaction.KeepRecentTokens); keep > 0 && keep < usable-fixed {
+			target = keep
+		}
 	}
 	p := planSuffix(groups, held, floor, target)
 	out.Before = cal.Project(fixed + p.before)

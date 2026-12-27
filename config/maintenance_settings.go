@@ -20,6 +20,7 @@ type Compaction struct {
 	ThresholdPercent int            `json:"thresholdPercent,omitempty"`
 	ModelThresholds  map[string]int `json:"modelThresholds,omitempty"`
 	KeepRecentTokens int            `json:"keepRecentTokens,omitempty"`
+	defaultKeep      bool           // distinguish the effective default from an explicit 64000
 	MethodOrder      []string       `json:"methodOrder,omitempty"`
 	Model            string         `json:"model,omitempty"`
 }
@@ -35,6 +36,11 @@ type Title struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Icons   string `json:"icons,omitempty"`
+}
+
+// ConfiguredKeep reports a retention target selected by the user, not the resolved default.
+func (c Compaction) ConfiguredKeep() (int, bool) {
+	return c.KeepRecentTokens, c.KeepRecentTokens != 0 && !c.defaultKeep
 }
 
 // Threshold applies exact model overrides before provider-wide defaults.
@@ -72,6 +78,7 @@ func (c *Compaction) overlay(x *Compaction) {
 	}
 	if x.KeepRecentTokens != 0 {
 		c.KeepRecentTokens = x.KeepRecentTokens
+		c.defaultKeep = false
 	}
 	if len(x.MethodOrder) > 0 {
 		c.MethodOrder = slices.Clone(x.MethodOrder)
@@ -210,7 +217,7 @@ func (c *Config) mergeMaintenance(drop func(string, string)) error {
 	e := &c.eff
 	g, w := c.global.File, c.workspace.File
 	enabled, persist, titles := true, true, true
-	e.Compaction = Compaction{Enabled: &enabled, ThresholdPercent: 85, KeepRecentTokens: 64000, MethodOrder: []string{"shake", "remote", "summary", "trim"}, Model: "@smol"}
+	e.Compaction = Compaction{Enabled: &enabled, ThresholdPercent: 85, KeepRecentTokens: 64000, defaultKeep: true, MethodOrder: []string{"shake", "remote", "summary", "trim"}, Model: "@smol"}
 	e.Reasoning = ReasoningDisplay{Persist: &persist}
 	e.Title = Title{Enabled: &titles, Model: "@smol", Icons: "none"}
 	e.Compaction.overlay(g.Compaction)

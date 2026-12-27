@@ -26,6 +26,22 @@ func TestMaintenanceSettings(t *testing.T) {
 		t.Fatalf("trusted overrides: %+v", e)
 	}
 }
+func TestExplicitDefaultKeepDisablesAdaptiveRetention(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		g := `{}`
+		if configured {
+			g = `{"compaction":{"keepRecentTokens":64000}}`
+		}
+		e, err := loadedGlobal(t, g, nil, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, explicit := e.Compaction.ConfiguredKeep(); n != 64000 || explicit != configured {
+			t.Fatalf("configured=%t: keep=%d explicit=%t", configured, n, explicit)
+		}
+	}
+}
+
 func TestMaintenanceRejectsInvalidConfig(t *testing.T) {
 	for _, raw := range []string{`{"compaction":{"thresholdPercent":9}}`, `{"compaction":{"modelThresholds":{"a/*":101}}}`, `{"compaction":{"modelThresholds":{"*":30}}}`, `{"compaction":{"methodOrder":["shake","shake"]}}`, `{"storage":{"dir":"relative"}}`, `{"title":{"icons":"random"}}`, `{"reasoning":{"persist":"yes"}}`, `{"compaction":{"model":"@missing"}}`, `{"title":{"model":"p/missing"}}`} {
 		if _, err := Parse([]byte(raw)); err != nil {

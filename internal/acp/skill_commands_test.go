@@ -41,13 +41,14 @@ func readCommandMenu(p *peer, id string, skills ...string) map[string]string {
 	if f.Method != "session/update" || json.Unmarshal(f.Params, &msg) != nil || msg.SessionID != id || strings.Contains(string(f.Params), "PRIVATE") {
 		p.t.Fatal("invalid or sensitive command update")
 	}
-	want := append([]string{"fast", "debug", "review", "compact"}, skills...)
+	builtins := []string{"fast", "debug", "review", "compact", "space"}
+	want := append(builtins, skills...)
 	if len(msg.Update.AvailableCommands) != len(want) {
 		p.t.Fatalf("want %v, got %s", want, f.Params)
 	}
 	descriptions := map[string]string{}
 	for i, cmd := range msg.Update.AvailableCommands {
-		if cmd.Name != want[i] || cmd.Description == "" || (i >= 4 && cmd.Input.Hint != "[instructions]") {
+		if cmd.Name != want[i] || cmd.Description == "" || (i >= len(builtins) && cmd.Input.Hint != "[instructions]") {
 			p.t.Fatalf("unexpected command %d: %+v", i, cmd)
 		}
 		descriptions[cmd.Name] = cmd.Description
@@ -81,7 +82,7 @@ func TestSkillMenuTracksTrustAcrossPromptsAndRebinds(t *testing.T) {
 	writeCommandSkill(t, global, "lcx-private", strings.Repeat("x", 148)+" API_KEY=PRIVATE")
 	writeCommandSkill(t, global, "lcx-long", strings.Repeat("文", 200))
 	writeCommandSkill(t, global, "tmp", "Root directory collision")
-	for _, id := range []string{"fast", "debug", "review", "compact"} {
+	for _, id := range []string{"fast", "debug", "review", "compact", "space"} {
 		writeCommandSkill(t, global, id, "PRIVATE-builtin")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "skills-state.json"), []byte(`{"skills":{"lcx-disabled":{"enabled":false}}}`), 0600); err != nil {

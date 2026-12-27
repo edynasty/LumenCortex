@@ -20,6 +20,24 @@ type Edit struct {
 	Note      *NoteEdit      `json:"note,omitempty"`
 	// Constraint selects, removes or accepts a deviation from one constraint (constraints.go).
 	Constraint *ConstraintEdit `json:"constraint,omitempty"`
+	// Only the private inbox codec can set this, not the public TaskStateEdit JSON.
+	workingTokens *int
+}
+
+// MinWorkingTokens is the smallest explicit aperture. Zero selects automatic sizing.
+const MinWorkingTokens = 8000
+
+type storedEdit struct {
+	Edit
+	WorkingTokens *int `json:"workingTokens,omitempty"`
+}
+
+// EncodeWorkingTokensEdit encodes a session control for the inbox, including an explicit reset.
+func EncodeWorkingTokensEdit(tokens int) (json.RawMessage, error) {
+	if err := (Edit{workingTokens: &tokens}).Validate(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(storedEdit{WorkingTokens: &tokens})
 }
 
 // ReferenceEdit includes, excludes or removes one reference as the user.
@@ -89,6 +107,12 @@ func (e Edit) Validate() error {
 			return err
 		}
 	}
+	if e.workingTokens != nil {
+		set++
+		if tokens := *e.workingTokens; tokens != 0 && tokens < MinWorkingTokens {
+			return fmt.Errorf("working tokens must be zero or at least %d", MinWorkingTokens)
+		}
+	}
 	if set != 1 {
 		return errors.New("an edit sets exactly one of brief, reference, resolve, note or constraint")
 	}
@@ -97,11 +121,23 @@ func (e Edit) Validate() error {
 
 // DecodeEdit reads a stored edit.
 func DecodeEdit(raw []byte) (Edit, error) {
-	var e Edit
-	if err := json.Unmarshal(raw, &e); err != nil {
+	var stored storedEdit
+	if err := json.Unmarshal(raw, &stored); err != nil {
 		return Edit{}, err
 	}
-	return e, nil
+	stored.Edit.workingTokens = stored.WorkingTokens
+	return stored.Edit, nil
+}
+
+// PendingWorkingTokens previews just the last valid aperture control without applying other edits.
+func PendingWorkingTokens(edits []QueuedEdit) (int, bool) {
+	for i := len(edits) - 1; i >= 0; i-- {
+		e := edits[i].Edit
+		if e.workingTokens != nil && e.Validate() == nil {
+			return *e.workingTokens, true
+		}
+	}
+	return 0, false
 }
 
 // Apply applies queued edits in order. An edit that no longer validates (written by a foreign writer)
@@ -123,6 +159,8 @@ func (s *State) Apply(edits []QueuedEdit) {
 			s.setNote(*e.Note, at)
 		case e.Constraint != nil:
 			s.setConstraint(*e.Constraint, at)
+		case e.workingTokens != nil:
+			s.WorkingTokens = *e.workingTokens
 		}
 	}
 }

@@ -155,6 +155,24 @@ func GuardTokens(contextTokens int, providerPkg string, toolCount int) int {
 	return guard
 }
 
+// workingAperture reserves the route guard inside W, independently of the
+// physical output and repair reservations. Zero means no soft limit.
+func workingAperture(working, physical int, pkg string, tools int, cal window.Calibration) int {
+	if working <= 0 || working >= physical {
+		return 0
+	}
+	return cal.Limit(working - GuardTokens(working, pkg, tools))
+}
+
+// usableInput protects the minimum legal suffix, but never borrows physical
+// headroom, output reserve or the route's capacity-retry allowance.
+func usableInput(hard, fixed, aperture, necessary int) int {
+	if aperture == 0 {
+		return hard
+	}
+	return min(hard, max(fixed+1024, aperture, fixed+necessary))
+}
+
 // BaseGateSlack returns the worst-case token reservation for a completion-gate rejection message plus
 // ProposalReserveTokens (512): 1950 tokens under compact feedback, 7718 under detailed feedback.
 func BaseGateSlack(m Model, fallback PresentationOptions, mode ProjectionMode) int {

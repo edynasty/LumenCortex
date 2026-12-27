@@ -41,3 +41,13 @@ func (r *run) followupRoom(a attempt) int {
 	}
 	return r.calibration[a.Model.Ref].Limit(a.unscaledInput) - a.gateSlack - b.System - b.State - b.Tools
 }
+
+// Elastic repair can carry old history beyond A. Do not give that loan to
+// the next batch of previews. Keep the existing 18 Ki-token single-call floor.
+func (r *run) stepRoom(a attempt) int {
+	room := min(a.Window.Available, r.followupRoom(a))
+	if b := a.ContextBudget; a.aperture > 0 && b != nil {
+		room = min(room, max(a.aperture-b.System-b.State-b.Tools, 18<<10))
+	}
+	return room
+}

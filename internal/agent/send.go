@@ -81,6 +81,7 @@ type attempt struct {
 	shakeBefore   int64 // proposed by the answered request; commit only after AppendAnswered
 	unscaledInput int
 	gateSlack     int
+	aperture      int // calibrated soft input ceiling before this answer
 	// Base is what Window followed; set when the run keeps window starts or Window left groups out.
 	Base windowBase
 	// Prefix is the digest of the answered request when its echo is bound to it; StaleEcho the rows whose
@@ -101,6 +102,7 @@ type canonicalStepInput struct {
 	StateRefs     []string
 	IncludedTools []StepTool
 	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
+	pinEpoch      bool  // last resort after current-state overflow; not an elastic repair floor
 	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
 	current       taskstate.RenderedBlock
 	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
@@ -128,6 +130,7 @@ type candidateProjection struct {
 	UsableFull             int
 	UsableCompact          int
 	UsableInput            int
+	aperture               int
 	MinRequiredSeq         int64
 	OriginalMinRequiredSeq int64
 	FloorRelaxed           bool
@@ -562,7 +565,8 @@ func projectEpoch(r *run, cand Candidate, m Model, opts Options, canonical canon
 	held := err == nil && proj.Window.Held != nil && proj.Window.Held.Start > 0
 	proj, prefixDec, err = projectWithEcho(r, cand, m, opts, epochFallback(canonical), retireDeltas(transcript), repair, minRequiredSeq)
 	if held && errors.Is(err, window.ErrOverflow) {
-		return projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
+		canonical.pinEpoch = true
+		return projectWithEcho(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	}
 	return proj, prefixDec, err
 }
@@ -662,36 +666,44 @@ func projectRows(
 	fullFixed := window.Fixed(window.Input{System: fullSystem, State: fullState, ToolTokens: fullToolTokens})
 	compactFixed := window.Fixed(window.Input{System: compactSystem, State: compactState, ToolTokens: compactToolTokens})
 
-	poolBeforeSlack := cand.Context - outBudget - guard
+	var cal window.Calibration
+	var aperture int
 	if r != nil {
-		// Convert the entire input pool to local units before reserving gate
-		// slack. Otherwise the reserve itself can evict the repair floor.
-		poolBeforeSlack = r.calibration[cand.Ref].Limit(poolBeforeSlack)
+		cal = r.calibration[cand.Ref]
+		aperture = workingAperture(r.ts.WorkingTokens, cand.Context, m.ProviderPkg, len(canonical.IncludedTools), cal)
 	}
+	poolBeforeSlack := cal.Limit(cand.Context - outBudget - guard)
 
 	txGroups, err := window.Groups(transcript)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
+	// An old note receipt can require a different Task State expression,
+	// never extra working capacity. Price only actual progress and unread rows.
+	unread := unreadSeq(transcript)
+	elasticFloor := minPositiveSeq(minRequiredSeq, unread)
+	if canonical.pinEpoch {
+		minRequiredSeq = minPositiveSeq(minRequiredSeq, canonical.epochSeq-1)
+	}
 	requiredRepairTokens := 0
 	if repair.Active && repair.MinRequiredSeq >= 0 {
-		for _, g := range txGroups {
-			if g[len(g)-1].Seq >= repair.MinRequiredSeq {
-				requiredRepairTokens += window.GroupTokens(g)
-			}
-		}
+		requiredRepairTokens = suffixTokens(txGroups, repair.MinRequiredSeq)
 		if len(txGroups) > 0 && txGroups[0][0].Seq > repair.MinRequiredSeq {
 			requiredRepairTokens = max(requiredRepairTokens, cand.Context+1)
 		}
 	}
+	priceFrom := minRequiredSeq
+	if aperture > 0 {
+		priceFrom = minPositiveSeq(priceFrom, unread)
+	}
 	requiredTranscript := 0
-	if minRequiredSeq >= 0 {
-		for _, g := range txGroups {
-			if g[len(g)-1].Seq >= minRequiredSeq {
-				requiredTranscript += window.GroupTokens(g)
-			}
+	if priceFrom >= 0 {
+		if priceFrom == repair.MinRequiredSeq && repair.Active {
+			requiredTranscript = requiredRepairTokens
+		} else {
+			requiredTranscript = suffixTokens(txGroups, priceFrom)
 		}
-		if len(txGroups) > 0 && txGroups[0][0].Seq > minRequiredSeq {
+		if len(txGroups) > 0 && txGroups[0][0].Seq > priceFrom {
 			requiredTranscript = max(requiredTranscript, cand.Context+1)
 		}
 	} else if len(txGroups) > 0 {
@@ -718,6 +730,16 @@ func projectRows(
 	}
 	usableFull := cand.Context - outBudget - marginFull
 	usableCompact := cand.Context - outBudget - marginCompact
+	if aperture > 0 {
+		necessary := requiredTranscript
+		if elasticFloor != priceFrom {
+			necessary = suffixTokens(txGroups, elasticFloor)
+		}
+		usableFull = usableInput(usableFull, fullFixed, aperture, necessary)
+		usableCompact = usableInput(usableCompact, compactFixed, aperture, necessary)
+		marginFull = cand.Context - outBudget - usableFull
+		marginCompact = cand.Context - outBudget - usableCompact
+	}
 
 	// Step 6: Stateless binary mode selection.
 	mode, reason, prefixDec := WindowPrefixDecision(cand.Ref, toolPref, usableFull, usableCompact, fullFixed, compactFixed, requiredTranscript)
@@ -762,7 +784,7 @@ func projectRows(
 		}
 		candIn.Hold = &window.Hold{
 			Start: start,
-			Floor: minPositiveSeq(unreadSeq(transcript), minPositiveSeq(minRequiredSeq, canonical.epochSeq-1)),
+			Floor: minPositiveSeq(unread, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1)),
 		}
 	}
 	built, err := window.Build(candIn, candBudget)
@@ -808,6 +830,7 @@ func projectRows(
 		UsableFull:         usableFull,
 		UsableCompact:      usableCompact,
 		UsableInput:        usableInput,
+		aperture:           aperture,
 		MinRequiredSeq:     minRequiredSeq,
 		Budget:             candBudget,
 		Window:             built,
@@ -1677,6 +1700,7 @@ candidateLoop:
 				displayThought: stream.displayText(),
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
 				shakeBefore:   proj.maintenance.shakeBefore,
+				aperture:      proj.aperture,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq, max(r.ts.ShakeBeforeSeq, proj.maintenance.shakeBefore)), view: proj.view}, nil
 		}
 		stream.reset()

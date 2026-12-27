@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
@@ -26,6 +27,89 @@ func compactHistory(t *testing.T, e *Engine, id string, n int) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestEstimateContextWindowSampleGuards(t *testing.T) {
+	e := openTestEngine(t)
+	for _, tc := range []struct {
+		name                   string
+		working, history       int
+		tools                  bool
+		descriptions, feedback string
+		wantCut                bool
+	}{
+		{"soft empty", 16000, 14600, false, "", "", false},
+		{"soft with tool", 16000, 14600, true, "", "", true},
+		{"physical empty", 0, 51000, false, "", "", false},
+		{"physical with tool", 0, 51000, true, "", "", true},
+		{"full sample compact target", 0, 54000, false, config.ProfileCompact, "", false},
+		{"explicit feedback wins", 0, 54000, false, config.ProfileCompact, config.ProfileDetailed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestSession(t, e, "estimate")
+			for _, m := range []protocol.Message{{Role: "user", Content: strings.Repeat("ab ", tc.history)}, {Role: "assistant", Content: "ack"}} {
+				if _, err := e.store.AppendMessage(t.Context(), h.ID, m.Role, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tools := []protocol.ToolSpec{}
+			if tc.tools {
+				tools = append(tools, protocol.ToolSpec{Name: "read_file"})
+			}
+			view := ContextWindowObservation{SampleStatus: "available", ProjectionMode: "full", Segments: []ContextSegment{
+				{"system", contextQuantity(10, "estimated")}, {}, {"tools", contextQuantity(window.Estimate(tools), "estimated")},
+			}}
+			model := config.ResolvedModel{Package: config.PackageAnthropicMessages, Context: 64000, Output: 1000,
+				Profile: &config.ModelProfile{ToolDescriptions: tc.descriptions, Feedback: tc.feedback}}
+			prefix, budget := maintenanceInputs(model, view)
+			state := taskstate.State{WorkingTokens: tc.working}
+			opts := agent.Options{Presentation: agent.PresentationOptions{Feedback: model.Profile.Feedback}}
+			report, err := agent.PlanMaintenance(t.Context(), agentStore{store: e.store}, h.ID, &state, "estimate", budget, window.Calibration{}, prefix, 0, opts, "estimate", "")
+			if err != nil || (report.Before < tc.history) != tc.wantCut {
+				t.Fatalf("estimate=%+v, budget=%+v, prefix=%+v, err=%v", report, budget, prefix, err)
+			}
+		})
+	}
+}
+
+func TestEstimateContextWindowUsesPendingSpaceWithoutConsumingIt(t *testing.T) {
+	ctx := t.Context()
+	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"title":{"enabled":false}`), `"context": 8000`, `"context": 1000000`))
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "estimate")
+	compactHistory(t, e, h.ID, 32)
+	original, err := e.EstimateContextWindow(ctx, h.ID, "test/a")
+	if err != nil || original < 32000 {
+		t.Fatalf("initial estimate %d: %v", original, err)
+	}
+	if _, err = e.SetContextSpace(ctx, h.ID, 16000); err != nil {
+		t.Fatal(err)
+	}
+	small, err := e.EstimateContextWindow(ctx, h.ID, "test/a")
+	if err != nil || small <= 0 || small > 15000 {
+		t.Fatalf("working estimate=%d err=%v", small, err)
+	}
+	if status, err := e.ContextSpace(ctx, h.ID); err != nil || !status.Pending || status.WindowStartSeq != 0 || status.ShakeBeforeSeq != 0 {
+		t.Fatalf("estimate committed maintenance or consumed edit: %+v %v", status, err)
+	}
+	if _, err = e.SetContextSpace(ctx, h.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.EstimateContextWindow(ctx, h.ID, "test/a"); err != nil || got != original {
+		t.Fatalf("auto=%d, want %d: %v", got, original, err)
+	}
+	ref := bindRef(e, "a", &threadProvider{})
+	if _, err = e.SetContextSpace(ctx, h.ID, 16000); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(t, e, h.ID, AgentOptions{ModelRef: ref, Input: "continue", Interactive: true}); result.Status != "completed" {
+		t.Fatal(result.Status)
+	}
+	view, err := e.ObserveContextWindow(ctx, h.ID)
+	if err != nil || view.SampleStatus != "available" || *view.ModelContextLimit.Tokens != 1000000 || *view.UsableLimit.Tokens != 15000 ||
+		*view.ModelContextLimit.Tokens-*view.OutputReserve.Tokens-*view.EffectiveMargin.Tokens != *view.UsableLimit.Tokens || *view.Used.Tokens > *view.UsableLimit.Tokens {
+		t.Fatalf("invalid soft budget: %+v %v", view, err)
 	}
 }
 

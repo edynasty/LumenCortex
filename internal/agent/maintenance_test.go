@@ -138,7 +138,7 @@ func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
 			if method == "remote" || method == "shake" || method == "trim" || method == "" {
 				strategy = method
 			}
-			report, err := PlanMaintenance(ctx, s, s.state.ID, &state, "goal", window.Budget{Context: 24000, Output: 2000}, window.Calibration{}, 0, 0, opts, strategy, "api")
+			report, err := PlanMaintenance(ctx, s, s.state.ID, &state, "goal", window.Budget{Context: 24000, Output: 2000}, window.Calibration{}, MaintenancePrefix{}, 0, opts, strategy, "api")
 			if method == "cancelled" {
 				if !errors.Is(err, context.Canceled) || state.WindowStartSeq != 0 || state.Handoff != nil {
 					t.Fatalf("cancel changed state: %+v, %v", report, err)
@@ -284,7 +284,7 @@ func TestManualHandoffCoversWholeGroupsOutsideAndInsideHold(t *testing.T) {
 		}
 		return "covered", nil
 	}}
-	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 100000}, window.Calibration{}, 0, 2, opts, "summary", "")
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 100000}, window.Calibration{}, MaintenancePrefix{}, 2, opts, "summary", "")
 	if err != nil || report.Method != "summary" || report.FirstSeq != 14 || s.ts.Handoff == nil || s.ts.Handoff.LastSeq != 13 {
 		t.Fatalf("expected full coverage up to retained assistant: %+v, %v", report, err)
 	}
@@ -309,7 +309,7 @@ func TestManualHandoffDeclinesIncompleteSources(t *testing.T) {
 				t.Fatal("must not ask for a partial handoff")
 				return "", nil
 			}}
-			report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: tc.context}, window.Calibration{}, 0, 0, opts, "summary", "")
+			report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: tc.context}, window.Calibration{}, MaintenancePrefix{}, 0, opts, "summary", "")
 			if err != nil || report.Method != "" || report.FirstSeq != 0 || report.After != report.Before || s.ts.Handoff != nil || s.ts.WindowStartSeq != 0 {
 				t.Fatalf("incomplete source changed the durable window: %+v, %v", report, err)
 			}
@@ -334,7 +334,7 @@ func TestShakeCarriesOnlyMetadataAcrossRequests(t *testing.T) {
 			return "", nil
 		}}
 		if manual {
-			report, err := PlanMaintenance(t.Context(), s, "shake", &s.ts, "g", window.Budget{Context: 32000, Output: 1000}, window.Calibration{}, 0, 0, opts, "shake", "")
+			report, err := PlanMaintenance(t.Context(), s, "shake", &s.ts, "g", window.Budget{Context: 32000, Output: 1000}, window.Calibration{}, MaintenancePrefix{}, 0, opts, "shake", "")
 			if err != nil || report.Method != "shake" || report.After >= report.Before || s.ts.WindowStartSeq != 0 || s.ts.ShakeBeforeSeq <= 2 {
 				t.Fatalf("manual shake: %+v %v", report, err)
 			}
@@ -411,7 +411,7 @@ func TestAutomaticShakeKeepsBoundEchoAndOriginalHandoffSource(t *testing.T) {
 		}
 		return "retain the obligation", nil
 	}
-	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: m.Context}, window.Calibration{}, 0, 0, opts, "summary", "")
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: m.Context}, window.Calibration{}, MaintenancePrefix{}, 0, opts, "summary", "")
 	if err != nil || report.Method != "summary" || s.ts.Handoff == nil || s.ts.Handoff.LastSeq+1 != report.FirstSeq {
 		t.Fatalf("cold handoff: %+v, %v", report, err)
 	}
@@ -496,7 +496,7 @@ func TestHandoffSharesBytesAcrossHundredsOfToolRows(t *testing.T) {
 		}
 		return "long-handoff", nil
 	}}
-	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 200000}, window.Calibration{}, 0, 0, opts, "summary", "")
+	report, err := PlanMaintenance(t.Context(), s, s.state.ID, &s.ts, "goal", window.Budget{Context: 200000}, window.Calibration{}, MaintenancePrefix{}, 0, opts, "summary", "")
 	if err != nil || report.Method != "summary" || report.FirstSeq != 901 || s.ts.Handoff == nil || s.ts.Handoff.LastSeq != 900 {
 		t.Fatalf("long handoff declined: %+v %v", report, err)
 	}

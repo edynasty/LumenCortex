@@ -672,7 +672,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		// Match Hold's half-window target for reducible views. On small windows
 		// let one call use idle space for a normal 50 KiB ASCII preview and its
 		// receipt, but never borrow against the history we just sent.
-		available := min(answered.Window.Available, r.followupRoom(answered))
+		available := r.stepRoom(answered)
 		remaining := available - window.Estimate(assistant) - response.Echo.Tokens()
 		limit := available / 2
 		if len(calls) == 1 && answered.ContextBudget != nil {
@@ -1148,6 +1148,11 @@ func (l *Loop) applyInbox(ctx context.Context, sessionID string, r *run) (bool, 
 	change := &TaskStateChange{Reason: taskstate.ReasonUser, Next: r.ts, InboxThrough: edits[len(edits)-1].Seq, Edges: HostStateEdges(before, r.ts)}
 	if err := l.putTaskState(ctx, sessionID, r, change); err != nil {
 		return false, err
+	}
+	if before.WorkingTokens != r.ts.WorkingTokens {
+		// Every route's old hold was selected under the prior working limit.
+		// Keep the physical transcript, retry ceilings and durable floor.
+		r.windowStarts = nil
 	}
 	if len(r.view.items) != 0 {
 		r.view.changed = true // an inbox edit can retire a previously cited entry

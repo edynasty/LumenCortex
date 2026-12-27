@@ -103,7 +103,8 @@ type binding struct {
 	debugGranted   bool
 	servers        []mcp.Config
 	approved       map[string]bool     // only for this immutable set of client server definitions
-	draft          *lcx.SessionOptions // owned by the active prompt until its first commit
+	draft          *lcx.SessionOptions // first commit and /space synchronize via mu
+	draftSpace     int                 // no inbox until the first user row exists
 	meter          usageMeter
 	mu             sync.Mutex
 	active         *turn
@@ -318,7 +319,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 			if prev.busy() {
 				return busy
 			}
-			b.draft = prev.draft
+			b.draft, b.draftSpace = prev.draft, prev.draftSpace
 		}
 	}
 	if b.draft == nil {

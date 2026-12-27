@@ -37,6 +37,30 @@ func (e *Engine) EstimateContextWindow(ctx context.Context, id string, ref confi
 	return report.Before, err
 }
 
+// Reuse the last answered prefix without starting MCP servers. The target
+// profile takes precedence over the sampled mode; feedback remains independent.
+func maintenanceInputs(model config.ResolvedModel, view ContextWindowObservation) (agent.MaintenancePrefix, window.Budget) {
+	p := agent.MaintenancePrefix{ProviderPkg: model.Package, Mode: agent.ProjectionMode(view.ProjectionMode)}
+	if view.SampleStatus == "available" {
+		toolTokens := *view.Segments[2].Tokens
+		p.Tokens = *view.Segments[0].Tokens + toolTokens
+		// presentStepTools returns a non-nil slice. Even [] has a price in F,
+		// but only a nonempty catalog incurs the Messages protocol surcharge.
+		if toolTokens > window.EstimateBytes([]byte("[]")) {
+			p.ToolPresence = 1
+		}
+	}
+	if model.Profile != nil {
+		switch model.Profile.ToolDescriptions {
+		case config.ProfileCompact:
+			p.Mode = agent.ModeCompact
+		case config.ProfileDetailed:
+			p.Mode = agent.ModeFull
+		}
+	}
+	return p, window.Budget{Context: model.Context, Output: model.Output, Margin: agent.GuardTokens(model.Context, model.Package, p.ToolPresence)}
+}
+
 func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef, commit bool, method, focus string) (Compaction, error) {
 	lock, err := e.acquireRun(ctx, id)
 	if err != nil {
@@ -72,19 +96,12 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	if err != nil {
 		return Compaction{}, err
 	}
-	// A real projection is the best available price for the system and tool
-	// prefix. Rebuilding an effective prompt here could start MCP servers.
-	var prefix, toolTokens int
 	start := state.WindowStartSeq
 	view := projectContextWindow(sample, false)
-	if view.SampleStatus == "available" {
-		toolTokens = *view.Segments[2].Tokens
-		prefix = *view.Segments[0].Tokens + toolTokens
-		if sample.FirstSeq.Valid {
-			start = max(start, sample.FirstSeq.Int64)
-		}
+	sampled, budget := maintenanceInputs(model, view)
+	if view.SampleStatus == "available" && sample.FirstSeq.Valid {
+		start = max(start, sample.FirstSeq.Int64)
 	}
-	budget := window.Budget{Context: model.Context, Output: model.Output, Margin: agent.GuardTokens(model.Context, model.Package, toolTokens)}
 	projection, err := e.store.Projection(ctx, id)
 	if err != nil {
 		return Compaction{}, err
@@ -94,12 +111,26 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	}
 	eff := cfg.Effective()
 	opts := agent.Options{Withheld: projection.Withheld, Compaction: eff.Compaction}
+	opts.Session = model.Ref
+	if model.Profile != nil {
+		opts.Presentation.Feedback = model.Profile.Feedback
+	}
+	if !commit {
+		edits, err := e.inboxEdits(ctx, id)
+		if err != nil {
+			return Compaction{}, err
+		}
+		if working, ok := taskstate.PendingWorkingTokens(edits); ok {
+			state.WorkingTokens = working
+		}
+		method = "estimate"
+	}
 	if commit && method == "summary" && len(projection.Withheld) == 0 {
 		opts.Budget = runBudget(model.Profile, eff.Execution.Budget, nil)
 		opts.Summarize = e.summarizer(cfg, eff, id, "", opts.Budget)
 	}
 	before := state
-	report, err := agent.PlanMaintenance(ctx, agentStore{store: e.store}, id, &state, row.Goal, budget, cal, prefix, start, opts, method, focus)
+	report, err := agent.PlanMaintenance(ctx, agentStore{store: e.store}, id, &state, row.Goal, budget, cal, sampled, start, opts, method, focus)
 	if err != nil {
 		return Compaction{}, err
 	}

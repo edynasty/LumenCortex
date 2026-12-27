@@ -286,6 +286,11 @@ func (s *Store) QueueEdit(ctx context.Context, sessionID string, raw json.RawMes
 		}
 		return 0, err
 	}
+	if _, fenced, err := consumerFence(ctx, tx, sessionID); err != nil {
+		return 0, err
+	} else if fenced {
+		return 0, ErrFenced
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO task_state_inbox(session_id, created_at, json) VALUES(?, ?, ?)`,
 		sessionID, time.Now().UTC().Format(time.RFC3339Nano), string(raw))
 	if err != nil {

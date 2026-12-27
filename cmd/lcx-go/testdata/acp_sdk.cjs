@@ -24,6 +24,7 @@ try {
   throw err;
 }
 const sdk = paseo(name);
+const builtinCommands = ['fast', 'debug', 'review', 'compact', 'space'];
 // SDK 0.17.1 validates inbound requests and notifications, but returns raw
 // JSON-RPC results. Apply its own response schemas on that side, too.
 const schema = paseo(path.join(path.dirname(entry), 'schema/zod.gen.js'));
@@ -161,9 +162,15 @@ async function exercise(child) {
   checkTier(await select('model', 'local/blue'), 'local/blue', 'none');
   checkTier(await select('service_tier', 'default'), 'local/blue', 'default');
   const commands = updates.find(u => u.sessionUpdate === 'available_commands_update').availableCommands;
-  assert.deepEqual(commands.map(c => c.name), ['fast', 'debug', 'review', 'compact']);
+  assert.deepEqual(commands.map(c => c.name), builtinCommands);
   assert.equal(commands[0].input.hint, '[on|off|flex|default|status]');
   assert.equal(commands[3].input.hint, '[shake|summary|remote|trim] [focus]');
+  assert.equal(commands[4].input.hint, '[status|<tokens>|auto|reset]');
+  assert.equal(await prompt('/space 272k'), undefined);
+  assert.equal(await prompt('/space status'), undefined);
+  assert.match(chunks('agent_message_chunk'), /Space: 272000 tokens/);
+  assert.equal(await prompt('/space auto'), undefined);
+  assert.match(chunks('agent_message_chunk'), /Space: auto/);
   const windows = () => updates.filter(u => u.sessionUpdate === 'usage_update');
   function checkWindow(update, used, microUSD) {
     assert.equal(update.used, used);
@@ -303,8 +310,8 @@ async function exerciseSkillsAndMCP(child) {
     const received = await menu.promise;
     assert.deepEqual(order, ['response', 'menu']);
     assert.equal(received.sessionId, sessionId ?? response.sessionId);
-    assert.deepEqual(received.names.slice(0, 4), ['fast', 'debug', 'review', 'compact']);
-    assert.deepEqual(received.names.slice(4).sort(), ['sdk-claude', 'sdk-explicit', 'sdk-global', 'sdk-omp', 'sdk-project']);
+    assert.deepEqual(received.names.slice(0, builtinCommands.length), builtinCommands);
+    assert.deepEqual(received.names.slice(builtinCommands.length).sort(), ['sdk-claude', 'sdk-explicit', 'sdk-global', 'sdk-omp', 'sdk-project']);
     return response;
   }
   async function prompt(sessionId, text, ...extra) {

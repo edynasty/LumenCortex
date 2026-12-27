@@ -17,6 +17,24 @@ type maintenance struct {
 	maxAfter    int // inclusive final cost, including any handoff and optional view
 }
 
+func maintenanceWatermark(usable, percent int) int {
+	return (usable*percent + 99) / 100
+}
+
+func keepRecentTokens(policy config.Compaction, cal window.Calibration, working, watermark, fixed, available int) int {
+	n, explicit := policy.ConfiguredKeep()
+	keep := cal.Limit(n)
+	// Auto keeps the resolved default (64000) or the legacy half-window
+	// fallback when a caller supplies a raw, unresolved zero policy.
+	if !explicit && working > 0 {
+		keep = min(cal.Limit(200000), max(cal.Limit(64000), (watermark-fixed)/4))
+	}
+	if keep <= 0 || keep >= watermark-fixed {
+		return min(available/2, (watermark-fixed)/2)
+	}
+	return keep
+}
+
 func minCutSavings(usable, fixed int) int {
 	return min(16384, (max(0, usable-fixed)+9)/10)
 }
@@ -34,7 +52,7 @@ func (r *run) maintainWindow(in window.Input, budget window.Budget, built window
 	}
 	// Budget already includes route calibration, output, retry and gate reserves.
 	usable := budget.Context - budget.Output - budget.Margin
-	watermark := (usable*threshold + 99) / 100
+	watermark := maintenanceWatermark(usable, threshold)
 	fixed := usable - built.Available
 	// A prior held start intentionally excludes older history. Check the cost
 	// before a physical cut, but never let that excluded history trigger work.
@@ -46,15 +64,12 @@ func (r *run) maintainWindow(in window.Input, budget window.Budget, built window
 		return built, maintenance{}, nil
 	}
 	floor := r.maintenanceFloor(in.Transcript, repair, in.Hold.Floor)
-	keep := policy.KeepRecentTokens
+	var working int
+	var cal window.Calibration
 	if r != nil {
-		keep = r.calibration[ref].Limit(keep)
+		working, cal = r.ts.WorkingTokens, r.calibration[ref]
 	}
-	if keep <= 0 || keep >= watermark-fixed {
-		// A default 64k retention target cannot pin a small model's entire
-		// window. Use the ordinary half-window hold, below the soft ceiling.
-		keep = min(built.Available/2, (watermark-fixed)/2)
-	}
+	keep := keepRecentTokens(policy, cal, working, watermark, fixed, built.Available)
 	plan := planSuffix(groups, in.Hold.Start, floor, keep)
 	if plan.from == plan.cut || plan.start > floor || plan.kept > built.Available || fixed+plan.before < watermark {
 		return built, maintenance{}, nil
@@ -70,8 +85,14 @@ func (r *run) maintainWindow(in window.Input, budget window.Budget, built window
 		}
 	}
 	action := maintenance{maxAfter: maxAfter}
+	methods := policy.MethodOrder
+	if working > 0 && working < budget.Context {
+		// Soft pressure only changes the answered Hold. A durable shake or
+		// summary would prevent widening this session again.
+		methods = nil
+	}
 methods:
-	for _, method := range policy.MethodOrder {
+	for _, method := range methods {
 		switch method {
 		case "shake":
 			shaken, changed := window.Shake(in.Transcript, plan.start)
