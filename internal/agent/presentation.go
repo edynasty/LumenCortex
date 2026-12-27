@@ -95,6 +95,14 @@ func presentSpecs(specs []protocol.ToolSpec, variant string) []protocol.ToolSpec
 	return out
 }
 
+func (t StepTool) presentationSpec() protocol.ToolSpec {
+	spec := t.Spec
+	if t.registeredPermission != "" {
+		spec.Permission = t.registeredPermission
+	}
+	return spec
+}
+
 // presentStepTools produces a fresh candidate-scoped ToolSpec slice without mutating tools.
 // Under explicit ProfileCompact, built-in safety invariants (REV-F06) and external fence rules apply.
 // Under budget-triggered ModeCompact, builtin/task/delegation and non-read-only external tools retain
@@ -103,10 +111,7 @@ func presentSpecs(specs []protocol.ToolSpec, variant string) []protocol.ToolSpec
 func presentStepTools(tools []StepTool, profileVariant string, mode ProjectionMode) []protocol.ToolSpec {
 	out := make([]protocol.ToolSpec, len(tools))
 	for i, entry := range tools {
-		spec := entry.Spec
-		if entry.registeredPermission != "" {
-			spec.Permission = entry.registeredPermission
-		}
+		spec := entry.presentationSpec()
 		switch {
 		case profileVariant == config.ProfileCompact:
 			if isExternalStepTool(entry.Source, spec.Name) {
@@ -137,6 +142,14 @@ func isExternalStepTool(source, name string) bool {
 // explicit ProfileCompact (REV-F06 P3 mandatory contract).
 func compactBuiltinToolDescription(spec protocol.ToolSpec) string {
 	switch spec.Name {
+	case toolSelectMCP:
+		return spec.Description // includes the bounded list of permitted server aliases
+	case "read_skill":
+		text := "Load matching skills by id before exploring or implementing; optional path reads a resource."
+		if props, _ := spec.Parameters["properties"].(map[string]any); props["query"] != nil {
+			text += " Omit id to browse by query/offset."
+		}
+		return text
 	case "read_file":
 		text := "Read a workspace path; anchors=true for rev and N:hhh|text rows, start_line/end_line to page."
 		if props, _ := spec.Parameters["properties"].(map[string]any); props["files"] != nil {

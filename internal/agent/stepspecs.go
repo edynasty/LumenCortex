@@ -174,7 +174,8 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	return entries
 }
 
-// StepSpecs is the dispatch and recovery view, in composition order.
+// StepSpecs is the authority ceiling for recovery and exact Experience actions.
+// Deferring a schema does not revoke the underlying native capability.
 func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 	all := resolveStepTools(tools, in)
 	out := make([]protocol.ToolSpec, 0, len(all))
@@ -186,11 +187,11 @@ func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 	return out
 }
 
-// StepTools reports the same decisions in deterministic provider order.
+// StepTools reports a new run's offer, including why every other tool is absent.
 func StepTools(tools Tools, in StepToolsInput) []StepTool {
 	out := resolveStepTools(tools, in)
 	sort.Slice(out, func(i, j int) bool { return out[i].Spec.Name < out[j].Spec.Name })
-	return out
+	return discloseMCP(out, in)
 }
 
 // IncludedStepTools is the provider view, including source metadata for projection.

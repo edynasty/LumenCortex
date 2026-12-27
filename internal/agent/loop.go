@@ -319,6 +319,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	}
 
 	toolContext := ToolContext(l.Models, opts.Session, opts.Failover)
+	var selectedMCP []string // presentation only; never restore grants from a transcript
 	var served config.ModelRef
 	var warned map[string]int64
 	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
@@ -389,7 +390,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if r.wf != nil {
 			stepGrant.Allowlist = r.wf.EffectiveAllowlist(grant.Allowlist)
 		}
-		includedTools := IncludedStepTools(l.Tools, stepGrant)
+		includedTools, deferredMCP := stepOffer(l.Tools, stepGrant, selectedMCP)
 		specs := make([]protocol.ToolSpec, len(includedTools))
 		for i, st := range includedTools {
 			specs[i] = st.Spec
@@ -697,6 +698,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				Content: "x", Origin: protocol.OriginToolNotStarted})
 		}
 		probeSeen, marksChanged := false, false
+		var nextMCP []string
 		for i, call := range calls {
 			if i > 0 {
 				// Charge the actual previous row, including denials, advice and clock.
@@ -791,6 +793,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			)
 			if denied {
 				content := "tool is not allowed in the current working set"
+				if containsTool(deferredMCP, call.Name) && offered(toolSelectMCP) && (r.wf == nil || r.wf.IsToolAllowed(call.Name)) {
+					content = "MCP tool not offered on this step. Use select_mcp with its name, then call it only if offered."
+				}
 				if replacement, ok := protocol.ReplacedToolName(call.Name); ok && containsTool(specs, replacement) {
 					// A resumed session's history may still show the old name.
 					content = toolErrorContent(fmt.Sprintf("tool %s was renamed to %s: call %s with the same arguments", call.Name, replacement, replacement))
@@ -874,7 +879,20 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if err := ctx.Err(); err != nil {
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 					}
-					if call.Name == toolProbe {
+					if call.Name == toolSelectMCP {
+						if nextMCP != nil {
+							toolResult.Content = toolErrorContent("only one MCP page per step")
+						} else {
+							var allowed func(string) bool
+							if r.wf != nil {
+								allowed = r.wf.IsToolAllowed
+							}
+							var reserved int
+							toolResult, nextMCP, reserved = selectMCP(deferredMCP, args, allowed, share)
+							remaining -= reserved
+							share -= reserved
+						}
+					} else if call.Name == toolProbe {
 						toolResult, marks, err = l.prepareProbe(ctx, sessionID, opts, r, seq, x.id, args, answered.Window)
 						if err != nil {
 							return l.exit(ctx, state, usage, *storeExit(err))
@@ -1133,6 +1151,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			r.view.mutation()
 		}
 		// Settlement is atomic per receipt. Change the view only after all siblings settle.
+		if nextMCP != nil {
+			selectedMCP = nextMCP
+		}
 		if marksChanged {
 			if err := l.refreshMarks(ctx, sessionID, opts, r); err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))

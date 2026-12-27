@@ -88,7 +88,7 @@ type PromptTool struct {
 	Source string `json:"source"`
 	// Included reports whether the run offers the tool.
 	Included bool `json:"included"`
-	// Reason is the filter that withholds the tool: policy, allowlist, denylist or delegation.
+	// Reason distinguishes policy filters from a permitted MCP tool deferred until selection.
 	Reason string `json:"reason,omitempty"`
 }
 

@@ -123,6 +123,8 @@ func TestT1_BidirectionalCandidateProjectionAndFailover(t *testing.T) {
 			Tools:  tools,
 		}
 		res, err := loop.Run(context.Background(), "t1", Options{
+			// Exercise eager projection of all 40 schemas in both directions.
+			ToolDenylist: []string{toolSelectMCP},
 			Session:      primary,
 			Failover:     []config.ModelRef{secondary},
 			SystemLayers: layers,

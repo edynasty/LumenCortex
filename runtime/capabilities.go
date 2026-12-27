@@ -604,7 +604,7 @@ func builtinCapability(name string) string {
 	case protocol.ToolBash, toolset.ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list":
 		// The job tools act on the commands bash started in the background, read_output on their output.
 		return "process.exec"
-	case "read_thread", "recall", "read_skill", "read_knowledge":
+	case "read_thread", "recall", "read_skill", "read_knowledge", "select_mcp":
 		return "context.read"
 	case toolset.ToolUseExtension:
 		return "agent.extension"

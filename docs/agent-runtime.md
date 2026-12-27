@@ -424,6 +424,16 @@ Subagent tools:
 - `subagent_run`
 - `subagent_parallel`
 
+**MCP working set (ADR-0021).** Registration and per-request schema disclosure are separate. `StepTools` / `discloseMCP` start from the permitted native MCP tools $T$ after policy and grant filtering. With $E(x)$ = `window.Estimate(x)` in local estimator units (not upstream BPE) and $t$ the registered presentation spec, `deferMCP` uses
+
+$$D=\mathbf{1}[\text{select\_mcp allowed}]\,\mathbf{1}[|T|>16\ \lor\ \sum_{t\in T}E(t)>4096].$$
+
+When $D=0$ send the native tools directly (including equality on both limits or a grant excluding the selector). Otherwise offer `select_mcp` with bounded server aliases and defer the native schemas. `selectMCP` matches a full native name or all query words in names/descriptions, in native-name order. After the zero-based offset let $n$ matches remain, $R_k$ be the JSON receipt string for the first $k$ names and optional `nextOffset`, and $S$ the call's remaining share in `Loop.Run` after row and deadline reservations. The selected prefix size is
+
+$$k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):\sum_{j=1}^k E(t_j)+E(R_k)\le S\}\big).$$
+
+Zero means a tool error without changing the page. A successful selection reserves the schema sum from the sibling budget and **replaces** the page next step, at most once per step. `stepOffer` intersects the names with the live grant each step. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on the actual candidate slice, not that sum. Changes can invalidate prefix-bound replay. `EffectivePrompt` reports a fresh offer (`deferred` is not denied); `ToolSchemaCost` prices the initial catalog. Each new run, including Resume, starts cold. Receipts are not grants. Native tool calls retain their original permission checks, execution records and image pairing.
+
 Configured MCP tools are dynamically registered as:
 
 ```text

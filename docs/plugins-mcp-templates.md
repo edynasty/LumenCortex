@@ -46,6 +46,10 @@ error, never by starting something.
 `lcx-go plugins capabilities` prints the same view; `--denylist bash,read_file` reports entries as
 disabled with `disabledReason: "denylist"` and keeps them visible.
 
+## Finding a tool in a large MCP catalog
+
+With more than 16 permitted MCP tools or over 4,096 local schema units, the initial offer normally shows `select_mcp` instead of the native schemas. For example, `select_mcp({"query":"github issue"})` searches locally. Use `nextOffset` as `offset` for more matches, or search by exact native name. Call the actual `mcp__…` tool with its supplied schema on a **later step**. A successful page replaces the previous one for this run; Resume starts unselected. An allowlist granting only specific native tools, or a denylist excluding `select_mcp`, retains direct exposure. This does not change server startup, trust or access policy.
+
 ## On-demand MCP lifecycle
 
 - No MCP process exists when an Engine opens. A server starts when it is first needed: the first run
