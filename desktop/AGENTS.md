@@ -1,42 +1,42 @@
-# LumenCortex Desktop 规则
+# LumenCortex Desktop Rules
 
-`desktop/` 是独立 Go 子模块（Wails + React/TypeScript）。通用规则（契约、推理不持久化、实现纪律、发版顺序）见 [../AGENTS.md](../AGENTS.md)。
+`desktop/` is a standalone Go submodule (Wails + React/TypeScript). Shared repository rules (contracts, display-thought isolation, implementation discipline, release order) live in [../AGENTS.md](../AGENTS.md).
 
-按改动类型先读：[架构](docs/architecture.md)、[前端规范](docs/frontend-development-standard.md)、[AI 开发规范](docs/ai-development-standard.md)；改 Provider/模型配置读 [schema](docs/lumencortex.schema.json)。
+Read the relevant reference before editing: [Architecture](docs/architecture.md), [Frontend Standard](docs/frontend-development-standard.md), [AI Development Standard](docs/ai-development-standard.md); for Provider or model configuration changes, inspect [schema](docs/lumencortex.schema.json).
 
-## 架构边界
+## Architecture Boundary
 
 ```text
-React/TS UI → frontend/src/lib/bridge.ts → Wails App（薄适配层）→ internal/backend → UDS → lcx-go（Core）
+React/TS UI → frontend/src/lib/bridge.ts → Wails App (thin adapter) → internal/backend → UDS → lcx-go (Core)
 ```
 
-- `DT-08`：纯外部受管守护进程，`0 coreCalls`。进程内只允许 `host_allowlist_test.go` 的 `coreRules` 列出的无状态 config 规则函数。
-- 运行时行为归 Core；前端不重实现，不虚构后端能力，不引入会话/Provider/配置的第二真值源。
-- 取消须传递到 I/O；长任务不得阻塞 Wails 回调。
+- `DT-08`: Pure externally managed daemon architecture with `0 coreCalls`. In-process imports may only call the stateless `config` validation/rule functions listed under `coreRules` in `host_allowlist_test.go`.
+- Core owns runtime behavior; the frontend must not re-implement runtime logic, invent unbacked capabilities, or introduce a second source of truth for sessions, Providers, or configuration.
+- Propagate cancellation all the way to I/O; long-running operations must never block Wails callbacks.
 
-## Go 文件组织
+## Go File Organization
 
-根包按业务域收敛。`app.go` 为装配入口，9 个业务域文件：
+Keep the root package organized by domain. `app.go` is the composition entry point alongside 9 domain files:
 
-`app_agents_hub.go`、`app_config_daemon.go`、`app_context_inspector.go`、`app_debug_lsp.go`、`app_events.go`、`app_extensions.go`、`app_notebooks_eval.go`、`app_sessions.go`、`app_terminal.go`
+`app_agents_hub.go`, `app_config_daemon.go`, `app_context_inspector.go`, `app_debug_lsp.go`, `app_events.go`, `app_extensions.go`, `app_notebooks_eval.go`, `app_sessions.go`, `app_terminal.go`
 
-7 个领域测试文件：
+And 7 domain test files:
 
-`app_agents_hub_test.go`、`app_inspector_events_test.go`、`app_lifecycle_test.go`、`app_sessions_worktree_test.go`、`app_terminal_test.go`、`app_test.go`、`host_ipc_scenarios_test.go`
+`app_agents_hub_test.go`, `app_inspector_events_test.go`, `app_lifecycle_test.go`, `app_sessions_worktree_test.go`, `app_terminal_test.go`, `app_test.go`, `host_ipc_scenarios_test.go`
 
-新代码并入对应域文件。**严禁**再建 `app_w4_*.go`、`app_subwp*.go`、`r6_*.go` 等带工单/轮次代号的碎片文件。
+Fold new code into the matching domain file. **Strictly forbid** ticket- or round-named fragment files (`app_w4_*.go`, `app_subwp*.go`, `r6_*.go`, etc.).
 
-## 绑定门禁
+## Binding Gates
 
-- `host_allowlist_test.go` 的分类 `switch` 中，`desktopModule` 分支须排在 `coreModule` 之前（Desktop 模块路径以 Core 路径为前缀，颠倒会把自身调用误判为 Core 调用）。
-- 三份基线在 `docs/desktop-2.0/host-integration/`：`direct-allowlist.json`、`wails-binding-baseline.json`、`frontend-call-map.json`。
-- 绑定或前端 RPC 变更须通过 `TestHostDirectAllowlist`、`TestHostBaseline*`、`TestBridge*`、`TestWireTypes*` 并同步对齐基线。重算 allowlist 用 `-update-host-allowlist`，须人工审查 diff。
-- 新 Wails API 齐备：Go 实现、`bridge.ts` 类型化方法、TS 类型（`frontend/src/types.ts` 或域类型模块）、非平凡行为的后端测试。
+- In the classification `switch` of `host_allowlist_test.go`, the `desktopModule` branch must precede `coreModule` (the Desktop module path shares the Core module prefix; reversing them misclassifies internal Desktop calls as Core calls).
+- Three baselines live under `docs/desktop-2.0/host-integration/`: `direct-allowlist.json`, `wails-binding-baseline.json`, and `frontend-call-map.json`.
+- Binding or frontend RPC changes must pass `TestHostDirectAllowlist`, `TestHostBaseline*`, `TestBridge*`, and `TestWireTypes*` with updated baselines when intentional. Recompute the allowlist with `-update-host-allowlist` and manually audit the diff.
+- Every new Wails API requires: Go implementation, typed `bridge.ts` method, TypeScript types (`frontend/src/types.ts` or domain type module), and backend tests for non-trivial behavior.
 
-## 本地联调与验证
+## Local Integration & Verification
 
 ```bash
-# 仓库根：构建临时守护进程
+# Repository root: build a temporary daemon binary
 export GOWORK=off LCX_WAVE0_DAEMON=/tmp/lcx-dev/lcx-go
 CGO_ENABLED=1 go build -o "$LCX_WAVE0_DAEMON" ./cmd/lcx-go
 
@@ -47,21 +47,21 @@ CGO_ENABLED=1 go test -race -p 4 -count=1 ./internal/backend . && go vet ./...
 npx tsc --noEmit && npx vitest run
 ```
 
-- 结束后清理 `/tmp/lcx-dev`。
-- `internal/hostipc` 的冻结客户端验收需先跑 `scripts/wave0/freeze-ipc.sh`（见 `desktop-ci.yml`）。
-- 打包相关改动跑 `scripts/build-macos.sh`；界面改动需在真实界面上验证。
-- CI frontend job 另跑 `npm audit --audit-level=high`；改依赖时本地一并跑。
+- Clean up `/tmp/lcx-dev` when finished.
+- Frozen client acceptance tests in `internal/hostipc` require running `scripts/wave0/freeze-ipc.sh` first (see `desktop-ci.yml`).
+- Run `scripts/build-macos.sh` for packaging changes; verify UI changes against a live rendered interface.
+- The CI frontend job also runs `npm audit --audit-level=high`; run it locally whenever dependencies change.
 
-## UI 口径
+## UI Conventions
 
-- 简体中文默认（保留英文可选），简洁无黑话；文案集中管理。
-- 图标只用 Lucide React；颜色、间距、圆角、字体、层级只用设计 token。
-- 支持 1440 / 1180 / 820 / 560 px 宽度。
-- 长生命周期集合须有界、分页或虚拟化。
-- API Key 不进 localStorage、持久化状态、SQLite、日志或截图；用 `{env:NAME}` 引用。模型标识为 `provider/model`，日常界面给模型选择器，不暴露原始 endpoint/key。
+- Default UI copy is Simplified Chinese (keeping English optional), concise and free of internal jargon; keep copy centralized.
+- Icons: Lucide React exclusively. Colors, spacing, radii, typography, and elevation: design tokens exclusively.
+- Support viewport widths of 1440 / 1180 / 820 / 560 px.
+- Long-lived collections must be bounded, paginated, or virtualized.
+- Never place plaintext API keys in `localStorage`, persisted UI state, SQLite, logs, or screenshots; reference secrets via `{env:NAME}` or `{secret:NAME}`. Identify models as `provider/model` and use model selectors rather than raw endpoint/key inputs in everyday views.
 
-## 版本与打包
+## Versioning & Packaging
 
-- 版本唯一来源 `wails.json` 的 `info.productVersion`，只用 `scripts/bump-version.sh` 修改。
-- `--version` 与 `--self-check` 两种模式须保持可用（bundle 校验和发版检查依赖）。
-- `build/bin` 是 Wails 草稿目录；本地产物在 `build/local`，发行物在 `build/releases`。当前为 ad-hoc 签名、未公证，不得声称已公证。
+- `info.productVersion` in `wails.json` is the single version source of truth; update it exclusively via `scripts/bump-version.sh`.
+- Keep both `--version` and `--self-check` CLI flags working (required by bundle verification and release gates).
+- `build/bin` is Wails scratch output; local builds belong in `build/local`, release artifacts in `build/releases`. Builds are currently ad-hoc signed and unnotarized—never claim notarization.

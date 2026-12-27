@@ -160,6 +160,7 @@ Recommended semantic palette:
 | LSP/MCP/Subagent | `agent-runtime.md`, readiness, validation |
 | Provider behavior | README quick start, `agent-runtime.md`, validation |
 | Performance optimization | `validation.md`; architecture only if design changed |
+| Context budget / watermark / quota / scoring / cost formula | Governing ADR + canonical Layer 3 reference (`.md` and `.zh-CN.md`), unit/symbol table, tests |
 | New known gap closed | `standalone-readiness.md` and validation evidence |
 | New architecture decision | add ADR |
 
@@ -168,6 +169,7 @@ Recommended semantic palette:
 A change that affects documented behavior is not finished until:
 
 - [ ] canonical behavior document is updated,
+- [ ] critical formulas (budgets, watermarks, quotas, scoring, calibration, billing) include closed-form equations, symbol/unit definitions, boundary cases, and Go function mappings in both the ADR and canonical `.md` / `.zh-CN.md` docs,
 - [ ] diagram is updated if component/data flow changed,
 - [ ] validation evidence is updated when a claim changes,
 - [ ] readiness matrix is updated if a gap opens or closes,
@@ -204,6 +206,7 @@ When implemented, these deserve ADRs:
 Prefer:
 
 - concrete invariants,
+- closed-form equations with explicit units (upstream BPE tokens vs. calibrated local estimate) and Go function mappings for budgets, thresholds, and scoring,
 - exact state transitions,
 - tables for responsibilities,
 - examples tied to current code,
