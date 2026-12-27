@@ -15,8 +15,8 @@ import (
 
 type Compaction = agent.Compaction
 
-// CompactContext advances only the durable lower bound on future prompts.
-// No messages, validity evidence, inbox edits or model usage are rewritten.
+// CompactContext advances the durable lower bound on future prompts and
+// records the aperture used for the cut. It never consumes inbox edits.
 func (e *Engine) CompactContext(ctx context.Context, id string, ref config.ModelRef) (Compaction, error) {
 	return e.CompactContextWith(ctx, id, ref, "", "")
 }
@@ -115,14 +115,16 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	if model.Profile != nil {
 		opts.Presentation.Feedback = model.Profile.Feedback
 	}
+	// Preview only the aperture. Keep the inbox intact for the next step,
+	// and compare against this preview so a no-op never resets the epoch.
+	edits, err := e.inboxEdits(ctx, id)
+	if err != nil {
+		return Compaction{}, err
+	}
+	if working, ok := taskstate.PendingWorkingTokens(edits); ok {
+		state.WorkingTokens = working
+	}
 	if !commit {
-		edits, err := e.inboxEdits(ctx, id)
-		if err != nil {
-			return Compaction{}, err
-		}
-		if working, ok := taskstate.PendingWorkingTokens(edits); ok {
-			state.WorkingTokens = working
-		}
 		method = "estimate"
 	}
 	if commit && method == "summary" && len(projection.Withheld) == 0 {

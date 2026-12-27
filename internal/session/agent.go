@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -113,7 +114,13 @@ func (s *Store) Update(ctx context.Context, sessionID string, patch Patch) error
 			if patch.Abandon != nil {
 				// Owner is still running. A failed status update or dirty mark
 				// rolls the whole abandonment back for interrupted recovery.
-				if err := commitRunMarks(ctx, conn, *patch.Owner, *patch.Abandon); err != nil {
+				change := *patch.Abandon
+				if _, fenced, err := consumerFence(ctx, conn, sessionID); err != nil {
+					return err
+				} else if fenced {
+					change = fencedAbandonment(change)
+				}
+				if err := appendContextMarks(ctx, conn, *patch.Owner, change, -1); err != nil {
 					return err
 				}
 			}
@@ -124,6 +131,19 @@ func (s *Store) Update(ctx context.Context, sessionID string, patch Patch) error
 		})
 	}
 	return update(s.db)
+}
+
+// A fence after acceptance bars new certificates, not completion. Keep only
+// structural closes; appendContextMarks still checks owner, revision, stack
+// and final answer, and contextSources rejects the fenced session itself.
+func fencedAbandonment(change ContextChange) ContextChange {
+	plain := ContextChange{Expected: change.Expected, Cause: fmt.Sprintf("finish:%d", change.Marks[0].Through+1)}
+	for _, m := range change.Marks {
+		if m.Kind == "close" {
+			plain.Marks = append(plain.Marks, ContextMark{Kind: "close", OpenSeq: m.OpenSeq, From: m.From, Through: m.Through, Outcome: m.Outcome})
+		}
+	}
+	return plain
 }
 
 // updateOne runs an UPDATE of one session and reports ErrNotFound when it changed no row.

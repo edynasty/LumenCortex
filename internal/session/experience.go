@@ -52,8 +52,10 @@ func (s *Store) ExperienceOrigin(ctx context.Context, id string) (knowledge.Expe
 			}
 			origin.WorkflowDigest = knowledge.Digest("experience-workflow:v1", string(raw))
 		}
+		// Probe marks are context controls, not replay actions. Exclude them before the step cap.
 		rows, err := conn.QueryContext(ctx, `SELECT d.execution_id,d.source_ref,d.tool_name,d.args_digest,d.outcome,COALESCE(d.coverage,''),d.lineage_complete
-			FROM derived_origins d WHERE d.session_id=? AND d.run_id=? AND d.kind='execution' ORDER BY d.rowid LIMIT ?`, id, origin.Source.RunID, knowledge.MaxExperienceSteps+1)
+			FROM derived_origins d WHERE d.session_id=? AND d.run_id=? AND d.kind='execution' AND d.tool_name IS NOT 'probe'
+			ORDER BY d.rowid LIMIT ?`, id, origin.Source.RunID, knowledge.MaxExperienceSteps+1)
 		if err != nil {
 			return err
 		}

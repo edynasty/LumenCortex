@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
@@ -210,7 +211,11 @@ func (s *server) spaceCommand(ctx context.Context, b *binding, arg string) *rpcE
 		}
 		fmt.Fprintf(&out, "\nDurable windowStartSeq: %d; shakeBeforeSeq: %d", status.WindowStartSeq, status.ShakeBeforeSeq)
 	}
-	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "agent_message_chunk", "content": textBlock(out.String())})
+	// A control can land between live chunks. Its identity must not depend on
+	// the active turn or on a JSON-RPC request ID that the client can reuse.
+	s.updateContext(ctx, b.id, map[string]any{
+		"sessionUpdate": "agent_message_chunk", "messageId": "control-" + rand.Text(), "content": textBlock(out.String()),
+	})
 	return nil
 }
 

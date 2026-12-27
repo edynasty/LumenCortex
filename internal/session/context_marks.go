@@ -40,21 +40,48 @@ type ContextState struct {
 
 var ErrContextConflict = errors.New("context marks changed since they were read")
 
-// Use the identical source predicate at freeze, replay and request admission.
-// i names a session in the input closure, not necessarily the direct reader.
+// ErrFoldFenced is a rejected certificate, not a revoked consumer. Only the
+// transaction that checked consumerFence can make this distinction.
+var ErrFoldFenced = fmt.Errorf("context certificate withdrawn: %w", ErrFenced)
+
+// z is the issuing interval, including both answers that supplied prose.
+// A session-only dependency has no narrower coordinates (NULL bounds).
+// Local reads can have neither an execution nor a derived edge, so also
+// check answered requests and physical messages directly.
+const contextEvidenceFenced = `EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND (
+	f.scope_ref='session:'||z.id
+	OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=z.id
+		AND (f.scope_ref=d.source_kind||':'||d.source_ref OR (f.scope_ref=d.kind||':'||d.target_ref
+		AND (z.lo IS NULL OR d.source_kind<>'request' OR EXISTS (
+			SELECT 1 FROM request_envelopes r WHERE r.session_id=z.id AND r.request_id=d.source_ref
+			AND r.answered_seq BETWEEN z.lo AND z.hi)))))
+	OR EXISTS (SELECT 1 FROM request_envelopes r WHERE r.session_id=z.id AND f.scope_ref='request:'||r.request_id
+		AND (z.lo IS NULL OR r.answered_seq BETWEEN z.lo AND z.hi))
+	OR EXISTS (SELECT 1 FROM session_messages t WHERE t.session_id=z.id AND f.scope_ref='message:'||z.id||':'||t.seq
+		AND (z.lo IS NULL OR t.seq BETWEEN z.lo AND z.hi))))`
+
+// The working snapshot can differ from both the execution and HEAD. A
+// deletion may leave the HEAD blob as the only remaining file identity.
+const contextResidueFenced = `EXISTS (SELECT 1 FROM json_each(m.witness_json,'$.residueAtClose.files') b
+	JOIN source_fences f ON f.scope_kind='source' AND f.scope_ref IN (
+		'file:'||(b.value->>'$.path')||'@'||(b.value->>'$.blob'),
+		'file:'||(b.value->>'$.path')||'@'||(b.value->>'$.headBlob')))`
+
+// i names a source session in the input closure, not the consumer.
 const contextInputFenced = `EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=i.id)
-	OR EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND
-		(f.scope_ref='session:'||i.id OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=i.id
-			AND d.source_kind<>'session' AND f.scope_ref=d.source_kind||':'||d.source_ref)))`
+	OR EXISTS (SELECT 1 FROM (SELECT i.id AS id,NULL AS lo,NULL AS hi) z WHERE ` + contextEvidenceFenced + `)
+	OR EXISTS (SELECT 1 FROM session_context_marks m WHERE m.session_id=i.id AND m.kind IN ('candidate','fold')
+		AND ` + contextResidueFenced + `)`
 
 // Missing dependencies are unsafe too. Never rely solely on consumerFence:
 // projection may acknowledge the reader's fence but not restore its source.
 const contextUnsafe = `m.kind='withdrawn'
 	OR EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=m.session_id
 		AND json_extract(tombstone_json,'$.projected') IS NULL)
-	OR EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND
-		(f.scope_ref='session:'||m.session_id OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=m.session_id
-			AND d.source_kind<>'session' AND f.scope_ref=d.source_kind||':'||d.source_ref)))
+	OR EXISTS (SELECT 1 FROM (SELECT m.session_id AS id,m.open_seq AS lo,
+		coalesce((SELECT c.through_seq+1 FROM session_context_marks c WHERE c.session_id=m.session_id
+			AND c.open_seq=m.open_seq AND c.kind='close'),m.through_seq) AS hi) z WHERE ` + contextEvidenceFenced + `)
+	OR ` + contextResidueFenced + `
 	OR m.source_count<>(SELECT count(*) FROM session_context_marks s
 		WHERE s.kind='fold_source' AND s.session_id=m.session_id AND s.source_revision=m.revision)
 	OR EXISTS (SELECT 1 FROM session_context_marks s
@@ -220,7 +247,9 @@ func contextSources(ctx context.Context, conn *sql.Conn, id string, openSeq, ass
 	if err := conn.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM session_messages WHERE session_id=?1 AND role='assistant' AND seq BETWEEN ?2 AND ?3)=
 		(SELECT count(*) FROM request_envelopes WHERE session_id=?1 AND purpose='main' AND state='answered'
-			AND answered_seq BETWEEN ?2 AND ?3 AND lineage_complete=1)`, id, openSeq, assistantSeq).Scan(&complete); err != nil || !complete {
+			AND answered_seq BETWEEN ?2 AND ?3 AND lineage_complete=1)
+		AND NOT EXISTS (SELECT 1 FROM (SELECT ?1 AS id,?2 AS lo,?3 AS hi) z WHERE `+contextEvidenceFenced+`)`,
+		id, openSeq, assistantSeq).Scan(&complete); err != nil || !complete {
 		return nil, false, err
 	}
 	rows, err := conn.QueryContext(ctx, `WITH RECURSIVE inputs(id) AS (
@@ -232,7 +261,8 @@ func contextSources(ctx context.Context, conn *sql.Conn, id string, openSeq, ass
 		UNION SELECT d.session_id FROM inputs i JOIN derived_origins d ON d.target_ref='session:'||i.id WHERE d.kind='child_session'
 		LIMIT ?3)
 		SELECT i.id, NOT EXISTS (SELECT 1 FROM sessions WHERE id=i.id)
-			OR (`+contextInputFenced+`)
+			OR (i.id=?1 AND EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=?1))
+			OR (i.id<>?1 AND (`+contextInputFenced+`))
 			OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=i.id AND d.source_kind='session' AND d.lineage_complete=0)
 		FROM inputs i ORDER BY i.id`, id, openSeq, MaxProjectionEdges+2)
 	if err != nil {
@@ -268,8 +298,9 @@ func completeContextSpan(ctx context.Context, conn *sql.Conn, id string, m Conte
 		NOT EXISTS (SELECT 1 FROM jobs WHERE session_id=?1 AND state IN ('queued','running'))
 		AND (SELECT role FROM session_messages WHERE session_id=?1 AND seq=?2) IS 'assistant'
 		AND (SELECT role FROM session_messages WHERE session_id=?1 AND seq=?3+1) IS NOT 'tool'
-		AND (SELECT count(*) FROM session_messages WHERE session_id=?1 AND seq BETWEEN ?2 AND ?3 AND role IN ('assistant','tool'))=?3-?2+1`,
-		id, m.From, m.Through).Scan(&ok)
+		AND (SELECT count(*) FROM session_messages WHERE session_id=?1 AND seq BETWEEN ?2 AND ?3 AND role IN ('assistant','tool'))=?3-?2+1
+		AND NOT (`+contextResidueFenced+`) FROM (SELECT ?4 AS witness_json) m`,
+		id, m.From, m.Through, string(m.WitnessJSON)).Scan(&ok)
 	return ok, err
 }
 
@@ -356,6 +387,9 @@ func appendContextMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, cha
 			}
 			state.Open, close = state.Open[:n-1], m
 		case "fold", "candidate":
+			if m.Anchor == "" || !utf8.ValidString(m.Anchor) || !json.Valid(m.WitnessJSON) {
+				return invalid("uncertified context anchor")
+			}
 			if activation {
 				var candidate ContextMark
 				for _, c := range state.Pending {
@@ -365,7 +399,7 @@ func appendContextMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, cha
 					}
 				}
 				if candidate.Revision == 0 {
-					return ErrFenced
+					return ErrFoldFenced
 				}
 				if m.Kind != "fold" || m.Outcome != candidate.Outcome || m.Anchor != candidate.Anchor || !bytes.Equal(m.WitnessJSON, candidate.WitnessJSON) {
 					return ErrInvalidTransition
@@ -394,9 +428,6 @@ func appendContextMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, cha
 						return ErrInvalidTransition
 					}
 				}
-			}
-			if m.Anchor == "" || !utf8.ValidString(m.Anchor) || !json.Valid(m.WitnessJSON) {
-				return invalid("uncertified context anchor")
 			}
 			for _, f := range state.Folds {
 				if f.From <= m.Through && m.From <= f.Through {

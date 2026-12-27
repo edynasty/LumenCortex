@@ -115,17 +115,30 @@ func (l *Loop) prepareProbe(ctx context.Context, id string, opts Options, r *run
 
 // No WorkUnit or gate obligation is created. Only a successful terminal answer
 // settles still-open probes; a rejection or interruption leaves them resumable.
-func (l *Loop) planAbandonment(ctx context.Context, id string, opts Options, r *run, seq, readThrough int64) (*session.ContextChange, error) {
+func (l *Loop) planAbandonment(ctx context.Context, id string, opts Options, r *run, seq, readThrough int64) *session.ContextChange {
 	if len(r.marks.Open) == 0 {
-		return nil, nil
+		return nil
 	}
+	// The answer has passed every gate. Optional certification gets one
+	// detached budget for the entire stack, separate from the terminal write.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
 	change := &session.ContextChange{Expected: r.marks.Revision, Cause: fmt.Sprintf("finish:%d", seq)}
 	for _, open := range slices.Backward(r.marks.Open) {
-		if err := l.closeProbe(ctx, id, opts, r, change, open, seq, readThrough, "abandoned", ""); err != nil {
-			return nil, err
+		if err := l.closeProbe(ctx, id, opts, r, change, open, seq, readThrough, "abandoned", ""); err != nil || ctx.Err() != nil {
+			// Discard partial certificates and settle even unvisited probes.
+			change.Marks = change.Marks[:0]
+			for _, m := range slices.Backward(r.marks.Open) {
+				change.Marks = append(change.Marks, probeClose(m.OpenSeq, seq, "abandoned", ""))
+			}
+			break
 		}
 	}
-	return change, nil
+	return change
+}
+
+func probeClose(openSeq, seq int64, outcome, finding string) session.ContextMark {
+	return session.ContextMark{Kind: "close", OpenSeq: openSeq, From: openSeq, Through: seq - 1, Outcome: outcome, Finding: finding}
 }
 
 func intersectsWithheld(withheld []int64, from, through int64) bool {
@@ -136,7 +149,7 @@ func intersectsWithheld(withheld []int64, from, through int64) bool {
 // The close always precedes certification. In particular, not even the first
 // sibling of this call is part of the interval, regardless of dispatch order.
 func (l *Loop) closeProbe(ctx context.Context, id string, opts Options, r *run, change *session.ContextChange, open session.ContextMark, seq, readThrough int64, outcome, finding string) error {
-	closed := session.ContextMark{Kind: "close", OpenSeq: open.OpenSeq, From: open.OpenSeq, Through: seq - 1, Outcome: outcome, Finding: finding}
+	closed := probeClose(open.OpenSeq, seq, outcome, finding)
 	change.Marks = append(change.Marks, closed)
 	from, through := max(closed.From, r.ts.WindowStartSeq), min(closed.Through, readThrough)
 	repair, err := r.deriveRepairContext(ctx, l.Store, id)

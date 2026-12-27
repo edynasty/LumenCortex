@@ -490,8 +490,12 @@ func TestContextMarksSourceOnlyFenceRejectsCachedView(t *testing.T) {
 					}
 					cert.Kind = "fold"
 					ch := ContextChange{Cause: "pressure", Expected: before.Revision, Marks: []ContextMark{cert}}
-					if err := s.AppendContextMarks(ctx, owner, ch); !errors.Is(err, ErrFenced) {
-						t.Fatalf("reactivated withdrawn certificate: %v", err)
+					if err := s.AppendContextMarks(ctx, owner, ch); !errors.Is(err, ErrFoldFenced) || !errors.Is(err, ErrFenced) {
+						t.Fatalf("expected a source-only rejection without activation: %v", err)
+					}
+					addFence(t, s, "session", "reader")
+					if err := s.AppendContextMarks(ctx, owner, ch); !errors.Is(err, ErrFenced) || errors.Is(err, ErrFoldFenced) {
+						t.Fatalf("consumer fence must override source-only rejection: %v", err)
 					}
 				} else {
 					if len(before.Folds) != 1 || len(after.Folds) != 1 || after.Folds[0].Kind != "withdrawn" {

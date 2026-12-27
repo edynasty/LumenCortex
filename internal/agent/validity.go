@@ -272,6 +272,11 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 		if latest < 0 || v.items[latest].msg.Content == retiredView {
 			return nil
 		}
+		// A source-free retirement may have no cursor. Inherit only its
+		// own owner's read; a nonzero observation still constrains admission.
+		if o.Fence == 0 {
+			o.Fence = v.items[latest].fence
+		}
 		msg.Content, cost, o.Refs = retiredView, retirementTokens, nil
 	}
 	v.append(viewKindValidity, viewAnchor(w), msg, cost, o.Refs, o.Fence)

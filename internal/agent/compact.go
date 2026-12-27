@@ -76,13 +76,15 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 	price := func(s taskstate.State) int { return prefix.Tokens + window.Estimate(stateMessage(s)) }
 	fixed := price(*state)
 	usable := cal.Limit(budget.Context - budget.Output - budget.Margin)
+	base := BaseGateSlack(Model{}, opts.Presentation, prefix.Mode)
+	required := suffixTokens(groups, repair.MinRequiredSeq)
+	usable -= EffectiveGateSlack(usable, fixed, base, required, repair)
 	aperture := workingAperture(state.WorkingTokens, budget.Context, prefix.ProviderPkg, prefix.ToolPresence, cal)
 	if aperture > 0 || method == "estimate" {
-		base := BaseGateSlack(Model{}, opts.Presentation, prefix.Mode)
-		required := suffixTokens(groups, repair.MinRequiredSeq)
-		slack := EffectiveGateSlack(usable, fixed, base, required, repair)
 		need := minPositiveSeq(repair.MinRequiredSeq, unreadSeq(rows))
-		usable = usableInput(usable-slack, fixed, aperture, suffixTokens(groups, need))
+		if aperture > 0 {
+			usable = usableInput(usable, fixed, aperture, suffixTokens(groups, need))
+		}
 		if method == "estimate" {
 			// A prior sample's hold can belong to a different aperture. A new
 			// run starts from the durable floor, just like this cold projection.

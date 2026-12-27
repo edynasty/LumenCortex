@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // Stored bytes are immutable. Source withdrawal is the sole exception and
@@ -18,13 +21,35 @@ func activeFolds(state session.ContextState, floor int64, withheld []int64) []wi
 		if m.Through < floor {
 			continue
 		}
-		f := window.Fold{From: m.From, Through: m.Through, Revision: m.Revision, Anchor: m.Anchor}
-		if m.Kind == "withdrawn" || intersectsWithheld(withheld, m.From, m.Through) {
-			f.Revision, f.Anchor = 0, window.WithheldContent
-		}
-		out = append(out, f)
+		out = append(out, projectedFold(m, withheld))
 	}
 	return out
+}
+
+func projectedFold(m session.ContextMark, withheld []int64) window.Fold {
+	f := window.Fold{From: m.From, Through: m.Through, Revision: m.Revision, Anchor: m.Anchor}
+	if m.Kind == "withdrawn" || intersectsWithheld(withheld, m.From, m.Through) {
+		f.Revision, f.Anchor = 0, window.WithheldContent
+	}
+	return f
+}
+
+// discardRows releases both producer and Echo. If the live turn's opening
+// boundary was trimmed, reloading earlier assistant bodies would either
+// manufacture an OriginTurn or replay an incomplete chain of reasoning.
+func (r *run) trimmedLiveTurn() bool {
+	if len(r.turn) == 0 {
+		return false
+	}
+	for _, row := range r.transcript {
+		if protocol.EndsEcho(row.Msg) {
+			return false
+		}
+		if _, live := r.turn[row.Seq]; live {
+			return true
+		}
+	}
+	return false
 }
 
 // Apply only after commit. The body-free repair machine stays on the raw
@@ -38,9 +63,21 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 	prior := r.marks.Revision
 	r.marks = state
 	var added []window.Fold
-	for _, f := range activeFolds(state, r.ts.WindowStartSeq, opts.Withheld) {
-		if f.Revision > prior {
+	for _, m := range state.Folds {
+		if m.Through < r.ts.WindowStartSeq {
+			continue
+		}
+		f := projectedFold(m, opts.Withheld)
+		if m.Revision > prior {
 			added = append(added, f)
+		} else if f.Revision == 0 {
+			// Fences invalidate an existing revision without appending a mark.
+			// Never expand a withdrawn interval back into its source rows.
+			i, found := slices.BinarySearchFunc(r.transcript, f.From, func(e window.Entry, seq int64) int { return cmp.Compare(e.Seq, seq) })
+			if found && r.transcript[i].FoldRevision != 0 {
+				r.transcript[i] = f.Entry()
+				r.view = runView{changed: true}
+			}
 		}
 	}
 	if len(added) == 0 {
@@ -52,6 +89,20 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 		cold := &run{ts: r.ts, epoch: r.epoch}
 		if err := cold.load(ctx, l.Store, id, opts.Withheld, l.maxContext()); err != nil {
 			return err
+		}
+		if r.trimmedLiveTurn() {
+			// Drop entire projected groups, including a fold straddling the
+			// old start. Never change the durable floor or raw repair state.
+			start, n := r.transcript[0].Seq, 0
+			for n < len(cold.transcript) && cold.transcript[n].Seq < start {
+				if cold.transcript[n].Msg.Role != "tool" {
+					cold.trimmed++
+				}
+				n++
+			}
+			if n != 0 {
+				cold.discardRows(n)
+			}
 		}
 		j := 0
 		for i, e := range cold.transcript {
@@ -130,11 +181,30 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 			return nil
 		}
 	}
-	if err := l.Store.(contextMarkStore).AppendContextMarks(ctx, opts.RecoveryOwner, change); err != nil {
-		return err
-	}
-	if err := l.refreshMarks(ctx, id, opts, r); err != nil {
-		return err
+	for {
+		err := l.Store.(contextMarkStore).AppendContextMarks(ctx, opts.RecoveryOwner, change)
+		if err != nil && !errors.Is(err, session.ErrFoldFenced) {
+			return err // in particular, a revoked consumer is terminal
+		}
+		if refreshErr := l.refreshMarks(ctx, id, opts, r); refreshErr != nil {
+			return refreshErr
+		}
+		if err == nil {
+			break
+		}
+		// The failed batch rolled back. Retry only a strictly smaller set
+		// at the same revision; never substitute a different certificate.
+		n := len(change.Marks)
+		change.Marks = slices.DeleteFunc(change.Marks, func(m session.ContextMark) bool {
+			_, ok := slices.BinarySearchFunc(r.marks.Pending, m.From, func(p session.ContextMark, from int64) int { return cmp.Compare(p.From, from) })
+			return !ok
+		})
+		if len(change.Marks) == n || r.marks.Revision != change.Expected {
+			return err
+		}
+		if len(change.Marks) == 0 {
+			return nil
+		}
 	}
 	if e := r.epoch; e != nil && e.refresh {
 		current := taskstate.RenderBlock(goal, r.ts, r.wf)

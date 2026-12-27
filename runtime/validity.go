@@ -72,6 +72,10 @@ func (r *validityReader) index(ctx context.Context) (ValidityIndex, error) {
 	if err != nil {
 		return ValidityIndex{}, err
 	}
+	// Even an empty observation can retire a held validity snapshot.
+	if r.request != nil {
+		r.request.fence = cut.fence
+	}
 	if cut.empty {
 		return ValidityIndex{Cut: cut.Cut}, nil
 	}
@@ -99,9 +103,6 @@ func (r *validityReader) index(ctx context.Context) (ValidityIndex, error) {
 		return ValidityIndex{}, err
 	} else if fence != cut.fence {
 		return ValidityIndex{}, ErrContextObservationDrift
-	}
-	if r.request != nil {
-		r.request.fence = cut.fence
 	}
 	return validity.Project(r.out), ctx.Err()
 }

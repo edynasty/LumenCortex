@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -158,7 +159,7 @@ func GuardTokens(contextTokens int, providerPkg string, toolCount int) int {
 // workingAperture reserves the route guard inside W, independently of the
 // physical output and repair reservations. Zero means no soft limit.
 func workingAperture(working, physical int, pkg string, tools int, cal window.Calibration) int {
-	if working <= 0 || working >= physical {
+	if working < taskstate.MinWorkingTokens || working >= physical {
 		return 0
 	}
 	return cal.Limit(working - GuardTokens(working, pkg, tools))

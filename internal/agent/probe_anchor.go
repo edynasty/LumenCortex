@@ -75,8 +75,8 @@ func probeLabel(s string) string {
 }
 
 // Match by the same persisted call/parent identities as the repair state machine.
-// A missing admission is not evidence of a no-op. Local tierNone calls need no
-// admission; nested executions still require their own unambiguous binding.
+// tierNone waives admission, not effects: even a local call may run a check
+// or join a background job. Nested executions need their own binding.
 func (c *probeCertificate) bindExecutions(groups [][]window.Entry, executions []session.AnsweredExecutionSummary) bool {
 	next := c.From
 	for _, g := range groups {
@@ -96,8 +96,18 @@ func (c *probeCertificate) bindExecutions(groups [][]window.Entry, executions []
 			return false
 		}
 		for _, call := range meta.ToolCalls {
-			if call.DuplicateExec || call.ExecutionID == "" && executionTierOf(call.Name, nil) != tierNone {
+			if call.DuplicateExec {
 				return false
+			}
+			if call.ExecutionID != "" {
+				continue
+			}
+			if executionTierOf(call.Name, nil) != tierNone {
+				return false
+			}
+			if !immutableNonMutatingAdmittedTools[call.Name] {
+				c.Unknown++
+				c.ResidueAtClose.Partial = true
 			}
 		}
 		for _, ex := range executions[:n] {

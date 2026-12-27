@@ -151,7 +151,7 @@ func checkReviewedEffects(ctx context.Context, q rowQuerier, id, parent string) 
 		err := q.QueryRowContext(ctx, `SELECT d.id,d.execution_id,d.args_digest,s.current_run_id,s.run_epoch,
    COALESCE((SELECT i.command_id FROM hub_commands i WHERE i.session_id=s.id AND i.run_id=s.current_run_id AND i.verb='effect.inspect' AND json_extract(i.result,'$.executionId')=d.execution_id ORDER BY i.rowid DESC LIMIT 1),''),
    COALESCE((SELECT r.command_id FROM hub_commands r WHERE r.session_id=s.id AND r.run_id=s.current_run_id AND r.verb='effect.review' AND json_extract(r.result,'$.executionId')=d.execution_id ORDER BY r.rowid DESC LIMIT 1),'')
-   FROM derived_origins d JOIN sessions s ON s.id=d.session_id WHERE d.session_id=? AND d.kind='execution' AND d.outcome='outcome_unknown' AND d.id>? ORDER BY d.id LIMIT 1`, id, after).Scan(&origin, &execution, &args, &run, &epoch, &inspection, &review)
+   FROM derived_origins d JOIN sessions s ON s.id=d.session_id WHERE d.session_id=? AND `+unknownRecoveryEffectSQL+` AND d.id>? ORDER BY d.id LIMIT 1`, id, after).Scan(&origin, &execution, &args, &run, &epoch, &inspection, &review)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

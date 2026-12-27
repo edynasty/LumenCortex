@@ -6,6 +6,11 @@ import (
 	"fmt"
 )
 
+// A probe's marks, result and settlement commit together. An interrupted probe
+// stays outcome_unknown in the ledger but has no effect to inspect or review.
+const recoveryEffectSourceSQL = `d.kind = 'execution' AND d.tool_name IS NOT 'probe'`
+const unknownRecoveryEffectSQL = recoveryEffectSourceSQL + ` AND d.outcome = 'outcome_unknown'`
+
 // ChildEffectQuery pins a page of one native child's unknown tool effects to the child's current Run.
 type ChildEffectQuery struct {
 	RunID    string `json:"runId"`
@@ -79,7 +84,7 @@ func (s *Store) ListNativeChildUnknownEffects(ctx context.Context, parentID, id 
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, execution_id, COALESCE(run_id, ''), tool_name, args_digest,
 		(pre_ref IS NOT NULL AND pre_ref <> '' AND pre_unavailable = 0)
-		FROM derived_origins WHERE session_id = ? AND kind = 'execution' AND outcome = 'outcome_unknown' AND id > ?
+		FROM derived_origins d WHERE session_id = ? AND `+unknownRecoveryEffectSQL+` AND id > ?
 		ORDER BY id LIMIT ?`, id, query.After, limit+1)
 	if err != nil {
 		return ChildEffectPage{}, err

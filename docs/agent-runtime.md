@@ -65,6 +65,10 @@ A change to `WorkingTokens` invalidates soft `windowStarts`. The run retains tra
 
 #### 1. Soft aperture and elastic repair
 
+For the stored BPE count $w$, `taskstate.Decode` and `workingAperture` use $W=w$ if $w\ge8{,}000$ (`taskstate.MinWorkingTokens`), otherwise $W=0$ (auto). ACP rejects undersized numeric targets and sends each `/space` reply with a distinct control `messageId`. `Engine.contextPlan` uses the latest pending target or reset for estimates **and** explicit `/compact`. An actual compaction saves the effective target under the run lock without consuming inbox edits or notifications. A no-op leaves the change queued without a new version or compaction event.
+
+`PlanMaintenance` has no capacity retry: use $H_{\rm plan}=P-S_{\rm eff}(P,F,\dots)$ for $H$ below, in local units. `EffectiveGateSlack` applies to every method, including auto with no soft target. Bare `/compact` targets $\max(0,\lfloor3U/10\rfloor-F)$ local history units before group and floor constraints; an estimate can choose a different cut.
+
 `internal/agent/policy.go` → `GuardTokens`, `OutputBudget`, `BaseGateSlack`, `EffectiveGateSlack`, `workingAperture`, `usableInput`; `internal/agent/send.go` → `projectRows`. Compute both `ModeFull` and `ModeCompact` independently before `WindowPrefixDecision`. `Engine.EstimateContextWindow` reuses the last answered prefix cost via `maintenanceInputs` in `runtime/compact.go` without starting tools. An empty catalog `[]` counts in $F$ but incurs no tool surcharge. Explicit target tool descriptions take precedence over sampled mode; explicit feedback controls gate slack. A preview is not a receipt.
 
 $$
@@ -160,7 +164,13 @@ Both terms use local `window.Estimate` units: sum the public physical messages (
 
 The close transaction checks queued and running jobs across the entire session, including a prior run suspended at a workflow gate. Automatic abandonment commits with `completed`, never ahead of it. Resume validates every original sequence and assistant/result pair inside each interval before admitting its anchor. Reclaiming trimmed rows within the same run retains the current epoch's latest State update; a new run retires it against its new baseline.
 
+An interrupted `probe` may have `outcome_unknown`, but cannot have committed a mark without its result. It needs no workspace disposition, does not invalidate checks and is not an Experience action. `probeCertificate.bindExecutions` requires admission records where mandated. Among tools allowed to omit them, only explicitly non-mutating calls count as zero effect. Each missing `job_wait`, `work_unit_update`, `eval`, `apply_experience` or unclassified call adds one unknown and sets `partial=true`.
+
+Fences cover both ends of provenance edges, requests and messages from open through the closing answer, and residue `blob` **and** `headBlob`, including deleted files. `Loop.activateConfirmed` skips revoked candidates. On a stale fold at admission, `Loop.send` reloads marks and rebuilds once with a body-free marker; a consumer fence still stops the run. An accepted answer survives abandonment timeout or loss of certification. A fold may reclaim pre-turn history only if the live turn's echo boundary is still available; it cannot restore a trimmed assistant's replay payload from disk.
+
 ### MoveLight: pointers to evicted evidence
+
+For old sessions with `context_base_version > 0` but no reset mark, the later of a retained reset floor and the oldest window start in the last contiguous Task State history bounds recall. This can exclude compacted evidence across a history gap. Empty validity observations keep their snapshot cursor; a cursorless retirement inherits the last validity cursor, not a trailing Light cursor.
 
 `features.moveLight` is **off by default**, pending controlled benchmarks. When enabled, `Loop.observeLight` runs only at final dispatch after `Loop.observeView`, never for `EstimateContextWindow`. A window with no cut, eligible fold or actually shortened receipt has zero Light messages, tokens, reader calls, SQLite queries and git work. Cuts, new folds, changed shake coverage and meaningful tool or task focus changes trigger a read; repeated idle steps do not. Shaking does not hide a short receipt that stayed intact. A reset excludes the prior generation.
 

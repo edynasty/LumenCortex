@@ -280,10 +280,12 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		if a.Purpose == PurposeTitle && epoch != 0 {
 			fenced = true
 		}
+		refusal := ErrFenced
 		if !fenced && len(a.FoldRevisions) != 0 {
 			if fenced, err = contextFoldsFenced(ctx, conn, a); err != nil {
 				return err
 			}
+			refusal = ErrFoldFenced
 		}
 		env.FenceEpoch = epoch
 		var reason, prefix any
@@ -317,7 +319,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			return err
 		}
 		if fenced {
-			return commitThen{ErrFenced}
+			return commitThen{refusal}
 		}
 		return admitNoticeBasis(ctx, conn, a, env.Refs)
 	})

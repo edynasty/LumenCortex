@@ -179,7 +179,16 @@ func TestLightExecutionIsolationAndAdmission(t *testing.T) {
 }
 
 func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
-	for _, mode := range []string{"reset", "dependency", "failed", "request", "execution", "failed sibling", "residue"} {
+	testLightFoldWithdrawal(t, "reset", "dependency", "failed", "request", "execution", "failed sibling")
+}
+
+func TestH04LightFoldResidueFences(t *testing.T) {
+	testLightFoldWithdrawal(t, "blob", "headBlob", "deleted headBlob", "absent headBlob")
+}
+
+func testLightFoldWithdrawal(t *testing.T, modes ...string) {
+	t.Helper()
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			ctx, s := t.Context(), provStore(t)
 			owner := contextRun(t, s, "s")
@@ -199,9 +208,18 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 			}
 			close := prepareMark(t, s, owner, "close", "refuted")
 			m := certificate(close, "PRIVATE-ANCHOR")
+			// Neither version is the execution edge (a...). A deletion can
+			// have an empty postimage or the repository's absent sentinel.
+			blob, head := strings.Repeat("b", 40), strings.Repeat("c", 40)
+			switch mode {
+			case "deleted headBlob":
+				blob = ""
+			case "absent headBlob":
+				blob = "-"
+			}
 			m.WitnessJSON = json.RawMessage(fmt.Sprintf(`{"from":%d,"through":%d,"outcome":"refuted","goal":"PRIVATE-GOAL",
 				"witnesses":[{"answeredSeq":%d,"executionId":"x-edit"}],
-				"residueAtClose":{"files":[{"path":"pkg/foo.go","blob":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}}`, m.From, m.Through, seq-1))
+				"residueAtClose":{"files":[{"path":"pkg/foo.go","blob":%q,"headBlob":%q}]}}`, m.From, m.Through, seq-1, blob, head))
 			close.Context.Marks = append(close.Context.Marks, m)
 			rev := markCommit(t, s, close).Folds[0].Revision
 			reader := knowledge.Reader{}
@@ -216,7 +234,7 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				return
 			}
 			if len(facts) != 2 || facts[1].Kind != "fold" || facts[1].From != m.From || facts[1].Through != m.Through ||
-				len(facts[1].Files) != 1 || facts[1].Files[0].Blob != strings.Repeat("b", 40) || !slices.Contains(facts[1].Links, "execution:x-edit") {
+				len(facts[1].Files) != 1 || facts[1].Files[0] != (LightFile{"pkg/foo.go", blob}) || !slices.Contains(facts[1].Links, "execution:x-edit") {
 				t.Fatalf("missing frozen evidence: %+v", facts)
 			}
 			if hidden, _ := lightRead(t, s, seq+1, nil, []int64{m.From}, reader); len(hidden) != 0 {
@@ -244,8 +262,10 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				addFence(t, s, "source", "request:edit")
 			case "execution":
 				addFence(t, s, "source", "execution:x-edit")
-			case "residue":
-				addFence(t, s, "source", "file:pkg/foo.go@"+strings.Repeat("b", 40))
+			case "blob":
+				addFence(t, s, "source", "file:pkg/foo.go@"+blob)
+			case "headBlob", "deleted headBlob", "absent headBlob":
+				addFence(t, s, "source", "file:pkg/foo.go@"+head)
 			case "failed sibling":
 				if err := s.AppendStep(ctx, "s", seq-1, json.RawMessage(`{"projection":{"requestId":"edit"},"toolCalls":[{"ok":true},{"ok":false}]}`)); err != nil {
 					t.Fatal(err)
@@ -271,6 +291,79 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				a.Refs = []string{f.Ref}
 				rejectLight(t, s, a)
 			}
+		})
+	}
+}
+
+func TestH12LightLegacyResetFloor(t *testing.T) {
+	for _, mode := range []string{"pruned", "pinned before gap", "retained reset", "compact only", "marked reset"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, s := t.Context(), provStore(t)
+			owner := contextRun(t, s, "s")
+			before := lightCommit(t, s, owner, "before", OutcomeComplete, "before.go")
+			old, cursor := lightRead(t, s, before+1, nil, nil, knowledge.Reader{})
+			if len(old) != 1 || old[0].Through != before {
+				t.Fatalf("missing original evidence: %+v", old)
+			}
+
+			var version int64
+			put := func(reason string, floor int64) {
+				t.Helper()
+				var err error
+				version, err = s.PutTaskState(ctx, "s", TaskStateWrite{Base: version, Reason: reason,
+					JSON: json.RawMessage(fmt.Sprintf(`{"windowStartSeq":%d}`, floor))})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			pin := func() {
+				t.Helper()
+				if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET context_base_version=? WHERE id='s'`, version); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("user", 0)
+			if mode == "pinned before gap" {
+				pin() // v1 survives while the reset at v2 is pruned.
+			}
+			switch mode {
+			case "compact only":
+				put(taskstate.ReasonContextCompact, before+1)
+			case "marked reset":
+				put(taskstate.ReasonContextReset, before+1)
+			default:
+				// Format <=34 recorded the transition only in task_states.
+				version++
+				if _, err := s.db.ExecContext(ctx, `INSERT INTO task_states(session_id,version,created_at,reason,json)
+					VALUES ('s',?,'t','context_reset',json_object('windowStartSeq',?))`, version, before+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after := lightCommit(t, s, owner, "after", OutcomeComplete, "after.go")
+			if mode != "retained reset" && mode != "compact only" {
+				for range taskStateHistory + 1 {
+					put("user", before+1)
+				}
+			}
+			if mode != "pinned before gap" {
+				if mode != "marked reset" {
+					put(taskstate.ReasonContextCompact, after+1) // not another reset
+				}
+				pin()
+			}
+			facts, next := lightRead(t, s, after+1, nil, nil, knowledge.Reader{})
+			if mode == "compact only" {
+				if len(facts) != 2 || !slices.ContainsFunc(facts, func(f LightFact) bool { return f.Ref == old[0].Ref }) {
+					t.Fatalf("complete compact history was treated as a reset: %+v", facts)
+				}
+				return
+			}
+			if len(facts) != 1 || facts[0].Through != after || next != cursor {
+				t.Fatalf("want only post-reset evidence, got %+v at cursor %d", facts, next)
+			}
+			a := lightRequest(t, s, old, next)
+			a.FirstSeq = i64(before + 1)
+			rejectLight(t, s, a)
 		})
 	}
 }

@@ -655,10 +655,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				continue
 			}
-			abandon, err := l.planAbandonment(ctx, sessionID, opts, r, seq, answered.Window.LastSeq)
-			if err != nil {
-				return l.exit(ctx, state, usage, *storeExit(err))
-			}
+			abandon := l.planAbandonment(ctx, sessionID, opts, r, seq, answered.Window.LastSeq)
 			final := assistant.Content
 			cause := ExitCause{Status: StatusCompleted}
 			if err := l.finish(ctx, state, usage, cause, &final, abandon); err != nil {
@@ -1354,7 +1351,14 @@ func (l *Loop) finish(ctx context.Context, state SessionState, usage protocol.Us
 	} else {
 		patch.Error = cause.errorData(time.Now())
 	}
-	return l.Store.Update(ctx, state.ID, patch)
+	err := l.Store.Update(ctx, state.ID, patch)
+	// A store that rejects even structural closes at a fence can still
+	// persist the accepted answer. Never retry a mixed or unrelated error.
+	if patch.Abandon != nil && err == session.ErrFenced && ctx.Err() == nil {
+		patch.Abandon = nil
+		return l.Store.Update(ctx, state.ID, patch)
+	}
+	return err
 }
 
 // finishFailure reports a run whose terminal write failed. The row still says

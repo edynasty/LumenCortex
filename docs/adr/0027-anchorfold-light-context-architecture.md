@@ -44,6 +44,10 @@ A change to `WorkingTokens` invalidates soft `windowStarts`. The run retains tra
 
 #### 1. Soft aperture and elastic repair
 
+`taskstate.Decode` and `workingAperture` treat an undersized stored target as auto. For a stored BPE count $w$, $W=w$ if $w\ge8{,}000$ (`taskstate.MinWorkingTokens`), otherwise $W=0$. The command rejects undersized numeric input. `Engine.contextPlan` applies the latest pending `/space` (including reset) to both estimates and explicit `/compact`. An actual compaction saves the effective target under the run lock without advancing the inbox cursor. A no-op leaves the edit queued and creates no version. ACP gives each control reply its own `messageId`, separate from the live answer.
+
+`PlanMaintenance` deducts `EffectiveGateSlack` even on auto. With no capacity retry, its local hard ceiling is $H_{\rm plan}=P-S_{\rm eff}(P,F,\dots)$; substitute this for $H$ in the same $U$ below. Bare `/compact` targets $\max(0,\lfloor3U/10\rfloor-F)$ local history units before group and floor constraints. Estimation may choose a different suffix.
+
 `internal/agent/policy.go` → `GuardTokens`, `OutputBudget`, `BaseGateSlack`, `EffectiveGateSlack`, `workingAperture`, `usableInput`; `internal/agent/send.go` → `projectRows`. Compute both `ModeFull` and `ModeCompact` independently before `WindowPrefixDecision`. `Engine.EstimateContextWindow` reuses the last answered prefix cost via `maintenanceInputs` in `runtime/compact.go` without starting tools. An empty catalog `[]` counts in $F$ but incurs no tool surcharge. Explicit target tool descriptions take precedence over sampled mode; explicit feedback controls gate slack. A preview is not a receipt.
 
 $$
@@ -132,6 +136,10 @@ The last term limits tool previews even when repair borrows toward $H$. Its 18,4
 
 `ToolContext` keeps `probe` off catalogs with an unknown or <32,000-token tool route. `Loop.prepareProbe` enforces LIFO depth four and masked, single-line labels (≤256 UTF-8 bytes each). `Loop.freezeProbe` freezes `ResidueAtClose` against pinned HEAD using execution-edge paths, not model-proposed targets. Shell effects remain explicitly unknown. Encoding v1 stores the exact UTF-8 anchor, its SHA-256 digest and valid `witness_json` (≤4,096 bytes). `window.ApplyFolds` projects a single user-role `OriginContextView` per segment. `Result.PhysicalRange` and `IndexAfter` use physical coordinates, including inside a fold. Prefix identity covers visible certificates even at unchanged `FirstSeq`; handoffs stream the original public rows, not the anchors.
 
+`probe` is not a workspace effect, a replay action or a reason to repeat a passed check. Its uncommitted execution still reconciles to `outcome_unknown`; atomic settlement rules out an orphan mark, so no Host disposition is needed. For other calls, `probeCertificate.bindExecutions` treats missing records as zero effect only for explicitly non-mutating `tierNone` tools. Each unrecorded `job_wait`, `work_unit_update`, `eval`, `apply_experience` or unclassified `tierNone` call adds one unknown and sets `partial=true`. A missing **required** execution still disqualifies the certificate.
+
+At freeze, reload, Light recall and admission, check source and target refs, the probe's request and message interval (including the closing answer), and both `blob` and `headBlob` in residue, even for deletions. Include frozen input sessions. Discard unsafe pending candidates. On a raced certificate fence, `Loop.send` may rebuild **once** with a body-free replacement before transmission. A consumer fence remains terminal. Failed or timed-out abandonment evidence cannot veto an accepted answer: close without certification. When the current turn boundary has already been trimmed, `Loop.refreshMarks` cannot restore older rows without their run-only echo; with the boundary still present it can reclaim pre-turn history.
+
 ### 5. Net fold savings (Implemented / Validated)
 
 $$
@@ -153,6 +161,8 @@ A later gate rejection may place an **already closed and folded**, authorized in
 The read is partial by design: at most 64 recent fold intervals (withdrawals count as barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. An exchange is eligible only when cut, folded or all of its tool receipts were actually shortened. Reject a fold with incomplete or unsafe support. Check support follows the exact step, unit result and qualified evaluation, not equality of evaluation and transcript sequence numbers. A cognitive source pins a run: require that run's entire support, an active visible local leaf and a typed target backed by a file edge. Do not follow aliases or promote, import or infer dependencies. `v:lf:<kind>:<through>:<digest>` binds the session, reset generation and evidence; it does not encode body text.
 
 `Store.LightFocus` restores visible targets only from successful dispatch metadata. A note needs a rendered item ref or a visible own-write receipt. A possible workspace mutation (including a pathless shell) re-arms a carried cue. Each tool receipt needs a matching successful step outcome; refused or missing siblings disqualify the exchange. For checks the unit update must introduce the decision, not copy a prior pass. `admitLight` reapplies `LightWindow` eligibility to the final cut, selected fold revisions, shortened and withheld rows. Fences cover both execution blobs and the exact `residueAtClose` versions.
+
+For legacy sessions without a reset mark but with `context_base_version > 0`, use the newer of the retained reset floor and the window start at the beginning of the last contiguous Task State history. A pinned row before a gap does not prove continuity. This may exclude older compacted evidence rather than recall pre-reset content. Empty validity reads retain the snapshot fence; a retirement without a cursor inherits the latest **validity** cursor, never Light's.
 
 ### View quotas (Implemented / Validated, Slice 3)
 

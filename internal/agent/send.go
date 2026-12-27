@@ -1179,6 +1179,7 @@ func (l *Loop) send(
 	// A committed OriginTurn makes TurnBoundary false on every retry. Its pre-turn group is
 	// still required until this step gets an answer or an external input starts another turn.
 	committedProgress := int64(-1)
+	foldReprojected := false
 	const maxSameStepNoticeAdvances = 16 // Eight active jobs and eight concurrent children.
 candidateLoop:
 	for i := 0; ; {
@@ -1579,6 +1580,21 @@ candidateLoop:
 				break
 			}
 
+			if !foldReprojected && len(built.FoldRevisions) != 0 && errors.Is(cause.Err, session.ErrFoldFenced) {
+				// The store recorded a failed, unsent envelope, not a consumer
+				// revocation. Reprice the tombstone and any affected bound Echo
+				// exactly once, without replaying hooks, steers or OriginTurn.
+				foldReprojected, observed = true, false
+				if err := l.refreshMarks(ctx, sessionID, opts, r); err != nil {
+					return attempt{}, storeExit(err)
+				}
+				*decisions = (*decisions)[:decisionBase]
+				proj, prefixDec, err = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+				if err != nil {
+					return attempt{}, storeExit(err)
+				}
+				continue
+			}
 			if len(proj.view.items) != 0 && errors.Is(cause.Err, session.ErrValidityChanged) {
 				*decisions = (*decisions)[:decisionBase]
 				// Ref/edge pressure and a raced Light fence retry the exact

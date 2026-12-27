@@ -199,7 +199,7 @@ func loadSource(ctx context.Context, q rowQuerier, childID, executionID string) 
 	err := q.QueryRowContext(ctx, `SELECT d.id, d.run_id, source_ref, derived_from, tool_name, args_digest, pre_ref, pre_unavailable,
 		inspection_pre_json, outcome, spawn_claim_json, COALESCE(json_extract(s.metadata_json,'$.runtime'),'') || ':' || COALESCE(s.contract_digest,''),
 		(SELECT count(*) FROM (SELECT 1 FROM derived_origins WHERE session_id=? AND kind='execution' AND execution_id=? LIMIT 2))
-		FROM derived_origins d JOIN sessions s ON s.id=d.session_id WHERE d.session_id = ? AND d.kind = 'execution' AND d.execution_id = ?`, childID, executionID, childID, executionID).
+		FROM derived_origins d JOIN sessions s ON s.id=d.session_id WHERE d.session_id = ? AND `+recoveryEffectSourceSQL+` AND d.execution_id = ?`, childID, executionID, childID, executionID).
 		Scan(&originID, &runID, &requestID, &callRef, &src.Tool, &src.ArgsDigest, &preRef, &preUnavailable, &witness, &src.Outcome, &claim, &src.BindingDigest, &identities)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ledgerSource{}, ErrNotFound
@@ -881,7 +881,7 @@ func (s *Store) NativeChildEffectsWithCurrent(ctx context.Context, parentID, id 
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, execution_id, COALESCE(run_id, ''), tool_name, args_digest,
 		(pre_ref IS NOT NULL AND pre_ref <> '' AND pre_unavailable = 0)
-		FROM derived_origins WHERE session_id = ? AND kind = 'execution' AND outcome = 'outcome_unknown' AND id > ?
+		FROM derived_origins d WHERE session_id = ? AND `+unknownRecoveryEffectSQL+` AND id > ?
 		ORDER BY id LIMIT ?`, id, query.After, limit+1)
 	if err != nil {
 		return ChildEffectsWithCurrentPage{}, err

@@ -124,15 +124,21 @@ func (c *lightCut) add(f LightFact, identity any) {
 }
 
 func (c *lightCut) read(ctx context.Context, conn *sql.Conn) error {
-	// Unlike a compact/shake, a reset forbids recall. If its Task State
-	// version was pruned, the newer monotonic durable floor is conservative.
+	// Unlike a compact/shake, a reset forbids recall. A pruned marked reset
+	// uses the current durable floor. Before Format 35 a reset left no mark:
+	// treat the first state after the last history gap as a possible reset.
+	// The pinned run baseline can survive below that gap, even at version 1.
 	var blocked bool
 	err := conn.QueryRowContext(ctx, `WITH generation AS (SELECT coalesce(max(revision),0) AS rev
 		FROM session_context_marks WHERE session_id=?1 AND kind='reset')
 		SELECT coalesce((SELECT max(id) FROM source_fences),0),rev,
-		coalesce((SELECT json_extract(t.json,'$.windowStartSeq') FROM task_states t
-			WHERE t.session_id=?1 AND t.reason='context_reset' AND (rev=0 OR 'reset:'||t.version=
-			(SELECT cause FROM session_context_marks WHERE session_id=?1 AND revision=rev)) ORDER BY version DESC LIMIT 1),
+		coalesce((SELECT coalesce(json_extract(t.json,'$.windowStartSeq'),-1) FROM task_states t
+			WHERE t.session_id=?1 AND (
+				(t.reason='context_reset' AND (rev=0 OR 'reset:'||t.version=
+					(SELECT cause FROM session_context_marks WHERE session_id=?1 AND revision=rev)))
+				OR (rev=0 AND t.version>1 AND (SELECT context_base_version FROM sessions WHERE id=?1)>0
+					AND NOT EXISTS (SELECT 1 FROM task_states prev WHERE prev.session_id=?1 AND prev.version=t.version-1)))
+			ORDER BY version DESC LIMIT 1),
 			CASE WHEN rev=0 THEN 0 ELSE (SELECT json_extract(json,'$.windowStartSeq') FROM task_states
 				WHERE session_id=?1 ORDER BY version DESC LIMIT 1) END,-1),
 		EXISTS (SELECT 1 FROM source_fences WHERE (scope_kind IN ('session','privacy') AND scope_ref=?1)
@@ -179,9 +185,6 @@ func (c *lightCut) readFolds(ctx context.Context, conn *sql.Conn) error {
 	rows, err := conn.QueryContext(ctx, `SELECT m.revision,m.from_seq,m.through_seq,m.outcome,
 		CASE WHEN NOT (`+contextUnsafe+`) AND m.witness_json->>'$.from'=m.from_seq
 			AND m.witness_json->>'$.through'=m.through_seq AND m.witness_json->>'$.outcome'=m.outcome
-			AND NOT EXISTS (SELECT 1 FROM json_each(m.witness_json,'$.residueAtClose.files') b
-				JOIN source_fences f ON f.scope_kind='source'
-				AND f.scope_ref='file:'||(b.value->>'$.path')||'@'||(b.value->>'$.blob'))
 			AND NOT EXISTS (SELECT 1 FROM json_each(m.witness_json,'$.witnesses') w WHERE NOT EXISTS (
 				SELECT 1 FROM derived_origins x JOIN request_envelopes r ON r.request_id=x.source_ref
 				WHERE x.execution_id=w.value->>'$.executionId' AND x.session_id=?1 AND r.session_id=?1

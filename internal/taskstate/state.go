@@ -107,7 +107,10 @@ func Decode(version int64, raw []byte) (State, error) {
 	}
 	s := stored.State
 	s.Handoff, s.ShakeBeforeSeq = stored.Handoff, stored.ShakeBeforeSeq
-	s.WorkingTokens = stored.WorkingTokens
+	// Recover imported or corrupt undersized targets as automatic sizing.
+	if stored.WorkingTokens >= MinWorkingTokens {
+		s.WorkingTokens = stored.WorkingTokens
+	}
 	s.Version = version
 	if s.Resolution.State == "" {
 		s.Resolution.State = ResolutionOpen

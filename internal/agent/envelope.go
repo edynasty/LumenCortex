@@ -520,10 +520,7 @@ func (l *Loop) admit(
 	}
 	env, err := l.Store.AdmitRequest(ctx, adm)
 	if err != nil {
-		if errors.Is(err, session.ErrFenced) {
-			return nil, false, &ExitCause{Status: StatusFailed, Kind: KindFenced, Err: err}
-		}
-		return nil, false, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err}
+		return nil, false, storeExit(err)
 	}
 	return projection, env.LineageComplete, nil
 }

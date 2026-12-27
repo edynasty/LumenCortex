@@ -59,7 +59,8 @@ func (start *RunStart) DescribeRecoveryTools(reserved []string, offered []protoc
 // A recovery notice projects bounded tool removals, inspection receipts and verified local spawn identities.
 // Never includes arguments, pre-state, output, error text, reasoning, or an inferred side effect.
 func recoveryNotice(ctx context.Context, conn *sql.Conn, id string, removed removedRecoveryTools) (protocol.Message, bool, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT d.execution_id, d.tool_name, coalesce((SELECT h.result FROM hub_commands h WHERE h.session_id=d.session_id AND h.verb='effect.inspect' AND h.result->>'$.executionId'=d.execution_id ORDER BY h.created_at DESC,h.command_id DESC LIMIT 1),'') FROM derived_origins d WHERE d.session_id=? AND d.kind='execution' AND d.outcome='outcome_unknown' ORDER BY d.id LIMIT 9`, id)
+	rows, err := conn.QueryContext(ctx, `SELECT d.execution_id, d.tool_name, coalesce((SELECT h.result FROM hub_commands h WHERE h.session_id=d.session_id AND h.verb='effect.inspect' AND h.result->>'$.executionId'=d.execution_id ORDER BY h.created_at DESC,h.command_id DESC LIMIT 1),'')
+		FROM derived_origins d WHERE d.session_id=? AND `+unknownRecoveryEffectSQL+` ORDER BY d.id LIMIT 9`, id)
 	if err != nil {
 		return protocol.Message{}, false, err
 	}

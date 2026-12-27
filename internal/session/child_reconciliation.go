@@ -84,7 +84,7 @@ func (s *Store) reconcileNativeChild(ctx context.Context, parentID, id, runID st
 		if err := conn.QueryRowContext(ctx, `
 			SELECT s.status,
 			       (SELECT count(*) FROM request_envelopes WHERE session_id = s.id AND state = 'unknown'),
-			       (SELECT count(*) FROM derived_origins WHERE session_id = s.id AND kind = 'execution' AND outcome = 'outcome_unknown')
+			       (SELECT count(*) FROM derived_origins d WHERE d.session_id = s.id AND `+unknownRecoveryEffectSQL+`)
 			FROM sessions s WHERE s.id = ?`, id).
 			Scan(&out.Status, &out.UnknownRequests, &out.UnknownExecutions); err != nil {
 			return err

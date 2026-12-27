@@ -67,6 +67,10 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 #### 1. 软窗口与弹性修复
 
+设持久化值为 $w$（BPE Token），`taskstate.Decode` 和 `workingAperture` 在 $w\ge8{,}000$（`taskstate.MinWorkingTokens`）时取 $W=w$，否则取 $W=0$（自动）。ACP 拒绝过小的数字，并为每条 `/space` 回复分配独立的控制 `messageId`。`Engine.contextPlan` 在估算**和**显式 `/compact` 时都采用最后一条排队的目标或重置。实际压缩时在运行锁内保存生效目标，不消费收件箱编辑或通知。无变化时更改留在队列中，不创建新版本，也不发压缩事件。
+
+`PlanMaintenance` 没有容量重试，在下文用本地单位的 $H_{\rm plan}=P-S_{\rm eff}(P,F,\dots)$ 代替 $H$。所有方法都扣除 `EffectiveGateSlack`，包括没有软目标的自动模式。无参数 `/compact` 在应用分组和下界约束前，历史保留目标为 $\max(0,\lfloor3U/10\rfloor-F)$ 个本地估算单位；估算可选不同的裁剪点。
+
 `internal/agent/policy.go` → `GuardTokens`、`OutputBudget`、`BaseGateSlack`、`EffectiveGateSlack`、`workingAperture`、`usableInput`；`internal/agent/send.go` → `projectRows`。在 `WindowPrefixDecision` 之前分别对 `ModeFull` 和 `ModeCompact` 计算。`Engine.EstimateContextWindow` 通过 `runtime/compact.go` 的 `maintenanceInputs` 复用上次应答的前缀成本，不启动工具。空工具表 `[]` 计入 $F$，不触发工具保护量；目标模型的显式工具描述模式优先于采样模式，显式反馈格式优先决定门禁预留。预览不是请求回执。
 
 $$
@@ -162,7 +166,13 @@ $$
 
 关闭事务检查整个会话中排队和运行的作业，包括上一轮在工作流门禁暂停后保留的作业。自动放弃与 `completed` 同时提交，不提前生效。恢复时先核对区间内每条原始序号及助手/工具配对，再接受锚点。同一轮回收先前裁掉的行时保留当前 epoch 最新的状态增量，新的 Run 则按新基线退役该增量。
 
+中断的 `probe` 可能记为 `outcome_unknown`，但标记不能脱离结果单独提交。它无需工作区处置，不使检查失效，也不算经验动作。`probeCertificate.bindExecutions` 要求应准入的工具必须有执行行。允许省略记录的工具中，仅明确无变更的调用可按零影响处理。缺记录的 `job_wait`、`work_unit_update`、`eval`、`apply_experience` 或未分类调用每次增加一项未知，并标记 `partial=true`。
+
+围栏覆盖来源边两端、从打开至关闭应答的请求和消息，以及残留的 `blob` **和** `headBlob`（含删除）。`Loop.activateConfirmed` 跳过被撤回的候选项。发送准入遇到过期折叠时，`Loop.send` 重载标记，用无正文墓碑重建一次；消费者会话围栏仍终止运行。放弃探针超时或无法签发证书不影响已接受的终答。只有当前回合的 echo 边界仍在时，折叠才能回收回合前的历史；已裁掉的助手回放载荷不能从磁盘恢复。
+
 ### MoveLight：提示已移出窗口的证据位置
+
+旧会话若 `context_base_version > 0` 且没有重置标记，召回下界取保留的重置下界与最后一段连续 Task State 历史首行的窗口起点中较新者。历史有缺口时，可能少召回早期已压缩的证据。空有效性观察保留快照游标；没有游标的退役项继承上一条有效性游标，而非末尾 Light 游标。
 
 `features.moveLight` **默认关闭**，等待受控基准评估。启用后，`Loop.observeLight` 仅在最终发送时、`Loop.observeView` 之后运行，不进入 `EstimateContextWindow`。没有切窗、有效折叠或实际缩减回执时，Light 消息、Token、读取调用、SQLite 查询及 git 操作均为零。切窗、新折叠、回执缩减范围变化或实际工具与任务焦点变化才会触发读取；重复空闲步骤不会。摇落后仍保留的短回执不属于已移出证据。重置前的历史不可召回。
 

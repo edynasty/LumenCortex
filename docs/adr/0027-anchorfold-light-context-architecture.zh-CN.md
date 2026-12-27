@@ -44,6 +44,10 @@
 
 #### 1. 软窗口与弹性修复
 
+`taskstate.Decode` 和 `workingAperture` 将过小的持久化目标按自动模式处理。设存储值为 $w$（BPE Token），若 $w\ge8{,}000$（`taskstate.MinWorkingTokens`）则 $W=w$，否则 $W=0$。命令拒绝过小的数字。`Engine.contextPlan` 在估算与显式 `/compact` 时都采用最后一条排队的 `/space`（含重置）。实际压缩时在运行锁内保存生效值，不推进收件箱游标。无变化时编辑留在队列中，不新建版本。ACP 为每条控制回复分配独立的 `messageId`，不拼入正在输出的回答。
+
+即使是自动模式，`PlanMaintenance` 也扣除 `EffectiveGateSlack`。没有容量重试时，本地硬上限为 $H_{\rm plan}=P-S_{\rm eff}(P,F,\dots)$；将它代入下文同一个 $U$ 公式中的 $H$。无参数 `/compact` 在应用分组和下界约束前，历史保留目标为 $\max(0,\lfloor3U/10\rfloor-F)$ 个本地估算单位。估算可选择不同的后缀。
+
 `internal/agent/policy.go` → `GuardTokens`、`OutputBudget`、`BaseGateSlack`、`EffectiveGateSlack`、`workingAperture`、`usableInput`；`internal/agent/send.go` → `projectRows`。在 `WindowPrefixDecision` 之前分别对 `ModeFull` 和 `ModeCompact` 计算。`Engine.EstimateContextWindow` 通过 `runtime/compact.go` 的 `maintenanceInputs` 复用上次应答的前缀成本，不启动工具。空工具表 `[]` 计入 $F$，不触发工具保护量；目标模型的显式工具描述模式优先于采样模式，显式反馈格式优先决定门禁预留。预览不是请求回执。
 
 $$
@@ -132,6 +136,10 @@ $$
 
 `ToolContext` 在工具路由容量未知或小于 32,000 Token 时不提供 `probe`。`Loop.prepareProbe` 按后进先出限制四层，两项标签均脱敏、单行、各不超过 256 个 UTF-8 字节。`Loop.freezeProbe` 用持久化执行边指向的路径而非模型建议的目标，与固定的 HEAD 比对并冻结 `ResidueAtClose`。明确标注命令外部影响未知。格式 v1 保存原样 UTF-8 锚点、SHA-256 摘要和有效的 `witness_json`（≤4,096 字节）。`window.ApplyFolds` 每段投影一条用户角色的 `OriginContextView`。`Result.PhysicalRange` 和 `IndexAfter` 使用物理坐标，也覆盖锚内序号。即使 `FirstSeq` 不变，前缀身份也计入可见证书；交接按流读取原始公开行，不读锚点。
 
+`probe` 不产生工作区影响，不占用经验回放步骤，不使已通过的检查失效。未提交执行仍按 `outcome_unknown` 对账；原子结算排除了孤立标记，无需 Host 处置。对其他调用，`probeCertificate.bindExecutions` 仅允许明确无变更的 `tierNone` 工具在缺执行行时按零影响处理。未记录的 `job_wait`、`work_unit_update`、`eval`、`apply_experience` 或未分类 `tierNone` 调用每次增加一项未知，并标记 `partial=true`。若缺失的是**必需**执行记录，则不签发证书。
+
+冻结、重载、Light 召回和准入都检查来源与目标引用、探针区间内的请求和消息（含关闭应答），以及残留中的 `blob` 和 `headBlob`（含删除），并覆盖冻结依赖会话。丢弃不安全的待激活证书。若准入时证书刚被围栏撤回，`Loop.send` 可用无正文标记替换后重建请求**一次**再发送；消费者会话围栏仍终止运行。自动放弃时取证失败或超时不能否决已接受的终答，此时只关闭、不签证。若当前回合边界已被裁掉，`Loop.refreshMarks` 不得恢复缺少运行期 echo 的更早行；边界还在时可回收回合前历史。
+
 ### 5. 折叠净节省量（Implemented / Validated）
 
 $$
@@ -153,6 +161,8 @@ $$
 读取有意限制范围：最近至多 64 个折叠区间（已撤回区间作为屏障也计入）、128 个已答复组、128 次执行、64 项检查及 32 个本地节点。整个交互组必须已切出、已折叠或其所有工具回执均被实际缩减。支持缺失或不安全时拒绝整段折叠。检查依据精确的步骤、单元结果和合格评测关联，不比较评测序号和转录序号是否相同。认知来源绑定 Run，要求该轮全部支持行已移出、本地叶节点有效可见，且结构化目标有文件边佐证。不跟随别名，不晋升、引入或推断依赖。`v:lf:<kind>:<through>:<digest>` 绑定会话、重置代次及证据，不携带正文。
 
 `Store.LightFocus` 只从成功派发的元数据恢复可见焦点。笔记必须有已呈现的条目引用或可见的本轮写入回执。工作区可能变更时（包括不带路径的 shell 调用），重新核验已携带的线索。每条工具回执都要有对应的成功步骤结果；同组存在拒绝或缺失的结果时，排除整组。检查只归属首次引入该决定的单元更新，不归属沿用旧通过结果的更新。`admitLight` 按最终切窗、已选折叠版本、实际缩减行和屏蔽行重新验证 `LightWindow` 资格。围栏既检查执行时的 blob，也检查 `residueAtClose` 记录的精确版本。
+
+旧会话若没有重置标记且 `context_base_version > 0`，召回下界取保留的重置下界与最后一段连续 Task State 历史首行的窗口起点中较新者。缺口前固定保留的行不能证明历史连续。宁可少召回更早的已压缩证据，也不召回重置前内容。空有效性读取携带快照围栏；退役项没有游标时继承最近的**有效性**游标，不取 Light 的游标。
 
 ### 视图配额（Implemented / Validated，切片 3）
 
