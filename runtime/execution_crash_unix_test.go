@@ -65,9 +65,8 @@ func TestHelperCrashAtToolPoint(t *testing.T) {
 	case "after_commit":
 		testHookAfterToolCommit = hold
 	}
-	// TestMain gives this process the shared catalog; trust the workspace again here so the project
-	// MCP server may start (ADR-0013).
-	useGlobalConfig(t, mcpGlobalConfig(workspace))
+	// Reapply the parent's trust and direct native calls in the crash child (ADR-0013).
+	useDirectRuntimeMCPConfig(t, workspace)
 	engine, err := Open(Options{Workspace: workspace})
 	if err != nil {
 		t.Fatal(err)

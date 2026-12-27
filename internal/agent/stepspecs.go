@@ -18,7 +18,8 @@ type StepToolsInput struct {
 	TaskAgents          []config.AgentInfo
 	Claims              bool
 	Interactive         bool
-	Context             int // physical context common to the run's routes; zero when unknown
+	Context             int               // physical context common to the run's routes; zero when unknown
+	DenyMCPProvider     func(string) bool // capability-query filters are not workspace tool IDs
 }
 
 // ToolContext fixes one catalog for the whole run, not one per attempted
@@ -112,6 +113,9 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	bashReason, reader := ToolReasonPolicy, -1
 	add := func(spec protocol.ToolSpec, source, reason string) {
 		name := spec.Name
+		if id, ok := strings.CutPrefix(source, "mcp:"); ok && in.DenyMCPProvider != nil && in.DenyMCPProvider(id) {
+			reason = ToolReasonDenylist
+		}
 		if reason == "" {
 			reason = in.restriction(name)
 		}
@@ -191,6 +195,12 @@ func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 func StepTools(tools Tools, in StepToolsInput) []StepTool {
 	out := resolveStepTools(tools, in)
 	sort.Slice(out, func(i, j int) bool { return out[i].Spec.Name < out[j].Spec.Name })
+	// An explicit (including workflow-narrowed) allowlist already names the
+	// exact native schema set. Never synthesize another tool into that grant.
+	mode, ok := tools.(interface{ MCPDirect() bool })
+	if in.Allowlist != nil || (ok && mode.MCPDirect()) {
+		return out
+	}
 	return discloseMCP(out, in)
 }
 

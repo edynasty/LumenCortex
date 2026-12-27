@@ -18,9 +18,9 @@ import (
 
 const disclosureNative = "mcp__sky__aurora"
 
-// One tool above the direct-offer limit. Only a real call of aurora with the
-// disclosed schema's argument may cross the HTTP boundary.
-func disclosureEngine(t *testing.T) (*Engine, []mcp.Tool, *atomic.Int32) {
+// Only a real call of aurora with the disclosed schema's argument may cross
+// the HTTP boundary. Selection is always local.
+func disclosureEngine(t *testing.T, direct bool) (*Engine, []mcp.Tool, *atomic.Int32) {
 	t.Helper()
 	catalog := []mcp.Tool{{
 		Name: "aurora", Description: "Read a polar forecast.", Annotations: map[string]any{"readOnlyHint": true},
@@ -66,7 +66,11 @@ func disclosureEngine(t *testing.T) (*Engine, []mcp.Tool, *atomic.Int32) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
 	}))
 	t.Cleanup(srv.Close)
-	useGlobalConfig(t, strings.Replace(modelConfig(""), `"test/a"`, `"test/c"`, 1))
+	var extra string
+	if direct {
+		extra = `"features":{"mcpDirect":true}`
+	}
+	useGlobalConfig(t, strings.Replace(modelConfig(extra), `"test/a"`, `"test/c"`, 1))
 	useGlobalMCP(t, map[string]any{"sky": map[string]any{"transport": mcp.TransportHTTP, "url": srv.URL + "/mcp", "protocolMode": mcp.ModeLegacy}})
 	e := openTestEngine(t)
 	if _, err := e.MCPRefreshTools(t.Context(), "", "sky"); err != nil {
@@ -76,7 +80,7 @@ func disclosureEngine(t *testing.T) (*Engine, []mcp.Tool, *atomic.Int32) {
 }
 
 func TestMCPDisclosurePreviewDispatchAndResume(t *testing.T) {
-	e, catalog, calls := disclosureEngine(t)
+	e, catalog, calls := disclosureEngine(t, false)
 	ctx := t.Context()
 	id := newTestSession(t, e, "check the forecast").ID
 	preview, err := e.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: id, Policy: "full"})
@@ -178,8 +182,58 @@ func TestMCPDisclosurePreviewDispatchAndResume(t *testing.T) {
 	}
 }
 
+func TestMCPDisclosureDeniedProvider(t *testing.T) {
+	e, _, calls := disclosureEngine(t, false)
+	ctx := t.Context()
+	q := CapabilityQuery{Denylist: []string{"sky"}}
+	caps, err := e.Capabilities(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := capabilityLookup(caps, "select_mcp"); ok {
+		t.Fatal("selector for denied provider")
+	}
+	if c := capabilityByID(t, caps, disclosureNative); c.Enabled || c.DisabledReason != "denylist" {
+		t.Fatalf("lost disabled record: %+v", c)
+	}
+	cost, err := e.ToolSchemaCost(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, err := e.ToolSchemaCost(ctx, CapabilityQuery{Denylist: []string{"sky", "select_mcp"}})
+	if err != nil || !reflect.DeepEqual(cost, without) || cost.MCPTools["sky"] != 0 || calls.Load() != 0 {
+		t.Fatalf("charged a denied server: %+v vs %+v (%v)", cost, without, err)
+	}
+}
+
+func TestMCPDisclosureDirectConfig(t *testing.T) {
+	e, catalog, calls := disclosureEngine(t, true)
+	ctx := t.Context()
+	id := newTestSession(t, e, "forecast").ID
+	deny := []string{mcp.AgentToolName("sky", "star_0")}
+	preview, err := e.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: id, Policy: "full", ToolDenylist: deny})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range preview.Tools {
+		if tool.Included {
+			names = append(names, tool.Name)
+		}
+	}
+	p := (&scriptedTools{}).call("forecast", disclosureNative, fixed(`{"station":"R7"}`))
+	res, err := e.RunAgent(ctx, id, AgentOptions{ModelRef: bindRef(e, "c", p), Policy: "full", ToolDenylist: deny, MaxSteps: 2})
+	if err != nil || res.Status != "completed" || calls.Load() != 1 || len(p.requests) != 2 || !slices.Equal(names, toolNames(p.requests[0])) || slices.Contains(names, "select_mcp") || slices.Contains(names, deny[0]) {
+		t.Fatalf("direct dispatch: %v calls=%d err=%v", names, calls.Load(), err)
+	}
+	cost, err := e.ToolSchemaCost(ctx, CapabilityQuery{SessionID: id, Denylist: deny})
+	if err != nil || cost.MCPTools["sky"] != len(catalog)-1 {
+		t.Fatalf("direct cost: %+v %v", cost, err)
+	}
+}
+
 func TestMCPDisclosureExplicitAllowlist(t *testing.T) {
-	e, _, calls := disclosureEngine(t)
+	e, _, calls := disclosureEngine(t, false)
 	id := newTestSession(t, e, "check station R7").ID
 	allow := []string{disclosureNative}
 	p := (&scriptedTools{}).call("direct", disclosureNative, fixed(`{"station":"R7"}`))

@@ -201,6 +201,7 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `moveLight` | 关闭。显式启用后只提示同会话已移出证据的两跳指针。CLI `agent`/`resume` 可用 `LCX_MOVE_LIGHT=0` 或 `1` 覆盖。 |
+| `mcpDirect` | 默认关闭，按需选择原生 MCP 工具。`true` 直接提供全部许可的原生规格；显式允许列表始终只直出列表中获准的工具。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
 | CLI 首次退出自检 | `LCX_FIRST_EXIT_AUDIT=1` 启用，仅适用于自主 CLI 任务。 |
 | `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，`reasoning.persist` 单独控制历史展示存储。 |
@@ -242,15 +243,13 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 
 ## 工具与权限
 
-**MCP 工作集（ADR-0021）。** 注册和逐请求披露 Schema 相互独立。`StepTools` / `discloseMCP` 先按策略及授权过滤，得到许可的原生 MCP 工具集合 $T$。$E(x)$ 为 `window.Estimate(x)`（本地估算单位，不是上游 BPE），$t$ 为按注册权限呈现的规格。`deferMCP` 使用
+**MCP 工作集（ADR-0021）。** `Engine.assembleTools` 绑定 `features.mcpDirect` 和当回合获准的 ClientMCP。`StepTools` 与 `discloseMCP` 在披露前先应用策略和授权。默认即使只有一个 MCP 工具也按需披露。宿主或工作流给出非 nil 允许列表，或 `mcpDirect: true` 时，直出获准的原生规格；拒绝选择器不会强制切换直出。无可用工具时不提供选择器。
 
-$$D=\mathbf{1}[\text{select\_mcp allowed}]\,\mathbf{1}[|T|>16\ \lor\ \sum_{t\in T}E(t)>4096].$$
+`selectMCP` 精确匹配原生全名，或在名称和描述中匹配全部查询词，按原生名称排序。零基偏移后剩余 $n$ 项；$t_j$ 为按注册权限呈现的规格；$R_k$ 为前 $k$ 项名称和可选 `nextOffset` 的 JSON 回执字符串；$S$ 为 `Loop.Run` 扣除预留后的单调用份额；$P$ 为**换页前实际发送**的原生 MCP 规格。$E(x)$ 为 `window.Estimate(x)`，单位是本地估算值而非上游 BPE。`stepRoom` 已扣除旧页，只预留净增长：
 
-$D=0$ 时直接发送原生工具（包括两项均未超限、或授权排除选择器）。否则只先提供带有限长服务别名的 `select_mcp`，延迟披露原生 Schema。`selectMCP` 精确匹配原生全名，或在名称和描述中匹配全部查询词，按原生名称排序。零基偏移后剩余 $n$ 项；$R_k$ 为前 $k$ 个名称和可选 `nextOffset` 的 JSON 回执字符串；$S$ 为 `Loop.Run` 预留行及截止时间开销后分给本调用的份额。选择长度为
+$$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):G_k+E(R_k)\le S\}\big).$$
 
-$$k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):\sum_{j=1}^k E(t_j)+E(R_k)\le S\}\big).$$
-
-零表示工具报错、原页不变。成功时从同批预算预留规格估算之和，每步最多成功一次，下一步**替换**而非累加。`stepOffer` 逐步与实时授权取交集；`projectRows` 按候选实际发送的切片计 $B_{tools}=E(\text{presentStepTools}(\ldots))$，不沿用上述逐项和。切页可能使绑定前缀的回放失效。`EffectivePrompt` 显示新运行的首步（`deferred` 不等于拒绝），`ToolSchemaCost` 计初始目录。每次新运行（含 Resume）都从未选页开始，回执不是授权。原生调用保留权限检查、执行记录和图像配对。
+零表示工具报错、原页不变。每步最多一次成功选页，从同批份额预留 $G_{k^*}$，下一步**替换**而非累加。`stepOffer` 逐步重查可见性；`projectRows` 按候选实际发送的切片计 $B_{tools}=E(\text{presentStepTools}(\ldots))$，不沿用逐项估算。切页可能使绑定前缀的回放失效。`EffectivePrompt` 显示新运行的首步（`deferred` 不等于拒绝），`ToolSchemaCost` 计初始目录而非后续选页。报告不启动服务，运行启动时可能发现先前缺失的目录。动态客户端工具要求回合上下文、会话均匹配。每次新运行（含 Resume）都从未选页开始，回执不是授权。原生调用保留权限检查、执行记录和图像配对。
 
 运行准入时按宿主和权限装配工具。独立 CLI 没有其他可召回来源时不提供 `recall`，没有 Agent 调度器时不提供唤醒工具，没有子任务或管理能力时不提供工作消息入口。`reference_suggest` 仅用于交互模式。新增历史等到下次运行再装配，实际读取仍检查撤权围栏。同一回复中的调用按声明顺序执行，逐次处理工作流与执行记录。
 

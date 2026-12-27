@@ -287,7 +287,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry.WithConfig(eff.Skills)})
 	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
-	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
+	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims(), DenyMCPProvider: query.deniesProvider}
 	var row session.Session
 	var contract *session.ChildLaunchContract
 	if query.SessionID != "" {
@@ -781,8 +781,8 @@ func (e *Engine) SetMCPServerEnabled(ctx context.Context, scope, serverID string
 	return fmt.Errorf("mcp server %q is not configured in scope %s", serverID, scope)
 }
 
-// ToolSchemaCost is the byte cost of the tool schemas a request carries, by source: the number a run
-// pays per request for offering tools, before any model call.
+// ToolSchemaCost is the byte cost of the initial tool offer by source. A page
+// selected later in a run is priced on the actual candidate request instead.
 type ToolSchemaCost struct {
 	BuiltinBytes int            `json:"builtinBytes"`
 	LSPBytes     int            `json:"lspBytes"`

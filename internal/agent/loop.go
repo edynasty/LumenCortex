@@ -888,7 +888,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 								allowed = r.wf.IsToolAllowed
 							}
 							var reserved int
-							toolResult, nextMCP, reserved = selectMCP(deferredMCP, args, allowed, share)
+							toolResult, nextMCP, reserved = selectMCP(deferredMCP, answered.sentTools, args, allowed, share)
 							remaining -= reserved
 							share -= reserved
 						}

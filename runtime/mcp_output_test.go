@@ -77,7 +77,9 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 		Total, Kept int
 		Truncated   bool
 	}
-	p := (&scriptedTools{}).call("capture", mcp.AgentToolName("browser", "snapshot"), fixed(`{}`)).
+	snapshot := mcp.AgentToolName("browser", "snapshot")
+	p := (&scriptedTools{}).call("select", "select_mcp", fixed(`{"query":"snapshot"}`)).
+		call("capture", snapshot, fixed(`{}`)).
 		call("page", "read_output", func(req protocol.ProviderRequest) string {
 			content := lastToolResult(req, "capture")
 			if json.Unmarshal([]byte(content), &receipt) != nil || !receipt.Truncated || receipt.Total <= 1<<20 || receipt.Kept != receipt.Total ||
@@ -100,9 +102,15 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 			}
 			return mustJSON(map[string]any{"handle": receipt.OutputID, "offset": 0, "find": needle, "limit": 128})
 		})
-	result, err := e.RunAgent(ctx, owner.ID, AgentOptions{ModelRef: bindRef(e, "c", p), Policy: "full", MaxSteps: 4, Input: "capture"})
-	if err != nil || result.Status != "completed" || len(p.requests) != 3 || !strings.Contains(lastToolResult(p.requests[2], "page"), needle) {
+	result, err := e.RunAgent(ctx, owner.ID, AgentOptions{ModelRef: bindRef(e, "c", p), Policy: "full", MaxSteps: 5, Input: "capture"})
+	if err != nil || result.Status != "completed" || len(p.requests) != 4 || !strings.Contains(lastToolResult(p.requests[3], "page"), needle) {
 		t.Fatalf("reading the middle: status=%s, requests=%d, err=%v", result.Status, len(p.requests), err)
+	}
+	_, selector := findToolSpec(p.requests[0].Tools, "select_mcp")
+	_, immediate := findToolSpec(p.requests[0].Tools, snapshot)
+	_, selected := findToolSpec(p.requests[1].Tools, snapshot)
+	if !selector || immediate || !selected || !strings.Contains(lastToolResult(p.requests[1], "select"), snapshot) {
+		t.Fatalf("single-tool disclosure: initial=%v selected=%v", toolNames(p.requests[0]), toolNames(p.requests[1]))
 	}
 	rows, err := e.store.RecentMessages(ctx, owner.ID, 20)
 	if err != nil {

@@ -55,9 +55,7 @@ func TestMCPDisclosurePrefixCost(t *testing.T) {
 		store := envStore("prefix")
 		l := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: tools}
 		opts := Options{Session: testRef, MaxSteps: 1, Interactive: true}
-		if eager {
-			opts.ToolDenylist = []string{toolSelectMCP}
-		}
+		tools.direct = eager
 		if _, err := l.Run(t.Context(), store.state.ID, opts); err != nil {
 			t.Fatal(err)
 		}
@@ -88,11 +86,22 @@ func TestMCPDisclosurePrefixCost(t *testing.T) {
 
 func TestMCPDisclosurePolicyPagingAndBudget(t *testing.T) {
 	tools := &catalogToolsFake{entries: mcpFixture("office", 18)}
-	for _, n := range []int{16, 17} {
+	for _, n := range []int{0, 1, 16, 17} {
 		visible, deferred := stepOffer(&catalogToolsFake{entries: tools.entries[:n]}, StepToolsInput{}, nil)
-		if (len(deferred) > 0) != (n == 17) || slices.ContainsFunc(visible, func(s StepTool) bool { return s.Spec.Name == tools.entries[0].Spec.Name }) != (n == 16) {
-			t.Fatalf("wrong direct/selector cutoff at %d", n)
+		if len(deferred) != n || slices.ContainsFunc(visible, func(s StepTool) bool { return s.Spec.Name == toolSelectMCP }) != (n > 0) || slices.ContainsFunc(visible, func(s StepTool) bool { return s.Spec.Name == tools.entries[0].Spec.Name }) {
+			t.Fatalf("wrong initial exposure at %d", n)
 		}
+	}
+	for _, server := range []string{"__office", "north__office"} {
+		offer, _ := stepOffer(&catalogToolsFake{entries: mcpFixture(server, 1)}, StepToolsInput{}, nil)
+		if !slices.ContainsFunc(offer, func(s StepTool) bool {
+			return s.Spec.Name == toolSelectMCP && strings.HasSuffix(s.Spec.Description, "Servers: "+server)
+		}) {
+			t.Fatalf("lost server alias %q", server)
+		}
+	}
+	if offer, _ := stepOffer(tools, StepToolsInput{Denylist: []string{toolSelectMCP}}, nil); slices.ContainsFunc(offer, func(s StepTool) bool { return s.Spec.Name == toolSelectMCP || strings.HasPrefix(s.Spec.Name, "mcp__") }) {
+		t.Fatal("denying selector disclosed native schemas")
 	}
 	denied := tools.entries[0].Spec.Name
 	specs, catalog := stepOffer(tools, StepToolsInput{Denylist: []string{denied}}, nil)
@@ -101,13 +110,13 @@ func TestMCPDisclosurePolicyPagingAndBudget(t *testing.T) {
 	}
 	allowed := func(name string) bool { return name != catalog[0].Name }
 	for _, args := range []map[string]any{{}, {"query": true}, {"query": "  "}, {"query": "office", "offset": -1}, {"query": "office", "offset": 1.5}, {"query": "office", "offset": 17}, {"query": "office", "execute": true}, {"query": denied}, {"query": catalog[0].Name}} {
-		if result, names, cost := selectMCP(catalog, args, allowed, 9000); result.OK || len(names) > 0 || cost != 0 {
+		if result, names, cost := selectMCP(catalog, nil, args, allowed, 9000); result.OK || len(names) > 0 || cost != 0 {
 			t.Fatalf("invalid/denied search selected tools: %v", args)
 		}
 	}
 	var seen []string
 	for {
-		r, names, _ := selectMCP(catalog, map[string]any{"query": "OFFICE records", "offset": float64(len(seen))}, allowed, 9000)
+		r, names, _ := selectMCP(catalog, nil, map[string]any{"query": "OFFICE records", "offset": float64(len(seen))}, allowed, 9000)
 		var page mcpPage
 		if !r.OK || json.Unmarshal([]byte(r.Content), &page) != nil || !slices.Equal(page.Selected, names) || len(names) == 0 || len(names) > 6 {
 			t.Fatalf("bad page %q", r.Content)
@@ -124,16 +133,22 @@ func TestMCPDisclosurePolicyPagingAndBudget(t *testing.T) {
 		t.Fatalf("missing or unauthorized native tools: %v", seen)
 	}
 	args := map[string]any{"query": catalog[2].Name}
-	res, names, cost := selectMCP(catalog, args, nil, 9000)
+	res, names, cost := selectMCP(catalog, nil, args, nil, 9000)
 	if !res.OK || !slices.Equal(names, []string{catalog[2].Name}) || cost != window.Estimate(catalog[2]) {
 		t.Fatal("exact selection lost native schema cost")
 	}
 	limit := cost + window.Estimate(res.Content)
 	for _, delta := range []int{-1, 0} {
-		got, _, _ := selectMCP(catalog, args, nil, limit+delta)
+		got, _, _ := selectMCP(catalog, nil, args, nil, limit+delta)
 		if got.OK != (delta == 0) {
 			t.Fatalf("schema and receipt share off by one at %d", delta)
 		}
+	}
+	if swapped, _, growth := selectMCP(catalog, catalog[:1], args, nil, window.Estimate(res.Content)); !swapped.OK || growth != 0 {
+		t.Fatal("an equal sized replacement was double charged")
+	}
+	if same, _, _ := selectMCP(catalog, catalog[:1], args, nil, window.Estimate(res.Content)-1); same.OK {
+		t.Fatal("schema credit spent on receipt")
 	}
 	// A restricted workflow without the selector retains its entire direct grant.
 	if got := IncludedStepTools(tools, StepToolsInput{Allowlist: specNames(catalog)}); len(got) != len(catalog) {
@@ -146,6 +161,44 @@ func TestMCPDisclosurePolicyPagingAndBudget(t *testing.T) {
 	tools.entries[0].Spec.Description = strings.Repeat("large schema ", 2000)
 	if _, catalog := stepOffer(tools, StepToolsInput{}, nil); len(catalog) != 1 {
 		t.Fatal("one oversized schema was inlined")
+	}
+}
+
+func TestMCPDisclosureReplacementAndFailover(t *testing.T) {
+	tools := &catalogToolsFake{entries: mcpFixture("maps", 2)}
+	for i := range tools.entries {
+		tools.entries[i].Spec.Description = strings.Repeat("word ", 3000)
+	}
+	a, b := tools.entries[0].Spec.Name, tools.entries[1].Spec.Name
+	store := envStore("replacement")
+	primary := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		switch n {
+		case 1:
+			return toolStep(call("first", toolSelectMCP, `{"query":"op_00"}`)), nil
+		case 2:
+			if !containsTool(req.Tools, a) || containsTool(req.Tools, b) {
+				t.Fatalf("A not selected: %v", specNames(req.Tools))
+			}
+			return toolStep(call("replace", toolSelectMCP, `{"query":"op_01"}`)), nil
+		default:
+			if !containsTool(req.Tools, b) || containsTool(req.Tools, a) {
+				t.Fatalf("B could not replace A: %v", specNames(req.Tools))
+			}
+			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, Err: fmt.Errorf("offline")}
+		}
+	}}
+	const fallback config.ModelRef = "test/large"
+	other := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("fallback")}}
+	small, large := testModel(testRef, primary), testModel(fallback, other)
+	small.Context, small.Output, large.Context, large.Output = 15000, 1500, 64000, 4096
+	l := Loop{Store: store, Tools: tools, Models: map[config.ModelRef]Model{testRef: small, fallback: large}}
+	res, err := l.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 3, Failover: []config.ModelRef{fallback}})
+	if err != nil || res.Final != "fallback" || len(other.seen) != 1 || primary.n != 3 {
+		t.Fatalf("failover: %s primary=%d err=%v", res.Status, primary.n, err)
+	}
+	last := other.seen[0].Tools
+	if !containsTool(last, b) || containsTool(last, a) || replayAll(t, store)[2].ContextBudget.Tools != window.Estimate(last) {
+		t.Fatal("fallback lost selected schema or charged the old page")
 	}
 }
 

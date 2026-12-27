@@ -87,6 +87,9 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		p.runID = "report"
 		if !child && !p.maintenance {
 			p.registry = e.mcpRegistry
+			if p.sessionID != "" {
+				p.clientMCP = mcp.ClientRegistry(ctx, e.workspace, p.sessionID)
+			}
 		}
 	}
 	if child || p.maintenance {
@@ -108,7 +111,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
 		Jobs:            e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
-		MCP: p.registry, ClientMCP: p.clientMCP,
+		MCP: p.registry, ClientMCP: p.clientMCP, MCPDirect: config.Enabled(eff.Features.MCPDirect, false),
 		Subagents: p.subagents, SubagentAgents: p.spawnAgents,
 		Threads: threads, NoRecall: !history, Skills: p.skills,
 		SingleReadFile: agent.HasToolGuards(e.hookRegistryForRun()),

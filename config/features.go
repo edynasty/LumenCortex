@@ -7,6 +7,7 @@ import "cmp"
 type Features struct {
 	LSP             *bool        `json:"lsp,omitempty"`
 	DAP             string       `json:"dap,omitempty"`
+	MCPDirect       *bool        `json:"mcpDirect,omitempty"`
 	Subagents       *bool        `json:"subagents,omitempty"`
 	Cognition       *bool        `json:"cognition,omitempty"`
 	Notebooks       NotebookMode `json:"notebooks,omitempty"`
@@ -31,6 +32,7 @@ func (f Features) over(o *Features) Features {
 	}
 	return Features{
 		LSP: cmp.Or(o.LSP, f.LSP), DAP: cmp.Or(o.DAP, f.DAP),
+		MCPDirect: cmp.Or(o.MCPDirect, f.MCPDirect),
 		Subagents: cmp.Or(o.Subagents, f.Subagents), Cognition: cmp.Or(o.Cognition, f.Cognition),
 		Notebooks: cmp.Or(o.Notebooks, f.Notebooks), WorkUnits: cmp.Or(o.WorkUnits, f.WorkUnits),
 		BashPipeProbe:   cmp.Or(o.BashPipeProbe, f.BashPipeProbe),
@@ -50,6 +52,7 @@ func cloneFlag(flag *bool) *bool {
 
 func (f Features) clone() Features {
 	f.LSP = cloneFlag(f.LSP)
+	f.MCPDirect = cloneFlag(f.MCPDirect)
 	f.Subagents = cloneFlag(f.Subagents)
 	f.Cognition = cloneFlag(f.Cognition)
 	f.WorkUnits = cloneFlag(f.WorkUnits)

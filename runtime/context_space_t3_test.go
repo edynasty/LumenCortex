@@ -949,6 +949,9 @@ func TestT3B_CausalAuthorshipConcurrencyAndIgnoredFilesMatrix(t *testing.T) {
 			if minAfter != g0Seq {
 				t.Fatalf("%s: MinRequiredSeq=%d, want unchanged %d", tcItem.name, minAfter, g0Seq)
 			}
+			if strings.HasPrefix(tcItem.call.Name, "mcp__") && (len(sums) != 1 || sums[0].ToolName != tcItem.call.Name || sums[0].Outcome != session.OutcomeComplete) {
+				t.Fatalf("%s: expected one completed MCP execution, got %+v", tcItem.name, sums)
+			}
 			if strings.HasPrefix(tcItem.name, "bash_") && strings.Contains(tcItem.name, "ignored") {
 				// Confirm SnapshotWorkspace WAS blind to ignored file (PreRef == PostRef, Coverage=complete, FileEdgeCount=0)
 				// and our rule STILL classified it as MutationUnknown rather than false MutationNone!

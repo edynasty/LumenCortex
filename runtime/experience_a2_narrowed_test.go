@@ -502,6 +502,7 @@ func TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls(t *testin
 	setupWithMCP := func(t *testing.T, toolsOverride map[string]mcp.ToolConfig) *cognitionFixture {
 		t.Helper()
 		f := newCognitionFixture(t, true)
+		useDirectRuntimeMCPConfig(t, f.root)
 		expInstallChecks(t, f)
 		counter := filepath.Join(t.TempDir(), "mcp-counter")
 		t.Setenv(rtMCPEnv, "1")
@@ -722,6 +723,7 @@ func TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement(t *testing.T) {
 	setupFixture := func(t *testing.T, toolsOverride map[string]mcp.ToolConfig) (*cognitionFixture, mcp.Config, string) {
 		t.Helper()
 		f := newCognitionFixture(t, true)
+		useDirectRuntimeMCPConfig(t, f.root)
 		expInstallChecks(t, f)
 		counter := filepath.Join(t.TempDir(), "mcp-counter")
 		t.Setenv(rtMCPEnv, "1")

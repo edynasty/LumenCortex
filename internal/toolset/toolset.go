@@ -43,6 +43,7 @@ type Options struct {
 	LSP        *lsp.Access
 	MCP        *mcp.Registry
 	ClientMCP  *mcp.Registry // approved for this session and turn only
+	MCPDirect  bool          // present permitted schemas without a selection step
 	CurrentMCP func() *mcp.Registry
 	Subagents  SubagentController
 	// SubagentAgents are the catalog agents spawn_subagent may run (ADR-0009 A3): delegation use,
@@ -105,6 +106,7 @@ type Set struct {
 	lsp             *lsp.Access
 	mcp             *mcp.Registry
 	clientMCP       *mcp.Registry
+	mcpDirect       bool
 	currentMCP      func() *mcp.Registry
 	subagents       SubagentController
 	subagentAgents  []config.AgentInfo
@@ -206,6 +208,7 @@ func New(opts Options) (*Set, error) {
 		s.approveExec = opts.ApproveExec
 	}
 	s.clientMCP = opts.ClientMCP
+	s.mcpDirect = opts.MCPDirect
 	s.noWorkUnits = opts.NoWorkUnits
 	s.noBashPipeProbe = opts.NoBashPipeProbe
 	s.leases, _ = opts.Jobs.(jobLeases)
@@ -236,6 +239,9 @@ func New(opts Options) (*Set, error) {
 	s.registerBuiltins(opts.NoRecall, opts.SingleReadFile)
 	return s, nil
 }
+
+// MCPDirect controls presentation only, not registration or execution policy.
+func (s *Set) MCPDirect() bool { return s.mcpDirect }
 
 // WorkUnitToolsEnabled reports the admission decision for the loop-owned tools.
 func (s *Set) WorkUnitToolsEnabled() bool { return !s.noWorkUnits }

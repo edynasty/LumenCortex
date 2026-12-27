@@ -10,11 +10,11 @@ import (
 
 func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 	const global = `{
-		"features":{"lsp":true,"dap":"on-demand","subagents":false,"cognition":true,"notebooks":false,"workUnits":true,"bashPipeProbe":true,"reasoningStream":false,"firstExitAudit":true},
+		"features":{"lsp":true,"dap":"on-demand","mcpDirect":true,"subagents":false,"cognition":true,"notebooks":false,"workUnits":true,"bashPipeProbe":true,"reasoningStream":false,"firstExitAudit":true},
 		"dap":{"discover":false,"maxSessions":2,"lifetimeSeconds":60,"adapters":[{"id":"safe","command":"/opt/dap"}]}
 	}`
 	const ws = `{
-		"features":{"lsp":false,"dap":"always","subagents":true,"workUnits":false,"bashPipeProbe":false,"firstExitAudit":false},
+		"features":{"lsp":false,"dap":"always","mcpDirect":false,"subagents":true,"workUnits":false,"bashPipeProbe":false,"firstExitAudit":false},
 		"dap":{"allowAttach":true,"allowEvaluate":true,"adapters":[{"id":"other","command":"/tmp/other"}]}
 	}`
 	for _, tc := range []struct {
@@ -32,7 +32,8 @@ func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 			}
 			trusted := tc.trust != nil
 			f := e.Features
-			if f.DAP != tc.mode || Enabled(f.LSP, trusted) == trusted || Enabled(f.Subagents, !trusted) != trusted ||
+			if f.DAP != tc.mode || Enabled(f.LSP, trusted) == trusted || Enabled(f.MCPDirect, trusted) == trusted ||
+				Enabled(f.Subagents, !trusted) != trusted ||
 				Enabled(f.WorkUnits, trusted) == trusted || Enabled(f.BashPipeProbe, trusted) == trusted || Enabled(f.FirstExitAudit, trusted) == trusted ||
 				!Enabled(f.Cognition, false) || f.Notebooks != "off" || Enabled(f.ReasoningStream, true) {
 				t.Fatalf("features did not respect overrides: %+v", f)
@@ -48,6 +49,34 @@ func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 				t.Fatalf("unexpected trust warnings: %+v", e.Warnings)
 			}
 		})
+	}
+}
+
+func TestMCPDirectYAMLTrustAndIsolation(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	writeFile(t, filepath.Join(ws, "lumencortex.yaml"), "features: {mcpDirect: true}\n")
+	cfg, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Effective().Features.MCPDirect != nil {
+		t.Fatal("untrusted workspace enabled direct MCP tools")
+	}
+
+	writeFile(t, filepath.Join(dir, "lumencortex.yaml"), "trustedWorkspaces: ['"+strings.ReplaceAll(ws, "'", "''")+"']\n")
+	cfg, err = Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flag := cfg.Effective().Features.MCPDirect
+	if !Enabled(flag, false) {
+		t.Fatal("trusted workspace did not enable direct MCP tools")
+	}
+	*flag = false
+	*cfg.Workspace().File.Features.MCPDirect = false
+	if !Enabled(cfg.Effective().Features.MCPDirect, false) || !Enabled(cfg.Workspace().File.Features.MCPDirect, false) {
+		t.Fatal("mutating a configuration copy changed the loaded mcpDirect setting")
 	}
 }
 
@@ -93,6 +122,9 @@ func TestAbsentFeaturesPreserveHostDefaults(t *testing.T) {
 	e := c.Effective()
 	if e.Features.DAP != "off" || Enabled(e.Features.Subagents, false) || !Enabled(e.Features.Subagents, true) || !Enabled(e.DAP.Discover, false) || e.DAP.MaxSessions != 4 || e.DAP.LifetimeSeconds != 900 {
 		t.Fatalf("defaults: features=%+v dap=%+v", e.Features, e.DAP)
+	}
+	if e.Features.MCPDirect != nil {
+		t.Fatal("absent mcpDirect must remain unset")
 	}
 	if e.Features.MoveLight != nil {
 		t.Fatal("absent moveLight must remain unset")
@@ -143,6 +175,7 @@ func TestFeatureAndDAPSchemaRejectUnsafeSettings(t *testing.T) {
 	for _, raw := range []string{
 		`{"features":{"unknown":true}}`, `{"features":{"dap":"automatic"}}`, `{"features":{"lsp":"false"}}`, `{"features":{"workUnits":null}}`,
 		`{"features":{"moveLight":1}}`, `{"features":{"moveLight":null}}`,
+		`{"features":{"mcpDirect":"true"}}`, `{"features":{"mcpDirect":1}}`, `{"features":{"mcpDirect":null}}`,
 		`{"dap":{"enabled":true}}`, `{"dap":{"discover":0}}`, `{"dap":{"maxSessions":17}}`, `{"dap":{"lifetimeSeconds":3601}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"./adapter"}]}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"/a","readPaths":["."]}]}}`,

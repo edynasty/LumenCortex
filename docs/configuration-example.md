@@ -33,6 +33,7 @@ skills:
 features:
   notebooks: auto
   dap: off
+  mcpDirect: false
   moveLight: false
 execution:
   pathPrepend: [/opt/homebrew/bin]
@@ -50,6 +51,10 @@ reasoning: {persist: true}
 storage: {mode: central}
 title: {enabled: true, model: "@smol", icons: none}
 ```
+
+By default, the model uses `select_mcp` to find tools on any MCP server, including single-tool servers and approved ACP client servers. Up to six matches appear as native tools on the next request and remain available until replaced in that run. Set `features.mcpDirect: true` globally or in a trusted workspace to expose all permitted tools immediately. A trusted workspace can set it to `false` to override a global `true`. An explicit tool allowlist always exposes only the permitted MCP tools it names directly. Neither setting bypasses approval.
+
+默认情况下，模型通过 `select_mcp` 按需查找 MCP 工具，只有一个工具的服务器和已获批准的 ACP 客户端服务器也不例外。下一次请求最多提供六个匹配的原生工具，在本次运行中持续可用，直到被新的选择替换。在全局或受信任的工作区配置中将 `features.mcpDirect` 设为 `true`，可立即提供所有获准的 MCP 工具。受信任的工作区可设为 `false` 以覆盖全局的 `true`。如有显式工具白名单，则始终只直接提供其中点名且获准的 MCP 工具。这些设置均不会绕过审批。
 
 `features.moveLight` is off by default pending controlled benchmarks. Set it to `true` globally or in a trusted workspace to recall brief cues from the same session’s evicted history. Changed files are marked `stale`. For one `lcx-go agent` or `lcx-go resume` invocation, `LCX_MOVE_LIGHT=1` or `LCX_MOVE_LIGHT=0` overrides the file setting.
 

@@ -64,11 +64,13 @@ writes `disabled` in the same file, and a plugin's enablement stays in `<GlobalD
 
 #### Provider disclosure is not capability registration
 
-A large registered catalog need not occupy every request. Keep the native `mcp__` calls rather than proxying execution through a generic gateway: the original tool name binds permission, workspace evidence, images and replay. `StepTools` → `discloseMCP` only changes presentation after policy, allow/deny lists and workflow grants. For permitted native specs $T$ (registered presentation permissions), $E(x)$ = `window.Estimate(x)` in local estimator units, not provider BPE. `deferMCP` and `selectMCP` implement:
+`Engine.assembleTools` binds one presentation policy for both configured and approved turn-local ClientMCP tools. `StepTools` → `discloseMCP` filters grants first. Default: defer every permitted native MCP schema, even one. Offer the local `select_mcp` only if permitted and there is something to select. `features.mcpDirect: true` or a non-nil host/workflow allowlist offers the permitted native set directly. An empty list offers none; denying the selector does not switch on direct mode. Execution is never proxied: native names bind permission, snapshots, images and replay.
 
-$$D=\mathbf{1}[\text{select\_mcp allowed}]\,\mathbf{1}[|T|>16\ \lor\ \sum_{t\in T} E(t)>4096],\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):\sum_{j=1}^k E(t_j)+E(R_k)\le S\}\big).$$
+`selectMCP` searches names and descriptions locally in native-name order. For $n$ matches after offset, $t_j$ is a registered presentation spec, $P$ the outgoing MCP specs actually sent, $R_k$ the JSON receipt string with the first $k$ names and cursor if needed, $S$ the per-call `Loop.Run` share after reservations. $E(x)$ = `window.Estimate(x)` in local estimator units, not provider BPE. `stepRoom` already excludes the outgoing page:
 
-$D=0$ preserves direct exposure, including exact limits and grants excluding `select_mcp`. Otherwise the local selector searches permitted names and descriptions without executing a server. $n$ is the number of matches after offset in native-name order, $R_k$ the encoded receipt string for the first $k$ names with a cursor when more remain, $S$ the per-call `Loop.Run` share after reservations. No fitting prefix means a tool error, preserving the prior page. Reserve the schema sum against siblings. One successful page per step replaces the run-local selection **next** step. `stepOffer` rechecks visibility; Resume never promotes history into authority. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on actual candidate tools. Changing the page trades a discovery round and prefix reuse for bounded idle cost; unchanged pages remain available without reselection.
+$$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):G_k+E(R_k)\le S\}\big).$$
+
+Zero means a tool error preserving the previous selection. Reserve only net growth $G_{k^*}$ against siblings. One successful page per step replaces the run-local selection **next** step. `stepOffer` rechecks visibility; Resume never promotes history into authority. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on actual candidate tools. Changing the page trades a discovery round and prefix reuse for bounded idle cost; unchanged pages require no reselection.
 
 ### D2 — Availability is computed, never probed by starting
 
@@ -227,8 +229,8 @@ store would let the two disagree.
 
 ### Attach every tool schema to every request and let the model choose
 
-Rejected: it is the byte cost and the selection-by-hope this ADR avoids. Selection is configuration
-(enable + include) plus the run's policy; no extra model call is made to pick tools.
+Rejected as the default: even one server can have a large catalog. Configuration and grants
+bound eligibility. A local query costs a tool round when needed, without an auxiliary model.
 
 ## Consequences
 

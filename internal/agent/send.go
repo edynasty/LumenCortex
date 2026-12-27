@@ -66,6 +66,7 @@ type attempt struct {
 	Response   protocol.ProviderResponse
 	Model      Model
 	Mode       ProjectionMode
+	sentTools  []protocol.ToolSpec // actual presentation, used only to price a page replacement
 	Elapsed    time.Duration
 	AnsweredAt time.Time // Before synchronous events, accounting and prefix bookkeeping.
 	Window     window.Result
@@ -1781,6 +1782,7 @@ candidateLoop:
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
 				displayThought: stream.displayText(),
+				sentTools:      proj.Tools,
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
 				shakeBefore:   proj.maintenance.shakeBefore,
 				aperture:      proj.aperture,

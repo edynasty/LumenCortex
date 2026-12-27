@@ -76,19 +76,34 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 	defer srv.Close()
 	name := mcp.AgentToolName("remote", "inspect")
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
+		names, selector := mcpOffer(req)
 		last := req.Messages[len(req.Messages)-1]
-		if last.Role == "tool" {
-			if !strings.Contains(last.Content, "remote-receipt") {
-				t.Error("missing HTTP tool receipt")
+		if last.Role != "tool" {
+			// A session-level server grant must not carry over the selected page.
+			if len(names) != 0 {
+				t.Errorf("client tools exposed before selection: %v", names)
 			}
-			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "inspected"}}
-		}
-		for _, tool := range req.Tools {
-			if tool.Name == name {
-				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "remote-1", Name: name, Arguments: json.RawMessage(`{}`)}}}}
+			if !selector {
+				return textAnswer("not authorized")
 			}
+			return selectInspect("select-remote")
 		}
-		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "not authorized"}}
+		if len(names) != 1 || names[0] != name {
+			t.Errorf("expected only the selected client tool, got %v", names)
+			return textAnswer("missing client")
+		}
+		if last.ToolCallID == "select-remote" {
+			var receipt struct{ Selected []string }
+			if json.Unmarshal([]byte(last.Content), &receipt) != nil || len(receipt.Selected) != 1 || receipt.Selected[0] != name {
+				t.Errorf("missing client selection receipt: %s", last.Content)
+				return textAnswer("missing selection")
+			}
+			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "remote-1", Name: name, Arguments: json.RawMessage(`{}`)}}}}
+		}
+		if last.ToolCallID != "remote-1" || !strings.Contains(last.Content, "remote-receipt") {
+			t.Error("missing HTTP tool receipt")
+		}
+		return textAnswer("inspected")
 	})
 	defs := fmt.Sprintf(`[{"type":"unknown","name":"future"},{"type":"http","name":"remote","url":%q,"headers":[{"name":"Authorization","value":"Bearer child-only"}]}]`, srv.URL)
 	id := p.newSession(defs)
