@@ -313,6 +313,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendRow(seq, notice)
 	}
 
+	toolContext := ToolContext(l.Models, opts.Session, opts.Failover)
 	var served config.ModelRef
 	var warned map[string]int64
 	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
@@ -374,6 +375,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 
 		grant := StepToolsInput{
+			Context:   toolContext,
 			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: opts.Interactive,
 			Delegation: opts.Delegation, Tasks: l.Tasks != nil, TaskAgents: opts.TaskAgents,
 			Claims: l.verificationOffered(opts),
@@ -454,7 +456,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			// The calls past the budget are not stored or run: the next step's admission ends the run.
 			calls = calls[:room]
 		}
-		calls = preserveToolArguments(calls)
+		calls = preserveToolArguments(maskProbeCalls(calls))
 		assistant.ToolCalls = calls
 		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought)
 		if err != nil {
@@ -649,6 +651,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				continue
 			}
+			if err := l.abandonProbes(ctx, sessionID, opts, r, seq, answered); err != nil {
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
 			final := assistant.Content
 			cause := ExitCause{Status: StatusCompleted}
 			if err := l.finish(ctx, state, usage, cause, &final); err != nil {
@@ -688,6 +693,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			remaining -= window.Estimate(protocol.Message{Role: "tool", Name: call.Name, ToolCallID: call.ID,
 				Content: "x", Origin: protocol.OriginToolNotStarted})
 		}
+		probeSeen, marksChanged := false, false
 		for i, call := range calls {
 			if i > 0 {
 				// Charge the actual previous row, including denials, advice and clock.
@@ -722,9 +728,15 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			case argsErr != nil:
 				refusal = "invalid tool arguments: " + argsErr.Error()
 			}
+			if call.Name == toolProbe {
+				if probeSeen {
+					refusal = "only one probe per assistant step"
+				}
+				probeSeen = true
+			}
 			if refusal != "" {
 				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
-				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, r); err != nil {
+				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
 				for _, point := range []string{"AfterToolCall", "ToolFailure"} {
@@ -760,6 +772,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				receiptPreview   *string
 				x                *execution
 				post             *session.ExecutionResult
+				marks            *session.ContextChange
 				edges            []session.DerivedEdge
 				cb               *callbackDispatcher
 				// notStarted is set only by a branch that returns before admission or dispatch.
@@ -799,6 +812,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				hookDenied := pre.Denied()
 				if !hookDenied && pre.Args != nil {
 					args = mergeArgs(args, pre.Args)
+					if call.Name == toolProbe {
+						args = cleanProbeArgs(args)
+					}
 					// The tool validated the model's arguments before the hook ran; a replacement is
 					// validated again against the same schema, so a hook cannot authorize input the
 					// tool itself refuses.
@@ -852,7 +868,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if err := ctx.Err(); err != nil {
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 					}
-					if call.Name == toolStartTask {
+					if call.Name == toolProbe {
+						toolResult, marks, err = l.prepareProbe(ctx, sessionID, opts, r, seq, x.id, args, answered.Window)
+						if err != nil {
+							return l.exit(ctx, state, usage, *storeExit(err))
+						}
+					} else if call.Name == toolStartTask {
 						toolResult = l.startTask(dispatchCtx, r, opts, args, answered.RequestID, time.Now().UTC())
 						if ctx.Err() != nil {
 							// Cancelled while starting: the call stays unanswered and the run ends. A child
@@ -982,7 +1003,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if x != nil {
 						post, edges = l.postExecutionWithResultLineage(ctx, x, toolResult, toolErr, answered.RequestID, answered.Lineage, resultSourceComplete)
 					}
-					if l.Checks != nil && ((x != nil && call.Name != "notebook_update" && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
+					if l.Checks != nil && ((x != nil && call.Name != "notebook_update" && call.Name != toolProbe && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
 						// Local reads and session notebook writes do not change the workspace.
 						l.Checks.Mutated()
 					}
@@ -1048,10 +1069,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if notStarted {
 				origin = protocol.OriginToolNotStarted
 			}
-			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, r)
+			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, marks, r)
 			if err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))
 			}
+			marksChanged = marksChanged || marks != nil
 			if len(images) != 0 {
 				// The commit appended a text-only row. Only its run-local copy carries pixels.
 				r.attachToolImages(images)
@@ -1100,6 +1122,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		if r.mutations[seq] != MutationNone {
 			r.view.mutation()
+		}
+		// Settlement is atomic per receipt. Change the view only after all siblings settle.
+		if marksChanged {
+			if err := l.refreshMarks(ctx, sessionID, opts, r); err != nil {
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
 		}
 		if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
@@ -1232,13 +1260,9 @@ func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr 
 
 // persistOriginToolResult commits a tool row with the given origin: OriginToolNotStarted only for a call a pre-dispatch branch
 // refused, and empty for every row a tool produced, including one that reported itself denied after running.
-func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, r *run) (int64, error) {
+func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, r *run) (int64, error) {
 	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content, Origin: origin}
-	return l.commitToolRow(ctx, sessionID, runID, row, change, post, edges, r)
-}
-
-func (l *Loop) commitToolRow(ctx context.Context, sessionID, runID string, row protocol.Message, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, r *run) (int64, error) {
-	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, Change: change, Execution: post, Edges: edges})
+	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, Change: change, Context: marks, Execution: post, Edges: edges})
 	if err != nil {
 		return 0, err
 	}

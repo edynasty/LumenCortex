@@ -67,7 +67,7 @@ const (
 // the job manager once their row is gone. Notebooks are the agent's working memory (ADR-0020): their
 // bodies and revisions are content and are deleted with the session; notebook_revisions is keyed by
 // notebook, so it is purged before notebooks through purgeWhere.
-var purgeTables = []string{"cognition_access", "cognition_applications", "cognition_proposals", "cognition_decisions", "cognition_edges", "cognition_nodes", "session_messages", "agent_steps", "session_checkpoints", "task_states", "task_state_inbox",
+var purgeTables = []string{"session_context_marks", "cognition_access", "cognition_applications", "cognition_proposals", "cognition_decisions", "cognition_edges", "cognition_nodes", "session_messages", "agent_steps", "session_checkpoints", "task_states", "task_state_inbox",
 	"artifacts", "eval_results", "request_envelopes", "derived_origins", "jobs", "scheduled_tasks",
 	"notebook_revisions", "notebooks", "runtime_events", "runtime_event_sequences", "runtime_event_retention", "worker_messages",
 	"steer_messages", "run_pauses", "work_unit_leases", "hub_commands"}
@@ -79,13 +79,22 @@ var purgeTables = []string{"cognition_access", "cognition_applications", "cognit
 // candidates keep their maintenance session; its check results and their logs (workspace checks, not
 // session content), request envelopes and provenance edges stay. Runtime events are content too:
 // tool.start can carry arguments the maintainer copied from a private source.
-var derivedPurgeTables = []string{"cognition_access", "cognition_applications", "cognition_proposals", "cognition_decisions", "cognition_edges", "cognition_nodes", "session_messages", "agent_steps", "session_checkpoints", "task_states", "task_state_inbox",
+var derivedPurgeTables = []string{"session_context_marks", "cognition_access", "cognition_applications", "cognition_proposals", "cognition_decisions", "cognition_edges", "cognition_nodes", "session_messages", "agent_steps", "session_checkpoints", "task_states", "task_state_inbox",
 	"jobs", "scheduled_tasks", "notebook_revisions", "notebooks", "worker_messages", "runtime_events", "runtime_event_sequences", "runtime_event_retention"}
 
 // purgeWhere is the WHERE clause selecting the rows of the sessions named by the id list `in` for one
 // table. Every table but notebook_revisions holds session_id; a revision is reached through the
 // notebook it belongs to.
 func purgeWhere(table, in string) string {
+	if table == "session_context_marks" {
+		// Count an owned row once, or a surviving body once however many
+		// of its sources were deleted. Source links themselves are body-free.
+		return `rowid IN (WITH victims AS (SELECT id FROM sessions WHERE id IN (` + in + `))
+			SELECT rowid FROM session_context_marks WHERE session_id IN victims
+			UNION ALL SELECT m.rowid FROM session_context_marks s JOIN session_context_marks m
+			ON m.session_id=s.session_id AND m.open_seq=s.open_seq
+			WHERE s.kind='fold_source' AND s.target_session_id IN victims AND m.kind IN ('open','close','candidate','fold'))`
+	}
 	if table == "cognition_applications" || table == "cognition_access" {
 		column := "experience_id"
 		if table == "cognition_access" {
@@ -373,8 +382,13 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		}
 		for _, p := range passes {
 			for _, table := range p.tables {
+				where := purgeWhere(table, p.in)
+				if table == "session_context_marks" {
+					// Only owners are deleted. Surviving intervals are scrubbed below.
+					where = "session_id IN (" + p.in + ")"
+				}
 				res, err := conn.ExecContext(ctx, `DELETE FROM `+table+` WHERE rowid IN
-					(SELECT rowid FROM `+table+` WHERE `+purgeWhere(table, p.in)+` LIMIT ?)`, append(slices.Clip(p.args), budget)...)
+					(SELECT rowid FROM `+table+` WHERE `+where+` LIMIT ?)`, append(slices.Clip(p.args), budget)...)
 				if err != nil {
 					return err
 				}
@@ -389,6 +403,19 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		}
 		if budget < PurgeBatchRows {
 			return nil
+		}
+		// Owners (including maintenance tombstones) are now empty. Keep
+		// the reverse index and original revisions: remaining unsanitized
+		// marks are the durable cursor after a crash, even behind a reset.
+		victims, params := idList(slices.Concat(d.IDs, d.Derived))
+		res, err := conn.ExecContext(ctx, `UPDATE session_context_marks SET withdrawn_kind=kind,kind='withdrawn',
+			goal='',outcome='',finding='',anchor='',anchor_digest='',witness_json='{}' WHERE rowid IN
+			(SELECT rowid FROM session_context_marks WHERE `+purgeWhere("session_context_marks", victims)+` LIMIT ?)`, append(params, budget)...)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 0 {
+			return err
 		}
 		var newest sql.NullInt64
 		if err := conn.QueryRowContext(ctx, `SELECT MAX(rowid) FROM session_messages`).Scan(&newest); err != nil {
@@ -742,7 +769,8 @@ func projectJournal(ctx context.Context, conn *sql.Conn) (more bool, err error) 
 // DeletionPreview is what a deletion of a session would remove and what it cannot reach, counted
 // before anything is written. Nothing in it is content.
 type DeletionPreview struct {
-	// Rows counts the rows of the deleted sessions, by table.
+	// Rows counts deleted or scrubbed rows by table, including surviving
+	// context marks that depend on a deleted source.
 	Rows map[string]int64 `json:"rows"`
 	// Readers are the other sessions the deletion fences (they read a deleted session); Expanded when
 	// the walk passed MaxRevokeSessions and every session would be fenced.
@@ -776,13 +804,25 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 	}
 	p := DeletionPreview{Rows: map[string]int64{}}
 	in, args := idList(ids)
+	reached, expanded, err := revocationReach(ctx, conn, ids[0], MaxRevokeSessions)
+	if err != nil {
+		return DeletionPreview{}, err
+	}
+	derived, err := derivedMaintenance(ctx, conn, ids, reached, expanded)
+	if err != nil {
+		return DeletionPreview{}, err
+	}
 	for _, table := range append(purgeTables, "sessions") {
-		where := purgeWhere(table, in)
+		victims, params := in, args
+		if table == "session_context_marks" && len(derived) > 0 {
+			victims, params = idList(slices.Concat(ids, derived))
+		}
+		where := purgeWhere(table, victims)
 		if table == "sessions" {
 			where = "id IN (" + in + ")"
 		}
 		var n int64
-		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE `+where, args...).Scan(&n); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE `+where, params...).Scan(&n); err != nil {
 			return DeletionPreview{}, err
 		}
 		p.Rows[table] = n
@@ -791,10 +831,6 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 	for _, id := range ids {
 		deleted[id] = true
 	}
-	reached, expanded, err := revocationReach(ctx, conn, ids[0], MaxRevokeSessions)
-	if err != nil {
-		return DeletionPreview{}, err
-	}
 	p.Expanded = expanded
 	p.Readers = []string{}
 	for _, id := range reached {
@@ -802,10 +838,6 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 			p.ReaderCount++
 			p.Readers = appendCapped(p.Readers, id)
 		}
-	}
-	derived, err := derivedMaintenance(ctx, conn, ids, reached, expanded)
-	if err != nil {
-		return DeletionPreview{}, err
 	}
 	copied, err := copiedIDs(ctx, conn, PrivacyDeletion{IDs: ids, Derived: derived})
 	if err != nil {

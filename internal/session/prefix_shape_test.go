@@ -133,10 +133,36 @@ func TestPrefixObservationSequenceFormat26(t *testing.T) {
 		p := &PrefixEvidence{Version: 1, Shape: *a.Prefix, PreviousRequestID: a.RequestID,
 			Reasons: []string{PrefixReasonRoute, PrefixReasonSystem, PrefixReasonState, PrefixReasonTools, PrefixReasonProjection, "view_reset", PrefixReasonEffort, PrefixReasonCachePolicy}}
 		p.Shape.Mode, p.Shape.Effort, p.Shape.CacheTTL, p.Shape.FirstSeq = "compact", "minimal", "1h", 1<<63-1
+		p.Shape.Folds = sha("c")
 		raw, _ := json.Marshal(p)
 		if _, err := decodePrefixEvidence(string(raw)); err != nil || len(raw) > 2048 || !bytes.Contains(raw, []byte(`"view":`)) {
 			t.Fatalf("maximum shape: %d bytes, err=%v", len(raw), err)
 		}
+	}
+}
+
+func TestPrefixFoldChangeAtSameStart(t *testing.T) {
+	old := *measuredAdmission("shape").Prefix
+	old.View = []byte("abcdef")
+	for _, tc := range []struct{ before, after, reason string }{
+		{"", sha("a"), PrefixReasonProjection},
+		{sha("a"), sha("b"), PrefixReasonProjection},
+		{sha("b"), sha("b"), PrefixReasonSameObserved},
+		{sha("b"), "", PrefixReasonProjection},
+	} {
+		prev, next := old, old
+		prev.Folds, next.Folds = tc.before, tc.after
+		if got := comparePrefix(prev, next); !slices.Equal(got, []string{tc.reason}) {
+			t.Errorf("fold comparison %q -> %q: got %v", tc.before, tc.after, got)
+		}
+	}
+	old.Folds = "untrusted anchor text"
+	raw, err := json.Marshal(PrefixEvidence{Version: 1, Shape: old, Reasons: []string{PrefixReasonFirst}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodePrefixEvidence(string(raw)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted a body instead of a fold fingerprint: %v", err)
 	}
 }
 

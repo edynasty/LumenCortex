@@ -102,7 +102,9 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		return nil, err
 	}
 	names := make([]string, 0)
-	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{Allowlist: allow, Denylist: deny}) {
+	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{
+		Allowlist: allow, Denylist: deny, Context: agent.ToolContext(plan.models, plan.session, plan.failover),
+	}) {
 		names = append(names, st.Spec.Name)
 	}
 	budget := runBudget(model.Profile, eff.Execution.Budget, opts.Budget)

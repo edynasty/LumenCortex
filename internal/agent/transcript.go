@@ -101,6 +101,7 @@ type HistoryGroupMeta struct {
 // at most one turn of the transcript in memory; the window counts an entry's echo toward its row
 // (Entry.EchoTokens) only while the entry is in it.
 type runTranscript struct {
+	marks             session.ContextState
 	transcript        []window.Entry
 	trimmed           int
 	transcriptCap     map[config.ModelRef]int
@@ -213,6 +214,18 @@ func (r *run) bindEcho(seq int64, prefix prefixDigest, first int64, stale []int6
 // The rows at withheld seqs (sorted) are read with their content withheld: they carry content of a
 // revoked source (window.Withhold).
 func (r *run) load(ctx context.Context, store Store, sessionID string, withheld []int64, maxContext int) error {
+	return r.loadBatch(ctx, store, sessionID, withheld, maxContext, 128)
+}
+
+func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, withheld []int64, maxContext, batch int) error {
+	if reader, ok := store.(contextMarkStore); ok {
+		state, err := reader.ContextMarks(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		r.marks = state
+	}
+	folds := activeFolds(r.marks, r.ts.WindowStartSeq, withheld)
 	summaries, err := store.ListAnsweredExecutions(ctx, sessionID, r.ts.WindowStartSeq)
 	if err != nil {
 		return err
@@ -226,19 +239,34 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 
 	rowsSinceTrim := 0
 	if err := store.Transcript(ctx, sessionID, r.ts.WindowStartSeq, func(seq int64, m protocol.Message) error {
-		// Tool images are a live MCP capability, never replayable attachments.
-		if m.Role == "tool" {
-			m.Images = nil
+		// Consume the raw causal stream even when the prompt retains only a
+		// certificate. Never trim or buffer the interior of a physical interval.
+		if len(folds) != 0 && seq >= folds[0].From {
+			f := folds[0]
+			if f.From < r.ts.WindowStartSeq || seq > f.Through || m.Role != "assistant" && m.Role != "tool" {
+				return window.ErrUnpaired
+			}
+			r.recordHistoryRow(seq, m)
+			if seq < f.Through {
+				return nil
+			}
+			r.transcript = append(r.transcript, f.Entry())
+			folds = folds[1:]
+		} else {
+			// Tool images are a live MCP capability, never replayable attachments.
+			if m.Role == "tool" {
+				m.Images = nil
+			}
+			if _, found := slices.BinarySearch(withheld, seq); found {
+				m = window.Withhold(m)
+			}
+			if session.IsContextDelta(m) {
+				m.Content = session.RetiredContextDelta // it amends the block of an earlier run
+			}
+			r.appendRow(seq, m)
 		}
-		if _, found := slices.BinarySearch(withheld, seq); found {
-			m = window.Withhold(m)
-		}
-		if session.IsContextDelta(m) {
-			m.Content = session.RetiredContextDelta // it amends the block of an earlier run
-		}
-		r.appendRow(seq, m)
 		rowsSinceTrim++
-		if maxContext > 0 && rowsSinceTrim >= 128 && !r.hasOpenTranscriptToolGroup() {
+		if maxContext > 0 && rowsSinceTrim >= batch && !r.hasOpenTranscriptToolGroup() {
 			rowsSinceTrim = 0
 			if _, err := r.groups(maxContext); err != nil {
 				return err
@@ -247,6 +275,9 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 		return nil
 	}); err != nil {
 		return err
+	}
+	if len(folds) != 0 {
+		return window.ErrUnpaired
 	}
 	if maxContext > 0 && !r.hasOpenTranscriptToolGroup() {
 		if _, err := r.groups(maxContext); err != nil {
@@ -717,7 +748,7 @@ func (r *run) turnRows() []TurnRow {
 // window's transcript rows are the contiguous suffix from built.FirstSeq and end its messages (I4).
 // nil when there is none.
 func (r *run) requestEcho(built window.Result, target config.ModelRef) []protocol.Echo {
-	echo, _ := r.requestEchoFrom(r.transcript, built, nil, target, r.view.at(built.FirstSeq))
+	echo, _ := r.requestEchoFrom(r.transcript, built, nil, target, r.view.forWindow(built))
 	return echo
 }
 
@@ -727,26 +758,25 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 	if len(r.turn) == 0 || built.FirstSeq < 0 {
 		return nil, nil
 	}
-	lastUser := -1
-	for i := len(transcript) - 1; i >= 0; i-- {
-		if protocol.EndsEcho(transcript[i].Msg) {
-			lastUser = i
+	var chain []prefixDigest
+	// Walk physical IDs, not lengths: a single slot can cover many raw
+	// rows, including an assistant with an echo at the same starting ID.
+	j := len(transcript) - 1
+	for i := len(built.Seqs) - 1; i >= 0; i-- {
+		seq := built.Seqs[i]
+		if seq < 0 || protocol.EndsEcho(built.Messages[i]) {
 			break
 		}
-	}
-	first := len(transcript)
-	for first > 0 && transcript[first-1].Seq >= built.FirstSeq {
-		first--
-	}
-	offset := len(built.Messages) - (len(transcript) - first)
-	if offset < 0 {
-		return nil, nil
-	}
-	var chain []prefixDigest
-	for k, e := range transcript[first:] {
-		if first+k <= lastUser {
+		if built.Messages[i].Role != "assistant" {
 			continue
 		}
+		for j >= 0 && transcript[j].Seq > seq {
+			j--
+		}
+		if j < 0 || transcript[j].Seq != seq || transcript[j].Through != 0 {
+			continue
+		}
+		e := transcript[j]
 		t, ok := r.turn[e.Seq]
 		if !ok || t.model != target || t.echo.IsZero() {
 			continue
@@ -757,7 +787,7 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 				chain = prefixChain(tools, messages)
 			}
 			// Echo stays aligned with physical rows until wire expands both arrays together.
-			pos := offset + k
+			pos := i
 			for _, item := range view.items {
 				if item.after < e.Seq {
 					pos++
@@ -771,8 +801,9 @@ func (r *run) requestEchoFrom(transcript []window.Entry, built window.Result, to
 		if out == nil {
 			out = make([]protocol.Echo, len(built.Messages))
 		}
-		out[offset+k] = t.echo
+		out[i] = t.echo
 	}
+	slices.Reverse(stale)
 	return out, stale
 }
 
@@ -829,7 +860,7 @@ func suffixTokens(groups [][]window.Entry, floor int64) int {
 	n := 0
 	for i := len(groups) - 1; i >= 0; i-- {
 		g := groups[i]
-		if g[len(g)-1].Seq < floor {
+		if g[len(g)-1].Last() < floor {
 			break
 		}
 		n += window.GroupTokens(g)
@@ -997,7 +1028,7 @@ func (r *run) cloneForTurnPreview() ([]window.Entry, int64) {
 	}
 	nextSeq := int64(0)
 	if len(clone) > 0 {
-		nextSeq = clone[len(clone)-1].Seq + 1
+		nextSeq = clone[len(clone)-1].Last() + 1
 	}
 	clone = append(clone, window.Entry{
 		Seq: nextSeq,
@@ -1022,7 +1053,7 @@ func minPositiveSeq(a, b int64) int64 {
 // These admitted tools do not mutate workspace files. Notebook writes are
 // session-local; they are not eligible for callback or Experience replay.
 var immutableNonMutatingAdmittedTools = map[string]bool{
-	toolStartTask: true, toolSpawnSubagent: true, "notebook_update": true,
+	toolStartTask: true, toolSpawnSubagent: true, "notebook_update": true, toolProbe: true,
 	"read_file": true, "list_dir": true, "find_files": true, "search_text": true,
 	"read_skill": true, "notebook_list": true, "notebook_read": true,
 	"read_thread": true, "recall": true,
@@ -1511,7 +1542,7 @@ func HistoryGroupsFromEntries(transcript []window.Entry, mutations map[int64]Mut
 			}
 			out = append(out, HistoryGroupMeta{
 				Seq:              g[0].Seq,
-				LastSeq:          g[len(g)-1].Seq,
+				LastSeq:          g[len(g)-1].Last(),
 				Role:             "user",
 				Origin:           head.Origin,
 				AnsweredSeq:      -1,

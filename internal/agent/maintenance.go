@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sort"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -115,7 +116,7 @@ methods:
 			// No supported protocol has a lossless remote endpoint.
 			continue
 		case "summary":
-			if !canSummarize(opts) || plan.kept >= built.Available || r != nil && r.trimmed != 0 || in.Transcript[plan.cut-1].Seq+1 != plan.start {
+			if !canSummarize(opts) || plan.kept >= built.Available || r != nil && r.trimmed != 0 || in.Transcript[plan.cut-1].Last()+1 != plan.start {
 				continue
 			}
 			if !forcedCut {
@@ -151,7 +152,10 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 	if err != nil || h == nil {
 		return err
 	}
-	cut := len(action.source)
+	cut := sort.Search(len(r.transcript), func(i int) bool { return r.transcript[i].Seq > h.LastSeq })
+	if cut == len(r.transcript) || r.transcript[cut].Seq != h.LastSeq+1 {
+		return nil
+	}
 	preview := *r
 	preview.ts.Handoff, preview.ts.WindowStartSeq = h, r.transcript[cut].Seq
 	preview.transcript, preview.trimmed = r.transcript[cut:], 0

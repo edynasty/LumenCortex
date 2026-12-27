@@ -144,6 +144,20 @@ The last term limits tool previews even when repair borrows toward $H$. Its 18,4
 
 Offline regression coverage: `TestWorkingTokensProjection` (both mode budgets), `TestWorkingTokensAdaptiveRetention`, `TestEstimateContextWindowSampleGuards`, `TestVoluntaryCutPricesFinalObservation`, `TestWorkingTokensReversible` (1M → 272K → 640K → auto), `TestWorkingTokensRepairRoom` and `TestWorkingTokensEarlyNote`; [voluntary, forced and explicit maintenance](../internal/agent/maintenance_test.go) (`TestVoluntaryCutNeedsNetHeadroom`, `TestManualMaintenanceSummaryAndFallbacks`), [8K projection](../internal/agent/context_space_stage3_test.go) (`TestProjectCandidate8KModelClampsCompactSlackWithoutFalseOverflow`) and [observed windows](../runtime/context_graph_test.go) (`TestContextWindowProjectionLatestAnsweredAndReset`).
 
+### Probe and frozen Tail Fold
+
+`probe` marks an investigation, not a task or a verification verdict. It is offered only when all tool routes have a known physical context of at least 32,000 tokens and policy permits it. `/space` does not change the catalog. Use `{"action":"open","goal":"check the parser"}` and later `{"action":"close","outcome":"refuted","finding":"the input already parsed"}`. `goal` is required on open, `finding` optional on close; both are secret-masked single lines of at most 256 UTF-8 bytes. The stack holds four probes. A second call in one assistant step gets a tool error. Successful completion abandons any open probes without creating work obligations.
+
+`Loop.closeProbe` starts at the open assistant and stops **before** the close assistant, including none of its sibling calls. Each contiguous segment of complete, settled assistant/tool groups is priced independently. User inputs, steering, imports, resumes, notices, state deltas, deliveries, gate feedback, pending images, unread or unsettled work and nested certificates cannot be crossed. If authorization, execution identity or file residue is missing, keep the raw rows.
+
+$$
+\Delta_{\mathrm{fold}} = T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}]) - T_{\mathrm{anchor}} \ge 8{,}192
+$$
+
+Both terms use local `window.Estimate` units: sum the public physical messages (inclusive, without run-only echo or pixels), then subtract the **whole** `OriginContextView` anchor message. Equality qualifies. `refuted` and `abandoned` fold at close. `confirmed` stays raw until `Loop.activateConfirmed` sees enabled watermark pressure ($\mathrm{Used}\ge M$ or a capacity cut), before head maintenance. This is independent of the voluntary prefix guard.
+
+`Loop.freezeProbe` freezes at most 1,024 UTF-8 bytes: range, group count, outcome, model labels, path/blob residue against HEAD, partial or unknown shell effects, up to eight sequence/tool/execution/evidence witnesses and overflow/unknown counts. Later edits do not rewrite it. `session_context_marks` stores the certificate, not a replacement transcript. Withholding any covered row or revoking a source replaces the entire anchor with a content-free marker. A fold does not advance the durable floor. It drops interior observations and echo, keeps notice ACKs on physical rows and refreshes State when hidden note receipts matter. Resume and active repair use raw execution history for causal floors, but charge an authorized pre-gate fold only once. No new fold may intersect the active suffix from `MinRequiredSeq` onward. Inspect current files when verbatim edits matter; an anchor is not verification.
+
 ### Daily features
 
 In global or trusted workspace `lumencortex.yaml`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.

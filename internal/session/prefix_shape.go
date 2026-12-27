@@ -27,6 +27,9 @@ type PrefixShape struct {
 	// Ordered fixed-width fingerprints of the insertion seq and text digest.
 	// No view must encode exactly as it did in the original Format 26 rows.
 	View []byte `json:"view,omitempty"`
+	// One digest of the visible folds, including intervals and revisions. Omit
+	// it entirely for unchanged legacy shapes, even those with observations.
+	Folds string `json:"folds,omitempty"`
 }
 
 // PrefixEvidence is what a main request stores for the next main request of its session to compare with.
@@ -65,6 +68,9 @@ func validShape(s PrefixShape) error {
 		if !digestRE.MatchString(d) {
 			return invalid("invalid prefix digest")
 		}
+	}
+	if s.Folds != "" && !digestRE.MatchString(s.Folds) {
+		return invalid("invalid prefix fold digest")
 	}
 	if s.Mode != "full" && s.Mode != "compact" {
 		return invalid("invalid prefix mode")
@@ -136,7 +142,7 @@ func comparePrefix(prev PrefixShape, next PrefixShape) []string {
 	if prev.Tools != next.Tools {
 		out = append(out, PrefixReasonTools)
 	}
-	if prev.Mode != next.Mode || prev.ReceiptNotes != next.ReceiptNotes {
+	if prev.Mode != next.Mode || prev.ReceiptNotes != next.ReceiptNotes || prev.Folds != next.Folds {
 		out = append(out, PrefixReasonProjection)
 	}
 	if prev.FirstSeq != next.FirstSeq {

@@ -21,8 +21,10 @@ func runtimeNoticeRefs(refs []string, built window.Result, basis *session.Notice
 		if m.Role != "user" || m.Origin != protocol.OriginRuntimeNotice || m.Content == window.WithheldContent || m.Content == session.RetiredContextDelta {
 			continue
 		}
-		// Window.Build selects a contiguous transcript suffix after the system and state.
-		seq := built.LastSeq - int64(len(built.Messages)-1-i)
+		seq, through := built.PhysicalRange(i)
+		if seq < 0 || seq != through {
+			continue // only a physical notice row can be acknowledged
+		}
 		basis.Visible = append(basis.Visible, session.ProjectedNotice{Seq: seq, Content: m.Content})
 		if !slices.Contains(refs, "origin:runtime_notice") {
 			refs = append(refs, "origin:runtime_notice")

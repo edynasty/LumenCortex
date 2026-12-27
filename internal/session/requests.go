@@ -72,6 +72,7 @@ type RequestAdmission struct {
 	Prefix            *PrefixShape // final projection of a main request, nil for an unmeasured request
 	Notices           NoticeBasis  `json:"-"` // ephemeral; the envelope stores only provenance refs
 	ValidityFence     *int64       `json:"-"` // oldest fence cursor of any request-only observations
+	FoldRevisions     []int64      `json:"-"` // visible anchors, in physical order; never a substitute for the window
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }
@@ -273,6 +274,11 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		// Projecting a later run must never make that source eligible again.
 		if a.Purpose == PurposeTitle && epoch != 0 {
 			fenced = true
+		}
+		if !fenced && len(a.FoldRevisions) != 0 {
+			if fenced, err = contextFoldsFenced(ctx, conn, a); err != nil {
+				return err
+			}
 		}
 		env.FenceEpoch = epoch
 		var reason, prefix any

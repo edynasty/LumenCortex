@@ -122,7 +122,7 @@ func randTranscript(r *rand.Rand, caseID int) ([]Entry, []int) {
 	out := make([]Entry, len(ms))
 	for i, m := range ms {
 		out[i] = Entry{Seq: seq, Msg: m}
-		seq += int64(1 + r.IntN(3)) // strictly ascending, not necessarily dense
+		seq++ // gaps are valid only when an explicit anchor covers them
 	}
 	return out, starts
 }
@@ -188,6 +188,10 @@ func TestBuildProperties(t *testing.T) {
 		// Contiguous suffix of the input transcript, starting on a group boundary.
 		k := len(tr) - len(tail)
 		for i, m := range tail {
+			from, through := res.PhysicalRange(len(system) + 1 + i)
+			if from != tr[k+i].Seq || through != from {
+				t.Fatalf("case %d: message %d covers %d..%d, want row %d", c, i, from, through, tr[k+i].Seq)
+			}
 			if !reflect.DeepEqual(m, tr[k+i].Msg) {
 				t.Fatalf("case %d: output is not a contiguous suffix (index %d)", c, i)
 			}

@@ -147,13 +147,66 @@ func TestValidityHeldWindowControl(t *testing.T) {
 	t.Logf("%d held requests, %d reader calls, %d extra estimated input tokens across requests, 0 additional evictions", len(live.requests), live.reads, extra)
 }
 
+func TestValiditySplicesAcrossPhysicalFolds(t *testing.T) {
+	rows := []window.Entry{
+		{Seq: 10, Msg: protocol.Message{Role: "assistant", Content: "before"}},
+		window.Fold{From: 11, Through: 15, Revision: 8, Anchor: "fold"}.Entry(),
+		{Seq: 16, Msg: protocol.Message{Role: "assistant", Content: "after", ToolCalls: []protocol.ToolCall{call("c", "read", `{}`)}}},
+		{Seq: 17, Msg: protocol.Message{Role: "tool", ToolCallID: "c", Content: "receipt"}},
+		{Seq: 18, Msg: protocol.Message{Role: "user", Origin: protocol.OriginCompletionBlocked, Content: "gate"}},
+	}
+	build := func(rows []window.Entry) window.Result {
+		t.Helper()
+		w, err := window.Build(window.Input{State: protocol.Message{Role: "user", Content: "state"}, Transcript: rows}, window.Budget{Context: 8192})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	w := build(rows)
+	if viewAnchor(w) != 17 || viewAnchor(build(rows[:2])) != 15 || viewAnchor(build(rows[4:])) != 17 {
+		t.Fatal("view lost a physical tail or crossed the completion correction")
+	}
+	v := runView{first: 10}
+	for _, seq := range []int64{10, 11, 13, 15, 17} {
+		m := contextView(fmt.Sprint("view-", seq))
+		v.items = append(v.items, viewItem{after: seq, msg: m})
+		v.tokens += window.Estimate(m)
+	}
+	kept := v.forWindow(w)
+	if len(kept.items) != 2 || kept.tokens != window.Estimate(v.items[0].msg)+window.Estimate(v.items[4].msg) || v.items[1].after != 11 {
+		t.Fatalf("wrong token debit or mutated answered view: %+v, %+v", kept, v)
+	}
+	echo := make([]protocol.Echo, len(w.Messages))
+	echo[1] = protocol.NewEcho("k", []byte("before private"), 3)
+	echo[3] = protocol.NewEcho("k", []byte("after private"), 5).BoundToPrefix()
+	msgs, sent := kept.wire(w, echo)
+	want := []string{"state", "before", "view-10", "fold", "after", "receipt", "view-17", "gate"}
+	if len(msgs) != len(want) || len(sent) != len(want) {
+		t.Fatalf("messages=%d echoes=%d", len(msgs), len(sent))
+	}
+	for i, text := range want {
+		if msgs[i].Content != text || sent[i].IsZero() != (i != 1 && i != 4) || sent[i].PrefixBound() != (i == 4) {
+			t.Fatalf("misplaced message or private echo at %d: %q", i, msgs[i].Content)
+		}
+	}
+	if also, empty := kept.wire(w, nil); !reflect.DeepEqual(also, msgs) || empty != nil {
+		t.Fatal("prefix checking and provider send disagree")
+	}
+	if moved := v.forWindow(build(rows[1:])); len(moved.items) != 0 || moved.tokens != 0 {
+		t.Fatal("a real cut retained stale evidence")
+	}
+}
+
 type viewShapeStore struct {
 	*memoryStore
-	shapes []*session.PrefixShape
+	shapes    []*session.PrefixShape
+	revisions [][]int64
 }
 
 func (s *viewShapeStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
 	s.shapes = append(s.shapes, a.Prefix)
+	s.revisions = append(s.revisions, a.FoldRevisions)
 	return s.memoryStore.AdmitRequest(ctx, a)
 }
 
@@ -219,10 +272,12 @@ func TestValidityHeldQuotaRetiresInPlace(t *testing.T) {
 			reads++
 			return validity.Observation{Text: fmt.Sprint("finding-", reads, strings.Repeat("a", 1150))}, nil
 		}}
-		p := candidateProjection{UsableInput: usable, Window: window.Result{FirstSeq: 1, Messages: []protocol.Message{{Role: "user", Content: "hi"}}}}
+		p := candidateProjection{UsableInput: usable, Window: window.Result{FirstSeq: 1}}
 		for i := range 20 {
 			p.Window.LastSeq = int64(i + 1)
-			p.view = r.view.at(1)
+			p.Window.Messages = append(p.Window.Messages, protocol.Message{Role: "user", Content: "hi"})
+			p.Window.Seqs = append(p.Window.Seqs, p.Window.LastSeq)
+			p.view = r.view.forWindow(p.Window)
 			p.view.changed = true
 			if err := l.observeView(t.Context(), "s", r, &p); err != nil {
 				t.Fatal(err)
@@ -246,7 +301,9 @@ func TestValidityHeldQuotaRetiresInPlace(t *testing.T) {
 			t.Fatal("request-only view acknowledged as a notice")
 		}
 		p.Window.FirstSeq, p.Window.LastSeq = 9, 21
-		p.view = r.view.at(9)
+		p.Window.Messages = append(p.Window.Messages[8:], protocol.Message{Role: "user", Content: "next"})
+		p.Window.Seqs = append(p.Window.Seqs[8:], 21)
+		p.view = r.view.forWindow(p.Window)
 		if err := l.observeView(t.Context(), "s", r, &p); err != nil || len(p.view.items) != 1 || p.view.items[0].after != 21 || !strings.HasPrefix(p.view.items[0].msg.Content, "finding-") {
 			t.Fatalf("natural cut did not rebuild: %v", err)
 		}

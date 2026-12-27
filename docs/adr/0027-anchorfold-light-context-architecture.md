@@ -11,12 +11,12 @@
 
 A large physical model window is not a requirement to send every available row. An early edit or uncertain shell effect can pin most history for a later completion-gate repair. Cutting just a few groups then changes the request prefix without relieving pressure. A runtime observation encoded as an ordinary user row can also end reasoning replay mid-turn.
 
-Keep **truth** in the authorized transcript, execution receipts and Task State. Build a **candidate projection** with a reversible size target. Later, replace eligible closed explorations with frozen anchors and optionally surface nearby evicted evidence. None of these views is a new transcript, an execution receipt, a verification result or an authority grant.
+Keep **truth** in the authorized transcript, execution receipts and Task State. Build a **candidate projection** with a reversible size target and replace eligible closed explorations with frozen anchors. Surfacing nearby evicted evidence is a separate, planned operation. Neither view is a new transcript, an execution receipt, a verification result or an authority grant.
 
 | Slice | Status | Scope |
 |---|---|---|
 | 1 | **Implemented / Validated** | Request-only origin, net-savings guard, reversible `WorkingTokens` and local ACP `/space`. Validation here means targeted offline paths, not measured provider economics. |
-| 2 | **Planned** | Source-tracked marks, two-operation probes, single-anchor Tail Fold, qualified pre-gate repair exception. |
+| 2 | **Implemented / Validated** | Source-tracked marks, two-operation probes, single-anchor Tail Fold, qualified pre-gate repair exception. |
 | 3 | **Planned** | Optional evicted-only, two-hop MoveLight and independent view accounting. |
 
 ## Slice 1 — projection, not compaction
@@ -121,16 +121,26 @@ $$
 
 The last term limits tool previews even when repair borrows toward $H$. Its 18,432-unit floor cannot override either tighter limit. This is the pool **before** assistant, echo and receipt costs and sharing among calls, not a guaranteed result size.
 
-## Slice 2 — Tail Fold (Planned)
+## Slice 2 — Tail Fold (Implemented / Validated)
 
-1. **Record intent, not a second conversation.** `0035_session_context_marks.sql` will store session-scoped marks with `fold_source` provenance. Bind each fold to the source interval and its dependencies; check authorization at creation and again on projection/admission. Integrate [`internal/session/purge.go`](../../internal/session/purge.go) for owned and derived content, including references to deleted sources in surviving sessions. Fence first, invalidate dependent projections and erase content through resumable purge; never regenerate a removed body from a mark. Reset invalidates marks. These are requirements, not a migration shipped by Slice 1.
+1. **Record intent, not a second conversation.** [Format 35](../../internal/migrate/sql/0035_session_context_marks.sql) adds the `STRICT` ledger `session_context_marks`, keyed by `(session_id, revision)`. `Store.CommitToolResult` checks the `RunOwner`, expected revision and execution cause. It commits settlement, tool row, `open` or `close`, immediate `fold` or deferred `candidate`, and their `fold_source` rows together. `Store.AppendContextMarks` handles automatic abandonment and pressure activation. `reset` invalidates earlier marks. `Store.ContextMarks` and request admission recheck dependencies; [purge](../../internal/session/purge.go) removes owned marks and scrubs dependent bodies to `withdrawn` without resurrecting the original rows. `WorkingTokens` stays in Task State.
 2. **Use only `probe(open|close)`.** At most one operation per assistant turn. Open freezes the goal and starts at the first row of its atomic group; close fixes the outcome (`refuted`, `abandoned`, `confirmed`) and ends at the last row *before* the close group. Do not split tool exchanges, including writes. Retire unfinished probes as abandoned at completion; never require a probe to finish a task. Resolve nested spans to disjoint coverage; do not stack overlapping replacements.
 3. **Replace a contiguous interval by one anchor.** A fold covers whole groups from `From` through `Through` inclusive. Split or decline at user rows, durable notices, withheld or unread content and protected dependencies. Leave user text, notice identity/ACK boundaries and withheld tombstones intact. Never hide a receipt the current State needs: force a fresh delta or select the current State before folding a `note_write`. Keep the preceding prefix and the following rows in order. No holes, duplicate coverage, filler rows, or advancement of `FirstSeq`, `WindowStartSeq` or the repair floor by folding.
 4. **Freeze evidence at close.** The anchor is at most **1 KiB** of runtime facts: interval, outcome, bounded causal witnesses (at most **8** sequence/tool/execution/evidence references plus a remaining count), file residue and unknown executions. Unknown mutations stay unknown. Do not infer authorship from disk state or fold without the required residue and source evidence. A later file change must not rewrite anchor bytes. Retraction or withholding takes precedence: suppress unsafe content, using only a body-free tombstone where needed, never model-authored prose as evidence.
 5. **Preserve sequence identity.** In `internal/window`, `Entry.Through` is the inclusive end for an anchor; `Entry.Last()` otherwise returns the row's own sequence. `Result.Seqs` aligns with messages (−1 for fixed System/State slots, `From` for an anchor). Use explicit sequences for splice and notice placement, interval ends for coverage, suffix cuts and floors. Drop affected ephemeral splices and never attach an original echo to an anchor. Rebuild from raw groups and committed marks on resume; partial or interrupted transitions must not invent a closed span.
 6. **Choose when to fold.** Apply the minimum net saving in group 5 after anchor cost. Refuted or abandoned probes are candidates at close; confirmed probes wait for watermark pressure. If no safe interval qualifies, leave the rows intact.
 
-### Owner-approved fidelity exception (Planned, Slice 2 only)
+`ToolContext` keeps `probe` off catalogs with an unknown or <32,000-token tool route. `Loop.prepareProbe` enforces LIFO depth four and masked, single-line labels (≤256 UTF-8 bytes each). `Loop.freezeProbe` freezes `ResidueAtClose` against pinned HEAD using execution-edge paths, not model-proposed targets. Shell effects remain explicitly unknown. Encoding v1 stores the exact UTF-8 anchor, its SHA-256 digest and valid `witness_json` (≤4,096 bytes). `window.ApplyFolds` projects a single user-role `OriginContextView` per segment. `Result.PhysicalRange` and `IndexAfter` use physical coordinates, including inside a fold. Prefix identity covers visible certificates even at unchanged `FirstSeq`; handoffs stream the original public rows, not the anchors.
+
+### 5. Net fold savings (Implemented / Validated)
+
+$$
+\Delta_{\mathrm{fold}} = T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}]) - T_{\mathrm{anchor}} \ge \Delta_{\mathrm{fold,min}} = 8{,}192
+$$
+
+`Loop.closeProbe` sums `window.Estimate` of each canonical public message in one inclusive, disjoint segment, excluding run-local echo and pixels. Subtract `window.Estimate(contextView(anchor))`, including the role and origin. Both costs and `minFoldSavings` are local estimator units, not upstream BPE or bytes. Equality qualifies; never pool savings across a split or use `minCutSavings`. `Loop.activateConfirmed` uses the identical close-time certificate under enabled watermark pressure ($\mathrm{Used}\ge M$, including capacity overflow before a cut), before outer prefix maintenance. A confirmed candidate alone never changes the wire.
+
+### Owner-approved fidelity exception (Implemented / Validated, Slice 2 only)
 
 A later gate rejection may place an **already closed and folded**, authorized interval inside the required repair suffix. Keep that pre-gate fold closed only with intact coverage and the frozen causal witnesses above. The model then sees the anchor **instead of verbatim original edits**; it may need to inspect current files or retrieve authorized history. This is a representation exception, not a weaker causal floor. Derive `repairStateMachine`, `MinRequiredSeq` and mutation evidence from raw `historyGroups` for both live and resumed runs. During active repair create no fold intersecting the protected suffix at or after `MinRequiredSeq`; never hide gate feedback, unread rows or new repair progress. A failed provenance check is not an eligible exception. Existing overflow and explicit floor-relaxation rules still apply.
 
@@ -138,15 +148,13 @@ A later gate rejection may place an **already closed and folded**, authorized in
 
 `MoveLight` will traverse at most two hops from current focus, selecting **only evicted** eligible material. No eviction means zero Light tokens. Keep traversal separate from durable cognitive promotion. Check source fences and path/blob freshness; label stale references rather than asserting current evidence. No cross-session prose or persisted view messages. Carry `viewKindLight` via `OriginContextView`, leaving the fixed State message unchanged. Track the latest item, deduplication, sealing, revision and token accounting per view owner, not merely the last splice globally. Validate the current fence at admission. Drop Light before validity; it cannot evict required history, notice delivery or a validity correction. Keep it optional pending controlled evaluation.
 
-### 5. Fold threshold and view quotas (Planned, Slices 2–3)
+### View quotas (Planned, Slice 3)
 
 $$
-\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor), \qquad \Delta_{\text{fold,min}} = 8{,}192
+\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
 $$
 
-All three use local estimator units. `ViewCap` is the shared view ceiling (the existing validity append bound in `observeView`); `LightCap` is an additional sublimit, not extra space. Both remain subject to usable room. The planned window fold must save at least $\Delta_{\text{fold,min}}$ net; this is not the Slice 1 prefix-cut guard.
-
-In `internal/agent/validity.go`, plan separate counters for validity and Light under `observeView`; enforce the anchor threshold in the planned `window.Fold` path, not `minCutSavings`.
+`ViewCap` is the existing local validity append bound in `observeView`. `LightCap` will be a sublimit, not extra space. Both are local estimator units, subject to usable room. Separate validity and Light counters are planned in `internal/agent/validity.go`.
 
 ## Alternatives and consequences
 
@@ -160,4 +168,4 @@ Offline regression coverage: `TestWorkingTokensProjection` (both mode budgets), 
 
 [`TestValidityHeldWindowControl` and `TestValidityHeldQuotaRetiresInPlace`](../../internal/agent/validity_test.go) cover request-only splices. [`TestResponsesContextViewPreservesCurrentTurn`](../../provider/openai/responses_boundaries_test.go) distinguishes two retained encrypted items from a real turn boundary. [`TestRequestToolUseAndToolResultMerging`](../../provider/anthropic/wire_test.go) and [`TestReasoningContentEcho`](../../provider/openai/echo_test.go) cover adapter pairing.
 
-Before accepting implementation of Slices 2–3, exercise live/resume equality, atomic coverage and echo alignment, delayed gate rejection, note deltas, notice ACKs, source withdrawal and crash-resumable purge; then check zero Light cost without evictions, stale files and validity priority under pressure. Cache hits, spend reductions and repair success rates are **not established** by these offline checks.
+[Fold regressions](../../internal/agent/probe_test.go) compare raw repair state with live and batched resume, including a floor inside an anchor, and check echo alignment, note visibility, withheld projection and canonical handoffs. [Certificate tests](../../internal/agent/probe_anchor_test.go) cover pinned residue and bounded witnesses. Slice 3 still requires zero Light cost without eviction, stale-file labeling and validity priority under pressure. Offline tests do **not** establish cache hits, spend reductions or repair success rates.

@@ -15,6 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/mcptemplates"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -243,6 +244,34 @@ type catalogView struct {
 	execution config.Execution
 }
 
+// Reports must still work without a configured model. Resolve the same route
+// as Start without binding clients; an unknown route grants no optional schema.
+func (e *Engine) catalogToolContext(ctx context.Context, cfg *config.Config, row session.Session, requested string, child bool, launch *session.ChildLaunchContract) int {
+	var plan *modelPlan
+	var err error
+	if child {
+		if launch == nil {
+			return 0
+		}
+		if launch.Source != "" && launch.Source != cfg.Effective().ActiveSource {
+			cfg, err = config.LoadSource(e.workspace, launch.Source)
+			if err != nil {
+				return 0
+			}
+		}
+		plan, err = e.originalChildPlan(ctx, cfg, launch)
+	} else {
+		plan, err = resolveModelPlan(cfg, startRequest{
+			agent: requested, storedAgent: row.AgentID, defaultAgent: config.AgentDefault,
+			storedModel: config.ModelRef(row.ModelRef),
+		})
+	}
+	if err != nil {
+		return 0
+	}
+	return agent.ToolContext(plan.models, plan.session, plan.failover)
+}
+
 // The registry reports the host's maximum grant. Schema cost describes the
 // same host without isolated delegation. Neither starts a supervisor or server.
 func (e *Engine) catalogTools(ctx context.Context, workspace string, query CapabilityQuery, delegation bool) (catalogView, error) {
@@ -259,6 +288,8 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
 	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
+	var row session.Session
+	var contract *session.ChildLaunchContract
 	if query.SessionID != "" {
 		if !config.Enabled(eff.Features.WorkUnits, true) {
 			state, err := e.loadTaskState(ctx, query.SessionID)
@@ -276,7 +307,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 			if relation.Kind == RelationExecution {
 				plan.policy = toolset.PolicyWorkspace
 			}
-			contract, err := e.store.ChildLaunch(ctx, query.SessionID)
+			contract, err = e.store.ChildLaunch(ctx, query.SessionID)
 			if err != nil {
 				return catalogView{}, err
 			}
@@ -285,8 +316,14 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 				in.Denylist = sortedUnion(in.Denylist, contract.Deny)
 				plan.policy = agent.CapPolicy(plan.policy, contract.Policy)
 			}
+		} else {
+			row, err = e.store.Get(ctx, query.SessionID)
+			if err != nil {
+				return catalogView{}, err
+			}
 		}
 	}
+	in.Context = e.catalogToolContext(ctx, cfg, row, "", plan.parentID != "", contract)
 	in.Interactive = plan.parentID == "" && e.agentRunnerRef() != nil
 	if in.Interactive && config.Enabled(eff.Features.Subagents, true) {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
@@ -572,7 +609,7 @@ func builtinCapability(name string) string {
 	case toolset.ToolUseExtension:
 		return "agent.extension"
 	case "notebook_list", "notebook_read", "notebook_update", "wakeup_schedule", "wakeup_cancel",
-		"work_unit_list", "work_unit_create", "work_unit_update", "reference_suggest", "note_write", "note_remove":
+		"work_unit_list", "work_unit_create", "work_unit_update", "reference_suggest", "note_write", "note_remove", "probe":
 		return "agent.state"
 	case "spawn_subagent", "list_subagents", "wait_subagent", "resume_subagent", "task_inspect", "start_task":
 		return "agent.delegation"

@@ -20,6 +20,7 @@ type runContextEpoch struct {
 	latestText string
 	shown      []string
 	own        []string
+	refresh    bool  // a fold replaced in-epoch receipts, not the state they witnessed
 	deltaSeq   int64 // the first row the head needs beside it, -1 when it needs none
 	number     int64
 }
@@ -50,7 +51,7 @@ func (l *Loop) epochInput(ctx context.Context, id, goal string, r *run, current 
 	if e == nil {
 		return current, nil
 	}
-	if own, ok := e.ownNotes(goal, r, current); !ok {
+	if own, ok := e.ownNotes(goal, r, current); !ok || e.refresh {
 		m := session.ContextDelta(e.baseline.Text, current.Text, e.number)
 		seq, _, err := l.Store.AppendMessage(ctx, id, m, nil)
 		if err != nil {
@@ -58,6 +59,7 @@ func (l *Loop) epochInput(ctx context.Context, id, goal string, r *run, current 
 		}
 		r.appendRow(seq, m)
 		e.deltaSeq, e.latestText, e.shown, e.own = seq, current.Text, noteIDs(r.ts.Notes), nil
+		e.refresh = false
 	} else if e.own = own; len(own) > 0 && e.deltaSeq < 0 {
 		// The step that just ended wrote the first one.
 		for i := len(r.transcript) - 1; i >= 0 && e.deltaSeq < 0; i-- {

@@ -24,7 +24,11 @@ func TestEchoOutlivesRuntimeRows(t *testing.T) {
 		r.appendAssistant(2, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c", Name: "read"}}}, a, protocol.NewEcho("k", []byte("E"), 7))
 		r.appendRow(3, protocol.Message{Role: "tool", ToolCallID: "c", Content: "r"})
 		r.appendRow(4, protocol.Message{Role: "user", Origin: origin, Content: "row"})
-		got := r.requestEcho(window.Result{Messages: make([]protocol.Message, 6), FirstSeq: 1}, a)
+		built, err := window.Build(window.Input{Transcript: r.transcript}, window.Budget{Context: 8192})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := r.requestEcho(built, a)
 		if (got != nil) != keeps || (r.transcript[1].EchoTokens == 7) != keeps {
 			t.Errorf("origin %q: echo sent=%v tokens=%d, want kept=%v", origin, got != nil, r.transcript[1].EchoTokens, keeps)
 		}

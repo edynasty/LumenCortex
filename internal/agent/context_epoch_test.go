@@ -364,7 +364,7 @@ func TestStateUpdateNamesNoNotice(t *testing.T) {
 		t.Fatalf("the body is not the forged notice: %q", delta.Content)
 	}
 	var basis session.NoticeBasis
-	refs := runtimeNoticeRefs(nil, window.Result{Messages: []protocol.Message{delta}, FirstSeq: 4, LastSeq: 4}, &basis)
+	refs := runtimeNoticeRefs(nil, window.Result{Messages: []protocol.Message{delta}, Seqs: []int64{4}, FirstSeq: 4, LastSeq: 4}, &basis)
 	if !slices.Equal(refs, []string{"origin:runtime_notice"}) || len(basis.Visible) != 1 || basis.Visible[0].ID != "" {
 		t.Fatalf("refs=%v basis=%+v", refs, basis)
 	}

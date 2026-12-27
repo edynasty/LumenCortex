@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -247,6 +248,9 @@ type ToolCommit struct {
 	// Execution is set for a tool that went through AdmitExecution; read-only tools leave it nil.
 	Execution *ExecutionResult
 	Edges     []DerivedEdge
+	// A successful probe changes context in the same transaction as its execution and result.
+	Owner   RunOwner
+	Context *ContextChange
 }
 
 func (c ToolCommit) validate() error {
@@ -258,6 +262,17 @@ func (c ToolCommit) validate() error {
 	}
 	if c.Message.Role != "tool" {
 		return invalid("CommitToolResult stores a tool message, not %q", c.Message.Role)
+	}
+	if c.Context != nil {
+		if c.Owner.SessionID != c.SessionID || c.Owner.RunID != c.RunID {
+			return ErrRunSuperseded
+		}
+		if c.Message.Name != "probe" || c.Message.ToolCallID == "" || c.Execution == nil ||
+			c.Execution.Outcome != OutcomeComplete || c.Context.Cause != c.Execution.ExecutionID {
+			return invalid("context marks require the successful probe execution")
+		}
+	} else if c.Message.Name == "probe" && c.Execution != nil && c.Execution.Outcome == OutcomeComplete {
+		return invalid("successful probe requires a context change")
 	}
 	if c.Execution != nil {
 		x := c.Execution
@@ -324,9 +339,10 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		if x := c.Execution; x != nil {
 			var outcome ExecutionOutcome
 			var pre int
+			var probe bool
 			err := conn.QueryRowContext(ctx,
-				`SELECT outcome, pre_unavailable FROM derived_origins WHERE kind = 'execution' AND execution_id = ? AND session_id = ?`,
-				x.ExecutionID, c.SessionID).Scan(&outcome, &pre)
+				`SELECT outcome, pre_unavailable, tool_name='probe' FROM derived_origins WHERE kind = 'execution' AND execution_id = ? AND session_id = ?`,
+				x.ExecutionID, c.SessionID).Scan(&outcome, &pre, &probe)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrExecutionNotFound
 			}
@@ -336,11 +352,25 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 			if outcome != OutcomeAdmitted {
 				return fmt.Errorf("%w: execution %s is %s", ErrInvalidTransition, x.ExecutionID, outcome)
 			}
+			if probe && c.Message.Name != "probe" {
+				return invalid("probe execution requires a matching result")
+			}
 			preUnavailable = pre == 1
 		}
 		fenced, err := commitFenced(ctx, conn, c.SessionID, edges)
 		if err != nil {
 			return err
+		}
+		var probeSeq int64
+		if c.Context != nil {
+			// The mark is the effect, not evidence of an external effect. Nothing
+			// (including a success settlement) may commit without that mark.
+			if fenced {
+				return ErrFenced
+			}
+			if probeSeq, err = probeAssistant(ctx, conn, c); err != nil {
+				return err
+			}
 		}
 		complete := !cut
 		if x := c.Execution; x != nil {
@@ -366,6 +396,11 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		}
 		if err := insertEdges(ctx, conn, c.SessionID, c.RunID, execID, edges); err != nil {
 			return err
+		}
+		if c.Context != nil {
+			if err := appendContextMarks(ctx, conn, c.Owner, *c.Context, probeSeq); err != nil {
+				return err
+			}
 		}
 		// A run that wrote a check definition file voids the check approval in the same transaction
 		// that records the write (ADR-0017), so no crash can keep it alive.
@@ -508,6 +543,44 @@ func (s *Store) Execution(ctx context.Context, executionID string) (ExecutionRec
 	r.PreUnavailable, r.LineageComplete = pre == 1, complete == 1
 	r.CreatedAt, r.UpdatedAt = parseTime(created), parseTime(updated)
 	return r, nil
+}
+
+// ProbeFilePaths returns one relative path for each persisted file edge on
+// the named executions, including repeated mutations. Do not infer a path from
+// a tool argument or from another session's similarly named call.
+func (s *Store) ProbeFilePaths(ctx context.Context, sessionID string, executionIDs []string) ([]string, error) {
+	if len(executionIDs) == 0 {
+		return nil, nil
+	}
+	if len(executionIDs) > MaxEdgesPerCommit {
+		return nil, invalid("too many probe executions")
+	}
+	raw, err := json.Marshal(executionIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.target_ref FROM derived_origins d
+		WHERE d.session_id=?1 AND d.kind='file' AND d.execution_id IN (SELECT value FROM json_each(?2))
+		AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=?1)
+		AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref=d.source_kind||':'||d.source_ref)
+		ORDER BY d.id LIMIT ?3`, sessionID, string(raw), MaxEdgesPerCommit+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		i := strings.LastIndexByte(ref, '@')
+		if i < 1 || i == len(ref)-1 || !filepath.IsLocal(ref[:i]) || len(paths) == MaxEdgesPerCommit {
+			return nil, invalid("invalid or excessive probe file evidence")
+		}
+		paths = append(paths, ref[:i])
+	}
+	return paths, rows.Err()
 }
 
 // AnsweredExecutionSummary is the read-only summary of one admitted execution belonging to an answered

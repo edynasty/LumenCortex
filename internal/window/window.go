@@ -11,17 +11,28 @@ package window
 import (
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-// Entry is one persisted transcript row. EchoTokens is the adapter-reported size of the run-memory echo
-// attached to the row (0 when none); the echo bytes themselves never reach the builder.
+// Entry represents one transcript row or the complete interval of a frozen fold.
+// Only a raw row can carry an adapter's run-memory echo cost, never the echo bytes.
 type Entry struct {
-	Seq        int64
-	Msg        protocol.Message
-	EchoTokens int
-	shaken     bool // in-memory only: never treat projected metadata as a new receipt
+	Seq          int64
+	Through      int64 // inclusive end of a fold, zero on a raw row
+	FoldRevision int64 // positive for a live fold, zero for a withdrawn fold or raw row
+	Msg          protocol.Message
+	EchoTokens   int
+	shaken       bool // in-memory only: never treat projected metadata as a new receipt
+}
+
+// Last returns the last physical sequence represented by this entry.
+func (e Entry) Last() int64 {
+	if e.Through != 0 {
+		return e.Through
+	}
+	return e.Seq
 }
 
 // Budget is expressed in tokens.
@@ -52,8 +63,10 @@ type Held struct {
 
 // Result is the built request.
 type Result struct {
-	Messages []protocol.Message
-	FirstSeq int64 // seq of the oldest included transcript entry; -1 if none
+	Messages      []protocol.Message
+	Seqs          []int64 // parallel to Messages: physical starts, -1 for System and State
+	FoldRevisions []int64 // live anchors only, in the order sent
+	FirstSeq      int64   // seq of the oldest included transcript entry; -1 if none
 	// LastSeq is the seq of the newest included transcript entry; -1 if none. The included rows are
 	// the contiguous suffix [FirstSeq, LastSeq] of the transcript: the interval is the whole selection.
 	LastSeq int64
@@ -68,6 +81,24 @@ type Result struct {
 	Largest   int   // Tokens of the window without a Hold
 }
 
+// PhysicalRange returns the inclusive interval covered by a message. The next
+// start (or LastSeq at the tail) suffices because Groups checks continuity.
+func (r Result) PhysicalRange(i int) (from, through int64) {
+	if i < 0 || i >= len(r.Seqs) || r.Seqs[i] < 0 {
+		return -1, -1
+	}
+	if i+1 < len(r.Seqs) {
+		return r.Seqs[i], r.Seqs[i+1] - 1
+	}
+	return r.Seqs[i], r.LastSeq
+}
+
+// IndexAfter returns the message insertion slot after seq, never inside a
+// represented interval. A position before the window follows the fixed prefix.
+func (r Result) IndexAfter(seq int64) int {
+	return sort.Search(len(r.Seqs), func(i int) bool { return r.Seqs[i] > seq && r.Seqs[i] >= 0 })
+}
+
 var (
 	// ErrUnpaired: the transcript violates I2 (tool call / result pairing).
 	ErrUnpaired = errors.New("window: unpaired tool call or tool result")
@@ -76,12 +107,23 @@ var (
 	ErrOverflow = errors.New("window: context budget overflow")
 )
 
-// Groups splits the transcript into atomic groups. A group is one user
+// Groups splits a contiguous transcript into atomic groups. A group is one user
 // message, or one assistant message plus the tool messages that immediately
 // follow it and answer its calls. A tool message that answers no call of the
 // immediately preceding assistant message, a duplicate answer, or an
 // unanswered call is ErrUnpaired.
 func Groups(t []Entry) ([][]Entry, error) {
+	for i := range t {
+		e := &t[i]
+		if e.Seq < 0 || i > 0 && e.Seq-1 != t[i-1].Last() {
+			return nil, fmt.Errorf("window: invalid transcript coverage at seq %d", e.Seq)
+		}
+		if e.Through != 0 || e.FoldRevision != 0 || e.Msg.Origin == protocol.OriginContextView {
+			if !e.validAnchor() {
+				return nil, fmt.Errorf("window: invalid anchor at seq %d", e.Seq)
+			}
+		}
+	}
 	var groups [][]Entry
 	for i := 0; i < len(t); {
 		e := t[i]
@@ -242,16 +284,28 @@ func Build(in Input, b Budget) (Result, error) {
 			res.Tokens += cost
 		}
 	}
-	res.Messages = make([]protocol.Message, 0, len(in.System)+1+len(in.Transcript))
+	size := len(in.System) + 1 + len(in.Transcript)
+	for _, g := range groups[:first] {
+		size -= len(g)
+	}
+	res.Messages = make([]protocol.Message, 0, size)
 	res.Messages = append(res.Messages, in.System...)
 	res.Messages = append(res.Messages, in.State)
+	res.Seqs = make([]int64, len(res.Messages), size)
+	for i := range res.Seqs {
+		res.Seqs[i] = -1
+	}
 	for k := first; k < len(groups); k++ {
 		if res.FirstSeq < 0 {
 			res.FirstSeq = groups[k][0].Seq
 		}
 		for _, e := range groups[k] {
 			res.Messages = append(res.Messages, e.Msg)
-			res.LastSeq = e.Seq
+			res.Seqs = append(res.Seqs, e.Seq)
+			res.LastSeq = e.Last()
+			if e.FoldRevision > 0 {
+				res.FoldRevisions = append(res.FoldRevisions, e.FoldRevision)
+			}
 		}
 	}
 	return res, nil

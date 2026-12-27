@@ -86,7 +86,7 @@ func TestRequestToolSchemasAreValidJSONSchema(t *testing.T) {
 				}
 			}
 			for _, want := range []string{"list_subagents", "spawn_subagent", "resume_subagent", "wait_subagent", "bash",
-				"apply_patch", "lsp_hover", "lsp_rename", "work_unit_update", "start_task"} {
+				"apply_patch", "lsp_hover", "lsp_rename", "work_unit_update", "probe", "start_task"} {
 				if !slices.Contains(names, want) {
 					t.Errorf("request tools lack %s: %v", want, names)
 				}

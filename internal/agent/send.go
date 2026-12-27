@@ -369,7 +369,7 @@ func sliceTranscriptAfterSeq(transcript []window.Entry, afterSeq int64) ([]windo
 	cutGroups := 0
 	cutEntries := 0
 	for _, g := range groups {
-		if g[len(g)-1].Seq <= afterSeq {
+		if g[len(g)-1].Last() <= afterSeq {
 			cutGroups++
 			cutEntries += len(g)
 			continue
@@ -802,7 +802,7 @@ func projectRows(
 		if canonical.omitView {
 			view = runView{first: built.FirstSeq, answered: true, tip: r.notices.TerminalID}
 		} else {
-			view = r.view.at(built.FirstSeq)
+			view = r.view.forWindow(built)
 		}
 		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref, view)
 	}
@@ -1200,6 +1200,12 @@ candidateLoop:
 		if repairErr != nil {
 			return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindStorage, Err: repairErr}
 		}
+		foldAtPressure := func() error {
+			return l.activateConfirmed(ctx, sessionID, goal, r, opts, cand, m, &canonical, repair, committedProgress, &groups)
+		}
+		if err := foldAtPressure(); err != nil {
+			return attempt{}, storeExit(err)
+		}
 		due, _ := TurnBoundary(r.turnRows(), cand.Ref)
 		previewTranscript := r.transcript
 		turnProgressSeq := committedProgress
@@ -1301,6 +1307,9 @@ candidateLoop:
 			}
 			if g, gerr := r.groups(l.maxContext()); gerr == nil {
 				groups = len(g)
+			}
+			if err := foldAtPressure(); err != nil {
+				return attempt{}, storeExit(err)
 			}
 		}
 		// Turn rule (§4.7, §4.8): re-check TurnBoundary after BeforeModelCall / applyPendingInputs.
@@ -1567,6 +1576,9 @@ candidateLoop:
 				if g, gerr := r.groups(l.maxContext()); gerr == nil {
 					groups = len(g)
 				}
+			}
+			if err := foldAtPressure(); err != nil {
+				return attempt{}, storeExit(err)
 			}
 			*decisions = (*decisions)[:decisionBase]
 			var rebuildErr error

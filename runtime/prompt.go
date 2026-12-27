@@ -502,6 +502,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		policy = toolset.PolicyReadOnly
 	}
 	sessionID := strings.TrimSpace(req.SessionID)
+	var contract *session.ChildLaunchContract
 	var session session.Session
 	child, childKind, childPolicy, childAgent := false, "", "", ""
 	var parentID string
@@ -607,7 +608,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		return EffectivePromptResult{}, err
 	}
 	if child {
-		contract, err := e.store.ChildLaunch(ctx, sessionID)
+		contract, err = e.store.ChildLaunch(ctx, sessionID)
 		if err != nil {
 			return EffectivePromptResult{}, err
 		}
@@ -639,6 +640,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		Delegation: delegation, Tasks: req.Subagents && !child,
 		TaskAgents: eff.DelegationAgents(config.AgentInfo.TaskEligible),
 		Claims:     verificationVerifierWanted(req.Verification, reviewEnabled) || reviewEnabled,
+		Context:    e.catalogToolContext(ctx, cfg, session, requested, child, contract),
 	})
 	result.Tools = make([]PromptTool, 0, len(stepTools))
 	for _, tool := range stepTools {

@@ -101,6 +101,7 @@ type ToolResultCommit struct {
 	RunID     string
 	Message   protocol.Message
 	Change    *TaskStateChange
+	Context   *session.ContextChange
 	Execution *session.ExecutionResult
 	Edges     []session.DerivedEdge
 }

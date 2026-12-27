@@ -144,6 +144,7 @@ func revocationReach(ctx context.Context, conn *sql.Conn, sourceID string, limit
 	for i := 0; i < len(reached); i++ {
 		next, err := selectStrings(ctx, conn, `
 			SELECT session_id FROM derived_origins WHERE source_kind = 'session' AND source_ref = ?1
+			UNION SELECT session_id FROM session_context_marks WHERE kind='fold_source' AND target_session_id=?1
 			UNION SELECT child_session_id FROM session_relations WHERE parent_session_id = ?1
 			UNION SELECT substr(target_ref, 9) FROM derived_origins WHERE session_id = ?1 AND kind = 'child_session' AND target_ref LIKE 'session:%'`,
 			reached[i])

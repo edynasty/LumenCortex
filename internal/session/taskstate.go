@@ -155,6 +155,11 @@ func putTaskState(ctx context.Context, q querier, sessionID string, w TaskStateW
 	if _, err := q.ExecContext(ctx, `DELETE FROM task_states WHERE session_id = ? AND version <= ? AND version <> (SELECT context_base_version FROM sessions WHERE id=?)`, sessionID, version-taskStateHistory, sessionID); err != nil {
 		return 0, err
 	}
+	if w.Reason == taskstate.ReasonContextReset {
+		if err := resetContextMarks(ctx, q, sessionID, version, at); err != nil {
+			return 0, err
+		}
+	}
 	if w.Reason == taskstate.ReasonContextReset || w.Reason == taskstate.ReasonContextCompact {
 		if _, err := q.ExecContext(ctx, `UPDATE sessions SET context_base_version=0 WHERE id=?`, sessionID); err != nil {
 			return 0, err

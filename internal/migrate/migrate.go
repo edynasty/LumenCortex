@@ -300,14 +300,22 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (? < 30 OR EXISTS(SELECT 1 FROM pragma_table_info('child_recovery_commands') WHERE name='confirm_worktree_digest'))
 		AND (? < 33 OR EXISTS(SELECT 1 FROM pragma_table_info('child_run_spend') WHERE name='uncertain_usage'))
 		AND (? < 34 OR EXISTS(SELECT 1 FROM pragma_table_info('session_messages') WHERE name='reasoning_text'))
+		AND (? < 35 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE name='session_context_marks' AND type='table' AND strict=1)
+		AND (SELECT count(*) FROM pragma_table_info('session_context_marks') WHERE name IN
+		('session_id','revision','cause','ordinal','kind','withdrawn_kind','format_version','open_seq','from_seq','through_seq',
+		 'goal','outcome','finding','anchor','anchor_digest','witness_json','source_count','source_revision','target_session_id','created_at')) = 20
+		AND (SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name='session_context_marks'
+		AND name IN ('idx_context_mark_sources','idx_context_mark_target','idx_context_mark_reset','idx_context_mark_probe')) = 4
+		AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='session_context_marks'
+		AND name IN ('context_mark_append','context_mark_immutable','context_mark_owner_delete')) = 3))
 		AND (? < 23 OR ((SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('contract_version','contract_digest','contract_json')) = 3
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='session_contract_immutable')))`,
-		version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
+		version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

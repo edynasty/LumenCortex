@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/toolset"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -143,6 +145,95 @@ func TestStepToolsDelegationGrantAndDenylist(t *testing.T) {
 	if got := status["start_task"]; got.Included || got.Reason != ToolReasonDelegation {
 		t.Fatalf("isolated start_task=%+v", got)
 	}
+}
+
+func TestProbeCatalogUsesPhysicalRouteMinimum(t *testing.T) {
+	models := map[config.ModelRef]Model{
+		"large":   {ToolCalling: true, Context: 128_000},
+		"exact":   {ToolCalling: true, Context: 32_000},
+		"below":   {ToolCalling: true, Context: 31_999},
+		"small":   {ToolCalling: true, Context: 8_000},
+		"default": {ToolCalling: true, Context: config.DefaultContext, DefaultContext: true},
+		"unknown": {ToolCalling: true},
+		"text":    {Context: 8_000},
+	}
+	for _, tc := range []struct {
+		primary  config.ModelRef
+		failover []config.ModelRef
+		want     int
+	}{
+		{"small", nil, 8_000},
+		{"below", []config.ModelRef{"large"}, 31_999},
+		{"exact", []config.ModelRef{"large"}, 32_000},
+		{"large", []config.ModelRef{"exact", "small"}, 8_000},
+		{"large", []config.ModelRef{"large", "exact", "text"}, 32_000},
+		{"large", []config.ModelRef{"text"}, 128_000},
+		{"default", nil, 0},
+		{"large", []config.ModelRef{"default"}, 0},
+		{"large", []config.ModelRef{"unknown"}, 0},
+		{"large", []config.ModelRef{"missing"}, 0},
+	} {
+		limit := ToolContext(models, tc.primary, tc.failover)
+		if limit != tc.want {
+			t.Fatalf("%s + %v: physical context %d, want %d", tc.primary, tc.failover, limit, tc.want)
+		}
+		in := StepToolsInput{Context: limit, Allowlist: []string{toolProbe}}
+		want := tc.want >= 32_000
+		tools := catalogFake{}
+		if got := slices.ContainsFunc(StepTools(tools, in), func(st StepTool) bool { return st.Spec.Name == toolProbe }); got != want {
+			t.Fatalf("context %d: report contains probe = %t", limit, got)
+		}
+		specs := StepSpecs(tools, in)
+		wire := IncludedStepTools(tools, in)
+		if !want {
+			if len(specs) != 0 || len(wire) != 0 {
+				t.Fatalf("context %d: explicit grant bypassed physical minimum: %+v / %+v", limit, specs, wire)
+			}
+			continue
+		}
+		if len(specs) != 1 || specs[0].Name != toolProbe || len(wire) != 1 || wire[0].Spec.Name != toolProbe || wire[0].Source != "task" {
+			t.Fatalf("context %d: dispatch and provider disagree: %+v / %+v", limit, specs, wire)
+		}
+	}
+}
+
+func TestProbeSchemaAndAdmission(t *testing.T) {
+	tools := catalogFake{}
+	for _, in := range []StepToolsInput{
+		{Context: 32_000, Denylist: []string{"probe"}},
+		{Context: 32_000, Allowlist: []string{toolset.ToolUseExtension}},
+	} {
+		if _, ok := toolSpecOf(StepSpecs(tools, in), toolProbe); ok {
+			t.Fatalf("probe escaped filters: %+v", in)
+		}
+	}
+	spec, ok := toolSpecOf(StepSpecs(tools, StepToolsInput{Context: 32_000}), toolProbe)
+	if !ok || spec.Permission != "read" || spec.MutatesWorkspace || callbackSpec(spec) {
+		t.Fatalf("probe must be a top-level session-only operation: %+v", spec)
+	}
+	for _, args := range []map[string]any{
+		{"action": "open", "goal": "locate the mismatch"},
+		{"action": "close", "outcome": "refuted"},
+		{"action": "close", "outcome": "abandoned"},
+		{"action": "close", "outcome": "confirmed", "finding": "the cache key differs"},
+	} {
+		if err := toolset.ValidateToolArgs(spec, args); err != nil {
+			t.Fatalf("valid probe %v: %v", args, err)
+		}
+	}
+	for _, args := range []map[string]any{
+		{"goal": "missing action"}, {"action": "fold"}, {"action": "close", "outcome": "other"},
+		{"action": "close", "outcome": "confirmed", "anchor": "untrusted"},
+	} {
+		if err := toolset.ValidateToolArgs(spec, args); err == nil {
+			t.Fatalf("accepted invalid probe %v", args)
+		}
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("probe: %d JSON bytes, %d window.Estimate units; single-tool list: %d bytes, %d units", len(raw), window.Estimate(spec), len(raw)+2, window.Estimate([]protocol.ToolSpec{spec}))
 }
 
 func specNames(specs []protocol.ToolSpec) []string {

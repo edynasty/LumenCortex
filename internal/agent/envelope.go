@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -332,6 +334,36 @@ func digestOf(b []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// foldDigest fingerprints only intervals actually sent, including body-free
+// withdrawals. Appending ordinary rows must not change this measurement.
+func foldDigest(w window.Result) string {
+	var h hash.Hash
+	live := 0
+	for i := range w.Messages {
+		m := &w.Messages[i]
+		if m.Origin != protocol.OriginContextView {
+			continue
+		}
+		from, through := w.PhysicalRange(i)
+		if from == through {
+			continue
+		}
+		var revision int64
+		if m.Content != window.WithheldContent {
+			revision = w.FoldRevisions[live]
+			live++
+		}
+		if h == nil {
+			h = sha256.New()
+		}
+		fmt.Fprintf(h, "%d:%d:%d:%x\n", from, through, revision, sha256.Sum256([]byte(m.Content)))
+	}
+	if h == nil {
+		return ""
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
 // requestRefs constructs PurposeMain envelope references in strict P0..P4 priority order:
 //
 //	P0: modelRefs (1..10 chunks, never truncated)
@@ -426,7 +458,7 @@ func (l *Loop) admit(
 	}
 	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
 		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
-		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache}
+		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache, Folds: foldDigest(proj.Window)}
 	if shape.CacheTTL == "off" {
 		shape.CacheTTL = ""
 	} else if req.OmitCacheRetention {
@@ -474,7 +506,7 @@ func (l *Loop) admit(
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs: refs, Notices: basis, ValidityFence: fence,
+		Refs: refs, Notices: basis, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,

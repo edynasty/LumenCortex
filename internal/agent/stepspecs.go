@@ -18,6 +18,52 @@ type StepToolsInput struct {
 	TaskAgents          []config.AgentInfo
 	Claims              bool
 	Interactive         bool
+	Context             int // physical context common to the run's routes; zero when unknown
+}
+
+// ToolContext fixes one catalog for the whole run, not one per attempted
+// model or working window. A budget default is not a known physical limit.
+func ToolContext(models map[config.ModelRef]Model, primary config.ModelRef, failover []config.ModelRef) int {
+	m := models[primary]
+	if !m.ToolCalling || m.DefaultContext || m.Context <= 0 {
+		return 0
+	}
+	limit := m.Context
+	for _, ref := range failover {
+		candidate, ok := models[ref]
+		if !ok {
+			return 0
+		}
+		if !candidate.ToolCalling {
+			continue
+		}
+		if candidate.DefaultContext || candidate.Context <= 0 {
+			return 0
+		}
+		limit = min(limit, candidate.Context)
+	}
+	return limit
+}
+
+const toolProbe = "probe"
+
+func probeSpec() protocol.ToolSpec {
+	return protocol.ToolSpec{
+		Name:        toolProbe,
+		Description: "Mark an investigation for possible folding, once per turn: open with goal; close the latest with outcome and optional finding.",
+		Permission:  "read",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action":  map[string]any{"type": "string", "enum": []string{"open", "close"}},
+				"goal":    map[string]any{"type": "string"},
+				"outcome": map[string]any{"type": "string", "enum": []string{"refuted", "abandoned", "confirmed"}},
+				"finding": map[string]any{"type": "string"},
+			},
+			"required":             []string{"action"},
+			"additionalProperties": false,
+		},
+	}
 }
 
 // restriction also applies to extension methods, which have no top-level spec.
@@ -62,7 +108,7 @@ type ToolCatalog interface {
 func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	visible := tools.Specs(nil)
 	grant := grantFor(in.Delegation, in.Tasks)
-	entries := make([]StepTool, 0, len(visible)+8)
+	entries := make([]StepTool, 0, len(visible)+9)
 	bashReason, reader := ToolReasonPolicy, -1
 	add := func(spec protocol.ToolSpec, source, reason string) {
 		name := spec.Name
@@ -116,6 +162,9 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 			reason = ToolReasonInteraction
 		}
 		add(spec, "task", reason)
+	}
+	if in.Context >= 32_000 {
+		add(probeSpec(), "task", "")
 	}
 	var reason string
 	if grant == DelegationNone || (in.TaskAgents != nil && len(in.TaskAgents) == 0) {

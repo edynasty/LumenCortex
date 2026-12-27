@@ -59,12 +59,35 @@ func (v *runView) revisedNote(id string) {
 	}
 }
 
-// At the next natural cut, rebuild from the owners rather than retaining even one old snapshot.
-func (v runView) at(first int64) runView {
-	if v.first != first {
-		v.items, v.tokens, v.sealed = nil, 0, false
+// A cut rebuilds observations from their owners. Even without a cut, a fold
+// retires splices attached to the replaced rows, including the last result.
+// A candidate must not edit the answered view in place.
+func (v runView) forWindow(w window.Result) runView {
+	if v.first != w.FirstSeq {
+		v.first, v.items, v.tokens, v.sealed = w.FirstSeq, nil, 0, false
+		return v
 	}
-	v.first = first
+	items := v.items
+	kept := 0
+	for i, item := range items {
+		from, through := w.PhysicalRange(w.IndexAfter(item.after) - 1)
+		if from != through || through != item.after && item.after != w.FirstSeq-1 {
+			if kept == i {
+				v.items = make([]viewItem, 0, len(items)-1)
+				v.items = append(v.items, items[:i]...)
+			}
+			v.tokens -= window.Estimate(item.msg)
+			if i == len(items)-1 {
+				// Do not silently promote an older snapshot to current evidence.
+				v.changed, v.sealed, v.watch = true, false, false
+			}
+			continue
+		}
+		if kept != i {
+			v.items = append(v.items, item)
+		}
+		kept++
+	}
 	return v
 }
 
@@ -81,7 +104,7 @@ func (v runView) wire(w window.Result, echo []protocol.Echo) ([]protocol.Message
 	}
 	from := 0
 	for _, item := range v.items {
-		end := len(w.Messages) - int(w.LastSeq-item.after)
+		end := w.IndexAfter(item.after)
 		messages = append(messages, w.Messages[from:end]...)
 		messages = append(messages, item.msg)
 		if echo != nil {
@@ -99,10 +122,15 @@ func (v runView) wire(w window.Result, echo []protocol.Echo) ([]protocol.Message
 // A gate correction is the next instruction, not ordinary history. Leave it last. The row
 // immediately before it closes a complete group, so this cannot split a call from its results.
 func viewAnchor(w window.Result) int64 {
-	if w.Messages[len(w.Messages)-1].Origin == protocol.OriginCompletionBlocked {
-		return w.LastSeq - 1
+	i := len(w.Messages) - 1
+	if i >= 0 && w.Messages[i].Origin == protocol.OriginCompletionBlocked {
+		i--
 	}
-	return w.LastSeq
+	_, through := w.PhysicalRange(i)
+	if through < 0 {
+		return w.FirstSeq - 1 // the correction is the only transcript group
+	}
+	return through
 }
 
 // A repeated dropped count is not a cut. Never poll git on ordinary model steps or candidate

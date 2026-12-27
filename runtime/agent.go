@@ -1001,6 +1001,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		// Compare the verified ceiling against the registry actually bound to
 		// this Run. A workflow's per-step filter is not a revocation of a tool.
 		specs := agent.StepSpecs(tools, agent.StepToolsInput{
+			Context:   agent.ToolContext(plan.models, plan.session, plan.failover),
 			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: interactive,
 			Delegation: delegation, Tasks: opts.tasks != nil, TaskAgents: plan.taskAgents,
 			Claims: verificationWanted || reviewEnabled,
@@ -1355,12 +1356,28 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 		testHookBeforeToolCommit()
 	}
 	seq, version, err := s.store.CommitToolResult(ctx, session.ToolCommit{
+		Owner: s.owner, Context: c.Context,
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, TaskState: write, Execution: c.Execution, Edges: c.Edges,
 	})
 	if err == nil && testHookAfterToolCommit != nil {
 		testHookAfterToolCommit()
 	}
 	return seq, version, err
+}
+
+func (s agentStore) ContextMarks(ctx context.Context, id string) (session.ContextState, error) {
+	return s.store.ContextMarks(ctx, id)
+}
+
+func (s agentStore) AppendContextMarks(ctx context.Context, owner session.RunOwner, change session.ContextChange) error {
+	if owner != s.owner {
+		return session.ErrRunSuperseded
+	}
+	return s.store.AppendContextMarks(ctx, owner, change)
+}
+
+func (s agentStore) ProbeFilePaths(ctx context.Context, executionIDs []string) ([]string, error) {
+	return s.store.ProbeFilePaths(ctx, s.owner.SessionID, executionIDs)
 }
 
 func (s agentStore) LatestPromptSample(ctx context.Context, id, route string) (window.Calibration, error) {

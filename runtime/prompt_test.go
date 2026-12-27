@@ -271,7 +271,7 @@ func TestToolCatalogsMatchAFullPolicyRun(t *testing.T) {
 	for _, spec := range provider.requests[0].Tools {
 		sent[spec.Name] = spec.Permission
 	}
-	for _, name := range []string{"bash", "job_wait", "job_extend", "wakeup_schedule", "use_extension", "read_thread", "read_skill", "work_unit_list"} {
+	for _, name := range []string{"bash", "job_wait", "job_extend", "wakeup_schedule", "use_extension", "read_thread", "read_skill", "work_unit_list", "probe"} {
 		if _, ok := sent[name]; !ok {
 			t.Fatalf("the run was not offered %s: %v", name, sent)
 		}
@@ -313,6 +313,66 @@ func TestToolCatalogsMatchAFullPolicyRun(t *testing.T) {
 		if listed[name] != permission {
 			t.Fatalf("capability %s: listed %q, the run sent %q", name, listed[name], permission)
 		}
+	}
+}
+
+func TestProbePromptAndCatalogFollowThePinnedRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, catalog, model string
+		want                 bool
+	}{
+		{"8K", modelConfig(""), "a", false},
+		{"threshold", strings.Replace(modelConfig(""), `"context": 8000`, `"context": 32000`, 1), "a", true},
+		{"default is unknown", strings.Replace(modelConfig(""), `"context": 8000, `, "", 1), "a", false},
+		{"large session pin over small default", modelConfig(""), "c", true},
+		{"small fallback", modelConfig(`"failover":["test/b"]`), "c", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useGlobalConfig(t, tc.catalog)
+			e := openEngineAt(t, t.TempDir())
+			p := &recordingProvider{final: "answered"}
+			ref := bindRef(e, tc.model, p)
+			bindRef(e, "b", &recordingProvider{final: "unexpected fallback"})
+			id := newTestSession(t, e, "check the route").ID
+			allow := []string{"probe", "read_file"}
+			ctx := t.Context()
+			if _, err := e.RunAgent(ctx, id, AgentOptions{ModelRef: ref, ToolAllowlist: allow, MaxSteps: 2}); err != nil {
+				t.Fatal(err)
+			}
+			wantNames := []string{"read_file"}
+			if tc.want {
+				wantNames = []string{"probe", "read_file"}
+			}
+			if len(p.requests) != 1 || !slices.Equal(toolNames(p.requests[0]), wantNames) {
+				t.Fatalf("expected one request with %v, got %+v", wantNames, p.requests)
+			}
+			report, err := e.EffectivePrompt(ctx, EffectivePromptRequest{SessionID: id, ToolAllowlist: allow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range report.Tools {
+				if tool.Included {
+					names = append(names, tool.Name)
+				}
+			}
+			if !slices.Equal(names, wantNames) {
+				t.Fatalf("effective prompt tools %v, wire %v", names, wantNames)
+			}
+			q := CapabilityQuery{SessionID: id, Allowlist: allow}
+			cost, err := e.ToolSchemaCost(ctx, q)
+			if err != nil || cost.BuiltinTools != len(wantNames) || cost.BuiltinBytes != specBytes(p.requests[0].Tools) {
+				t.Fatalf("catalog cost %+v, wire %d bytes: %v", cost, specBytes(p.requests[0].Tools), err)
+			}
+			q.Capability = "agent.state"
+			caps, err := e.Capabilities(ctx, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.ContainsFunc(caps, func(c Capability) bool { return c.ToolID == "probe" && c.Enabled && c.Source == SourceBuiltin }); got != tc.want {
+				t.Fatalf("agent.state catalog disagrees with wire: %+v", caps)
+			}
+		})
 	}
 }
 

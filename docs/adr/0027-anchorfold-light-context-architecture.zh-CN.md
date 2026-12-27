@@ -11,12 +11,12 @@
 
 模型物理窗口大，并不意味着每次都要发送所有可用行。一次早期编辑或影响不确定的命令可能为后续完成门禁修复固定大部分历史。此时只裁掉少数组，会改变请求前缀却不能缓解压力。把运行时观察误作普通用户消息，也可能在工具回合中途终止推理回传。
 
-**事实**仍来自获准读取的转录、执行回执和 Task State。**候选投影**使用可逆的窗口目标。后续切片再用冻结锚点替代满足条件的已闭合探索，并可选择性地提示附近已移出窗口的证据。视图不构成新转录、执行回执、验证结果或授权。
+**事实**仍来自获准读取的转录、执行回执和 Task State。**候选投影**使用可逆的窗口目标，用冻结锚点替代满足条件的已闭合探索。提示附近已移出窗口的证据是独立的后续计划。两类视图均不构成新转录、执行回执、验证结果或授权。
 
 | 切片 | 状态 | 范围 |
 |---|---|---|
 | 1 | **Implemented / Validated**（已实现、已验证） | 请求专用来源、净节省门槛、可逆 `WorkingTokens` 和 ACP 本地命令 `/space`。验证仅指有针对性的离线路径，不代表已实测供应商费用。 |
-| 2 | **Planned**（计划中） | 有来源记录的标记、两操作探针、单锚点 Tail Fold、有条件的门禁前折叠修复例外。 |
+| 2 | **Implemented / Validated**（已实现、已验证） | 有来源记录的标记、两操作探针、单锚点 Tail Fold、有条件的门禁前折叠修复例外。 |
 | 3 | **Planned**（计划中） | 可选的两跳 MoveLight，仅处理已移出窗口的内容，各视图独立记账。 |
 
 ## 切片 1：投影而非压缩
@@ -121,16 +121,26 @@ $$
 
 即使修复向 $H$ 借用空间，最后一项仍限制工具预览。该项的 18,432 单位下限不能覆盖前两项中更紧的限制。这是扣除助手消息、echo 和回执成本并在调用间分配**之前**的总池，不是单条结果的保证额度。
 
-## 切片 2：Tail Fold（Planned）
+## 切片 2：Tail Fold（Implemented / Validated）
 
-1. **记录意图，不复制对话。** `0035_session_context_marks.sql` 将保存会话级标记，以 `fold_source` 记录来源。每次折叠关联原始区间及其依赖，在创建时和投影、准入时分别检查授权。将所属内容和派生内容纳入 [`internal/session/purge.go`](../../internal/session/purge.go)，包括存续会话对已删除来源的引用。先设围栏，再使相关投影失效，通过可恢复的清理流程擦除内容；不得从标记复原已删除的正文。重置上下文使标记失效。这是后续要求，不是切片 1 已交付的迁移。
+1. **记录意图，不复制对话。** [格式 35](../../internal/migrate/sql/0035_session_context_marks.sql) 增加以 `(session_id, revision)` 为主键的 `STRICT` 账本 `session_context_marks`。`Store.CommitToolResult` 核对 `RunOwner`、预期修订号与执行原因，同一事务提交执行结算、工具行、`open` 或 `close`、立即生效的 `fold` 或延迟生效的 `candidate` 及其 `fold_source`。`Store.AppendContextMarks` 负责自动放弃和水位激活。`reset` 使此前标记失效。`Store.ContextMarks` 及请求准入复核依赖；[清除流程](../../internal/session/purge.go) 删除所属标记，将依赖正文擦除为 `withdrawn`，不恢复原始行。`WorkingTokens` 仍在 Task State。
 2. **仅提供 `probe(open|close)`。** 每个助手回合最多执行一次操作。打开时冻结目标，从所在原子组首行开始；关闭时确定结论（`refuted`、`abandoned`、`confirmed`），区间止于关闭操作所在组的**前一行**。不拆散工具交互，尤其是带写入的组。任务完成时未闭合的探针按放弃处理，不得阻塞完成。嵌套区间归并为互不重叠的覆盖范围，不叠加替换。
 3. **以单个锚点替代一个连续区间。** 从 `From` 到 `Through` 两端均包含，只覆盖完整组。遇用户行、持久化通知、被撤回或未读内容、受保护依赖时，分段或放弃折叠。保留用户原文、通知身份与 ACK 边界、撤回墓碑。不得隐藏当前 State 依赖的回执；折叠 `note_write` 前，强制发送新增量或选用当前 State。前缀与后续行顺序不变，无空洞、重复覆盖或填充行。折叠本身不推进 `FirstSeq`、`WindowStartSeq` 或修复下界。
 4. **在关闭时冻结证据。** 锚点的运行时事实总计不超过 **1 KiB**：区间、结论、有限的因果见证（最多 **8** 条序号、工具、执行和证据引用，另记剩余条数）、文件残留和影响未知的执行。未知变更仍是未知；不能根据磁盘现状推断作者，缺少必要残留或来源证据时不折叠。文件后来变化不得改写锚点字节。撤回或屏蔽优先：移除不安全内容，必要时只留无正文墓碑；模型撰写的文字不是证据。
 5. **保持序号语义。** 在 `internal/window` 中，锚点的 `Entry.Through` 是含端点的末序号；普通行的 `Entry.Last()` 返回自身序号。`Result.Seqs` 与消息对齐（固定 System/State 位置为 −1，锚点为 `From`）。插入视图和定位通知用显式序号，判断覆盖、后缀裁剪和下界用区间末端。移除受影响的临时插入项，不把原始 echo 绑定到锚点。恢复时依据原始组和已提交标记重建；中断或部分完成的操作不能凭空产生已闭合区间。
 6. **选择折叠时机。** 扣除锚点成本后，按第 5 组公式判断最低净节省量。反驳或放弃的探针在关闭时可折叠；确认的探针等待水位压力。没有合格区间时保留原行。
 
-### Owner 已批准的保真度例外（Planned，仅切片 2）
+`ToolContext` 在工具路由容量未知或小于 32,000 Token 时不提供 `probe`。`Loop.prepareProbe` 按后进先出限制四层，两项标签均脱敏、单行、各不超过 256 个 UTF-8 字节。`Loop.freezeProbe` 用持久化执行边指向的路径而非模型建议的目标，与固定的 HEAD 比对并冻结 `ResidueAtClose`。明确标注命令外部影响未知。格式 v1 保存原样 UTF-8 锚点、SHA-256 摘要和有效的 `witness_json`（≤4,096 字节）。`window.ApplyFolds` 每段投影一条用户角色的 `OriginContextView`。`Result.PhysicalRange` 和 `IndexAfter` 使用物理坐标，也覆盖锚内序号。即使 `FirstSeq` 不变，前缀身份也计入可见证书；交接按流读取原始公开行，不读锚点。
+
+### 5. 折叠净节省量（Implemented / Validated）
+
+$$
+\Delta_{\mathrm{fold}} = T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}]) - T_{\mathrm{anchor}} \ge \Delta_{\mathrm{fold,min}} = 8{,}192
+$$
+
+`Loop.closeProbe` 逐条累计一个互不重叠的闭区间内原始公开消息的 `window.Estimate`，不含运行期 echo 和像素，再扣除完整 `window.Estimate(contextView(anchor))`，含角色和来源。两项成本与 `minFoldSavings` 都是本地估算单位，不是上游 BPE 或字节。等于门槛即可，各段不可合算，也不套用 `minCutSavings`。启用水位维护时，`Loop.activateConfirmed` 在压力下（$\mathrm{Used}\ge M$，含裁剪前已溢出）先激活关闭时的同一份证书，再处理外层前缀。只有 `candidate` 时不改变请求。
+
+### Owner 已批准的保真度例外（Implemented / Validated，仅切片 2）
 
 较晚到来的门禁拒绝，可能使一个**门禁前已关闭且已折叠**、仍有授权的区间落入必需修复后缀。仅在覆盖完整且保有上述冻结因果见证时，允许维持该折叠。模型此时看到的是**锚点而非逐字原始编辑**，可能需要检查当前文件或重新读取授权历史。例外仅限呈现形式，不放宽因果下界。实时运行和恢复均从原始 `historyGroups` 推导 `repairStateMachine`、`MinRequiredSeq` 和变更证据。修复生效期间，不得新增与 `MinRequiredSeq` 及之后受保护后缀相交的折叠；不得隐藏门禁反馈、未读行或新修复进展。来源校验失败时不能适用例外。仍沿用原有溢出与显式下界放宽规则。
 
@@ -138,15 +148,13 @@ $$
 
 `MoveLight` 从当前焦点最多遍历两跳，**只选择已移出窗口**且符合条件的内容。未移出任何内容时，Light 消耗为零。遍历与持久化认知晋升分离。检查来源围栏和路径、blob 的时效性；过期引用必须标记，不能当成当前证据。不得传递跨会话正文或持久化视图消息。以 `OriginContextView` 携带 `viewKindLight`，不改固定 State 消息。按视图所有者分别维护最新项、去重、封存、修订与 Token 账目，不能只看全局末项。准入时核对当前围栏。空间不足先丢弃 Light，再考虑有效性视图；不得挤掉必需历史、通知投递或有效性更正。在受控评估前保持可选。
 
-### 5. 折叠门槛与视图配额（Planned，切片 2–3）
+### 视图配额（Planned，切片 3）
 
 $$
-\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor), \qquad \Delta_{\text{fold,min}} = 8{,}192
+\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
 $$
 
-三者均以本地估算单位计。`ViewCap` 是共享视图上限（沿用 `observeView` 中已有的有效性追加限制）；`LightCap` 是额外的子上限，不增加总空间。两者均受可用空间约束。计划中的窗口折叠净节省量至少为 $\Delta_{\text{fold,min}}$，它不是切片 1 的前缀裁剪门槛。
-
-计划在 `internal/agent/validity.go` 的 `observeView` 下分别跟踪有效性与 Light 用量；锚点门槛由计划中的 `window.Fold` 路径执行，不由 `minCutSavings` 执行。
+`ViewCap` 是 `observeView` 已有的有效性追加限制。`LightCap` 将是子上限，不增加总空间。两者均以本地估算单位计，受可用空间约束。计划在 `internal/agent/validity.go` 中分别记录有效性与 Light 用量。
 
 ## 备选方案与影响
 
@@ -160,4 +168,4 @@ $$
 
 [`TestValidityHeldWindowControl` 和 `TestValidityHeldQuotaRetiresInPlace`](../../internal/agent/validity_test.go) 覆盖请求专用插入项。[`TestResponsesContextViewPreservesCurrentTurn`](../../provider/openai/responses_boundaries_test.go) 区分保留两条加密项与遇到真实回合边界的行为。[`TestRequestToolUseAndToolResultMerging`](../../provider/anthropic/wire_test.go) 和 [`TestReasoningContentEcho`](../../provider/openai/echo_test.go) 覆盖适配器配对。
 
-切片 2–3 实施验收前，需要验证实时与恢复一致性、原子覆盖和 echo 对齐、延迟门禁拒绝、笔记增量、通知 ACK、来源撤回及崩溃后可继续清理；再验证无移出内容时 Light 零开销、文件过期和压力下有效性优先。离线检查**不能证明**缓存命中、实际节费或修复成功率提升。
+[折叠回归](../../internal/agent/probe_test.go) 对照原始修复状态、实时运行和分批恢复，覆盖锚点内下界、echo 对齐、笔记可见性、撤回投影与原始交接。[证书测试](../../internal/agent/probe_anchor_test.go) 覆盖固定残留和有界见证。切片 3 仍需验证未移出时 Light 零开销、文件过期提示和压力下有效性优先。离线测试**不能证明**缓存命中、实际节费或修复成功率提升。

@@ -146,6 +146,20 @@ $$
 
 离线回归覆盖：`TestWorkingTokensProjection`（两种投影的预算）、`TestWorkingTokensAdaptiveRetention`、`TestEstimateContextWindowSampleGuards`、`TestVoluntaryCutPricesFinalObservation`、`TestWorkingTokensReversible`（1M → 272K → 640K → auto）、`TestWorkingTokensRepairRoom`、`TestWorkingTokensEarlyNote`；[自愿、强制与显式维护](../internal/agent/maintenance_test.go)（`TestVoluntaryCutNeedsNetHeadroom`、`TestManualMaintenanceSummaryAndFallbacks`）、[8K 投影](../internal/agent/context_space_stage3_test.go)（`TestProjectCandidate8KModelClampsCompactSlackWithoutFalseOverflow`）和[已观测窗口](../runtime/context_graph_test.go)（`TestContextWindowProjectionLatestAnsweredAndReset`）。
 
+### 探针与冻结尾部折叠（Tail Fold）
+
+`probe` 标记探索，不是任务或验证结论。仅当所有工具路由的物理容量已知且不少于 32,000 Token，并且策略允许时才提供。`/space` 不改变工具目录。示例：先 `{"action":"open","goal":"检查解析器"}`，随后 `{"action":"close","outcome":"refuted","finding":"输入已成功解析"}`。打开必填 `goal`，关闭可填 `finding`；均为脱敏单行，各不超过 256 个 UTF-8 字节。按后进先出最多四层。同一助手步骤第二次调用返回工具错误。成功完成时将未关闭的探针记为放弃，不产生工作义务。
+
+`Loop.closeProbe` 从打开操作所在助手行起，止于关闭操作所在助手行**之前**，不包括关闭步骤的任何同批调用。每段连续、完整且已结算的助手/工具组单独计价。不得跨越用户输入、引导、导入、恢复、通知、状态增量、投递、门禁反馈、待处理图片、未读或未结算工作及嵌套证书。缺授权、执行身份或文件残留证据时保留原行。
+
+$$
+\Delta_{\mathrm{fold}} = T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}]) - T_{\mathrm{anchor}} \ge 8{,}192
+$$
+
+两项均用本地 `window.Estimate` 单位：闭区间内原始公开消息的总和（不含运行期 echo 或像素），减去**整条** `OriginContextView` 锚点消息。等于门槛即可。`refuted` 和 `abandoned` 在关闭时折叠；`confirmed` 保留原文，启用维护且 `Loop.activateConfirmed` 检测到水位压力（$\mathrm{Used}\ge M$ 或容量裁剪）时，在头部维护前激活。这个门槛独立于自愿前缀裁剪。
+
+`Loop.freezeProbe` 冻结不超过 1,024 个 UTF-8 字节：区间、组数、结论、模型标签、相对 HEAD 的路径与 blob 残留、覆盖不全或命令影响未知、最多八条序号/工具/执行/证据见证及溢出和未知计数。后续编辑不改写锚点。`session_context_marks` 保存证书，不替代转录。屏蔽区间内任一行或撤回依赖来源后，整条锚点替换为无正文标记。折叠不推进持久化下界，丢弃区间内观察和 echo，通知 ACK 仍用物理行，隐藏笔记回执时刷新状态。恢复和修复按原始执行历史计算因果下界，但获授权的门禁前折叠只按单锚计价。修复期间不得新增与 `MinRequiredSeq` 起的后缀相交的折叠。需要逐字修改内容时查看当前文件；锚点不是验证结果。
+
 ### 日常功能开关
 
 全局或受信任工作区的 `lumencortex.yaml` 可以用 `features` 修改默认值。关闭的工具组在模型看到 Schema 前即被剔除。开关不能越过宿主授权或会话策略。

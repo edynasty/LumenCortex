@@ -131,7 +131,7 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 			}
 		}
 	case "summary":
-		if r.trimmed > 0 || p.from >= p.cut || p.kept+fixed >= usable || rows[p.cut-1].Seq+1 != p.start {
+		if r.trimmed > 0 || p.from >= p.cut || p.kept+fixed >= usable || rows[p.cut-1].Last()+1 != p.start {
 			return out, nil
 		}
 		h, err := summarizePrefix(ctx, store, id, opts, *state, r.transcript[:p.cut], focus)
@@ -203,8 +203,8 @@ func planSuffix(groups [][]window.Entry, held, floor int64, target int) suffixPl
 	var p suffixPlan
 	for i := len(groups) - 1; i >= 0; i-- {
 		g := groups[i]
-		pinned := g[len(g)-1].Seq >= floor
-		if g[len(g)-1].Seq < held && !pinned {
+		pinned := g[len(g)-1].Last() >= floor
+		if g[len(g)-1].Last() < held && !pinned {
 			for _, older := range groups[:i+1] {
 				p.from += len(older)
 			}
@@ -253,11 +253,17 @@ func summarizePrefix(ctx context.Context, store Store, id string, opts Options, 
 	// a large prefix must not consume another row's share. Empty assistant
 	// bodies need no share; each public tool call gets its own argument slot.
 	room, parts, savings := limit-b.Len(), 0, 0
-	for i, row := range rows {
-		m := row.Msg
-		if row.Seq != state.WindowStartSeq+int64(i) || m.Content == window.WithheldContent {
+	next := state.WindowStartSeq
+	for _, row := range rows {
+		if row.Seq != next || row.Msg.Content == window.WithheldContent {
 			return nil, nil
 		}
+		next = row.Last() + 1
+	}
+	// The certificate is not a source. Price and write the same physical
+	// labels and argument slots, streaming the interior without retaining it.
+	complete, err := visitHandoffRows(ctx, store, id, 0, rows, func(row window.Entry) {
+		m := row.Msg
 		room -= len(strconv.FormatInt(row.Seq, 10)) + len(m.Role) + 4 // "seq role: text\n"
 		savings += len(m.Role) - 1
 		if m.Content != "" {
@@ -269,6 +275,9 @@ func summarizePrefix(ctx context.Context, store Store, id string, opts Options, 
 				parts++
 			}
 		}
+	})
+	if err != nil || !complete {
+		return nil, err
 	}
 	const minPart = utf8.UTFMax + len("…")
 	shortRoles := room < parts*minPart
@@ -305,14 +314,14 @@ func summarizePrefix(ctx context.Context, store Store, id string, opts Options, 
 		}
 		b.WriteByte('\n')
 	}
-	complete, err := visitHandoffRows(ctx, store, id, state.ShakeBeforeSeq, rows, writeRow)
+	complete, err = visitHandoffRows(ctx, store, id, state.ShakeBeforeSeq, rows, writeRow)
 	if err != nil || !complete {
 		return nil, err
 	}
 	if b.Len() > limit || !utf8.ValidString(b.String()) || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	last := rows[len(rows)-1].Seq
+	last := rows[len(rows)-1].Last()
 	text, err := opts.Summarize(ctx, first, last, b.String(), focus)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -326,28 +335,46 @@ func summarizePrefix(ctx context.Context, store Store, id string, opts Options, 
 	return &taskstate.Handoff{FirstSeq: first, LastSeq: last, Text: strings.TrimSpace(text)}, nil
 }
 
-// A committed shake may have released raw bodies. Reopen only that part of
-// the public transcript at final dispatch. Keep the projected roles, arguments
-// and retired deltas. Never read display reasoning, images or Echo, and close
-// the cursor before model admission. A partial interval cannot be summarized.
+// Reopen canonical public receipts for a shake or fold, never display thought,
+// images or Echo. End the cursor before admission and reject incomplete ranges.
 func visitHandoffRows(ctx context.Context, store Store, id string, shakeBefore int64, rows []window.Entry, writeRow func(window.Entry)) (bool, error) {
-	n := 0
-	if rows[0].Seq < shakeBefore {
+	end := 0
+	for i, row := range rows {
+		if row.Seq < shakeBefore || row.Through != 0 {
+			end = i + 1
+		}
+	}
+	if end > 0 {
 		done := errors.New("end of handoff source")
-		err := store.Transcript(ctx, id, rows[0].Seq, func(seq int64, stored protocol.Message) error {
+		n, next := 0, rows[0].Seq
+		err := store.Transcript(ctx, id, next, func(seq int64, stored protocol.Message) error {
 			row := rows[n]
-			if row.Seq != seq || row.Msg.Role != stored.Role || row.Msg.ToolCallID != stored.ToolCallID {
+			if seq != next || stored.Content == window.WithheldContent {
 				return done
 			}
-			if stored.Role == "tool" {
-				if stored.Content == window.WithheldContent || (stored.Content == "") != (row.Msg.Content == "") {
+			if row.Through != 0 {
+				if stored.Role != "tool" && stored.Role != "assistant" {
 					return done
 				}
-				row.Msg.Content = stored.Content
+				stored.Images = nil
+				writeRow(window.Entry{Seq: seq, Msg: stored})
+			} else {
+				if row.Seq != seq || row.Msg.Role != stored.Role || row.Msg.ToolCallID != stored.ToolCallID {
+					return done
+				}
+				if stored.Role == "tool" && seq < shakeBefore {
+					if (stored.Content == "") != (row.Msg.Content == "") {
+						return done
+					}
+					row.Msg.Content = stored.Content
+				}
+				writeRow(row)
 			}
-			writeRow(row)
-			n++
-			if n == len(rows) || rows[n].Seq >= shakeBefore {
+			next++
+			if seq == row.Last() {
+				n++
+			}
+			if n == end {
 				return done
 			}
 			return nil
@@ -355,11 +382,11 @@ func visitHandoffRows(ctx context.Context, store Store, id string, shakeBefore i
 		if err != nil && !errors.Is(err, done) {
 			return false, err
 		}
-		if n < len(rows) && rows[n].Seq < shakeBefore {
+		if n != end {
 			return false, nil
 		}
 	}
-	for _, row := range rows[n:] {
+	for _, row := range rows[end:] {
 		writeRow(row)
 	}
 	return true, nil

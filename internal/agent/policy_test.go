@@ -472,11 +472,17 @@ func TestNeedsTurnBoundary(t *testing.T) {
 // and stops counting it toward the window.
 func TestRunMemoryEchoScope(t *testing.T) {
 	const a, b config.ModelRef = "p/a", "p/b"
+	r := &run{}
 	// A window of n messages (system and Task State first) whose transcript rows start at first.
 	built := func(n int, first int64) window.Result {
-		return window.Result{Messages: make([]protocol.Message, n), FirstSeq: first}
+		w := window.Result{Messages: make([]protocol.Message, 2, n), Seqs: []int64{-1, -1}, FirstSeq: first}
+		for _, e := range r.transcript[first-1:] {
+			w.Messages = append(w.Messages, e.Msg)
+			w.Seqs = append(w.Seqs, e.Seq)
+			w.LastSeq = e.Last()
+		}
+		return w
 	}
-	r := &run{}
 	r.appendRow(1, protocol.Message{Role: "user", Content: "q"})
 	call := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c", Name: "read"}}}
 	r.appendAssistant(2, call, a, protocol.NewEcho("k", []byte("E"), 7))

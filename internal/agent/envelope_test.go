@@ -2,14 +2,17 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -92,6 +95,76 @@ func TestEnvelopeDescribesTheRequestThatWasSent(t *testing.T) {
 		if strings.Contains(ref, "BASE") || strings.Contains(ref, "layer text") || strings.Contains(ref, "goal") {
 			t.Errorf("ref %q carries body text", ref)
 		}
+	}
+}
+
+func TestFoldAdmissionIdentityAndDisplayIsolation(t *testing.T) {
+	store := &viewShapeStore{memoryStore: envStore("fold-admission")}
+	store.messages = append(store.messages,
+		protocol.Message{Role: "assistant", Content: "old assistant", ToolCalls: []protocol.ToolCall{call("a", "read", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "a", Content: "old receipt"},
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("b", "read", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "b", Content: "another receipt"})
+	store.thoughts = map[int64]string{1: "persisted display only"}
+	r := &run{}
+	if err := r.load(t.Context(), store, store.state.ID, nil, 8192); err != nil {
+		t.Fatal(err)
+	}
+	loop := Loop{Store: store}
+	project := func(folds ...window.Fold) string {
+		t.Helper()
+		rows, err := window.ApplyFolds(r.transcript, folds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := window.Build(window.Input{State: protocol.Message{Role: "user", Content: "state"}, Transcript: rows}, window.Budget{Context: 8192})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := candidateProjection{Window: w, Mode: ModeFull}
+		req := protocol.ProviderRequest{Messages: w.Messages}
+		_, _, cause := loop.admit(t.Context(), store.state.ID, 1, 0, &Options{}, &Model{Ref: testRef},
+			session.RequestEffort{Source: "default"}, 0, nil, &p, &req, session.NoticeBasis{})
+		if cause != nil {
+			t.Fatal(cause)
+		}
+		i := len(store.shapes) - 1
+		shape := store.shapes[i]
+		if shape.FirstSeq != 0 || *store.requests[i].LastSeq != 4 {
+			t.Fatal("a fold moved the physical window")
+		}
+		raw, err := json.Marshal(shape)
+		if err != nil || strings.Contains(string(raw), "frozen") || strings.Contains(string(raw), store.thoughts[1]) {
+			t.Fatalf("prefix telemetry retained content: %v", err)
+		}
+		for _, m := range req.Messages {
+			if strings.Contains(m.Content, store.thoughts[1]) {
+				t.Fatal("display-only text reached the projection")
+			}
+		}
+		return shape.Folds
+	}
+	if project() != "" {
+		t.Fatal("unfolded requests changed legacy prefix evidence")
+	}
+	f := window.Fold{From: 1, Through: 2, Revision: 4, Anchor: "frozen"}
+	base := project(f)
+	if base == "" || project(f) != base {
+		t.Fatal("missing or unstable fold measurement")
+	}
+	for _, changed := range []window.Fold{
+		{From: 1, Through: 2, Revision: 5, Anchor: "frozen"},
+		{From: 1, Through: 2, Revision: 4, Anchor: "frozen differently"},
+		{From: 1, Through: 4, Revision: 4, Anchor: "frozen"},
+		{From: 3, Through: 4, Revision: 4, Anchor: "frozen"},
+	} {
+		if project(changed) == base {
+			t.Fatal("an interval, revision or content change went unobserved")
+		}
+	}
+	withdrawn := window.Fold{From: 1, Through: 2, Anchor: window.WithheldContent}
+	if d := project(withdrawn, window.Fold{From: 3, Through: 4, Revision: 12, Anchor: "frozen"}); d == base || !slices.Equal(store.revisions[len(store.revisions)-1], []int64{12}) {
+		t.Fatal("withdrawn fold confused admission identity")
 	}
 }
 
