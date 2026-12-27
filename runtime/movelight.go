@@ -29,8 +29,12 @@ const (
 	lightHeader   = "[Light] Evicted pointers only; recheck."
 )
 
+func (s agentStore) LightFocus(ctx context.Context, id string, from, through int64) ([]session.LightTarget, error) {
+	return s.store.LightFocus(ctx, id, from, through)
+}
+
 func (e *Engine) moveLight(ctx context.Context, id string, in agent.LightInput) (validity.Observation, error) {
-	if in.Limit <= 0 || in.FirstSeq <= 0 && !in.HasFolds && len(in.Shaken) == 0 ||
+	if in.Limit <= 0 || in.FirstSeq <= 0 && len(in.FoldRevisions) == 0 && len(in.Shaken) == 0 ||
 		len(in.Paths)+len(in.Targets)+len(in.Symbols) == 0 {
 		return validity.Observation{}, nil
 	}
@@ -43,7 +47,8 @@ func (e *Engine) moveLight(ctx context.Context, id string, in agent.LightInput) 
 	if cognitionReadAllowed(ctx) {
 		reader = e.boundCognitiveReader(root, id, in.RunID)
 	}
-	facts, fence, err := e.store.LightFacts(ctx, id, in.FirstSeq, in.Shaken, in.Withheld, reader)
+	w := session.LightWindow{FirstSeq: in.FirstSeq, FoldRevisions: in.FoldRevisions, Shaken: in.Shaken, Withheld: in.Withheld}
+	facts, fence, err := e.store.LightFacts(ctx, id, w, reader)
 	if err != nil || len(facts) == 0 {
 		return validity.Observation{}, err
 	}

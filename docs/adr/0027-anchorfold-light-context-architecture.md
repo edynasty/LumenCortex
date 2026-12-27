@@ -152,6 +152,8 @@ A later gate rejection may place an **already closed and folded**, authorized in
 
 The read is partial by design: at most 64 recent fold intervals (withdrawals count as barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. An exchange is eligible only when cut, folded or all of its tool receipts were actually shortened. Reject a fold with incomplete or unsafe support. Check support follows the exact step, unit result and qualified evaluation, not equality of evaluation and transcript sequence numbers. A cognitive source pins a run: require that run's entire support, an active visible local leaf and a typed target backed by a file edge. Do not follow aliases or promote, import or infer dependencies. `v:lf:<kind>:<through>:<digest>` binds the session, reset generation and evidence; it does not encode body text.
 
+`Store.LightFocus` restores visible targets only from successful dispatch metadata. A note needs a rendered item ref or a visible own-write receipt. A possible workspace mutation (including a pathless shell) re-arms a carried cue. Each tool receipt needs a matching successful step outcome; refused or missing siblings disqualify the exchange. For checks the unit update must introduce the decision, not copy a prior pass. `admitLight` reapplies `LightWindow` eligibility to the final cut, selected fold revisions, shortened and withheld rows. Fences cover both execution blobs and the exact `residueAtClose` versions.
+
 ### View quotas (Implemented / Validated, Slice 3)
 
 $$
@@ -159,6 +161,8 @@ $$
 $$
 
 For the candidate's calibrated usable input $U$ (group 1), let $V$ and $L$ sum `window.Estimate` of complete validity and Light messages respectively, including role, origin and retirement notices. These are local estimator units, **not** upstream BPE tokens. `ViewCap(U)` and `LightCap(U)` in [`validity.go`](../../internal/agent/validity.go) enforce $V+L\le\text{ViewCap}$ and $L\le\text{LightCap}$; the latter never expands the former. `Loop.observeView` reserves its retirement and claims room first, ignoring carried Light. `Loop.observeLight` reserves its own retirement and accepts only whole lines. A zero sublimit or no residual room buys no new cue. `candidateProjection.fitsView` additionally checks physical usage, `maintenance.maxAfter`, spend and unchanged reasoning allowance.
+
+These shared admission ceilings apply when opted in. With Light off, the validity quota still limits appends only: lowering $U$ alone does not evict held observations if the request still fits.
 
 Both owners use `OriginContextView` at `viewAnchor`, before trailing gate feedback, never the fixed State slot. Each deduplicates, seals and retires independently. `runView.forWindow` discards splices anchored inside folded groups and resets on a changed start. `Loop.admit` records each splice digest (`v:after:` or `v:light:`), its source refs including bridges, and the **minimum** observed fence cursor. `admitValidity` checks the cursor and rechecks Light dependencies in the envelope transaction. On capacity, ref/edge pressure or failed Light admission, `Loop.send` removes Light first, re-prices affected prefix-bound echoes and retries validity alone. `tryLatest` prefers a tail correction. No extra provider turn, change to physical coverage, migration or Host API change is required.
 

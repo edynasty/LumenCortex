@@ -112,6 +112,7 @@ type run struct {
 	ts             taskstate.State
 	epoch          *runContextEpoch
 	view           runView
+	lightEnabled   bool
 	focus          *lightFocus
 	notices        session.NoticeBasis
 	wf             *workflow.Runtime
@@ -270,7 +271,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	if err != nil {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
-	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend}
+	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend, lightEnabled: l.MoveLight != nil}
 	// Bind independently of step, model and process. Session identifiers may
 	// contain arbitrary host text: never put the identifier itself on the wire.
 	r.affinity = strings.TrimPrefix(digestOf([]byte("lcx.session:"+sessionID)), "sha256:")[:32]
@@ -743,6 +744,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
+				// A refused receipt still occupies a slot in the settled exchange.
+				// Do not store invalid or truncated arguments as dispatched arguments.
+				record.ToolCalls = append(record.ToolCalls, toolCallRecord{ID: call.ID, Name: call.Name, OK: false})
 				for _, point := range []string{"AfterToolCall", "ToolFailure"} {
 					if err := l.debugBoundary(ctx, DebugBoundary{Event: point, Step: step, Tool: call.Name, ToolCallID: call.ID, Failed: true}); err != nil {
 						return l.exit(ctx, state, usage, debugFailureExit(err))

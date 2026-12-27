@@ -73,6 +73,8 @@ type RequestAdmission struct {
 	Notices           NoticeBasis  `json:"-"` // ephemeral; the envelope stores only provenance refs
 	ValidityFence     *int64       `json:"-"` // oldest fence cursor of any request-only observations
 	FoldRevisions     []int64      `json:"-"` // visible anchors, in physical order; never a substitute for the window
+	Shaken            []int64      `json:"-"` // actual shortened receipts in this projection, not a watermark
+	Withheld          []int64      `json:"-"` // sorted withdrawn rows; not new envelope data
 	// LineageComplete is the caller's claim; the store only ever lowers it.
 	LineageComplete bool
 }

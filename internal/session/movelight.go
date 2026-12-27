@@ -19,12 +19,19 @@ import (
 // to display; a check sequence is NOT a transcript sequence.
 type LightFact struct {
 	Kind, Ref, Outcome, Tool, Target string
-	From, Through                   int64
-	Files                           []LightFile
-	Links                           []string
+	From, Through                    int64
+	Files                            []LightFile
+	Links                            []string
 }
 
 type LightFile struct{ Path, Blob string }
+
+// LightWindow describes the rows actually hidden by this request. The same
+// predicates apply when selecting pointers and in the admission transaction.
+type LightWindow struct {
+	FirstSeq                        int64
+	FoldRevisions, Shaken, Withheld []int64
+}
 
 const lightRefPrefix = "v:lf:"
 
@@ -37,7 +44,8 @@ func isLightRef(ref string) bool {
 // no run-local cache, new graph edges or synthetic messages are necessary.
 func admitLight(ctx context.Context, conn *sql.Conn, a RequestAdmission) error {
 	var wanted map[string]bool
-	cut := lightCut{id: a.SessionID, admission: true, reader: knowledge.Reader{ID: a.RunID}}
+	cut := lightCut{id: a.SessionID, admission: true, reader: knowledge.Reader{ID: a.RunID},
+		LightWindow: LightWindow{FirstSeq: *a.FirstSeq, FoldRevisions: a.FoldRevisions, Shaken: a.Shaken, Withheld: a.Withheld}}
 	sourced := false
 	for _, ref := range a.Refs {
 		if rest, ok := strings.CutPrefix(ref, lightRefPrefix); ok {
@@ -80,11 +88,11 @@ func admitLight(ctx context.Context, conn *sql.Conn, a RequestAdmission) error {
 // LightFacts reads one snapshot. The caller supplies actual shaken receipt
 // sequences, not just the shake frontier (short or protected receipts survive).
 // No transcript JSON, display column, anchor text or node body is selected.
-func (s *Store) LightFacts(ctx context.Context, id string, first int64, shaken, withheld []int64, reader knowledge.Reader) ([]LightFact, int64, error) {
-	cut := lightCut{id: id, first: first, last: first - 1, shaken: shaken, withheld: withheld,
+func (s *Store) LightFacts(ctx context.Context, id string, w LightWindow, reader knowledge.Reader) ([]LightFact, int64, error) {
+	cut := lightCut{id: id, LightWindow: w, last: w.FirstSeq - 1,
 		reader: reader, nodes: reader.SessionID != "" && reader.SessionID == id}
-	if len(shaken) != 0 {
-		cut.last = max(cut.last, shaken[len(shaken)-1])
+	if len(w.Shaken) != 0 {
+		cut.last = max(cut.last, w.Shaken[len(w.Shaken)-1])
 	}
 	if err := s.readCognition(ctx, func(conn *sql.Conn) error { return cut.read(ctx, conn) }); err != nil {
 		return nil, 0, err
@@ -93,13 +101,13 @@ func (s *Store) LightFacts(ctx context.Context, id string, first int64, shaken, 
 }
 
 type lightCut struct {
-	id                               string
-	first, last, floor, reset, fence int64
-	shaken, withheld                 []int64
-	reader                           knowledge.Reader
-	nodes, admission                 bool
-	folds                            []lightFold
-	facts                            []LightFact
+	LightWindow
+	id                        string
+	last, floor, reset, fence int64
+	reader                    knowledge.Reader
+	nodes, admission          bool
+	folds                     []lightFold
+	facts                     []LightFact
 }
 
 type lightFold struct {
@@ -161,8 +169,8 @@ func (c *lightCut) read(ctx context.Context, conn *sql.Conn) error {
 }
 
 func (c *lightCut) hidden(from, through int64) bool {
-	i, _ := slices.BinarySearch(c.withheld, from)
-	return i < len(c.withheld) && c.withheld[i] <= through
+	i, _ := slices.BinarySearch(c.Withheld, from)
+	return i < len(c.Withheld) && c.Withheld[i] <= through
 }
 
 // Keep unsafe intervals as barriers even behind a physical cut. In particular
@@ -171,6 +179,9 @@ func (c *lightCut) readFolds(ctx context.Context, conn *sql.Conn) error {
 	rows, err := conn.QueryContext(ctx, `SELECT m.revision,m.from_seq,m.through_seq,m.outcome,
 		CASE WHEN NOT (`+contextUnsafe+`) AND m.witness_json->>'$.from'=m.from_seq
 			AND m.witness_json->>'$.through'=m.through_seq AND m.witness_json->>'$.outcome'=m.outcome
+			AND NOT EXISTS (SELECT 1 FROM json_each(m.witness_json,'$.residueAtClose.files') b
+				JOIN source_fences f ON f.scope_kind='source'
+				AND f.scope_ref='file:'||(b.value->>'$.path')||'@'||(b.value->>'$.blob'))
 			AND NOT EXISTS (SELECT 1 FROM json_each(m.witness_json,'$.witnesses') w WHERE NOT EXISTS (
 				SELECT 1 FROM derived_origins x JOIN request_envelopes r ON r.request_id=x.source_ref
 				WHERE x.execution_id=w.value->>'$.executionId' AND x.session_id=?1 AND r.session_id=?1
@@ -197,6 +208,7 @@ func (c *lightCut) readFolds(ctx context.Context, conn *sql.Conn) error {
 		}
 		m.Kind = "fold"
 		m.safe = metadata.Valid && m.From >= c.floor && !c.hidden(m.From, m.Through) &&
+			(m.Through < c.FirstSeq || m.From >= c.FirstSeq && slices.Contains(c.FoldRevisions, m.revision)) &&
 			json.Unmarshal([]byte(metadata.String), &m.LightFact) == nil && len(m.Files) <= MaxEdgesPerCommit && len(m.Links) <= 8
 		c.folds = append(c.folds, m)
 		if m.safe && (!c.admission || m.From <= c.last) {
@@ -212,12 +224,10 @@ type lightGroup struct {
 	fold          *lightFold
 }
 
-// Settlement is atomic with the tool row. Use the whole assistant exchange
-// for support so a withheld sibling, a partially shaken group or a cut in the
-// middle of a group cannot authorize it. A failed exchange cannot certify a
-// fold, even when its execution overflowed the anchor's short witness list.
-func (c *lightCut) groups(ctx context.Context, conn *sql.Conn) (map[string]lightGroup, []string, error) {
-	rows, err := conn.QueryContext(ctx, `WITH recent AS MATERIALIZED (
+// Require one positive step outcome per physical receipt, including local
+// tools without execution rows. A crash before AppendStep, an old omitted
+// refusal, or any failed sibling disqualifies the entire exchange.
+const lightGroupsSQL = `WITH recent AS MATERIALIZED (
 		SELECT r.request_id,r.run_id,r.step,r.answered_seq AS start,r.lineage_complete,
 			coalesce((SELECT min(seq)-1 FROM session_messages WHERE session_id=?1 AND seq>r.answered_seq AND role<>'tool'),
 				(SELECT max(seq) FROM session_messages WHERE session_id=?1)) AS stop
@@ -225,9 +235,11 @@ func (c *lightCut) groups(ctx context.Context, conn *sql.Conn) (map[string]light
 		WHERE r.session_id=?1 AND r.state='answered' AND r.purpose='main' AND r.answered_seq BETWEEN ?2 AND ?3
 		ORDER BY r.rowid DESC LIMIT 128)
 		SELECT request_id,coalesce(run_id,''),start,stop,lineage_complete AND
-		NOT EXISTS (SELECT 1 FROM agent_steps s, json_each(s.json,'$.toolCalls') t WHERE s.session_id=?1
-			AND s.step=recent.step AND s.json->>'$.projection.requestId'=request_id
-			AND (t.value->>'$.ok' IS NOT 1 OR t.value->>'$.denied'=1))
+		EXISTS (SELECT 1 FROM agent_steps s WHERE s.session_id=?1 AND s.step=recent.step
+			AND s.json->>'$.projection.requestId'=recent.request_id
+			AND coalesce(json_array_length(s.json,'$.toolCalls'),0)=stop-start
+			AND NOT EXISTS (SELECT 1 FROM json_each(s.json,'$.toolCalls') t
+				WHERE t.value->>'$.ok' IS NOT 1 OR t.value->>'$.denied'=1))
 		AND NOT EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND
 			(f.scope_ref='request:'||request_id OR EXISTS (SELECT 1 FROM session_messages t
 			 WHERE t.session_id=?1 AND t.seq BETWEEN start AND stop AND f.scope_ref='message:'||?1||':'||t.seq)))
@@ -239,7 +251,40 @@ func (c *lightCut) groups(ctx context.Context, conn *sql.Conn) (map[string]light
 				AND e.execution_id=d.execution_id AND (e.lineage_complete=0 OR e.support_status='invalidated'
 				OR EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref IN
 				(e.source_kind||':'||e.source_ref,e.kind||':'||e.target_ref)))))))
-		FROM recent ORDER BY start DESC`, c.id, c.floor, c.last)
+		AS safe FROM recent`
+
+// LightTarget contains only post-hook dispatch locators, never a result body.
+type LightTarget struct{ Tool, Path, Symbol string }
+
+// LightFocus restores one visible exchange after restart. Use the same
+// settlement and fence predicates as historical evidence, not tool text.
+func (s *Store) LightFocus(ctx context.Context, id string, from, through int64) ([]LightTarget, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.value->>'$.name',
+		coalesce(p.value->>'$.path',t.value->>'$.args.path',''),coalesce(t.value->>'$.args.symbol','')
+		FROM (`+lightGroupsSQL+`) g JOIN request_envelopes r ON r.request_id=g.request_id
+		JOIN agent_steps a ON a.session_id=?1 AND a.step=r.step JOIN json_each(a.json,'$.toolCalls') t
+		LEFT JOIN json_each(t.value,'$.args.patches') p ON t.value->>'$.name'='apply_patch' AND p.type='object'
+		WHERE g.safe AND g.start=?2 AND g.stop=?3 AND t.value->>'$.name' IS NOT NULL
+		ORDER BY t.key,p.key LIMIT 32`, id, from, through)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var targets []LightTarget
+	for rows.Next() {
+		var target LightTarget
+		if err := rows.Scan(&target.Tool, &target.Path, &target.Symbol); err != nil {
+			return nil, err
+		}
+		if target.Path != "" || target.Symbol != "" {
+			targets = append(targets, target)
+		}
+	}
+	return targets, rows.Err()
+}
+
+func (c *lightCut) groups(ctx context.Context, conn *sql.Conn) (map[string]lightGroup, []string, error) {
+	rows, err := conn.QueryContext(ctx, lightGroupsSQL+` ORDER BY start DESC`, c.id, c.floor, c.last)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -269,9 +314,9 @@ func (c *lightCut) groups(ctx context.Context, conn *sql.Conn) (map[string]light
 		}
 		if g.fold != nil {
 			g.fold.covered += g.through - g.from + 1
-		} else if !c.admission && g.through >= c.first {
-			i, _ := slices.BinarySearch(c.shaken, g.from+1)
-			j, _ := slices.BinarySearch(c.shaken, g.through+1)
+		} else if g.through >= c.FirstSeq {
+			i, _ := slices.BinarySearch(c.Shaken, g.from+1)
+			j, _ := slices.BinarySearch(c.Shaken, g.through+1)
 			if i == j || int64(j-i) != g.through-g.from {
 				continue
 			}
@@ -341,10 +386,16 @@ func (c *lightCut) checks(ctx context.Context, conn *sql.Conn, groups map[string
 	rows, err := conn.QueryContext(ctx, `SELECT DISTINCT q.request_id,r.seq,r.check_id,u.key
 		FROM json_each(?2) k JOIN request_envelopes q ON q.request_id=k.value AND q.session_id=?1
 		JOIN agent_steps s ON s.session_id=?1 AND s.step=q.step AND s.json->>'$.projection.requestId'=q.request_id
-		JOIN task_states t ON t.session_id=?1 AND t.version=s.json->>'$.taskStateVersion'
+		JOIN task_states t ON t.session_id=?1 AND t.version=s.json->>'$.taskStateVersion' AND t.reason='tool:work_unit_update'
+		LEFT JOIN task_states prev ON prev.session_id=?1 AND prev.version=t.version-1
 		JOIN json_each(t.json,'$.workUnits.items') u JOIN json_each(u.value,'$.checkResults') v
 		JOIN eval_results r ON r.session_id=?1 AND r.seq=v.value->>'$.seq' AND r.check_id=v.value->>'$.check'
 		WHERE u.value->>'$.status'='completed' AND v.value->>'$.status'='passed' AND r.status='passed' AND `+qualifiedEvalSQL+`
+		AND (r.work_unit_id IS NULL OR r.work_unit_id=u.key)
+		AND (t.version=1 OR prev.version IS NOT NULL)
+		AND NOT EXISTS (SELECT 1 FROM json_each(prev.json,'$.workUnits.items') old WHERE old.key=u.key
+			AND (old.value->>'$.status'='completed' OR EXISTS (SELECT 1 FROM json_each(old.value,'$.checkResults') e
+				WHERE e.value->>'$.check'=r.check_id AND e.value->>'$.seq'=r.seq)))
 		AND EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=?1 AND d.source_kind='request'
 			AND d.source_ref=q.request_id AND d.kind='message' AND instr(d.target_ref,'ts:unit:'||u.key||'@sha256:')=1)
 		AND NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref IN

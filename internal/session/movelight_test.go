@@ -24,6 +24,7 @@ func lightCommit(t *testing.T, s *Store, owner RunOwner, request string, outcome
 	ctx, id := t.Context(), owner.SessionID
 	a := mainAdmission(id, request)
 	a.LastSeq, a.RunID = i64(newest(t, s, id)), owner.RunID
+	a.Step = int(*a.LastSeq + 1)
 	admit(t, s, a)
 	call := protocol.ToolCall{ID: "apply", Name: "apply_patch", Arguments: json.RawMessage(`{"text":"PRIVATE-ARGS"}`)}
 	if _, err := s.AppendAnsweredForRun(ctx, owner, request, protocol.Message{Role: "assistant", Content: "PRIVATE-ANSWER", ToolCalls: []protocol.ToolCall{call}}, "PRIVATE-DISPLAY"); err != nil {
@@ -42,6 +43,12 @@ func lightCommit(t *testing.T, s *Store, owner RunOwner, request string, outcome
 	}
 	seq, _, err := s.CommitToolResult(ctx, c)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AppendStep(ctx, id, int64(a.Step), map[string]any{
+		"projection": map[string]string{"requestId": request},
+		"toolCalls":  []any{map[string]any{"id": call.ID, "name": call.Name, "ok": outcome == OutcomeComplete}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return seq
@@ -78,10 +85,11 @@ func lightReadOnly(t *testing.T, s *Store) func() {
 	return func() { set(nil) }
 }
 
-func lightRead(t *testing.T, s *Store, first int64, shaken, withheld []int64, reader knowledge.Reader) ([]LightFact, int64) {
+func lightRead(t *testing.T, s *Store, first int64, shaken, withheld []int64, reader knowledge.Reader, folds ...int64) ([]LightFact, int64) {
 	t.Helper()
 	defer lightReadOnly(t, s)()
-	facts, cursor, err := s.LightFacts(t.Context(), "s", first, shaken, withheld, reader)
+	w := LightWindow{FirstSeq: first, Shaken: shaken, Withheld: withheld, FoldRevisions: folds}
+	facts, cursor, err := s.LightFacts(t.Context(), "s", w, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +128,7 @@ func TestLightExecutionIsolationAndAdmission(t *testing.T) {
 	other := contextRun(t, s, "other")
 	lightCommit(t, s, other, "foreign", OutcomeComplete, "PRIVATE-FOREIGN.go")
 	seq := lightCommit(t, s, owner, "edit", OutcomeComplete, "pkg/foo.go", "pkg/bar.go")
-	if err := s.AppendStep(t.Context(), "s", 1, json.RawMessage(`{"projection":{"requestId":"edit"},"workUnit":{"id":"api","goal":"PRIVATE"}}`)); err != nil {
+	if err := s.AppendStep(t.Context(), "s", seq-1, json.RawMessage(`{"projection":{"requestId":"edit"},"toolCalls":[{"ok":true}],"workUnit":{"id":"api","goal":"PRIVATE"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	lightCommit(t, s, owner, "failed", OutcomeFailed, "PRIVATE-FAILED.go")
@@ -145,6 +153,11 @@ func TestLightExecutionIsolationAndAdmission(t *testing.T) {
 	a := lightRequest(t, s, nil, cursor)
 	rejectLight(t, s, a) // a live splice cannot masquerade as a source-free retirement
 	a = lightRequest(t, s, facts, cursor)
+	rejectLight(t, s, a) // the same group visible in full is not eligible
+	a.Shaken = []int64{seq}
+	a.Withheld = []int64{seq - 1}
+	rejectLight(t, s, a)
+	a.Withheld = nil
 	a.ValidityFence = nil
 	rejectLight(t, s, a)
 	a.ValidityFence = &cursor
@@ -166,7 +179,7 @@ func TestLightExecutionIsolationAndAdmission(t *testing.T) {
 }
 
 func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
-	for _, mode := range []string{"reset", "dependency", "failed", "request", "execution", "failed sibling"} {
+	for _, mode := range []string{"reset", "dependency", "failed", "request", "execution", "failed sibling", "residue"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, s := t.Context(), provStore(t)
 			owner := contextRun(t, s, "s")
@@ -175,7 +188,11 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				sourceThread(t, s, "other")
 				readSource(t, s, "s", "read", "c", "other")
 			}
-			markCommit(t, s, prepareMark(t, s, owner, "open", "PRIVATE-GOAL"))
+			open := prepareMark(t, s, owner, "open", "PRIVATE-GOAL")
+			markCommit(t, s, open)
+			if err := s.AppendStep(ctx, "s", 1, map[string]any{"projection": map[string]string{"requestId": "s-" + open.Message.ToolCallID}, "toolCalls": []any{map[string]bool{"ok": true}}}); err != nil {
+				t.Fatal(err)
+			}
 			seq := lightCommit(t, s, owner, "edit", OutcomeComplete, "pkg/foo.go")
 			if mode == "failed" {
 				lightCommit(t, s, owner, "failed", OutcomeFailed, "PRIVATE-FAILED.go")
@@ -186,9 +203,12 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				"witnesses":[{"answeredSeq":%d,"executionId":"x-edit"}],
 				"residueAtClose":{"files":[{"path":"pkg/foo.go","blob":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}}`, m.From, m.Through, seq-1))
 			close.Context.Marks = append(close.Context.Marks, m)
-			markCommit(t, s, close)
+			rev := markCommit(t, s, close).Folds[0].Revision
 			reader := knowledge.Reader{}
-			facts, cursor := lightRead(t, s, 0, nil, nil, reader)
+			if raw, _ := lightRead(t, s, 0, nil, nil, reader); len(raw) != 0 {
+				t.Fatal("a stored fold not selected for this projection was recalled")
+			}
+			facts, cursor := lightRead(t, s, 0, nil, nil, reader, rev)
 			if mode == "failed" {
 				if len(facts) != 0 {
 					t.Fatalf("failed fold recalled: %+v", facts)
@@ -203,6 +223,8 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				t.Fatalf("withheld sibling escaped fold: %+v", hidden)
 			}
 			a := lightRequest(t, s, facts, cursor)
+			rejectLight(t, s, a)
+			a.FoldRevisions = []int64{rev}
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -211,7 +233,7 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			if got, _ := lightRead(t, s, 0, nil, nil, reader); !reflect.DeepEqual(got, facts) {
+			if got, _ := lightRead(t, s, 0, nil, nil, reader, rev); !reflect.DeepEqual(got, facts) {
 				t.Fatalf("restart changed evidence: %+v", got)
 			}
 			admit(t, s, a)
@@ -222,8 +244,10 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				addFence(t, s, "source", "request:edit")
 			case "execution":
 				addFence(t, s, "source", "execution:x-edit")
+			case "residue":
+				addFence(t, s, "source", "file:pkg/foo.go@"+strings.Repeat("b", 40))
 			case "failed sibling":
-				if err := s.AppendStep(ctx, "s", 1, json.RawMessage(`{"projection":{"requestId":"edit"},"toolCalls":[{"ok":true},{"ok":false}]}`)); err != nil {
+				if err := s.AppendStep(ctx, "s", seq-1, json.RawMessage(`{"projection":{"requestId":"edit"},"toolCalls":[{"ok":true},{"ok":false}]}`)); err != nil {
 					t.Fatal(err)
 				}
 			case "reset":
@@ -237,6 +261,7 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				}
 			}
 			a.RequestID = "withdrawn"
+			a.FoldRevisions, a.FirstSeq = nil, i64(m.Through+1)
 			got, next := lightRead(t, s, *a.LastSeq+1, nil, nil, reader)
 			if len(got) != 0 {
 				t.Fatalf("withdrawn history returned via cut: %+v", got)
@@ -247,6 +272,46 @@ func TestLightFoldRestartWithdrawalAndReset(t *testing.T) {
 				rejectLight(t, s, a)
 			}
 		})
+	}
+}
+
+func TestLightRequiresCompleteSuccessfulDispatch(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	owner := contextRun(t, s, "s")
+	seq := lightCommit(t, s, owner, "edit", OutcomeComplete, "actual.go")
+	step := func(calls string) {
+		t.Helper()
+		if err := s.AppendStep(ctx, "s", seq-1, json.RawMessage(`{"projection":{"requestId":"edit"},"toolCalls":[`+calls+`]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	focus := func(through int64) []LightTarget {
+		t.Helper()
+		defer lightReadOnly(t, s)()
+		got, err := s.LightFocus(ctx, "s", seq-1, through)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	const ok = `{"ok":true,"name":"apply_patch","args":{"patches":[{"path":"actual.go"}]}}`
+	step(ok)
+	if got := focus(seq); !slices.Equal(got, []LightTarget{{Tool: "apply_patch", Path: "actual.go"}}) {
+		t.Fatalf("lost dispatched target: %+v", got)
+	}
+	// A truncated sibling has a physical receipt but older steps omit its outcome.
+	end, _, err := s.CommitToolResult(ctx, ToolCommit{SessionID: "s", RunID: owner.RunID, Message: protocol.Message{Role: "tool", Origin: protocol.OriginToolNotStarted, Name: "write_file", ToolCallID: "refused", Content: `{"code":"invalid","error":"refused"}`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, calls := range []string{ok, ok + `,{"name":"write_file","args":{"path":"proposed.go"},"ok":false}`} {
+		step(calls)
+		if got := focus(end); len(got) != 0 {
+			t.Fatalf("failed or missing dispatch seeded focus: %+v", got)
+		}
+		if got, _ := lightRead(t, s, end+1, nil, nil, knowledge.Reader{}); len(got) != 0 {
+			t.Fatalf("incomplete exchange certified a fact: %+v", got)
+		}
 	}
 }
 
@@ -280,6 +345,8 @@ func TestLightGraphEvictedSourceAndLifecycle(t *testing.T) {
 		t.Fatalf("graph pointer: %+v", facts)
 	}
 	a := lightRequest(t, s, facts[1:], fence)
+	rejectLight(t, s, a)
+	a.Shaken = []int64{seq}
 	admit(t, s, a)
 	n.Status, n.Version = "invalid", 2
 	if err := s.PutCognitiveNode(ctx, n, 1, "project"); err != nil {
@@ -320,7 +387,7 @@ func TestLightCheckUsesReceiptSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AppendStep(ctx, "s", 1, map[string]any{"projection": map[string]any{"requestId": a.RequestID}, "taskStateVersion": version}); err != nil {
+	if err := s.AppendStep(ctx, "s", 1, map[string]any{"projection": map[string]any{"requestId": a.RequestID}, "taskStateVersion": version, "toolCalls": []any{map[string]bool{"ok": true}}}); err != nil {
 		t.Fatal(err)
 	}
 	reader := knowledge.Reader{}
@@ -331,9 +398,34 @@ func TestLightCheckUsesReceiptSequence(t *testing.T) {
 	if len(facts) != 1 || facts[0].Kind != "check" || facts[0].Target != "passed" || !slices.Contains(facts[0].Links, "unit:api") || facts[0].Through != seq {
 		t.Fatalf("check receipt: %+v", facts)
 	}
+	// A summary-only update re-emits the unit edge and copies the old pass.
+	// It must not become a second, newer evaluation receipt.
+	later := mainAdmission("s", "summary")
+	later.Step, later.LastSeq = 2, i64(seq)
+	admit(t, s, later)
+	if _, err := s.AppendAnsweredForRun(ctx, owner, later.RequestID, m, ""); err != nil {
+		t.Fatal(err)
+	}
+	u.Summary = "changed summary only"
+	raw, _ = (taskstate.State{WorkUnits: &taskstate.WorkUnitState{Items: map[string]taskstate.WorkUnit{u.ID: u}}}).Encode()
+	end, next, err := s.CommitToolResult(ctx, ToolCommit{SessionID: "s", RunID: owner.RunID, Message: protocol.Message{Role: "tool", ToolCallID: "u", Name: "work_unit_update", Content: "updated"},
+		TaskState: &TaskStateWrite{Reason: "tool:work_unit_update", Base: version, JSON: raw}, Edges: []DerivedEdge{{Kind: "message", TargetRef: taskstate.EntryRef(taskstate.EntryUnit, u.ID, u),
+			SourceKind: SourceRequest, SourceRef: later.RequestID, OriginClass: OriginAgentGen, LineageComplete: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AppendStep(ctx, "s", 2, map[string]any{"projection": map[string]string{"requestId": later.RequestID}, "taskStateVersion": next, "toolCalls": []any{map[string]bool{"ok": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := lightRead(t, s, end+1, nil, nil, reader); !reflect.DeepEqual(got, facts) {
+		t.Fatalf("copied decision attributed to summary: %+v", got)
+	}
 	a = lightRequest(t, s, facts, fence)
+	a.FirstSeq = i64(seq + 1)
+	admit(t, s, a)
+	a.RequestID = "obsolete-check"
 	addFence(t, s, "source", "check:passed@eval:1")
-	got, fence := lightRead(t, s, seq+1, nil, nil, reader)
+	got, fence := lightRead(t, s, end+1, nil, nil, reader)
 	if len(got) != 0 {
 		t.Fatalf("fenced check: %+v", got)
 	}

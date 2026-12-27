@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/validity"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/internal/window"
@@ -21,7 +22,7 @@ type LightReader func(context.Context, string, LightInput) (validity.Observation
 type LightInput struct {
 	RunID                                           string
 	FirstSeq, LastSeq, ShakeBeforeSeq, StateVersion int64
-	HasFolds                                        bool
+	FoldRevisions                                   []int64
 	Withheld, Shaken                                []int64 // sorted physical rows, not estimates of coverage
 	Paths, Symbols, Tools, Targets, StateRefs       []string
 	Limit                                           int // local estimator units for the entire user-role splice
@@ -72,34 +73,42 @@ func (r *run) focusTool(seq int64, name string, args map[string]any) {
 	}
 }
 
-// A cold resume has no live dispatch record. Seed from the most recent
-// visible complete group only; never walk back through a fold or another task.
-func (r *run) resumeFocus(w window.Result) {
+type lightFocusReader interface {
+	LightFocus(context.Context, string, int64, int64) ([]session.LightTarget, error)
+}
+
+// Only restore the latest visible group at cold start. Raw calls describe
+// proposals; shortened or structured error receipts cannot prove success.
+func (r *run) resumeFocus(ctx context.Context, store Store, id string, w window.Result, withheld []int64) error {
+	reader, ok := store.(lightFocusReader)
+	if !ok {
+		return nil
+	}
 	for i := len(w.Messages) - 1; i >= max(0, len(w.Messages)-maxFocusKeys); i-- {
 		m := w.Messages[i]
 		if w.Seqs[i] < 0 || m.Origin == protocol.OriginSteer || m.Origin == protocol.OriginTaskResult || m.Origin == protocol.OriginContextView {
-			return
+			break
 		}
-		if m.Role != "assistant" || m.Origin != "" || len(m.ToolCalls) == 0 || len(m.ToolCalls) > maxFocusKeys {
+		if m.Role != "assistant" || m.Origin != "" || len(m.ToolCalls) == 0 {
 			continue
 		}
-		for j, call := range m.ToolCalls {
-			if i+j+1 >= len(w.Messages) {
-				break
-			}
-			result := w.Messages[i+j+1]
-			if result.Role != "tool" || result.ToolCallID != call.ID || result.Origin != "" || result.Content == window.WithheldContent || result.Content == session.InterruptedToolResult || strings.HasPrefix(result.Content, `{"error":`) || len(call.Arguments) > 64<<10 {
-				continue
-			}
-			var args struct{ Path, Symbol string }
-			if json.Unmarshal(call.Arguments, &args) == nil && (args.Path != "" || args.Symbol != "") {
-				r.focusTool(w.Seqs[i], call.Name, map[string]any{"path": args.Path, "symbol": args.Symbol})
-			}
+		last := i + len(m.ToolCalls)
+		if last >= len(w.Messages) || w.Seqs[last] != w.Seqs[i]+int64(len(m.ToolCalls)) {
+			break
 		}
-		if r.focus != nil {
-			return
+		if j, _ := slices.BinarySearch(withheld, w.Seqs[i]); j < len(withheld) && withheld[j] <= w.Seqs[last] {
+			break
 		}
+		targets, err := reader.LightFocus(ctx, id, w.Seqs[i], w.Seqs[last])
+		if err != nil {
+			return err
+		}
+		for _, target := range targets {
+			r.focusTool(w.Seqs[i], target.Tool, map[string]any{"path": target.Path, "symbol": target.Symbol})
+		}
+		break
 	}
+	return nil
 }
 
 // The key deliberately excludes LastSeq, TaskState.Version, budget and time:
@@ -107,11 +116,8 @@ func (r *run) resumeFocus(w window.Result) {
 func (r *run) lightInput(p *candidateProjection, opts Options) (LightInput, [sha256.Size]byte) {
 	w := p.Window
 	in := LightInput{FirstSeq: w.FirstSeq, LastSeq: w.LastSeq, StateVersion: r.ts.Version, RunID: opts.RunID,
-		ShakeBeforeSeq: max(r.ts.ShakeBeforeSeq, p.maintenance.shakeBefore), HasFolds: len(w.FoldRevisions) > 0,
+		ShakeBeforeSeq: max(r.ts.ShakeBeforeSeq, p.maintenance.shakeBefore), FoldRevisions: w.FoldRevisions,
 		Shaken: w.Shaken, Withheld: opts.Withheld, StateRefs: p.StateRefs}
-	if r.focus == nil {
-		r.resumeFocus(w)
-	}
 	var write int64
 	if f := r.focus; f != nil && f.seq >= w.FirstSeq {
 		if start, end := w.PhysicalRange(w.IndexAfter(f.seq) - 1); start == f.seq && start == end {
@@ -125,6 +131,10 @@ func (r *run) lightInput(p *candidateProjection, opts Options) (LightInput, [sha
 		}
 	}
 	for _, n := range slices.Backward(r.ts.Notes) {
+		if !slices.Contains(p.StateRefs, taskstate.NoteItemRef(n.ID)) &&
+			!(p.ReceiptNotes && r.epoch != nil && slices.Contains(r.epoch.own, n.ID)) {
+			continue
+		}
 		in.Targets = addFocus(in.Targets, "note:"+n.ID)
 		for _, cite := range n.Sources() {
 			in.Paths = addFocus(in.Paths, cite.Path)
@@ -156,6 +166,14 @@ func (l *Loop) observeLight(ctx context.Context, id string, r *run, opts Options
 	v, w := &p.view, p.Window
 	if l.MoveLight == nil || v.sealed[viewKindLight] || (w.FirstSeq <= 0 && r.ts.WindowStartSeq <= 0 && len(w.FoldRevisions) == 0 && len(w.Shaken) == 0) {
 		return nil
+	}
+	if opts.Resumed && !r.view.answered && r.focus == nil {
+		readCtx, cancel := context.WithTimeout(ctx, viewTimeout)
+		err := r.resumeFocus(readCtx, l.Store, id, w, opts.Withheld)
+		cancel()
+		if err != nil {
+			return session.ErrValidityChanged
+		}
 	}
 	in, key := r.lightInput(p, opts)
 	if key == v.frontier {

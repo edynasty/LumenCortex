@@ -172,7 +172,9 @@ $$
 
 $U$ is the candidate's calibrated usable input above. Let $V$ and $L$ be the validity and Light costs from `window.Estimate`, counting role, origin and retirement messages. All three are local estimator units, not upstream BPE tokens. `ViewCap(U)` bounds $V+L$; `LightCap(U)` bounds $L$ **within** that total. Each owner reserves retirement room and deduplicates against its own last splice. `observeLight` adds at most one complete `OriginContextView` before trailing gate feedback; no sublimit or residual room means no new pointer. `fitsView` also checks usable room, `maintenance.maxAfter`, spend and reasoning headroom. On pressure, excess refs or a failed Light admission, `Loop.send` removes Light first, rechecks bound Echo and tries validity alone. Neither changes the fixed State message or acknowledges notices. `admitValidity` verifies the oldest fence cursor and all cited sources, including two-hop bridges, before dispatch.
 
-The read page is bounded to 64 fold intervals (including withdrawal barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. A shaken group needs every tool receipt shortened. A check needs a qualified passed result linked to its step; a local node needs its entire source run evicted and a matching recorded file target. Missing evidence is not reconstructed.
+With Light off, the validity quota continues to bound appends only, not an otherwise admissible held prefix. When enabled, possible workspace changes (including shell commands) recheck carried cues. Cold starts use successful dispatch metadata; only rendered or receipted notes seed focus.
+
+The read page is bounded to 64 fold intervals (including withdrawal barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. Each tool receipt needs a successful outcome; a shaken group needs every receipt shortened. A check belongs to the step that introduced the qualified pass, not a later summary edit. A local node needs its entire source run evicted and a matching recorded file target. Admission rechecks actual eviction, withheld rows and fences on both execution and fold-close file versions.
 
 ### Daily features
 

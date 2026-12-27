@@ -15,7 +15,7 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-func TestMoveLightZeroEvictionAndIdleBoundaries(t *testing.T) {
+func TestMoveLightZeroEvictionAndShellInvalidation(t *testing.T) {
 	for _, evicted := range []bool{false, true} {
 		t.Run(fmt.Sprint(evicted), func(t *testing.T) {
 			s := envStore("move")
@@ -27,17 +27,21 @@ func TestMoveLightZeroEvictionAndIdleBoundaries(t *testing.T) {
 			reads := 0
 			loop := Loop{Store: s, Models: testModels(p), Tools: fakeTools{}, MoveLight: func(ctx context.Context, id string, in LightInput) (validity.Observation, error) {
 				reads++
-				if in.FirstSeq != 2 || in.HasFolds || in.Limit <= 0 {
+				if in.FirstSeq != 2 || len(in.FoldRevisions) != 0 || in.Limit <= 0 {
 					t.Errorf("unexpected frontier: %+v", in)
 				}
-				return validity.Observation{Text: "[Light] earlier file pointer", Refs: []string{"v:lf:fold:4"}}, nil
+				text := "[Light] earlier file pointer"
+				if reads > 1 {
+					text += " [stale: file modified]"
+				}
+				return validity.Observation{Text: text, Refs: []string{"v:lf:fold:4"}}, nil
 			}}
 			if _, err := loop.Run(t.Context(), s.state.ID, Options{Session: testRef, MaxSteps: 3, Interactive: true}); err != nil {
 				t.Fatal(err)
 			}
 			want := 0
 			if evicted {
-				want = 1
+				want = 3 // both pathless shells can change the carried file cue
 			}
 			if reads != want || len(p.seen) != 3 {
 				t.Fatalf("reads=%d, requests=%d", reads, len(p.seen))
@@ -49,8 +53,11 @@ func TestMoveLightZeroEvictionAndIdleBoundaries(t *testing.T) {
 						n++
 					}
 				}
-				if n != want {
+				if n != min(want, i+1, 2) {
 					t.Fatalf("step %d: got %d splices", i, n)
+				}
+				if evicted && i > 0 && !slices.ContainsFunc(req.Messages, func(m protocol.Message) bool { return strings.Contains(m.Content, "[stale:") }) {
+					t.Fatal("pathless shell did not refresh stale evidence")
 				}
 			}
 			for _, row := range s.messages {
@@ -65,6 +72,7 @@ func TestMoveLightZeroEvictionAndIdleBoundaries(t *testing.T) {
 func TestMoveLightOnlyActualShakeAndVisibleFocus(t *testing.T) {
 	r := &run{}
 	r.ts.ShakeBeforeSeq = 6
+	r.focusTool(3, "read_file", map[string]any{"path": "pkg/bar.go"})
 	r.ts.Notes = []taskstate.Note{{ID: "n1", Cites: []taskstate.Cite{{Path: "lib/target.go", Blob: "known"}}}}
 	r.ts.WorkUnits = &taskstate.WorkUnitState{ActiveID: "u1", Items: map[string]taskstate.WorkUnit{"u1": {ID: "u1", Checks: []string{"build"}}}}
 	rows := []window.Entry{{Seq: 0, Msg: protocol.Message{Role: "user", Content: "go"}}}
@@ -86,7 +94,7 @@ func TestMoveLightOnlyActualShakeAndVisibleFocus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := candidateProjection{UsableInput: 30000, Window: w, view: r.view.forWindow(w)}
+		p := candidateProjection{UsableInput: 30000, Window: w, view: r.view.forWindow(w), StateRefs: []string{taskstate.NoteItemRef("n1")}}
 		if err = l.observeLight(t.Context(), "id", r, Options{Withheld: []int64{2}}, &p); err != nil {
 			t.Fatal(err)
 		}
@@ -113,6 +121,40 @@ func TestMoveLightOnlyActualShakeAndVisibleFocus(t *testing.T) {
 	observe(rows)
 	if reads != 2 || len(r.view.items) != 0 || r.view.tokens != 0 {
 		t.Fatal("repair exposed the original receipt but left its cue in the held prefix")
+	}
+}
+
+func TestMoveLightFocusOnlyVisibleNotesAndReceipts(t *testing.T) {
+	r := &run{epoch: &runContextEpoch{own: []string{"own"}}}
+	for _, id := range []string{"hidden", "own", "n1", "n2", "n3", "n4"} {
+		r.ts.Notes = append(r.ts.Notes, taskstate.Note{ID: id, Text: strings.Repeat("line ", 110), Cites: []taskstate.Cite{{Path: id + ".go", Blob: "known"}}})
+	}
+	p := candidateProjection{StateRefs: taskstate.RenderBlock("goal", r.ts, nil).ItemRefs}
+	for _, own := range []bool{false, true} {
+		p.ReceiptNotes = own
+		in, _ := r.lightInput(&p, Options{})
+		if !slices.Contains(in.Paths, "n4.go") || slices.Contains(in.Paths, "hidden.go") || slices.Contains(in.Targets, "note:hidden") || slices.Contains(in.Paths, "own.go") != own {
+			t.Fatalf("focus outside rendered or receipted notes: %+v", in)
+		}
+	}
+}
+
+func TestMoveLightNoFocusFromProposedFailedEdit(t *testing.T) {
+	for _, body := range []string{`{"code":"stale","commitState":"unpublished","error":"missing"}`, "[shortened receipt]"} {
+		r := &run{}
+		p := candidateProjection{UsableInput: 32000, Window: window.Result{FirstSeq: 1, LastSeq: 2, Seqs: []int64{1, 2}, Messages: []protocol.Message{
+			{Role: "assistant", ToolCalls: []protocol.ToolCall{call("edit", "write_file", `{"path":"proposed.go"}`)}},
+			{Role: "tool", ToolCallID: "edit", Content: body},
+		}}}
+		l := Loop{Store: envStore("s"), MoveLight: func(_ context.Context, _ string, in LightInput) (validity.Observation, error) {
+			if len(in.Paths) != 0 {
+				t.Fatalf("unverified proposal seeded recall: %v", in.Paths)
+			}
+			return validity.Observation{}, nil
+		}}
+		if err := l.observeLight(t.Context(), "s", r, Options{Resumed: true}, &p); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

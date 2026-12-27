@@ -511,6 +511,7 @@ func (l *Loop) admit(
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
 		Refs: refs, Notices: basis, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
+		Shaken: proj.Window.Shaken, Withheld: opts.Withheld,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,
 		Effort:            &effort,

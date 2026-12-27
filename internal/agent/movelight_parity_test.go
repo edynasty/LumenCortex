@@ -11,6 +11,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/validity"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -64,6 +65,33 @@ func TestMoveLightDisabledBaseline(t *testing.T) {
 		writeParityRequest(t, h, req)
 	}
 	t.Logf("disabled provider request trace: %x", h.Sum(nil))
+}
+
+// A route or aperture change can lower U without moving the physical start.
+// Validity-only mode must preserve the already signed bytes in that case.
+func TestMoveLightDisabledHeldShrink(t *testing.T) {
+	r := &run{spend: &Spend{}}
+	p := candidateProjection{UsableInput: 1000000, Window: window.Result{FirstSeq: 1, LastSeq: 1, Seqs: []int64{1}, Messages: []protocol.Message{{Role: "user", Content: "continue"}}}}
+	p.view = r.view.forWindow(p.Window)
+	l := Loop{ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+		return validity.Observation{Text: strings.Repeat("old ", 3200)}, nil
+	}}
+	if err := l.observeView(t.Context(), "s", r, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.view.tokens <= 1536 || !p.fitsView(r, Options{}, Model{}) {
+		t.Fatalf("expected a held view above the small-window quota: %d", p.view.tokens)
+	}
+	r.view = p.view
+	p.UsableInput = 60000
+	p.view = r.view.forWindow(p.Window)
+	if !p.fitsView(r, Options{}, Model{}) {
+		t.Fatal("shrinking the append quota evicted the unchanged signed prefix")
+	}
+	wire, _ := p.view.wire(p.Window, nil)
+	if len(wire) != 2 || wire[1].Content != strings.Repeat("old ", 3200) {
+		t.Fatal("lost held correction")
+	}
 }
 
 func writeParityRequest(t *testing.T, h hash.Hash, req protocol.ProviderRequest) {

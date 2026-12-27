@@ -21,7 +21,7 @@ func TestMoveLightEmptyBeforeStorage(t *testing.T) {
 		{Paths: []string{"a.go"}, Limit: 2048},
 		{Paths: []string{"a.go"}, ShakeBeforeSeq: 7, Limit: 2048},
 		{FirstSeq: 8, Tools: []string{"write_file"}, Limit: 2048},
-		{HasFolds: true, Paths: []string{"a.go"}},
+		{FoldRevisions: []int64{3}, Paths: []string{"a.go"}},
 	} {
 		o, err := new(Engine).moveLight(t.Context(), "s", in)
 		if err != nil || o.Text != "" || len(o.Refs) != 0 || o.Fence != 0 {

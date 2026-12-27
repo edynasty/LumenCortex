@@ -68,6 +68,11 @@ func (v *runView) mutation() {
 	if v.watch {
 		v.moved, v.watch = true, false
 	}
+	// A shell or nested action can change a cited blob without changing
+	// the focused path. Recheck once, only if we actually carry a cue.
+	if v.lightTokens > 0 && !v.sealed[viewKindLight] && v.items[v.latest(viewKindLight)].msg.Content != retiredLight {
+		v.frontier = [sha256.Size]byte{}
+	}
 }
 
 func (v runView) validityTokens() int { return v.tokens - v.lightTokens }
@@ -314,7 +319,9 @@ func (p candidateProjection) fitsView(r *run, opts Options, m Model) bool {
 	if p.view.tokens == 0 {
 		return true
 	}
-	if p.view.tokens > ViewCap(p.UsableInput) || p.view.lightTokens > LightCap(p.UsableInput) {
+	// Before MoveLight the validity quota governed appends only. When off,
+	// a smaller U must not by itself invalidate an already signed prefix.
+	if (r.lightEnabled || p.view.lightTokens != 0) && (p.view.tokens > ViewCap(p.UsableInput) || p.view.lightTokens > LightCap(p.UsableInput)) {
 		return false
 	}
 	input := p.Window.Tokens + p.view.tokens
