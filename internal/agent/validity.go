@@ -185,6 +185,11 @@ func (p candidateProjection) fitsView(r *run, opts Options, m Model) bool {
 		return true
 	}
 	input := p.Window.Tokens + p.view.tokens
+	// A cut can itself trigger a fresh observation. It can spend only the
+	// headroom left after the cut's watermark and net savings requirements.
+	if limit := p.maintenance.maxAfter; limit > 0 && input > limit {
+		return false
+	}
 	if input > p.UsableInput || r.spend.admitRequest(opts.Budget, m, input) != nil {
 		return false
 	}

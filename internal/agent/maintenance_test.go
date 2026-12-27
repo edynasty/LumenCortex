@@ -12,6 +12,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/validity"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -25,6 +26,83 @@ func maintenanceHistory() *memoryStore {
 	}
 	s.messages = append(s.messages, protocol.Message{Role: "user", Content: "unread request"})
 	return s
+}
+
+func TestVoluntaryCutNeedsNetHeadroom(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		size, prefix, retained int
+		wantCut, wantSummary   bool
+	}{
+		{"pinned 210k", 270000, 2000, 210000, false, false},
+		{"still above watermark", 270000, 18000, 210000, false, false},
+		{"too little saved", 270000, 2000, 205000, false, false},
+		{"large profitable cut", 270000, 22000, 200000, true, true},
+		{"small trim only", 8000, 1300, 1700, true, false},
+		{"forced overflow", 8000, 3000, 3000, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newState("near-floor")
+			s.messages[0].Content = strings.Repeat("ab ", tc.prefix)
+			s.messages = append(s.messages,
+				protocol.Message{Role: "assistant", Content: "ready"},
+				protocol.Message{Role: "user", Content: "edit"},
+				protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("edit", "bash", `{}`)}},
+				protocol.Message{Role: "tool", Name: "bash", ToolCallID: "edit", Content: strings.Repeat("xy ", tc.retained)})
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+			m := testModel(testRef, p)
+			m.Context, m.Output = tc.size, 1000
+			l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+			calls := 0
+			opts := Options{Session: testRef, Interactive: true, Compaction: config.Compaction{
+				ThresholdPercent: 85, KeepRecentTokens: 900, MethodOrder: []string{"summary", "trim"}},
+				Summarize: func(context.Context, int64, int64, string, string) (string, error) {
+					calls++
+					return "earlier turn", nil
+				}}
+			if _, err := l.Run(t.Context(), s.state.ID, opts); err != nil {
+				t.Fatal(err)
+			}
+			step := s.steps[1].(stepRecord)
+			if (step.Window.FirstSeq == 3) != tc.wantCut || !tc.wantCut && step.Window.FirstSeq != 0 || (calls == 1) != tc.wantSummary || calls > 1 {
+				t.Fatalf("start=%d, summary calls=%d, budget=%+v", step.Window.FirstSeq, calls, step.ContextBudget)
+			}
+		})
+	}
+}
+
+func TestVoluntaryCutPricesFinalObservation(t *testing.T) {
+	for _, method := range []string{"trim", "summary"} {
+		for _, size := range []int{10, 1200} {
+			t.Run(fmt.Sprintf("%s/%d", method, size), func(t *testing.T) {
+				s := newState("cut-view")
+				s.messages[0].Content = strings.Repeat("ab ", 5200)
+				s.messages = append(s.messages, protocol.Message{Role: "assistant", Content: "ack"},
+					protocol.Message{Role: "user", Content: strings.Repeat("xy ", 12600)})
+				p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+				m := testModel(testRef, p)
+				m.Context, m.Output = 32000, 2000
+				reads := 0
+				l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{},
+					ObserveValidity: func(context.Context, string, int64) (validity.Observation, error) {
+						reads++
+						return validity.Observation{Text: strings.Repeat("ab ", size)}, nil
+					}}
+				opts := Options{Session: testRef, Interactive: true,
+					Compaction: config.Compaction{ThresholdPercent: 70, KeepRecentTokens: 900, MethodOrder: []string{method}},
+					Summarize:  func(context.Context, int64, int64, string, string) (string, error) { return "prior result", nil }}
+				if _, err := l.Run(t.Context(), s.state.ID, opts); err != nil {
+					t.Fatal(err)
+				}
+				step := s.steps[1].(stepRecord)
+				sent := slices.ContainsFunc(p.seen[0].Messages, func(m protocol.Message) bool { return m.Origin == protocol.OriginContextView })
+				if reads != 1 || sent != (size == 10) || step.Window.FirstSeq <= 0 || (s.ts.Handoff != nil) != (method == "summary") ||
+					step.Window.Tokens*100 >= step.ContextBudget.UsableLimit*opts.Compaction.ThresholdPercent {
+					t.Fatalf("reads=%d view=%v handoff=%v first=%d used=%d U=%d", reads, sent, s.ts.Handoff, step.Window.FirstSeq, step.Window.Tokens, step.ContextBudget.UsableLimit)
+				}
+			})
+		}
+	}
 }
 
 func TestManualMaintenanceSummaryAndFallbacks(t *testing.T) {
