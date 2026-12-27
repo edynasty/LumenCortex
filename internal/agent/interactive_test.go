@@ -355,7 +355,7 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 				t.Errorf("interactive=%v: expected %q once", interactive, text)
 			}
 		}
-		for _, directive := range []string{"read_skill by id", "before exploring", "list_dir with a small limit", "host-required checks cannot be waived", "do not write tests", "without voluntary checks", "browser previews, screenshots, scripts"} {
+		for _, directive := range []string{"read_skill by id", "before exploring", "list_dir with a small limit", "host-required checks cannot be waived", "do not write discretionary tests", "explicitly requested tests without running them", "without voluntary checks", "browser previews, screenshots, scripts"} {
 			if !strings.Contains(system.Content, directive) {
 				t.Errorf("interactive=%v: missing task scope instruction %q", interactive, directive)
 			}

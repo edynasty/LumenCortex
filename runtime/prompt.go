@@ -631,7 +631,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	if req.Subagents && !child {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
 	}
-	tools, err := e.assembleTools(ctx, plan)
+	tools, err := e.previewTools(ctx, &plan)
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}

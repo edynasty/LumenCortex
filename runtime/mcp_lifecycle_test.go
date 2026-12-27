@@ -1441,19 +1441,43 @@ func capabilityLookup(capabilities []Capability, toolID string) (Capability, boo
 func TestMCPClientDisclosurePreviewScope(t *testing.T) {
 	helperEnv(t, "")
 	useGlobalConfig(t, modelConfig(""))
+	useGlobalMCP(t, map[string]any{"reserved": map[string]any{"futureConstraint": true}})
 	e := openEngineWithGlobalConfig(t, t.TempDir())
 	id := newTestSession(t, e, "inspect").ID
 	other := newTestSession(t, e, "different session").ID
-	ctx, client, err := mcp.WithClientServers(t.Context(), e.workspace, id, []mcp.Config{{
+	marker := filepath.Join(t.TempDir(), "guest")
+	guestConfig := mcp.Config{
 		ID: "guest", ProtocolMode: mcp.ModeLegacy, Command: os.Args[0], Args: []string{"-test.run=^TestRuntimeMCPServer$"}, Include: []string{"echo"},
-		Env: map[string]string{"LCX_TEST_MCP": "1", "LCX_TEST_MCP_MARKER": filepath.Join(t.TempDir(), "guest")},
-	}})
+		Env: map[string]string{"LCX_TEST_MCP": "1", "LCX_TEST_MCP_MARKER": marker},
+	}
+	reserved := guestConfig
+	reserved.ID = "reserved"
+	ctx, client, err := mcp.WithClientServers(t.Context(), e.workspace, id, []mcp.Config{guestConfig, reserved})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	e.discoverMCPCatalogs(ctx, e.mcpRegistry, client, e.workspace, nil, nil)
 	name := mcp.AgentToolName("guest", "echo")
+	for _, tc := range []struct {
+		q       CapabilityQuery
+		missing []string
+	}{
+		{CapabilityQuery{SessionID: id}, []string{"guest"}},
+		{CapabilityQuery{SessionID: id, Allowlist: []string{name}}, []string{"guest"}},
+		{CapabilityQuery{SessionID: id, Allowlist: []string{"read_file"}}, nil},
+		{CapabilityQuery{SessionID: id, Denylist: []string{"guest"}}, nil},
+		{CapabilityQuery{SessionID: id, Denylist: []string{name}}, nil},
+		{CapabilityQuery{SessionID: other}, nil},
+	} {
+		cost, err := e.ToolSchemaCost(ctx, tc.q)
+		if err != nil || !slices.Equal(cost.UndiscoveredMCP, tc.missing) || len(cost.MCPTools) != 0 {
+			t.Fatalf("cold query %+v: cost=%+v err=%v", tc.q, cost, err)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a cost report started a client server")
+	}
+	e.discoverMCPCatalogs(ctx, e.mcpRegistry, client, e.workspace, nil, nil)
 	for _, tc := range []struct {
 		ctx   context.Context
 		id    string
@@ -1478,8 +1502,19 @@ func TestMCPClientDisclosurePreviewScope(t *testing.T) {
 		if guest != tc.bound || selector != tc.bound {
 			t.Fatalf("bound=%v selector=%v guest=%v", tc.bound, selector, guest)
 		}
+		caps, err := e.Capabilities(tc.ctx, CapabilityQuery{SessionID: tc.id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := capabilityLookup(caps, name)
+		if ok != tc.bound || ok && (!c.Enabled || c.Provider != "guest" || c.Permission != "read" || c.Source != SourceLocalAdapter) || strings.Contains(mustJSON(caps), marker) {
+			t.Fatalf("bound=%v: wrong client report: %+v", tc.bound, c)
+		}
+		if _, ok := capabilityLookup(caps, mcp.AgentToolName("reserved", "echo")); ok {
+			t.Fatal("client occupied a reserved server ID")
+		}
 		cost, err := e.ToolSchemaCost(tc.ctx, CapabilityQuery{SessionID: tc.id, Allowlist: []string{name}})
-		if err != nil || (cost.MCPTools["guest"] == 1) != tc.bound {
+		if err != nil || len(cost.UndiscoveredMCP) != 0 || (cost.MCPTools["guest"] == 1) != tc.bound {
 			t.Fatalf("bound=%v cost=%+v err=%v", tc.bound, cost, err)
 		}
 	}

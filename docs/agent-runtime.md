@@ -232,7 +232,7 @@ In this historical model the current Active Subgraph and recent complete rounds 
 
 Load large skills separately. If a body exceeds the call's transcript share, `read_skill` reports the limit rather than presenting incomplete instructions. Retry alone or use a larger window.
 
-A user opting out of tests also opts out of discretionary browser previews, screenshots, script checks and equivalent review loops, even when a skill normally recommends them. This is an instruction, not a natural-language permission filter. `Loop.Run` still enforces host policy, Workflow Contract and required checks. In an interactive turn without a workflow, a workspace change can trigger required checks; failure keeps the work open rather than suppressing the conversational reply. A waiver neither creates nor clears a gate.
+A user opting out of tests also opts out of discretionary test authoring, browser previews, screenshots, script checks and equivalent review loops, even when a skill normally recommends them. If the user requests test files but declines verification, write the tests without running them. This is an instruction, not a natural-language permission filter. `Loop.Run` still enforces host policy, Workflow Contract and required checks. In an interactive turn without a workflow, a workspace change can trigger required checks; failure keeps the work open rather than suppressing the conversational reply. A waiver neither creates nor clears a gate.
 
 Each Start has no implicit step cap (`config.DefaultMaxSteps=-1`, shared by CLI and Loop).
 `MaxSteps=0` means unspecified; `-1` explicitly removes the cap; a positive value is the host's limit.
