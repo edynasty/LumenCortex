@@ -120,6 +120,9 @@ func TestValidityHeldWindowControl(t *testing.T) {
 		var physical []protocol.Message
 		for k, m := range req.Messages {
 			if strings.HasPrefix(m.Content, "snapshot-") {
+				if m.Origin != protocol.OriginContextView || protocol.EndsEcho(m) {
+					t.Fatal("view interrupted a tool turn")
+				}
 				extra += window.Estimate(m)
 				if len(req.Echo) > 0 && !req.Echo[k].IsZero() {
 					t.Fatalf("echo on a view at %d", k)
@@ -231,6 +234,16 @@ func TestValidityHeldQuotaRetiresInPlace(t *testing.T) {
 		}
 		if len(p.view.items) < 2 || !strings.HasPrefix(p.view.items[0].msg.Content, "finding-1") || !strings.Contains(p.view.items[len(p.view.items)-1].msg.Content, "snapshots retired") || p.view.tokens > max(1536, usable/50) || reads >= 20 || usable > 100000 && len(p.view.items) < 10 {
 			t.Fatalf("%d: %d observations, %d tokens, %d reads", usable, len(p.view.items), p.view.tokens, reads)
+		}
+		var basis session.NoticeBasis
+		for _, item := range p.view.items {
+			if item.msg.Origin != protocol.OriginContextView || protocol.EndsEcho(item.msg) {
+				t.Fatal("observation or retirement ended the turn")
+			}
+			runtimeNoticeRefs(nil, window.Result{Messages: []protocol.Message{item.msg}}, &basis)
+		}
+		if len(basis.Visible) != 0 {
+			t.Fatal("request-only view acknowledged as a notice")
 		}
 		p.Window.FirstSeq, p.Window.LastSeq = 9, 21
 		p.view = r.view.at(9)

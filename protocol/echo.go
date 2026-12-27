@@ -35,8 +35,8 @@ func NewEcho(format string, data []byte, tokens int) Echo {
 	return Echo{format: format, tokens: max(tokens, 0), data: &echoData{b: bytes.Clone(data)}}
 }
 
-// EndsEcho distinguishes a new human turn from a runtime notice projected
-// as a user message. An adapter must agree with the loop on this boundary.
+// EndsEcho uses an allowlist of turn boundaries. Runtime notices and ephemeral
+// context views can have role user without interrupting a tool turn.
 func EndsEcho(m Message) bool {
 	if m.Role != "user" {
 		return false

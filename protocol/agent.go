@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 )
 
-// Origins of rows the runtime itself wrote to the transcript. Origin is a field
-// of the stored message JSON; provider adapters never send it.
+// Origins distinguish runtime messages from human input. Provider adapters never send Origin.
 const (
 	// OriginToolInterrupted marks a tool row that reconciliation appended for a
 	// call whose result was never saved.
@@ -29,6 +28,8 @@ const (
 	OriginTaskResult = "task_result"
 	// OriginRuntimeNotice marks durable runtime evidence, never a user instruction or provider echo.
 	OriginRuntimeNotice = "runtime_notice"
+	// OriginContextView marks a request-only observation. It is neither a transcript row nor an ACK.
+	OriginContextView = "context_view"
 	// OriginImported marks the user row an import appends after a transcript it copied from another
 	// runtime (ADR-0011): it tells the model that the rows above are history LumenCortex did not run.
 	OriginImported = "imported"

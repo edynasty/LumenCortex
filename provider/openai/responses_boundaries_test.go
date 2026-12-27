@@ -69,6 +69,40 @@ func TestUnmeteredResponsesSnapshotsIncludeDiscardedOutput(t *testing.T) {
 	}
 }
 
+func TestResponsesContextViewPreservesCurrentTurn(t *testing.T) {
+	client := wireResponsesClient(t, false)
+	req := protocol.ProviderRequest{ReasoningEffort: "high", Messages: []protocol.Message{{Role: "user", Content: "inspect"}}, Echo: []protocol.Echo{{}}}
+	for _, id := range []string{"a", "b"} {
+		doc := `{"output":[{"type":"reasoning","encrypted_content":"opaque-` + id + `"},{"type":"function_call","call_id":"` + id + `","name":"read","arguments":"{}"}]}`
+		out, err := client.readResponses(strings.NewReader(doc), protocol.ProviderRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Messages = append(req.Messages, out.Message, protocol.Message{Role: "tool", ToolCallID: id, Content: "ok"})
+		req.Echo = append(req.Echo, out.Echo, protocol.Echo{})
+		if id == "a" {
+			req.Messages = append(req.Messages, protocol.Message{Role: "user", Content: "evidence changed"})
+			req.Echo = append(req.Echo, protocol.Echo{})
+		}
+	}
+	for _, origin := range []string{protocol.OriginContextView, protocol.OriginSteer, ""} {
+		req.Messages[3].Origin = origin
+		body, err := client.marshalResponses(req, cacheFields{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := string(body)
+		want := 1
+		if origin == protocol.OriginContextView {
+			want = 2
+		}
+		if strings.Count(wire, `"encrypted_content":"opaque-`) != want || !strings.Contains(wire, `"encrypted_content":"opaque-b"`) ||
+			strings.Count(wire, `"type":"function_call_output"`) != 2 || strings.Contains(wire, protocol.OriginContextView) {
+			t.Fatalf("wrong reasoning replay or tool pairing across origin %q", origin)
+		}
+	}
+}
+
 func TestOpenAIBaseWithQuery(t *testing.T) {
 	for native, path := range map[bool]string{false: "chat/completions", true: "responses"} {
 		c, err := New(Config{Model: "m", Responses: native, BaseURL: "https://example.test/v1/?api-version=1/"})

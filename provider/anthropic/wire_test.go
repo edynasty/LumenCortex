@@ -169,6 +169,7 @@ func TestRequestToolUseAndToolResultMerging(t *testing.T) {
 			}},
 			{Role: "tool", ToolCallID: "t1", Name: "read_file", Content: "hello"},
 			{Role: "tool", ToolCallID: "t2", Name: "shell", Content: "file list"},
+			{Role: "user", Origin: protocol.OriginContextView, Content: "check evidence"},
 			{Role: "user", Content: "[runtime] resume row"},
 			{Role: "assistant", Content: "done"},
 		},
@@ -202,15 +203,15 @@ func TestRequestToolUseAndToolResultMerging(t *testing.T) {
 		t.Fatalf("third message role=%v", results["role"])
 	}
 	resultBlocks := results["content"].([]any)
-	if len(resultBlocks) != 3 {
+	if len(resultBlocks) != 4 || resultBlocks[1].(map[string]any)["tool_use_id"] != "t2" || resultBlocks[2].(map[string]any)["text"] != "check evidence" {
 		t.Fatalf("result blocks=%v", resultBlocks)
 	}
 	first := resultBlocks[0].(map[string]any)
 	if first["type"] != "tool_result" || first["tool_use_id"] != "t1" || first["content"] != "hello" {
 		t.Fatalf("tool_result block=%v", first)
 	}
-	if resultBlocks[2].(map[string]any)["type"] != "text" {
-		t.Fatalf("merged resume row=%v", resultBlocks[2])
+	if resultBlocks[3].(map[string]any)["type"] != "text" {
+		t.Fatalf("merged resume row=%v", resultBlocks[3])
 	}
 }
 

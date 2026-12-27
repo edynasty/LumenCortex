@@ -41,7 +41,11 @@ const (
 	retiredView = "[runtime] Earlier validity snapshots retired. Recheck before relying on prior evidence."
 )
 
-var retirementTokens = window.Estimate(protocol.Message{Role: "user", Content: retiredView})
+func contextView(text string) protocol.Message {
+	return protocol.Message{Role: "user", Origin: protocol.OriginContextView, Content: text}
+}
+
+var retirementTokens = window.Estimate(contextView(retiredView))
 
 func (v *runView) mutation() {
 	if v.watch {
@@ -133,7 +137,7 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 	if n > 0 && v.items[n-1].msg.Content == o.Text {
 		return nil
 	}
-	msg := protocol.Message{Role: "user", Content: o.Text}
+	msg := contextView(o.Text)
 	cost := window.Estimate(msg)
 	// The soft limit controls appends, never evicts a splice from a held
 	// prefix. Leave space to retire stale evidence exactly once. Physical

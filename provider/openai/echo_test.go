@@ -80,13 +80,17 @@ func TestReasoningContentEcho(t *testing.T) {
 				{Role: "user", Content: "q"},
 				{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c1", Name: "read", Arguments: json.RawMessage(`{}`)}}},
 				{Role: "tool", ToolCallID: "c1", Content: "r"},
+				{Role: "user", Origin: protocol.OriginContextView, Content: "check evidence"},
 				{Role: "assistant", Content: "earlier turn"},
 			}
-			echo := []protocol.Echo{{}, resp.Echo, resp.Echo, {}} // a tool row never carries echo
+			echo := []protocol.Echo{{}, resp.Echo, resp.Echo, {}, {}} // a tool row never carries echo
 			if _, err := client.Complete(context.Background(), protocol.ProviderRequest{Messages: messages, Echo: echo}); err != nil {
 				t.Fatal(err)
 			}
 			sent := wireMessages(t, bodies[1])
+			if len(sent) != 5 || sent[1]["tool_calls"].([]any)[0].(map[string]any)["id"] != "c1" || sent[2]["tool_call_id"] != "c1" || sent[3]["content"] != "check evidence" {
+				t.Fatal("context view displaced a tool result")
+			}
 			for i, m := range sent {
 				got, has := m["reasoning_content"]
 				want := mode == "reasoning_content" && i == 1
