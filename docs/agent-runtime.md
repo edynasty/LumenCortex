@@ -158,6 +158,8 @@ Both terms use local `window.Estimate` units: sum the public physical messages (
 
 `Loop.freezeProbe` freezes at most 1,024 UTF-8 bytes: range, group count, outcome, model labels, path/blob residue against HEAD, partial or unknown shell effects, up to eight sequence/tool/execution/evidence witnesses and overflow/unknown counts. Later edits do not rewrite it. `session_context_marks` stores the certificate, not a replacement transcript. Withholding any covered row or revoking a source replaces the entire anchor with a content-free marker. A fold does not advance the durable floor. It drops interior observations and echo, keeps notice ACKs on physical rows and refreshes State when hidden note receipts matter. Resume and active repair use raw execution history for causal floors, but charge an authorized pre-gate fold only once. No new fold may intersect the active suffix from `MinRequiredSeq` onward. Inspect current files when verbatim edits matter; an anchor is not verification.
 
+The close transaction checks queued and running jobs across the entire session, including a prior run suspended at a workflow gate. Automatic abandonment commits with `completed`, never ahead of it. Resume validates every original sequence and assistant/result pair inside each interval before admitting its anchor. Reclaiming trimmed rows within the same run retains the current epoch's latest State update; a new run retires it against its new baseline.
+
 ### Daily features
 
 In global or trusted workspace `lumencortex.yaml`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.

@@ -353,7 +353,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if r.wf != nil && len(r.wf.WaitingHumanGates()) > 0 {
 			gates := r.wf.WaitingHumanGates()
 			cause := ExitCause{Status: StatusWaitingGate, Kind: KindWorkflowGate, Err: errors.New("workflow human gate is pending")}
-			if err := l.finish(ctx, state, usage, cause, nil); err != nil {
+			if err := l.finish(ctx, state, usage, cause, nil, nil); err != nil {
 				return finishFailure(state, usage, cause, err)
 			}
 			l.checkpoint(sessionID, "agent.safe", map[string]any{
@@ -651,12 +651,13 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				continue
 			}
-			if err := l.abandonProbes(ctx, sessionID, opts, r, seq, answered); err != nil {
+			abandon, err := l.planAbandonment(ctx, sessionID, opts, r, seq, answered.Window.LastSeq)
+			if err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))
 			}
 			final := assistant.Content
 			cause := ExitCause{Status: StatusCompleted}
-			if err := l.finish(ctx, state, usage, cause, &final); err != nil {
+			if err := l.finish(ctx, state, usage, cause, &final, abandon); err != nil {
 				return finishFailure(state, usage, cause, err)
 			}
 			l.observeExitHook(ctx, sessionID, opts.RunID, verifyEventOnClose, map[string]any{"step": step, "status": StatusCompleted})
@@ -1331,13 +1332,14 @@ const finishTimeout = 5 * time.Second
 // finish persists the terminal status, ExitCause, final text and usage in one
 // store update. It ignores the run's cancellation (a cancelled run must still be
 // able to record that it was cancelled) and is bounded by its own timeout.
-func (l *Loop) finish(ctx context.Context, state SessionState, usage protocol.Usage, cause ExitCause, final *string) error {
+func (l *Loop) finish(ctx context.Context, state SessionState, usage protocol.Usage, cause ExitCause, final *string, abandon *session.ContextChange) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	status := cause.Status
 	patch := SessionPatch{Status: &status, Usage: &usage}
 	if cause.Status == StatusCompleted {
 		patch.Final = final
+		patch.Abandon = abandon
 		patch.ClearError = true
 	} else {
 		patch.Error = cause.errorData(time.Now())
@@ -1372,7 +1374,7 @@ func (l *Loop) exit(ctx context.Context, state SessionState, usage protocol.Usag
 			cause = ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: ctx.Err()}
 		}
 	}
-	if err := l.finish(ctx, state, usage, cause, nil); err != nil {
+	if err := l.finish(ctx, state, usage, cause, nil, nil); err != nil {
 		return finishFailure(state, usage, cause, err)
 	}
 	message := ""
@@ -1415,7 +1417,7 @@ func (l *Loop) panicExit(ctx context.Context, started bool, state SessionState, 
 	}
 	stack := string(debug.Stack())
 	cause := ExitCause{Status: StatusFailed, Kind: KindPanic, Err: err}
-	if err := l.finish(ctx, state, usage, cause, nil); err != nil {
+	if err := l.finish(ctx, state, usage, cause, nil, nil); err != nil {
 		return finishFailure(state, usage, cause, err)
 	}
 	hookCtx, cancelHook := context.WithTimeout(context.WithoutCancel(ctx), exitHookTimeout)

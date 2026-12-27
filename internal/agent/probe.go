@@ -115,17 +115,17 @@ func (l *Loop) prepareProbe(ctx context.Context, id string, opts Options, r *run
 
 // No WorkUnit or gate obligation is created. Only a successful terminal answer
 // settles still-open probes; a rejection or interruption leaves them resumable.
-func (l *Loop) abandonProbes(ctx context.Context, id string, opts Options, r *run, seq int64, answered attempt) error {
+func (l *Loop) planAbandonment(ctx context.Context, id string, opts Options, r *run, seq, readThrough int64) (*session.ContextChange, error) {
 	if len(r.marks.Open) == 0 {
-		return nil
+		return nil, nil
 	}
-	change := session.ContextChange{Expected: r.marks.Revision, Cause: fmt.Sprintf("finish:%d", seq)}
+	change := &session.ContextChange{Expected: r.marks.Revision, Cause: fmt.Sprintf("finish:%d", seq)}
 	for _, open := range slices.Backward(r.marks.Open) {
-		if err := l.closeProbe(ctx, id, opts, r, &change, open, seq, answered.Window.LastSeq, "abandoned", ""); err != nil {
-			return err
+		if err := l.closeProbe(ctx, id, opts, r, change, open, seq, readThrough, "abandoned", ""); err != nil {
+			return nil, err
 		}
 	}
-	return l.Store.(contextMarkStore).AppendContextMarks(ctx, opts.RecoveryOwner, change)
+	return change, nil
 }
 
 func intersectsWithheld(withheld []int64, from, through int64) bool {

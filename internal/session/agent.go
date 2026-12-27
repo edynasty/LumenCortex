@@ -23,6 +23,8 @@ type Patch struct {
 	// Owner fences the write to one Run: it applies only while that Run is still the session's current run and
 	// the session is running. A nil Owner keeps the lifecycle behaviour.
 	Owner *RunOwner
+	// Abandon closes outstanding probes only if this terminal write commits.
+	Abandon *ContextChange
 }
 
 // ErrRunSuperseded means the Run that issued a write no longer owns its session.
@@ -103,8 +105,18 @@ func (s *Store) Update(ctx context.Context, sessionID string, patch Patch) error
 		}
 		return err
 	}
+	if c := patch.Abandon; c != nil && (patch.Owner == nil || patch.Status == nil || *patch.Status != "completed" || len(c.Marks) == 0 || c.Marks[0].Kind != "close") {
+		return ErrInvalidTransition
+	}
 	if patch.Status != nil || patch.Final != nil || patch.ClearFinal {
 		return s.writeTx(ctx, func(conn *sql.Conn) error {
+			if patch.Abandon != nil {
+				// Owner is still running. A failed status update or dirty mark
+				// rolls the whole abandonment back for interrupted recovery.
+				if err := commitRunMarks(ctx, conn, *patch.Owner, *patch.Abandon); err != nil {
+					return err
+				}
+			}
 			if err := update(conn); err != nil {
 				return err
 			}

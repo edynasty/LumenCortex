@@ -260,7 +260,7 @@ Important logical table groups:
 
 For each complete segment, `Loop.closeProbe` requires $\Delta_{\mathrm{fold}}=T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}])-T_{\mathrm{anchor}}\ge8{,}192$ local `window.Estimate` units: public physical rows minus the whole anchor message, excluding live echo and pixels. A `fold` is immediately active; a confirmed `candidate` waits for watermark pressure. Both freeze format v1 UTF-8 `anchor` (≤1,024 bytes), `anchor_digest` (SHA-256) and `witness_json` (valid JSON, ≤4,096 bytes, at most eight execution references). They never overwrite `session_messages`.
 
-`fold_source` links `source_revision` to indexed `target_session_id` without a cascading target foreign key. Missing or fenced sources suppress dependent content at projection and admission. Privacy purge removes the victim's own marks and scrubs surviving dependent labels, anchors, digests and witnesses to `withdrawn`. Retaining physical coverage prevents fallback to raw text. This is the only in-place erasure exception.
+`fold_source` links `source_revision` to indexed `target_session_id` without a cascading target foreign key. Projection and admission suppress content for missing targets or session and individual source fences on those targets. Privacy purge removes the victim's own marks and scrubs surviving dependent labels, anchors, digests and witnesses to `withdrawn`. Retaining physical coverage prevents fallback to raw text. This is the only in-place erasure exception. `Patch.Abandon` commits with `completed` or rolls back with it; only candidate activation can commit separately.
 
 ### Retrieval
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -355,6 +356,82 @@ func TestProbeMinimumNetSavings(t *testing.T) {
 		if fixed+window.Estimate(s.messages[b]) != want || (len(plan()) == 2) != (want == 8192) {
 			t.Fatalf("net=%d eligibility wrong", want)
 		}
+	}
+}
+
+// Preserve physical sequence numbers while simulating a missing persisted pair.
+type missingProbePair struct{ *probeHistory }
+
+func (s missingProbePair) Transcript(ctx context.Context, id string, from int64, visit func(int64, protocol.Message) error) error {
+	return s.memoryStore.Transcript(ctx, id, from, func(seq int64, m protocol.Message) error {
+		if seq == 3 || seq == 4 {
+			return nil
+		}
+		return visit(seq, m)
+	})
+}
+
+func TestProbeResumeRequiresIntactRawInterior(t *testing.T) {
+	s := &probeHistory{memoryStore: newState("integrity")}
+	for range 3 {
+		s.exchange("read_file", "receipt")
+	}
+	s.marks.Folds = []session.ContextMark{{Kind: "fold", From: 1, Through: 6, Revision: 3, Anchor: "frozen"}}
+	for _, batch := range []int{1, 128} {
+		if err := (&run{}).loadBatch(t.Context(), missingProbePair{s}, s.state.ID, nil, 64000, batch); !errors.Is(err, window.ErrUnpaired) {
+			t.Fatalf("missing raw pair hidden by anchor, batch=%d: %v", batch, err)
+		}
+	}
+	s.messages[4].ToolCallID = "different"
+	if err := (&run{}).load(t.Context(), s, s.state.ID, nil, 64000); !errors.Is(err, window.ErrUnpaired) {
+		t.Fatalf("mismatched receipt accepted: %v", err)
+	}
+}
+
+func TestProbeReclaimsActiveEpochDelta(t *testing.T) {
+	for _, outcome := range []string{"confirmed", "refuted"} {
+		t.Run(outcome, func(t *testing.T) {
+			ctx := t.Context()
+			s := &probeHistory{memoryStore: newState("host-edit")}
+			base, current := "Goal: inspect", "Goal: inspect\nHost note: use offline fixtures"
+			delta := session.ContextDelta(base, current, 7)
+			s.messages = append(s.messages, delta)
+			from := s.exchange(toolProbe, "opened")
+			for range 6 {
+				s.exchange("read_file", strings.Repeat("ab ", 10000))
+			}
+			through := s.exchange(toolProbe, "closed") - 1
+			cand, m := epochModel(32000)
+			l := Loop{Store: s, Models: map[config.ModelRef]Model{epochRef: m}}
+			r := &run{epoch: &runContextEpoch{baseline: taskstate.RenderedBlock{Text: base}, latestText: current, deltaSeq: 1, number: 7}}
+			if err := r.load(ctx, s, s.state.ID, nil, cand.Context); err != nil {
+				t.Fatal(err)
+			}
+			if r.trimmed == 0 || r.transcript[0].Seq <= 1 {
+				t.Fatal("fixture must evict the live update")
+			}
+			canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: base}, epochSeq: 2, current: taskstate.RenderedBlock{Text: current}}
+			mark := session.ContextMark{Kind: "fold", Revision: 3, OpenSeq: from, From: from, Through: through, Outcome: outcome, Anchor: "frozen"}
+			repair := repairContext{MinRequiredSeq: -1}
+			if outcome == "confirmed" {
+				mark.Kind = "candidate"
+				r.marks = session.ContextState{Revision: 3, Pending: []session.ContextMark{mark}}
+				s.marks = r.marks
+				groups := 0
+				if err := l.activateConfirmed(ctx, s.state.ID, "goal", r, Options{Compaction: config.Compaction{ThresholdPercent: 40}}, cand, m, &canonical, repair, -1, &groups); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s.marks = session.ContextState{Revision: 3, Folds: []session.ContextMark{mark}}
+				if err := l.refreshMarks(ctx, s.state.ID, Options{}, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, _, err := projectCandidate(r, cand, m, Options{}, canonical, r.transcript, repair, -1)
+			if err != nil || p.Window.FirstSeq != 0 || len(p.Window.FoldRevisions) != 1 || p.Window.Messages[p.Window.IndexAfter(1)-1].Content != delta.Content {
+				t.Fatalf("reclaimed a retired update in the active epoch: first=%d err=%v", p.Window.FirstSeq, err)
+			}
+		})
 	}
 }
 

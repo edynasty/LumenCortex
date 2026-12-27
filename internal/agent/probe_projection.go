@@ -47,7 +47,9 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 		return nil
 	}
 	if r.trimmed > 0 {
-		cold := &run{ts: r.ts}
+		// This is a reload of the same live epoch, not a new Start. Its
+		// latest delta can be older than every body still in memory.
+		cold := &run{ts: r.ts, epoch: r.epoch}
 		if err := cold.load(ctx, l.Store, id, opts.Withheld, l.maxContext()); err != nil {
 			return err
 		}

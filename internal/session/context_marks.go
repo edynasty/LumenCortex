@@ -16,11 +16,11 @@ import (
 // ContextMark is a physical, inclusive transcript interval, never a transcript
 // message. The store assigns revisions and derives the source rows and digest.
 type ContextMark struct {
-	Kind                                        string
+	Kind                                         string
 	Revision, OpenSeq, From, Through             int64
 	Goal, Outcome, Finding, Anchor, AnchorDigest string
-	WitnessJSON                                 json.RawMessage
-	TargetSessionID                             string
+	WitnessJSON                                  json.RawMessage
+	TargetSessionID                              string
 }
 
 // ContextChange appends one indivisible batch at Expected. Cause is the
@@ -40,6 +40,13 @@ type ContextState struct {
 
 var ErrContextConflict = errors.New("context marks changed since they were read")
 
+// Use the identical source predicate at freeze, replay and request admission.
+// i names a session in the input closure, not necessarily the direct reader.
+const contextInputFenced = `EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=i.id)
+	OR EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND
+		(f.scope_ref='session:'||i.id OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=i.id
+			AND d.source_kind<>'session' AND f.scope_ref=d.source_kind||':'||d.source_ref)))`
+
 // Missing dependencies are unsafe too. Never rely solely on consumerFence:
 // projection may acknowledge the reader's fence but not restore its source.
 const contextUnsafe = `m.kind='withdrawn'
@@ -51,10 +58,8 @@ const contextUnsafe = `m.kind='withdrawn'
 	OR m.source_count<>(SELECT count(*) FROM session_context_marks s
 		WHERE s.kind='fold_source' AND s.session_id=m.session_id AND s.source_revision=m.revision)
 	OR EXISTS (SELECT 1 FROM session_context_marks s
-		WHERE s.kind='fold_source' AND s.session_id=m.session_id AND s.source_revision=m.revision AND (
-			NOT EXISTS (SELECT 1 FROM sessions WHERE id=s.target_session_id)
-			OR EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=s.target_session_id)
-			OR EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref='session:'||s.target_session_id)))`
+		WHERE s.kind='fold_source' AND s.session_id=m.session_id AND s.source_revision=m.revision
+		AND NOT EXISTS (SELECT 1 FROM sessions i WHERE i.id=s.target_session_id AND NOT (` + contextInputFenced + `)))`
 
 // ContextMarks reads the revision, source fences and frozen bytes in one
 // snapshot. Neither projection nor activation consults the current workspace.
@@ -176,18 +181,24 @@ func probeAssistant(ctx context.Context, conn *sql.Conn, c ToolCommit) (int64, e
 	return seq, err
 }
 
-// AppendContextMarks is reserved for pressure activation of an already
-// certified candidate, or automatic abandonment at completion. Model-issued
-// changes must instead go through CommitToolResult.
+// AppendContextMarks only activates frozen candidates. Model operations and
+// abandonment belong to CommitToolResult and the terminal Update respectively.
 func (s *Store) AppendContextMarks(ctx context.Context, owner RunOwner, change ContextChange) error {
+	if len(change.Marks) == 0 || change.Marks[0].Kind != "fold" {
+		return ErrInvalidTransition
+	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
-		if _, fenced, err := consumerFence(ctx, conn, owner.SessionID); err != nil {
-			return err
-		} else if fenced {
-			return ErrFenced
-		}
-		return appendContextMarks(ctx, conn, owner, change, -1)
+		return commitRunMarks(ctx, conn, owner, change)
 	})
+}
+
+func commitRunMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, change ContextChange) error {
+	if _, fenced, err := consumerFence(ctx, conn, owner.SessionID); err != nil {
+		return err
+	} else if fenced {
+		return ErrFenced
+	}
+	return appendContextMarks(ctx, conn, owner, change, -1)
 }
 
 func resetContextMarks(ctx context.Context, q querier, id string, version int64, at string) error {
@@ -221,10 +232,7 @@ func contextSources(ctx context.Context, conn *sql.Conn, id string, openSeq, ass
 		UNION SELECT d.session_id FROM inputs i JOIN derived_origins d ON d.target_ref='session:'||i.id WHERE d.kind='child_session'
 		LIMIT ?3)
 		SELECT i.id, NOT EXISTS (SELECT 1 FROM sessions WHERE id=i.id)
-			OR EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=i.id)
-			OR EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND
-				(f.scope_ref='session:'||i.id OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=i.id
-					AND d.source_kind<>'session' AND f.scope_ref=d.source_kind||':'||d.source_ref)))
+			OR (`+contextInputFenced+`)
 			OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=i.id AND d.source_kind='session' AND d.lineage_complete=0)
 		FROM inputs i ORDER BY i.id`, id, openSeq, MaxProjectionEdges+2)
 	if err != nil {
@@ -252,11 +260,13 @@ func contextSources(ctx context.Context, conn *sql.Conn, id string, openSeq, ass
 }
 
 // Do not certify imported, gapped or split exchanges, even if a caller has a
-// plausible anchor. Only roles, sequence numbers and provenance are needed.
+// plausible anchor. A workflow pause may retain an earlier run's job. Check
+// the session in this write transaction, not just the current run's job gate.
 func completeContextSpan(ctx context.Context, conn *sql.Conn, id string, m ContextMark) (bool, error) {
 	var ok bool
 	err := conn.QueryRowContext(ctx, `SELECT
-		(SELECT role FROM session_messages WHERE session_id=?1 AND seq=?2) IS 'assistant'
+		NOT EXISTS (SELECT 1 FROM jobs WHERE session_id=?1 AND state IN ('queued','running'))
+		AND (SELECT role FROM session_messages WHERE session_id=?1 AND seq=?2) IS 'assistant'
 		AND (SELECT role FROM session_messages WHERE session_id=?1 AND seq=?3+1) IS NOT 'tool'
 		AND (SELECT count(*) FROM session_messages WHERE session_id=?1 AND seq BETWEEN ?2 AND ?3 AND role IN ('assistant','tool'))=?3-?2+1`,
 		id, m.From, m.Through).Scan(&ok)
@@ -279,7 +289,7 @@ func appendContextMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, cha
 		return err
 	}
 	if state.Revision != change.Expected {
-		if probeSeq < 0 && state.Revision > change.Expected {
+		if probeSeq < 0 && change.Marks[0].Kind == "fold" && state.Revision > change.Expected {
 			return contextReplay(ctx, conn, id, state.Revision, change)
 		}
 		return ErrContextConflict
@@ -403,6 +413,9 @@ func appendContextMarks(ctx context.Context, conn *sql.Conn, owner RunOwner, cha
 		}
 		state.Revision += 1 + int64(len(sources))
 	}
+	if probeSeq < 0 && !activation && len(state.Open) != 0 {
+		return ErrInvalidTransition
+	}
 	return nil
 }
 
@@ -427,7 +440,7 @@ func contextReplay(ctx context.Context, conn *sql.Conn, id string, tip int64, ch
 		if err := rows.Scan(&base, &last, &m.Kind, &m.OpenSeq, &m.From, &m.Through, &m.Outcome, &m.Anchor, &witness, &unsafe); err != nil {
 			return err
 		}
-		if unsafe || base != change.Expected+1 || i >= len(change.Marks) || (m.Kind != "close" && m.Kind != "fold") {
+		if unsafe || base != change.Expected+1 || i >= len(change.Marks) || m.Kind != "fold" {
 			return ErrContextConflict
 		}
 		want := change.Marks[i]

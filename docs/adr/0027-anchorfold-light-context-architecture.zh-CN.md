@@ -123,7 +123,7 @@ $$
 
 ## 切片 2：Tail Fold（Implemented / Validated）
 
-1. **记录意图，不复制对话。** [格式 35](../../internal/migrate/sql/0035_session_context_marks.sql) 增加以 `(session_id, revision)` 为主键的 `STRICT` 账本 `session_context_marks`。`Store.CommitToolResult` 核对 `RunOwner`、预期修订号与执行原因，同一事务提交执行结算、工具行、`open` 或 `close`、立即生效的 `fold` 或延迟生效的 `candidate` 及其 `fold_source`。`Store.AppendContextMarks` 负责自动放弃和水位激活。`reset` 使此前标记失效。`Store.ContextMarks` 及请求准入复核依赖；[清除流程](../../internal/session/purge.go) 删除所属标记，将依赖正文擦除为 `withdrawn`，不恢复原始行。`WorkingTokens` 仍在 Task State。
+1. **记录意图，不复制对话。** [格式 35](../../internal/migrate/sql/0035_session_context_marks.sql) 增加以 `(session_id, revision)` 为主键的 `STRICT` 账本 `session_context_marks`。`Store.CommitToolResult` 核对 `RunOwner`、预期修订号与执行原因，同一事务提交执行结算、工具行、`open` 或 `close`、立即生效的 `fold` 或延迟生效的 `candidate` 及其 `fold_source`。`Store.AppendContextMarks` 负责水位激活。自动放弃只能由终态 `Store.Update` 与 `completed` 一起原子提交。`reset` 使此前标记失效。`Store.ContextMarks` 及请求准入复核每个冻结依赖的会话围栏和细粒度来源围栏；[清除流程](../../internal/session/purge.go) 删除所属标记，将依赖正文擦除为 `withdrawn`，不恢复原始行。`WorkingTokens` 仍在 Task State。
 2. **仅提供 `probe(open|close)`。** 每个助手回合最多执行一次操作。打开时冻结目标，从所在原子组首行开始；关闭时确定结论（`refuted`、`abandoned`、`confirmed`），区间止于关闭操作所在组的**前一行**。不拆散工具交互，尤其是带写入的组。任务完成时未闭合的探针按放弃处理，不得阻塞完成。嵌套区间归并为互不重叠的覆盖范围，不叠加替换。
 3. **以单个锚点替代一个连续区间。** 从 `From` 到 `Through` 两端均包含，只覆盖完整组。遇用户行、持久化通知、被撤回或未读内容、受保护依赖时，分段或放弃折叠。保留用户原文、通知身份与 ACK 边界、撤回墓碑。不得隐藏当前 State 依赖的回执；折叠 `note_write` 前，强制发送新增量或选用当前 State。前缀与后续行顺序不变，无空洞、重复覆盖或填充行。折叠本身不推进 `FirstSeq`、`WindowStartSeq` 或修复下界。
 4. **在关闭时冻结证据。** 锚点的运行时事实总计不超过 **1 KiB**：区间、结论、有限的因果见证（最多 **8** 条序号、工具、执行和证据引用，另记剩余条数）、文件残留和影响未知的执行。未知变更仍是未知；不能根据磁盘现状推断作者，缺少必要残留或来源证据时不折叠。文件后来变化不得改写锚点字节。撤回或屏蔽优先：移除不安全内容，必要时只留无正文墓碑；模型撰写的文字不是证据。

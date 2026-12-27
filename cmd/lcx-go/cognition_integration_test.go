@@ -183,7 +183,7 @@ func wireToolNames(t *testing.T, body map[string]any) []string {
 func assertCLIWireTools(t *testing.T, body map[string]any, cognition, history bool) {
 	t.Helper()
 	want := strings.Fields(`apply_patch bash edit_go edit_lines find_files job_cancel job_extend job_list job_output job_status job_wait
-		list_dir note_remove note_write read_file read_output read_thread replace_in_file search_text use_extension
+		list_dir note_remove note_write probe read_file read_output read_thread replace_in_file search_text use_extension
 		work_unit_create work_unit_list work_unit_update write_file`)
 	if history {
 		want = append(want, "recall")

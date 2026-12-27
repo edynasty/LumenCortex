@@ -33,6 +33,7 @@ type SessionState struct {
 
 // SessionPatch changes session columns.
 type SessionPatch struct {
+	Abandon    *session.ContextChange // only with completed, never an independent write
 	Status     *string
 	Final      *string
 	ClearFinal bool

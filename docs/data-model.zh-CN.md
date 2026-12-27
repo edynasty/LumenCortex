@@ -39,7 +39,7 @@ Session 历史使用增量写入，不会每个 Step 都删除并重写全部消
 
 每个完整分段必须满足 `Loop.closeProbe` 的 $\Delta_{\mathrm{fold}}=T_{\mathrm{raw}}([s_{\mathrm{from}}..s_{\mathrm{through}}])-T_{\mathrm{anchor}}\ge8{,}192$ 本地 `window.Estimate` 单位：原始公开物理行减去整条锚点消息，不含运行期 echo 和像素。`fold` 立即生效，确认的 `candidate` 等待水位压力。两者均冻结格式 v1 的 UTF-8 `anchor`（≤1,024 字节）、`anchor_digest`（SHA-256）和 `witness_json`（有效 JSON，≤4,096 字节，最多八条执行引用），不覆盖 `session_messages`。
 
-`fold_source` 将 `source_revision` 关联到有索引的 `target_session_id`，目标端不设级联外键。来源缺失或被围栏阻断时，投影和准入均抑制依赖内容。隐私清除删除被删会话的自有标记，将存续会话的依赖标签、锚点、摘要及见证擦除为 `withdrawn`。保留物理覆盖范围，防止回退到原文。这是唯一允许的原位擦除例外。
+`fold_source` 将 `source_revision` 关联到有索引的 `target_session_id`，目标端不设级联外键。目标缺失、命中会话围栏或其细粒度来源围栏时，投影和准入均抑制依赖内容。隐私清除删除被删会话的自有标记，将存续会话的依赖标签、锚点、摘要及见证擦除为 `withdrawn`。保留物理覆盖范围，防止回退到原文。这是唯一允许的原位擦除例外。`Patch.Abandon` 与 `completed` 一起提交或回滚；只有激活候选证书能独立提交。
 
 ## 数据边界
 

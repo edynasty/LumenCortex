@@ -1496,6 +1496,7 @@ func (s agentStore) PutTaskState(ctx context.Context, id string, change agent.Ta
 
 func (s agentStore) Update(ctx context.Context, id string, patch agent.SessionPatch) error {
 	value := session.Patch{
+		Abandon:    patch.Abandon,
 		Status:     patch.Status,
 		Final:      patch.Final,
 		ClearFinal: patch.ClearFinal,

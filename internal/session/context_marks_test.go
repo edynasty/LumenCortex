@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
@@ -43,6 +44,7 @@ func prepareMark(t *testing.T, s *Store, owner RunOwner, kind, text string) Tool
 	seq := newest(t, s, id) + 1
 	call := fmt.Sprintf("call%d", seq)
 	a := mainAdmission(id, id+"-"+call)
+	a.RunID = owner.RunID
 	a.LastSeq = i64(seq - 1)
 	admit(t, s, a)
 	m := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: call, Name: "probe", Arguments: json.RawMessage(`{}`)}}}
@@ -50,6 +52,7 @@ func prepareMark(t *testing.T, s *Store, owner RunOwner, kind, text string) Tool
 		t.Fatal(err)
 	}
 	x := execAdmission(id, "exec-"+a.RequestID, a.RequestID)
+	x.RunID = owner.RunID
 	x.ToolName, x.ToolCallID = "probe", call
 	if err := s.AdmitExecution(ctx, x); err != nil {
 		t.Fatal(err)
@@ -60,6 +63,7 @@ func prepareMark(t *testing.T, s *Store, owner RunOwner, kind, text string) Tool
 		mark = ContextMark{Kind: "close", Outcome: text, OpenSeq: start, From: start, Through: seq - 1}
 	}
 	c := toolCommit(id, x.ExecutionID, OutcomeComplete, CoverageComplete)
+	c.RunID = owner.RunID
 	c.Owner, c.Message.Name, c.Message.ToolCallID = owner, "probe", call
 	c.Context = &ContextChange{Expected: state.Revision, Cause: x.ExecutionID, Marks: []ContextMark{mark}}
 	return c
@@ -183,39 +187,108 @@ func TestContextMarksNestedAbandonment(t *testing.T) {
 	for _, m := range state.Open {
 		change.Marks = append(change.Marks, ContextMark{Kind: "close", OpenSeq: m.From, From: m.From, Through: 4, Outcome: "abandoned"})
 	}
-	if err := s.AppendContextMarks(ctx, owner, change); !errors.Is(err, ErrInvalidTransition) {
+	finish := func(run RunOwner, c ContextChange) error {
+		return s.Update(ctx, "reader", Patch{Owner: &run, Status: ptr("completed"), Final: ptr("done"), Abandon: &c})
+	}
+	if err := finish(owner, change); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("non-LIFO close: %v", err)
 	}
 	slices.Reverse(change.Marks)
+	if err := s.AppendContextMarks(ctx, owner, change); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("standalone abandonment: %v", err)
+	}
 	stale := owner
 	stale.Epoch++
-	if err := s.AppendContextMarks(ctx, stale, change); !errors.Is(err, ErrRunSuperseded) {
+	if err := finish(stale, change); !errors.Is(err, ErrRunSuperseded) {
 		t.Fatalf("stale owner closed a probe: %v", err)
 	}
-	if err := s.AppendContextMarks(ctx, owner, change); err != nil {
+	partial := change
+	partial.Marks = partial.Marks[:1]
+	if err := finish(owner, partial); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("partial close: %v", err)
+	}
+	if err := finish(owner, change); err != nil {
 		t.Fatal(err)
-	}
-	if err := s.AppendContextMarks(ctx, owner, change); err != nil {
-		t.Fatalf("exact retry was not idempotent: %v", err)
-	}
-	changed := change
-	changed.Marks = change.Marks[:1]
-	if err := s.AppendContextMarks(ctx, owner, changed); !errors.Is(err, ErrContextConflict) {
-		t.Fatalf("partial replay passed CAS: %v", err)
 	}
 	if got := markState(t, s, "reader"); len(got.Open) != 0 || got.Revision != 4 {
 		t.Fatalf("settlement: %+v", got)
 	}
-	change.Expected = 4
-	if err := s.AppendContextMarks(ctx, owner, change); !errors.Is(err, ErrExists) {
-		t.Fatalf("reused cause: %v", err)
-	}
-	if _, err := s.PutTaskState(ctx, "reader", TaskStateWrite{Reason: taskstate.ReasonContextReset, JSON: json.RawMessage(`{}`)}); err != nil {
+}
+
+func TestContextMarksFailedCompletionReopensRaw(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	change.Expected = state.Revision
-	if err := s.AppendContextMarks(ctx, owner, change); !errors.Is(err, ErrContextConflict) {
-		t.Fatalf("replay crossed reset: %v", err)
+	t.Cleanup(func() { _ = s.Close() })
+	owner := contextRun(t, s, "reader")
+	open := prepareMark(t, s, owner, "open", "still investigating")
+	open.Message.Content = strings.Repeat("raw ", 12000)
+	state := markCommit(t, s, open)
+	if _, err := answer(t, s, "reader", "final", 0, assistant("done")); err != nil {
+		t.Fatal(err)
+	}
+	original := rowsOf(t, s, "reader")
+	close := ContextMark{Kind: "close", OpenSeq: 1, From: 1, Through: 2, Outcome: "abandoned"}
+	fold := close
+	fold.Kind, fold.Anchor, fold.WitnessJSON = "fold", "should not commit", json.RawMessage(`{"unknown":0}`)
+	c := ContextChange{Expected: state.Revision, Cause: "finish:3", Marks: []ContextMark{close, fold}}
+	if _, err = s.db.Exec(`CREATE TRIGGER reject_completion BEFORE UPDATE OF status ON sessions
+		WHEN NEW.status='completed' AND EXISTS(SELECT 1 FROM session_context_marks WHERE kind='fold')
+		BEGIN SELECT RAISE(ABORT,'terminal failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Update(ctx, "reader", Patch{Owner: &owner, Status: ptr("completed"), Final: ptr("done"), Abandon: &c})
+	if err == nil || !strings.Contains(err.Error(), "terminal failure") {
+		t.Fatalf("did not reach failure after fold: %v", err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	if _, err = s.Reconcile(ctx, "reader"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, "reader")
+	if err != nil || got.Status != "interrupted" || !reflect.DeepEqual(markState(t, s, "reader"), state) || !reflect.DeepEqual(rowsOf(t, s, "reader"), original) {
+		t.Fatalf("failed completion altered visible history: status=%s err=%v", got.Status, err)
+	}
+}
+
+func TestContextMarksPreviousRunJobBarrier(t *testing.T) {
+	for _, tc := range []struct{ state, outcome string }{{JobQueued, "confirmed"}, {JobRunning, "refuted"}, {JobCompleted, "refuted"}} {
+		t.Run(tc.state, func(t *testing.T) {
+			ctx, s := t.Context(), provStore(t)
+			owner := contextRun(t, s, "reader")
+			open := prepareMark(t, s, owner, "open", "shell hypothesis")
+			open.Message.Content = strings.Repeat("raw ", 12000)
+			markCommit(t, s, open)
+			job := Job{ID: "held", SessionID: owner.SessionID, RunID: owner.RunID, Source: JobSourceAgent, State: tc.state, Command: "test", Workspace: t.TempDir(), RunnerID: "worker", RunnerPID: 1, CreatedAt: time.Now().UTC()}
+			if err := s.InsertJob(ctx, job, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Update(ctx, "reader", Patch{Owner: &owner, Status: ptr("waiting_gate")}); err != nil {
+				t.Fatal(err)
+			}
+			resumed, _, err := s.BeginRun(ctx, "reader", RunStart{RunID: "run2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner.RunID, owner.Epoch = resumed.CurrentRunID, resumed.RunEpoch
+			c := prepareMark(t, s, owner, "close", tc.outcome)
+			cert := certificate(c, "frozen")
+			cert.Through = 2 // the Resume notice itself is never in the fold
+			c.Context.Marks = append(c.Context.Marks, cert)
+			got := markCommit(t, s, c)
+			if len(got.Open) != 0 || (len(got.Folds)+len(got.Pending) > 0) != (tc.state == JobCompleted) {
+				t.Fatalf("job barrier: %+v", got)
+			}
+		})
 	}
 }
 
@@ -280,6 +353,19 @@ func TestContextMarksCandidateSourcesAndHardPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	state = markState(t, s, "reader")
+	if err = s.AppendContextMarks(ctx, owner, activate); err != nil || markState(t, s, "reader").Revision != state.Revision {
+		t.Fatalf("exact activation retry was not idempotent: %v", err)
+	}
+	conflict := activate
+	conflict.Marks = slices.Clone(activate.Marks)
+	conflict.Marks[0].Anchor = "altered retry"
+	if err = s.AppendContextMarks(ctx, owner, conflict); !errors.Is(err, ErrContextConflict) {
+		t.Fatalf("altered retry passed CAS: %v", err)
+	}
+	conflict.Expected = state.Revision
+	if err = s.AppendContextMarks(ctx, owner, conflict); !errors.Is(err, ErrExists) {
+		t.Fatalf("reused cause: %v", err)
+	}
 	if len(state.Pending) != 0 || len(state.Folds) != 1 || state.Folds[0].Anchor != cert.Anchor {
 		t.Fatalf("activation: %+v", state)
 	}
@@ -380,41 +466,46 @@ func TestContextMarksCandidateSourcesAndHardPurge(t *testing.T) {
 }
 
 func TestContextMarksSourceOnlyFenceRejectsCachedView(t *testing.T) {
-	for _, outcome := range []string{"confirmed", "refuted"} {
-		t.Run(outcome, func(t *testing.T) {
-			ctx, s := t.Context(), provStore(t)
-			owner := contextRun(t, s, "reader")
-			gapSession(t, s, "source", "created", "")
-			sourceThread(t, s, "source")
-			readSource(t, s, "reader", "read", "c", "source")
-			markCommit(t, s, prepareMark(t, s, owner, "open", "goal"))
-			close := prepareMark(t, s, owner, "close", outcome)
-			cert := certificate(close, "private facts")
-			close.Context.Marks = append(close.Context.Marks, cert)
-			before := markCommit(t, s, close)
-			addFence(t, s, "source", SourceScopeRef(SourceSession, "source"))
-			after := markState(t, s, "reader")
-			if outcome == "confirmed" {
-				if len(before.Pending) != 1 || len(after.Pending) != 0 {
-					t.Fatalf("withdrawn pending certificate: before=%+v after=%+v", before, after)
+	for _, scope := range []string{SourceScopeRef(SourceSession, "source"), SourceScopeRef(SourceRequest, "source-a")} {
+		for _, outcome := range []string{"confirmed", "refuted"} {
+			t.Run(scope+"/"+outcome, func(t *testing.T) {
+				ctx, s := t.Context(), provStore(t)
+				owner := contextRun(t, s, "reader")
+				gapSession(t, s, "source", "created", "")
+				sourceThread(t, s, "source")
+				if err := s.AdmitExecution(ctx, execAdmission("source", "source-exec", "source-a")); err != nil {
+					t.Fatal(err)
 				}
-				cert.Kind = "fold"
-				ch := ContextChange{Cause: "pressure", Expected: before.Revision, Marks: []ContextMark{cert}}
-				if err := s.AppendContextMarks(ctx, owner, ch); !errors.Is(err, ErrFenced) {
-					t.Fatalf("reactivated withdrawn certificate: %v", err)
+				readSource(t, s, "reader", "read", "c", "source")
+				markCommit(t, s, prepareMark(t, s, owner, "open", "goal"))
+				close := prepareMark(t, s, owner, "close", outcome)
+				cert := certificate(close, "private facts")
+				close.Context.Marks = append(close.Context.Marks, cert)
+				before := markCommit(t, s, close)
+				addFence(t, s, "source", scope)
+				after := markState(t, s, "reader")
+				if outcome == "confirmed" {
+					if len(before.Pending) != 1 || len(after.Pending) != 0 {
+						t.Fatalf("withdrawn pending certificate: before=%+v after=%+v", before, after)
+					}
+					cert.Kind = "fold"
+					ch := ContextChange{Cause: "pressure", Expected: before.Revision, Marks: []ContextMark{cert}}
+					if err := s.AppendContextMarks(ctx, owner, ch); !errors.Is(err, ErrFenced) {
+						t.Fatalf("reactivated withdrawn certificate: %v", err)
+					}
+				} else {
+					if len(before.Folds) != 1 || len(after.Folds) != 1 || after.Folds[0].Kind != "withdrawn" {
+						t.Fatalf("unsafe fold: before=%+v after=%+v", before, after)
+					}
+					a := mainAdmission("reader", "race")
+					a.LastSeq = i64(newest(t, s, "reader"))
+					a.FoldRevisions = []int64{before.Folds[0].Revision}
+					if env, err := s.AdmitRequest(ctx, a); !errors.Is(err, ErrFenced) || env.Reason != ReasonFenced || env.State != RequestFailed {
+						t.Fatalf("stale projection sent: %+v %v", env, err)
+					}
 				}
-			} else {
-				if len(before.Folds) != 1 || len(after.Folds) != 1 || after.Folds[0].Kind != "withdrawn" {
-					t.Fatalf("unsafe fold: before=%+v after=%+v", before, after)
-				}
-				a := mainAdmission("reader", "race")
-				a.LastSeq = i64(newest(t, s, "reader"))
-				a.FoldRevisions = []int64{before.Folds[0].Revision}
-				if env, err := s.AdmitRequest(ctx, a); !errors.Is(err, ErrFenced) || env.Reason != ReasonFenced || env.State != RequestFailed {
-					t.Fatalf("stale projection sent: %+v %v", env, err)
-				}
-			}
-		})
+			})
+		}
 	}
 }
 

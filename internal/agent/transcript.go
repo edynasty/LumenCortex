@@ -238,17 +238,50 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 	defer func() { r.loadExecsBySeq = nil }()
 
 	rowsSinceTrim := 0
+	var pending map[string]bool
+	next := r.ts.WindowStartSeq
 	if err := store.Transcript(ctx, sessionID, r.ts.WindowStartSeq, func(seq int64, m protocol.Message) error {
+		if seq != next {
+			return window.ErrUnpaired
+		}
+		next++
 		// Consume the raw causal stream even when the prompt retains only a
 		// certificate. Never trim or buffer the interior of a physical interval.
 		if len(folds) != 0 && seq >= folds[0].From {
 			f := folds[0]
-			if f.From < r.ts.WindowStartSeq || seq > f.Through || m.Role != "assistant" && m.Role != "tool" {
+			if f.From < r.ts.WindowStartSeq || seq > f.Through || m.Origin != "" || len(m.Images) != 0 {
+				return window.ErrUnpaired
+			}
+			// A certificate cannot conceal a gap or broken exchange. Retain
+			// only the outstanding IDs of one raw group across callbacks.
+			switch m.Role {
+			case "assistant":
+				if len(pending) != 0 || len(m.ToolCalls) == 0 {
+					return window.ErrUnpaired
+				}
+				if pending == nil {
+					pending = make(map[string]bool, len(m.ToolCalls))
+				}
+				for _, call := range m.ToolCalls {
+					if call.ID == "" || pending[call.ID] {
+						return window.ErrUnpaired
+					}
+					pending[call.ID] = true
+				}
+			case "tool":
+				if !pending[m.ToolCallID] {
+					return window.ErrUnpaired
+				}
+				delete(pending, m.ToolCallID)
+			default:
 				return window.ErrUnpaired
 			}
 			r.recordHistoryRow(seq, m)
 			if seq < f.Through {
 				return nil
+			}
+			if len(pending) != 0 {
+				return window.ErrUnpaired
 			}
 			r.transcript = append(r.transcript, f.Entry())
 			folds = folds[1:]
@@ -260,8 +293,8 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 			if _, found := slices.BinarySearch(withheld, seq); found {
 				m = window.Withhold(m)
 			}
-			if session.IsContextDelta(m) {
-				m.Content = session.RetiredContextDelta // it amends the block of an earlier run
+			if session.IsContextDelta(m) && (r.epoch == nil || r.epoch.deltaSeq != seq) {
+				m.Content = session.RetiredContextDelta // only the latest live update amends this baseline
 			}
 			r.appendRow(seq, m)
 		}
