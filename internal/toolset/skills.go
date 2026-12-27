@@ -54,13 +54,13 @@ func (s *Set) registerSkillTools() {
 	if s.skills == nil {
 		return
 	}
+	const description = "Call read_skill(id) for each match before probing or writing; batch independent matches for the task domain and output medium across languages. " +
+		"The id alone loads SKILL.md; add path only for a needed file or directory relative to the skill."
 	if _, ok := s.skills.(SkillCataloger); ok {
 		s.add(protocol.ToolSpec{
-			Name: "read_skill",
-			Description: "Load or browse skills from the run's Skills snapshot: pass id (and optional relative path) to read a skill's SKILL.md or auxiliary file/directory; " +
-				"or omit id and pass optional query and/or 0-based offset to search or page through all eligible skills. " +
-				"Call it before acting on a task a skill's description matches.",
-			Permission: "read",
+			Name:        "read_skill",
+			Description: description + " Only to find a missing match, omit id and use optional query and/or 0-based offset to browse eligible skills.",
+			Permission:  "read",
 			Parameters: obj(map[string]any{
 				"id":     map[string]any{"type": "string", "description": "skill id to load; omit when browsing or searching the catalog"},
 				"path":   map[string]any{"type": "string", "description": "optional file or directory inside the skill (only valid with id), e.g. references/api.md"},
@@ -71,11 +71,9 @@ func (s *Set) registerSkillTools() {
 		return
 	}
 	s.add(protocol.ToolSpec{
-		Name: "read_skill",
-		Description: "Load a skill from the Skills catalog in your instructions: with only an id it returns the skill's instructions (SKILL.md); " +
-			"with a path relative to the skill directory it returns that file, or the entries of that directory. " +
-			"Call it before acting on a task a skill's description matches.",
-		Permission: "read",
+		Name:        "read_skill",
+		Description: description,
+		Permission:  "read",
 		Parameters: obj(map[string]any{
 			"id":   map[string]any{"type": "string", "description": "the skill id from the catalog"},
 			"path": map[string]any{"type": "string", "description": "optional file or directory inside the skill, e.g. references/api.md"},

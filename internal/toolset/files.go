@@ -230,6 +230,14 @@ func binaryReadError(rel string, size int64, limit int) error {
 }
 
 func (s *Set) listDir(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	limit := maxListEntries
+	if raw, ok := args["limit"]; ok {
+		n, err := parseNonNegativeIntArg(raw)
+		if err != nil || n < 1 || n > maxListEntries {
+			return protocol.ToolResult{}, fmt.Errorf("list_dir limit must be an integer between 1 and %d", maxListEntries)
+		}
+		limit = n
+	}
 	dir, rel, err := s.resolve(fmt.Sprint(args["path"]), false)
 	if err != nil {
 		return protocol.ToolResult{}, s.sanitizeToolError(err)
@@ -238,9 +246,9 @@ func (s *Set) listDir(ctx context.Context, args map[string]any, _ func(protocol.
 	if err != nil {
 		return protocol.ToolResult{}, s.sanitizeToolError(err)
 	}
-	truncated := len(entries) > maxListEntries
+	truncated := len(entries) > limit
 	if truncated {
-		entries = entries[:maxListEntries]
+		entries = entries[:limit]
 	}
 	items := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {

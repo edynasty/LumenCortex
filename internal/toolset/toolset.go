@@ -398,18 +398,20 @@ func (s *Set) addMCP(binding mcp.AgentTool, spec protocol.ToolSpec, fn func(cont
 // git_status and git_diff were removed (ADR-0019 §0): the agent runs git through bash; the host's Git
 // API (repository.Service) is unchanged.
 func builtinSpecs(interp shell.Interpreter, handoff time.Duration, batchRead bool) []protocol.ToolSpec {
-	read := "Read a workspace text file by path. Rejects binary (NUL) data. anchors=true or start_line/end_line returns revision-tagged rows for edits."
+	read := "Read a known workspace text file directly by path; use start_line/end_line for a focused range. Rejects binary (NUL) data. Ranges or anchors=true return revision-tagged rows for edits."
 	if batchRead {
 		read += " Or pass files alone: 1-8 path/range objects, ordered results with per-item errors."
 	}
 	return []protocol.ToolSpec{
-		{Name: "search_text", Description: "Find literal text or set regex=true for Go RE2 (foo|bar). One match per line with 1-based line and byte column. Filter by path or glob (**/*.{ts,tsx}); context adds before/after lines.", Permission: "read", Parameters: obj(map[string]any{
+		{Name: "search_text", Description: "Find literal text or set regex=true for Go RE2 (foo|bar); start with a small limit and narrow path or glob. One match per line with 1-based line and byte column. Glob supports **/*.{ts,tsx}; context adds before/after lines.", Permission: "read", Parameters: obj(map[string]any{
 			"query": str(), "path": str(), "glob": str(), "regex": map[string]any{"type": "boolean"}, "ignore_case": map[string]any{"type": "boolean"},
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": repository.MaxSearchResults}, "context": map[string]any{"type": "integer", "minimum": 0, "maximum": repository.MaxSearchContext},
 		}, "query")},
-		{Name: "find_files", Description: "Find files by basename or path glob (src/**/*.go, **/*.{ts,tsx}); ** spans zero or more directories. Does not search contents.", Permission: "read", Parameters: obj(map[string]any{"pattern": str(), "path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": repository.MaxSearchResults}}, "pattern")},
+		{Name: "find_files", Description: "Find files by basename or path glob; start with a narrow pattern and small limit. In src/**/*.go or **/*.{ts,tsx}, ** spans zero or more directories. Does not search contents.", Permission: "read", Parameters: obj(map[string]any{"pattern": str(), "path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": repository.MaxSearchResults}}, "pattern")},
 		{Name: "read_file", Description: read, Permission: "read", Parameters: readFileParameters(batchRead)},
-		{Name: "list_dir", Description: "List a bounded number of entries in a workspace directory.", Permission: "read", Parameters: obj(map[string]any{"path": str()}, "path")},
+		{Name: "list_dir", Description: "List one workspace directory; start with limit=20 for orientation. Entries are sorted by name; truncated indicates omissions.", Permission: "read", Parameters: obj(map[string]any{
+			"path": str(), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": maxListEntries},
+		}, "path")},
 		{Name: "write_file", Description: "Create or replace a UTF-8 file. Refused when the file changed since this session read it; pass base_rev to name the revision.", Permission: "write", MutatesWorkspace: true, Parameters: obj(map[string]any{"path": str(), "content": str(), "base_rev": str()}, "path", "content")},
 		{Name: "replace_in_file", Description: "Replace one unique exact fragment; use base_rev to require a particular read. Reread after conflicts.", Permission: "write", MutatesWorkspace: true, Parameters: obj(map[string]any{"path": str(), "old_text": str(), "new_text": str(), "base_rev": str()}, "path", "old_text", "new_text")},
 		{Name: "apply_patch", Description: "Apply a validated batch of exact text edits, creates or deletes inside the workspace. All paths are checked before writing; a later failure keeps the already published prefix and reports every path's state.", Permission: "write", MutatesWorkspace: true, Parameters: map[string]any{

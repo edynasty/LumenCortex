@@ -125,6 +125,7 @@ func TestInteractiveTurnEndsWithOpenUnits(t *testing.T) {
 func TestInteractiveRunKeepsTheWorkflowGate(t *testing.T) {
 	t.Run("a workflow that cannot finish continues, inside its tool boundary", func(t *testing.T) {
 		store := newState("wf")
+		store.messages[0].Content = "Make the change without any tests."
 		store.seed(t, []byte(finishableWorkflow), nil)
 		provider := &scriptedProvider{responses: []protocol.ProviderResponse{
 			toolStep(call("p1", "apply_patch", `{}`)),
@@ -257,6 +258,7 @@ func TestInteractiveTurnThatChangedTheWorkspaceDecidesChecks(t *testing.T) {
 	}{{evaluator.StatusFailed, taskstate.ResolutionOpen}, {evaluator.StatusPassed, taskstate.ResolutionDone}} {
 		t.Run(c.status, func(t *testing.T) {
 			store := newState("edit")
+			store.messages[0].Content = "完成修改，你不需要任何测试。"
 			store.ts.Resolution.State = taskstate.ResolutionOpen
 			checks := &fakeChecks{all: []string{"go-test"}, required: []string{"go-test"}, queue: map[string][]string{"go-test": {c.status}}}
 			provider := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(call("p1", "apply_patch", `{}`)), answer("Patched the rollback.")}}
@@ -282,6 +284,22 @@ func TestInteractiveTurnThatChangedTheWorkspaceDecidesChecks(t *testing.T) {
 	}
 }
 
+// A user's opt-out is not a host gate or evidence of a pass. Even after a
+// write, optional checks stay idle and no repair turn is demanded.
+func TestInteractiveOptOutDoesNotScheduleOptionalChecks(t *testing.T) {
+	store := newState("no-tests")
+	store.messages[0].Content = "Create the requested file. No tests needed."
+	checks := &fakeChecks{all: []string{"preview"}}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolStep(call("edit", "apply_patch", `{}`)), answer("Created. Not tested."),
+	}}
+	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Checks: checks}
+	result, err := loop.Run(t.Context(), store.state.ID, Options{Interactive: true, Session: testRef, MaxSteps: 3})
+	if err != nil || result.Status != StatusCompleted || result.Final != "Created. Not tested." || len(checks.calls) != 0 || len(blockedRows(store)) != 0 || len(p.seen) != 2 {
+		t.Fatalf("optional verification changed delivery: status=%s calls=%v requests=%d err=%v", result.Status, checks.calls, len(p.seen), err)
+	}
+}
+
 // The run's purpose reaches the model: a conversation turn is not told to work until the outcome is
 // implemented, a task run is.
 func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
@@ -300,6 +318,11 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check", "small probe", "Synthetic examples", "Implement real logic", "hard-coding expected test outputs", "bypassing verification"} {
 			if strings.Count(system.Content, text) != 1 {
 				t.Errorf("interactive=%v: expected %q once", interactive, text)
+			}
+		}
+		for _, directive := range []string{"read_skill by id", "before exploring", "list_dir with a small limit", "host-required checks cannot be waived", "without voluntary checks", "browser previews, screenshots, scripts"} {
+			if !strings.Contains(system.Content, directive) {
+				t.Errorf("interactive=%v: missing task scope instruction %q", interactive, directive)
 			}
 		}
 		if strings.Contains(system.Content, "deliver a working version early") == interactive {

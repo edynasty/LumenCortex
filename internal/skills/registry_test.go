@@ -121,8 +121,20 @@ func TestSkillPromptIsACatalogAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(prompt.Text, "BODY") || !strings.Contains(prompt.Text, "- `a`: does a\n") || !strings.Contains(prompt.Text, "read_skill") {
-		t.Fatalf("catalog=%q", prompt.Text)
+	for _, catalog := range []string{prompt.Text, prompt.CompactText} {
+		routing, _, listed := strings.Cut(catalog, "- `a`: does a\n")
+		if !listed || strings.Contains(catalog, "BODY") {
+			t.Fatalf("catalog=%q", catalog)
+		}
+		firstRead := strings.Index(routing, "read_skill")
+		if firstRead < 0 || !strings.HasPrefix(routing[firstRead:], "read_skill(id)") {
+			t.Fatalf("catalog must direct a matching skill read before browsing: %q", routing)
+		}
+		for _, cue := range []string{"before probing or writing", "across languages", "task domain", "output medium", "batch independent", "host rules", "user constraints", "optional verification", "read_skill(id, path)", "read_skill(query/offset)"} {
+			if !strings.Contains(routing, cue) {
+				t.Errorf("catalog missing %q: %q", cue, routing)
+			}
+		}
 	}
 
 	long := strings.Repeat("d", MaxDescriptionBytes)
@@ -136,8 +148,8 @@ func TestSkillPromptIsACatalogAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prompt.Text) > MaxCatalogBytes+len(catalogPreamble)+128 {
-		t.Fatalf("catalog too large: %d", len(prompt.Text))
+	if len(prompt.Text) > MaxCatalogBytes || len(prompt.CompactText) > MaxCompactCatalogBytes {
+		t.Fatalf("catalog too large: full=%d compact=%d", len(prompt.Text), len(prompt.CompactText))
 	}
 	if len(prompt.Included) >= 42 || !strings.Contains(prompt.Text, "more enabled skills are not listed") {
 		t.Fatalf("included=%d text tail=%q", len(prompt.Included), prompt.Text[len(prompt.Text)-80:])
@@ -169,8 +181,10 @@ func TestSkillPromptWithholdsProjectScopeWithoutTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt.Text, "global text") || strings.Contains(prompt.Text, "project") {
-		t.Fatalf("untrusted prompt=%q", prompt.Text)
+	for _, catalog := range []string{prompt.Text, prompt.CompactText} {
+		if !strings.Contains(catalog, "global text") || strings.Contains(catalog, "project") {
+			t.Fatalf("untrusted prompt=%q", catalog)
+		}
 	}
 	if len(prompt.Included) != 1 || prompt.Included[0].ID != "shared" || prompt.Included[0].Scope != ScopeGlobal {
 		t.Fatalf("untrusted included=%#v", prompt.Included)
