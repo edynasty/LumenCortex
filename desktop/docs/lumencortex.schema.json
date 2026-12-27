@@ -52,6 +52,11 @@
           "type": "boolean",
           "default": true,
           "description": "Allow live, non-persistent thought deltas for interactive clients. LCX_ACP_THOUGHT_STREAM takes precedence."
+        },
+        "moveLight": {
+          "type": "boolean",
+          "default": false,
+          "description": "Recall brief cues from evicted history in the same session. The agent and resume CLI commands can override this with LCX_MOVE_LIGHT=0 or 1."
         }
       }
     },

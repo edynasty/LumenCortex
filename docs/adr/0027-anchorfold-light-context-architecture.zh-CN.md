@@ -11,13 +11,13 @@
 
 模型物理窗口大，并不意味着每次都要发送所有可用行。一次早期编辑或影响不确定的命令可能为后续完成门禁修复固定大部分历史。此时只裁掉少数组，会改变请求前缀却不能缓解压力。把运行时观察误作普通用户消息，也可能在工具回合中途终止推理回传。
 
-**事实**仍来自获准读取的转录、执行回执和 Task State。**候选投影**使用可逆的窗口目标，用冻结锚点替代满足条件的已闭合探索。提示附近已移出窗口的证据是独立的后续计划。两类视图均不构成新转录、执行回执、验证结果或授权。
+**事实**仍来自获准读取的转录、执行回执和 Task State。**候选投影**使用可逆的窗口目标，用冻结锚点替代满足条件的已闭合探索。可按需提示相关且已移出窗口的证据位置。两类视图均不构成新转录、执行回执、验证结果或授权。
 
 | 切片 | 状态 | 范围 |
 |---|---|---|
 | 1 | **Implemented / Validated**（已实现、已验证） | 请求专用来源、净节省门槛、可逆 `WorkingTokens` 和 ACP 本地命令 `/space`。验证仅指有针对性的离线路径，不代表已实测供应商费用。 |
 | 2 | **Implemented / Validated**（已实现、已验证） | 有来源记录的标记、两操作探针、单锚点 Tail Fold、有条件的门禁前折叠修复例外。 |
-| 3 | **Planned**（计划中） | 可选的两跳 MoveLight，仅处理已移出窗口的内容，各视图独立记账。 |
+| 3 | **Implemented / Validated**（已实现、已验证） | 仅召回已移出证据的两跳 MoveLight、独立记账及有效性优先的准入。`features.moveLight` 默认 `false`，等待受控基准评估。 |
 
 ## 切片 1：投影而非压缩
 
@@ -144,17 +144,23 @@ $$
 
 较晚到来的门禁拒绝，可能使一个**门禁前已关闭且已折叠**、仍有授权的区间落入必需修复后缀。仅在覆盖完整且保有上述冻结因果见证时，允许维持该折叠。模型此时看到的是**锚点而非逐字原始编辑**，可能需要检查当前文件或重新读取授权历史。例外仅限呈现形式，不放宽因果下界。实时运行和恢复均从原始 `historyGroups` 推导 `repairStateMachine`、`MinRequiredSeq` 和变更证据。修复生效期间，不得新增与 `MinRequiredSeq` 及之后受保护后缀相交的折叠；不得隐藏门禁反馈、未读行或新修复进展。来源校验失败时不能适用例外。仍沿用原有溢出与显式下界放宽规则。
 
-## 切片 3：MoveLight（Planned）
+## 切片 3：MoveLight（Implemented / Validated）
 
-`MoveLight` 从当前焦点最多遍历两跳，**只选择已移出窗口**且符合条件的内容。未移出任何内容时，Light 消耗为零。遍历与持久化认知晋升分离。检查来源围栏和路径、blob 的时效性；过期引用必须标记，不能当成当前证据。不得传递跨会话正文或持久化视图消息。以 `OriginContextView` 携带 `viewKindLight`，不改固定 State 消息。按视图所有者分别维护最新项、去重、封存、修订与 Token 账目，不能只看全局末项。准入时核对当前围栏。空间不足先丢弃 Light，再考虑有效性视图；不得挤掉必需历史、通知投递或有效性更正。在受控评估前保持可选。
+`Engine.prepareRun` 仅在显式启用时绑定 `Engine.moveLight`。`Loop.observeLight` 只在最终候选上运行，不进入 `EstimateContextWindow` 或前缀求解。没有物理逐出、有效折叠或实际缩减的回执时，Light 不插入消息，不调用读者，不访问 SQLite 或 git。`window.Result.Shaken` 只记录实际缩减的回执，而非 `ShakeBeforeSeq` 前的全部行。重置前的历史不可召回。新的切窗、折叠、回执缩减、焦点文件或符号变化、编辑或结构化任务目标变化会触发读取；步骤号、普通 Task State 版本变化和重复空闲答复不会。
 
-### 视图配额（Planned，切片 3）
+`Store.LightFacts` 有界读取同会话元数据：有效折叠的物理范围及残留、已结算的文件与执行记录、绑定到支持步骤的通过检查，以及支持行已移出的获授权本地认知节点。不读取消息或节点正文、展示思考及供应商私有数据，不晋升记录。不可用、失败、屏蔽和撤回的来源不得提供线索。`lightNeighborhood` 从可见焦点按精确路径或结构化支持键找到直接命中项，只通过这批命中项再走一跳。已呈现的 State 条目不能充当桥梁。依次按折叠优先、工具匹配优先、`Through` 降序、不透明引用升序排列，不用时间衰减评分。最多采样 16 条线索、16 个不同文件。`lightFileCut` 在两次工作区快照之间两次采样目标文件。`renderLight` 对已变化的 blob 标 `[stale: …]`，证据不足标 `[unknown: …]`，不将指针当作证明。读取期间发生漂移则舍弃本次观察。
+
+读取有意限制范围：最近至多 64 个折叠区间（已撤回区间作为屏障也计入）、128 个已答复组、128 次执行、64 项检查及 32 个本地节点。整个交互组必须已切出、已折叠或其所有工具回执均被实际缩减。支持缺失或不安全时拒绝整段折叠。检查依据精确的步骤、单元结果和合格评测关联，不比较评测序号和转录序号是否相同。认知来源绑定 Run，要求该轮全部支持行已移出、本地叶节点有效可见，且结构化目标有文件边佐证。不跟随别名，不晋升、引入或推断依赖。`v:lf:<kind>:<through>:<digest>` 绑定会话、重置代次及证据，不携带正文。
+
+### 视图配额（Implemented / Validated，切片 3）
 
 $$
 \text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
 $$
 
-`ViewCap` 是 `observeView` 已有的有效性追加限制。`LightCap` 将是子上限，不增加总空间。两者均以本地估算单位计，受可用空间约束。计划在 `internal/agent/validity.go` 中分别记录有效性与 Light 用量。
+$U$ 是公式组 1 的候选校准可用输入。$V$ 和 $L$ 分别是有效性和 Light 的完整消息 `window.Estimate` 之和，计入角色、来源和退役通知。均为本地估算单位，**不是**上游 BPE Token。[`validity.go`](../../internal/agent/validity.go) 的 `ViewCap(U)` 与 `LightCap(U)` 要求 $V+L\le\text{ViewCap}$、$L\le\text{LightCap}$；子上限不增加总空间。`Loop.observeView` 为自身退役预留空间，优先分配，不受已携带的 Light 影响。`Loop.observeLight` 也为自身退役预留空间，只接收完整行。子上限为零或无剩余空间时不增加线索。`candidateProjection.fitsView` 还检查物理用量、`maintenance.maxAfter`、费用和推理额度是否保持不变。
+
+两类消息都以 `OriginContextView` 放在 `viewAnchor`，位于末尾门禁反馈之前，不进入固定 State 槽位。两者独立去重、封存和退役。`runView.forWindow` 丢弃锚在被折叠组内的插入项，窗口起点变化时重置。`Loop.admit` 记录插入项摘要（`v:after:` 或 `v:light:`）、包含桥梁在内的来源引用，以及全部观察中**最小**的围栏游标。`admitValidity` 在信封事务内校验游标并复核 Light 依赖。容量不足、引用或边超限、Light 准入失败时，`Loop.send` 先卸载 Light，重新计价受影响的前缀绑定 echo，再仅用有效性视图重试。`tryLatest` 优先保留尾部更正。无需额外模型回合、改变物理覆盖范围、迁移数据库或修改 Host API。
 
 ## 备选方案与影响
 
@@ -168,4 +174,4 @@ $$
 
 [`TestValidityHeldWindowControl` 和 `TestValidityHeldQuotaRetiresInPlace`](../../internal/agent/validity_test.go) 覆盖请求专用插入项。[`TestResponsesContextViewPreservesCurrentTurn`](../../provider/openai/responses_boundaries_test.go) 区分保留两条加密项与遇到真实回合边界的行为。[`TestRequestToolUseAndToolResultMerging`](../../provider/anthropic/wire_test.go) 和 [`TestReasoningContentEcho`](../../provider/openai/echo_test.go) 覆盖适配器配对。
 
-[折叠回归](../../internal/agent/probe_test.go) 对照原始修复状态、实时运行和分批恢复，覆盖锚点内下界、echo 对齐、笔记可见性、撤回投影与原始交接。[证书测试](../../internal/agent/probe_anchor_test.go) 覆盖固定残留和有界见证。切片 3 仍需验证未移出时 Light 零开销、文件过期提示和压力下有效性优先。离线测试**不能证明**缓存命中、实际节费或修复成功率提升。
+[折叠回归](../../internal/agent/probe_test.go) 对照原始修复状态、实时运行和分批恢复，覆盖锚点内下界、echo 对齐、笔记可见性、撤回投影与原始交接。[证书测试](../../internal/agent/probe_anchor_test.go) 覆盖固定残留和有界见证。[视图测试](../../internal/agent/movelight_test.go) 与 [SQLite 回放](../../runtime/movelight_integration_test.go) 覆盖零开销条件、优先级、两跳支持、冻结锚点与过期文件。离线测试**不能证明**缓存命中、实际节费或修复成功率提升。

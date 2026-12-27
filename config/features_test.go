@@ -51,6 +51,39 @@ func TestFeaturesTrustAndGlobalDebugger(t *testing.T) {
 	}
 }
 
+func TestMoveLightYAMLTrustAndOverrides(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	global := filepath.Join(dir, "lumencortex.yaml")
+	project := filepath.Join(ws, "lumencortex.yaml")
+	check := func(want bool) {
+		t.Helper()
+		cfg, err := Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flag := cfg.Effective().Features.MoveLight
+		if Enabled(flag, !want) != want {
+			t.Fatalf("expected explicit moveLight=%t", want)
+		}
+		*flag = !want
+		if Enabled(cfg.Effective().Features.MoveLight, !want) != want {
+			t.Fatal("mutating the effective copy changed the loaded feature")
+		}
+	}
+	writeFile(t, global, "features: {moveLight: false}\n")
+	writeFile(t, project, "features: {moveLight: true}\n")
+	check(false) // An untrusted project cannot opt in.
+	trust := "trustedWorkspaces: ['" + strings.ReplaceAll(ws, "'", "''") + "']\n"
+	writeFile(t, global, trust+"features: {moveLight: false}\n")
+	check(true)
+	writeFile(t, global, trust+"features: {moveLight: true}\n")
+	writeFile(t, project, "features: {lsp: false}\n")
+	check(true) // An unrelated project override inherits the global opt-in.
+	writeFile(t, project, "features: {moveLight: false}\n")
+	check(false)
+}
+
 func TestAbsentFeaturesPreserveHostDefaults(t *testing.T) {
 	env(t)
 	c, err := Load("")
@@ -60,6 +93,9 @@ func TestAbsentFeaturesPreserveHostDefaults(t *testing.T) {
 	e := c.Effective()
 	if e.Features.DAP != "off" || Enabled(e.Features.Subagents, false) || !Enabled(e.Features.Subagents, true) || !Enabled(e.DAP.Discover, false) || e.DAP.MaxSessions != 4 || e.DAP.LifetimeSeconds != 900 {
 		t.Fatalf("defaults: features=%+v dap=%+v", e.Features, e.DAP)
+	}
+	if e.Features.MoveLight != nil {
+		t.Fatal("absent moveLight must remain unset")
 	}
 	if f := c.Global().File; f.Features != nil || f.DAP != nil {
 		t.Fatalf("defaults were applied to the document")
@@ -106,6 +142,7 @@ func TestDAPAdapterRoundTripAndIsolation(t *testing.T) {
 func TestFeatureAndDAPSchemaRejectUnsafeSettings(t *testing.T) {
 	for _, raw := range []string{
 		`{"features":{"unknown":true}}`, `{"features":{"dap":"automatic"}}`, `{"features":{"lsp":"false"}}`, `{"features":{"workUnits":null}}`,
+		`{"features":{"moveLight":1}}`, `{"features":{"moveLight":null}}`,
 		`{"dap":{"enabled":true}}`, `{"dap":{"discover":0}}`, `{"dap":{"maxSessions":17}}`, `{"dap":{"lifetimeSeconds":3601}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"./adapter"}]}}`,
 		`{"dap":{"adapters":[{"id":"bad","command":"/a","readPaths":["."]}]}}`,

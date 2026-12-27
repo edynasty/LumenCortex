@@ -68,6 +68,8 @@ type Loop struct {
 	Evidence func(context.Context) (taskstate.Evidence, error)
 	// ObserveValidity reads a bounded, consistent cut for a main request, never for a preview.
 	ObserveValidity func(context.Context, string, int64) (validity.Observation, error)
+	// MoveLight is nil unless explicitly enabled. It runs only on the final send path.
+	MoveLight LightReader
 	// Checks decides configured checks: the completion gate's required checks and a completing unit's
 	// checks (design §4.7). nil means no checks are configured.
 	Checks Checks
@@ -110,6 +112,7 @@ type run struct {
 	ts             taskstate.State
 	epoch          *runContextEpoch
 	view           runView
+	focus          *lightFocus
 	notices        session.NoticeBasis
 	wf             *workflow.Runtime
 	units          *taskstate.WorkUnitManager
@@ -643,7 +646,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 				}
 				r.appendRow(seq, blocked)
-				if len(decided) > 0 && len(r.view.items) != 0 {
+				if len(decided) > 0 && r.view.validityTokens() != 0 {
 					r.view.changed = true
 				}
 				if err := l.Store.Update(ctx, sessionID, SessionPatch{Usage: &usage}); err != nil {
@@ -1075,6 +1078,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return l.exit(ctx, state, usage, *storeExit(err))
 			}
 			marksChanged = marksChanged || marks != nil
+			if l.MoveLight != nil && !notStarted && toolResult.OK && !toolResult.Denied {
+				r.focusTool(seq, call.Name, args)
+			}
 			if len(images) != 0 {
 				// The commit appended a text-only row. Only its run-local copy carries pixels.
 				r.attachToolImages(images)
@@ -1183,7 +1189,7 @@ func (l *Loop) applyInbox(ctx context.Context, sessionID string, r *run) (bool, 
 		// Keep the physical transcript, retry ceilings and durable floor.
 		r.windowStarts = nil
 	}
-	if len(r.view.items) != 0 {
+	if r.view.validityTokens() != 0 {
 		r.view.changed = true // an inbox edit can retire a previously cited entry
 	}
 	l.emit("task_state.edits_applied", sessionID, map[string]any{"version": r.ts.Version, "edits": len(edits)})

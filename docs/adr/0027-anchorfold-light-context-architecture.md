@@ -11,13 +11,13 @@
 
 A large physical model window is not a requirement to send every available row. An early edit or uncertain shell effect can pin most history for a later completion-gate repair. Cutting just a few groups then changes the request prefix without relieving pressure. A runtime observation encoded as an ordinary user row can also end reasoning replay mid-turn.
 
-Keep **truth** in the authorized transcript, execution receipts and Task State. Build a **candidate projection** with a reversible size target and replace eligible closed explorations with frozen anchors. Surfacing nearby evicted evidence is a separate, planned operation. Neither view is a new transcript, an execution receipt, a verification result or an authority grant.
+Keep **truth** in the authorized transcript, execution receipts and Task State. Build a **candidate projection** with a reversible size target and replace eligible closed explorations with frozen anchors. Optionally surface pointers to related, evicted evidence. Neither view is a new transcript, an execution receipt, a verification result or an authority grant.
 
 | Slice | Status | Scope |
 |---|---|---|
 | 1 | **Implemented / Validated** | Request-only origin, net-savings guard, reversible `WorkingTokens` and local ACP `/space`. Validation here means targeted offline paths, not measured provider economics. |
 | 2 | **Implemented / Validated** | Source-tracked marks, two-operation probes, single-anchor Tail Fold, qualified pre-gate repair exception. |
-| 3 | **Planned** | Optional evicted-only, two-hop MoveLight and independent view accounting. |
+| 3 | **Implemented / Validated** | Two-hop MoveLight for evicted evidence, independent view accounting and validity-first admission. `features.moveLight` defaults to `false` pending controlled benchmark evaluation. |
 
 ## Slice 1 — projection, not compaction
 
@@ -144,17 +144,23 @@ $$
 
 A later gate rejection may place an **already closed and folded**, authorized interval inside the required repair suffix. Keep that pre-gate fold closed only with intact coverage and the frozen causal witnesses above. The model then sees the anchor **instead of verbatim original edits**; it may need to inspect current files or retrieve authorized history. This is a representation exception, not a weaker causal floor. Derive `repairStateMachine`, `MinRequiredSeq` and mutation evidence from raw `historyGroups` for both live and resumed runs. During active repair create no fold intersecting the protected suffix at or after `MinRequiredSeq`; never hide gate feedback, unread rows or new repair progress. A failed provenance check is not an eligible exception. Existing overflow and explicit floor-relaxation rules still apply.
 
-## Slice 3 — MoveLight (Planned)
+## Slice 3 — MoveLight (Implemented / Validated)
 
-`MoveLight` will traverse at most two hops from current focus, selecting **only evicted** eligible material. No eviction means zero Light tokens. Keep traversal separate from durable cognitive promotion. Check source fences and path/blob freshness; label stale references rather than asserting current evidence. No cross-session prose or persisted view messages. Carry `viewKindLight` via `OriginContextView`, leaving the fixed State message unchanged. Track the latest item, deduplication, sealing, revision and token accounting per view owner, not merely the last splice globally. Validate the current fence at admission. Drop Light before validity; it cannot evict required history, notice delivery or a validity correction. Keep it optional pending controlled evaluation.
+`Engine.prepareRun` binds `Engine.moveLight` only on explicit opt-in. `Loop.observeLight` runs on the final candidate, never in `EstimateContextWindow` or the prefix solver. With no physical eviction, active authorized fold or actually shortened receipt there is no Light splice, reader call, SQLite query or git operation. `window.Result.Shaken` records changed receipts, not all rows below `ShakeBeforeSeq`. A reset excludes the old generation. A new cut, fold, shake or change to the focused file/symbol, edit or typed task targets re-arms the reader. Ordinary step numbers, Task State version churn and repeated idle answers do not.
 
-### View quotas (Planned, Slice 3)
+`Store.LightFacts` reads bounded same-session metadata: physical ranges and residue of active folds, settled file/execution records, passed checks tied to their supporting step, and authorized local cognitive nodes with evicted support. It does not read message or node prose, display thoughts or provider secrets, and does not promote records. Unavailable, failed, withheld and withdrawn support cannot supply a cue. `lightNeighborhood` follows exact path and typed support keys from visible focus to a direct hit, then at most one more hit through that first frontier. Rendered State entries cannot act as bridges. Order by fold first, matching tool next, descending `Through`, then ascending opaque ref, not by a recency score. At most 16 cues and 16 distinct files are sampled. `lightFileCut` brackets two named-file samples with workspace snapshots. `renderLight` marks changed blobs `[stale: …]`, incomplete evidence `[unknown: …]`, and never treats a pointer as proof. Drift drops the read.
+
+The read is partial by design: at most 64 recent fold intervals (withdrawals count as barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. An exchange is eligible only when cut, folded or all of its tool receipts were actually shortened. Reject a fold with incomplete or unsafe support. Check support follows the exact step, unit result and qualified evaluation, not equality of evaluation and transcript sequence numbers. A cognitive source pins a run: require that run's entire support, an active visible local leaf and a typed target backed by a file edge. Do not follow aliases or promote, import or infer dependencies. `v:lf:<kind>:<through>:<digest>` binds the session, reset generation and evidence; it does not encode body text.
+
+### View quotas (Implemented / Validated, Slice 3)
 
 $$
 \text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
 $$
 
-`ViewCap` is the existing local validity append bound in `observeView`. `LightCap` will be a sublimit, not extra space. Both are local estimator units, subject to usable room. Separate validity and Light counters are planned in `internal/agent/validity.go`.
+For the candidate's calibrated usable input $U$ (group 1), let $V$ and $L$ sum `window.Estimate` of complete validity and Light messages respectively, including role, origin and retirement notices. These are local estimator units, **not** upstream BPE tokens. `ViewCap(U)` and `LightCap(U)` in [`validity.go`](../../internal/agent/validity.go) enforce $V+L\le\text{ViewCap}$ and $L\le\text{LightCap}$; the latter never expands the former. `Loop.observeView` reserves its retirement and claims room first, ignoring carried Light. `Loop.observeLight` reserves its own retirement and accepts only whole lines. A zero sublimit or no residual room buys no new cue. `candidateProjection.fitsView` additionally checks physical usage, `maintenance.maxAfter`, spend and unchanged reasoning allowance.
+
+Both owners use `OriginContextView` at `viewAnchor`, before trailing gate feedback, never the fixed State slot. Each deduplicates, seals and retires independently. `runView.forWindow` discards splices anchored inside folded groups and resets on a changed start. `Loop.admit` records each splice digest (`v:after:` or `v:light:`), its source refs including bridges, and the **minimum** observed fence cursor. `admitValidity` checks the cursor and rechecks Light dependencies in the envelope transaction. On capacity, ref/edge pressure or failed Light admission, `Loop.send` removes Light first, re-prices affected prefix-bound echoes and retries validity alone. `tryLatest` prefers a tail correction. No extra provider turn, change to physical coverage, migration or Host API change is required.
 
 ## Alternatives and consequences
 
@@ -168,4 +174,4 @@ Offline regression coverage: `TestWorkingTokensProjection` (both mode budgets), 
 
 [`TestValidityHeldWindowControl` and `TestValidityHeldQuotaRetiresInPlace`](../../internal/agent/validity_test.go) cover request-only splices. [`TestResponsesContextViewPreservesCurrentTurn`](../../provider/openai/responses_boundaries_test.go) distinguishes two retained encrypted items from a real turn boundary. [`TestRequestToolUseAndToolResultMerging`](../../provider/anthropic/wire_test.go) and [`TestReasoningContentEcho`](../../provider/openai/echo_test.go) cover adapter pairing.
 
-[Fold regressions](../../internal/agent/probe_test.go) compare raw repair state with live and batched resume, including a floor inside an anchor, and check echo alignment, note visibility, withheld projection and canonical handoffs. [Certificate tests](../../internal/agent/probe_anchor_test.go) cover pinned residue and bounded witnesses. Slice 3 still requires zero Light cost without eviction, stale-file labeling and validity priority under pressure. Offline tests do **not** establish cache hits, spend reductions or repair success rates.
+[Fold regressions](../../internal/agent/probe_test.go) compare raw repair state with live and batched resume, including a floor inside an anchor, and check echo alignment, note visibility, withheld projection and canonical handoffs. [Certificate tests](../../internal/agent/probe_anchor_test.go) cover pinned residue and bounded witnesses. [View tests](../../internal/agent/movelight_test.go) and [SQLite replay](../../runtime/movelight_integration_test.go) cover zero-cost gating, priority, two-hop support, frozen anchors and stale files. Offline tests do **not** establish cache hits, spend reductions or repair success rates.

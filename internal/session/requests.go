@@ -206,6 +206,9 @@ func (a RequestAdmission) validate() error {
 		return err
 	}
 	for _, ref := range a.Refs {
+		if a.ValidityFence == nil && isLightRef(ref) {
+			return ErrValidityChanged
+		}
 		if !refRE.MatchString(ref) {
 			return invalid("ref %q must match %s", ref, refRE)
 		}

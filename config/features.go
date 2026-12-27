@@ -13,6 +13,7 @@ type Features struct {
 	WorkUnits       *bool        `json:"workUnits,omitempty"`
 	BashPipeProbe   *bool        `json:"bashPipeProbe,omitempty"`
 	ReasoningStream *bool        `json:"reasoningStream,omitempty"`
+	MoveLight       *bool        `json:"moveLight,omitempty"`
 	FirstExitAudit  *bool        `json:"firstExitAudit,omitempty"`
 }
 
@@ -34,6 +35,7 @@ func (f Features) over(o *Features) Features {
 		Notebooks: cmp.Or(o.Notebooks, f.Notebooks), WorkUnits: cmp.Or(o.WorkUnits, f.WorkUnits),
 		BashPipeProbe:   cmp.Or(o.BashPipeProbe, f.BashPipeProbe),
 		ReasoningStream: cmp.Or(o.ReasoningStream, f.ReasoningStream),
+		MoveLight:       cmp.Or(o.MoveLight, f.MoveLight),
 		FirstExitAudit:  cmp.Or(o.FirstExitAudit, f.FirstExitAudit),
 	}
 }
@@ -53,6 +55,7 @@ func (f Features) clone() Features {
 	f.WorkUnits = cloneFlag(f.WorkUnits)
 	f.BashPipeProbe = cloneFlag(f.BashPipeProbe)
 	f.ReasoningStream = cloneFlag(f.ReasoningStream)
+	f.MoveLight = cloneFlag(f.MoveLight)
 	f.FirstExitAudit = cloneFlag(f.FirstExitAudit)
 	return f
 }

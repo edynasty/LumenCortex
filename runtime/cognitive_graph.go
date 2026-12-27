@@ -68,7 +68,13 @@ func (e *Engine) cognitiveReader(ctx context.Context, id string) (knowledge.Read
 			runID = ref.RunID
 		}
 	}
-	return knowledge.Reader{OwnerID: knowledge.Digest("cognition-owner", e.repoDir), ProjectID: knowledge.Digest("cognition-project", e.projectID()), WorkspaceID: knowledge.Digest("cognition-workspace", workspace), SessionID: id, ID: runID, SourceIDs: []string{id}}, nil
+	return e.boundCognitiveReader(workspace, id, runID), nil
+}
+
+// A live request already has a run identity and workspace binding. It must not
+// look up a terminal source (or load its contents) to obtain its reader scope.
+func (e *Engine) boundCognitiveReader(workspace, id, runID string) knowledge.Reader {
+	return knowledge.Reader{OwnerID: knowledge.Digest("cognition-owner", e.repoDir), ProjectID: knowledge.Digest("cognition-project", e.projectID()), WorkspaceID: knowledge.Digest("cognition-workspace", workspace), SessionID: id, ID: runID, SourceIDs: []string{id}}
 }
 
 // PutCognitiveNode creates or revises a host proposal; verified evidence is added only by

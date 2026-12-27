@@ -408,7 +408,7 @@ func updateWorkUnit(ctx context.Context, checks Checks, r *run, args map[string]
 	if unit.Status == taskstate.WorkCancelled {
 		r.ts.NoteCancelled(unit.ID)
 	}
-	if len(r.view.items) != 0 && current.Status != unit.Status {
+	if r.view.validityTokens() != 0 && current.Status != unit.Status {
 		r.view.changed = true
 	}
 	active, _ := r.units.EnsureActive()

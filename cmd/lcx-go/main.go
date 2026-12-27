@@ -626,6 +626,14 @@ func runSkillsCommand(engine *lcx.Engine, args []string) error {
 }
 
 func agentOptionsFromEnv() (lcx.AgentOptions, error) {
+	var moveLight *bool
+	if raw := strings.TrimSpace(os.Getenv("LCX_MOVE_LIGHT")); raw != "" {
+		if raw != "0" && raw != "1" {
+			return lcx.AgentOptions{}, errors.New("LCX_MOVE_LIGHT: expected 0 or 1")
+		}
+		enabled := raw == "1"
+		moveLight = &enabled
+	}
 	policy := strings.TrimSpace(os.Getenv("LCX_POLICY"))
 	if policy == "" {
 		policy = "read-only"
@@ -685,6 +693,7 @@ func agentOptionsFromEnv() (lcx.AgentOptions, error) {
 	}
 	return lcx.AgentOptions{
 		Agent:                  strings.TrimSpace(os.Getenv("LCX_AGENT")),
+		MoveLight:              moveLight,
 		EvalEnabled:            envBool("LCX_EVAL_ENABLED"),
 		Policy:                 policy,
 		MaxSteps:               maxSteps,

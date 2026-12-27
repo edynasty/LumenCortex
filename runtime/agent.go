@@ -29,6 +29,7 @@ type AgentOptions struct {
 	// never rewrites the shared configuration or another session's defaults.
 	Source    string `json:"-"`
 	Subagents *bool  `json:"-"` // explicit host override for supervised roots
+	MoveLight *bool  `json:"-"` // per-run CLI override, never part of the Host API
 	// OnTitle runs after the first interactive turn's title commits. Its context
 	// belongs to the Engine, not the prompt. The host must honor cancellation.
 	OnTitle func(context.Context) `json:"-"`
@@ -1123,6 +1124,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if interactive && !maintenance && (committed.RunEpoch == 1 || row.Status == agent.StatusInterrupted || row.Status == agent.StatusFailed) && config.Enabled(effective.Title.Enabled, true) {
 		title = newTitleRequest(cfg, effective, committed, budget, opts.TitleFromGoal, opts.OnTitle)
 	}
+	var light agent.LightReader
+	if config.Enabled(opts.MoveLight, config.Enabled(effective.Features.MoveLight, false)) {
+		light = e.moveLight
+	}
 	return &preparedRun{
 		engine:          e,
 		title:           title,
@@ -1161,6 +1166,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Jobs:                e.jobGate(),
 			Evidence:            e.runEvidence(sessionID, checks),
 			ObserveValidity:     e.observeValidity,
+			MoveLight:           light,
 			Checks:              checks,
 			Tasks:               taskStarterFor(delegation, opts.tasks),
 			Cite:                citeIn(agentWorkspace),

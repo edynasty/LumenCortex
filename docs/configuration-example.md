@@ -33,6 +33,7 @@ skills:
 features:
   notebooks: auto
   dap: off
+  moveLight: false
 execution:
   pathPrepend: [/opt/homebrew/bin]
   env: {LANG: en_US.UTF-8}
@@ -49,6 +50,10 @@ reasoning: {persist: true}
 storage: {mode: central}
 title: {enabled: true, model: "@smol", icons: none}
 ```
+
+`features.moveLight` is off by default pending controlled benchmarks. Set it to `true` globally or in a trusted workspace to recall brief cues from the same session’s evicted history. Changed files are marked `stale`. For one `lcx-go agent` or `lcx-go resume` invocation, `LCX_MOVE_LIGHT=1` or `LCX_MOVE_LIGHT=0` overrides the file setting.
+
+`features.moveLight` 默认关闭，待受控基准评估后再决定是否默认启用。在全局或受信任的工作区配置中设为 `true`，即可从当前会话已移出上下文的历史中召回简短线索。已变更的文件会标注为 `stale`。运行 `lcx-go agent` 或 `lcx-go resume` 时，可用 `LCX_MOVE_LIGHT=1` 或 `LCX_MOVE_LIGHT=0` 临时覆盖文件设置。
 
 A role reference starts with `@` and must be quoted in YAML. Concrete candidates use exactly one slash. To opt out of model-assisted maintenance, remove `summary` from `methodOrder` and disable `title.enabled`. The job watchdog runs locally. Changing `storage.mode` selects a location; it does not copy databases.
 

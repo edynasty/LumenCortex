@@ -83,6 +83,7 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 	// can include A again, but cannot cross a durable compaction boundary.
 	r.windowStarts = nil
 	r.view.changed = true
+	r.view.frontier = [32]byte{} // also re-arm a newly certified interval behind FirstSeq
 	return nil
 }
 
@@ -125,7 +126,7 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 	if err == nil {
 		start := r.heldStart(cand.Ref, p.Tools, p.System)
 		forced := p.Window.Dropped > 0 && (start < 0 || p.Window.FirstSeq > start)
-		if !forced && p.Window.Tokens+p.view.tokens < maintenanceWatermark(p.UsableInput, theta) {
+		if !forced && p.Window.Tokens+p.view.validityTokens() < maintenanceWatermark(p.UsableInput, theta) {
 			return nil
 		}
 	}

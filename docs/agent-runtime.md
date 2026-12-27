@@ -160,6 +160,20 @@ Both terms use local `window.Estimate` units: sum the public physical messages (
 
 The close transaction checks queued and running jobs across the entire session, including a prior run suspended at a workflow gate. Automatic abandonment commits with `completed`, never ahead of it. Resume validates every original sequence and assistant/result pair inside each interval before admitting its anchor. Reclaiming trimmed rows within the same run retains the current epoch's latest State update; a new run retires it against its new baseline.
 
+### MoveLight: pointers to evicted evidence
+
+`features.moveLight` is **off by default**, pending controlled benchmarks. When enabled, `Loop.observeLight` runs only at final dispatch after `Loop.observeView`, never for `EstimateContextWindow`. A window with no cut, eligible fold or actually shortened receipt has zero Light messages, tokens, reader calls, SQLite queries and git work. Cuts, new folds, changed shake coverage and meaningful tool or task focus changes trigger a read; repeated idle steps do not. Shaking does not hide a short receipt that stayed intact. A reset excludes the prior generation.
+
+`Engine.moveLight` uses `Store.LightFacts` to locate same-session folds, completed executions and file edges, supported checks and authorized cognitive nodes. `lightNeighborhood` starts at the visible file, symbol, unit, note or claim targets. A direct fact can link one further fact through an exact file or typed support key; a tool name alone cannot create an edge. It prefers folds, then matching tools, newer physical ends and finally stable refs. At most 16 pointers and 16 distinct files qualify. `lightFileCut` samples the named blobs twice between workspace snapshots. `renderLight` labels modified files `[stale: …]` and incomplete evidence `[unknown: …]`; these pointers are not proof. No cross-session body, display thought or Echo is read for Light. No view is stored as a message or promoted into memory.
+
+$$
+\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
+$$
+
+$U$ is the candidate's calibrated usable input above. Let $V$ and $L$ be the validity and Light costs from `window.Estimate`, counting role, origin and retirement messages. All three are local estimator units, not upstream BPE tokens. `ViewCap(U)` bounds $V+L$; `LightCap(U)` bounds $L$ **within** that total. Each owner reserves retirement room and deduplicates against its own last splice. `observeLight` adds at most one complete `OriginContextView` before trailing gate feedback; no sublimit or residual room means no new pointer. `fitsView` also checks usable room, `maintenance.maxAfter`, spend and reasoning headroom. On pressure, excess refs or a failed Light admission, `Loop.send` removes Light first, rechecks bound Echo and tries validity alone. Neither changes the fixed State message or acknowledges notices. `admitValidity` verifies the oldest fence cursor and all cited sources, including two-hop bridges, before dispatch.
+
+The read page is bounded to 64 fold intervals (including withdrawal barriers), 128 answered groups, 128 executions, 64 checks and 32 local nodes. A shaken group needs every tool receipt shortened. A check needs a qualified passed result linked to its step; a local node needs its entire source run evicted and a matching recorded file target. Missing evidence is not reconstructed.
+
 ### Daily features
 
 In global or trusted workspace `lumencortex.yaml`, use `features` to change defaults. Disabled tool families are removed before the model sees the schema. These switches do not override host authority or session policy.
@@ -170,6 +184,7 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | `dap` | `off`; trusted workspaces can use `on-demand`, `auto` or `always`. [Adapter commands](dap-debugger.md) are global-only. |
 | `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
 | `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
+| `moveLight` | Off. Opt in to same-session, evicted-only two-hop pointers. `LCX_MOVE_LIGHT=0` or `1` overrides the setting for CLI `agent`/`resume`. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
 | Autonomous CLI audit | `LCX_FIRST_EXIT_AUDIT=1` enables the optional first-exit check, never in interactive turns. |
 | `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. `reasoning.persist` separately controls storage for display. |

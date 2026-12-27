@@ -13,26 +13,43 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+type viewKind uint8
+
+const (
+	viewKindValidity viewKind = iota
+	viewKindLight
+	viewKinds
+)
+
+// ViewCap is the shared append ceiling; LightCap is a sublimit, not extra room.
+// Both are in calibrated local estimator units, including the message wrapper.
+func ViewCap(usable int) int  { return max(1536, usable/50) }
+func LightCap(usable int) int { return min(2048, usable/100) }
+
 // A view is request-only data, not transcript rows. Each observation was appended *after* the
 // last complete group of an answered request. Keep its position while the window holds, so even a
 // change of evidence can be expressed without rewriting the prefix a provider signed.
 type runView struct {
-	answered bool
-	first    int64
-	tip      string
-	watch    bool
-	changed  bool // a new run of an existing thread, or a new decision
-	moved    bool // first possible change since evidence was observed
-	items    []viewItem
-	tokens   int
-	sealed   bool // retired at the soft limit; wait for a natural cut
+	answered    bool
+	first       int64
+	tip         string
+	watch       bool
+	changed     bool // a new run of an existing thread, or a new decision
+	moved       bool // first possible change since evidence was observed
+	items       []viewItem
+	tokens      int // shared, including retirement messages
+	lightTokens int
+	sealed      [viewKinds]bool // wait for a natural cut, independently per owner
+	frontier    [sha256.Size]byte
+	shaken      []int64 // immutable window receipt IDs when Light was last projected
 }
 
 type viewItem struct {
+	kind   viewKind
 	after  int64
 	msg    protocol.Message
 	refs   []string
-	anchor string // v:after:<seq>:<digest> identifies this splice, not its sources
+	anchor string // v:after: or v:light: identifies the splice, not its sources
 	fence  int64
 }
 
@@ -53,8 +70,56 @@ func (v *runView) mutation() {
 	}
 }
 
+func (v runView) validityTokens() int { return v.tokens - v.lightTokens }
+
+func (v runView) latest(kind viewKind) int {
+	for i := len(v.items) - 1; i >= 0; i-- {
+		if v.items[i].kind == kind {
+			return i
+		}
+	}
+	return -1
+}
+
+func (v *runView) append(kind viewKind, after int64, msg protocol.Message, cost int, refs []string, fence int64) {
+	prefix := "v:after:"
+	if kind == viewKindLight {
+		prefix = "v:light:"
+		v.lightTokens += cost
+	}
+	v.tokens += cost
+	digest := sha256.Sum256([]byte(msg.Content))
+	anchor := fmt.Sprintf("%s%d:%x", prefix, after, digest)
+	if kind == viewKindLight && msg.Content == retiredLight {
+		// Source-free retirement has its own tag. Leave room for a full
+		// int64 sequence in the 96-byte envelope reference.
+		anchor = fmt.Sprintf("v:light-retired:%d:%x", after, digest[:28])
+	}
+	v.items = append(slices.Clip(v.items), viewItem{kind: kind, after: after, msg: msg, refs: refs, anchor: anchor, fence: fence})
+}
+
+func (v runView) withoutLight() runView {
+	if v.lightTokens == 0 {
+		return v
+	}
+	total := v.validityTokens()
+	var kept []viewItem
+	if total != 0 {
+		kept = make([]viewItem, 0, len(v.items)-1)
+		for _, item := range v.items {
+			if item.kind == viewKindValidity {
+				kept = append(kept, item)
+			}
+		}
+	}
+	v.items, v.tokens, v.lightTokens = kept, total, 0
+	v.shaken = nil
+	v.sealed[viewKindLight] = false
+	return v
+}
+
 func (v *runView) revisedNote(id string) {
-	if n := len(v.items); n != 0 && slices.Contains(v.items[n-1].refs, "v:note:"+id) {
+	if i := v.latest(viewKindValidity); i >= 0 && slices.Contains(v.items[i].refs, "v:note:"+id) {
 		v.changed = true
 	}
 }
@@ -64,10 +129,21 @@ func (v *runView) revisedNote(id string) {
 // A candidate must not edit the answered view in place.
 func (v runView) forWindow(w window.Result) runView {
 	if v.first != w.FirstSeq {
-		v.first, v.items, v.tokens, v.sealed = w.FirstSeq, nil, 0, false
+		v.first, v.items, v.tokens, v.lightTokens = w.FirstSeq, nil, 0, 0
+		v.sealed, v.frontier, v.shaken = [viewKinds]bool{}, [sha256.Size]byte{}, nil
 		return v
 	}
+	if n := len(v.shaken); v.lightTokens != 0 && n > 0 && (len(w.Shaken) < n || !slices.Equal(w.Shaken[:n], v.shaken)) {
+		// A repair may restore receipts without moving FirstSeq. Their
+		// old cues must leave before computing the signed Echo chain.
+		v = v.withoutLight()
+		v.frontier = [sha256.Size]byte{}
+	}
 	items := v.items
+	latest := [viewKinds]int{len(items) - 1, -1}
+	if v.lightTokens > 0 {
+		latest = [viewKinds]int{v.latest(viewKindValidity), v.latest(viewKindLight)}
+	}
 	kept := 0
 	for i, item := range items {
 		from, through := w.PhysicalRange(w.IndexAfter(item.after) - 1)
@@ -76,10 +152,19 @@ func (v runView) forWindow(w window.Result) runView {
 				v.items = make([]viewItem, 0, len(items)-1)
 				v.items = append(v.items, items[:i]...)
 			}
-			v.tokens -= window.Estimate(item.msg)
-			if i == len(items)-1 {
+			cost := window.Estimate(item.msg)
+			v.tokens -= cost
+			if item.kind == viewKindLight {
+				v.lightTokens -= cost
+			}
+			if i == latest[item.kind] {
 				// Do not silently promote an older snapshot to current evidence.
-				v.changed, v.sealed, v.watch = true, false, false
+				v.sealed[item.kind] = false
+				if item.kind == viewKindLight {
+					v.frontier = [sha256.Size]byte{}
+				} else {
+					v.changed, v.watch = true, false
+				}
 			}
 			continue
 		}
@@ -143,7 +228,7 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 	v.tip, v.answered = r.notices.TerminalID, true
 	changed, moved := v.changed, v.moved
 	v.changed, v.moved = false, false
-	if l.ObserveValidity == nil || v.sealed || !(cut || terminal || changed || moved) {
+	if l.ObserveValidity == nil || v.sealed[viewKindValidity] || !(cut || terminal || changed || moved) {
 		return nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, viewTimeout)
@@ -161,8 +246,8 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 		return session.ErrValidityChanged
 	}
 	v.watch = o.Watch && (cut || terminal || changed)
-	n := len(v.items)
-	if n > 0 && v.items[n-1].msg.Content == o.Text {
+	latest := v.latest(viewKindValidity)
+	if latest >= 0 && v.items[latest].msg.Content == o.Text {
 		return nil
 	}
 	msg := contextView(o.Text)
@@ -170,21 +255,21 @@ func (l *Loop) observeView(ctx context.Context, id string, r *run, p *candidateP
 	// The soft limit controls appends, never evicts a splice from a held
 	// prefix. Leave space to retire stale evidence exactly once. Physical
 	// capacity, spend and admission fences still take precedence.
-	if o.Text != "" && (v.tokens+cost+retirementTokens > max(1536, p.UsableInput/50) ||
-		n > 0 && w.Tokens+v.tokens+cost > p.UsableInput) {
-		v.sealed, v.watch = true, false
+	// A carried Light item cannot force a validity retirement: send will
+	// first shed the lower-priority owner and re-price any bound Echo.
+	used := v.validityTokens()
+	if o.Text != "" && (used+cost+retirementTokens > ViewCap(p.UsableInput) ||
+		latest >= 0 && w.Tokens+used+cost > p.UsableInput) {
+		v.sealed[viewKindValidity], v.watch = true, false
 		msg.Content = ""
 	}
 	if msg.Content == "" {
-		if n == 0 || v.items[n-1].msg.Content == retiredView {
+		if latest < 0 || v.items[latest].msg.Content == retiredView {
 			return nil
 		}
 		msg.Content, cost, o.Refs = retiredView, retirementTokens, nil
 	}
-	v.tokens += cost
-	after := viewAnchor(w)
-	anchor := fmt.Sprintf("v:after:%d:%x", after, sha256.Sum256([]byte(msg.Content)))
-	v.items = append(slices.Clip(v.items), viewItem{after: after, msg: msg, refs: o.Refs, anchor: anchor, fence: o.Fence})
+	v.append(viewKindValidity, viewAnchor(w), msg, cost, o.Refs, o.Fence)
 	return nil
 }
 
@@ -193,16 +278,33 @@ func (p *candidateProjection) tryLatest(previous runView, r *run, opts Options, 
 	if len(previous.items) < 2 {
 		return
 	}
-	latest := previous.items[len(previous.items)-1]
-	if latest.after != viewAnchor(p.Window) || latest.msg.Content == retiredView {
-		return
-	}
-	bare := p.view
-	p.view.items = []viewItem{latest}
-	p.view.tokens = window.Estimate(latest.msg)
-	p.view.watch = previous.watch
-	if !p.fitsView(r, opts, m) {
-		p.view = bare
+	// An earlier signed prefix was cleared. Only a correction at the
+	// physical tail can be reattached; never prefer Light over validity.
+	after := viewAnchor(p.Window)
+	for kind := viewKindValidity; kind < viewKinds; kind++ {
+		i := previous.latest(kind)
+		if i < 0 {
+			continue
+		}
+		latest := previous.items[i]
+		if latest.after != after || latest.msg.Content == retiredView || latest.msg.Content == retiredLight {
+			continue
+		}
+		before := p.view
+		cost := window.Estimate(latest.msg)
+		p.view.items = append(slices.Clip(p.view.items), latest)
+		p.view.tokens += cost
+		if kind == viewKindLight {
+			p.view.lightTokens += cost
+			p.view.frontier = previous.frontier
+			p.view.shaken = previous.shaken
+		} else {
+			p.view.watch = previous.watch
+		}
+		if !p.fitsView(r, opts, m) {
+			p.view = before
+			return
+		}
 	}
 }
 
@@ -211,6 +313,9 @@ func (p *candidateProjection) tryLatest(previous runView, r *run, opts Options, 
 func (p candidateProjection) fitsView(r *run, opts Options, m Model) bool {
 	if p.view.tokens == 0 {
 		return true
+	}
+	if p.view.tokens > ViewCap(p.UsableInput) || p.view.lightTokens > LightCap(p.UsableInput) {
+		return false
 	}
 	input := p.Window.Tokens + p.view.tokens
 	// A cut can itself trigger a fresh observation. It can spend only the

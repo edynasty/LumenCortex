@@ -177,7 +177,7 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	r.ts.SetVerification(result, fingerprint, time.Now().UTC())
 	// The correction carries this verdict itself. Only refresh a conflicting older view;
 	// a future window cut will recover the verdict independently.
-	if len(r.view.items) != 0 {
+	if r.view.validityTokens() != 0 {
 		r.view.changed = true
 	}
 	if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {

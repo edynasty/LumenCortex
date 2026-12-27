@@ -482,10 +482,14 @@ func (l *Loop) admit(
 	var fence *int64
 	if len(proj.view.items) != 0 {
 		version = validityProjectionVersion
-		fence = &proj.view.items[0].fence
+		// The oldest read constrains the whole request. Insertion order is
+		// not a clock (a carried cue can precede a freshly read correction).
+		cursor := proj.view.items[0].fence
+		fence = &cursor
 		children := 0
 		shape.View = make([]byte, 0, len(proj.view.items)*session.PrefixViewDigestBytes)
 		for _, item := range proj.view.items {
+			cursor = min(cursor, item.fence)
 			if len(refs)+len(item.refs)+1 > session.MaxEnvelopeRefs {
 				return nil, false, storeExit(session.ErrValidityChanged)
 			}

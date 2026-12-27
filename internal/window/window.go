@@ -66,6 +66,7 @@ type Result struct {
 	Messages      []protocol.Message
 	Seqs          []int64 // parallel to Messages: physical starts, -1 for System and State
 	FoldRevisions []int64 // live anchors only, in the order sent
+	Shaken        []int64 // receipts actually replaced by metadata, not the proposed boundary
 	FirstSeq      int64   // seq of the oldest included transcript entry; -1 if none
 	// LastSeq is the seq of the newest included transcript entry; -1 if none. The included rows are
 	// the contiguous suffix [FirstSeq, LastSeq] of the transcript: the interval is the whole selection.
@@ -303,6 +304,9 @@ func Build(in Input, b Budget) (Result, error) {
 			res.Messages = append(res.Messages, e.Msg)
 			res.Seqs = append(res.Seqs, e.Seq)
 			res.LastSeq = e.Last()
+			if e.shaken {
+				res.Shaken = append(res.Shaken, e.Seq)
+			}
 			if e.FoldRevision > 0 {
 				res.FoldRevisions = append(res.FoldRevisions, e.FoldRevision)
 			}

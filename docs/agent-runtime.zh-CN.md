@@ -162,6 +162,20 @@ $$
 
 关闭事务检查整个会话中排队和运行的作业，包括上一轮在工作流门禁暂停后保留的作业。自动放弃与 `completed` 同时提交，不提前生效。恢复时先核对区间内每条原始序号及助手/工具配对，再接受锚点。同一轮回收先前裁掉的行时保留当前 epoch 最新的状态增量，新的 Run 则按新基线退役该增量。
 
+### MoveLight：提示已移出窗口的证据位置
+
+`features.moveLight` **默认关闭**，等待受控基准评估。启用后，`Loop.observeLight` 仅在最终发送时、`Loop.observeView` 之后运行，不进入 `EstimateContextWindow`。没有切窗、有效折叠或实际缩减回执时，Light 消息、Token、读取调用、SQLite 查询及 git 操作均为零。切窗、新折叠、回执缩减范围变化或实际工具与任务焦点变化才会触发读取；重复空闲步骤不会。摇落后仍保留的短回执不属于已移出证据。重置前的历史不可召回。
+
+`Engine.moveLight` 通过 `Store.LightFacts` 定位同会话的折叠、已完成执行及文件边、有支持记录的检查和获授权认知节点。`lightNeighborhood` 从可见的文件、符号、工作单元、笔记或声明目标出发。直接命中的事实可通过精确文件或结构化支持键再关联一项事实；仅工具重名不能连边。依次优先选折叠、工具匹配项、物理结束序号较新者，最后按稳定引用排序。最多 16 条线索、16 个不同文件。`lightFileCut` 在工作区快照之间两次采样目标 blob。`renderLight` 对已修改文件标 `[stale: …]`，对不完整证据标 `[unknown: …]`；指针不是证明。Light 不读取跨会话正文、展示思考或 Echo，视图不保存为消息，也不晋升为记忆。
+
+$$
+\text{ViewCap} = \max(1{,}536,\ \lfloor U / 50 \rfloor), \qquad \text{LightCap} = \min(2{,}048,\ \lfloor U / 100 \rfloor)
+$$
+
+$U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimate` 计算的有效性和 Light 成本，计入角色、来源和退役消息。三者均为本地估算单位，不是上游 BPE Token。`ViewCap(U)` 限制 $V+L$，`LightCap(U)` 在**同一总额内**限制 $L$。两者分别为退役预留空间，与自己的上一条插入项去重。`observeLight` 在末尾门禁反馈前至多增加一条完整 `OriginContextView`；子上限为零或无剩余空间时不增加指针。`fitsView` 还检查可用空间、`maintenance.maxAfter`、费用和推理余量。压力过高、引用超限或 Light 准入失败时，`Loop.send` 先卸载 Light，复核绑定前缀的 Echo，再只带有效性视图重试。两者均不改固定 State 消息，也不确认通知。`admitValidity` 在发送前核验最早围栏游标及所有来源，包括第二跳的桥梁。
+
+每次读取最多 64 个折叠区间（含撤回屏障）、128 个已答复组、128 次执行、64 项检查和 32 个本地节点。摇落组的每条工具回执都必须已缩减。检查需要与步骤关联的合格通过结果；本地节点必须整轮来源已移出，并有匹配的文件目标记录。证据不足不补造。
+
 ### 日常功能开关
 
 全局或受信任工作区的 `lumencortex.yaml` 可以用 `features` 修改默认值。关闭的工具组在模型看到 Schema 前即被剔除。开关不能越过宿主授权或会话策略。
@@ -172,6 +186,7 @@ $$
 | `dap` | 默认 `off`；`on-demand`、`auto`、`always` 要求工作区受信任。[适配器命令](dap-debugger.zh-CN.md) 只读全局配置。 |
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
+| `moveLight` | 关闭。显式启用后只提示同会话已移出证据的两跳指针。CLI `agent`/`resume` 可用 `LCX_MOVE_LIGHT=0` 或 `1` 覆盖。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
 | CLI 首次退出自检 | `LCX_FIRST_EXIT_AUDIT=1` 启用，仅适用于自主 CLI 任务。 |
 | `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，`reasoning.persist` 单独控制历史展示存储。 |

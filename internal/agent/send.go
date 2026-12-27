@@ -107,6 +107,7 @@ type canonicalStepInput struct {
 	current       taskstate.RenderedBlock
 	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
 	omitView      bool // retry the physical projection alone, including its own echo bindings
+	omitLight     bool // retry without Light, preserving validity and its priority
 	needsImage    bool // an unanswered image must survive every candidate projection
 }
 
@@ -803,6 +804,9 @@ func projectRows(
 			view = runView{first: built.FirstSeq, answered: true, tip: r.notices.TerminalID}
 		} else {
 			view = r.view.forWindow(built)
+			if canonical.omitLight {
+				view = view.withoutLight()
+			}
 		}
 		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref, view)
 	}
@@ -1392,6 +1396,29 @@ candidateLoop:
 			}
 			return nil
 		}
+		// A fresh tail splice has no assistant after it. Removing a *carried*
+		// splice can invalidate bound echoes: solve again with only the
+		// higher-priority owner, without replaying the tool/input boundary.
+		observed := false
+		shedLight := func() *ExitCause {
+			kept := proj.view.withoutLight()
+			canonical.omitLight, observed = true, true
+			if r.view.lightTokens == 0 || r.view.first != proj.Window.FirstSeq {
+				proj.view = kept
+				return nil
+			}
+			var err error
+			proj, prefixDec, err = projectCandidateForSend(r, cand, m, opts, canonical, r.transcript, repair, minReqSeq, turnProgressSeq, floorRelaxedMode)
+			if err != nil {
+				return storeExit(err)
+			}
+			if kept.first == proj.Window.FirstSeq {
+				proj.view = kept // includes a possible new validity correction
+			} else {
+				observed = false // a different physical cut needs its own validity
+			}
+			return nil
+		}
 		for noticeAttempt := 0; ; {
 			built := proj.Window
 			// A steer, a notice race or dropping a validity view can change the
@@ -1438,16 +1465,37 @@ candidateLoop:
 				dropped = built.Dropped + r.trimmed
 			}
 			if !canonical.omitView {
-				err := l.observeView(ctx, sessionID, r, &proj)
-				if err != nil && !errors.Is(err, session.ErrValidityChanged) {
+				var viewErr error
+				if !observed {
+					viewErr = l.observeView(ctx, sessionID, r, &proj)
+				}
+				if viewErr != nil && !errors.Is(viewErr, session.ErrValidityChanged) {
 					if ctx.Err() != nil {
 						cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
 						return attempt{}, &cancelled
 					}
-					return attempt{}, storeExit(err)
+					return attempt{}, storeExit(viewErr)
 				}
-				if err != nil || !proj.fitsView(r, opts, m) {
-					if failure := dropView(err == nil); failure != nil {
+				fits := viewErr == nil && proj.fitsView(r, opts, m)
+				if fits && !canonical.omitLight && l.MoveLight != nil {
+					before := proj.view.lightTokens
+					err := l.observeLight(ctx, sessionID, r, opts, &proj)
+					if ctx.Err() != nil {
+						cancelled := exitFor(protocol.ClassCancelled, ctx.Err())
+						return attempt{}, &cancelled
+					}
+					if err != nil {
+						fits = before == 0 // never replay pre-drift cues
+					} else if before != proj.view.lightTokens {
+						fits = proj.fitsView(r, opts, m)
+					}
+				}
+				if !fits {
+					if viewErr == nil && proj.view.lightTokens != 0 {
+						if failure := shedLight(); failure != nil {
+							return attempt{}, failure
+						}
+					} else if failure := dropView(viewErr == nil); failure != nil {
 						return attempt{}, failure
 					}
 					continue
@@ -1533,7 +1581,13 @@ candidateLoop:
 
 			if len(proj.view.items) != 0 && errors.Is(cause.Err, session.ErrValidityChanged) {
 				*decisions = (*decisions)[:decisionBase]
-				if failure := dropView(false); failure != nil {
+				// Ref/edge pressure and a raced Light fence retry the exact
+				// validity-only admission before discarding those corrections.
+				if proj.view.lightTokens != 0 {
+					if failure := shedLight(); failure != nil {
+						return attempt{}, failure
+					}
+				} else if failure := dropView(false); failure != nil {
 					return attempt{}, failure
 				}
 				continue
@@ -1562,6 +1616,7 @@ candidateLoop:
 				return attempt{}, cause
 			}
 			noticeAttempt++
+			observed = false
 			lastAdvanceSeq = adv.CurrSeq
 			r.notices = newBasis
 			for _, row := range rows {

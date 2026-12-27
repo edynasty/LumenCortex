@@ -25,6 +25,9 @@ func admitValidity(ctx context.Context, conn *sql.Conn, a RequestAdmission, env 
 	if fence != *a.ValidityFence {
 		return ErrValidityChanged
 	}
+	if err := admitLight(ctx, conn, a); err != nil {
+		return err
+	}
 	var edges []DerivedEdge
 	for _, ref := range a.Refs {
 		child, ok := strings.CutPrefix(ref, "v:session:")
