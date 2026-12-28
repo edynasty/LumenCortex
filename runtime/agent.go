@@ -739,19 +739,19 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		agentInstructions: plan.instructions,
 		skills:            e.skillRegistry.WithConfig(effective.Skills),
 	})
-	// A server whose tool list was never discovered cannot be offered, so a run that may use MCP
-	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A
-	// server whose catalog is already recorded costs nothing: this is a no-op in the steady state
-	// (ADR-0021 §3).
-	discover := func(ctx context.Context) []mcp.Discovery {
-		return e.discoverMCPCatalogs(ctx, mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
+	// Pin eligible cold definitions before assembly. Another session can
+	// populate a catalog between assembly and admitted Host discovery.
+	// Re-enumerating only missing catalogs then would lose that binding.
+	var cold []mcp.Discovery
+	if firstRequestErr == nil {
+		cold = e.planMCPCatalogs(mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
 	life := ctx
 	if opts.hostStart != nil {
 		// StartHostRun cancels preparation when it returns, not the admitted run.
 		life = opts.hostStart.owner
-	} else if firstRequestErr == nil {
-		discover(ctx)
+	} else {
+		discoverMCPCatalogs(ctx, agentWorkspace, cold)
 	}
 	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
@@ -768,9 +768,10 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		return nil, err
 	}
 	var discoverTools func(context.Context)
-	if opts.hostStart != nil && (mcpRegistry != nil || clientMCP != nil) {
+	if opts.hostStart != nil && len(cold) != 0 {
 		discoverTools = func(ctx context.Context) {
-			tools.AddDiscoveredMCPTools(discover(ctx))
+			discoverMCPCatalogs(ctx, agentWorkspace, cold)
+			tools.AddDiscoveredMCPTools(cold)
 		}
 	}
 	// A child never executes inside the parent's kernel: a kernel is one actor's

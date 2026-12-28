@@ -901,15 +901,9 @@ func specBytes(specs []protocol.ToolSpec) int {
 	return len(raw)
 }
 
-// discoverMCPCatalogs starts the servers whose tool list is not known yet, so the run about to be
-// prepared can offer their tools: a run that may use a server needs its tool list (ADR-0021 §3). It is
-// a no-op for every server whose catalog a previous start recorded — the steady state — and a failure
-// is recorded as that server's lastError: the server contributes no tools and the run continues. A
-// server the host's tool filters keep from the whole run is not started (mcpServerOfferable). The
-// wait is bounded in total, and the calls run concurrently so N cold servers cost one handshake, not N.
-// Return the pinned plans so a preassembled Host toolset can register only their live tools.
-func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Registry, workspace string, allowlist, denylist []string) []mcp.Discovery {
-	// One discovery deadline, but no shared process, credentials or catalog cache.
+// planMCPCatalogs pins the exact cold bindings a run may use, without
+// starting any process. Host runs defer I/O, not the binding snapshot.
+func (e *Engine) planMCPCatalogs(engine, client *mcp.Registry, workspace string, allowlist, denylist []string) []mcp.Discovery {
 	var missing []mcp.Discovery
 	var configured map[string]bool
 	if engine != nil && client != nil {
@@ -929,8 +923,14 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 			}
 		}
 	}
+	return missing
+}
+
+// discoverMCPCatalogs shares one deadline across the concurrent handshakes.
+// A failed server contributes no tools; registration checks the live binding.
+func discoverMCPCatalogs(ctx context.Context, workspace string, missing []mcp.Discovery) {
 	if len(missing) == 0 {
-		return nil
+		return
 	}
 	discoverCtx, cancel := context.WithTimeout(ctx, mcpCatalogDiscoveryBudget)
 	defer cancel()
@@ -945,10 +945,9 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 		select {
 		case <-done:
 		case <-discoverCtx.Done():
-			return missing
+			return
 		}
 	}
-	return missing
 }
 
 // mcpServerOfferable reports whether a run with the host's allowlist and denylist could be offered a

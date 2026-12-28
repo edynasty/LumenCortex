@@ -1146,7 +1146,7 @@ func TestMCPDiscoverySkipsApprovedClientWithQuarantinedID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	engine.discoverMCPCatalogs(ctx, engine.mcpRegistry, client, engine.workspace, nil, nil)
+	discoverMCPCatalogs(ctx, engine.workspace, engine.planMCPCatalogs(engine.mcpRegistry, client, engine.workspace, nil, nil))
 	if _, err := os.Stat(filepath.Join(dir, "quarantined")); !os.IsNotExist(err) {
 		t.Fatal("cold discovery started a client under a quarantined ID")
 	}
@@ -1477,7 +1477,7 @@ func TestMCPClientDisclosurePreviewScope(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("a cost report started a client server")
 	}
-	e.discoverMCPCatalogs(ctx, e.mcpRegistry, client, e.workspace, nil, nil)
+	discoverMCPCatalogs(ctx, e.workspace, e.planMCPCatalogs(e.mcpRegistry, client, e.workspace, nil, nil))
 	for _, tc := range []struct {
 		ctx   context.Context
 		id    string
@@ -1774,12 +1774,16 @@ func TestMCPDisabledServerIsAbsentFromTheStepToolList(t *testing.T) {
 }
 
 func TestHostWorkflowUsesColdMCPCatalogBeforeAdmission(t *testing.T) {
-	for _, mode := range []string{"explicit", "deferred", "direct"} {
+	for _, mode := range []string{"explicit", "deferred", "direct", "concurrent warm"} {
 		t.Run(mode, func(t *testing.T) { runColdWorkflow(t, mode) })
 	}
 }
 
 func runColdWorkflow(t *testing.T, mode string) {
+	concurrentWarm := mode == "concurrent warm"
+	if concurrentWarm {
+		mode = "deferred"
+	}
 	marker, log := helperEnv(t, "")
 	cfg := autoConfig("test/b0", "test/b1", "high", "")
 	if mode == "direct" {
@@ -1817,7 +1821,18 @@ func runColdWorkflow(t *testing.T, mode string) {
 		t.Fatalf("expected a cold server before start, stat: %v", err)
 	}
 	settled := make(chan HostRunSettlement, 1)
-	if _, err := sup.StartHostRun(t.Context(), id, opts, nil, nil, func(s HostRunSettlement) { settled <- s }); err != nil {
+	// Another session warms the unmodified binding after this toolset was
+	// assembled, but before its admitted discovery callback runs.
+	var guard func(context.Context, func() error) error
+	if concurrentWarm {
+		guard = func(ctx context.Context, commit func() error) error {
+			if _, err := e.mcpRegistry.Start(ctx, "helper", e.workspace); err != nil {
+				return err
+			}
+			return commit()
+		}
+	}
+	if _, err := sup.StartHostRun(t.Context(), id, opts, nil, guard, func(s HostRunSettlement) { settled <- s }); err != nil {
 		t.Fatal(err)
 	}
 	select {
