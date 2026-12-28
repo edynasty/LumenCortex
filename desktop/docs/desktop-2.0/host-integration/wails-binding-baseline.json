@@ -5541,6 +5541,7 @@
         "globalPath string",
         "workspacePath string ,omitempty",
         "globalDigest string",
+        "workspaceDigest string ,omitempty",
         "concurrency desktop/backend.Concurrency"
       ]
     },
@@ -5624,7 +5625,13 @@
         "health *core/hostapi.DaemonHealthView ,omitempty",
         "workspaces []core/hostapi.ManagedWorkspaceView",
         "error string ,omitempty",
-        "lastReleaseError string ,omitempty"
+        "lastReleaseError string ,omitempty",
+        "restartRequired bool ,omitempty",
+        "restartReason string ,omitempty",
+        "restartBlocked string ,omitempty",
+        "companionVersion string ,omitempty",
+        "companionCommit string ,omitempty",
+        "daemonCommit string ,omitempty"
       ]
     },
     "desktop/backend.DeleteSessionOutcome": {
@@ -6216,6 +6223,7 @@
         "name string ,omitempty",
         "modelID string ,omitempty",
         "serviceTier string ,omitempty",
+        "promptCache string ,omitempty",
         "limit *desktop/backend.ModelLimit ,omitempty",
         "reasoning *desktop/backend.ModelReasoning ,omitempty",
         "renamedFrom string ,omitempty"
@@ -6227,7 +6235,8 @@
         "baseURL string ,omitempty",
         "endpoint string ,omitempty",
         "apiKey string ,omitempty",
-        "serviceTier string ,omitempty"
+        "serviceTier string ,omitempty",
+        "promptCache string ,omitempty"
       ]
     },
     "desktop/backend.ReasoningEffortChoices": {
@@ -6528,6 +6537,10 @@
     "desktop/backend.ToolPermissions": {
       "kind": "struct",
       "fields": [
+        "scope string",
+        "attachmentId string ,omitempty",
+        "globalDigest string",
+        "globalDisabled []string",
         "disabled []string",
         "revision int64",
         "legacyChanged bool ,omitempty"

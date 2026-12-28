@@ -174,6 +174,12 @@ func TestGlobalProviderCatalogNeedsNoWorkspace(t *testing.T) {
 	if _, err := r.SaveProviderCatalogScope("workspace", doc); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("saving the project scope without a workspace: err=%v, want ErrNoWorkspace", err)
 	}
+	if _, err := r.SaveProviderCatalogScope("project", saved); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("project spelling redirected to global: %v", err)
+	}
+	if _, err := r.SaveProviderCatalogScope("unknown", saved); !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("unknown scope redirected to global: %v", err)
+	}
 }
 
 // Settings saves concurrency into the global file, keeping every other key, and the next state
@@ -468,9 +474,9 @@ roles:
   audit: p/b
 providers:
   p:
-    settings: {baseURL: 'http://127.0.0.1:1/v1', serviceTier: priority}
+    settings: {baseURL: 'http://127.0.0.1:1/v1', serviceTier: priority, promptCache: 24h}
     models:
-      a: {serviceTier: none, reasoning: {efforts: []}}
+      a: {serviceTier: none, promptCache: off, reasoning: {efforts: []}}
       b: {}
 `)
 	writeFile(t, project, "# local\nroles:\n  smol: p/a:low\n")
@@ -484,9 +490,14 @@ providers:
 		t.Fatalf("read global: %+v, %v", doc, err)
 	}
 	provider := doc.Catalog.Providers["p"]
-	provider.Settings.ServiceTier = "flex"
 	model := provider.Models["a"]
+	if provider.Settings.PromptCache != "24h" || model.PromptCache != "off" {
+		t.Fatalf("missing cache policies: provider=%q model=%q", provider.Settings.PromptCache, model.PromptCache)
+	}
+	provider.Settings.ServiceTier = "flex"
+	provider.Settings.PromptCache = "5m"
 	model.ServiceTier = "priority"
+	model.PromptCache = ""
 	provider.Models["a"] = model
 	doc.Catalog.Providers["p"] = provider
 	doc.Catalog.Roles["default"] = config.RoleChain{"p/b:high", "p/a:low"}
@@ -497,6 +508,9 @@ providers:
 	raw := readFile(t, global)
 	if !strings.Contains(raw, "# routing") || !strings.Contains(raw, "serviceTier: flex") || !strings.Contains(raw, "serviceTier: priority") || !strings.Contains(raw, "efforts: []") {
 		t.Fatalf("missing YAML metadata or explicit overrides:\n%s", raw)
+	}
+	if strings.Count(raw, "promptCache:") != 1 || !strings.Contains(raw, "promptCache: 5m") || saved.Catalog.Providers["p"].Models["a"].PromptCache != "" {
+		t.Fatalf("expected a provider cache policy and no override:\n%s", raw)
 	}
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("unexpected JSON sibling: %v", err)
@@ -677,14 +691,17 @@ func TestSaveProviderCatalogScopeInheritedResponsesProtocol(t *testing.T) {
 	}
 	before := readFile(t, project)
 	models := doc.Catalog.Providers["p"].Models
-	models["m"] = ProviderModel{Reasoning: &ModelReasoning{Format: "deepseek"}}
+	m := models["m"]
+	m.Reasoning = &ModelReasoning{Format: "deepseek"}
+	models["m"] = m
 	if _, err := r.SaveProviderCatalogScope("workspace", doc); !errors.Is(err, config.ErrInvalidConfig) || !strings.Contains(err.Error(), "providers.p.models.m.reasoning.format") {
 		t.Fatalf("inherited Responses accepted a chat-only format: %v", err)
 	}
 	if readFile(t, project) != before {
 		t.Fatal("a refused save changed the workspace file")
 	}
-	models["m"] = ProviderModel{Reasoning: &ModelReasoning{Efforts: []string{"minimal", "max"}}}
+	m.Reasoning = &ModelReasoning{Efforts: []string{"minimal", "max"}}
+	models["m"] = m
 	saved, err := r.SaveProviderCatalogScope("workspace", doc)
 	if err != nil {
 		t.Fatal(err)
@@ -702,6 +719,34 @@ func TestSaveProviderCatalogScopeInheritedResponsesProtocol(t *testing.T) {
 	}
 	if model.Package != "openai-responses" || model.PromptCache != "off" || model.ReasoningFormat != "reasoning-object" || !reflect.DeepEqual(model.Efforts, []config.Effort{"minimal", "max"}) {
 		t.Fatalf("protocol=%q cache=%q format=%q efforts=%v", model.Package, model.PromptCache, model.ReasoningFormat, model.Efforts)
+	}
+}
+
+func TestSaveProviderCatalogScopeValidatesCachePolicies(t *testing.T) {
+	path := useConfigDir(t)
+	const original = `{"providers":{"p":{"package":"anthropic-messages","settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"m":{}}}}}`
+	writeFile(t, path, original)
+	r := newTestRuntime(t)
+	doc, err := r.ProviderCatalogScope("global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []struct{ provider, model string }{{"24h", "off"}, {"1h", "24h"}, {"5m", "invalid"}} {
+		p := doc.Catalog.Providers["p"]
+		p.Settings.PromptCache = invalid.provider
+		p.Models["m"] = ProviderModel{PromptCache: invalid.model}
+		doc.Catalog.Providers["p"] = p
+		if _, err := r.SaveProviderCatalogScope("global", doc); !isHostCode(err, hostapi.CodeInvalidArgument) || readFile(t, path) != original {
+			t.Fatalf("invalid policies %+v were accepted or changed the file: %v", invalid, err)
+		}
+	}
+	p := doc.Catalog.Providers["p"]
+	p.Settings.PromptCache = "1h"
+	p.Models["m"] = ProviderModel{PromptCache: "off"}
+	doc.Catalog.Providers["p"] = p
+	saved, err := r.SaveProviderCatalogScope("global", doc)
+	if err != nil || saved.Catalog.Providers["p"].Settings.PromptCache != "1h" || saved.Catalog.Providers["p"].Models["m"].PromptCache != "off" {
+		t.Fatalf("cache policies did not round-trip: %+v, %v", saved.Catalog, err)
 	}
 }
 
@@ -734,6 +779,26 @@ func TestWorkspaceScopeIsSeparateFromGlobal(t *testing.T) {
 	}
 	if _, err := newTestRuntime(t).ProviderCatalogScope("workspace"); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("err=%v, want ErrNoWorkspace", err)
+	}
+}
+
+func TestConfigPatchRejectsWorkspaceSwitchBeforePublish(t *testing.T) {
+	global := useConfigDir(t)
+	writeTestCatalog(t, global, "http://127.0.0.1:1/v1", "test/a")
+	first, second := canonicalDir(t), canonicalDir(t)
+	r := openRuntime(t, first)
+	doc, err := r.ProviderCatalogScope("workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.OpenWorkspace(t.Context(), second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.daemonPatchDocument(t.Context(), first, "workspace", doc.Digest, []byte(`{"model":"test/b"}`)); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("configuration write followed the new attachment: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(second, ProviderConfigFilename)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected configuration created in the new workspace: %v", err)
 	}
 }
 

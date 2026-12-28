@@ -333,7 +333,7 @@ func (r *Runtime) SaveAgent(globalDigest string, entry AgentEntry) (AgentCatalog
 	if err := checkReferences(next, workspace, "global", eff.Trusted, eff.Warnings); err != nil {
 		return AgentCatalog{}, err
 	}
-	return r.patchAgentGlobalFile(globalDigest, next)
+	return r.patchAgentGlobalFile(eff.Workspace, globalDigest, next)
 }
 
 // agentGlobalFile reads the merged catalog, the global file and the workspace file through one
@@ -363,7 +363,7 @@ func (r *Runtime) agentGlobalFile(globalDigest string) (config.Effective, config
 // patchAgentGlobalFile writes the global file through config.patch at the digest it was read at (Core
 // refuses a file that changed since) and returns the catalog the daemon now merges. Provider header
 // values the read showed as "[redacted]" go back unchanged and Core restores them.
-func (r *Runtime) patchAgentGlobalFile(globalDigest string, next config.File) (AgentCatalog, error) {
+func (r *Runtime) patchAgentGlobalFile(workspace, globalDigest string, next config.File) (AgentCatalog, error) {
 	if next.Schema == "" {
 		next.Schema = ProviderConfigSchema
 	}
@@ -371,7 +371,7 @@ func (r *Runtime) patchAgentGlobalFile(globalDigest string, next config.File) (A
 	if err != nil {
 		return AgentCatalog{}, err
 	}
-	if _, err := r.daemonPatchDocument(context.Background(), "global", globalDigest, encoded); err != nil {
+	if _, err := r.daemonPatchDocument(context.Background(), workspace, "global", globalDigest, encoded); err != nil {
 		return AgentCatalog{}, err
 	}
 	return r.Agents()
@@ -406,7 +406,7 @@ func (r *Runtime) DeleteAgent(globalDigest, id string) (AgentCatalog, error) {
 	if len(next.Agents) == 0 {
 		next.Agents = nil
 	}
-	return r.patchAgentGlobalFile(globalDigest, next)
+	return r.patchAgentGlobalFile(eff.Workspace, globalDigest, next)
 }
 
 // agentForSave validates one save and returns the file entry it becomes. Built-ins may only set

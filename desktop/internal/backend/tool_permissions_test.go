@@ -19,6 +19,50 @@ import (
 // (tools.policy.get / tools.policy.update). Core is the only writer; Desktop no longer writes
 // .lumencortex/tool-permissions.json.
 
+func TestToolPermissionsGlobalWithoutWorkspaceAndLayerIsolation(t *testing.T) {
+	f := newDaemonFixture(t)
+	r := f.r
+	initial, err := r.ToolPermissions()
+	if err != nil || initial.Scope != "global" || initial.GlobalDisabled == nil || initial.Disabled == nil {
+		t.Fatalf("Welcome policy: %+v, %v", initial, err)
+	}
+	if _, err := r.SaveToolPermissions(ToolPermissions{Disabled: []string{"bash"}}); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("implicit workspace save: %v", err)
+	}
+	initial.Disabled = []string{"shell", "bash"}
+	global, err := r.SaveToolPermissions(initial)
+	if err != nil || global.GlobalDigest == initial.GlobalDigest || !slices.Equal(global.GlobalDisabled, []string{"bash"}) || !slices.Equal(global.Disabled, global.GlobalDisabled) {
+		t.Fatalf("saved global policy: %+v, %v", global, err)
+	}
+	if _, err := r.SaveToolPermissions(initial); hostCode(err) != hostapi.CodePreconditionFailed {
+		t.Fatalf("stale global edit: %v", err)
+	}
+	f.open(t)
+	initialProject, err := r.ToolPermissions()
+	if err != nil || initialProject.AttachmentID == "" {
+		t.Fatalf("missing workspace policy attachment: %+v, %v", initialProject, err)
+	}
+	initialProject.Disabled = []string{"write_file"}
+	project, err := r.SaveToolPermissions(initialProject)
+	if err != nil || project.Scope != "workspace" || project.Revision != 1 || !slices.Equal(project.Disabled, []string{"write_file"}) || !slices.Equal(project.GlobalDisabled, global.GlobalDisabled) {
+		t.Fatalf("workspace and global policy were mixed: %+v, %v", project, err)
+	}
+	global.Disabled = []string{}
+	cleared, err := r.SaveToolPermissions(global)
+	if err != nil || cleared.Scope != "workspace" || cleared.Revision != project.Revision || !slices.Equal(cleared.Disabled, project.Disabled) || len(cleared.GlobalDisabled) != 0 {
+		t.Fatalf("global clear changed workspace policy: %+v, %v", cleared, err)
+	}
+	if _, err := r.OpenWorkspace(t.Context(), canonicalDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveToolPermissions(initialProject); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("stale workspace edit with matching revision zero: %v", err)
+	}
+	if next, err := r.ToolPermissions(); err != nil || next.Revision != 0 || len(next.Disabled) != 0 {
+		t.Fatalf("saved an old workspace edit in a new project: %+v, %v", next, err)
+	}
+}
+
 func TestToolPermissionsSaveThroughTheHostUnderARevision(t *testing.T) {
 	r, _ := openHostRuntime(t)
 
@@ -157,13 +201,20 @@ func TestToolPermissionsApplyToTheNextRun(t *testing.T) {
 		return offered[len(offered)-1]
 	}
 
-	if before := run(); !slices.Contains(before, "bash") {
-		t.Fatalf("control: a full run is offered %v, without bash", before)
+	if before := run(); !slices.Contains(before, "bash") || !slices.Contains(before, "write_file") {
+		t.Fatalf("control: a full run is missing bash or write_file: %v", before)
+	}
+	policy, err := r.ToolPermissions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveToolPermissions(ToolPermissions{Scope: "global", GlobalDigest: policy.GlobalDigest, Disabled: []string{"write_file"}}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := r.SaveToolPermissions(ToolPermissions{Disabled: []string{"bash"}}); err != nil {
 		t.Fatal(err)
 	}
-	if after := run(); slices.Contains(after, "bash") || len(after) == 0 {
-		t.Fatalf("after disabling bash the run is offered %v", after)
+	if after := run(); slices.Contains(after, "bash") || slices.Contains(after, "write_file") || len(after) == 0 {
+		t.Fatalf("after disabling bash in the workspace and write_file globally the run is offered %v", after)
 	}
 }

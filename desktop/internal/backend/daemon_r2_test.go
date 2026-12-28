@@ -230,7 +230,7 @@ func TestDaemonRedactedHeadersRoundTripAndForgedMarkerRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := readFileString(t, gpath)
-	if _, err := f.r.daemonPatchDocument(t.Context(), "global", view.GlobalDigest, raw); !isHostCode(err, hostapi.CodeInvalidArgument) {
+	if _, err := f.r.daemonPatchDocument(t.Context(), f.r.currentWorkspace(), "global", view.GlobalDigest, raw); !isHostCode(err, hostapi.CodeInvalidArgument) {
 		t.Fatalf("forged marker = %v, want INVALID_ARGUMENT", err)
 	}
 	if readFileString(t, gpath) != before {

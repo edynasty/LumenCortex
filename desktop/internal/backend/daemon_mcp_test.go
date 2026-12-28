@@ -2,6 +2,9 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,6 +36,46 @@ func TestMCPPatchRejectsRedactedLiteral(t *testing.T) {
 		ServerID: "stdio", Env: map[string]hostapi.MCPConfigSecretPatch{"TOKEN": {PreserveExisting: true}},
 	}) {
 		t.Fatal("preserve operation was treated as redacted literal")
+	}
+}
+
+func TestDaemonMCPGlobalYAMLWithoutWorkspace(t *testing.T) {
+	f := newDaemonFixture(t)
+	ctx := t.Context()
+	dir := filepath.Join(f.root, "config", "lumencortex")
+	path := filepath.Join(dir, "mcp.yaml")
+	writeFile(t, path, "# global servers\nservers:\n  one: {command: helper}\n  two: {command: helper}\n  three: {command: helper}\n")
+	if _, err := f.r.MCPConfigScopeView(ctx, "project"); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("no-workspace project read: %v", err)
+	}
+	view, err := f.r.MCPConfigScopeView(ctx, "global")
+	if err != nil || view.AttachmentID != "" || len(view.Records) != 3 || view.Records[0].ServerID != "one" || !view.Records[0].CommandMasked {
+		t.Fatalf("global MCP scope: %+v, %v", view, err)
+	}
+	if _, err := f.r.ApplyMCPConfigChange(ctx, DaemonMCPChange{Scope: "global", ExpectedDigest: view.ScopeDigest, ServerID: "one",
+		Record: &hostapi.MCPConfigRecordPatch{ServerID: "one", Disabled: boolPtr(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.MCPDeleteConfigScope("global", "one"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("stale global MCP edit: %v", err)
+	}
+	if entries, err := f.r.MCPConfigsScope("global"); err != nil || len(entries) != 3 || !entries[0].Disabled {
+		t.Fatalf("read global MCP edit: %v", err)
+	}
+	if err := f.r.MCPDeleteConfigScope("global", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.ApplyMCPConfigChange(ctx, DaemonMCPChange{Scope: "project", ServerID: "two"}); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("no-workspace project delete: %v", err)
+	}
+	if got := readFile(t, path); !strings.Contains(got, "# global servers") || !strings.Contains(got, "two:") || strings.Contains(got, "one:") {
+		t.Fatal("wrong MCP records or YAML header lost")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected JSON sibling: %v", err)
+	}
+	if list := f.workspaces(t); len(list) != 0 {
+		t.Fatalf("global config opened a workspace: %+v", list)
 	}
 }
 

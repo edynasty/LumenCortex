@@ -133,32 +133,27 @@ func (a *App) OpenWorkspace(path string) (backend.WorkspaceState, error) {
 	if a.isClosed() {
 		return backend.WorkspaceState{}, errAppClosing
 	}
-	prevOwner := a.backend.Owner()
+	defer a.retirePreviousObservers(a.backend.Generation())
 	state, err := a.backend.OpenWorkspace(context.Background(), path)
-	if err != nil {
-		// Nothing was switched (HB-D10): the open project, its streams and its terminals stay as they were.
-		return backend.WorkspaceState{}, err
-	}
-	if a.afterBackendOpenHook != nil {
+	if err == nil && a.afterBackendOpenHook != nil {
 		a.afterBackendOpenHook(path)
 	}
-	newOwner := a.backend.Owner()
-	// The open project again, under any spelling (WS-01, HB-D01): the attachment stayed, so its runs,
-	// the Hub stream and the terminal observers all stay.
-	if newOwner.Generation == prevOwner.Generation {
-		return state, nil
+	return state, err
+}
+
+// Called under lifecycleMu. A refused switch normally keeps the attachment (HB-D10),
+// except that schema recovery may already have reattached the previous project. Never
+// interrupt an observer registered on the new generation in the meantime.
+func (a *App) retirePreviousObservers(previous uint64) {
+	generation := a.backend.Generation()
+	if generation == previous {
+		return
 	}
-	// Stop ONLY resources owned by generations older than newOwner.Generation (R2-SOL-01 / R3 A1):
-	// a Hub stream or terminal observer already registered on the newly published workspace B MUST
-	// survive, while every one owned by the departing workspace A is closed cleanly. The generation
-	// also moves when the same project is attached again under a new daemon instance; CloseOwnedBefore
-	// only drops observers (the daemon keeps the shells).
-	a.stopHubStreamBefore(newOwner.Generation)
-	a.stopSessionWatchBefore(newOwner.Generation)
+	a.stopHubStreamBefore(generation)
+	a.stopSessionWatchBefore(generation)
 	if a.terminals != nil {
-		a.terminals.CloseOwnedBefore(newOwner.Generation)
+		a.terminals.CloseOwnedBefore(generation)
 	}
-	return state, nil
 }
 
 func (a *App) GetState() (backend.WorkspaceState, error) {

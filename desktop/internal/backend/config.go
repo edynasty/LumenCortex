@@ -14,7 +14,8 @@ import (
 // The daemon owns the on-disk format, merge, validation and CAS. Its config.get/config.patch
 // documents are JSON even when the selected file is YAML.
 
-// ProviderConfigFilename is the name of the global and the workspace configuration file.
+// ProviderConfigFilename is the default for a new document. Only the daemon
+// selects an existing file; its GlobalPath or WorkspacePath may be YAML.
 const ProviderConfigFilename = config.FileName
 
 // ProviderConfigSchema is the $id of Core's canonical schema (docs/lumencortex.schema.json), the
@@ -37,16 +38,17 @@ type ConfigWarning = config.Warning
 
 // ConfigState is what the UI needs to pick a model and to explain what Core ignored.
 type ConfigState struct {
-	Workspace     string          `json:"workspace"`
-	Trusted       bool            `json:"trusted"`
-	Model         string          `json:"model"`
-	Failover      []string        `json:"failover"`
-	Models        []ModelInfo     `json:"models"`
-	Warnings      []ConfigWarning `json:"warnings"`
-	GlobalPath    string          `json:"globalPath"`
-	WorkspacePath string          `json:"workspacePath,omitempty"`
-	GlobalDigest  string          `json:"globalDigest"`
-	Concurrency   Concurrency     `json:"concurrency"`
+	Workspace       string          `json:"workspace"`
+	Trusted         bool            `json:"trusted"`
+	Model           string          `json:"model"`
+	Failover        []string        `json:"failover"`
+	Models          []ModelInfo     `json:"models"`
+	Warnings        []ConfigWarning `json:"warnings"`
+	GlobalPath      string          `json:"globalPath"`
+	WorkspacePath   string          `json:"workspacePath,omitempty"`
+	GlobalDigest    string          `json:"globalDigest"`
+	WorkspaceDigest string          `json:"workspaceDigest,omitempty"`
+	Concurrency     Concurrency     `json:"concurrency"`
 }
 
 // AgentConcurrency is Core's concurrency object (ADR-0008): global only, read at every run start.
@@ -70,9 +72,9 @@ type ProviderCatalogDocument struct {
 }
 
 // ProviderCatalog is the editable subset of a configuration file. Fields outside it (failover,
-// agents, effort, checks, trustedWorkspaces, headers, timeouts, provider and model promptCache,
-// toolCalling, modalities and reasoning.echo) survive every save. Providers is always
-// sent, as {} for a file without providers: the panel indexes it directly.
+// agents, effort, checks, trustedWorkspaces, headers, timeouts, toolCalling, modalities and
+// reasoning.echo) survive every save. Providers is always sent, as {} for a file without
+// providers: the panel indexes it directly.
 type ProviderCatalog struct {
 	Schema    string                        `json:"$schema,omitempty"`
 	Model     string                        `json:"model,omitempty"`
@@ -96,6 +98,7 @@ type ProviderSettings struct {
 	Endpoint    string `json:"endpoint,omitempty"`
 	APIKey      string `json:"apiKey,omitempty"`
 	ServiceTier string `json:"serviceTier,omitempty"`
+	PromptCache string `json:"promptCache,omitempty"`
 }
 
 // RenamedFrom, set only by a rename, names the model key this entry had in the file that was read.
@@ -103,6 +106,7 @@ type ProviderModel struct {
 	Name        string          `json:"name,omitempty"`
 	ModelID     string          `json:"modelID,omitempty"`
 	ServiceTier string          `json:"serviceTier,omitempty"`
+	PromptCache string          `json:"promptCache,omitempty"`
 	Limit       *ModelLimit     `json:"limit,omitempty"`
 	Reasoning   *ModelReasoning `json:"reasoning,omitempty"`
 	RenamedFrom string          `json:"renamedFrom,omitempty"`
@@ -139,27 +143,23 @@ func (r *Runtime) ConfigState() (ConfigState, error) {
 // TrustWorkspace lists the open workspace in the global trustedWorkspaces. globalDigest is the
 // GlobalDigest the UI last saw; a changed file is config.ErrConflict and nothing is written.
 func (r *Runtime) TrustWorkspace(globalDigest string) (ConfigState, error) {
-	workspace := r.currentWorkspace()
-	if workspace == "" {
-		return ConfigState{}, ErrNoWorkspace
-	}
-	c, _, err := r.daemon.client(context.Background())
+	pin, err := r.pinWorkspace()
 	if err != nil {
 		return ConfigState{}, err
 	}
-	r.mu.RLock()
-	workspaceScope := hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
-	r.mu.RUnlock()
-	view, err := c.ConfigTrustSet(context.Background(), hostapi.ConfigTrustSetRequest{Scope: workspaceScope, Trusted: true, ExpectedGlobalDigest: globalDigest})
+	ctx := context.Background()
+	c := pin.host.client
+	if _, err := c.ConfigTrustSet(ctx, hostapi.ConfigTrustSetRequest{Scope: c.Workspace(), Trusted: true, ExpectedGlobalDigest: globalDigest}); err != nil {
+		return ConfigState{}, err
+	}
+	state, _, err := r.daemonConfigView(ctx, pin.workspace)
 	if err != nil {
 		return ConfigState{}, err
 	}
-	state, _, err := r.daemonConfigView(context.Background(), workspace)
-	if err == nil {
-		state.Trusted = view.Trusted
-		state.GlobalDigest = view.GlobalDigest
+	if state.Workspace != pin.workspace || r.Generation() != pin.generation {
+		return ConfigState{}, ErrWorkspaceChanged
 	}
-	return state, err
+	return state, nil
 }
 
 // SaveConcurrency writes concurrency to the global file; Core validates the bounds and reads the
@@ -177,11 +177,14 @@ func (r *Runtime) currentWorkspace() string {
 
 // ProviderCatalogScope reads one file raw, without the merge, for editing.
 func (r *Runtime) ProviderCatalogScope(scope string) (ProviderCatalogDocument, error) {
+	kind := normalizedScope(scope)
+	if kind == "" {
+		return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid provider scope")
+	}
 	state, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	kind := normalizedScope(scope)
 	raw, digest := view.GlobalDocument, view.GlobalDigest
 	if kind == "workspace" {
 		raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
@@ -204,10 +207,14 @@ func (state ConfigState) scopePath(kind string) string {
 }
 
 func normalizedScope(scope string) string {
-	if strings.TrimSpace(scope) == "workspace" {
-		return "workspace"
+	switch strings.TrimSpace(scope) {
+	case "workspace", "project":
+		return hostapi.ConfigScopeWorkspace
+	case "", "global":
+		return hostapi.ConfigScopeGlobal
+	default:
+		return ""
 	}
-	return "global"
 }
 
 // SaveProviderCatalogScope applies the DTO to the file it was read from and saves it through Core.
@@ -215,6 +222,9 @@ func normalizedScope(scope string) string {
 // changed since doc.Digest was read is config.ErrConflict and stays as it is.
 func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocument) (ProviderCatalogDocument, error) {
 	kind := normalizedScope(scope)
+	if kind == "" {
+		return ProviderCatalogDocument{}, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid provider scope")
+	}
 	state, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
 	if err != nil {
 		return ProviderCatalogDocument{}, err
@@ -251,7 +261,7 @@ func (r *Runtime) SaveProviderCatalogScope(scope string, doc ProviderCatalogDocu
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
-	_, err = r.daemonPatchDocument(context.Background(), kind, digest, encoded)
+	_, err = r.daemonPatchDocument(context.Background(), state.Workspace, kind, digest, encoded)
 	if err != nil {
 		return ProviderCatalogDocument{}, err
 	}
@@ -266,13 +276,16 @@ func catalogFromFile(f config.File) ProviderCatalog {
 	for id, p := range f.Providers {
 		def := ProviderDefinition{Name: p.Name, Package: p.Package}
 		if p.Settings != nil {
-			def.Settings = ProviderSettings{BaseURL: p.Settings.BaseURL, Endpoint: p.Settings.Endpoint, APIKey: p.Settings.APIKey, ServiceTier: p.Settings.ServiceTier}
+			def.Settings = ProviderSettings{
+				BaseURL: p.Settings.BaseURL, Endpoint: p.Settings.Endpoint, APIKey: p.Settings.APIKey,
+				ServiceTier: p.Settings.ServiceTier, PromptCache: p.Settings.PromptCache,
+			}
 		}
 		if len(p.Models) > 0 {
 			def.Models = make(map[string]ProviderModel, len(p.Models))
 		}
 		for key, m := range p.Models {
-			model := ProviderModel{Name: m.Name, ModelID: m.ModelID, ServiceTier: m.ServiceTier}
+			model := ProviderModel{Name: m.Name, ModelID: m.ModelID, ServiceTier: m.ServiceTier, PromptCache: m.PromptCache}
 			if m.Limit != nil && (m.Limit.Context > 0 || m.Limit.Output > 0) {
 				model.Limit = &ModelLimit{Context: m.Limit.Context, Output: m.Limit.Output}
 			}
@@ -288,9 +301,10 @@ func catalogFromFile(f config.File) ProviderCatalog {
 
 // applyCatalog overlays the DTO on the file it was read from. Only the DTO's fields change: the
 // model, each provider's name, package, baseURL, endpoint and apiKey, and each model's name,
-// modelID, limit, reasoning.format and reasoning.efforts. Providers and models the DTO omits are
-// removed. A renamed provider or model starts from the entry it was renamed from, so its other
-// fields move with it. A package the dispatcher does not support is refused here, not at run time.
+// modelID, limit, reasoning.format and reasoning.efforts, plus serviceTier and promptCache at
+// both levels. Providers and models the DTO omits are removed. A renamed provider or model
+// starts from the entry it was renamed from, so its other fields move with it. A package
+// the dispatcher does not support is refused here, not at run time.
 func applyCatalog(existing config.File, dto ProviderCatalog) (config.File, error) {
 	out := existing
 	out.Model = config.ModelRef(strings.TrimSpace(dto.Model))
@@ -326,6 +340,7 @@ func applyCatalog(existing config.File, dto ProviderCatalog) (config.File, error
 			model.Name = dm.Name
 			model.ModelID = dm.ModelID
 			model.ServiceTier = dm.ServiceTier
+			model.PromptCache = dm.PromptCache
 			model.Limit = nil
 			if dm.Limit != nil && (dm.Limit.Context > 0 || dm.Limit.Output > 0) {
 				model.Limit = &config.Limit{Context: dm.Limit.Context, Output: dm.Limit.Output}
@@ -360,6 +375,7 @@ func overlaySettings(existing *config.ProviderSettings, dto ProviderSettings) *c
 	}
 	s.BaseURL, s.Endpoint, s.APIKey = dto.BaseURL, dto.Endpoint, dto.APIKey
 	s.ServiceTier = dto.ServiceTier
+	s.PromptCache = dto.PromptCache
 	return &s
 }
 
@@ -545,7 +561,10 @@ func otherScopeFile(view hostapi.ConfigView, kind string) (config.File, error) {
 // probeScope is the Host scope of the settings page's scope. The global page probes the global
 // configuration alone: an open project may send the same provider to another address.
 func (r *Runtime) probeScope(scope string) (*hostapi.Scope, error) {
-	if normalizedScope(scope) == "global" {
+	switch normalizedScope(scope) {
+	case "":
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid provider scope")
+	case hostapi.ConfigScopeGlobal:
 		return nil, nil
 	}
 	attached := r.attachedScope()

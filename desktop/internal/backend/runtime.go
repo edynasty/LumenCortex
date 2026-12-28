@@ -53,6 +53,9 @@ type Runtime struct {
 	generation uint64
 	// host is the open workspace's daemon Host client (DT-04b, DT-08).
 	host *hostAdapter
+	// welcomeMCP retains legacy global MCP read digests only for this control
+	// connection. It never stands in for a workspace host.
+	welcomeMCP *hostAdapter
 	// eventKnown reports the event types the Hub stream handles (desktopKnowsEvent when nil); a test
 	// narrows it to drive a type this Desktop does not understand through a real Core.
 	eventKnown func(eventType string) bool
@@ -264,7 +267,7 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.host == nil {
-		return WorkspaceState{Sessions: []Session{}, ActiveRuns: []ActiveRun{}}, nil
+		return WorkspaceState{WorkspaceGeneration: r.generation, Sessions: []Session{}, ActiveRuns: []ActiveRun{}}, nil
 	}
 	state, err := r.host.state(ctx)
 	if err != nil {

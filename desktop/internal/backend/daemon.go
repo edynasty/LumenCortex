@@ -56,10 +56,28 @@ func desktopDaemonGrants() []string {
 }
 
 type daemonEndpoint struct {
-	ServerInstanceID string `json:"serverInstanceId"`
-	PID              int    `json:"pid"`
-	SocketPath       string `json:"socketPath"`
-	HostAPI          string `json:"hostApi"`
+	ServerInstanceID string    `json:"serverInstanceId"`
+	PID              int       `json:"pid"`
+	SocketPath       string    `json:"socketPath"`
+	HostAPI          string    `json:"hostApi"`
+	StartedAt        time.Time `json:"startedAt"`
+	Commit           string    `json:"commit"`
+	CommitTime       string    `json:"commitTime"`
+	Modified         bool      `json:"modified"`
+}
+
+type daemonBuild struct {
+	Version    string `json:"version"`
+	Commit     string `json:"commit"`
+	CommitTime string `json:"commitTime"`
+	Modified   bool   `json:"modified"`
+}
+
+type daemonDiscovery struct {
+	Endpoint        daemonEndpoint `json:"endpoint"`
+	Companion       daemonBuild    `json:"companion"`
+	Started         bool           `json:"started"`
+	VerifiedDefault bool           `json:"verifiedDefault"`
 }
 
 type daemonClientRecord struct {
@@ -70,18 +88,25 @@ type daemonClientRecord struct {
 // daemonConn is the process's one connection to the local daemon. It is independent of the open
 // workspace, so configuration and credentials work on the Welcome screen.
 type daemonConn struct {
-	bin   string
-	flags []string
-	file  string
+	bin     string
+	flags   []string
+	file    string
+	managed bool // only the bundled companion on the unmodified default profile
 
 	mu        sync.Mutex
 	transport *hostclient.IPCTransport
 	// execTransport carries only the blocking execution commands (longExecutionMethod), under
 	// daemonExecutionCallTimeout; it is handshaken with transport and closed with it.
-	execTransport *hostclient.IPCTransport
-	control       *hostclient.Client
-	endpoint      daemonEndpoint
-	record        daemonClientRecord
+	execTransport  *hostclient.IPCTransport
+	control        *hostclient.Client
+	endpoint       daemonEndpoint
+	record         daemonClientRecord
+	companion      daemonBuild
+	started        bool
+	verified       bool
+	restartReason  string
+	restartBlocked string
+	connectErr     error
 	// run executes the daemon CLI; tests replace it.
 	run func(ctx context.Context, args ...string) ([]byte, error)
 	// initErr is why the connection could not be set up (no lcx executable). Every client call
@@ -113,6 +138,11 @@ func newDaemonConn() (*daemonConn, error) {
 		file = filepath.Join(dir, "LumenCortex", "desktop-daemon-client.json")
 	}
 	d := &daemonConn{bin: bin, flags: flags, file: file}
+	if len(flags) == 0 && os.Getenv(DaemonBinaryEnv) == "" && os.Getenv(daemonTokenEnv) == "" && os.Getenv(daemonClientFileEnv) == "" {
+		info, statErr := os.Lstat(bin)
+		d.managed = statErr == nil && info.Mode().IsRegular() && bin == bundledDaemonPath() &&
+			strings.HasSuffix(bin, ".app/Contents/MacOS/"+daemonExecutableName)
+	}
 	d.run = func(ctx context.Context, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, d.bin, args...)
 		var stderr bytes.Buffer
@@ -133,11 +163,7 @@ func daemonExecutable() (string, error) {
 	if bin := os.Getenv(DaemonBinaryEnv); bin != "" {
 		return bin, nil
 	}
-	if self, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(self); err == nil {
-			self = resolved
-		}
-		sibling := filepath.Join(filepath.Dir(self), daemonExecutableName)
+	if sibling := bundledDaemonPath(); sibling != "" {
 		if info, err := os.Stat(sibling); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
 			return sibling, nil
 		}
@@ -146,6 +172,17 @@ func daemonExecutable() (string, error) {
 		return found, nil
 	}
 	return "", hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("daemon session: no %s executable (set %s, ship it beside the app or put it on PATH)", daemonExecutableName, DaemonBinaryEnv))
+}
+
+func bundledDaemonPath() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	return filepath.Join(filepath.Dir(self), daemonExecutableName)
 }
 
 // cli runs one lcx daemon subcommand. The instance flags (--runtime-dir, --state-dir) go right
@@ -168,28 +205,44 @@ func (d *daemonConn) client(ctx context.Context) (*hostclient.Client, daemonEndp
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.control != nil {
-		if _, err := d.control.DaemonHealth(ctx); err == nil {
+		if health, err := d.control.DaemonHealth(ctx); err == nil && health.ServerInstanceID == d.endpoint.ServerInstanceID {
 			return d.control, d.endpoint, nil
-		} else if !isHostCode(err, hostapi.CodeUnavailable) && !isHostCode(err, hostapi.CodeNotAuthenticated) {
+		} else if err != nil && !isHostCode(err, hostapi.CodeUnavailable) && !isHostCode(err, hostapi.CodeNotAuthenticated) {
 			return nil, daemonEndpoint{}, err
 		}
 		d.closeTransportsLocked()
 	}
-	out, err := d.cli(ctx, []string{"daemon", "ensure"})
-	if err != nil {
-		return nil, daemonEndpoint{}, err
+	d.connectErr = d.ensureLocked(ctx)
+	if d.connectErr == nil && d.restartReason != "" && d.restartBlocked == "" {
+		_, d.connectErr = d.restartLocked(ctx, newCommandMeta(d.control, "upgrade").CommandID)
 	}
-	var ensured struct {
-		Endpoint daemonEndpoint `json:"endpoint"`
-	}
-	if err := json.Unmarshal(out, &ensured); err != nil || ensured.Endpoint.SocketPath == "" {
-		return nil, daemonEndpoint{}, errors.New("daemon session: daemon ensure returned no endpoint")
-	}
-	d.endpoint = ensured.Endpoint
-	if err := d.dialLocked(ctx); err != nil {
-		return nil, daemonEndpoint{}, err
+	if d.connectErr != nil {
+		return nil, daemonEndpoint{}, d.connectErr
 	}
 	return d.control, d.endpoint, nil
+}
+
+func (d *daemonConn) ensureLocked(ctx context.Context) error {
+	out, err := d.cli(ctx, []string{"daemon", "ensure"})
+	if err != nil {
+		return err
+	}
+	var ensured daemonDiscovery
+	if err := json.Unmarshal(out, &ensured); err != nil || ensured.Endpoint.SocketPath == "" || ensured.Endpoint.ServerInstanceID == "" {
+		return errors.New("daemon session: daemon ensure returned no endpoint")
+	}
+	if d.endpoint.ServerInstanceID != ensured.Endpoint.ServerInstanceID {
+		d.restartReason, d.restartBlocked = "", ""
+	}
+	d.endpoint, d.companion = ensured.Endpoint, ensured.Companion
+	d.started, d.verified = ensured.Started, ensured.VerifiedDefault
+	if err := d.dialLocked(ctx); err != nil {
+		return err
+	}
+	if d.managed && d.restartReason == "" {
+		d.restartReason, d.restartBlocked = d.buildMismatch(d.control.Handshake().ProductVersion)
+	}
+	return nil
 }
 
 // dialLocked authenticates with the kept client identity, registering one the first time (or when the
@@ -223,6 +276,10 @@ func (d *daemonConn) dialLocked(ctx context.Context) error {
 			}
 			return err
 		}
+		if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID {
+			t.Close()
+			return hostapi.NewError(hostapi.CodeUnavailable, "daemon instance changed during connection")
+		}
 		if missing := withheldGrants(c); len(missing) > 0 {
 			t.Close()
 			if envToken != "" || attempt > 0 || d.record.ClientID == "" {
@@ -252,9 +309,14 @@ func (d *daemonConn) dialExecution(ctx context.Context) (*hostclient.IPCTranspor
 	if err != nil {
 		return nil, err
 	}
-	if _, err := hostclient.Dial(ctx, t, hostClientName, HostClientVersion); err != nil {
+	c, err := hostclient.Dial(ctx, t, hostClientName, HostClientVersion)
+	if err != nil {
 		t.Close()
 		return nil, err
+	}
+	if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID {
+		t.Close()
+		return nil, hostapi.NewError(hostapi.CodeUnavailable, "daemon instance changed during execution handshake")
 	}
 	return t, nil
 }
@@ -475,6 +537,24 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 		return r.State(ctx)
 	}
 	opened, err := control.WorkspaceOpen(hostclient.WithCommand(ctx, newCommandMeta(control, "workspace-open")), hostapi.WorkspaceOpenRequest{Path: path})
+	// Only a definitive pre-attachment schema refusal can be retried. A lost workspace.open
+	// answer must be reconciled, never replayed as a new command. The fresh companion cannot
+	// trigger this recovery again, even when the database really is from a newer release.
+	if isHostCode(err, hostapi.CodeSchemaTooNew) {
+		replaced, recoverErr := r.daemon.recoverSchema(ctx, control, err)
+		if replaced {
+			if open {
+				if err := r.reattachDaemonWorkspace(ctx); err != nil {
+					return WorkspaceState{}, err
+				}
+			}
+			return r.openDaemonWorkspace(ctx, path)
+		}
+		if open && r.daemon.current() == nil {
+			r.detachRetiredWorkspace()
+		}
+		return WorkspaceState{}, recoverErr
+	}
 	if err != nil {
 		return WorkspaceState{}, err
 	}

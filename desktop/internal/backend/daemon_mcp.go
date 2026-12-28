@@ -40,9 +40,31 @@ func legacyMCPScope(scope string) string {
 	return scope
 }
 
+// A global config read or edit needs no project. The control client uses the
+// same daemon transport and command namespace as a workspace adapter, without
+// attaching a dummy project. Live operations still require daemonHost.
+func (r *Runtime) mcpConfigHost(ctx context.Context, scope string) (*hostAdapter, daemonAttachment, error) {
+	if scope != hostapi.ConfigScopeGlobal {
+		return r.daemonHost()
+	}
+	c, endpoint, err := r.daemon.client(ctx)
+	if err != nil {
+		return nil, daemonAttachment{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.host != nil && r.attachment.ServerInstanceID == endpoint.ServerInstanceID {
+		return r.host, r.attachment, nil
+	}
+	if r.welcomeMCP == nil || r.welcomeMCP.client != c {
+		r.welcomeMCP = &hostAdapter{client: c}
+	}
+	return r.welcomeMCP, daemonAttachment{}, nil
+}
+
 // MCPConfigScopeView reads one MCP configuration scope through the daemon.
 func (r *Runtime) MCPConfigScopeView(ctx context.Context, scope string) (*DaemonMCPScopeView, error) {
-	h, att, err := r.daemonHost()
+	h, att, err := r.mcpConfigHost(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +89,7 @@ func (r *Runtime) MCPConfigScopeView(ctx context.Context, scope string) (*Daemon
 }
 
 func (r *Runtime) ApplyMCPConfigChange(ctx context.Context, change DaemonMCPChange) (hostapi.MCPConfigRecordMutationResult, error) {
-	h, att, err := r.daemonHost()
+	h, att, err := r.mcpConfigHost(ctx, change.Scope)
 	if err != nil {
 		return hostapi.MCPConfigRecordMutationResult{}, err
 	}
@@ -116,7 +138,7 @@ func mcpPatchHasRedaction(p *hostapi.MCPConfigRecordPatch) bool {
 }
 
 func (r *Runtime) daemonMCPLegacyChange(ctx context.Context, scope, id string, cfg *MCPConfig) error {
-	h, att, err := r.daemonHost()
+	h, att, err := r.mcpConfigHost(ctx, scope)
 	if err != nil {
 		return err
 	}

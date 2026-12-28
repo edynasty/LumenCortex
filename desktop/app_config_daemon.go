@@ -41,5 +41,13 @@ func (a *App) GetDaemonStatus() (backend.DaemonStatus, error) {
 // DrainDaemon sends one explicit daemon.drain ("quiesce", "cancel_quiesce" or "stop") with the
 // caller's command identity. Closing a window or quitting never calls it (LIFE-01/02).
 func (a *App) DrainDaemon(action string, confirm bool, commandID string) (backend.DaemonDrainOutcome, error) {
+	if action == "restart" {
+		a.lifecycleMu.Lock()
+		defer a.lifecycleMu.Unlock()
+		if a.isClosed() {
+			return backend.DaemonDrainOutcome{}, errAppClosing
+		}
+		defer a.retirePreviousObservers(a.backend.Generation())
+	}
 	return a.backend.DrainDaemon(context.Background(), action, confirm, commandID)
 }

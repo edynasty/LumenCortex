@@ -22,6 +22,31 @@ func (r *Runtime) attachedScope() *hostapi.Scope {
 	return &hostapi.Scope{WorkspaceID: r.attachment.WorkspaceID}
 }
 
+// Scope an operation to the canonical project the editor actually read, never
+// to a different attachment installed while it was preparing the change.
+func (r *Runtime) configScope(workspace string) (*hostapi.Scope, error) {
+	if workspace == "" {
+		return nil, nil
+	}
+	pin, err := r.pinWorkspace()
+	if err != nil {
+		return nil, err
+	}
+	if pin.workspace != workspace {
+		return nil, ErrWorkspaceChanged
+	}
+	scope := pin.host.client.Workspace()
+	return &scope, nil
+}
+
+// A daemon can close a workspace while Desktop still has its old attachment.
+// Only this explicit pre-admission refusal means the optional scope is absent;
+// permission, parsing, validation and transport failures remain visible.
+func workspaceNotOpen(err error) bool {
+	he, ok := hostapi.AsError(err)
+	return ok && he.Code == hostapi.CodeNotFound && he.Message == "workspace is not open"
+}
+
 // daemonConfigRead is one config.get (global, plus the attached workspace when workspaceID is set)
 // with the merged view decoded. Core does the merge; no local file is read.
 func (r *Runtime) daemonConfigRead(ctx context.Context, workspaceID string) (hostapi.ConfigView, config.Effective, error) {
@@ -29,14 +54,17 @@ func (r *Runtime) daemonConfigRead(ctx context.Context, workspaceID string) (hos
 	if err != nil {
 		return hostapi.ConfigView{}, config.Effective{}, err
 	}
-	var scope *hostapi.Scope
-	if workspaceID != "" {
-		scope = r.attachedScope()
+	scope, err := r.configScope(workspaceID)
+	if err != nil {
+		return hostapi.ConfigView{}, config.Effective{}, err
 	}
 	if _, err := c.ConfigSchema(ctx); err != nil {
 		return hostapi.ConfigView{}, config.Effective{}, err
 	}
 	view, err := c.ConfigGet(ctx, hostapi.ConfigGetRequest{Scope: scope})
+	if scope != nil && workspaceNotOpen(err) {
+		view, err = c.ConfigGet(ctx, hostapi.ConfigGetRequest{})
+	}
 	if err != nil {
 		return hostapi.ConfigView{}, config.Effective{}, err
 	}
@@ -71,9 +99,10 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 	if err != nil {
 		return ConfigState{}, hostapi.ConfigView{}, err
 	}
-	state := ConfigState{Workspace: workspaceID, Trusted: view.Trusted, Model: string(eff.Model), Failover: []string{}, Models: eff.Catalog, Warnings: append([]ConfigWarning{}, eff.Warnings...), GlobalDigest: view.GlobalDigest,
+	state := ConfigState{Workspace: eff.Workspace, Trusted: view.Trusted, Model: string(eff.Model), Failover: []string{}, Models: eff.Catalog, Warnings: append([]ConfigWarning{}, eff.Warnings...), GlobalDigest: view.GlobalDigest,
 		Concurrency: Concurrency{Current: eff.Concurrency, Default: (*config.Concurrency)(nil).Limits(), Max: AgentConcurrency{MaxAgents: config.MaxMaxAgents, MaxChildrenPerParent: config.MaxMaxChildrenPerParent}}}
 	state.GlobalPath = daemonGlobalPath(eff)
+	state.WorkspaceDigest = view.WorkspaceDigest
 	state.WorkspacePath = eff.WorkspacePath
 	if state.WorkspacePath == "" && eff.Workspace != "" {
 		state.WorkspacePath = eff.Workspace + "/" + config.FileName
@@ -89,11 +118,14 @@ func (r *Runtime) daemonConfigView(ctx context.Context, workspaceID string) (Con
 // that marker. Core 1.7 (NEON-W3S1-02, CORE-V17-HF1) restores an unchanged marker from the stored
 // value of the same scope at digest and refuses one with no stored value (INVALID_ARGUMENT), so the
 // marker is passed through as read and never resolved or refused here.
-func (r *Runtime) daemonPatchDocument(ctx context.Context, kind, digest string, raw []byte) (hostapi.ConfigPatchResult, error) {
-	// Global edits can invalidate an inherited workspace protocol. Include
-	// the attachment so Core validates the merged candidate before writing.
-	scope := r.attachedScope()
-	if kind == "workspace" && scope == nil {
+func (r *Runtime) daemonPatchDocument(ctx context.Context, workspace, kind, digest string, raw []byte) (hostapi.ConfigPatchResult, error) {
+	// The read determines whether Core should validate an inherited workspace
+	// protocol. Never infer a new target at save time or retry a mutation.
+	scope, err := r.configScope(workspace)
+	if err != nil {
+		return hostapi.ConfigPatchResult{}, err
+	}
+	if kind == hostapi.ConfigScopeWorkspace && scope == nil {
 		return hostapi.ConfigPatchResult{}, ErrNoWorkspace
 	}
 	c, _, err := r.daemon.client(ctx)
@@ -104,42 +136,50 @@ func (r *Runtime) daemonPatchDocument(ctx context.Context, kind, digest string, 
 }
 
 func (r *Runtime) daemonPatchConfig(digest, kind string, mutate func(*config.File)) (ConfigState, error) {
-	_, view, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
-	if err != nil {
+	ctx := context.Background()
+	if err := r.daemonUpdateConfig(ctx, digest, kind, mutate); err != nil {
 		return ConfigState{}, err
 	}
+	state, _, err := r.daemonConfigView(ctx, r.currentWorkspace())
+	return state, err
+}
+
+func (r *Runtime) daemonUpdateConfig(ctx context.Context, digest, kind string, mutate func(*config.File)) error {
+	view, eff, err := r.daemonConfigRead(ctx, r.currentWorkspace())
+	if err != nil {
+		return err
+	}
 	raw, current := view.GlobalDocument, view.GlobalDigest
-	if kind == "workspace" {
+	if kind == hostapi.ConfigScopeWorkspace {
 		raw, current = view.WorkspaceDocument, view.WorkspaceDigest
 	}
 	if len(raw) == 0 {
-		return ConfigState{}, ErrNoWorkspace
+		return ErrNoWorkspace
 	}
-	if current != digest { // let Host's CAS refusal remain the authority
-		_, err := r.daemonPatchDocument(context.Background(), kind, digest, raw)
-		return ConfigState{}, err
+	if current != digest {
+		return hostapi.NewError(hostapi.CodePreconditionFailed, config.ErrConflict.Error())
 	}
 	var f config.File
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return ConfigState{}, err
+		return err
 	}
 	mutate(&f)
 	encoded, err := json.Marshal(f)
 	if err != nil {
-		return ConfigState{}, err
+		return err
 	}
-	if _, err = r.daemonPatchDocument(context.Background(), kind, digest, encoded); err != nil {
-		return ConfigState{}, err
-	}
-	state, _, err := r.daemonConfigView(context.Background(), r.currentWorkspace())
-	return state, err
+	_, err = r.daemonPatchDocument(ctx, eff.Workspace, kind, digest, encoded)
+	return err
 }
 
 // daemonScopeFile is one scope's file of a config.get view with its digest: ErrNoWorkspace for the
 // workspace scope without an attached workspace, and an error naming a provider the file lacks.
 func daemonScopeFile(view hostapi.ConfigView, scope, providerID string) (config.File, string, error) {
 	raw, digest := view.GlobalDocument, view.GlobalDigest
-	if normalizedScope(scope) == "workspace" {
+	switch normalizedScope(scope) {
+	case "":
+		return config.File{}, "", hostapi.NewError(hostapi.CodeInvalidArgument, "invalid provider scope")
+	case hostapi.ConfigScopeWorkspace:
 		raw, digest = view.WorkspaceDocument, view.WorkspaceDigest
 	}
 	if len(raw) == 0 {
@@ -223,7 +263,7 @@ func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, provi
 	if err != nil {
 		return CredentialStatus{}, fmt.Errorf("the API key of provider %s is not accepted: %w", providerID, err)
 	}
-	_, view, err := r.daemonConfigView(ctx, r.currentWorkspace())
+	state, view, err := r.daemonConfigView(ctx, r.currentWorkspace())
 	if err != nil {
 		return CredentialStatus{}, err
 	}
@@ -237,7 +277,7 @@ func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, provi
 		if err != nil {
 			return CredentialStatus{}, err
 		}
-		if _, err = r.daemonPatchDocument(ctx, kind, digest, encoded); err != nil {
+		if _, err = r.daemonPatchDocument(ctx, state.Workspace, kind, digest, encoded); err != nil {
 			return CredentialStatus{}, err
 		}
 		return r.daemonCredentialStatus(ctx, scope, providerID)
@@ -265,7 +305,7 @@ func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, provi
 	if _, err := c.CredentialsSet(ctx, hostapi.CredentialsSetRequest{Name: name, Value: value}); err != nil {
 		return CredentialStatus{}, err
 	}
-	if _, err := r.daemonPatchDocument(ctx, kind, digest, encoded); err != nil {
+	if _, err := r.daemonPatchDocument(ctx, state.Workspace, kind, digest, encoded); err != nil {
 		if !existed {
 			if _, cleanupErr := c.CredentialsDelete(ctx, hostapi.CredentialsDeleteRequest{Name: name}); cleanupErr != nil {
 				return CredentialStatus{}, errors.Join(err, fmt.Errorf("removing the key stored for provider %s failed: %w", providerID, cleanupErr))
@@ -280,7 +320,7 @@ func (r *Runtime) daemonSaveProviderCredential(ctx context.Context, scope, provi
 // stored item only once that config.patch succeeded: a refused patch leaves both as they were, and
 // the file never names a deleted item. An {env:NAME} reference is the user's own and stays.
 func (r *Runtime) daemonRemoveProviderCredential(ctx context.Context, scope, providerID string) (CredentialStatus, error) {
-	_, view, err := r.daemonConfigView(ctx, r.currentWorkspace())
+	state, view, err := r.daemonConfigView(ctx, r.currentWorkspace())
 	if err != nil {
 		return CredentialStatus{}, err
 	}
@@ -300,7 +340,7 @@ func (r *Runtime) daemonRemoveProviderCredential(ctx context.Context, scope, pro
 	if err != nil {
 		return CredentialStatus{}, err
 	}
-	if _, err := r.daemonPatchDocument(ctx, normalizedScope(scope), digest, encoded); err != nil {
+	if _, err := r.daemonPatchDocument(ctx, state.Workspace, normalizedScope(scope), digest, encoded); err != nil {
 		return CredentialStatus{}, err
 	}
 	c, _, err := r.daemon.client(ctx)

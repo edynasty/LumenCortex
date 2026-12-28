@@ -2,6 +2,13 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/hostclient"
@@ -22,6 +29,13 @@ type DaemonStatus struct {
 	// LastReleaseError is the refusal of the last workspace.release (a project switch, window close or
 	// quit), verbatim; a later successful release clears it. The switch itself never failed on it.
 	LastReleaseError string `json:"lastReleaseError,omitempty"`
+	// A pending upgrade is advisory: users can still inspect and finish work on the old host.
+	RestartRequired  bool   `json:"restartRequired,omitempty"`
+	RestartReason    string `json:"restartReason,omitempty"`
+	RestartBlocked   string `json:"restartBlocked,omitempty"`
+	CompanionVersion string `json:"companionVersion,omitempty"`
+	CompanionCommit  string `json:"companionCommit,omitempty"`
+	DaemonCommit     string `json:"daemonCommit,omitempty"`
 }
 
 // DaemonDrainOutcome is the answer of one explicit daemon.drain: the resulting state, whether the
@@ -44,7 +58,15 @@ func (r *Runtime) DaemonStatus(ctx context.Context) (DaemonStatus, error) {
 		out.Error = r.daemonInitErr.Error()
 		return out, nil
 	}
-	c := r.daemon.current()
+	d := r.daemon
+	d.mu.Lock()
+	c, instance := d.control, d.endpoint.ServerInstanceID
+	out.RestartRequired, out.RestartReason, out.RestartBlocked = d.restartReason != "", d.restartReason, d.restartBlocked
+	out.CompanionVersion, out.CompanionCommit, out.DaemonCommit = d.companion.Version, d.companion.Commit, d.endpoint.Commit
+	if d.connectErr != nil {
+		out.Error = d.connectErr.Error()
+	}
+	d.mu.Unlock()
 	if c == nil {
 		return out, nil
 	}
@@ -54,6 +76,11 @@ func (r *Runtime) DaemonStatus(ctx context.Context) (DaemonStatus, error) {
 	}
 	if err != nil {
 		out.Error = err.Error()
+		return out, nil
+	}
+	if health.ServerInstanceID != instance {
+		out.Error = "daemon instance changed; reconnect to refresh its status"
+		out.RestartBlocked = "unverified"
 		return out, nil
 	}
 	out.Connected, out.Health = true, &health
@@ -68,18 +95,25 @@ func (r *Runtime) DaemonStatus(ctx context.Context) (DaemonStatus, error) {
 	return out, nil
 }
 
-// DrainDaemon sends one daemon.drain the user asked for: "quiesce", "cancel_quiesce" or "stop".
+// DrainDaemon sends one explicit drain or retries a pending Desktop upgrade. Restart is a local
+// orchestration of an idle-only stop and ensure; it is never a new Host action or a forced stop.
 // commandID is the caller's identity of that one intent (one per click); it is never re-sent here.
 // A stop without confirm stops only an idle daemon; with active runs, terminals, servers or debug
 // sessions it answers Unconfirmed with their inventory and the user decides whether to confirm.
 func (r *Runtime) DrainDaemon(ctx context.Context, action string, confirm bool, commandID string) (DaemonDrainOutcome, error) {
 	switch action {
-	case hostapi.DrainActionQuiesce, hostapi.DrainActionCancelQuiesce, hostapi.DrainActionStop:
+	case hostapi.DrainActionQuiesce, hostapi.DrainActionCancelQuiesce, hostapi.DrainActionStop, "restart":
 	default:
-		return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "action must be quiesce, cancel_quiesce, or stop")
+		return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "action must be quiesce, cancel_quiesce, stop, or restart")
 	}
 	if !hostapi.ValidP4ID(commandID) {
 		return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "an explicit commandId is required")
+	}
+	if action == "restart" {
+		if confirm {
+			return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "restart cannot force a stop")
+		}
+		return r.restartDaemon(ctx, commandID)
 	}
 	// A drain goes to the daemon this window is connected to; it never starts one to stop it.
 	c := r.daemon.current()
@@ -96,4 +130,227 @@ func (r *Runtime) DrainDaemon(ctx context.Context, action string, confirm bool, 
 		out.Workspaces = []hostapi.ManagedWorkspaceView{}
 	}
 	return out, nil
+}
+
+// Only stable and preview product versions are ordered. A different, unknown version is not
+// evidence of an upgrade, and a newer resident must not be silently downgraded.
+func daemonVersion(s string) (v [4]int, valid bool) {
+	s = strings.TrimPrefix(s, "v")
+	base, suffix, preview := strings.Cut(s, "-")
+	if preview && suffix != "preview" {
+		return v, false
+	}
+	if !preview {
+		v[3] = 1
+	}
+	_, err := fmt.Sscanf(base, "%d.%d.%d", &v[0], &v[1], &v[2])
+	return v, err == nil && base == fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) && v[0] >= 0 && v[1] >= 0 && v[2] >= 0
+}
+
+func (d *daemonConn) buildMismatch(version string) (reason, blocked string) {
+	a, aOK := daemonVersion(version)
+	b, bOK := daemonVersion(d.companion.Version)
+	if !aOK || !bOK {
+		return "stale", "unverified"
+	}
+	cmp := slices.Compare(a[:], b[:])
+	if cmp == 0 && d.endpoint.Commit == d.companion.Commit && d.endpoint.Modified == d.companion.Modified {
+		return "", ""
+	}
+	resident, _ := time.Parse(time.RFC3339, d.endpoint.CommitTime)
+	bundled, _ := time.Parse(time.RFC3339, d.companion.CommitTime)
+	if cmp > 0 || (cmp == 0 && !bundled.IsZero() && resident.After(bundled)) {
+		return "stale", "newer"
+	}
+	// A legacy resident lacks revision metadata. A stamped companion can replace it, but not
+	// vice versa: never replace a known revision with an unidentified build at the same version.
+	if !d.verified || d.started || (cmp == 0 && d.companion.Commit == "") {
+		return "stale", "unverified"
+	}
+	return "stale", ""
+}
+
+func (d *daemonConn) recoverSchema(ctx context.Context, c *hostclient.Client, refusal error) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// A freshly ensured companion already failed to open the store. Preserve the actual schema
+	// error instead of looping or trying to change the database.
+	if !d.managed || d.control != c || d.started || d.restartReason != "" {
+		return false, refusal
+	}
+	d.restartReason = "schema_too_new"
+	if !d.verified {
+		d.restartBlocked = "unverified"
+		return false, refusal
+	}
+	result, err := d.restartLocked(ctx, newCommandMeta(c, "schema").CommandID)
+	if err != nil {
+		d.connectErr = err
+		return false, err
+	}
+	if result.Unconfirmed {
+		return false, refusal
+	}
+	return true, nil
+}
+
+func (r *Runtime) restartDaemon(ctx context.Context, commandID string) (DaemonDrainOutcome, error) {
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	d := r.daemon
+	d.mu.Lock()
+	if d.control == nil || !d.managed || d.restartBlocked != "busy" {
+		d.mu.Unlock()
+		return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "no pending idle restart")
+	}
+	out, err := d.restartLocked(ctx, commandID)
+	d.connectErr = err
+	retired := d.control == nil
+	d.mu.Unlock()
+	if retired {
+		// Stop was confirmed but replacement failed; the old workspace no longer exists.
+		r.detachRetiredWorkspace()
+	}
+	if err != nil || out.Unconfirmed {
+		return out, err
+	}
+	return out, r.reattachDaemonWorkspace(ctx)
+}
+
+// A replacement has no attachments. Never leave an adapter targeting the old generation.
+// The caller holds r.lifecycle, including across a switch to a schema-blocked project.
+func (r *Runtime) detachRetiredWorkspace() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	path := r.workspace
+	if r.host != nil {
+		// Even a failed reattach invalidates every observer of the old instance.
+		r.generation++
+	}
+	r.host, r.attachment, r.workspace = nil, daemonAttachment{}, ""
+	r.clearWorktreeInspections()
+	return path
+}
+
+func (r *Runtime) reattachDaemonWorkspace(ctx context.Context) error {
+	path := r.detachRetiredWorkspace()
+	if path == "" {
+		return nil
+	}
+	_, err := r.openDaemonWorkspace(ctx, path)
+	return err
+}
+
+// Observers can remain attached after a run ends, and every workspace starts an idle built-in
+// plugin. Only Core can distinguish idle built-ins from plugins with active workers or leases.
+func daemonBusy(health hostapi.DaemonHealthView, workspaces []hostapi.ManagedWorkspaceView) bool {
+	if health.State != hostapi.DaemonStateReady && health.State != hostapi.DaemonStateDegraded ||
+		health.WorkspaceCount != len(workspaces) {
+		return true
+	}
+	for _, w := range workspaces {
+		i := w.Inventory
+		if w.State == hostapi.WorkspaceStateOpening || w.State == hostapi.WorkspaceStateStopping ||
+			len(i.ActiveRunSessions) != 0 || i.ActiveJobs != 0 || i.AdmittingJobs != 0 || i.LSPServers != 0 ||
+			i.MCPServers != 0 || i.ActiveDebugSessions != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// restartLocked is serialized with ensure and authentication. Only a clean receipt authorizes
+// replacement: neither a timeout nor a disconnected socket proves that teardown completed.
+func (d *daemonConn) restartLocked(ctx context.Context, commandID string) (DaemonDrainOutcome, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var out DaemonDrainOutcome
+	retry := d.restartBlocked == "busy"
+	d.restartBlocked = "unverified"
+	raw, err := d.cli(ctx, []string{"daemon", "status"})
+	if err != nil {
+		return out, err
+	}
+	var live daemonDiscovery
+	if !d.managed || !d.verified || json.Unmarshal(raw, &live) != nil || !live.VerifiedDefault || live.Endpoint != d.endpoint {
+		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "cannot verify the original default daemon")
+	}
+	// The user may have replaced the .app while waiting for work to finish. Never retire
+	// a verified daemon on behalf of a different (potentially older) executable.
+	if live.Companion != d.companion {
+		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "the bundled companion changed; reopen Desktop before restarting")
+	}
+	// HTTP transports can transparently redial the socket path after another daemon takes over.
+	// Pin handshake, inventory and stop to one connection; never send a drain to a successor.
+	var used atomic.Bool
+	tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{Token: d.record.Token, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if used.Swap(true) {
+			return nil, net.ErrClosed
+		}
+		var dial net.Dialer
+		return dial.DialContext(ctx, "unix", live.Endpoint.SocketPath)
+	}})
+	if err != nil {
+		return out, err
+	}
+	defer tr.Close()
+	c, err := hostclient.Dial(ctx, tr, hostClientName, HostClientVersion, hostapi.CapDaemonAdmin, hostapi.CapDaemonDetach)
+	if err != nil {
+		return out, err
+	}
+	health, err := c.DaemonHealth(ctx)
+	if err != nil {
+		return out, err
+	}
+	if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID || health.ServerInstanceID != d.endpoint.ServerInstanceID ||
+		!health.StartedAt.Equal(d.endpoint.StartedAt) || health.ProductVersion != d.control.Handshake().ProductVersion {
+		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "daemon changed before restart")
+	}
+	list, err := c.WorkspaceList(ctx)
+	if err != nil {
+		return out, err
+	}
+	if (!retry && health.ActiveStreams != 0) || daemonBusy(health, list.Workspaces) {
+		d.restartBlocked = "busy"
+		return DaemonDrainOutcome{State: health.State, Unconfirmed: true, Workspaces: list.Workspaces}, nil
+	}
+	// Inventory is advisory. Only Core can atomically fence admissions, terminals, kernels and
+	// other resources not represented in the wire inventory. Never pass confirm, even on retry.
+	d.restartBlocked = "unconfirmed"
+	meta := hostapi.IPCCommandMeta{CommandNamespace: c.Handshake().CommandNamespace, CommandID: commandID}
+	result, err := c.DaemonDrain(hostclient.WithCommand(ctx, meta), hostapi.DaemonDrainRequest{Action: hostapi.DrainActionStop})
+	if err != nil {
+		return out, err
+	}
+	if result.Unconfirmed || result.State != hostapi.DaemonStateStopping {
+		if result.State != hostapi.DaemonStateQuiescing {
+			return out, hostapi.NewError(hostapi.CodeOutcomeUnknown, "daemon did not confirm a clean stop; check its status before restarting")
+		}
+		// An admission raced the probe. Undo only a reversible refusal on our pinned socket.
+		resumed, err := c.DaemonDrain(hostclient.WithCommand(ctx, newCommandMeta(c, "resume")), hostapi.DaemonDrainRequest{Action: hostapi.DrainActionCancelQuiesce})
+		if err != nil {
+			return out, err
+		}
+		d.restartBlocked = "busy"
+		return DaemonDrainOutcome{State: resumed.State, Unconfirmed: true, Workspaces: result.Workspaces}, nil
+	}
+	previous, expected, reason := d.endpoint.ServerInstanceID, d.companion, d.restartReason
+	d.closeTransportsLocked()
+	if err := d.ensureLocked(ctx); err != nil {
+		return out, err
+	}
+	if !d.started || !d.verified || d.endpoint.ServerInstanceID == previous || d.companion != expected || d.restartReason != "" {
+		d.restartReason, d.restartBlocked = reason, "unverified"
+		d.closeTransportsLocked()
+		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "could not verify replacement daemon identity")
+	}
+	health, err = d.control.DaemonHealth(ctx)
+	if err != nil || health.ServerInstanceID != d.endpoint.ServerInstanceID {
+		d.closeTransportsLocked()
+		if err != nil {
+			return out, err
+		}
+		return out, hostapi.NewError(hostapi.CodeUnavailable, "replacement daemon changed after authentication")
+	}
+	return DaemonDrainOutcome{State: health.State, Workspaces: []hostapi.ManagedWorkspaceView{}}, nil
 }

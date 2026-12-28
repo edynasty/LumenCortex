@@ -2,6 +2,9 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,6 +33,100 @@ func TestDaemonConfigCredentialsWithoutWorkspaceAndTrust(t *testing.T) {
 	state, err := f.r.ConfigState()
 	if err != nil || !state.Trusted {
 		t.Fatalf("trusted config state: trusted=%v err=%v", state.Trusted, err)
+	}
+}
+
+func TestDaemonConfigYAMLTrustAndClosedWorkspace(t *testing.T) {
+	f := newDaemonFixture(t)
+	path := filepath.Join(f.root, "config", "lumencortex", "lumencortex.yml")
+	writeFile(t, path, `# user catalog
+providers:
+  p:
+    settings: {baseURL: 'http://127.0.0.1:1/v1'}
+    models: {a: {}}
+roles: {default: p/a}
+`)
+	f.open(t)
+	state, err := f.r.ConfigState()
+	if err != nil || state.GlobalPath != path || state.Model != "p/a" {
+		t.Fatalf("selected settings: path=%q, model=%q, error=%v", state.GlobalPath, state.Model, err)
+	}
+	trusted, err := f.r.TrustWorkspace(state.GlobalDigest)
+	if err != nil || !trusted.Trusted || trusted.GlobalPath != path || trusted.GlobalDigest == state.GlobalDigest {
+		t.Fatalf("trust did not update the selected file: %v", err)
+	}
+	// Close at Core without clearing Desktop's attachment. The optional
+	// workspace is now absent; only global editing remains valid.
+	closed, err := f.control(t).WorkspaceClose(t.Context(), hostapi.WorkspaceCloseRequest{Scope: *f.r.attachedScope(), Confirm: true})
+	if err != nil || !closed.Closed {
+		t.Fatalf("close fixture workspace: %+v, %v", closed, err)
+	}
+	state, err = f.r.SaveConcurrency(trusted.GlobalDigest, AgentConcurrency{MaxAgents: 5, MaxChildrenPerParent: 2})
+	if err != nil || state.Workspace != "" || state.WorkspacePath != "" || state.Trusted || state.Concurrency.Current.MaxAgents != 5 {
+		t.Fatalf("global settings after close: workspace=%q, limits=%+v, error=%v", state.Workspace, state.Concurrency, err)
+	}
+	doc, err := f.r.ProviderCatalogScope("global")
+	if err != nil || doc.Path != path {
+		t.Fatalf("global catalog after close: %v", err)
+	}
+	provider := doc.Catalog.Providers["p"]
+	provider.Name = "Updated"
+	doc.Catalog.Providers["p"] = provider
+	if saved, err := f.r.SaveProviderCatalogScope("global", doc); err != nil || saved.Catalog.Providers["p"].Name != "Updated" {
+		t.Fatalf("save global catalog after close: %v", err)
+	}
+	catalog, err := f.r.Agents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := findAgent(t, catalog, "ask")
+	ask.Effort = "medium"
+	if catalog, err = f.r.SaveAgent(catalog.GlobalDigest, ask); err != nil || findAgent(t, catalog, "ask").Effort != "medium" {
+		t.Fatalf("save global agent after close: %v", err)
+	}
+	policy, err := f.r.ToolPermissions()
+	if err != nil || policy.Scope != "global" {
+		t.Fatalf("read policy after close: %+v, %v", policy, err)
+	}
+	policy.Disabled = []string{"bash"}
+	if saved, err := f.r.SaveToolPermissions(policy); err != nil || len(saved.Disabled) != 1 || saved.Disabled[0] != "bash" {
+		t.Fatalf("save global policy after close: %+v, %v", saved, err)
+	}
+	before := readFile(t, path)
+	if _, err := f.r.SaveProviderCatalogScope("workspace", ProviderCatalogDocument{}); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("saved a workspace catalog without a workspace: %v", err)
+	}
+	if _, err := f.r.SaveToolPermissions(ToolPermissions{Scope: "workspace"}); err == nil {
+		t.Fatal("saved a policy for a closed workspace")
+	}
+	if _, err := f.r.TrustWorkspace(policy.GlobalDigest); err == nil {
+		t.Fatal("trusted a closed workspace")
+	}
+	if !strings.Contains(before, "# user catalog") || readFile(t, path) != before {
+		t.Fatal("global comment lost or workspace write redirected to global")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), config.FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected JSON sibling: %v", err)
+	}
+}
+
+func TestDaemonConfigDiagnosticsKeepPathsNotValues(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.control(t)
+	dir := filepath.Join(f.root, "config", "lumencortex")
+	yaml := filepath.Join(dir, "lumencortex.yaml")
+	jsonPath := filepath.Join(dir, config.FileName)
+	for _, contents := range []string{"providers: [PRIVATE", "providers: {p: {settings: {apiKey: PRIVATE}}}"} {
+		writeFile(t, yaml, contents)
+		_, err := f.r.ConfigState()
+		if hostapi.CodeOf(err) != hostapi.CodeInvalidArgument || !strings.Contains(err.Error(), yaml) || strings.Contains(err.Error(), "PRIVATE") {
+			t.Fatal("missing path or unsafe diagnostic for invalid YAML")
+		}
+	}
+	writeFile(t, jsonPath, `{}`)
+	_, err := f.r.ConfigState()
+	if hostapi.CodeOf(err) != hostapi.CodeInvalidArgument || !strings.Contains(err.Error(), "ambiguous configuration") || !strings.Contains(err.Error(), yaml) || !strings.Contains(err.Error(), jsonPath) || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatal("config.get did not return both conflicting paths safely")
 	}
 }
 

@@ -602,7 +602,7 @@
       "method": "GetProviderCatalogScope",
       "domain": "configuration",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 1,
       "callers": [
         "components/provider/useProviderSettingsController.ts"
       ]
@@ -1415,7 +1415,7 @@
       "method": "SaveProviderCatalogScope",
       "domain": "configuration",
       "target": "host",
-      "coreTypes": 0,
+      "coreTypes": 1,
       "callers": [
         "components/provider/useProviderSettingsController.ts"
       ]

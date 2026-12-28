@@ -35,12 +35,17 @@ The Desktop follows the same bounded-memory contract as Core:
 
 DT-08 requires an external managed `lcx` daemon. Wails bindings make no direct Core runtime calls. The daemon owns sessions, provider requests and SQLite state. Desktop's settings editor uses the canonical configuration schema and the allowlisted stateless catalog rules.
 
+When a verified bundled companion supersedes the default resident daemon, Desktop requests a non-forcing stop only after checking identity, health and workspace activity. A busy daemon stays available; the restart action checks again and cannot force a stop. A schema refusal from the replacement is surfaced, not retried or migrated by Desktop. Custom daemon endpoints and newer builds are not automatically replaced.
+
+General, model, agent, global tool and global MCP settings work before a project opens. Global tool denials apply in every project; project restrictions can only add to them. The MCP editor starts on Global unless a project layer has entries or an unsaved edit is restored. Keep one `lumencortex.yaml`, `.yml` or `.json` per directory: conflicting paths are reported rather than silently selecting a winner.
+
 ## Provider protocols and credentials
 
 Providers speak the wire protocol their catalog `package` selects — `openai-compatible` (chat
 completions), `openai-responses` (native Responses) or `anthropic-messages` — dispatched by
 Core's `provider.FromModel` inside the daemon. The editor preserves implicit workspace
 inheritance and cache overrides. See [provider policies](../../docs/go-provider.md#prompt-caching-and-session-affinity).
+The Fast control in General and the model list edits the identified model, not the entire agent route or a single message. Turning it off writes `none` so a provider's `priority` is not inherited. The provider and model forms only offer cache durations the chosen protocol accepts; inherit and off are distinct.
 
 Provider keys are never stored in `lumencortex.json`, the database, logs or frontend state. The
 file holds only a reference — `{env:NAME}` reads the process environment, `{secret:NAME}` reads
