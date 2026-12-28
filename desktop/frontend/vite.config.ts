@@ -52,7 +52,14 @@ const textmateImportShape = (): Plugin => ({
 });
 
 export default defineConfig({
-  plugins: [react(), textmateImportShape()],
+  plugins: [react(), textmateImportShape(), {
+    name: "lc-embed-placeholder",
+    apply: "build",
+    // Vite still clears stale assets. Restore the tracked Go embed input with the build output.
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: ".keep", source: "" });
+    },
+  }],
   clearScreen: false,
   optimizeDeps: {
     esbuildOptions: { plugins: [vscodeAssetUrls] },
