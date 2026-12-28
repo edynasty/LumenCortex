@@ -1,5 +1,5 @@
 // Package daemontest is test support for Desktop's daemon-only backend (DT-08): it provides the
-// pinned lcx-go executable to a test binary and gives each test a private daemon instance. It is
+// pinned lcx executable to a test binary and gives each test a private daemon instance. It is
 // imported only by _test.go files and is never part of the application binary.
 package daemontest
 
@@ -21,22 +21,22 @@ const (
 	stateDirEnv   = "LCX_DESKTOP_DAEMON_STATE_DIR"
 	clientFileEnv = "LCX_DESKTOP_DAEMON_CLIENT_FILE"
 	tokenEnv      = "LCX_DAEMON_TOKEN"
-	corePackage   = "github.com/edynasty/LumenCortex/cmd/lcx-go"
+	corePackage   = "github.com/edynasty/LumenCortex/cmd/lcx"
 )
 
-// EnsureBinary makes LCX_WAVE0_DAEMON name an lcx-go executable. When it is unset, the pinned Core
-// module's cmd/lcx-go is built (go build, the module graph of the calling test, -mod=readonly) into a
+// EnsureBinary makes LCX_WAVE0_DAEMON name an lcx executable. When it is unset, the pinned Core
+// module's cmd/lcx is built (go build, the module graph of the calling test, -mod=readonly) into a
 // temporary directory, so `go test ./...` exercises the daemon instead of skipping. The returned
 // function removes what was built.
 func EnsureBinary() (func(), error) {
 	if os.Getenv(BinaryEnv) != "" {
 		return func() {}, nil
 	}
-	dir, err := os.MkdirTemp("", "lcx-go-bin-")
+	dir, err := os.MkdirTemp("", "lcx-bin-")
 	if err != nil {
 		return func() {}, err
 	}
-	bin := filepath.Join(dir, "lcx-go")
+	bin := filepath.Join(dir, "lcx")
 	cmd := exec.Command("go", "build", "-mod=readonly", "-o", bin, corePackage)
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {

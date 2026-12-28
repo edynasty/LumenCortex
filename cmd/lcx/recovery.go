@@ -19,7 +19,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/daemon"
 )
 
-const recoveryUsage = "usage: lcx-go recovery <plan|verification|effects|inspections|inspection|read-observation|decision|inspect|review|reconcile|authorize|recover> --workspace ID [options]"
+const recoveryUsage = "usage: lcx recovery <plan|verification|effects|inspections|inspection|read-observation|decision|inspect|review|reconcile|authorize|recover> --workspace ID [options]"
 
 var (
 	recoveryIDPattern     = regexp.MustCompile("^[A-Za-z0-9._:-]{1,128}$")
@@ -279,7 +279,7 @@ func dialRecovery(ctx context.Context, pf daemonPathFlags) (*hostclient.Client, 
 	if err != nil {
 		return nil, nil, hostapi.NewError(hostapi.CodeUnavailable, "cannot connect to the existing daemon")
 	}
-	cli, err := hostclient.Dial(ctx, tr, "lcx-go recovery", "0.1.0")
+	cli, err := hostclient.Dial(ctx, tr, "lcx recovery", currentBuild().Version)
 	if err != nil {
 		tr.Close()
 		return nil, nil, err

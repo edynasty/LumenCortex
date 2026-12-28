@@ -76,7 +76,7 @@ func clientServers(cwd string, servers []json.RawMessage, diagnostics io.Writer)
 				cfg.Headers[key] = header.Value
 			}
 		default:
-			fmt.Fprintf(diagnostics, "lcx-go: skipping unknown MCP server name=%.64q type=%.64q\n", diag.MaskSecrets(server.Name), diag.MaskSecrets(server.Type))
+			fmt.Fprintf(diagnostics, "lcx: skipping unknown MCP server name=%.64q type=%.64q\n", diag.MaskSecrets(server.Name), diag.MaskSecrets(server.Type))
 			continue
 		}
 		configs = append(configs, cfg)
@@ -127,7 +127,7 @@ func (c *server) approvedServers(ctx context.Context, b *binding, e *lcx.Engine)
 			break
 		}
 		if configured[cfg.ID] {
-			fmt.Fprintln(c.diagnostics, "lcx-go: skipping client MCP server: ID reserved by engine configuration")
+			fmt.Fprintln(c.diagnostics, "lcx: skipping client MCP server: ID reserved by engine configuration")
 			continue
 		}
 		if !b.approved[cfg.ID] {

@@ -9,9 +9,9 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const dbUsage = "usage: lcx-go db downgrade --to <N>"
+const dbUsage = "usage: lcx db downgrade --to <N>"
 
-// runDBCommand runs `lcx-go db <subcommand>`. It never opens an Engine: an Engine would hold the
+// runDBCommand runs `lcx db <subcommand>`. It never opens an Engine: an Engine would hold the
 // shared schema lock the downgrade needs exclusively, and would upgrade the schema first.
 func runDBCommand(ctx context.Context, opts lcx.Options, args []string) error {
 	if len(args) == 0 || args[0] != "downgrade" {

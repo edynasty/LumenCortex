@@ -63,7 +63,7 @@ func failing(verdicts []evaluator.Verdict) []evaluator.Verdict {
 
 // ErrChecksUnapproved ends a non-interactive run whose completion gate needs a check the host has not
 // approved (KindSpecUnapproved).
-var ErrChecksUnapproved = errors.New("required checks are not approved by the host; approve the current check set (lcx-go checks status, lcx-go checks approve)")
+var ErrChecksUnapproved = errors.New("required checks are not approved by the host; approve the current check set (lcx checks status, lcx checks approve)")
 
 // unapprovedChecks returns the ids of failed verdicts that only the user can clear: a definition the
 // host has not approved, or one whose definition or approval changed while its episode ran.

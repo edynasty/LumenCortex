@@ -12,7 +12,7 @@ import (
 
 // TestMain points the package at a private HOME and configuration directory, so no test reads or
 // writes the developer's lumencortex.json, mcp.json or skills, and clears the variables the earlier
-// provider path read. The backend is daemon-only (DT-08): the pinned lcx-go is built when
+// provider path read. The backend is daemon-only (DT-08): the pinned lcx is built when
 // LCX_WAVE0_DAEMON is unset, and each test's Runtime gets its own daemon instance (newTestRuntime).
 func TestMain(m *testing.M) {
 	home, err := os.MkdirTemp("", "lcx-desktop-test-")

@@ -219,7 +219,7 @@ func TestDaemonGrantWideningOnACustomInstance(t *testing.T) {
 			if ee, ok := err.(*exec.ExitError); ok {
 				stderr = string(ee.Stderr)
 			}
-			t.Fatalf("lcx-go %s: %v: %s", strings.Join(args[:3], " "), err, stderr)
+			t.Fatalf("lcx %s: %v: %s", strings.Join(args[:3], " "), err, stderr)
 		}
 		return out
 	}

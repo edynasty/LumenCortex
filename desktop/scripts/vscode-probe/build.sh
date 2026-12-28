@@ -7,6 +7,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+# shellcheck source=scripts/release-lib.sh
+source scripts/release-lib.sh
+export GOWORK=off
 
 probe_dir="frontend/vscode-probe"
 staging="build/vscode-probe"
@@ -60,7 +63,7 @@ fi
 built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 started="$(date +%s)"
 
-"$wails" build -s -platform "darwin/$arch" -tags uiprobe \
+"$wails" build -clean -s -platform "darwin/$arch" -tags uiprobe \
   -ldflags "-X main.appVersion=$version -X main.appCommit=$commit -X main.appBuiltAt=$built_at" 2>&1 | tee /tmp/lcx-vscode-probe-build.log
 [[ -x "$binary" && "$(stat -f '%m' "$binary")" -ge "$started" ]] || { echo "no fresh probe binary at $binary" >&2; exit 1; }
 
@@ -70,7 +73,8 @@ plist="$bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $probe_name" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleName string $probe_name" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $probe_name" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $probe_name" "$plist"
 cp build/darwin/iconfile.icns "$bundle/Contents/Resources/iconfile.icns"
-codesign --force --deep -s - "$bundle" >/dev/null
+lcx_build_companion "$bundle" "$arch" || lcx_die "could not build the bundled lcx daemon"
+codesign --force -s - "$bundle" >/dev/null
 
 LCX_ALLOW_PROBE_BUNDLE=1 LCX_EXPECT_BUNDLE_ID="$probe_id" scripts/verify-macos-bundle.sh "$bundle" "$arch" "$version"
 

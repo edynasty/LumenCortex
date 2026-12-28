@@ -41,7 +41,7 @@ var ErrUnknownCheck = errors.New("check is not configured")
 // ErrSpecUnapproved reports a check whose definition the host has not approved in its current form
 // (ADR-0017): it is not run by the completion gate or a work unit, cannot be accepted, and satisfies
 // nothing until the user approves the current check set.
-var ErrSpecUnapproved = errors.New("check definition is not approved; approve the current check set (lcx-go checks status)")
+var ErrSpecUnapproved = errors.New("check definition is not approved; approve the current check set (lcx checks status)")
 
 // ErrStore wraps a failure to read or write results and artifacts.
 var ErrStore = errors.New("evaluator store")

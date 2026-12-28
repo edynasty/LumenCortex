@@ -188,19 +188,19 @@ lcx_require_image_detached() {
 
 # lcx_build_companion <app-bundle> <arm64|x86_64|universal>
 # Build in the resolved Core checkout for local replacements, or use Desktop's published pin.
-# Install the daemon as
-# <app-bundle>/Contents/MacOS/lcx-go and signs it ad hoc on its own. universal compiles arm64 and amd64
+# Install the daemon as <app-bundle>/Contents/MacOS/lcx and sign it ad hoc before the outer bundle.
+# universal compiles arm64 and amd64
 # separately (cgo on) and joins them with lipo. The minimum macOS is MACOSX_DEPLOYMENT_TARGET (default
 # 11.0, Go's own floor). The caller re-signs the outer bundle afterwards.
 lcx_build_companion() {
   local bundle="$1" arch="$2" dir goarch
-  local pkg="github.com/edynasty/LumenCortex/cmd/lcx-go" out="$1/Contents/MacOS/lcx-go"
+  local pkg="github.com/edynasty/LumenCortex/cmd/lcx" out="$1/Contents/MacOS/lcx"
   local goarchs slices="" min="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
   local core_dir build_dir=.
   core_dir="$(go list -m -f '{{with .Replace}}{{if not .Version}}{{.Dir}}{{end}}{{end}}' github.com/edynasty/LumenCortex)" || return 1
   if [[ -n "$core_dir" ]]; then
     build_dir="$core_dir"
-    pkg=./cmd/lcx-go
+    pkg=./cmd/lcx
   fi
   case "$arch" in
     arm64) goarchs="arm64" ;;
@@ -216,27 +216,27 @@ lcx_build_companion() {
     if ! CGO_ENABLED=1 GOOS=darwin GOARCH="$goarch" MACOSX_DEPLOYMENT_TARGET="$min" \
         CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$min" \
         CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$min" \
-        go -C "$build_dir" build -mod=readonly -trimpath -o "$dir/lcx-go-$goarch" "$pkg"; then
+        go -C "$build_dir" build -mod=readonly -trimpath -o "$dir/lcx-$goarch" "$pkg"; then
       printf 'companion: go build %s (GOARCH=%s) failed\n' "$pkg" "$goarch" >&2
       rm -rf "$dir"
       return 1
     fi
-    slices="$slices $dir/lcx-go-$goarch"
+    slices="$slices $dir/lcx-$goarch"
   done
   # shellcheck disable=SC2086 # the slice paths come from mktemp and contain no spaces
-  if ! /usr/bin/lipo -create -output "$dir/lcx-go" $slices; then
+  if ! /usr/bin/lipo -create -output "$dir/lcx" $slices; then
     printf 'companion: lipo -create failed\n' >&2
     rm -rf "$dir"
     return 1
   fi
   rm -f "$out"
-  /usr/bin/install -m 0755 "$dir/lcx-go" "$out" || { rm -rf "$dir"; return 1; }
+  /usr/bin/install -m 0755 "$dir/lcx" "$out" || { rm -rf "$dir"; return 1; }
   rm -rf "$dir"
-  /usr/bin/codesign --force --sign - --identifier com.wails.lumencortex-desktop.lcx-go "$out" >/dev/null || { printf 'companion: codesign %s failed\n' "$out" >&2; return 1; }
+  /usr/bin/codesign --force --sign - --identifier com.wails.lumencortex-desktop.lcx "$out" >/dev/null || { printf 'companion: codesign %s failed\n' "$out" >&2; return 1; }
   /usr/bin/codesign --verify --strict "$out" >/dev/null 2>&1 || { printf 'companion: signature of %s does not verify\n' "$out" >&2; return 1; }
 }
 
-# lcx_stop_companion_daemon <lcx-go> <runtime-dir> <state-dir> <home>
+# lcx_stop_companion_daemon <lcx> <runtime-dir> <state-dir> <home>
 # Stops the private daemon instance of <runtime-dir>/<state-dir>, if one was started, and waits up to
 # 10 s for its process to exit. It never touches another instance.
 lcx_stop_companion_daemon() {
@@ -257,15 +257,15 @@ lcx_stop_companion_daemon() {
 # lcx_launch_check <app-bundle> <seconds> <log-path>
 # Launches the packaged app with an isolated HOME, confirms it stays alive, then stops it. It never
 # installs anything and never touches the user's data directories. The app reaches Core through its
-# bundled lcx-go daemon (DT-08): the launch uses a private daemon instance in a short /tmp root and
-# stops it afterwards, so no lcx-go process outlives the check.
+# bundled lcx daemon (DT-08): the launch uses a private daemon instance in a short /tmp root and
+# stops it afterwards, so no lcx process outlives the check.
 lcx_launch_check() {
   local app="$1" seconds="$2" log="$3"
   local exe home pid i droot companion status=0 message
   exe="$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
   [[ -n "$exe" ]] || { printf 'launch check: no CFBundleExecutable in %s\n' "$app" >&2; return 1; }
   [[ -x "$app/Contents/MacOS/$exe" ]] || { printf 'launch check: not executable: %s\n' "$app/Contents/MacOS/$exe" >&2; return 1; }
-  companion="$app/Contents/MacOS/lcx-go"
+  companion="$app/Contents/MacOS/lcx"
   home="$(mktemp -d "${TMPDIR:-/tmp}/lcx-launch-home.XXXXXX")"
   droot="$(mktemp -d /tmp/lcxl-XXXXXX)"
   mkdir -p "$home/.config"
@@ -297,7 +297,7 @@ lcx_launch_check() {
     wait "$pid" 2>/dev/null || true
   fi
   if ! lcx_stop_companion_daemon "$companion" "$droot/r" "$droot/s" "$home" && [[ "$status" -eq 0 ]]; then
-    message="launch check: the app's lcx-go daemon did not stop"
+    message="launch check: the app's lcx daemon did not stop"
     status=1
   fi
 

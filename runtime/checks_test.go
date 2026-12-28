@@ -35,7 +35,7 @@ func gitEngine(t *testing.T) (*Engine, string) {
 }
 
 // approveChecks approves the engine's current effective check set as a user would after reading
-// `lcx-go checks status` (ADR-0017): the fixture's checks are the user's own definitions.
+// `lcx checks status` (ADR-0017): the fixture's checks are the user's own definitions.
 func approveChecks(t *testing.T, engine *Engine) CheckApprovalState {
 	t.Helper()
 	ctx := context.Background()

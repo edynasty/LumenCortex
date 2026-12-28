@@ -36,16 +36,17 @@ def make_app(app, companion=True):
     binary.write_text("#!/bin/sh\necho '" + json.dumps(INFO) + "'\n")
     binary.chmod(0o700)
     if companion:
-        daemon = contents / "MacOS" / "lcx-go"
-        daemon.write_text("#!/bin/sh\necho lcx-go fixture\n")
+        daemon = contents / "MacOS" / "lcx"
+        daemon.write_text("#!/bin/sh\necho 'lcx " + INFO["coreRuntimeVersion"] + "'\n")
         daemon.chmod(0o700)
 
 
 class AppleTools:
     """Only deterministic fixture outputs. No fallback to subprocess or PATH."""
 
-    def __init__(self, fault=""):
+    def __init__(self, fault="", companion_suffix=""):
         self.fault = fault
+        self.companion_suffix = companion_suffix
         self.calls = []
 
     def __call__(self, tool, *args, display=False):
@@ -88,7 +89,7 @@ class AppleTools:
                                "archiveFilename": self.upload.name, "jobId": DMG_JOB if fault == "job" else self.job,
                                "sha256": "0" * 64 if fault == "digest" else sign.sha(self.upload)})
         if tool == sign.LIPO:
-            companion = path.name == "lcx-go"
+            companion = path.name == "lcx"
             return "arm64" if fault == "thin" or (fault == "thincompanion" and companion) else "arm64 x86_64"
         if tool == sign.DITTO:
             assert (Path(args[-2]) / "Contents" / "ticket").exists() is False
@@ -111,7 +112,7 @@ class AppleTools:
                     assert "--all-architectures" in args
                 return ""
             assert "--display" in args and display and (image or "--arch" in args)
-            companion = path.name == "lcx-go"
+            companion = path.name == "lcx"
             ident = sign.COMPANION_ID if companion and fault != "companionid" else sign.APP_ID
             details = "Identifier=" + ident + (".dmg" if image else "") + "\nTeamIdentifier=" + TEAM
             if fault != "timestamp":
@@ -125,6 +126,10 @@ class AppleTools:
         if tool == sign.POLICY:
             assert args[0] == "distribution"
             return ""
+        if Path(tool).name == "lcx":
+            assert args == ("--version",)
+            version = "0.0.0" if fault == "companionversion" else INFO["coreRuntimeVersion"]
+            return f"lcx {version}{self.companion_suffix}\n"
         assert Path(tool).name == "LumenCortex" and args == ("--version",)
         return json.dumps(dict(INFO, **{"coreLocal": fault == "replace", "probe": fault == "probe",
                                        "commit": "wrong" if fault == "commit" else COMMIT}))
@@ -291,6 +296,22 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(sign.Rejected, "binary identity mismatch"):
                 sign.identity(app, "0.3.1", COMMIT)
 
+    def test_companion_version_with_and_without_vcs(self):
+        stamp = " (123abc4567, 2026-12-28T05:30:51Z)"
+        for i, suffix in enumerate(("", "+dirty", stamp, stamp + "+dirty")):
+            work = self.root / str(i)
+            app = work / sign.APP
+            make_app(app)
+            with self.subTest(suffix=suffix), patch.object(sign, "run", AppleTools(companion_suffix=suffix)):
+                sign.verify_app_adhoc(work, app, VER, COMMIT)
+                record = sign.read(work, "app")["companion"]
+                self.assertEqual(record["path"], "Contents/MacOS/lcx")
+                self.assertEqual(record["identifier"], "com.wails.lumencortex-desktop.lcx")
+        for suffix in ("-other", "\nunexpected", stamp + " extra"):
+            with self.subTest(suffix=suffix), patch.object(sign, "run", AppleTools(companion_suffix=suffix)):
+                with self.assertRaisesRegex(sign.Rejected, "companion version mismatch"):
+                    sign.identity(app, VER, COMMIT)
+
     def test_missing_or_invalid_selector(self):
         for key in SETTINGS:
             with self.subTest(key=key), patch.dict(os.environ, {key: "--bad"}):
@@ -308,7 +329,7 @@ class Tests(unittest.TestCase):
                       "digest", "staple", "validate", "--assess", "gatekeeper", "distribution", "runtime",
                       "timestamp", "thin", "commit", "probe", "replace", "nested", "reuse", "copy", "zip", "dmg",
                       "thincompanion", "companionid", "companionruntime", "nocompanion", "extraexec",
-                      "companioncopy"):
+                      "companioncopy", "companionversion"):
             with self.subTest(fault=fault), patch.object(sign, "run", AppleTools(fault)):
                 work = self.root / fault
                 app = work / sign.APP
@@ -371,9 +392,9 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(sign.Rejected, "not executable"):
             sign.bundle_id(app)
         (app / sign.COMPANION).unlink()
-        with self.assertRaisesRegex(sign.Rejected, "missing lcx-go companion"):
+        with self.assertRaisesRegex(sign.Rejected, "missing lcx companion"):
             sign.bundle_id(app)
-        (app / "Contents/MacOS/lcx-go-other").write_text("x")
+        (app / "Contents/MacOS/lcx-other").write_text("x")
         with self.assertRaisesRegex(sign.Rejected, "unexpected executable"):
             sign.bundle_id(app)
 
@@ -590,7 +611,7 @@ class Tests(unittest.TestCase):
 
     def test_adhoc_fail_closed(self):
         for fault in ("--verify", "thin", "thincompanion", "commit", "probe", "replace",
-                      "nested", "nocompanion", "extraexec", "copy", "companioncopy"):
+                      "nested", "nocompanion", "extraexec", "copy", "companioncopy", "companionid", "companionversion"):
             with self.subTest(fault=fault), patch.object(sign, "run", AppleTools(fault)):
                 work = self.root / ("adhoc-" + fault)
                 app = work / sign.APP
@@ -644,6 +665,8 @@ class Tests(unittest.TestCase):
                 ("forged-notarized", lambda d: d.update(notarized=True)),
                 ("forged-distribution", lambda d: d.update(distribution={"app": {}})),
                 ("bad-companion-arch", lambda d: d["companion"].update(archs=["arm64"])),
+                ("bad-companion-id", lambda d: d["companion"].update(identifier=sign.APP_ID)),
+                ("bad-companion-path", lambda d: d["companion"].update(path=sign.MAIN)),
             ]:
                 with self.subTest(label=label):
                     bad = json.loads(json.dumps(m))

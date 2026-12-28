@@ -1,6 +1,6 @@
 // @timeout 30000
 // A session whose workflow's only action is complete from the start but carries a human gate. Started
-// through the probe-only seam (as `lcx-go --workflow` seeds one), Core checks the gate before building
+// through the probe-only seam (as `lcx agent` with LCX_WORKFLOW seeds one), Core checks the gate before building
 // the first request and stops in waiting_gate: no model request is made (the runner's fake-model.log has
 // no line before step 06's approval).
 // The gate states `equals: true` although that is the default: in Core v0.1.4 (and main b21049c) a human

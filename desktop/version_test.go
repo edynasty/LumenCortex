@@ -11,6 +11,23 @@ import (
 	"testing"
 )
 
+func TestSelfCheckFindsDaemonOnPath(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "lcx")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, bin); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(selfCheckDaemonEnv, "")
+	t.Setenv("PATH", dir)
+	if got, source, err := selfCheckDaemonExecutable(); err != nil || got != bin || source != "path" {
+		t.Fatalf("self-check daemon = %q (%s), %v; want %q from PATH", got, source, err, bin)
+	}
+}
+
 func decodeSelfCheck(t *testing.T, raw []byte) selfCheckResult {
 	t.Helper()
 	var result selfCheckResult
@@ -20,7 +37,7 @@ func decodeSelfCheck(t *testing.T, raw []byte) selfCheckResult {
 	return result
 }
 
-// --self-check opens no Engine: it starts the lcx-go daemon (DT-08), requires a ready daemon.health
+// --self-check opens no Engine: it starts the lcx daemon (DT-08), requires a ready daemon.health
 // and stops it, leaving no process behind. TestMain provides LCX_WAVE0_DAEMON.
 func TestSelfCheckStartsHealthChecksAndStopsDaemon(t *testing.T) {
 	bin := os.Getenv(selfCheckDaemonEnv)
@@ -48,9 +65,9 @@ func TestSelfCheckStartsHealthChecksAndStopsDaemon(t *testing.T) {
 	}
 }
 
-// Without a usable lcx-go the self-check fails with a parseable report instead of opening anything else.
+// Without a usable lcx the self-check fails with a parseable report instead of opening anything else.
 func TestSelfCheckFailsWithoutDaemonExecutable(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing-lcx-go")
+	missing := filepath.Join(t.TempDir(), "missing-lcx")
 	t.Setenv(selfCheckDaemonEnv, missing)
 	var out bytes.Buffer
 	handled, code := handleDiagnosticArgs([]string{"--self-check"}, &out, io.Discard)

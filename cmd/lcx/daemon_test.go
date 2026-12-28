@@ -25,11 +25,11 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 
-	bin := filepath.Join(base, "lcx-go")
+	bin := filepath.Join(base, "lcx")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=1", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build lcx-go: %v\n%s", err, out)
+		t.Fatalf("build lcx: %v\n%s", err, out)
 	}
 
 	home := filepath.Join(base, "h")
@@ -60,10 +60,111 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("lcx-go %v failed: %v\n%s", args, err, out)
+			t.Fatalf("lcx %v failed: %v\n%s", args, err, out)
 		}
 		return out
 	}
+
+	// The update command must only touch the default profile, must leave it
+	// stopped when idle and must wait for the old instance to exit on restart.
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(base, "default"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "xdg-state"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("LCX_DAEMON_TOKEN", "")
+	pathsDefault, err := daemon.ResolveProfilePaths(daemon.DefaultProfileName, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notice, err := afterSwap(t.Context(), bin, true); err != nil || notice != "" {
+		t.Fatalf("idle: %s %v", notice, err)
+	}
+	if _, running, err := daemon.IsRunning(pathsDefault); err != nil || running {
+		t.Fatalf("started an idle profile: %v", err)
+	}
+	runCLI("daemon", "ensure")
+	t.Cleanup(func() { _ = exec.Command(bin, "daemon", "stop", "--confirm").Run() })
+	prior, running, err := daemon.IsRunning(pathsDefault)
+	if err != nil || !running {
+		t.Fatalf("default profile: %v", err)
+	}
+	wrong := prior
+	wrong.PID++
+	if err := daemon.VerifyEndpointPeer(pathsDefault, wrong); err == nil {
+		t.Fatal("accepted a stale daemon PID")
+	}
+	if notice, err := afterSwap(t.Context(), bin, false); err != nil || !strings.Contains(notice, "Restart") {
+		t.Fatalf("notice: %s %v", notice, err)
+	}
+	if ep, running, err := daemon.IsRunning(pathsDefault); err != nil || !running || ep.ServerInstanceID != prior.ServerInstanceID {
+		t.Fatal("restarted without consent")
+	}
+	if _, err := afterSwap(t.Context(), bin, true); err != nil {
+		t.Fatal(err)
+	}
+	if ep, running, err := daemon.IsRunning(pathsDefault); err != nil || !running || ep.ServerInstanceID == prior.ServerInstanceID {
+		t.Fatal("old instance still serving after restart")
+	}
+	runCLI("daemon", "stop", "--confirm")
+
+	t.Run("custom persistent state", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(base, "custom"))
+		p, err := daemon.ResolveProfilePaths(daemon.DefaultProfileName, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		runCLI("daemon", "ensure", "--state-dir", filepath.Join(base, "other-state"))
+		t.Cleanup(func() { _ = exec.Command(bin, "daemon", "stop", "--confirm").Run() })
+		prior, running, err := daemon.IsRunning(p)
+		if err != nil || !running {
+			t.Fatal("custom daemon did not start")
+		}
+		_, err = afterSwap(t.Context(), bin, true)
+		live, running, probeErr := daemon.IsRunning(p)
+		if err == nil || !strings.Contains(err.Error(), "state directory") || probeErr != nil || !running || live.ServerInstanceID != prior.ServerInstanceID {
+			t.Fatalf("custom daemon replaced: %v running=%v probe=%v", err, running, probeErr)
+		}
+	})
+	t.Run("unconfirmed authenticated stop", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(base, "abandoned"))
+		var admin struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(runCLI("daemon", "client", "register", "--principal", "owner", "--grants", "all", "--workspaces", "*"), &admin); err != nil || admin.Token == "" {
+			t.Fatal("register admin")
+		}
+		var started struct {
+			Endpoint daemon.EndpointInfo `json:"endpoint"`
+		}
+		if err := json.Unmarshal(runCLI("daemon", "ensure"), &started); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = exec.Command(bin, "daemon", "stop", "--confirm").Run() })
+		tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: started.Endpoint.SocketPath, Token: admin.Token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tr.Close()
+		client, err := hostclient.Dial(t.Context(), tr, "update-test", "1.0", hostapi.CapDaemonAdmin, hostapi.CapWorkspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.WorkspaceOpen(t.Context(), hostapi.WorkspaceOpenRequest{Path: wsDir}); err != nil {
+			t.Fatal(err)
+		}
+		dbs, err := filepath.Glob(filepath.Join(home, "xdg-state", "lumencortex", "workspaces", "*", "lumencortex.db"))
+		if err != nil || len(dbs) != 1 {
+			t.Fatalf("workspace database paths: %v %v", dbs, err)
+		}
+		marker := filepath.Join(filepath.Dir(dbs[0]), "checkpoint.pending.tmp")
+		if err := os.WriteFile(marker, []byte("pending"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(marker) })
+		t.Setenv("LCX_DAEMON_TOKEN", admin.Token)
+		if notice, err := afterSwap(t.Context(), bin, true); err == nil || !strings.Contains(err.Error(), "unconfirmed") {
+			t.Fatalf("unsafe restart: %q %v", notice, err)
+		}
+	})
 
 	// 1. Register an admin client via CLI.
 	regRaw := runCLI("daemon", "client", "register",
@@ -93,7 +194,7 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 		t.Fatal("register eval reader failed")
 	}
 
-	// 3. Ensure starts a detached real lcx-go daemon process!
+	// 3. Ensure starts a detached real lcx daemon process!
 	ensureRaw := runCLI("daemon", "ensure", "--profile", "cli", "--runtime-dir", rtDir, "--state-dir", stDir, "--wait", "5s")
 	var ensureResp struct {
 		Started  bool                `json:"started"`

@@ -6,7 +6,7 @@ package daemon
 // Opus O04). The limit itself is unchanged: when the workspace DB AND the daemon state are rolled back
 // together, no local authority can tell. This test verifies which documented recovery is effective:
 // a fresh handshake alone returns the SAME namespace (ineffective); revoking the affected client
-// (`lcx-go daemon client revoke`, here through the same store calls with the daemon stopped) and
+// (`lcx daemon client revoke`, here through the same store calls with the daemon stopped) and
 // registering a new client fences every old command id before any retry.
 
 import (
@@ -90,7 +90,7 @@ func TestP2OpusFullLocalRollbackDocumentedRecoveryIsEffective(t *testing.T) {
 	}
 	e.stop(t)
 
-	// Effective recovery, offline, exactly the calls of `lcx-go daemon client revoke <id>`.
+	// Effective recovery, offline, exactly the calls of `lcx daemon client revoke <id>`.
 	store, err := OpenClientStore(e.daemonState, nil)
 	if err != nil {
 		t.Fatal(err)

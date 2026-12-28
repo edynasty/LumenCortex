@@ -773,14 +773,14 @@ func TestFI_P2_07_WorkspaceCloseReleasesDBLock(t *testing.T) {
 	_ = eng.Close()
 }
 
-// FI-P2-08: Detached daemon started by real `lcx-go daemon ensure` survives parent exit and stops cleanly.
+// FI-P2-08: Detached daemon started by real `lcx daemon ensure` survives parent exit and stops cleanly.
 func TestFI_P2_08_DetachedDaemonSurvivesParentExit(t *testing.T) {
 	base, rtDir, stDir, _ := setupFIEnv(t)
 
-	binPath := filepath.Join(base, "lcx-go")
-	build := exec.Command("go", "build", "-o", binPath, "../../cmd/lcx-go")
+	binPath := filepath.Join(base, "lcx")
+	build := exec.Command("go", "build", "-o", binPath, "../../cmd/lcx")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build lcx-go: %v\n%s", err, string(out))
+		t.Fatalf("build lcx: %v\n%s", err, string(out))
 	}
 
 	home := filepath.Join(base, "home")
@@ -792,12 +792,12 @@ func TestFI_P2_08_DetachedDaemonSurvivesParentExit(t *testing.T) {
 		"TMPDIR=" + os.TempDir(),
 	}
 
-	// Run short-lived parent `lcx-go daemon ensure`: spawns detached daemon and exits 0.
+	// Run short-lived parent `lcx daemon ensure`: spawns detached daemon and exits 0.
 	ensureCmd := exec.Command(binPath, "daemon", "ensure", "--profile", "fi08", "--runtime-dir", rtDir, "--state-dir", stDir)
 	ensureCmd.Env = env
 	ensureOut, err := ensureCmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("lcx-go daemon ensure failed: %v\n%s", err, string(ensureOut))
+		t.Fatalf("lcx daemon ensure failed: %v\n%s", err, string(ensureOut))
 	}
 	var ensureRes struct {
 		Endpoint struct {
@@ -825,14 +825,14 @@ func TestFI_P2_08_DetachedDaemonSurvivesParentExit(t *testing.T) {
 	statusCmd.Env = env
 	statusOut, err := statusCmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(statusOut), `"running": true`) {
-		t.Fatalf("lcx-go daemon status after parent exit: err=%v out=%s", err, string(statusOut))
+		t.Fatalf("lcx daemon status after parent exit: err=%v out=%s", err, string(statusOut))
 	}
 
-	// Cleanly stop detached daemon via `lcx-go daemon stop --confirm`!
+	// Cleanly stop detached daemon via `lcx daemon stop --confirm`!
 	stopCmd := exec.Command(binPath, "daemon", "stop", "--profile", "fi08", "--runtime-dir", rtDir, "--state-dir", stDir, "--confirm")
 	stopCmd.Env = env
 	if stopOut, err := stopCmd.CombinedOutput(); err != nil {
-		t.Fatalf("lcx-go daemon stop --confirm failed: %v\n%s", err, string(stopOut))
+		t.Fatalf("lcx daemon stop --confirm failed: %v\n%s", err, string(stopOut))
 	}
 	// Verify process exited and socket was cleaned up.
 	deadline := time.Now().Add(5 * time.Second)

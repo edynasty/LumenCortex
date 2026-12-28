@@ -24,7 +24,7 @@ var processStart = time.Now()
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "lcx-go:", err)
+		fmt.Fprintln(os.Stderr, "lcx:", err)
 		os.Exit(1)
 	}
 }
@@ -37,11 +37,15 @@ func run() error {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "--version", "-v", "version":
-			_, err := fmt.Fprintln(os.Stdout, "lcx-go", lcx.GoRuntimePreviewVersion)
+			return printVersion(os.Stdout, os.Args[1:])
+		case "--help", "-h", "help":
+			_, err := fmt.Fprintln(os.Stdout, commandHelp)
 			return err
+		case "update":
+			return runUpdate(ctx, os.Args[2:], os.Stdout)
 		case "acp":
 			if len(os.Args) != 2 {
-				return errors.New("usage: lcx-go acp")
+				return errors.New("usage: lcx acp")
 			}
 			// A disconnected client must take the Engine shutdown path even
 			// when the first indication is EPIPE on stdout.
@@ -57,8 +61,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// `db` administers the schema itself, so it must run before an Engine holds db.lock shared or
-	// migrates the database. `daemon` hosts or administers the local daemon outside any single cwd Engine.
+	// Configuration checks, schema administration and the daemon must not
+	// open an implicit workspace Engine or acquire its database lock.
+	if len(os.Args) > 1 && os.Args[1] == "provider" {
+		if len(os.Args) > 3 || len(os.Args) == 3 && os.Args[2] != "check" {
+			return errors.New("usage: lcx provider [check]")
+		}
+		if err := preflight(workspace, os.Stderr, true); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(os.Stdout, "Default model configuration OK (no request sent)")
+		return err
+	}
 	if len(os.Args) > 1 && os.Args[1] == "db" {
 		return runDBCommand(ctx, lcx.Options{Workspace: workspace}, os.Args[2:])
 	}
@@ -143,7 +157,7 @@ func run() error {
 		return printJSON(items)
 	case "session-delete":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: lcx-go session-delete <session-id> %s", cleanupUsage)
+			return fmt.Errorf("usage: lcx session-delete <session-id> %s", cleanupUsage)
 		}
 		opts, err := parseCleanupFlags(args[2:])
 		if err != nil {
@@ -156,7 +170,7 @@ func run() error {
 		return printJSON(result)
 	case "shell":
 		if len(args) < 3 {
-			return fmt.Errorf("usage: lcx-go shell <session-id> <command>")
+			return fmt.Errorf("usage: lcx shell <session-id> <command>")
 		}
 		h, _, err := engine.Session(ctx, args[1])
 		if err != nil {
@@ -213,7 +227,7 @@ func run() error {
 		return executeAgentRun(ctx, engine, h.ID, agentOpts, cogCfg, "agent", true, subagents)
 	case "resume":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go resume <session-id>")
+			return fmt.Errorf("usage: lcx resume <session-id>")
 		}
 		if err := preflight(workspace, os.Stderr, false); err != nil {
 			return err
@@ -233,7 +247,7 @@ func run() error {
 		return executeAgentRun(ctx, engine, args[1], agentOpts, cogCfg, "resume", false, subagents)
 	case "delivery-verify":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go delivery-verify <session-id>")
+			return fmt.Errorf("usage: lcx delivery-verify <session-id>")
 		}
 		result, err := engine.VerifyDelivery(ctx, args[1])
 		if err != nil {
@@ -242,7 +256,7 @@ func run() error {
 		return printJSON(result)
 	case "governor":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: lcx-go governor <analyze|plan|validate> [plan.json]")
+			return fmt.Errorf("usage: lcx governor <analyze|plan|validate> [plan.json]")
 		}
 		switch args[1] {
 		case "analyze":
@@ -261,7 +275,7 @@ func run() error {
 					return err
 				}
 			default:
-				return fmt.Errorf("usage: lcx-go governor plan [--curator]")
+				return fmt.Errorf("usage: lcx governor plan [--curator]")
 			}
 			result, err := engine.GovernorPlan(ctx, curator, cognition.GovernorAnalyzeOptions{})
 			if err != nil {
@@ -270,7 +284,7 @@ func run() error {
 			return printJSON(result)
 		case "validate":
 			if len(args) != 3 {
-				return fmt.Errorf("usage: lcx-go governor validate <plan.json>")
+				return fmt.Errorf("usage: lcx governor validate <plan.json>")
 			}
 			raw, err := os.ReadFile(args[2])
 			if err != nil {
@@ -286,13 +300,13 @@ func run() error {
 			}
 			return printJSON(validation)
 		case "apply":
-			return fmt.Errorf("lcx-go Governor is read-only; use the Node reference runtime for validated graph mutation/apply")
+			return fmt.Errorf("lcx Governor is read-only; use the Node reference runtime for validated graph mutation/apply")
 		default:
 			return fmt.Errorf("unknown governor command %q (supported: analyze, plan, validate)", args[1])
 		}
 	case "approve":
 		if len(args) < 3 || len(args) > 4 {
-			return fmt.Errorf("usage: lcx-go approve <session-id> <gate-id> [actor]")
+			return fmt.Errorf("usage: lcx approve <session-id> <gate-id> [actor]")
 		}
 		actor := "human"
 		if len(args) == 4 {
@@ -316,11 +330,11 @@ func run() error {
 	case "checks":
 		return runChecksCommand(ctx, engine, os.Stdout, args[1:])
 	default:
-		return fmt.Errorf("unknown command %q (preview commands: health, session-new, sessions, session-delete, shell, agent, resume, delivery-verify, governor, approve, worktree, skills, agents, import, plugins, checks, cognition, eval)", args[0])
+		return fmt.Errorf("unknown command %q; see lcx --help", args[0])
 	}
 }
 
-// agentListing is one row of `lcx-go agents`: what LCX_AGENT can name and what the agent may do.
+// agentListing is one row of `lcx agents`: what LCX_AGENT can name and what the agent may do.
 // Instructions are reported by size; they are configuration the user already has.
 type agentListing struct {
 	ID                string              `json:"id"`
@@ -402,12 +416,12 @@ func parseAgentCommandArgs(args []string) (agentCommandArgs, error) {
 
 func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lcx-go worktree <status|inspect|attach|plan|apply|remove|conflicts> ...")
+		return fmt.Errorf("usage: lcx worktree <status|inspect|attach|plan|apply|remove|conflicts> ...")
 	}
 	switch args[0] {
 	case "status":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go worktree status <session-id>")
+			return fmt.Errorf("usage: lcx worktree status <session-id>")
 		}
 		result, err := engine.SessionRuntime(ctx, args[1])
 		if err != nil {
@@ -416,7 +430,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "inspect":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go worktree inspect <session-id>")
+			return fmt.Errorf("usage: lcx worktree inspect <session-id>")
 		}
 		result, err := engine.InspectSessionWorktree(ctx, args[1])
 		if err != nil {
@@ -425,7 +439,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "attach":
 		if len(args) < 2 || len(args) > 3 {
-			return fmt.Errorf("usage: lcx-go worktree attach <session-id> [base]")
+			return fmt.Errorf("usage: lcx worktree attach <session-id> [base]")
 		}
 		base := "HEAD"
 		if len(args) == 3 {
@@ -438,7 +452,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "plan":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go worktree plan <session-id>")
+			return fmt.Errorf("usage: lcx worktree plan <session-id>")
 		}
 		result, err := engine.WorktreeHandoffPlan(ctx, args[1])
 		if err != nil {
@@ -447,7 +461,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "apply":
 		if len(args) < 2 || len(args) > 3 || (len(args) == 3 && args[2] != "--yes") {
-			return fmt.Errorf("usage: lcx-go worktree apply <session-id> --yes")
+			return fmt.Errorf("usage: lcx worktree apply <session-id> --yes")
 		}
 		if len(args) != 3 || args[2] != "--yes" {
 			return fmt.Errorf("worktree apply requires --yes")
@@ -459,7 +473,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "remove":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: lcx-go worktree remove <session-id> %s", cleanupUsage)
+			return fmt.Errorf("usage: lcx worktree remove <session-id> %s", cleanupUsage)
 		}
 		opts, err := parseCleanupFlags(args[2:])
 		if err != nil {
@@ -472,7 +486,7 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 		return printJSON(result)
 	case "conflicts":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go worktree conflicts")
+			return fmt.Errorf("usage: lcx worktree conflicts")
 		}
 		result, err := engine.WorktreeConflicts(ctx)
 		if err != nil {
@@ -488,12 +502,12 @@ func runWorktreeCommand(ctx context.Context, engine *lcx.Engine, args []string) 
 
 func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lcx-go worktree quarantine <list|inspect|prune> ... (restore and purge are refused)")
+		return fmt.Errorf("usage: lcx worktree quarantine <list|inspect|prune> ... (restore and purge are refused)")
 	}
 	switch args[0] {
 	case "list":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine list")
+			return fmt.Errorf("usage: lcx worktree quarantine list")
 		}
 		report, err := engine.QuarantineVault(ctx)
 		if err != nil {
@@ -502,7 +516,7 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		return printJSON(report)
 	case "inspect":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id>")
+			return fmt.Errorf("usage: lcx worktree quarantine inspect <quarantine-id>")
 		}
 		item, err := engine.InspectQuarantinedWorktree(ctx, args[1])
 		if err != nil {
@@ -513,7 +527,7 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 		// Kept so an old script receives ErrQuarantineRestoreUnsupported rather than "unknown command":
 		// DT04-CR-19 Sol Option A refuses automated POSIX directory restore before any filesystem move.
 		if len(args) < 2 || len(args) > 3 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (automated restore is not supported; use trusted local filesystem recovery)")
+			return fmt.Errorf("usage: lcx worktree quarantine inspect <quarantine-id> (automated restore is not supported; use trusted local filesystem recovery)")
 		}
 		dest := ""
 		if len(args) == 3 {
@@ -527,12 +541,12 @@ func runWorktreeQuarantineCommand(ctx context.Context, engine *lcx.Engine, args 
 	case "purge":
 		// Kept so an old script gets the reason rather than "unknown command": Core never destroys vaulted data.
 		if len(args) < 2 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine inspect <quarantine-id> (purge is not supported)")
+			return fmt.Errorf("usage: lcx worktree quarantine inspect <quarantine-id> (purge is not supported)")
 		}
 		return engine.PurgeQuarantinedWorktree(ctx, args[1], "")
 	case "prune":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go worktree quarantine prune")
+			return fmt.Errorf("usage: lcx worktree quarantine prune")
 		}
 		res, err := engine.PruneQuarantinedWorktrees(ctx)
 		if err != nil {
@@ -566,12 +580,12 @@ func parseCleanupFlags(args []string) (lcx.WorktreeCleanup, error) {
 
 func runSkillsCommand(engine *lcx.Engine, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: lcx-go skills <list|show|save|enable|disable|delete> ...")
+		return fmt.Errorf("usage: lcx skills <list|show|save|enable|disable|delete> ...")
 	}
 	switch args[0] {
 	case "list":
 		if len(args) > 2 {
-			return fmt.Errorf("usage: lcx-go skills list [effective|global|project]")
+			return fmt.Errorf("usage: lcx skills list [effective|global|project]")
 		}
 		scope := "effective"
 		if len(args) == 2 {
@@ -584,7 +598,7 @@ func runSkillsCommand(engine *lcx.Engine, args []string) error {
 		return printJSON(items)
 	case "show":
 		if len(args) != 3 {
-			return fmt.Errorf("usage: lcx-go skills show <global|project> <id>")
+			return fmt.Errorf("usage: lcx skills show <global|project> <id>")
 		}
 		content, err := engine.SkillContent(args[1], args[2])
 		if err != nil {
@@ -593,7 +607,7 @@ func runSkillsCommand(engine *lcx.Engine, args []string) error {
 		return printJSON(map[string]any{"scope": args[1], "id": args[2], "content": content})
 	case "save":
 		if len(args) != 4 {
-			return fmt.Errorf("usage: lcx-go skills save <global|project> <id> <skill.md>")
+			return fmt.Errorf("usage: lcx skills save <global|project> <id> <skill.md>")
 		}
 		raw, err := os.ReadFile(args[3])
 		if err != nil {
@@ -605,7 +619,7 @@ func runSkillsCommand(engine *lcx.Engine, args []string) error {
 		return printJSON(map[string]any{"saved": true, "scope": args[1], "id": args[2]})
 	case "enable", "disable":
 		if len(args) != 3 {
-			return fmt.Errorf("usage: lcx-go skills %s <global|project> <id>", args[0])
+			return fmt.Errorf("usage: lcx skills %s <global|project> <id>", args[0])
 		}
 		enabled := args[0] == "enable"
 		if err := engine.SetSkillEnabled(args[1], args[2], enabled); err != nil {
@@ -614,7 +628,7 @@ func runSkillsCommand(engine *lcx.Engine, args []string) error {
 		return printJSON(map[string]any{"scope": args[1], "id": args[2], "enabled": enabled})
 	case "delete":
 		if len(args) != 3 {
-			return fmt.Errorf("usage: lcx-go skills delete <global|project> <id>")
+			return fmt.Errorf("usage: lcx skills delete <global|project> <id>")
 		}
 		if err := engine.DeleteSkill(args[1], args[2]); err != nil {
 			return err

@@ -21,11 +21,11 @@ const keep = has("--keep");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const runDir = resolve(flag("--out") ?? `/tmp/lcx-ui-probe/${stamp}`);
 const dirs = { home: join(runDir, "home"), project: join(runDir, "project"), project2: join(runDir, "project2"), probe: join(runDir, "probe"), artifacts: join(runDir, "artifacts") };
-// The app reaches Core only through its bundled lcx-go daemon (DT-08). The run gives it a private daemon
+// The app reaches Core only through its bundled lcx daemon (DT-08). The run gives it a private daemon
 // instance: runtime and state directories and the client identity file under a short root in /tmp
 // (macOS limits a Unix socket path to 104 bytes), created when the app is first launched and stopped
 // on every exit path (normal end, failure, signal, process exit).
-const daemonBin = join(appBundle, "Contents/MacOS/lcx-go");
+const daemonBin = join(appBundle, "Contents/MacOS/lcx");
 const daemon = { root: null, runtime: null, state: null, clientFile: null, stopped: false };
 const started = Date.now();
 const log = (...m) => console.error(`[probe ${((Date.now() - started) / 1000).toFixed(1)}s]`, ...m);
@@ -89,7 +89,7 @@ function writeConfig(modelBaseURL, trusted = []) {
   writeFileSync(join(configDir, "lumencortex.json"), JSON.stringify(config, null, 2) + "\n");
 }
 
-// The app's own executable only: the bundled lcx-go daemon runs from the same Contents/MacOS.
+// The app's own executable only: the bundled lcx daemon runs from the same Contents/MacOS.
 function findAppPid(launchedAt) {
   const out = spawnSync("/bin/ps", ["-axo", "pid=,lstart=,command="], { encoding: "utf8" }).stdout;
   const exe = `${appBundle}/Contents/MacOS/LumenCortex`;
@@ -112,7 +112,7 @@ function setupDaemonInstance() {
   report.daemon = { executable: daemonBin, runtimeDir: daemon.runtime, stateDir: daemon.state };
 }
 
-// Stops the run's daemon instance (lcx-go daemon stop --confirm) and waits for its process to exit,
+// Stops the run's daemon instance (lcx daemon stop --confirm) and waits for its process to exit,
 // SIGKILL after 10 s only while that pid still runs this instance's `daemon serve`. Synchronous, so it
 // also runs from the process "exit" handler; only the first call acts.
 function stopDaemon() {
@@ -432,7 +432,7 @@ async function main() {
   mkdirSync(join(dirs.probe), { recursive: true });
   mkdirSync(dirs.home, { recursive: true });
   if (!existsSync(join(appBundle, "Contents/MacOS"))) throw new Error(`no app bundle at ${appBundle}`);
-  if (!existsSync(daemonBin)) throw new Error(`the bundle has no lcx-go daemon at ${daemonBin} (build it with scripts/build-probe-macos.sh)`);
+  if (!existsSync(daemonBin)) throw new Error(`the bundle has no lcx daemon at ${daemonBin} (build it with scripts/build-probe-macos.sh)`);
 
   // Window tool: compiled once per run from scripts/ui-probe/window-id.swift.
   const tool = join(runDir, "window-id");

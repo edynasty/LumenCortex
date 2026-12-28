@@ -14,7 +14,7 @@ import (
 )
 
 // TestMain gives the package a private HOME and configuration directory, so no test reads or writes the
-// developer's files or reaches the user's daemon, and provides the pinned lcx-go (built when
+// developer's files or reaches the user's daemon, and provides the pinned lcx (built when
 // LCX_WAVE0_DAEMON is unset): the backend is daemon-only (DT-08).
 func TestMain(m *testing.M) {
 	home, err := os.MkdirTemp("", "lcx-desktop-app-test-")

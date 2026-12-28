@@ -7,7 +7,7 @@ Read the relevant reference before editing: [Architecture](docs/architecture.md)
 ## Architecture Boundary
 
 ```text
-React/TS UI → frontend/src/lib/bridge.ts → Wails App (thin adapter) → internal/backend → UDS → lcx-go (Core)
+React/TS UI → frontend/src/lib/bridge.ts → Wails App (thin adapter) → internal/backend → UDS → lcx (Core)
 ```
 
 - `DT-08`: Pure externally managed daemon architecture with `0 coreCalls`. In-process imports may only call the stateless `config` validation/rule functions listed under `coreRules` in `host_allowlist_test.go`.
@@ -37,8 +37,8 @@ Fold new code into the matching domain file. **Strictly forbid** ticket- or roun
 
 ```bash
 # Repository root: build a temporary daemon binary
-export GOWORK=off LCX_WAVE0_DAEMON=/tmp/lcx-dev/lcx-go
-CGO_ENABLED=1 go build -o "$LCX_WAVE0_DAEMON" ./cmd/lcx-go
+export GOWORK=off CGO_ENABLED=1 GOFLAGS= LCX_WAVE0_DAEMON=/tmp/lcx-dev/lcx
+go build -o "$LCX_WAVE0_DAEMON" ./cmd/lcx
 
 # desktop/
 CGO_ENABLED=1 go test -race -p 4 -count=1 ./internal/backend . && go vet ./...

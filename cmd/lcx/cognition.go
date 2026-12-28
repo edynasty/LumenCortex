@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	cognitionUsage          = "usage: lcx-go cognition <status|enable|maintain|read|assess|experience|recall-experiences|context-graph|scope>"
-	cognitionAssessUsage    = "usage: lcx-go cognition assess --session <session-id> [--query <text>] [node-id...]"
-	cognitionExpUsage       = "usage: lcx-go cognition experience --session <reader-session-id> <experience-id> [version]"
-	cognitionRecallExpUsage = "usage: lcx-go cognition recall-experiences --session <reader-session-id> <query> [limit]"
+	cognitionUsage          = "usage: lcx cognition <status|enable|maintain|read|assess|experience|recall-experiences|context-graph|scope>"
+	cognitionAssessUsage    = "usage: lcx cognition assess --session <session-id> [--query <text>] [node-id...]"
+	cognitionExpUsage       = "usage: lcx cognition experience --session <reader-session-id> <experience-id> [version]"
+	cognitionRecallExpUsage = "usage: lcx cognition recall-experiences --session <reader-session-id> <query> [limit]"
 )
 
 // cliCognitionConfig holds parsed CLI cognition settings.
@@ -183,7 +183,7 @@ func executeAgentRun(ctx context.Context, engine *lcx.Engine, sessionID string, 
 	}
 	if cfg.Enabled && cfg.AutoMaintain && ctx.Err() == nil && (result.Status == "completed" || result.Status == "failed") {
 		if report, maintErr := engine.MaintainCognition(ctx); maintErr != nil && !errors.Is(maintErr, lcx.ErrCognitionDisabled) {
-			fmt.Fprintf(os.Stderr, "lcx-go: cognitive maintenance warning (session=%s): %v\n", report.MaintenanceSessionID, maintErr)
+			fmt.Fprintf(os.Stderr, "lcx: cognitive maintenance warning (session=%s): %v\n", report.MaintenanceSessionID, maintErr)
 		}
 	}
 	return printRunResult(result, err)
@@ -196,7 +196,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 	switch args[0] {
 	case "status":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go cognition status")
+			return fmt.Errorf("usage: lcx cognition status")
 		}
 		st, err := engine.CognitionState(ctx)
 		if errors.Is(err, lcx.ErrCognitionDisabled) {
@@ -208,7 +208,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 		return printJSON(map[string]any{"enabled": true, "state": st})
 	case "enable":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go cognition enable")
+			return fmt.Errorf("usage: lcx cognition enable")
 		}
 		if !cfg.Enabled {
 			return fmt.Errorf("cognition enable: refused when LCX_COGNITION=0")
@@ -223,7 +223,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 		return printJSON(map[string]any{"enabled": true, "state": st})
 	case "maintain":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: lcx-go cognition maintain")
+			return fmt.Errorf("usage: lcx cognition maintain")
 		}
 		if !cfg.Enabled {
 			return fmt.Errorf("cognition maintain: refused when LCX_COGNITION=0")
@@ -235,7 +235,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 		return printJSON(report)
 	case "read":
 		if len(args) > 2 {
-			return fmt.Errorf("usage: lcx-go cognition read [ref]")
+			return fmt.Errorf("usage: lcx cognition read [ref]")
 		}
 		ref := ""
 		if len(args) == 2 {
@@ -278,7 +278,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 		return printJSON(out)
 	case "context-graph":
 		if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
-			return fmt.Errorf("usage: lcx-go cognition context-graph <session-id>")
+			return fmt.Errorf("usage: lcx cognition context-graph <session-id>")
 		}
 		out, err := engine.GetContextGraph(ctx, strings.TrimSpace(args[1]))
 		if err != nil {
@@ -287,7 +287,7 @@ func runCognitionCommand(ctx context.Context, engine *lcx.Engine, cfg cliCogniti
 		return printJSON(out)
 	case "scope":
 		if len(args) != 3 || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[2]) == "" {
-			return fmt.Errorf("usage: lcx-go cognition scope <session-id> <project|workspace|session|reader|source>")
+			return fmt.Errorf("usage: lcx cognition scope <session-id> <project|workspace|session|reader|source>")
 		}
 		out, err := engine.CognitiveScopeFor(ctx, strings.TrimSpace(args[1]), strings.TrimSpace(args[2]))
 		if err != nil {

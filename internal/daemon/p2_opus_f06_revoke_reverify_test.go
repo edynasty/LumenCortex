@@ -48,7 +48,7 @@ func TestP2OpusF06AdminRevokeKeepsOtherPrincipalsInFlightTruth(t *testing.T) {
 	if err := daemonStore.Commit(ctx, adm); err != nil {
 		t.Fatal(err)
 	}
-	// What `lcx-go daemon client revoke` does while the daemon runs.
+	// What `lcx daemon client revoke` does while the daemon runs.
 	cli, err := OpenGlobalReceiptStoreForAdmin(ctx, dir)
 	if err != nil {
 		t.Fatal(err)

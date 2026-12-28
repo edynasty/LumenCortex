@@ -37,7 +37,7 @@ var (
 )
 
 // Runtime is Desktop's bridge to Core. It holds no Core runtime of its own (DT-08): every call goes to
-// the local lcx-go daemon over its Unix socket, through the workspace attachment the daemon issued.
+// the local lcx daemon over its Unix socket, through the workspace attachment the daemon issued.
 type Runtime struct {
 	mu sync.RWMutex
 	// workspace is the open project's canonical path as Core describes it (workspace.describe), never the
@@ -144,7 +144,7 @@ type ActiveRun struct {
 // stateSessionPage is how many session rows the workspace state carries: the page's live window.
 const stateSessionPage = 100
 
-// New returns a Runtime over the external managed lcx-go daemon (DT-08): Desktop opens no Engine,
+// New returns a Runtime over the external managed lcx daemon (DT-08): Desktop opens no Engine,
 // RunSupervisor, Core store or local credential store of its own. When the executable cannot be found
 // the connection carries that refusal and every call answers it; nothing falls back to an in-process
 // Core.

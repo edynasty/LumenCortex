@@ -11,9 +11,9 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const checksUsage = "usage: lcx-go checks status | lcx-go checks approve <set-digest> [--actor <name>] [--decision-ref <ref>]"
+const checksUsage = "usage: lcx checks status | lcx checks approve <set-digest> [--actor <name>] [--decision-ref <ref>]"
 
-// runChecksCommand is `lcx-go checks` (ADR-0017): status shows the workspace's effective check set,
+// runChecksCommand is `lcx checks` (ADR-0017): status shows the workspace's effective check set,
 // each definition against the newest approval, and where a change came from; approve approves the set
 // whose digest status printed. Both go through the Engine's approval API, the one Desktop uses.
 func runChecksCommand(ctx context.Context, engine *lcx.Engine, out io.Writer, args []string) error {
@@ -73,7 +73,7 @@ func parseApproveChecks(args []string) (lcx.ApproveChecksRequest, error) {
 		}
 	}
 	if req.SetDigest == "" {
-		return lcx.ApproveChecksRequest{}, fmt.Errorf("approve names the set digest `lcx-go checks status` printed; %s", checksUsage)
+		return lcx.ApproveChecksRequest{}, fmt.Errorf("approve names the set digest `lcx checks status` printed; %s", checksUsage)
 	}
 	return req, nil
 }

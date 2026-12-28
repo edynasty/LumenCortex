@@ -264,7 +264,7 @@ func TestP2OpusInc04ConcurrentRevocationsWithLiveCommands(t *testing.T) {
 			}
 		}
 	}()
-	go func() { // offline: what `lcx-go daemon client revoke` does to global_receipts.db
+	go func() { // offline: what `lcx daemon client revoke` does to global_receipts.db
 		defer wg.Done()
 		for i := range perSide {
 			id := fmt.Sprintf("off-%d", i)

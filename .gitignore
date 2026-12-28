@@ -1,4 +1,8 @@
 .lumencortex/
+/lcx
+/lcx.exe
+/.lcx-update-*
+/.lcx-archive-*
 node_modules/
 .DS_Store
 coverage/

@@ -10,7 +10,7 @@ React / TypeScript
 Desktop Go adapter → internal/backend
       │ managed UDS (hostapi)
       ▼
-lcx-go → runtime.RunSupervisor
+lcx → runtime.RunSupervisor
       │
       ▼
 LumenCortex runtime.Engine
@@ -33,7 +33,7 @@ The Desktop follows the same bounded-memory contract as Core:
 
 ## Runtime mode
 
-DT-08 requires an external managed `lcx-go` daemon. Wails bindings make no direct Core runtime calls. The daemon owns sessions, provider requests and SQLite state. Desktop's settings editor uses the canonical configuration schema and the allowlisted stateless catalog rules.
+DT-08 requires an external managed `lcx` daemon. Wails bindings make no direct Core runtime calls. The daemon owns sessions, provider requests and SQLite state. Desktop's settings editor uses the canonical configuration schema and the allowlisted stateless catalog rules.
 
 ## Provider protocols and credentials
 

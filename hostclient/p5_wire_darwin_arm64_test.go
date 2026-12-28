@@ -366,6 +366,8 @@ func TestP5UnknownEventsOnReconnect(t *testing.T) {
 
 func TestP5CurrentSDKToPinnedDaemon(t *testing.T) {
 	artifacts, _ := p5Inputs(t)
+	// The filename and digest belong to the frozen Wave 0 fixture. Only
+	// LCX_P5_DAEMON points to the current cmd/lcx build.
 	bin := filepath.Join(artifacts, "pinned-lcx-go")
 	digest := p5Digest(t, bin, "dfccc5c0eff4809cb8afa40a239ea80e76bc429ca4df693bc3a84c4f7b246073")
 	ctx, d := p5Start(t, bin, digest, "1.3")

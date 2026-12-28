@@ -242,7 +242,7 @@ func TestOpusO05RequiredCapabilitiesAndCrossProcessRevocation(t *testing.T) {
 		t.Fatalf("replay after dropping required cap: got %v, want PERMISSION_DENIED", he)
 	}
 
-	// 6. Cross-process revocation (separate ClientStore simulating CLI `lcx-go daemon client revoke`!)
+	// 6. Cross-process revocation (separate ClientStore simulating CLI `lcx daemon client revoke`!)
 	// + SyncFromDisk retires active namespace in global_receipts.db and refuses minting a new one!
 	cliStore, err := OpenClientStore(d.Paths().StateDir, nil)
 	if err != nil {

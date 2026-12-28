@@ -2,7 +2,7 @@ package main
 
 // Desktop behaviour fixtures for the Stable Host Contract migration (docs/desktop-2.0/host-integration/
 // BASELINE.md). Each test drives the Wails-bound App methods exactly as the page does - through the
-// real Go adapter, the test's own managed lcx-go daemon (DT-08) and a scripted local provider (no model
+// real Go adapter, the test's own managed lcx daemon (DT-08) and a scripted local provider (no model
 // request leaves the machine) - and asserts what the page observes: return values and the durable state
 // (rows and Host event history) a later call reads.
 //

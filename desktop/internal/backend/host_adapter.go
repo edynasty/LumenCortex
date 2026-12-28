@@ -11,7 +11,7 @@ import (
 )
 
 // The Host adapter is Desktop's seam onto the Stable Host Contract (DT-04b, HP-P1C, DT-08). It owns
-// no runtime of its own: every binding reaches the managed lcx-go daemon over its UDS through the
+// no runtime of its own: every binding reaches the managed lcx daemon over its UDS through the
 // typed hostclient, and when the Host refuses, the refusal is the answer (there is no in-process
 // Engine to fall back to).
 //

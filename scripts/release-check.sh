@@ -15,6 +15,7 @@
 # Version agreement: runtime.GoRuntimePreviewVersion is the runtime API version. Its numeric core
 # (X.Y.Z) must equal the module tag, so a tag v0.1.0 ships a runtime reporting 0.1.0-preview.
 set -euo pipefail
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
 
 cd "$(dirname "$0")/.."
 
@@ -62,6 +63,13 @@ tag=""
 if tag_at_head="$(git describe --tags --exact-match HEAD 2>/dev/null)"; then
   tag="$tag_at_head"
 fi
+# Multiple refs can name this commit. Validate the triggering ref, not
+# whichever annotated tag git describe happened to prefer.
+if [[ "$mode" == release && ${GITHUB_REF_TYPE:-} == tag ]]; then
+  tag="${GITHUB_REF_NAME:?missing triggering tag}"
+  [[ "$tag" == "$expected_tag" ]] || die "triggering tag $tag does not match $expected_tag"
+  [[ "$(git rev-parse --verify "refs/tags/$tag^{commit}")" == "$commit" ]] || die "triggering tag $tag does not point at HEAD"
+fi
 if [[ -n "$tag" && "$tag" != "$expected_tag" ]]; then
   die "tag $tag does not agree with GoRuntimePreviewVersion $runtime_version (expected $expected_tag)"
 fi
@@ -103,7 +111,10 @@ else
   go mod verify
   go build ./...
   go vet ./...
-  go test -count=1 -timeout=30m ./...
+  scripts/test.sh
+  cli_version="$(go run ./cmd/lcx --version)"
+  [[ "$cli_version" == "lcx $runtime_version" || "$cli_version" == "lcx $runtime_version ("* ]] ||
+    die "lcx version '$cli_version' differs from $runtime_version"
 fi
 
 step "Result"

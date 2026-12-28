@@ -6,7 +6,7 @@
 # executable is absent/not executable, the binary is not Mach-O, the architecture does not match,
 # the ad-hoc signature does not verify, the icon resource is missing, the Info.plist version or
 # identifier disagrees with wails.json, the bundled binary's `--version` disagrees with the bundle,
-# the companion daemon Contents/MacOS/lcx-go (DT-08) is missing, not executable, of the wrong
+# the companion daemon Contents/MacOS/lcx (DT-08) is missing, not executable, of the wrong
 # architecture or not validly signed, or the bundled binary's `--self-check` (which starts that bundled
 # daemon in a throwaway instance, requires a ready daemon.health and stops it) fails.
 #
@@ -37,10 +37,11 @@ plist_value() {
 
 executable="$(plist_value CFBundleExecutable)"
 [[ -n "$executable" ]] || fail "CFBundleExecutable is missing or empty in $bundle/Contents/Info.plist"
+[[ "$executable" == LumenCortex ]] || fail "unexpected CFBundleExecutable: $executable"
 
 binary="$bundle/Contents/MacOS/$executable"
 [[ -d "$bundle/Contents/MacOS" ]] || fail "missing $bundle/Contents/MacOS (incomplete bundle)"
-[[ -f "$binary" ]] || fail "declared executable is missing: $binary (wails dev deletes its binary on exit; run wails build)"
+[[ -f "$binary" && ! -L "$binary" ]] || fail "declared executable is missing or a symlink: $binary (run wails build)"
 [[ -s "$binary" ]] || fail "declared executable is empty: $binary"
 [[ -x "$binary" ]] || fail "declared executable is not executable: $binary"
 
@@ -86,8 +87,8 @@ require_archs() {
 }
 archs="$(require_archs "$binary")"
 
-# The companion daemon (DT-08): the app reaches Core only through this lcx-go.
-companion="$bundle/Contents/MacOS/lcx-go"
+# The companion daemon (DT-08): the app reaches Core only through this lcx.
+companion="$bundle/Contents/MacOS/lcx"
 [[ -f "$companion" && ! -L "$companion" ]] || fail "companion daemon executable is missing: $companion (build it with scripts/build-macos.sh)"
 [[ -s "$companion" ]] || fail "companion daemon executable is empty: $companion"
 [[ -x "$companion" ]] || fail "companion daemon executable is not executable: $companion"
@@ -121,12 +122,13 @@ IFS=$'\t' read -r binary_version binary_commit core_version core_runtime go_vers
 [[ -n "$core_version" ]] || fail "binary --version reports no Core module version"
 [[ -n "$core_runtime" ]] || fail "binary --version reports no Core runtime version"
 [[ -n "$go_version" ]] || fail "binary --version reports no Go version"
+/usr/bin/python3 -I "$(dirname "$0")/release-signing.py" companion "$bundle" "$companion_archs" "$core_runtime"
 # A UI probe build drives the app from outside; it must never pass as a normal build or a release.
 if [[ "$build_kind" == "probe" && "${LCX_ALLOW_PROBE_BUNDLE:-0}" != "1" ]]; then
   fail "bundle is a UI probe build (--version reports probe: true); refusing it unless LCX_ALLOW_PROBE_BUNDLE=1 is set"
 fi
 
-# Unset LCX_WAVE0_DAEMON so the check must use the lcx-go beside the binary, not one from the caller.
+# Unset LCX_WAVE0_DAEMON so the check must use the lcx beside the binary, not one from the caller.
 self_check_json="$(env -u LCX_WAVE0_DAEMON -u LCX_DAEMON_TOKEN "$binary" --self-check 2>/dev/null)" ||
   fail "bundled binary --self-check failed: $self_check_json"
 self_check_ok="$(
@@ -135,7 +137,7 @@ import json, os, sys
 result = json.load(sys.stdin)
 daemon = result.get("daemon")
 ok = (result.get("ok") is True and isinstance(daemon, dict) and daemon.get("state") == "ready"
-      and daemon.get("stopped") is True
+      and daemon.get("stopped") is True and daemon.get("source") == "bundle"
       and os.path.realpath(str(daemon.get("executable", ""))) == os.path.realpath(sys.argv[1]))
 print("ok" if ok else "failed")
 ' "$companion" 2>/dev/null
@@ -148,7 +150,7 @@ printf '    identifier: %s\n' "$bundle_id"
 printf '    version: %s (%s)\n' "$short_version" "$binary_version"
 printf '    executable: Contents/MacOS/%s\n' "$executable"
 printf '    architecture: %s\n' "$archs"
-printf '    companion: Contents/MacOS/lcx-go (%s)\n' "$companion_archs"
+printf '    companion: Contents/MacOS/lcx (%s)\n' "$companion_archs"
 printf '    commit: %s\n' "$binary_commit"
 printf '    core: %s (runtime %s)\n' "$core_version" "$core_runtime"
 printf '    build: %s\n' "$build_kind"

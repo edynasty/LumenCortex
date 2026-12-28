@@ -43,7 +43,7 @@ func runEvalCommand(ctx context.Context, engine *lcx.Engine, args []string) erro
 		return printJSON(value)
 	}
 	if len(args) != 2 || args[0] != "serve" {
-		return errors.New("usage: LCX_EVAL_ENABLED=1 lcx-go eval runtimes | eval serve <lc-session-id> (JSONL on stdin)")
+		return errors.New("usage: LCX_EVAL_ENABLED=1 lcx eval runtimes | eval serve <lc-session-id> (JSONL on stdin)")
 	}
 	sessionID := args[1]
 	ctx, cancel := context.WithCancel(ctx)

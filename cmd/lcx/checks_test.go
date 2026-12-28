@@ -13,7 +13,7 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// `lcx-go checks` reads and approves through the Engine's approval API (ADR-0017): status prints the
+// `lcx checks` reads and approves through the Engine's approval API (ADR-0017): status prints the
 // state the Engine reports, approve refuses a digest the configuration no longer has, and an approval
 // it makes is the one the Engine then runs the checks under.
 func TestChecksCommandUsesTheEngineApproval(t *testing.T) {

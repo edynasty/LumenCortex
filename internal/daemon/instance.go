@@ -120,6 +120,7 @@ type EndpointInfo struct {
 	Profile          string    `json:"profile"`
 	PID              int       `json:"pid"`
 	SocketPath       string    `json:"socketPath"`
+	StateDir         string    `json:"stateDir,omitempty"`
 	HostAPI          string    `json:"hostApi"`
 	WireProtocol     string    `json:"wireProtocol"`
 	StartedAt        time.Time `json:"startedAt"`
@@ -218,6 +219,7 @@ func AcquireInstance(paths ProfilePaths) (*Instance, error) {
 		Profile:          paths.Profile,
 		PID:              os.Getpid(),
 		SocketPath:       paths.SocketPath,
+		StateDir:         paths.StateDir,
 		HostAPI:          hostapi.APIVersion,
 		WireProtocol:     hostapi.WireProtocolVersion,
 		StartedAt:        time.Now().UTC(),
@@ -271,6 +273,27 @@ func (i *Instance) Close() error {
 		i.lock = nil
 	}
 	return errors.Join(errs...)
+}
+
+// VerifyEndpointPeer binds the stop target to the kernel-authenticated peer,
+// not just the PID in a potentially stale rendezvous file.
+func VerifyEndpointPeer(paths ProfilePaths, ep EndpointInfo) error {
+	if ep.Profile != paths.Profile || ep.SocketPath != paths.SocketPath || ep.PID <= 1 || ep.PID == os.Getpid() {
+		return ErrPeerMismatch
+	}
+	conn, err := net.DialTimeout("unix", paths.SocketPath, time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	peer, err := verifyUnixPeerCred(conn)
+	if err != nil {
+		return err
+	}
+	if peer.PID != ep.PID {
+		return ErrPeerMismatch
+	}
+	return nil
 }
 
 // ReadEndpoint reads <runtimeDir>/endpoint.json if present.

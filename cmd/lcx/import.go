@@ -9,7 +9,7 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const importUsage = "usage: lcx-go import sources | import list <source> [--all] [--query text] [--limit n] [--root dir] | import preview <source> [--root dir] <session> | import run <source> [--root dir] <session>"
+const importUsage = "usage: lcx import sources | import list <source> [--all] [--query text] [--limit n] [--root dir] | import preview <source> [--root dir] <session> | import run <source> [--root dir] <session>"
 
 // runImportCommand lists import sources and lists, previews and imports their sessions into this
 // workspace through Core's import pipeline (ADR-0011, ADR-0012).

@@ -55,7 +55,7 @@ func preflight(workspace string, warn io.Writer, newSession bool) error {
 	for _, v := range removedProviderEnv {
 		if os.Getenv(v.name) != "" {
 			set = append(set, v.name)
-			fmt.Fprintf(warn, "lcx-go: warning: %s is no longer read; configure %s\n", v.name, v.replacement)
+			fmt.Fprintf(warn, "lcx: warning: %s is no longer read; configure %s\n", v.name, v.replacement)
 		}
 	}
 	cfg, err := config.Load(workspace)
@@ -64,7 +64,7 @@ func preflight(workspace string, warn io.Writer, newSession bool) error {
 	}
 	eff := cfg.Effective()
 	for _, w := range eff.Warnings {
-		fmt.Fprintf(warn, "lcx-go: warning: %s\n", w.Message)
+		fmt.Fprintf(warn, "lcx: warning: %s\n", w.Message)
 	}
 	if !newSession {
 		return nil
@@ -81,7 +81,7 @@ func preflight(workspace string, warn io.Writer, newSession bool) error {
 		return err
 	}
 	for _, w := range model.Warnings {
-		fmt.Fprintf(warn, "lcx-go: warning: %s\n", w.Message)
+		fmt.Fprintf(warn, "lcx: warning: %s\n", w.Message)
 	}
 	if !model.ToolCalling {
 		return fmt.Errorf("model %s does not support tool calling", model.Ref)

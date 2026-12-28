@@ -3,7 +3,7 @@
 package main
 
 // SOL-P2-INC-04 regression (implemented in the Opus consolidated round): ordinary offline
-// `lcx-go daemon client revoke` keeps the empty retired namespace bound through hundreds of
+// `lcx daemon client revoke` keeps the empty retired namespace bound through hundreds of
 // register/revoke cycles across many principals, never deletes a receipt row (protected or clean,
 // any principal), and never retires another principal's active namespace.
 

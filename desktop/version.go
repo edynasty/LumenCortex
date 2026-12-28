@@ -150,7 +150,7 @@ func handleDiagnosticArgs(args []string, stdout, stderr io.Writer) (handled bool
 }
 
 // selfCheckResult is what `--self-check` prints: the build identity plus what the check saw of the
-// lcx-go daemon it started, asked for its health and stopped.
+// lcx daemon it started, asked for its health and stopped.
 type selfCheckResult struct {
 	OK      bool             `json:"ok"`
 	Error   string           `json:"error,omitempty"`
@@ -173,17 +173,17 @@ type selfCheckDaemon struct {
 }
 
 const (
-	// The names the backend reads (internal/backend/daemon.go); the self-check finds lcx-go the same way.
+	// The names the backend reads (internal/backend/daemon.go); the self-check finds lcx the same way.
 	selfCheckDaemonEnv     = "LCX_WAVE0_DAEMON"
-	selfCheckDaemonName    = "lcx-go"
+	selfCheckDaemonName    = "lcx"
 	selfCheckTimeout       = 45 * time.Second
 	selfCheckStopTimeout   = 10 * time.Second
 	selfCheckClientID      = "lumencortex-desktop-self-check"
 	selfCheckClientVersion = "self-check"
 )
 
-// selfCheckDaemonExecutable resolves lcx-go in the backend's order: LCX_WAVE0_DAEMON, then the lcx-go
-// beside this executable (symlinks resolved; Contents/MacOS/lcx-go in the app bundle), then PATH.
+// selfCheckDaemonExecutable resolves lcx in the backend's order: LCX_WAVE0_DAEMON, then the lcx
+// beside this executable (symlinks resolved; Contents/MacOS/lcx in the app bundle), then PATH.
 func selfCheckDaemonExecutable() (path, source string, err error) {
 	if bin := os.Getenv(selfCheckDaemonEnv); bin != "" {
 		return bin, "env", nil
@@ -203,11 +203,11 @@ func selfCheckDaemonExecutable() (path, source string, err error) {
 	return "", "", fmt.Errorf("no %s executable (set %s, ship it beside the app or put it on PATH)", selfCheckDaemonName, selfCheckDaemonEnv)
 }
 
-// runSelfCheck starts the lcx-go daemon Desktop depends on (DT-08) as a private instance, confirms it
+// runSelfCheck starts the lcx daemon Desktop depends on (DT-08) as a private instance, confirms it
 // answers a healthy daemon.health over its Unix socket, then stops it and waits for its process to
 // exit. Everything lives in a fresh short directory under /tmp (macOS limits a socket path to 104
 // bytes): the daemon's runtime and state directories and an isolated HOME and configuration
-// directory, passed only to the lcx-go processes, so the check reads no user configuration, reaches
+// directory, passed only to the lcx processes, so the check reads no user configuration, reaches
 // no user daemon and leaves nothing behind. This process opens no Core Engine.
 func runSelfCheck(stdout io.Writer) error {
 	result := selfCheckResult{Version: currentBuildInfo()}
@@ -260,7 +260,7 @@ func runSelfCheck(stdout io.Writer) error {
 	return reportSelfCheck(stdout, result, checkErr)
 }
 
-// selfCheckEnv is the lcx-go processes' environment: this process's, with HOME and the configuration
+// selfCheckEnv is the lcx processes' environment: this process's, with HOME and the configuration
 // directories pointed into the temporary root and no inherited daemon token or instance selection.
 func selfCheckEnv(home string) []string {
 	drop := map[string]bool{"HOME": true, "XDG_CONFIG_HOME": true, "XDG_CACHE_HOME": true, "XDG_STATE_HOME": true,
@@ -287,7 +287,7 @@ type selfCheckInstance struct {
 	stopErr error
 }
 
-// cli runs one lcx-go subcommand of this instance; the instance flags go right after the subcommand
+// cli runs one lcx subcommand of this instance; the instance flags go right after the subcommand
 // words, ahead of the subcommand's own flags.
 func (s *selfCheckInstance) cli(ctx context.Context, subcommand []string, args ...string) ([]byte, error) {
 	argv := append(append([]string{}, subcommand...), "--runtime-dir", s.run, "--state-dir", s.state)
@@ -297,7 +297,7 @@ func (s *selfCheckInstance) cli(ctx context.Context, subcommand []string, args .
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("lcx-go %s: %w: %s", strings.Join(subcommand, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("lcx %s: %w: %s", strings.Join(subcommand, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -393,7 +393,7 @@ func (s *selfCheckInstance) cleanup() error {
 }
 
 // waitProcessExit reports whether pid is gone within timeout. The daemon is detached from this process
-// (lcx-go daemon ensure starts it in its own session), so it is polled rather than waited for.
+// (lcx daemon ensure starts it in its own session), so it is polled rather than waited for.
 func waitProcessExit(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {

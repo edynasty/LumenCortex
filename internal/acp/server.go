@@ -295,7 +295,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 	}
 	effective := pickerCatalog(cfg)
 	for _, warning := range effective.Warnings {
-		fmt.Fprintln(s.diagnostics, "lcx-go: warning:", warning.Message)
+		fmt.Fprintln(s.diagnostics, "lcx: warning:", warning.Message)
 	}
 	var pinned config.ModelRef
 	var agentID string

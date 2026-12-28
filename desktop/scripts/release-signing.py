@@ -23,10 +23,10 @@ import uuid
 APP_ID = "com.wails.lumencortex-desktop"
 APP = "LumenCortex Desktop.app"
 MAIN = "Contents/MacOS/LumenCortex"
-# The audited companion: lcx-go, the external daemon the app reaches Core through (DT-08). It is the
+# The audited companion: lcx, the external daemon the app reaches Core through (DT-08). It is the
 # only nested code allowed, signed on its own before the outer bundle.
-COMPANION = "Contents/MacOS/lcx-go"
-COMPANION_ID = APP_ID + ".lcx-go"
+COMPANION = "Contents/MacOS/lcx"
+COMPANION_ID = APP_ID + ".lcx"
 UNIVERSAL = ["arm64", "x86_64"]
 MODULE = "github.com/edynasty/LumenCortex"
 CODESIGN = "/usr/bin/codesign"
@@ -91,10 +91,10 @@ def stream_sha(f):
     return h.hexdigest()
 
 
-def bundle_id(app):
-    # The bundle ships exactly two Mach-O files: the app and the audited lcx-go companion. Do not
+def inspect_bundle(app, *, digest=False):
+    # The bundle ships exactly two Mach-O files: the app and the audited lcx companion. Do not
     # deep-sign unreviewed nested code.
-    require(app.is_dir() and not app.is_symlink() and app.name == APP, "wrong app")
+    require(app.is_dir() and not app.is_symlink(), "wrong app")
     files = []
     seen = set()
     for p in sorted(app.rglob("*")):
@@ -114,10 +114,17 @@ def bundle_id(app):
                 require(f.read(4).hex() not in (
                     "feedface", "feedfacf", "cefaedfe", "cffaedfe",
                     "cafebabe", "bebafeca", "cafebabf", "bfbafeca"), "nested Mach-O")
-        with p.open("rb") as f:
-            files.append([name, stream_sha(f)])
+        if digest:
+            with p.open("rb") as f:
+                files.append([name, stream_sha(f)])
     require(MAIN in seen, "missing app executable")
-    require(COMPANION in seen, "missing lcx-go companion")
+    require(COMPANION in seen, "missing lcx companion")
+    return files
+
+
+def bundle_id(app):
+    require(app.name == APP, "wrong app")
+    files = inspect_bundle(app, digest=True)
     return hashlib.sha256(json.dumps(files).encode()).hexdigest()
 
 
@@ -129,6 +136,16 @@ def load_plist(path):
     return plistlib.loads(raw, fmt=fmt)
 
 
+def companion_identity(app, archs, runtime_version):
+    companion = app / COMPANION
+    for arch in archs:
+        details = run(CODESIGN, "--display", "--verbose=4", "--arch", arch, companion, display=True)
+        require("Identifier=" + COMPANION_ID in details.splitlines(), "wrong lcx companion identifier")
+    output = run(companion.resolve(), "--version")
+    require(re.fullmatch(r"lcx " + re.escape(runtime_version) + r"(?: \([0-9a-f]+, [^()\s]+\))?(?:\+dirty)?\n?", output),
+            "lcx companion version mismatch")
+
+
 def identity(app, version, commit):
     info = load_plist(app / "Contents/Info.plist")
     require(info["CFBundleIdentifier"] == APP_ID and info["CFBundleExecutable"] == "LumenCortex"
@@ -137,13 +154,14 @@ def identity(app, version, commit):
     require(sorted(run(LIPO, "-archs", binary).split()) == UNIVERSAL, "not Universal 2")
     companion = app / COMPANION
     require(not companion.is_symlink() and companion.is_file() and os.access(companion, os.X_OK),
-            "missing lcx-go companion")
-    require(sorted(run(LIPO, "-archs", companion).split()) == UNIVERSAL, "lcx-go companion not Universal 2")
+            "missing lcx companion")
+    require(sorted(run(LIPO, "-archs", companion).split()) == UNIVERSAL, "lcx companion not Universal 2")
     data = json.loads(run(binary.resolve(), "--version"))
     require(data["appVersion"] == version and data["commit"] == commit and data["coreModule"] == MODULE
             and data["coreVersion"] == "v" + version and data["coreLocal"] is False
             and not data.get("coreLocalPath") and data.get("probe", False) is False
             and data["coreRuntimeVersion"].split("-")[0] == version, "binary identity mismatch")
+    companion_identity(app, UNIVERSAL, data["coreRuntimeVersion"])
 
 
 def signature(path, image=False, identifier=APP_ID):
@@ -244,7 +262,7 @@ def verify_copy(work, app, kind):
     expected = read(work, "app")
     digest = bundle_id(app)
     require(digest == expected["bundleSHA256"], "packaged app differs from stapled original")
-    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx-go companion differs")
+    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx companion differs")
     assess(app)
     identity(app, expected["version"], expected["commit"])
     save(work, "verified-" + kind, digest)
@@ -277,7 +295,7 @@ def publication(version, commit):
     companion = proof["app"]["companion"]
     require(companion["path"] == COMPANION and companion["identifier"] == COMPANION_ID
             and companion["archs"] == UNIVERSAL and re.fullmatch("[a-f0-9]{64}", companion["sha256"]),
-            "invalid lcx-go companion record")
+            "invalid lcx companion record")
     for key in ("app", "dmg"):
         receipt = proof[key]
         require(receipt["status"] == "Accepted" and receipt["stapled"] and receipt["staplerValidated"]
@@ -321,7 +339,7 @@ def verify_copy_adhoc(work, app, kind):
     expected = read(work, "app")
     digest = bundle_id(app)
     require(digest == expected["bundleSHA256"], "packaged app differs from verified original")
-    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx-go companion differs")
+    require(sha(app / COMPANION) == expected["companion"]["sha256"], "packaged lcx companion differs")
     signature_adhoc(app)
     identity(app, expected["version"], expected["commit"])
     save(work, "verified-" + kind, digest)
@@ -352,7 +370,7 @@ def publication_adhoc(version, commit):
     companion = m["companion"]
     require(companion["path"] == COMPANION and companion["identifier"] == COMPANION_ID
             and companion["archs"] == UNIVERSAL and re.fullmatch("[a-f0-9]{64}", companion["sha256"]),
-            "invalid lcx-go companion record")
+            "invalid lcx companion record")
     artifacts = []
     for ext in ("dmg", "zip"):
         path = Path(base + ext)
@@ -382,6 +400,9 @@ if __name__ == "__main__":
             publication(*args)
         elif command == "publish-adhoc":
             publication_adhoc(*args)
+        elif command == "companion":
+            inspect_bundle(paths[0])
+            companion_identity(paths[0], args[1].split(), args[2])
         elif command == "identity-adhoc":
             identity_adhoc(paths[0], *args[1:])
         elif command == "app":

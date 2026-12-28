@@ -294,11 +294,32 @@ func acpState(t *testing.T, wantDB bool) string {
 
 func TestACPVersion(t *testing.T) {
 	_, ws := isolatedCLIEnv(t)
-	for _, arg := range []string{"--version", "-v", "version"} {
+	for _, arg := range []string{"--version", "-v"} {
 		out, stderr, err := runCLISubprocess(t, ws, nil, arg)
-		if err != nil || out != "lcx-go "+lcx.GoRuntimePreviewVersion+"\n" {
+		if err != nil || stderr != "" || out != currentBuild().concise()+"\n" {
 			t.Fatalf("%s: %v stdout=%q stderr=%q", arg, err, out, stderr)
 		}
+	}
+	out, stderr, err := runCLISubprocess(t, ws, nil, "version", "--json")
+	var got map[string]any
+	b := currentBuild()
+	if err != nil || stderr != "" || json.Unmarshal([]byte(out), &got) != nil || got["version"] != lcx.GoRuntimePreviewVersion || got["commit"] != b.Commit || got["commitTime"] != b.CommitTime || got["modified"] != b.Modified || got["goVersion"] != b.GoVersion || got["os"] != b.OS || got["arch"] != b.Arch || got["executable"] != b.Executable {
+		t.Fatalf("version --json: %v stdout=%q stderr=%q", err, out, stderr)
+	}
+	out, stderr, err = runCLISubprocess(t, ws, nil, "version")
+	if err != nil || stderr != "" || !strings.Contains(out, "Go: "+b.GoVersion) || !strings.Contains(out, "Executable: "+b.Executable) || !strings.Contains(out, "Platform: "+b.OS+"/"+b.Arch) {
+		t.Fatalf("version: %v stdout=%q stderr=%q", err, out, stderr)
+	}
+	for _, arg := range []string{"--help", "-h", "help"} {
+		out, stderr, err := runCLISubprocess(t, ws, nil, arg)
+		for _, command := range strings.Fields("agent acp daemon sessions worktree checks db plugins provider version update") {
+			if err != nil || stderr != "" || !strings.Contains(out, "\n  "+command+" ") {
+				t.Fatalf("%s missing %s: %v %s %s", arg, command, err, out, stderr)
+			}
+		}
+	}
+	if out, _, err := runCLISubprocess(t, ws, nil, "version", "--invalid"); err == nil || out != "" {
+		t.Fatalf("invalid flag accepted: %s", out)
 	}
 	acpState(t, false)
 }
@@ -560,7 +581,7 @@ func TestACPBrokenStdoutExitsThroughMain(t *testing.T) {
 	cmd.Stdout = w
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "lcx-go:") {
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "lcx:") {
 		t.Fatalf("closed output bypassed normal shutdown: %v, %s", err, stderr.String())
 	}
 }

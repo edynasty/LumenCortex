@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '1'
+  GOFLAGS: ''
+
 concurrency:
   group: go-runtime-${{ github.event_name == 'workflow_dispatch' && format('candidate-{0}', inputs.candidate_sha) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -77,9 +82,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: go mod download
-      - run: go test -count=1 -timeout=30m ./...
+      - run: scripts/test.sh
       - run: go vet ./...
-      - run: go build ./cmd/lcx-go
+      - run: go build -o "$RUNNER_TEMP/lcx" ./cmd/lcx
       - name: Record native Linux shell ownership cases
         shell: bash
         run: |

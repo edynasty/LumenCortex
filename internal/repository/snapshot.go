@@ -122,6 +122,12 @@ type WorkspaceSnapshot struct {
 	digest  string
 }
 
+// Dirty includes an incomplete inventory: only a fully observed checkout
+// without changes can identify a build by HEAD alone.
+func (w WorkspaceSnapshot) Dirty() bool {
+	return !w.Complete || len(w.entries) != 0
+}
+
 // SnapshotWorkspace reads HEAD and the listed paths in one bounded status invocation.
 func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes,

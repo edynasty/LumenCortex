@@ -11,8 +11,25 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-// DT-04b/DT-08: the migrated bindings reach Core through the Host adapter over the managed lcx-go
+// DT-04b/DT-08: the migrated bindings reach Core through the Host adapter over the managed lcx
 // daemon. These tests drive the real backend.Runtime (the object every Wails binding delegates to).
+
+func TestDaemonExecutableFromPath(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "lcx")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(self, bin); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(DaemonBinaryEnv, "")
+	t.Setenv("PATH", dir)
+	if got, err := daemonExecutable(); err != nil || got != bin {
+		t.Fatalf("daemon executable = %q, %v; want %q", got, err, bin)
+	}
+}
 
 func openHostRuntime(t *testing.T) (*Runtime, string) {
 	t.Helper()

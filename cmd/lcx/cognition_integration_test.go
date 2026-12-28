@@ -973,7 +973,7 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 		t.Fatalf("origin cognition failed: %+v", originRes)
 	}
 
-	// 2. Run `lcx-go cognition maintain` to produce a qualified kc_* candidate.
+	// 2. Run `lcx cognition maintain` to produce a qualified kc_* candidate.
 	srv.setHandler(func(_ int, body map[string]any) sseReply {
 		refs := wireMaintenanceRefs(body)
 		cand, _ := json.Marshal(map[string]any{

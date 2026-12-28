@@ -41,16 +41,16 @@ func splitFlagArgs(fs *flag.FlagSet, args []string) (flags, positional []string)
 }
 
 const pluginsUsage = `usage:
-  lcx-go plugins [list]                       registered in-process plugins
-  lcx-go plugins enable <id> | disable <id>   enable or disable one plugin
-  lcx-go plugins capabilities [--denylist a,b] [--capability c] [--session id]
+  lcx plugins [list]                       registered in-process plugins
+  lcx plugins enable <id> | disable <id>   enable or disable one plugin
+  lcx plugins capabilities [--denylist a,b] [--capability c] [--session id]
                                               every tool a run could be offered, with source,
                                               permission, availability and requirements
-  lcx-go plugins cost [--session id]          tool-schema bytes a request carries, by source
-  lcx-go plugins templates                    shipped MCP server templates
-  lcx-go plugins apply <template> [--scope global|project]
+  lcx plugins cost [--session id]          tool-schema bytes a request carries, by source
+  lcx plugins templates                    shipped MCP server templates
+  lcx plugins apply <template> [--scope global|project]
                                               write a template as a disabled mcp.json entry
-  lcx-go plugins server <enable|disable> <id> [--scope global|project]
+  lcx plugins server <enable|disable> <id> [--scope global|project]
                                               enable or disable a configured MCP server`
 
 // runPluginsCommand shows the plugin catalog, the capability registry and the shipped MCP templates,

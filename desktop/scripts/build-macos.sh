@@ -15,7 +15,7 @@
 # release build that extracted an exact commit. A build of a working tree with uncommitted changes
 # records its commit as <sha>-dirty.
 #
-# The bundle also ships Contents/MacOS/lcx-go, the external daemon the app reaches Core through
+# The bundle also ships Contents/MacOS/lcx, the external daemon the app reaches Core through
 # (DT-08). It is built for the same architecture(s) from the Core module this tree is locked to
 # (scripts/release-lib.sh lcx_build_companion) and signed ad hoc on its own before the outer bundle.
 #
@@ -71,12 +71,24 @@ else
     commit="$commit-dirty"
   fi
 fi
+# Wails otherwise reuses nested code left by previous builds in its scratch directory.
+set_clean=1
 has_ldflags=0
-for arg in "$@"; do [[ "$arg" == "-ldflags" ]] && has_ldflags=1; done
+skip_frontend=0
+for arg in "$@"; do
+  case "$arg" in
+    -clean) set_clean=0 ;;
+    -ldflags) has_ldflags=1 ;;
+    -s|-skipfrontend) skip_frontend=1 ;;
+  esac
+done
 build_args=("$@")
 if [[ "$has_ldflags" -eq 0 ]]; then
   built_at="${LCX_APP_BUILT_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
   build_args=(-ldflags "-X main.appVersion=$version -X main.appCommit=$commit -X main.appBuiltAt=$built_at" "$@")
+fi
+if [[ "$set_clean" -eq 1 ]]; then
+  build_args=(-clean "${build_args[@]}")
 fi
 
 # Wails builds into build/bin, the same bundle `wails dev` uses and empties on exit. Wails v2.16 can
@@ -88,8 +100,10 @@ build_started="$(date +%s)"
 build_log="$(mktemp "${TMPDIR:-/tmp}/lcx-wails-build.XXXXXX")"
 clean_log="$build_log.clean"
 trap 'rm -f "$build_log" "$clean_log"' EXIT
-skip_frontend=0
-for arg in "$@"; do [[ "$arg" == "-skipfrontend" ]] && skip_frontend=1; done
+if [[ "$skip_frontend" -eq 1 && ! -s frontend/dist/index.html ]]; then
+  echo "Skipping the frontend requires a prebuilt frontend/dist/index.html" >&2
+  exit 1
+fi
 if ! "$wails" build -platform "darwin/$arch" "${build_args[@]}" 2>&1 | tee "$build_log"; then
   echo "Wails build command failed; see output above." >&2
   exit 1
@@ -122,7 +136,7 @@ icns="build/darwin/iconfile.icns"
 [[ -f "$icns" ]] || { echo "missing $icns (run: node scripts/generate-app-icon.mjs)" >&2; exit 1; }
 cp "$icns" "$bundle/Contents/Resources/iconfile.icns"
 # The companion daemon is nested code: it is signed on its own first, then the outer bundle seals it.
-lcx_build_companion "$bundle" "$arch" || { echo "could not build the bundled lcx-go daemon" >&2; exit 1; }
+lcx_build_companion "$bundle" "$arch" || { echo "could not build the bundled lcx daemon" >&2; exit 1; }
 codesign --force --sign - "$bundle" >/dev/null
 
 scripts/verify-macos-bundle.sh "$bundle" "$arch" "$version"

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// `lcx-go governor plan --curator` fails closed (ADR-0018, plan T1-S3): the curator is a model
+// `lcx governor plan --curator` fails closed (ADR-0018, plan T1-S3): the curator is a model
 // request with no request envelope, so the command refuses before any request leaves the process.
 func TestGovernorCuratorFailsClosedWithoutAModelCall(t *testing.T) {
 	srv := newFakeProvider(t)

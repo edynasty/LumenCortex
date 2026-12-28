@@ -8,7 +8,7 @@ on:
       - 'host/**'
       - 'hostapi/**'
       - 'hostclient/**'
-      - 'cmd/lcx-go/**'
+      - 'cmd/lcx/**'
       - 'internal/daemon/**'
       - 'runtime/**'
       - 'go.*'
@@ -21,7 +21,7 @@ on:
       - 'host/**'
       - 'hostapi/**'
       - 'hostclient/**'
-      - 'cmd/lcx-go/**'
+      - 'cmd/lcx/**'
       - 'internal/daemon/**'
       - 'runtime/**'
       - 'go.*'
@@ -44,6 +44,11 @@ defaults:
 
 permissions:
   contents: read
+
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '1'
+  GOFLAGS: ''
 
 concurrency:
   group: desktop-ci-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
@@ -117,8 +122,8 @@ jobs:
       - name: Build the daemon from the same checkout
         working-directory: .
         run: |
-          CGO_ENABLED=1 go build -mod=readonly -trimpath -o desktop/build/wave0/bin/lcx-go ./cmd/lcx-go
-          echo "LCX_WAVE0_DAEMON=${GITHUB_WORKSPACE}/desktop/build/wave0/bin/lcx-go" >> "$GITHUB_ENV"
+          CGO_ENABLED=1 go build -mod=readonly -trimpath -o desktop/build/wave0/bin/lcx ./cmd/lcx
+          echo "LCX_WAVE0_DAEMON=${GITHUB_WORKSPACE}/desktop/build/wave0/bin/lcx" >> "$GITHUB_ENV"
       - run: go test -count=1 -timeout=15m ./... && go vet ./...
       - name: Build the exact-pin IPC acceptance fixtures
         run: bash scripts/wave0/freeze-ipc.sh

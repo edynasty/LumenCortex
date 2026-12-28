@@ -13,7 +13,7 @@ func runCatalogMaintenance(ctx context.Context, args []string) error {
 		return errors.New("mutating catalog repair disabled: no verified native owner-consent broker")
 	}
 	if len(args) != 1 || (args[0] != "inspect" && args[0] != "repair") {
-		return errors.New("usage: lcx-go mcp catalog inspect | repair [--confirm]")
+		return errors.New("usage: lcx mcp catalog inspect | repair [--confirm]")
 	}
 	view, e := lcx.InspectCurrentMCPCatalogAuthority(ctx)
 	if e != nil {

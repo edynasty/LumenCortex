@@ -12,6 +12,34 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
+func TestBuildInfoLines(t *testing.T) {
+	b := buildInfo{Version: "0.3.0-preview"}
+	if got := b.concise(); got != "lcx 0.3.0-preview" {
+		t.Fatalf("unversioned checkout: %q", got)
+	}
+	b.Commit = "0123456789abcdef"
+	b.CommitTime = "2026-12-28T05:30:51Z"
+	const clean = "lcx 0.3.0-preview (0123456789, 2026-12-28T05:30:51Z)"
+	if got := b.concise(); got != clean {
+		t.Fatalf("clean: %q", got)
+	}
+	b.Modified = true
+	if got := b.concise(); got != clean+"+dirty" {
+		t.Fatalf("dirty: %q", got)
+	}
+}
+
+func TestCLIProviderPreflightSendsNothing(t *testing.T) {
+	file, ws := isolatedCLIEnv(t)
+	p := newFakeProvider(t)
+	writeConfig(t, file, globalFor(p.URL, ""))
+	out, stderr, err := runCLISubprocess(t, ws, map[string]string{"LOCAL_TEST_KEY": "offline"}, "provider", "check")
+	if err != nil || len(p.requests()) != 0 || !strings.Contains(out, "no request sent") {
+		t.Fatalf("provider check: %s %s %v", out, stderr, err)
+	}
+	acpState(t, false)
+}
+
 func TestGoCLIWorktreeCommandsExposeSessionIsolation(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

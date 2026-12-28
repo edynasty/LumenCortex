@@ -150,7 +150,7 @@ func TestDowngradeToOneThenReopenReupgrades(t *testing.T) {
 // administration path without an ordinary Open first creating, locking or migrating the workspace.
 // On an empty workspace Open would create .lumencortex/lumencortex.db; the command must not.
 func TestDBCommandDispatchesBeforeOpen(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "lcx-go")
+	bin := filepath.Join(t.TempDir(), "lcx")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)

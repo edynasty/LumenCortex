@@ -19,16 +19,16 @@ import (
 	"github.com/edynasty/LumenCortex/hostclient"
 )
 
-// Daemon session (DESK-W3 DT-08, the only mode). Desktop reaches Core only through the local lcx-go
+// Daemon session (DESK-W3 DT-08, the only mode). Desktop reaches Core only through the local lcx
 // daemon over its Unix socket: it opens no Engine or RunSupervisor of its own, so the daemon is the
 // single holder of each workspace store. A Host refusal is the answer; nothing falls back to an
 // in-process Engine.
 const (
-	// DaemonBinaryEnv names the lcx-go executable; without it, the lcx-go next to the running
-	// executable (Contents/MacOS/lcx-go in the app bundle) and then lcx-go on PATH are used.
+	// DaemonBinaryEnv names the lcx executable; without it, the lcx next to the running
+	// executable (Contents/MacOS/lcx in the app bundle) and then lcx on PATH are used.
 	DaemonBinaryEnv = "LCX_WAVE0_DAEMON"
 	// daemonExecutableName is the companion executable shipped beside the app binary.
-	daemonExecutableName = "lcx-go"
+	daemonExecutableName = "lcx"
 	// daemonTokenEnv supplies an already registered client token (the CLI reads the same name).
 	daemonTokenEnv = "LCX_DAEMON_TOKEN"
 	// daemonClientFileEnv overrides where Desktop keeps its registered client identity (tests).
@@ -84,7 +84,7 @@ type daemonConn struct {
 	record        daemonClientRecord
 	// run executes the daemon CLI; tests replace it.
 	run func(ctx context.Context, args ...string) ([]byte, error)
-	// initErr is why the connection could not be set up (no lcx-go executable). Every client call
+	// initErr is why the connection could not be set up (no lcx executable). Every client call
 	// answers it: a daemon session that cannot reach its daemon refuses instead of using Embedded.
 	initErr error
 }
@@ -119,16 +119,16 @@ func newDaemonConn() (*daemonConn, error) {
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err != nil {
-			return nil, fmt.Errorf("lcx-go %s: %w: %s", args[0]+" "+args[1], err, strings.TrimSpace(stderr.String()))
+			return nil, fmt.Errorf("lcx %s: %w: %s", args[0]+" "+args[1], err, strings.TrimSpace(stderr.String()))
 		}
 		return out, nil
 	}
 	return d, nil
 }
 
-// daemonExecutable resolves the lcx-go executable: LCX_WAVE0_DAEMON, then the lcx-go beside the running
-// executable (os.Executable with symlinks resolved: Contents/MacOS/lcx-go inside the app bundle), then
-// lcx-go on PATH. None found is an UNAVAILABLE refusal.
+// daemonExecutable resolves the lcx executable: LCX_WAVE0_DAEMON, then the lcx beside the running
+// executable (os.Executable with symlinks resolved: Contents/MacOS/lcx inside the app bundle), then
+// lcx on PATH. None found is an UNAVAILABLE refusal.
 func daemonExecutable() (string, error) {
 	if bin := os.Getenv(DaemonBinaryEnv); bin != "" {
 		return bin, nil
@@ -148,7 +148,7 @@ func daemonExecutable() (string, error) {
 	return "", hostapi.NewError(hostapi.CodeUnavailable, fmt.Sprintf("daemon session: no %s executable (set %s, ship it beside the app or put it on PATH)", daemonExecutableName, DaemonBinaryEnv))
 }
 
-// cli runs one lcx-go daemon subcommand. The instance flags (--runtime-dir, --state-dir) go right
+// cli runs one lcx daemon subcommand. The instance flags (--runtime-dir, --state-dir) go right
 // after the subcommand words, ahead of its own flags and positional arguments: flag.FlagSet stops
 // parsing at the first positional one, so a flag after `<clientId>` would be refused (NEON-W3S2-02).
 func (d *daemonConn) cli(ctx context.Context, subcommand []string, args ...string) ([]byte, error) {

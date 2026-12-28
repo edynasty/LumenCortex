@@ -22,7 +22,7 @@ import (
 )
 
 // TestMain lets the integration tests run the real entry point: the test binary re-executes
-// itself as lcx-go when LCX_TEST_RUN_MAIN is set. The package runs against a private home, so no
+// itself as lcx when LCX_TEST_RUN_MAIN is set. The package runs against a private home, so no
 // test reads or writes the user's configuration, credentials or installed skills.
 func TestMain(m *testing.M) {
 	if os.Getenv("LCX_TEST_RUN_MAIN") == "1" {
@@ -352,7 +352,7 @@ func TestSecretReferenceResolvesThroughTheCredentialFile(t *testing.T) {
 	}
 }
 
-// The real entry point: `lcx-go agent` and `lcx-go resume` take the provider, model, key and
+// The real entry point: `lcx agent` and `lcx resume` take the provider, model, key and
 // headers from lumencortex.json and run to completion against a scripted server.
 func TestCLIAgentAndResumeUseUnifiedConfig(t *testing.T) {
 	srv := newFakeProvider(t)

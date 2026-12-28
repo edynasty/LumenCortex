@@ -19,11 +19,11 @@ import (
 
 func runDaemonCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lcx-go daemon <serve|ensure|status|stop|client> [flags]")
+		return errors.New("usage: lcx daemon <serve|ensure|status|stop|client> [flags]")
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
-		fmt.Println("usage: lcx-go daemon <serve|ensure|status|stop|client> [flags]")
+		fmt.Println("usage: lcx daemon <serve|ensure|status|stop|client> [flags]")
 		return nil
 	case "serve":
 		return runDaemonServe(ctx, args[1:])
@@ -64,7 +64,7 @@ func runDaemonServe(ctx context.Context, args []string) error {
 		Profile:            pf.profile,
 		RuntimeDir:         pf.runtimeDir,
 		StateDir:           pf.stateDir,
-		ProductVersion:     "0.1.0",
+		ProductVersion:     currentBuild().Version,
 		ProviderFactory:    providerFactory,
 		CredentialResolver: cliCredentials(),
 		Eval:               evalOptionsFromEnv(),
@@ -177,44 +177,47 @@ func runDaemonStop(ctx context.Context, args []string) error {
 	if !running {
 		return printJSON(map[string]any{"stopped": true, "wasRunning": false})
 	}
-	tok := strings.TrimSpace(*token)
+	result, err := stopDaemon(ctx, paths, ep, *token, *confirm)
+	if err != nil {
+		return err
+	}
+	return printJSON(result)
+}
+
+// Signal fallback and authenticated drain have different receipts. Preserve
+// the latter in full: successful RPC delivery does not confirm a clean stop.
+func stopDaemon(ctx context.Context, paths daemon.ProfilePaths, ep daemon.EndpointInfo, token string, confirm bool) (any, error) {
+	if err := daemon.VerifyEndpointPeer(paths, ep); err != nil {
+		return nil, fmt.Errorf("refusing to stop an unverified daemon: %w", err)
+	}
+	tok := strings.TrimSpace(token)
 	if tok == "" {
 		tok = strings.TrimSpace(os.Getenv("LCX_DAEMON_TOKEN"))
 	}
 	if tok != "" {
-		tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{
-			SocketPath: ep.SocketPath,
-			Token:      tok,
-		})
+		tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{SocketPath: ep.SocketPath, Token: tok})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer tr.Close()
-		cli, err := hostclient.Dial(ctx, tr, "lcx-go-cli", "0.1.0", hostapi.CapDaemonAdmin)
+		cli, err := hostclient.Dial(ctx, tr, "lcx-cli", currentBuild().Version, hostapi.CapDaemonAdmin)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		res, err := cli.DaemonDrain(ctx, hostapi.DaemonDrainRequest{
-			Action:  hostapi.DrainActionStop,
-			Confirm: *confirm,
-		})
-		if err != nil {
-			return err
-		}
-		return printJSON(res)
+		return cli.DaemonDrain(ctx, hostapi.DaemonDrainRequest{Action: hostapi.DrainActionStop, Confirm: confirm})
 	}
-	if !*confirm {
-		return errors.New("daemon stop without --token requires --confirm to signal the local daemon PID")
+	if !confirm {
+		return nil, errors.New("daemon stop without --token requires --confirm to signal the local daemon PID")
 	}
 	if err := signalDaemonTerminate(ep.PID); err != nil {
-		return err
+		return nil, err
 	}
-	return printJSON(map[string]any{"signaled": true, "pid": ep.PID})
+	return map[string]any{"signaled": true, "pid": ep.PID}, nil
 }
 
 func runDaemonClient(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lcx-go daemon client <register|list|revoke|grants> [flags]")
+		return errors.New("usage: lcx daemon client <register|list|revoke|grants> [flags]")
 	}
 	switch args[0] {
 	case "register":
@@ -284,7 +287,7 @@ func runDaemonClient(args []string) error {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return errors.New("usage: lcx-go daemon client revoke [flags] <clientId>")
+			return errors.New("usage: lcx daemon client revoke [flags] <clientId>")
 		}
 		paths, err := daemon.ResolveProfilePaths(pf.profile, pf.runtimeDir, pf.stateDir)
 		if err != nil {
@@ -320,7 +323,7 @@ func runDaemonClient(args []string) error {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return errors.New("usage: lcx-go daemon client grants [flags] <clientId>")
+			return errors.New("usage: lcx daemon client grants [flags] <clientId>")
 		}
 		paths, err := daemon.ResolveProfilePaths(pf.profile, pf.runtimeDir, pf.stateDir)
 		if err != nil {

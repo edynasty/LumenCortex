@@ -285,7 +285,7 @@
       }
     },
     "worktreeQuarantine": {
-      "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx-go worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
+      "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
