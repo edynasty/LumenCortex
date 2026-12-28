@@ -383,6 +383,10 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 				t.Errorf("interactive=%v: missing task scope instruction %q", interactive, directive)
 			}
 		}
+		if !strings.Contains(system.Content, "least expensive permitted observation") || !strings.Contains(system.Content, "only repeat established evidence") ||
+			strings.Contains(system.Content, "Once the requirements pass, stop unless further optimization was requested") == interactive {
+			t.Fatalf("interactive=%v: wrong verification or stopping scope", interactive)
+		}
 		if strings.Contains(system.Content, "deliver a working version early") == interactive {
 			t.Fatalf("task-only delivery instruction has wrong scope: interactive=%v", interactive)
 		}

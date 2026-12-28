@@ -145,7 +145,7 @@ func compactBuiltinToolDescription(spec protocol.ToolSpec) string {
 	case toolSelectMCP:
 		return spec.Description // includes the bounded list of permitted server aliases
 	case "read_skill":
-		text := "Load matching skills by id before exploring or implementing; optional path reads a resource."
+		text := "Load skills matching the task and deliverable intent by id before exploring or implementing; optional path reads a resource."
 		if props, _ := spec.Parameters["properties"].(map[string]any); props["query"] != nil {
 			text += " Omit id to browse by query/offset."
 		}

@@ -54,7 +54,7 @@ func (s *Set) registerSkillTools() {
 	if s.skills == nil {
 		return
 	}
-	const description = "Call read_skill(id) for matches to the task domain and output medium across languages before probing or writing. " +
+	const description = "Call read_skill(id) for matches to the task domain and deliverable intent across languages before probing or writing. " +
 		"The id alone loads SKILL.md; add path only for a needed file or directory relative to the skill."
 	if _, ok := s.skills.(SkillCataloger); ok {
 		s.add(protocol.ToolSpec{

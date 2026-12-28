@@ -395,9 +395,12 @@ func skillsLayer(registry *skills.Registry, trusted bool) (PromptLayer, skills.P
 		layer.Reason = "no enabled skills"
 		return layer, result, nil
 	}
-	layer.Text = "## Skills (from " + layer.Source + ")\n\n" + result.Text
+	// Both catalog variants carry the same routing instructions. Only the
+	// individual descriptions are shortened for the compact projection.
+	header := "## Skills (from " + layer.Source + ")\n\n"
+	layer.Text = header + result.Text
 	if result.CompactText != "" {
-		layer.compactText = "## Skills (from " + layer.Source + ")\n\n" + result.CompactText
+		layer.compactText = header + result.CompactText
 	}
 	layer.Bytes, layer.Included = len(layer.Text), true
 	return layer, result, nil

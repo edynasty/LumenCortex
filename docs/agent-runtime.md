@@ -262,7 +262,9 @@ non-safety denials retain their existing override limits. A new Start gets a fre
 
 ### First action and optional verification
 
-`agent.SystemPrompt` directs the model to match the task domain **and deliverable** against the available skill catalog before exploring. Read the matching instructions with `read_skill` when offered; the catalog is not a request to load every skill. For a standalone output skip unrelated workspace surveys. For existing work prefer a targeted read, search or `list_dir` with a small `limit` over a shell listing. `limit` bounds the sorted entries returned (integer 1–500, default 500), not filesystem I/O; the result budget may shorten the preview further.
+`agent.SystemPrompt` directs the model to match the task domain and **deliverable intent** against the available skill catalog before exploring. Read matching instructions with `read_skill` when offered. A shared implementation medium is not a reason to import presentation conventions: a standalone SVG illustration can use motion mechanics without adding application controls. Repository rules, mandatory workflows and applicable accessibility requirements still apply.
+
+For a standalone output skip unrelated workspace surveys. For existing work prefer a targeted read, search or `list_dir` with a small `limit` over a shell listing. `limit` bounds the sorted entries returned (integer 1–500, default 500), not filesystem I/O; the result budget may shorten the preview further. Prefer the least expensive permitted observation that can change the result or support a material claim. Once obligations are met, stop rather than repeat established evidence and say what remains unverified.
 
 Load large skills separately. If a body exceeds the call's transcript share, `read_skill` reports the limit rather than presenting incomplete instructions. Retry alone or use a larger window.
 
