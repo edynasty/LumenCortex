@@ -57,9 +57,6 @@ type Scheduler struct {
 	startDone   chan struct{}
 	startCancel context.CancelFunc
 	cancel      context.CancelFunc
-	// deferred holds the tasks this process could not run because no agent runner was registered,
-	// with the time to try them again. It is bounded by the number of tasks and pruned as it expires.
-	deferred map[string]time.Time
 
 	done  chan struct{}
 	kick  chan struct{}
@@ -96,7 +93,6 @@ func New(opts Options) (*Scheduler, error) {
 		notify:      opts.Notify,
 		clock:       clock,
 		minInterval: minInterval,
-		deferred:    map[string]time.Time{},
 		done:        make(chan struct{}),
 		kick:        make(chan struct{}, 1),
 		timer:       timer,
@@ -225,12 +221,8 @@ func (s *Scheduler) Close() error {
 	return nil
 }
 
-// Wake re-arms the scheduler after an external change: a task was created or updated, or an agent
-// runner registered. Deferred tasks are retried at once.
+// Wake rechecks due tasks immediately after a schedule change or runner registration.
 func (s *Scheduler) Wake() {
-	s.mu.Lock()
-	s.deferred = map[string]time.Time{}
-	s.mu.Unlock()
 	select {
 	case s.kick <- struct{}{}:
 	default:
@@ -244,7 +236,8 @@ func (s *Scheduler) Wake() {
 // fires it once, whichever scheduler wins.
 func (s *Scheduler) applyMissed(ctx context.Context) error {
 	now := s.now()
-	due, err := s.store.DueSchedules(ctx, now.Add(-missedGrace))
+	// A missed skip still advances even in a process that cannot start agents.
+	due, err := s.store.DueSchedules(ctx, now.Add(-missedGrace), true)
 	if err != nil {
 		return err
 	}
@@ -328,10 +321,10 @@ func (s *Scheduler) loop(ctx context.Context) {
 	}
 }
 
-// tick fires every task that is due and not deferred. Firings run one at a time on this goroutine.
+// tick fires due tasks this process can dispatch, one at a time on this goroutine.
 func (s *Scheduler) tick(ctx context.Context) {
 	now := s.now()
-	due, err := s.store.DueSchedules(ctx, now)
+	due, err := s.store.DueSchedules(ctx, now, s.actions.AgentReady())
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("schedule: reading due tasks failed", "error", err)
@@ -342,12 +335,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if s.isDeferred(row.ID, now) {
-			continue
-		}
 		s.fire(ctx, row, fromRow(row), now)
 	}
-	s.pruneDeferred(now)
 }
 
 // fire claims one occurrence and runs it. The claim is the only place an occurrence is taken: a
@@ -355,6 +344,11 @@ func (s *Scheduler) tick(ctx context.Context) {
 // advanced the row) returns without running anything.
 func (s *Scheduler) fire(ctx context.Context, row session.ScheduledTask, t Task, now time.Time) {
 	if t.NextRunAt == nil || ctx.Err() != nil {
+		return
+	}
+	// Startup catch-up includes all kinds. A runner can also close during an
+	// earlier firing in the same batch. Leave the slot available to other Engines.
+	if t.Kind == KindAgent && !s.actions.AgentReady() {
 		return
 	}
 	if s.beginEffect != nil {
@@ -390,11 +384,11 @@ func (s *Scheduler) fire(ctx context.Context, row session.ScheduledTask, t Task,
 		return
 	}
 	t.NextRunAt, t.LastFiredAt, t.FireCount = next, &now, t.FireCount+1
-	s.run(ctx, claim, t, now, from)
+	s.run(ctx, claim, t, from)
 }
 
 // run performs a claimed firing: overlap check, then the action, then the recorded outcome.
-func (s *Scheduler) run(ctx context.Context, claim session.ScheduleClaim, t Task, now, claimedFrom time.Time) {
+func (s *Scheduler) run(ctx context.Context, claim session.ScheduleClaim, t Task, claimedFrom time.Time) {
 	started := time.Now()
 	if ctx.Err() != nil {
 		// No action has been dispatched. Restore only this claim's occurrence.
@@ -437,9 +431,7 @@ func (s *Scheduler) run(ctx context.Context, claim session.ScheduleClaim, t Task
 	case errors.Is(err, ErrBusy):
 		s.overlap(ctx, claim, t, started)
 	case errors.Is(err, ErrNoRunner):
-		if s.revert(ctx, claim, t.ID, &claimedFrom) {
-			s.deferUntil(t.ID, now.Add(noRunnerRetry))
-		}
+		s.revert(ctx, claim, t.ID, &claimedFrom)
 	case errors.As(err, &refused):
 		s.record(ctx, claim, t, session.ScheduleStatusFailed, t.LastRef, err.Error(), started)
 	default:
@@ -462,14 +454,12 @@ func (s *Scheduler) overlap(ctx context.Context, claim session.ScheduleClaim, t 
 	s.revert(ctx, claim, t.ID, &retry)
 }
 
-func (s *Scheduler) revert(ctx context.Context, claim session.ScheduleClaim, id string, retry *time.Time) bool {
+func (s *Scheduler) revert(ctx context.Context, claim session.ScheduleClaim, id string, retry *time.Time) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settlementTimeout)
 	defer cancel()
-	ok, err := s.store.RevertScheduleClaim(ctx, claim, retry)
-	if err != nil {
+	if _, err := s.store.RevertScheduleClaim(ctx, claim, retry); err != nil {
 		s.log.Warn("schedule: restoring a claim failed; outcome remains unconfirmed", "schedule_id", id, "error", err)
 	}
-	return ok
 }
 
 func payloadProblem(t Task) error {
@@ -537,35 +527,12 @@ func (s *Scheduler) emit(event string, t Task) {
 	}
 }
 
-func (s *Scheduler) isDeferred(id string, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at, ok := s.deferred[id]
-	return ok && now.Before(at)
-}
-
-func (s *Scheduler) deferUntil(id string, at time.Time) {
-	s.mu.Lock()
-	s.deferred[id] = at
-	s.mu.Unlock()
-}
-
-func (s *Scheduler) pruneDeferred(now time.Time) {
-	s.mu.Lock()
-	for id, at := range s.deferred {
-		if !now.Before(at) {
-			delete(s.deferred, id)
-		}
-	}
-	s.mu.Unlock()
-}
-
-// nextDelay is how long the loop may sleep: until the earliest due task, a deferred retry, or the
-// cap, so a row another process changed is noticed within a minute.
+// nextDelay uses the same eligibility as tick. A due agent without a runner
+// must neither force minSleep nor hide an upcoming shell timer.
 func (s *Scheduler) nextDelay(ctx context.Context) time.Duration {
 	now := s.now()
 	delay := maxSleep
-	if earliest, err := s.store.EarliestScheduleDue(ctx); err != nil {
+	if earliest, err := s.store.EarliestScheduleDue(ctx, s.actions.AgentReady()); err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("schedule: reading the next due time failed", "error", err)
 		}
@@ -574,13 +541,6 @@ func (s *Scheduler) nextDelay(ctx context.Context) time.Duration {
 			delay = wait
 		}
 	}
-	s.mu.Lock()
-	for _, at := range s.deferred {
-		if wait := at.Sub(now); wait < delay {
-			delay = wait
-		}
-	}
-	s.mu.Unlock()
 	if delay < minSleep {
 		// A row that is still due after a tick means its claim was lost (another process advanced it)
 		// or its write is about to land: sleeping a moment re-reads the row instead of spinning.

@@ -255,6 +255,12 @@ stateDiagram-v2
   jobs are cancelled (reason `run_ended`, event `jobs.run_ended`), except the session-keeping endings above:
   no job outlives the run that wanted it unobserved. Host and schedule jobs are not tied to a run and are
   never cancelled by a run's end. Engine close cancels the jobs it runs.
+- `Loop.waitForReportJobs` waits locally before collecting inputs for a subsequent ready workflow step
+  with `allowedTools: []`. All owned jobs share one 60 s window bounded by `runClock.toolDeadline`.
+  Only terminal state matters; no output, acknowledgement, tool call or workflow fact is produced.
+  `Loop.jobsCorrection` reads active jobs **before** `Store.PendingRunJobNotice`: removal from the active
+  set and publication of the terminal mark commit together. A still-deliverable mark of this run blocks
+  the stale answer, not the next answer after normal notice delivery. ADR-0025 delivery limits still apply.
 - Resume: a run whose session has queued, running or `outcome_unknown` jobs gets one runtime user row
   (origin `jobs`, ≤ 600 bytes, ≤ 8 jobs: id, state, command head) written by its Start transaction, next to
   the notebook index (ADR-0020 §5), so it checks the runtime's state instead of its transcript's. A
@@ -289,7 +295,9 @@ so it goes through the normal claim. The expression and zone are columns of the 
   and is tried again a few seconds later, and a wake-up that comes due during the run that scheduled it
   fires once that run ended. A previous firing whose job no longer exists (job retention deleted it) is
   not active.
-- An agent task fires only in a process with a `RunSupervisor`; otherwise it stays due.
+- Without an open `RunSupervisor`, normal due scans and the next timer consider only shell tasks.
+  Startup still applies `skip`; a missed `run_once` agent stays due without a claim. Registration wakes
+  the scheduler. If the runner disappears after the claim, only a proven refusal restores the slot.
 - A task whose stored trigger yields no further slot (a corrupted expression, an unknown zone) is
   disabled with `last_status = failed` and the reason in `last_error`, so it cannot fail on every tick.
 - An agent may schedule its own continuation: the tools `wakeup_schedule {delay_sec, message}` and

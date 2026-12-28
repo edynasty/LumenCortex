@@ -386,11 +386,14 @@ func (s *Store) DeleteSchedule(ctx context.Context, id string) error {
 	return nil
 }
 
-// DueSchedules returns the enabled tasks whose next_run_at is at or before at, earliest first.
-func (s *Store) DueSchedules(ctx context.Context, at time.Time) ([]ScheduledTask, error) {
+// The timer and the due scan must agree without loading ineligible agent payloads.
+const runnableSchedule = `enabled = 1 AND next_run_at IS NOT NULL AND (? OR kind = 'shell')`
+
+// DueSchedules returns eligible tasks due at or before at, earliest first.
+func (s *Store) DueSchedules(ctx context.Context, at time.Time, includeAgents bool) ([]ScheduledTask, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+scheduleColumns+` FROM scheduled_tasks
-		WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
-		ORDER BY next_run_at, schedule_id`, scheduleTime(at))
+		WHERE `+runnableSchedule+` AND next_run_at <= ?
+		ORDER BY next_run_at, schedule_id`, includeAgents, scheduleTime(at))
 	if err != nil {
 		return nil, err
 	}
@@ -406,12 +409,11 @@ func (s *Store) DueSchedules(ctx context.Context, at time.Time) ([]ScheduledTask
 	return out, rows.Err()
 }
 
-// EarliestScheduleDue is the next_run_at of the enabled task that comes due first; nil when no enabled
-// task waits on a time.
-func (s *Store) EarliestScheduleDue(ctx context.Context) (*time.Time, error) {
+// EarliestScheduleDue returns the first eligible slot or nil if none is scheduled.
+func (s *Store) EarliestScheduleDue(ctx context.Context, includeAgents bool) (*time.Time, error) {
 	var raw sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT MIN(next_run_at) FROM scheduled_tasks
-		WHERE enabled = 1 AND next_run_at IS NOT NULL`).Scan(&raw); err != nil {
+		WHERE `+runnableSchedule, includeAgents).Scan(&raw); err != nil {
 		return nil, err
 	}
 	return parseScheduleTime(raw), nil

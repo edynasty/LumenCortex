@@ -109,6 +109,17 @@ func (a scheduleActions) RunShell(ctx context.Context, t schedule.Task) (string,
 	return ref, err
 }
 
+// AgentReady excludes a supervisor that is still draining its runs during Close.
+func (a scheduleActions) AgentReady() bool {
+	runner := a.engine.agentRunnerRef()
+	if runner == nil {
+		return false
+	}
+	runner.mu.RLock()
+	defer runner.mu.RUnlock()
+	return !runner.closed
+}
+
 // RunAgent starts a run on the task's session with its prompt, its policy and the tool filters it
 // carries (a wake-up's are its scheduling run's). Without a supervisor the task stays due
 // (schedule.ErrNoRunner).

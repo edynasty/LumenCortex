@@ -72,19 +72,23 @@ func TestScheduleRowsRoundTrip(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("list = %d rows, err %v", len(all), err)
 	}
-	due, err := store.DueSchedules(ctx, next.Add(-time.Second))
+	due, err := store.DueSchedules(ctx, next.Add(-time.Second), true)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("due before the slot = %d, err %v", len(due), err)
 	}
-	due, err = store.DueSchedules(ctx, next)
+	due, err = store.DueSchedules(ctx, next, true)
 	if err != nil || len(due) != 1 || due[0].ID != "schedule_interval" {
 		t.Fatalf("due at the interval slot = %+v, err %v", due, err)
 	}
-	due, err = store.DueSchedules(ctx, at)
+	due, err = store.DueSchedules(ctx, at, true)
 	if err != nil || len(due) != 2 || due[0].ID != "schedule_interval" || due[1].ID != "schedule_once" {
 		t.Fatalf("due at the later slot = %+v, err %v", due, err)
 	}
-	earliest, err := store.EarliestScheduleDue(ctx)
+	due, err = store.DueSchedules(ctx, at, false)
+	if err != nil || len(due) != 1 || due[0].ID != "schedule_interval" {
+		t.Fatalf("shell-only scan = %+v, err %v", due, err)
+	}
+	earliest, err := store.EarliestScheduleDue(ctx, true)
 	if err != nil || earliest == nil || !earliest.Equal(next) {
 		t.Fatalf("earliest = %v, err %v", earliest, err)
 	}
@@ -132,8 +136,11 @@ func TestScheduleRowsRoundTrip(t *testing.T) {
 	if got.LastFiredAt == nil || !got.LastFiredAt.Equal(next) {
 		t.Fatalf("last fired at = %v, want %v", got.LastFiredAt, next)
 	}
-	if earliest, err = store.EarliestScheduleDue(ctx); err != nil || earliest == nil || !earliest.Equal(at) {
+	if earliest, err = store.EarliestScheduleDue(ctx, true); err != nil || earliest == nil || !earliest.Equal(at) {
 		t.Fatalf("earliest after disabling = %v, err %v", earliest, err)
+	}
+	if earliest, err = store.EarliestScheduleDue(ctx, false); err != nil || earliest != nil {
+		t.Fatalf("without a runner only a disabled shell remains: earliest=%v, err %v", earliest, err)
 	}
 
 	if err := store.DeleteSchedule(ctx, "schedule_interval"); err != nil {
@@ -314,7 +321,7 @@ func TestRevertScheduleClaimKeepsTaskDue(t *testing.T) {
 	if row.NextRunAt == nil || !row.NextRunAt.Equal(slot) {
 		t.Fatalf("next run after revert = %v, want %v", row.NextRunAt, slot)
 	}
-	due, err := store.DueSchedules(ctx, slot)
+	due, err := store.DueSchedules(ctx, slot, true)
 	if err != nil || len(due) != 1 {
 		t.Fatalf("due after revert = %d, err %v", len(due), err)
 	}

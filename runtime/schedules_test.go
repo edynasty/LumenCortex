@@ -262,7 +262,10 @@ func TestEngineShellScheduleFiresIntoJobQueue(t *testing.T) {
 // An agent task fires only once a RunSupervisor is registered: before that it stays due, and
 // unregistering the supervisor keeps it due again.
 func TestEngineAgentScheduleNeedsARunner(t *testing.T) {
-	engine, err := Open(Options{Workspace: t.TempDir()})
+	useGlobalConfig(t, modelConfig(""))
+	provider := &answeringProvider{}
+	engine, err := Open(Options{Workspace: t.TempDir(), RepoDir: t.TempDir(), DeferScheduler: true,
+		ProviderFactory: func(config.ResolvedModel) (protocol.Provider, error) { return provider, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,12 +279,42 @@ func TestEngineAgentScheduleNeedsARunner(t *testing.T) {
 		t.Fatalf("RunAgent without a supervisor: %v, want ErrNoRunner", err)
 	}
 
+	handle := newTestSession(t, engine, "resume the build")
+	at := time.Now().UTC().Add(-5 * time.Minute)
+	for _, policy := range []string{session.ScheduleRunOnce, session.ScheduleSkip} {
+		row := session.ScheduledTask{ID: "sched_" + policy, Name: "catch up", Kind: session.ScheduleKindAgent, SessionID: handle.ID,
+			Payload: json.RawMessage(`{"prompt":"report","policy":"read-only"}`), TriggerKind: session.ScheduleOnce,
+			RunAt: &at, NextRunAt: &at, Enabled: true, MissedPolicy: policy, CreatedAt: at, UpdatedAt: at}
+		if err := engine.store.CreateSchedule(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.StartScheduler(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := engine.Schedule(ctx, "sched_run_once")
+	if err != nil || !pending.UpdatedAt.Equal(at) || pending.FireCount != 0 || pending.NextRunAt == nil || !pending.NextRunAt.Equal(at) {
+		t.Fatalf("no runner should leave catch-up unclaimed: %+v, %v", pending, err)
+	}
+	skipped, err := engine.Schedule(ctx, "sched_skip")
+	if err != nil || skipped.Enabled || skipped.LastStatus != session.ScheduleStatusMissed || skipped.FireCount != 0 {
+		t.Fatalf("startup skipped missed-policy reconciliation: %+v, %v", skipped, err)
+	}
+	events, unsubscribe := engine.Events(64)
+	defer unsubscribe()
 	supervisor, err := NewRunSupervisor(engine)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer supervisor.Close()
 	if engine.agentRunnerRef() != supervisor {
 		t.Fatal("NewRunSupervisor did not register the supervisor")
+	}
+	waitForEventWith(t, events, "schedule.fired", pending.ID)
+	waitUntilIdle(t, supervisor, handle.ID, 5*time.Second)
+	fired, err := engine.Schedule(ctx, pending.ID)
+	if err != nil || fired.LastStatus != session.ScheduleStatusFired || fired.FireCount != 1 || fired.NextRunAt != nil || fired.LastRef == "" || provider.count() != 1 {
+		t.Fatalf("catch-up after registration: %+v requests=%d err=%v", fired, provider.count(), err)
 	}
 	active, err := (scheduleActions{engine: engine}).Active(ctx, schedule.Task{Kind: schedule.KindAgent, SessionID: "session_x"}, "session_x")
 	if err != nil || active {

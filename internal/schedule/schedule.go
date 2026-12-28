@@ -87,9 +87,6 @@ const (
 	// minSleep keeps the loop from spinning when a row is still due after a tick: a lost claim is
 	// re-read a moment later, not in a tight loop.
 	minSleep = 100 * time.Millisecond
-	// noRunnerRetry is how long a task whose agent runner is absent waits before this process tries
-	// it again. Without it the task would stay due and spin the loop.
-	noRunnerRetry = 30 * time.Second
 	// busyRetry is how long a one-shot task whose previous firing or session is still running waits
 	// before it is tried again (a wake-up that comes due while the run that scheduled it still holds
 	// the session). A refused start costs one lock attempt, so the wait is short: the task fires a
@@ -198,8 +195,8 @@ type Store interface {
 	ListSchedules(ctx context.Context) ([]session.ScheduledTask, error)
 	UpdateSchedule(ctx context.Context, t, previous session.ScheduledTask) (bool, error)
 	DeleteSchedule(ctx context.Context, id string) error
-	DueSchedules(ctx context.Context, at time.Time) ([]session.ScheduledTask, error)
-	EarliestScheduleDue(ctx context.Context) (*time.Time, error)
+	DueSchedules(ctx context.Context, at time.Time, includeAgents bool) ([]session.ScheduledTask, error)
+	EarliestScheduleDue(ctx context.Context, includeAgents bool) (*time.Time, error)
 	ClaimSchedule(ctx context.Context, row session.ScheduledTask, next *time.Time, firedAt time.Time) (session.ScheduleClaim, bool, error)
 	RevertScheduleClaim(ctx context.Context, claim session.ScheduleClaim, restoreNext *time.Time) (bool, error)
 	MarkScheduleMissed(ctx context.Context, row session.ScheduledTask, next *time.Time, disable bool) (bool, error)
@@ -213,6 +210,9 @@ type Store interface {
 // The action returns a durable Job or Run ID on admission. An unclassified error (including
 // cancellation) is not proof of non-admission. ErrBusy and ErrNoRunner are explicit refusals.
 type Actions interface {
+	// AgentReady reports an open runner, not free capacity. Registration calls Wake.
+	// RunAgent still decides admission if the runner disappears after this check.
+	AgentReady() bool
 	RunShell(ctx context.Context, t Task) (ref string, err error)
 	RunAgent(ctx context.Context, t Task) (ref string, err error)
 	// Active reports whether the job or run the previous firing started (ref) is still running.

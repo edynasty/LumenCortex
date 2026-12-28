@@ -67,6 +67,12 @@ func (a *fakeActions) RunShell(_ context.Context, t Task) (string, error) {
 	return a.refLocked(t)
 }
 
+func (a *fakeActions) AgentReady() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.noRunner
+}
+
 func (a *fakeActions) RunAgent(_ context.Context, t Task) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -75,7 +81,7 @@ func (a *fakeActions) RunAgent(_ context.Context, t Task) (string, error) {
 }
 
 func (a *fakeActions) refLocked(t Task) (string, error) {
-	if a.noRunner {
+	if t.Kind == KindAgent && a.noRunner {
 		return "", ErrNoRunner
 	}
 	if a.runErr != nil {
@@ -729,7 +735,7 @@ func TestActionFailureIsRecorded(t *testing.T) {
 	}
 }
 
-// Without an agent runner the task stays due: the claim is given back and nothing is marked fired.
+// A process without an agent runner must leave the slot and its revision alone.
 func TestNoRunnerKeepsTaskDue(t *testing.T) {
 	ctx := context.Background()
 	clock := newFakeClock(testBase)
@@ -741,9 +747,6 @@ func TestNoRunnerKeepsTaskDue(t *testing.T) {
 	actions := newFakeActions()
 	actions.noRunner = true
 	s := newTestScheduler(t, store, actions, clock, nil)
-	if err := s.Start(ctx); err != nil {
-		t.Fatalf("start: %v", err)
-	}
 	task, err := s.Create(ctx, Spec{
 		Name: "agent check", Kind: KindAgent, SessionID: "session_agent",
 		Agent:   &AgentPayload{Prompt: "check the build", Policy: PolicyReadOnly},
@@ -752,22 +755,40 @@ func TestNoRunnerKeepsTaskDue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	before := mustTask(t, store, task.ID)
 	clock.Advance(time.Minute)
-	s.Wake()
-	// The unclaimed row already matches the given-back one, so first wait for the attempt; after it the
-	// row is either still claimed (fire_count 1) or given back.
-	waitFor(t, "the agent attempt", func() bool {
-		actions.mu.Lock()
-		defer actions.mu.Unlock()
-		return len(actions.agents) == 1
-	})
-	waitFor(t, "the claim to be given back", func() bool {
-		row := mustTask(t, store, task.ID)
-		return row.NextRunAt != nil && row.FireCount == 0 && row.LastStatus == ""
-	})
+	s.tick(ctx)
+	if delay := s.nextDelay(ctx); delay != maxSleep {
+		t.Fatalf("a blocked agent kept the scheduler polling after %s", delay)
+	}
+	const untilShell = 7 * time.Second
+	shell, err := s.Create(ctx, shellSpec("build", "make", Trigger{Kind: TriggerOnce, At: clock.Now().Add(untilShell)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delay := s.nextDelay(ctx); delay != untilShell {
+		t.Fatalf("shell masked by overdue agent: delay=%s, want %s", delay, untilShell)
+	}
+	clock.Advance(untilShell)
+	s.tick(ctx)
+	if fired := waitEvent(t, actions.events, "fired"); fired.task.ID != shell.ID || fired.task.LastStatus != session.ScheduleStatusFired {
+		t.Fatalf("wrong firing without a runner: %+v", fired)
+	}
 	row := mustTask(t, store, task.ID)
-	if row.LastFiredAt != nil {
-		t.Fatalf("last fired at = %v, want none", row.LastFiredAt)
+	if _, n := actions.count(); n != 0 || !row.UpdatedAt.Equal(before.UpdatedAt) || row.NextRunAt == nil || !row.NextRunAt.Equal(*before.NextRunAt) {
+		t.Fatalf("unavailable agent was claimed: attempts=%d row=%+v", n, row)
+	}
+
+	// The runner can still disappear between the readiness check and admission.
+	actions.noRunner, actions.runErr = false, ErrNoRunner
+	s.tick(ctx)
+	row = mustTask(t, store, task.ID)
+	if _, n := actions.count(); n != 1 || row.NextRunAt == nil || !row.NextRunAt.Equal(*before.NextRunAt) || row.FireCount != 0 || row.LastFiredAt != nil || row.LastStatus != "" {
+		t.Fatalf("refusal did not restore the original slot: attempts=%d row=%+v", n, row)
+	}
+	actions.noRunner, actions.runErr = true, nil
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
 	}
 	noEvent(t, actions.events)
 
@@ -778,7 +799,7 @@ func TestNoRunnerKeepsTaskDue(t *testing.T) {
 	s.Wake()
 	waitEvent(t, actions.events, "fired")
 	row = mustTask(t, store, task.ID)
-	if row.FireCount != 1 || row.LastStatus != session.ScheduleStatusFired || row.LastRef != "ref-1" {
+	if row.FireCount != 1 || row.LastStatus != session.ScheduleStatusFired || row.LastRef != "ref-2" {
 		t.Fatalf("row after the retry: count=%d status=%q ref=%q", row.FireCount, row.LastStatus, row.LastRef)
 	}
 }
@@ -1302,6 +1323,8 @@ func (d *deletingActions) RunShell(ctx context.Context, _ Task) (string, error) 
 	return "ref-deleted", nil
 }
 
+func (d *deletingActions) AgentReady() bool { return false }
+
 func (d *deletingActions) RunAgent(context.Context, Task) (string, error) { return "", ErrNoRunner }
 
 func (d *deletingActions) Active(context.Context, Task, string) (bool, error) { return false, nil }
@@ -1352,7 +1375,7 @@ type blockingDueStore struct {
 	firstCalled bool
 }
 
-func (b *blockingDueStore) DueSchedules(ctx context.Context, before time.Time) ([]session.ScheduledTask, error) {
+func (b *blockingDueStore) DueSchedules(ctx context.Context, before time.Time, includeAgents bool) ([]session.ScheduledTask, error) {
 	b.mu.Lock()
 	b.dueCalls++
 	fn := b.onFirstDue
@@ -1364,7 +1387,7 @@ func (b *blockingDueStore) DueSchedules(ctx context.Context, before time.Time) (
 	if first {
 		fn(ctx)
 	}
-	return b.Store.DueSchedules(ctx, before)
+	return b.Store.DueSchedules(ctx, before, includeAgents)
 }
 
 func (b *blockingDueStore) dueCount() int {
