@@ -50,6 +50,16 @@ func EnsureBinary() (func(), error) {
 	return func() { _ = os.RemoveAll(dir) }, nil
 }
 
+// NewRoot keeps Unix socket paths short. Under the Desktop runner, the parent
+// can also stop detached daemons when a test exits without running cleanups.
+func NewRoot(pattern string) (string, error) {
+	parent := os.Getenv("LCX_DESKTOP_TEST_ROOT")
+	if parent == "" {
+		parent = "/tmp"
+	}
+	return os.MkdirTemp(parent, pattern)
+}
+
 // roots records the tests that already have their own daemon instance.
 var roots sync.Map // testing.TB -> string
 
@@ -63,7 +73,7 @@ func Isolate(t testing.TB) string {
 	if root, ok := roots.Load(t); ok {
 		return root.(string)
 	}
-	root, err := os.MkdirTemp("/tmp", "lcxt-")
+	root, err := NewRoot("lcxt-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,36 +1,67 @@
 #!/usr/bin/env bash
-# From the module root: scripts/test.sh [--short] [--run=REGEXP] [--race] [--jobs=N]
-#   [--timeout=30m] [--json=FILE] [package ...]     (default: fresh ./...)
-# --run needs explicit packages and a Go regexp for top-level names only.
-# --run or --short allows cached go test results outside ./runtime. Runtime always
-# executes fresh batches, one package event each in --json. Run go vet separately.
+# From the Core root: scripts/test.sh [--short] [--run=REGEXP] [--race] [--jobs=N]
+#   [--timeout=30m] [--json=FILE] [--cached|--uncached] [--wait-lock|--no-lock]
+#   [--affected [base-ref] | package ...]     (default: fresh ./...)
+# --affected selects working tree changes plus optional base...HEAD and their consumers.
+# --run needs packages or --affected and matches top-level Go names only.
+# --affected, --run or --short allow result caching unless --uncached. Runtime
+# shards always run fresh. Python 3 and jq required. Run go vet separately.
 set -euo pipefail
 fail() { printf 'test.sh: %s\n' "$*" >&2; exit 2; }
 
-race=(); jobs=$(getconf _NPROCESSORS_ONLN); timeout=30m; json=''; run=''; short=false
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ ${1:-} != --no-lock ]]; then
+  exec python3 "$here/test-lock.py" "$PWD" "$BASH" "$0" "$@"
+fi
+shift
+
+race=(); jobs=''; timeout=30m; json=''; run=''; short=false
+affected=false; base=''; cache=auto
 while (($#)); do
   case $1 in
     --race) race=(-race) ;;
     --short) short=true ;;
+    --affected)
+      affected=true
+      if (($# > 1)) && [[ $2 != -* ]]; then base=$2; shift; fi
+      ;;
+    --affected=*) affected=true; base=${1#*=}; [[ -n $base ]] || fail 'empty base ref' ;;
+    --cached|--uncached)
+      [[ $cache == auto || $cache == "$1" ]] || fail '--cached and --uncached are mutually exclusive'
+      cache=$1 ;;
     --run=*)
       run=${1#*=}
       [[ -n $run && $run != */* ]] || fail '--run needs a nonempty top-level regexp (no /)'
       ;;
-    --jobs=*) jobs=${1#*=} ;;
+    --jobs=*) jobs=${1#*=}; [[ $jobs =~ ^[1-9][0-9]*$ ]] || fail '--jobs takes a positive number' ;;
     --timeout=*) timeout=${1#*=} ;;
     --json=*) json=${1#*=} ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     -*) fail "unknown option: $1" ;;
     *) break ;;
   esac
   shift
 done
-if [[ -n $run ]] && (($# == 0)); then fail '--run requires explicit packages'; fi
-(($#)) || set -- ./...
-[[ $jobs =~ ^[1-9][0-9]*$ ]] || fail '--jobs takes a positive number'
-if ((${#race[@]} && jobs > 4)); then jobs=4; fi # bound links and runtime processes together
+if $affected; then
+  (($# == 0)) || fail '--affected cannot be combined with package arguments'
+else
+  if [[ -n $run ]] && (($# == 0)); then fail '--run requires explicit packages or --affected'; fi
+  (($#)) || set -- ./...
+fi
+if [[ -z $jobs ]]; then
+  jobs=$(getconf _NPROCESSORS_ONLN)
+  if ((${#race[@]})); then
+    cap=4
+    if [[ $(uname -s) == Darwin ]]; then
+      ram=$(sysctl -n hw.memsize 2>/dev/null || :)
+      if [[ ! $ram =~ ^[0-9]+$ ]] || ((ram <= 24 * 1024**3)); then cap=2
+      elif ((ram < 48 * 1024**3)); then cap=3; fi
+    fi
+    if ((jobs > cap)); then jobs=$cap; fi
+  fi
+fi
 command -v jq >/dev/null || fail 'jq is required'
-export GOWORK=off CGO_ENABLED=1 GOFLAGS=
 
 # macOS's /usr/bin/git asks xcrun for the developer directory on every call, which costs more than the
 # git command itself, and the suites start tens of thousands. Put the directory it would pick before it.
@@ -44,35 +75,19 @@ fi
 SECONDS=0
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lcx-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-set -m # each background job leads a process group, so an interrupt reaches the test processes
-pids=()
-status=0
-interrupt() {
-  trap '' INT TERM
-  local p
-  for p in ${pids[@]+"${pids[@]}"}; do kill -TERM -- "-$p" 2>/dev/null || :; done
-  # A test or helper can ignore TERM even after xargs and its group leader exit.
-  sleep 0.2
-  for p in ${pids[@]+"${pids[@]}"}; do kill -KILL -- "-$p" 2>/dev/null || :; done
-  wait || :
-  exit 130
-}
-trap interrupt INT TERM
-
-wait_jobs() {
-  local i
-  for i in "${!pids[@]}"; do
-    if ! wait "${pids[i]}"; then
-      status=1
-      # A panic or timeout can strand helpers in this job's group.
-      kill -KILL -- "-${pids[i]}" 2>/dev/null || :
-    fi
-    unset 'pids[i]'
-  done
-}
+source "$here/test-process.sh"
 
 runtime=github.com/edynasty/LumenCortex/runtime
-go list ${race[@]+"${race[@]}"} "$@" > "$tmp/packages"
+if $affected; then
+  python3 "$here/test-affected.py" "$base" "$tmp/fresh" ${race[@]+"${race[@]}"} > "$tmp/packages"
+  if [[ -f $tmp/fresh ]]; then cache=--uncached; fi
+  if [[ ! -s $tmp/packages ]]; then
+    if [[ -n $json ]]; then : > "$json"; fi
+    exit 0
+  fi
+else
+  go list ${race[@]+"${race[@]}"} "$@" > "$tmp/packages"
+fi
 [[ -s $tmp/packages ]] || fail 'no packages match'
 grep -vxF "$runtime" "$tmp/packages" > "$tmp/rest" || :
 shards=0; width=$jobs
@@ -120,8 +135,10 @@ if [[ -s $tmp/rest ]]; then
   # such as (?i) in scope for the entire regexp on both paths.
   if [[ -n $run ]]; then flags+=("-run=($run)"); fi
   if [[ $short == true ]]; then flags+=(-short); fi
-  if ((${#flags[@]} == 0)); then flags+=(-count=1); fi
-  xargs go test -json "${flags[@]}" -timeout="$timeout" -p "$width" ${race[@]+"${race[@]}"} < "$tmp/rest" > "$tmp/rest.jsonl" &
+  if [[ $cache == --uncached || ($cache == auto && $affected == false && ${#flags[@]} == 0) ]]; then
+    flags+=(-count=1)
+  fi
+  xargs go test -json ${flags[@]+"${flags[@]}"} -timeout="$timeout" -p "$width" ${race[@]+"${race[@]}"} < "$tmp/rest" > "$tmp/rest.jsonl" &
   pids+=($!)
   if ((jobs == 1 && shards)); then wait_jobs; fi
 fi

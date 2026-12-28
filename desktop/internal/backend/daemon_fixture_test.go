@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edynasty/LumenCortex/desktop/internal/daemontest"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/hostclient"
 )
@@ -32,7 +33,7 @@ func newDaemonFixture(t *testing.T) *daemonFixture {
 		t.Skip("set LCX_WAVE0_DAEMON to the pinned Core executable")
 	}
 	// macOS limits UDS paths to 104 bytes: keep the root short.
-	root, err := os.MkdirTemp("/tmp", "lcx-w3-")
+	root, err := daemontest.NewRoot("lcx-w3-")
 	if err != nil {
 		t.Fatal(err)
 	}

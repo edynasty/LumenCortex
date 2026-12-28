@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/desktop/internal/daemontest"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/hostclient"
 )
@@ -53,7 +54,7 @@ func startPinnedDaemon(t *testing.T, principals ...[2]string) (context.Context, 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	// macOS limits UDS paths to 104 bytes. Use a short, private fixture root.
-	root, err := os.MkdirTemp("/tmp", "lcx-w0-")
+	root, err := daemontest.NewRoot("lcx-w0-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,18 +36,19 @@ Fold new code into the matching domain file. **Strictly forbid** ticket- or roun
 ## Local Integration & Verification
 
 ```bash
-# Repository root: build a temporary daemon binary
-export GOWORK=off CGO_ENABLED=1 GOFLAGS= LCX_WAVE0_DAEMON=/tmp/lcx-dev/lcx
-go build -o "$LCX_WAVE0_DAEMON" ./cmd/lcx
-
-# desktop/
-CGO_ENABLED=1 go test -race -p 4 -count=1 ./internal/backend . && go vet ./...
+# Repository root: intermediate slices and review fixes
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+scripts/test.sh --affected
+desktop/scripts/test.sh  # optional --race and Desktop-relative packages (default: ./internal/backend .)
+(cd desktop && go vet ./...)
 
 # desktop/frontend/
 npx tsc --noEmit && npx vitest run
 ```
 
-- Clean up `/tmp/lcx-dev` when finished.
+- Never overlap a background gate with another gate or raw Go checks. Use `--wait-lock` to queue for the shared checkout lock.
+- The Desktop runner builds `./cmd/lcx` once per run, exports `LCX_WAVE0_DAEMON` for every test package and removes the binary on exit.
+- At sign-off run `desktop/scripts/test.sh --race` for backend changes; for shared runtime changes also run fresh Core `scripts/test.sh` and `scripts/test.sh --race` once on the final tree.
 - Frozen client acceptance tests in `internal/hostipc` require running `scripts/wave0/freeze-ipc.sh` first (see `desktop-ci.yml`).
 - Run `scripts/build-macos.sh` for packaging changes; verify UI changes against a live rendered interface.
 - The CI frontend job also runs `npm audit --audit-level=high`; run it locally whenever dependencies change.
