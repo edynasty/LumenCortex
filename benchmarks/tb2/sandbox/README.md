@@ -12,7 +12,7 @@ Applies to **new** TB2 jobs only. No official task/Verifier or historical job is
 
 ## Prepare (does not run a benchmark)
 
-Use installed Harbor 0.25.0's Python. From the Core worktree:
+Use installed Harbor 0.25.0's Python. For a new, unpinned candidate, build the static Linux `lcx` binary from `./cmd/lcx` for the task image architecture and supply its absolute path as `binary_path`. The adapter stages it at `/tmp/lcx/lcx`. A new binary or adapter requires fresh provenance; never substitute a new build for a cohort's pinned binary or change its digest. From the Core worktree:
 
 ```sh
 export PYTHONPATH="$PWD/benchmarks/tb2/adapters:$PWD/benchmarks/tb2/sandbox"
@@ -60,7 +60,7 @@ Rollout acceptance covers all13 official amd64 images on arm64 Docker Desktop, d
 
 With execution-pipeline scope `_begin_verification()` runs one formal transition. Without an admitted Verifier release no Host `VerifierBackend` is registered: it records `verifier-network.json` as `BLOCKED` and raises before the Agent is stopped. With the backend, `verify_stopped_and_cgroup_empty()` stores an `AgentStopProof` bound to the run and Agent container, but only after Docker inspect, the original process and its cgroup prove the stop. The offline `dependencies.py` provisioning requires that proof, never `_verification_started`. `_verification_started` becomes true, and `/tests` may be published, only after the network gates, service restoration and offline dependency/data preparation all pass. The single-batch policy transition and the four independent probe windows (`verifier_policy.py`, `verifier_observability.py`) are exercised offline only until target authorization and real Linux evidence exist. Outside formal scope the prior acceptance transition is unchanged.
 
-Run targeted regressions with Harbor's Python: `python -m unittest test_rollout test_ledger test_pipeline test_strict_proxy -v` from this directory with sandbox/adapters on PYTHONPATH. `local_e2e.py --workspace WORKSPACE --output FRESH_DIR` exercises 39 synthetic Slot/TrialConfig mappings, fake local HTTP/SSE, raw hashes and recovery; it never calls Core or official tests. `entry.py local-native --workspace WORKSPACE --binary PINNED_CORE --output FRESH_DIR` additionally exercises one synthetic native Harbor/SecureDocker/Core tool+Delivery path against the strict local proxy. Neither command produces official benchmark results.
+Run targeted regressions with Harbor's Python: `python -m unittest test_benchmark_agent_cognition test_w13_cohort.Core20RuntimeAlignmentTests test_rollout test_ledger test_pipeline test_strict_proxy -v` from this directory with sandbox/adapters on PYTHONPATH. `local_e2e.py --workspace WORKSPACE --output FRESH_DIR` exercises 39 synthetic Slot/TrialConfig mappings, fake local HTTP/SSE, raw hashes and recovery; it never calls Core or official tests. `entry.py local-native --workspace WORKSPACE --binary PINNED_CORE --output FRESH_DIR` additionally exercises one synthetic native Harbor/SecureDocker/Core tool+Delivery path against the strict local proxy. Neither command produces official benchmark results.
 
 ## Environment-fixed W13 R2
 

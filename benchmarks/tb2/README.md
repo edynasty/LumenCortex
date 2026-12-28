@@ -4,7 +4,7 @@
 
 **Verified rollout:** Prepare future cohorts with activated workspace `bench/run_tb2.py prepare SOURCE OUTPUT` (`sandbox/entry.py`), not direct `harbor run` or historical Runner imports. Actual default-entry13-image local SSE and real same-topology IPv6 verification are in [`tb2-readiness-blockers-2026-11-05.md`](../../docs/reports/tb2-readiness-blockers-2026-11-05.md). Prior isolation/dependency/transport evidence remains in the rollout report. Technical readiness and local preparation are not formal-run authorization.
 
-The historical `MANIFEST.sha256` is preserved unchanged; new sandbox/adapter files and the historical tracked adapter subset are a separate environment amendment, not a rewrite of the frozen historical manifest.
+The active adapter stages the admitted Core binary as `/tmp/lcx/lcx` and uses it for both `lcx agent` and `lcx cognition status`. For a new build, use `./cmd/lcx` and follow the [sandbox preparation guide](sandbox/README.md). Historical launch scripts, binary names and `adapters/lcx_agent.py` are frozen by the original manifests. Do not rename or rebuild those artifacts, or use them as instructions for a new cohort.
 
 **Benchmark Status: NOT RUN** for everything planned here (dual baseline, DSML diagnostic). The only real-model
 runs on record are the W13 batches of LC arm A+ (Core `4968ea8`), authorized by O-6 and frozen by

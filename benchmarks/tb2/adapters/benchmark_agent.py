@@ -162,7 +162,7 @@ class LcxBenchmark(LcxBench005):
         try:
             workspace = await self._workspace(environment)
             result = await environment.exec(
-                command=f"cd {shlex.quote(workspace)} && {ROOT}/lcx-go cognition status",
+                command=f"cd {shlex.quote(workspace)} && {self.CLI} cognition status",
                 env={"XDG_CONFIG_HOME": f"{ROOT}/xdg", "XDG_STATE_HOME": f"{ROOT}/state",
                      "XDG_CACHE_HOME": f"{ROOT}/cache", "LCX_EXP_KEY": "dummy-exp-key",
                      "LCX_COGNITION": cognition_value},

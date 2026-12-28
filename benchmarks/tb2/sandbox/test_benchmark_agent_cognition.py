@@ -1,13 +1,11 @@
-"""R5 subject: the formal adapter runs lcx-go with Cognitive Core on and records the Run's cognition state.
-
-No container or model: the base adapter's ``run`` is replaced by a stand-in that issues the same
-``LCX_POLICY`` exec the real one does, through the environment wrapper the formal adapter builds.
-"""
+"""Offline checks for the staged lcx executable and the R5 cognition policy."""
 import asyncio
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from bench005_agent import LcxBench005
 from benchmark_agent import LcxBenchmark
@@ -24,7 +22,7 @@ class FakeEnvironment:
         self.calls.append({'command': command, 'env': dict(env or {})})
         if command == 'pwd':
             return SimpleNamespace(stdout='/app\n', stderr='', return_code=0)
-        if command.endswith('lcx-go cognition status'):
+        if command.endswith('/tmp/lcx/lcx cognition status'):
             return SimpleNamespace(stdout=json.dumps(self.status), stderr='', return_code=0)
         return SimpleNamespace(stdout='', stderr='', return_code=0)
 
@@ -35,7 +33,7 @@ def run(status, *, fail=False):
 
     async def base_run(self, instruction, wrapped, ctx):
         # The real base run: LCX_POLICY exec with an inherited cognition opt-out.
-        await wrapped.exec(command='lcx-go agent', env={'LCX_POLICY': 'full', 'LCX_COGNITION': '0'})
+        await wrapped.exec(command='lcx agent', env={'LCX_POLICY': 'full', 'LCX_COGNITION': '0'})
         if fail:
             raise asyncio.TimeoutError()
 
@@ -47,10 +45,37 @@ def run(status, *, fail=False):
     return environment, context
 
 
+class StagedCliTests(unittest.IsolatedAsyncioTestCase):
+    async def test_agent_and_status_use_the_uploaded_executable(self):
+        environment = FakeEnvironment({'enabled': True})
+        environment.upload_file = AsyncMock()
+        context = SimpleNamespace(metadata={})
+        agent = object.__new__(LcxBenchmark)
+        agent.run_id = 'offline-test'
+        agent.proxy_url = 'http://host.docker.internal:18180/v1'
+        agent.delivery = None
+        with tempfile.TemporaryDirectory() as root:
+            agent.binary_path = Path(root) / 'lcx'
+            agent.binary_path.write_bytes(b'fixture')
+            agent.logs_dir = Path(root) / 'trial' / 'agent'
+            # Exercise the real staging and command construction without Docker or a model.
+            await LcxBench005.setup(agent, environment)
+            with patch.object(agent, '_collect', new_callable=AsyncMock) as collect:
+                await agent.run('task', environment, context)
+                collect.assert_awaited_once()
+        self.assertEqual(agent.name(), 'lcx')
+        environment.upload_file.assert_any_await(agent.binary_path, '/tmp/lcx/lcx')
+        self.assertIn('chmod 755 /tmp/lcx/lcx', [call['command'] for call in environment.calls])
+        launch, = [call for call in environment.calls if call['env'].get('LCX_POLICY')]
+        self.assertIn('cd /app && /tmp/lcx/lcx agent "$(cat /tmp/lcx/instruction.md)"', launch['command'])
+        self.assertEqual(launch['env']['LCX_DEADLINE'], '900s')
+        self.assertTrue(context.metadata['cognition']['enabled'])
+
+
 class CognitionPinTests(unittest.TestCase):
     def test_agent_exec_always_runs_with_cognition_on(self):
         environment, _ = run({'enabled': True})
-        agent = [c for c in environment.calls if c['command'].endswith('lcx-go agent')]
+        agent = [c for c in environment.calls if c['command'].endswith('lcx agent')]
         self.assertEqual(len(agent), 1)
         self.assertEqual(agent[0]['env']['LCX_COGNITION'], '1')
 

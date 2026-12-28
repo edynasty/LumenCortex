@@ -130,7 +130,7 @@ class W13CohortRegistrationTests(unittest.TestCase):
         inputs = {
             'core_commit': core_sha,
             'binary_sha256': fake_binary_sha,
-            'binary_path': '/fixture/lcx-go',
+            'binary_path': '/fixture/lcx',
             'adapter_commit': 'f' * 40,
             'task_images': images,
         }
@@ -180,7 +180,7 @@ class W13CohortRegistrationTests(unittest.TestCase):
                 'cohort_id': CORE_2_0_TB2_W13_COHORT,
                 'files': {str(extra_asset): extra_asset_sha},
             }, indent=2))
-            binary = cohort_dir / 'build/lcx-go-core2'
+            binary = cohort_dir / 'build/lcx-core2'
             binary.write_bytes(b'core-2.0-fixture-binary')
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
             images = {t: f'sha256:{i:064x}' for i, t in enumerate(W13_TASKS, 1)}
@@ -448,7 +448,7 @@ class Core20RuntimeAlignmentTests(unittest.TestCase):
                 self.calls.append({'command': command, 'env': dict(env or {})})
                 if command == 'pwd':
                     return SimpleNamespace(stdout='/app\n', stderr='', return_code=0)
-                if command.endswith('lcx-go cognition status'):
+                if command.endswith('/tmp/lcx/lcx cognition status'):
                     return SimpleNamespace(stdout=self.status_out, stderr='', return_code=self.status_rc)
                 return SimpleNamespace(stdout='', stderr='', return_code=0)
 
@@ -460,12 +460,12 @@ class Core20RuntimeAlignmentTests(unittest.TestCase):
                 ctx = SimpleNamespace(metadata={'arm': 'LC-BENCHMARK'})
 
                 async def base_run(self, instruction, wrapped, context):
-                    await wrapped.exec(command='lcx-go agent', env={'LCX_POLICY': 'full', 'LCX_COGNITION': '1'})
+                    await wrapped.exec(command='lcx agent', env={'LCX_POLICY': 'full', 'LCX_COGNITION': '1'})
 
                 with patch.object(LcxBench005, 'run', new=base_run):
                     asyncio.run(agent.run('task', env, ctx))
 
-                agent_calls = [c for c in env.calls if c['command'].endswith('lcx-go agent')]
+                agent_calls = [c for c in env.calls if c['command'].endswith('lcx agent')]
                 self.assertEqual(len(agent_calls), 1)
                 self.assertEqual(agent_calls[0]['env']['LCX_COGNITION'], '0')
                 status_calls = [c for c in env.calls if c['command'].endswith('cognition status')]

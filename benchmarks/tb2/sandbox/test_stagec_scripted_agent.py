@@ -59,14 +59,14 @@ def stagec_inputs():
         scripts[task] = {'reference': str(reference), 'reference_sha256': digest(reference),
                          'negative': str(negative), 'negative_sha256': digest(negative)}
     return {'core_commit': COGNITIVE_V1_SOL_CORE, 'binary_sha256': BINARY_SHA,
-            'binary_path': '/fixture/lcx-go', 'adapter_commit': ADAPTER_COMMIT,
+            'binary_path': '/fixture/lcx', 'adapter_commit': ADAPTER_COMMIT,
             'task_images': dict(IMAGES), 'stagec_scripts': scripts,
             'sacrifice': '/tmp/lc-stagec-sacrifice'}
 
 
 def formal_inputs():
     return {'core_commit': pipeline.COGNITIVE_CORE_R5_CORE, 'binary_sha256': pipeline.COGNITIVE_CORE_R5_BINARY_SHA256,
-            'binary_path': '/fixture/lcx-go', 'adapter_commit': ADAPTER_COMMIT,
+            'binary_path': '/fixture/lcx', 'adapter_commit': ADAPTER_COMMIT,
             'task_images': dict(IMAGES)}
 
 
@@ -124,7 +124,7 @@ class ZeroModelTests(unittest.TestCase):
         source = ADAPTER.read_text(encoding='utf-8')
         self.assertIn('bash ', source)          # official solve.sh is a bash script
         self.assertIn('command -v bash', source)  # fail clearly when bash is absent
-        self.assertNotIn('lcx-go agent', source)
+        self.assertNotIn('lcx agent', source)
         self.assertNotIn('baseURL', source)
         self.assertNotIn('deepseek', source)
 
@@ -308,7 +308,7 @@ class CohortRegistrationTests(Base):
         tasks = [{'path': str(workspace() / 'bench' / 'tb2' / 'terminal-bench' / task)}
                  for task in COGNITIVE_V1_TASKS]
         return {'job_name': STAGEC,
-                'agents': [{'import_path': rollout.SCRIPTED_AGENT, 'kwargs': {'binary_path': '/fixture/lcx-go'}}],
+                'agents': [{'import_path': rollout.SCRIPTED_AGENT, 'kwargs': {'binary_path': '/fixture/lcx'}}],
                 'tasks': tasks, 'n_attempts': 2, 'n_concurrent_trials': 1, 'cohort_inputs': dict(inputs)}
 
     def test_C9_negative_scripts_target_the_verifier_boundary(self):

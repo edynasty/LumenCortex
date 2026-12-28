@@ -70,7 +70,7 @@ class RoutingTests(unittest.TestCase):
     def test_provenance_binds_cognitive_v1_core_and_preserves_legacy(self):
         entry = Path(__file__).resolve().parent / 'entry.py'
         with tempfile.TemporaryDirectory() as root, patch('sys.argv', [str(entry)]):
-            binary = Path(root) / 'lcx-go'
+            binary = Path(root) / 'lcx'
             binary.write_bytes(b'test-binary')
             self.assertEqual(provenance(binary)['runtime_core'], LEGACY_RUNTIME_CORE)
             meta = provenance(binary, cohort_id=COGNITIVE_V1_FORMAL_COHORT)
@@ -102,7 +102,7 @@ class RoutingTests(unittest.TestCase):
                 'python-runtime/RUNTIME_MANIFEST.json',
             ):
                 (cohort_dir / rel).write_text('fixture')
-            binary = ws / 'lcx-go-c73d173'
+            binary = ws / 'lcx-c73d173'
             binary.write_bytes(b'c73d173-fixture-binary')
             digest = hashlib.sha256(b'c73d173-fixture-binary').hexdigest()
             slots = [{'slot_id': f'{COGNITIVE_V1_FORMAL_COHORT}/{t}/a01', 'task_id': t,
@@ -221,7 +221,7 @@ def write_sol_workspace(workspace, *, binary_bytes=b'e5c2da5-fixture-binary', ad
             continue
         path = cohort_dir / rel
         path.write_text('fixture-' + rel)
-    binary = cohort_dir / 'build/lcx-go-e5c2da5'
+    binary = cohort_dir / 'build/lcx-e5c2da5'
     binary.write_bytes(binary_bytes)
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     commit = adapter_commit or harness_head()
@@ -435,7 +435,7 @@ class SolCohortLaunchTests(unittest.TestCase):
     def test_provenance_resolves_known_cohorts_and_refuses_unknown_nonempty(self):
         entry = Path(__file__).resolve().parent / 'entry.py'
         with tempfile.TemporaryDirectory() as root, patch('sys.argv', [str(entry)]):
-            binary = Path(root) / 'lcx-go'
+            binary = Path(root) / 'lcx'
             binary.write_bytes(b'test-binary')
             self.assertEqual(provenance(binary)['runtime_core'], LEGACY_RUNTIME_CORE)
             for cohort in (LEGACY_DEFAULT_COHORT, 'tb2-w13-singlepass-r3-20261106',

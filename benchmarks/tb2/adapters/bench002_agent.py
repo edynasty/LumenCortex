@@ -1,14 +1,21 @@
 """BENCH-002 connection/deadline binding; frozen historical adapter is unchanged."""
+import json
+import shlex
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from lcx_agent import _Lcx, ROOT
+from lcx_agent import _Lcx, MAX_STEPS, ROOT
 
 MODEL = "deepseek-v4.1-flash-1017"
 
 
 class LcxBench002(_Lcx):
     ARM = "BENCH002"
+    CLI = f"{ROOT}/lcx"
+
+    @staticmethod
+    def name() -> str:
+        return "lcx"
 
     def __init__(self, *args, binary_path, proxy_url, run_id, **kwargs):
         super().__init__(*args, **kwargs)
@@ -27,8 +34,8 @@ class LcxBench002(_Lcx):
         await environment.exec(
             command=f"mkdir -p {ROOT}/xdg/lumencortex {ROOT}/state && chmod -R 777 {ROOT}",
             user="root")
-        await environment.upload_file(self.binary_path, f"{ROOT}/lcx-go")
-        await environment.exec(command=f"chmod 755 {ROOT}/lcx-go", user="root")
+        await environment.upload_file(self.binary_path, self.CLI)
+        await environment.exec(command=f"chmod 755 {self.CLI}", user="root")
 
     def _config(self, workspace):
         config = super()._config(workspace)
@@ -45,14 +52,33 @@ class LcxBench002(_Lcx):
         return config
 
     async def run(self, instruction, environment, context):
-        class DeadlineEnvironment:
-            def __getattr__(self, key):
-                return getattr(environment, key)
-
-            async def exec(self, *args, **kwargs):
-                env = kwargs.get("env")
-                if env and env.get("LCX_POLICY"):
-                    kwargs["env"] = {**env, "LCX_DEADLINE": "900s"}
-                return await environment.exec(*args, **kwargs)
-
-        await super().run(instruction, DeadlineEnvironment(), context)
+        # The preregistered _Lcx.run hard-codes the historical executable.
+        # Keep its config and collection contracts, but launch the staged CLI directly.
+        workspace = await self._workspace(environment)
+        local = self.logs_dir
+        local.mkdir(parents=True, exist_ok=True)
+        config = local / "lumencortex.json"
+        prompt = local / "instruction.md"
+        config.write_text(json.dumps(self._config(workspace), indent=1))
+        prompt.write_text(instruction)
+        await environment.upload_file(config, f"{ROOT}/xdg/lumencortex/lumencortex.json")
+        await environment.upload_file(prompt, f"{ROOT}/instruction.md")
+        await environment.exec(command=f"chmod -R a+rwX {ROOT}", user="root")
+        env = {
+            "XDG_CONFIG_HOME": f"{ROOT}/xdg",
+            "XDG_STATE_HOME": f"{ROOT}/state",
+            "XDG_CACHE_HOME": f"{ROOT}/cache",
+            "LCX_EXP_KEY": "dummy-exp-key",
+            "LCX_POLICY": "full",
+            "LCX_MAX_STEPS": str(MAX_STEPS),
+            "LCX_DEADLINE": "900s",
+        }
+        command = (
+            f"cd {shlex.quote(workspace)} && "
+            f'{self.CLI} agent "$(cat {ROOT}/instruction.md)" '
+            f'> {ROOT}/result.json 2> {ROOT}/stderr.txt; echo "exit=$?" > {ROOT}/exit.txt'
+        )
+        try:
+            await environment.exec(command=command, env=env)
+        finally:
+            await self._collect(environment, context)

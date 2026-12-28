@@ -64,7 +64,7 @@ def write_sol_fixture(workspace, *, binary_bytes=b'e5c2da5-cognitive-core-fixtur
     ws = Path(workspace)
     root = ws / 'bench/evidence' / COGNITIVE_V1_SOL_COHORT
     root.mkdir(parents=True, exist_ok=True)
-    binary = Path(binary_path) if binary_path is not None else root / 'build/lcx-go-e5c2da5'
+    binary = Path(binary_path) if binary_path is not None else root / 'build/lcx-e5c2da5'
     if binary_path is None:
         binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_bytes(binary_bytes)
@@ -177,7 +177,7 @@ class PipelineTests(unittest.TestCase):
     def test_cognitive_v1_plan_and_core_binding_validated_and_legacy_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             ws = Path(root)
-            binary = ws / 'lcx-go-c73d173'
+            binary = ws / 'lcx-c73d173'
             binary.write_bytes(b'cognitive-core-v1-binary')
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
             root_dir, plan, slots = write_cognitive_v1_fixture(ws, binary, digest)
@@ -187,7 +187,7 @@ class PipelineTests(unittest.TestCase):
             validate_core_binding(ws, COGNITIVE_V1_FORMAL_COHORT, binary, COGNITIVE_CORE_V1, plan=loaded_plan, slots=loaded_slots)
             with self.assertRaisesRegex(ValueError, 'requires runtime_core'):
                 validate_core_binding(ws, COGNITIVE_V1_FORMAL_COHORT, binary, LEGACY_RUNTIME_CORE, plan=loaded_plan, slots=loaded_slots)
-            other = ws / 'lcx-go-937e161'
+            other = ws / 'lcx-937e161'
             other.write_bytes(b'old-937e161-binary')
             with self.assertRaises(ValueError):
                 validate_core_binding(ws, COGNITIVE_V1_FORMAL_COHORT, other, COGNITIVE_CORE_V1, plan=loaded_plan, slots=loaded_slots)
@@ -427,7 +427,7 @@ class SolCohortBindingTests(unittest.TestCase):
                 validate_core_binding(ws, COGNITIVE_V1_SOL_COHORT, binary, COGNITIVE_V1_SOL_CORE)
 
         def binding_path(ws, cohort_dir, binary):
-            other = cohort_dir / 'build/lcx-go-other'
+            other = cohort_dir / 'build/lcx-other'
             other.write_bytes(b'other-binary')
             (cohort_dir / 'CORE_BINDING.json').write_text(json.dumps({
                 'cohort_id': COGNITIVE_V1_SOL_COHORT, 'core_commit': COGNITIVE_V1_SOL_CORE,
@@ -481,7 +481,7 @@ class SolCohortBindingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as root, patch('pipeline.hashlib.sha256', side_effect=digest):
             ws = Path(root)
-            binary = ws / 'lcx-go-c73d173'
+            binary = ws / 'lcx-c73d173'
             binary.write_bytes(previous_bytes)
             # Historical Core keeps accepting its own frozen binary digest.
             old_root, old_plan, old_slots = write_cognitive_v1_fixture(ws, binary, C73D173_BINARY_SHA256)

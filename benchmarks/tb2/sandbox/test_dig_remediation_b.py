@@ -430,7 +430,7 @@ class CertificationBindingTests(Base):
         from rollout import provenance
         entry = Path(rollout.__file__).resolve().parent / 'entry.py'
         with tempfile.TemporaryDirectory() as root, patch('sys.argv', [str(entry)]):
-            binary = Path(root) / 'lcx-go'
+            binary = Path(root) / 'lcx'
             binary.write_bytes(b'test-binary')
             self.assertEqual(provenance(binary)['dig'], dig.admission_binding())
         # LIVE-19 tree is generated from the fixed image and bound by its file digest.

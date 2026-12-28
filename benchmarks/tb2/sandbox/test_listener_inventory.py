@@ -44,7 +44,7 @@ class ProcTests(unittest.TestCase):
         self.proc_entry(10, 1, b"server\0", env=b"APP=x\0SESSION_TOKEN=private-fixture\0")
         self.proc_entry(11, 10, b"server\0", (100, 101))
         self.proc_entry(12, 11, b"worker\0", (100, 101))
-        self.proc_entry(20, 1, b"lcx\0", (102,), exe="/tmp/lcx/lcx-go")
+        self.proc_entry(20, 1, b"lcx\0", (102,), exe="/tmp/lcx/lcx")
         (self.proc / "40/fd").mkdir(parents=True)  # No other metadata is readable.
         result = inventory(self.proc, restart=True)
         self.assertEqual(result["unowned"], [("tcp", "0100007F", 80, 103)])
