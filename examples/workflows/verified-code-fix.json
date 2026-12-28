@@ -2,55 +2,71 @@
   "version": 1,
   "id": "verified-code-fix",
   "title": "Verified code repair",
-  "entry": "diagnose",
-  "facts": {
-    "tests": { "failed": false, "passed": false },
-    "implementation": { "changed": false }
-  },
+  "entry": "check",
+  "facts": { "phase": "baseline" },
   "actions": {
-    "diagnose": {
-      "title": "Establish failing baseline",
-      "description": "Inspect relevant code and prove the current failure.",
-      "allowedTools": ["read_file", "read_files", "list_dir", "search_text", "code_search", "lsp_diagnostics", "bash"],
-      "outcomes": [{
-        "id": "baseline-fails",
-        "when": { "all": [
-          { "tool": "bash" },
-          { "arg": "command", "contains": "test" },
-          { "result": "exitCode", "notEquals": 0 }
-        ] },
-        "set": { "tests.failed": true }
-      }],
-      "routes": [{ "to": "repair", "when": { "fact": "tests.failed", "equals": true } }]
+    "check": {
+      "title": "Run the regression test",
+      "description": "Run exactly `bash scripts/test.sh` in the foreground with timeout_sec and yield_sec both 60. Inspect failures before editing. A job ID is not an exit code.",
+      "allowedTools": ["read_file", "list_dir", "search_text", "find_files", "bash", "read_output", "job_wait", "job_status", "job_cancel"],
+      "outcomes": [
+        {
+          "id": "test-failed",
+          "when": { "all": [
+            { "tool": "bash", "ok": false },
+            { "arg": "command", "equals": "bash scripts/test.sh" },
+            { "result": "exitCode", "equals": 1 },
+            { "result": "cancelled", "equals": false },
+            { "result": "timedOut", "exists": false },
+            { "result": "error", "exists": false },
+            { "result": "cleanupError", "exists": false }
+          ] },
+          "set": { "phase": "needs_edit" }
+        },
+        {
+          "id": "test-passed",
+          "when": { "all": [
+            { "tool": "bash", "ok": true },
+            { "arg": "command", "equals": "bash scripts/test.sh" },
+            { "result": "exitCode", "equals": 0 },
+            { "result": "cleanupError", "exists": false }
+          ] },
+          "set": { "phase": "green" }
+        }
+      ],
+      "routes": [
+        { "to": "repair", "when": { "fact": "phase", "equals": "needs_edit" } },
+        { "to": "report", "when": { "all": [
+          { "fact": "phase", "equals": "green" },
+          { "fact": "edited", "equals": true }
+        ] } },
+        { "to": "unreproduced", "when": { "fact": "phase", "equals": "green" } }
+      ]
     },
     "repair": {
-      "title": "Repair implementation",
-      "allowedTools": ["read_file", "read_files", "search_text", "code_search", "lsp_definition", "lsp_references", "lsp_diagnostics", "replace_in_file", "apply_patch", "write_file"],
+      "title": "Repair the demonstrated failure",
+      "description": "Inspect any omitted failure output using read_output and the middle.handle from the failed command. Make the smallest supported fix. Use one apply_patch for related files. Only a successful write with an editing tool unlocks the retest.",
+      "allowedTools": ["read_file", "list_dir", "search_text", "find_files", "bash", "read_output", "job_wait", "job_status", "job_cancel", "lsp_definition", "lsp_references", "lsp_diagnostics", "replace_in_file", "apply_patch", "write_file", "edit_lines", "edit_go"],
       "outcomes": [{
-        "when": { "any": [
-          { "tool": "replace_in_file", "ok": true },
-          { "tool": "apply_patch", "ok": true },
-          { "tool": "write_file", "ok": true }
-        ] },
-        "set": { "implementation.changed": true }
+        "when": { "tool": ["replace_in_file", "apply_patch", "write_file", "edit_lines", "edit_go"], "ok": true, "mutatesWorkspace": true },
+        "set": { "phase": "recheck", "edited": true }
       }],
-      "completeWhen": { "fact": "implementation.changed", "equals": true },
-      "routes": [{ "to": "verify" }]
+      "routes": [{ "to": "check", "when": { "fact": "phase", "equals": "recheck" } }]
     },
-    "verify": {
-      "title": "Independent verification",
+    "unreproduced": {
+      "title": "Baseline passed without a repair",
+      "allowedTools": [],
+      "gates": [{ "id": "retry-baseline", "type": "human", "title": "Confirm the failing setup is ready to retry", "fact": "phase", "equals": "baseline" }],
+      "routes": [{ "to": "check" }]
+    },
+    "report": {
+      "title": "Report the fix and verification result",
       "terminal": true,
-      "allowedTools": ["read_file", "read_files", "bash"],
-      "outcomes": [{
-        "id": "tests-pass",
-        "when": { "all": [
-          { "tool": "bash" },
-          { "arg": "command", "contains": "test" },
-          { "result": "exitCode", "equals": 0 }
-        ] },
-        "set": { "tests.passed": true }
-      }],
-      "completeWhen": { "fact": "tests.passed", "equals": true }
+      "allowedTools": [],
+      "completeWhen": { "all": [
+        { "fact": "phase", "equals": "green" },
+        { "fact": "edited", "equals": true }
+      ] }
     }
   }
 }

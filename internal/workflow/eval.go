@@ -53,38 +53,30 @@ func Evaluate(condition any, ctx EvalContext) (bool, error) {
 
 	checks := []bool{}
 	if raw, ok := m["tool"]; ok {
-		tools := []string{fmt.Sprint(raw)}
-		if arr, yes := toSlice(raw); yes {
-			tools = tools[:0]
-			for _, value := range arr {
-				tools = append(tools, fmt.Sprint(value))
-			}
-		}
-		found := false
-		for _, tool := range tools {
-			// A restored definition may name a tool by its pre-rename name (ADR-0019 §0).
-			found = found || protocol.CanonicalToolName(tool) == ctx.Tool
-		}
-		checks = append(checks, found)
+		checks = append(checks, matchesTool(raw, func(name string) bool { return name == ctx.Tool }))
 	}
-	if raw, ok := m["ok"]; ok {
-		checks = append(checks, truthy(ctx.Result["ok"]) == truthy(raw))
+	// These flags belong to the wrapper, never to tool-supplied JSON content.
+	for _, key := range []string{"ok", "mutatesWorkspace"} {
+		if raw, ok := m[key]; ok {
+			value, present := ctx.Result[key].(bool)
+			checks = append(checks, present && value == truthy(raw))
+		}
 	}
 	if raw, ok := m["fact"]; ok {
-		value, _ := getPath(ctx.Facts, fmt.Sprint(raw))
-		checks = append(checks, compareValue(value, m))
+		value, exists := getPath(ctx.Facts, fmt.Sprint(raw))
+		checks = append(checks, compareValue(value, exists, m))
 	}
 	if raw, ok := m["arg"]; ok {
-		value, _ := getPath(ctx.Args, fmt.Sprint(raw))
-		checks = append(checks, compareValue(value, m))
+		value, exists := getPath(ctx.Args, fmt.Sprint(raw))
+		checks = append(checks, compareValue(value, exists, m))
 	}
 	if raw, ok := m["result"]; ok {
 		path := fmt.Sprint(raw)
 		value, exists := getPath(ctx.ResultData, path)
 		if !exists {
-			value, _ = getPath(ctx.Result, path)
+			value, exists = getPath(ctx.Result, path)
 		}
-		checks = append(checks, compareValue(value, m))
+		checks = append(checks, compareValue(value, exists, m))
 	}
 	if len(checks) == 0 {
 		return false, nil
@@ -97,65 +89,140 @@ func Evaluate(condition any, ctx EvalContext) (bool, error) {
 	return true, nil
 }
 
-func validateCondition(condition any, label string) error {
-	if condition == nil {
-		return nil
+// A restored definition may use the pre-rename tool name (ADR-0019 §0).
+func matchesTool(raw any, match func(string) bool) bool {
+	if names, ok := toSlice(raw); ok {
+		for _, name := range names {
+			if match(protocol.CanonicalToolName(fmt.Sprint(name))) {
+				return true
+			}
+		}
+		return false
 	}
+	return match(protocol.CanonicalToolName(fmt.Sprint(raw)))
+}
+
+// Only outcomes have a live tool observation. All other conditions, including
+// those re-evaluated on restore, have facts alone. Never silently drop a test
+// because a logical operator or another comparator took precedence.
+func validateCondition(condition any, label string, observation bool) error {
 	if _, ok := condition.(bool); ok {
 		return nil
 	}
-	m, ok := toMap(condition)
+	m, ok := condition.(map[string]any)
 	if !ok {
 		return fmt.Errorf("invalid workflow condition at %s", label)
 	}
-	for _, key := range []string{"all", "any"} {
-		if raw, exists := m[key]; exists {
-			arr, yes := toSlice(raw)
-			if !yes {
-				return fmt.Errorf("%s.%s must be an array", label, key)
+	for _, key := range []string{"all", "any", "not"} {
+		raw, exists := m[key]
+		if !exists {
+			continue
+		}
+		if len(m) != 1 {
+			return fmt.Errorf("%s.%s must be the only key; combine conditions with all or any", label, key)
+		}
+		if key == "not" {
+			return validateCondition(raw, label+".not", observation)
+		}
+		arr, ok := raw.([]any)
+		if !ok || len(arr) == 0 {
+			return fmt.Errorf("%s.%s must be a non-empty array", label, key)
+		}
+		for i, item := range arr {
+			if err := validateCondition(item, fmt.Sprintf("%s.%s[%d]", label, key, i), observation); err != nil {
+				return err
 			}
-			for i, item := range arr {
-				if err := validateCondition(item, fmt.Sprintf("%s.%s[%d]", label, key, i)); err != nil {
-					return err
+		}
+		return nil
+	}
+	var selector, path bool
+	var comparator string
+	for key, raw := range m {
+		switch key {
+		case "tool", "ok", "mutatesWorkspace", "arg", "result":
+			if !observation {
+				return fmt.Errorf("%s.%s requires a tool outcome; test the resulting fact here", label, key)
+			}
+		}
+		switch key {
+		case "tool":
+			names, ok := raw.([]any)
+			if !ok {
+				names = []any{raw}
+			}
+			if len(names) == 0 {
+				return fmt.Errorf("%s.tool requires a tool name", label)
+			}
+			for _, name := range names {
+				if s, ok := name.(string); !ok || strings.TrimSpace(s) == "" {
+					return fmt.Errorf("%s.tool requires non-empty tool names", label)
 				}
 			}
-			return nil
-		}
-	}
-	if raw, ok := m["not"]; ok {
-		return validateCondition(raw, label+".not")
-	}
-	selectors := map[string]bool{}
-	for _, key := range []string{"fact", "tool", "ok", "arg", "result"} {
-		if _, ok := m[key]; ok {
-			selectors[key] = true
-		}
-	}
-	if len(selectors) == 0 {
-		return fmt.Errorf("condition at %s has no selector", label)
-	}
-	for _, key := range []string{"fact", "arg", "result"} {
-		if raw, ok := m[key]; ok {
-			if _, err := validatePath(fmt.Sprint(raw)); err != nil {
+			selector = true
+		case "ok", "mutatesWorkspace":
+			if _, ok := raw.(bool); !ok {
+				return fmt.Errorf("%s.%s must be a boolean", label, key)
+			}
+			selector = true
+		case "fact", "arg", "result":
+			name, _ := raw.(string)
+			if _, err := validatePath(name); err != nil {
 				return fmt.Errorf("%s.%s: %w", label, key, err)
 			}
+			selector, path = true, true
+		case "equals", "notEquals", "exists", "contains", "matches", "in", "gt", "gte", "lt", "lte":
+			if comparator != "" {
+				return fmt.Errorf("multiple comparators at %s; use all with separate conditions", label)
+			}
+			comparator = key
+		default:
+			return fmt.Errorf("unknown workflow condition key %s at %s", key, label)
 		}
 	}
-	allowed := map[string]bool{"equals": true, "notEquals": true, "exists": true, "contains": true, "matches": true, "in": true, "gt": true, "gte": true, "lt": true, "lte": true}
-	for key := range m {
-		if !selectors[key] && !allowed[key] {
-			return fmt.Errorf("unknown workflow condition key %s at %s", key, label)
+	if !selector {
+		return fmt.Errorf("condition at %s has no selector", label)
+	}
+	if comparator != "" && !path {
+		return fmt.Errorf("%s.%s requires a fact, arg or result path", label, comparator)
+	}
+	switch comparator {
+	case "exists":
+		if _, ok := m[comparator].(bool); !ok {
+			return fmt.Errorf("%s.exists must be a boolean", label)
+		}
+	case "matches":
+		pattern, ok := m[comparator].(string)
+		if !ok {
+			return fmt.Errorf("%s.matches must be a string", label)
+		}
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("%s.matches: %w", label, err)
+		}
+	case "in":
+		if _, ok := m[comparator].([]any); !ok {
+			return fmt.Errorf("%s.in must be an array", label)
+		}
+	case "gt", "gte", "lt", "lte":
+		if _, ok := toFloat(m[comparator]); !ok {
+			return fmt.Errorf("%s.%s requires a number", label, comparator)
 		}
 	}
 	return nil
 }
 
-func compareValue(actual any, c map[string]any) bool {
+func compareValue(actual any, present bool, c map[string]any) bool {
 	if value, ok := c["exists"]; ok {
 		return (actual != nil) == truthy(value)
 	}
+	// A missing exit code (e.g. a command handed to a job) is not a nonzero exit.
+	if !present {
+		return false
+	}
 	if value, ok := c["equals"]; ok {
 		return same(actual, value)
+	}
+	if actual == nil {
+		return false
 	}
 	if value, ok := c["notEquals"]; ok {
 		return !same(actual, value)

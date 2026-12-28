@@ -93,6 +93,11 @@ func (r *Runtime) EffectiveAllowlist(base []string) []string {
 
 func (r *Runtime) ObserveTool(obs ToolObservation) (ObserveResult, error) {
 	before := r.CurrentAction
+	// A refused call has a transcript receipt, but no execution to observe.
+	// This also covers later calls in a batch after an action change or pause.
+	if truthy(obs.Result["denied"]) || r.Status == "waiting_gate" || !r.IsToolAllowed(obs.Tool) {
+		return ObserveResult{BeforeAction: before, CurrentAction: before, Status: r.Status}, nil
+	}
 	changed := []ChangedFact{}
 	if obs.Args == nil {
 		obs.Args = map[string]any{}
@@ -110,15 +115,16 @@ func (r *Runtime) ObserveTool(obs ToolObservation) (ObserveResult, error) {
 			continue
 		}
 		for path, value := range outcome.Set {
-			previous, _ := getPath(r.Facts, path)
+			previous, existed := getPath(r.Facts, path)
 			if err := setPath(r.Facts, path, deepAny(value)); err != nil {
 				return ObserveResult{}, err
 			}
+			r.expireApprovals(path)
 			r.FactSources[path] = map[string]any{
 				"at": nowISO(), "source": "tool", "action": before, "outcome": outcome.ID,
 				"tool": obs.Tool, "step": obs.Step, "args": compact(obs.Args), "result": compactResult(obs.Result, ctx.ResultData),
 			}
-			if !same(previous, value) {
+			if !existed || !same(previous, value) {
 				changed = append(changed, ChangedFact{Path: path, Previous: previous, Value: value})
 			}
 		}
@@ -165,6 +171,220 @@ func (r *Runtime) Approve(gateID, actor string) (*Transition, error) {
 }
 
 func (r *Runtime) CanFinish() bool { return r.Action().Terminal && r.actionSatisfied(r.Action()) }
+
+// CheckProgress rejects only a proven dead end in the current action. Predicted
+// writes are not evidence: only ObserveTool and Approve can change the workflow.
+func (r *Runtime) CheckProgress(available func(string) bool) error {
+	if r.Status == "ready_to_finish" || r.Status == "waiting_gate" {
+		return nil
+	}
+	a := r.Action()
+	if !a.Terminal && len(a.Routes) == 0 {
+		return fmt.Errorf("workflow action %q is not terminal and has no route", r.CurrentAction)
+	}
+	if a.CompleteWhen == false {
+		return fmt.Errorf("workflow action %q cannot complete: completeWhen is false", r.CurrentAction)
+	}
+
+	// Later outcomes can depend on earlier writes, including across calls.
+	// Revisit only unmatched rules; each rule contributes its constants once.
+	p := actionProspects{facts: r.Facts, available: available, writes: make(map[string]factWrites)}
+	pending := make([]int, 0, len(a.Outcomes))
+	for i := range a.Outcomes {
+		if len(a.Outcomes[i].Set) != 0 {
+			pending = append(pending, i)
+		}
+	}
+	var scans []conditionScan
+	for len(pending) != 0 {
+		left := pending[:0]
+		for _, i := range pending {
+			o := &a.Outcomes[i]
+			var scan *conditionScan
+			if scans != nil {
+				scan = &scans[i]
+			}
+			if p.match(o.When, scan) == never {
+				left = append(left, i)
+				continue
+			}
+			p.add(o.Set)
+		}
+		if len(left) == len(pending) {
+			break
+		}
+		pending = left
+		// A single remaining rule cannot trigger another pass on itself.
+		if len(pending) > 1 && scans == nil {
+			scans = make([]conditionScan, len(a.Outcomes))
+		}
+	}
+	if len(p.writes) == 0 {
+		return fmt.Errorf("workflow action %q cannot advance: no available tool can supply a fact under the current policy and outcomes", r.CurrentAction)
+	}
+	if p.match(a.CompleteWhen, nil) == never {
+		return fmt.Errorf("workflow action %q cannot satisfy completeWhen with the available outcomes", r.CurrentAction)
+	}
+	mayPause := false
+	for _, gate := range a.Gates {
+		if gate.Type == "human" {
+			// A granted approval only needs repeating if a tool can retire it.
+			mayPause = mayPause || !r.gateSatisfied(gate) || len(p.writes[gate.Fact].values) != 0 || p.indirectWrite(gate.Fact)
+		} else if p.match(gate.Condition, nil) == never {
+			return fmt.Errorf("workflow action %q cannot satisfy gate %q with the available outcomes", r.CurrentAction, gate.ID)
+		}
+	}
+	// A human pause precedes route selection. Without explicit completeWhen,
+	// a nonterminal action still needs a matching route to reach that pause.
+	if a.Terminal || (mayPause && a.CompleteWhen != nil) {
+		return nil
+	}
+	for _, route := range a.Routes {
+		match := p.match(route.When, nil)
+		if match != never && (mayPause || p.match(r.Definition.Actions[route.To].Requires, nil) != never) {
+			return nil
+		}
+		if match == always { // advance never falls through a blocked first match
+			break
+		}
+	}
+	return fmt.Errorf("workflow action %q cannot take any route with the available outcomes", r.CurrentAction)
+}
+
+// A predicate can be false, undecided or true across all prospective writes.
+// Treat separate predicates independently: an uncertain combination is allowed.
+type prospect uint8
+
+const (
+	never prospect = iota
+	maybe
+	always
+)
+
+type factWrites struct {
+	values []any
+	nested bool // a descendant write can change the shape of this fact
+}
+
+type actionProspects struct {
+	facts     map[string]any
+	available func(string) bool
+	writes    map[string]factWrites
+}
+
+func (p actionProspects) add(set map[string]any) {
+	for path, value := range set {
+		w := p.writes[path]
+		w.values = append(w.values, value)
+		p.writes[path] = w
+		for i, ch := range path {
+			if ch == '.' {
+				parent := p.writes[path[:i]]
+				parent.nested = true
+				p.writes[path[:i]] = parent
+			}
+		}
+	}
+}
+
+func (p actionProspects) indirectWrite(path string) bool {
+	if p.writes[path].nested {
+		return true
+	}
+	for i, ch := range path {
+		if ch == '.' && len(p.writes[path[:i]].values) != 0 {
+			return true // replacing a parent can also remove this path
+		}
+	}
+	return false
+}
+
+// During one preflight facts are fixed and possible writes only accumulate.
+// Each revisited leaf needs to compare only new values. Once two values
+// disagree it stays uncertain, including under negation.
+type conditionScan struct {
+	children []conditionScan
+	compared int
+	started  bool
+	initial  bool
+	mixed    bool
+}
+
+func (s *conditionScan) child(i, count int) *conditionScan {
+	if s == nil {
+		return nil
+	}
+	if s.children == nil {
+		s.children = make([]conditionScan, count)
+	}
+	return &s.children[i]
+}
+
+// Validate normalizes conditions. In this ordering all takes the minimum,
+// any the maximum, and not swaps never and always while preserving maybe.
+func (p actionProspects) match(condition any, scan *conditionScan) prospect {
+	if condition == nil || condition == true {
+		return always
+	}
+	if condition == false {
+		return never
+	}
+	m := condition.(map[string]any)
+	if not, ok := m["not"]; ok {
+		return always - p.match(not, scan)
+	}
+	if all, ok := m["all"].([]any); ok {
+		result := always
+		for i, item := range all {
+			result = min(result, p.match(item, scan.child(i, len(all))))
+			if result == never {
+				break
+			}
+		}
+		return result
+	}
+	if anyOf, ok := m["any"].([]any); ok {
+		result := never
+		for i, item := range anyOf {
+			result = max(result, p.match(item, scan.child(i, len(anyOf))))
+			if result == always {
+				break
+			}
+		}
+		return result
+	}
+	if names, ok := m["tool"]; ok && !matchesTool(names, p.available) {
+		return never
+	}
+	if path, ok := m["fact"].(string); ok {
+		if scan == nil {
+			scan = &conditionScan{}
+		}
+		if scan.mixed || p.indirectWrite(path) {
+			return maybe
+		}
+		if !scan.started {
+			value, exists := getPath(p.facts, path)
+			scan.initial = compareValue(value, exists, m)
+			scan.started = true
+		}
+		values := p.writes[path].values
+		for _, v := range values[scan.compared:] {
+			if compareValue(v, true, m) != scan.initial {
+				scan.mixed = true
+				return maybe
+			}
+		}
+		scan.compared = len(values)
+		if !scan.initial {
+			return never
+		}
+		if m["tool"] == nil && m["arg"] == nil && m["result"] == nil && m["ok"] == nil && m["mutatesWorkspace"] == nil {
+			return always
+		}
+	}
+	return maybe // an available tool is not a prediction of the call or its result
+}
 
 func (r *Runtime) WaitingHumanGates() []GateSummary {
 	action := r.Action()
@@ -249,6 +469,7 @@ func (r *Runtime) advance(reason string) (*Transition, error) {
 		}
 		from := r.CurrentAction
 		r.CurrentAction = route.To
+		r.expireApprovals("")
 		transition = &Transition{From: from, To: route.To, Reason: reason}
 		r.appendHistory(map[string]any{"at": nowISO(), "type": "transition", "from": from, "to": route.To, "reason": reason})
 	}
@@ -284,14 +505,33 @@ func (r *Runtime) baseCompletionSatisfied(action *Action) bool {
 	return false
 }
 
+// An approval covers one visit to its action. A new visit (empty path) or
+// a tool replacing any part of the approved value retires the decision.
+// Restoring the same action is not a transition and preserves its approvals.
+func (r *Runtime) expireApprovals(path string) {
+	for _, gate := range r.Action().Gates {
+		if gate.Type != "human" || (path != "" && !pathsOverlap(path, gate.Fact)) {
+			continue
+		}
+		source, _ := r.FactSources[gate.Fact].(map[string]any)
+		if source["source"] == "human" && source["action"] == r.CurrentAction {
+			source["expired"] = true
+		}
+	}
+}
+
 func (r *Runtime) gateSatisfied(gate Gate) bool {
 	if gate.Type == "human" {
-		actual, _ := getPath(r.Facts, gate.Fact)
+		source, _ := r.FactSources[gate.Fact].(map[string]any)
+		if source["source"] != "human" || source["action"] != r.CurrentAction || source["gate"] != gate.ID || source["expired"] == true {
+			return false
+		}
+		actual, exists := getPath(r.Facts, gate.Fact)
 		expected := any(true)
 		if gate.HasEquals {
 			expected = gate.Equals
 		}
-		return same(actual, expected)
+		return exists && same(actual, expected)
 	}
 	matched, _ := Evaluate(gate.Condition, EvalContext{Facts: r.Facts})
 	return matched

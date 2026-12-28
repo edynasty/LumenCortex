@@ -80,7 +80,7 @@ func Validate(input *Definition) (*Definition, error) {
 			if o.When == nil {
 				o.When = true
 			}
-			if err := validateCondition(o.When, fmt.Sprintf("outcome %s[%d].when", id, i)); err != nil {
+			if err := validateCondition(o.When, fmt.Sprintf("outcome %s[%d].when", id, i), true); err != nil {
 				return nil, err
 			}
 			if o.Set == nil {
@@ -89,6 +89,14 @@ func Validate(input *Definition) (*Definition, error) {
 			for path := range o.Set {
 				if _, err := validatePath(path); err != nil {
 					return nil, fmt.Errorf("outcome %s[%d].set: %w", id, i, err)
+				}
+				// A set is a map: writing both a parent and its child has no defined order.
+				for j, ch := range path {
+					if ch == '.' {
+						if _, ok := o.Set[path[:j]]; ok {
+							return nil, fmt.Errorf("outcome %s[%d].set: overlapping fact paths %q and %q", id, i, path[:j], path)
+						}
+					}
 				}
 			}
 		}
@@ -100,22 +108,31 @@ func Validate(input *Definition) (*Definition, error) {
 			if route.When == nil {
 				route.When = true
 			}
-			if err := validateCondition(route.When, fmt.Sprintf("route %s[%d].when", id, i)); err != nil {
+			if err := validateCondition(route.When, fmt.Sprintf("route %s[%d].when", id, i), false); err != nil {
 				return nil, err
 			}
 		}
 		for i := range a.Gates {
-			if err := normalizeGate(&a.Gates[i], id, i); err != nil {
+			gate := &a.Gates[i]
+			if err := normalizeGate(gate, id, i); err != nil {
 				return nil, err
+			}
+			for _, prior := range a.Gates[:i] {
+				if prior.ID == gate.ID {
+					return nil, fmt.Errorf("duplicate gate %s for action %s", gate.ID, id)
+				}
+				if prior.Type == "human" && gate.Type == "human" && pathsOverlap(prior.Fact, gate.Fact) {
+					return nil, fmt.Errorf("human gates %s and %s for action %s have overlapping facts", prior.ID, gate.ID, id)
+				}
 			}
 		}
 		if a.Requires != nil {
-			if err := validateCondition(a.Requires, "action "+id+".requires"); err != nil {
+			if err := validateCondition(a.Requires, "action "+id+".requires", false); err != nil {
 				return nil, err
 			}
 		}
 		if a.CompleteWhen != nil {
-			if err := validateCondition(a.CompleteWhen, "action "+id+".completeWhen"); err != nil {
+			if err := validateCondition(a.CompleteWhen, "action "+id+".completeWhen", false); err != nil {
 				return nil, err
 			}
 		}
@@ -152,6 +169,10 @@ func normalizeAllowedTools(a *Action, actionID string) error {
 	return nil
 }
 
+func pathsOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
+}
+
 func normalizeGate(g *Gate, actionID string, index int) error {
 	if g.ID == "" {
 		g.ID = fmt.Sprintf("%s.gate.%d", actionID, index+1)
@@ -175,5 +196,5 @@ func normalizeGate(g *Gate, actionID string, index int) error {
 	if g.Condition == nil {
 		return fmt.Errorf("condition gate %s requires condition", g.ID)
 	}
-	return validateCondition(g.Condition, "gate "+g.ID+".condition")
+	return validateCondition(g.Condition, "gate "+g.ID+".condition", false)
 }

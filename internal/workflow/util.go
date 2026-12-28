@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"sort"
 )
 
@@ -20,7 +22,10 @@ func seedFactSources(target map[string]any, facts map[string]any, prefix string)
 }
 
 func compactResult(result, parsed map[string]any) map[string]any {
-	return map[string]any{"ok": truthy(result["ok"]), "denied": truthy(result["denied"]), "permission": result["permission"], "data": compact(parsed)}
+	return map[string]any{
+		"ok": truthy(result["ok"]), "denied": truthy(result["denied"]), "permission": result["permission"],
+		"mutatesWorkspace": result["mutatesWorkspace"], "data": compact(parsed),
+	}
 }
 
 func compact(value any) any {
@@ -32,28 +37,11 @@ func compact(value any) any {
 }
 
 func same(left, right any) bool {
-	leftJSON, _ := json.Marshal(sortValue(left))
-	rightJSON, _ := json.Marshal(sortValue(right))
-	return string(leftJSON) == string(rightJSON)
-}
-
-func sortValue(value any) any {
-	if m, ok := toMap(value); ok {
-		keys := sortedKeys(m)
-		out := make(map[string]any, len(m))
-		for _, key := range keys {
-			out[key] = sortValue(m[key])
-		}
-		return out
-	}
-	if arr, ok := toSlice(value); ok {
-		out := make([]any, len(arr))
-		for i, item := range arr {
-			out[i] = sortValue(item)
-		}
-		return out
-	}
-	return value
+	// encoding/json already sorts object keys. Coercing values to maps first
+	// would also turn JSON null into an empty object.
+	a, errA := json.Marshal(left)
+	b, errB := json.Marshal(right)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 func clone[T any](value T) (T, error) {
@@ -96,7 +84,7 @@ func cloneStringPtr(value *[]string) *[]string {
 	if value == nil {
 		return nil
 	}
-	out := append([]string(nil), (*value)...)
+	out := slices.Clone(*value)
 	return &out
 }
 
