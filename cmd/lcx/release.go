@@ -7,7 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	githubAPI     = "https://api.github.com"
-	releasePath   = "/repos/edynasty/LumenCortex/releases"
-	maxArchive    = 128 << 20
-	maxExecutable = 256 << 20
+	defaultReleaseURL = "https://github.com/edynasty/LumenCortex"
+	maxArchive        = 128 << 20
+	maxExecutable     = 256 << 20
 )
 
 var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -50,162 +49,190 @@ func newerRelease(next, current string) bool {
 }
 
 type releaseClient struct {
-	api, token string
-	http       *http.Client
+	base *url.URL
+	http *http.Client
 }
 
-func githubReleases() (releaseClient, error) {
-	base := strings.TrimRight(os.Getenv("LCX_GITHUB_API_URL"), "/")
+func githubReleases(base string) (releaseClient, error) {
 	if base == "" {
-		base = githubAPI
+		base = os.Getenv("LCX_RELEASE_URL")
 	}
-	u, err := url.Parse(base)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
-		return releaseClient{}, errors.New("invalid GitHub API URL: use HTTPS or a loopback fixture")
+	if base == "" {
+		base = defaultReleaseURL
 	}
-	c := releaseClient{api: base, http: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 8 || req.URL.Scheme != "https" && req.URL.Host != u.Host {
+	u, err := url.Parse(strings.TrimRight(base, "/"))
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(base, "?#") || u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
+		return releaseClient{}, errors.New("invalid release URL: use HTTPS or a loopback fixture without credentials, query or fragment")
+	}
+	return releaseClient{base: u, http: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 8 || req.URL.User != nil || req.URL.Scheme != "https" && !(u.Scheme == "http" && req.URL.Scheme == "http" && req.URL.Host == u.Host) {
 			return errors.New("unsafe release redirect")
 		}
-		// GitHub returns signed, cross-origin asset redirects. No bearer
-		// token is required at the storage origin, including subdomains.
 		req.Header.Del("Authorization")
+		req.Header.Del("Referer") // previous hop may contain a signed URL
 		return nil
-	}}}
-	if base == githubAPI {
-		c.token = os.Getenv("GITHUB_TOKEN")
-		if c.token == "" {
-			c.token = os.Getenv("GH_TOKEN")
-		}
-	}
-	return c, nil
+	}}}, nil
 }
 
-var errNoRelease = errors.New("GitHub release not found")
+var errNoAsset = errors.New("lcx release asset not found (HTTP 404)")
 
-// Only request asset IDs from the same repository. No metadata-supplied URL
-// receives credentials. Keep error bodies and signed URLs out of diagnostics.
+// Never include signed redirect URLs, response bodies or untrusted headers in errors.
+func (c releaseClient) request(ctx context.Context, method, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, nil)
+	if err != nil {
+		return nil, errors.New("invalid release request")
+	}
+	client := c.http
+	if path == "/releases/latest" {
+		client = &http.Client{Timeout: client.Timeout, Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("release request failed; check network, TLS and mirror settings")
+	}
+	code := resp.StatusCode
+	if path == "/releases/latest" && (code == 302 || code == 303 || code == 307 || code == 308) || path != "/releases/latest" && code == 200 {
+		return resp, nil
+	}
+	resp.Body.Close()
+	// A 404 from a signed CDN hop is a delivery failure, not permission
+	// to build local source. Response is set on redirected requests.
+	if code == 404 && resp.Request.Response == nil && strings.HasPrefix(path, "/releases/download/") {
+		return nil, errNoAsset
+	}
+	if code == 429 || code == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "") {
+		return nil, fmt.Errorf("release request: HTTP %d (rate-limited by upstream proxy/host)", code)
+	}
+	return nil, fmt.Errorf("unexpected release response: HTTP %d", code)
+}
+
 func (c releaseClient) get(ctx context.Context, path string, dst io.Writer, limit int64) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api+releasePath+path, nil)
+	resp, err := c.request(ctx, http.MethodGet, path)
 	if err != nil {
 		return 0, err
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
-	if strings.HasPrefix(path, "/assets/") {
-		req.Header.Set("Accept", "application/octet-stream")
-	} else {
-		req.Header.Set("Accept", "application/vnd.github+json")
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return 0, fmt.Errorf("GitHub release request: %w", err)
-	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return 0, errNoRelease
-	}
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("GitHub release request: HTTP %d", resp.StatusCode)
-	}
 	n, err := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
 	if n > limit {
-		return n, errors.New("GitHub release response exceeds size limit")
+		return n, errors.New("release response exceeds size limit")
 	}
 	return n, err
 }
 
-type githubRelease struct {
-	Tag        string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-	Assets     []struct {
-		Name string `json:"name"`
-		ID   int64  `json:"id"`
-	} `json:"assets"`
-}
-
-type releaseFiles struct {
-	tag, name     string
-	archive, sums int64
-}
-
-func (c releaseClient) find(ctx context.Context, tag string) (*releaseFiles, error) {
-	path := "/latest"
-	if tag != "" {
-		path = "/tags/" + tag
+func (c releaseClient) latest(ctx context.Context) (string, error) {
+	resp, err := c.request(ctx, http.MethodGet, "/releases/latest")
+	if err != nil {
+		return "", err
 	}
-	var body strings.Builder
-	if _, err := c.get(ctx, path, &body, 4<<20); err != nil {
-		if errors.Is(err, errNoRelease) {
-			return nil, nil
-		}
-		return nil, err
+	resp.Body.Close()
+	loc, err := resp.Location()
+	if err != nil || loc.User != nil || loc.Host != c.base.Host || loc.Scheme != c.base.Scheme {
+		return "", errors.New("unexpected latest release redirect")
 	}
-	var rel githubRelease
-	if err := json.Unmarshal([]byte(body.String()), &rel); err != nil {
-		return nil, fmt.Errorf("read release: %w", err)
+	prefix := c.base.Path + "/releases"
+	if strings.TrimSuffix(loc.Path, "/") == prefix {
+		return "", nil
 	}
-	if tag == "" && strings.HasPrefix(rel.Tag, "desktop/") {
-		// Core and Desktop publish independently in the same repository.
-		body.Reset()
-		if _, err := c.get(ctx, "?per_page=100", &body, 8<<20); err != nil {
-			return nil, err
+	// URL.Path already decoded %2F in Desktop tags.
+	tag, ok := strings.CutPrefix(loc.Path, prefix+"/tag/")
+	if ok && stableTag.MatchString(tag) {
+		return tag, nil
+	}
+	if !ok || !strings.HasPrefix(tag, "desktop/") {
+		return "", errors.New("unexpected latest release tag")
+	}
+	var feed strings.Builder
+	if _, err := c.get(ctx, "/releases.atom", &feed, 4<<20); err != nil {
+		return "", err
+	}
+	var atom struct {
+		XMLName xml.Name `xml:"feed"`
+		Entries []struct {
+			Draft      bool `xml:"draft"`
+			Prerelease bool `xml:"prerelease"`
+			Links      []struct {
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+	if xml.Unmarshal([]byte(feed.String()), &atom) != nil {
+		return "", errors.New("invalid release Atom feed")
+	}
+	for _, entry := range atom.Entries {
+		if entry.Draft || entry.Prerelease {
+			continue
 		}
-		var releases []githubRelease
-		if err := json.Unmarshal([]byte(body.String()), &releases); err != nil {
-			return nil, err
-		}
-		rel = githubRelease{}
-		for _, r := range releases {
-			if !r.Draft && !r.Prerelease && stableTag.MatchString(r.Tag) {
-				rel = r
-				break
+		for _, link := range entry.Links {
+			// Mirrors can preserve canonical links. Only use the tag, never the URL.
+			u, err := url.Parse(link.Href)
+			if err == nil {
+				_, tag, ok := strings.Cut(u.Path, "/releases/tag/")
+				if ok && stableTag.MatchString(tag) {
+					return tag, nil
+				}
 			}
 		}
-		if rel.Tag == "" {
-			return nil, nil
-		}
 	}
-	if !stableTag.MatchString(rel.Tag) || tag != "" && rel.Tag != tag || rel.Draft || rel.Prerelease {
-		return nil, errors.New("unexpected GitHub release tag or publication state")
+	return "", nil
+}
+
+type releaseFiles struct{ tag, name, dir string }
+
+func (c releaseClient) find(ctx context.Context, tag string) (*releaseFiles, error) {
+	if tag == "" {
+		var err error
+		tag, err = c.latest(ctx)
+		if err != nil || tag == "" {
+			return nil, err
+		}
 	}
 	ext := ".tar.gz"
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
 	}
-	r := &releaseFiles{tag: rel.Tag, name: fmt.Sprintf("lcx_%s_%s_%s%s", rel.Tag[1:], runtime.GOOS, runtime.GOARCH, ext)}
-	for _, a := range rel.Assets {
-		var id *int64
-		switch a.Name {
-		case r.name:
-			id = &r.archive
-		case "SHA256SUMS":
-			id = &r.sums
-		default:
-			continue
-		}
-		if *id != 0 || a.ID <= 0 {
-			return nil, fmt.Errorf("ambiguous or invalid release asset %q", a.Name)
-		}
-		*id = a.ID
+	name := fmt.Sprintf("lcx_%s_%s_%s%s", tag[1:], runtime.GOOS, runtime.GOARCH, ext)
+	return &releaseFiles{tag: tag, name: name, dir: "/releases/download/" + tag + "/"}, nil
+}
+
+var errUnpublished = errors.New("no public lcx release published yet")
+
+func updateRelease(ctx context.Context, b buildInfo, o updateOptions, target string, original os.FileInfo) (updateResult, error) {
+	var r updateResult
+	client, err := githubReleases(o.releaseURL)
+	if err != nil {
+		return r, err
 	}
-	if r.archive == 0 {
-		return nil, nil
+	rel, err := client.find(ctx, o.tag)
+	if err != nil {
+		return r, err
 	}
-	if r.sums == 0 {
-		return nil, errors.New("release is missing SHA256SUMS")
+	if rel == nil {
+		return r, errUnpublished
+	}
+	version := rel.tag[1:]
+	r = updateResult{Channel: "github-release", Current: b.Version, Target: rel.tag,
+		Available: newerRelease(version, b.Version) || o.tag != "" && version != b.Version}
+	// For installs the real GETs double as existence checks. Otherwise only
+	// request headers: not every tag ships a binary for every platform.
+	if !o.check && r.Available {
+		return r, installCLI(ctx, target, original, version, func(file string) error {
+			return client.stage(ctx, rel, file)
+		})
+	}
+	for _, name := range []string{"SHA256SUMS", rel.name} {
+		resp, err := client.request(ctx, http.MethodHead, rel.dir+name)
+		if err != nil {
+			return updateResult{}, err
+		}
+		resp.Body.Close()
 	}
 	return r, nil
 }
+
+var errMissingDigest = errors.New("SHA256SUMS has no exact entry")
 
 func expectedDigest(sums, name string) (string, error) {
 	var digest string
@@ -220,17 +247,26 @@ func expectedDigest(sums, name string) (string, error) {
 		digest = strings.ToLower(fields[0])
 	}
 	if digest == "" {
-		return "", fmt.Errorf("SHA256SUMS has no exact entry for %s", name)
+		return "", fmt.Errorf("%w for %s", errMissingDigest, name)
 	}
 	return digest, nil
 }
 
 func (c releaseClient) stage(ctx context.Context, r *releaseFiles, path string) error {
 	var sums strings.Builder
-	if _, err := c.get(ctx, fmt.Sprintf("/assets/%d", r.sums), &sums, 1<<20); err != nil {
+	if _, err := c.get(ctx, r.dir+"SHA256SUMS", &sums, 1<<20); err != nil {
 		return err
 	}
 	want, err := expectedDigest(sums.String(), r.name)
+	if errors.Is(err, errMissingDigest) {
+		// Unsupported platforms are omitted from the manifest. Confirm a
+		// direct 404 before falling back; never install an unsigned asset.
+		resp, probeErr := c.request(ctx, http.MethodHead, r.dir+r.name)
+		if probeErr != nil {
+			return probeErr
+		}
+		resp.Body.Close()
+	}
 	if err != nil {
 		return err
 	}
@@ -241,7 +277,7 @@ func (c releaseClient) stage(ctx context.Context, r *releaseFiles, path string) 
 	defer os.Remove(archive.Name())
 	defer archive.Close()
 	digest := sha256.New()
-	size, err := c.get(ctx, fmt.Sprintf("/assets/%d", r.archive), io.MultiWriter(archive, digest), maxArchive)
+	size, err := c.get(ctx, r.dir+r.name, io.MultiWriter(archive, digest), maxArchive)
 	if err != nil {
 		return err
 	}

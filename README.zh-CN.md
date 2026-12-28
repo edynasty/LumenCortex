@@ -112,7 +112,15 @@ Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/
 
 在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx`（或绝对路径）、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx -v` 和 `lcx --version` 只打印一行版本，`lcx version` 显示完整构建信息，都不打开工作区。`lcx provider check` 只校验配置，不发送模型请求。
 
-**更新独立 CLI。** `lcx update --check [--json]` 只比较版本，不拉取代码、下载二进制或写文件。`lcx update` 优先从 `edynasty/LumenCortex` 获取当前平台的 `lcx_<版本>_<系统>_<架构>.tar.gz`（Windows 为 `.zip`），按同一发行版的 `SHA256SUMS` 校验通过后才解包。`--release` 强制使用发行包，`--version vX.Y.Z` 指定版本。API 或校验失败不会转而执行源码构建。
+**独立 CLI（macOS / Linux）。** 当前平台的 Core 发行包发布后，无需 Go 或 GitHub 令牌即可安装：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/edynasty/LumenCortex/main/scripts/install.sh | sh
+```
+
+将 `~/.local/bin` 加入 `PATH`，或设置 `LCX_INSTALL_DIR`。指定版本时，将末尾的 `| sh` 换成 `| sh -s -- --version vX.Y.Z`。安装和更新均直接访问公开发行地址，按 `SHA256SUMS` 校验通过后才解包。镜像同时提供二进制和校验文件，`LCX_RELEASE_URL` 只能指向可信的 HTTPS 仓库镜像。
+
+运行 `lcx update --check [--json]` 比较版本，不下载二进制或写文件；再用 `lcx update` 安装。`--release` 强制使用发行包，`--version vX.Y.Z` 指定版本，`--release-url URL` 覆盖镜像地址。网络或校验失败不会转而执行源码构建。
 
 没有匹配的发行包时，默认从 `LCX_SOURCE_DIR` 或当前 Core 工作树构建。请只在可信仓库中使用。`lcx update --source [目录]` 跳过 GitHub，仅显式加 `--pull` 才执行快进拉取。新二进制通过 `--version` 检查后才原子替换。加 `--restart-daemon` 可重启正在运行的默认守护进程；否则请手动重启并重连 ACP 客户端。签名应用内的守护进程随 Desktop 整体更新。
 

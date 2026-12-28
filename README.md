@@ -110,7 +110,15 @@ Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Ch
 
 For Paseo, Zed or an ACP bridge, set the external agent command to `lcx` (or its absolute path) and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx -v` and `lcx --version` are single-line probes. `lcx version` shows full build details. None opens a workspace. `lcx provider check` validates the configured client without a model request.
 
-**Updating the standalone CLI.** `lcx update --check [--json]` compares versions without pulling, downloading binaries or writing files. `lcx update` prefers a native `lcx_<version>_<os>_<arch>.tar.gz` (Windows: `.zip`) from `edynasty/LumenCortex`. It verifies the archive against that release's `SHA256SUMS` before unpacking. `--release` requires an asset; `--version vX.Y.Z` selects a particular release. API and verification failures never fall back to a build.
+**Standalone CLI (macOS/Linux).** Once a Core release is published for your platform, install without Go or a GitHub token:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/edynasty/LumenCortex/main/scripts/install.sh | sh
+```
+
+Add `~/.local/bin` to `PATH` or set `LCX_INSTALL_DIR`. To pin the installer, replace `| sh` with `| sh -s -- --version vX.Y.Z`. Both the installer and updater use public release URLs and verify `SHA256SUMS` before unpacking. Set `LCX_RELEASE_URL` only to a trusted HTTPS repository mirror: it supplies both the binary and its checksum.
+
+Run `lcx update --check [--json]` to compare without downloading binaries or writing files, then `lcx update` to install. `--release` requires a matching asset, `--version vX.Y.Z` pins a tag and `--release-url URL` overrides the mirror. Network and verification failures never trigger a build.
 
 If no matching asset exists, the default channel builds `LCX_SOURCE_DIR` or the current Core checkout. Only run this in a trusted repository. `lcx update --source [dir]` skips GitHub; add `--pull` for an explicit fast-forward-only pull. The staged binary must pass `--version` before replacing the executable. `--restart-daemon` restarts a running default profile; otherwise restart it manually and reconnect ACP clients. Update the Desktop app itself to replace its signed companion.
 

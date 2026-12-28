@@ -20,10 +20,11 @@ import (
 )
 
 const updateHelp = `Usage: lcx update [--check] [--release | --source [dir]] [--version vX.Y.Z]
-                  [--pull] [--restart-daemon] [--json]
+                  [--release-url URL] [--pull] [--restart-daemon] [--json]
 
   --check           Compare only; do not download assets, pull, build or restart
   --release         Require a GitHub release for this OS and architecture
+  --release-url URL Trusted public repository mirror (overrides LCX_RELEASE_URL)
   --version vX.Y.Z  Pin a release, including an explicit downgrade
   --source [dir]    Build a trusted checkout (default LCX_SOURCE_DIR or current repo)
   --pull            Fast-forward the source checkout before building (implies --source)
@@ -31,11 +32,11 @@ const updateHelp = `Usage: lcx update [--check] [--release | --source [dir]] [--
   --json            Print one JSON result
 
 Without a channel, prefer a GitHub release; use source only if no matching asset exists.
-An API, checksum or install error never triggers a source build.`
+Network, checksum and installation failures never trigger a source build.`
 
 type updateOptions struct {
 	check, release, source, pull, restart, json bool
-	dir, tag                                    string
+	dir, tag, releaseURL                        string
 }
 
 func parseUpdate(args []string) (updateOptions, error) {
@@ -60,6 +61,11 @@ func parseUpdate(args []string) (updateOptions, error) {
 			o.restart = true
 		case "--json":
 			o.json = true
+		case "--release-url":
+			if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+				return o, errors.New("--release-url requires a repository URL")
+			}
+			o.releaseURL, args = args[0], args[1:]
 		case "--version":
 			if len(args) == 0 || !stableTag.MatchString(args[0]) {
 				return o, errors.New("--version requires a release tag vX.Y.Z")
@@ -70,8 +76,8 @@ func parseUpdate(args []string) (updateOptions, error) {
 			return o, fmt.Errorf("unknown update argument %q; see lcx update --help", arg)
 		}
 	}
-	if o.source && o.release {
-		return o, errors.New("--source/--pull and --release/--version are mutually exclusive")
+	if o.source && (o.release || o.releaseURL != "") {
+		return o, errors.New("--source/--pull and --release/--version/--release-url are mutually exclusive")
 	}
 	if o.check && (o.pull || o.restart) {
 		return o, errors.New("--check cannot pull or restart the daemon")
@@ -134,30 +140,20 @@ func updateCLI(ctx context.Context, b buildInfo, o updateOptions) (updateResult,
 	if err != nil {
 		return r, err
 	}
-	var stage func(string) error
-	var wantVersion string
 	if !o.source {
-		client, err := githubReleases()
-		if err != nil {
+		r, err = updateRelease(ctx, b, o, target, original)
+		if err != nil && (o.release || !errors.Is(err, errNoAsset) && !errors.Is(err, errUnpublished)) {
 			return r, err
-		}
-		rel, err := client.find(ctx, o.tag)
-		if err != nil {
-			return r, err
-		}
-		if rel != nil {
-			wantVersion = strings.TrimPrefix(rel.tag, "v")
-			available := newerRelease(wantVersion, b.Version) || o.tag != "" && wantVersion != b.Version
-			r = updateResult{Channel: "github-release", Current: b.Version, Target: rel.tag, Available: available}
-			stage = func(file string) error { return client.stage(ctx, rel, file) }
-		} else if o.release {
-			return r, fmt.Errorf("github-release: no lcx asset for %s/%s at the requested release", runtime.GOOS, runtime.GOARCH)
 		}
 	}
-	if stage == nil {
-		dir, head, dirty, err := sourceRevision(ctx, o)
-		if err != nil {
-			return r, fmt.Errorf("source: %w", err)
+	if o.source || err != nil {
+		r = updateResult{}
+		dir, head, dirty, sourceErr := sourceRevision(ctx, o)
+		if sourceErr != nil {
+			if err != nil && os.Getenv("LCX_SOURCE_DIR") == "" && ctx.Err() == nil {
+				return r, err
+			}
+			return r, fmt.Errorf("source: %w", sourceErr)
 		}
 		current := b.Commit
 		if current == "" {
@@ -170,7 +166,10 @@ func updateCLI(ctx context.Context, b buildInfo, o updateOptions) (updateResult,
 		if dirty {
 			r.Target += "+dirty"
 		}
-		stage = func(file string) error {
+		if o.check || !r.Available {
+			return r, nil
+		}
+		err = installCLI(ctx, target, original, "", func(file string) error {
 			cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-buildvcs=true", "-o", file, "./cmd/lcx")
 			cmd.Dir = dir
 			cmd.Env = append(checkoutEnv(cmd), "GOWORK=off", "CGO_ENABLED=1", "GOFLAGS=")
@@ -179,13 +178,13 @@ func updateCLI(ctx context.Context, b buildInfo, o updateOptions) (updateResult,
 				return fmt.Errorf("build ./cmd/lcx: %w", err)
 			}
 			return nil
+		})
+		if err != nil {
+			return r, err
 		}
 	}
 	if o.check || !r.Available {
 		return r, nil
-	}
-	if err := installCLI(ctx, target, original, wantVersion, stage); err != nil {
-		return r, err
 	}
 	r.Updated = true
 	r.Notice, err = afterSwap(ctx, target, o.restart)

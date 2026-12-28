@@ -137,8 +137,7 @@ func TestUpdateReleaseAndAtomicFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("smoke executables are POSIX scripts; Windows ZIP is covered separately")
 	}
-	name := fmt.Sprintf("lcx_0.10.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
-	for _, mode := range []string{"latest", "pin", "read-only", "missing sums", "corrupt", "wrong product", "wrong version", "smoke error", "unavailable", "forbidden", "wrong tag", "desktop latest"} {
+	for _, mode := range []string{"latest", "pin", "read-only", "missing sums", "missing digest", "corrupt", "wrong product", "wrong version", "smoke error", "unavailable", "forbidden", "wrong tag", "desktop latest"} {
 		t.Run(mode, func(t *testing.T) {
 			b := testInstalledCLI(t)
 			before, err := os.Open(b.Executable)
@@ -146,7 +145,14 @@ func TestUpdateReleaseAndAtomicFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer before.Close()
-			payload := "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 'lcx 0.10.0 (0123456789, 2026-01-01T00:00:00Z)'\n"
+			b.Version = "0.3.0"
+			version := "0.4.0"
+			if mode == "desktop latest" {
+				version = "0.3.1"
+			}
+			name := fmt.Sprintf("lcx_%s_%s_%s.tar.gz", version, runtime.GOOS, runtime.GOARCH)
+			dir := "/releases/download/v" + version + "/"
+			payload := "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 'lcx " + version + " (0123456789, 2026-01-01T00:00:00Z)'\n"
 			switch mode {
 			case "wrong product":
 				payload = "#!/bin/sh\necho another 0.10.0\n"
@@ -157,65 +163,66 @@ func TestUpdateReleaseAndAtomicFailure(t *testing.T) {
 			}
 			blob := testArchive(t, false, "lcx", []byte(payload), false)
 			sums := fmt.Sprintf("%x  %s\n", sha256.Sum256(blob), name)
+			if mode == "missing digest" {
+				sums = ""
+			}
 			if mode == "corrupt" {
 				blob = []byte("not an archive")
 			}
-			assets := fmt.Sprintf(`[{"id":11,"name":%q},{"id":12,"name":"SHA256SUMS"}]`, name)
-			if mode == "missing sums" {
-				assets = fmt.Sprintf(`[{"id":11,"name":%q}]`, name)
-			}
-			if mode == "unavailable" {
-				assets = `[{"id":11,"name":"different.tar.gz"}]`
-			}
-			meta := `{"tag_name":"v0.10.0","assets":` + assets + `}`
 			var downloads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "" {
 					t.Error("GitHub token escaped to a custom endpoint")
 				}
 				switch r.URL.Path {
-				case releasePath + "/latest":
-					if mode == "pin" || mode == "wrong tag" {
+				case "/releases/latest":
+					if mode == "pin" {
 						t.Error("ignored pinned tag")
 					}
-					if mode == "forbidden" {
+					tag := "v0.4.0"
+					switch mode {
+					case "forbidden":
 						w.WriteHeader(403)
 						return
+					case "desktop latest":
+						tag = "desktop%2Fv0.4.0"
+					case "wrong tag":
+						tag = "v0.4.0-rc"
 					}
-					if mode == "desktop latest" {
-						io.WriteString(w, `{"tag_name":"desktop/v1.0.0"}`)
+					http.Redirect(w, r, "/releases/tag/"+tag, 302)
+				case "/releases.atom":
+					io.WriteString(w, `<feed xmlns="http://www.w3.org/2005/Atom">
+<entry><link href="/releases/tag/v0.4.0-rc"/></entry>
+<entry><draft>true</draft><link href="/releases/tag/v9.0.0"/></entry>
+<entry><link href="https://github.com/edynasty/LumenCortex/releases/tag/v0.3.1"/></entry>
+<entry><link href="/releases/tag/v0.3.0"/></entry></feed>`)
+				case dir + "SHA256SUMS", dir + name:
+					if mode == "missing sums" || mode == "unavailable" && r.URL.Path == dir+name {
+						http.NotFound(w, r)
 						return
 					}
-					io.WriteString(w, meta)
-				case releasePath:
-					io.WriteString(w, "["+meta+"]")
-				case releasePath + "/tags/v0.10.0", releasePath + "/tags/v0.10.1":
-					io.WriteString(w, meta)
-				case releasePath + "/assets/11", releasePath + "/assets/12":
-					if r.Header.Get("Accept") != "application/octet-stream" {
-						t.Error("asset requested as JSON")
+					if r.Method == "HEAD" {
+						return
 					}
 					downloads.Add(1)
-					if strings.HasSuffix(r.URL.Path, "/11") {
-						w.Write(blob)
+					if r.URL.Path == dir+name {
+						http.Redirect(w, r, "/cdn?signature=hidden", 302)
 					} else {
 						io.WriteString(w, sums)
 					}
+				case "/cdn":
+					w.Write(blob)
 				default:
 					t.Errorf("unexpected path %q", r.URL.Path)
 					http.NotFound(w, r)
 				}
 			}))
 			defer server.Close()
-			t.Setenv("LCX_GITHUB_API_URL", server.URL)
+			t.Setenv("LCX_RELEASE_URL", server.URL)
 			t.Setenv("GH_TOKEN", "fixture-only")
-			o := updateOptions{check: mode == "read-only", release: mode == "unavailable"}
-			if mode == "pin" || mode == "wrong tag" {
-				o.release = true
-				o.tag = "v0.10.0"
-				if mode == "wrong tag" {
-					o.tag = "v0.10.1"
-				}
+			o := updateOptions{check: mode == "read-only", release: mode == "unavailable" || mode == "missing sums"}
+			if mode == "pin" {
+				o.release, o.tag = true, "v0.4.0"
 			}
 			r, err := updateCLI(t.Context(), b, o)
 			switch mode {
@@ -235,6 +242,11 @@ func TestUpdateReleaseAndAtomicFailure(t *testing.T) {
 				if err != nil || string(got) != payload {
 					t.Fatal("unexpected installed contents")
 				}
+			case "missing digest":
+				if !errors.Is(err, errMissingDigest) || downloads.Load() != 1 {
+					t.Fatalf("unverified asset: %v", err)
+				}
+				assertUnchanged(t, b.Executable)
 			case "read-only":
 				if err != nil || !r.Available || r.Updated || downloads.Load() != 0 {
 					t.Fatalf("check: %+v %v", r, err)
@@ -251,29 +263,102 @@ func TestUpdateReleaseAndAtomicFailure(t *testing.T) {
 }
 
 func TestUpdateTokenAndRedirectBoundary(t *testing.T) {
-	t.Setenv("LCX_GITHUB_API_URL", "")
+	t.Setenv("LCX_RELEASE_URL", "")
 	t.Setenv("GITHUB_TOKEN", "primary")
 	t.Setenv("GH_TOKEN", "secondary")
-	for _, token := range []string{"primary", "secondary"} {
-		c, err := githubReleases()
-		if err != nil {
-			t.Fatal(err)
+	for _, base := range []string{"http://example.com", "https://user:pass@example.com", "https://example.com?key=secret", "http://127.0.0.1.evil.org"} {
+		if _, err := githubReleases(base); err == nil {
+			t.Errorf("accepted %s", base)
 		}
+	}
+	c, err := githubReleases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{403, 429} {
 		c.http.Transport = releaseRoundTrip(func(req *http.Request) (*http.Response, error) {
-			if req.Host != "api.github.com" || req.Header.Get("Authorization") != "Bearer "+token {
-				t.Error("wrong GitHub credentials")
+			if req.Header.Get("Authorization") != "" || req.Header.Get("Referer") != "" {
+				t.Error("credentials leaked")
 			}
-			return &http.Response{StatusCode: 404, Body: http.NoBody, Request: req}, nil
+			resp := &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("secret body")), Request: req}
+			switch req.URL.Host {
+			case "github.com":
+				resp.StatusCode = 302
+				resp.Header.Set("Location", "https://objects.githubusercontent.com/asset?token=secret")
+			case "objects.githubusercontent.com":
+				resp.Header.Set("X-RateLimit-Remaining", "0")
+			default:
+				t.Fatalf("unexpected request to %s", req.URL.Host)
+			}
+			return resp, nil
 		})
-		if r, err := c.find(t.Context(), ""); err != nil || r != nil {
-			t.Fatalf("no release: %v %v", r, err)
+		_, err := c.get(t.Context(), "/releases/download/v0.4.0/SHA256SUMS", io.Discard, 100)
+		if err == nil || !strings.Contains(err.Error(), "rate-limited by upstream proxy/host") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unsafe diagnostic: %v", err)
 		}
-		req, _ := http.NewRequest("GET", "https://storage.github.com/asset", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		if err := c.http.CheckRedirect(req, nil); err != nil || req.Header.Get("Authorization") != "" {
-			t.Fatal("token leaked on redirect")
+	}
+}
+
+func TestUpdateNoPublicReleaseOrPlatform(t *testing.T) {
+	b := testInstalledCLI(t)
+	t.Chdir(t.TempDir())
+	t.Setenv("LCX_RELEASE_URL", "http://invalid.invalid")
+	dir := sourceFixture(t)
+	for _, missing := range []string{"release", "SHA256SUMS", "archive"} {
+		t.Run(missing, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/mirror/releases/latest" {
+					loc := "/mirror/releases"
+					if missing != "release" {
+						loc += "/tag/v1.0.0"
+					}
+					http.Redirect(w, r, loc, 307)
+				} else if missing != "archive" || !strings.HasSuffix(r.URL.Path, "/SHA256SUMS") {
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			o, err := parseUpdate([]string{"--check", "--release-url", server.URL + "/mirror/"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("LCX_SOURCE_DIR", dir)
+			r, err := updateCLI(t.Context(), b, o)
+			if err != nil || !strings.HasPrefix(r.Channel, "source:") {
+				t.Fatalf("fallback: %+v %v", r, err)
+			}
+			installed := b
+			installed.Commit = r.Target
+			install := o
+			install.check = false
+			if got, err := updateCLI(t.Context(), installed, install); err != nil || got.Channel != r.Channel || got.Updated {
+				t.Fatalf("install disagrees with check: %+v %v", got, err)
+			}
+			t.Setenv("LCX_SOURCE_DIR", "")
+			if _, err := updateCLI(t.Context(), b, o); err == nil || missing == "release" && err.Error() != "no public lcx release published yet" {
+				t.Fatalf("unexpected standalone result: %v", err)
+			}
+			assertUnchanged(t, b.Executable)
+		})
+	}
+}
+
+func TestUpdateCDNFailureIsNotMissingAsset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/cdn" {
+			http.NotFound(w, r)
+			return
 		}
-		t.Setenv("GITHUB_TOKEN", "")
+		http.Redirect(w, r, "/cdn?key=secret", 302)
+	}))
+	defer server.Close()
+	client, err := githubReleases(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.get(t.Context(), "/releases/download/v0.4.0/SHA256SUMS", io.Discard, 100)
+	if err == nil || errors.Is(err, errNoAsset) || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("CDN failure: %v", err)
 	}
 }
 
@@ -338,10 +423,10 @@ func TestUpdateSourceFallbackCheckAndPull(t *testing.T) {
 	var calls atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		io.WriteString(w, `{"tag_name":"v1.0.0","assets":[]}`)
+		http.Redirect(w, r, "/releases", 302)
 	}))
 	defer api.Close()
-	t.Setenv("LCX_GITHUB_API_URL", api.URL)
+	t.Setenv("LCX_RELEASE_URL", api.URL)
 	first, err := updateCLI(t.Context(), b, updateOptions{check: true})
 	if err != nil || !first.Available || first.Updated || !strings.HasPrefix(first.Channel, "source:") || calls.Load() != 1 {
 		t.Fatalf("auto: %+v %v", first, err)
