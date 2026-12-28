@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -172,14 +175,21 @@ func TestStage2ReviewEstimateAndRequestCountReachSpend(t *testing.T) {
 func TestStage2LLMCompleteCarriesNormalizedUsage(t *testing.T) {
 	want := protocol.Usage{
 		PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12,
-		InputUsage: &protocol.InputUsage{Read: protocol.TokenBucket{Tokens: 8, Known: 1}},
+		InputUsage: &protocol.InputUsage{
+			Ordinary:           protocol.TokenBucket{Tokens: 2, Known: 1, Derived: 1},
+			Read:               protocol.TokenBucket{Tokens: 8, Known: 1},
+			WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+			InvalidTotals: 1, RawWireTotal: protocol.TokenBucket{Invalid: 1}, MalformedTotalCount: 1,
+		},
+		OutputUsage: &protocol.OutputUsage{Reasoning: protocol.TokenBucket{Known: 1}},
 	}
 	provider := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "done"}, Usage: want}, nil
 	}}
 	var got protocol.Usage
+	store := newState("cache-telemetry")
 	result, err := (&Loop{
-		Models: testModels(provider), Store: newState("cache-telemetry"), Tools: fakeTools{},
+		Models: testModels(provider), Store: store, Tools: fakeTools{},
 		Emit: func(event Event) {
 			if event.Type == "llm.complete" {
 				got, _ = event.Data["usage"].(protocol.Usage)
@@ -189,8 +199,85 @@ func TestStage2LLMCompleteCarriesNormalizedUsage(t *testing.T) {
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	if got.TotalTokens != want.TotalTokens || got.InputUsage == nil ||
-		got.InputUsage.Read.Tokens != want.InputUsage.Read.Tokens {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("llm.complete usage=%+v", got)
 	}
+	step := replayAll(t, store)[0]
+	if step.PromptTokens != want.PromptTokens || step.CompletionTokens != want.CompletionTokens || step.TotalTokens != want.TotalTokens ||
+		!reflect.DeepEqual(step.InputUsage, want.InputUsage) || !reflect.DeepEqual(step.OutputUsage, want.OutputUsage) {
+		t.Fatalf("answered step lost coverage: %+v", step)
+	}
+}
+
+func TestHistoricalStepUsageReopenAndPurge(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	open := func() *session.Store {
+		s, err := session.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	defer func() { s.Close() }()
+	if err := s.Create(ctx, session.Session{ID: "legacy", Goal: "verify projection"}); err != nil {
+		t.Fatal(err)
+	}
+	const legacy = `{"step":1,"promptTokens":23}`
+	if err := s.AppendStep(ctx, "legacy", 1, json.RawMessage(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	raw, err := s.LatestStep(ctx, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyStep(raw); err != nil {
+		t.Fatal(err)
+	}
+	var step stepRecord
+	if err := json.Unmarshal(raw, &step); err != nil {
+		t.Fatal(err)
+	}
+	if step.PromptTokens != 23 || step.InputUsage != nil || step.OutputUsage != nil {
+		t.Fatalf("legacy step acquired coverage: %+v", step)
+	}
+	encoded, err := json.Marshal(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"completionTokens", "totalTokens", "inputUsage", "outputUsage"} {
+		if _, ok := fields[key]; ok {
+			t.Fatalf("legacy step gained synthetic %s: %s", key, encoded)
+		}
+	}
+	step.Step, step.CompletionTokens, step.TotalTokens = 2, 4, 27
+	step.OutputUsage = &protocol.OutputUsage{Reasoning: protocol.TokenBucket{Known: 1, Tokens: 3}}
+	if err := s.AppendStep(ctx, "legacy", 2, step); err != nil {
+		t.Fatal(err)
+	}
+	deletion, _, err := s.BeginPrivacyDeletion(ctx, []string{"legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 30 {
+		done, err := s.PurgeStep(ctx, deletion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done {
+			if raw, err := s.LatestStep(ctx, "legacy"); err != nil || raw != nil {
+				t.Fatalf("step usage survived purge: %s, %v", raw, err)
+			}
+			return
+		}
+	}
+	t.Fatal("step purge did not complete")
 }

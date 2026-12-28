@@ -122,6 +122,15 @@ func (e *Engine) auxiliaryCompletion(ctx context.Context, cfg *config.Config, r 
 	if err := e.settleAuxiliary(id, answer); err != nil {
 		return "", err
 	}
+	if a.Purpose == session.PurposeCompaction {
+		// Like the envelope's charge, usage follows delivery, not the later
+		// acceptance of a handoff. No main modelRef, window or Spend: ACP
+		// must not replace the main run's meter with this independent call.
+		e.events.publish("llm.complete", a.SessionID, map[string]any{
+			"sessionId": a.SessionID, "runId": a.RunID, "requestId": a.RequestID,
+			"purpose": a.Purpose, "step": a.Step, "attempt": a.Attempt, "usage": reply.Usage,
+		})
+	}
 	if ctx.Err() != nil || reply.FinishReason == protocol.FinishLength || len(reply.Message.ToolCalls) > 0 || len(reply.Message.Content) > 64<<10 {
 		return "", errAuxiliaryUnavailable
 	}

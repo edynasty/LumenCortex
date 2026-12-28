@@ -257,6 +257,10 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 
 只有处于 `active` 或 `verifying`、依赖已完成且证据齐全的单元，才会在申请完成时运行检查。带检查的新单元不能预设为 `completed`。普通任务或工作流终态阶段还有未完成单元，但不允许调用 `work_unit_update` 时，运行在下一次模型请求（包括自动推理强度判定）前以 `failed/config` 结束，保留未完成单元。已在等待的人工审批优先。前置阶段仍可推进到允许更新的阶段，普通对话也可保留未完成单元。
 
+### 按请求核对用量
+
+`agent_steps` 只记录被接纳的回答。用 `projection.requestId` 关联 `llm.complete`，再按会话、运行、用途、步骤和从零开始的尝试序号分组。每个请求只计一次，不能把步骤和事件相加。被丢弃的回复、辅助压缩各有独立请求；发送失败不另算一次完成。`inputUsage` 拆分输入，推理已包含在 `completionTokens` 中，不再加进 `totalTokens`。区分已知、推导、不可用及不适用缓存写入；旧行缺字段不代表实测零。用量回执只保存计数，不含推理文本。
+
 ## 工具与权限
 
 **MCP 工作集（ADR-0021）。** `Engine.assembleTools` 绑定 `features.mcpDirect` 和当回合获准的 ClientMCP。`StepTools` 与 `discloseMCP` 在披露前先应用策略和授权。默认即使只有一个 MCP 工具也按需披露。宿主或工作流给出非 nil 允许列表，或 `mcpDirect: true` 时，直出获准的原生规格；拒绝选择器不会强制切换直出。无可用工具时不提供选择器。

@@ -1654,6 +1654,7 @@ candidateLoop:
 		built := proj.Window
 		built.Tokens += proj.view.tokens
 		requestID := projection.RequestID
+		attemptIndex := attempts // matches the zero-based envelope, including discarded responses
 		stream := attemptStream{step: int(step), requestID: requestID, onDelta: opts.OnDelta}
 		if opts.PersistThoughts {
 			stream.display = new(strings.Builder)
@@ -1662,6 +1663,7 @@ candidateLoop:
 		l.emit("llm.request", sessionID, map[string]any{
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 			"messages": len(req.Messages), "tools": toolNames(proj.Tools), "reasoningEffort": req.ReasoningEffort,
+			"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex,
 			"requestId": requestID, "effort": receipt,
 			"candidateIndex": i, "windowFirstSeq": built.FirstSeq, "windowTokens": built.Tokens,
 			"projectionMode": string(proj.Mode), "projectionReason": proj.Reason,
@@ -1720,6 +1722,7 @@ candidateLoop:
 			discard := !retriedEmpty && response.FinishReason != protocol.FinishLength &&
 				len(response.Message.ToolCalls) == 0 && strings.TrimSpace(response.Message.Content) == ""
 			completed := map[string]any{
+				"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID,
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 				"sessionRequests": usage.Requests, "spend": *r.spend,
@@ -1727,7 +1730,6 @@ candidateLoop:
 			if discard {
 				stream.reset()
 				completed["discarded"] = KindEmptyResponse
-				completed["requestId"] = requestID
 			}
 			l.emit("llm.complete", sessionID, completed)
 			if discard {
@@ -1837,6 +1839,7 @@ candidateLoop:
 			}
 			(*refusals)[cand.Ref] = true
 			l.emit(event, sessionID, map[string]any{
+				"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID, "preSend": preSendRefused,
 				"step": step, "modelRef": cand.Ref, "candidateIndex": i, "reason": providerErr.Reason,
 			})
 			continue
@@ -1866,6 +1869,7 @@ candidateLoop:
 			r.capTranscript(cand.Ref, retry, proj.Fixed)
 			*decisions = append(*decisions, decision)
 			l.emit("window.capacity_retry", sessionID, map[string]any{
+				"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID, "preSend": preSendRefused,
 				"step": step, "modelRef": cand.Ref, "error": err.Error(), "rejectedTokens": built.Tokens,
 			})
 			continue
@@ -1879,6 +1883,7 @@ candidateLoop:
 		}
 		reason, status := failureDetail(err)
 		failure := map[string]any{
+			"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID, "preSend": preSendRefused,
 			"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 			"class": class, "failure": reason, "status": status, "error": err.Error(), "elapsedMs": elapsed.Milliseconds(),
 		}

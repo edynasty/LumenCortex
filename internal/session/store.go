@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/migrate"
 )
 
@@ -602,6 +603,15 @@ const journalPayloadContainer = "data"
 // projectJournalPayload returns the whitelisted projection of a marshalled payload. A payload
 // that is not an object, or that holds nothing whitelisted, becomes {}.
 func projectJournalPayload(raw []byte) ([]byte, error) {
+	return projectEventMetadata(raw, "")
+}
+
+// Only runtime event history retains per-request numeric receipts. The journal
+// (empty kind) stays a compact index and never traverses arbitrary usage objects.
+func projectEventMetadata(raw []byte, runtimeKind string) ([]byte, error) {
+	if runtimeKind != "" {
+		raw = diag.RuntimeEventPayload(runtimeKind, raw)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var payload any
@@ -609,6 +619,17 @@ func projectJournalPayload(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	projected := projectJournalObject(payload)
+	if runtimeKind == "llm.complete" {
+		// RuntimeEventPayload has round-tripped this exact field through
+		// protocol.Usage. No other nested event object gets this exception.
+		fields, _ := payload.(map[string]any)
+		if usage, ok := fields["usage"].(map[string]any); ok {
+			if projected == nil {
+				projected = make(map[string]any)
+			}
+			projected["usage"] = usage
+		}
+	}
 	if projected == nil {
 		return []byte("{}"), nil
 	}
@@ -648,6 +669,9 @@ func journalField(key string, value any) (any, bool) {
 	case bool, json.Number:
 		return typed, true
 	case string:
+		if key == "purpose" && knownPurposes[typed] || key == "discarded" && typed == "empty_response" {
+			return typed, true
+		}
 		if journalPayloadStrings[key] && len(typed) <= journalMaxString {
 			return typed, true
 		}

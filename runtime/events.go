@@ -498,12 +498,13 @@ func (b *eventBus) publishLocked(eventType, sessionID string, payload any) Event
 		return Event{}
 	}
 	e := Event{ID: id, SchemaVersion: 1, At: time.Now().UTC(), Type: eventType,
-		SessionID: sessionID, Data: diag.EventPayload(raw), Sensitivity: "session", Reliability: "live"}
+		SessionID: sessionID, Data: diag.RuntimeEventPayload(eventType, raw), Sensitivity: "session", Reliability: "live"}
 	b.mu.Lock()
 	e.RunID = b.runs[sessionID]
 	b.mu.Unlock()
 	var fields struct {
 		RunID       string `json:"runId"`
+		Purpose     string `json:"purpose"`
 		ParentRunID string `json:"parentRunId"`
 		WorkerID    string `json:"workerId"`
 		TaskID      string `json:"taskId"`
@@ -512,7 +513,8 @@ func (b *eventBus) publishLocked(eventType, sessionID string, payload any) Event
 		Phase       string `json:"phase"`
 	}
 	_ = json.Unmarshal(e.Data, &fields)
-	if fields.RunID != "" {
+	if fields.RunID != "" || eventType == "llm.complete" && fields.Purpose == session.PurposeCompaction {
+		// Explicit compaction has no run. Never attach it to a stale session binding.
 		e.RunID = fields.RunID
 	} else if eventType == "run.stopped" {
 		// A stop without its own captured identity is never attributed to the session's current run:

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
+	"github.com/edynasty/LumenCortex/internal/session"
 )
 
 // Trace span kinds, as DiagnosticTrace reports them.
@@ -222,6 +223,11 @@ func (b *traceBuilder) apply(record diag.Record, sessionID string) {
 		}
 		b.requests[id] = b.add(span)
 	case "llm.complete":
+		// Auxiliary receipts have no main request span. Historical main
+		// completions did not name their purpose.
+		if purpose := nestedText(attrs, "data", "purpose"); purpose != "" && purpose != session.PurposeMain {
+			return
+		}
 		span := b.openRequest(runID, requestSpanID(runID, sessionID, step))
 		if span == nil {
 			return

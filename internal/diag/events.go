@@ -5,11 +5,21 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // EventPayload removes provider-private fields and secrets before an event leaves Core.
 // The input is already a bounded tool/provider result; the returned JSON is at most 16 KiB.
 func EventPayload(raw []byte) json.RawMessage {
+	return RuntimeEventPayload("", raw)
+}
+
+// RuntimeEventPayload preserves the numeric receipt of a model completion.
+// Only that event's top-level usage is decoded as a closed, integer-only type;
+// the general sanitizer must still drop reasoning everywhere else, including
+// inside tool arguments, stringified JSON and provider-private objects.
+func RuntimeEventPayload(kind string, raw []byte) json.RawMessage {
 	if len(raw) > 1<<20 {
 		return json.RawMessage(`{"withheld":"oversized event"}`)
 	}
@@ -18,6 +28,16 @@ func EventPayload(raw []byte) json.RawMessage {
 	var value any
 	if decoder.Decode(&value) != nil {
 		return json.RawMessage(`{"withheld":"invalid event"}`)
+	}
+	if fields, ok := value.(map[string]any); ok && kind == "llm.complete" {
+		var receipt struct {
+			Usage *protocol.Usage `json:"usage"`
+		}
+		if json.Unmarshal(raw, &receipt) == nil && receipt.Usage != nil {
+			fields["usage"] = receipt.Usage
+		} else {
+			delete(fields, "usage")
+		}
 	}
 	clean := eventValue(value, 0)
 	out, err := json.Marshal(clean)

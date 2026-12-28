@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestRuntimeEventsRecoverDisconnectedSubscriber(t *testing.T) {
@@ -93,6 +95,41 @@ func TestRuntimeEventRedactionPrecedesSubscriptions(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "a.go") {
 		t.Fatal("non-secret diagnostic argument lost")
+	}
+}
+
+func TestCompletionReceiptIsNumericOnlyAndScoped(t *testing.T) {
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "receipt redaction")
+	data := json.RawMessage(`{"requestId":"receipt","reasoning":"PRIVATE", "usage":{
+		"inputUsage":{"cacheRead":{"tokens":8,"known":1,"content":"PRIVATE"}},
+		"outputUsage":{"reasoning":{"tokens":3,"known":1,"text":"PRIVATE","signature":"PRIVATE"}},
+		"echo":"PRIVATE","message":"PRIVATE"},"args":{"usage":{"outputUsage":{"reasoning":{"tokens":99}}}}}`)
+	live := e.events.publish("llm.complete", h.ID, data)
+	page, err := e.QueryRuntimeEvents(t.Context(), RuntimeEventQuery{SessionID: h.ID, Type: "llm.complete"})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("history: %+v, %v", page, err)
+	}
+	for _, ev := range []Event{live, page.Events[0]} {
+		var receipt struct{ Usage protocol.Usage }
+		decodeJSON(t, ev.Data, &receipt)
+		if strings.Contains(string(ev.Data), "PRIVATE") || strings.Count(string(ev.Data), `"reasoning"`) != 1 ||
+			receipt.Usage.OutputUsage == nil || receipt.Usage.OutputUsage.Reasoning != (protocol.TokenBucket{Tokens: 3, Known: 1}) {
+			t.Fatalf("invalid numeric projection: %s", ev.Data)
+		}
+	}
+	for _, tc := range []struct {
+		kind string
+		raw  json.RawMessage
+	}{
+		{"tool.start", data},
+		{"llm.complete", json.RawMessage(`{"usage":{"outputUsage":{"reasoning":{"tokens":"PRIVATE"}}}}`)},
+		{"llm.complete", json.RawMessage(`{"usage":{"outputUsage":{"reasoning":"PRIVATE"}}}`)},
+	} {
+		ev := e.events.publish(tc.kind, h.ID, tc.raw)
+		if strings.Contains(string(ev.Data), `"reasoning"`) {
+			t.Fatalf("untrusted reasoning survived: %s", ev.Data)
+		}
 	}
 }
 

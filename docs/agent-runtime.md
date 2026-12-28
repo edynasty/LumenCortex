@@ -204,6 +204,10 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | Autonomous CLI audit | `LCX_FIRST_EXIT_AUDIT=1` enables the optional first-exit check, never in interactive turns. |
 | `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. `reasoning.persist` separately controls storage for display. |
 
+### Usage by request
+
+An `agent_steps` row describes only the accepted answer. Join `projection.requestId` to `llm.complete` by request ID; use session, run, purpose, step and zero-based attempt for grouping. Count each request once, not the step plus the event. Discarded replies and auxiliary compactions are separate requests. A failed send is not a second completion. `inputUsage` partitions input; reasoning is part of `completionTokens`, not an addition to `totalTokens`. Keep known, derived, unavailable and write-not-applicable coverage separate. Missing historical fields are not measurements of zero. These receipts contain counts, never reasoning text.
+
 ## Runtime loop
 
 ```text

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/pluginapi"
 )
 
@@ -41,7 +40,7 @@ func (s *Store) AppendRuntimeEvent(ctx context.Context, event pluginapi.Event) (
 	if event.SessionID == "" || event.ID == "" || len(event.ID) > 128 || len(event.RunID) > 128 || len(event.Type) > 128 || event.Type == "" {
 		return event, ErrInvalid
 	}
-	projected, err := projectJournalPayload(diag.EventPayload(event.Data))
+	projected, err := projectEventMetadata(event.Data, event.Type)
 	if err != nil {
 		return event, err
 	}

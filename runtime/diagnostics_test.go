@@ -347,6 +347,7 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 	request("a")
 	engine.events.publish("provider.failover", sessionID, map[string]any{"step": 1, "class": "availability", "error": "503"})
 	request("b")
+	engine.events.publish("llm.complete", sessionID, map[string]any{"step": 0, "purpose": "compaction", "requestId": "summary"})
 	engine.events.publish("window.capacity_retry", sessionID, map[string]any{"step": 1, "modelRef": "test/b", "error": "too large"})
 	request("b")
 	engine.events.publish("provider.failover", sessionID, map[string]any{"step": 1, "class": "capacity", "error": "too large"})
@@ -357,7 +358,7 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 	}
 	request("a")
 	engine.events.publish("llm.complete", sessionID, map[string]any{"step": 1, "provider": "test", "model": "a"})
-	waitForRecords(t, engine, sessionID, 15)
+	waitForRecords(t, engine, sessionID, 16)
 	spans, err := engine.DiagnosticTrace(context.Background(), sessionID, "")
 	if err != nil {
 		t.Fatal(err)
