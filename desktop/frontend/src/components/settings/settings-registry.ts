@@ -50,7 +50,7 @@ const DEFINITIONS: readonly Definition[] = [
   },
   {
     id: "general.defaultModel", pane: "general", anchor: "general.defaultModel", title: "settingsDefaultModel", scopes: ["global", "project"], effect: "nextRun",
-    keywords: ["default model", "model", "默认模型", "模型"],
+    keywords: ["default model", "model", "fast", "priority", "默认模型", "模型", "加速"],
   },
   {
     id: "general.concurrency", pane: "general", anchor: "general.concurrency", title: "settingsConcurrency", scopes: ["global"], effect: "nextRun",
@@ -60,6 +60,7 @@ const DEFINITIONS: readonly Definition[] = [
     id: "models", pane: "models", title: "settingsModels", scopes: ["global", "project"], effect: "nextRun",
     keywords: [
       "provider", "model", "api key", "key", "base url", "endpoint", "openai", "anthropic", "deepseek", "openrouter",
+      "fast", "prompt cache", "promptCache", "缓存", "加速",
       "context window", "reasoning", "advanced json", "yaml", "roles", "service tier", "提供商", "模型", "密钥", "接口地址", "上下文", "推理", "高级", "角色", "服务档位",
     ],
   },
@@ -71,7 +72,7 @@ const DEFINITIONS: readonly Definition[] = [
     ],
   },
   {
-    id: "permissions", pane: "permissions", title: "settingsPermissions", scopes: ["project"], effect: "nextRun",
+    id: "permissions", pane: "permissions", title: "settingsPermissions", scopes: ["global", "project"], effect: "nextRun",
     keywords: ["permission", "allow", "ask", "deny", "approve", "approval", "tool", "bash", "shell", "write", "edit", "权限", "允许", "询问", "拒绝", "审批", "工具"],
   },
   {
@@ -110,7 +111,6 @@ const DEFINITIONS: readonly Definition[] = [
 /** The scope a pane shows beside its title; panes with their own scope switch, or mixed scopes, show none. */
 export const PANE_SCOPE: Partial<Record<SettingsPane, SettingScope>> = {
   agents: "global",
-  permissions: "project",
   plugins: "global",
   workspace: "global",
 };

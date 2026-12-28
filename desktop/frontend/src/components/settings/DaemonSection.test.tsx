@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { DaemonManagedWorkspace, DaemonStatus } from "../../lib/daemon-types";
-import { DaemonSection } from "./DaemonSection";
+import { DaemonSection, useSettingsNotice } from "./DaemonSection";
+import type { ConfigState } from "../../types";
 
 const mocks = vi.hoisted(() => ({ status: vi.fn(), drain: vi.fn() }));
 vi.mock("../../lib/bridge", () => ({ bridge: { daemonStatus: mocks.status, drainDaemon: mocks.drain } }));
@@ -33,6 +34,29 @@ beforeEach(() => {
 });
 
 describe("Settings → About → background service", () => {
+  it("offers an idle-only retry, never confirms a busy stop, and refreshes after replacement", async () => {
+    const user = userEvent.setup();
+    mocks.status.mockResolvedValue({ ...daemon("ready", ["s-1"]), restartRequired: true, restartBlocked: "busy" });
+    mocks.drain.mockResolvedValueOnce({ state: "ready", unconfirmed: true }).mockResolvedValueOnce({ state: "ready" });
+    const onConfigChanged = vi.fn();
+    const onDaemonRestarted = vi.fn();
+    const config = { globalPath: "/home/lumencortex.yaml", globalDigest: "" } as ConfigState;
+    function Notice() {
+      return useSettingsNotice({ labels, config, workspace: "/repo", error: "", settingsVisible: false,
+        onConfigChanged, onDaemonRestarted, onClearError: vi.fn() });
+    }
+    render(<Notice />);
+    const button = await screen.findByRole("button", { name: labels.daemonRestart });
+    await user.click(button);
+    expect(await screen.findByText(labels.daemonStillBusy)).toBeVisible();
+    expect(onConfigChanged).not.toHaveBeenCalled();
+    await user.click(button);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(mocks.drain.mock.calls.map(([action, confirm]) => [action, confirm])).toEqual([["restart", false], ["restart", false]]);
+    expect(onDaemonRestarted).toHaveBeenCalledTimes(1);
+    expect(onConfigChanged).toHaveBeenCalledTimes(1);
+  });
+
   it("says the embedded window has no daemon and offers no drain", async () => {
     mocks.status.mockResolvedValue({ mode: "embedded", connected: false, workspaces: [] });
     render(<DaemonSection labels={labels} />);
@@ -92,7 +116,7 @@ describe("Settings → About → background service", () => {
     mocks.drain.mockRejectedValue("PERMISSION_DENIED: daemon.admin.v1");
     render(<DaemonSection labels={labels} />);
     await userEvent.click(await screen.findByRole("button", { name: labels.daemonQuiesce }));
-    expect(await screen.findByText("PERMISSION_DENIED: daemon.admin.v1")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.hostErrors.PERMISSION_DENIED);
     expect(mocks.drain).toHaveBeenCalledTimes(1);
   });
 });

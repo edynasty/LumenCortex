@@ -3,6 +3,7 @@ import { bridge } from "../../lib/bridge";
 import { coreErrorKey } from "../../lib/core-errors";
 import type {
   AgentEntry,
+  ConfigState,
   ProviderCatalog,
   ProviderCatalogDocument,
   ProviderCatalogScope,
@@ -10,9 +11,9 @@ import type {
   ProviderPackage,
   ReasoningEffortChoices,
 } from "../../types";
-import { draftStore, sameDraft, useDraft, type PendingSwitch } from "../settings/draft-store";
+import { draftStore, sameDraft, useDraft, useDraftEditors, type PendingSwitch } from "../settings/draft-store";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
-import { candidates, catalogText, parseCatalog, renameRoleModels, withRole } from "./catalog-draft";
+import { cacheChoices, candidates, catalogText, parseCatalog, renameRoleModels, tierChoices, withRole } from "./catalog-draft";
 import { useProviderRuntimeActions, type ProviderNotice } from "./useProviderRuntimeActions";
 import type { ProviderPreset } from "./provider-presets";
 import {
@@ -137,9 +138,168 @@ function presetDraft(preset: ProviderPreset): ProviderDraft {
 type Options = {
   locale: ProviderLocale;
   workspace: string;
+  config: ConfigState;
   onConfigChanged: () => void;
   onError: (message: string) => void;
 };
+
+type CatalogFiles = { global: ProviderCatalogDocument; workspace?: ProviderCatalogDocument };
+type CatalogSource = {
+  files?: CatalogFiles;
+  effectiveTiers?: ReadonlyMap<string, string>;
+  failed: boolean;
+  retry: () => void;
+  saving: boolean;
+  save: (kind: ProviderCatalogScope, next: ProviderCatalog, onFailure?: (message: string) => void, digest?: string) => Promise<boolean>;
+  reload: (kind: ProviderCatalogScope) => Promise<void>;
+};
+
+// Never write the merged view. Each edit targets one raw document, carrying its own path and digest.
+function useCatalogFiles({ workspace, config, onConfigChanged, onError }: Options, scope: ProviderCatalogScope | "default"): CatalogSource {
+  const project = Boolean(workspace && (scope === "workspace" || config.trusted));
+  const enabled = scope !== "default" || Boolean(config.model && config.models?.length);
+  const [attempt, setAttempt] = useState(0);
+  const [failedRead, setFailedRead] = useState("");
+  const identity = JSON.stringify([workspace, project, scope, attempt, enabled]);
+  // A project-only change can move Fast's target even if the global file is byte-identical.
+  const version = JSON.stringify([config.globalDigest, project ? config.workspaceDigest : null]);
+  const [loaded, setLoaded] = useState<{ identity: string; version: string; files: CatalogFiles; beforeRefresh?: ConfigState["models"] }>();
+  const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
+  const files = loaded?.identity === identity && (loaded.version === version ||
+    (loaded.files.global.digest === config.globalDigest && (!project || loaded.files.workspace?.digest === (config.workspaceDigest ?? ""))))
+    ? loaded.files : undefined;
+  // Core knows the effective tiers after trust and inheritance. A receipt or conflict reload
+  // supersedes the old picker snapshot until onConfigChanged delivers a fresh one.
+  const effectiveTiers = useMemo(() => {
+    if (!files || files.global.digest !== config.globalDigest || loaded?.beforeRefresh === config.models) return;
+    return new Map((config.models ?? []).map((row) => [row.ref, row.serviceTier ?? ""]));
+  }, [files, loaded?.beforeRefresh, config.globalDigest, config.models]);
+  useEffect(() => {
+    // A different pane (or the CLI) may have changed the catalog. Our own save receipt
+    // already carries the new digest; avoid unmounting the focused control just to reread it.
+    if (!enabled || files) return;
+    let cancelled = false;
+    setLoaded(undefined);
+    setFailedRead("");
+    async function load() {
+      const [global, local] = await Promise.all([
+        bridge.providerCatalogScope("global"), project ? bridge.providerCatalogScope("workspace") : undefined,
+      ]);
+      if (!cancelled) setLoaded({ identity, version, files: { global, workspace: local } });
+    }
+    load().catch((err) => {
+      if (cancelled) return;
+      setFailedRead(identity);
+      onError(String(err));
+    });
+    return () => { cancelled = true; };
+  }, [enabled, identity, project, version, onError]);
+
+  function adopt(kind: ProviderCatalogScope, file: ProviderCatalogDocument) {
+    setLoaded((current) => current?.identity === identity
+      ? { identity, version, files: { ...current.files, [kind]: file }, beforeRefresh: config.models } : current);
+    onConfigChanged();
+  }
+  async function reload(kind: ProviderCatalogScope) {
+    try {
+      adopt(kind, await bridge.providerCatalogScope(kind));
+    } catch (err) {
+      onError(String(err));
+    }
+  }
+  async function save(kind: ProviderCatalogScope, next: ProviderCatalog, onFailure = onError, digest?: string) {
+    const file = files?.[kind];
+    if (!file || writing.current) return false;
+    writing.current = true;
+    setSaving(true);
+    try {
+      adopt(kind, await bridge.saveProviderCatalogScope(kind, { ...file, digest: digest ?? file.digest, catalog: next }));
+      return true;
+    } catch (err) {
+      const message = String(err);
+      if (coreErrorKey(message) === "conflict") await reload(kind);
+      onFailure(message);
+      return false;
+    } finally {
+      writing.current = false;
+      setSaving(false);
+    }
+  }
+  return { files, effectiveTiers, saving, save, reload, failed: failedRead === identity, retry: () => setAttempt((value) => value + 1) };
+}
+
+export type ModelFastState = {
+  ref: string;
+  scope: ProviderCatalogScope;
+  tier: string;
+  blocked?: string;
+  saving: boolean;
+  toggle: () => Promise<void>;
+};
+
+// Use the exact catalog key, not a display name or upstream model ID. A model override wins
+// over the provider default, including the explicit "none" required to turn inherited Fast off.
+function modelFastState(options: Options, source: CatalogSource, scope: ProviderCatalogScope,
+  providerId: string, modelId: string, dirty: boolean): ModelFastState | undefined {
+  const { files, saving, save } = source;
+  const catalog = files?.[scope]?.catalog;
+  const provider = catalog?.providers[providerId];
+  const model = provider?.models?.[modelId];
+  if (!files || !catalog || !provider || !model) return;
+  const t = providerCopy[options.locale];
+  const global = files.global.catalog.providers[providerId];
+  const project = options.config.trusted ? files.workspace?.catalog.providers[providerId] : undefined;
+  const override = project?.models?.[modelId]?.serviceTier;
+  const pkg = project?.package || global?.package;
+  const ref = `${providerId}/${modelId}`;
+  // The picker has no project digest. A just-saved project override must win even when
+  // the user changes panes before the picker refresh completes.
+  const tier = override || global?.models?.[modelId]?.serviceTier || project?.settings?.serviceTier ||
+    source.effectiveTiers?.get(ref) || global?.settings?.serviceTier || "";
+  const blocked = scope === "workspace" && !options.config.trusted ? t.fastTrust
+    : scope === "global" && override ? t.fastProjectOverride
+    : !tierChoices(pkg).includes("priority") ? t.fastUnsupported
+    : dirty ? t.fastDraft : undefined;
+  return {
+    ref, scope, tier, blocked, saving,
+    async toggle() {
+      if (blocked || saving) return;
+      const updated = { ...model, serviceTier: tier === "priority" ? "none" : "priority" };
+      const entry = { ...provider, models: { ...provider.models, [modelId]: updated } };
+      await save(scope, { ...catalog, providers: { ...catalog.providers, [providerId]: entry } });
+    },
+  };
+}
+
+export function useDefaultModelFast(options: Options) {
+  const source = useCatalogFiles(options, "default");
+  const editors = useDraftEditors(options.workspace);
+  const { files } = source;
+  const { model, models } = options.config;
+  if (!files || !model) return;
+  // Core normally supplies a concrete ref. A role selector refers to its primary candidate,
+  // never to a same-named model on another provider or the next failover candidate.
+  let ref = model;
+  if (model.startsWith("@") && !model.includes("/")) {
+    const role = model.slice(1);
+    const project = files.workspace?.catalog;
+    const global = files.global.catalog;
+    const chain = project?.roles?.[role] ?? global.roles?.[role] ?? project?.roles?.default ?? global.roles?.default;
+    const first = Array.isArray(chain) ? chain[0] : chain;
+    if (!first) return;
+    ref = models.some((row) => row.ref === first) ? first : candidates(first, global)[0].model;
+  }
+  if (!models.some((row) => row.ref === ref)) return;
+  const [providerId, modelId] = ref.split("/");
+  const scope = files.workspace?.catalog.providers[providerId]?.models?.[modelId] ? "workspace" : "global";
+  const dirty = editors.some((editor) => {
+    if (editor !== "advanced" && editor !== "model" && editor !== "provider") return false;
+    const target = draftStore.get(options.workspace, editor)?.target;
+    return (editor === "advanced" ? target : parseTarget(target)?.[0]) === scope;
+  });
+  return modelFastState(options, source, scope, providerId, modelId, dirty);
+}
 
 /**
  * The provider panes' shared controller: scope, catalog, the three drafts (provider form, model form,
@@ -152,6 +312,8 @@ export type ProviderSettingsController = {
   setScope: (next: ProviderCatalogScope) => void;
   catalog: ProviderCatalog;
   loading: boolean;
+  loadFailed: boolean;
+  retry: () => void;
   saving: boolean;
   providers: [string, ProviderCatalog["providers"][string]][];
   packageFor: (providerId: string) => ProviderPackage;
@@ -207,28 +369,21 @@ export type ProviderSettingsController = {
   commitModel: () => Promise<boolean>;
   removeModel: (providerId: string, modelId: string) => Promise<void>;
   setDefaultModel: (providerId: string, modelId: string) => Promise<void>;
+  modelFast: (providerId: string, modelId: string) => ModelFastState | undefined;
   testConnection: (providerId: string, draftApiKey?: string) => Promise<void>;
   discoverModels: (providerId: string) => Promise<void>;
   reloadCatalog: () => Promise<void>;
   saveAdvanced: () => Promise<boolean>;
 };
 
-export function useProviderSettingsController({
-  locale,
-  workspace,
-  onConfigChanged,
-  onError,
-}: Options): ProviderSettingsController {
+export function useProviderSettingsController(options: Options): ProviderSettingsController {
+  const { locale, workspace, onError } = options;
   const t = providerCopy[locale];
   const [restored] = useState(() => restoredForms(workspace));
   const [scope, setScopeState] = useState<ProviderCatalogScope>(() => restored.scope ?? initialScope(workspace));
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
-  // The file as it was read, with the scope it was read for. Its digest travels with every save, so a
-  // file that changed on disk since is a conflict instead of being overwritten.
-  const [loaded, setLoaded] = useState<{ scope: ProviderCatalogScope; file: ProviderCatalogDocument } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const source = useCatalogFiles(options, scope);
+  const { files, saving } = source;
+  const loaded = files?.[scope];
   const [selectedProvider, setSelectedProvider] = useState<string | null>(
     () => restored.editingModel?.providerId ?? (restored.editingProvider !== "new" ? restored.editingProvider : null),
   );
@@ -244,61 +399,29 @@ export function useProviderSettingsController({
   const [advancedOpen, setAdvancedOpen] = useState(restored.advanced);
   const [deletion, setDeletion] = useState<{ target: DeleteTarget; revision: string } | null>(null);
 
-  const catalog = loaded?.file.catalog ?? EMPTY_CATALOG;
+  const catalog = loaded?.catalog ?? EMPTY_CATALOG;
   const providers = useMemo(
     () => Object.entries(catalog.providers || {}).sort(([a], [b]) => a.localeCompare(b)),
     [catalog],
   );
   // The editor works on the raw file. Resolve only the protocol for project overrides;
   // never copy global settings, credentials or models into the project draft.
-  const [globalPackages, setGlobalPackages] = useState<Map<string, ProviderPackage> | null>(null);
-  const needsPackages = scope === "workspace" && loaded?.scope === scope &&
-    providers.some(([, entry]) => !entry.package);
-  useEffect(() => {
-    if (!needsPackages) {
-      setGlobalPackages(null);
-      return;
+  const globalPackages = useMemo(() => {
+    if (scope !== "workspace" || !files) return;
+    const packages = new Map<string, ProviderPackage>();
+    for (const [id, entry] of Object.entries(files.global.catalog.providers)) {
+      if (entry.package) packages.set(id, entry.package);
     }
-    let cancelled = false;
-    bridge.providerCatalogScope("global").then(({ catalog: global }) => {
-      if (cancelled) return;
-      const packages = new Map<string, ProviderPackage>();
-      for (const [id, entry] of Object.entries(global.providers)) {
-        if (entry.package) packages.set(id, entry.package);
-      }
-      setGlobalPackages(packages);
-    }).catch((err) => {
-      if (!cancelled) onError(String(err));
-    });
-    return () => { cancelled = true; };
-  }, [needsPackages, workspace, onError]);
+    return packages;
+  }, [scope, files?.global]);
   const packageFor = (id: string) => displayPackage(catalog.providers[id]?.package || globalPackages?.get(id));
-  // Until the scope shown has been read, no draft is compared with a placeholder baseline.
-  const ready = !loading && loaded?.scope === scope && (!needsPackages || globalPackages !== null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    bridge.providerCatalogScope(scope)
-      .then((file) => {
-        if (!cancelled) setLoaded({ scope, file });
-      })
-      .catch((err) => {
-        if (!cancelled) onError(String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [scope, onError]);
+  const ready = Boolean(loaded);
 
   const providerBaseline = useMemo(() => {
     const entry = editingProvider && editingProvider !== "new" ? catalog.providers[editingProvider] : undefined;
     return entry && editingProvider ? providerToDraft(editingProvider, entry, globalPackages?.get(editingProvider)) : emptyProvider;
   }, [catalog, editingProvider, globalPackages]);
-  const revision = JSON.stringify([loaded?.file.path, loaded?.file.digest]);
+  const revision = JSON.stringify([loaded?.path, loaded?.digest]);
   const shownProvider = providerTarget(scope, editingProvider);
   // While a write is in flight even an edit back to the old baseline is a new draft.
   const formReady = ready && !saving;
@@ -329,10 +452,10 @@ export function useProviderSettingsController({
     project: workspace, editor: "model", target: shownModel, baseline: modelBaseline, equals: sameDraft, ready: formReady, revision,
   });
 
-  const path = loaded?.scope === scope ? loaded.file.path : "";
+  const path = loaded?.path ?? "";
   const yaml = /\.ya?ml$/i.test(path);
   const advancedBaseline = useMemo<AdvancedDraft>(
-    () => ({ text: catalogText(catalog, yaml), digest: loaded?.file.digest ?? "", path, catalog }),
+    () => ({ text: catalogText(catalog, yaml), digest: loaded?.digest ?? "", path, catalog }),
     [catalog, loaded, yaml, path],
   );
   const advanced = useDraft({
@@ -345,9 +468,9 @@ export function useProviderSettingsController({
   const draftVersion = invalid ?? advanced.value;
   const advancedDirty = advanced.dirty || invalid !== null;
   const advancedStale = advancedDirty && Boolean(loaded) &&
-    (draftVersion.digest !== loaded?.file.digest || draftVersion.path !== path);
+    (draftVersion.digest !== loaded?.digest || draftVersion.path !== path);
   function setAdvancedText(text: string) {
-    const parsed = parseCatalog(text, yaml);
+    const parsed = parseCatalog(text, yaml, globalPackages);
     const edit = { text, digest: draftVersion.digest, path: draftVersion.path };
     if (!parsed) {
       setInvalid(edit);
@@ -416,53 +539,8 @@ export function useProviderSettingsController({
     };
   }, [editingPackage, onError]);
 
-  // A file read for a scope the pane has since left is not shown under the new one.
-  function adopt(forScope: ProviderCatalogScope, file: ProviderCatalogDocument) {
-    if (scopeRef.current === forScope) setLoaded({ scope: forScope, file });
-  }
-
-  // onFailure receives a refusal where the edit happened (the model form); a file-level problem
-  // such as a conflict still goes to the app's notice, because it is not about that field. `digest`
-  // is the original version for an advanced draft that survived a reload.
-  async function saveCatalog(next: ProviderCatalog, onFailure?: (message: string) => void, digest?: string): Promise<boolean> {
-    if (!loaded || loaded.scope !== scope) return false;
-    const forScope = scope;
-    setSaving(true);
-    try {
-      adopt(forScope, await bridge.saveProviderCatalogScope(forScope, { ...loaded.file, digest: digest ?? loaded.file.digest, catalog: next }));
-      onConfigChanged();
-      return true;
-    } catch (err) {
-      const message = String(err);
-      // The file changed under the editor and Core wrote nothing: show what is on disk now.
-      if (coreErrorKey(message) === "conflict") {
-        try {
-          adopt(forScope, await bridge.providerCatalogScope(forScope));
-          onConfigChanged();
-        } catch (reloadErr) {
-          onError(String(reloadErr));
-          return false;
-        }
-      }
-      if (onFailure) onFailure(message);
-      else onError(message);
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  // The credential section writes the file behind the panel's back (direct-input save/remove);
-  // this re-reads it so the digest and advanced editor stay current. No draft is in flight:
-  // the section is only rendered while no provider edit is open.
-  async function reloadCatalog() {
-    const forScope = scope;
-    try {
-      adopt(forScope, await bridge.providerCatalogScope(forScope));
-      onConfigChanged();
-    } catch (err) {
-      onError(String(err));
-    }
+  function saveCatalog(next: ProviderCatalog, onFailure?: (message: string) => void, digest?: string) {
+    return source.save(scope, next, onFailure, digest);
   }
 
   function selectProvider(providerId: string) {
@@ -503,6 +581,7 @@ export function useProviderSettingsController({
     // A literal key pasted into the env-name field is refused here (Core's schema would
     // reject it on save anyway); only the variable-name shape may travel into the file.
     if (!envNameValid(draft.apiKey)) return t.invalidEnvName;
+    if (!cacheChoices(draft.package).includes(draft.promptCache ?? "")) return t.cacheUnsupported;
     const previousId = editingProvider && editingProvider !== "new" ? editingProvider : null;
     if (catalog.providers[id] && previousId !== id) return t.providerIdConflict;
     return undefined;
@@ -537,6 +616,7 @@ export function useProviderSettingsController({
         baseURL: draft.baseURL.trim() || undefined,
         endpoint: draft.endpoint.trim() || undefined,
         serviceTier: draft.serviceTier || undefined,
+        promptCache: draft.promptCache || undefined,
         // An env name wins; otherwise a loaded {secret:NAME} reference is kept as-is.
         apiKey: envReference(draft.apiKey) ?? (draft.secretRef || undefined),
       },
@@ -594,6 +674,7 @@ export function useProviderSettingsController({
     if (!editingModel) return undefined;
     const modelId = draft.id.trim();
     if (!modelId || modelId.includes("/")) return t.invalidModelId;
+    if (!cacheChoices(packageFor(editingModel.providerId)).includes(draft.promptCache ?? "")) return t.cacheUnsupported;
     const currentProvider = catalog.providers[editingModel.providerId];
     if (currentProvider?.models?.[modelId] && editingModel.modelId !== modelId) return t.modelIdConflict;
     return undefined;
@@ -695,6 +776,8 @@ export function useProviderSettingsController({
     setScope,
     catalog,
     loading: !ready,
+    loadFailed: source.failed,
+    retry: source.retry,
     saving,
     providers,
     packageFor,
@@ -744,9 +827,10 @@ export function useProviderSettingsController({
     commitModel,
     removeModel,
     setDefaultModel,
+    modelFast: (providerId, modelId) => modelFastState(options, source, scope, providerId, modelId, providerDirty || modelDirty || advancedDirty),
     testConnection,
     discoverModels,
-    reloadCatalog,
+    reloadCatalog: () => source.reload(scope),
     saveAdvanced: saveAdvanced,
   };
 }

@@ -184,6 +184,50 @@ describe("useWorkspaceController", () => {
     expect(mocks.openWorkspace).not.toHaveBeenCalled();
   });
 
+  it("clears stale values on ConfigGet failure and clears the notice on a successful retry", async () => {
+    mocks.state.mockResolvedValue(emptyState);
+    mocks.configState.mockResolvedValue(configFor("", "alpha/main", { trusted: true }));
+    const setError = vi.fn();
+    const { result } = renderHook(() => useWorkspaceController({ setError }));
+    await waitFor(() => expect(result.current.config.model).toBe("alpha/main"));
+    mocks.configState.mockRejectedValueOnce(new Error("ambiguous configuration: found both a.yaml and a.json"));
+    await act(() => result.current.refreshConfig());
+    expect(result.current.configError).toContain("a.yaml and a.json");
+    expect(result.current.config.trusted).toBe(false);
+    expect(result.current.config.model).toBe("");
+    await act(() => result.current.refreshConfig());
+    expect(result.current.configError).toBe("");
+    expect(result.current.config.model).toBe("alpha/main");
+  });
+
+  it("adopts the backend's reattached generation after a daemon restart without reopening it", async () => {
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo", workspaceGeneration: 2 });
+    mocks.configState.mockResolvedValue(configFor("/repo", "alpha/main"));
+    const setError = vi.fn();
+    const { result } = renderHook(() => useWorkspaceController({ setError }));
+    await waitFor(() => expect(result.current.state.workspaceGeneration).toBe(2));
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo", workspaceGeneration: 3 });
+    await act(() => result.current.refreshAfterRestart());
+    expect(result.current.state.workspaceGeneration).toBe(3);
+  });
+
+  it.each(["open", "pick"])("keeps the reattached generation when %s fails on a future schema", async (kind) => {
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/previous", workspaceGeneration: 2 });
+    mocks.configState.mockResolvedValue(configFor("/previous", "alpha/main"));
+    const setError = vi.fn();
+    const { result } = renderHook(() => useWorkspaceController({ setError }));
+    await waitFor(() => expect(result.current.state.workspaceGeneration).toBe(2));
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/previous", workspaceGeneration: 4 });
+    const request = kind === "open" ? mocks.openWorkspace : mocks.pickWorkspace;
+    request.mockRejectedValueOnce(new Error("SCHEMA_TOO_NEW: /future"));
+    await act(async () => {
+      expect(await (kind === "open" ? result.current.openWorkspace("/future") : result.current.pickWorkspace())).toBeNull();
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toMatchObject({ workspace: "/previous", workspaceGeneration: 4 });
+    expect(setError).toHaveBeenLastCalledWith("Error: SCHEMA_TOO_NEW: /future");
+  });
+
   it("reloads Core's configuration when the window regains focus", async () => {
     mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo" });
     mocks.configState.mockResolvedValue(configFor("/repo", "alpha/main"));

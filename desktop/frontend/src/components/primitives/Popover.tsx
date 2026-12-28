@@ -38,15 +38,18 @@ export function Popover({
     if (!open) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      // Consume Escape before a containing settings sheet's document-level focus trap.
+      // A mouse-opened popover in WebKit may leave focus on the document body.
+      if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) {
         event.preventDefault();
+        event.stopPropagation();
         onOpenChange(false);
         requestAnimationFrame(() => activeTriggerRef.current?.focus());
       }
     };
 
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [activeTriggerRef, open, onOpenChange]);
 
   return (

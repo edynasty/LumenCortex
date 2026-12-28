@@ -5,7 +5,7 @@
  * open. Search (module-1-shell DESIGN §7.7) shows its results in place of the pane, which stays mounted
  * underneath: clearing the query returns to the pane as it was, scroll position included.
  */
-import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import type { ThemePreference } from "../../lib/theme";
@@ -32,6 +32,8 @@ export type SettingsViewProps = {
   themePreference: ThemePreference;
   workspace: string;
   config: ConfigState;
+  configFailed?: boolean;
+  notice?: ReactNode;
   trusting: boolean;
   health?: Health;
   /** The app's plugin catalog, shared with the rail so enablement updates both. */
@@ -140,6 +142,7 @@ export function SettingsView(props: SettingsViewProps) {
             if (!searching && scroll.current) paneScroll.current = scroll.current.scrollTop;
           }}
         >
+          {props.notice}
           {searching && (
             <SettingsSearchResults
               search={search}

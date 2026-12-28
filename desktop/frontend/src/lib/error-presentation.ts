@@ -5,7 +5,7 @@ import limits from "./core-limits.json";
 import desktopMarkers from "./desktop-errors.json";
 import { isStartOutcomeUnknown, startRefusalReason } from "./start-refusal";
 
-type ErrorLabels = Pick<
+export type ErrorLabels = Pick<
   AppCopy,
   | "runningElsewhereError"
   | "errWorktreeBusy"
@@ -17,6 +17,9 @@ type ErrorLabels = Pick<
   | "errInvalidEffort"
   | "errConflict"
   | "errInvalidConfig"
+  | "errConfigFormats"
+  | "errConfigSyntax"
+  | "errNoWorkspace"
   | "errSubagentModelRetired"
   | "errUnknownAgent"
   | "errAgentNotForConversation"
@@ -108,13 +111,19 @@ export function presentError(labels: ErrorLabels, error: string): string {
   if (reason) return labels[startRefusalLabelKey[reason]];
   if (isStartOutcomeUnknown(error)) return labels.errStartOutcomeUnknown;
   const hostCode = /^(?:Error: )?([A-Z_]+|cleanup_pending):/.exec(error)?.[1];
+  const conflict = /ambiguous configuration: found both (.+?) and (.+?); keep only one format/.exec(error);
+  if (conflict) return `${labels.errConfigFormats}\n${conflict[1]}\n${conflict[2]}`;
+  if (hostCode === "SCHEMA_TOO_NEW") return labels.errSchemaTooNew;
+  if (hostCode === "NOT_FOUND" && error.includes("workspace is not open")) return labels.errNoWorkspace;
+  const detail = error.replace(/^(?:Error:\s*)?(?:[A-Z_]+:\s*)?/, "");
+  const invalidFile = /^config (.+?): invalid configuration: (.+)$/s.exec(detail);
+  if (invalidFile) return `${labels.errConfigSyntax}\n${invalidFile[1]}\n${invalidFile[2]}`;
   if (hostCode && Object.prototype.hasOwnProperty.call(labels.hostErrors, hostCode)) return labels.hostErrors[hostCode as keyof AppCopy["hostErrors"]];
   const desktop = desktopErrorKey(error);
   if (desktop) return fill(labels[desktopLabelKey[desktop]], { limit: requestLimitText() });
   const key = coreErrorKey(error);
-  if (!key) return error;
+  if (!key) return hostCode ? detail : error;
   const text = labels[labelKey[key]];
   if (key !== "invalidConfig") return text;
-  const detail = error.replace(/^Error:\s*/, "").replace(/^invalid configuration:\s*/, "");
-  return text + detail;
+  return text + detail.replace(/^invalid configuration:\s*/, "");
 }

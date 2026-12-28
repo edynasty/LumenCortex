@@ -16,6 +16,7 @@ import type { AgentModelOption } from "./AgentModelList";
 import { AgentPresetPicker } from "./AgentPresetPicker";
 import { tierChoices } from "../provider/catalog-draft";
 import { useAgentTierRouting } from "../provider/useProviderSettingsController";
+import { presentError } from "../../lib/error-presentation";
 import "./agents.css";
 
 type Props = {
@@ -225,7 +226,7 @@ export function AgentsPage({ labels, agents, models, defaultModel, staleMessage,
         {agents.loadError && (
           <p className="agents-warning" role="alert">
             <Icon name="failed" size={13} />
-            <span>{labels.agentsWarning}{agents.loadError}</span>
+            <span>{labels.agentsWarning}{presentError(labels, agents.loadError)}</span>
           </p>
         )}
       </header>

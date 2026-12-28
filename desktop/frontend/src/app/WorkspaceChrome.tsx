@@ -301,7 +301,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
       modeSwitch={(size) => (
-        <TitleModeSwitch mode={mode} compact={size.narrow} labels={labels} attention={attentionGroup} renderInbox={props.renderInbox} />
+        <TitleModeSwitch mode={mode} compact={size.narrow || (agents && props.settingsOpen)} labels={labels} attention={attentionGroup} renderInbox={props.renderInbox} />
       )}
       toolbar={(size, tabs, inspectorShowing) => (agents ? (
         <WorkspaceTopbar

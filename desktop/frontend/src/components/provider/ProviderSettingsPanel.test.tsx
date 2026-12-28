@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigState, ProviderCatalogDocument, ProviderCatalogScope } from "../../types";
 import { draftStore } from "../settings/draft-store";
+import { DefaultModelFast } from "./ModelFast";
 import { ProviderSettingsPanel } from "./ProviderSettingsPanel";
 
 const mocks = vi.hoisted(() => ({
@@ -112,6 +113,9 @@ describe("ProviderSettingsPanel", () => {
       "roles: {default: p/a}", "providers: {}\nmodel: p/a", "providers: {}\nproviders: {}",
       "providers: {p: {settings: {typo: 7}}}", "providers: {}\nroles: {smol: []}",
       "providers: {p: {settings: {apiKey: NEVER-PRINT}}}",
+      "providers: {p: {settings: {promptCache: 1h}}}",
+      "providers: {p: {package: anthropic-messages, models: {a: {promptCache: 24h}}}}",
+      "providers: {p: {models: {a: {promptCache: false}}}}",
     ]) {
       fireEvent.change(input, { target: { value: text } });
       expect(input).toHaveAttribute("aria-invalid", "true");
@@ -139,6 +143,232 @@ describe("ProviderSettingsPanel", () => {
     expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p).toMatchObject({
       settings: { serviceTier: "priority" }, models: { a: { serviceTier: "none" } },
     });
+  });
+
+  it("keeps inherited cache policies editable in YAML, without pinning the project protocol", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("lcx-provider-scope:/demo", "workspace");
+    const global = fileDoc("g", { p: { package: "anthropic-messages", settings: { promptCache: "5m" } } });
+    const project = { ...fileDoc("w", { p: { settings: { promptCache: "1h" }, models: { a: { promptCache: "off" } } } }),
+      path: "/demo/lumencortex.yaml", scope: "workspace" };
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : global);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "w2" }));
+    renderPanel({ workspace: "/demo" });
+    await user.click(await screen.findByRole("button", { name: /Role routing.*YAML/ }));
+    const text = screen.getByRole("textbox", { name: /Role routing/ }) as HTMLTextAreaElement;
+    const raw = text.value;
+    expect(raw).toContain("promptCache: 1h");
+    fireEvent.change(text, { target: { value: raw.replace("1h", "24h") } });
+    expect(text).toHaveAttribute("aria-invalid", "true");
+    fireEvent.change(text, { target: { value: raw.replace("off", "5m") } });
+    await user.click(within(text.parentElement!).getByRole("button", { name: "Save" }));
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("workspace", {
+      ...project, catalog: { providers: { p: { settings: { promptCache: "1h" }, models: { a: { promptCache: "5m" } } } } },
+    });
+  });
+
+  it("edits cache separately on providers and models and requires a compatible duration after a protocol change", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("v1", { p: { package: "openai-responses", settings: { promptCache: "24h", serviceTier: "priority" },
+      models: { a: { serviceTier: "none", promptCache: "off" } } } });
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "v2" }));
+    renderPanel();
+    await user.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+    const cache = screen.getByRole("button", { name: "Prompt cache" });
+    expect(cache).toHaveTextContent("24h");
+    await user.click(cache);
+    expect(screen.queryByRole("option", { name: "1h" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "24h" }));
+    await user.click(screen.getByRole("radio", { name: "Anthropic Messages" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(cache);
+    expect(screen.queryByRole("option", { name: "24h" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "1h" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p).toMatchObject({
+      settings: { promptCache: "1h", serviceTier: "priority" }, models: { a: { promptCache: "off", serviceTier: "none" } },
+    });
+    await user.click((await screen.findAllByRole("button", { name: "Edit" }))[1]);
+    const modelCache = screen.getByRole("button", { name: "Prompt cache" });
+    expect(modelCache).toHaveTextContent("Off");
+    await user.click(modelCache);
+    await user.click(screen.getByRole("option", { name: "Inherit" }));
+    await user.click(within(document.querySelector(".provider-model-form")!).getByRole("button", { name: "Save" }));
+    const saved = mocks.saveProviderCatalogScope.mock.calls[1][1].catalog.providers.p;
+    expect(saved.settings.promptCache).toBe("1h");
+    expect(saved.models.a.promptCache).toBeUndefined();
+    expect(saved.models.a.serviceTier).toBe("none");
+  });
+
+  it("turns inherited Fast off for one exact model and refreshes the advanced draft and the next CAS digest", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("v1", {
+      p: { package: "openai-responses", settings: { serviceTier: "priority" },
+        models: { a: { promptCache: "24h", modelID: "shared" }, b: { serviceTier: "none" } } },
+      q: { models: { a: { modelID: "shared", serviceTier: "flex" } } },
+    });
+    const onConfigChanged = vi.fn();
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "v2" }));
+    renderPanel({ onConfigChanged });
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(toggle).toBeChecked();
+    expect(screen.getByRole("switch", { name: /Fast.*p\/b/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: /Role routing/ }));
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    const sent = mocks.saveProviderCatalogScope.mock.calls[0][1];
+    expect(sent.digest).toBe("v1");
+    expect(sent.catalog.providers.p).toEqual({ ...file.catalog.providers.p, models: {
+      a: { promptCache: "24h", modelID: "shared", serviceTier: "none" }, b: { serviceTier: "none" },
+    } });
+    expect(sent.catalog.providers.q).toEqual(file.catalog.providers.q);
+    expect(onConfigChanged).toHaveBeenCalledTimes(1);
+    const text = screen.getByRole("textbox", { name: /Role routing/ }) as HTMLTextAreaElement;
+    expect(JSON.parse(text.value)).toEqual(sent.catalog);
+    await user.click(toggle);
+    expect(mocks.saveProviderCatalogScope.mock.calls[1][1]).toMatchObject({ digest: "v2", catalog: { providers: { p: { models: { a: { serviceTier: "priority" } } } } } });
+    expect(toggle).toBeChecked();
+    fireEvent.change(text, { target: { value: text.value.replace("24h", "5m") } });
+    expect(toggle).toBeDisabled();
+    expect(draftStore.get("", "advanced")).toBeDefined();
+  });
+
+  it("uses the effective default tier without a project and reflects the confirmed change in the model list", async () => {
+    const user = userEvent.setup();
+    const onConfigChanged = vi.fn();
+    let current = fileDoc(config.globalDigest, { p: { settings: { serviceTier: "priority", promptCache: "5m" }, models: { a: {}, b: {} } } });
+    const active = { ...config, model: "p/a", models: [{ ref: "p/a", modelID: "a", providerName: "p", modelName: "a",
+      context: 8192, output: 1024, apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true, serviceTier: "priority" }] };
+    mocks.providerCatalogScope.mockImplementation(async () => current);
+    const receipt = Promise.withResolvers<ProviderCatalogDocument>();
+    mocks.saveProviderCatalogScope.mockReturnValueOnce(receipt.promise);
+    const view = render(<DefaultModelFast locale="en" workspace="" config={active} onConfigChanged={onConfigChanged} onError={vi.fn()} />);
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(toggle).toBeDisabled();
+    expect(toggle).toBeChecked();
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("global", expect.objectContaining({ digest: config.globalDigest }));
+    current = { ...mocks.saveProviderCatalogScope.mock.calls[0][1], digest: "v2" };
+    await act(async () => { receipt.resolve(current); });
+    expect(toggle).not.toBeChecked();
+    expect(onConfigChanged).toHaveBeenCalledTimes(1);
+    view.unmount();
+    renderPanel({ config: active });
+    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: /Fast.*p\/b/ })).toBeChecked();
+    expect(mocks.providerCatalogScope).not.toHaveBeenCalledWith("workspace");
+  });
+
+  it("targets a role's first concrete model in the trusted project and keeps the global shortcut from shadowing it", async () => {
+    const user = userEvent.setup();
+    const global = fileDoc("g", { p: { package: "anthropic-messages", settings: { serviceTier: "priority" }, models: { a: {}, b: {} } } });
+    global.catalog.roles = { default: ["p/a:high", "p/b"] };
+    let project: ProviderCatalogDocument = { ...fileDoc("w", { p: { models: { a: { promptCache: "5m" } } } }),
+      scope: "workspace", path: "/demo/lumencortex.yaml" };
+    const info = { ref: "p/a", modelID: "a", providerName: "p", modelName: "a", context: 8192, output: 1024,
+      apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true, serviceTier: "priority" };
+    const active = { ...config, workspace: "/demo", trusted: true, model: "@default", models: [info] };
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : global);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => (project = { ...doc, digest: "w2" }));
+    const view = render(<DefaultModelFast locale="en" workspace="/demo" config={active} onConfigChanged={vi.fn()} onError={vi.fn()} />);
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("workspace", {
+      ...project, digest: "w", catalog: { providers: { p: { models: { a: { promptCache: "5m", serviceTier: "none" } } } } },
+    });
+    expect(toggle).not.toBeChecked();
+    view.unmount();
+    renderPanel({ workspace: "/demo", config: active });
+    const shadowed = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(shadowed).toBeDisabled();
+    expect(shadowed).not.toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Project" }));
+    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeEnabled();
+  });
+
+  it("fences Fast while a new project-only override changes its write target", async () => {
+    const global = fileDoc("g", { p: { models: { a: {} } } });
+    const project = { ...fileDoc("w"), scope: "workspace" as const, path: "/demo/lumencortex.yaml" };
+    const next = Promise.withResolvers<ProviderCatalogDocument>();
+    let changed = false;
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "global" ? global : changed ? next.promise : project);
+    const active = { ...config, workspace: "/demo", trusted: true, globalDigest: "g", model: "p/a", models: [{
+      ref: "p/a", modelID: "a", providerName: "p", modelName: "a", context: 8192, output: 1024, apiKeySet: true,
+      inputModalities: ["text"], reasoningFormat: "", toolCalling: true,
+    }] };
+    const props = { locale: "en" as const, workspace: "/demo", onConfigChanged: vi.fn(), onError: vi.fn() };
+    const view = render(<DefaultModelFast {...props} config={{ ...active, workspaceDigest: "w" }} />);
+    expect(await screen.findByRole("switch")).not.toBeChecked();
+    changed = true;
+    view.rerender(<DefaultModelFast {...props} config={{ ...active, workspaceDigest: "w2" }} />);
+    expect(screen.queryByRole("switch")).toBeNull();
+    next.resolve({ ...project, digest: "w2", catalog: { providers: { p: { models: { a: { serviceTier: "priority" } } } } } });
+    const toggle = await screen.findByRole("switch");
+    expect(toggle).toBeChecked();
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => doc);
+    await userEvent.click(toggle);
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledExactlyOnceWith("workspace", expect.objectContaining({ digest: "w2" }));
+  });
+
+  it("disables Fast for an unsupported protocol and never lets an untrusted project write a tier", async () => {
+    const user = userEvent.setup();
+    const unknown = { ...fileDoc("v1"), catalog: { providers: { p: { package: "unsupported", models: { a: {} } } } } };
+    const project = { ...fileDoc("w", { p: { package: "openai-compatible", models: { a: { serviceTier: "priority" } } } }), scope: "workspace" };
+    mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : unknown);
+    renderPanel({ workspace: "/demo" });
+    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeDisabled();
+    expect(screen.getByText(/protocol does not support Fast/)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Project" }));
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(/Trust this project to enable/)).toBeInTheDocument();
+    expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
+  });
+
+  it("does not edit a partial catalog when the project read fails, then retries with both scopes", async () => {
+    const user = userEvent.setup();
+    const global = fileDoc("v1", { p: { models: { a: {} } } });
+    const project = { ...fileDoc("w", { p: { models: { a: { serviceTier: "priority" } } } }), scope: "workspace" };
+    const onError = vi.fn();
+    mocks.providerCatalogScope.mockResolvedValueOnce(global).mockRejectedValueOnce(new Error("project unreadable"))
+      .mockResolvedValueOnce(global).mockResolvedValueOnce(project);
+    renderPanel({ workspace: "/demo", config: { ...config, trusted: true }, onError });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the model catalog");
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("project unreadable"));
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+  });
+
+  it("does not report Fast as changed when a write is refused or let a shortcut invalidate an unsaved model", async () => {
+    const user = userEvent.setup();
+    const onError = vi.fn();
+    const file = fileDoc("v1", { p: { models: { a: { serviceTier: "flex" }, b: {} } } });
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockRejectedValueOnce(new Error("write refused"));
+    const view = renderPanel({ onError });
+    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    await user.click(toggle);
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining("write refused"));
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText("flex")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Edit" })[2]);
+    await user.type(screen.getByLabelText("Display name"), "unsaved");
+    expect(toggle).toBeDisabled();
+    view.unmount();
+    const active = { ...config, model: "p/a", models: [{ ref: "p/a", modelID: "a", providerName: "p", modelName: "a",
+      context: 8192, output: 1024, apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true }] };
+    render(<DefaultModelFast locale="zh-CN" workspace="" config={active} onConfigChanged={vi.fn()} onError={onError} />);
+    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeDisabled();
+    expect(draftStore.get("", "model")?.value).toMatchObject({ name: "unsaved" });
+    expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1);
   });
 
   it("hydrates a safe DeepSeek preset without exposing a literal secret field", async () => {

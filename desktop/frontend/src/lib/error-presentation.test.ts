@@ -24,6 +24,17 @@ const cases: Array<[string, string, keyof typeof copy.en]> = [
 ];
 
 describe("Core error presentation", () => {
+  it("keeps both conflict paths and actionable parse detail, not the RPC envelope", () => {
+    const zh = copy["zh-CN"];
+    const conflict = "Error: INVALID_ARGUMENT: invalid configuration: ambiguous configuration: found both /home/My Files/lumencortex.yaml and /home/My Files/lumencortex.json; keep only one format (YAML or JSON)";
+    expect(presentError(zh, conflict)).toBe(`${zh.errConfigFormats}\n/home/My Files/lumencortex.yaml\n/home/My Files/lumencortex.json`);
+    expect(presentError(zh, "Error: INVALID_ARGUMENT: invalid configuration: /home/lumencortex.yml: line 7")).toBe(`${zh.errInvalidConfig}/home/lumencortex.yml: line 7`);
+    expect(presentError(zh, "Error: INVALID_ARGUMENT: config /home/lumencortex.yml: invalid configuration: invalid YAML at line 7, column 2: duplicate mapping key")).toBe(
+      `${zh.errConfigSyntax}\n/home/lumencortex.yml\ninvalid YAML at line 7, column 2: duplicate mapping key`);
+    expect(presentError(zh, "Error: SCHEMA_TOO_NEW: database schema is newer")).toBe(zh.errSchemaTooNew);
+    expect(presentError(zh, "Error: NOT_FOUND: workspace is not open")).toBe(zh.errNoWorkspace);
+  });
+
   it.each(["zh-CN", "en"] as const)("explains every Core sentinel in %s", (locale) => {
     for (const [raw, , key] of cases) {
       expect(presentError(copy[locale], raw), raw).toBe(copy[locale][key]);

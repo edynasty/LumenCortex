@@ -37,6 +37,22 @@ describe("ConcurrencySection", () => {
     draftStore.reset();
   });
 
+  it("stops at both bounds and saves keyboard and button edits together", async () => {
+    const user = userEvent.setup();
+    render(section(config(63, 2)));
+    const up = screen.getByRole("button", { name: `Increase ${labels.settingsMaxAgents}` });
+    const down = screen.getByRole("button", { name: `Decrease ${labels.settingsMaxChildren}` });
+    await user.click(up);
+    await user.click(down);
+    expect(up).toBeDisabled();
+    expect(down).toBeDisabled();
+    const children = screen.getByRole("spinbutton", { name: labels.settingsMaxChildren });
+    await user.clear(children);
+    await user.type(children, "4");
+    await user.click(screen.getByRole("button", { name: labels.save }));
+    expect(mocks.saveConcurrency).toHaveBeenCalledWith("sha256:g", { maxAgents: 64, maxChildrenPerParent: 4 });
+  });
+
   it("saves edited limits with the digest it read, clamped to Core's bounds, then reloads", async () => {
     const user = userEvent.setup();
     const onConfigChanged = vi.fn();

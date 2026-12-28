@@ -1,6 +1,7 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { ModelFast } from "./ModelFast";
 import { ModelForm, ProviderForm } from "./ProviderForms";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { effortLabel } from "./provider-reasoning";
@@ -212,11 +213,15 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
             ) : (
               <>
                 <h5 className="subhead">{t.models}</h5>
+                {models.length > 0 && (controller.advancedDirty || controller.modelDirty) && (
+                  <small className="field-help">{t.fastDraft}</small>
+                )}
                 <ul className="provider-model-list">
                   {models.map(([modelId, model]) => {
                     const ref = `${selectedProviderId}/${modelId}`;
                     const localDefault = localPrimary === ref;
                     const effectiveDefault = effectiveModel === ref;
+                    const fast = controller.modelFast(selectedProviderId, modelId);
                     const editing =
                       editingModel?.providerId === selectedProviderId && editingModel.modelId === modelId;
                     return (
@@ -226,8 +231,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                         ) : (
                           <>
                             <div className="provider-model-row-head">
-                              <span className="provider-model-row-name">{model.name || modelId}</span>
-                              <code className="mono provider-model-row-ref">{ref}</code>
+                              <span className="provider-model-row-name" title={model.name || modelId}>{model.name || modelId}</span>
                               {localDefault ? (
                                 <span className="tag">{t.default}</span>
                               ) : (
@@ -265,6 +269,11 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, controller
                                 <Icon name="delete" size={13} />
                               </Button>
                             </div>
+                            <div className="provider-model-policy">
+                              <code className="mono provider-model-row-ref" title={ref}>{ref}</code>
+                              <ModelFast locale={locale} state={fast} />
+                            </div>
+                            {fast?.blocked && fast.blocked !== t.fastDraft && <small className="field-help">{fast.blocked}</small>}
                             <dl className="provider-model-row-meta">
                               <div>
                                 <dt>{t.upstreamModelId}</dt>

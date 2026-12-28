@@ -55,6 +55,7 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   inspectorSubject: InspectorSubject;
   inspectorEvents: RuntimeEvent[];
   config: ConfigState;
+  configError?: string;
   catalog: AgentCatalogController;
   trusting: boolean;
   configuredModels: ConfiguredModelOption[];
@@ -100,6 +101,7 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onLocaleChange: (locale: Locale) => void;
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onConfigChanged: () => void;
+  onDaemonRestarted?: () => Promise<void>;
   onTrustWorkspace: () => void;
   /** Answers "" once the project is trusted, else why it is not: a refused terminal says it in place. */
   onTrustFromTerminal: () => Promise<string>;

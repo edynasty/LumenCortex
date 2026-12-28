@@ -1100,7 +1100,7 @@ export function visualAppStub() {
     SaveSkill: async (scope, id, content) => visualSaveSkill(scope, id, content),
     DeleteSkill: async (scope, id) => visualDeleteSkill(scope, id),
     SetSkillEnabled: async (scope, id, enabled) => visualSetSkillEnabled(scope, id, enabled),
-    GetToolPermissions: async () => ({ disabled: ["bash"], revision: 1 }),
+    GetToolPermissions: async () => ({ scope: "workspace", disabled: ["bash"], revision: 1, globalDisabled: ["lsp_rename"], globalDigest: "sha256:visual" }),
     SaveToolPermissions: async (value) => value,
     GetAgents: async () => visualAgentCatalog(),
     GetAgentPresets: async () => structuredClone(visualAgentPresets),

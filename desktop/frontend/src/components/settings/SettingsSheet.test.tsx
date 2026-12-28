@@ -17,7 +17,12 @@ vi.mock("../provider/ProviderSettingsPanel", () => ({
 // Settings → Debugging reads the debugger configuration from Go; outside Wails there is none.
 vi.mock("../../lib/bridge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/bridge")>();
-  return { ...actual, bridge: { ...actual.bridge, programDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }) } };
+  return { ...actual, bridge: { ...actual.bridge,
+    programDebugHost: async () => ({ environment: false, discover: false, source: "", adapters: [] }),
+    toolPermissions: async () => ({ scope: "global", disabled: [], globalDigest: "g1", revision: 0 }),
+    mcpConfigScopeView: async () => null,
+    mcpConfigsScope: async () => [],
+  } };
 });
 
 const noop = () => undefined;
@@ -248,9 +253,10 @@ describe("SettingsSheet drafts", () => {
     expect(screen.queryByText(copy.en.settingsNoProject)).toBeNull();
   });
 
-  it("keeps the project-scoped panes behind the open-a-project notice", () => {
+  it("opens global permissions without a project and still guards project-only panes", async () => {
     const { rerender } = render(<SettingsSheet {...baseProps} workspace="" pane="permissions" />);
-    expect(screen.getByText(copy.en.settingsNoProject)).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "bash" })).toBeEnabled());
+    expect(screen.getByText(copy.en.globalPermissionsDescription)).toBeVisible();
 
     rerender(<SettingsSheet {...baseProps} workspace="" pane="skills" />);
     expect(screen.getByText(copy.en.settingsNoProject)).toBeVisible();

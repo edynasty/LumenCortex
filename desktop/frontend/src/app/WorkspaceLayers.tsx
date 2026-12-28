@@ -33,6 +33,7 @@ import type { AppNotice } from "./NoticeToast";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SettingsView } from "../components/settings/SettingsView";
+import { useSettingsNotice } from "../components/settings/DaemonSection";
 
 type Props = {
   route: WorkspaceRoute;
@@ -60,6 +61,7 @@ type Props = {
   workspace: string;
   workspaceGeneration?: number;
   config: ConfigState;
+  configError?: string;
   trusting: boolean;
   health?: Health;
   /** The shared plugin catalog: Settings → Plugins and the rail read the same state. */
@@ -79,6 +81,7 @@ type Props = {
   onThemePreferenceChange: (theme: ThemePreference) => void;
   onTrust: () => void;
   onConfigChanged: () => void;
+  onDaemonRestarted?: () => Promise<void>;
   onError: (message: string) => void;
   onPaletteOpenChange: (open: boolean) => void;
   onSetRoute: (route: WorkspaceRoute) => void;
@@ -103,6 +106,10 @@ export function WorkspaceLayers(props: Props) {
   const ideShowing = workbenchState.mode === "ide" && ideActive?.ref.kind === "settings";
   const pane = ideShowing ? settingsPaneOf(ideActive.position.view) : settingsPane ?? "general";
   const [opened, setOpened] = useState(false);
+  const settingsVisible = props.workspace ? (workbenchState.mode === "ide" ? ideShowing : !!settingsPane) : settings.open;
+  const notice = useSettingsNotice({ ...props, settingsVisible });
+  // A missing global document has an empty digest, but still has a selected path.
+  const settingsWorkspace = props.config.globalPath && !props.config.workspace ? "" : props.workspace;
   // Only a real project change resets the view; the first render keeps what the route effects set.
   const workspaceSeen = useRef(props.workspace);
   useEffect(() => {
@@ -117,6 +124,7 @@ export function WorkspaceLayers(props: Props) {
   useLayoutEffect(() => setIdeSettingsWanted(ideShowing));
   return (
     <>
+      {!settingsVisible && notice && <div className="window-config-notice">{notice}</div>}
       {opened && props.workspace && createPortal(
         <SettingsView
           key={props.workspace}
@@ -125,8 +133,10 @@ export function WorkspaceLayers(props: Props) {
           locale={props.locale}
           labels={labels}
           themePreference={props.themePreference}
-          workspace={props.workspace}
+          workspace={settingsWorkspace}
           config={props.config}
+          configFailed={Boolean(props.configError)}
+          notice={settingsVisible ? notice : undefined}
           trusting={props.trusting}
           health={props.health}
           plugins={props.plugins}
@@ -153,8 +163,10 @@ export function WorkspaceLayers(props: Props) {
           locale={props.locale}
           labels={labels}
           themePreference={props.themePreference}
-          workspace={props.workspace}
+          workspace={settingsWorkspace}
           config={props.config}
+          configFailed={Boolean(props.configError)}
+          notice={settingsVisible ? notice : undefined}
           trusting={props.trusting}
           health={props.health}
           plugins={props.plugins}

@@ -47,15 +47,10 @@ export default function App() {
   const [notice, setNotice] = useState<AppNotice | null>(null);
 
   const {
-    state,
-    liveRevision,
-    setState,
+    state, liveRevision, setState,
     recentProjects, missingProjects, removeRecentProject,
-    config,
-    refreshConfig,
-    trustWorkspace,
-    trusting,
-    opening,
+    config, configError, refreshConfig, refreshAfterRestart,
+    trustWorkspace, trusting, opening,
     pickWorkspace: pickWorkspaceState,
     openWorkspace: openWorkspaceState,
   } = useWorkspaceController({ setError, activationWarning: t.schedulerActivationUnknown });
@@ -277,6 +272,7 @@ export default function App() {
       inspectorEvents={subjectEvents}
       panelEvents={panelEvents}
       config={config}
+      configError={configError}
       catalog={catalog}
       trusting={trusting}
       configuredModels={configuredModels}
@@ -321,6 +317,7 @@ export default function App() {
       onUpdateSessions={updateSessionsUI}
       onLocaleChange={setLocale}
       onThemePreferenceChange={setThemePreference}
+      onDaemonRestarted={refreshAfterRestart}
       onConfigChanged={() => { void refreshConfig(); void catalog.reload().catch(() => undefined); }}
       {...projectTrust}
       onError={setError}

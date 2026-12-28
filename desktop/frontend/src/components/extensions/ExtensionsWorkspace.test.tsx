@@ -48,6 +48,7 @@ const labels = {
   mcpIdRequired: copy.en.mcpIdRequired,
   mcpCommandRequired: copy.en.mcpCommandRequired,
   mcpDaemon: copy.en.mcpDaemon,
+  loading: copy.en.loading,
   skillIdRequired: copy.en.skillIdRequired,
   skillContentRequired: copy.en.skillContentRequired,
   delete: "Delete",
@@ -96,6 +97,7 @@ const labels = {
   permissionsTab: "Permissions",
   permissions: "Tool permissions",
   permissionsDescription: "Manage tool access",
+  globalPermissionsDescription: "Manage tool access for all projects",
   permissionsBuiltIn: "Built-in tools",
   permissionsLanguage: "Language services",
   permissionsSubagents: "Subagents",
@@ -163,12 +165,12 @@ function configureScopes(options?: {
 function renderWorkspace(
   sessionId = "session-1",
   tab: ExtensionsTab = "mcp",
-  options?: { trusted?: boolean; onTrust?: () => void; onError?: (message: string) => void },
+  options?: { workspace?: string; trusted?: boolean; onTrust?: () => void; onError?: (message: string) => void },
 ) {
   return render(
     <ExtensionsWorkspace
       tab={tab}
-      workspace="/repo"
+      workspace={options?.workspace ?? "/repo"}
       sessionId={sessionId}
       runtime={{ kind: "local", path: "/repo" }}
       trusted={options?.trusted ?? true}
@@ -211,7 +213,40 @@ describe("ExtensionsWorkspace", () => {
 
     expect(await screen.findByDisplayValue("helper-server")).toBeInTheDocument();
     expect(mocks.startMCP).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "Global" })).toBeChecked();
+    await userEvent.click(screen.getByRole("radio", { name: "Project" }));
     expect(screen.getByText("Inherited from global")).toBeInTheDocument();
+  });
+
+  it("cannot begin an unbound server draft while the initial daemon snapshot is pending or refused", async () => {
+    const read = Promise.withResolvers<null>();
+    mocks.mcpConfigScopeView.mockReturnValueOnce(read.promise);
+    renderWorkspace("", "mcp", { workspace: "" });
+    expect(screen.getByText(labels.loading)).toBeVisible();
+    expect(screen.queryByRole("button", { name: labels.addServer })).toBeNull();
+    read.reject(new Error("temporarily unavailable"));
+    const retry = await screen.findByRole("button", { name: labels.mcpDaemon.readAgain });
+    expect(screen.queryByRole("button", { name: labels.addServer })).toBeNull();
+    mocks.mcpConfigScopeView.mockResolvedValue({ scopeKind: "global", records: [], scopeDigest: "v1", attachmentId: "" });
+    await userEvent.click(retry);
+    const add = await screen.findAllByRole("button", { name: labels.addServer });
+    await userEvent.click(add[0]);
+    expect(screen.getByLabelText(labels.serverId)).toBeEnabled();
+  });
+
+  it("edits only the global MCP layer on Welcome without starting workspace operations", async () => {
+    const user = userEvent.setup();
+    renderWorkspace("", "mcp", { workspace: "" });
+    await screen.findByDisplayValue("helper-server");
+    expect(screen.getByRole("radio", { name: "Global" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Project" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Start server" })).toBeNull();
+    expect(mocks.mcpStatuses).not.toHaveBeenCalled();
+    expect(mocks.mcpTools).not.toHaveBeenCalled();
+    expect(mocks.mcpConfigScopeView.mock.calls).toEqual([["global"]]);
+    await user.type(screen.getByLabelText("Arguments"), "--verbose");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.saveMCPConfigScope).toHaveBeenCalledWith("global", expect.objectContaining({ args: ["--verbose"] }));
   });
 
   it("starts the selected server only after explicit user action", async () => {
@@ -264,7 +299,7 @@ describe("ExtensionsWorkspace", () => {
     expect(within(bar).getByRole("status")).toHaveTextContent(copy.en.draftUnsaved);
 
     await user.click(within(bar).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(mocks.saveMCPConfigScope).toHaveBeenCalledWith("project", expect.objectContaining({ args: ["--verbose"] })));
+    await waitFor(() => expect(mocks.saveMCPConfigScope).toHaveBeenCalledWith("global", expect.objectContaining({ args: ["--verbose"] })));
     // Core stops the running instance when its entry is saved: the bar says so instead of "applied".
     expect(await within(bar).findByText(new RegExp(copy.en.effectMcpStopped))).toBeInTheDocument();
   });

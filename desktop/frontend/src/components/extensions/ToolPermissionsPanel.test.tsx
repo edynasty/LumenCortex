@@ -18,6 +18,9 @@ vi.mock("../../lib/bridge", () => ({
 const labels = {
   title: "Tool permissions",
   description: "Control tools",
+  globalDescription: "Control tools for all projects",
+  global: "Global",
+  project: "Project",
   builtIn: "Built-in",
   language: "Language",
   subagents: "Subagents",
@@ -38,6 +41,31 @@ describe("ToolPermissionsPanel", () => {
     mocks.saveToolPermissions.mockReset();
     mocks.toolPermissions.mockResolvedValue({ disabled: [], revision: 0 });
     mocks.saveToolPermissions.mockImplementation(async (value) => value);
+  });
+
+  it("saves a global denial with its file digest without opening a project", async () => {
+    const user = userEvent.setup();
+    mocks.toolPermissions.mockResolvedValue({ scope: "global", disabled: [], globalDisabled: [], globalDigest: "g1", revision: 0 });
+    const onConfigChanged = vi.fn();
+    render(<ToolPermissionsPanel workspace="" mcpTools={[]} labels={labels} onError={vi.fn()} onConfigChanged={onConfigChanged} />);
+    const bash = screen.getByRole("switch", { name: "bash" });
+    await waitFor(() => expect(bash).toBeEnabled());
+    await user.click(bash);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.saveToolPermissions).toHaveBeenCalledWith({ scope: "global", globalDigest: "g1", disabled: ["bash"], revision: 0 });
+    expect(onConfigChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("locks global restrictions without copying them into a project save", async () => {
+    const user = userEvent.setup();
+    mocks.toolPermissions.mockResolvedValue({ scope: "workspace", attachmentId: "a1", disabled: [], globalDisabled: ["bash"], globalDigest: "g1", revision: 4 });
+    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={vi.fn()} />);
+    const bash = screen.getByRole("switch", { name: "bash" });
+    await waitFor(() => expect(bash).toHaveAttribute("aria-checked", "false"));
+    expect(bash).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: "write_file" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.saveToolPermissions).toHaveBeenCalledWith({ scope: "workspace", attachmentId: "a1", disabled: ["write_file"], revision: 4 });
   });
 
   it("persists a disabled built-in tool through the typed bridge", async () => {

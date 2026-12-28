@@ -28,6 +28,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
           workspace={workspace}
           themePreference={props.themePreference}
           config={props.config}
+          configFailed={props.configFailed}
           onLocaleChange={props.onLocaleChange}
           onThemePreferenceChange={props.onThemePreferenceChange}
           onOpenModels={() => props.onPaneChange("models")}
@@ -55,8 +56,9 @@ export function SettingsPaneBody(props: SettingsViewProps) {
     case "permissions":
     case "mcp":
     case "skills":
-      return workspace ? (
+      return workspace || pane !== "skills" ? (
         <ExtensionsWorkspace
+          key={workspace}
           tab={pane}
           workspace={workspace}
           sessionId={props.sessionId}
@@ -64,6 +66,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
           trusted={props.config.trusted}
           trusting={props.trusting}
           onTrust={props.onTrust}
+          onConfigChanged={props.onConfigChanged}
           labels={extensionsLabels(labels)}
           onError={props.onError}
         />

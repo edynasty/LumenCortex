@@ -49,6 +49,7 @@ export type SkillLabels = {
 
 export type ExtensionsLabels = {
   mcpDaemon: AppCopy["mcpDaemon"];
+  loading: string;
   title: string;
   subtitle: string;
   mcpServers: string;
@@ -115,6 +116,7 @@ export type ExtensionsLabels = {
   permissionsTab: string;
   permissions: string;
   permissionsDescription: string;
+  globalPermissionsDescription: string;
   permissionsBuiltIn: string;
   permissionsLanguage: string;
   permissionsSubagents: string;

@@ -20,6 +20,7 @@ type Props = {
   trusted: boolean;
   trusting: boolean;
   onTrust: () => void;
+  onConfigChanged?: () => void;
   labels: ExtensionsLabels;
   onError: (message: string) => void;
 };
@@ -32,6 +33,7 @@ export function ExtensionsWorkspace({
   trusted,
   trusting,
   onTrust,
+  onConfigChanged,
   labels,
   onError,
 }: Props) {
@@ -39,10 +41,10 @@ export function ExtensionsWorkspace({
 
   return (
     <section className="pane">
-      <p className="extensions-runtime">
+      {workspace && <p className="extensions-runtime">
         <span>{labels.currentRuntime}</span>
         <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} />
-      </p>
+      </p>}
 
       {tab === "mcp" ? (
         <MCPWorkspacePanel
@@ -64,10 +66,14 @@ export function ExtensionsWorkspace({
         <ToolPermissionsPanel
           workspace={workspace}
           mcpTools={mcp.tools}
+          onConfigChanged={onConfigChanged}
           onError={onError}
           labels={{
             title: labels.permissions,
             description: labels.permissionsDescription,
+            globalDescription: labels.globalPermissionsDescription,
+            global: labels.globalScope,
+            project: labels.projectScope,
             builtIn: labels.permissionsBuiltIn,
             language: labels.permissionsLanguage,
             subagents: labels.permissionsSubagents,

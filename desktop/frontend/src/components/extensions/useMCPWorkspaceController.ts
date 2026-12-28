@@ -45,6 +45,7 @@ export type MCPForm = {
 
 /** The MCP pane's controller: scope, layered configs, the form's draft, runtime state and actions. */
 export type MCPWorkspaceController = {
+  initialRead: "loading" | "failed" | "ready";
   configs: MCPConfig[];
   projectConfigs: MCPConfig[];
   scope: MCPEditScope;
@@ -99,10 +100,15 @@ export type MCPWorkspaceController = {
 
 const NEW_FORM: MCPForm = { id: "", name: "", command: "", argsText: "", disabled: false, protocolMode: "legacy" };
 
-type DaemonViews = Record<MCPConfigScope, DaemonMCPScopeView>;
+type DaemonViews = { global: DaemonMCPScopeView; effective: DaemonMCPScopeView; project?: DaemonMCPScopeView };
 type ConfigRead = { effective: MCPConfig[]; global: MCPConfig[]; project: MCPConfig[]; daemon?: DaemonViews };
 
-async function readMCPConfigs(): Promise<ConfigRead> {
+async function readMCPConfigs(workspace: string): Promise<ConfigRead> {
+  if (!workspace) {
+    const view = await bridge.mcpConfigScopeView("global");
+    const global = view ? view.records.map(daemonConfigForList) : await bridge.mcpConfigsScope("global");
+    return { effective: global, global, project: [], daemon: view ? { global: view, effective: view } : undefined };
+  }
   const effective = await bridge.mcpConfigScopeView("effective");
   if (effective === null) {
     const [effective, global, project] = await Promise.all([
@@ -154,10 +160,13 @@ function definedScope(config: MCPConfig | undefined, projectConfigs: MCPConfig[]
 export function useMCPWorkspaceController({ workspace, sessionId, trusted, onError }: Options): MCPWorkspaceController {
   // Reopened with unsaved edits: the form opens where they were made.
   const [restored] = useState(() => parseTarget(draftStore.get(workspace, "mcp")?.target));
+  const [initialRead, setInitialRead] = useState<MCPWorkspaceController["initialRead"]>("loading");
   const [configs, setConfigs] = useState<MCPConfig[]>([]);
   const [globalConfigs, setGlobalConfigs] = useState<MCPConfig[]>([]);
   const [projectConfigs, setProjectConfigs] = useState<MCPConfig[]>([]);
-  const [scope, setScopeState] = useState<Exclude<MCPConfigScope, "effective">>(restored?.scope ?? "project");
+  // Pick a default once the project layer is known. A manual choice or a restored draft wins on refresh.
+  const [chosenScope, setScopeState] = useState<MCPEditScope | undefined>(restored?.scope);
+  const scope = workspace ? chosenScope ?? (projectConfigs.length ? "project" : "global") : "global";
   const [statuses, setStatuses] = useState<MCPStatus[]>([]);
   const [tools, setTools] = useState<MCPAgentTool[]>([]);
   const [selectedId, setSelectedId] = useState(restored?.id ?? "");
@@ -181,20 +190,15 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   // successfully read configuration, and a late response may not paint a different workspace.
   const readConfigs = useCallback(async () => {
     const read = ++configReadNumber.current;
-    if (!workspace) {
-      setConfigs([]);
-      setGlobalConfigs([]);
-      setProjectConfigs([]);
-      setDaemonViews(undefined);
-      return;
-    }
     const current = () => read === configReadNumber.current && workspace === owner.current.workspace;
     try {
-      const next = await readMCPConfigs();
+      const next = await readMCPConfigs(workspace);
       if (!current()) return;
+      setInitialRead("ready");
       setConfigs(next.effective);
       setGlobalConfigs(next.global);
       setProjectConfigs(next.project);
+      setScopeState((current) => current ?? (next.project.length ? "project" : "global"));
       setDaemonViews(next.daemon);
       setSelectedId((id) => {
         if (id === "" && creatingRef.current) return "";
@@ -203,7 +207,10 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
         return next.effective[0]?.id || "";
       });
     } catch (err) {
-      if (current()) onError(String(err));
+      if (current()) {
+        setInitialRead((state) => state === "ready" ? state : "failed");
+        onError(String(err));
+      }
     }
   }, [onError, workspace]);
 
@@ -252,7 +259,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   // The form is a draft over the saved entry: a refresh (start, stop, tool refresh, an override) gives
   // new config objects but the same values, so unsaved edits stay (M1-L10).
   const daemon = Boolean(daemonViews);
-  const findRecord = (view: MCPConfigScope) => daemonViews?.[view].records.find((r) => r.serverId === selectedId);
+  const findRecord = (view: MCPConfigScope) => daemonViews?.[view]?.records.find((r) => r.serverId === selectedId);
   const scopedMaskedConfig = findRecord(scope);
   const maskedConfig = scopedMaskedConfig ?? findRecord("effective");
   const target = targetOf(scope, selectedId);
@@ -265,7 +272,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
       includeText: maskedConfig?.include.join("\n") ?? "",
     } } : value;
   }, [selectedConfig, scopeView, maskedConfig]);
-  const draft = useDraft({ project: workspace, editor: "mcp", target, baseline, equals: sameDraft });
+  const draft = useDraft({ project: workspace, editor: "mcp", target, baseline, equals: sameDraft, ready: initialRead === "ready" });
   const secretEdits = secrets?.target === `${workspace}:${target}` ? secrets.edits : NO_SECRET_EDITS;
   const secretDirty = Object.values(secretEdits).some((fields) => Object.values(fields).some((value) => value.trim()));
   const discard = () => {
@@ -450,8 +457,10 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
     const { scope: _scope, blockedByTrust: _blocked, ...rest } = entry;
     try {
       if (daemonViews) {
+        const view = daemonViews[selectedScope];
+        if (!view) return;
         const outcome = await bridge.applyMCPConfigChange({
-          scope: selectedScope, serverId: selectedId, ...daemonMCPBasis(daemonViews[selectedScope]),
+          scope: selectedScope, serverId: selectedId, ...daemonMCPBasis(view),
           record: { serverId: selectedId, tools: nextTools },
         });
         if (workspace === owner.current.workspace) setDaemonMutation(outcome);
@@ -470,6 +479,7 @@ export function useMCPWorkspaceController({ workspace, sessionId, trusted, onErr
   }
 
   return {
+    initialRead,
     configs,
     projectConfigs,
     scope,

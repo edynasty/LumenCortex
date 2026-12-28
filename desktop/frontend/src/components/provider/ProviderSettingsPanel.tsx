@@ -37,6 +37,7 @@ export function ProviderSettingsPanel({
   const controller = useProviderSettingsController({
     locale,
     workspace,
+    config,
     onConfigChanged,
     onError,
   });
@@ -63,7 +64,7 @@ export function ProviderSettingsPanel({
   const labels = copy[locale];
 
   return (
-    <div className="pane">
+    <div className="pane provider-pane">
       <div className="pane-toolbar">
         <SegmentedControl
           ariaLabel={t.title}
@@ -94,7 +95,11 @@ export function ProviderSettingsPanel({
         </button>
       </div>
 
-      {loading ? (
+      {controller.loadFailed ? (
+        <div className="provider-action-notice is-error" role="alert">
+          {t.loadFailed} <Button size="sm" variant="ghost" onClick={controller.retry}>{labels.retry}</Button>
+        </div>
+      ) : loading ? (
         <p className="pane-intro">{t.loading}</p>
       ) : (
         <>

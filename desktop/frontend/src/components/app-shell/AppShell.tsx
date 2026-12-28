@@ -14,7 +14,8 @@
  * Below its spec's dock width the right-hand column is a drawer (inspector-column.ts), below
  * SIDEBAR_DOCK_MIN the sidebar too, and below COMPACT_MAX the rail moves into the sidebar drawer.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { useSidebarColumn } from "./sidebar-column";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, defaultLayoutPreference, type LayoutPreference } from "../../lib/layout-preference";
 import { Drawer } from "../primitives/Drawer";
@@ -169,32 +170,16 @@ export function AppShell({
     available: Boolean(inspector), spec, requested: inspectorRequested, onOpenChange: onInspectorOpenChange, width, scope: layoutScope,
   });
   const sidebarDocks = width >= SIDEBAR_DOCK_MIN;
-  const sidebarOpen = sidebarDocks ? !layout.sidebarCollapsed : sidebarDrawerOpen;
+  const { open: sidebarOpen, setOpen: setSidebarOpen } = useSidebarColumn({
+    docks: sidebarDocks, scope: layoutScope, settings: overlayPage, reveal: sidebarRevealRequest,
+    collapsed: layout.sidebarCollapsed, onCollapse: (sidebarCollapsed) => onLayoutChange({ ...layout, sidebarCollapsed }),
+    drawer: sidebarDrawerOpen, onDrawer: onSidebarDrawerOpenChange,
+  });
+  const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
   const sidebarInline = sidebarDocks && sidebarOpen;
   const inspectorInline = column.inline;
 
   const { sidebarMax, sidebarW, inspectorMax, inspectorW, kept } = paneWidths({ width, compact, layout, spec, sidebarInline, inspectorInline, kept: keptInspector });
-  // Docking again dismisses a sidebar drawer. Only the transition matters, so the callback (a new
-  // identity every render) is deliberately not a dependency.
-  useEffect(() => {
-    if (sidebarDocks) onSidebarDrawerOpenChange(false);
-  }, [sidebarDocks]);
-
-  const toggleSidebar = () => {
-    if (sidebarDocks) onLayoutChange({ ...layout, sidebarCollapsed: !layout.sidebarCollapsed });
-    else onSidebarDrawerOpenChange(!sidebarDrawerOpen);
-  };
-  // Only a new request acts: the value it arrives with on mount, or after a remount, is not one.
-  const revealSeen = useRef(sidebarRevealRequest);
-  useEffect(() => {
-    if (revealSeen.current === sidebarRevealRequest) return;
-    revealSeen.current = sidebarRevealRequest;
-    if (sidebarDocks) {
-      if (layout.sidebarCollapsed) onLayoutChange({ ...layout, sidebarCollapsed: false });
-    } else if (!sidebarDrawerOpen) {
-      onSidebarDrawerOpenChange(true);
-    }
-  }, [sidebarRevealRequest]);
 
   useEffect(() => {
     if (!actionsRef) return;
@@ -262,7 +247,7 @@ export function AppShell({
                 initial={SIDEBAR_WIDTH.initial}
                 label={labels.resizeSidebar}
                 onResize={(sidebarWidth) => onLayoutChange({ ...layout, sidebarWidth })}
-                onCollapse={() => onLayoutChange({ ...layout, sidebarCollapsed: true })}
+                onCollapse={() => setSidebarOpen(false)}
                 onDragChange={setResizing}
               />
             )}

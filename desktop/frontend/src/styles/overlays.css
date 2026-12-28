@@ -82,11 +82,11 @@
 .modal-layer:has(.settings-sheet) { align-items: center; padding: 24px; }
 /* Settings is a dense reading surface: solid content material, not see-through float glass. */
 .settings-sheet { width: 920px; height: min(640px, 100%); background: var(--surface-content-solid); }
-.settings-nav { width: 210px; flex: none; display: flex; flex-direction: column; gap: 1px; padding: 18px 10px; background: var(--surface-sunken); border-right: 1px solid var(--line); overflow-y: auto; }
-.settings-nav h2 { padding: 0 10px 12px; font-size: var(--text-lg); font-weight: 600; }
+.settings-view, .settings-page { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.settings-nav { width: 200px; flex: none; display: flex; flex-direction: column; padding: 18px 10px; background: var(--surface-sunken); border-right: 1px solid var(--line); overflow-y: auto; }
 /* Three groups (module-1-shell DESIGN §7.6): spacing apart, and only the tools group is named. */
-.settings-nav-group { display: flex; flex-direction: column; gap: 1px; }
-.settings-nav-group + .settings-nav-group { margin-top: 14px; }
+.settings-nav-group { display: flex; flex-direction: column; gap: 3px; }
+.settings-nav-group + .settings-nav-group { margin-top: var(--sp-3); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
 .settings-nav-label { padding: 0 10px 5px; font-size: var(--text-2xs); font-weight: var(--weight-medium); color: var(--fg-3); }
 .settings-nav-item { position: relative; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-2); text-align: left; white-space: nowrap; }
 .settings-nav-item svg { color: var(--fg-3); flex: none; }
@@ -94,10 +94,10 @@
 .settings-nav-item.is-selected { background: var(--state-selected); color: var(--fg); font-weight: 500; }
 .settings-nav-item.is-selected svg { color: var(--accent-fg); }
 .settings-nav-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.settings-content { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.settings-head { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px 0 24px; flex: none; border-bottom: 1px solid var(--line); }
+.settings-content { --settings-width: 720px; --settings-gutter: var(--sp-6); container: settings / inline-size; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.settings-head { display: flex; align-items: center; gap: var(--sp-3); height: 64px; padding-inline: max(var(--settings-gutter), (100% - var(--settings-width)) / 2); flex: none; border-bottom: 1px solid var(--line); }
 .settings-head-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.settings-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; }
+.settings-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xl); font-weight: 600; }
 /* Search (§7.7): the field keeps the focus while ↑ ↓ move through the results below it. */
 .settings-search { flex: 0 1 240px; }
 .settings-search-key { flex: none; font-family: var(--font-ui); font-size: var(--text-2xs); color: var(--fg-4); }
@@ -128,13 +128,14 @@
 }
 /* The end scroll padding keeps a field that takes the focus clear of a save bar stuck to the bottom
    (DraftBar: 44px, plus a gap). */
-.settings-scroll { --scroll-end-pad: 28px; flex: 1; overflow-y: auto; padding: 20px 24px var(--scroll-end-pad); scroll-padding-block-end: 56px; }
-/* Settings as a tab: the main pane is its own surface, and the pane and the results are capped at
-   760px so lines stay readable on a wide window. */
-.settings-page { display: flex; flex: 1; min-width: 0; min-height: 0; background: transparent; }
-.settings-page .settings-nav { background: var(--surface-sunken); border-right: 1px solid var(--line); }
-.settings-page .settings-content { background: transparent; }
-.settings-page :is(.settings-pane-body, .settings-results) { max-width: 760px; }
+.settings-scroll { --scroll-end-pad: 28px; flex: 1; overflow-y: auto; padding: var(--sp-5) var(--settings-gutter) var(--scroll-end-pad); scroll-padding-block-end: 56px; }
+.settings-scroll > :is(.settings-pane-body, .settings-results, .config-notice) { max-width: var(--settings-width); margin-inline: auto; }
+.config-notice { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--r-md); color: var(--fg); font-size: var(--text-xs); line-height: 1.55; }
+.config-notice > svg { flex: none; color: var(--warn); }
+.config-notice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; user-select: text; }
+.settings-scroll > .config-notice { margin-bottom: var(--sp-4); }
+.window-config-notice { flex: none; order: -1; padding: var(--sp-2) var(--sp-3); background: var(--surface-content-solid); }
+.window-config-notice .config-notice { max-height: 24vh; overflow-y: auto; }
 .settings-host { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .settings-host[hidden] { display: none; }
 .shortcuts-pane { display: flex; flex-direction: column; gap: 22px; }
@@ -156,7 +157,24 @@
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .setting-row:last-child { border-bottom: none; }
 .setting-value { display: inline-flex; gap: 8px; align-items: baseline; }
-.concurrency-input { width: 72px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+/* Shared baselines for the three groups; the steppers retain native keyboard number input. */
+.general-pane > .pane-section { gap: 0; padding: 0 var(--sp-5) var(--sp-2); border-radius: var(--r-card); background: var(--surface-card); box-shadow: var(--shadow-card); border: 1px solid var(--line); }
+.general-pane h4 { display: flex; align-items: center; gap: var(--sp-2); min-height: 46px; color: var(--fg); font-size: var(--text-md); margin: 0; }
+.general-pane h4 > svg { color: var(--accent-fg); flex: none; }
+.general-pane h4 .scope-tag { margin-inline-start: auto; }
+.general-pane .setting-row { min-height: 52px; border-bottom: 0; border-top: 1px solid var(--line); gap: var(--sp-3); padding: var(--sp-2) 0; }
+.general-pane .setting-value { align-items: center; min-width: 0; font-size: var(--text-xs); color: var(--fg-2); }
+.general-pane .setting-value .mono { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.general-pane .setting-row > span:first-child:not(.setting-list-main) { flex: none; }
+.general-pane .pane-hint { min-width: 0; font-size: var(--text-xs); line-height: 1.5; white-space: normal; }
+.general-pane p.pane-hint { padding-block: var(--sp-2); }
+.general-pane .draft-bar { --draft-bar-bg: var(--surface-content-solid); margin-inline: calc(-1 * var(--sp-5)); margin-bottom: calc(-1 * var(--sp-2)); padding: var(--sp-3) var(--sp-5); border-radius: 0 0 var(--r-card) var(--r-card); }
+.number-stepper { display: inline-flex; align-items: center; gap: 2px; padding: 2px; flex: none; background: var(--surface-sunken); border: 1px solid var(--line-strong); border-radius: var(--r-md); }
+.number-stepper:focus-within { border-color: var(--focus-ring); }
+.number-stepper .icon-btn { width: 26px; height: 26px; border-radius: var(--r-inset); }
+.concurrency-input { width: 38px; padding: 0; height: 24px; appearance: textfield; border: 0; background: transparent; color: var(--fg); font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.concurrency-input::-webkit-inner-spin-button, .concurrency-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.concurrency-input[aria-invalid="true"] { color: var(--bad); }
 .setting-list { list-style: none; margin: 0; padding: 0; border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); }
 .setting-list-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px; }
 .setting-list-row + .setting-list-row { border-top: 1px solid var(--line); }
@@ -238,12 +256,21 @@
 /* —— Narrow sheets —— */
 @container window (max-width: 760px) {
   .settings-nav { width: 64px; padding: 14px 8px; }
-  .settings-nav h2, .settings-nav-label { display: none; }
-  .settings-nav-item { justify-content: center; padding: 0; font-size: 0; }
+  .settings-nav-label, .settings-nav-text { display: none; }
+  .settings-nav-item { justify-content: center; padding: 0; }
   /* Icons only: the unsaved dot rides the icon's corner, as on a tab. */
   .settings-nav-item .draft-mark { position: absolute; top: 6px; right: 8px; margin: 0; }
-  .settings-head { padding-left: 16px; }
-  .settings-search { flex-basis: 180px; }
+  .settings-content { --settings-gutter: var(--sp-4); }
   .provider-layout { grid-template-columns: minmax(0, 1fr); }
   .provider-layout.skill-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings (max-width: 540px) {
+  .settings-search { flex-basis: 42%; min-width: 0; }
+  .settings-head { height: 54px; gap: var(--sp-2); }
+  .settings-head h3 { font-size: var(--text-lg); }
+  .general-pane { --sp-5: var(--sp-3); }
+  .general-pane .setting-row { flex-wrap: wrap; gap: var(--sp-2); }
+  .general-pane .setting-list-main { flex-basis: 128px; }
+  .general-pane .setting-value { max-width: 100%; }
+  .settings-scroll { scroll-padding-block-end: 92px; }
 }

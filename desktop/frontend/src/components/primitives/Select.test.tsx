@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DesktopSelect } from "./Select";
+import { Modal } from "./Modal";
 
 describe("DesktopSelect", () => {
   it("selects grouped options and closes the popover", async () => {
@@ -96,6 +97,25 @@ describe("DesktopSelect", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  it("closes the cache menu before its containing settings sheet on Escape", async () => {
+    const user = userEvent.setup();
+    const close = vi.fn();
+    render(<Modal label="Settings" onClose={close}>
+      <DesktopSelect ariaLabel="Cache" value="5m" placeholder="Inherit" onChange={vi.fn()}
+        options={[{ value: "5m", label: "5m" }]} />
+    </Modal>);
+    const trigger = screen.getByRole("button", { name: "Cache" });
+    await user.click(trigger);
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(screen.getByRole("option")).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("supports arrow-key option navigation and restores focus after selection", async () => {

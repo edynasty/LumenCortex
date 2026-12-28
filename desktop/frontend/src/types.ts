@@ -1,5 +1,9 @@
-/** The workspace tool policy Core owns (Host API 1.1 tools.policy): deny-only, applied at every Start. */
+/** Global config and workspace policy have independent compare-and-swap tokens. */
 export type ToolPermissions = {
+  scope?: "global" | "workspace";
+  attachmentId?: string;
+  globalDigest?: string;
+  globalDisabled?: string[];
   disabled: string[];
   /** Compare-and-swap token: a save carries the revision it was based on. */
   revision: number;
@@ -852,6 +856,7 @@ export type CredentialStatus = {
 
 export type ProviderModel = {
   serviceTier?: string;
+  promptCache?: string;
   name?: string;
   modelID?: string;
   limit?: { context?: number; output?: number };
@@ -867,6 +872,7 @@ export type ProviderDefinition = {
   package?: ProviderPackage;
   settings?: {
     serviceTier?: string;
+    promptCache?: string;
     baseURL?: string;
     endpoint?: string;
     apiKey?: string;
@@ -934,6 +940,7 @@ export type ConfigState = {
   globalPath: string;
   workspacePath?: string;
   globalDigest: string;
+  workspaceDigest?: string;
   concurrency: ConcurrencyState;
 };
 

@@ -24,44 +24,21 @@ type Props = {
 /** MCP pane: Demo settings-sheet style — scope toolbar, provider-style server list, editor column. */
 export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trusting, onTrust }: Props) {
   const {
-    configs,
-    projectConfigs,
-    scope,
-    setScope,
-    selectedId,
-    creating,
-    select,
-    beginNew,
-    form,
-    setForm,
-    dirty,
-    discard,
-    pending,
-    busy,
-    deleteOpen,
-    setDeleteOpen,
-    selectedConfig,
-    selectedScopedConfig,
-    inherited,
-    statusById,
-    selectedStatus,
-    selectedTools,
-    selectedOverrides,
-    selectedScope,
-    selectedBlocked,
-    startRefused,
-    clearStartRefused,
-    saveConfig,
-    deleteConfig,
-    toggleServer,
-    refreshTools,
-    setToolPermission,
+    configs, projectConfigs, scope, setScope, selectedId, creating, select, beginNew,
+    form, setForm, dirty, discard, pending, busy, deleteOpen, setDeleteOpen,
+    selectedConfig, selectedScopedConfig, inherited, selectedScope, selectedBlocked,
+    statusById, selectedStatus, selectedTools, selectedOverrides, startRefused, clearStartRefused,
+    saveConfig, deleteConfig, toggleServer, refreshTools, setToolPermission,
+    daemon, daemonMutation, maskedConfig, scopedMaskedConfig, secretEdits, readConfigs,
   } = controller;
-
+  const mcpCopy = labels.mcpDaemon;
+  // A draft needs the scope's transport, digest and attachment from the first read.
+  if (controller.initialRead === "loading") return <p className="pane-intro" role="status">{labels.loading}</p>;
+  if (controller.initialRead === "failed") return (
+    <div className="pane-toolbar"><Button size="sm" onClick={() => void readConfigs()}>{mcpCopy.readAgain}</Button></div>
+  );
   const running = Boolean(selectedStatus?.running);
   const showEditor = Boolean(selectedId) || creating || configs.length > 0;
-  const { daemon, daemonMutation, maskedConfig, scopedMaskedConfig, secretEdits, readConfigs } = controller;
-  const mcpCopy = labels.mcpDaemon;
   const problem = daemon ? daemonMCPFormProblem(form, scopedMaskedConfig, secretEdits) : !form.command.trim() ? "commandRequired" : undefined;
   const invalid = !form.id.trim() ? labels.mcpIdRequired : problem === "commandRequired" ? labels.mcpCommandRequired : problem && mcpCopy[problem];
   const runtimeState = running ? labels.running : daemon && !selectedStatus ? mcpCopy.runtimeUnknown : labels.stopped;
@@ -75,7 +52,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
           onChange={setScope}
           options={[
             { value: "global", label: labels.globalScope, title: labels.globalScope },
-            { value: "project", label: labels.projectScope, title: labels.projectScope },
+            { value: "project", label: labels.projectScope, title: labels.projectScope, disabled: !workspace },
           ]}
         />
         <span className="pane-hint">{scope === "global" ? labels.globalScopeHint : labels.projectScopeHint}</span>
@@ -227,20 +204,18 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
               </label>
             </div>
 
-            {workspace && (
-              <DraftBar
-                labels={labels.draftBar}
-                dirty={dirty}
-                saving={busy}
-                invalid={invalid}
-                effect={daemon ? mcpCopy.saveEffect : running ? labels.effectMcpStopped : labels.effectMcpNextStart}
-                onSave={saveConfig}
-                onDiscard={discard}
-                pending={pending}
-              />
-            )}
+            <DraftBar
+              labels={labels.draftBar}
+              dirty={dirty}
+              saving={busy}
+              invalid={invalid}
+              effect={daemon ? mcpCopy.saveEffect : running ? labels.effectMcpStopped : labels.effectMcpNextStart}
+              onSave={saveConfig}
+              onDiscard={discard}
+              pending={pending}
+            />
 
-            {selectedId ? (
+            {workspace && selectedId ? (
               <>
                 <h5 className="subhead">{runtimeState}</h5>
                 <div className="extensions-runtime-row">
@@ -319,7 +294,7 @@ export function MCPWorkspacePanel({ workspace, labels, controller, trusted, trus
                   onSetPermission={(toolName, permission) => void setToolPermission(toolName, permission)}
                 />
               </>
-            ) : !creating ? (
+            ) : !selectedId && !creating ? (
               <div className="empty-state">
                 <Icon name="mcp" size={22} />
                 <h3>{labels.selectServer}</h3>

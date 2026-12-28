@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { PathLabel } from "../primitives/PathLabel";
-import { presentError } from "../../lib/error-presentation";
+import { presentError, type ErrorLabels } from "../../lib/error-presentation";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { reviewReady } from "../../lib/session-phase";
@@ -13,7 +13,7 @@ import { InspectorSection } from "./Section";
 import { obligationLabel } from "./task-obligation";
 import { useTaskState } from "./useTaskState";
 
-export type TaskStateLabels = NotesLabels & Pick<
+export type TaskStateLabels = NotesLabels & ErrorLabels & Pick<
   AppCopy,
   | "taskNoSession"
   | "taskBrief"
@@ -59,37 +59,6 @@ export type TaskStateLabels = NotesLabels & Pick<
   | "tasksTitle"
   | "taskProposed"
   | "taskStarted"
-  | "runningElsewhereError"
-  | "errWorktreeBusy"
-  | "errDatabaseInUse"
-  | "errSchemaTooNew"
-  | "errLegacyNodeDatabase"
-  | "errUnknownModel"
-  | "errModelWithoutToolCalling"
-  | "errInvalidEffort"
-  | "errConflict"
-  | "errInvalidConfig"
-  | "errSubagentModelRetired"
-  | "errUnknownAgent"
-  | "errAgentNotForConversation"
-  | "errAgentUseMismatch"
-  | "errNoFingerprint"
-  | "errUnknownCheck"
-  | "errTaskProposalNotFound"
-  | "errTaskProposalStarted"
-  | "errTaskNeedsCommit"
-  | "errChildLimit"
-  | "errAgentLimit"
-  | "errTooManyNotes"
-  | "errUntrustedWorkspace"
-  | "errStartIntentUnsupported"
-  | "errStartPolicyChanged"
-  | "errStartInvalidConfig"
-  | "errStartCredentialMissing"
-  | "errStartOutcomeUnknown"
-  | "hostErrors"
-  | "errArchiveActive"
-  | "errGoalTooLarge"
 >;
 
 type Props = {

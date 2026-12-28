@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { ProviderPackage, ReasoningEffortChoices } from "../../types";
 import { ServiceTierField } from "./ServiceTierField";
-import { tierChoices } from "./catalog-draft";
+import { cacheChoices, tierChoices } from "./catalog-draft";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
 import { DraftBar, draftBarLabels } from "../settings/DraftBar";
@@ -44,6 +44,32 @@ function useReveal(reveal: number) {
     form.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled)")?.focus({ preventScroll: true });
   }, [reveal]);
   return ref;
+}
+
+function PromptCacheField({ t, labels, pkg, value, disabled, onChange }: {
+  t: (typeof providerCopy)[ProviderLocale];
+  labels: AppCopy;
+  pkg: ProviderPackage;
+  value?: string;
+  disabled: boolean;
+  onChange: (value: string | undefined) => void;
+}) {
+  return (
+    <div className="field provider-cache-field">
+      <span className="field-label">{t.promptCache}</span>
+      <DesktopSelect
+        ariaLabel={t.promptCache}
+        value={value ?? ""}
+        placeholder={value || labels.serviceTierInherit}
+        options={cacheChoices(pkg).map((policy) => ({
+          value: policy,
+          label: !policy ? labels.serviceTierInherit : policy === "off" ? t.cacheOff : policy,
+        }))}
+        disabled={disabled}
+        onChange={(policy) => onChange(policy || undefined)}
+      />
+    </div>
+  );
 }
 
 export function ProviderForm({
@@ -111,6 +137,8 @@ export function ProviderForm({
         </div>
         <ServiceTierField labels={labels} pkg={draft.package} value={draft.serviceTier} disabled={saving}
           onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
+        <PromptCacheField t={t} labels={labels} pkg={draft.package} value={draft.promptCache} disabled={saving}
+          onChange={(promptCache) => onChange({ ...draft, promptCache })} />
         <label className="field span-2">
           <span className="field-label">{t.baseUrl}</span>
           <input className="input mono" value={draft.baseURL} onChange={(event) => onChange({ ...draft, baseURL: event.target.value })} placeholder={protocol.baseURL} />
@@ -217,6 +245,8 @@ export function ModelForm({
         </label>
         <ServiceTierField labels={labels} pkg={pkg} value={draft.serviceTier} disabled={saving}
           onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
+        <PromptCacheField t={t} labels={labels} pkg={pkg} value={draft.promptCache} disabled={saving}
+          onChange={(promptCache) => onChange({ ...draft, promptCache })} />
         <div className="field span-2">
           <span className="field-label">{t.reasoningFormat}</span>
           {formats.length === 0 ? (

@@ -6,6 +6,7 @@ export type ProviderDraft = {
   package: ProviderPackage;
   packageEdited?: boolean;
   serviceTier?: string;
+  promptCache?: string;
   baseURL: string;
   endpoint: string;
   apiKey: string;
@@ -19,6 +20,7 @@ export type ModelDraft = {
   name: string;
   modelID: string;
   serviceTier?: string;
+  promptCache?: string;
   context: string;
   output: string;
   // reasoning.format, "" for the provider package's default. The options come from Core.
@@ -100,6 +102,7 @@ export function providerToDraft(id: string, provider: ProviderDefinition, inheri
     name: provider.name || "",
     package: displayPackage(provider.package || inherited),
     serviceTier: provider.settings?.serviceTier,
+    promptCache: provider.settings?.promptCache,
     baseURL: provider.settings?.baseURL || "",
     endpoint: provider.settings?.endpoint || "",
     apiKey: envReferenceName(provider.settings?.apiKey || ""),
@@ -113,6 +116,7 @@ export function modelToDraft(id: string, model: ProviderModel): ModelDraft {
     name: model.name || "",
     modelID: model.modelID || "",
     serviceTier: model.serviceTier,
+    promptCache: model.promptCache,
     context: model.limit?.context ? String(model.limit.context) : "",
     output: model.limit?.output ? String(model.limit.output) : "",
     format: model.reasoning?.format || "",
@@ -141,6 +145,7 @@ export function modelFromDraft(draft: ModelDraft): ProviderModel {
     name: draft.name.trim() || undefined,
     modelID: draft.modelID.trim() || undefined,
     serviceTier: draft.serviceTier || undefined,
+    promptCache: draft.promptCache || undefined,
     limit,
     reasoning,
   };

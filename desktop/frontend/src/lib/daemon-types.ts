@@ -44,6 +44,12 @@ export type DaemonStatus = {
   /** False while this window holds no live daemon connection; reading the status never starts the daemon. */
   connected: boolean;
   health?: DaemonHealth;
+  restartRequired?: boolean;
+  restartReason?: "stale" | "schema_too_new";
+  restartBlocked?: "busy" | "unverified" | "newer" | "unconfirmed";
+  companionVersion?: string;
+  companionCommit?: string;
+  daemonCommit?: string;
   workspaces: DaemonManagedWorkspace[];
   /** The refusal of the health or list read, as the Host gave it. */
   error?: string;
@@ -51,7 +57,7 @@ export type DaemonStatus = {
   lastReleaseError?: string;
 };
 
-export type DaemonDrainAction = "quiesce" | "cancel_quiesce" | "stop";
+export type DaemonDrainAction = "quiesce" | "cancel_quiesce" | "stop" | "restart";
 
 export type DaemonDrainOutcome = {
   state: string;

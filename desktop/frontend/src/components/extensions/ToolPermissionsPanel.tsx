@@ -3,11 +3,15 @@ import { bridge } from "../../lib/bridge";
 import type { MCPAgentTool, ToolPermissions } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { DraftBar, type DraftBarLabels } from "../settings/DraftBar";
-import { useDraft } from "../settings/draft-store";
+import { draftStore, useDraft, useSwitchGuard } from "../settings/draft-store";
+import { SegmentedControl } from "../primitives/SegmentedControl";
 
 type Labels = {
   title: string;
   description: string;
+  globalDescription: string;
+  global: string;
+  project: string;
   builtIn: string;
   language: string;
   subagents: string;
@@ -26,6 +30,7 @@ type Labels = {
 type Props = {
   workspace: string;
   mcpTools: MCPAgentTool[];
+  onConfigChanged?: () => void;
   labels: Labels;
   onError: (message: string) => void;
 };
@@ -69,8 +74,7 @@ const subagentTools: ToolEntry[] = [
 const NO_PERMISSIONS: ToolPermissions = { disabled: [], revision: 0 };
 
 /**
- * A permissions draft is bound to the policy it was edited over (HB-D05): `revision` is that policy's
- * CAS token and `base` its disabled list. A save sends the draft's own token, never one read later.
+ * The draft keeps its policy's CAS token (globalDigest or revision) and original disabled list.
  */
 type PermissionsDraft = ToolPermissions & { base?: string[] };
 
@@ -92,19 +96,22 @@ export function rebasePermissions(draft: PermissionsDraft, current: ToolPermissi
 }
 
 /**
- * Permissions pane: Demo settings-sheet style — intro, per-category setting lists with switches. The
- * switches edit a draft over Core's workspace tool policy (one per project), so a change survives a pane
- * switch until it is saved or discarded in the bar at the end. A draft carries the revision of the policy
- * it was edited over and a save sends it: Core refuses it if the policy changed since. Whenever the pane
- * reads a newer policy (after a refusal, or on return to the pane), the person's own changes are replayed
- * over it (rebasePermissions), so another edit's restrictions are never undone by a save.
+ * Show inherited denials in the project without copying them into its policy. A project can add
+ * restrictions, never lift global ones. Changing scope is guarded just like changing an MCP target.
  */
-export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: Props) {
-  const [saved, setSaved] = useState<ToolPermissions>(NO_PERMISSIONS);
-  // The workspace whose policy `saved` is: nothing is saved before Core's policy was read once.
-  const [loaded, setLoaded] = useState("");
-  const ready = Boolean(workspace) && loaded === workspace;
-  const draft = useDraft<PermissionsDraft>({ project: workspace, editor: "permissions", target: "project", baseline: saved, equals: samePermissions, ready });
+export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChanged, onError }: Props) {
+  const [policy, setPolicy] = useState<ToolPermissions>(NO_PERMISSIONS);
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [scope, setScope] = useState<"global" | "project">(() =>
+    !workspace || draftStore.get(workspace, "permissions")?.target === "global" ? "global" : "project");
+  const global = scope === "global";
+  const ready = loaded === workspace && (global ? policy.globalDigest !== undefined : policy.scope !== "global");
+  const saved = useMemo<ToolPermissions>(() => !global ? policy : {
+    scope: "global", revision: 0, disabled: policy.globalDisabled ?? policy.disabled, globalDigest: policy.globalDigest,
+  }, [global, policy]);
+  const inherited = useMemo(() => new Set(global ? [] : policy.globalDisabled), [global, policy]);
+  const draft = useDraft<PermissionsDraft>({ project: workspace, editor: "permissions", target: scope, baseline: saved, equals: samePermissions, ready });
+  const guard = useSwitchGuard(draft);
   const permissions = draft.value;
   const [busy, setBusy] = useState(false);
   const [reloads, setReloads] = useState(0);
@@ -112,23 +119,20 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   // A kept draft edited over an older policy is replayed over the one just read, so the next save sends
   // the person's changes with the current token instead of the old list with it.
   const { set: setDraft } = draft;
-  const draftRevision = draft.dirty && draft.target === "project" ? permissions.revision : undefined;
+  const draftRevision = draft.dirty && draft.target === scope ? (global ? permissions.globalDigest : permissions.revision) : undefined;
   useEffect(() => {
-    if (!ready || draftRevision === undefined || draftRevision === saved.revision) return;
+    if (!ready || draftRevision === undefined) return;
+    if (global ? draftRevision === saved.globalDigest : draftRevision === saved.revision && permissions.attachmentId === saved.attachmentId) return;
     setDraft((current) => rebasePermissions(current, saved));
-  }, [ready, draftRevision, saved, setDraft]);
+  }, [ready, draftRevision, permissions.attachmentId, global, saved, setDraft]);
 
   useEffect(() => {
-    setLoaded("");
-    if (!workspace) {
-      setSaved(NO_PERMISSIONS);
-      return;
-    }
+    setLoaded(null);
     let cancelled = false;
     bridge.toolPermissions()
       .then((value) => {
         if (cancelled) return;
-        setSaved(value);
+        setPolicy(value);
         setLoaded(workspace);
       })
       .catch((err) => {
@@ -149,7 +153,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
         category: "mcp",
       });
     }
-    for (const name of permissions.disabled) {
+    for (const name of [...permissions.disabled, ...inherited]) {
       if (!map.has(name)) {
         map.set(name, { name, description: name, category: "other" });
       }
@@ -157,7 +161,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
     return Array.from(map.values()).sort((a, b) =>
       a.category === b.category ? a.name.localeCompare(b.name) : a.category.localeCompare(b.category)
     );
-  }, [mcpTools, permissions.disabled]);
+  }, [mcpTools, permissions.disabled, inherited]);
 
   const disabled = useMemo(() => new Set(permissions.disabled), [permissions.disabled]);
 
@@ -172,12 +176,17 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
   }
 
   async function save() {
-    if (!workspace || !ready || busy || !draft.dirty) return false;
+    if (!ready || busy || !draft.dirty || draft.target !== scope) return false;
     setBusy(true);
     try {
       // The draft's own token: Core refuses it when the policy moved on since the draft was edited.
       // The new baseline equals the draft, which then clears itself.
-      setSaved(await bridge.saveToolPermissions({ disabled: permissions.disabled, revision: permissions.revision }));
+      setPolicy(await bridge.saveToolPermissions({
+        disabled: permissions.disabled, revision: permissions.revision,
+        ...(global ? { scope: "global", globalDigest: permissions.globalDigest }
+          : { scope: permissions.scope, attachmentId: permissions.attachmentId }),
+      }));
+      if (global) onConfigChanged?.();
       return true;
     } catch (err) {
       onError(String(err));
@@ -200,7 +209,18 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
 
   return (
     <>
-      <p className="pane-intro">{labels.description}</p>
+      <div className="pane-toolbar">
+        <SegmentedControl
+          ariaLabel={labels.title}
+          value={scope}
+          onChange={(target: "global" | "project") => guard.request(target, () => setScope(target))}
+          options={[
+            { value: "global", label: labels.global, disabled: busy || policy.globalDigest === undefined },
+            { value: "project", label: labels.project, disabled: busy || !workspace || policy.scope === "global" },
+          ]}
+        />
+        <p className="pane-hint">{global ? labels.globalDescription : labels.description}</p>
+      </div>
       {saved.legacyChanged && <p className="pane-intro" role="alert">{labels.legacyChanged}</p>}
 
       {!entries.length ? (
@@ -217,13 +237,16 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
               <h4>{title} <span className="muted">· {items.length}</span></h4>
               <ul className="setting-list">
                 {items.map((entry) => {
-                  const isDisabled = disabled.has(entry.name);
+                  const locked = inherited.has(entry.name);
+                  const isDisabled = locked || disabled.has(entry.name);
                   return (
                     <li key={entry.name} className="setting-list-row">
                       <span className="mono extensions-tool-name">{entry.name}</span>
                       <span className="extensions-tool-desc">{entry.description}</span>
                       <span className="toolbar-spacer" />
+                      {locked && <span className="muted" title={labels.globalDescription}>{labels.global}</span>}
                       <button
+                        disabled={!ready || busy || locked}
                         type="button"
                         className="switch"
                         role="switch"
@@ -242,16 +265,15 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onError }: P
           );
         })
       )}
-      {workspace && (
-        <DraftBar
-          labels={labels.draftBar}
-          dirty={draft.dirty}
-          saving={busy}
-          effect={labels.effect}
-          onSave={save}
-          onDiscard={draft.discard}
-        />
-      )}
+      <DraftBar
+        labels={labels.draftBar}
+        dirty={draft.dirty}
+        saving={busy}
+        effect={labels.effect}
+        onSave={save}
+        onDiscard={draft.discard}
+        pending={guard.pending}
+      />
     </>
   );
 }

@@ -88,6 +88,7 @@ export function WorkspaceView(props: Props) {
       workspace={workspace}
       workspaceGeneration={props.workspaceGeneration}
       config={props.config}
+      configError={props.configError}
       trusting={props.trusting}
       health={props.health}
       plugins={plugins}
@@ -104,6 +105,7 @@ export function WorkspaceView(props: Props) {
       onThemePreferenceChange={props.onThemePreferenceChange}
       onTrust={props.onTrustWorkspace}
       onConfigChanged={props.onConfigChanged}
+      onDaemonRestarted={props.onDaemonRestarted}
       onError={props.onError}
       onPaletteOpenChange={props.onPaletteOpenChange}
       onSetRoute={props.onSetRoute}

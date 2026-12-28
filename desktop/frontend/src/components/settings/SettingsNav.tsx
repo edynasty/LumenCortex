@@ -61,7 +61,6 @@ export function SettingsNav({ pane, labels, workspace, onPaneChange }: {
   const unsaved = useUnsavedPanes(workspace);
   return (
     <nav className="settings-nav" aria-label={labels.settings}>
-      <h2>{labels.settings}</h2>
       {NAV.map((group, index) => (
         <div key={index} className="settings-nav-group" {...(group.label ? { role: "group", "aria-label": labels[group.label] } : {})}>
           {group.label && <span className="settings-nav-label" aria-hidden>{labels[group.label]}</span>}
@@ -74,6 +73,7 @@ export function SettingsNav({ pane, labels, workspace, onPaneChange }: {
                 type="button"
                 className={`settings-nav-item ${pane === item.pane ? "is-selected" : ""}`}
                 aria-current={pane === item.pane ? "page" : undefined}
+                aria-label={dirty ? `${label} · ${labels.draftUnsaved}` : label}
                 title={dirty ? `${label} · ${labels.draftUnsaved}` : label}
                 onClick={() => onPaneChange(item.pane)}
               >

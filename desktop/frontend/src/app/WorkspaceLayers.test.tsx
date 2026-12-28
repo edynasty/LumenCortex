@@ -10,10 +10,10 @@ import { setIdeSettingsSlot } from "./settings-host";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import type { WorkspaceRoute } from "./workspace-route";
 
-const mocks = vi.hoisted(() => ({ saveConcurrency: vi.fn() }));
+const mocks = vi.hoisted(() => ({ saveConcurrency: vi.fn(), mcpConfigScopeView: vi.fn() }));
 // The provider and general panes read more of the bridge than this test uses; they resolve to nothing here.
 vi.mock("../lib/bridge", () => ({
-  bridge: new Proxy({ saveConcurrency: mocks.saveConcurrency }, {
+  bridge: new Proxy(mocks, {
     get: (target, name) => (name in target ? target[name as keyof typeof target] : () => Promise.resolve(null)),
   }),
   onMenuCommand: () => () => undefined,
@@ -92,6 +92,15 @@ describe("the settings tab keeps unsaved edits while the project is open", () =>
     mocks.saveConcurrency.mockReset();
     document.querySelectorAll("#workbench-settings-host").forEach((el) => el.remove());
     host = shellHost();
+  });
+
+  it("uses global MCP after the attachment closes even if there is no global model document", async () => {
+    mocks.mcpConfigScopeView.mockResolvedValue({ scopeKind: "global", records: [], attachmentId: "" });
+    render(<WorkspaceLayers {...layers({ route: { kind: "settings", pane: "mcp" },
+      config: { ...config, workspace: "", globalDigest: "", trusted: false } })} />);
+    expect(await within(host).findByRole("radio", { name: labels.mcpGlobalScope })).toBeChecked();
+    expect(within(host).getByRole("radio", { name: labels.mcpProjectScope })).toBeDisabled();
+    expect(mocks.mcpConfigScopeView.mock.calls).toEqual([["global"]]);
   });
 
   it("keeps a typed draft across tab switches and a close, and drops it when the project changes", async () => {

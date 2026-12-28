@@ -11,6 +11,9 @@ import { activeResources, type DaemonDrainAction, type DaemonDrainOutcome, type 
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { Button } from "../primitives/Button";
+import { Icon } from "../primitives/Icon";
+import { presentError } from "../../lib/error-presentation";
+import type { ConfigState } from "../../types";
 
 const KNOWN_STATES: Record<string, true> = { ready: true, degraded: true, quiescing: true, stopping: true };
 
@@ -26,6 +29,86 @@ export function daemonStateLabel(labels: AppCopy, state: string): string {
 
 function newCommandId(action: DaemonDrainAction): string {
   return `desk-drain-${action}-${crypto.randomUUID()}`;
+}
+
+// A single owner for the window banner and its in-settings presentation. A
+// restart request is never retried automatically, including an uncertain stop.
+export function useSettingsNotice({ labels, config, configError, error, workspace, settingsVisible, onConfigChanged, onDaemonRestarted, onClearError }: {
+  labels: AppCopy;
+  config: ConfigState;
+  configError?: string;
+  error: string;
+  workspace: string;
+  settingsVisible: boolean;
+  onConfigChanged: () => void;
+  onDaemonRestarted?: () => Promise<void>;
+  onClearError: () => void;
+}) {
+  const [upgrade, setUpgrade] = useState<DaemonStatus>();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const schemaError = /SCHEMA_TOO_NEW|database schema is newer/.test(error);
+  const sequence = useRef(0);
+  const project = useRef(workspace);
+  project.current = workspace;
+  useEffect(() => {
+    // ConfigGet drives initial connection. Status alone must never start a daemon.
+    if (!config.globalPath && !configError && !schemaError && !settingsVisible) return;
+    const n = ++sequence.current;
+    void (async () => {
+      try {
+        const status = await bridge.daemonStatus();
+        if (sequence.current === n) setUpgrade(status.restartRequired ? status : undefined);
+      } catch {
+        // The config read remains authoritative when status is unavailable.
+      }
+    })();
+    return () => { sequence.current++; };
+  }, [config, configError, schemaError, workspace, settingsVisible]);
+
+  const restart = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      const outcome = await bridge.drainDaemon("restart", false, newCommandId("restart")).catch(async (error) => {
+        // The old daemon may already have retired before a replacement failed to attach.
+        if (workspace === project.current && workspace) await onDaemonRestarted?.().catch(() => undefined);
+        throw error;
+      });
+      if (outcome.unconfirmed || !["ready", "degraded"].includes(outcome.state)) {
+        setFailure(outcome.state === "stopping" ? labels.daemonStopUnconfirmed : labels.daemonStillBusy);
+        return;
+      }
+      sequence.current++;
+      if (workspace === project.current && workspace) await onDaemonRestarted?.();
+      setUpgrade(undefined);
+      if (workspace !== project.current) return;
+      if (schemaError) onClearError();
+      onConfigChanged();
+    } catch (cause) {
+      setFailure(presentError(labels, String(cause)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!configError && !upgrade) return null;
+  const canRestart = upgrade?.restartBlocked === "busy";
+  const explanation = canRestart ? labels.daemonRestartBusy
+    : upgrade?.restartBlocked === "newer" ? labels.daemonRestartNewer : labels.daemonRestartUnknown;
+  const detail = configError && presentError(labels, configError);
+  return (
+    <div className="config-notice" role="alert">
+      <Icon name="stale" size={16} />
+      <div>
+        {upgrade && <p>{failure || explanation}</p>}
+        {detail && <p>{detail === configError ? `${labels.errConfigRead} ${detail.replace(/^Error:\s*/, "")}` : detail}</p>}
+      </div>
+      {canRestart
+        ? <Button size="sm" disabled={busy} onClick={() => void restart()}>{labels.daemonRestart}</Button>
+        : <Button size="sm" onClick={onConfigChanged}>{labels.retry}</Button>}
+    </div>
+  );
 }
 
 export function DaemonSection({ labels }: { labels: AppCopy }) {
@@ -83,7 +166,7 @@ export function DaemonSection({ labels }: { labels: AppCopy }) {
       <h4>{labels.daemonTitle}</h4>
       <p className="pane-intro">{labels.daemonDetachNote}</p>
       {!status.connected && !status.error && <p className="pane-intro" role="status" data-testid="daemon-disconnected">{labels.daemonNotConnected}</p>}
-      {status.error && <p className="pane-intro" role="alert">{fill(labels.daemonReadFailed, { error: status.error })}</p>}
+      {status.error && <p className="pane-intro" role="alert">{fill(labels.daemonReadFailed, { error: presentError(labels, status.error) })}</p>}
       {status.lastReleaseError && <p className="pane-intro" role="alert" data-testid="daemon-release-failed">{fill(labels.daemonReleaseFailed, { error: status.lastReleaseError })}</p>}
       {health && (
         <>
@@ -99,7 +182,7 @@ export function DaemonSection({ labels }: { labels: AppCopy }) {
           {outcome.state === "stopping" ? labels.daemonStopUnconfirmed : fill(labels.daemonActiveInventory, { count: String(active.length) })}
         </p>
       )}
-      {error && <p className="pane-intro" role="alert">{error}</p>}
+      {error && <p className="pane-intro" role="alert">{presentError(labels, error)}</p>}
       <div className="editor-actions">
         {state === "quiescing"
           ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void drain("cancel_quiesce", false)}>{labels.daemonResume}</Button>

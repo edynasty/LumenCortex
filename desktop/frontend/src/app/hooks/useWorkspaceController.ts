@@ -170,6 +170,16 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
   ownerGenerations.set(setState, () => current.current.workspaceGeneration);
   const [recentProjects, setRecentProjects] = useState<string[]>(initialRecentProjects);
   const [config, setConfig] = useState<ConfigState>(emptyConfig);
+  const [configError, setConfigError] = useState("");
+  // A clean restart already reattached the project in Go. Adopt its new generation without
+  // issuing a second OpenWorkspace (ordinary reads deliberately reject a changed generation).
+  const refreshAfterRestart = useCallback(async () => {
+    const owner = current.current;
+    const seq = ++clock.current;
+    const next = await bridge.state();
+    if (sameOwner(owner, current.current) && (next.workspace === owner.workspace || !next.workspace) &&
+        (next.workspaceGeneration ?? 0) > (owner.workspaceGeneration ?? 0)) install(next, seq, true);
+  }, [install]);
   const [opening, setOpening] = useState(false);
   const [trusting, setTrusting] = useState(false);
 
@@ -188,8 +198,9 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
         const seq = ++clock.current;
         const opened = await bridge.openWorkspace(last);
         if (!cancelled) install(opened, seq, true);
-      } catch {
-        // Stay on the welcome screen.
+      } catch (cause) {
+        // A missing recent directory is routine. A refused database upgrade needs action.
+        if (!cancelled && /SCHEMA_TOO_NEW|database schema is newer/.test(String(cause))) setError(String(cause));
       } finally {
         if (!cancelled) setOpening(false);
       }
@@ -217,11 +228,16 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     const request = ++configRequest.current;
     try {
       const next = await bridge.configState();
-      if (request === configRequest.current) setConfig(next);
+      if (request !== configRequest.current) return;
+      setConfig(next);
+      setConfigError("");
     } catch (err) {
-      if (request === configRequest.current) setError(String(err));
+      if (request !== configRequest.current) return;
+      // Do not present a previous project's model or trust as the current configuration.
+      setConfig(emptyConfig);
+      setConfigError(String(err));
     }
-  }, [setError]);
+  }, []);
 
   useEffect(() => {
     void refreshConfig();
@@ -267,39 +283,29 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     });
   }, []);
 
-  // Both answer with the project open afterwards (Core's canonical path, "" when none), or null when the
-  // open failed and nothing was switched (HB-D10). A cancelled picker answers with the project still open.
-  const pickWorkspace = useCallback(async (): Promise<string | null> => {
+  // An open may fail after schema recovery has already reattached the original project.
+  // Refresh the generation, but report the refusal and never retry a workspace mutation.
+  const open = useCallback(async (request: () => Promise<WorkspaceState>): Promise<string | null> => {
     const seq = ++clock.current;
+    const owner = current.current;
     setError("");
     setOpening(true);
     try {
-      const opened = await bridge.pickWorkspace();
+      const opened = await request();
       return install(opened, seq, true) ? opened.workspace : null;
     } catch (err) {
+      if (owner.workspace && sameOwner(owner, current.current)) {
+        // If the read is unavailable, keep the original error and projection.
+        await refreshAfterRestart().catch(() => undefined);
+      }
       setError(String(err));
       return null;
     } finally {
       setOpening(false);
     }
-  }, [install, setError]);
-
-  // Opening a project can migrate its database and wait for another process to release it, so
-  // the UI shows it as busy until Core answers.
-  const openWorkspace = useCallback(async (path: string): Promise<string | null> => {
-    const seq = ++clock.current;
-    setError("");
-    setOpening(true);
-    try {
-      const opened = await bridge.openWorkspace(path);
-      return install(opened, seq, true) ? opened.workspace : null;
-    } catch (err) {
-      setError(String(err));
-      return null;
-    } finally {
-      setOpening(false);
-    }
-  }, [install, setError]);
+  }, [install, refreshAfterRestart, setError]);
+  const pickWorkspace = useCallback(() => open(() => bridge.pickWorkspace()), [open]);
+  const openWorkspace = useCallback((path: string) => open(() => bridge.openWorkspace(path)), [open]);
 
   // Answers "" once the project is trusted, else why it is not, for the caller to show. The usual refusal is a global file changed
   // since it was read, so a failure reads it again: the next try must carry the current digest.
@@ -328,7 +334,9 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     missingProjects,
     removeRecentProject,
     config,
+    configError,
     refreshConfig,
+    refreshAfterRestart,
     trustWorkspace,
     trusting,
     opening,

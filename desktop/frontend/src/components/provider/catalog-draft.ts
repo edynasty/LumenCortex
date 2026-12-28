@@ -7,8 +7,16 @@ export const roleName = new RegExp(schema.properties.roles.propertyNames.pattern
 const candidate = new RegExp(schema.$defs.candidate.pattern);
 const apiKeyReference = new RegExp(schema.$defs.provider.properties.settings.properties.apiKey.pattern);
 
+const anthropicTiers = schema.$defs.serviceTier.enum.filter((tier) => !tier || tier === "none" || tier === "priority");
+
 export function tierChoices(pkg?: ProviderPackage) {
-  return schema.$defs.serviceTier.enum.filter((tier) => pkg !== "anthropic-messages" || !tier || tier === "none" || tier === "priority");
+  if (pkg && !schema.$defs.provider.properties.package.enum.includes(pkg)) return [""];
+  return pkg === "anthropic-messages" ? anthropicTiers : schema.$defs.serviceTier.enum;
+}
+
+export function cacheChoices(pkg?: ProviderPackage) {
+  const unsupported = pkg === "anthropic-messages" ? "24h" : "1h";
+  return schema.$defs.promptCache.enum.filter((policy) => policy !== unsupported);
 }
 
 export function candidates(chain: RoleChain | undefined, catalog: ProviderCatalog): AgentModelItem[] {
@@ -51,19 +59,23 @@ function object(value: unknown, allowed?: string[]): value is RecordValue {
     (!allowed || Object.keys(value).every((key) => allowed.includes(key)));
 }
 function optionalString(value: unknown) { return value === undefined || typeof value === "string"; }
-function validProvider(provider: unknown) {
+function validProvider(provider: unknown, inherited?: ProviderPackage) {
   if (!object(provider, ["name", "package", "settings", "models"]) || !optionalString(provider.name) || !optionalString(provider.package)) return false;
   const settings = provider.settings;
-  const tiers = tierChoices(provider.package as ProviderPackage | undefined);
+  const pkg = (provider.package || inherited) as ProviderPackage | undefined;
+  const tiers = tierChoices(pkg);
+  const cache = cacheChoices(pkg);
   if (settings !== undefined) {
-    if (!object(settings, ["baseURL", "endpoint", "apiKey", "serviceTier"]) || !Object.values(settings).every(optionalString)) return false;
+    if (!object(settings, ["baseURL", "endpoint", "apiKey", "serviceTier", "promptCache"]) || !Object.values(settings).every(optionalString)) return false;
+    if (settings.promptCache !== undefined && !cache.includes(String(settings.promptCache))) return false;
     if (settings.apiKey !== undefined && !apiKeyReference.test(String(settings.apiKey))) return false;
     if (settings.serviceTier !== undefined && !tiers.includes(String(settings.serviceTier))) return false;
   }
   if (provider.models === undefined) return true;
   if (!object(provider.models)) return false;
   return Object.values(provider.models).every((model) => {
-    if (!object(model, ["name", "modelID", "serviceTier", "limit", "reasoning"]) || !optionalString(model.name) || !optionalString(model.modelID)) return false;
+    if (!object(model, ["name", "modelID", "serviceTier", "promptCache", "limit", "reasoning"]) || !optionalString(model.name) || !optionalString(model.modelID)) return false;
+    if (model.promptCache !== undefined && (typeof model.promptCache !== "string" || !cache.includes(model.promptCache))) return false;
     if (model.serviceTier !== undefined && (typeof model.serviceTier !== "string" || !tiers.includes(model.serviceTier))) return false;
     if (model.limit !== undefined && (!object(model.limit, ["context", "output"]) || !Object.values(model.limit).every((n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))) return false;
     if (model.reasoning === undefined) return true;
@@ -73,7 +85,7 @@ function validProvider(provider: unknown) {
   });
 }
 
-export function parseCatalog(text: string, yaml: boolean): ProviderCatalog | undefined {
+export function parseCatalog(text: string, yaml: boolean, packages?: ReadonlyMap<string, ProviderPackage> | null): ProviderCatalog | undefined {
   try {
     if (text.length > 1024 * 1024) return;
     // JSON.parse enforces JSON syntax for legacy files. The syntax tree also catches duplicate
@@ -92,7 +104,7 @@ export function parseCatalog(text: string, yaml: boolean): ProviderCatalog | und
     });
     const raw: unknown = doc.toJS({ maxAliasCount: 0 });
     if (!object(raw, yaml ? ["$schema", "roles", "providers"] : ["$schema", "model", "roles", "providers"]) || !optionalString(raw.$schema) || !optionalString(raw.model)) return;
-    if (!object(raw.providers) || !Object.values(raw.providers).every(validProvider)) return;
+    if (!object(raw.providers) || !Object.entries(raw.providers).every(([id, entry]) => validProvider(entry, packages?.get(id)))) return;
     if (raw.roles !== undefined) {
       if (!object(raw.roles)) return;
       for (const [name, value] of Object.entries(raw.roles)) {

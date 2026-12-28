@@ -11,12 +11,15 @@ import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { DefaultModelFast } from "../provider/ModelFast";
+import { IconButton } from "../primitives/IconButton";
 import { DaemonSection } from "./DaemonSection";
 import { DraftBar, draftBarLabels } from "./DraftBar";
 import { useDraft } from "./draft-store";
 import { ScopeTag } from "./ScopeTag";
 
-export function GeneralPane({ locale, labels, workspace, themePreference, config, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
+export function GeneralPane({ locale, labels, workspace, themePreference, config, configFailed, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
+  configFailed?: boolean;
   locale: Locale;
   labels: AppCopy;
   /** The project Settings belongs to: drafts are kept per project. */
@@ -36,9 +39,9 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
   });
   const where = { globalPath: config.globalPath, workspace };
   return (
-    <div className="pane">
+    <div className="pane general-pane">
       <section className="pane-section">
-        <h4>{labels.appearance}<ScopeTag scope="local" labels={labels} where={where} /></h4>
+        <h4><Icon name="system" size={16} />{labels.appearance}<ScopeTag scope="local" labels={labels} where={where} /></h4>
         <div className="setting-row" data-setting="general.theme">
           <span>{labels.theme}</span>
           <SegmentedControl
@@ -62,17 +65,18 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
           />
         </div>
       </section>
-      <section className="pane-section">
-        <h4>{labels.settingsDefaults}</h4>
+      {!configFailed && <section className="pane-section">
+        <h4><Icon name="model" size={16} />{labels.settingsDefaults}</h4>
         {/* Set where the model is configured (Models & providers), globally or for the project. */}
         <div className="setting-row" data-setting="general.defaultModel">
           <span>{labels.settingsDefaultModel}</span>
           <span className="setting-value">
-            <span className="mono">{config.model || labels.settingsNoDefaultModel}</span>
-            <Button size="sm" variant="ghost" onClick={onOpenModels}>{labels.settingsModels}</Button>
+            <span className="mono" title={config.model}>{config.model || labels.settingsNoDefaultModel}</span>
+            <IconButton icon={<Icon name="expand" size={15} />} label={labels.settingsModels} onClick={onOpenModels} />
           </span>
         </div>
-      </section>
+        <DefaultModelFast locale={locale} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
+      </section>}
       <ConcurrencySection labels={labels} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
     </div>
   );
@@ -85,7 +89,7 @@ const sameTexts = (a: ConcurrencyTexts, b: ConcurrencyTexts) =>
 const textsOf = (value: AgentConcurrency): ConcurrencyTexts =>
   ({ maxAgents: String(value.maxAgents), maxChildrenPerParent: String(value.maxChildrenPerParent) });
 
-// Agent concurrency lives in the global lumencortex.json (ADR-0008). Core reads it at every run
+// Agent concurrency lives in the global configuration (ADR-0008). Core reads it at every run
 // start, so a saved change applies to the next agent without reopening the project.
 export function ConcurrencySection({ labels, workspace, config, onConfigChanged, onError }: {
   labels: AppCopy;
@@ -142,31 +146,42 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
       setSaving(false);
     }
   };
+  const step = (key: keyof AgentConcurrency, delta: number) => draft.set((current) => {
+    const n = Math.round(Number(current[key] || state.current[key]));
+    return { ...current, [key]: String(Math.min(state.max[key], Math.max(1, n + delta))) };
+  });
   const row = (key: keyof AgentConcurrency, hint: string) => (
-    <label className="setting-row">
+    <div className="setting-row">
       <span className="setting-list-main">
         <span>{label(key)}</span>
         <span className="pane-hint">{fill(hint, { value: state.default[key] })}</span>
       </span>
-      <input
-        className="input concurrency-input"
-        type="number"
-        min={1}
-        max={state.max[key]}
-        step={1}
-        aria-label={label(key)}
-        aria-invalid={!valid(key)}
-        value={texts[key]}
-        onChange={change(key)}
-        onBlur={clamp(key)}
-      />
-    </label>
+      <div className="number-stepper">
+        <IconButton icon={<Icon name="minus" size={14} />} label={fill(labels.stepDown, { field: label(key) })}
+          disabled={saving || Number(texts[key]) <= 1} onClick={() => step(key, -1)} />
+        <input
+          className="concurrency-input"
+          type="number"
+          min={1}
+          max={state.max[key]}
+          step={1}
+          disabled={saving}
+          aria-label={label(key)}
+          aria-invalid={!valid(key)}
+          value={texts[key]}
+          onChange={change(key)}
+          onBlur={clamp(key)}
+        />
+        <IconButton icon={<Icon name="plus" size={14} />} label={fill(labels.stepUp, { field: label(key) })}
+          disabled={saving || Number(texts[key]) >= state.max[key]} onClick={() => step(key, 1)} />
+      </div>
+    </div>
   );
 
   return (
     <section className="pane-section" aria-labelledby="settings-concurrency" data-setting="general.concurrency">
       <h4 id="settings-concurrency">
-        {labels.settingsConcurrency}
+        <Icon name="agents" size={16} />{labels.settingsConcurrency}
         <ScopeTag scope="global" labels={labels} where={{ globalPath: config.globalPath, workspace }} />
       </h4>
       {row("maxAgents", labels.settingsMaxAgentsHint)}
