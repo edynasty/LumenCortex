@@ -13,6 +13,8 @@ import (
 // attempt already has the next eligible projection (shake or trim) in its place.
 type maintenance struct {
 	shakeBefore int64
+	localShake  int64 // exclusive, never copied into Task State
+	overflow    *overflowProjection
 	source      []window.Entry
 	dropGroups  int
 	maxAfter    int // inclusive final cost, including any handoff and optional view
@@ -44,7 +46,7 @@ func minCutSavings(usable, fixed int) int {
 // A new start goes through Hold so window.dropped can replay the decision.
 func (r *run) maintainWindow(in window.Input, budget window.Budget, built window.Result, groups [][]window.Entry, repair repairContext, ref config.ModelRef, opts Options) (window.Result, maintenance, error) {
 	policy := opts.Compaction
-	if in.Hold == nil || len(groups) < 2 || policy.Enabled != nil && !*policy.Enabled {
+	if in.Hold == nil || len(groups) < 2 || policy.Enabled != nil && !*policy.Enabled || r != nil && r.maxPhysical > budget.Context {
 		return built, maintenance{}, nil
 	}
 	threshold := policy.Threshold(ref)
@@ -160,6 +162,7 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 	preview.ts.Handoff, preview.ts.WindowStartSeq = h, r.transcript[cut].Seq
 	preview.transcript, preview.trimmed = r.transcript[cut:], 0
 	preview.windowStarts = nil
+	preview.prior = answeredHistory{}
 	preview.view.changed = true
 	opts.Compaction = config.Compaction{}
 	fresh, dec, err := projectCandidateForSend(&preview, cand, m, opts, canonical, preview.transcript, repair, required, progress, false)
@@ -174,6 +177,7 @@ func (l *Loop) commitHandoff(ctx context.Context, id string, r *run, cand Candid
 	r.ts.Handoff, r.ts.WindowStartSeq = h, preview.ts.WindowStartSeq
 	r.discardRows(cut)
 	r.trimmed, r.windowStarts, r.view.changed = 0, nil, true
+	r.prior, r.locators = answeredHistory{}, historyLocators{}
 	fresh.maintenance.maxAfter = action.maxAfter
 	*proj, *prefix = fresh, dec
 	return nil

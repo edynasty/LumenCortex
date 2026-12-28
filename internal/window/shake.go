@@ -9,11 +9,20 @@ import (
 // Shake returns a projection of older tool receipts, never editing the source
 // rows, their call arguments or attachments. before is an atomic group start.
 func Shake(rows []Entry, before int64) ([]Entry, bool) {
+	return ShakeRange(rows, 0, before)
+}
+
+// ShakeRange limits reversible projections to receipts actually seen in an
+// answered window. Both ends are complete-group boundaries, or outside rows.
+func ShakeRange(rows []Entry, from, before int64) ([]Entry, bool) {
 	out := rows
 	changed := false
 	for i, row := range rows {
 		if row.Seq >= before {
 			break
+		}
+		if row.Seq < from {
+			continue
 		}
 		m := row.Msg
 		if row.shaken || m.Role != "tool" || m.Origin != "" || len(m.Images) != 0 || len(m.Content) < 128 || m.Content == WithheldContent {

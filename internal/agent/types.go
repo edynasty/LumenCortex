@@ -435,12 +435,13 @@ type ContextBudget struct {
 // sent, not a preview of the next request. PrefixDigests are the SHA-256 digests of the content of
 // each system message in order, then of the visible Task State message; no prompt text is stored.
 type PromptProjection struct {
-	RequestID     string         `json:"requestId"`
-	Mode          ProjectionMode `json:"mode"`
-	ReceiptNotes  bool           `json:"receiptNotes"`
-	FloorRelaxed  bool           `json:"floorRelaxed"`
-	PrefixDigests []string       `json:"prefixDigests"`
-	ToolsDigest   string         `json:"toolsDigest"`
+	RequestID     string              `json:"requestId"`
+	Mode          ProjectionMode      `json:"mode"`
+	ReceiptNotes  bool                `json:"receiptNotes"`
+	FloorRelaxed  bool                `json:"floorRelaxed"`
+	PrefixDigests []string            `json:"prefixDigests"`
+	ToolsDigest   string              `json:"toolsDigest"`
+	Overflow      *overflowProjection `json:"overflow,omitempty"`
 }
 
 // windowSummary is the request window of one step: the oldest transcript row it held (-1 for none),

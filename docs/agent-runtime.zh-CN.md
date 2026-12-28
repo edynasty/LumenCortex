@@ -150,6 +150,10 @@ $$
 
 离线回归覆盖：`TestWorkingTokensProjection`（两种投影的预算）、`TestWorkingTokensAdaptiveRetention`、`TestEstimateContextWindowSampleGuards`、`TestVoluntaryCutPricesFinalObservation`、`TestWorkingTokensReversible`（1M → 272K → 640K → auto）、`TestWorkingTokensRepairRoom`、`TestWorkingTokensEarlyNote`；[自愿、强制与显式维护](../internal/agent/maintenance_test.go)（`TestVoluntaryCutNeedsNetHeadroom`、`TestManualMaintenanceSummaryAndFallbacks`）、[8K 投影](../internal/agent/context_space_stage3_test.go)（`TestProjectCandidate8KModelClampsCompactSlackWithoutFalseOverflow`）和[已观测窗口](../runtime/context_graph_test.go)（`TestContextWindowProjectionLatestAnsweredAndReset`）。
 
+**物理溢出，不是 `/space` 缩窗。** `run.projectMaintenance` 先按原子组计算普通后缀。开启维护且 $W=0$ 或 $W\ge C$（工作窗口和物理容量，单位均为上游 Token）时，若物理容量迫使起点越过上次应答起点，可在被排除的前缀中缩短同一候选已观察过的工具回执。不得越过未读结果、待处理图片、状态增量和活动修复底线。`window.ShakeRange` 只改候选副本。设 $A$ 为可用历史容量，$U$ 为可用输入，$T$ 为重新估价的输入，均为校准后的本地估算单位。仅当保留的完整组严格增多且 $T\le U-\lceil A/4\rceil$ 时采用，首次采用时可选视图也须满足该上限。有 Token 或费用硬限时不增加输入。沿用同一起点时复用投影，不重复扣留余量。较小候选不能推进持久维护边界。
+
+`candidateProjection.observeHistory` 在有效性和 Light 之后，可从 `[WindowStartSeq, firstSeq)` 提取有类型的定位信息。已有视图成本为 $V$ 时，含外壳的上限为 $\min(512,\operatorname{ViewCap}(U)-V,U-T-V)$ 本地单位；不足 48、`fitsView` 或来源检查失败时舍弃提示，绝不挤掉历史组。不携带隐藏推理、命令参数、输出正文或可回放摘要。只有接纳回答才能沿用该拼接。两种操作都不改变原始行、`WindowStartSeq`、`ShakeBeforeSeq`、检查/工作流证据或修复账本。`projection.overflow` 区分新切窗与维持起点，并记录可否缩短、实际采用、额外保留组数、未交接原因和实际发出的提示。
+
 ### 探针与冻结尾部折叠（Tail Fold）
 
 `probe` 标记探索，不是任务或验证结论。仅当所有工具路由的物理容量已知且不少于 32,000 Token，并且策略允许时才提供。`/space` 不改变工具目录。示例：先 `{"action":"open","goal":"检查解析器"}`，随后 `{"action":"close","outcome":"refuted","finding":"输入已成功解析"}`。打开必填 `goal`，关闭可填 `finding`；均为脱敏单行，各不超过 256 个 UTF-8 字节。按后进先出最多四层。同一助手步骤第二次调用返回工具错误。成功完成时将未关闭的探针记为放弃，不产生工作义务。

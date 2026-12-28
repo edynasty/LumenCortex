@@ -114,6 +114,7 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 			}
 		}
 		r.transcript, r.trimmed, r.mutations = cold.transcript, cold.trimmed, cold.mutations
+		r.locators = cold.locators
 	} else {
 		rows, err := window.ApplyFolds(r.transcript, added)
 		if err != nil {
@@ -133,6 +134,8 @@ func (l *Loop) refreshMarks(ctx context.Context, id string, opts Options, r *run
 	// The old hold may start inside the reclaimed interval. A fresh solve
 	// can include A again, but cannot cross a durable compaction boundary.
 	r.windowStarts = nil
+	r.prior = answeredHistory{}
+	r.view = r.view.withoutHistory()
 	r.view.changed = true
 	r.view.frontier = [32]byte{} // also re-arm a newly certified interval behind FirstSeq
 	return nil

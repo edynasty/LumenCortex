@@ -107,6 +107,9 @@ type runTranscript struct {
 	transcriptCap     map[config.ModelRef]int
 	calibration       map[config.ModelRef]window.Calibration
 	windowStarts      map[windowBase]int64
+	maxPhysical       int
+	prior             answeredHistory
+	locators          historyLocators // bounded metadata from bodies already released by groups
 	turn              map[int64]turnEntry
 	mutations         map[int64]MutationEvidence
 	historyGroups     []HistoryGroupMeta
@@ -218,6 +221,7 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 }
 
 func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, withheld []int64, maxContext, batch int) error {
+	r.maxPhysical = maxContext
 	if reader, ok := store.(contextMarkStore); ok {
 		state, err := reader.ContextMarks(ctx, sessionID)
 		if err != nil {
@@ -1022,6 +1026,7 @@ func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 	}
 	rows := 0
 	for _, g := range groups[:keep] {
+		r.locators.collect(g)
 		rows += len(g)
 	}
 	r.discardRows(rows)

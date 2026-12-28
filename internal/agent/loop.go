@@ -556,6 +556,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)
 		r.holdWindow(answered.Base, answered.Window)
+		r.prior = answeredHistory{model: answered.Model.Ref, first: answered.Window.FirstSeq, last: answered.Window.LastSeq, before: answered.localShake}
 		r.view = answered.view
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
 			return l.exit(ctx, state, usage, debugFailureExit(err))
@@ -1274,6 +1275,7 @@ func (l *Loop) applyInbox(ctx context.Context, sessionID string, r *run) (bool, 
 		// Every route's old hold was selected under the prior working limit.
 		// Keep the physical transcript, retry ceilings and durable floor.
 		r.windowStarts = nil
+		r.prior = answeredHistory{}
 	}
 	if r.view.validityTokens() != 0 {
 		r.view.changed = true // an inbox edit can retire a previously cited entry

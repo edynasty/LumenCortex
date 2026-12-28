@@ -484,12 +484,14 @@ func (l *Loop) admit(
 		version = validityProjectionVersion
 		// The oldest read constrains the whole request. Insertion order is
 		// not a clock (a carried cue can precede a freshly read correction).
-		cursor := proj.view.items[0].fence
-		fence = &cursor
+		var cursor int64
 		children := 0
 		shape.View = make([]byte, 0, len(proj.view.items)*session.PrefixViewDigestBytes)
 		for _, item := range proj.view.items {
-			cursor = min(cursor, item.fence)
+			// Historical locators are fenced by their own source interval.
+			if item.kind != viewKindHistory && (fence == nil || item.fence < cursor) {
+				cursor, fence = item.fence, &cursor
+			}
 			if len(refs)+len(item.refs)+1 > session.MaxEnvelopeRefs {
 				return nil, false, storeExit(session.ErrValidityChanged)
 			}

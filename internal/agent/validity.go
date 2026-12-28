@@ -18,6 +18,7 @@ type viewKind uint8
 const (
 	viewKindValidity viewKind = iota
 	viewKindLight
+	viewKindHistory
 	viewKinds
 )
 
@@ -30,18 +31,19 @@ func LightCap(usable int) int { return min(2048, usable/100) }
 // last complete group of an answered request. Keep its position while the window holds, so even a
 // change of evidence can be expressed without rewriting the prefix a provider signed.
 type runView struct {
-	answered    bool
-	first       int64
-	tip         string
-	watch       bool
-	changed     bool // a new run of an existing thread, or a new decision
-	moved       bool // first possible change since evidence was observed
-	items       []viewItem
-	tokens      int // shared, including retirement messages
-	lightTokens int
-	sealed      [viewKinds]bool // wait for a natural cut, independently per owner
-	frontier    [sha256.Size]byte
-	shaken      []int64 // immutable window receipt IDs when Light was last projected
+	answered      bool
+	first         int64
+	tip           string
+	watch         bool
+	changed       bool // a new run of an existing thread, or a new decision
+	moved         bool // first possible change since evidence was observed
+	items         []viewItem
+	tokens        int // shared, including retirement messages
+	lightTokens   int
+	historyTokens int
+	sealed        [viewKinds]bool // wait for a natural cut, independently per owner
+	frontier      [sha256.Size]byte
+	shaken        []int64 // immutable window receipt IDs when Light was last projected
 }
 
 type viewItem struct {
@@ -75,7 +77,7 @@ func (v *runView) mutation() {
 	}
 }
 
-func (v runView) validityTokens() int { return v.tokens - v.lightTokens }
+func (v runView) validityTokens() int { return v.tokens - v.lightTokens - v.historyTokens }
 
 func (v runView) latest(kind viewKind) int {
 	for i := len(v.items) - 1; i >= 0; i-- {
@@ -91,6 +93,8 @@ func (v *runView) append(kind viewKind, after int64, msg protocol.Message, cost 
 	if kind == viewKindLight {
 		prefix = "v:light:"
 		v.lightTokens += cost
+	} else if kind == viewKindHistory {
+		v.historyTokens += cost
 	}
 	v.tokens += cost
 	digest := sha256.Sum256([]byte(msg.Content))
@@ -104,7 +108,7 @@ func (v *runView) append(kind viewKind, after int64, msg protocol.Message, cost 
 }
 
 func (v runView) withoutLight() runView {
-	if v.lightTokens == 0 {
+	if v.lightTokens+v.historyTokens == 0 {
 		return v
 	}
 	total := v.validityTokens()
@@ -117,7 +121,7 @@ func (v runView) withoutLight() runView {
 			}
 		}
 	}
-	v.items, v.tokens, v.lightTokens = kept, total, 0
+	v.items, v.tokens, v.lightTokens, v.historyTokens = kept, total, 0, 0
 	v.shaken = nil
 	v.sealed[viewKindLight] = false
 	return v
@@ -134,7 +138,7 @@ func (v *runView) revisedNote(id string) {
 // A candidate must not edit the answered view in place.
 func (v runView) forWindow(w window.Result) runView {
 	if v.first != w.FirstSeq {
-		v.first, v.items, v.tokens, v.lightTokens = w.FirstSeq, nil, 0, 0
+		v.first, v.items, v.tokens, v.lightTokens, v.historyTokens = w.FirstSeq, nil, 0, 0, 0
 		v.sealed, v.frontier, v.shaken = [viewKinds]bool{}, [sha256.Size]byte{}, nil
 		return v
 	}
@@ -145,10 +149,7 @@ func (v runView) forWindow(w window.Result) runView {
 		v.frontier = [sha256.Size]byte{}
 	}
 	items := v.items
-	latest := [viewKinds]int{len(items) - 1, -1}
-	if v.lightTokens > 0 {
-		latest = [viewKinds]int{v.latest(viewKindValidity), v.latest(viewKindLight)}
-	}
+	latest := [viewKinds]int{v.latest(viewKindValidity), v.latest(viewKindLight), v.latest(viewKindHistory)}
 	kept := 0
 	for i, item := range items {
 		from, through := w.PhysicalRange(w.IndexAfter(item.after) - 1)
@@ -161,6 +162,9 @@ func (v runView) forWindow(w window.Result) runView {
 			v.tokens -= cost
 			if item.kind == viewKindLight {
 				v.lightTokens -= cost
+			} else if item.kind == viewKindHistory {
+				v.historyTokens -= cost
+				continue
 			}
 			if i == latest[item.kind] {
 				// Do not silently promote an older snapshot to current evidence.
@@ -291,7 +295,7 @@ func (p *candidateProjection) tryLatest(previous runView, r *run, opts Options, 
 	// An earlier signed prefix was cleared. Only a correction at the
 	// physical tail can be reattached; never prefer Light over validity.
 	after := viewAnchor(p.Window)
-	for kind := viewKindValidity; kind < viewKinds; kind++ {
+	for kind := viewKindValidity; kind <= viewKindLight; kind++ {
 		i := previous.latest(kind)
 		if i < 0 {
 			continue
@@ -326,7 +330,7 @@ func (p candidateProjection) fitsView(r *run, opts Options, m Model) bool {
 	}
 	// Before MoveLight the validity quota governed appends only. When off,
 	// a smaller U must not by itself invalidate an already signed prefix.
-	if (r.lightEnabled || p.view.lightTokens != 0) && (p.view.tokens > ViewCap(p.UsableInput) || p.view.lightTokens > LightCap(p.UsableInput)) {
+	if (r.lightEnabled || p.view.lightTokens+p.view.historyTokens != 0) && (p.view.tokens > ViewCap(p.UsableInput) || p.view.lightTokens > LightCap(p.UsableInput)) {
 		return false
 	}
 	input := p.Window.Tokens + p.view.tokens

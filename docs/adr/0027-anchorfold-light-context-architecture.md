@@ -178,6 +178,10 @@ These shared admission ceilings apply when opted in. With Light off, the validit
 
 Both owners use `OriginContextView` at `viewAnchor`, before trailing gate feedback, never the fixed State slot. Each deduplicates, seals and retires independently. `runView.forWindow` discards splices anchored inside folded groups and resets on a changed start. `Loop.admit` records each splice digest (`v:after:` or `v:light:`), its source refs including bridges, and the **minimum** observed fence cursor. `admitValidity` checks the cursor and rechecks Light dependencies in the envelope transaction. On capacity, ref/edge pressure or failed Light admission, `Loop.send` removes Light first, re-prices affected prefix-bound echoes and retries validity alone. `tryLatest` prefers a tail correction. No extra provider turn, change to physical coverage, migration or Host API change is required.
 
+### Source boundaries for overflow locators
+
+An overflow hint is not a Tail Fold, probe witness, or MoveLight verdict. It does not enable non-Git certification. `candidateProjection.observeHistory` uses only spare `ViewCap` after validity and Light: for calibrated local units $U$ usable input, $T$ physical input and $V$ prior view cost, room is $\min(512,\operatorname{ViewCap}(U)-V,U-T-V)$ including the wrapper. Omit below 48 or on admission, headroom or budget pressure. `v:history:S` conservatively exposes the whole hidden interval from durable start $S$ to the physical start (exclusive). Recheck sources under the admission lock; never exempt a withheld row. Include that interval in retrospective exposure and revocation. A fold change invalidates the splice; no fold prose or hidden receipt body is a locator.
+
 ## Alternatives and consequences
 
 - Lowering catalog capacity or advancing durable floors on shrink loses the ability to expand. Keeping a physical transcript bound costs memory even with a small aperture. Repair can exceed the preferred target.

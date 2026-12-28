@@ -172,6 +172,41 @@ func TestProjectionWithholdsAnUnansweredReadAndIsAcknowledged(t *testing.T) {
 	}
 }
 
+func TestHistoryViewExposesSourcesOutsidePhysicalWindow(t *testing.T) {
+	ctx := t.Context()
+	store := provStore(t)
+	for _, id := range []string{"source", "consumer"} {
+		gapSession(t, store, id, "idle", "")
+	}
+	sourceThread(t, store, "source")
+	userRow(t, store, "consumer", protocol.Message{Content: "find"})
+	row := readSource(t, store, "consumer", "read-source", "read", "source")
+	later := userRow(t, store, "consumer", protocol.Message{Content: "continue"})
+	a := mainAdmission("consumer", "continuity")
+	a.FirstSeq, a.LastSeq = &later, &later
+	a.Refs = append(a.Refs, "v:history:0")
+	a.Withheld = []int64{row}
+	if _, err := store.AdmitRequest(ctx, a); !errors.Is(err, ErrValidityChanged) {
+		t.Fatalf("withheld history admitted: %v", err)
+	}
+	a.Withheld = nil
+	if _, err := store.AdmitRequest(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendAnswered(ctx, "consumer", a.RequestID, protocol.Message{Role: "assistant", Content: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := store.RequestsExposing(ctx, "consumer", row, ""); err != nil || !reflect.DeepEqual(ids, []string{a.RequestID}) {
+		t.Fatalf("history exposure %v: %v", ids, err)
+	}
+	if _, err := store.RevokeSession(ctx, "source", "user_revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if p := projection(t, store, "consumer"); p.Isolated != IsolatedExposed {
+		t.Fatalf("revocation ignored cited history: %+v", p)
+	}
+}
+
 func TestRevocationAfterHandoffDoesNotRestoreSource(t *testing.T) {
 	ctx := t.Context()
 	store := provStore(t)

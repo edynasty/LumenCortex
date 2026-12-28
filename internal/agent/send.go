@@ -80,6 +80,7 @@ type attempt struct {
 	Projection    *PromptProjection
 	ContextBudget *ContextBudget
 	shakeBefore   int64 // proposed by the answered request; commit only after AppendAnswered
+	localShake    int64 // request-local, for holding the same prefix only
 	unscaledInput int
 	gateSlack     int
 	aperture      int // calibrated soft input ceiling before this answer
@@ -191,6 +192,7 @@ func (p candidateProjection) receipt(id string) *PromptProjection {
 		FloorRelaxed:  p.FloorRelaxed,
 		PrefixDigests: digests,
 		ToolsDigest:   toolSpecsDigest(p.Tools),
+		Overflow:      p.overflowReceipt(),
 	}
 }
 
@@ -793,7 +795,7 @@ func projectRows(
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
-	built, action, err := r.maintainWindow(candIn, candBudget, built, txGroups, repair, cand.Ref, opts)
+	built, action, err := r.projectMaintenance(candIn, candBudget, built, txGroups, repair, cand.Ref, opts, canonical.omitView)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
@@ -805,6 +807,9 @@ func projectRows(
 			view = runView{first: built.FirstSeq, answered: true, tip: r.notices.TerminalID}
 		} else {
 			view = r.view.forWindow(built)
+			if view.historyTokens != 0 && action.overflow == nil {
+				view = view.withoutHistory()
+			}
 			if canonical.omitLight {
 				view = view.withoutLight()
 			}
@@ -1405,7 +1410,7 @@ candidateLoop:
 		shedLight := func() *ExitCause {
 			kept := proj.view.withoutLight()
 			canonical.omitLight, observed = true, true
-			if r.view.lightTokens == 0 || r.view.first != proj.Window.FirstSeq {
+			if r.view.lightTokens+r.view.historyTokens == 0 || r.view.first != proj.Window.FirstSeq {
 				proj.view = kept
 				return nil
 			}
@@ -1434,7 +1439,7 @@ candidateLoop:
 				continue candidateLoop
 			}
 			dropped := built.Dropped + r.trimmed
-			if (dropped > 0 || proj.maintenance.shakeBefore > 0) && !compactHookFired {
+			if (dropped > 0 || proj.maintenance.shakeBefore > 0 || proj.maintenance.localShake > 0) && !compactHookFired {
 				// A requested handoff can have a shake (no cut) as its fallback.
 				// Report the proposed cut before the hook, the actual one afterwards.
 				proposed := dropped
@@ -1492,8 +1497,11 @@ candidateLoop:
 						fits = proj.fitsView(r, opts, m)
 					}
 				}
+				if fits && !canonical.omitLight {
+					proj.observeHistory(r, opts, m)
+				}
 				if !fits {
-					if viewErr == nil && proj.view.lightTokens != 0 {
+					if viewErr == nil && proj.view.lightTokens+proj.view.historyTokens != 0 {
 						if failure := shedLight(); failure != nil {
 							return attempt{}, failure
 						}
@@ -1584,7 +1592,7 @@ candidateLoop:
 				*decisions = (*decisions)[:decisionBase]
 				// Ref/edge pressure and a raced Light fence retry the exact
 				// validity-only admission before discarding those corrections.
-				if proj.view.lightTokens != 0 {
+				if proj.view.lightTokens+proj.view.historyTokens != 0 {
 					if failure := shedLight(); failure != nil {
 						return attempt{}, failure
 					}
@@ -1771,6 +1779,7 @@ candidateLoop:
 				sentTools:      proj.Tools,
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
 				shakeBefore:   proj.maintenance.shakeBefore,
+				localShake:    proj.maintenance.localShake,
 				aperture:      proj.aperture,
 				ContextBudget: proj.contextBudget(m.DefaultContext, r.ts.WindowStartSeq, max(r.ts.ShakeBeforeSeq, proj.maintenance.shakeBefore)), view: proj.view}, nil
 		}

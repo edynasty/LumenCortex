@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -295,6 +297,28 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			// physical rows on every admission, including retry and Resume.
 			if fenced, err = rawSourcesFenced(ctx, conn, a); err != nil {
 				return err
+			}
+		}
+		// A history splice can cite a hidden prefix, but never changes the
+		// physical suffix, the fold exemptions, or the repair interval. Check
+		// its sources under this same writer lock on every admission.
+		if !fenced && a.Purpose == PurposeMain {
+			for _, ref := range a.Refs {
+				raw, ok := strings.CutPrefix(ref, "v:history:")
+				if !ok {
+					continue
+				}
+				from, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || from < 0 || from >= *a.FirstSeq || len(a.Withheld) != 0 || len(a.Refs) > MaxEnvelopeRefs {
+					return ErrValidityChanged
+				}
+				through := *a.FirstSeq - 1
+				prefix := RequestAdmission{SessionID: a.SessionID, Purpose: PurposeMain, FirstSeq: &from, LastSeq: &through}
+				if blocked, err := rawSourcesFenced(ctx, conn, prefix); err != nil {
+					return err
+				} else if blocked {
+					return ErrValidityChanged
+				}
 			}
 		}
 		env.FenceEpoch = epoch
@@ -729,6 +753,12 @@ func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope,
 	return e, nil
 }
 
+// A continuity splice conservatively exposes [source start, first_seq) as
+// well as the physical suffix. Keep reporting and revocation identical.
+const coversSourceSQL = `last_seq >= ? AND (first_seq <= ? OR EXISTS (
+	SELECT 1 FROM json_each(request_envelopes.refs_json)
+	WHERE value GLOB 'v:history:*' AND CAST(substr(value,length('v:history:')+1) AS INTEGER) <= ?))`
+
 // RequestsExposing returns, in admission order, the ids of the session's requests that may have
 // carried the transcript row seq to a provider: a main request whose window covers it, an
 // auto_effort judge that saw it as context or as its stored input, or a judge whose pending input
@@ -745,11 +775,11 @@ func (s *Store) RequestsExposing(ctx context.Context, sessionID string, seq int6
 	// formatted wall times need not sort chronologically, and request IDs are opaque.
 	rows, err := s.db.QueryContext(ctx, `SELECT request_id FROM request_envelopes
 		WHERE session_id = ? AND state <> ?
-		  AND ((first_seq IS NOT NULL AND first_seq <= ? AND ? <= last_seq)
+		  AND ((`+coversSourceSQL+`)
 		    OR prev_user_seq = ? OR last_assistant_seq = ?
 		    OR (? <> '' AND pending_input_digest = ?))
 		ORDER BY rowid`,
-		sessionID, string(RequestFailed), seq, seq, seq, seq, contentDigest, contentDigest)
+		sessionID, string(RequestFailed), seq, seq, seq, seq, seq, contentDigest, contentDigest)
 	if err != nil {
 		return nil, err
 	}

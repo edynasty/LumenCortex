@@ -248,8 +248,8 @@ func withheldRows(ctx context.Context, tx *sql.Tx, sessionID string) (map[int64]
 		// A durable handoff may restate a read outside every later main
 		// request's suffix. Its own input interval is also an exposure.
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM request_envelopes
-			WHERE session_id = ? AND state = 'answered' AND purpose IN (?, ?) AND first_seq <= ? AND last_seq >= ? AND fence_epoch < ? LIMIT 1`,
-			sessionID, PurposeMain, PurposeCompaction, seq, seq, epoch).Scan(&one)
+			WHERE session_id = ? AND state = 'answered' AND purpose IN (?, ?) AND `+coversSourceSQL+` AND fence_epoch < ? LIMIT 1`,
+			sessionID, PurposeMain, PurposeCompaction, seq, seq, seq, epoch).Scan(&one)
 		switch {
 		case err == nil:
 			return nil, IsolatedExposed, nil
