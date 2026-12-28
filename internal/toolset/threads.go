@@ -75,11 +75,8 @@ func (s *Set) registerThreadTools(noRecall bool) {
 	}
 	s.add(protocol.ToolSpec{
 		Name: "read_thread",
-		Description: "Read one earlier thread or task of this workspace by id (from recall, a thread reference, or a task), " +
-			"or the current thread by its own id: its objective, status, resolution, notes (each with its applicability; " +
-			"stale when a file it cites has changed), open work units, tasks, children and final answer. " +
-			"With transcript=true it also returns one page of the thread's visible messages, newest first by page, " +
-			"never splitting a tool call from its results; pass the page's nextBefore as before to read further back.",
+		Description: "Read a workspace thread or task by id, including its status, goals, notes (check staleness), work and answer. " +
+			"transcript=true adds the newest visible page with intact tool exchanges; pass nextBefore as before for older pages.",
 		Permission: "read",
 		Parameters: obj(map[string]any{
 			"id":         map[string]any{"type": "string", "description": "the session id"},
