@@ -212,7 +212,7 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 						}
 					}
 					block := protocol.ProviderResponse{Message: protocol.Message{Content: part.Text}, Meta: &b.meta}
-					filter.settle(&block, "")
+					filter.settle(&block)
 					text.WriteString(block.Message.Content)
 				case "refusal":
 					return protocol.ProviderResponse{}, finishError("content_filter")

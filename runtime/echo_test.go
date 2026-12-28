@@ -6,12 +6,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -241,6 +244,117 @@ func TestEchoStaysInRunMemory(t *testing.T) {
 	path := engine.store.Path()
 	engine.Close()
 	assertNoSentinelAtRest(t, path)
+}
+
+// Exercise the real adapter and projection: the first tool call is in two
+// successive prefixes, then remains in public history after a new user turn.
+func TestDeepSeekTurnCache(t *testing.T) {
+	const native = " \r\n原样\t" + echoSentinel + "<&>  "
+	const tagged = "TAGGED-PRIVATE-94b1"
+	type request struct {
+		Messages []json.RawMessage
+		Key      string `json:"prompt_cache_key"`
+		Effort   string `json:"reasoning_effort"`
+	}
+	var mu sync.Mutex
+	var requests []request
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req request
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if id := r.Header.Get("X-Session-ID"); id == "" || id != r.Header.Get("session_id") || req.Key != "pc_"+id {
+			t.Error("missing or inconsistent Chat session affinity")
+		}
+		mu.Lock()
+		requests = append(requests, req)
+		n := len(requests)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n <= 2 {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"role":"assistant","reasoning_content":" \r\n原样\t"}}]}`+"\n\n")
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"reasoning_content":"%s<&>  %d","content":"<think>%s</think>checking","tool_calls":[{"index":0,"id":"call%d","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"README.md\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n", echoSentinel, n, tagged, n)
+		} else {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`+"\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	useGlobalConfig(t, fmt.Sprintf(`{"model":"local/flash","title":{"enabled":false},"effort":{"default":"auto","auto":{"model":"local/judge"}},
+		"providers":{"local":{"settings":{"baseURL":%q,"promptCache":"5m"},"models":{"flash":{"modelID":"combo/deepseek-v4.1-flash"},"judge":{}}}}}`, server.URL))
+	judge := &judgeProvider{level: "max"}
+	e, err := Open(Options{Workspace: echoWorkspace(t), ProviderFactory: func(m config.ResolvedModel) (protocol.Provider, error) {
+		if m.Ref == "local/judge" {
+			return judge, nil
+		}
+		return defaultProviderFactory(m)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		path := e.store.Path()
+		e.Close()
+		assertNoTextAtRest(t, path, []string{echoSentinel, tagged})
+	})
+	h := newTestSession(t, e, "read the readme twice")
+	for _, opts := range []AgentOptions{{Interactive: true}, {Interactive: true, Input: "another question", Effort: config.EffortMax}} {
+		if res := run(t, e, h.ID, opts); res.Final != "done" {
+			t.Fatalf("unexpected outcome: %s", res.Status)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 4 || judge.calls.Load() != 1 {
+		t.Fatalf("main requests=%d judge calls=%d", len(requests), judge.calls.Load())
+	}
+	var first json.RawMessage
+	for i, req := range requests {
+		if req.Key != requests[0].Key || req.Effort != []string{"high", "high", "high", "max"}[i] {
+			t.Fatalf("request %d lost affinity or used incorrect effort %q", i, req.Effort)
+		}
+		calls := 0
+		for _, raw := range req.Messages {
+			var row struct {
+				Role      string
+				ToolCalls []struct{ ID string } `json:"tool_calls"`
+				Reasoning *string               `json:"reasoning_content"`
+			}
+			decodeJSON(t, raw, &row)
+			if bytes.Contains(raw, []byte(tagged)) {
+				t.Fatal("tagged prefix contaminated a later request")
+			}
+			if row.Role != "assistant" || len(row.ToolCalls) == 0 {
+				if row.Reasoning != nil {
+					t.Fatal("reasoning moved off its tool call")
+				}
+				continue
+			}
+			calls++
+			if row.ToolCalls[0].ID != fmt.Sprint("call", calls) {
+				t.Fatal("reordered assistant history")
+			}
+			if i == 3 {
+				if row.Reasoning != nil || bytes.Contains(raw, []byte(echoSentinel)) {
+					t.Fatal("previous turn reasoning crossed the user boundary")
+				}
+				continue
+			}
+			if row.Reasoning == nil || *row.Reasoning != fmt.Sprint(native, calls) {
+				t.Fatal("native reasoning bytes changed during tool use")
+			}
+			if calls == 1 {
+				if first != nil && !bytes.Equal(first, raw) {
+					t.Fatal("a previously sent assistant row changed wire bytes")
+				}
+				first = raw
+			}
+		}
+		if calls != min(i, 2) {
+			t.Fatalf("request %d kept %d public tool calls", i, calls)
+		}
+	}
 }
 
 // §4.6 regression 3: a run interrupted mid-turn leaves its echo nowhere; a second run on a new Engine

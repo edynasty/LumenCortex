@@ -47,7 +47,7 @@ func TestProviderImageWire(t *testing.T) {
 					{"type":"image_url","image_url":{"url":"data:image/png;base64,%[1]s"}},
 					{"type":"image_url","image_url":{"url":"data:image/png;base64,%[2]s"}}
 				]},
-				{"role":"assistant","reasoning_content":"opaque","tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{}"}}]},
+				{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"read","arguments":"{}"}}]},
 				{"role":"tool","tool_call_id":"c1","content":"result"},
 				{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,%[1]s"}}]}
 			]`,
@@ -106,6 +106,7 @@ func TestProviderImageWire(t *testing.T) {
 					{Role: "user", Content: "compare", Images: []protocol.Image{black, white}},
 					{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c1", Name: "read"}}},
 					{Role: "tool", ToolCallID: "c1", Content: "result"},
+					// A real image-only user follow-up, not a synthetic tool image: Chat must drop the prior turn's echo.
 					{Role: "user", Images: []protocol.Image{black}},
 				},
 				Echo: []protocol.Echo{{}, tc.echo, tc.echo},

@@ -101,6 +101,23 @@ func TestReasoningContentEcho(t *testing.T) {
 					t.Fatalf("%s: message %d carries reasoning_content %v", name, i, got)
 				}
 			}
+			// A direct caller can leave the old Echo slice populated when appending
+			// a new user turn. Keep its public history, not its private reasoning.
+			messages = append(messages, protocol.Message{Role: "user", Content: "follow-up"}, protocol.Message{Role: "assistant", Content: "current"})
+			echo = append(echo, protocol.Echo{}, resp.Echo)
+			if _, err := client.Complete(t.Context(), protocol.ProviderRequest{Messages: messages, Echo: echo}); err != nil {
+				t.Fatal(err)
+			}
+			next := wireMessages(t, bodies[2])
+			if len(next) != len(messages) || next[2]["tool_call_id"] != "c1" || next[4]["content"] != "earlier turn" {
+				t.Fatal("new turn lost public history")
+			}
+			for i, m := range next {
+				got, present := m["reasoning_content"]
+				if present != (mode == echoReasoningContent && i == len(next)-1) || present && got != echoSentinel {
+					t.Fatalf("%s: incorrect reasoning on new turn at index %d", name, i)
+				}
+			}
 			if raw, _ := json.Marshal(bodies[0]); strings.Contains(string(raw), echoSentinel) {
 				t.Fatalf("%s: first request carried reasoning: %s", name, raw)
 			}

@@ -235,8 +235,21 @@ func wireServiceTier(tier string) string {
 	return tier
 }
 
+// Apply the same turn fence to both OpenAI wires, even for callers that supply
+// stale Echo entries. Check the original rows, before projecting tool images.
+func echoTurnStart(req *protocol.ProviderRequest) int {
+	start := len(req.Messages)
+	if len(req.Echo) != 0 {
+		for start > 0 && !protocol.EndsEcho(req.Messages[start-1]) {
+			start--
+		}
+	}
+	return start
+}
+
 func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool, reasoningFormat, echo string) (chatRequest, error) {
 	messages := make([]wireMessage[any], 0, len(req.Messages))
+	turnStart := echoTurnStart(&req)
 	var toolImages []contentPart
 	for i, message := range req.Messages {
 		wire := wireMessage[any]{Role: message.Role, Name: message.Name, ToolCallID: message.ToolCallID}
@@ -263,8 +276,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 				Function: wireFunction{Name: call.Name, Arguments: args},
 			})
 		}
-		// The loop puts echo only on current-turn assistant messages of this model (design §4.6).
-		if echo == echoReasoningContent && message.Role == "assistant" && i < len(req.Echo) && req.Echo[i].Kind() == echoReasoningContent {
+		if echo == echoReasoningContent && message.Role == "assistant" && i >= turnStart && i < len(req.Echo) && req.Echo[i].Kind() == echoReasoningContent {
 			wire.ReasoningContent = string(req.Echo[i].Data())
 		}
 		messages = append(messages, wire)

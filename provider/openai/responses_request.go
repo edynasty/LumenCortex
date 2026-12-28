@@ -76,10 +76,7 @@ func (c *Client) marshalResponses(req protocol.ProviderRequest, cache cacheField
 	if effort != "none" && (effort != "" || len(out.Tools) != 0) {
 		out.Include = []string{"reasoning.encrypted_content"}
 	}
-	turnStart := len(req.Messages)
-	for turnStart > 0 && !protocol.EndsEcho(req.Messages[turnStart-1]) {
-		turnStart--
-	}
+	turnStart := echoTurnStart(&req)
 	var toolImages []responsesPart
 	for i, m := range req.Messages {
 		if len(m.Images) > 0 {

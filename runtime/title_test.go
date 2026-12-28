@@ -51,6 +51,9 @@ func readTitle(t *testing.T, e *Engine, id string) string {
 func TestTitleAsyncFirstUserSentenceOnly(t *testing.T) {
 	started, release, updated := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	judge := &exitProvider{fn: func(ctx context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if !req.DisablePromptCache || req.CacheAffinity != "" {
+			t.Error("asynchronous title inherited main prompt caching")
+		}
 		if n != 1 || len(req.Messages) != 2 || req.Messages[1].Content != "Repair the parser." || len(req.Messages[1].Images) != 0 || len(req.Tools) != 0 || len(req.Echo) != 0 || req.MaxTokens > 64 {
 			t.Error("expected one bounded text-only title call")
 		}

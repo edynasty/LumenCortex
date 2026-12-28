@@ -46,6 +46,9 @@ func TestCacheAdaptationIsAdmittedAndRememberedPerRoute(t *testing.T) {
 				}
 				sticky := r.Header.Get("X-Session-ID")
 				keys <- sticky
+				if tc.pkg == config.PackageOpenAICompatible && r.Header.Get("session_id") != sticky {
+					t.Error("Chat affinity headers diverged on cache adaptation")
+				}
 				if tc.pkg == config.PackageAnthropicMessages {
 					if bytes.Contains(raw, []byte(`"cache_control"`)) != (n == 1) {
 						t.Error("cache_control fallback did not stick")

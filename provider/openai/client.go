@@ -652,7 +652,16 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	// A live request, including its JSON fallback, must settle to exactly the
 	// same safe content as its callback, even when it did not call a tool.
 	if len(out.Message.ToolCalls) != 0 || req.OnDelta != nil {
-		output.settle(&out, c.echo)
+		leaked := output.settle(&out)
+		if output.prefix != nil && c.echo == echoReasoningContent {
+			// DeepSeek requires the native value verbatim. A gateway may also
+			// put a tagged copy in content; filter it but never append it twice.
+			if out.Echo.IsZero() {
+				out.Echo = responseEcho(c.echo, leaked)
+			} else if !strings.EqualFold(c.reasoningFormat, config.ReasoningDeepSeek) {
+				out.Echo = responseEcho(c.echo, string(out.Echo.Data())+"\n"+leaked)
+			}
+		}
 	}
 	return out, nil
 }
@@ -713,11 +722,13 @@ func (o *streamOutput) consume(text string, final bool) {
 	o.seen = len(text)
 }
 
-func (o *streamOutput) settle(out *protocol.ProviderResponse, echo string) {
+// settle isolates a tagged prefix from visible output. Only Chat may use
+// the returned text as a fallback for reasoning_content.
+func (o *streamOutput) settle(out *protocol.ProviderResponse) string {
 	o.consume(out.Message.Content, true)
 	p := o.prefix
 	if p == nil {
-		return
+		return ""
 	}
 	// Keep the original output size for missing-usage accounting, not the
 	// original content. Reported usage remains authoritative.
@@ -732,11 +743,8 @@ func (o *streamOutput) settle(out *protocol.ProviderResponse, echo string) {
 			o.send(protocol.StreamDelta{Text: out.Message.Content})
 		}
 	}
-	if prior := out.Echo.Data(); len(prior) > 0 {
-		leaked = string(prior) + "\n" + leaked
-	}
-	out.Echo = responseEcho(echo, leaked)
 	out.Meta.AppendDiagnostic(protocol.DiagnosticPrefixThinkingCandidate)
+	return leaked
 }
 
 // A block ends when every tag opened in it was closed by its own closing

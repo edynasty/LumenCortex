@@ -306,7 +306,7 @@ func (s *disclosureSnapshots) SnapshotWorkspace(context.Context) repository.Work
 func TestMCPDisclosureNativeImagesTierAndEcho(t *testing.T) {
 	tools := &catalogToolsFake{entries: mcpFixture("canvas", 20)}
 	tools.entries[1].Spec.Permission = "exec"
-	read, exec := tools.entries[0].Spec.Name, tools.entries[1].Spec.Name
+	read, exec, unselected := tools.entries[0].Spec.Name, tools.entries[1].Spec.Name, tools.entries[15].Spec.Name
 	store := envStore("canvas")
 	img := imageInput().Images[0]
 	var calls []string
@@ -323,6 +323,8 @@ func TestMCPDisclosureNativeImagesTierAndEcho(t *testing.T) {
 		if name != exec || snap.cuts != 1 {
 			t.Fatalf("missing workspace pre-state for %s", name)
 		}
+		// Discovery order can change independently of the selected page.
+		slices.Reverse(tools.entries)
 		return protocol.ToolResult{OK: true, Content: "updated"}, nil
 	}
 	selectCall := toolStep(call("pick", toolSelectMCP, `{"query":"canvas"}`), call("early", read, `{}`), call("second", toolSelectMCP, `{"query":"op_15"}`))
@@ -344,9 +346,17 @@ func TestMCPDisclosureNativeImagesTierAndEcho(t *testing.T) {
 	if !steps[0].ToolCalls[0].OK || !steps[0].ToolCalls[1].Denied || steps[0].ToolCalls[2].OK {
 		t.Fatal("selection applied retroactively or twice")
 	}
+	var selectedJSON []byte
 	for i, req := range p.seen {
-		if containsTool(req.Tools, read) != (i > 0) || containsTool(req.Tools, exec) != (i > 0) || containsTool(req.Tools, tools.entries[15].Spec.Name) {
+		if containsTool(req.Tools, read) != (i > 0) || containsTool(req.Tools, exec) != (i > 0) || containsTool(req.Tools, unselected) {
 			t.Fatal("unexpected MCP working set")
+		}
+		if i > 0 {
+			raw, err := json.Marshal(req.Tools)
+			if err != nil || selectedJSON != nil && !slices.Equal(raw, selectedJSON) {
+				t.Fatalf("unchanged MCP page changed serialized tools: %v", err)
+			}
+			selectedJSON = raw
 		}
 		b := steps[i].ContextBudget
 		if b == nil || b.Tools != window.Estimate(req.Tools) || b.UsableLimit != b.ContextLimit-b.OutputReserve-b.EffectiveMargin || b.System+b.State+b.Tools+b.History > b.UsableLimit || steps[i].Projection.ToolsDigest != toolSpecsDigest(req.Tools) {

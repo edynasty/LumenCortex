@@ -96,6 +96,9 @@ func TestExplicitCompactionHandoff(t *testing.T) {
 	compactHistory(t, e, h.ID, 28)
 	count := rowCount(t, h)
 	judge := &exitProvider{fn: func(_ context.Context, n int, r protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if !r.DisablePromptCache || r.CacheAffinity != "" {
+			t.Error("auxiliary compaction inherited main prompt caching")
+		}
 		if n != 1 || r.ReasoningEffort != "low" || len(r.Tools) != 0 || len(r.Echo) != 0 || len(r.Messages) != 2 || !strings.Contains(r.Messages[0].Content, "handoff") || !strings.Contains(r.Messages[1].Content, "review api") || strings.Contains(r.Messages[1].Content, "history-turn-27") {
 			t.Errorf("invalid maintenance call %d", n)
 		}
@@ -112,6 +115,9 @@ func TestExplicitCompactionHandoff(t *testing.T) {
 	}
 	var requests []string
 	main := &exitProvider{fn: func(_ context.Context, _ int, r protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if r.DisablePromptCache || r.CacheAffinity == "" {
+			t.Error("main request lost its cache affinity after compaction")
+		}
 		raw, _ := json.Marshal(r.Messages)
 		requests = append(requests, string(raw))
 		return finalResponse("ok"), nil

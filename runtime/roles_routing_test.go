@@ -8,6 +8,31 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+func TestProviderPriorityDoesNotFollowRoleFailover(t *testing.T) {
+	useGlobalConfig(t, `{"roles":{"default":["responses/gpt","chat/flash","messages/opus"]},"providers":{
+		"responses":{"package":"openai-responses","settings":{"baseURL":"http://localhost:9","serviceTier":"priority"},"models":{"gpt":{}}},
+		"chat":{"package":"openai-compatible","settings":{"baseURL":"http://localhost:9","promptCache":"5m"},"models":{"flash":{"modelID":"combo/deepseek-v4.1-flash"}}},
+		"messages":{"package":"anthropic-messages","settings":{"baseURL":"http://localhost:9"},"models":{"opus":{}}}}}`)
+	e := openTestEngine(t)
+	var calls int
+	for i, id := range []string{"gpt", "combo/deepseek-v4.1-flash", "opus"} {
+		bindRef(e, id, &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+			if calls != i || req.ServiceTier != []string{"priority", "", ""}[i] {
+				t.Errorf("attempt %d reached %s with tier %q", calls, id, req.ServiceTier)
+			}
+			calls++
+			if i < 2 {
+				return protocol.ProviderResponse{}, classed(protocol.ClassAvailability)
+			}
+			return finalResponse("done"), nil
+		}})
+	}
+	h := newTestSession(t, e, "try the next provider")
+	if res := run(t, e, h.ID, AgentOptions{Interactive: true}); res.Final != "done" || calls != 3 {
+		t.Fatalf("failover: %s, calls=%d", res.Status, calls)
+	}
+}
+
 func TestRoleRouteManualIsolationAndTierMemory(t *testing.T) {
 	useGlobalConfig(t, `{"roles":{"default":["test/a:low","test/b:high"]},"providers":{"test":{"settings":{"baseURL":"http://127.0.0.1:9/v1","serviceTier":"priority"},"models":{"a":{},"b":{"reasoning":{"format":"reasoning-effort","efforts":["low","high"]}}}}}}`)
 	e := openTestEngine(t)

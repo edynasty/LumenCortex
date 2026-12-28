@@ -130,8 +130,8 @@ func TestValidityHeldWindowControl(t *testing.T) {
 				continue
 			}
 			physical = append(physical, m)
-			if len(m.ToolCalls) != 0 && (len(req.Echo) != len(req.Messages) || !req.Echo[k].PrefixBound()) {
-				t.Fatalf("step %d: lost signed echo at %d", i, k)
+			if len(m.ToolCalls) != 0 && (len(req.Echo) != len(req.Messages) || !req.Echo[k].PrefixBound() || string(req.Echo[k].Data()) != m.ToolCalls[0].ID) {
+				t.Fatalf("step %d: lost or displaced signed echo at %d", i, k)
 			}
 		}
 		if !reflect.DeepEqual(physical, base.requests[i].Messages) || len(req.Messages)-len(physical) != min(i+1, 2) {

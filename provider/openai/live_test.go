@@ -91,7 +91,7 @@ func TestLiveTaggedOutputEstimateIsLocal(t *testing.T) {
 	original := protocol.Message{Role: "assistant", Content: "<think>" + strings.Repeat(hidden, 200) + "</think>ok"}
 	out := protocol.ProviderResponse{Message: original, Meta: &protocol.ResponseMeta{}}
 	var output streamOutput
-	output.settle(&out, "")
+	output.settle(&out)
 	if out.Message.Content != "ok" || !out.Echo.IsZero() || out.ObservedOutputTokensEstimate != window.Estimate(original) || out.Usage != (protocol.Usage{}) {
 		t.Fatalf("content=%q estimate=%d usage=%+v", out.Message.Content, out.ObservedOutputTokensEstimate, out.Usage)
 	}
@@ -136,7 +136,7 @@ func TestLiveReasoningEveryRuneBoundary(t *testing.T) {
 			output.consume(tc.input[:i+utf8.RuneLen(r)], false)
 		}
 		out := protocol.ProviderResponse{Message: protocol.Message{Content: tc.input}, Meta: &protocol.ResponseMeta{}}
-		output.settle(&out, "")
+		output.settle(&out)
 		if text.String() != tc.text || thought.String() != tc.thought || out.Message.Content != tc.text || !out.Echo.IsZero() {
 			t.Errorf("%q: text=%q thought=%q response=%q", tc.input, text.String(), thought.String(), out.Message.Content)
 		}

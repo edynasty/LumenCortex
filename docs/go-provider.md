@@ -281,6 +281,8 @@ Reasoning echo: with `reasoning.echo: reasoning_content` (the default for `reaso
 
 Raw `reasoning_content` and private thinking tags are live-only, even with echo disabled. The 64 KiB history allowance applies only to accepted display text such as a public summary and ends on a complete UTF-8 character.
 
+With `echo: reasoning_content`, Chat sends the original reasoning bytes back during the same tool turn. A new user turn ends that echo; tool results and runtime notices do not. For DeepSeek a native field takes precedence over a duplicate leading thinking tag. The echo stays in memory, not session history.
+
 Leaked reasoning: some gateways leave reasoning in the text instead of `reasoning_content`. When a response has tool calls and its text begins with a `thinking` or `think` tag, the adapter moves every such block, and any text between them, into the echo before the step is stored or published, or drops it when `reasoning.echo` is `none`. Tag names are case-insensitive at every depth. Leading whitespace and Unicode format marks (including a BOM or zero-width space) do not count as prose. A block ends only when its own closing tag closes the outermost tag, with every tag nested in it closed in order. Text behind an unclosed block stays reasoning, and one closing tag that is damaged or matches no open tag makes the whole text reasoning. An opening tag counts without its closing bracket too. It then records the diagnostic `PREFIX_THINKING_CANDIDATE`, which holds no text and no length. A response without tool calls is the answer and is never changed.
 
 For non-standard providers, prefer setting `Endpoint` to the exact chat-completions URL. `BaseURL` is also supported and appends `/chat/completions`.
