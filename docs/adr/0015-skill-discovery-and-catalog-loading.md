@@ -141,7 +141,7 @@ No schema change. `Skill` gains `source`, `root`, `linked`, `realPath`, `readOnl
   refused, catalog contains descriptions and no body, catalog bound, untrusted project roots
   withheld, `ReadResource` confinement (`..`, absolute, escaping link, binary, missing) and
   truncation.
-- Real data: `lcx-go skills list global` against the owner's home lists the nine
+- Real data: `lcx skills list global` against the owner's home lists the nine
   `~/.agents/skills` entries with the two links and the broken one; a real run loaded
   `company-deploy` through `read_skill` and quoted its first heading.
 

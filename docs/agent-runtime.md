@@ -6,7 +6,7 @@ LumenCortex v0.6 is both a cognitive runtime and a standalone coding-agent harne
 
 ## ACP over stdio
 
-Launch `lcx-go acp` as an external agent, with one JSON-RPC 2.0 object per line on stdin/stdout (64 MiB input frame limit). Diagnostics go to stderr. `initialize` negotiates Agent Client Protocol v1. `lcx-go --version`, `-v` and `version` print `lcx-go <version>` and exit. Neither entry point selects a workspace from the launch directory.
+Launch `lcx acp` as an external agent, with one JSON-RPC 2.0 object per line on stdin/stdout (64 MiB input frame limit). Diagnostics go to stderr. `initialize` negotiates Agent Client Protocol v1. `lcx --version` and `lcx -v` print one line with the product version and available Git metadata. Use `lcx version --json` for the full revision, timestamp, dirty flag, Go toolchain, platform and executable path. Neither ACP nor these probes opens a workspace based on the launch directory.
 
 - Supply an absolute `cwd` and `mcpServers` (normally `[]`). `session/new` reads the effective model catalog and reserves an ID in memory. The first `session/prompt` opens the workspace and commits the first input once. Closing a probe creates no database. `session/list` with `cwd` opens that store; without it, listing covers only stores already open in this process. Follow `nextCursor` with `cursor` for subsequent pages.
 - `session/load` replays visible messages and tool calls/results before replying. It skips withheld rows and internal instructions; it never recovers hidden reasoning. `session/resume` binds without replay. Each binding announces commands immediately after the response. `session/close` cancels the active turn and drops the binding, not the saved transcript. EOF, SIGINT and SIGTERM cancel runs and close engines.
@@ -370,7 +370,7 @@ Baseline and verification inspection each have a 10 s operation timeout; recordi
 uses bounded 5 s cleanup. These are not Agent step/request/token/cost limits and never cancel its loop.
 TaskState queries read recorded delivery evidence rather than executing a verifier. A crash between
 Agent completion and verification leaves `completed` plus `pending`, never a fabricated verification.
-Use `Engine.VerifyDelivery(ctx, sessionID)` or `lcx-go delivery-verify <session-id>` to retry only
+Use `Engine.VerifyDelivery(ctx, sessionID)` or `lcx delivery-verify <session-id>` to retry only
 verification after completion, including after restart; a session without a contract returns
 `ErrNoDeliveryContract`. It holds the session/workspace locks and
 cannot run against an active Agent. A retry first records `pending` (withdrawing an evidence-based
@@ -761,8 +761,8 @@ reference, resolved at start or per request and never persisted.
 `Engine.Capabilities` is the one view of everything a run could be offered — built-in, `lsp_*` and MCP
 tools — with `source`, `permission`, `availability`, `executionConstraints` and `configRequirements`.
 Listing it starts nothing. `Engine.MCPServerStates` is the per-server view (enabled, running,
-requirements, last error). Templates for the official servers are data: `lcx-go plugins templates`,
-`lcx-go plugins apply <id>`. See [plugins-mcp-templates.md](plugins-mcp-templates.md) and
+requirements, last error). Templates for the official servers are data: `lcx plugins templates`,
+`lcx plugins apply <id>`. See [plugins-mcp-templates.md](plugins-mcp-templates.md) and
 [ADR-0021](adr/0021-capability-registry-and-mcp-lifecycle.md).
 
 ## Subagents

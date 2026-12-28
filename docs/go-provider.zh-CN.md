@@ -8,7 +8,7 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 密钥应通过环境变量或安全配置提供，不应写入仓库或日志。
 
-`lcx-go agent` 和 `resume` 默认独立运行。`features.subagents` 可启用受监督的只读探索，`LCX_SUBAGENTS=0` 或 `1` 可为本次调用覆写。按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。
+`lcx agent` 和 `resume` 默认独立运行。`features.subagents` 可启用受监督的只读探索，`LCX_SUBAGENTS=0` 或 `1` 可为本次调用覆写。按权限使用 `spawn_subagent`、`wait_subagent`、`list_subagents`、`resume_subagent`。父任务退出会等待所属子任务收尾，CLI 仍返回父任务的 JSON 结果，不接管 Agent 定时任务，也不启用隔离写任务。**预算按每次运行独立计算**：子任务继承限制，父任务 `spend` 不含子任务。需要统一的硬性总额上限时请保持关闭。
 
 ### 提示词缓存与会话亲和
 

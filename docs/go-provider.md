@@ -308,13 +308,13 @@ The CLI takes its provider and model from `lumencortex.yaml` (see [Configuration
 export DEEPSEEK_API_KEY='...'   # the variable the config's {env:DEEPSEEK_API_KEY} names
 export LCX_POLICY='workspace'
 
-go run ./cmd/lcx-go agent "inspect this repository and fix the failing test"
+go run ./cmd/lcx agent "inspect this repository and fix the failing test"
 ```
 
 Resume an existing Session:
 
 ```bash
-go run ./cmd/lcx-go resume session_xxx
+go run ./cmd/lcx resume session_xxx
 ```
 
 `agent` and `resume` are standalone by default. Set `features.subagents` or override it per invocation with `LCX_SUBAGENTS=1` for supervised
@@ -330,14 +330,14 @@ setting its exact foreground test command. `full` permits arbitrary commands:
 ```bash
 LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m \
   LCX_WORKFLOW=examples/workflows/verified-code-fix.json \
-  go run ./cmd/lcx-go agent "repair the failing test and prove it passes"
+  go run ./cmd/lcx agent "repair the failing test and prove it passes"
 ```
 
 Human gate approval:
 
 ```bash
-go run ./cmd/lcx-go approve session_xxx gate-id
-go run ./cmd/lcx-go resume session_xxx
+go run ./cmd/lcx approve session_xxx gate-id
+go run ./cmd/lcx resume session_xxx
 ```
 
 Set `LCX_EVENTS=true` to emit the bounded runtime event stream as JSON lines on stderr.
@@ -349,7 +349,7 @@ Set `LCX_EVENTS=true` to emit the bounded runtime event stream as JSON lines on 
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `LCX_POLICY` | `read-only`, `workspace`, or `full`; the agent's ceiling can only narrow it | `read-only` |
-| `LCX_AGENT` | catalog agent of this run; re-pins the session's agent (ADR-0009); `lcx-go agents` lists the merged catalog | the session's agent, else `agent` |
+| `LCX_AGENT` | catalog agent of this run; re-pins the session's agent (ADR-0009); `lcx agents` lists the merged catalog | the session's agent, else `agent` |
 | `LCX_WORKFLOW` | Workflow Contract JSON path | none |
 | `LCX_MAX_STEPS` | response/tool cycles per Start; 0 unspecified, -1 unlimited, positive explicit cap; HTTP retries do not consume steps | -1 |
 | `LCX_MAX_TOOL_CALLS_PER_STEP` | positive value caps tools per response; 0/-1 keep the model profile cap if set | model profile, else uncapped |

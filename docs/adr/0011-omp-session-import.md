@@ -117,7 +117,7 @@ that directory.
 
 **D12 — Surfaces.** *Superseded by ADR-0012 D5.* The OMP reader is now the built-in import source
 plugin `omp-import` (`internal/ompsession.Plugin`, source id `omp`), and Core's generic pipeline
-(`Engine.ImportSources`, `ListImportSessions`, `PreviewImport`, `ImportSession`; `lcx-go import
+(`Engine.ImportSources`, `ListImportSessions`, `PreviewImport`, `ImportSession`; `lcx import
 …`) does the validation, ids, provenance, trailing `imported` row and transaction described here.
 Native ids are unchanged. Desktop lists, previews and imports through the generic surface, then
 opens the session in its thread view.

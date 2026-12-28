@@ -4,7 +4,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 ## stdio ACP 服务
 
-把外部 Agent 命令设为 `lcx-go acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 64 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx-go --version`、`-v`、`version` 打印单行 `lcx-go <版本号>` 后退出。两个入口都不会把启动目录当作工作区。
+把外部 Agent 命令设为 `lcx acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 64 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx --version` 和 `lcx -v` 单行显示产品版本及可用的 Git 信息。`lcx version --json` 返回完整提交号、提交时间、工作树修改标志、Go 工具链、平台和可执行文件路径。ACP 和这些版本探测都不会把启动目录当作工作区。
 
 - 提供绝对路径 `cwd` 和 `mcpServers`（通常为 `[]`）。`session/new` 只读有效模型目录并在内存预留 ID。首次 `session/prompt` 才打开工作区、写入首条输入，探针直接关闭不会建库。`session/list` 指定 `cwd` 时打开对应库，省略时只列本进程已打开的库；下一页把 `nextCursor` 作为 `cursor` 传回。
 - `session/load` 在响应前按序回放可见消息、工具调用与结果，跳过已撤回内容和内部引导，不恢复隐藏推理。`session/resume` 只绑定，不回放。绑定响应后立即通知可用命令。`session/close` 取消当前回合并解除绑定，不删除历史。EOF、SIGINT、SIGTERM 会取消运行并关闭各工作区引擎。

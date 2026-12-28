@@ -42,7 +42,7 @@ The Go runtime code baseline `208ad6b` is newer than `v0.1.4` and has not yet re
 
 Go is the only Core runtime. The retired Node.js prototype is available in Git history.
 
-The Go Engine is the production runtime implementation. `cmd/lcx-go` is the current source-run CLI/host entrypoint; its command surface is still identified by the program as a preview CLI and should not be confused with a separately packaged release binary.
+`cmd/lcx` is the single entrypoint for the standalone CLI, the ACP server and the daemon bundled with Desktop. A preview build from `main` is not a tagged release.
 
 ## Core capabilities
 
@@ -94,18 +94,25 @@ Requirements:
 From the Core repository:
 
 ```bash
-go run ./cmd/lcx-go --version
-go run ./cmd/lcx-go acp
-go run ./cmd/lcx-go health
-go run ./cmd/lcx-go sessions
-go run ./cmd/lcx-go agent "inspect this repository and fix the failing tests"
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+go build -o "$HOME/.local/bin/lcx" ./cmd/lcx
+lcx --help
+lcx version --json
+go run ./cmd/lcx acp
+go run ./cmd/lcx health
+go run ./cmd/lcx sessions
+go run ./cmd/lcx agent "inspect this repository and fix the failing tests"
 ```
 
 The Agent command requires a configured Go provider/model. Provider configuration is documented in [Go provider configuration](docs/go-provider.md). The CLI identifies its current command surface as a preview; Core `main` itself is not a new SemVer release.
 
 Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Chat Completions, or `anthropic-messages` for Messages. Main runs send session affinity by default. Responses adds a cache key; Messages marks a five-minute prefix. Chat adds no extra body fields unless enabled. See [cache controls and a working configuration](docs/go-provider.md#prompt-caching-and-session-affinity) for overrides, including `promptCache: "off"`.
 
-For Paseo, Zed or an ACP bridge, set the external agent command to `lcx-go` and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx-go --version` (also `-v` or `version`) prints one line without opening a workspace.
+For Paseo, Zed or an ACP bridge, set the external agent command to `lcx` (or its absolute path) and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx -v` and `lcx --version` are single-line probes. `lcx version` shows full build details. None opens a workspace. `lcx provider check` validates the configured client without a model request.
+
+**Updating the standalone CLI.** `lcx update --check [--json]` compares versions without pulling, downloading binaries or writing files. `lcx update` prefers a native `lcx_<version>_<os>_<arch>.tar.gz` (Windows: `.zip`) from `edynasty/LumenCortex`. It verifies the archive against that release's `SHA256SUMS` before unpacking. `--release` requires an asset; `--version vX.Y.Z` selects a particular release. API and verification failures never fall back to a build.
+
+If no matching asset exists, the default channel builds `LCX_SOURCE_DIR` or the current Core checkout. Only run this in a trusted repository. `lcx update --source [dir]` skips GitHub; add `--pull` for an explicit fast-forward-only pull. The staged binary must pass `--version` before replacing the executable. `--restart-daemon` restarts a running default profile; otherwise restart it manually and reconnect ACP clients. Update the Desktop app itself to replace its signed companion.
 
 ACP defaults to **full command access**. Set `LCX_ACP_DEFAULT_MODE=workspace` for direct workspace edits with interactive command approval, or `read-only` for exploration. Set [role chains](docs/go-provider.md#role-chains-and-fast-mode) in `lumencortex.yaml`. Use `/fast` to change service tier, `/debug` for trusted debugger access and `/review` to inspect uncommitted changes. Tool-capable vision models accept pasted images. Set `reasoning.persist: false` to stop saving visible thought summaries for history, and `LCX_ACP_THOUGHT_STREAM=0` to stop live thought delivery. History display text is never reused as model input. See the [YAML example](docs/configuration-example.md) for job leases, `/compact`, storage and titles. See [daily features](docs/agent-runtime.md#daily-features) for tool switches and [MCP](docs/plugins-mcp-templates.md) for remote servers.
 

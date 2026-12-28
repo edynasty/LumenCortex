@@ -44,7 +44,7 @@ Four new tables and six new `eval_results` columns. No fifth table.
   refused: the runner rolls the migration back and `user_version` stays 5.
 - Nothing is backfilled. Legacy sessions have no envelope and no edge; legacy `eval_results` rows have a NULL
   `episode_id` and never satisfy a gate. No legacy message acquires a complete lineage.
-- `lcx-go db downgrade --to 5` drops the four tables and the six columns (backup first). Provenance and
+- `lcx db downgrade --to 5` drops the four tables and the six columns (backup first). Provenance and
   approval records are lost by design. Refusing the downgrade while a fence is active belongs to T3-S1.
 
 ### Request machine
@@ -231,7 +231,7 @@ process; a restart, takeover or new Start is a new run.
 
 T1 adds one exported value: `runtime.ErrGovernorCuratorDisabled`. A Governor plan asked for with the model
 curator is refused with it, because a curator request would have no request envelope, so an embedder (Desktop,
-tests) can tell this fail-closed refusal apart by identity rather than by message text; `lcx-go` prints it.
+tests) can tell this fail-closed refusal apart by identity rather than by message text; `lcx` prints it.
 Ratified at G1 as an amendment to the plan's public API budget (T1: none otherwise).
 
 ### Column choices beyond the plan's list
@@ -289,7 +289,7 @@ provider echo, and it adds no tool, permission or network path.
 ## Persistence / compatibility impact
 
 SQLite `user_version` 5 → 6 through the existing runner (exclusive lock, versioned backup, one transaction
-with `user_version`). A v5 binary refuses a v6 database with `ErrSchemaTooNew`. `lcx-go db downgrade --to 5`
+with `user_version`). A v5 binary refuses a v6 database with `ErrSchemaTooNew`. `lcx db downgrade --to 5`
 restores the exact v5 schema (golden-file test). Public Core API is unchanged; `agent.Options.RunID` is an
 internal field.
 

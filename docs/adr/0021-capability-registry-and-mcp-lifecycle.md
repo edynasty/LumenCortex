@@ -174,7 +174,7 @@ process.
 `internal/mcptemplates/templates/*.json` ships the official server templates (Exa, GitHub, Browser via
 Playwright MCP, Computer Use via CodeBridge, CodeGraph). Each is embedded in the binary, validated
 against the same loader the runtime uses (`mcp.ValidateConfig`), applied by
-`Engine.ApplyMCPTemplate(ctx, scope, id)` or `lcx-go plugins apply <id>`, and written **disabled**. A
+`Engine.ApplyMCPTemplate(ctx, scope, id)` or `lcx plugins apply <id>`, and written **disabled**. A
 template is never enabled by applying it, never overwrites an existing entry, and carries no value that
 looks like a credential: a header or environment entry is an `{env:NAME}` reference, and a template with
 a literal credential-looking value fails validation. Each template states its endpoint, auth form,

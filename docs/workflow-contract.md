@@ -28,7 +28,7 @@ exact command comparisons to your project **before** starting. Use an isolated, 
 ```bash
 LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m \
   LCX_WORKFLOW=examples/workflows/verified-code-fix.json \
-  lcx-go agent "Repair the failing test and report the verification result"
+  lcx agent "Repair the failing test and report the verification result"
 ```
 
 The Go CLI reads `LCX_WORKFLOW` on start. Inspect the result's `status` and `workflow` or use
@@ -36,8 +36,8 @@ The Go CLI reads `LCX_WORKFLOW` on start. Inspect the result's `status` and `wor
 baseline passed unexpectedly and the failing setup has been restored:
 
 ```bash
-lcx-go approve SESSION_ID retry-baseline NAME
-LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m lcx-go resume SESSION_ID
+lcx approve SESSION_ID retry-baseline NAME
+LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m lcx resume SESSION_ID
 ```
 
 Resume uses the stored contract. Limits apply per run; do not automatically restart a run that hit a limit.

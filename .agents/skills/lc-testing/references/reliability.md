@@ -17,7 +17,7 @@ Real SQLite only (`mattn/go-sqlite3`, cgo). Every test uses its own `t.TempDir()
 | Locking: shared vs exclusive, bounded wait | `TestSharedHolderBlocksUpgrade`, `TestWaitHonorsContext`, `TestLockWaitIsThirtySeconds` (`LockWait` = 30 s; a test that holds a shared store and then needs the exclusive lock waits the full 30 s — close the store first) |
 | Store invariants (session) | `internal/session` package in full; for durability claims, close and reopen the store and assert from the reopened handle |
 
-For a new migration: add the SQL pair, a round-trip test, a failure-rolls-back test, a downgrade decision (refuse or lossless), a fixture for the previous version when the shape changed, and run `internal/migrate`, `internal/session`, `cmd/lcx-go` and `runtime` group *Persistence* with `-race` on `internal/migrate` and `internal/session`.
+For a new migration: add the SQL pair, a round-trip test, a failure-rolls-back test, a downgrade decision (refuse or lossless), a fixture for the previous version when the shape changed, and run `internal/migrate`, `internal/session`, `cmd/lcx` and `runtime` group *Persistence* with `-race` on `internal/migrate` and `internal/session`.
 
 Fault injection: use the package's existing seams (cancelled `context`, failing statement via a trigger or a constraint in the test DB, helper-process kill). Do not add production hooks only for a test without stating it in the report.
 

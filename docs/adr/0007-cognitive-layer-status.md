@@ -13,7 +13,7 @@ The Go runtime has no Context Graph, Attention Light, Cognitive Git or search in
 - It never creates the graph tables.
 - It refuses databases that contain Node's graph tables (`internal/migrate/migrate.go` L187-205).
 
-As a result, every `lcx-go governor` subcommand fails on every database the Go runtime can open, with "cognitive graph tables are not initialized" (probe P3). The analyzer, validator and opt-in curator are pure functions over `cognition.GraphState`; only the snapshot loader is bound to Node's schema.
+As a result, every `lcx governor` subcommand fails on every database the Go runtime can open, with "cognitive graph tables are not initialized" (probe P3). The analyzer, validator and opt-in curator are pure functions over `cognition.GraphState`; only the snapshot loader is bound to Node's schema.
 
 Design §8.2 kept the graph only if audit T9 showed value. T9 measures single-session task success, so it cannot answer the product questions: cross-session continuity, relationships, provenance and retrieval quality.
 

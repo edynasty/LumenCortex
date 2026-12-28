@@ -93,9 +93,9 @@ Core owns the rest, for every source (`runtime/session_import.go`):
   source's own.
 
 Surfaces: `Engine.ImportSources`, `ListImportSessions(source, …)`, `PreviewImport(source, root,
-path)`, `ImportSession(source, root, path)`; CLI `lcx-go import sources|list|preview|run` and
-`lcx-go plugins [list|enable|disable]`. They replace the OMP-specific `Engine.OMPSessions`,
-`PreviewOMPSession`, `ImportOMPSession` and `lcx-go omp …` (clean cutover; Desktop moved with it).
+path)`, `ImportSession(source, root, path)`; CLI `lcx import sources|list|preview|run` and
+`lcx plugins [list|enable|disable]`. They replace the OMP-specific `Engine.OMPSessions`,
+`PreviewOMPSession`, `ImportOMPSession` and `lcx omp …` (clean cutover; Desktop moved with it).
 Adding a Codex or Pi source is a new `SessionImportSource`; no Core flow, Desktop binding or CLI
 command changes.
 

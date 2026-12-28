@@ -180,7 +180,7 @@ A `Discard` interrupted after the directory was removed needs a fresh authorizat
 ## Consequences
 
 - `RemoveSessionWorktree` and `DeleteSession` take `WorktreeCleanup` and return results. Desktop W2 is paired: a delete/remove dialog built on `InspectSessionWorktree`, and removal of Desktop's in-process guard.
-- New CLI commands: `lcx-go worktree inspect`, `worktree remove [--expect HEAD DIGEST | --keep-branch [HEAD DIGEST] | --discard HEAD DIGEST]`, `worktree quarantine <list|inspect|restore|prune>` (`purge` is kept only to print the refusal), and `session-delete` with the same cleanup flags.
+- New CLI commands: `lcx worktree inspect`, `worktree remove [--expect HEAD DIGEST | --keep-branch [HEAD DIGEST] | --discard HEAD DIGEST]`, `worktree quarantine <list|inspect|restore|prune>` (`purge` is kept only to print the refusal), and `session-delete` with the same cleanup flags.
 - No schema change. `owner` is a field inside the existing `runtime` core key, and older rows are classified by the rule in §1.
 
 ## Validation (W1)

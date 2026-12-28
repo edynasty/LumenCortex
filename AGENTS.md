@@ -16,7 +16,7 @@ This monorepo contains two Go modules: the repository root is **Core** (coding-a
 ## Runtime & Contract Invariants
 
 - `hostapi` is the single source of truth for Host contracts. Never mutate frozen `hostapi/schema/host-api-v1*.json` files in place; evolve capabilities through additive minor versions with matching wire fixtures and contract tests.
-- Desktop enforces `DT-08`: communicate with Core exclusively via the externally managed `lcx-go` UDS daemon, maintaining `0 coreCalls` across all Wails bindings.
+- Desktop enforces `DT-08`: communicate with Core exclusively via the externally managed `lcx` UDS daemon, maintaining `0 coreCalls` across all Wails bindings.
 - Lifecycle, persistence, recovery, and concurrency changes: every exit path must reach an explicit terminal state, preserve cancellation semantics, and define crash/restart behavior explicitly; incomplete runs must never recover as succeeded. Prove with regression tests.
 - **Display-Thought & Model-Context Isolation**: Only user-visible reasoning text or summaries from accepted answers may be written to the dedicated SQLite display column `session_messages.reasoning_text` (`reasoning.persist` defaults to `true`), strictly for user history inspection and ACP `session/load` display under source retraction fences. Never persist hidden reasoning, scratchpads, `Echo` payloads, signatures, encrypted reasoning items, or failed/discarded attempts. Persisted display thoughts must never enter subsequent model requests, task state, compaction, subagent handoffs, execution replay, or recovery inputs. Any change touching persistence, context projection, or recovery paths must test this boundary.
 - Harness-first: confine Provider-specific quirks within adapter boundaries; never bend general state, recovery, or orchestration semantics around a single model.
@@ -53,7 +53,7 @@ Choose the smallest row that covers the **behavior and its consumers**, not the 
 | Workflow | Trigger | Responsibility |
 |---|---|---|
 | `go-runtime.yml` | push/PR to `main` (ignores docs-only / `bench/`) | Root module test, vet, build, Linux shell ownership `-race`; Windows process checks manual-only |
-| `desktop-ci.yml` | `desktop/`, Host/runtime paths, `go.*` (excludes `*.md`-only) | Frontend, visual-qa, backend (against real `lcx-go`), macOS universal build |
+| `desktop-ci.yml` | `desktop/`, Host/runtime paths, `go.*` (excludes `*.md`-only) | Frontend, visual-qa, backend (against real `lcx`), macOS universal build |
 | `release.yml` | tag `vX.Y.Z` | Runs `scripts/release-check.sh --mode release` and publishes Core |
 | `desktop-release.yml` | tag `desktop/vX.Y.Z` | Ad-hoc signs Universal bundle and publishes Desktop |
 

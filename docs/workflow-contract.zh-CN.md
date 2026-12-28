@@ -28,12 +28,12 @@ Core 根据 Contract 限制当前 Agent 可见的工具和操作。工具结果�
 ```bash
 LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m \
   LCX_WORKFLOW=examples/workflows/verified-code-fix.json \
-  lcx-go agent "修复失败用例并报告验证结果"
+  lcx agent "修复失败用例并报告验证结果"
 ```
 
 - 基线失败后进入修复，实际写入成功后再跑同一测试。复验失败就回到修复，必须重新写入。`timeout_sec` 和 `yield_sec` 都设为 60，避免自动转后台。超时、拒绝、只有后台任务 ID 或无关命令都不算测试结论。
 - 日志被截断时，用 `read_output` 和失败回执中的 `middle.handle` 找回报错。该工具依赖 `bash` 权限，所以修复阶段保留两者；此时即使命令重跑通过，也不能替代编辑工具的写入回执。
-- 未修改时基线就通过，进入 `waiting_gate`，不宣称已修复。确认已恢复失败条件后，用 `lcx-go approve SESSION_ID retry-baseline NAME` 批准重试，再用 `LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m lcx-go resume SESSION_ID` 恢复。合约沿用原版本，限额按次计算，不要在耗尽后无条件重启。
+- 未修改时基线就通过，进入 `waiting_gate`，不宣称已修复。确认已恢复失败条件后，用 `lcx approve SESSION_ID retry-baseline NAME` 批准重试，再用 `LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m lcx resume SESSION_ID` 恢复。合约沿用原版本，限额按次计算，不要在耗尽后无条件重启。
 - 复验通过进入 `report`，`allowedTools: []` 禁用工具，只能报告。其他必需检查和 Host 门禁仍然生效。示例不保护测试脚本不被修改，也不能证明覆盖率；正式验收应配置已批准的必需检查。
 
 默认以通过验收为终点。若另有优化目标，以已通过验收的版本为基线，只保留有实测收益且复验仍通过的修改；无收益或预算耗尽就停止。示例不会自动开启后续优化。

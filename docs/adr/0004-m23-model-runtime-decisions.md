@@ -32,7 +32,7 @@ Sources of evidence and implementation details:
 
 | ID | Binding decision | Implementation boundary |
 |---|---|---|
-| D1 | Keep Governor's LLM curator opt-in through `lcx-go governor plan --curator`, resolving the configured default model via the ProviderFactory. The default plan remains deterministic. | `cmd/lcx-go/governor.go` |
+| D1 | Keep Governor's LLM curator opt-in through `lcx governor plan --curator`, resolving the configured default model via the ProviderFactory. The default plan remains deterministic. | `cmd/lcx/governor.go` |
 | D2 | Log a `model.candidates` decision on every agent step, including the filtered candidates and reproducible inputs; enforce I7 replay and I14 trace reachability. | `internal/agent/policy.go`, runtime tests |
 | D3 | Provider adapters classify protocol and transport failures and return `protocol.ProviderError` with the error class. Generic agent policy reads the class and run context without importing provider-specific errors. | `protocol/`, `provider/openai/`, `internal/agent/` |
 | D4 | Send `max_tokens` only when explicitly requested in run options or configured as a model output limit; otherwise omit the wire parameter. Candidate filtering still reserves the effective output budget. Never scale the transmitted value by reasoning effort. | `config.ResolvedModel.OutputSet`, `internal/agent/send.go` |

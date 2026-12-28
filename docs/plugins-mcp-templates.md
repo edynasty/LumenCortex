@@ -43,7 +43,7 @@ Sources:
 `unknown`; it is computed from configuration, the environment, `PATH`, the Unix socket and the last
 error, never by starting something.
 
-`lcx-go plugins capabilities` prints the same view; `--denylist bash,read_file` reports entries as
+`lcx plugins capabilities` prints the same view; `--denylist bash,read_file` reports entries as
 disabled with `disabledReason: "denylist"` and keeps them visible.
 
 ## Choosing how tools are offered
@@ -144,8 +144,8 @@ For an accepted result larger than 50 KiB of serialized text, or larger than its
 
 ## Templates
 
-`lcx-go plugins templates` lists them; `lcx-go plugins apply <id> [--scope global|project]` writes one
-as a **disabled** entry; `lcx-go plugins server enable <id> [--scope …]` turns it on. Applying never
+`lcx plugins templates` lists them; `lcx plugins apply <id> [--scope global|project]` writes one
+as a **disabled** entry; `lcx plugins server enable <id> [--scope …]` turns it on. Applying never
 enables, and never overwrites an existing entry.
 
 Each template is a JSON document under `internal/mcptemplates/templates/`, validated in tests against
@@ -279,10 +279,10 @@ is created, and the registry reports its tools with `availability.state: "untrus
 ## Commands
 
 ```bash
-lcx-go plugins                        # in-process plugins
-lcx-go plugins capabilities           # the unified registry
-lcx-go plugins cost                   # tool-schema bytes per source
-lcx-go plugins templates              # shipped MCP templates
-lcx-go plugins apply browser --scope global
-lcx-go plugins server enable browser --scope global
+lcx plugins                        # in-process plugins
+lcx plugins capabilities           # the unified registry
+lcx plugins cost                   # tool-schema bytes per source
+lcx plugins templates              # shipped MCP templates
+lcx plugins apply browser --scope global
+lcx plugins server enable browser --scope global
 ```

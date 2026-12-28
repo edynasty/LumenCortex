@@ -44,7 +44,7 @@ Go Runtime 代码基线 `208ad6b` 新于 `v0.1.4`，目前尚未打新的 SemVer
 
 Core 只使用 Go Runtime。已移除的 Node.js 原型可从 Git 历史查看。
 
-Go Engine 是正式生产 Runtime 实现。`cmd/lcx-go` 是当前从源码运行的 CLI/Host 入口；程序自身仍将其命令面标记为 preview CLI，不能将它误认为已经单独打包发布的正式二进制。
+独立 CLI、ACP 服务和 Desktop 随附的守护进程统一使用 `cmd/lcx` 入口。`main` 的预览构建不等于已打标签的发行版。
 
 ## Core 当前能力
 
@@ -96,18 +96,25 @@ ACP 授权的客户端 MCP 工具与全局、受信任项目的 `mcp.yaml` 工�
 在 Core 仓库中执行：
 
 ```bash
-go run ./cmd/lcx-go --version
-go run ./cmd/lcx-go acp
-go run ./cmd/lcx-go health
-go run ./cmd/lcx-go sessions
-go run ./cmd/lcx-go agent "检查当前仓库并修复失败的测试"
+export GOWORK=off CGO_ENABLED=1 GOFLAGS=
+go build -o "$HOME/.local/bin/lcx" ./cmd/lcx
+lcx --help
+lcx version --json
+go run ./cmd/lcx acp
+go run ./cmd/lcx health
+go run ./cmd/lcx sessions
+go run ./cmd/lcx agent "检查当前仓库并修复失败的测试"
 ```
 
 Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/go-provider.zh-CN.md)。当前 CLI 自身将命令面标记为 preview；Core `main` 也尚未对应新的 SemVer Release。
 
 原生 `/v1/responses` 选 `openai-responses`，Chat Completions 选 `openai-compatible`，Messages 选 `anthropic-messages`。主运行默认发送会话亲和头；Responses 自动附缓存键，Messages 默认标记五分钟前缀缓存，Chat 默认不增加请求体字段。详见[配置示例与关闭方式](docs/go-provider.zh-CN.md#提示词缓存与会话亲和)。
 
-在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx-go`、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx-go --version`（也可用 `-v` 或 `version`）只打印一行版本，不打开工作区。
+在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx`（或绝对路径）、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx -v` 和 `lcx --version` 只打印一行版本，`lcx version` 显示完整构建信息，都不打开工作区。`lcx provider check` 只校验配置，不发送模型请求。
+
+**更新独立 CLI。** `lcx update --check [--json]` 只比较版本，不拉取代码、下载二进制或写文件。`lcx update` 优先从 `edynasty/LumenCortex` 获取当前平台的 `lcx_<版本>_<系统>_<架构>.tar.gz`（Windows 为 `.zip`），按同一发行版的 `SHA256SUMS` 校验通过后才解包。`--release` 强制使用发行包，`--version vX.Y.Z` 指定版本。API 或校验失败不会转而执行源码构建。
+
+没有匹配的发行包时，默认从 `LCX_SOURCE_DIR` 或当前 Core 工作树构建。请只在可信仓库中使用。`lcx update --source [目录]` 跳过 GitHub，仅显式加 `--pull` 才执行快进拉取。新二进制通过 `--version` 检查后才原子替换。加 `--restart-daemon` 可重启正在运行的默认守护进程；否则请手动重启并重连 ACP 客户端。签名应用内的守护进程随 Desktop 整体更新。
 
 ACP 默认 `full`，**允许执行命令**。若要直接编辑工作区、执行命令前交互授权，设置 `LCX_ACP_DEFAULT_MODE=workspace`；只读探索用 `read-only`。在 `lumencortex.yaml` 声明[角色链](docs/go-provider.zh-CN.md#yaml角色链与加速档)，用 `/fast` 切换服务档位，`/debug` 管理受信任工作区的调试权限，`/review` 审查未提交改动。支持工具调用的视觉模型可接收贴图。`reasoning.persist: false` 停止保存供历史展示的可见思考，`LCX_ACP_THOUGHT_STREAM=0` 关闭实时推送。历史思考不回填模型输入。[YAML 示例](docs/configuration-example.md) 包括任务租约、`/compact`、存储与标题配置。参见[日常功能开关](docs/agent-runtime.zh-CN.md#日常功能开关)和[远程 MCP](docs/plugins-mcp-templates.zh-CN.md)。
 

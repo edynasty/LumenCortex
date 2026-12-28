@@ -56,9 +56,9 @@ By default, the model uses `select_mcp` to find tools on any MCP server, includi
 
 默认情况下，模型通过 `select_mcp` 按需查找 MCP 工具，只有一个工具的服务器和已获批准的 ACP 客户端服务器也不例外。下一次请求最多提供六个匹配的原生工具，在本次运行中持续可用，直到被新的选择替换。在全局或受信任的工作区配置中将 `features.mcpDirect` 设为 `true`，可立即提供所有获准的 MCP 工具。受信任的工作区可设为 `false` 以覆盖全局的 `true`。如有显式工具白名单，则始终只直接提供其中点名且获准的 MCP 工具。这些设置均不会绕过审批。
 
-`features.moveLight` is off by default pending controlled benchmarks. Set it to `true` globally or in a trusted workspace to recall brief cues from the same session’s evicted history. Changed files are marked `stale`. For one `lcx-go agent` or `lcx-go resume` invocation, `LCX_MOVE_LIGHT=1` or `LCX_MOVE_LIGHT=0` overrides the file setting.
+`features.moveLight` is off by default pending controlled benchmarks. Set it to `true` globally or in a trusted workspace to recall brief cues from the same session’s evicted history. Changed files are marked `stale`. For one `lcx agent` or `lcx resume` invocation, `LCX_MOVE_LIGHT=1` or `LCX_MOVE_LIGHT=0` overrides the file setting.
 
-`features.moveLight` 默认关闭，待受控基准评估后再决定是否默认启用。在全局或受信任的工作区配置中设为 `true`，即可从当前会话已移出上下文的历史中召回简短线索。已变更的文件会标注为 `stale`。运行 `lcx-go agent` 或 `lcx-go resume` 时，可用 `LCX_MOVE_LIGHT=1` 或 `LCX_MOVE_LIGHT=0` 临时覆盖文件设置。
+`features.moveLight` 默认关闭，待受控基准评估后再决定是否默认启用。在全局或受信任的工作区配置中设为 `true`，即可从当前会话已移出上下文的历史中召回简短线索。已变更的文件会标注为 `stale`。运行 `lcx agent` 或 `lcx resume` 时，可用 `LCX_MOVE_LIGHT=1` 或 `LCX_MOVE_LIGHT=0` 临时覆盖文件设置。
 
 A role reference starts with `@` and must be quoted in YAML. Concrete candidates use exactly one slash. To opt out of model-assisted maintenance, remove `summary` from `methodOrder` and disable `title.enabled`. The job watchdog runs locally. Changing `storage.mode` selects a location; it does not copy databases.
 

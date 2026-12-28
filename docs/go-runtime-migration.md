@@ -31,14 +31,14 @@ Main claims read-only Governor foundations. The candidate adds host-only CAS lif
 
 ## Go CLI entrypoint
 
-`cmd/lcx-go` is the current source-run CLI/host entrypoint. The program describes its command surface as a preview CLI; that does not change the Go Engine's role as the production runtime implementation, and it does not mean a separately packaged CLI release has been published.
+`cmd/lcx` is the current source-run CLI/host entrypoint. The program describes its command surface as a preview CLI; that does not change the Go Engine's role as the production runtime implementation, and it does not mean a separately packaged CLI release has been published.
 
 From the Core repository:
 
 ```bash
-go run ./cmd/lcx-go health
-go run ./cmd/lcx-go sessions
-go run ./cmd/lcx-go agent "inspect this repository and fix the failing tests"
+go run ./cmd/lcx health
+go run ./cmd/lcx sessions
+go run ./cmd/lcx agent "inspect this repository and fix the failing tests"
 ```
 
 The Agent command requires a configured Go provider/model. See [Go provider configuration](go-provider.md).

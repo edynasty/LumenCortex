@@ -164,7 +164,7 @@ existing instruction files rather than a runtime rule.
 
 ## Consequences
 
-- Schema v9; a v8 binary refuses a v9 database (`ErrSchemaTooNew`), and `lcx-go db downgrade --to 8`
+- Schema v9; a v8 binary refuses a v9 database (`ErrSchemaTooNew`), and `lcx db downgrade --to 8`
   drops the notebook tables after a backup.
 - Cost at the limits, measured (`TestNotebookStorageBytes`): 32 notebooks × 50 revisions × 8 KiB
   bodies = 12.5 MiB of bodies, **14,536,704 bytes** of database file. An ordinary notebook of a few

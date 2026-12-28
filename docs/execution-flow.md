@@ -291,8 +291,8 @@ The Go Engine exposes versioned `evalapi` contracts backed by `evalruntime` Pyth
 JavaScript and registered out-of-process workers. Host-configured executables are
 required; nothing installs dependencies or enables network access automatically.
 `AgentOptions.EvalEnabled` / `LCX_EVAL_ENABLED=1` opt in. Existing runs remain on
-the old tool catalog when disabled. `lcx-go eval runtimes` discovers configured
-workers; `lcx-go eval serve` provides the local JSON request interface.
+the old tool catalog when disabled. `lcx eval runtimes` discovers configured
+workers; `lcx eval serve` provides the local JSON request interface.
 
 Each actor owns a separate persistent kernel and filesystem subtree. Cross-actor
 sharing is an explicit, expiring read-only observer grant for results and artifacts;

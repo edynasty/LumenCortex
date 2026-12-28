@@ -91,7 +91,7 @@ Changing an existing test is allowed only when the specified behavior changed. L
 ## 6. Running, timeouts and failures
 
 - Run tests in the worktree that holds the change. Never in another agent's or a dirty worktree you do not own. On a shared host run one heavy suite at a time.
-- Clear inherited flags: `env -u GOFLAGS go test …` (an inherited `GOFLAGS=-json` broke nested `go` calls in `cmd/lcx-go` tests).
+- Clear inherited flags: `env -u GOFLAGS go test …` (an inherited `GOFLAGS=-json` broke nested `go` calls in `cmd/lcx` tests).
 - Iteration may use the Go test cache. **Evidence runs use `-count=1`**; a `(cached)` line is not a fresh result.
 - Always pass `-timeout`; it applies **per package binary**. Budgets and measured package durations: `references/reliability.md` §5. Default classes: focused `-timeout=5m`; one ordinary package `10m`; any run including `runtime` `30m`; `-race` including `runtime` `45m`.
 - Prefer the Skill's `--run` mode for file/group targets (see `references/test-matrix.md` §3). It checks Go discovery and actual JSON results. For a hand-written `-run`, confirm the intended names with `go test -list` and verify their individual outcomes in the execution JSON; an empty filter or a passing package is not evidence for a named test.

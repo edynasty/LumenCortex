@@ -164,8 +164,8 @@ The list is not rendered into model requests: pushing it is T5a-S2's, under O-5.
 ### One entry for every host
 
 `Engine.CheckApprovalState` shows the current set, each definition as unchanged/added/changed against the
-newest approval, the removed ones, the previous approval and the bindings. `lcx-go checks status` and
-`lcx-go checks approve <set-digest>` print and call exactly these; Desktop will call the same methods
+newest approval, the removed ones, the previous approval and the bindings. `lcx checks status` and
+`lcx checks approve <set-digest>` print and call exactly these; Desktop will call the same methods
 (T7-S1). `Engine.RevokeApproval` revokes the set or one binding.
 
 ## Consequences
