@@ -13,6 +13,8 @@ import type { PluginContributionTarget, PluginDeclarativeActionResult, PluginDec
 import type {
   AgentCatalog,
   AgentConfig,
+  HarnessSetting,
+  HarnessView,
   AgentEntry,
   FileResult,
   DirListing,
@@ -185,6 +187,10 @@ export type AppAPI = {
   UpdateSessionUI(sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
   CreateSession(goal: string): Promise<Session>;
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
+  CreateHarnessSession(goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number): Promise<Session>;
+  DiscoverHarness(sessionId: string, harness: string, settings: HarnessSetting[], generation: number): Promise<HarnessView>;
+  HarnessState(sessionId: string): Promise<HarnessView>;
+  AnswerHarnessPermission(sessionId: string, runId: string, permissionId: string, optionId: string): Promise<HarnessView>;
   GetSessionRuntime(sessionId: string): Promise<SessionRuntime>;
   InspectSessionWorktree(sessionId: string): Promise<WorktreeInspection>;
   ListWorktreeVault(generation: number): Promise<WorktreeVault>;
@@ -452,6 +458,10 @@ export const bridge = {
   updateSessionUI: (sessionId: string, patch: SessionUIPatch) => api().UpdateSessionUI(sessionId, patch),
   createSession: (goal: string) => api().CreateSession(goal),
   createSessionWithRuntime: (goal: string, paths: string[], runtimeKind: string, base = "HEAD") => api().CreateSessionWithRuntime(goal, paths, runtimeKind, base),
+  createHarnessSession: (goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number) => api().CreateHarnessSession(goal, paths, runtimeKind, base, harness, generation),
+  probeHarness: (sessionId: string, harness: string, settings: HarnessSetting[], generation: number) => api().DiscoverHarness(sessionId, harness, settings, generation),
+  harnessState: (sessionId: string) => api().HarnessState(sessionId),
+  answerHarnessPermission: (sessionId: string, runId: string, permissionId: string, optionId: string) => api().AnswerHarnessPermission(sessionId, runId, permissionId, optionId),
   sessionRuntime: (sessionId: string) => api().GetSessionRuntime(sessionId),
   inspectSessionWorktree: (sessionId: string) => api().InspectSessionWorktree(sessionId),
   listWorktreeVault: (generation: number) => api().ListWorktreeVault(generation),

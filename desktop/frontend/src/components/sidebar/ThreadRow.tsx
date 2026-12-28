@@ -1,6 +1,7 @@
 /* Thread row: title + time on line one, durable status + where it runs on line two. */
 import type { Session, SessionRuntimeView } from "../../types";
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
+import { isExternal, harnessName } from "../../app/hooks/useHarness";
 import { Icon } from "../primitives/Icon";
 import { PhaseMark } from "../sessions/PhaseMark";
 import { menuBelow, menuTriggers } from "../sessions/useSessionMenu";
@@ -39,6 +40,7 @@ export function ThreadRow({
   onMenu,
 }: Props) {
   const phase = sessionPhase(session.status, active);
+  const executor = isExternal(session) ? harnessName(session.harness!) : "";
 
   return (
     <div className={`thread-row-wrap ${menuOpen ? "is-menu-open" : ""}`}>
@@ -46,7 +48,7 @@ export function ThreadRow({
         type="button"
         className={`thread-row ${selected ? "is-selected" : ""}`}
         aria-current={selected ? "page" : undefined}
-        aria-label={[title, statusLabel, parent].filter(Boolean).join(" · ")}
+        aria-label={[title, statusLabel, executor, parent].filter(Boolean).join(" · ")}
         aria-keyshortcuts="Shift+F10"
         title={title}
         onClick={onSelect}
@@ -59,6 +61,7 @@ export function ThreadRow({
         <span className="thread-row-time">{time}</span>
         <span className="thread-row-meta">
           <span className={`thread-row-status ${PHASE_HINT[phase]}`}>{statusLabel}</span>
+          {executor && <span className="thread-row-parent">{executor}</span>}
           {parent && <span className="thread-row-parent">{parent}</span>}
           {runtime.kind === "worktree" && (
             <span className="thread-row-runtime"><Icon name="worktree" size={11} /><span>{runtime.branch ?? ""}</span></span>

@@ -68,6 +68,59 @@ func TestGlobalDisabledToolsAreDenyOnly(t *testing.T) {
 	}
 }
 
+func TestGlobalHarnessSettingsRemainLocal(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	path := filepath.Join(dir, "lumencortex.yaml")
+	writeFile(t, path, `trustedWorkspaces: [`+quote(ws)+`]
+harnesses:
+  omp: {args: [acp, --literal], mcpServers: [docs]}
+  agy: {args: []}
+`)
+	writeFile(t, filepath.Join(ws, FileName), `{"harnesses":{"omp":{"args":["--login"],"mcpServers":["project"]}}}`)
+	cfg, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := cfg.Effective()
+	if !eff.Trusted || !slices.ContainsFunc(eff.Warnings, func(w Warning) bool {
+		return w.Code == WarnGlobalOnly && w.Key == "harnesses"
+	}) {
+		t.Fatal("trusted workspace harness overrides must be ignored with a warning")
+	}
+	raw, err := json.Marshal(eff)
+	if err != nil || bytes.Contains(raw, []byte("--literal")) {
+		t.Fatal("effective config exposed local launch instructions")
+	}
+	eff.Harnesses["omp"].Args[0] = "changed"
+	cfg.Global().File.Harnesses["omp"].MCPServers[0] = "changed"
+	if h := cfg.Effective().Harnesses["omp"]; !slices.Equal(h.Args, []string{"acp", "--literal"}) || !slices.Equal(h.MCPServers, []string{"docs"}) {
+		t.Fatal("workspace settings or a returned copy altered the launch policy")
+	}
+	doc := cfg.Global()
+	if _, err := Save(path, doc.File, doc.Digest); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := ReadDocument(path)
+	if err != nil || saved.File.Harnesses["agy"].Args == nil {
+		t.Fatalf("explicit empty argv did not survive an edit: %v", err)
+	}
+}
+
+func TestHarnessSettingsRejectUnsafeLaunchInstructions(t *testing.T) {
+	for _, spec := range []string{
+		`{"other":{}}`, `{"omp":{"path":"./private-marker"}}`, `{"agy":{"env":{}}}`,
+		`{"omp":{"args":["--api-key","private-marker"]}}`, `{"omp":{"args":["{secret:private-marker}"]}}`,
+		`{"agy":{"args":["private-marker\u0000"]}}`, `{"agy":{"mcpServers":["bad id"]}}`,
+		`{"omp":{"mcpServers":["docs","docs"]}}`,
+	} {
+		_, err := Parse([]byte(`{"harnesses":` + spec + `}`))
+		if !errors.Is(err, ErrInvalidConfig) || strings.Contains(err.Error(), "private-marker") {
+			t.Errorf("invalid harness configuration was accepted or echoed: %v", err)
+		}
+	}
+}
+
 func TestSchemaInvalidFixtures(t *testing.T) {
 	// Keyword and JSON pointer of the violation, as in the reference validate.mjs expectations.
 	// For propertyNames the pattern failure sits at the offending property (ajv reports its parent

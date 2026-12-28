@@ -34,6 +34,7 @@ import { agentsPage, IDE_VIEWS } from "../workbench/contributions/views";
 import { keyContext, modalOpen, useKeybindings } from "./hooks/useKeybindings";
 import { reopenValid } from "./hooks/useWorkbenchRoute";
 import type { SessionsFolder } from "../components/sessions/sessions-model";
+import { isExternal } from "./hooks/useHarness";
 import { routePage, shownThreadView, showsConversation, threadRoute, type ThreadView, type WorkspacePage, type WorkspaceRoute } from "./workspace-route";
 import { tabRoute } from "./route-tabs";
 
@@ -239,7 +240,8 @@ export function useWorkspaceCommands(input: Input) {
     // The session tab's other views (module-2-agents DESIGN §14.1, §15.1); the one in front is not
     // listed, nor the Notebook while Core's execution runtimes are off.
     ...(current && route.kind === "thread"
-      ? SESSION_VIEW_COMMANDS.filter(({ view }) => view !== shownThreadView(route, executionEnabled) && (view !== "notebook" || executionEnabled)).map(({ view, icon, label }) =>
+      ? SESSION_VIEW_COMMANDS.filter(({ view }) => view !== shownThreadView(route, executionEnabled)
+        && (!isExternal(current) || (view !== "timeline" && view !== "notebook")) && (view !== "notebook" || executionEnabled)).map(({ view, icon, label }) =>
         action(`view-${view}`, icon, label, () => {
           workbench.dispatch({ type: "setMode", mode: "agents" });
           input.onSetRoute(threadRoute(current.id, view));

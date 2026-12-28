@@ -17,6 +17,8 @@ type RunStart struct {
 	// checkpoint in the same transaction so sourceRunSQL resolves a started run even if it fails
 	// before admitting its first main model request.
 	RunID string
+	// Harness must match the session's immutable binding. Empty means native LCX.
+	Harness string
 	// Admission is the immutable posture fixed before checks/model preparation.
 	// nil keeps internal legacy callers compatible by resolving inside BeginRun.
 	Admission *RunAdmission
@@ -119,14 +121,26 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 	}()
 
-	var exists int
-	if err := conn.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, sessionID).Scan(&exists); err != nil {
+	var harness, status string
+	var epoch int64
+	if err := conn.QueryRowContext(ctx, `SELECT harness, status, run_epoch FROM sessions WHERE id = ?`, sessionID).Scan(&harness, &status, &epoch); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Session{}, nil, ErrNotFound
 		}
 		return Session{}, nil, err
 	}
-	if _, fenced, err := consumerFence(ctx, conn, sessionID); err != nil {
+	if start.Harness == "" {
+		start.Harness = "lcx"
+	}
+	if start.Harness != harness || (harness != "lcx" && !start.validExternalStart(status, epoch)) {
+		return Session{}, nil, ErrRunAdmission
+	}
+	checkFence := consumerFence
+	if harness != "lcx" {
+		// A peer cannot project withdrawn source material out of its own history.
+		checkFence = sessionFence
+	}
+	if _, fenced, err := checkFence(ctx, conn, sessionID); err != nil {
 		return Session{}, nil, err
 	} else if fenced {
 		return Session{}, nil, fmt.Errorf("%w: revoked before the Start committed", ErrFenced)
@@ -144,6 +158,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		if admission.FirstLaunch {
 			return Session{}, nil, ErrRunAdmission
 		}
+	}
+	if harness != "lcx" && (admission.Enabled || admission.Requested != CognitionDisabled || admission.ParentID != "") {
+		return Session{}, nil, ErrRunAdmission
 	}
 	if start.Recovery != nil {
 		if err := s.checkRecoveryRevisionIn(ctx, conn, *start.Recovery); err != nil {
@@ -164,8 +181,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 		cpRaw, err := json.Marshal(struct {
 			RunID     string       `json:"runId"`
+			Harness   string       `json:"harness"`
 			Cognition RunAdmission `json:"cognition"`
-		}{start.RunID, admission})
+		}{start.RunID, harness, admission})
 		if err != nil {
 			return Session{}, nil, err
 		}
@@ -197,9 +215,16 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	).Scan(&next, &newestRole); err != nil {
 		return Session{}, nil, err
 	}
-	var recovering bool
-	if err := conn.QueryRowContext(ctx, `SELECT status='interrupted' FROM sessions WHERE id=?`, sessionID).Scan(&recovering); err != nil {
-		return Session{}, nil, err
+	if harness != "lcx" && epoch == 0 {
+		// Start consumes exactly one initial prompt: either the existing draft
+		// or (for an empty transcript) the input supplied by this transaction.
+		if start.Input == nil {
+			if next != 1 || newestRole.String != "user" {
+				return Session{}, nil, ErrRunAdmission
+			}
+		} else if newestRole.Valid {
+			return Session{}, nil, ErrRunAdmission
+		}
 	}
 	rows := append([]protocol.Message(nil), start.Results...)
 	if len(rows) > 0 {
@@ -211,12 +236,12 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		// Even when the predecessor left only a user row, make this a new Host
 		// request, not a resend of the predecessor's unanswered envelope.
 		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: "Host authorized a new Run to continue this task. Prior unanswered requests may have reached the provider. Do not repeat earlier tool effects; use the recorded results and verify current state."})
-	} else if newestRole.Valid && newestRole.String != "user" {
+	} else if harness == "lcx" && newestRole.Valid && newestRole.String != "user" {
 		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: protocol.ResumeContent})
 	}
 	rows = append(rows, start.Notices...)
 	var recoveryAdded bool
-	if recovering {
+	if harness == "lcx" && status == "interrupted" {
 		notice, ok, err := recoveryNotice(ctx, conn, sessionID, start.removedTools)
 		if err != nil {
 			return Session{}, nil, err
@@ -307,6 +332,9 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	row, err := getSession(ctx, conn, sessionID)
 	if err != nil {
 		return Session{}, nil, err
+	}
+	if row.Executor.Harness != harness {
+		return Session{}, nil, ErrRunAdmission
 	}
 	if start.HostReceipt != nil {
 		rec := *start.HostReceipt

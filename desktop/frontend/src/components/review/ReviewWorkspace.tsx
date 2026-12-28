@@ -20,6 +20,7 @@ import "./review.css";
 
 type Props = {
   sessionId: string;
+  external?: boolean;
   /** Core's durable session status: the checklist says "not run yet" for a session still created. */
   sessionStatus?: string;
   runtime: SessionRuntimeView;
@@ -31,7 +32,7 @@ type Props = {
   onOpenInIde?: (path: string) => void;
 };
 
-export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels, onOpenInIde }: Props) {
+export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels, onOpenInIde }: Props) {
   const review = useReviewState(sessionId);
   const [mode, setMode] = useState<"unified" | "split">("unified");
   const splitDiffAvailable = useSplitDiffAvailable();
@@ -104,7 +105,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
 
   return (
     <section className="changes-view">
-      <DeliveryChecklist
+      {!external && <DeliveryChecklist
         sessionId={sessionId}
         runtimeKind={deliveryKind}
         sessionStatus={sessionStatus}
@@ -114,7 +115,7 @@ export function ReviewWorkspace({ sessionId, sessionStatus, runtime, agentBusy, 
         handoff={handoff}
         onRefreshView={() => void review.refresh()}
         labels={labels}
-      />
+      />}
 
       {!review.status.files.length && !review.loading ? (
         <div className="changes-empty">

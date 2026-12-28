@@ -12,10 +12,10 @@ import (
 var ErrChildLaunchUnsettled = fmt.Errorf("%w: first child launch is unsettled; inspect the retained session before disposition", ErrChildLaunchContract)
 
 type childLaunchState struct {
-	marked, parent, status      string
-	aborted, first, replacement bool
-	successor                   string
-	attempt                     sql.NullString
+	marked, parent, status, harness string
+	aborted, first, replacement     bool
+	successor                       string
+	attempt                         sql.NullString
 }
 
 // An unresolved admission at epoch zero is a fence for native execution
@@ -26,7 +26,7 @@ func readChildLaunchState(ctx context.Context, q rowQuerier, id string) (childLa
 	var h childLaunchState
 	err := q.QueryRowContext(ctx, `SELECT
 		COALESCE(json_extract(s.metadata_json,'$.subagent.parentSessionId'),''),
-		COALESCE(r.parent_session_id,''), s.status,
+		COALESCE(r.parent_session_id,''), s.status, s.harness,
 		json_type(s.metadata_json,'$.subagent.launchAbort') IS NOT NULL
 			OR EXISTS(SELECT 1 FROM session_checkpoints WHERE session_id=s.id AND reason=?),
 		s.run_epoch=0 AND s.contract_version>0 AND (COALESCE(json_extract(s.contract_json,'$.kind'),'')='execution'
@@ -40,7 +40,7 @@ func readChildLaunchState(ctx context.Context, q rowQuerier, id string) (childLa
 		END
 		FROM sessions s LEFT JOIN session_relations r ON r.child_session_id=s.id
 		LEFT JOIN child_recovery_commands c ON c.result_session=s.id AND c.action IN ('restart','re-explore') AND c.result_run=''
-		WHERE s.id=?`, CheckpointChildLaunchAborted, id).Scan(&h.marked, &h.parent, &h.status, &h.aborted, &h.first, &h.replacement, &h.successor, &h.attempt)
+		WHERE s.id=?`, CheckpointChildLaunchAborted, id).Scan(&h.marked, &h.parent, &h.status, &h.harness, &h.aborted, &h.first, &h.replacement, &h.successor, &h.attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return childLaunchState{}, ErrNotFound
 	}

@@ -96,7 +96,10 @@ type GitActionResult = lcx.GitActionResult
 type SessionUIPatch = lcx.SessionUIPatch
 
 type AgentConfig struct {
-	ModelRef string `json:"modelRef,omitempty"`
+	Harness         string                   `json:"harness,omitempty"`
+	HarnessSettings []hostapi.HarnessSetting `json:"harnessSettings,omitempty"`
+	HarnessPaths    []string                 `json:"harnessPaths,omitempty"`
+	ModelRef        string                   `json:"modelRef,omitempty"`
 	// Effort is one of Core's five levels, "auto" (Core classifies each turn and resolves one level
 	// before its first request), or "" for the configured default. Core validates it per model; the
 	// bridge refuses an unknown string before the run starts.

@@ -15,6 +15,7 @@ type SessionCreateWithContextRequest struct {
 	AttachmentID string   `json:"attachmentId"`
 	Goal         string   `json:"goal"`
 	ContextPaths []string `json:"contextPaths,omitempty"`
+	Harness      string   `json:"harness,omitempty"`
 }
 
 type WorktreesAttachRequest struct {

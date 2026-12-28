@@ -12,7 +12,7 @@ func v17ReceiptReply(resp any) (json.RawMessage, error) {
 	case hostapi.GitActionView, hostapi.HubConfigureView, hostapi.SkillMutationView:
 		return json.Marshal(r)
 	case hostapi.SessionView:
-		return json.Marshal(hostapi.SessionView{SessionID: r.SessionID})
+		return json.Marshal(hostapi.SessionView{SessionID: r.SessionID, Harness: r.Harness})
 	case hostapi.WP8WorktreeRuntime:
 		return json.Marshal(hostapi.WP8WorktreeRuntime{Kind: r.Kind, Head: r.Head})
 	case hostapi.WorktreesApplyView:

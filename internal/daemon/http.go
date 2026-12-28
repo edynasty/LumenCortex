@@ -323,7 +323,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}
 	// All Host API 1.6+ parameters are validated and authorized before workspace
 	// resolution too: no workspace probe or namespace creation happens for a refused request.
-	if hostapi.IsP4Method(m.Name) {
+	if hostapi.IsP4Method(m.Name) || m.Capability == hostapi.CapExternalHarness {
 		ctx, err := host.PreflightP4(r.Context(), minor, client.Gate, m.Name, envReq.Params, envReq.Command)
 		if err != nil {
 			writeHostError(w, err)
@@ -412,7 +412,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 		return
 	}
 	facade, canonicalPath, err := s.cfg.Workspaces.ResolveWorkspace(wsID)
-	if (hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name)) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
+	if (hostapi.IsV16WP2Method(m.Name) || hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name) || m.Capability == hostapi.CapExternalHarness) && (err != nil || !client.WorkspaceAllowed(canonicalPath, wsID)) {
 		writeHostError(w, hostapi.NewError(hostapi.CodeNotFound, ""))
 		return
 	}
@@ -445,7 +445,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}()
 
 	var ns string
-	if s.cfg.NamespaceForClient != nil && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
+	if s.cfg.NamespaceForClient != nil && m.Capability != hostapi.CapExternalHarness && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
 		!(hostapi.IsP4Method(m.Name) && m.Kind != hostapi.KindCommand) {
 		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
 	}
@@ -1015,7 +1015,7 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
 			continue
 		}
-		if (minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+		if (minor < 10 && name == hostapi.CapExternalHarness) || (minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
 			(minor < 6 && hostapi.IsV16AddedCapability(name)) ||
 			(minor < 2 && name == hostapi.CapStartRefusals) {

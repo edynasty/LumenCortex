@@ -66,6 +66,7 @@ func SessionResourceRevision(v hostapi.SessionView) string {
 		finalSet,
 		finalText,
 		v.ErrorKind,
+		v.Harness,
 	)
 }
 

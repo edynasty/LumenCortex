@@ -33,6 +33,7 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
   }, [sessionId]);
 
   useEffect(() => {
+    if (!sessionId) return;
     let current = true;
     bridge.sessionChecks(sessionId).then((info) => { if (current) setChecks(info); }, () => { if (current) setChecks(undefined); });
     bridge.hubView(sessionId).then((view) => { if (current) setHub(view); }, () => { if (current) setHub(undefined); });

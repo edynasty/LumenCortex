@@ -11,6 +11,7 @@ import { sessionUI } from "../lib/session-ui";
 import type { RuntimeEvent, Session } from "../types";
 import { workbench } from "../workbench/store/store";
 import type { InspectorSubject } from "./hooks/useInspectorSubject";
+import { isExternal } from "./hooks/useHarness";
 import { pickerPlaceholder, type ConfiguredModelOption } from "./model-selection";
 import type { WorkspaceRoute } from "./workspace-route";
 
@@ -47,6 +48,7 @@ export function AgentsInspector(props: Props) {
   return (
     <WorkspaceInspector
       tab={props.inspectorTab}
+      external={subjectSession ? isExternal(subjectSession) : Boolean(subject.sessionId || props.external)}
       events={props.inspectorEvents}
       modelRef={props.modelRef}
       models={models}

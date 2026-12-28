@@ -43,6 +43,7 @@ Use [0000-template.md](0000-template.md) as the starting point.
 - [0025 — Subagent launch, recovery and result delivery](0025-subagent-recovery-contract.md) (contract; not implementation acceptance)
 - [0026 — Host Platform and the Stable Host Contract v1](0026-host-platform-and-stable-host-contract.md) (HP-P0/HP-P1 authorized; implementation reviewed separately)
 - [0027 — AnchorFold + Light context architecture](0027-anchorfold-light-context-architecture.md) (Accepted; Slices 1–3 Implemented / Validated; MoveLight opt-in)
+- [0028 — External ACP harnesses are Core run executors](0028-external-acp-harnesses.md)
 
 - [0001 — Go runtime migration](0001-go-runtime-migration.md)
 - [0002 — Bounded-memory runtime invariants](0002-bounded-memory-runtime.md)

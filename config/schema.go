@@ -223,6 +223,9 @@ func validateTyped(f File) error {
 	if err := validateProcessEnv(f.Execution); err != nil {
 		return err
 	}
+	if err := validateHarnesses(f.Harnesses); err != nil {
+		return err
+	}
 	if err := validateSkills(f.Skills); err != nil {
 		return err
 	}

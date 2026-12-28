@@ -40,6 +40,19 @@ describe("useContextAttachments", () => {
     expect(result.current.paths).toEqual([]);
   });
 
+  it("drops file results opened for a different executor's conversation, including A → B → A", async () => {
+    const first = Promise.withResolvers<string[]>();
+    mocks.pickContextFiles.mockReturnValueOnce(first.promise);
+    const { result, rerender } = renderHook((sessionId: string) => useContextAttachments({
+      workspace: "/repo", sessionId, setError: vi.fn(),
+    }), { initialProps: "a" });
+    const pick = result.current.pickFiles();
+    rerender("b");
+    rerender("a");
+    await act(async () => { first.resolve(["private.txt"]); await pick; });
+    expect(result.current.paths).toEqual([]);
+  });
+
   it("does not open native pickers without a workspace", async () => {
     const { result } = renderHook(() => useContextAttachments({
       workspace: "",

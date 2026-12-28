@@ -82,7 +82,7 @@ func sessionFromHost(v hostapi.SessionView) Session {
 	return Session{
 		ID: v.SessionID, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Status: string(v.Status), Kind: v.Kind,
 		ModelRef: v.ModelRef, Agent: v.AgentID, Goal: v.Goal, Final: v.Final,
-		Title: v.Title, Pinned: v.Pinned, Archived: v.Archived,
+		Title: v.Title, Pinned: v.Pinned, Archived: v.Archived, Harness: v.Harness,
 	}
 }
 

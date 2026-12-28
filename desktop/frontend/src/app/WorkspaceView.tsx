@@ -1,4 +1,8 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
+import { isExternal } from "./hooks/useHarness";
+import { HarnessTerminalContext, useHarnessTerminal } from "../components/terminal/harness-login";
+import { MAX_TERMINALS } from "../components/terminal/useTerminalInstances";
+import { fill } from "../lib/i18n/fill";
 import type { CommandId } from "../workbench/commands/default-keybindings";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
@@ -48,6 +52,14 @@ export function WorkspaceView(props: Props) {
     void ideNav.navigate({ checkoutKey: quote.checkoutKey, path: quote.path, line: quote.startLine, revision: quote.revision });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
+  const login = useHarnessTerminal(workspace, props.workspaceGeneration ?? 0, () => {
+    if (!panel.open || panel.shown !== "terminal") panel.toggleTerminal();
+  }, () => props.onError(fill(labels.terminalAddLimit, { max: MAX_TERMINALS })));
+  const nativeRuns = useMemo(() => {
+    const ids = new Set(props.activeRunIds);
+    for (const row of props.sessions) if (isExternal(row)) ids.delete(row.id);
+    return ids;
+  }, [props.sessions, props.activeRunIds]);
   const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
   runCommand.current = run;
   const plugins = usePluginCatalog({ workspace, workspaceGeneration: props.workspaceGeneration, labels, onError: props.onError });
@@ -93,7 +105,7 @@ export function WorkspaceView(props: Props) {
       health={props.health}
       plugins={plugins}
       agents={props.catalog}
-      sessionId={current?.id || ""}
+      sessionId={c.harness.external ? "" : current?.id || ""}
       runtime={c.runtime}
       ompImport={props.ompImport}
       worktreeCleanupTarget={props.worktreeCleanupTarget}
@@ -139,6 +151,7 @@ export function WorkspaceView(props: Props) {
   }
 
   return (
+    <HarnessTerminalContext.Provider value={login}>
     <WorkspaceChrome
       shell={shell}
       ide={ide}
@@ -146,7 +159,7 @@ export function WorkspaceView(props: Props) {
       panel={panel}
       terminalTrust={{ trusted: props.config.trusted, trusting: props.trusting, onTrust: props.onTrustFromTerminal }}
       debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation, onOpenTimeline: openTimeline }}
-      debugAgents={{ activeRunIds: props.activeRunIds, sessions: props.sessions }}
+      debugAgents={{ activeRunIds: nativeRuns, sessions: props.sessions }}
       pageSidebar={page.sidebar}
       route={route}
       current={current}
@@ -170,6 +183,7 @@ export function WorkspaceView(props: Props) {
           {...props}
           modelRef={c.modelRef}
           frontRunning={c.running}
+          external={c.harness.external}
           onModelChange={c.selectModel}
           agentCeiling={selectedAgent ? { policy: selectedAgent.policy, label: agentName(selectedAgent, labels) } : undefined}
           configKey={props.config.globalDigest}
@@ -277,5 +291,6 @@ export function WorkspaceView(props: Props) {
       />
       <IdeSwitchDialog ask={ideNav.ask} labels={labels} onCancel={ideNav.cancelAsk} />
     </WorkspaceChrome>
+    </HarnessTerminalContext.Provider>
   );
 }

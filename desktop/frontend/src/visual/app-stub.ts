@@ -1,5 +1,6 @@
 import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
+import type { AgentConfig, HarnessSetting, HarnessView } from "../types";
 import type { ExecutionNotebook, GitStatus, Message, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
@@ -275,6 +276,9 @@ function handoff(sessionId: string): WorktreeHandoffPlan {
 function state(open: boolean): WorkspaceState {
   if (!open) return { workspace: "", sessions: [], activeRuns: [] };
   const activeRuns = sessions.some((item) => item.id === session.id) ? [{ sessionId: session.id, runId: "run-demo", sessionEpoch: "1" }] : [];
+  for (const row of sessions) {
+    if (row.harness && row.status === "running") activeRuns.push({ sessionId: row.id, runId: `run-${row.id}`, sessionEpoch: "1" });
+  }
   return { workspace, sessions, activeRuns };
 }
 
@@ -295,8 +299,37 @@ function replace(next: Session): Session {
 }
 
 /** `withSessions: false` opens the project with no sessions yet (a new project's home page). */
-export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
+export function visualApp(projectOpen: boolean, withSessions = true, scenario = ""): AppAPI {
   let open = projectOpen;
+  const views = new Map<string, HarnessView>();
+  function catalog(harness: string, changes: HarnessSetting[]): HarnessView {
+    const state = changes.find((item) => item.id === "model")?.value ?? "demo/fast";
+    const option = (id: string, name: string, choices: string[]) => ({
+      id, name, currentValue: changes.find((item) => item.id === id && choices.includes(item.value))?.value ?? choices[0],
+      options: choices.map((value) => ({ value, name: value })),
+    });
+    return { harness, status: "ready", version: "QA", configOptions: [
+      option("model", "Model", ["demo/fast", "demo/long-context-model-with-a-very-long-label"]),
+      option(harness === "agy" ? "thought_level" : "thinking", "Thinking", state === "demo/fast" ? ["Low", "Medium"] : ["High"]),
+      option("mode", "Mode", ["Plan", "Edit"]),
+    ] };
+  }
+  function start(id: string, cfg: AgentConfig) {
+    const row = replace(pinModel({ ...find(id) }, cfg, "running"));
+    if (cfg.harness) views.set(id, {
+      ...catalog(cfg.harness, cfg.harnessSettings ?? []), status: "running", runId: `run-${id}`,
+      text: "Reviewing the selected file…", thought: "Checking the scope of this change.",
+      activities: [
+        { id: "plan", kind: "plan", title: "Review", text: "Inspect file and suggest a change", status: "in_progress" },
+        { id: "read", kind: "tool_call", title: "Read src/view.ts", status: "completed", text: "Read one file" },
+        { id: "edit", kind: "diff", title: "src/view.ts", text: "-const page = 0;\n+const page = 1;" },
+      ],
+      permission: scenario === "permission" ? { id: "edit-1", title: "Edit src/view.ts?", options: [
+        { optionId: "deny", kind: "reject_once", name: "Skip edit" }, { optionId: "allow", kind: "allow_once", name: "Apply edit" },
+      ] } : undefined,
+    });
+    return started(row);
+  }
   if (!withSessions) sessions = [];
   // The fixture notebook as Core would hold it: a cell edit lands with its expected version and bumps
   // it, and a stale version is refused, so a view switch can show text that was saved (FIXTURE DATA).
@@ -461,6 +494,31 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     UpdateSessionUI: async (id, patch) => ({ sessionId: id, written: true, session: replace({ ...find(id), ...patch }) }),
     CreateSession: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
+    CreateHarnessSession: async (goal, _paths, kind, _base, harness, _generation) => replace({ ...createSession(goal, kind), modelRef: undefined, harness }),
+    DiscoverHarness: async (id, harness, settings, _generation) => {
+      if (scenario === "missing" || scenario === "auth_required" || scenario === "setup_required" || scenario === "untrusted" || scenario === "protocol_error") {
+        return { harness, status: scenario };
+      }
+      return id && !settings.length && views.has(id) ? { ...catalog(harness, []), configOptions: views.get(id)?.configOptions } : catalog(harness, settings);
+    },
+    HarnessState: async (id) => views.get(id) ?? { harness: find(id).harness ?? "lcx", status: "idle" },
+    AnswerHarnessPermission: async (id, runId, permissionId, choice) => {
+      const view = views.get(id);
+      if (!view || view.runId !== runId || view.permission?.id !== permissionId) throw new Error("Expired request");
+      const content = choice === "allow" ? "Applied the edit." : "Skipped the edit.";
+      const rows = transcripts[id];
+      rows.push({ sessionId: id, seq: rows.length, role: "assistant", json: { content }, displayThought: "Reviewed the requested change." });
+      replace({ ...find(id), status: "completed", final: content });
+      const done: HarnessView = { harness: view.harness, runId, status: "completed", configOptions: view.configOptions };
+      views.set(id, done);
+      return done;
+    },
+    CancelSubtree: async (id) => {
+      if (!views.has(id)) return visualAppStub().CancelSubtree(id);
+      views.delete(id);
+      replace({ ...find(id), status: "interrupted" });
+      return { requested: [id], elsewhere: [], changed: [], unknown: [], truncated: false };
+    },
     GetSessionRuntime: async (id) => ({ ...runtimeOf(id), path: "" }),
     InspectSessionWorktree: async (id) => {
       const binding = runtimeOf(id);
@@ -503,11 +561,11 @@ export function visualApp(projectOpen: boolean, withSessions = true): AppAPI {
     },
     TrustWorkspace: async () => visualAppStub().GetConfigState(),
     SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
-    StartAgent: async (id, cfg) => started(replace(pinModel({ ...find(id) }, cfg, "running"))),
+    StartAgent: async (id, cfg) => start(id, cfg),
     ContinueAgent: async (id, content, cfg) => {
       const rows = transcripts[id] ?? [];
       transcripts[id] = [...rows, { sessionId: id, seq: (rows.at(-1)?.seq ?? -1) + 1, role: "user", json: { content } }];
-      return started(replace(pinModel({ ...find(id) }, cfg, "running")));
+      return start(id, cfg);
     },
     GetWorkflowSummary: async (id) => (id === gate.id ? gateSummary : null),
     ApproveWorkflowGate: async () => ({ ...gateSummary, status: "running", pendingGates: [] }),

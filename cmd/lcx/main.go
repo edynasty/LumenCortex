@@ -128,6 +128,8 @@ func run() error {
 		return printJSON(engine.Health())
 	}
 	switch args[0] {
+	case "harness":
+		return runHarnessCommand(ctx, engine, args[1:])
 	case "eval":
 		return runEvalCommand(ctx, engine, args[1:])
 	case "cognition":

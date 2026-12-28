@@ -383,7 +383,8 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
-	if hostapi.IsP4Method(method) {
+	harness := method == hostapi.MethodProbeHarness || method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission
+	if hostapi.IsP4Method(method) || harness {
 		if cc.TransportKind != hostapi.TransportDaemon {
 			return hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
 		}
@@ -398,7 +399,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	if err != nil {
 		return err
 	}
-	if m.Kind == hostapi.KindCommand {
+	if m.Kind == hostapi.KindCommand || method == hostapi.MethodProbeHarness {
 		if err := f.beginMutation(); err != nil {
 			return err
 		}
@@ -416,7 +417,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
 	}
-	if hostapi.IsP4Method(method) {
+	if hostapi.IsP4Method(method) || harness {
 		if a, ok := ctx.Value(p4PreflightKey{}).(*p4Preflight); !ok || grant != a.generation {
 			return hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed")
 		}
@@ -448,6 +449,27 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 		}
 		reqCaps = env.p4.required
 	}
+	if harness {
+		if cc.ClientID == "" || cc.Principal.Name == "" {
+			return hostapi.NewError(hostapi.CodeNotAuthenticated, "")
+		}
+		pf := ctx.Value(p4PreflightKey{}).(*p4Preflight)
+		reqCaps = pf.required
+		// Recheck source visibility at publication, not just before a possibly
+		// slow probe. Never disclose a live projection of a retracted session.
+		if sid := pf.harness.scope.SessionID; sid != "" {
+			deliver := write
+			write = func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
+				if f.engine.WP8SessionAccess(ctx, sid) != nil {
+					return p3Hidden()
+				}
+				if deliver == nil {
+					return nil
+				}
+				return deliver(out, receipt)
+			}
+		}
+	}
 	hfn, ok := handlers[m.Name]
 	if env.p4 != nil && env.p4.v17 != nil && env.p4.v17.globalSkill {
 		return hostapi.NewError(hostapi.CodeNotSupported, "global skills require the daemon coordinator")
@@ -457,9 +479,9 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	}
 
 	// Daemon IPC mutations require durable receipts (P2-ENG-02) with V12-04 post-commit encode safety.
-	// An acknowledgement is the exception: its command identity is the target receipt and it writes no
-	// receipt of its own (P2INC-OPUS-F03), so it takes the plain guarded path below.
-	if cc.TransportKind == hostapi.TransportDaemon && m.Name != hostapi.MethodAcknowledgeReceipt {
+	// An acknowledgement targets an existing receipt (P2INC-OPUS-F03). A live harness
+	// decision consumes a pending callback and must not persist its display payload.
+	if cc.TransportKind == hostapi.TransportDaemon && m.Name != hostapi.MethodAcknowledgeReceipt && m.Name != hostapi.MethodAnswerHarnessPermission {
 		if spec, ok := hostapi.LookupIPCMethod(m.Name); ok && spec.RequiresCommandID {
 			switch m.Name {
 			case hostapi.MethodDeleteSession:
@@ -588,7 +610,7 @@ func isQuiesceBlockedMethod(method string) bool {
 		return m.Kind == hostapi.KindCommand
 	}
 	switch method {
-	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover,
+	case hostapi.MethodCreateSession, hostapi.MethodStartExecution, hostapi.MethodStartIntent, hostapi.MethodRecoveryChildRecover, hostapi.MethodProbeHarness,
 		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart,
 		hostapi.MethodDebugAgentStart, hostapi.MethodMCPLiveStart,
 		hostapi.MethodEvalKernelCreate, hostapi.MethodEvalKernelExecute, hostapi.MethodEvalKernelRestart,

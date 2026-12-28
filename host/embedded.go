@@ -142,7 +142,7 @@ func embeddedGrants(grants []string) []string {
 	}
 	var legacy []string
 	for _, c := range hostapi.SupportedCapabilities() {
-		if c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) && !hostapi.IsV16ExplicitCapability(c) && !hostapi.IsV17ExplicitCapability(c) {
+		if c != hostapi.CapExternalHarness && c != hostapi.CapRecoveryChild && !hostapi.IsV15AddedCapability(c) && !hostapi.IsV16ExplicitCapability(c) && !hostapi.IsV17ExplicitCapability(c) {
 			legacy = append(legacy, c)
 		}
 	}
@@ -206,6 +206,9 @@ func (h *Embedded) callContext() CallContext {
 type handler func(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error)
 
 var handlers = map[string]handler{
+	hostapi.MethodProbeHarness:                    handleExternalHarness,
+	hostapi.MethodHarnessState:                    handleExternalHarness,
+	hostapi.MethodAnswerHarnessPermission:         handleExternalHarness,
 	hostapi.MethodSessionContextWindow:            handleSessionContextWindow,
 	hostapi.MethodSessionContextGraph:             handleSessionContextGraph,
 	hostapi.MethodVerificationGet:                 handleVerificationGet,

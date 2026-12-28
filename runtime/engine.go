@@ -124,9 +124,10 @@ type Engine struct {
 	closeErr           error // release/teardown result; published before shutdownDone closes
 	closeCatalogErr    error // advisory MCP catalog outcome; reported separately from release proof
 	jobAdmissions      int
-	oneShotRuns        sync.WaitGroup // Add under runsMu before closing; includes terminal event publication.
-	workspaceEffects   int            // effects and resource transitions in flight, guarded by runsMu
-	schedulerQuiescing bool           // blocks new occurrences, not work already admitted
+	oneShotRuns        sync.WaitGroup                // Add under runsMu before closing; includes terminal event publication.
+	harnessProbes      map[string]context.CancelFunc // bounded setup-only processes, guarded by runsMu
+	workspaceEffects   int                           // effects and resource transitions in flight, guarded by runsMu
+	schedulerQuiescing bool                          // blocks new occurrences, not work already admitted
 	// A job/effect transition or a Run leaving resources behind invalidates an
 	// earlier inventory sample. Guarded by runsMu, as are the counts above.
 	admissionRevision         uint64
@@ -234,6 +235,7 @@ type Health struct {
 }
 
 type SessionInfo struct {
+	Harness   string    `json:"harness"`
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -282,7 +284,9 @@ type ShellResult struct {
 }
 
 type SessionOptions struct {
-	Goal string `json:"goal"`
+	Harness      string   `json:"harness,omitempty"`
+	HarnessPaths []string `json:"-"` // checkout-relative context, checked again under the run lease
+	Goal         string   `json:"goal"`
 	// Input is the session's first transcript row, written in the transaction that
 	// creates the session. When empty the goal is the first row.
 	Input      string           `json:"input,omitempty"`
@@ -667,6 +671,9 @@ func (e *Engine) beginShutdownLocked() <-chan struct{} {
 		for _, job := range e.titles {
 			job.cancel()
 		}
+		for _, cancel := range e.harnessProbes {
+			cancel()
+		}
 		if e.schedules != nil {
 			e.schedules.BeginClose()
 		}
@@ -902,7 +909,7 @@ func newSessionID() (string, error) {
 // NewSession creates a session and writes its first transcript row (opts.Input,
 // else the goal) in the same transaction. A goal that is empty after
 // strings.TrimSpace is rejected. opts.Metadata is host-owned: it cannot set the
-// core-owned keys runtime, subagent or import.
+// core-owned keys or change the separately stored executor binding.
 func (e *Engine) NewSession(ctx context.Context, opts SessionOptions) (*SessionHandle, error) {
 	if opts.Metadata != nil {
 		raw, err := json.Marshal(opts.Metadata)
@@ -912,6 +919,9 @@ func (e *Engine) NewSession(ctx context.Context, opts SessionOptions) (*SessionH
 		if err := session.CheckHostMetadata(raw); err != nil {
 			return nil, err
 		}
+	}
+	if err := e.validateSessionHarness(ctx, opts); err != nil {
+		return nil, err
 	}
 	return e.createSession(ctx, opts)
 }
@@ -959,6 +969,7 @@ func (e *Engine) persistSession(ctx context.Context, id string, opts SessionOpti
 	v := session.Session{
 		ID: id, CreatedAt: now, UpdatedAt: now, Status: "created",
 		Goal: opts.Goal, Metadata: metadata,
+		Executor: session.HarnessBinding{Harness: opts.Harness, Paths: opts.HarnessPaths},
 	}
 	if err := protocol.ValidateImages(opts.Images); err != nil {
 		return nil, err
@@ -999,6 +1010,7 @@ func (e *Engine) announceSession(ctx context.Context, id, goal string) {
 func sessionInfo(v session.Session) SessionInfo {
 	return SessionInfo{
 		ID: v.ID, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Status: v.Status,
+		Harness:  v.Executor.Harness,
 		Provider: v.Provider, Model: v.Model, ModelRef: v.ModelRef, Agent: v.AgentID, Goal: v.Goal, Metadata: v.Metadata,
 		Final: v.Final, Usage: v.Usage, Error: v.Error,
 	}

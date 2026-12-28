@@ -574,6 +574,8 @@ export type TaskHandoff = {
  */
 export type Session = {
   id: string;
+  /** The executor is fixed at creation; older rows are native. */
+  harness?: string;
   createdAt: string;
   updatedAt: string;
   status: string;
@@ -965,7 +967,31 @@ export type ReasoningEffortChoices = { levels: string[]; accepted: Record<string
 
 export type AgentEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "auto";
 
+export type HarnessSetting = { id: string; value: string };
+export type HarnessChoice = { value: string; name: string };
+export type HarnessOption = {
+  id: string; name: string; category?: string; currentValue: string; options?: HarnessChoice[] | null;
+};
+export type HarnessPermissionOption = { optionId: string; name: string; kind: string };
+export type HarnessPermission = { id: string; title: string; options?: HarnessPermissionOption[] | null };
+export type HarnessActivity = { id: string; kind: string; title?: string; status?: string; text?: string };
+export type HarnessView = {
+  harness: string;
+  status: "ready" | "missing" | "auth_required" | "setup_required" | "untrusted" | "protocol_error"
+    | "running" | "idle" | "failed" | "interrupted" | "completed";
+  version?: string;
+  runId?: string;
+  text?: string;
+  thought?: string;
+  configOptions?: HarnessOption[] | null;
+  activities?: HarnessActivity[] | null;
+  permission?: HarnessPermission | null;
+};
+
 export type AgentConfig = {
+  harness?: string;
+  harnessSettings?: HarnessSetting[];
+  harnessPaths?: string[];
   modelRef?: string;
   effort?: AgentEffort;
   policy?: "read-only" | "workspace" | "full";

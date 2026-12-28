@@ -34,6 +34,7 @@ type Session struct {
 	Model           string                `json:"model,omitempty"`
 	ModelRef        string                `json:"modelRef,omitempty"`
 	Agent           string                `json:"agent,omitempty"`
+	Harness         string                `json:"harness,omitempty"`
 	Title           string                `json:"title,omitempty"`
 	Pinned          bool                  `json:"pinned,omitempty"`
 	Archived        bool                  `json:"archived,omitempty"`
@@ -43,7 +44,7 @@ type Session struct {
 	Cause           *SessionCause         `json:"cause,omitempty"`
 	Runtime         *SessionRuntimeRecord `json:"runtime,omitempty"`
 	Usage           *SessionUsage         `json:"usage,omitempty"`
-	// WorktreeError is populated only on the direct answer to CreateSessionWithRuntime when Core
+	// WorktreeError is populated only on the direct answer to a worktree creation when Core
 	// already persisted the session but AttachWorktree subsequently failed (SR-06): the session exists
 	// as local without an attached worktree, so callers keep its identity without creating duplicates
 	// and do not silently treat it as worktree-ready.
@@ -86,7 +87,7 @@ func sessionFromRow(row hostapi.SessionRow) Session {
 	s := Session{
 		ID: v.SessionID, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Status: string(v.Status), Kind: v.Kind,
 		Goal: v.Goal, Final: v.Final, Provider: row.Provider, Model: row.Model, ModelRef: v.ModelRef, Agent: v.AgentID,
-		Title: v.Title, Pinned: v.Pinned, Archived: v.Archived,
+		Title: v.Title, Pinned: v.Pinned, Archived: v.Archived, Harness: v.Harness,
 		Delegation: row.Delegation, ParentSessionID: row.ParentID, ChildMode: row.ChildMode,
 	}
 	if c := row.Cause; c != nil {

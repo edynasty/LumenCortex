@@ -41,15 +41,32 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	if minor < 8 && method == hostapi.MethodRecoveryChildPlan && len(raw) != 0 {
 		return projectSliceFields(raw, "entries", "worktreeDigest")
 	}
-	if minor >= 4 || len(raw) == 0 {
+	if minor >= 10 || len(raw) == 0 {
 		return raw, nil
 	}
 	m, ok := hostapi.LookupMethod(method)
 	if !ok {
 		return raw, nil
 	}
-	if err := requireCompleteLegacySession(m.Response, raw); err != nil {
-		return nil, err
+	sessionFields := []string{"harness"}
+	if minor < 4 {
+		if err := requireCompleteLegacySession(m.Response, raw); err != nil {
+			return nil, err
+		}
+		sessionFields = append(sessionFields, "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
+	}
+	switch m.Response {
+	case "SessionView":
+		return projectObjectFields(raw, sessionFields...)
+	case "SessionPage":
+		return projectSliceFields(raw, "sessions", sessionFields...)
+	case "SessionRow":
+		return projectNestedField(raw, "session", sessionFields...)
+	case "SessionRowPage":
+		return projectNestedSliceField(raw, "sessions", "session", sessionFields...)
+	}
+	if minor >= 4 {
+		return raw, nil
 	}
 	var remove []string
 	switch m.Response {
@@ -75,20 +92,12 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 		remove = []string{"resourceRevision"}
 	case "WorkspaceView":
 		remove = []string{"resourceRevision"}
-	case "SessionView":
-		remove = []string{"resourceRevision", "contentOmitted", "omittedFields", "originalBytes"}
 	case "RunView":
 		remove = []string{"owner", "resourceRevision"}
 	case "HandshakeResponse", "WorkspaceOpenView":
 		return projectNestedField(raw, "workspace", "resourceRevision")
 	case "WorkspaceListView", "DaemonDrainResult":
 		return projectNestedSliceField(raw, "workspaces", "workspace", "resourceRevision")
-	case "SessionPage":
-		return projectSliceFields(raw, "sessions", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
-	case "SessionRow":
-		return projectNestedField(raw, "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
-	case "SessionRowPage":
-		return projectNestedSliceField(raw, "sessions", "session", "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
 	case "EventPage", "EventsHistoryPage":
 		return projectSliceFields(raw, "events", "resourceRevision")
 	case "EventDetailView":
@@ -99,6 +108,10 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	if len(remove) == 0 {
 		return raw, nil
 	}
+	return projectObjectFields(raw, remove...)
+}
+
+func projectObjectFields(raw json.RawMessage, remove ...string) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err

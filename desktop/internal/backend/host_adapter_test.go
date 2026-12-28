@@ -2,9 +2,11 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -13,6 +15,105 @@ import (
 
 // DT-04b/DT-08: the migrated bindings reach Core through the Host adapter over the managed lcx
 // daemon. These tests drive the real backend.Runtime (the object every Wails binding delegates to).
+
+func TestHarnessIntentKeepsNativeOptionsOutOfExternalRequests(t *testing.T) {
+	cfg := AgentConfig{
+		Harness: "agy", HarnessSettings: []hostapi.HarnessSetting{{ID: "mode", Value: "plan"}}, HarnessPaths: []string{"src/input.go"},
+		Agent: "native", ModelRef: "a/b", Effort: "high", Policy: "workspace", Delegation: "isolated",
+		MaxTokens: 10, MaxSteps: 2, MaxToolCallsPerStep: 1, ToolDenylist: []string{"shell"},
+	}
+	req, err := startIntentRequest("session", "follow up", cfg)
+	if err != nil || req.Scope.SessionID != "session" || req.Input != "follow up" || req.Mode != hostapi.ModeInteractive || req.Harness != "agy" ||
+		!slices.Equal(req.HarnessSettings, cfg.HarnessSettings) || !slices.Equal(req.HarnessPaths, cfg.HarnessPaths) ||
+		!slices.Contains(req.RequiredCapabilities, hostapi.CapExternalHarness) || !slices.Contains(req.RequiredCapabilities, hostapi.CapStartRefusals) {
+		t.Fatalf("external intent: %+v, %v", req, err)
+	}
+	if req.AgentID != "" || req.ModelRef != "" || req.Effort != "" || req.Policy != "" || req.Delegation != "" || req.Limits != nil || len(req.DeniedToolIDs) != 0 {
+		t.Fatalf("native options reached the external agent: %+v", req)
+	}
+	r := &Runtime{}
+	cfg.Debug = &lcx.AgentDebugOptions{PauseOnStart: true}
+	if _, err := r.StartAgent(t.Context(), "session", cfg); !errors.Is(err, ErrStartOptionUnsupported) {
+		t.Fatalf("external debug should fail before dispatch: %v", err)
+	}
+	for _, p := range []string{"/tmp/file", "../file", "a/../b", `C:\\file`} {
+		if _, err := startIntentRequest("session", "follow up", AgentConfig{Harness: "agy", HarnessPaths: []string{p}}); err == nil {
+			t.Fatalf("accepted non-canonical path %q", p)
+		}
+	}
+	if _, err := r.StartAgent(t.Context(), "session", AgentConfig{Harness: "lcx", HarnessSettings: cfg.HarnessSettings}); !errors.Is(err, ErrStartOptionUnsupported) {
+		t.Fatalf("external settings silently dropped on a native start: %v", err)
+	}
+}
+
+func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
+	r, _ := openHostRuntime(t)
+	ctx := t.Context()
+	displayed := r.Generation()
+	if _, err := r.OpenWorkspace(ctx, canonicalDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	useInterceptedClient(t, r, func(method string, _ json.RawMessage) (json.RawMessage, bool, error) {
+		if method != hostapi.MethodHandshake {
+			t.Fatalf("stale composer reached the new workspace: %s", method)
+		}
+		return nil, false, nil
+	})
+	for _, generation := range []uint64{0, displayed} {
+		for _, id := range []string{"", "existing"} {
+			if view, err := r.ProbeHarness(ctx, id, "agy", nil, generation); !errors.Is(err, ErrWorkspaceChanged) || view.Status != "" {
+				t.Fatalf("probe session %q at generation %d: %+v, %v", id, generation, view, err)
+			}
+		}
+		for _, kind := range []string{RuntimeLocal, RuntimeWorktree} {
+			if row, err := r.CreateHarnessSession(ctx, "private draft", nil, kind, "", "agy", generation); !errors.Is(err, ErrWorkspaceChanged) || row.ID != "" {
+				t.Fatalf("create %s at generation %d: %+v, %v", kind, generation, row, err)
+			}
+		}
+	}
+}
+
+func TestHarnessRejectsStaleSnapshotsAndNeverRetriesPermission(t *testing.T) {
+	r, workspace := openHostRuntime(t)
+	ctx := t.Context()
+	other := canonicalDir(t)
+	calls := 0
+	lost := hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
+	useInterceptedClient(t, r, func(method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+		switch method {
+		case hostapi.MethodHandshake:
+			return nil, false, nil
+		case hostapi.MethodAnswerHarnessPermission:
+			calls++
+			var req hostapi.AnswerHarnessPermissionRequest
+			if err := json.Unmarshal(raw, &req); err != nil || req.Scope.SessionID != "s" || req.RunID != "r" || req.PermissionID != "p" || req.OptionID != "" {
+				t.Fatalf("bad cancel request: %+v, %v", req, err)
+			}
+			return nil, true, lost
+		case hostapi.MethodProbeHarness:
+			for _, target := range []string{other, workspace} {
+				if _, err := r.OpenWorkspace(ctx, target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return json.RawMessage(`{"harness":"agy","status":"ready"}`), true, nil
+		default:
+			t.Fatalf("unexpected dispatch: %s", method)
+			return nil, true, nil
+		}
+	})
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.HarnessState(cancelled, "s"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled read: %v", err)
+	}
+	if _, err := r.AnswerHarnessPermission(ctx, "s", "r", "p", ""); hostCode(err) != hostapi.CodeOutcomeUnknown || calls != 1 {
+		t.Fatalf("lost answer: %v, calls=%d", err, calls)
+	}
+	if stale, err := r.ProbeHarness(ctx, "", "agy", nil, r.Generation()); !errors.Is(err, ErrWorkspaceChanged) || stale.Status != "" {
+		t.Fatalf("probe result crossed a workspace generation: %+v, %v", stale, err)
+	}
+}
 
 func TestDaemonExecutableFromPath(t *testing.T) {
 	dir := t.TempDir()

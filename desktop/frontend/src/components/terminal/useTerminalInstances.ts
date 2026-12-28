@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { HarnessTerminalContext, type HarnessLogin } from "./harness-login";
 import { bridge } from "../../lib/bridge";
 import type { StartTerminal, TerminalCheckout } from "./types";
 
@@ -16,6 +17,7 @@ export type TerminalInstance = {
   /** Where its shell started; a shell never changes directory. */
   checkout: TerminalCheckout;
   start: StartTerminal;
+  login?: HarnessLogin;
   /** Bumped by "New terminal": the shell is replaced in place, in the IDE's checkout of the moment. */
   restart: number;
   status: TerminalStatus;
@@ -66,7 +68,7 @@ export function mayTakeFocus(focus: TerminalFocus, guard: TerminalFocusGuard | u
   return now === null || now === document.body || now === origin || Boolean(host?.contains(now));
 }
 
-type Target = { checkout: TerminalCheckout; start: StartTerminal };
+type Target = { checkout: TerminalCheckout; start: StartTerminal; login?: HarnessLogin };
 /** What the terminals belong to: a change of any part is a new generation. */
 export type TerminalOwner = { workspace: string; generation?: number; open: boolean; managed?: readonly ExistingTerminal[] };
 type State = { owner: TerminalOwner; instances: TerminalInstance[]; active: number; focus: TerminalFocus };
@@ -103,19 +105,33 @@ function generation(owner: TerminalOwner, target: Target, focus: TerminalFocus):
 export function useTerminalInstances(owner: TerminalOwner, target: Target) {
   const targetRef = useRef(target);
   targetRef.current = target;
-  const [state, setState] = useState(() => generation(owner, target, { key: 0, tick: 0 }));
+  const terminal = useContext(HarnessTerminalContext);
+  const request = terminal?.request;
+  // A newly opened, empty panel can use its first shell. A restored shell must never receive input.
+  const initial = useRef(owner.open && !owner.managed?.length ? request : undefined);
+  const [state, setState] = useState(() => generation(owner, { ...target, login: initial.current?.id }, { key: 0, tick: 0 }));
   const { workspace, generation: ownerGeneration, open, managed } = state.owner;
   if (workspace !== owner.workspace || ownerGeneration !== owner.generation || open !== owner.open || managed !== owner.managed) {
     setState(generation(owner, target, state.focus));
   }
 
-  const add = useCallback(() => {
+  const addShell = useCallback((login?: HarnessLogin) => {
     setState((current) => {
       if (current.instances.length >= MAX_TERMINALS) return current;
-      const instance = createInstance(current.instances, targetRef.current, current.owner.managed ? (current.owner.generation ?? 0) : undefined);
+      const instance = createInstance(current.instances, { ...targetRef.current, login }, current.owner.managed ? (current.owner.generation ?? 0) : undefined);
       return { ...current, instances: [...current.instances, instance], active: instance.key, focus: { key: instance.key, tick: current.focus.tick + 1 } };
     });
   }, []);
+
+  const add = useCallback(() => addShell(), [addShell]);
+  const handled = useRef<typeof request>();
+  useEffect(() => {
+    if (!terminal || !request || request === handled.current || !owner.open) return;
+    handled.current = request;
+    const full = state.instances.length >= MAX_TERMINALS;
+    if (request !== initial.current && !full) addShell(request.id);
+    terminal.consume(request, full && request !== initial.current);
+  }, [request, owner.open, terminal, state.instances.length, addShell]);
 
   /** Shows a tab; the keyboard follows unless it stays in the tab list (arrow keys). */
   const select = useCallback((key: number, takeKeyboard: boolean) => {
@@ -139,7 +155,7 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
     setState((current) => ({
       ...current,
       instances: current.instances.map((instance) =>
-        instance.key === current.active ? { ...instance, ...targetRef.current, restart: instance.restart + 1, status: "starting", error: "" } : instance
+        instance.key === current.active ? { ...instance, ...targetRef.current, login: undefined, restart: instance.restart + 1, status: "starting", error: "" } : instance
       ),
       focus: { key: current.active, tick: current.focus.tick + 1 },
     }));

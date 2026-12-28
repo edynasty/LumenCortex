@@ -18,6 +18,7 @@ import (
 var (
 	processEnvName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	processSecretName  = regexp.MustCompile(`AUTH$|AUTHORIZATION|APIKEY|TOKEN|BEARER|CREDENTIAL|COOKIE|PASSWD|PASSWORD|PASSPHRASE|SECRET|PRIVATEKEY|ACCESSKEY`)
+	processSecretFlag  = regexp.MustCompile(`(?i)^--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|secret|password|passwd|token|authorization|credential|cookie)(?:$|[=:\s])`)
 	processSecretValue = regexp.MustCompile(`(?i)\{\s*(?:env|secret)\s*:|\b(?:basic|bearer)\s+|` +
 		`\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9._-]{6,}|\b(?:AKIA|ASIA)[0-9a-z]{16}\b|\b(?:AIza|eyJ)[a-z0-9._-]{16,}|` +
 		`-----BEGIN .*PRIVATE KEY|(?:api[_-]?key|access[_-]?key|secret|password|passwd|token|authorization|credential|cookie|[?&]key)\s*[:=]|://[^/\s]+@`)
@@ -41,6 +42,32 @@ func unsafeProcessName(name string) bool {
 
 func unsafeProcessValue(value string) bool {
 	return strings.ContainsAny(value, "\x00\r\n") || processSecretValue.MatchString(value) || diag.MaskSecrets(value) != value
+}
+
+// SafeProcessArgument rejects credential references, sensitive flags (including
+// a flag followed by its value in the next argument), and control characters.
+func SafeProcessArgument(value string) bool {
+	return !unsafeProcessValue(value) && !processSecretFlag.MatchString(value)
+}
+
+// SafeProcessEnv checks a proposed delegation against the same literal-only
+// environment policy as execution.env, without reading or expanding values.
+func SafeProcessEnv(env map[string]string) bool {
+	return validateProcessEnv(&Execution{Env: env}) == nil
+}
+
+func validateHarnesses(harnesses map[string]Harness) error {
+	for _, h := range harnesses {
+		if h.Path != "" && (!filepath.IsAbs(h.Path) || strings.TrimSpace(h.Path) != h.Path || unsafeProcessValue(h.Path)) {
+			return invalid("harness path must be an absolute executable path without credentials")
+		}
+		for _, arg := range h.Args {
+			if !SafeProcessArgument(arg) {
+				return invalid("harness args must be literal arguments without credentials")
+			}
+		}
+	}
+	return nil
 }
 
 // processDir accepts exactly one absolute directory, never a list or a

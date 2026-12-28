@@ -19,6 +19,7 @@ import type { InspectorLabels, InspectorPolicy, InspectorSubjectHead, InspectorT
 
 type Props = {
   tab: InspectorTab;
+  external?: boolean;
   events: RuntimeEvent[];
   modelRef: string;
   models: SelectOption[];
@@ -83,6 +84,7 @@ type Props = {
 
 export function WorkspaceInspector({
   tab,
+  external,
   events,
   modelRef,
   models,
@@ -138,7 +140,8 @@ export function WorkspaceInspector({
 }: Props) {
   return (
     <Inspector
-      tab={tab}
+      tab={external ? "files" : tab}
+      filesOnly={external}
       events={events}
       modelRef={modelRef}
       models={models}

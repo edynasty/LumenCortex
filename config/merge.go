@@ -102,6 +102,14 @@ func (c *Config) merge(source string) error {
 		})
 	}
 	c.eff.Execution = g.Execution.Limits()
+	if w.Harnesses != nil {
+		c.eff.Warnings = append(c.eff.Warnings, Warning{
+			Code: WarnGlobalOnly, Path: c.workspace.Path, Key: "harnesses",
+			Message: fmt.Sprintf("ignored harnesses in %s: external harnesses are read from the global file %s only",
+				c.workspace.Path, c.global.Path),
+		})
+	}
+	c.eff.Harnesses = g.Harnesses
 	// The worktree quarantine vault lives under this machine's state: global file only.
 	if w.WorktreeQuarantine != nil {
 		c.eff.Warnings = append(c.eff.Warnings, Warning{
@@ -413,10 +421,21 @@ func cloneDocument(d Document) Document {
 	return d
 }
 
+func cloneHarnesses(in map[string]Harness) map[string]Harness {
+	out := maps.Clone(in)
+	for name, h := range out {
+		h.Args = slices.Clone(h.Args)
+		h.MCPServers = slices.Clone(h.MCPServers)
+		out[name] = h
+	}
+	return out
+}
+
 func cloneFile(f File) File {
 	out := f
 	out.Failover = slices.Clone(f.Failover)
 	out.DisabledTools = slices.Clone(f.DisabledTools)
+	out.Harnesses = cloneHarnesses(f.Harnesses)
 	out.Roles = cloneRoles(f.Roles)
 	if f.Compaction != nil {
 		v := f.Compaction.clone()

@@ -66,6 +66,9 @@ func (d *Daemon) handleConfigGet(ctx context.Context, client *AuthenticatedClien
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode global configuration")
 	}
 	eff := cfg.Effective()
+	// Agent launch authority belongs to the local global file. Avoid echoing
+	// environment values or executable search paths in effective settings.
+	eff.Execution.PathPrepend, eff.Execution.Env = nil, nil
 	// These prompts live in separate files, not in the editable documents.
 	// Keep their full-content digests and resolved models, but do not send up
 	// to 128 KiB per definition in every settings or draft read.
@@ -150,6 +153,8 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		if err := rejectWorkspaceGlobalOnlyKeys(parsed); err != nil {
 			return nil, nil, err
 		}
+	} else if parsed.Harnesses != nil || parsed.Execution != nil && (parsed.Execution.PathPrepend != nil || parsed.Execution.Env != nil) {
+		return nil, nil, hostapi.NewError(hostapi.CodePermissionDenied, "edit agent launch settings in the local global configuration file")
 	}
 
 	digest := PlainIntentDigest(hostapi.MethodConfigPatch, client.ClientID, req.Params)
@@ -181,6 +186,16 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 			var previous []string
 			if existing != nil {
 				previous = existing.File.DisabledTools
+				// Neither a legacy client nor a newer full-document editor can
+				// drop or replace local launch settings. Restore only from the
+				// exact revision protected by the subsequent save CAS.
+				parsed.Harnesses = existing.File.Harnesses
+				if launch := existing.File.Execution; launch != nil && (launch.PathPrepend != nil || launch.Env != nil) {
+					if parsed.Execution == nil {
+						parsed.Execution = &config.Execution{}
+					}
+					parsed.Execution.PathPrepend, parsed.Execution.Env = launch.PathPrepend, launch.Env
+				}
 			}
 			if len(previous) != 0 && parsed.DisabledTools == nil {
 				d.coordMu.Unlock()
@@ -815,6 +830,9 @@ func rejectWorkspaceGlobalOnlyKeys(f config.File) error {
 	if f.Execution != nil {
 		bad = append(bad, "execution")
 	}
+	if f.Harnesses != nil {
+		bad = append(bad, "harnesses")
+	}
 	if f.LSP != nil {
 		bad = append(bad, "lsp")
 	}
@@ -953,6 +971,12 @@ func restoreRedactedHeaders(path, expectedDigest string, parsed config.File, exi
 }
 
 func redactConfigFile(f config.File, minor int) config.File {
+	f.Harnesses = nil
+	if f.Execution != nil && (f.Execution.Env != nil || f.Execution.PathPrepend != nil) {
+		execution := *f.Execution
+		execution.PathPrepend, execution.Env = nil, nil
+		f.Execution = &execution
+	}
 	if minor < 9 && f.Features != nil && f.Features.Notebooks == "auto" {
 		features := *f.Features
 		features.Notebooks = ""

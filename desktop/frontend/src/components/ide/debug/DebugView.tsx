@@ -124,7 +124,8 @@ export function DebugView({ debug, links, labels, focusRequest, agentRuns, onOpe
 
   // §3.2: the conversation debugging hangs under.
   if (host.kind === "none") {
-    const reason = host.reason === "otherCheckout" ? labels.rdNoHostOther : host.reason === "noConversation" ? labels.rdNoHostNew : labels.rdNoHostUnknown;
+    const reason = host.reason === "external" ? labels.harnessNoDebug
+      : host.reason === "otherCheckout" ? labels.rdNoHostOther : host.reason === "noConversation" ? labels.rdNoHostNew : labels.rdNoHostUnknown;
     return shell(note(labels.rdNoHost, createError || reason, (
       <Button size="sm" variant="primary" disabled={creating} onClick={() => void createConversation()}>{labels.rdNewConversation}</Button>
     ), createError ? "is-error" : ""));

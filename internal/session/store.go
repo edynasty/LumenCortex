@@ -60,6 +60,8 @@ type Session struct {
 	StartRecoveryNotice bool   `json:"-"` // result of BeginRun only, not a session field
 	// Retry is the session's recovery contract (migration 0020). It is internal: no public JSON exposes it.
 	Retry *RetryContract `json:"-"`
+	// Executor is Core-owned. Host metadata is never evidence of executor identity.
+	Executor HarnessBinding `json:"-"`
 }
 
 type Message struct {
@@ -142,12 +144,27 @@ func insertSession(ctx context.Context, db execer, v Session) error {
 	if v.Status == "" {
 		v.Status = "running"
 	}
+	if v.Executor.Harness == "" {
+		v.Executor.Harness = "lcx"
+	}
+	// Only BindHarness may attach the remote ID, under a live RunOwner.
+	if v.Executor.RemoteID != "" || !v.Executor.valid() {
+		return ErrInvalid
+	}
+	var paths any
+	if len(v.Executor.Paths) != 0 {
+		raw, err := json.Marshal(v.Executor.Paths)
+		if err != nil {
+			return err
+		}
+		paths = string(raw)
+	}
 	_, err := db.ExecContext(ctx, `
-INSERT INTO sessions(id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json)
-VALUES(?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''))
+INSERT INTO sessions(id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, harness, harness_paths_json)
+VALUES(?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?)
 `, v.ID, v.CreatedAt.Format(time.RFC3339Nano), v.UpdatedAt.Format(time.RFC3339Nano), v.Status,
 		v.Provider, v.Model, v.ModelRef, v.AgentID, v.Goal, normalizeJSON(v.Metadata, "{}"), v.Final,
-		normalizeJSON(v.Usage, ""), normalizeJSON(v.Error, ""))
+		normalizeJSON(v.Usage, ""), normalizeJSON(v.Error, ""), v.Executor.Harness, paths)
 	return err
 }
 
@@ -177,15 +194,26 @@ func getSession(ctx context.Context, q rowQuerier, id string) (Session, error) {
 	var provider, model, modelRef, agentID sql.NullString
 	var metadata string
 	var final, usage, errJSON, retry sql.NullString
+	var paths []byte
 	err := q.QueryRowContext(ctx, `
-SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json
+SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json,
+       harness, COALESCE(harness_remote_id, ''), harness_paths_json
 FROM sessions WHERE id = ?
-`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry)
+`, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry,
+		&v.Executor.Harness, &v.Executor.RemoteID, &paths)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
 	if err != nil {
 		return Session{}, err
+	}
+	if paths != nil {
+		if err := json.Unmarshal(paths, &v.Executor.Paths); err != nil {
+			return Session{}, err
+		}
+	}
+	if !v.Executor.valid() {
+		return Session{}, ErrInvalid
 	}
 	v.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
@@ -380,8 +408,8 @@ func (s *Store) ConfirmSessionMembership(ctx context.Context, ids []string, revi
 		var updated, metadata string
 		var modelRef, agentID, final, errJSON sql.NullString
 		err = tx.QueryRowContext(ctx, `
-SELECT id, updated_at, status, model_ref, agent_id, goal, metadata_json, final, error_json
-FROM sessions WHERE id = ?`, id).Scan(&row.ID, &updated, &row.Status, &modelRef, &agentID, &row.Goal, &metadata, &final, &errJSON)
+SELECT id, updated_at, status, model_ref, agent_id, goal, metadata_json, final, error_json, harness
+FROM sessions WHERE id = ?`, id).Scan(&row.ID, &updated, &row.Status, &modelRef, &agentID, &row.Goal, &metadata, &final, &errJSON, &row.Executor.Harness)
 		if err != nil {
 			// Existence is already established by this exact snapshot. A failed projection
 			// cannot be reinterpreted as authoritative absence.

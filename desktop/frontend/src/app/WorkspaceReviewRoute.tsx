@@ -1,4 +1,5 @@
 import { ReviewWorkspace } from "../components/review/ReviewWorkspace";
+import { isExternal, needsHarnessStart } from "./hooks/useHarness";
 import type { ReviewInstructionOutcome } from "./hooks/useAgentActions";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { Session, SessionRuntimeView } from "../types";
@@ -25,9 +26,10 @@ export function WorkspaceReviewRoute({
   return (
     <ReviewWorkspace
       sessionId={session.id}
+      external={isExternal(session)}
       sessionStatus={session.status}
       runtime={runtime}
-      agentBusy={busy}
+      agentBusy={busy || needsHarnessStart(session)}
       agentRunning={running}
       onSendInstruction={onSendInstruction}
       onOpenInIde={onOpenInIde}

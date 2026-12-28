@@ -300,7 +300,7 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 		if m.Name == hostapi.MethodFilesLocalTarget && !h.cc.LocalPeerVerified {
 			return hostapi.NewError(hostapi.CodeNotSupported, "")
 		}
-		fixed = hostapi.V17RequiredCapabilities(m.Name, scope.SessionID != "", p.v17.verb)
+		fixed = p.v17.requiredCapabilities(m.Name)
 	} else {
 		var err error
 		scope, attachmentID, err = validateP4Wire(m, raw)

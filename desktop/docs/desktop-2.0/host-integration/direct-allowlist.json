@@ -34,6 +34,21 @@
       "retireSlice": "DESK-W3-SubWP2"
     },
     {
+      "binding": "AnswerHarnessPermission",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).AnswerHarnessPermission",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "Submits the selected one-shot option or cancellation for the presented session, run and permission over the daemon connection; never retries a lost answer.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.10",
+      "retireSlice": "ADR-0028 (done)"
+    },
+    {
       "binding": "ApplyMCPConfigChange",
       "classification": "MIGRATED_HOST",
       "domain": "",
@@ -197,7 +212,7 @@
       "ruleCalls": [
         "(config.Effort).IsLevel"
       ],
-      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
+      "reason": "execution.startIntent through hostclient: one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code then typed reason, never by text; a lost answer is reconciled from execution.commandReceipt of the same command and never resent. Native starts refuse temperature and route debug to debug.agent.start. External starts also require execution.external-harness.v1, omit native settings and refuse debug. No Engine or RunSupervisor in Desktop (DT-08).",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"
@@ -279,6 +294,26 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
       "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "CreateHarnessSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).SessionCreateWithContext",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesAttach",
+        "(*hostclient.Client).WorktreesPreflight"
+      ],
+      "reason": "Creates the harness binding with the first input and context on the pinned daemon workspace, preserving the session identity if worktree attachment fails.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.10",
+      "retireSlice": "ADR-0028 (done)"
     },
     {
       "binding": "CreateSession",
@@ -444,6 +479,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "DiscoverHarness",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ProbeHarness",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "Requests setup status and the current option catalog from the daemon for a draft or existing session, never sending a prompt or launching a local agent.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.10",
+      "retireSlice": "ADR-0028 (done)"
     },
     {
       "binding": "DiscoverProviderModels",
@@ -1504,6 +1554,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
       "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "HarnessState",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).HarnessState",
+        "(*hostclient.Client).Session"
+      ],
+      "reason": "Reads the daemon's live external run snapshot for the pinned workspace and session without retaining a second transcript.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.10",
+      "retireSlice": "ADR-0028 (done)"
     },
     {
       "binding": "HideWindow",
@@ -2979,7 +3044,7 @@
       "ruleCalls": [
         "(config.Effort).IsLevel"
       ],
-      "reason": "execution.startIntent through hostclient (DT04-CR-09, Core 9ccc200 Host API 1.2): one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code (RUN_HELD, WORKSPACE_UNTRUSTED) then by the typed reason, never by text; a lost answer (after_reconcile or non-Host error) is reconciled from execution.commandReceipt of the same command and never resent; the row after the Start is read through session.rows.get. AgentConfig.temperature is refused before any call; a Start carrying a Debug intent goes to debug.agent.start instead (Host API 1.6, one command id, the same continuation rule from execution.get); no Engine or RunSupervisor in the Desktop process (DT-08)",
+      "reason": "execution.startIntent through hostclient: one command id per user intent, execution.intent.refusal.v1 required; a refusal maps by code then typed reason, never by text; a lost answer is reconciled from execution.commandReceipt of the same command and never resent. Native starts refuse temperature and route debug to debug.agent.start. External starts also require execution.external-harness.v1, omit native settings and refuse debug. No Engine or RunSupervisor in Desktop (DT-08).",
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-09 (done); Debug pre-dispatch with HP-P4 agent_debug"

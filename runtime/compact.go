@@ -70,6 +70,13 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	if err = e.HostSessionAccess(ctx, id); err != nil {
 		return Compaction{}, err
 	}
+	row, err := e.store.Get(ctx, id)
+	if err != nil {
+		return Compaction{}, err
+	}
+	if row.Executor.Harness != "lcx" {
+		return Compaction{}, ErrHostIntentUnsupported
+	}
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return Compaction{}, err
@@ -80,10 +87,6 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	}
 	// Leave reconciliation of interrupted calls to normal run recovery.
 	// An unpaired group fails closed rather than modifying the transcript.
-	row, err := e.store.Get(ctx, id)
-	if err != nil {
-		return Compaction{}, err
-	}
 	state, err := e.loadTaskState(ctx, id)
 	if err != nil {
 		return Compaction{}, err

@@ -93,6 +93,7 @@ const commandHelp = `Usage: lcx <command> [arguments]
 
   agent [--worktree] <goal>   Start an agent run; resume <session-id> continues it
   acp                         Serve Agent Client Protocol over stdio
+  harness <omp|agy>           Run a trusted external agent (--probe, --session, --set, --context)
   daemon                      Serve, ensure, inspect or stop the local daemon
   sessions                    List sessions; session-new and session-delete manage them
   worktree                    Inspect and manage session worktrees

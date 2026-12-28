@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge, onManagedTerminalExit, onManagedTerminalOutput } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
+import { loginCommand } from "./harness-login";
 import { refusedAsUntrusted, TerminalTrustNotice } from "./TerminalTrustNotice";
 import type { TerminalViewProps } from "./TerminalView";
 import { mayTakeFocus } from "./useTerminalInstances";
@@ -33,6 +34,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
   const [resumedHere, setResumedHere] = useState(0);
   // This promise belongs to the tab, not its observer. Restarting the view does not resend start.
   const startedRef = useRef<Promise<string> | null>(null);
+  const login = useRef(instance.login);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -168,6 +170,10 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       if (!exited && !outputFailed) {
         ready = true;
         connecting = false;
+        if (login.current) {
+          send(loginCommand(login.current) + "\r");
+          login.current = undefined;
+        }
         for (const data of early.splice(0)) send(data);
         latest.current.onUpdate(key, { status: "running", error: "" });
         fit();

@@ -71,6 +71,7 @@ function mergeMessages(current: Message[], incoming: Message[]): Message[] {
 
 type Options = {
   selectedSessionId: string;
+  external?: boolean;
   workspace?: string;
   workspaceGeneration?: number;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
@@ -87,6 +88,7 @@ type Options = {
  */
 export function useSessionRuntimeState({
   selectedSessionId,
+  external = false,
   workspace = "",
   workspaceGeneration = 0,
   setWorkspaceState,
@@ -217,9 +219,9 @@ export function useSessionRuntimeState({
 
     void Promise.allSettled([
       bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE),
-      bridge.workflowSummary(selectedSessionId),
-      bridge.subagentTree(selectedSessionId),
-      bridge.sessionCheckpoints(selectedSessionId, 20),
+      external ? null : bridge.workflowSummary(selectedSessionId),
+      external ? NO_SUBAGENTS : bridge.subagentTree(selectedSessionId),
+      external ? NO_CHECKPOINTS : bridge.sessionCheckpoints(selectedSessionId, 20),
     ]).then(([pageRes, summaryRes, subagentsRes, checkpointsRes]) => {
       if (cancelled || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
       if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
@@ -240,6 +242,7 @@ export function useSessionRuntimeState({
     };
   }, [
     selectedSessionId,
+    external,
     workspace,
     workspaceGeneration,
     commitMessages,
@@ -277,9 +280,9 @@ export function useSessionRuntimeState({
     const [sessionRes, pageRes, summaryRes, subagentsRes, checkpointsRes] = await Promise.allSettled([
       bridge.getSession(sessionId),
       bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE),
-      bridge.workflowSummary(sessionId),
-      bridge.subagentTree(sessionId),
-      bridge.sessionCheckpoints(sessionId, 20),
+      external ? null : bridge.workflowSummary(sessionId),
+      external ? NO_SUBAGENTS : bridge.subagentTree(sessionId),
+      external ? NO_CHECKPOINTS : bridge.sessionCheckpoints(sessionId, 20),
     ]);
     if (targetsActiveThread && ownerMatches(activeOwnerRef.current, reqOwner)) {
       if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
@@ -307,6 +310,7 @@ export function useSessionRuntimeState({
     if (firstFailure) throw firstFailure.reason;
   }, [
     selectedSessionId,
+    external,
     setWorkspaceState,
     commitMessages,
     failMessages,
@@ -369,9 +373,9 @@ export function useSessionRuntimeState({
     if (!reqOwner.sessionId || event.sessionId !== reqOwner.sessionId) return;
 
     if (
-      event.type === "subagent.spawned" ||
+      !external && (event.type === "subagent.spawned" ||
       event.type === "subagent.event" ||
-      event.type === "subagent.stopped"
+      event.type === "subagent.stopped")
     ) {
       const seq = ++opSeqRef.current;
       void Promise.allSettled([
@@ -387,6 +391,7 @@ export function useSessionRuntimeState({
 
     if (
       event.type === "session.complete" ||
+      (external && (event.type === "session.message" || event.type === "run.stopped")) ||
       event.type === "session.interrupted" ||
       event.type === "tool.end" ||
       event.type === "workflow.transition" ||
@@ -397,7 +402,7 @@ export function useSessionRuntimeState({
       const shouldFetchMessages = currentAtLatest;
       void Promise.allSettled([
         shouldFetchMessages ? bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE) : Promise.resolve(null),
-        bridge.workflowSummary(reqOwner.sessionId),
+        external ? null : bridge.workflowSummary(reqOwner.sessionId),
       ]).then(([pageRes, summaryRes]) => {
         if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
         if (pageRes.status === "fulfilled" && pageRes.value) {
@@ -418,7 +423,7 @@ export function useSessionRuntimeState({
         }
       });
     }
-  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, failSubagents]);
+  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";

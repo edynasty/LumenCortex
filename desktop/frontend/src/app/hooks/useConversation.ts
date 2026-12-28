@@ -22,6 +22,8 @@ import { useComposerModelControls } from "./useComposerModelControls";
 import { useContextAttachments } from "./useContextAttachments";
 import { quoteStatus, quoteTargetOf, useEditorSelectionQuotes, type ComposerQuotes, type EditorSelectionQuote } from "./useEditorSelectionQuotes";
 import { useSessionRuntimeState } from "./useSessionRuntimeState";
+import { useHarness } from "./useHarness";
+import { readWorkspace } from "./useWorkspaceController";
 
 type Options = {
   /** The thread shown, or "" for a new conversation. */
@@ -30,8 +32,10 @@ type Options = {
   newDraftKey: string;
   workspace: string;
   workspaceGeneration?: number;
+  workspaceOpening?: boolean;
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
+  activeRuns?: WorkspaceState["activeRuns"];
   config: ConfigState;
   catalog: AgentCatalogController;
   drafts: ComposerDrafts;
@@ -57,9 +61,12 @@ type Options = {
 };
 
 export function useConversation(options: Options) {
-  const { sessionId, workspace, workspaceGeneration = 0, sessions, config, catalog, labels, busy, setBusy, setWorkspaceState, setError } = options;
+  const { sessionId, workspace, workspaceGeneration = 0, workspaceOpening = false, sessions, config, catalog, labels, setBusy, setWorkspaceState, setError } = options;
+  const busy = options.busy || workspaceOpening;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
+  const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening);
+  const activeRunId = running ? options.activeRuns?.find((run) => run.sessionId === sessionId)?.runId : undefined;
   const resolvedRuntime = useResolvedRuntime(session);
   const runtime = useMemo<SessionRuntimeView>(
     () => (session ? sessionRuntime(session, workspace, resolvedRuntime) : { kind: "local", path: workspace }),
@@ -68,7 +75,7 @@ export function useConversation(options: Options) {
 
   const draftKey = sessionId || options.newDraftKey;
   const [goal, setGoal] = useComposerDraft(options.drafts, draftKey);
-  const attachments = useContextAttachments({ workspace, setError });
+  const attachments = useContextAttachments({ workspace, workspaceGeneration, sessionId, setError });
   const quotes = useEditorSelectionQuotes(options.quoteStore, draftKey);
   const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
   // Where this composer's quotes would go; re-read at send time by the actions (CP-F03).
@@ -77,7 +84,8 @@ export function useConversation(options: Options) {
     [workspace, session, runtime, runtimeKind, draftKey, labels],
   );
   const data = useSessionRuntimeState({
-    selectedSessionId: sessionId,
+    selectedSessionId: session ? sessionId : "",
+    external: harness.external,
     workspace,
     workspaceGeneration,
     setWorkspaceState,
@@ -95,6 +103,7 @@ export function useConversation(options: Options) {
     busy,
     workspace,
     workspaceGeneration,
+    workspaceOpening,
     goal,
     contextPaths: attachments.paths,
     contextLabel: labels.followUpContext,
@@ -107,7 +116,11 @@ export function useConversation(options: Options) {
     clearQuotes: quotes.clear,
     runtimeKind,
     // The turn names the agent and carries the user's grant; a child keeps Core's pin, so none is sent.
-    getAgentConfig: () => buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
+    harnessBlocked: harness.ready ? undefined : labels.harnessUnavailable,
+    harnessMismatch: labels.harnessUnavailable,
+    harnessStartHint: labels.harnessStartHint,
+    getAgentConfig: () => harness.external ? { harness: harness.id, harnessSettings: harness.settings }
+      : buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
       session ? sessionUI(session).delegation : "none", agent.composerAgent.locked ? undefined : agent.agentId, models.effectiveEffort),
     setWorkspaceState,
     onCreated: options.onCreated,
@@ -133,16 +146,24 @@ export function useConversation(options: Options) {
    */
   const resetData = data.reset;
   const clearAttachments = attachments.clear;
+  const resetHarness = harness.reset;
   const resetComposer = useCallback(() => {
+    resetHarness();
     resetModelChoice();
     resetData();
     clearAttachments();
     setRuntimeKind("local");
-  }, [clearAttachments, resetData, resetModelChoice]);
+  }, [clearAttachments, resetData, resetModelChoice, resetHarness]);
 
   return {
     sessionId,
     session,
+    harness,
+    activeRunId,
+    workspaceGeneration,
+    reconcileHarness: async () => {
+      await Promise.all([readWorkspace(setWorkspaceState), data.atLatest ? data.refreshCurrent() : undefined]);
+    },
     running,
     busy,
     runtime,

@@ -7,6 +7,32 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
+func (a *App) CreateHarnessSession(goal string, paths []string, runtimeKind, base, harness string, generation uint64) (backend.Session, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.CreateHarnessSession(ctx, goal, paths, runtimeKind, base, harness, generation)
+}
+
+func (a *App) DiscoverHarness(sessionID, harness string, settings []hostapi.HarnessSetting, generation uint64) (hostapi.HarnessView, error) {
+	ctx, cancel := a.controlContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.ProbeHarness(ctx, sessionID, harness, settings, generation)
+}
+
+func (a *App) HarnessState(sessionID string) (hostapi.HarnessView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.HarnessState(ctx, sessionID)
+}
+
+func (a *App) AnswerHarnessPermission(sessionID, runID, permissionID, optionID string) (hostapi.HarnessView, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.AnswerHarnessPermission(ctx, sessionID, runID, permissionID, optionID)
+}
+
 func (a *App) ConfirmSessionMembership(generation uint64, sessionIDs []string) ([]hostapi.SessionMembershipEntry, error) {
 	return a.backend.ConfirmSessionMembership(context.Background(), generation, sessionIDs)
 }

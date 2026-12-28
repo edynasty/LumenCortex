@@ -3,6 +3,7 @@ import { formatRelative } from "../../lib/relative-time";
 import { sessionRuntime } from "../../lib/session-runtime";
 import { PHASE_HINT, type SessionPhase } from "../../lib/session-phase";
 import { phaseLabel } from "../../app/presentation-model";
+import { isExternal, harnessName } from "../../app/hooks/useHarness";
 import type { Session } from "../../types";
 import { situation, type SessionEntry } from "./sessions-model";
 
@@ -49,8 +50,8 @@ export function sessionRowView(entry: SessionEntry, context: Context): SessionRo
     situation: situation(entry, labels),
     parent: parentTitle ? labels.sessionsInParent(parentTitle) : "",
     children: entry.children > 0 ? labels.sessionsChildren(entry.children) : "",
-    agent: context.agentLabel(session.agent),
-    model: session.model ?? "",
+    agent: isExternal(session) ? harnessName(session.harness!) : context.agentLabel(session.agent),
+    model: isExternal(session) ? "" : session.model ?? "",
     runtime: runtime.kind === "worktree"
       ? { kind: "worktree", label: runtime.branch || labels.worktreeRuntime }
       : runtime.kind === "local"

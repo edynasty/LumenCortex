@@ -339,6 +339,49 @@ func TestConfigPatchNegotiatedVersion(t *testing.T) {
 	}
 }
 
+func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "launch-editor", nil)
+	ns := e.handshake(t, token)
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, config.FileName)
+	const original = `{"harnesses":{"agy":{"path":"/local/private-executable","args":["acp","private-argument"]}},"execution":{"pathPrepend":["/local/private-tools"],"env":{"LCX_FIXTURE":"private-value"}}}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"1.9", "1.10"} {
+		raw, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{}, nil)
+		if he != nil || bytes.Contains(raw, []byte("private-")) {
+			t.Fatalf("%s: config read failed or disclosed launch authority: %v", version, he)
+		}
+		var view struct{ Result hostapi.ConfigView }
+		if err := json.Unmarshal(raw, &view); err != nil {
+			t.Fatal(err)
+		}
+		patch := func(id, document string) *hostapi.Error {
+			_, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigPatch, hostapi.ConfigPatchRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: view.Result.GlobalDigest, Document: json.RawMessage(document)}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id + version})
+			return he
+		}
+		for id, document := range map[string]string{"replace": `{"harnesses":{"omp":{"path":"/other/agent"}}}`, "redirect": `{"execution":{"pathPrepend":["/other/tools"]}}`, "environment": `{"execution":{"env":{"LCX_FIXTURE":"changed"}}}`} {
+			if he := patch(id, document); he == nil || he.Code != hostapi.CodePermissionDenied {
+				t.Errorf("%s %s: %v", version, id, he)
+			}
+		}
+		if he := patch("unrelated", `{"execution":{"maxConcurrentJobs":2}}`); he != nil {
+			t.Fatal(he)
+		}
+		doc, err := config.ReadDocument(path)
+		launch := doc.File.Harnesses["agy"]
+		exec := doc.File.Execution
+		if err != nil || launch.Path != "/local/private-executable" || len(launch.Args) != 2 || launch.Args[1] != "private-argument" || exec == nil || exec.MaxConcurrentJobs != 2 || len(exec.PathPrepend) != 1 || exec.PathPrepend[0] != "/local/private-tools" || exec.Env["LCX_FIXTURE"] != "private-value" {
+			t.Fatalf("%s: lost local settings or failed to save edit: %v", version, err)
+		}
+	}
+}
+
 func TestConfigPatchProtectsGlobalDisabledTools(t *testing.T) {
 	e := p2oNewEnv(t, nil)
 	_, admin := e.register(t, "policy-admin", nil)

@@ -96,6 +96,7 @@ vi.mock("../../lib/bridge", () => ({
 
 import TerminalPanel from "../inspector/TerminalPanel";
 import TerminalDock from "./TerminalDock";
+import { HarnessTerminalContext } from "./harness-login";
 import { useTerminalFocusGuard } from "./useTerminalInstances";
 
 const labels = copy.en;
@@ -158,6 +159,19 @@ describe("TerminalPanel with several terminals", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([["omp", "omp login"], ["agy", "agy acp --login"]] as const)("writes %s login once to a fresh shell, not the restored process", async (id, command) => {
+    mocks.list.mockResolvedValue([{ id: "restore-me", cwdKind: "workspace", cols: 80, rows: 24 }]);
+    const start = counter();
+    const request = { id, workspace: "/repo", generation: 6 };
+    const value = { request, open: vi.fn(), consume: vi.fn() };
+    const dock = <HarnessTerminalContext.Provider value={value}><TerminalDock {...panel(start, "/repo", 6).props} /></HarnessTerminalContext.Provider>;
+    const view = render(dock);
+    await act(async () => undefined);
+    view.rerender(dock);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("term-1", command + "\r");
+    expect(value.consume).toHaveBeenCalledExactlyOnceWith(request, false);
+  });
   it("reattaches the listed terminal, shows an output gap, and resumes only the consumed offset", async () => {
     mocks.list.mockResolvedValue([{ id: "managed-ref-6", cwdKind: "workspace", cols: 80, rows: 24 }]);
     const start = counter();

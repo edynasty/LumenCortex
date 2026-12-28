@@ -91,7 +91,9 @@ func (s *Store) Update(ctx context.Context, sessionID string, patch Patch) error
 		args = append(args, errorJSON)
 	}
 	args = append(args, sessionID)
-	statement := "UPDATE sessions SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	// External settlement must not be split into a native status patch and a
+	// separate transcript append. Its only writer is FinishHarness.
+	statement := "UPDATE sessions SET " + strings.Join(sets, ", ") + " WHERE id = ? AND harness = 'lcx'"
 	if owner := patch.Owner; owner != nil {
 		if owner.SessionID != sessionID || owner.RunID == "" || owner.Epoch <= 0 {
 			return ErrRunSuperseded

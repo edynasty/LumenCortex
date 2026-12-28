@@ -37,7 +37,7 @@ func init() {
 
 // 1.8 appends exactly two methods and one capability that no frozen schema names.
 func TestV18AddsOnlyTheProviderProbe(t *testing.T) {
-	for _, m := range hostapi.Catalog()[206:] {
+	for _, m := range hostapi.Catalog()[206:208] {
 		if m.Since != "1.8" || m.Capability != hostapi.CapProvidersProbe || hostapi.MethodAvailableAt(m, 7) || !hostapi.MethodAvailableAt(m, 8) {
 			t.Errorf("bad negotiation for %+v", m)
 		}

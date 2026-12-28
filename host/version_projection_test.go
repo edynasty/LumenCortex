@@ -81,6 +81,24 @@ func TestDaemonDrainResultProjectsWorkspaceRevisionPerMinor(t *testing.T) {
 	}
 }
 
+func TestHarnessProjectionPreservesFrozenSessionShapes(t *testing.T) {
+	const row = `{"sessionId":"s","harness":"agy","goal":"review","resourceRevision":"revision"}`
+	for method, fixture := range map[string]string{
+		hostapi.MethodGetSession:               row,
+		hostapi.MethodSessionCreateWithContext: row,
+		hostapi.MethodGetSessionRow:            `{"session":` + row + `}`,
+		hostapi.MethodListSessions:             `{"sessions":[` + row + `]}`,
+		hostapi.MethodListSessionRows:          `{"sessions":[{"session":` + row + `}]}`,
+	} {
+		for minor := 0; minor <= hostapi.APIMinor; minor++ {
+			out, err := ProjectResponse(minor, method, json.RawMessage(fixture))
+			if err != nil || !strings.Contains(string(out), `"goal":"review"`) || strings.Contains(string(out), `"harness":"agy"`) != (minor >= 10) || strings.Contains(string(out), `"resourceRevision"`) != (minor >= 4) {
+				t.Errorf("1.%d %s: %s %v", minor, method, out, err)
+			}
+		}
+	}
+}
+
 func TestDisplayThoughtIsNegotiatedSeparatelyFromAnswer(t *testing.T) {
 	const fixture = `{"messages":[{"seq":1,"kind":"assistant","contentState":"visible","text":"answer","displayThought":"public summary","rowBytes":45},{"seq":2,"kind":"tool_call","contentState":"visible","rowBytes":52,"displayThought":"second summary"}],"hasMore":true,"nextBefore":1}`
 	for minor := 1; minor <= hostapi.APIMinor; minor++ {

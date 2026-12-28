@@ -88,19 +88,16 @@ func (r *Runtime) NormalizeContextPathsOwned(owner WorkspaceOwner, paths []strin
 // createdRowPinned reads a newly created session's row ONLY through the pinned Host generation
 // that persisted it (R3 E): if the workspace switched after creation, it never queries the new
 // workspace's Host and returns the persisted identity instead.
-func (r *Runtime) createdRowPinned(ctx context.Context, pin workspacePin, id, goal string) Session {
+func (r *Runtime) createdRowPinned(ctx context.Context, pin workspacePin, created Session) Session {
 	r.mu.RLock()
-	same := r.generation == pin.generation && r.host == pin.host && r.host != nil
-	if !same {
-		r.mu.RUnlock()
-		return Session{ID: id, Kind: "thread", Goal: goal}
+	defer r.mu.RUnlock()
+	if r.generation != pin.generation || r.host != pin.host {
+		return created
 	}
-	row, err := pin.host.sessionRow(ctx, id)
-	r.mu.RUnlock()
-	if err == nil {
+	if row, err := pin.host.sessionRow(ctx, created.ID); err == nil {
 		return row
 	}
-	return Session{ID: id, Kind: "thread", Goal: goal}
+	return created
 }
 
 // composerFits refuses, before anything is written, a goal and first message Core could not carry

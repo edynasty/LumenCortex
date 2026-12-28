@@ -22,6 +22,15 @@
       ]
     },
     {
+      "method": "AnswerHarnessPermission",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 6,
+      "callers": [
+        "components/thread/LiveHarness.tsx"
+      ]
+    },
+    {
       "method": "ApplyMCPConfigChange",
       "domain": "configuration",
       "target": "host",
@@ -108,7 +117,7 @@
       "method": "ContinueAgent",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 3,
       "callers": [
         "lib/agent-pause-points.ts"
       ]
@@ -156,6 +165,15 @@
       "coreTypes": 2,
       "callers": [
         "components/notebook/useExecutionNotebook.ts"
+      ]
+    },
+    {
+      "method": "CreateHarnessSession",
+      "domain": "session",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useAgentActions.ts"
       ]
     },
     {
@@ -237,6 +255,15 @@
       "coreTypes": 0,
       "callers": [
         "components/terminal/ManagedTerminalView.tsx"
+      ]
+    },
+    {
+      "method": "DiscoverHarness",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 7,
+      "callers": [
+        "app/hooks/useHarness.ts"
       ]
     },
     {
@@ -844,6 +871,15 @@
       "coreTypes": 1,
       "callers": [
         "components/review/useReviewState.ts"
+      ]
+    },
+    {
+      "method": "HarnessState",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 6,
+      "callers": [
+        "components/thread/LiveHarness.tsx"
       ]
     },
     {
@@ -1659,7 +1695,7 @@
       "method": "StartAgent",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 2,
+      "coreTypes": 3,
       "callers": [
         "lib/agent-pause-points.ts"
       ]

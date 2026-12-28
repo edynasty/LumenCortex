@@ -1,5 +1,6 @@
 import { PHASE_HINT, sessionPhase } from "../../lib/session-phase";
 import { sessionUI } from "../../lib/session-ui";
+import { isExternal } from "../../app/hooks/useHarness";
 import type { ReactNode } from "react";
 import type { Session, SessionRuntimeView } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
@@ -44,8 +45,8 @@ export function ThreadIntro({ session, runtime, running, statusLabel, statusDeta
             <span className={`resolution-pill view-${resolution.tone}`} title={resolution.title}>{resolution.label}</span>
           )}
           {statusDetail && <span>{statusDetail}</span>}
-          {session.provider && <span>{session.provider}</span>}
-          {session.model && <span>{session.model}</span>}
+          {!isExternal(session) && session.provider && <span>{session.provider}</span>}
+          {!isExternal(session) && session.model && <span>{session.model}</span>}
           <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} compact />
           {signals}
         </div>

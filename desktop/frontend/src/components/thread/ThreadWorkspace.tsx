@@ -1,5 +1,7 @@
 import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { HarnessTurn, LiveHarnessContext } from "./LiveHarness";
+import { harnessName, isExternal, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
 import type { ComponentProps, FormEvent, ReactNode, Ref } from "react";
 import { isChildSession } from "../../lib/session-ui";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
@@ -158,6 +160,9 @@ export function ThreadWorkspace({
   onSubmit,
 }: Props) {
   const threadViewRef = useRef<HTMLDivElement | null>(null);
+  const live = useContext(LiveHarnessContext);
+  const answerCommitted = useLiveAnswerCommitted(live?.runId, messages.at(-1));
+  const external = isExternal(session);
   const stickToBottom = useRef(true);
 
   useEffect(() => {
@@ -167,7 +172,7 @@ export function ThreadWorkspace({
       element.scrollTop = element.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [historicalMessages, messages.length, running]);
+  }, [historicalMessages, messages.length, running, live]);
 
   // Rows the layer presents itself (task_result) are rendered by their own components.
   const overrides = new Map<Message, ReactNode>();
@@ -180,8 +185,8 @@ export function ThreadWorkspace({
   const entries = groupEntries(messages, running, overrides);
   // What this window already showed of the thread is history and stays still (drawn-messages.ts).
   const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
-  const signals = useThreadSignals(session.id, running, events);
-  const { whisper, openContext } = useContextWhisper(session.id, running, onOpenContext);
+  const signals = useThreadSignals(external ? "" : session.id, running, events);
+  const { whisper, openContext } = useContextWhisper(external ? "" : session.id, running, onOpenContext);
   const action = useJumpToAction(); // the attention line points at the approval card or failure block below
 
   return (
@@ -203,16 +208,16 @@ export function ThreadWorkspace({
             statusLabel={statusLabel}
             statusDetail={statusDetail}
             resolution={resolution}
-            signals={<SignalChips checks={signals.checks} usage={signals.usage} whisper={whisper} labels={labels} onOpenChecks={onOpenChecks} onOpenContext={openContext} />}
+            signals={external ? <span>{harnessName(session.harness!)}</span> : <SignalChips checks={signals.checks} usage={signals.usage} whisper={whisper} labels={labels} onOpenChecks={onOpenChecks} onOpenContext={openContext} />}
             labels={labels}
           />
 
-          <ThreadAttention session={session} running={running} statusLabel={statusLabel} statusDetail={statusDetail} labels={labels} approvalShown={Boolean(workflowSummary)} onJump={action.jump} />
+          <ThreadAttention session={session} running={running} statusLabel={statusLabel} statusDetail={statusDetail} labels={labels} approvalShown={Boolean(workflowSummary)} onJump={external ? undefined : action.jump} />
           {notice}
 
           {runningElsewhere && <p className="notice-line tone-info" role="status"><Icon name="local" size={14} />{labels.runningElsewhereNotice}</p>}
 
-          <ThreadProgress
+          {!external && <ThreadProgress
             running={running}
             status={session.status}
             workflow={workflowSummary}
@@ -227,7 +232,7 @@ export function ThreadWorkspace({
               subagentsOpen: labels.planSubagentsOpen,
               subagentUnnamed: labels.planSubagentUnnamed,
             }}
-          />
+          />}
 
           <section className="message-list">
             {(hasOlderMessages || historicalMessages) && (
@@ -266,7 +271,8 @@ export function ThreadWorkspace({
               ),
             )}
 
-            {!messages.length && (
+            {external && live && !historicalMessages && !answerCommitted && <HarnessTurn view={live} labels={composerLabels} />}
+            {!messages.length && !live && (
               running
                 ? <LoadingState compact tone="accent" label={labels.running} />
                 : <EmptyState compact title={labels.noMessages} />
@@ -294,7 +300,7 @@ export function ThreadWorkspace({
             busy={busy}
             settled={resolution?.tone === "done"}
             failureHeadline={statusDetail || statusLabel}
-            checks={signals.checks}
+            checks={external ? undefined : signals.checks}
             labels={labels}
             onRetry={onRetry}
             onOpenChecks={onOpenChecks}

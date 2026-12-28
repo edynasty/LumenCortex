@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   state: vi.fn(),
   continueAgent: vi.fn(),
   createSessionWithRuntime: vi.fn(),
+  createHarnessSession: vi.fn(),
   cancelSubtree: vi.fn(),
   approveWorkflowGate: vi.fn(),
   updateSessionUI: vi.fn(),
@@ -84,7 +85,7 @@ function renderActions(overrides: Partial<Parameters<typeof useAgentActions>[0]>
     ...overrides,
   };
 
-  const hook = renderHook(() => useAgentActions(options));
+  const hook = renderHook((changes: Partial<typeof options>) => useAgentActions({ ...options, ...changes }), { initialProps: {} });
   return {
     ...hook,
     spies: {
@@ -115,12 +116,156 @@ describe("useAgentActions", () => {
     });
   });
 
+  it("creates an external worktree with its first attachments, then starts that same pinned executor", async () => {
+    const created = { ...baseSession, harness: "agy" };
+    const config = { harness: "agy", harnessSettings: [{ id: "model", value: "opaque:1" }] };
+    mocks.createHarnessSession.mockResolvedValue(created);
+    mocks.startAgent.mockResolvedValue({ session: created });
+    const { result } = renderActions({ selectedSessionId: "", currentSession: undefined, workspaceGeneration: 7, runtimeKind: "worktree", getAgentConfig: () => config });
+    await act(async () => result.current.submitTask({ preventDefault: vi.fn() }));
+    expect(mocks.createSessionWithRuntime).not.toHaveBeenCalled();
+    expect(mocks.createHarnessSession).toHaveBeenCalledExactlyOnceWith("continue task", ["src"], "worktree", "HEAD", "agy", 7);
+    expect(mocks.startAgent).toHaveBeenCalledExactlyOnceWith(created.id, config);
+  });
+
+  it("sends external follow-up paths with the visible prompt and refuses every execution entry while not ready", async () => {
+    const config = { harness: "omp", harnessSettings: [{ id: "mode", value: "review" }] };
+    const options = { currentSession: { ...baseSession, harness: "omp", status: "completed" }, getAgentConfig: () => config };
+    const blocked = renderActions({ ...options, harnessBlocked: "Sign in first" });
+    await act(async () => {
+      await blocked.result.current.submitTask({ preventDefault: vi.fn() });
+      await blocked.result.current.startAgent();
+      await blocked.result.current.retryCurrent();
+      await blocked.result.current.sendReviewInstruction("x", "check");
+    });
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+    expect(mocks.continueAgent).not.toHaveBeenCalled();
+    expect(blocked.spies.setGoal).not.toHaveBeenCalled();
+    const { result } = renderActions(options);
+    await act(async () => result.current.submitTask({ preventDefault: vi.fn() }));
+    expect(mocks.continueAgent).toHaveBeenCalledExactlyOnceWith("session-1", "continue task\n\nReference paths:\n- src", { ...config, harnessPaths: ["src"] });
+  });
+
+  it("never skips an external thread's initial prompt via follow-up, retry or review", async () => {
+    const config = { harness: "omp" };
+    const created = { ...baseSession, harness: "omp" };
+    mocks.startAgent.mockResolvedValue({ session: { ...created, status: "running" } });
+    const { result, spies } = renderActions({ currentSession: created, getAgentConfig: () => config, harnessStartHint: "Start first" });
+    await act(async () => {
+      await result.current.submitTask({ preventDefault: vi.fn() });
+      await result.current.retryCurrent();
+      expect(await result.current.sendReviewInstruction("x", "review")).toEqual({ status: "not_sent", reason: "Start first" });
+    });
+    expect(mocks.continueAgent).not.toHaveBeenCalled();
+    expect(spies.setGoal).not.toHaveBeenCalled();
+    expect(spies.setError).toHaveBeenCalledWith("Start first");
+    await act(async () => result.current.startAgent());
+    expect(mocks.startAgent).toHaveBeenCalledExactlyOnceWith(created.id, config);
+  });
+
+  it.each(["", "provisioning failed"])("settles a submitted native worktree across a thread switch (error: %s)", async (worktreeError) => {
+    const creation = Promise.withResolvers<typeof baseSession & { worktreeError: string }>();
+    mocks.createSessionWithRuntime.mockReturnValue(creation.promise);
+    mocks.startAgent.mockResolvedValue({ session: { ...baseSession, status: "running" } });
+    const { result, rerender, spies } = renderActions({
+      selectedSessionId: "", currentSession: undefined, runtimeKind: "worktree", goal: "submitted", workspaceGeneration: 4,
+    });
+    const otherGoal = vi.fn();
+    const otherQuotes = vi.fn();
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.submitTask({ preventDefault: vi.fn() }); });
+    rerender({ selectedSessionId: "other", currentSession: { ...baseSession, id: "other" }, goal: "new draft", setGoal: otherGoal, clearQuotes: otherQuotes });
+    await act(async () => { creation.resolve({ ...baseSession, worktreeError }); await pending; });
+    expect(mocks.createSessionWithRuntime).toHaveBeenCalledTimes(1);
+    if (worktreeError) {
+      expect(mocks.startAgent).not.toHaveBeenCalled();
+      expect(spies.onNotice).toHaveBeenCalledWith({ text: expect.stringContaining(worktreeError) });
+    } else {
+      expect(mocks.startAgent).toHaveBeenCalledExactlyOnceWith(baseSession.id, expect.objectContaining({ modelRef: "demo/model" }));
+    }
+    expect(spies.onCreated).not.toHaveBeenCalled();
+    const consume = spies.setGoal.mock.calls[0][0];
+    expect(consume("submitted")).toBe("");
+    expect(consume("new draft")).toBe("new draft");
+    expect(spies.clearContextPaths).not.toHaveBeenCalled();
+    expect(spies.clearQuotes).toHaveBeenCalledTimes(1);
+    expect(otherGoal).not.toHaveBeenCalled();
+    expect(otherQuotes).not.toHaveBeenCalled();
+    expect(spies.setBusy).toHaveBeenLastCalledWith(false);
+  });
+
+  it("does not launch a created session or reuse a stale send callback after workspace replacement", async () => {
+    const creation = Promise.withResolvers<typeof baseSession & { harness: string }>();
+    mocks.createHarnessSession.mockReturnValue(creation.promise);
+    const { result, rerender, spies } = renderActions({
+      selectedSessionId: "", currentSession: undefined, workspaceGeneration: 4, getAgentConfig: () => ({ harness: "omp" }),
+    });
+    const submit = result.current.submitTask;
+    let pending!: Promise<void>;
+    act(() => { pending = submit({ preventDefault: vi.fn() }); });
+    rerender({ workspaceGeneration: 5 });
+    await act(async () => {
+      creation.resolve({ ...baseSession, harness: "omp" });
+      await pending;
+      await submit({ preventDefault: vi.fn() });
+    });
+    expect(mocks.createHarnessSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+    expect(spies.onCreated).not.toHaveBeenCalled();
+    expect(spies.setGoal).not.toHaveBeenCalled();
+  });
+
+  it("keeps a fast external turn's terminal row and fetches its transcript without an active run", async () => {
+    const created = { ...baseSession, harness: "omp" };
+    const completed = { ...created, status: "completed", final: "done" };
+    mocks.createHarnessSession.mockResolvedValue(created);
+    mocks.startAgent.mockResolvedValue({ session: { ...created, status: "running" } });
+    mocks.state.mockResolvedValue({ workspace: "/repo", sessions: [completed], activeRuns: [] });
+    const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, getAgentConfig: () => ({ harness: "omp" }) });
+    await act(async () => result.current.submitTask({ preventDefault: vi.fn() }));
+    expect(spies.setWorkspaceState).toHaveBeenLastCalledWith({ workspace: "/repo", sessions: [completed], activeRuns: [] });
+    expect(spies.refreshCurrent).toHaveBeenCalledExactlyOnceWith(created.id);
+  });
+
+  it("blocks external prompts and creation while opening a workspace", async () => {
+    const getAgentConfig = () => ({ harness: "agy" });
+    const draft = renderActions({ selectedSessionId: "", currentSession: undefined, workspaceOpening: true, getAgentConfig });
+    const thread = renderActions({ currentSession: { ...baseSession, status: "completed", harness: "agy" }, workspaceOpening: true, getAgentConfig });
+    await act(async () => {
+      await draft.result.current.submitTask({ preventDefault: vi.fn() });
+      await thread.result.current.submitTask({ preventDefault: vi.fn() });
+      await thread.result.current.startAgent();
+      await thread.result.current.retryCurrent();
+      await thread.result.current.sendReviewInstruction("x", "review");
+    });
+    expect(mocks.createHarnessSession).not.toHaveBeenCalled();
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+    expect(mocks.continueAgent).not.toHaveBeenCalled();
+  });
+
+  it("never starts the wrong executor if creation returns an unpinned row", async () => {
+    const creation = Promise.withResolvers<typeof baseSession>();
+    mocks.createHarnessSession.mockReturnValue(creation.promise);
+    const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, getAgentConfig: () => ({ harness: "agy" }), harnessMismatch: "Wrong executor" });
+    const submit = () => result.current.submitTask({ preventDefault: vi.fn() });
+    await act(async () => {
+      const pending = submit();
+      await submit();
+      creation.resolve(baseSession);
+      await pending;
+    });
+    expect(mocks.createHarnessSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+    expect(spies.setError).toHaveBeenCalledWith("Wrong executor");
+    expect(spies.setGoal).not.toHaveBeenCalled();
+  });
+
   it("continues the current thread with the composed agent config", async () => {
     mocks.continueAgent.mockResolvedValue(undefined);
     const { result, spies } = renderActions();
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.continueAgent).toHaveBeenCalledWith(
@@ -131,7 +276,7 @@ describe("useAgentActions", () => {
         policy: "workspace",
       }),
     );
-    expect(spies.setGoal).toHaveBeenCalledWith("");
+    expect(spies.setGoal.mock.calls[0][0]("continue task")).toBe("");
     expect(spies.refreshCurrent).toHaveBeenCalledWith("session-1");
     expect(spies.setBusy).toHaveBeenNthCalledWith(1, true);
     expect(spies.setBusy).toHaveBeenLastCalledWith(false);
@@ -142,7 +287,7 @@ describe("useAgentActions", () => {
     const { result, spies } = renderActions();
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.continueAgent).toHaveBeenCalledTimes(1);
@@ -156,7 +301,7 @@ describe("useAgentActions", () => {
     const { result, spies } = renderActions();
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.continueAgent).toHaveBeenCalledTimes(1);
@@ -184,7 +329,7 @@ describe("useAgentActions", () => {
     });
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.createSessionWithRuntime).toHaveBeenCalledWith(
@@ -213,7 +358,7 @@ describe("useAgentActions", () => {
     const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.createSessionWithRuntime).toHaveBeenCalledWith(
@@ -240,7 +385,7 @@ describe("useAgentActions", () => {
     const { result, spies } = renderActions({ selectedSessionId: "", currentSession: undefined, goal: "explain", quotes: [quote] });
 
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
 
     expect(mocks.createSessionWithRuntime).toHaveBeenCalledTimes(1);
@@ -264,7 +409,7 @@ describe("useAgentActions", () => {
       mocks.continueAgent.mockReset();
       const { result, spies } = renderActions({ goal: "explain", quotes: [quote], quoteTarget });
       await act(async () => {
-        await result.current.submitTask({ preventDefault: vi.fn() } as any);
+        await result.current.submitTask({ preventDefault: vi.fn() });
       });
       expect(mocks.continueAgent).not.toHaveBeenCalled();
       expect(mocks.startAgent).not.toHaveBeenCalled();
@@ -281,7 +426,7 @@ describe("useAgentActions", () => {
     };
     const { result, spies } = renderActions({ goal: "explain", quotes: [quote], quoteTarget: worktree });
     await act(async () => {
-      await result.current.submitTask({ preventDefault: vi.fn() } as any);
+      await result.current.submitTask({ preventDefault: vi.fn() });
     });
     expect(mocks.continueAgent.mock.calls[0][1]).toContain("src/a.ts:3 (Project checkout @ abc; other checkout, confirmed)");
     expect(spies.clearQuotes).toHaveBeenCalled();

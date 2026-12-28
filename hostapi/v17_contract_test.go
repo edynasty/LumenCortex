@@ -210,11 +210,7 @@ func v17Constraints(name, key string, p map[string]any) {
 }
 
 func TestV17FrozenCatalog(t *testing.T) {
-	all := hostapi.Catalog()
-	if len(all) != 208 {
-		t.Fatalf("catalog size %d", len(all))
-	}
-	all = all[:206]
+	all := hostapi.Catalog()[:206]
 	prefix, err := json.Marshal(all[:177])
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(prefix)) != "bcc9fe7df442ac04cdedf87316df862266a0454e64726fd6b29abf52d30e6079" {
 		t.Fatal("1.6 catalog prefix changed")

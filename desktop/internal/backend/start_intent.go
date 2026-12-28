@@ -84,8 +84,15 @@ func (r *Runtime) ContinueAgent(ctx context.Context, sessionID, content string, 
 // startAgent starts a run; input, when set, is appended by Core as the next user message under the run
 // lock, after Core has reconciled the transcript.
 func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg AgentConfig) (StartOutcome, error) {
-	if !validPolicy(cfg.Policy) {
-		return StartOutcome{}, ErrInvalidPolicy
+	if cfg.Harness == "" || cfg.Harness == "lcx" {
+		if len(cfg.HarnessSettings) != 0 || len(cfg.HarnessPaths) != 0 {
+			return StartOutcome{}, fmt.Errorf("%w: external harness options on native start", ErrStartOptionUnsupported)
+		}
+		if !validPolicy(cfg.Policy) {
+			return StartOutcome{}, ErrInvalidPolicy
+		}
+	} else if cfg.Debug != nil {
+		return StartOutcome{}, fmt.Errorf("%w: external harness debug", ErrStartOptionUnsupported)
 	}
 	if cfg.Debug != nil {
 		r.mu.RLock()
@@ -105,9 +112,12 @@ func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg A
 	return h.start(ctx, req)
 }
 
-// startIntentRequest maps the page's AgentConfig onto the intent field by field. An option the intent
-// cannot carry is refused here, before any call; nothing is dropped.
+// External agents own their runtime settings. Never apply the native defaults or claim that the
+// native model, policy, tool list, delegation or limits constrain an external agent.
 func startIntentRequest(sessionID, input string, cfg AgentConfig) (hostapi.StartIntentRequest, error) {
+	if cfg.Harness != "" && cfg.Harness != "lcx" {
+		return harnessIntent(sessionID, input, cfg)
+	}
 	if cfg.Temperature != nil {
 		return hostapi.StartIntentRequest{}, fmt.Errorf("%w: temperature", ErrStartOptionUnsupported)
 	}
@@ -170,8 +180,10 @@ func (h *hostAdapter) start(ctx context.Context, req hostapi.StartIntentRequest)
 	if err := h.supported(hostapi.CapExecutionIntent); err != nil {
 		return StartOutcome{}, err
 	}
-	if err := h.supported(hostapi.CapStartRefusals); err != nil {
-		return StartOutcome{}, err
+	for _, capability := range req.RequiredCapabilities {
+		if err := h.supported(capability); err != nil {
+			return StartOutcome{}, err
+		}
 	}
 	sessionID := req.Scope.SessionID
 	req.Scope = h.client.Session(sessionID)

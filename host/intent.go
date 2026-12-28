@@ -17,6 +17,9 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
+	if err := rejectLegacyHarnessFields(h.cc.HostAPIMinor, raw); err != nil {
+		return nil, err
+	}
 	return startHostIntent(ctx, h, req, nil, raw)
 }
 
@@ -24,6 +27,20 @@ func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentReq
 	invalid := func(message string) error { return hostapi.NewError(hostapi.CodeInvalidArgument, message) }
 	if req.Mode != hostapi.ModeInteractive && req.Mode != hostapi.ModeNonInteractive {
 		return nil, invalid("mode must be interactive or non_interactive")
+	}
+	external := externalHarness(req.Harness)
+	if external {
+		if h.cc.TransportKind != hostapi.TransportDaemon || h.cc.HostAPIMinor < 10 {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+		}
+		if debug != nil || req.Mode != hostapi.ModeInteractive || req.AgentID != "" || req.ModelRef != "" || req.Effort != "" || req.Policy != "" || req.Delegation != "" || req.Limits != nil || len(req.DeniedToolIDs) != 0 {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "external execution requires an interactive turn without native execution settings")
+		}
+		if !validHarnessSettings(req.HarnessSettings) || !validContextPaths(req.HarnessPaths) {
+			return nil, invalid("invalid harness settings or paths")
+		}
+	} else if (req.Harness != "" && req.Harness != "lcx") || req.HarnessSettings != nil || req.HarnessPaths != nil {
+		return nil, invalid("invalid harness or external-only options")
 	}
 	switch req.Policy {
 	case "", hostapi.PolicyReadOnly, hostapi.PolicyWorkspace, hostapi.PolicyFull:
@@ -49,14 +66,20 @@ func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentReq
 			req.Limits = nil
 		}
 	}
-	if req.Policy == "" {
-		req.Policy = hostapi.PolicyReadOnly
-	}
-	if req.Delegation == "" {
-		req.Delegation = "none"
+	if external {
+		// Preserve StartIntent receipt identity without claiming native policy.
+		limits = runtime.HostIntentLimits{}
+	} else {
+		if req.Policy == "" {
+			req.Policy = hostapi.PolicyReadOnly
+		}
+		if req.Delegation == "" {
+			req.Delegation = "none"
+		}
 	}
 	opts := runtime.AgentOptions{Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort), Policy: string(req.Policy), Interactive: req.Mode == hostapi.ModeInteractive, Delegation: req.Delegation, ToolDenylist: req.DeniedToolIDs}
 	opts.ManualModel = req.ModelRef != ""
+	opts.Harness, opts.HarnessSettings, opts.HarnessPaths = req.Harness, harnessSettings(req.HarnessSettings), req.HarnessPaths
 	namespace, command := req.CommandNamespace, req.CommandID
 	if h.cc.CommandMeta != nil {
 		if namespace == "" {

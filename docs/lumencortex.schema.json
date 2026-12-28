@@ -284,6 +284,15 @@
         }
       }
     },
+    "harnesses": {
+      "description": "Global file only. External ACP agents run as the user in trusted projects and cannot run with a nonempty execution.budget. Omitted entries use omp acp or agy acp, with no MCP servers delegated by Core.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "omp": {"$ref": "#/$defs/harness"},
+        "agy": {"$ref": "#/$defs/harness"}
+      }
+    },
     "worktreeQuarantine": {
       "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
       "type": "object",
@@ -519,6 +528,26 @@
     }
   },
   "$defs": {
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Absolute executable path. Omit to search execution.pathPrepend, absolute PATH entries and common install directories.",
+          "type": "string", "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\x00\\r\\n]+$", "maxLength": 4096
+        },
+        "args": {
+          "description": "Full literal argument vector without the executable. No shell expansion or credentials. An explicit empty list supplies no arguments.",
+          "type": "array", "maxItems": 128, "default": ["acp"],
+          "items": {"type": "string", "pattern": "^[^\\x00\\r\\n]*$", "maxLength": 8192}
+        },
+        "mcpServers": {
+          "description": "Opt-in server IDs from the trusted MCP configuration. Only enabled, non-host-only entries without credential references can be delegated.",
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}
+        }
+      }
+    },
     "dapPath": {
       "description": "Absolute host path, never resolved relative to the workspace or through PATH.",
       "type": "string",

@@ -182,6 +182,16 @@ func (s *Store) AppendCheckpoint(ctx context.Context, sessionID, reason string, 
 	var seq int64
 	var now time.Time
 	if err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		// External run credentials may only be produced by admission and BeginRun.
+		if reason == "agent.start" || reason == "agent.admission" {
+			harness, err := sessionHarness(ctx, conn, sessionID)
+			if err != nil {
+				return err
+			}
+			if harness != "lcx" {
+				return ErrRunAdmission
+			}
+		}
 		if err := conn.QueryRowContext(ctx,
 			`SELECT COALESCE(MAX(seq), -1) + 1 FROM session_checkpoints WHERE session_id = ?`,
 			sessionID,

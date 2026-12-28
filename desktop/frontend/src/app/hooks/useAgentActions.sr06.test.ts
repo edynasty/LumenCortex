@@ -77,7 +77,7 @@ describe("SR-06: frontend handling of persisted session when worktree provisioni
     // Must bind/navigate to the persisted thread so user does NOT create duplicates on retry.
     expect(onCreated).toHaveBeenCalledWith("session-wt-failed");
     expect(setWorkspaceState).toHaveBeenCalled();
-    expect(setGoal).toHaveBeenCalledWith("");
+    expect(setGoal.mock.calls[0][0]("isolated worktree task")).toBe("");
     expect(setRuntimeKind).toHaveBeenCalledWith("local");
     // Must NOT silently start the agent in local mode when worktree provisioning failed!
     expect(mocks.startAgent).not.toHaveBeenCalled();

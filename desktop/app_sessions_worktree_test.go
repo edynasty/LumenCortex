@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -16,6 +17,134 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
+
+// Exercise the bound methods over a real isolated UDS daemon and a local stdio peer. No provider,
+// installed agent or user account is involved. The second process must load the first one's ID.
+func TestHarnessSessionThroughDaemon(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 for the local ACP test peer")
+	}
+	peer := filepath.Join(canonicalTempDir(t), "peer.py")
+	if err := os.WriteFile(peer, []byte(`import json, sys
+
+def send(**fields):
+    print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+
+def update(kind, text):
+    send(method="session/update", params=dict(sessionId="peer-thread", update=dict(
+        sessionUpdate=kind, content=dict(type="text", text=text))))
+
+model = dict(id="model", type="select", name="Model", currentValue="one",
+             options=[dict(value=v, name=v) for v in ["one", "two"]])
+for line in sys.stdin:
+    req = json.loads(line)
+    method, p = req["method"], req["params"]
+    if method == "initialize":
+        result = dict(protocolVersion=1, agentInfo=dict(name="omp", version="test"),
+                      agentCapabilities=dict(loadSession=True, promptCapabilities=dict(embeddedContext=True)))
+    elif method in ["session/new", "session/load"]:
+        loaded = method == "session/load"
+        if loaded:
+            assert p["sessionId"] == "peer-thread"
+            update("agent_message_chunk", "replayed text")
+        result = dict(sessionId="peer-thread", configOptions=[model])
+    elif method == "session/set_config_option":
+        assert p["configId"] == "model"
+        model["currentValue"] = p["value"]
+        result = dict(configOptions=[model])
+    elif method == "session/prompt":
+        assert model["currentValue"] == "two" and p["sessionId"] == "peer-thread"
+        prompt = json.dumps(p["prompt"])
+        assert "display only" not in prompt and "note.txt" in prompt
+        assert any(b["type"] in ["resource", "resource_link"] for b in p["prompt"])
+        if loaded:
+            assert "follow up" in prompt
+            update("agent_message_chunk", "continued")
+        else:
+            assert "first turn" in prompt
+            update("agent_thought_chunk", "display only")
+            update("agent_message_chunk", "first answer")
+            send(id="permission", method="session/request_permission", params=dict(
+                sessionId="peer-thread", toolCall=dict(title="Read note", toolCallId="read"),
+                options=[dict(optionId="once", name="Allow once", kind="allow_once")]))
+            answer = json.loads(sys.stdin.readline())
+            assert answer["id"] == "permission" and answer["result"]["outcome"] == dict(outcome="selected", optionId="once")
+        result = dict(stopReason="end_turn")
+    else:
+        raise ValueError(method)
+    send(id=req["id"], result=result)
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := json.Marshal(map[string]any{"harnesses": map[string]any{
+		"omp": map[string]any{"path": python, "args": []string{"-I", peer}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baselineHome(t, string(catalog))
+	workspace := canonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(workspace, "note.txt"), []byte("attached note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := baselineApp(t, workspace)
+	cfg := backend.AgentConfig{Harness: "omp", HarnessSettings: []hostapi.HarnessSetting{{ID: "model", Value: "two"}}}
+	generation := app.backend.Generation()
+	probe, err := app.DiscoverHarness("", cfg.Harness, cfg.HarnessSettings, generation)
+	if err != nil || probe.Status != "ready" || len(probe.ConfigOptions) != 1 || probe.ConfigOptions[0].CurrentValue != "two" {
+		t.Fatalf("draft probe: %+v, %v", probe, err)
+	}
+	row, err := app.CreateHarnessSession("first turn", []string{"note.txt"}, backend.RuntimeLocal, "", cfg.Harness, generation)
+	if err != nil || row.ID == "" || row.Harness != cfg.Harness {
+		t.Fatalf("create: %+v, %v", row, err)
+	}
+	listed, err := app.ListSessions(10, "")
+	if err != nil || len(listed.Sessions) != 1 || listed.Sessions[0].ID != row.ID || listed.Sessions[0].Harness != cfg.Harness {
+		t.Fatalf("session list: %+v, %v", listed, err)
+	}
+	started, err := app.StartAgent(row.ID, cfg)
+	if err != nil || started.RunID == "" {
+		t.Fatalf("start: %+v, %v", started, err)
+	}
+	var live hostapi.HarnessView
+	waitFor(t, "one-shot permission", func() bool {
+		live, err = app.HarnessState(row.ID)
+		if err != nil || live.Status == "failed" {
+			t.Fatalf("live view: %+v, %v", live, err)
+		}
+		return live.Permission != nil
+	})
+	if live.RunID != started.RunID || live.Text != "first answer" || live.Thought != "display only" || live.Permission.ID == "" {
+		t.Fatalf("live run: %+v", live)
+	}
+	if _, err := app.AnswerHarnessPermission(row.ID, "stale", live.Permission.ID, "once"); err == nil {
+		t.Fatal("a stale run resolved the pending permission")
+	}
+	if _, err := app.AnswerHarnessPermission(row.ID, live.RunID, live.Permission.ID, "once"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first run release", func() bool { return !activeRun(t, app, row.ID) })
+	if _, err := app.AnswerHarnessPermission(row.ID, live.RunID, live.Permission.ID, "once"); err == nil {
+		t.Fatal("the same permission was consumed twice")
+	}
+	if got, err := app.GetSession(row.ID); err != nil || got.Harness != cfg.Harness || got.Status != "completed" {
+		t.Fatalf("accepted session: %+v, %v", got, err)
+	}
+	page, err := app.MessagePage(row.ID, 0, 10)
+	if err != nil || len(page.Messages) == 0 || page.Messages[len(page.Messages)-1].DisplayThought != "display only" {
+		t.Fatalf("accepted answer lost its display thought: %+v, %v", page, err)
+	}
+	cfg.HarnessPaths = []string{"note.txt"}
+	if _, err := app.ContinueAgent(row.ID, "follow up", cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "continued run release", func() bool { return !activeRun(t, app, row.ID) })
+	text := assistantText(t, app, row.ID)
+	if strings.Count(text, "first answer") != 1 || strings.Count(text, "continued") != 1 || strings.Contains(text, "replayed text") || strings.Contains(text, "display only") {
+		t.Fatalf("unexpected assistant history: %s", text)
+	}
+}
 
 // SR-06 (Sol exact creation.review.go.txt reproducer): calling CreateSessionWithRuntime("...", nil,
 // "worktree", "HEAD") on a non-Git workspace must NOT persist an orphan session while returning an

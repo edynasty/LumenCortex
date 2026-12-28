@@ -4,6 +4,7 @@ import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Icon } from "../primitives/Icon";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import type { ComposerCopy } from "./Composer";
+import { HarnessPicker } from "./HarnessControls";
 import "./environment-strip.css";
 
 type Common = {
@@ -90,6 +91,7 @@ export function EnvironmentStrip(props: Props) {
         )}
       </span>
 
+      <HarnessPicker copy={copy} disabled={disabled || !projectName} />
       {variant === "new" && (
         <span className="env-actions">
           <button

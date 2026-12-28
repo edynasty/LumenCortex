@@ -6,6 +6,7 @@ import { workbench } from "../workbench/store/store";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
 import { ConversationView } from "./ConversationView";
 import type { Conversation } from "./hooks/useConversation";
+import { isExternal } from "./hooks/useHarness";
 import { WorkspaceReviewRoute } from "./WorkspaceReviewRoute";
 import { shownThreadView, type WorkspaceRoute } from "./workspace-route";
 import { TimelineView } from "../components/timeline/TimelineView";
@@ -85,7 +86,7 @@ export function WorkspaceRouteContent({
 
   // The timeline and the notebook read Core by the route's session; until the conversation has loaded
   // that session (or when it is unavailable) the conversation view shows the loading or unavailable state.
-  if (route.kind === "thread" && current?.id === route.sessionId && view === "timeline") {
+  if (!isExternal(current) && route.kind === "thread" && current?.id === route.sessionId && view === "timeline") {
     return (
       <TimelineView
         key={`${workspace}\0${workspaceGeneration ?? 0}\0${route.sessionId}`}
@@ -99,7 +100,7 @@ export function WorkspaceRouteContent({
   }
 
   // The Notebook view (module-2-agents DESIGN §15): only while Core's execution runtimes are on.
-  if (route.kind === "thread" && current?.id === route.sessionId && view === "notebook") {
+  if (!isExternal(current) && route.kind === "thread" && current?.id === route.sessionId && view === "notebook") {
     return <ExecutionNotebookWorkspace key={`${workspace}\0${workspaceGeneration ?? 0}\0${route.sessionId}`} sessionId={route.sessionId} labels={labels} events={events} />;
   }
 

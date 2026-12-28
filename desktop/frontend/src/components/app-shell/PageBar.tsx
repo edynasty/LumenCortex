@@ -1,5 +1,6 @@
 /* The page bar: the row at the top of a thread's page. Left: the parent crumb and the runtime. Right: Stop or Start and the Conversation / Changes / Timeline (/ Notebook) switch. Other tabs have no page bar. */
 import { useState } from "react";
+import { isExternal } from "../../app/hooks/useHarness";
 import { shownThreadView, type ThreadView, type WorkspaceRoute } from "../../app/workspace-route";
 import { useExecutionEnabled } from "../../lib/execution-capability";
 import type { AppCopy } from "../../lib/i18n/app-copy";
@@ -86,7 +87,8 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
   const { compact, narrow } = size;
   const executionEnabled = useExecutionEnabled(workspaceGeneration);
   // A child is not started here: Core refuses a plain Start of it (HB-D08); its parent's task starts it.
-  const startable = !running && !isChildSession(current) && (current.status === "created" || current.status === "interrupted");
+  const external = isExternal(current);
+  const startable = !external && !running && !isChildSession(current) && (current.status === "created" || current.status === "interrupted");
   const startLabel = current.status === "interrupted" ? labels.resume : labels.start;
   return (
     <div className="page-bar">
@@ -124,14 +126,14 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
         <SegmentedControl<ThreadView>
           size="sm"
           ariaLabel={labels.threadView}
-          value={shownThreadView(route, executionEnabled)}
+          value={external && route.kind === "thread" && route.view !== "changes" ? "conversation" : shownThreadView(route, executionEnabled)}
           onChange={(view) => onSetRoute({ kind: "thread", sessionId: current.id, view })}
           options={[
             { value: "conversation", title: labels.conversationView, label: narrow ? <Icon name="discussion" size={14} /> : labels.conversationView },
             { value: "changes", title: labels.changesView, label: narrow ? <Icon name="changes" size={14} /> : labels.changesView },
-            { value: "timeline", title: labels.timelineView, label: narrow ? <Icon name="timeline" size={14} /> : labels.timelineView },
+            ...(!external ? [{ value: "timeline" as const, title: labels.timelineView, label: narrow ? <Icon name="timeline" size={14} /> : labels.timelineView }] : []),
             // Only while Core's execution runtimes are on (DESIGN §15.1): no switch to a view that cannot run.
-            ...(executionEnabled
+            ...(executionEnabled && !external
               ? [{ value: "notebook" as const, title: labels.notebookView, label: narrow ? <Icon name="notebook" size={14} /> : labels.notebookView }]
               : []),
           ]}

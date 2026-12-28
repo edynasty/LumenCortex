@@ -145,6 +145,7 @@ type File struct {
 	ActiveSource string               `json:"activeSource,omitempty"`
 	Concurrency  *Concurrency         `json:"concurrency,omitempty"`
 	Execution    *Execution           `json:"execution,omitempty"`
+	Harnesses    map[string]Harness   `json:"harnesses,omitzero"`
 	// WorktreeQuarantine bounds the recoverable worktree quarantine vault (ADR-0005). Global file only.
 	WorktreeQuarantine *WorktreeQuarantine `json:"worktreeQuarantine,omitempty"`
 	LSP                *LSP                `json:"lsp,omitempty"`
@@ -168,6 +169,15 @@ func (f File) MarshalJSON() ([]byte, error) {
 		out.Failover = &f.Failover
 	}
 	return json.Marshal(out)
+}
+
+// Harness configures an external ACP executable in the global file only.
+// Args replaces the entire argument vector (default ["acp"]); an explicit
+// empty array runs a wrapper with no arguments. MCP delegation is opt-in.
+type Harness struct {
+	Path       string   `json:"path,omitempty"`
+	Args       []string `json:"args,omitzero"`
+	MCPServers []string `json:"mcpServers,omitzero"`
 }
 
 // Concurrency bounds the agent runs of one process. It is read from the global file only. A zero

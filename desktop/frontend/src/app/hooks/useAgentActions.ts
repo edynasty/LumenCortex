@@ -3,15 +3,17 @@ import { composeFollowUpInput } from "../agent-config";
 import { composeQuotedInput, quotesSendable, type EditorSelectionQuote, type QuoteCopy, type QuoteTarget } from "./useEditorSelectionQuotes";
 import { bridge } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
+import { copy } from "../../lib/i18n/app-copy";
 import { continueAgentRun, startAgentRun, withStartedRow } from "../../lib/agent-pause-points";
 import { isStartOutcomeUnknown } from "../../lib/start-refusal";
 import { stopOutcomeNotice, type StopNoticeCopy } from "../../lib/execution-tasks";
 import type { AppNotice } from "../NoticeToast";
 import { approveGateAndContinue, GateStartError } from "../../lib/workflow-gate";
 import { isChildSession } from "../../lib/session-ui";
+import { needsHarnessStart } from "./useHarness";
 import { flushSync } from "react-dom";
 import type { AgentConfig, RuntimeKind, Session, WorkflowSummary, WorkspaceState } from "../../types";
-import { beginWorkspaceUpdate, readWorkspace } from "./useWorkspaceController";
+import { beginWorkspaceUpdate, currentWorkspaceGeneration, readWorkspace } from "./useWorkspaceController";
 
 export type ReviewInstructionOutcome = {
   status: "sent" | "refused" | "not_sent" | "unknown";
@@ -19,9 +21,6 @@ export type ReviewInstructionOutcome = {
 };
 
 type OwnerSnapshot = {
-  workspace: string;
-  sessionId: string;
-  epoch: number;
   isSameSelection: () => boolean;
   isSameWorkspace: () => boolean;
 };
@@ -34,6 +33,7 @@ type Options = {
   busy: boolean;
   workspace: string;
   workspaceGeneration?: number;
+  workspaceOpening?: boolean;
   goal: string;
   contextPaths: string[];
   // i18n header for the context-path block appended to a follow-up turn.
@@ -46,6 +46,9 @@ type Options = {
   clearQuotes: () => void;
   runtimeKind: RuntimeKind;
   getAgentConfig: () => AgentConfig;
+  harnessBlocked?: string;
+  harnessStartHint?: string;
+  harnessMismatch?: string;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
   /**
    * A new conversation has become this thread: show it where the conversation was (the Agents route,
@@ -80,6 +83,7 @@ export function useAgentActions({
   busy,
   workspace,
   workspaceGeneration = 0,
+  workspaceOpening = false,
   goal,
   contextPaths,
   contextLabel,
@@ -89,6 +93,9 @@ export function useAgentActions({
   clearQuotes,
   runtimeKind,
   getAgentConfig,
+  harnessBlocked,
+  harnessStartHint,
+  harnessMismatch,
   setWorkspaceState,
   onCreated,
   onReviewSent,
@@ -106,6 +113,9 @@ export function useAgentActions({
   worktreeProvisionFailed,
   childRestartHint,
 }: Options) {
+  const submitting = useRef(false);
+  const opening = useRef(workspaceOpening);
+  opening.current = workspaceOpening;
   const activeOwnerRef = useRef({ workspace, workspaceGeneration, sessionId: selectedSessionId, epoch: 0 });
   if (
     activeOwnerRef.current.workspace !== workspace ||
@@ -120,26 +130,28 @@ export function useAgentActions({
     };
   }
 
+  // Use the generation of the displayed draft, not the one installed while a
+  // stale handler was waiting. The controller can switch before React renders.
+  function workspaceAvailable() {
+    return !opening.current && activeOwnerRef.current.workspace === workspace &&
+      activeOwnerRef.current.workspaceGeneration === workspaceGeneration &&
+      (currentWorkspaceGeneration(setWorkspaceState) ?? workspaceGeneration) === workspaceGeneration;
+  }
+
   function captureOwner(targetSessionId = selectedSessionId): OwnerSnapshot {
-    const { workspace: ws, workspaceGeneration: wsGen, epoch } = activeOwnerRef.current;
+    const { epoch } = activeOwnerRef.current;
     return {
-      workspace: ws,
-      sessionId: targetSessionId,
-      epoch,
-      isSameSelection: () =>
-        activeOwnerRef.current.workspace === ws &&
-        activeOwnerRef.current.workspaceGeneration === wsGen &&
-        activeOwnerRef.current.sessionId === targetSessionId &&
+      isSameSelection: () => workspaceAvailable() && activeOwnerRef.current.sessionId === targetSessionId &&
         activeOwnerRef.current.epoch === epoch,
-      isSameWorkspace: () =>
-        activeOwnerRef.current.workspace === ws &&
-        activeOwnerRef.current.workspaceGeneration === wsGen,
+      isSameWorkspace: workspaceAvailable,
     };
   }
 
   const childGuardMessage = childRestartHint
     || "A child runs only with its parent's authority and limits: start it again from the parent session's task.";
   const isBlockedChild = (targetSession?: Session) => Boolean(targetSession && isChildSession(targetSession));
+  const followUpBlocked = harnessBlocked || (needsHarnessStart(currentSession)
+    ? harnessStartHint ?? copy["zh-CN"].harnessStartHint : undefined);
 
   // R3-D2: Reconcile workspace state and per-thread authoritative state independently so a failure in
   // bridge.state() never prevents refreshCurrent/workflowSummary from running (and vice versa), while
@@ -163,29 +175,48 @@ export function useAgentActions({
     await reconcileAuthoritative(sessionId, owner);
   }
 
+  async function startAndRefresh(sessionId: string, config: AgentConfig, owner: OwnerSnapshot) {
+    if (!owner.isSameWorkspace()) return;
+    const outcome = await startAgentRun(sessionId, config);
+    if (!owner.isSameWorkspace()) return;
+    const external = config.harness && config.harness !== "lcx";
+    let settled = false;
+    await readWorkspace(setWorkspaceState, (state) => {
+      // A fast external turn can finish between the Start receipt and State.
+      // No live poller will mount to refresh its transcript in that case.
+      if (!external) return withStartedRow(state, outcome);
+      settled = !state.activeRuns.some((run) => run.sessionId === sessionId);
+      return state;
+    });
+    if (settled && owner.isSameWorkspace()) await refreshCurrent(sessionId);
+  }
+
   async function startAgent(sessionId = selectedSessionId) {
-    if (!sessionId || busy) return;
+    if (!sessionId || busy || submitting.current || !workspaceAvailable()) return;
+    if (harnessBlocked) return setError(harnessBlocked);
     if (currentSession && sessionId === currentSession.id && isBlockedChild(currentSession)) {
       setError(childGuardMessage);
       return;
     }
     const owner = captureOwner(sessionId);
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      const outcome = await startAgentRun(sessionId, getAgentConfig());
-      if (owner.isSameWorkspace()) await readWorkspace(setWorkspaceState, (state) => withStartedRow(state, outcome));
+      await startAndRefresh(sessionId, getAgentConfig(), owner);
     } catch (err) {
       await startFailed(sessionId, err, owner);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
 
-  async function submitTask(event: FormEvent<HTMLFormElement>) {
+  async function submitTask(event: Pick<FormEvent<HTMLFormElement>, "preventDefault">) {
     event.preventDefault();
     const typed = goal.trim();
-    if (!typed || !workspace || busy) return;
+    if (!typed || !workspace || busy || submitting.current || !workspaceAvailable()) return;
+    if (followUpBlocked) return setError(followUpBlocked);
     // Checked again at send against the target this render shows: a quote never rides to a thread,
     // checkout or project it was not confirmed for, however the state moved in between (CP-F03).
     if (quoteTarget.workspace !== workspace || !quotesSendable(quotes, quoteTarget)) {
@@ -193,6 +224,8 @@ export function useAgentActions({
       return;
     }
     const task = composeQuotedInput(typed, quotes, quoteCopy, quoteTarget);
+    const config = getAgentConfig();
+    const external = config.harness && config.harness !== "lcx";
 
     if (currentSession) {
       if (isBlockedChild(currentSession)) {
@@ -202,22 +235,24 @@ export function useAgentActions({
       if (running) return;
       const targetSession = currentSession.id;
       const owner = captureOwner(targetSession);
+      submitting.current = true;
       setBusy(true);
       setError("");
       try {
-        // Attachments ride in the message text: Core's continue input is plain text, and session
-        // context paths exist only at creation. The chips show the user exactly what is appended.
-        await continueAgentRun(targetSession, composeFollowUpInput(task, contextPaths, contextLabel), getAgentConfig());
-        if (owner.isSameSelection()) {
-          setGoal("");
-          clearContextPaths();
+        // The visible message keeps its path list. Core also resolves external attachments in the bound checkout.
+        await continueAgentRun(targetSession, composeFollowUpInput(task, contextPaths, contextLabel),
+          external && contextPaths.length ? { ...config, harnessPaths: contextPaths } : config);
+        if (owner.isSameWorkspace()) {
+          setGoal((current) => current === goal ? "" : current);
           clearQuotes();
+          if (owner.isSameSelection()) clearContextPaths();
         }
         const readErr = await reconcileAuthoritative(targetSession, owner);
         if (readErr && owner.isSameSelection()) setError(String(readErr));
       } catch (err) {
         await startFailed(targetSession, err, owner);
       } finally {
+        submitting.current = false;
         setBusy(false);
       }
       return;
@@ -225,10 +260,13 @@ export function useAgentActions({
 
     const owner = captureOwner("");
     const commitCreated = beginWorkspaceUpdate(setWorkspaceState);
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      const created = await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
+      const created = external && config.harness
+        ? await bridge.createHarnessSession(task, contextPaths, runtimeKind, "HEAD", config.harness, workspaceGeneration)
+        : await bridge.createSessionWithRuntime(task, contextPaths, runtimeKind, "HEAD");
       if (!owner.isSameWorkspace()) return;
       // A new thread is named by its goal; quoted code would become its title, so it keeps what the
       // user typed as its title (the same UI title a rename sets).
@@ -243,39 +281,52 @@ export function useAgentActions({
         )
         : created;
       if (!owner.isSameWorkspace()) return;
-      // The session list commits before the conversation moves to it: a tab for a thread must never
-      // render without it.
+      // Insert before navigation. Draft and quote setters are bound to the submitted
+      // key; selection-local attachments, runtime and navigation are not.
       flushSync(() => commitCreated((current) => ({
         ...current,
         sessions: [session, ...current.sessions.filter((item) => item.id !== session.id)],
       })));
-      onCreated(session.id);
-      resetSessionRuntime();
-      setGoal("");
-      clearContextPaths();
+      if (!owner.isSameWorkspace()) return;
+      const selected = owner.isSameSelection();
+      if (external && session.harness !== config.harness) {
+        if (selected) setError(harnessMismatch ?? copy["zh-CN"].harnessUnavailable);
+        return;
+      }
+      setGoal((current) => current === goal ? "" : current);
       clearQuotes();
-      setRuntimeKind("local");
+      if (selected) {
+        onCreated(session.id);
+        resetSessionRuntime();
+        clearContextPaths();
+        setRuntimeKind("local");
+      }
 
-      // SR-06: Core persisted the session, but worktree provisioning failed. We already navigated to
-      // the persisted thread so retrying never creates duplicate sessions; do NOT silently auto-start
-      // a local run when the user requested an isolated worktree.
+      // SR-06: never auto-start a local run when isolated provisioning failed.
       if (created.worktreeError) {
         const message = worktreeProvisionFailed
           ? fill(worktreeProvisionFailed, { error: created.worktreeError })
           : `Worktree creation failed (session created in local mode, run not started): ${created.worktreeError}`;
-        setError(message);
+        if (selected) setError(message);
+        else onNotice({ text: message });
         return;
       }
-
+      // External launches require the original selection; an already submitted
+      // native task still starts in this workspace after a thread switch.
+      if (external && !selected) return;
       try {
-        const outcome = await startAgentRun(session.id, getAgentConfig());
-        if (owner.isSameWorkspace()) await readWorkspace(setWorkspaceState, (state) => withStartedRow(state, outcome));
+        await startAndRefresh(session.id, config, owner);
       } catch (err) {
+        if (owner.isSameWorkspace() && !owner.isSameSelection()) {
+          if (activeOwnerRef.current.sessionId === session.id) setError(String(err));
+          else onNotice({ text: String(err) });
+        }
         await startFailed(session.id, err, owner);
       }
     } catch (err) {
       if (owner.isSameSelection()) setError(String(err));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -347,7 +398,8 @@ export function useAgentActions({
   }
 
   async function retryCurrent() {
-    if (!currentSession || running || busy) return;
+    if (!currentSession || running || busy || submitting.current || !workspaceAvailable()) return;
+    if (followUpBlocked) return setError(followUpBlocked);
     if (isBlockedChild(currentSession)) {
       setError(childGuardMessage);
       return;
@@ -372,7 +424,8 @@ export function useAgentActions({
   }
 
   async function sendReviewInstruction(path: string, instruction: string): Promise<ReviewInstructionOutcome> {
-    if (!currentSession || running || busy) return { status: "not_sent" };
+    if (!currentSession || running || busy || submitting.current || !workspaceAvailable()) return { status: "not_sent" };
+    if (followUpBlocked) return { status: "not_sent", reason: followUpBlocked };
     if (isBlockedChild(currentSession)) {
       setError(childGuardMessage);
       return { status: "refused", reason: childGuardMessage };

@@ -32,6 +32,33 @@ describe("useSessionRuntimeState", () => {
     });
   });
 
+  it("refreshes external transcripts from durable messages without reading native workflow or delegation state", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", external: true, setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    mocks.messagePage.mockResolvedValue({ messages: [{ ...page.messages[0], seq: 5, displayThought: "approved" }] });
+    await act(async () => result.current.refreshCurrent());
+    expect(result.current.messages[0].displayThought).toBe("approved");
+    expect(mocks.workflowSummary).not.toHaveBeenCalled();
+    expect(mocks.subagentTree).not.toHaveBeenCalled();
+    expect(mocks.sessionCheckpoints).not.toHaveBeenCalled();
+  });
+
+  it("refreshes another surface's transcript when the new user turn arrives", async () => {
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", external: true, setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toEqual(page.messages));
+    const user = { sessionId: "session-1", seq: 5, role: "user", json: { content: "another turn" } };
+    mocks.messagePage.mockResolvedValue({ messages: [...page.messages, user] });
+    await act(async () => result.current.handleRuntimeEvent({
+      seq: 2, type: "session.message", sessionId: "session-1", at: "2026-09-22T03:00:01Z", data: { role: "user", seq: 5 },
+    }));
+    expect(result.current.messages.at(-1)).toEqual(user);
+    expect(mocks.workflowSummary).not.toHaveBeenCalled();
+  });
+
   it("loads bounded runtime state for the selected session", async () => {
     const setWorkspaceState = vi.fn();
     const setError = vi.fn();

@@ -333,6 +333,9 @@ export function useEditorSelectionQuotes(store: ComposerQuotes, key: string) {
   const confirm = useCallback((id: string, targetId: string) => change((list) => list.map((item) => (
     item.id === id ? { ...item, confirmedFor: targetId } : item
   ))), [change]);
-  const clear = useCallback(() => change(() => NO_QUOTES), [change]);
+  // An older submission may settle after another quote was added to this key.
+  const clear = useCallback(() => {
+    if (quotes.length) change((list) => list === quotes ? NO_QUOTES : list.filter((item) => !quotes.includes(item)));
+  }, [change, quotes]);
   return { quotes, add, remove, confirm, clear };
 }

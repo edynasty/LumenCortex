@@ -54,9 +54,6 @@ func wp3Constraint(name, property string) map[string]any {
 func TestP4WP3Contract(t *testing.T) {
 	// Hash the exact frozen WP2-inclusive catalog prefix, not a list rebuilt from the new catalog.
 	catalog := hostapi.Catalog()
-	if len(catalog) != 208 {
-		t.Fatalf("catalog size: %d", len(catalog))
-	}
 	prefix, err := json.Marshal(catalog[:148])
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(prefix)) != "96336d1f368383583a57883203e59a3685f551d969099ca2aa1fc0616fa49e36" {
 		t.Fatal("SubWP2 catalog prefix changed")

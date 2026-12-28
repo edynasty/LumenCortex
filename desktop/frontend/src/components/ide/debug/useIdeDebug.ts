@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../../lib/bridge";
+import { isExternal } from "../../../app/hooks/useHarness";
 import { useDiscoveryChanges, useProjectOpens } from "../../../lib/debug-discovery";
 import type { AppCopy } from "../../../lib/i18n/app-copy";
 import { debugCheckoutKey, MAX_CHECKOUT_BREAKPOINTS, MAX_FILE_BREAKPOINTS, toggleBreakpoint, useBreakpoints } from "../../../lib/program-breakpoints";
@@ -79,7 +80,9 @@ export function useIdeDebug({ workspace, checkout, chatActive, sessions, inFront
   const configError = mine?.error ?? "";
 
   const panelSession = sessions.find((session) => session.id === chatActive);
-  const host = debugHost(checkout, chatActive, panelSession ? sessionRuntime(panelSession, workspace).kind : "");
+  const candidate = debugHost(checkout, chatActive, panelSession ? sessionRuntime(panelSession, workspace).kind : "");
+  const host = candidate.kind === "session" && isExternal(sessions.find((row) => row.id === candidate.sessionId))
+    ? { kind: "none" as const, reason: "external" as const } : candidate;
   const hostId = host.kind === "session" && config?.source ? host.sessionId : "";
   const hostSession = host.kind === "session" ? sessions.find((session) => session.id === host.sessionId) : undefined;
   const hostTitle = hostSession ? sessionUI(hostSession).title : host.kind === "session" ? host.sessionId.slice(0, 8) : "";

@@ -1,0 +1,54 @@
+.harness-picker, .harness-pin {
+  display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0;
+  font-size: var(--text-xs); color: var(--fg-2); white-space: nowrap;
+}
+.harness-picker { flex: none; }
+.harness-pin { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.harness-status {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-3) 0; cursor: default; overflow-wrap: anywhere;
+  font-size: var(--text-xs); color: var(--fg-2); line-height: var(--leading-read);
+}
+.harness-status span + span { flex: 1 1 14em; color: var(--fg-3); }
+.harness-status .icon-btn { margin-left: auto; }
+.harness-status code { font: var(--mono-size) var(--font-mono); }
+.harness-options {
+  display: flex; align-items: center; flex-wrap: wrap; flex: 1; justify-content: flex-end;
+  gap: var(--sp-1); min-width: 0;
+}
+.harness-options .chip, .harness-picker .chip { max-width: 100%; }
+.harness-options .popover-anchor { max-width: min(100%, 14em); }
+.harness-options .option-menu { max-height: min(40vh, 20em); overflow-y: auto; }
+.is-new .harness-options .model-popover { max-height: min(38vh, 24em); }
+.harness-options .menu-item-body > span:first-child { white-space: normal; overflow-wrap: anywhere; }
+.harness-picker .popover-anchor, .harness-options .popover-anchor { position: static; }
+.harness-picker .popover, .harness-options .popover {
+  right: var(--sp-2); max-width: calc(100% - var(--sp-4));
+}
+.harness-options .popover { bottom: calc(var(--ctl-sm) + var(--sp-3)); }
+.harness-picker .popover { bottom: auto; top: calc(var(--ctl-sm) + var(--sp-2)); max-height: 36vh; overflow-y: auto; }
+@container composer (max-width: 620px) {
+  .harness-options .chip.is-collapsible .chip-label { position: static; width: auto; height: auto; clip: auto; }
+  .harness-options .chip.is-collapsible { max-width: 9em; }
+}
+@container composer (max-width: 380px) {
+  .harness-options .chip.is-collapsible .chip-label { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
+  .harness-picker .chip { padding-inline: var(--sp-1); }
+  .composer-env:has(.harness-picker, .harness-pin) { flex-wrap: wrap; }
+  .composer-env:has(.harness-picker, .harness-pin) .env-left { min-width: 8em; }
+  .harness-picker, .harness-pin { margin-left: auto; }
+}
+.harness-request, .harness-text, .harness-activity pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.harness-decisions { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: flex-end; }
+.harness-decisions .btn { min-height: var(--ctl-md); height: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.harness-decisions bdi { min-width: 0; font-size: var(--text-xs); }
+.harness-activity { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); font-size: var(--text-sm); color: var(--fg-2); }
+.harness-activity summary { cursor: pointer; min-height: var(--ctl-sm); overflow-wrap: anywhere; }
+.harness-activity summary:hover { color: var(--fg); }
+.harness-activity svg { vertical-align: middle; margin-inline-end: var(--sp-1); }
+.harness-activity small { margin-inline-start: var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); }
+.harness-activity pre {
+  max-height: 30vh; overflow: auto; margin: 0; padding: var(--sp-2); border-radius: var(--r-md);
+  background: var(--surface-code); color: var(--fg); font: var(--mono-size)/var(--leading-read) var(--font-mono);
+}
+.harness-text { color: var(--fg); font-size: var(--text-md); line-height: var(--leading-read); }

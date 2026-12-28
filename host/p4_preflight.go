@@ -24,6 +24,7 @@ type p4Preflight struct {
 	generation uint64
 	required   []string
 	v17        *v17Admission
+	harness    *harnessAdmission
 }
 
 // PreflightP4 implements the shared method-aware front door for Host API 1.6+ over daemon IPC.
@@ -32,7 +33,7 @@ type p4Preflight struct {
 // generation. It never resolves a workspace, never creates a command namespace and never blocks.
 func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string, raw json.RawMessage, meta *hostapi.IPCCommandMeta) (context.Context, error) {
 	m, known := hostapi.LookupMethod(method)
-	if !known || !hostapi.IsP4Method(method) || !hostapi.MethodAvailableAt(m, minor) {
+	if !known || (!hostapi.IsP4Method(method) && m.Capability != hostapi.CapExternalHarness) || !hostapi.MethodAvailableAt(m, minor) {
 		return ctx, hostapi.NewError(hostapi.CodeNotSupported, "method unavailable at the negotiated Host API version")
 	}
 	// Kind shape: queries and streams never carry command identity; commands require it.
@@ -51,14 +52,27 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 		}
 	}
 	var body *v17Admission
+	var harness *harnessAdmission
 	var fixed []string
-	if hostapi.IsV17Method(method) {
+	if m.Capability == hostapi.CapExternalHarness {
+		parsed, err := decodeHarness(method, raw, meta)
+		if err != nil {
+			return ctx, err
+		}
+		harness = parsed
+		fixed = hostapi.HarnessRequiredCapabilities(method, parsed.scope.SessionID != "")
+	} else if hostapi.IsV17Method(method) {
 		parsed, err := decodeV17(method, raw)
 		if err != nil {
 			return ctx, err
 		}
 		body = parsed
-		fixed = hostapi.V17RequiredCapabilities(method, body.scope.SessionID != "", body.verb)
+		if method == hostapi.MethodSessionCreateWithContext {
+			if err := rejectLegacyHarnessFields(minor, raw); err != nil {
+				return ctx, err
+			}
+		}
+		fixed = body.requiredCapabilities(method)
 	} else {
 		scope, _, err := validateP4Wire(m, raw)
 		if err != nil {
@@ -97,7 +111,7 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 	}
 	defer release()
 	return context.WithValue(ctx, p4PreflightKey{}, &p4Preflight{
-		method: method, gate: gate, generation: generation, required: required, v17: body,
+		method: method, gate: gate, generation: generation, required: required, v17: body, harness: harness,
 	}), nil
 }
 

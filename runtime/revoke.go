@@ -107,6 +107,7 @@ type trackedRun struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	debug       *agent.DebugControl
+	harness     *harnessTurn // run-local display and single-use decisions, never a recovery input
 	// shutdown marks a run its host ended by shutting down (RunSupervisor.Close), not by a decision
 	// about the run: its durable pause outlives it, as when the Engine itself closes.
 	shutdown bool

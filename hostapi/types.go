@@ -116,6 +116,8 @@ func (s SessionStatus) Terminal() bool {
 // SessionView is a session as a host shows it: the same session row Core's own session read returns.
 // ErrorKind is the classified kind of the last run's error, never the raw error text.
 type SessionView struct {
+	// Harness pins the session executor. Absent on legacy rows means lcx.
+	Harness   string        `json:"harness,omitempty"`
 	SessionID string        `json:"sessionId"`
 	Status    SessionStatus `json:"status"`
 	CreatedAt time.Time     `json:"createdAt"`

@@ -164,6 +164,8 @@ type Effective struct {
 	Concurrency Concurrency
 	// Execution is the global file's execution limits with their defaults applied.
 	Execution Execution
+	// Harnesses are local launch instructions, never a host-facing projection.
+	Harnesses map[string]Harness `json:"-"`
 	// WorktreeQuarantine is the global file's quarantine vault limits with their defaults applied.
 	WorktreeQuarantine WorktreeQuarantine
 	// LSP is the global file's language server settings with their defaults applied.
@@ -382,6 +384,7 @@ func (c *Config) Effective() Effective {
 	e.Reasoning.Persist = cloneFlag(e.Reasoning.Persist)
 	e.Execution.PathPrepend, e.Execution.Env = slices.Clone(e.Execution.PathPrepend), maps.Clone(e.Execution.Env)
 	e.Execution.Watchdog = e.Execution.Watchdog.clone()
+	e.Harnesses = cloneHarnesses(e.Harnesses)
 	e.Sources = cloneSources(e.Sources)
 	e.DAP = e.DAP.clone()
 	e.Agents = cloneAgentInfos(e.Agents)

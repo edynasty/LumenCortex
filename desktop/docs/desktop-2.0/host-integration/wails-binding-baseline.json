@@ -41,6 +41,29 @@
       ]
     },
     {
+      "method": "AnswerHarnessPermission",
+      "params": [
+        "string",
+        "string",
+        "string",
+        "string"
+      ],
+      "results": [
+        "core/hostapi.HarnessView",
+        "error"
+      ],
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.HarnessActivity",
+        "core/hostapi.HarnessChoice",
+        "core/hostapi.HarnessOption",
+        "core/hostapi.HarnessPermission",
+        "core/hostapi.HarnessPermissionOption",
+        "core/hostapi.HarnessView"
+      ]
+    },
+    {
       "method": "ApplyMCPConfigChange",
       "params": [
         "desktop/backend.DaemonMCPChange"
@@ -195,6 +218,7 @@
       "domain": "execution",
       "target": "host",
       "coreTypes": [
+        "core/hostapi.HarnessSetting",
         "core/internal/agent.DebugBreakpoint",
         "core/internal/agent.DebugOptions"
       ]
@@ -291,6 +315,24 @@
         "core/internal/ipynb.Document",
         "core/runtime.ExecutionNotebook"
       ]
+    },
+    {
+      "method": "CreateHarnessSession",
+      "params": [
+        "string",
+        "[]string",
+        "string",
+        "string",
+        "string",
+        "uint64"
+      ],
+      "results": [
+        "desktop/backend.Session",
+        "error"
+      ],
+      "domain": "session",
+      "target": "host",
+      "coreTypes": []
     },
     {
       "method": "CreateSession",
@@ -423,6 +465,30 @@
       "domain": "execution",
       "target": "host",
       "coreTypes": []
+    },
+    {
+      "method": "DiscoverHarness",
+      "params": [
+        "string",
+        "string",
+        "[]core/hostapi.HarnessSetting",
+        "uint64"
+      ],
+      "results": [
+        "core/hostapi.HarnessView",
+        "error"
+      ],
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.HarnessActivity",
+        "core/hostapi.HarnessChoice",
+        "core/hostapi.HarnessOption",
+        "core/hostapi.HarnessPermission",
+        "core/hostapi.HarnessPermissionOption",
+        "core/hostapi.HarnessSetting",
+        "core/hostapi.HarnessView"
+      ]
     },
     {
       "method": "DiscoverProviderModels",
@@ -1421,6 +1487,26 @@
       "target": "host",
       "coreTypes": [
         "core/internal/repository.GitActionResult"
+      ]
+    },
+    {
+      "method": "HarnessState",
+      "params": [
+        "string"
+      ],
+      "results": [
+        "core/hostapi.HarnessView",
+        "error"
+      ],
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.HarnessActivity",
+        "core/hostapi.HarnessChoice",
+        "core/hostapi.HarnessOption",
+        "core/hostapi.HarnessPermission",
+        "core/hostapi.HarnessPermissionOption",
+        "core/hostapi.HarnessView"
       ]
     },
     {
@@ -2913,6 +2999,7 @@
       "domain": "execution",
       "target": "host",
       "coreTypes": [
+        "core/hostapi.HarnessSetting",
         "core/internal/agent.DebugBreakpoint",
         "core/internal/agent.DebugOptions"
       ]
@@ -3746,6 +3833,70 @@
         "prefix bool",
         "acquiredAt time.Time",
         "expires time.Time"
+      ]
+    },
+    "core/hostapi.HarnessActivity": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "kind string",
+        "title string ,omitempty",
+        "status string ,omitempty",
+        "text string ,omitempty"
+      ]
+    },
+    "core/hostapi.HarnessChoice": {
+      "kind": "struct",
+      "fields": [
+        "value string",
+        "name string"
+      ]
+    },
+    "core/hostapi.HarnessOption": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "name string",
+        "category string ,omitempty",
+        "currentValue string",
+        "options []core/hostapi.HarnessChoice ,omitempty"
+      ]
+    },
+    "core/hostapi.HarnessPermission": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "title string",
+        "options []core/hostapi.HarnessPermissionOption ,omitempty"
+      ]
+    },
+    "core/hostapi.HarnessPermissionOption": {
+      "kind": "struct",
+      "fields": [
+        "optionId string",
+        "name string",
+        "kind string"
+      ]
+    },
+    "core/hostapi.HarnessSetting": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "value string"
+      ]
+    },
+    "core/hostapi.HarnessView": {
+      "kind": "struct",
+      "fields": [
+        "harness string",
+        "status string",
+        "version string ,omitempty",
+        "runId string ,omitempty",
+        "text string ,omitempty",
+        "thought string ,omitempty",
+        "configOptions []core/hostapi.HarnessOption ,omitempty",
+        "activities []core/hostapi.HarnessActivity ,omitempty",
+        "permission *core/hostapi.HarnessPermission ,omitempty"
       ]
     },
     "core/hostapi.HostResourceInventoryView": {
@@ -5389,6 +5540,9 @@
     "desktop/backend.AgentConfig": {
       "kind": "struct",
       "fields": [
+        "harness string ,omitempty",
+        "harnessSettings []core/hostapi.HarnessSetting ,omitempty",
+        "harnessPaths []string ,omitempty",
         "modelRef string ,omitempty",
         "effort string ,omitempty",
         "policy string ,omitempty",
@@ -6311,6 +6465,7 @@
         "model string ,omitempty",
         "modelRef string ,omitempty",
         "agent string ,omitempty",
+        "harness string ,omitempty",
         "title string ,omitempty",
         "pinned bool ,omitempty",
         "archived bool ,omitempty",

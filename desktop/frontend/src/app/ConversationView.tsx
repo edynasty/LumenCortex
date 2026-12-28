@@ -4,7 +4,7 @@
  * in the Agent panel ("panel", docs/desktop-2.0/module-3-ide/DESIGN.md §3.3), set for a side column.
  * Both are the same components over the same Core session.
  */
-import { useMemo, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, type ReactNode, type Ref } from "react";
 import { NewTaskComposer } from "../components/composer/NewTaskComposer";
 import type { ComposerCopy } from "../components/composer/Composer";
 import { ConfigWarnings } from "../components/config/ConfigWarnings";
@@ -20,7 +20,10 @@ import type { Conversation } from "./hooks/useConversation";
 import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 import { composerModelOptions, pickerPlaceholder } from "./model-selection";
 import { sessionStatusLabel, threadWorkspaceLabels } from "./presentation-model";
-import { ThreadTasksLayer } from "./ThreadTasksLayer";
+import { ThreadTasksLayer, type ThreadTaskExtras } from "./ThreadTasksLayer";
+import { HarnessContext } from "./hooks/useHarness";
+import { LiveHarness } from "../components/thread/LiveHarness";
+import { useWorkbenchState } from "../workbench/store/store";
 import { ThreadUnavailable } from "./ThreadUnavailable";
 
 type Props = {
@@ -64,7 +67,29 @@ function basename(path: string) {
   return path.replace(/\\/g, "/").split("/").filter(Boolean).pop() || path;
 }
 
-export function ConversationView({
+export function ConversationView(props: Props) {
+  const c = props.conversation;
+  const wb = useWorkbenchState();
+  const shown = props.variant === "page" ? wb.mode === "agents" : wb.mode === "ide" && wb.ide.chat.open;
+  // The IDE and Agents keep separate pages. The other surface may have sent
+  // this turn while our thread was hidden and had no event subscription.
+  const liveRun = shown && c.harness.external ? c.activeRunId : undefined;
+  const { atLatest, jumpToLatest } = c;
+  useEffect(() => {
+    if (liveRun && atLatest) void jumpToLatest();
+  }, [liveRun, atLatest, jumpToLatest, c.workspaceGeneration]);
+  const body = <ConversationBody {...props} />;
+  return (
+    <HarnessContext.Provider value={{ ...c.harness, onTrust: () => props.onOpenSettings("workspace"), busy: c.busy }}>
+      {liveRun
+        ? <LiveHarness key={[props.workspace, c.workspaceGeneration, c.sessionId, liveRun].join("\0")}
+          runId={liveRun} sessionId={c.sessionId} labels={props.labels} reconcile={c.reconcileHarness}>{body}</LiveHarness>
+        : body}
+    </HarnessContext.Provider>
+  );
+}
+
+function ConversationBody({
   conversation: c,
   variant,
   labels,
@@ -106,7 +131,7 @@ export function ConversationView({
     variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
   );
   const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote, onJump: onJumpToQuote };
-  const configNotice = <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
+  const configNotice = !c.harness.external && <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
 
   // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.
   if (c.sessionId && !current) return <ThreadUnavailable labels={labels} onClose={onCloseUnavailable} />;
@@ -115,7 +140,7 @@ export function ConversationView({
     return (
       <NewTaskComposer
         title={workspace ? newTitle : labels.buildTitle}
-        subtitle={newSubtitle}
+        subtitle={c.harness.external ? labels.harnessSubtitle : newSubtitle}
         shortcuts={newShortcuts}
         sections={newSections}
         autoFocus={variant === "page"}
@@ -153,31 +178,14 @@ export function ConversationView({
 
   // kind is detail under the durable status; only statuses that carry a cause show it.
   const cause = sessionCause(current);
-  const statusDetail =
-    !c.running && cause?.kind && ["interrupted", "waiting_gate", "failed"].includes(current.status)
-      ? kindLabel(labels, cause.kind)
-      : "";
+  const failure = !c.running && cause?.kind && ["interrupted", "waiting_gate", "failed"].includes(current.status) ? cause.kind : "";
+  const statusDetail = !failure ? "" : failure === "auth_required" ? labels.harnessAuth : failure === "setup_required" ? labels.harnessSetup
+    : failure === "untrusted" ? labels.harnessTrust : failure === "missing" ? labels.harnessMissing
+    : failure === "protocol_error" ? labels.harnessProtocol : kindLabel(labels, failure);
 
-  const threadAgent = c.agent.agents.find((entry) => entry.id === c.agent.selectedId);
-  return (
-    <ThreadTasksLayer
-      key={current.id}
-      session={current}
-      events={events}
-      subagents={c.subagents}
-      subagentsIncomplete={c.subagentsIncomplete}
-      messages={c.messages}
-      running={c.running}
-      busy={c.busy}
-      labels={labels}
-      onRefreshThread={c.refresh}
-      onOpenSession={onOpenSession}
-      onDelegationChange={onDelegationChange}
-      delegationCeiling={threadAgent?.delegation ?? "isolated"}
-      delegationCappedReason={threadAgent ? fill(labels.agentCapsControls, { agent: agentName(threadAgent, labels) }) : undefined}
-    >
-      {(extras) => (
+  const thread = (extras?: ThreadTaskExtras) => (
         <ThreadWorkspace
+          key={current.id}
           {...extras}
           session={current}
           runtime={c.runtime}
@@ -207,7 +215,11 @@ export function ConversationView({
           onRemoveContextPath={c.removeContextPath}
           quotes={quotes}
           contextPaths={c.contextPaths}
-          notice={<>{configNotice}<ModelFallbackNotice events={events} sessionId={current.id} labels={labels} /></>}
+          notice={c.harness.external ? (c.harness.needsStart && !c.running &&
+            <div className="notice-line" role="status">{labels.harnessStartHint}
+              <button type="button" className="btn btn-secondary btn-sm" disabled={c.busy || !c.harness.ready} onClick={() => void c.start()}>{labels.start}</button>
+            </div>)
+            : <>{configNotice}<ModelFallbackNotice events={events} sessionId={current.id} labels={labels} /></>}
           goal={c.goal}
           busy={c.busy}
           workflowSummary={c.workflowSummary}
@@ -230,7 +242,27 @@ export function ConversationView({
           onRetry={() => void c.retry()}
           onSubmit={c.submit}
         />
-      )}
+  );
+  if (c.harness.external) return thread();
+  const threadAgent = c.agent.agents.find((entry) => entry.id === c.agent.selectedId);
+  return (
+    <ThreadTasksLayer
+      key={current.id}
+      session={current}
+      events={events}
+      subagents={c.subagents}
+      subagentsIncomplete={c.subagentsIncomplete}
+      messages={c.messages}
+      running={c.running}
+      busy={c.busy}
+      labels={labels}
+      onRefreshThread={c.refresh}
+      onOpenSession={onOpenSession}
+      onDelegationChange={onDelegationChange}
+      delegationCeiling={threadAgent?.delegation ?? "isolated"}
+      delegationCappedReason={threadAgent ? fill(labels.agentCapsControls, { agent: agentName(threadAgent, labels) }) : undefined}
+    >
+      {thread}
     </ThreadTasksLayer>
   );
 }

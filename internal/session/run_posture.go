@@ -169,6 +169,18 @@ func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *
 	if marked != "" && parent == nil && launchParent == "" {
 		return ErrChildLaunchContract
 	}
+	if h.harness != "lcx" {
+		if related != "" || parent != nil {
+			return ErrRunAdmission
+		}
+		if mode == CognitionEnabled {
+			return ErrRunCognitionDisabled
+		}
+		// External context belongs to the peer, regardless of project activation.
+		// Explicit opt-out also bars later Host extraction from this source.
+		a.Enabled, a.Requested = false, CognitionDisabled
+		return nil
+	}
 	if parent != nil {
 		if err := checkParentAdmission(ctx, conn, id, *parent); err != nil {
 			return err
@@ -369,7 +381,7 @@ func (s *Store) PreviewCognition(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if h.aborted || h.attempt.Valid {
+	if h.harness != "lcx" || h.aborted || h.attempt.Valid {
 		return false, nil
 	}
 	status, marked, related := h.status, h.marked, h.parent
@@ -408,9 +420,13 @@ func runCognitionAllowed(ctx context.Context, q rowQuerier, id string) (bool, er
 	var enabled bool
 	err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(json,'$.cognition.enabled')
 		FROM session_checkpoints WHERE session_id=? AND reason='agent.start'
-		ORDER BY seq DESC LIMIT 1),1)`, id).Scan(&enabled)
+		ORDER BY seq DESC LIMIT 1),`+legacyCognitionSQL+`)`, id, id).Scan(&enabled)
 	return enabled, err
 }
+
+// A missing checkpoint preserves legacy authority only for native sessions.
+// In particular, the first user message of a draft external session is not a source.
+const legacyCognitionSQL = `NOT EXISTS (SELECT 1 FROM sessions WHERE id=? AND harness <> 'lcx')`
 
 // contextExperienceCognitionAllowed is specific to the explicit Host 16b
 // observation. Unlike legacy terminal recovery, a missing executed posture
@@ -466,7 +482,7 @@ func requireRunCognition(ctx context.Context, q rowQuerier, id string) error {
 	var on bool
 	err := q.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(json,'$.cognition.requested')!='disabled'
 		FROM session_checkpoints WHERE session_id=? AND reason='agent.start'
-		ORDER BY seq DESC LIMIT 1),1)`, id).Scan(&on)
+		ORDER BY seq DESC LIMIT 1),`+legacyCognitionSQL+`)`, id, id).Scan(&on)
 	if err != nil {
 		return err
 	}

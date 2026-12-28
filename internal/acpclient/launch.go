@@ -1,0 +1,195 @@
+package acpclient
+
+import (
+	"errors"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/mcp"
+)
+
+var ErrUntrusted = errors.New("external harness requires a trusted workspace")
+
+// Resolve is used for probes and turns alike. The engine supplies the original
+// project for trust and config, and the independently leased checkout for cwd.
+func Resolve(workspace, dir, harness string) (Launch, error) {
+	if harness != "omp" && harness != "agy" {
+		return Launch{}, ErrProtocol
+	}
+	cfg, err := config.Load(workspace)
+	if err != nil {
+		return Launch{}, ErrSetup
+	}
+	eff := cfg.Effective()
+	if !eff.Trusted {
+		return Launch{}, ErrUntrusted
+	}
+	// An independent executor cannot enforce Core's per-request and tool
+	// budgets. Reject the configuration before even a setup probe can spawn.
+	if budget := eff.Execution.Budget; budget != nil && *budget != (config.Budget{}) {
+		return Launch{}, ErrSetup
+	}
+	if !filepath.IsAbs(dir) {
+		return Launch{}, ErrSetup
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return Launch{}, ErrSetup
+	}
+	spec := eff.Harnesses[harness]
+	dirs, env := launchEnvironment(eff.Execution)
+	path := executablePath(harness, spec.Path, dirs)
+	if path == "" {
+		return Launch{}, ErrMissing
+	}
+	if spec.Args == nil {
+		spec.Args = []string{"acp"}
+	}
+	servers, err := delegatedServers(eff, spec.MCPServers)
+	if err != nil {
+		return Launch{}, err
+	}
+	return Launch{Harness: harness, Path: path, Args: spec.Args, Dir: dir, Env: env, MCPServers: servers}, nil
+}
+
+// Keep the agent's own login/config directories, not the daemon's providers,
+// shell hooks or native tool overrides. ChildEnv removes even allowlisted names
+// bound to a provider, and applies the global pathPrepend before absolute PATH.
+func launchEnvironment(execution config.Execution) (dirs, env []string) {
+	keys := [...]string{
+		"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
+		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+		"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+	}
+	base := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if value := os.Getenv(key); value != "" && config.SafeProcessArgument(value) {
+			base = append(base, key+"="+value)
+		}
+	}
+	execution.Env = nil
+	env = execution.ChildEnv(base)
+	var home string
+	pathIndex := -1
+	for i, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		switch key {
+		case "PATH":
+			dirs, pathIndex = filepath.SplitList(value), i
+		case "HOME":
+			home = value
+		}
+	}
+	// GUI daemons often inherit only the system PATH. A Bun shebang and
+	// tools launched by the agent must see the same directories as lookup.
+	if runtime.GOOS != "windows" {
+		if filepath.IsAbs(home) && !strings.ContainsRune(home, filepath.ListSeparator) {
+			dirs = append(dirs, filepath.Join(home, ".bun", "bin"), filepath.Join(home, ".local", "bin"))
+		}
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
+	}
+	path := "PATH=" + strings.Join(dirs, string(filepath.ListSeparator))
+	if pathIndex < 0 {
+		env = append(env, path)
+	} else {
+		env[pathIndex] = path
+	}
+	return dirs, env
+}
+
+func executablePath(harness, override string, dirs []string) string {
+	if override != "" {
+		// Validated absolute override: never fall back to another installation.
+		if path, err := exec.LookPath(override); err == nil {
+			return path
+		}
+		return ""
+	}
+	for _, dir := range dirs {
+		if path, err := exec.LookPath(filepath.Join(dir, harness)); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+func delegatedServers(eff config.Effective, ids []string) ([]map[string]any, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Use the native layer selection, quarantine and shadowing rules. Configs
+	// reads a snapshot only: no discovery, connection or credential resolver.
+	registry, err := mcp.NewLayeredRegistry(eff.Workspace, filepath.Join(eff.GlobalDir, config.MCPFileName), "")
+	if err != nil {
+		return nil, ErrSetup
+	}
+	defer registry.Close()
+	registry.SetProjectTrust(func() bool { return eff.Trusted })
+	var servers []map[string]any
+	for _, cfg := range registry.Configs() {
+		if !slices.Contains(ids, cfg.ID) || cfg.BlockedByTrust || cfg.Disabled || cfg.HostOnly {
+			continue
+		}
+		// ACP cannot preserve LCX tool restrictions or session ownership.
+		// Omit the whole server rather than silently granting broader access.
+		if len(cfg.Include) != 0 || len(cfg.Tools) != 0 || cfg.Session != nil {
+			continue
+		}
+		if server := delegatedServer(cfg); server != nil {
+			servers = append(servers, server)
+		}
+	}
+	return servers, nil
+}
+
+// Never resolve a reference for another application or forward a partial
+// configuration: a dropped authorization header could change the principal.
+func delegatedServer(cfg mcp.Config) map[string]any {
+	switch cfg.Transport {
+	case "", mcp.TransportStdio:
+		cmd := cfg.Command
+		if !filepath.IsAbs(cmd) && (cmd == "." || cmd == ".." || strings.ContainsAny(cmd, "/\\: \t")) {
+			return nil
+		}
+		if !config.SafeProcessArgument(cmd) || !config.SafeProcessEnv(cfg.Env) {
+			return nil
+		}
+		for _, arg := range cfg.Args {
+			if !config.SafeProcessArgument(arg) {
+				return nil
+			}
+		}
+		if cfg.Args == nil {
+			cfg.Args = []string{}
+		}
+		return map[string]any{"name": cfg.ID, "command": cmd, "args": cfg.Args, "env": literalPairs(cfg.Env)}
+	case "http", mcp.TransportHTTP, mcp.TransportSSE:
+		if !config.SafeProcessArgument(cfg.URL) || !(strings.HasPrefix(cfg.URL, "https://") || strings.HasPrefix(cfg.URL, "http://")) {
+			return nil
+		}
+		for _, value := range cfg.Headers {
+			if !config.SafeProcessArgument(value) {
+				return nil
+			}
+		}
+		kind := "http"
+		if cfg.Transport == mcp.TransportSSE {
+			kind = "sse"
+		}
+		return map[string]any{"name": cfg.ID, "type": kind, "url": cfg.URL, "headers": literalPairs(cfg.Headers)}
+	}
+	return nil
+}
+
+func literalPairs(values map[string]string) []map[string]string {
+	pairs := make([]map[string]string, 0, len(values))
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		pairs = append(pairs, map[string]string{"name": key, "value": values[key]})
+	}
+	return pairs
+}

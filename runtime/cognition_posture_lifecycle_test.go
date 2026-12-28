@@ -308,8 +308,8 @@ func TestCognitionPostureSQLiteReceipt(t *testing.T) {
 	}
 	cpAssertOffDatabase(t, e)
 	var version int
-	// Format 35 adds context marks without changing cognition posture.
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 35 {
+	// Format 36 keeps executor identity separate from host metadata and cognition.
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version < 36 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if out == "" {

@@ -513,6 +513,9 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 		if session, err = e.store.Get(ctx, sessionID); err != nil {
 			return EffectivePromptResult{}, err
 		}
+		if session.Executor.Harness != "lcx" {
+			return EffectivePromptResult{}, ErrHostIntentUnsupported
+		}
 		// A child's authority is fixed by its relation, whatever the host asks for.
 		relation, relationErr := e.store.ParentRelation(ctx, sessionID)
 		switch {

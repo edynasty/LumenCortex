@@ -28,6 +28,11 @@ const testHomeEnv = "LCX_TEST_HOME"
 // its own process) finds the parent's home in LCX_TEST_HOME and shares it: the workspace's state
 // lives there, so a private home of its own would show the helper another, empty state.
 func TestMain(m *testing.M) {
+	// The stdio peer is not another Engine. It must neither create a test
+	// HOME (a killed peer cannot remove it) nor print the testing banner.
+	if len(os.Args) == 3 && os.Args[1] == "--lcx-test-acp" {
+		os.Exit(runHarnessPeer(os.Args[2]))
+	}
 	home, owner := os.Getenv(testHomeEnv), false
 	if home == "" {
 		var err error

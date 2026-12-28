@@ -119,7 +119,7 @@ type HubAgent struct {
 	Jobs        []JobInfo         `json:"jobs,omitempty"`
 	// Holdings are the live Task Lease claims this agent holds.
 	Holdings []HubTaskLease `json:"holdings,omitempty"`
-	// Revision is the command concurrency token: the live run's debug revision, or 0 with no live run.
+	// Revision is the live debug revision, or the run epoch for an external agent without a debugger.
 	Revision uint64 `json:"revision"`
 	// RetryOf is the run this run was started to retry, for the run after an `agent.retry`.
 	RetryOf string `json:"retryOf,omitempty"`
@@ -294,6 +294,9 @@ func (s *RunSupervisor) hubAgent(ctx context.Context, sessionID, role, parent st
 	cancelRequested := false
 	if run != nil {
 		startedAt, cancelRequested = run.startedAt, run.cancelRequested
+		if externalHarness(row.Executor.Harness) {
+			out.RunID, out.Revision = run.runID, uint64(run.epoch)
+		}
 	}
 	s.mu.RUnlock()
 	if run != nil {
@@ -531,7 +534,10 @@ func (s *RunSupervisor) applyHubCommand(ctx context.Context, c HubCommand) (HubC
 		if !view.Live {
 			return rejectedHub(c, ErrHubRunInactive), ErrHubRunInactive
 		}
-		if !s.Cancel(c.SessionID) {
+		if active, ok := s.CancelRun(c.SessionID, c.RunID); !ok {
+			if active != "" {
+				return rejectedHub(c, ErrHubStaleRevision), ErrHubStaleRevision
+			}
 			return rejectedHub(c, ErrHubRunInactive), ErrHubRunInactive
 		}
 		return s.hubResult(ctx, c, HubAccepted, "cancel requested")
@@ -674,6 +680,9 @@ func (e *Engine) SteerAgent(ctx context.Context, sessionID, runID, text, command
 	}
 	if strings.TrimSpace(text) == "" {
 		return SteerMessage{}, errors.New("a steer message needs text")
+	}
+	if err := e.requireNativeContext(ctx, sessionID); err != nil {
+		return SteerMessage{}, err
 	}
 	message, err := e.store.QueueSteerMessage(ctx, sessionID, runID, commandID, text)
 	if err != nil {

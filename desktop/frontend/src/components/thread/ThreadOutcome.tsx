@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isExternal } from "../../app/hooks/useHarness";
 import { isChildSession } from "../../lib/session-ui";
 import { copyText } from "../../lib/clipboard";
 import { fill } from "../../lib/i18n/fill";
@@ -56,7 +57,7 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   const interrupted = !running && session.status === "interrupted";
   // A child's run needs its parent's launch authority: Core refuses a plain Retry, so none is offered.
   const child = isChildSession(session);
-  const retryAction = (variant: "primary" | "secondary") => child
+  const retryAction = (variant: "primary" | "secondary") => isExternal(session) ? null : child
     ? <p className="thread-outcome-hint">{labels.childRestartHint}</p>
     : (
       <>

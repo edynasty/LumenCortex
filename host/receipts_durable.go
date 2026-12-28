@@ -696,6 +696,12 @@ func (h *callEnv) durableStartHost(
 		sum := sha256.Sum256([]byte(digest + "\nrequired:" + strings.Join(metaCaps, ",")))
 		digest = "sha256:" + hex.EncodeToString(sum[:])
 	}
+	// Server-mandated authority is independent of optional caller constraints.
+	// Hold it at the same generation as the SQLite admission commit, including
+	// when a raw client omits requiredCapabilities entirely.
+	if externalHarness(opts.Harness) && !slices.Contains(required, hostapi.CapExternalHarness) {
+		required = append(required, hostapi.CapExternalHarness)
+	}
 	guard, err := h.mutationGuard(ctx, capability, scope, true, required...)
 	if err != nil {
 		return hostapi.CommandReceipt{}, err

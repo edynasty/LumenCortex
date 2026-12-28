@@ -123,6 +123,16 @@ func (s *RunSupervisor) Handoff(ctx context.Context, h HubHandoff) (string, erro
 	if err := e.runtimeEventAccess(ctx, target); err != nil {
 		return "", err
 	}
+	// A native handoff would stop the source and write notes that an external
+	// loop cannot consume. Refuse both directions before any such effect.
+	if sourceRow.Executor.Harness != "lcx" {
+		return "", ErrHostIntentUnsupported
+	}
+	if target != h.Source {
+		if err := e.requireNativeContext(ctx, target); err != nil {
+			return "", err
+		}
+	}
 	agentID := strings.TrimSpace(h.Agent)
 	if agentID == "" {
 		agentID = sourceRow.AgentID

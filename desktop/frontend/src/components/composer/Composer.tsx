@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,6 +16,8 @@ import { ContextAttachments, ContextAttachTrigger } from "./ContextAttachments";
 import { SelectionQuotes, type QuoteChips } from "./SelectionQuotes";
 import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
 import { MenuPicker } from "./MenuPicker";
+import { HarnessContext } from "../../app/hooks/useHarness";
+import { HarnessOptions, HarnessStatus } from "./HarnessControls";
 import { Icon } from "../primitives/Icon";
 import type { SettingsPane } from "../settings/SettingsView";
 import "./composer.css";
@@ -139,6 +142,7 @@ export function Composer({
 }: Props) {
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const modelPickerRef = useRef<ModelPickerHandle>(null);
+  const harness = useContext(HarnessContext);
 
   // The caller's ref (the app focuses the composer on new task) and the internal one share the node.
   const setTextarea = (element: HTMLTextAreaElement | null) => {
@@ -198,7 +202,8 @@ export function Composer({
 
   // The selected agent's ceiling caps the permission chip to what Core will actually run (ADR-0009).
   const selectedAgent = agent.agents.find((entry) => entry.id === agent.selectedId);
-  const noAgent = !agent.selectedId || selectedAgent?.disabled;
+  const noAgent = !harness?.external && (!agent.selectedId || selectedAgent?.disabled);
+  const blocked = noAgent || harness?.ready === false || harness?.needsStart || !canSubmit || busy || running;
   const policyCap = underCeiling(POLICY_ORDER, policy, selectedAgent?.policy ?? "full");
   const capReason = selectedAgent ? fill(copy.agentCapsControls, { agent: agentName(selectedAgent, copy) }) : undefined;
 
@@ -208,9 +213,10 @@ export function Composer({
   return (
     <form
       className={`composer ${variant === "new" ? "is-new" : ""} ${running ? "is-running" : ""}`}
-      onSubmit={noAgent ? (event) => event.preventDefault() : onSubmit}
+      onSubmit={blocked ? (event) => event.preventDefault() : onSubmit}
     >
       {environment}
+      <HarnessStatus copy={copy} />
       <textarea
         ref={setTextarea}
         value={value}
@@ -236,6 +242,7 @@ export function Composer({
           onPickFiles={onPickContextFiles}
           onPickFolder={onPickContextFolder}
         />
+        {harness?.external ? <HarnessOptions control={harness} copy={copy} modelRef={modelPickerRef} busy={busy} /> : <>
         <span className={`composer-policy ${policyCap.effective === "full" ? "is-full" : ""}`}>
           <MenuPicker
             ariaLabel={copy.policy}
@@ -297,6 +304,7 @@ export function Composer({
           options={effortChoices}
           onChange={(next) => onEffortChange(next === "" ? undefined : (next as AgentEffort))}
         />
+        </>}
         {running ? (
           <button
             className="send-btn is-stop"
@@ -312,9 +320,10 @@ export function Composer({
           <button
             className="send-btn"
             type="submit"
-            disabled={noAgent || !canSubmit || busy}
+            disabled={blocked}
             aria-label={variant === "new" ? copy.start : copy.resume}
-            title={noAgent ? copy.agentNoneEnabled : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
+            title={noAgent ? copy.agentNoneEnabled : harness?.ready === false ? copy.harnessUnavailable
+              : harness?.needsStart ? copy.harnessStartHint : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
           >
             <Icon name="send" size={16} />
           </button>

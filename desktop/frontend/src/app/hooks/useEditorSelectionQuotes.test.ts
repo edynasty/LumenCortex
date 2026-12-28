@@ -70,6 +70,16 @@ describe("composeQuotedInput", () => {
 });
 
 describe("useEditorSelectionQuotes", () => {
+  it("consumes only the submitted quotes if a new draft has already been started", () => {
+    const { result } = renderHook(() => useEditorSelectionQuotes(useComposerQuotes(), "thread-a"));
+    const first = quoteSelection(selection("first", 1), at("p"))!;
+    const second = quoteSelection(selection("second", 2), at("p"))!;
+    act(() => { result.current.add(first); });
+    const sent = result.current.clear;
+    act(() => { result.current.add(second); });
+    act(() => sent());
+    expect(result.current.quotes).toEqual([second]);
+  });
   it("adds a selection once and refuses past the limit, answering at once", () => {
     const { result } = renderHook(() => useEditorSelectionQuotes(useComposerQuotes(), "thread-a"));
     const quote = (line: number) => quoteSelection(selection("x", line), at("p"))!;

@@ -112,6 +112,10 @@ Agent 命令需要先配置 Go Provider / Model，见 [Go Provider 配置](docs/
 
 在 Paseo、Zed 或 ACP Bridge 中把外部 Agent 命令设为 `lcx`（或绝对路径）、参数设为 `["acp"]`。这是 [stdio ACP v1 服务](docs/agent-runtime.zh-CN.md#stdio-acp-服务)，不是交互式终端。`lcx -v` 和 `lcx --version` 只打印一行版本，`lcx version` 显示完整构建信息，都不打开工作区。`lcx provider check` 只校验配置，不发送模型请求。
 
+**外部智能体。** 在受信任的工作区新建任务时选择 **LumenCortex**、**OMP** 或 **Antigravity**。同一会话固定使用所选引擎。`lcx harness omp --probe` 和 `lcx harness agy --probe` 只读取本机智能体的可选配置，不发送提示词。按返回的 ID 使用 `lcx harness omp --set ID=VALUE --context src -- "审查这次改动"`，通过 `lcx harness omp --session 会话ID -- "继续提问"` 续聊。新建时加 `--worktree` 可在独立检出目录中运行。首次登录可在终端执行 `omp login` 或 `agy acp --login`。
+
+外部智能体以当前用户身份执行，自行管理工具、上下文、权限和计费，不受 LCX 沙箱约束。LCX 无法代它执行原生预算限制，因此 `execution.budget` 有非零限制时拒绝启动。不会虚构原生上下文图谱或提示词；删除 LCX 会话不会删除外部应用的历史。可在**全局**配置的 `harnesses.omp` 或 `harnesses.agy` 下指定可执行文件绝对路径 `path`，用 `args` 替换默认参数 `["acp"]`，或用 `mcpServers` 显式指定允许转交的 MCP 服务名（默认不转交）。不要在参数里放凭证。GUI 找不到工具时可设置 `execution.pathPrepend`。详见 [ADR-0028](docs/adr/0028-external-acp-harnesses.zh-CN.md)。
+
 **独立 CLI（macOS / Linux）。** 当前平台的 Core 发行包发布后，无需 Go 或 GitHub 令牌即可安装：
 
 ```sh

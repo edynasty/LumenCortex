@@ -5,6 +5,7 @@ import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { ManagedTerminalView } from "./ManagedTerminalView";
+import { loginCommand } from "./harness-login";
 import type { TerminalTrust } from "./types";
 import { mayTakeFocus, type TerminalFocus, type TerminalFocusGuard, type TerminalInstance, type TerminalUpdate } from "./useTerminalInstances";
 import { decodeBase64, openXterm } from "./xterm-setup";
@@ -132,7 +133,11 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, ta
         }
         idRef.current = id;
         if (pendingRef.current === pending) pendingRef.current = null;
-        if (pending.length > 0) void bridge.terminalWrite(id, pending.join("")).catch(() => undefined);
+        const login = latestRef.current.instance.login;
+        if (login) pending.unshift(loginCommand(login) + "\r");
+        if (pending.length > 0) void bridge.terminalWrite(id, pending.join("")).catch((error: unknown) => {
+          if (!cancelled && login) latestRef.current.onUpdate(key, { status: "failed", error: String(error) });
+        });
         sentSizeRef.current = `${id}:${cols}x${rows}`;
         latestRef.current.onUpdate(key, { status: "running" });
         fit();

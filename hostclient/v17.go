@@ -60,6 +60,16 @@ func (c *Client) WorktreesPreflight(ctx context.Context, req hostapi.WorktreesPr
 }
 
 func (c *Client) SessionCreateWithContext(ctx context.Context, ref hostapi.IPCCommandMeta, req hostapi.SessionCreateWithContextRequest) (hostapi.SessionView, *hostapi.CommandReceipt, error) {
+	if req.Harness != "" {
+		if err := c.requireHarnessVersion(); err != nil {
+			return hostapi.SessionView{}, nil, err
+		}
+		if req.Harness != "lcx" {
+			if err := c.require(hostapi.CapExternalHarness); err != nil {
+				return hostapi.SessionView{}, nil, err
+			}
+		}
+	}
 	return commandV17[hostapi.SessionView](ctx, c, hostapi.MethodSessionCreateWithContext, ref, req, req.Scope, "")
 }
 

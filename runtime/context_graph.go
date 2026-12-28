@@ -286,6 +286,9 @@ func (e *Engine) ObserveContextWindow(ctx context.Context, id string) (ContextWi
 	if err := e.runtimeEventAccess(ctx, id); err != nil {
 		return ContextWindowObservation{}, err
 	}
+	if err := e.requireNativeContext(ctx, id); err != nil {
+		return ContextWindowObservation{}, err
+	}
 	sample, err := e.store.ReadContextWindowSample(ctx, id)
 	if err != nil {
 		return ContextWindowObservation{}, err
@@ -315,6 +318,9 @@ type contextProjectionOptions struct {
 
 func (e *Engine) getContextGraph(ctx context.Context, id string, projection *contextProjectionOptions) (ContextGraphView, error) {
 	if err := e.runtimeEventAccess(ctx, id); err != nil {
+		return ContextGraphView{}, err
+	}
+	if err := e.requireNativeContext(ctx, id); err != nil {
 		return ContextGraphView{}, err
 	}
 	var state taskstate.State

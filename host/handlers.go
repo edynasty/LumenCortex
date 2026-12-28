@@ -165,7 +165,7 @@ func (h *callEnv) capabilitiesAt(minor int) []hostapi.CapabilityStatus {
 			hostapi.CapConfigTrustWrite, hostapi.CapConfigMCPWrite, hostapi.CapConfigPluginsWrite,
 			hostapi.CapProvidersProbe:
 			available = true
-		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns, hostapi.CapStartRefusals:
+		case hostapi.CapExecutionStart, hostapi.CapExecutionCancel, hostapi.CapExecutionIntent, hostapi.CapStopRun, hostapi.CapStopSubtree, hostapi.CapActiveRuns, hostapi.CapStartRefusals, hostapi.CapExternalHarness:
 			available = supervisor
 		case hostapi.CapJobsRead, hostapi.CapJobsCancel:
 			available = jobs
@@ -226,7 +226,7 @@ func handleDescribeWorkspace(_ context.Context, h *callEnv, raw json.RawMessage)
 func sessionView(info runtime.SessionInfo) hostapi.SessionView {
 	v := hostapi.SessionView{
 		SessionID: info.ID, Status: hostapi.SessionStatus(info.Status), CreatedAt: info.CreatedAt, UpdatedAt: info.UpdatedAt,
-		Goal: info.Goal, ModelRef: info.ModelRef, AgentID: info.Agent, Final: info.Final, Kind: "thread",
+		Goal: info.Goal, ModelRef: info.ModelRef, AgentID: info.Agent, Final: info.Final, Kind: "thread", Harness: info.Harness,
 		ErrorKind: errorKind(info.Error),
 	}
 	var meta map[string]json.RawMessage

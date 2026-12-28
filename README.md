@@ -110,6 +110,10 @@ Choose `openai-responses` for native `/v1/responses`, `openai-compatible` for Ch
 
 For Paseo, Zed or an ACP bridge, set the external agent command to `lcx` (or its absolute path) and arguments to `["acp"]`. This is a [stdio ACP v1 server](docs/agent-runtime.md#acp-over-stdio), not an interactive shell. `lcx -v` and `lcx --version` are single-line probes. `lcx version` shows full build details. None opens a workspace. `lcx provider check` validates the configured client without a model request.
 
+**External agents.** In a trusted workspace choose **LumenCortex**, **OMP** or **Antigravity** when starting a task. The session keeps that engine. `lcx harness omp --probe` and `lcx harness agy --probe` read the installed agent's settings without sending a prompt. Use the returned IDs with `lcx harness omp --set ID=VALUE --context src -- "review this change"`; continue with `lcx harness omp --session SESSION_ID -- "next question"`. A new `--worktree` runs the agent in its own checkout. Sign in using `omp login` or `agy acp --login` in the terminal.
+
+The external agent runs as your user, with its own tools, context, permissions and billing. It is not sandboxed by LCX. LCX cannot enforce its native budgets there and refuses to launch with nonzero `execution.budget` limits. No native context graph or prompt is synthesized. Deleting an LCX conversation does not delete another application's history. To override discovery, set `harnesses.omp` or `harnesses.agy` in the **global** configuration: `path` is an absolute executable path, `args` replaces `["acp"]`, and `mcpServers` explicitly names eligible servers from the MCP configuration (none by default). Do not put credentials in arguments. Use `execution.pathPrepend` for GUI tool lookup. See [ADR-0028](docs/adr/0028-external-acp-harnesses.md).
+
 **Standalone CLI (macOS/Linux).** Once a Core release is published for your platform, install without Go or a GitHub token:
 
 ```sh

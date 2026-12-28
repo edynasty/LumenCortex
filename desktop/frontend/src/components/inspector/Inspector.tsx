@@ -12,6 +12,7 @@ import { ContributionBoundary } from "../primitives/ContributionBoundary";
 
 type Props = {
   tab: InspectorTab;
+  filesOnly?: boolean;
   events: RuntimeEvent[];
   modelRef: string;
   models: SelectOption[];
@@ -70,6 +71,7 @@ type Props = {
 // ids stay valid:
 export function Inspector({
   tab,
+  filesOnly,
   events,
   modelRef,
   models,
@@ -132,7 +134,7 @@ export function Inspector({
           size="sm"
           ariaLabel={labels.inspector}
           value={tab}
-          options={tabs}
+          options={filesOnly ? tabs.filter(({ value }) => value === "files") : tabs}
           onChange={onTabChange}
         />
         <IconButton label={labels.close} size="sm" icon={<Icon name="close" size={14} />} onClick={onClose} />

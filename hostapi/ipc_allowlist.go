@@ -30,6 +30,9 @@ const (
 	// receipt. Its command identity is the target receipt identity, so it is idempotent by that
 	// identity and writes no receipt of its own (P2INC-OPUS-F03).
 	MutationReceiptAcknowledge MutationClass = "receipt_acknowledge"
+	// MutationLivePermission consumes a callback ID once. Neither a decision nor
+	// its live reply may be persisted or replayed from a command receipt.
+	MutationLivePermission MutationClass = "live_permission"
 )
 
 // IPCMethodSpec is the explicit A3 classification for one catalog method.
@@ -281,6 +284,10 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 
 	MethodProvidersTestConnection: {MethodProvidersTestConnection, ExposureIPC, MutationNone, false, "bounded provider reachability probe; the request is never persisted"},
 	MethodProvidersDiscoverModels: {MethodProvidersDiscoverModels, ExposureIPC, MutationNone, false, "bounded provider model list; the request is never persisted"},
+
+	MethodProbeHarness:            {MethodProbeHarness, ExposureIPC, MutationNone, false, "agent discovery without a model turn"},
+	MethodHarnessState:            {MethodHarnessState, ExposureIPC, MutationNone, false, "bounded live agent view"},
+	MethodAnswerHarnessPermission: {MethodAnswerHarnessPermission, ExposureIPC, MutationLivePermission, true, "command ID is the live callback ID; never replay"},
 }
 
 // LookupIPCMethod returns the explicit A3 classification for method.
@@ -328,7 +335,7 @@ func IsDaemonOnlyCapability(name string) bool {
 		CapConfiguration, CapCredentialsRead, CapCredentialsWrite,
 		CapConfigTrustWrite, CapConfigMCPWrite, CapConfigPluginsWrite,
 		CapReceiptsAcknowledge, CapRecoveryChild, CapRecoveryChildInspect, CapRecoveryChildReview, CapRecoveryChildReconcile, CapRecoveryChildAuthorize, CapRecoveryChildRecover,
-		CapProvidersProbe:
+		CapProvidersProbe, CapExternalHarness:
 		return true
 	default:
 		return false

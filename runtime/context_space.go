@@ -19,7 +19,7 @@ type ContextSpaceStatus struct {
 // ContextSpace reads the session's aperture without acquiring its run lock,
 // consuming edits, pricing a request or inspecting the transcript.
 func (e *Engine) ContextSpace(ctx context.Context, id string) (ContextSpaceStatus, error) {
-	if _, err := e.store.RunStatus(ctx, id); err != nil {
+	if err := e.requireNativeContext(ctx, id); err != nil {
 		return ContextSpaceStatus{}, err
 	}
 	if err := e.HostSessionAccess(ctx, id); err != nil {
@@ -56,6 +56,9 @@ func (e *Engine) SetContextSpace(ctx context.Context, id string, tokens int) (Co
 		return ContextSpaceStatus{}, err
 	}
 	if err := e.HostSessionAccess(ctx, id); err != nil {
+		return ContextSpaceStatus{}, err
+	}
+	if err := e.requireNativeContext(ctx, id); err != nil {
 		return ContextSpaceStatus{}, err
 	}
 	seq, err := e.store.QueueEdit(ctx, id, raw)

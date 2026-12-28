@@ -183,6 +183,7 @@ export function sameBreakpoints(points: PausePoint[], table: AgentDebugBreakpoin
 
 /** The config a Desktop-started run of the session goes out with: its pause points and, once, pause at start. */
 export function withRunDebug(sessionId: string, config: AgentConfig): AgentConfig {
+  if (config.harness && config.harness !== "lcx") return config;
   const plan = pausePlan(sessionId);
   if (!plan.points.length && !plan.pauseNext) return config;
   return {

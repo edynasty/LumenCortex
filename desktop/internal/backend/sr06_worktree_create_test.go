@@ -63,6 +63,40 @@ func TestSR06_WorktreePreflightRejectsInvalidRepoOrRefBeforeWritingSession(t *te
 	})
 }
 
+func TestHarnessPostCreateFailureKeepsPinnedExecutor(t *testing.T) {
+	root := setupGitWorkspace(t)
+	r := openRuntime(t, root)
+	if row, err := r.CreateHarnessSession(t.Context(), "untrusted", nil, RuntimeLocal, "", "agy", r.Generation()); err == nil || row.ID != "" {
+		t.Fatalf("untrusted creation: %+v, %v", row, err)
+	}
+	trustOpen(t, r)
+	r.host.rowReadHook = func(string) error { return errors.New("readback unavailable") }
+	local, err := r.CreateHarnessSession(t.Context(), "local", nil, RuntimeLocal, "", "agy", r.Generation())
+	if err != nil || local.ID == "" || local.Harness != "agy" {
+		t.Fatalf("lost readback: %+v, %v", local, err)
+	}
+	r.worktreeCreateStageHook = func(stage string) {
+		if stage == "after_create" {
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	isolated, err := r.CreateHarnessSession(t.Context(), "isolated", nil, RuntimeWorktree, "HEAD", "omp", r.Generation())
+	if err != nil || isolated.ID == "" || isolated.Harness != "omp" || isolated.WorktreeError == "" {
+		t.Fatalf("failed attachment: %+v, %v", isolated, err)
+	}
+	if _, err := r.OpenWorkspace(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	for _, created := range []Session{local, isolated} {
+		row, err := r.GetSession(t.Context(), created.ID)
+		if err != nil || row.Harness != created.Harness {
+			t.Fatalf("fallback executor differs from persisted row: %+v, %v", row, err)
+		}
+	}
+}
+
 // SR-06: when preflight passes (valid Git repo + HEAD) and Core ALREADY persisted the session, if
 // AttachWorktree subsequently fails (here because the workspace closed/switched between create and
 // attach, as the daemon-only backend has no attachWorktreeHook), CreateSessionWithRuntime MUST return

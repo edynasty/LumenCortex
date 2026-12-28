@@ -25,6 +25,11 @@ import (
 )
 
 type AgentOptions struct {
+	// External runs must explicitly match the engine pinned at session creation.
+	Harness         string                                          `json:"harness,omitempty"`
+	HarnessSettings []HarnessSetting                                `json:"harnessSettings,omitempty"`
+	HarnessPaths    []string                                        `json:"harnessPaths,omitempty"`
+	ApproveHarness  func(context.Context, HarnessPermission) string `json:"-"`
 	// Source selects a configured route for this run and its children. It
 	// never rewrites the shared configuration or another session's defaults.
 	Source    string `json:"-"`
@@ -352,6 +357,7 @@ func (run *preparedRun) executeObserved(ctx context.Context, after int64, observ
 type preparedRun struct {
 	engine    *Engine
 	loop      agent.Loop
+	external  *harnessTurn
 	loopOpts  agent.Options
 	sessionID string
 	// info is the session as the Start transaction committed it: running, with the
@@ -382,6 +388,12 @@ type preparedRun struct {
 
 // execute runs under the caller's tracked lifetime, including preparation and owned cleanup.
 func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
+	if r.external != nil {
+		if r.finishOwned != nil {
+			defer r.finishOwned()
+		}
+		return r.executeHarness(ctx)
+	}
 	ctx = withCognitionRun(ctx, r.admission.Enabled)
 	result, err := r.loop.Run(ctx, r.sessionID, r.loopOpts)
 	if r.parentSessionID != "" {
@@ -535,6 +547,20 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return nil, err
 	}
+	row, err := e.store.Get(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	binding := row.Executor
+	if binding.Harness != cmp.Or(opts.Harness, "lcx") {
+		return nil, ErrHostIntentUnsupported
+	}
+	if binding.Harness != "lcx" {
+		return e.prepareHarness(ctx, row, binding, opts)
+	}
+	if len(opts.HarnessSettings) != 0 || len(opts.HarnessPaths) != 0 || opts.ApproveHarness != nil {
+		return nil, ErrHostIntentUnsupported
+	}
 	runID := opts.admission.RunID
 	ctx = withCognitionRun(ctx, opts.admission.Enabled)
 	debugControl, err := agent.NewDebugControl(runID, opts.Debug, func(snapshot agent.DebugSnapshot) {
@@ -561,10 +587,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	if opts.Input != "" && strings.TrimSpace(opts.Input) == "" {
 		return nil, errors.New("input must not be blank")
-	}
-	row, err := e.store.Get(ctx, sessionID)
-	if err != nil {
-		return nil, err
 	}
 	// A maintenance session runs only the maintainer, under the maintainer's authority: a host Start,
 	// a resume or a wake-up of it is refused, and the maintainer runs on nothing else.

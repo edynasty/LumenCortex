@@ -211,6 +211,21 @@ const (
 // workspace owner (generation, Host, attachment) is pinned for the whole intent (R3 E), so no step
 // reaches another project after a switch.
 func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, paths []string, runtimeKind, base string) (Session, error) {
+	return r.createSessionWithRuntime(ctx, goal, paths, runtimeKind, base, "", nil)
+}
+
+// CreateHarnessSession binds the executor as part of the original create, never as a later patch.
+func (r *Runtime) CreateHarnessSession(ctx context.Context, goal string, paths []string, runtimeKind, base, harness string, generation uint64) (Session, error) {
+	return r.createSessionWithRuntime(ctx, goal, paths, runtimeKind, base, harness, &generation)
+}
+
+func (r *Runtime) createSessionWithRuntime(ctx context.Context, goal string, paths []string, runtimeKind, base, harness string, expected *uint64) (Session, error) {
+	if harness == "lcx" {
+		harness = ""
+	}
+	if harness != "" && !externalHarness(harness) {
+		return Session{}, errInvalidHarness
+	}
 	runtimeKind = strings.TrimSpace(runtimeKind)
 	if runtimeKind == "" {
 		runtimeKind = RuntimeLocal
@@ -218,9 +233,14 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 	if runtimeKind != RuntimeLocal && runtimeKind != RuntimeWorktree {
 		return Session{}, errors.New("invalid session runtime")
 	}
-	pin, err := r.pinWorkspace()
+	pin, err := r.pinHarnessWorkspace(expected)
 	if err != nil {
 		return Session{}, err
+	}
+	if harness != "" {
+		if err := pin.host.supported(hostapi.CapExternalHarness); err != nil {
+			return Session{}, err
+		}
 	}
 	if err := composerFits(goal, ""); err != nil {
 		return Session{}, err
@@ -243,8 +263,11 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 			r.worktreeCreateStageHook("after_preflight")
 		}
 	}
+	if !r.ownsWorkspacePin(pin) {
+		return Session{}, ErrWorkspaceChanged
+	}
 	view, _, err := h.client.SessionCreateWithContext(ctx, h.command("session-create"), hostapi.SessionCreateWithContextRequest{
-		Scope: h.client.Workspace(), AttachmentID: pin.attachmentID, Goal: goal, ContextPaths: paths,
+		Scope: h.client.Workspace(), AttachmentID: pin.attachmentID, Goal: goal, ContextPaths: paths, Harness: harness,
 	})
 	if err != nil {
 		if isHostCode(err, hostapi.CodePayloadTooLarge) {
@@ -252,9 +275,9 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 		}
 		return Session{}, err
 	}
-	created := view.SessionID
+	created := Session{ID: view.SessionID, Kind: "thread", Goal: goal, Harness: harness}
 	if runtimeKind == RuntimeLocal {
-		return r.createdRowPinned(ctx, pin, created, goal), nil
+		return r.createdRowPinned(ctx, pin, created), nil
 	}
 	if r.worktreeCreateStageHook != nil {
 		r.worktreeCreateStageHook("after_create")
@@ -265,15 +288,16 @@ func (r *Runtime) CreateSessionWithRuntime(ctx context.Context, goal string, pat
 		r.mu.RUnlock()
 		// Session was already persisted on workspace A before switching/closing: preserve its real
 		// ID and explicit WorktreeError without touching workspace B or retrying creation (R3 E).
-		return Session{ID: created, Kind: "thread", Goal: goal, WorktreeError: ErrWorkspaceChanged.Error()}, nil
+		created.WorktreeError = ErrWorkspaceChanged.Error()
+		return created, nil
 	}
 	_, _, attachErr := h.client.WorktreesAttach(ctx, h.command("worktree-attach"), hostapi.WorktreesAttachRequest{
-		Scope: h.client.Session(created), AttachmentID: pin.attachmentID, Base: base,
+		Scope: h.client.Session(created.ID), AttachmentID: pin.attachmentID, Base: base,
 	})
-	row, rowErr := h.sessionRow(ctx, created)
+	row, rowErr := h.sessionRow(ctx, created.ID)
 	r.mu.RUnlock()
 	if rowErr != nil {
-		row = Session{ID: created, Kind: "thread", Goal: goal}
+		row = created
 	}
 	if attachErr != nil {
 		// SR-06: Core already persisted `created`, so never return an empty Session with an error

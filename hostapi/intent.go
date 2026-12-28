@@ -38,6 +38,9 @@ type StartIntentRequest struct {
 	Limits               *ExecutionLimits `json:"limits,omitempty"`
 	DeniedToolIDs        []string         `json:"deniedToolIds,omitempty"`
 	RequiredCapabilities []string         `json:"requiredCapabilities,omitempty"`
+	Harness              string           `json:"harness,omitempty"`
+	HarnessSettings      []HarnessSetting `json:"harnessSettings,omitempty"`
+	HarnessPaths         []string         `json:"harnessPaths,omitempty"`
 }
 
 // EffectiveIntent describes admission-time bounds. Actual Auto and failover effort are

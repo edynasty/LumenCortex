@@ -86,6 +86,9 @@ func (e *Engine) TaskState(ctx context.Context, sessionID string) (TaskStateInfo
 
 // EditTaskState validates and queues one host edit and returns the resulting view.
 func (e *Engine) EditTaskState(ctx context.Context, sessionID string, edit TaskStateEdit) (TaskStateInfo, error) {
+	if err := e.requireNativeContext(ctx, sessionID); err != nil {
+		return TaskStateInfo{}, err
+	}
 	if err := edit.Validate(); err != nil {
 		return TaskStateInfo{}, err
 	}
@@ -156,6 +159,9 @@ func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateI
 		return TaskStateInfo{}, err
 	}
 	defer lock.Release()
+	if err := e.requireNativeContext(ctx, sessionID); err != nil {
+		return TaskStateInfo{}, err
+	}
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return TaskStateInfo{}, err
 	}

@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { isExternal } from "./useHarness";
 import type { RuntimeEvent, Session, SessionCheckpoint, SubagentNode } from "../../types";
 
 /** The session the inspector shows: pinned and still in the session list, else the one in front ("" for none). */
@@ -42,7 +43,8 @@ export function useInspectorSubject(input: { pin: string; frontSessionId: string
   const [loaded, setLoaded] = useState<Loaded>(NONE);
   // Reads check the subject they were made for before writing: the pin may move first.
   const target = useRef("");
-  target.current = elsewhere ? sessionId : "";
+  const nativePin = elsewhere && !isExternal(input.sessions.find((session) => session.id === sessionId));
+  target.current = nativePin ? sessionId : "";
 
   const read = useCallback((id: string) => {
     void Promise.allSettled([bridge.subagentTree(id), bridge.sessionCheckpoints(id, 20)]).then(([tree, checkpoints]) => {
@@ -57,8 +59,8 @@ export function useInspectorSubject(input: { pin: string; frontSessionId: string
   }, []);
 
   useEffect(() => {
-    if (elsewhere) read(sessionId);
-  }, [elsewhere, read, sessionId]);
+    if (nativePin) read(sessionId);
+  }, [nativePin, read, sessionId]);
 
   const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
     const id = target.current;
@@ -66,6 +68,6 @@ export function useInspectorSubject(input: { pin: string; frontSessionId: string
   }, [read]);
 
   // Until its own data has arrived, a pinned session shows none rather than the previous subject's.
-  const own = elsewhere ? (loaded.sessionId === sessionId ? loaded : NONE) : input.front;
+  const own = elsewhere ? (nativePin && loaded.sessionId === sessionId ? loaded : NONE) : input.front;
   return { sessionId, pinned, elsewhere, subagents: own.subagents, subagentsIncomplete: own.subagentsIncomplete, checkpoints: own.checkpoints, handleRuntimeEvent };
 }

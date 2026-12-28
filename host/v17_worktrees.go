@@ -18,21 +18,23 @@ import (
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
+func (a *v17Admission) requiredCapabilities(method string) []string {
+	caps := hostapi.V17RequiredCapabilities(method, a.scope.SessionID != "", a.verb)
+	if r, ok := a.body.(*hostapi.SessionCreateWithContextRequest); ok && externalHarness(r.Harness) {
+		caps = append(caps, hostapi.CapExternalHarness)
+	}
+	return caps
+}
+
 func validV17B(req any) bool {
 	switch r := req.(type) {
 	case *hostapi.WorktreesPreflightRequest:
 		return v17ValidBase(r.Base)
 	case *hostapi.SessionCreateWithContextRequest:
-		if strings.TrimSpace(r.Goal) == "" || strings.ContainsRune(r.Goal, 0) || len(r.ContextPaths) > 32 {
+		if r.Harness != "" && r.Harness != "lcx" && !externalHarness(r.Harness) {
 			return false
 		}
-		for _, p := range r.ContextPaths {
-			trimmed := strings.TrimSpace(p)
-			if len(p) > 4096 || strings.IndexFunc(p, unicode.IsControl) >= 0 || (trimmed != "" && (!filepath.IsLocal(trimmed) || strings.ContainsAny(trimmed, `:\`) || path.Clean(trimmed) != trimmed)) {
-				return false
-			}
-		}
-		return true
+		return strings.TrimSpace(r.Goal) != "" && !strings.ContainsRune(r.Goal, 0) && validContextPaths(r.ContextPaths)
 	case *hostapi.WorktreesAttachRequest:
 		return v17ValidBase(r.Base)
 	case *hostapi.WorktreesApplyRequest:
@@ -43,6 +45,19 @@ func validV17B(req any) bool {
 		return r.Path == "" || r.Path == "." || (len(r.Path) <= 4096 && strings.TrimSpace(r.Path) != "" && filepath.IsLocal(r.Path) && path.Clean(r.Path) == r.Path && !strings.ContainsAny(r.Path, ":\\\x00\r\n"))
 	}
 	return false
+}
+
+func validContextPaths(paths []string) bool {
+	if len(paths) > 32 {
+		return false
+	}
+	for _, p := range paths {
+		trimmed := strings.TrimSpace(p)
+		if len(p) > 4096 || strings.IndexFunc(p, unicode.IsControl) >= 0 || (trimmed != "" && (!filepath.IsLocal(trimmed) || strings.ContainsAny(trimmed, `:\`) || path.Clean(trimmed) != trimmed)) {
+			return false
+		}
+	}
+	return true
 }
 
 func v17ValidBase(base string) bool {
@@ -157,7 +172,7 @@ func v17CanonicalPath(c runtime.WP8Checkout, root, input string) (string, error)
 }
 
 func v17CreateWithContext(ctx context.Context, h *callEnv, r *hostapi.SessionCreateWithContextRequest) (any, error) {
-	opts := runtime.SessionOptions{Goal: r.Goal}
+	opts := runtime.SessionOptions{Goal: r.Goal, Harness: r.Harness}
 	if len(r.ContextPaths) > 0 {
 		c, err := h.engine.WP8OpenCheckout(ctx, "")
 		if err != nil {
@@ -179,6 +194,9 @@ func v17CreateWithContext(ctx context.Context, h *callEnv, r *hostapi.SessionCre
 		}
 		if len(paths) > 0 {
 			opts.Metadata = map[string]any{"contextPaths": paths}
+			if externalHarness(r.Harness) {
+				opts.HarnessPaths = paths
+			}
 			opts.Input = strings.TrimSpace(r.Goal) + "\n\nWorkspace context attachments:\n- @" + strings.Join(paths, "\n- @")
 		}
 	}

@@ -17,6 +17,7 @@ import { formatRelative } from "../../lib/relative-time";
 import { sessionUI } from "../../lib/session-ui";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { bridge } from "../../lib/bridge";
+import { isExternal } from "../../app/hooks/useHarness";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { ContextGraphView } from "./ContextGraphView";
@@ -68,7 +69,7 @@ export function useContextPage(input: {
   const [retryRevision, setRetryRevision] = useState(0);
   const statesRef = useRef(states);
 
-  const threads = useMemo(() => boundThreads(sessions), [sessions]);
+  const threads = useMemo(() => boundThreads(sessions.filter((session) => !isExternal(session))), [sessions]);
   // Refetch only when the bound itself moves (a thread updates, appears or scrolls out).
   const revision = useMemo(() => threads.map((s) => `${s.id}:${s.updatedAt}`).join("|"), [threads]);
 
