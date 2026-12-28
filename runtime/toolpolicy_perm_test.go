@@ -96,10 +96,22 @@ func toolResultContent(t *testing.T, engine *Engine, sessionID, callID string) s
 // attempt at it does not run. The assertion is the wire request and the file system, not the
 // AgentOptions value.
 func TestToolPolicyDisablesWriteToolOnTheWire(t *testing.T) {
+	t.Run("workspace", func(t *testing.T) {
+		checkWriteToolDenied(t, false)
+	})
+	t.Run("global", func(t *testing.T) {
+		checkWriteToolDenied(t, true)
+	})
+}
+
+func checkWriteToolDenied(t *testing.T, global bool) {
+	t.Helper()
 	workspace := t.TempDir()
 	engine := openPolicyEngine(t, workspace)
 	ctx := context.Background()
-	if _, err := engine.UpdateToolPolicy(ctx, 0, []string{"write_file"}); err != nil {
+	if global {
+		useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), "{", `{"disabledTools":["write_file"],`, 1))
+	} else if _, err := engine.UpdateToolPolicy(ctx, 0, []string{"write_file"}); err != nil {
 		t.Fatal(err)
 	}
 	handle, err := engine.NewSession(ctx, SessionOptions{Goal: "edit the workspace"})

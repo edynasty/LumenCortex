@@ -279,11 +279,11 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	if err != nil {
 		return catalogView{}, err
 	}
-	deny, err := e.toolDenylist(ctx, query.Denylist)
+	eff := cfg.Effective()
+	deny, err := e.toolDenylist(ctx, query.Denylist, eff.DisabledTools)
 	if err != nil {
 		return catalogView{}, err
 	}
-	eff := cfg.Effective()
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry.WithConfig(eff.Skills)})
 	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}

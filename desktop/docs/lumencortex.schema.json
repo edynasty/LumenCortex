@@ -413,6 +413,12 @@
       "propertyNames": {"pattern": "^[^/\\s]+$", "maxLength": 64},
       "additionalProperties": {"$ref": "#/$defs/provider"}
     },
+    "disabledTools": {
+      "description": "Tool IDs disabled globally on every run. Workspace policy and per-run restrictions can only disable more tools. Set [] to clear the global list. Ignored in workspace files.",
+      "type": "array",
+      "maxItems": 512,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$" }
+    },
     "trustedWorkspaces": {
       "description": "Global trust list of absolute workspace paths. Project providers, agent definitions and privileged feature overrides require trust.",
       "type": "array",

@@ -282,6 +282,7 @@ func TestConfigPatchNegotiatedVersion(t *testing.T) {
 		{"storage", `{"storage":{"mode":"central"}}`},
 		{"compaction", `{"compaction":{"enabled":false}}`},
 		{"skills", `{"skills":{"disabled":["review"]}}`},
+		{"disabled-tools", `{"disabledTools":["bash"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := []byte(tc.document)
@@ -335,6 +336,40 @@ func TestConfigPatchNegotiatedVersion(t *testing.T) {
 	}
 	if doc, err := config.ReadDocument(project); err != nil || doc.File.Roles != nil {
 		t.Fatalf("workspace roles not removed: %v", err)
+	}
+}
+
+func TestConfigPatchProtectsGlobalDisabledTools(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, admin := e.register(t, "policy-admin", nil)
+	_, editor := e.register(t, "config-only", []string{hostapi.CapHandshake, hostapi.CapDaemonDetach, hostapi.CapConfiguration})
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, config.FileName)
+	const original = `{"disabledTools":["bash"]}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(token, id, body string) *hostapi.Error {
+		t.Helper()
+		_, he, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, e.cli, token, hostapi.MethodConfigPatch,
+			hostapi.ConfigPatchRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: config.Digest([]byte(original)), Document: json.RawMessage(body)},
+			&hostapi.IPCCommandMeta{CommandNamespace: e.handshake(t, token), CommandID: id})
+		return he
+	}
+	if he := patch(admin, "omitted", `{}`); he == nil || he.Code != hostapi.CodeVersionIncompatible {
+		t.Fatalf("old editor silently cleared global policy: %v", he)
+	}
+	if he := patch(editor, "unauthorized", `{"disabledTools":[]}`); he == nil || he.Code != hostapi.CodePermissionDenied {
+		t.Fatalf("config-only client changed tool policy: %v", he)
+	}
+	if he := patch(admin, "explicit", `{"disabledTools":[]}`); he != nil {
+		t.Fatal(he)
+	}
+	if doc, err := config.ReadDocument(path); err != nil || doc.File.DisabledTools == nil || len(doc.File.DisabledTools) != 0 {
+		t.Fatalf("global policy was not explicitly cleared: %v, %v", doc.File.DisabledTools, err)
 	}
 }
 
@@ -772,6 +807,11 @@ func TestC7_ConfigTrustCredentialsMCPAndMultiEnginePlugins(t *testing.T) {
 		hostapi.ConfigPatchRequest{Scope: &ws1Scope, ScopeKind: hostapi.ConfigScopeWorkspace, Document: json.RawMessage(`{"storage":{"dir":"~/private-state"}}`)}, cmd("patch-ws-storage-dir"))
 	if storageErr == nil || storageErr.Code != hostapi.CodeInvalidArgument || !strings.Contains(storageErr.Message, "storage.dir") {
 		t.Fatalf("project state redirect: %v", storageErr)
+	}
+	_, policyErr, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tokAdmin, hostapi.MethodConfigPatch,
+		hostapi.ConfigPatchRequest{Scope: &ws1Scope, ScopeKind: hostapi.ConfigScopeWorkspace, Document: json.RawMessage(`{"disabledTools":[]}`)}, cmd("patch-ws-tool-policy"))
+	if policyErr == nil || policyErr.Code != hostapi.CodeInvalidArgument || !strings.Contains(policyErr.Message, "disabledTools") {
+		t.Fatalf("workspace edited global tool policy: %v", policyErr)
 	}
 	// Valid workspace config.patch succeeds.
 	wsPatch, he, _ := callDaemonRPC[hostapi.ConfigPatchResult](t, cli, tokAdmin, hostapi.MethodConfigPatch,

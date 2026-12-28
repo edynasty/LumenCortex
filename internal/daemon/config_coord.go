@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -141,10 +142,6 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		targetPath = filepath.Join(wsPath, config.FileName)
 	}
 
-	targetPath, err := configfile.Select(targetPath)
-	if err != nil {
-		return nil, nil, mapConfigError(err)
-	}
 	parsed, err := config.Parse(p.Document)
 	if err != nil {
 		return nil, nil, mapConfigError(err)
@@ -165,7 +162,11 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		legacy := effectiveIPCMinor(ctx) < 9
 		if (legacy || p.ScopeKind == hostapi.ConfigScopeGlobal) && p.ExpectedDigest != "" {
 			doc, err := config.ReadDocument(targetPath)
-			if err != nil || doc.Digest != p.ExpectedDigest {
+			if err != nil {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(mapConfigError(err))
+			}
+			if doc.Digest != p.ExpectedDigest {
 				d.coordMu.Unlock()
 				return nil, markPreEffect(hostapi.NewError(hostapi.CodePreconditionFailed, "cannot read the expected configuration revision"))
 			}
@@ -174,6 +175,25 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 				return nil, markPreEffect(hostapi.NewError(hostapi.CodeVersionIncompatible, "editing this configuration requires Host API 1.9 or later"))
 			}
 			existing = &doc
+			targetPath = doc.Path
+		}
+		if p.ScopeKind == hostapi.ConfigScopeGlobal {
+			var previous []string
+			if existing != nil {
+				previous = existing.File.DisabledTools
+			}
+			if len(previous) != 0 && parsed.DisabledTools == nil {
+				d.coordMu.Unlock()
+				return nil, markPreEffect(hostapi.NewError(hostapi.CodeVersionIncompatible, "preserve disabledTools or explicitly clear it with an empty list"))
+			}
+			if !slices.Equal(previous, parsed.DisabledTools) {
+				release, err := client.Gate.HoldGeneration(ctx, hostapi.CapConfiguration, 0, hostapi.CapToolPolicyWrite)
+				if err != nil {
+					d.coordMu.Unlock()
+					return nil, markPreEffect(err)
+				}
+				defer release()
+			}
 		}
 		if err := restoreRedactedHeaders(targetPath, p.ExpectedDigest, parsed, existing); err != nil {
 			d.coordMu.Unlock()
@@ -241,15 +261,10 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 	if err != nil {
 		return nil, nil, hostapi.NewError(hostapi.CodePreconditionFailed, "global configuration directory is unavailable")
 	}
-	globalPath, err := configfile.Select(filepath.Join(gdir, config.FileName))
-	if err != nil {
-		return nil, nil, mapConfigError(err)
-	}
-
 	digest := PlainIntentDigest(hostapi.MethodConfigTrustSet, client.ClientID, req.Params)
 	return d.RunGlobalDurable(ctx, client, hostapi.MethodConfigTrustSet, req, digest, func(effect *GlobalEffect) (any, error) {
 		d.coordMu.Lock()
-		doc, rerr := config.ReadDocument(globalPath)
+		doc, rerr := config.ReadDocument(filepath.Join(gdir, config.FileName))
 		if rerr != nil {
 			d.coordMu.Unlock()
 			return nil, mapConfigError(rerr)
@@ -270,7 +285,7 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 				return nil, markPreEffect(mapConfigError(err))
 			}
 		}
-		newDigest, serr := config.Save(globalPath, doc.File, p.ExpectedGlobalDigest)
+		newDigest, serr := config.Save(doc.Path, doc.File, p.ExpectedGlobalDigest)
 		if serr != nil {
 			d.coordMu.Unlock()
 			if errors.Is(serr, config.ErrSaveUnpublished) {
@@ -791,6 +806,9 @@ func rejectWorkspaceGlobalOnlyKeys(f config.File) error {
 	if len(f.TrustedWorkspaces) > 0 {
 		bad = append(bad, "trustedWorkspaces")
 	}
+	if f.DisabledTools != nil {
+		bad = append(bad, "disabledTools")
+	}
 	if f.Concurrency != nil {
 		bad = append(bad, "concurrency")
 	}
@@ -822,7 +840,10 @@ func mapConfigError(err error) *hostapi.Error {
 	if he, ok := hostapi.AsError(err); ok {
 		return he
 	}
+	var ambiguous *configfile.AmbiguousError
 	switch {
+	case errors.As(err, &ambiguous):
+		return hostapi.NewError(hostapi.CodeInvalidArgument, ambiguous.Error())
 	case errors.Is(err, config.ErrTrustMembershipUnresolved):
 		return hostapi.NewError(hostapi.CodePreconditionFailed, "trusted workspace membership cannot change until the previous physical membership is verified").
 			WithDetails(map[string]string{"reason": "GTA_OPAQUE_MEMBERSHIP_RECOVERY_LIMITATION"})
@@ -831,6 +852,12 @@ func mapConfigError(err error) *hostapi.Error {
 	case errors.Is(err, config.ErrInvalidConfig):
 		var ve *config.ValidationError
 		if errors.As(err, &ve) {
+			// ValidationError carries only pointers and schema keywords. Keep
+			// the selected path, not unrelated internal error wrappers.
+			var file *os.PathError
+			if errors.As(err, &file) && file.Op == "config" {
+				return hostapi.NewError(hostapi.CodeInvalidArgument, fmt.Sprintf("config %s: %s", file.Path, ve.Error()))
+			}
 			return hostapi.NewError(hostapi.CodeInvalidArgument, ve.Error())
 		}
 		return hostapi.NewError(hostapi.CodeInvalidArgument, err.Error())
@@ -863,7 +890,7 @@ func isSecretRef(v string) bool {
 // configRequiresV19 identifies settings lost in a pre-1.9 config.File round trip.
 // Both JSON and YAML can contain them. Inspect explicit values, not defaults.
 func configRequiresV19(f config.File) bool {
-	if f.Roles != nil || f.Skills != nil || f.Compaction != nil || f.Reasoning != nil || f.Title != nil || f.Storage != nil {
+	if f.Roles != nil || f.Skills != nil || f.Compaction != nil || f.Reasoning != nil || f.Title != nil || f.Storage != nil || f.DisabledTools != nil {
 		return true
 	}
 	if e := f.Execution; e != nil && (e.SoftTimeoutSeconds != 0 || e.LeaseSeconds != 0 || e.Watchdog != nil || e.PathPrepend != nil || e.Env != nil) {

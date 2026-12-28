@@ -87,7 +87,7 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		cognition = cognition && a.SessionID == r.ParentSessionID && a.Enabled && a.Requested != session.CognitionDisabled
 	}
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted, base: opts.SystemPrompt, agentID: plan.agentID, agentSource: plan.agentSource, agentInstructions: plan.instructions, skills: e.skillRegistry.WithConfig(eff.Skills)})
-	deny, err := e.toolDenylist(ctx, opts.ToolDenylist)
+	deny, err := e.toolDenylist(ctx, opts.ToolDenylist, eff.DisabledTools)
 	if err != nil {
 		return nil, err
 	}

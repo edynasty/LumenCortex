@@ -77,6 +77,13 @@ func (c *Config) merge(source string) error {
 				c.workspace.Path, c.global.Path),
 		})
 	}
+	if w.DisabledTools != nil {
+		c.eff.Warnings = append(c.eff.Warnings, Warning{
+			Code: WarnGlobalOnly, Path: c.workspace.Path, Key: "disabledTools",
+			Message: fmt.Sprintf("ignored disabledTools in %s: use the global file %s or the workspace tool policy", c.workspace.Path, c.global.Path),
+		})
+	}
+	c.eff.DisabledTools = g.DisabledTools
 	// Concurrency bounds this machine's resources: a project file never changes it, trusted or not.
 	if w.Concurrency != nil {
 		c.eff.Warnings = append(c.eff.Warnings, Warning{
@@ -409,6 +416,7 @@ func cloneDocument(d Document) Document {
 func cloneFile(f File) File {
 	out := f
 	out.Failover = slices.Clone(f.Failover)
+	out.DisabledTools = slices.Clone(f.DisabledTools)
 	out.Roles = cloneRoles(f.Roles)
 	if f.Compaction != nil {
 		v := f.Compaction.clone()

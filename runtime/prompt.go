@@ -606,7 +606,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	}
 
 	allowlist := protocol.CanonicalToolNames(req.ToolAllowlist)
-	denylist, err := e.toolDenylist(ctx, req.ToolDenylist)
+	denylist, err := e.toolDenylist(ctx, req.ToolDenylist, eff.DisabledTools)
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}

@@ -16,6 +16,16 @@ func IsYAML(path string) bool {
 	return ext == ".yaml" || ext == ".yml"
 }
 
+// AmbiguousError contains only candidate paths, never configuration contents.
+// Callers can report this collision without forwarding arbitrary filesystem errors.
+type AmbiguousError struct {
+	YAML, JSON string
+}
+
+func (e *AmbiguousError) Error() string {
+	return fmt.Sprintf("ambiguous configuration: found both %s and %s; keep only one format (YAML or JSON)", e.YAML, e.JSON)
+}
+
 // Select resolves a config basename without opening or following the entries.
 // An absent document retains the caller's requested format for creation.
 func Select(path string) (string, error) {
@@ -36,7 +46,7 @@ func Select(path string) (string, error) {
 			return "", err
 		}
 		if selected != "" {
-			return "", fmt.Errorf("ambiguous configuration: found both %s and %s; keep only one format (YAML or JSON)", selected, candidate)
+			return "", &AmbiguousError{YAML: selected, JSON: candidate}
 		}
 		selected = candidate
 	}

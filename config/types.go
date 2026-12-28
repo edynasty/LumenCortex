@@ -152,6 +152,9 @@ type File struct {
 	Providers          map[string]Provider `json:"providers,omitempty"`
 	Checks             map[string]Check    `json:"checks,omitempty"`
 	TrustedWorkspaces  []string            `json:"trustedWorkspaces,omitempty"`
+	// DisabledTools is the global denylist. An explicit [] clears it; an older
+	// editor omitting the field must not accidentally re-enable tools.
+	DisabledTools []string `json:"disabledTools,omitzero"`
 }
 
 // MarshalJSON keeps an explicit empty failover list, which omitempty would drop.

@@ -35,7 +35,7 @@ func TestToolPolicySurvivesHistoryRootChanges(t *testing.T) {
 		t.Fatalf("preview created history: %v", err)
 	}
 	second := openWorkspace(t, ws)
-	if got, err := second.toolDenylist(t.Context(), []string{"read_file"}); err != nil || !equalStrings(got, []string{"bash", "read_file"}) {
+	if got, err := second.toolDenylist(t.Context(), []string{"read_file"}, []string{"write_file", "read_file"}); err != nil || !equalStrings(got, []string{"bash", "read_file", "write_file"}) {
 		t.Fatalf("admission widened: %v, %v", got, err)
 	}
 	if _, err := second.UpdateToolPolicy(t.Context(), 1, []string{"write_file"}); err != nil {
@@ -107,7 +107,7 @@ func TestToolPolicyOldCustomStorageNeedsCarryBeforeChangingRoot(t *testing.T) {
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.toolDenylist(t.Context(), nil); !errors.Is(err, ErrToolPolicySourceChanged) {
+	if _, err := e.toolDenylist(t.Context(), nil, nil); !errors.Is(err, ErrToolPolicySourceChanged) {
 		t.Fatalf("admission ignored source drift: %v", err)
 	}
 	if err := os.Remove(filepath.Join(fixed, toolPolicyFileName)); err != nil {

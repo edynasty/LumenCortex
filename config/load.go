@@ -89,7 +89,7 @@ func readSelectedDocument(path string) (Document, error) {
 	}
 	f, err := ParseDocument(path, raw)
 	if err != nil {
-		return Document{}, fmt.Errorf("config %s: %w", path, err)
+		return Document{}, &os.PathError{Op: "config", Path: path, Err: err}
 	}
 	doc.Digest = Digest(raw)
 	doc.File = f
@@ -128,14 +128,16 @@ type Effective struct {
 	// Workspace is the workspace directory after symlink resolution, "" when none was given.
 	Workspace string
 	// Trusted reports whether Workspace is listed in the global trustedWorkspaces.
-	Trusted    bool
-	Features   Features
-	Skills     Skills
-	Compaction Compaction
-	Reasoning  ReasoningDisplay
-	Title      Title
-	Storage    Storage
-	Roles      map[string][]AgentModel
+	Trusted  bool
+	Features Features
+	Skills   Skills
+	// DisabledTools is the global denylist, independent of workspace policy.
+	DisabledTools []string
+	Compaction    Compaction
+	Reasoning     ReasoningDisplay
+	Title         Title
+	Storage       Storage
+	Roles         map[string][]AgentModel
 	// Private, immutable global-only selection when a workspace is untrusted.
 	// A foreground route is not authorization for a detached model call.
 	auxiliaryRoles map[string][]AgentModel
@@ -366,6 +368,7 @@ func (c *Config) Workspace() Document { return cloneDocument(c.workspace) }
 func (c *Config) Effective() Effective {
 	e := c.eff
 	e.Failover = slices.Clone(e.Failover)
+	e.DisabledTools = slices.Clone(e.DisabledTools)
 	if c.eff.Roles != nil {
 		e.Roles = make(map[string][]AgentModel, len(c.eff.Roles))
 		for name, list := range c.eff.Roles {

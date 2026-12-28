@@ -612,11 +612,11 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
-	opts.ToolDenylist, err = e.toolDenylist(ctx, opts.ToolDenylist)
+	effective := cfg.Effective()
+	opts.ToolDenylist, err = e.toolDenylist(ctx, opts.ToolDenylist, effective.DisabledTools)
 	if err != nil {
 		return nil, err
 	}
-	effective := cfg.Effective()
 	if !config.Enabled(opts.Subagents, config.Enabled(effective.Features.Subagents, true)) {
 		opts.subagents, opts.tasks = nil, nil
 		delegation = agent.DelegationNone

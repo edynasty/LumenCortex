@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,6 +39,32 @@ func TestSchemaValidFixtures(t *testing.T) {
 		if !jsonEqual(t, raw, again) {
 			t.Errorf("%s: typed round trip lost data\n got %s", f, again)
 		}
+	}
+}
+
+func TestGlobalDisabledToolsAreDenyOnly(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	writeFile(t, filepath.Join(dir, "lumencortex.yml"), "disabledTools: [write_file, shell, bash]\ntrustedWorkspaces: ['"+strings.ReplaceAll(ws, "'", "''")+"']\n")
+	writeFile(t, filepath.Join(ws, FileName), `{"disabledTools":[]}`)
+	cfg, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := cfg.Effective()
+	want := []string{"bash", "write_file"}
+	if !eff.Trusted || !slices.Equal(eff.DisabledTools, want) || !slices.ContainsFunc(eff.Warnings, func(w Warning) bool {
+		return w.Code == WarnGlobalOnly && w.Key == "disabledTools"
+	}) {
+		t.Fatalf("workspace affected global policy: %v, warnings=%v", eff.DisabledTools, eff.Warnings)
+	}
+	eff.DisabledTools[0] = "changed"
+	cfg.Global().File.DisabledTools[1] = "changed"
+	if !slices.Equal(cfg.Effective().DisabledTools, want) {
+		t.Fatal("editing a returned document changed the active denylist")
+	}
+	if _, err := Parse([]byte(`{"disabledTools":["bad tool"]}`)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("invalid tool id accepted: %v", err)
 	}
 }
 

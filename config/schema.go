@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/docs"
 	"github.com/edynasty/LumenCortex/internal/configfile"
+	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 )
 
@@ -157,6 +158,13 @@ func parse(raw []byte, yaml bool) (File, error) {
 	if err := validateTyped(f); err != nil {
 		return File{}, err
 	}
+	// A legacy tool id (e.g. shell) must disable its current name and be
+	// editable as that same id in a settings read. This slice is decoder-owned.
+	for i, name := range f.DisabledTools {
+		f.DisabledTools[i] = protocol.CanonicalToolName(name)
+	}
+	slices.Sort(f.DisabledTools)
+	f.DisabledTools = slices.Compact(f.DisabledTools)
 	return f, nil
 }
 

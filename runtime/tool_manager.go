@@ -34,7 +34,7 @@ type toolPlan struct {
 }
 
 // toolDenylist is shared by admission, reservations and the read-only reports.
-func (e *Engine) toolDenylist(ctx context.Context, names []string) ([]string, error) {
+func (e *Engine) toolDenylist(ctx context.Context, names, global []string) ([]string, error) {
 	policy, err := e.ToolPolicy(ctx)
 	if err != nil {
 		return nil, err
@@ -43,10 +43,15 @@ func (e *Engine) toolDenylist(ctx context.Context, names []string) ([]string, er
 		return nil, ErrToolPolicySourceChanged
 	}
 	names = protocol.CanonicalToolNames(names)
-	if len(policy.DisabledToolIDs) != 0 {
-		names = sortedUnion(names, policy.DisabledToolIDs)
+	if len(global) == 0 && len(policy.DisabledToolIDs) == 0 {
+		return names, nil
 	}
-	return names, nil
+	denied := make([]string, 0, len(names)+len(global)+len(policy.DisabledToolIDs))
+	denied = append(denied, names...)
+	denied = append(denied, global...)
+	denied = append(denied, policy.DisabledToolIDs...)
+	slices.Sort(denied)
+	return slices.Compact(denied), nil
 }
 
 // boundChildTools preserves the reservation's order and never turns an empty
