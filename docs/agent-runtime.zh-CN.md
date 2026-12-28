@@ -201,6 +201,7 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
 | `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
 | `moveLight` | 关闭。显式启用后只提示同会话已移出证据的两跳指针。CLI `agent`/`resume` 可用 `LCX_MOVE_LIGHT=0` 或 `1` 覆盖。 |
+| `mcpDirect` | 默认关闭，按需选择原生 MCP 工具。`true` 直接提供全部许可的原生规格；显式允许列表始终只直出列表中获准的工具。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
 | CLI 首次退出自检 | `LCX_FIRST_EXIT_AUDIT=1` 启用，仅适用于自主 CLI 任务。 |
 | `reasoningStream` | 默认开。`LCX_ACP_THOUGHT_STREAM=0` 或 `1` 可覆写是否实时发送思考，`reasoning.persist` 单独控制历史展示存储。 |
@@ -221,6 +222,14 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 ```
 
 持久化历史和单次发送窗口是两件事。Go 使用系统内容、状态、对话记录和工具预算构造窗口，并不要求每轮自动注入整份 Active Subgraph。见 [Go 运行时证据索引](go-runtime-evidence.md)。
+
+## 首步选择与可选验证
+
+`agent.SystemPrompt` 要求先按任务领域和**交付媒介**匹配可用技能目录，再探查工作区。提供 `read_skill` 时按需读取匹配项，不批量加载。创建独立产物时跳过无关目录调查；修改已有内容时优先定点读取、搜索或使用小 `limit` 的 `list_dir`，不倾倒 shell 目录清单。`limit` 是排序后最多返回的条数（整数 1–500，默认 500），不限制文件系统 I/O；结果预算还可能截短预览。
+
+大体积技能分开读取。正文超过单次调用可用的对话预算时，`read_skill` 会提示超限而不返回残缺指令；可单独读取或扩大窗口。
+
+用户明确免测时，模型不自行编写测试，也应跳过自行发起的浏览器预览、截图、脚本检查等核验循环，即使技能通常建议这些步骤。若明确要求交付测试文件但免核验，则只编写、不运行。这是行为指令，不是自然语言权限过滤器。`Loop.Run` 仍执行宿主策略、Workflow Contract 与必选 Checks。无工作流的交互回合修改工作区后仍可触发必选检查；失败会让工作保持未解决，而不阻止对话回复。免测既不添加也不解除门禁。
 
 ## 步数、取消和超时
 
@@ -249,6 +258,14 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 只有处于 `active` 或 `verifying`、依赖已完成且证据齐全的单元，才会在申请完成时运行检查。带检查的新单元不能预设为 `completed`。普通任务或工作流终态阶段还有未完成单元，但不允许调用 `work_unit_update` 时，运行在下一次模型请求（包括自动推理强度判定）前以 `failed/config` 结束，保留未完成单元。已在等待的人工审批优先。前置阶段仍可推进到允许更新的阶段，普通对话也可保留未完成单元。
 
 ## 工具与权限
+
+**MCP 工作集（ADR-0021）。** `Engine.assembleTools` 绑定 `features.mcpDirect` 和当回合获准的 ClientMCP。`StepTools` 与 `discloseMCP` 在披露前先应用策略和授权。默认即使只有一个 MCP 工具也按需披露。宿主或工作流给出非 nil 允许列表，或 `mcpDirect: true` 时，直出获准的原生规格；拒绝选择器不会强制切换直出。无可用工具时不提供选择器。
+
+`selectMCP` 精确匹配原生全名，或在名称和描述中匹配全部查询词，按原生名称排序。零基偏移后剩余 $n$ 项；$t_j$ 为按注册权限呈现的规格；$R_k$ 为前 $k$ 项名称和可选 `nextOffset` 的 JSON 回执字符串；$S$ 为 `Loop.Run` 扣除预留后的单调用份额；$P$ 为**换页前实际发送**的原生 MCP 规格。$E(x)$ 为 `window.Estimate(x)`，单位是本地估算值而非上游 BPE。`stepRoom` 已扣除旧页，只预留净增长：
+
+$$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):G_k+E(R_k)\le S\}\big).$$
+
+零表示工具报错、原页不变。每步最多一次成功选页，从同批份额预留 $G_{k^*}$，下一步**替换**而非累加。`stepOffer` 逐步重查可见性；`projectRows` 按候选实际发送的切片计 $B_{tools}=E(\text{presentStepTools}(\ldots))$，不沿用逐项估算。切页可能使绑定前缀的回放失效。`EffectivePrompt` 显示新运行的首步（`deferred` 不等于拒绝），`ToolSchemaCost` 计初始目录而非后续选页。报告不启动服务，运行启动时可能发现先前缺失的目录。动态客户端工具要求回合上下文、会话均匹配。每次新运行（含 Resume）都从未选页开始，回执不是授权。原生调用保留权限检查、执行记录和图像配对。
 
 运行准入时按宿主和权限装配工具。独立 CLI 没有其他可召回来源时不提供 `recall`，没有 Agent 调度器时不提供唤醒工具，没有子任务或管理能力时不提供工作消息入口。`reference_suggest` 仅用于交互模式。新增历史等到下次运行再装配，实际读取仍检查撤权围栏。同一回复中的调用按声明顺序执行，逐次处理工作流与执行记录。
 

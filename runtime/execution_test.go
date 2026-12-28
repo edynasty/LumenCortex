@@ -84,7 +84,14 @@ func TestHelperRuntimeMCPServer(t *testing.T) {
 	}
 }
 
-// useRuntimeMCP points the project mcp.json at the helper server and trusts the workspace.
+// These fixtures pin native calls to specific request and execution boundaries.
+// Keep the full bound catalog for replay fixtures that bind multiple providers.
+func useDirectRuntimeMCPConfig(t *testing.T, workspace string) {
+	t.Helper()
+	useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), `{`, `{"trustedWorkspaces":[`+quoteJSON(workspace)+`],"features":{"mcpDirect":true},`, 1))
+}
+
+// useRuntimeMCP points the project mcp.json at the helper server and enables direct calls.
 func useRuntimeMCP(t *testing.T, workspace, counter string) {
 	t.Helper()
 	t.Setenv(rtMCPEnv, "1")
@@ -92,7 +99,7 @@ func useRuntimeMCP(t *testing.T, workspace, counter string) {
 	writeEngineMCP(t, workspace, map[string]any{
 		"srv": map[string]any{"command": os.Args[0], "args": []string{"-test.run=^TestHelperRuntimeMCPServer$", "-test.count=1"}},
 	})
-	useGlobalConfig(t, mcpGlobalConfig(workspace))
+	useDirectRuntimeMCPConfig(t, workspace)
 }
 
 func gitInit(t *testing.T, dir string) {

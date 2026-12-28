@@ -62,6 +62,16 @@ execution records. There is no second execution path and no second enablement st
 tool edits the `include` list of its server entry in the scope that entry came from, enabling a server
 writes `disabled` in the same file, and a plugin's enablement stays in `<GlobalDir>/plugins.json`.
 
+#### Provider disclosure is not capability registration
+
+`Engine.assembleTools` binds one presentation policy for both configured and approved turn-local ClientMCP tools. `StepTools` → `discloseMCP` filters grants first. Default: defer every permitted native MCP schema, even one. Offer the local `select_mcp` only if permitted and there is something to select. `features.mcpDirect: true` or a non-nil host/workflow allowlist offers the permitted native set directly. An empty list offers none; denying the selector does not switch on direct mode. Execution is never proxied: native names bind permission, snapshots, images and replay.
+
+`selectMCP` searches names and descriptions locally in native-name order. For $n$ matches after offset, $t_j$ is a registered presentation spec, $P$ the outgoing MCP specs actually sent, $R_k$ the JSON receipt string with the first $k$ names and cursor if needed, $S$ the per-call `Loop.Run` share after reservations. $E(x)$ = `window.Estimate(x)` in local estimator units, not provider BPE. `stepRoom` already excludes the outgoing page:
+
+$$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):G_k+E(R_k)\le S\}\big).$$
+
+Zero means a tool error preserving the previous selection. Reserve only net growth $G_{k^*}$ against siblings. One successful page per step replaces the run-local selection **next** step. `stepOffer` rechecks visibility; Resume never promotes history into authority. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on actual candidate tools. Changing the page trades a discovery round and prefix reuse for bounded idle cost; unchanged pages require no reselection.
+
 ### D2 — Availability is computed, never probed by starting
 
 `availability` is `available`, `disabled`, `needs-configuration`, `untrusted`, `error` or `unknown`,
@@ -219,8 +229,8 @@ store would let the two disagree.
 
 ### Attach every tool schema to every request and let the model choose
 
-Rejected: it is the byte cost and the selection-by-hope this ADR avoids. Selection is configuration
-(enable + include) plus the run's policy; no extra model call is made to pick tools.
+Rejected as the default: even one server can have a large catalog. Configuration and grants
+bound eligibility. A local query costs a tool round when needed, without an auxiliary model.
 
 ## Consequences
 

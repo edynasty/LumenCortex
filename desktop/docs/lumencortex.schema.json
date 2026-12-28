@@ -25,6 +25,11 @@
           "default": "off",
           "description": "Trusted workspace only. auto exposes debugger operations via use_extension; on-demand requires a manual session grant."
         },
+        "mcpDirect": {
+          "type": "boolean",
+          "default": false,
+          "description": "Expose all permitted MCP tools directly instead of selecting them on demand with select_mcp. Tool allowlists and approvals still apply."
+        },
         "subagents": {
           "type": "boolean",
           "description": "Enable native delegation. Defaults to enabled for interactive sessions; the CLI may override this with LCX_SUBAGENTS."

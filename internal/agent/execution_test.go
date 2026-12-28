@@ -56,6 +56,9 @@ type tierTools struct {
 	executed []string
 }
 
+// These fixtures exercise direct execution, not selection or catalog discovery.
+func (*tierTools) MCPDirect() bool { return true }
+
 func (t *tierTools) Specs([]string) []protocol.ToolSpec {
 	return []protocol.ToolSpec{
 		{Name: "read_file", Permission: "read"},

@@ -36,6 +36,51 @@ func runTextQuery(t *testing.T, set *Set, args map[string]any) searchPayload {
 	return body
 }
 
+func TestListDirLimit(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"c", "a", "b"} {
+		writeTestFile(t, root, "src/"+name, "")
+	}
+	set := newEditingSet(t, root)
+	for _, tt := range []struct {
+		limit     any
+		want      []string
+		truncated bool
+	}{
+		{float64(1), []string{"a"}, true},
+		{json.Number("2"), []string{"a", "b"}, true},
+		{3, []string{"a", "b", "c"}, false},
+		{500, []string{"a", "b", "c"}, false},
+		{nil, []string{"a", "b", "c"}, false},
+	} {
+		args := map[string]any{"path": "src"}
+		if tt.limit != nil {
+			args["limit"] = tt.limit
+		}
+		result := callTool(t, set, "list_dir", args)
+		var body struct {
+			Entries   []struct{ Name string }
+			Truncated bool
+		}
+		if !result.OK || json.Unmarshal([]byte(result.Content), &body) != nil {
+			t.Fatalf("list_dir: %s", result.Content)
+		}
+		var names []string
+		for _, entry := range body.Entries {
+			names = append(names, entry.Name)
+		}
+		if !slices.Equal(names, tt.want) || body.Truncated != tt.truncated {
+			t.Errorf("limit=%v: %s", tt.limit, result.Content)
+		}
+	}
+	for _, limit := range []any{0, -1, 501, 1.5, 1e100, json.Number("9223372036854775808"), "2", true, nil} {
+		result, err := set.Execute(t.Context(), "list_dir", map[string]any{"path": "src", "limit": limit}, nil)
+		if err == nil || !strings.Contains(err.Error(), "limit") || result.OK || result.Content != "" {
+			t.Errorf("invalid limit %#v: result=%+v err=%v", limit, result, err)
+		}
+	}
+}
+
 func TestSearchToolQueryModes(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "src/root.ts", "before\r\nπ: FuNc  Run()\r\nafter\r\n")

@@ -1438,8 +1438,91 @@ func capabilityLookup(capabilities []Capability, toolID string) (Capability, boo
 	return Capability{}, false
 }
 
+func TestMCPClientDisclosurePreviewScope(t *testing.T) {
+	helperEnv(t, "")
+	useGlobalConfig(t, modelConfig(""))
+	useGlobalMCP(t, map[string]any{"reserved": map[string]any{"futureConstraint": true}})
+	e := openEngineWithGlobalConfig(t, t.TempDir())
+	id := newTestSession(t, e, "inspect").ID
+	other := newTestSession(t, e, "different session").ID
+	marker := filepath.Join(t.TempDir(), "guest")
+	guestConfig := mcp.Config{
+		ID: "guest", ProtocolMode: mcp.ModeLegacy, Command: os.Args[0], Args: []string{"-test.run=^TestRuntimeMCPServer$"}, Include: []string{"echo"},
+		Env: map[string]string{"LCX_TEST_MCP": "1", "LCX_TEST_MCP_MARKER": marker},
+	}
+	reserved := guestConfig
+	reserved.ID = "reserved"
+	ctx, client, err := mcp.WithClientServers(t.Context(), e.workspace, id, []mcp.Config{guestConfig, reserved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	name := mcp.AgentToolName("guest", "echo")
+	for _, tc := range []struct {
+		q       CapabilityQuery
+		missing []string
+	}{
+		{CapabilityQuery{SessionID: id}, []string{"guest"}},
+		{CapabilityQuery{SessionID: id, Allowlist: []string{name}}, []string{"guest"}},
+		{CapabilityQuery{SessionID: id, Allowlist: []string{"read_file"}}, nil},
+		{CapabilityQuery{SessionID: id, Denylist: []string{"guest"}}, nil},
+		{CapabilityQuery{SessionID: id, Denylist: []string{name}}, nil},
+		{CapabilityQuery{SessionID: other}, nil},
+	} {
+		cost, err := e.ToolSchemaCost(ctx, tc.q)
+		if err != nil || !slices.Equal(cost.UndiscoveredMCP, tc.missing) || len(cost.MCPTools) != 0 {
+			t.Fatalf("cold query %+v: cost=%+v err=%v", tc.q, cost, err)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("a cost report started a client server")
+	}
+	e.discoverMCPCatalogs(ctx, e.mcpRegistry, client, e.workspace, nil, nil)
+	for _, tc := range []struct {
+		ctx   context.Context
+		id    string
+		bound bool
+	}{{ctx, id, true}, {ctx, other, false}, {t.Context(), id, false}} {
+		preview, err := e.EffectivePrompt(tc.ctx, EffectivePromptRequest{SessionID: tc.id, Policy: "full"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var selector, guest bool
+		for _, tool := range preview.Tools {
+			switch tool.Name {
+			case "select_mcp":
+				selector = tool.Included
+			case name:
+				guest = true
+				if tool.Included || tool.Reason != "deferred" {
+					t.Fatalf("unexpected guest exposure: %+v", tool)
+				}
+			}
+		}
+		if guest != tc.bound || selector != tc.bound {
+			t.Fatalf("bound=%v selector=%v guest=%v", tc.bound, selector, guest)
+		}
+		caps, err := e.Capabilities(tc.ctx, CapabilityQuery{SessionID: tc.id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := capabilityLookup(caps, name)
+		if ok != tc.bound || ok && (!c.Enabled || c.Provider != "guest" || c.Permission != "read" || c.Source != SourceLocalAdapter) || strings.Contains(mustJSON(caps), marker) {
+			t.Fatalf("bound=%v: wrong client report: %+v", tc.bound, c)
+		}
+		if _, ok := capabilityLookup(caps, mcp.AgentToolName("reserved", "echo")); ok {
+			t.Fatal("client occupied a reserved server ID")
+		}
+		cost, err := e.ToolSchemaCost(tc.ctx, CapabilityQuery{SessionID: tc.id, Allowlist: []string{name}})
+		if err != nil || len(cost.UndiscoveredMCP) != 0 || (cost.MCPTools["guest"] == 1) != tc.bound {
+			t.Fatalf("bound=%v cost=%+v err=%v", tc.bound, cost, err)
+		}
+	}
+}
+
 func TestMCPProviderNameIsNotAWorkspaceToolID(t *testing.T) {
 	helperEnv(t, "")
+	useGlobalConfig(t, modelConfig(`"features":{"mcpDirect":true}`))
 	useGlobalMCP(t, map[string]any{"bash": mcpTestServerConfig(t, "bash", map[string]any{"include": []string{"echo"}})})
 	e := openEngineWithGlobalConfig(t, t.TempDir())
 	if _, err := e.UpdateToolPolicy(t.Context(), 0, []string{"bash"}); err != nil {
@@ -1479,7 +1562,7 @@ func TestMCPDispatchRejectsEscalationAfterStepAdmission(t *testing.T) {
 	useGlobalMCP(t, map[string]any{"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": []string{"echo"}})})
 	e := openEngineWithGlobalConfig(t, t.TempDir())
 	h := newTestSession(t, e, "check grants")
-	p := (&scriptedTools{}).call("try", "mcp__helper__echo", func(req protocol.ProviderRequest) string {
+	p := (&scriptedTools{}).call("find", "select_mcp", fixed(`{"query":"helper echo"}`)).call("try", "mcp__helper__echo", func(req protocol.ProviderRequest) string {
 		if !slices.Contains(toolNames(req), "mcp__helper__echo") {
 			t.Fatal("missing initial read grant")
 		}
@@ -1495,7 +1578,7 @@ func TestMCPDispatchRejectsEscalationAfterStepAdmission(t *testing.T) {
 		return `{"text":"must not run"}`
 	})
 	runTools(t, e, h.ID, p, AgentOptions{})
-	if got := lastToolResult(p.requests[1], "try"); !strings.Contains(got, "denied by execution constraint") || strings.Contains(got, "must not run") {
+	if got := lastToolResult(p.requests[2], "try"); !strings.Contains(got, "denied by execution constraint") || strings.Contains(got, "must not run") {
 		t.Fatalf("escalation: %q", got)
 	}
 	if data, err := os.ReadFile(log); len(data) != 0 || (err != nil && !os.IsNotExist(err)) {
@@ -1506,6 +1589,7 @@ func TestMCPDispatchRejectsEscalationAfterStepAdmission(t *testing.T) {
 // The byte cost of tool schemas: built-ins only, then each configured server with its include list.
 func TestToolSchemaCost(t *testing.T) {
 	helperEnv(t, "")
+	useGlobalConfig(t, modelConfig(`"features":{"mcpDirect":true}`))
 	useGlobalMCP(t, map[string]any{
 		"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": []string{"echo"}}),
 	})
@@ -1600,6 +1684,7 @@ func TestMCPCrashInsideARunContinuesTheLoop(t *testing.T) {
 	ctx := context.Background()
 	handle := newTestSession(t, engine, "call the helper")
 	provider := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("find", "select_mcp", `{"query":"helper echo"}`)),
 		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{
 			ID:        "call_1",
 			Name:      mcp.AgentToolName("helper", "echo"),
@@ -1728,8 +1813,8 @@ func TestHostWorkflowUsesColdMCPCatalogBeforeAdmission(t *testing.T) {
 	}
 }
 
-// ADR-0021 §3: a run that may use MCP offers a server's tools on its first run — the catalog is
-// discovered then, not at Engine open — and the model's call reaches the server.
+// ADR-0021 §3: discover on the first run, not at Engine open. Even one native
+// tool is selected locally before dispatch.
 func TestMCPRunDiscoversTheCatalogAndCallsTheTool(t *testing.T) {
 	helperEnv(t, "")
 	useGlobalMCP(t, map[string]any{
@@ -1739,6 +1824,7 @@ func TestMCPRunDiscoversTheCatalogAndCallsTheTool(t *testing.T) {
 	ctx := context.Background()
 	handle := newTestSession(t, engine, "call the helper")
 	provider := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("find", "select_mcp", `{"query":"helper echo"}`)),
 		{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{
 			ID:        "call_1",
 			Name:      mcp.AgentToolName("helper", "echo"),
@@ -1759,7 +1845,7 @@ func TestMCPRunDiscoversTheCatalogAndCallsTheTool(t *testing.T) {
 	}
 	found := false
 	for _, message := range messages {
-		if strings.Contains(string(message.JSON), "through the run") {
+		if strings.Contains(string(message.JSON), "through the run") && strings.Contains(string(message.JSON), `"role":"tool"`) {
 			found = true
 		}
 	}

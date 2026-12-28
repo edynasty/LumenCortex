@@ -64,30 +64,37 @@ func boundChildTools(allow, reserved []string) []string {
 	return out
 }
 
+// previewTools keeps the registry and turn binding used by the report with
+// the plan. Capability and cost reports must not switch to the engine alone.
+func (e *Engine) previewTools(ctx context.Context, p *toolPlan) (*toolset.Set, error) {
+	on, err := e.store.PreviewCognition(ctx, p.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	p.cognition = &on
+	if p.sessionID != "" {
+		purpose, err := e.store.SessionPurpose(ctx, p.sessionID)
+		if err != nil {
+			return nil, err
+		}
+		p.maintenance = purpose == session.PurposeMaintenance
+	}
+	if p.parentID == "" && !p.maintenance {
+		p.registry = e.mcpRegistry
+		if p.sessionID != "" {
+			p.clientMCP = mcp.ClientRegistry(ctx, e.workspace, p.sessionID)
+		}
+	}
+	return e.assembleTools(ctx, *p)
+}
+
 // assembleTools is the sole registration path for runs, reports and child
 // contracts. Registration samples topology once. It never grants read access:
 // the actual controllers still check ownership, policy and fences on every pull.
 func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, error) {
 	child, preview := p.parentID != "", p.runID == ""
-	if preview && p.cognition == nil {
-		on, err := e.store.PreviewCognition(ctx, p.sessionID)
-		if err != nil {
-			return nil, err
-		}
-		p.cognition = &on
-		if p.sessionID != "" {
-			purpose, err := e.store.SessionPurpose(ctx, p.sessionID)
-			if err != nil {
-				return nil, err
-			}
-			p.maintenance = purpose == session.PurposeMaintenance
-		}
-	}
 	if preview {
 		p.runID = "report"
-		if !child && !p.maintenance {
-			p.registry = e.mcpRegistry
-		}
 	}
 	if child || p.maintenance {
 		p.registry, p.clientMCP, p.subagents = nil, nil, nil
@@ -108,7 +115,7 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		NoBashPipeProbe: !config.Enabled(eff.Features.BashPipeProbe, true),
 		NoWorkUnits:     !p.workUnits && !config.Enabled(eff.Features.WorkUnits, true),
 		Jobs:            e.runJobs(p.sessionID, p.runID, p.workspace), Outputs: e.runOutputs(p.sessionID),
-		MCP: p.registry, ClientMCP: p.clientMCP,
+		MCP: p.registry, ClientMCP: p.clientMCP, MCPDirect: config.Enabled(eff.Features.MCPDirect, false),
 		Subagents: p.subagents, SubagentAgents: p.spawnAgents,
 		Threads: threads, NoRecall: !history, Skills: p.skills,
 		SingleReadFile: agent.HasToolGuards(e.hookRegistryForRun()),

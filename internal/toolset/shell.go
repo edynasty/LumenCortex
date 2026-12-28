@@ -24,7 +24,8 @@ func bashDescription(interp shell.Interpreter) string {
 	case "cmd.exe":
 		runs = "No bash was found on this Windows host: commands run in cmd.exe (" + interp.String() + "), one process per call; POSIX syntax fails."
 	}
-	return "Run a command in the workspace with bounded retained output. " + runs + " At a hard timeout the process group is terminated; partial effects are possible."
+	return "Run workspace commands, not directory surveys; prefer available file tools for bounded lookups. " +
+		"Limit output at the source; retained output may be truncated. " + runs + " At a hard timeout the process group is terminated; partial effects are possible."
 }
 
 // ShellTimeouts returns the initial lifetime and the cap for explicit

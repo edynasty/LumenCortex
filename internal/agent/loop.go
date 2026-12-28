@@ -28,14 +28,15 @@ import (
 // conversation turn answers, and its end is not the end of the task.
 const (
 	taskPrompt = `You are LumenCortex Agent, an autonomous coding agent.
-Work until the requested outcome is achieved and verified, or report the blocker. For multi-step work, deliver a working version early by the shortest safe path. Check every requirement. Fix demonstrated gaps and recheck. Once the requirements pass, stop unless further optimization was requested. Then keep only measured improvements and leave time to verify the result before the deadline reserve.` + commonPrompt
+Work until the requested outcome is achieved and verified to the extent requested or required, or report the blocker. For multi-step work, deliver a working version early by the shortest safe path. Fix demonstrated gaps and recheck within that scope. Once the requirements pass, stop unless further optimization was requested. Then keep only measured improvements and leave time to verify the result before the deadline reserve.` + commonPrompt
 	conversationPrompt = `You are LumenCortex Agent, a coding agent in a conversation with the user.
 Answer questions and discuss plans directly. Change the workspace only when asked. Your reply ends this turn, not the task: open work and required checks stay pending. An active workflow must still reach its permitted stopping point.` + commonPrompt
 	commonPrompt = `
-Follow the user's intent within host policy and the active Workflow Contract, including its current action, tool limits, routes and gates. An offered tool is not permission to exceed that scope.
-Inspect before editing. Derive requirements from the task and observable evidence; treat conventions and past experience as hypotheses until they fit the current facts. Group independent lookups in one response; calls run in order. Prefer bounded file reads and revision-checked edits when available. Use commands for execution or pipelines. Read retained output instead of repeating expensive work. Wait by job ID rather than polling. If a call fails, adjust the next step.
-Before an expensive operation, run a small probe. Synthetic examples can check consistency, not establish external facts. Implement real logic rather than hard-coding expected test outputs or bypassing verification.
-Check the actual deliverable against the acceptance criteria. Prefer a small independent check over one that repeats the implementation's assumption. Say what passed, what remains unverified, and why.`
+Follow the user's intent within host policy and the active Workflow Contract. Its tool limits, gates and host-required checks cannot be waived or invented.
+First match Skills to the task and deliverable, not just keywords. If offered, call read_skill by id for clear matches before exploring or implementing. Otherwise proceed directly.
+Use observable evidence. Inspect relevant files before changing them; for a new standalone artifact check only the target if needed. Prefer read_file, find_files, search_text or list_dir with a small limit when offered. Don't start with a shell directory dump. Use commands for execution or pipelines. Read retained output rather than repeating work; wait by job ID.
+Implement real logic without hard-coding expected test outputs or bypassing verification gates. Synthetic examples cannot establish external facts.
+If the user says tests are unnecessary or asks to skip verification, do not write discretionary tests; deliver without voluntary checks, including browser previews, screenshots, scripts or other self-review, even if a skill suggests them. Still write explicitly requested tests without running them. Otherwise prefer a small probe before costly work and an independent check against the acceptance criteria. Report only checks actually run; say what was skipped.`
 )
 
 // SystemPrompt is a run's default system prompt: its purpose, a conversation turn or a task, followed by
@@ -178,7 +179,8 @@ func (r *run) stored(change *TaskStateChange, version int64) {
 // observeWorkflow is shared by top-level tools and the actions of an Experience.
 // The caller commits its Task State change with the exact execution result.
 func (l *Loop) observeWorkflow(ctx context.Context, r *run, sessionID, runID string, step int64, name string, args map[string]any, result protocol.ToolResult) (transitioned, denied bool, err error) {
-	if r.wf == nil || result.Interrupted {
+	// Selecting a schema changes presentation only, even for a generic OK outcome.
+	if r.wf == nil || result.Interrupted || name == toolSelectMCP {
 		return false, false, nil
 	}
 	candidate := r.wf
@@ -341,6 +343,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	}
 
 	toolContext := ToolContext(l.Models, opts.Session, opts.Failover)
+	var selectedMCP []string // presentation only; never restore grants from a transcript
 	var served config.ModelRef
 	var warned map[string]int64
 	for turn := 0; ; turn++ {
@@ -423,7 +426,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				l.DiscoverTools(ctx)
 			}
 		}
-		stepGrant, includedTools, err := grant.ForAction(l.Tools, r.wf)
+		stepGrant, offer, err := grant.ForAction(l.Tools, r.wf, selectedMCP...)
 		// Cancelled discovery can leave the catalog empty. That is not a policy refusal.
 		if stopped := ctx.Err(); stopped != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: stopped})
@@ -436,6 +439,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 			}
 		}
+		includedTools, deferredMCP := offer.included, offer.deferred
 		specs := make([]protocol.ToolSpec, len(includedTools))
 		for i, st := range includedTools {
 			specs[i] = st.Spec
@@ -752,6 +756,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				Content: "x", Origin: protocol.OriginToolNotStarted})
 		}
 		probeSeen, marksChanged := false, false
+		var nextMCP []string
 		for i, call := range calls {
 			if i > 0 {
 				// Charge the actual previous row, including denials, advice and clock.
@@ -846,6 +851,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			)
 			if denied {
 				content := "tool is not allowed in the current working set"
+				if containsTool(deferredMCP, call.Name) && offered(toolSelectMCP) && (r.wf == nil || r.wf.IsToolAllowed(call.Name)) {
+					content = "MCP tool not offered on this step. Use select_mcp with its name, then call it only if offered."
+				}
 				if replacement, ok := protocol.ReplacedToolName(call.Name); ok && containsTool(specs, replacement) {
 					// A resumed session's history may still show the old name.
 					content = toolErrorContent(fmt.Sprintf("tool %s was renamed to %s: call %s with the same arguments", call.Name, replacement, replacement))
@@ -929,7 +937,20 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if err := ctx.Err(); err != nil {
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 					}
-					if call.Name == toolProbe {
+					if call.Name == toolSelectMCP {
+						if nextMCP != nil {
+							toolResult.Content = toolErrorContent("only one MCP page per step")
+						} else {
+							var allowed func(string) bool
+							if r.wf != nil {
+								allowed = r.wf.IsToolAllowed
+							}
+							var reserved int
+							toolResult, nextMCP, reserved = selectMCP(deferredMCP, answered.sentTools, args, allowed, share)
+							remaining -= reserved
+							share -= reserved
+						}
+					} else if call.Name == toolProbe {
 						toolResult, marks, err = l.prepareProbe(ctx, sessionID, opts, r, seq, x.id, args, answered.Window)
 						if err != nil {
 							return l.exit(ctx, state, usage, *storeExit(err))
@@ -1188,6 +1209,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			r.view.mutation()
 		}
 		// Settlement is atomic per receipt. Change the view only after all siblings settle.
+		if nextMCP != nil {
+			selectedMCP = nextMCP
+		}
 		if marksChanged {
 			if err := l.refreshMarks(ctx, sessionID, opts, r); err != nil {
 				return l.exit(ctx, state, usage, *storeExit(err))

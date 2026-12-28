@@ -19,6 +19,23 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
+func mcpOffer(req protocol.ProviderRequest) (names []string, selector bool) {
+	for _, tool := range req.Tools {
+		if strings.HasPrefix(tool.Name, "mcp__") {
+			names = append(names, tool.Name)
+		} else if tool.Name == "select_mcp" {
+			selector = true
+		}
+	}
+	return names, selector
+}
+
+func selectInspect(id string) protocol.ProviderResponse {
+	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{
+		{ID: id, Name: "select_mcp", Arguments: json.RawMessage(`{"query":"inspect"}`)},
+	}}}
+}
+
 func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	started, stopped := make(chan struct{}), make(chan struct{})
 	var globalStarts, projectStarts, clientStarts atomic.Int32
@@ -64,31 +81,41 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	t.Cleanup(srv.Close)
 	global, project, guest := mcp.AgentToolName("configured", "inspect"), mcp.AgentToolName("repo", "inspect"), mcp.AgentToolName("paseo", "inspect")
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
-		var names []string
-		for _, tool := range req.Tools {
-			if strings.HasPrefix(tool.Name, "mcp__") {
-				names = append(names, tool.Name)
+		names, selector := mcpOffer(req)
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != "tool" {
+			if !selector || len(names) != 0 {
+				t.Errorf("turn did not start cold: selector=%v tools=%v", selector, names)
 			}
+			if last.Content == "cancel client" {
+				return selectInspect("select-client")
+			}
+			return selectInspect("select-configured")
 		}
 		if !slices.Contains(names, global) || !slices.Contains(names, project) || !slices.IsSorted(names) {
 			t.Errorf("missing or unstable engine catalog: %v", names)
-		}
-		last := req.Messages[len(req.Messages)-1]
-		if last.Role == "tool" {
-			return textAnswer("done")
 		}
 		call := func(name string) protocol.ToolCall {
 			return protocol.ToolCall{ID: name, Name: name, Arguments: json.RawMessage(`{}`)}
 		}
 		calls := []protocol.ToolCall{call(global), call(project)}
-		if last.Content == "cancel client" {
+		if last.ToolCallID == "select-client" {
 			if len(names) != 3 || !slices.Contains(names, guest) {
 				t.Errorf("authorized client missing from merged catalog: %v", names)
 				return textAnswer("missing client")
 			}
 			calls = []protocol.ToolCall{call(guest)}
-		} else if len(names) != 2 {
-			t.Errorf("client survived permission boundary: %v", names)
+		} else {
+			if len(names) != 2 {
+				t.Errorf("client survived permission boundary: %v", names)
+			}
+			if last.ToolCallID != "select-configured" {
+				return textAnswer("done")
+			}
+		}
+		var receipt struct{ Selected []string }
+		if json.Unmarshal([]byte(last.Content), &receipt) != nil || !slices.Equal(receipt.Selected, names) {
+			t.Errorf("selection %q disagrees with offered tools: %v", last.Content, names)
 		}
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: calls}}
 	})
@@ -132,7 +159,7 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	permit("allow-once")
 	for {
 		f := p.read(`"session/update"`)
-		if strings.Contains(string(f.Params), `"sessionUpdate":"tool_call"`) {
+		if strings.Contains(string(f.Params), `"sessionUpdate":"tool_call"`) && strings.Contains(string(f.Params), `"toolCallId":"`+guest+`"`) {
 			break
 		}
 	}

@@ -862,6 +862,7 @@ func TestCognitionMaintainerToolBoundary(t *testing.T) {
 		{"bash", `{"command":"touch pwned"}`},
 		{"write_file", `{"path":"pwned","content":"x"}`},
 		{"debug_start", `{"adapter_id":"lldb"}`},
+		{"select_mcp", `{"query":"inspect"}`},
 		{"mcp__helper__inspect", `{}`},
 		{"eval_create", `{"runtime_id":"python"}`},
 		{"spawn_subagent", `{"goal":"write pwned"}`},

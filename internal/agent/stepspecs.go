@@ -20,7 +20,8 @@ type StepToolsInput struct {
 	TaskAgents          []config.AgentInfo
 	Claims              bool
 	Interactive         bool
-	Context             int // physical context common to the run's routes; zero when unknown
+	Context             int               // physical context common to the run's routes; zero when unknown
+	DenyMCPProvider     func(string) bool // capability-query filters are not workspace tool IDs
 }
 
 // ToolContext fixes one catalog for the whole run, not one per attempted
@@ -119,6 +120,9 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	bashReason, reader := ToolReasonPolicy, -1
 	add := func(spec protocol.ToolSpec, source, reason string) {
 		name := spec.Name
+		if id, ok := strings.CutPrefix(source, "mcp:"); ok && in.DenyMCPProvider != nil && in.DenyMCPProvider(id) {
+			reason = ToolReasonDenylist
+		}
 		if reason == "" {
 			reason = in.restriction(name)
 		}
@@ -181,15 +185,21 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	return entries
 }
 
-// ForAction uses the same filtered catalog for workflow admission and dispatch.
-// Extension calls are observed under the method name, not the gateway name.
-func (in StepToolsInput) ForAction(tools Tools, wf *workflow.Runtime) (StepToolsInput, []StepTool, error) {
+type actionOffer struct {
+	included []StepTool
+	deferred []protocol.ToolSpec
+}
+
+// ForAction checks prospective reachability from the same policy snapshot as
+// dispatch. Only included tools can be called in the answering batch.
+func (in StepToolsInput) ForAction(tools Tools, wf *workflow.Runtime, selected ...string) (StepToolsInput, actionOffer, error) {
 	if wf != nil {
 		in.Allowlist = wf.EffectiveAllowlist(in.Allowlist)
 	}
-	included := IncludedStepTools(tools, in)
+	included, deferred := stepOffer(tools, in, selected)
+	offer := actionOffer{included, deferred}
 	if wf == nil || wf.CanFinish() {
-		return in, included, nil
+		return in, offer, nil
 	}
 	has := func(name string) bool {
 		_, ok := slices.BinarySearchFunc(included, name, func(t StepTool, name string) int {
@@ -211,21 +221,23 @@ func (in StepToolsInput) ForAction(tools Tools, wf *workflow.Runtime) (StepTools
 	// A replay reports only its inner calls. Even a gateway describe is
 	// denied unless the current action grants at least one method.
 	observable := func(name string) bool {
-		return name != toolApplyExperience && (name != toolset.ToolUseExtension || canUseExtension(name))
+		return name != toolApplyExperience && name != toolSelectMCP && (name != toolset.ToolUseExtension || canUseExtension(name))
 	}
-	if !slices.ContainsFunc(included, func(t StepTool) bool { return observable(t.Spec.Name) }) {
-		return in, nil, fmt.Errorf("workflow action %q needs evidence but has no available tools", wf.CurrentAction)
+	discoverable := len(deferred) > 0 && has(toolSelectMCP)
+	if !discoverable && !slices.ContainsFunc(included, func(t StepTool) bool { return observable(t.Spec.Name) }) {
+		return in, actionOffer{}, fmt.Errorf("workflow action %q needs evidence but has no available tools", wf.CurrentAction)
 	}
 	err := wf.CheckProgress(func(name string) bool {
-		if has(name) {
+		if has(name) || discoverable && containsTool(deferred, name) {
 			return observable(name)
 		}
 		return has(toolset.ToolUseExtension) && canUseExtension(name)
 	})
-	return in, included, err
+	return in, offer, err
 }
 
-// StepSpecs is the dispatch and recovery view, in composition order.
+// StepSpecs is the authority ceiling for recovery and exact Experience actions.
+// Deferring a schema does not revoke the underlying native capability.
 func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 	all := resolveStepTools(tools, in)
 	out := make([]protocol.ToolSpec, 0, len(all))
@@ -237,11 +249,17 @@ func StepSpecs(tools Tools, in StepToolsInput) []protocol.ToolSpec {
 	return out
 }
 
-// StepTools reports the same decisions in deterministic provider order.
+// StepTools reports a new run's offer, including why every other tool is absent.
 func StepTools(tools Tools, in StepToolsInput) []StepTool {
 	out := resolveStepTools(tools, in)
 	sort.Slice(out, func(i, j int) bool { return out[i].Spec.Name < out[j].Spec.Name })
-	return out
+	// An explicit (including workflow-narrowed) allowlist already names the
+	// exact native schema set. Never synthesize another tool into that grant.
+	mode, ok := tools.(interface{ MCPDirect() bool })
+	if in.Allowlist != nil || (ok && mode.MCPDirect()) {
+		return out
+	}
+	return discloseMCP(out, in)
 }
 
 // IncludedStepTools is the provider view, including source metadata for projection.

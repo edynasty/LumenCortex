@@ -156,7 +156,12 @@ type cleanupBindingProvider struct{ calls atomic.Int64 }
 
 func (*cleanupBindingProvider) Model() string { return "cleanup-binding-fixture" }
 func (p *cleanupBindingProvider) Complete(context.Context, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-	if p.calls.Add(1) == 1 {
+	switch p.calls.Add(1) {
+	case 1:
+		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{
+			ID: "select", Name: "select_mcp", Arguments: json.RawMessage(`{"query":"mcp__fixture__fixture_start"}`),
+		}}}, FinishReason: "tool_calls"}, nil
+	case 2:
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{
 			ID: "start", Name: mcp.AgentToolName("fixture", "fixture_start"), Arguments: json.RawMessage(`{}`),
 		}}}, FinishReason: "tool_calls"}, nil
@@ -463,25 +468,31 @@ type hp2Obs02CapMultiBindProvider struct {
 
 func (*hp2Obs02CapMultiBindProvider) Model() string { return "hp2-obs02-cap-multi-bind" }
 
-func (p *hp2Obs02CapMultiBindProvider) SetBatch(serverIDs []string) {
+// This fixture needs all 64 session starts in one batch. Grant the exact
+// native names rather than depending on the default discovery page size.
+func (p *hp2Obs02CapMultiBindProvider) SetBatch(serverIDs []string) runtime.AgentOptions {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = 0
-	p.batch = append([]string(nil), serverIDs...)
+	p.batch = make([]string, len(serverIDs))
+	for i, id := range serverIDs {
+		p.batch[i] = mcp.AgentToolName(id, "fixture_start")
+	}
+	return runtime.AgentOptions{Policy: "full", MaxSteps: 4, ToolAllowlist: p.batch}
 }
 
 func (p *hp2Obs02CapMultiBindProvider) Complete(context.Context, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 	p.mu.Lock()
 	p.calls++
 	call := p.calls
-	batch := append([]string(nil), p.batch...)
+	batch := p.batch
 	p.mu.Unlock()
 	if call == 1 && len(batch) > 0 {
 		tcs := make([]protocol.ToolCall, 0, len(batch))
-		for i, sid := range batch {
+		for i, name := range batch {
 			tcs = append(tcs, protocol.ToolCall{
 				ID:        fmt.Sprintf("call-%d", i),
-				Name:      mcp.AgentToolName(sid, "fixture_start"),
+				Name:      name,
 				Arguments: json.RawMessage(`{}`),
 			})
 		}
@@ -608,8 +619,7 @@ func TestHP2OBS02DaemonCapRetainsCleanupPendingAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider.SetBatch(fillerIDs)
-	if res, err := eng.RunAgent(ctx, h1.ID, runtime.AgentOptions{Policy: "full", MaxSteps: 4}); err != nil || res.Status != "completed" {
+	if res, err := eng.RunAgent(ctx, h1.ID, provider.SetBatch(fillerIDs)); err != nil || res.Status != "completed" || res.Spend.ToolCalls != capSize {
 		t.Fatalf("filler bind run failed: %+v %v", res, err)
 	}
 	view2, he, _ := callDaemonRPC[hostapi.MCPConfigView](t, e.cli, tok, hostapi.MethodMCPConfigUpdate, hostapi.MCPConfigUpdateRequest{
@@ -650,8 +660,7 @@ func TestHP2OBS02DaemonCapRetainsCleanupPendingAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider.SetBatch([]string{"target", "clean"})
-	if res, err := eng.RunAgent(ctx, h2.ID, runtime.AgentOptions{Policy: "full", MaxSteps: 4}); err != nil || res.Status != "completed" {
+	if res, err := eng.RunAgent(ctx, h2.ID, provider.SetBatch([]string{"target", "clean"})); err != nil || res.Status != "completed" || res.Spend.ToolCalls != 2 {
 		t.Fatalf("pair bind run failed: %+v %v", res, err)
 	}
 

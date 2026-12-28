@@ -199,6 +199,7 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
 | `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
 | `moveLight` | Off. Opt in to same-session, evicted-only two-hop pointers. `LCX_MOVE_LIGHT=0` or `1` overrides the setting for CLI `agent`/`resume`. |
+| `mcpDirect` | Off: select native MCP tools on demand. `true` offers all permitted native schemas immediately. An explicit allowlist always offers only its permitted names directly. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
 | Autonomous CLI audit | `LCX_FIRST_EXIT_AUDIT=1` enables the optional first-exit check, never in interactive turns. |
 | `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. `reasoning.persist` separately controls storage for display. |
@@ -254,6 +255,14 @@ At BeforeVerification, AfterVerification, Stop and Completion, a fail-closed hoo
 run (`hook_denied`) instead of asking the model to repair a broken guard. An explicit safety denial can
 request bounded repairs; at the denial limit it still blocks and the run is interrupted. Ordinary
 non-safety denials retain their existing override limits. A new Start gets a fresh allowance.
+
+### First action and optional verification
+
+`agent.SystemPrompt` directs the model to match the task domain **and deliverable** against the available skill catalog before exploring. Read the matching instructions with `read_skill` when offered; the catalog is not a request to load every skill. For a standalone output skip unrelated workspace surveys. For existing work prefer a targeted read, search or `list_dir` with a small `limit` over a shell listing. `limit` bounds the sorted entries returned (integer 1–500, default 500), not filesystem I/O; the result budget may shorten the preview further.
+
+Load large skills separately. If a body exceeds the call's transcript share, `read_skill` reports the limit rather than presenting incomplete instructions. Retry alone or use a larger window.
+
+A user opting out of tests also opts out of discretionary test authoring, browser previews, screenshots, script checks and equivalent review loops, even when a skill normally recommends them. If the user requests test files but declines verification, write the tests without running them. This is an instruction, not a natural-language permission filter. `Loop.Run` still enforces host policy, Workflow Contract and required checks. In an interactive turn without a workflow, a workspace change can trigger required checks; failure keeps the work open rather than suppressing the conversational reply. A waiver neither creates nor clears a gate.
 
 Each Start has no implicit step cap (`config.DefaultMaxSteps=-1`, shared by CLI and Loop).
 `MaxSteps=0` means unspecified; `-1` explicitly removes the cap; a positive value is the host's limit.
@@ -472,6 +481,14 @@ Subagent tools:
 
 - `subagent_run`
 - `subagent_parallel`
+
+**MCP working set (ADR-0021).** `Engine.assembleTools` binds `features.mcpDirect` and the turn's approved ClientMCP. `StepTools` and `discloseMCP` apply policy and grants before disclosure. Even a single MCP tool is deferred by default. A non-nil host/workflow allowlist or `mcpDirect: true` offers permitted native schemas directly; denying the selector never forces direct mode. No eligible tools means no selector.
+
+`selectMCP` matches an exact native name or all query words in names/descriptions, in native-name order. After the zero-based offset let $n$ matches remain, $t_j$ be their registered presentation specs, $R_k$ the JSON receipt string for the first $k$ names plus `nextOffset` when needed, $S$ the call's `Loop.Run` share after reservations, and $P$ the **outgoing** native MCP specs actually sent. $E(x)$ = `window.Estimate(x)` in local estimator units, not upstream BPE. `stepRoom` already excludes the old page, so only net growth is reserved:
+
+$$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\big(\{0\}\cup\{1\le k\le\min(6,n):G_k+E(R_k)\le S\}\big).$$
+
+Zero means a tool error without changing the page. One successful selection per step reserves $G_{k^*}$ from siblings and **replaces** the page next step. `stepOffer` rechecks visibility. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on the actual candidate slice, not individual estimates. Changes can invalidate prefix-bound replay. `EffectivePrompt` reports a fresh offer (`deferred` is not denied); `ToolSchemaCost` prices that initial catalog, not a later selection. Reports never start servers; a missing catalog can be discovered at run start. Dynamic client tools require the matching turn context and session. Each new run, including Resume, starts unselected. Receipts are not grants. Native calls retain their permission checks, execution records and image pairing.
 
 Configured MCP tools are dynamically registered as:
 

@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -148,6 +150,7 @@ func TestInteractiveTurnEndsWithOpenUnits(t *testing.T) {
 func TestInteractiveRunKeepsTheWorkflowGate(t *testing.T) {
 	t.Run("a workflow that cannot finish continues, inside its tool boundary", func(t *testing.T) {
 		store := newState("wf")
+		store.messages[0].Content = "Make the change without any tests."
 		store.seed(t, []byte(finishableWorkflow), nil)
 		provider := &scriptedProvider{responses: []protocol.ProviderResponse{
 			toolStep(call("p1", "apply_patch", `{}`)),
@@ -280,6 +283,7 @@ func TestInteractiveTurnThatChangedTheWorkspaceDecidesChecks(t *testing.T) {
 	}{{evaluator.StatusFailed, taskstate.ResolutionOpen}, {evaluator.StatusPassed, taskstate.ResolutionDone}} {
 		t.Run(c.status, func(t *testing.T) {
 			store := newState("edit")
+			store.messages[0].Content = "完成修改，你不需要任何测试。"
 			store.ts.Resolution.State = taskstate.ResolutionOpen
 			checks := &fakeChecks{all: []string{"go-test"}, required: []string{"go-test"}, queue: map[string][]string{"go-test": {c.status}}}
 			provider := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(call("p1", "apply_patch", `{}`)), answer("Patched the rollback.")}}
@@ -305,6 +309,55 @@ func TestInteractiveTurnThatChangedTheWorkspaceDecidesChecks(t *testing.T) {
 	}
 }
 
+type largeSkills struct{}
+
+func (largeSkills) ReadSkill(_ context.Context, id, _ string) (any, error) {
+	return map[string]string{"id": id, "content": strings.Repeat("x", 40<<10)}, nil
+}
+
+func TestSkillBatchCannotOverflowNextStep(t *testing.T) {
+	tools, err := toolset.New(toolset.Options{Workspace: t.TempDir(), Skills: largeSkills{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := envStore("large-skills")
+	provider := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolStep(call("one", "read_skill", `{"id":"layout"}`), call("two", "read_skill", `{"id":"motion"}`)),
+		toolStep(call("solo", "read_skill", `{"id":"layout"}`)), answerOf("done"),
+	}}
+	m := testModel(testRef, provider)
+	m.Context, m.Output = 32768, 4096
+	loop := Loop{Store: store, Tools: tools, Models: map[config.ModelRef]Model{testRef: m}}
+	res, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 3, ToolAllowlist: []string{"read_skill"}})
+	if err != nil || res.Final != "done" || len(provider.seen) != 3 {
+		t.Fatalf("unusable skill exchange: %s %v", res.Status, err)
+	}
+	pair := toolRows(provider.seen[1].Messages)
+	if len(pair) != 2 || !strings.Contains(pair[0].Content, "request it alone") || !strings.Contains(pair[1].Content, "request it alone") {
+		t.Fatal("oversized skill batch did not return actionable errors")
+	}
+	rows := toolRows(provider.seen[2].Messages)
+	if len(rows) == 0 || rows[len(rows)-1].ToolCallID != "solo" || !strings.Contains(rows[len(rows)-1].Content, strings.Repeat("x", 40<<10)) {
+		t.Fatal("single skill did not fit intact")
+	}
+}
+
+// A user's opt-out is not a host gate or evidence of a pass. Even after a
+// write, optional checks stay idle and no repair turn is demanded.
+func TestInteractiveOptOutDoesNotScheduleOptionalChecks(t *testing.T) {
+	store := newState("no-tests")
+	store.messages[0].Content = "Create the requested file. No tests needed."
+	checks := &fakeChecks{all: []string{"preview"}}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolStep(call("edit", "apply_patch", `{}`)), answer("Created. Not tested."),
+	}}
+	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Checks: checks}
+	result, err := loop.Run(t.Context(), store.state.ID, Options{Interactive: true, Session: testRef, MaxSteps: 3})
+	if err != nil || result.Status != StatusCompleted || result.Final != "Created. Not tested." || len(checks.calls) != 0 || len(blockedRows(store)) != 0 || len(p.seen) != 2 {
+		t.Fatalf("optional verification changed delivery: status=%s calls=%v requests=%d err=%v", result.Status, checks.calls, len(p.seen), err)
+	}
+}
+
 // The run's purpose reaches the model: a conversation turn is not told to work until the outcome is
 // implemented, a task run is.
 func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
@@ -323,6 +376,11 @@ func TestSystemPromptFollowsTheRunPurpose(t *testing.T) {
 		for _, text := range []string{"active Workflow Contract", "observable evidence", "independent check", "small probe", "Synthetic examples", "Implement real logic", "hard-coding expected test outputs", "bypassing verification"} {
 			if strings.Count(system.Content, text) != 1 {
 				t.Errorf("interactive=%v: expected %q once", interactive, text)
+			}
+		}
+		for _, directive := range []string{"read_skill by id", "before exploring", "list_dir with a small limit", "host-required checks cannot be waived", "do not write discretionary tests", "explicitly requested tests without running them", "without voluntary checks", "browser previews, screenshots, scripts"} {
+			if !strings.Contains(system.Content, directive) {
+				t.Errorf("interactive=%v: missing task scope instruction %q", interactive, directive)
 			}
 		}
 		if strings.Contains(system.Content, "deliver a working version early") == interactive {

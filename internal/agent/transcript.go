@@ -1088,7 +1088,7 @@ func minPositiveSeq(a, b int64) int64 {
 var immutableNonMutatingAdmittedTools = map[string]bool{
 	toolStartTask: true, toolSpawnSubagent: true, "notebook_update": true, toolProbe: true,
 	"read_file": true, "list_dir": true, "find_files": true, "search_text": true,
-	"read_skill": true, "notebook_list": true, "notebook_read": true,
+	"read_skill": true, toolSelectMCP: true, "notebook_list": true, "notebook_read": true,
 	"read_thread": true, "recall": true,
 	"lsp_definition": true, "lsp_diagnostics": true, "lsp_document_symbols": true,
 	"lsp_hover": true, "lsp_references": true, "lsp_workspace_symbols": true,

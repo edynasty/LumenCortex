@@ -88,7 +88,7 @@ type PromptTool struct {
 	Source string `json:"source"`
 	// Included reports whether the run offers the tool.
 	Included bool `json:"included"`
-	// Reason is the filter that withholds the tool: policy, allowlist, denylist or delegation.
+	// Reason distinguishes policy filters from a permitted MCP tool deferred until selection.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -631,7 +631,7 @@ func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest
 	if req.Subagents && !child {
 		plan.subagents, plan.spawnAgents = reportSubagents{}, eff.DelegationAgents(config.AgentInfo.SpawnEligible)
 	}
-	tools, err := e.assembleTools(ctx, plan)
+	tools, err := e.previewTools(ctx, &plan)
 	if err != nil {
 		return EffectivePromptResult{}, err
 	}

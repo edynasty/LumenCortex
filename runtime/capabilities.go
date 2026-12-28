@@ -163,12 +163,12 @@ func (e *Engine) Capabilities(ctx context.Context, query CapabilityQuery) ([]Cap
 	if view.lsp != nil {
 		out = append(out, e.lspCapabilities(view, denied)...)
 	}
-	if view.plan.parentID == "" {
-		mcpCapabilities, err := e.mcpCapabilities(workspace, denied)
+	if view.plan.registry != nil || view.plan.clientMCP != nil {
+		external, err := mcpCapabilities(view.plan, denied)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, mcpCapabilities...)
+		out = append(out, external...)
 	}
 	for i := range out {
 		if !out[i].Enabled || out[i].Source == SourceBuiltin {
@@ -287,7 +287,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 	prompt := assemblePrompt(promptInput{workspace: e.workspace, globalDir: eff.GlobalDir, trusted: eff.Trusted, skills: e.skillRegistry.WithConfig(eff.Skills)})
 	plan := toolPlan{cfg: cfg, workspace: workspace, sessionID: query.SessionID, policy: toolset.PolicyFull,
 		trusted: eff.Trusted, skills: newSkillReader(prompt.Skills.Eligible)}
-	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims()}
+	in := agent.StepToolsInput{Allowlist: protocol.CanonicalToolNames(query.Allowlist), Denylist: deny, Claims: query.offersClaims(), DenyMCPProvider: query.deniesProvider}
 	var row session.Session
 	var contract *session.ChildLaunchContract
 	if query.SessionID != "" {
@@ -333,7 +333,7 @@ func (e *Engine) catalogTools(ctx context.Context, workspace string, query Capab
 		}
 	}
 	plan.allow, plan.deny = in.Allowlist, in.Denylist
-	tools, err := e.assembleTools(ctx, plan)
+	tools, err := e.previewTools(ctx, &plan)
 	if err != nil {
 		return catalogView{}, err
 	}
@@ -398,26 +398,42 @@ func (e *Engine) lspCapabilities(view catalogView, denied map[string]bool) []Cap
 
 // mcpCapabilities lists the tools of every configured server, including a template's expected tools
 // before the server was ever started. Nothing here starts a process.
-func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Capability, error) {
-	if e.mcpRegistry == nil {
-		return nil, nil
-	}
-	states, err := e.mcpRegistry.States(workspace)
-	if err != nil {
-		return nil, err
-	}
-	configs := e.mcpRegistry.Configs()
-	configByID := make(map[string]MCPConfig, len(configs))
-	for _, cfg := range configs {
-		configByID[cfg.ID] = cfg
-	}
-	tools, err := e.mcpRegistry.AgentTools(workspace)
+func mcpCapabilities(plan toolPlan, denied map[string]bool) ([]Capability, error) {
+	engine, client, workspace := plan.registry, plan.clientMCP, plan.workspace
+	tools, _, err := engine.AgentToolsWithClient(workspace, client)
 	if err != nil {
 		return nil, err
 	}
 	byServer := map[string][]MCPAgentTool{}
 	for _, tool := range tools {
 		byServer[tool.ServerID] = append(byServer[tool.ServerID], tool)
+	}
+	var states []mcp.ServerState
+	var configs []mcp.Config
+	if engine != nil {
+		states, err = engine.States(workspace)
+		if err != nil {
+			return nil, err
+		}
+		configs = engine.Configs()
+	}
+	configByID := make(map[string]MCPConfig, len(configs))
+	for _, cfg := range configs {
+		configByID[cfg.ID] = cfg
+	}
+	if client != nil {
+		// Report only resolved client bindings, never predictions, client
+		// literals or startup diagnostics. A disabled engine ID may yield to
+		// the client; it must not contribute a second, conflicting row.
+		guest := func(id string) bool { list := byServer[id]; return len(list) > 0 && list[0].FromClient }
+		states = slices.DeleteFunc(states, func(s mcp.ServerState) bool { return guest(s.ID) })
+		for _, cfg := range client.Configs() {
+			if !guest(cfg.ID) {
+				continue
+			}
+			configByID[cfg.ID] = cfg
+			states = append(states, mcp.ServerState{ID: cfg.ID, Enabled: true, Tools: len(byServer[cfg.ID])})
+		}
 	}
 	// Template rows are predictions, not authority. An ambiguous alias must
 	// not reappear through Include when AgentTools omitted the entire group.
@@ -473,7 +489,7 @@ func (e *Engine) mcpCapabilities(workspace string, denied map[string]bool) ([]Ca
 			}
 			// Keep disabled/untrusted configuration rows visible as such.
 			// An enabled server with a known catalog must never fall back to a guess.
-			if base.Enabled && (state.Running || state.Tools > 0 || len(e.mcpRegistry.ServerTools(workspace, state.ID)) != 0) {
+			if base.Enabled && (state.Running || state.Tools > 0 || len(engine.ServerTools(workspace, state.ID)) != 0) {
 				continue
 			}
 			// A server whose catalog was never discovered still contributes a row per configured tool,
@@ -604,7 +620,7 @@ func builtinCapability(name string) string {
 	case protocol.ToolBash, toolset.ToolReadOutput, "job_status", "job_output", "job_wait", "job_cancel", "job_extend", "job_list":
 		// The job tools act on the commands bash started in the background, read_output on their output.
 		return "process.exec"
-	case "read_thread", "recall", "read_skill", "read_knowledge":
+	case "read_thread", "recall", "read_skill", "read_knowledge", "select_mcp":
 		return "context.read"
 	case toolset.ToolUseExtension:
 		return "agent.extension"
@@ -781,8 +797,8 @@ func (e *Engine) SetMCPServerEnabled(ctx context.Context, scope, serverID string
 	return fmt.Errorf("mcp server %q is not configured in scope %s", serverID, scope)
 }
 
-// ToolSchemaCost is the byte cost of the tool schemas a request carries, by source: the number a run
-// pays per request for offering tools, before any model call.
+// ToolSchemaCost is the byte cost of the initial tool offer by source. A page
+// selected later in a run is priced on the actual candidate request instead.
 type ToolSchemaCost struct {
 	BuiltinBytes int            `json:"builtinBytes"`
 	LSPBytes     int            `json:"lspBytes"`
@@ -813,17 +829,32 @@ func (e *Engine) ToolSchemaCost(ctx context.Context, query CapabilityQuery) (Too
 	}
 	allow, deny := view.grant.Allowlist, view.grant.Denylist
 	configs := map[string]mcp.Config{}
-	if view.plan.parentID == "" && e.mcpRegistry != nil {
-		for _, cfg := range e.mcpRegistry.Configs() {
-			configs[cfg.ID] = cfg
+	engine, client := view.plan.registry, view.plan.clientMCP
+	var reserved map[string]bool
+	for _, registry := range []*mcp.Registry{engine, client} {
+		if registry == nil {
+			continue
 		}
-		for _, id := range e.mcpRegistry.MissingCatalogs(workspace) {
-			cfg := configs[id]
-			if !cfg.HostOnly && !query.deniesProvider(id) && (query.Capability == "" || mcpCapability(cfg) == query.Capability) && mcpServerOfferable(cfg, allow, deny) {
+		listed := registry.Configs()
+		if registry == engine && client != nil {
+			reserved = mcp.ReservedServerIDs(listed)
+		}
+		for _, cfg := range listed {
+			if registry == engine || !reserved[cfg.ID] {
+				configs[cfg.ID] = cfg
+			}
+		}
+		for _, id := range registry.MissingCatalogs(workspace) {
+			if registry == client && reserved[id] {
+				continue
+			}
+			cfg, ok := configs[id]
+			if ok && !cfg.HostOnly && !query.deniesProvider(id) && (query.Capability == "" || query.Capability == mcpCapability(cfg)) && mcpServerOfferable(cfg, allow, deny) {
 				cost.UndiscoveredMCP = append(cost.UndiscoveredMCP, id)
 			}
 		}
 	}
+	slices.Sort(cost.UndiscoveredMCP)
 	var builtin, lsp []protocol.ToolSpec
 	byServer := map[string][]protocol.ToolSpec{}
 	for _, tool := range view.entries {

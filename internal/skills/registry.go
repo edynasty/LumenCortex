@@ -457,13 +457,13 @@ func (r *Registry) Prompt(opts PromptOptions) (PromptResult, error) {
 	}
 	text := catalogPreamble + lines.String()
 	if omitted := len(result.Eligible) - len(result.Included); omitted > 0 {
-		text += fmt.Sprintf("\n(%d more enabled skills are not listed: call read_skill with offset=%d or query to browse the catalog.)\n", omitted, len(result.Included))
+		text += fmt.Sprintf(catalogFooter, omitted, len(result.Included))
 	}
 	result.Text = text
 
 	compactText := compactCatalogPreamble + compactLines.String()
 	if compactOmitted := len(result.Eligible) - compactListed; compactOmitted > 0 {
-		compactText += fmt.Sprintf("\n(%d more enabled skills are not listed: call read_skill with offset=%d or query to browse.)\n", compactOmitted, compactListed)
+		compactText += fmt.Sprintf(catalogFooter, compactOmitted, compactListed)
 	}
 	result.CompactText = compactText
 	return result, nil
@@ -472,12 +472,14 @@ func (r *Registry) Prompt(opts PromptOptions) (PromptResult, error) {
 // MaxCatalogBytes bounds the skills catalog in the system prompt.
 const MaxCatalogBytes = 32 << 10
 
-const catalogPreamble = "Skills are instructions the user installed for particular kinds of work. Only each skill's id and description are listed here. " +
-	"When a task matches a description, call read_skill with that id before you act and follow what it returns, unless it conflicts with higher-priority instructions. " +
-	"A skill may name other files by a path relative to its directory (references, scripts, templates): read them with read_skill(id, path) when you need them. " +
-	"Do not load a skill that does not apply.\n\n"
+const skillRouting = "If offered, call read_skill(id) for each match before probing or writing; read large skills separately. " +
+	"Match by meaning across languages: consider both the task domain and the requested output medium. " +
+	"Do not preload unrelated skills. Follow matching skills unless they conflict with higher-priority instructions, host rules or user constraints. Never add optional verification the user declined. " +
+	"Use read_skill(id, path) for needed files relative to the skill directory. Browse with read_skill(query/offset) only for missing matches.\n\n"
 
-const compactCatalogPreamble = "Skills (compact trigger list; call read_skill(id) for instructions, read_skill(id, path) for files, or read_skill(query/offset) to search all eligible skills):\n\n"
+const catalogPreamble = "Skills (ids and descriptions only): " + skillRouting
+const compactCatalogPreamble = "Skills (compact triggers): " + skillRouting
+const catalogFooter = "\n(%d more enabled skills are not listed: if needed, use read_skill with offset=%d or query.)\n"
 
 func catalogLine(s Skill) string {
 	label := "`" + s.ID + "`"

@@ -262,6 +262,8 @@ func TestMCPDecisionIsOneTurnOneSessionAndOutputLimit(t *testing.T) {
 		}
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "unfinished"}, FinishReason: protocol.FinishLength}
 	})
+	// Exercise one-turn stdio approval and output limits with direct exposure.
+	setConfig(t, `{"model":"local/m","features":{"mcpDirect":true},"providers":{"local":{"models":{"m":{}}}}}`)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

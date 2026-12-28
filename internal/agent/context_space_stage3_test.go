@@ -20,9 +20,12 @@ import (
 )
 
 type catalogToolsFake struct {
+	direct  bool
 	entries []toolset.CatalogTool
 	execFn  func(ctx context.Context, name string, args map[string]any) (protocol.ToolResult, error)
 }
+
+func (c *catalogToolsFake) MCPDirect() bool { return c.direct }
 
 func (c *catalogToolsFake) Specs(allow []string) []protocol.ToolSpec {
 	out := make([]protocol.ToolSpec, 0, len(c.entries))
@@ -77,7 +80,7 @@ func TestT1_BidirectionalCandidateProjectionAndFailover(t *testing.T) {
 			Source: "mcp:ext",
 		})
 	}
-	tools := &catalogToolsFake{entries: entries}
+	tools := &catalogToolsFake{entries: entries, direct: true}
 
 	fullProjectText := "[project instructions: AGENTS.md]\n" + strings.Repeat("Project architecture detail line with context.\n", 880) // ~41 KiB
 	compactProjectText := "[project instructions: AGENTS.md (outlined)]\n" + strings.Repeat("Heading 1..200\n", 180) + "\nUse read_file(path=\"AGENTS.md\", start_line=1, end_line=200, anchors=true)"

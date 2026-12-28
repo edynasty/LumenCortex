@@ -46,6 +46,12 @@ error, never by starting something.
 `lcx-go plugins capabilities` prints the same view; `--denylist bash,read_file` reports entries as
 disabled with `disabledReason: "denylist"` and keeps them visible.
 
+## Choosing how tools are offered
+
+By default, even one MCP tool is offered on demand. For example, `select_mcp({"query":"github issue"})` searches permitted names and descriptions locally, matching all words case-insensitively. Use `nextOffset` as `offset` for more matches, or search by exact native name. Call the actual `mcp__…` tool with its supplied schema on a **later step**. A successful page replaces the previous one for this run; Resume starts unselected.
+
+For direct exposure set `features: {mcpDirect: true}` in global or trusted workspace `lumencortex.yaml`. Explicit host/workflow allowlists also offer the named permitted tools directly. Denying the selector does not enable direct mode. Both modes cover approved client tools only for the bound turn. Server startup, `include`, trust and access policy are unchanged.
+
 ## On-demand MCP lifecycle
 
 - No MCP process exists when an Engine opens. A server starts when it is first needed: the first run

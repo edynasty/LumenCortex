@@ -339,6 +339,16 @@ func TestT4_MultiCallVetoCrashReconcileResumeAndMonotonicChain(t *testing.T) {
 		// Uninstall MCP config from workspace before cold reopen to prove MCP classification across Resume needs zero live MCP config!
 		_ = os.RemoveAll(filepath.Join(workspace, ".lumencortex", "mcp.json"))
 		_, repAtBlock1, sums1 := checkOnlineEqualsCold("Block1")
+		var completedRead bool
+		for _, s := range sums1 {
+			if s.ToolName == "mcp__srv__echo" && s.Outcome == session.OutcomeComplete && s.AnsweredSeq == sums1[0].AnsweredSeq {
+				completedRead = true
+				break
+			}
+		}
+		if !completedRead {
+			t.Fatalf("Block1: expected completed MCP read alongside bash before write_file, got %+v", sums1)
+		}
 		seqG1 := sums1[0].AnsweredSeq
 		if repAtBlock1.MinRequiredSeq != seqG1 {
 			t.Fatalf("Checkpoint 1 (Block1): MinRequiredSeq=%d, want Seq(G1)=%d", repAtBlock1.MinRequiredSeq, seqG1)
