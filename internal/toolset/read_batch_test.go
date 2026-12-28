@@ -144,6 +144,21 @@ func TestReadFileImageMagicAndGrants(t *testing.T) {
 	}
 }
 
+func TestReadFileTextWithGIFSignature(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), "read"), protocol.ToolCall{Name: "read_file", ID: "read"}, 1)
+	for _, sig := range []string{"GIF87a", "GIF89a"} {
+		writeTestFile(t, root, sig, sig+"\n")
+		for _, anchors := range []bool{false, true} {
+			out, err := set.Execute(ctx, "read_file", map[string]any{"path": sig, "anchors": anchors}, nil)
+			if err != nil || !out.OK || len(out.Images) != 0 || !strings.Contains(out.Content, sig) || set.edit.LatestRev(set.actor(), filepath.Join(root, sig)) == "" || anchors && !strings.Contains(out.Content, "|"+sig) {
+				t.Errorf("text read lost revision or content (anchors=%t): %v, %s", anchors, err, out.Content)
+			}
+		}
+	}
+}
+
 func TestReadFileImageLimitsAndBatch(t *testing.T) {
 	root := t.TempDir()
 	set := newEditingSet(t, root)

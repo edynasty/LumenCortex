@@ -57,13 +57,18 @@ func ValidateMessageImages(messages []Message, index int) error {
 		return ValidateImages(m.Images)
 	}
 	if m.Role == "tool" && m.Origin == "" {
-		start, count := index, 0
+		start := index - 1
 		for start >= 0 && messages[start].Role == "tool" {
-			if start != index && messages[start].ToolCallID == m.ToolCallID {
+			start--
+		}
+		// Adapters validate image rows, not text siblings. Check the whole
+		// contiguous result group regardless of the attachment's position.
+		count := 0
+		for i := start + 1; i < len(messages) && messages[i].Role == "tool"; i++ {
+			if i != index && messages[i].ToolCallID == m.ToolCallID {
 				return errors.New("duplicate image tool result")
 			}
-			count += len(messages[start].Images)
-			start--
+			count += len(messages[i].Images)
 		}
 		if count > MaxImages {
 			return fmt.Errorf("at most %d images per tool group", MaxImages)

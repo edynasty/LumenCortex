@@ -67,6 +67,13 @@ func TestToolImagesRequireAddressedResult(t *testing.T) {
 			t.Fatalf("unexpected image authority: %+v", call)
 		}
 	}
+	text := local
+	text.Images = nil
+	for i, rows := range [][]Message{{assistant, local, text}, {assistant, text, local}} {
+		if err := ValidateMessageImages(rows, i+1); err == nil {
+			t.Errorf("duplicate id with image at %d accepted", i+1)
+		}
+	}
 	for reason, rows := range map[string][]Message{
 		"orphan":          {result},
 		"duplicate":       {assistant, local, local},

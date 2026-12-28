@@ -19,6 +19,18 @@ func TestEmptyToolContentIsExplicit(t *testing.T) {
 	}
 }
 
+func TestReadFileImageRejectsDuplicateTextReply(t *testing.T) {
+	image := protocol.Image{MIMEType: "image/png", Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
+	req := protocol.ProviderRequest{Messages: []protocol.Message{
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "x", Name: "read_file"}}},
+		{Role: "tool", ToolCallID: "x", Name: "read_file", Images: []protocol.Image{image}},
+		{Role: "tool", ToolCallID: "x", Name: "read_file", Content: "another receipt"},
+	}}
+	if _, err := requestFromProtocol("test", req, false, "", ""); err == nil || strings.Contains(err.Error(), image.Data) {
+		t.Fatalf("ambiguous image group: %v", err)
+	}
+}
+
 func TestMCPImagesFollowCompleteToolGroup(t *testing.T) {
 	const tool = "mcp__browser__capture"
 	png := protocol.Image{MIMEType: "image/png", Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}

@@ -362,6 +362,38 @@ func TestMCPGatewayRejectionWithholdsPixelsAndRetriesText(t *testing.T) {
 	}
 }
 
+func TestReadFileImageCapacityRetryKeepsUnreadMetadataBeforeNotice(t *testing.T) {
+	r := &run{}
+	r.appendRow(0, protocol.Message{Role: "user", Content: "inspect"})
+	r.appendAssistant(1, protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("image", "read_file", `{"path":"plot.png"}`)}}, testRef, protocol.Echo{})
+	const receipt = `{"path":"plot.png","mediaType":"image/png","width":1,"height":1,"bytes":68}`
+	r.appendRow(2, protocol.Message{Role: "tool", Name: "read_file", ToolCallID: "image", Content: receipt})
+	r.attachToolImages(imageInput().Images)
+	r.appendRow(3, protocol.Message{Role: "user", Origin: protocol.OriginRuntimeNotice, Content: "job ready"})
+	m := imageModel(testRef, &scriptedProvider{})
+	cand := Candidate{Ref: testRef, Context: m.Context, Output: m.Output, ToolCalling: true}
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "goal"}}
+	project := func() candidateProjection {
+		p, _, err := projectCandidateForSend(r, cand, m, Options{}, canonical, r.transcript, noRepair, -1, -1, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	full := project()
+	if !hasImages(full.Window.Messages) {
+		t.Fatal("first request omitted vision input")
+	}
+	retry, _ := CapacityRetryDecision(testRef, full.Budget, full.Fixed, full.Window.Tokens, full.Window.Largest)
+	r.capTranscript(testRef, retry, full.Fixed)
+	canonical.omitView = true
+	got := project().Window
+	tools := toolRows(got.Messages)
+	if len(tools) != 1 || tools[0].Content != receipt || hasImages(got.Messages) || got.FirstSeq > 1 || got.LastSeq != 3 || !hasImages(full.Window.Messages) {
+		t.Fatalf("retry lost the unread group or changed the original: %d..%d (%d results)", got.FirstSeq, got.LastSeq, len(tools))
+	}
+}
+
 func TestMCPImagesCannotResumeFromStoredToolRows(t *testing.T) {
 	const name = "mcp__s__read"
 	for _, withheld := range [][]int64{nil, {2}} {

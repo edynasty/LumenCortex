@@ -153,6 +153,14 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 		if offset == 0 {
 			switch mediaType := http.DetectContentType(block); mediaType {
 			case "image/png", "image/jpeg", "image/gif", "image/webp":
+				// GIF and RIFF magic can be ordinary ASCII. Their entire
+				// canvas header fits in the first block. A failed header
+				// check must still scan later text blocks for binary NULs.
+				if !binary && size <= protocol.MaxImageBytes && (mediaType == "image/gif" || mediaType == "image/webp") && utf8.Valid(block) {
+					if _, _, err := protocol.ImageDimensions(mediaType, bytes.NewReader(block), int(size)); err != nil {
+						continue
+					}
+				}
 				if req.anchors {
 					return nil, errors.New("read_file: line ranges and anchors require text, not an image")
 				}

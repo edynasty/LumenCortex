@@ -531,6 +531,15 @@ func projectCandidate(
 		}
 	}
 	transcript = r.echoTokensFor(transcript, cand.Ref)
+	// A notice can fit on its own while the preceding unread tool group
+	// cannot. Treat the receipt as required, so the vision retry below
+	// drops optional pixels before discarding an unseen result.
+	for i := len(transcript) - 1; i >= 0 && transcript[i].Msg.Role != "assistant"; i-- {
+		if transcript[i].Msg.Role == "tool" && len(transcript[i].Msg.Images) != 0 {
+			minRequiredSeq = minPositiveSeq(minRequiredSeq, unreadSeq(transcript))
+			break
+		}
+	}
 	if !m.acceptsImages() {
 		transcript = withoutToolImages(transcript)
 	}
