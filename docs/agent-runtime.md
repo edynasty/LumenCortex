@@ -490,6 +490,8 @@ $$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\
 
 Zero means a tool error without changing the page. One successful selection per step reserves $G_{k^*}$ from siblings and **replaces** the page next step. `stepOffer` rechecks visibility. `projectRows` charges $B_{tools}=E(\text{presentStepTools}(\ldots))$ on the actual candidate slice, not individual estimates. Changes can invalidate prefix-bound replay. `EffectivePrompt` reports a fresh offer (`deferred` is not denied); `ToolSchemaCost` prices that initial catalog, not a later selection. Reports never start servers; a missing catalog can be discovered at run start. Dynamic client tools require the matching turn context and session. Each new run, including Resume, starts unselected. Receipts are not grants. Native calls retain their permission checks, execution records and image pairing.
 
+A permitted native tool is reachable for workflow planning if offered now or available through an offered `select_mcp`. Selection does not itself prove an outcome, even for a generic success rule. The new page applies only to a subsequent request, subject to fresh grants. A host run checks reachability after cold discovery and before auto effort.
+
 Configured MCP tools are dynamically registered as:
 
 ```text

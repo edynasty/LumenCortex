@@ -164,6 +164,65 @@ func TestMCPDisclosurePolicyPagingAndBudget(t *testing.T) {
 	}
 }
 
+func TestMCPWorkflowReachability(t *testing.T) {
+	const native = "mcp__helper__lookup"
+	s := newState("grant")
+	s.seed(t, []byte(`{"id":"verify","actions":{"check":{"terminal":true,"completeWhen":{"fact":"done"},
+		"outcomes":[{"when":{"tool":"mcp__helper__lookup","ok":true},"set":{"done":true}}]}}}`), nil)
+	wf, err := s.ts.RestoreWorkflow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &changingCatalog{}
+	_, offer, err := (StepToolsInput{}).ForAction(tools, wf)
+	if err != nil || tools.observations != 1 || !containsTool(offer.deferred, native) ||
+		!slices.ContainsFunc(offer.included, func(t StepTool) bool { return t.Spec.Name == toolSelectMCP }) ||
+		slices.ContainsFunc(offer.included, func(t StepTool) bool { return t.Spec.Name == native }) {
+		t.Fatalf("cold offer %+v, reads=%d err=%v", offer, tools.observations, err)
+	}
+	// A page selected while permitted cannot survive policy revocation.
+	if _, _, err := (StepToolsInput{}).ForAction(tools, wf, native); err == nil || tools.observations != 2 {
+		t.Fatalf("revoked page kept the workflow reachable: %v", err)
+	}
+	for name, grant := range map[string]StepToolsInput{
+		"selector": {Denylist: []string{toolSelectMCP}},
+		"native":   {Denylist: []string{native}},
+		"provider": {DenyMCPProvider: func(id string) bool { return id == "helper" }},
+		"empty":    {Allowlist: []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := grant.ForAction(&changingCatalog{}, wf, native); err == nil {
+				t.Fatal("denied evidence remained reachable")
+			}
+		})
+	}
+}
+
+func TestMCPSelectionIsNotWorkflowEvidence(t *testing.T) {
+	for _, rule := range []string{`{"ok":true}`, `{"tool":"select_mcp","ok":true}`} {
+		s := newState("select")
+		s.seed(t, []byte(`{"id":"wf","actions":{"verify":{"terminal":true,"outcomes":[{"when":`+rule+`,"set":{"verified":true}}],"completeWhen":{"fact":"verified"}}}}`), nil)
+		p := &scriptedProvider{responses: []protocol.ProviderResponse{
+			toolStep(call("choose", toolSelectMCP, `{"query":"helper"}`), call("early", "mcp__helper__op_00", `{}`)), answerOf("done"),
+		}}
+		tools := &catalogToolsFake{entries: mcpFixture("helper", 1), execFn: func(context.Context, string, map[string]any) (protocol.ToolResult, error) {
+			t.Fatal("selection granted a native call in the same batch")
+			return protocol.ToolResult{}, nil
+		}}
+		res, _ := (&Loop{Models: testModels(p), Store: s, Tools: tools}).Run(t.Context(), s.state.ID, Options{Session: testRef, MaxSteps: 2})
+		if s.ts.Workflow.Facts["verified"] != nil || res.Status == StatusCompleted {
+			t.Fatalf("selector proved workflow outcome %s: %+v", rule, res)
+		}
+		if strings.Contains(rule, "select_mcp") {
+			if res.ExitKind != KindConfig || len(p.seen) != 0 {
+				t.Fatalf("selector-only outcome admitted: %+v", res)
+			}
+		} else if len(p.seen) != 2 || !containsTool(p.seen[1].Tools, "mcp__helper__op_00") || len(blockedRows(s)) == 0 {
+			t.Fatalf("selection did not succeed or proposal was not blocked: %+v", res)
+		}
+	}
+}
+
 func TestMCPDisclosureReplacementAndFailover(t *testing.T) {
 	tools := &catalogToolsFake{entries: mcpFixture("maps", 2)}
 	for i := range tools.entries {

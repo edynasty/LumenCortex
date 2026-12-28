@@ -853,7 +853,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		grant := toolGrant()
 		needsAuto = (wf == nil || wf.Status != "waiting_gate") &&
 			(autoState.WorkUnits == nil || !grant.WorkUnitsBlocked(tools, autoState.WorkUnits, wf))
-		if needsAuto && wf != nil && !wf.CanFinish() {
+		// A host's catalog is incomplete until Loop.Run has passed the human
+		// gate and run DiscoverTools. Never latch a refusal from that preview.
+		if needsAuto && discoverTools == nil && wf != nil && !wf.CanFinish() {
 			_, _, firstRequestErr = grant.ForAction(tools, wf)
 			needsAuto = firstRequestErr == nil
 		}

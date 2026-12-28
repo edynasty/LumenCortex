@@ -1774,18 +1774,38 @@ func TestMCPDisabledServerIsAbsentFromTheStepToolList(t *testing.T) {
 }
 
 func TestHostWorkflowUsesColdMCPCatalogBeforeAdmission(t *testing.T) {
+	for _, mode := range []string{"explicit", "deferred", "direct"} {
+		t.Run(mode, func(t *testing.T) { runColdWorkflow(t, mode) })
+	}
+}
+
+func runColdWorkflow(t *testing.T, mode string) {
 	marker, log := helperEnv(t, "")
+	cfg := autoConfig("test/b0", "test/b1", "high", "")
+	if mode == "direct" {
+		cfg = `{"features":{"mcpDirect":true},` + cfg[1:]
+	}
+	useGlobalConfig(t, cfg)
 	useGlobalMCP(t, map[string]any{
 		"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": []string{"echo"}}),
 	})
 	e := openEngineWithGlobalConfig(t, t.TempDir())
 	id := newTestSession(t, e, "verify with the helper").ID
+	judge := &judgeProvider{level: "low"}
+	bindRef(e, "b1", judge)
 	p := &notebookProvider{responses: []protocol.ProviderResponse{
 		toolCallResponse("verify", "mcp__helper__echo", `{"text":"evidence"}`), finalResponse("verified"),
 	}}
+	var allow string
+	if mode == "explicit" {
+		allow = `"allowedTools":["mcp__helper__echo"],`
+	}
+	if mode == "deferred" {
+		p.responses = slices.Insert(p.responses, 0, toolCallResponse("select", "select_mcp", `{"query":"helper echo"}`))
+	}
 	opts := AgentOptions{
-		ModelRef: bind(e, p), Policy: "read-only", MaxSteps: 3,
-		Workflow: json.RawMessage(`{"id":"wf","actions":{"verify":{"terminal":true,"allowedTools":["mcp__helper__echo"],
+		ModelRef: bindRef(e, "b0", p), Policy: "read-only", Effort: "auto", MaxSteps: 3,
+		Workflow: json.RawMessage(`{"id":"wf","actions":{"verify":{"terminal":true,` + allow + `
 			"outcomes":[{"when":{"tool":"mcp__helper__echo","ok":true},"set":{"ok":true}}],"completeWhen":{"fact":"ok"}}}}`),
 	}
 	sup, err := NewRunSupervisor(e)
@@ -1802,8 +1822,16 @@ func TestHostWorkflowUsesColdMCPCatalogBeforeAdmission(t *testing.T) {
 	}
 	select {
 	case got := <-settled:
-		if got.Status != "completed" || len(p.requests) != 2 || !slices.Contains(toolNames(p.requests[0]), "mcp__helper__echo") {
-			t.Fatalf("cold tool not offered or workflow did not complete: %+v, requests=%d", got, len(p.requests))
+		want := 2
+		if mode == "deferred" {
+			want++
+		}
+		if got.Status != "completed" || judge.calls.Load() != 1 || len(p.requests) != want || !slices.Contains(toolNames(p.requests[want-2]), "mcp__helper__echo") {
+			t.Fatalf("cold admission: %+v, requests=%d judge=%d", got, len(p.requests), judge.calls.Load())
+		}
+		first := toolNames(p.requests[0])
+		if slices.Contains(first, "select_mcp") != (mode == "deferred") || slices.Contains(first, "mcp__helper__echo") != (mode != "deferred") {
+			t.Fatalf("wrong cold offer: %v", first)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("host workflow did not settle")
