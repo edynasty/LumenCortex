@@ -271,6 +271,8 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 
 ## 工具与权限
 
+已授权的 `read_file` 按内容而非后缀识别 PNG、JPEG、GIF、WebP（单图 10 MiB，批量源文件总量仍限 4 MiB）。回执含路径、`mediaType`、`width`、`height` 和 `bytes`。行范围、修订号和锚点仅适用于文本。顶层读取成功且当前模型支持图片时，可在整组工具共享的 4 张图片和结果预算内附图。纯文本模型、嵌套求值或名额用尽时只返回元数据。只有 `read_file` 和原生 MCP 调用可以提供工具图片。与用户附件不同，这些像素只在当次运行中使用，不写入转录文本、钩子、诊断或冷恢复。
+
 **MCP 工作集（ADR-0021）。** `Engine.assembleTools` 绑定 `features.mcpDirect` 和当回合获准的 ClientMCP。`StepTools` 与 `discloseMCP` 在披露前先应用策略和授权。默认即使只有一个 MCP 工具也按需披露。宿主或工作流给出非 nil 允许列表，或 `mcpDirect: true` 时，直出获准的原生规格；拒绝选择器不会强制切换直出。无可用工具时不提供选择器。
 
 `selectMCP` 精确匹配原生全名，或在名称和描述中匹配全部查询词，按原生名称排序。零基偏移后剩余 $n$ 项；$t_j$ 为按注册权限呈现的规格；$R_k$ 为前 $k$ 项名称和可选 `nextOffset` 的 JSON 回执字符串；$S$ 为 `Loop.Run` 扣除预留后的单调用份额；$P$ 为**换页前实际发送**的原生 MCP 规格。$E(x)$ 为 `window.Estimate(x)`，单位是本地估算值而非上游 BPE。`stepRoom` 已扣除旧页，只预留净增长：

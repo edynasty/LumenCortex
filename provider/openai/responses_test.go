@@ -106,8 +106,8 @@ func TestResponsesWireStablePrefixAndImages(t *testing.T) {
 	req := protocol.ProviderRequest{
 		Messages: []protocol.Message{
 			{Role: "system", Content: "prefix"}, {Role: "user", Content: "see", Images: []protocol.Image{png}}, {Role: "system", Content: "later"},
-			{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "x", Name: tool}, {ID: "y", Name: "read", Arguments: json.RawMessage(`"broken"`)}}},
-			{Role: "tool", Name: tool, ToolCallID: "x", Content: "capture", Images: []protocol.Image{png}}, {Role: "tool", ToolCallID: "y", Content: "file"},
+			{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "x", Name: tool}, {ID: "y", Name: "read_file", Arguments: json.RawMessage(`"broken"`)}}},
+			{Role: "tool", Name: tool, ToolCallID: "x", Content: "capture", Images: []protocol.Image{png}}, {Role: "tool", Name: "read_file", ToolCallID: "y", Content: "file", Images: []protocol.Image{png}},
 		}, Tools: []protocol.ToolSpec{{Name: tool, Description: "capture", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}},
 		ToolChoice: "required", Temperature: &temp, MaxTokens: 1234, ReasoningEffort: "xhigh",
 	}
@@ -140,8 +140,9 @@ func TestResponsesWireStablePrefixAndImages(t *testing.T) {
 	if i[0].Role != "developer" || i[0].Content[0].Text != "prefix" || i[1].Role != "user" || i[1].Content[0].Type != "input_text" ||
 		i[1].Content[1].Type != "input_image" || i[1].Content[1].ImageURL != "data:image/png;base64,"+png.Data || i[2].Role != "developer" || i[2].Content[0].Text != "later" ||
 		i[3].Type != "function_call" || i[4].Type != "function_call" || i[5].Type != "function_call_output" || i[5].Output != "capture" || i[6].Output != "file" ||
-		i[7].Role != "user" || !strings.Contains(i[7].Content[0].Text, `toolCallId="x"`) || i[7].Content[1] != i[1].Content[1] {
-		t.Fatal("system prefix moved, image lost, or MCP results split")
+		i[7].Role != "user" || len(i[7].Content) != 4 || !strings.Contains(i[7].Content[0].Text, `toolCallId="x"`) || i[7].Content[1] != i[1].Content[1] ||
+		!strings.Contains(i[7].Content[2].Text, `read_file images, toolCallId="y"`) || i[7].Content[3] != i[1].Content[1] {
+		t.Fatal("system prefix moved, image lost, or tool results split")
 	}
 	req.ReasoningEffort = ""
 	plain, err := c.marshalResponses(req, cacheFields{})

@@ -1009,9 +1009,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						if strings.HasPrefix(call.Name, "mcp__") {
 							spec, _ := toolSpecOf(specs, call.Name)
 							toolCtx = bindMCPGrant(toolCtx, spec)
-							if call.CanReturnImages() {
-								toolCtx = toolset.WithMCPImages(toolCtx, imageSlots)
-							}
+						}
+						if call.CanReturnImages() {
+							toolCtx = toolset.WithToolImages(toolCtx, call, imageSlots)
 						}
 						if wireCall.Name == toolset.ToolUseExtension && r.wf != nil {
 							// Describe must not advertise or activate an action that
@@ -1032,7 +1032,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						}
 						if len(toolResult.Images) != 0 {
 							var cost int
-							images, cost = takeMCPImages(call, &toolResult, toolErr, imageSlots, share, receiptPreview)
+							images, cost = takeToolImages(call, &toolResult, toolErr, imageSlots, share, receiptPreview)
 							imageSlots -= len(images)
 							share -= cost     // optional hook advice may use only the space left over
 							remaining -= cost // later calls are charged for the text separately
@@ -1324,16 +1324,16 @@ func (l *Loop) putTaskState(ctx context.Context, sessionID string, r *run, chang
 	return nil
 }
 
-// takeMCPImages detaches pixels before hooks, lineage or execution settlement see
+// takeToolImages detaches pixels before hooks, lineage or execution settlement see
 // the result. Enforce the grant and budget even for custom Tools implementations.
-func takeMCPImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr error, slots, share int, preview *string) ([]protocol.Image, int) {
+func takeToolImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr error, slots, share int, preview *string) ([]protocol.Image, int) {
 	images := result.Images
 	result.Images = nil
 	if toolErr != nil || !result.OK || result.Denied || result.Interrupted || len(images) > slots ||
 		!call.CanReturnImages() || protocol.ValidateImages(images) != nil {
 		return nil, 0
 	}
-	cost := window.Estimate(protocol.MCPImageMessage(call.ID, images))
+	cost := window.Estimate(protocol.ToolImageMessage(call.Name, call.ID, images))
 	text := result.Content
 	if preview != nil {
 		text = *preview

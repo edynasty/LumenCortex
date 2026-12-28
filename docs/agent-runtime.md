@@ -401,6 +401,8 @@ Only active or verifying units with completed dependencies and the required evid
 
 ## Built-in coding tools
 
+An authorized `read_file` recognizes PNG, JPEG, GIF and WebP by content, not suffix (10 MiB per image; a batch still has a 4 MiB source limit). The receipt contains path, `mediaType`, `width`, `height` and `bytes`. Line ranges, revisions and anchors are for text. A successful top-level read on an image-capable route can attach pixels within the shared four-image tool-group limit and result budget. Text-only routes, nested evaluations and exhausted slots get metadata. Only `read_file` and native MCP calls may supply tool images. Unlike user attachments, these pixels are live-only: not transcript text, hooks, diagnostics or cold replay.
+
 The runtime binds host capabilities at admission. A fresh standalone CLI session does not advertise
 `recall` without another eligible source, wake-ups without an agent scheduler, or a worker inbox without
 workers or a supervisor. `reference_suggest` is interactive only. New history can enable `recall` on a

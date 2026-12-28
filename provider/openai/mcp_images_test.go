@@ -25,9 +25,9 @@ func TestMCPImagesFollowCompleteToolGroup(t *testing.T) {
 	webp := protocol.Image{MIMEType: "image/webp", Data: "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoMAA8AAgA0JaQAA3AA/vv9UAA="}
 	req := protocol.ProviderRequest{Messages: []protocol.Message{
 		{Role: "user", Content: "compare"},
-		{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "before", Name: tool}, {ID: "after", Name: tool}, {ID: "title", Name: "read"}}},
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "before", Name: tool}, {ID: "after", Name: "read_file"}, {ID: "title", Name: "read"}}},
 		{Role: "tool", Name: tool, ToolCallID: "before", Content: "PNG", Images: []protocol.Image{png}},
-		{Role: "tool", Name: tool, ToolCallID: "after", Content: "WebP", Images: []protocol.Image{webp}},
+		{Role: "tool", Name: "read_file", ToolCallID: "after", Content: "WebP", Images: []protocol.Image{webp}},
 		{Role: "tool", Name: "read", ToolCallID: "title", Content: "title text"},
 		{Role: "assistant", Content: "done"},
 	}}
@@ -60,7 +60,8 @@ func TestMCPImagesFollowCompleteToolGroup(t *testing.T) {
 	}
 	for i, img := range []protocol.Image{png, webp} {
 		label, part := parts[i*2], parts[i*2+1]
-		if label.Type != "text" || !strings.Contains(label.Text, req.Messages[2+i].ToolCallID) || strings.Contains(label.Text, img.Data) ||
+		source := []string{"MCP", "read_file"}[i]
+		if label.Type != "text" || !strings.Contains(label.Text, source) || !strings.Contains(label.Text, req.Messages[2+i].ToolCallID) || strings.Contains(label.Text, img.Data) ||
 			part.Type != "image_url" || part.ImageURL == nil || part.ImageURL.URL != "data:"+img.MIMEType+";base64,"+img.Data {
 			t.Fatalf("incorrect source or attachment at %d", i)
 		}

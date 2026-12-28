@@ -11,41 +11,28 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
-type mcpImageKey struct{}
-type mcpImageGrant struct {
-	owner string
-	limit int
-}
-
-// WithMCPImages permits the current top-level call to use the remaining image
-// slots of its group. A nested callback has no image-bearing transcript row.
-func WithMCPImages(ctx context.Context, limit int) context.Context {
-	return context.WithValue(ctx, mcpImageKey{}, mcpImageGrant{protocol.ToolCallID(ctx), min(protocol.MaxImages, max(0, limit))})
-}
-
 // Reserve enough text for the complete paging receipt (including both handles,
 // byte counts, error and omission notices) before spending the share on tiles.
 const mcpReceiptTokens = 320
 
-func mcpAttachments(ctx context.Context, images []protocol.Image, tokens, reserve int) ([]protocol.Image, int) {
-	grant, _ := ctx.Value(mcpImageKey{}).(mcpImageGrant)
-	if len(images) == 0 || grant.limit == 0 || grant.owner != protocol.ToolCallID(ctx) {
+func mcpAttachments(ctx context.Context, name string, images []protocol.Image, tokens, reserve int) ([]protocol.Image, int) {
+	slots := imageSlots(ctx, name)
+	if len(images) == 0 || slots == 0 {
 		return nil, tokens
 	}
 	// Charge the exact synthetic user message once, including the escaped call
 	// id. A large first screenshot must not crowd out a later small one.
-	label := window.Estimate(protocol.MCPImageMessage(grant.owner, nil))
-	base := window.Estimate(protocol.Message{})
+	label := window.Estimate(protocol.ToolImageMessage(name, protocol.ToolCallID(ctx), nil))
 	var selected []protocol.Image
 	for i := range images {
-		cost := label + window.Estimate(protocol.Message{Images: images[i : i+1]}) - base
+		cost := label + window.ImageTokens(images[i].BudgetDimensions())
 		if cost > tokens-reserve {
 			continue
 		}
 		tokens -= cost
 		label = 0
 		selected = append(selected, images[i])
-		if len(selected) == grant.limit {
+		if len(selected) == slots {
 			break
 		}
 	}
@@ -71,7 +58,7 @@ func (s *Set) mcpResult(ctx context.Context, binding mcp.AgentTool, result mcp.C
 		if content != "" && len(content) < 3*reserve {
 			reserve = min(reserve, window.Estimate(content))
 		}
-		out.Images, tokens = mcpAttachments(ctx, images, tokens, reserve)
+		out.Images, tokens = mcpAttachments(ctx, binding.Name, images, tokens, reserve)
 	}
 	if n := len(images) - len(out.Images); n > 0 {
 		notice = fmt.Sprintf("%d image(s) omitted: vision unavailable or image budget exceeded.", n)

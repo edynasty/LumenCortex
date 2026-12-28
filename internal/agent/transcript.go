@@ -290,7 +290,7 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 			r.transcript = append(r.transcript, f.Entry())
 			folds = folds[1:]
 		} else {
-			// Tool images are a live MCP capability, never replayable attachments.
+			// Tool images are live only; never replay stored tool attachments.
 			if m.Role == "tool" {
 				m.Images = nil
 			}
@@ -943,7 +943,7 @@ func (r *run) echoTokensFor(transcript []window.Entry, target config.ModelRef) [
 	return out
 }
 
-// Keep at most 64 MiB of live encoded MCP pixels, newest receipts first.
+// Keep at most 64 MiB of live encoded tool pixels, newest receipts first.
 // Tile prices bound context, not RAM: tiny canvases can have large metadata.
 // Never release user attachments or modify the durable text summary.
 func (r *run) attachToolImages(images []protocol.Image) {

@@ -76,6 +76,8 @@ agents:
 
 进程内调用可在 `SessionOptions` 或 `AgentOptions` 中传 `[]protocol.Image`（`MIMEType` 和不含 URL 前缀的 Base64 `Data`）。支持 PNG、JPEG、WebP、GIF，每条消息最多 4 张，单张解码后不超过 10 MiB。运行时校验格式并按尺寸估算图片 Token，不把 Base64 当正文计费。OpenAI 兼容接口用 `image_url` 数据 URL，Anthropic Messages 用 Base64 `image` 块；纯文本编码不变。图片属于用户输入，随转录消息保存，模型的临时思考不保存。
 
+已授权的 `read_file` 按内容而非后缀识别 PNG、JPEG、GIF、WebP（单图 10 MiB，批量源文件总量仍限 4 MiB）。回执含路径、`mediaType`、`width`、`height` 和 `bytes`。行范围、修订号和锚点仅适用于文本。顶层读取成功且当前模型支持图片时，可在整组工具共享的 4 张图片和结果预算内附图。纯文本模型、嵌套求值或名额用尽时只返回元数据。只有 `read_file` 和原生 MCP 调用可以提供工具图片。与用户附件不同，这些像素只在当次运行中使用，不写入转录文本、钩子、诊断或冷恢复。
+
 ## 重试原则
 
 可用性重试用于连接中断、限流或暂时性服务错误。另有一种独立的有界重发：主模型正常结束但既无可见正文也无工具调用时，同一步内所有候选模型共享一次重发机会，不消耗可用性恢复额度。长度截断、明确拒绝或身份冲突不触发空包重发。详见[运行时契约](agent-runtime.zh-CN.md)。

@@ -27,6 +27,21 @@ func TestEstimateFormulaAndDeterminism(t *testing.T) {
 	}
 }
 
+func TestToolImageEstimateIncludesSourceAndCanvas(t *testing.T) {
+	// 513x257 spans two tiles, even though this lossless WebP is only 48 bytes.
+	img := protocol.Image{MIMEType: "image/webp", Data: "UklGRigAAABXRUJQVlA4TBsAAAAvAAJAAAcQEf0PCAkS/6+3EdH/jP/85z//HwIA"}
+	for _, name := range []string{"read_file", "mcp__camera__capture"} {
+		row := protocol.Message{Role: "tool", Name: name, ToolCallID: `a"<&>`, Content: "summary"}
+		base, list := Estimate(row), Estimate([]protocol.Message{row})
+		label := protocol.ToolImageMessage(name, row.ToolCallID, nil)
+		want := Estimate(label) + 128 + 2*512
+		row.Images = []protocol.Image{img}
+		if Estimate(row)-base != want || Estimate([]protocol.Message{row})-list != want {
+			t.Fatalf("%s: label or two-tile cost missing", name)
+		}
+	}
+}
+
 func TestReserveTokensForBytesGoldenAndMonotonicity(t *testing.T) {
 	golden := []struct {
 		n    int

@@ -128,21 +128,21 @@ func Estimate(v any) int {
 // A tool image also pays for its source label in the synthetic user block.
 func attachmentTokens(m protocol.Message) int {
 	if m.Role == "tool" {
-		return Estimate(protocol.MCPImageMessage(m.ToolCallID, m.Images))
+		return Estimate(protocol.ToolImageMessage(m.Name, m.ToolCallID, m.Images))
 	}
-	return imageTokens(m.Images)
+	total := 0
+	for _, img := range m.Images {
+		total += ImageTokens(img.BudgetDimensions())
+	}
+	return total
 }
 
-func imageTokens(images []protocol.Image) int {
+// ImageTokens prices a validated canvas before a local file needs base64 encoding.
+func ImageTokens(w, h int) int {
 	// Round both axes up, don't assume provider downscaling, and leave room
 	// for image framing plus 512 tokens per 512x512 tile (about 350 at 750 px/token).
 	const tile = 512
-	total := 0
-	for _, img := range images {
-		w, h := img.BudgetDimensions()
-		total += 128 + 512*((w+tile-1)/tile)*((h+tile-1)/tile)
-	}
-	return total
+	return 128 + 512*((w+tile-1)/tile)*((h+tile-1)/tile)
 }
 
 func sanitize(m protocol.Message) protocol.Message {

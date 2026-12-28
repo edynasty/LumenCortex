@@ -1,9 +1,15 @@
 package toolset
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +20,8 @@ import (
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/editing"
+	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 type batchReadRow struct {
@@ -68,6 +76,172 @@ func TestReadFileBatchSchema(t *testing.T) {
 	for _, key := range []string{"path", "start_line", "end_line", "anchors"} {
 		if props[key] == nil || fields[key] == nil {
 			t.Errorf("missing %s in flat or batch form", key)
+		}
+	}
+}
+
+func TestReadFileImageMagicAndGrants(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	address := protocol.ToolCall{Name: "read_file", ID: `local"<&>`}
+	ctx := protocol.WithToolCallID(t.Context(), address.ID)
+	vision := WithToolImages(ctx, address, 1)
+	canvas := image.NewGray(image.Rect(0, 0, 12, 15))
+	var p, j, g bytes.Buffer
+	if err := png.Encode(&p, canvas); err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(&j, canvas, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gif.Encode(&g, canvas, nil); err != nil {
+		t.Fatal(err)
+	}
+	webp, err := base64.StdEncoding.DecodeString("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoMAA8AAgA0JaQAA3AA/vv9UAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mime, raw := range map[string][]byte{"image/png": p.Bytes(), "image/jpeg": j.Bytes(), "image/gif": g.Bytes(), "image/webp": webp} {
+		t.Run(mime, func(t *testing.T) {
+			const path = "image.txt"
+			writeTestFile(t, root, path, string(raw))
+			read := func(ctx context.Context) protocol.ToolResult {
+				t.Helper()
+				res, err := set.Execute(ctx, "read_file", map[string]any{"path": path}, nil)
+				var meta struct {
+					MediaType, Rev, Content string
+					Width, Height, Bytes    int
+				}
+				if err != nil || !res.OK || json.Unmarshal([]byte(res.Content), &meta) != nil || meta.MediaType != mime || meta.Bytes != len(raw) ||
+					meta.Width != 12 || meta.Height != 15 || meta.Rev != "" || meta.Content != "" || set.edit.LatestRev(set.actor(), filepath.Join(root, path)) != "" {
+					t.Fatalf("invalid image metadata or text revision: %v", err)
+				}
+				return res
+			}
+			full := read(vision)
+			data := base64.StdEncoding.EncodeToString(raw)
+			if len(full.Images) != 1 || full.Images[0].MIMEType != mime || full.Images[0].Data != data || strings.Contains(full.Content, data) {
+				t.Fatal("misrouted local image")
+			}
+			cost := window.Estimate(full.Content) + window.Estimate(protocol.ToolImageMessage(address.Name, address.ID, full.Images))
+			if exact := read(WithResultBudget(vision, cost)); len(exact.Images) != 1 {
+				t.Fatal("dropped an exactly fitting image")
+			}
+			for reason, fallback := range map[string]context.Context{
+				"no vision": ctx,
+				"no slots":  WithToolImages(ctx, address, 0),
+				"nested":    protocol.WithToolCallID(vision, "child"),
+				"eval":      evalapi.WithCallDepth(vision, 1),
+				"wrong id":  WithToolImages(ctx, protocol.ToolCall{ID: "other", Name: "read_file"}, 1),
+				"MCP grant": WithToolImages(ctx, protocol.ToolCall{ID: address.ID, Name: "mcp__s__read"}, 1),
+				"budget":    WithResultBudget(vision, cost-1),
+			} {
+				if got := read(fallback); len(got.Images) != 0 || got.Content != full.Content {
+					t.Errorf("%s: expected only metadata", reason)
+				}
+			}
+		})
+	}
+}
+
+func TestReadFileImageLimitsAndBatch(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), "pics"), protocol.ToolCall{ID: "pics", Name: "read_file"}, 1)
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 5, 3))); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pic", raw.String())
+	writeTestFile(t, root, "text.png", "ordinary text")
+	file := map[string]any{"path": "pic"}
+	text := map[string]any{"path": "text.png", "anchors": true}
+	batch := map[string]any{"files": []any{file, text, file}}
+	out, err := set.Execute(ctx, "read_file", batch, nil)
+	if err != nil || !out.OK || len(out.Images) != 1 || strings.Count(out.Content, `"mediaType":"image/png"`) != 2 || !strings.Contains(out.Content, "|ordinary text") {
+		t.Fatalf("mixed batch lost metadata, image cap or text anchors: %v", err)
+	}
+	bad := map[string]any{"files": []any{file, map[string]any{"path": "missing"}}}
+	if out, err := set.Execute(ctx, "read_file", bad, nil); err != nil || out.OK || len(out.Images) != 0 || !strings.Contains(out.Content, `"mediaType":"image/png"`) {
+		t.Fatal("failed group exposed pixels or dropped a valid summary")
+	}
+	if out, err := set.Execute(ctx, "read_file", map[string]any{"path": "pic", "start_line": 1}, nil); err == nil || out.OK || len(out.Images) != 0 {
+		t.Fatal("image accepted as an anchored read")
+	}
+	path := filepath.Join(root, "pic")
+	if err := os.Truncate(path, editing.MaxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	out, err = set.Execute(ctx, "read_file", file, nil)
+	if err != nil || !out.OK || len(out.Images) != 1 || len(out.Images[0].Data) != base64.StdEncoding.EncodedLen(editing.MaxFileBytes+1) {
+		t.Fatalf("single image was truncated to the text preview or edit cap: %v", err)
+	}
+	if err := os.Truncate(path, protocol.MaxImageBytes); err != nil {
+		t.Fatal(err)
+	}
+	if rows := readBatchRows(t, set, file); rows[0].Error != errBatchSourceLimit.Error() {
+		t.Fatal("oversized batch bypassed the aggregate source limit")
+	}
+	out, err = set.Execute(t.Context(), "read_file", file, nil)
+	if err != nil || !out.OK || !strings.Contains(out.Content, `"bytes":10485760`) || len(out.Images) != 0 {
+		t.Fatalf("single image should use the image cap, not the text edit limit: %v", err)
+	}
+	if err := os.Truncate(path, protocol.MaxImageBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := set.Execute(ctx, "read_file", file, nil); err == nil || out.OK || len(out.Images) != 0 || out.Content != "" {
+		t.Fatal("image above the attachment limit escaped as text or pixels")
+	}
+}
+
+func TestReadFileImageLongJPEGHeaderUsesWindowPrice(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewGray(image.Rect(0, 0, 12, 15)), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Four APP1 segments push the canvas past the estimator's bounded prefix.
+	var data bytes.Buffer
+	data.Write(jpg.Bytes()[:2])
+	payload := make([]byte, 65533)
+	for range 4 {
+		data.WriteString("\xff\xe1\xff\xff")
+		data.Write(payload)
+	}
+	data.Write(jpg.Bytes()[2:])
+	writeTestFile(t, root, "large.jpg", data.String())
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), "jpeg"), protocol.ToolCall{ID: "jpeg", Name: "read_file"}, 1)
+	for _, c := range []context.Context{t.Context(), WithResultBudget(ctx, 8192)} {
+		out, err := set.Execute(c, "read_file", map[string]any{"path": "large.jpg"}, nil)
+		if err != nil || !out.OK || len(out.Images) != 0 || !strings.Contains(out.Content, `"width":12`) || !strings.Contains(out.Content, `"height":15`) {
+			t.Fatalf("long header lost metadata or escaped the conservative tile budget: %v", err)
+		}
+	}
+}
+
+func TestReadFileImageSymlinkConfinement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink privileges vary on Windows")
+	}
+	f := newGuardFixture(t)
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), "pic"), protocol.ToolCall{ID: "pic", Name: "read_file"}, 1)
+	for name, dir := range map[string]string{"inside": f.ws, "protected": f.insideExt, "outside": t.TempDir()} {
+		writeTestFile(t, dir, "image", raw.String())
+		if err := os.Symlink(filepath.Join(dir, "image"), filepath.Join(f.ws, name)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := f.set.Execute(ctx, "read_file", map[string]any{"path": name}, nil)
+		if name == "inside" {
+			if err != nil || !out.OK || len(out.Images) != 1 {
+				t.Fatalf("safe image link rejected: %v", err)
+			}
+		} else if err == nil || out.OK || len(out.Images) != 0 || out.Content != "" {
+			t.Fatalf("%s link leaked image or metadata", name)
 		}
 	}
 }

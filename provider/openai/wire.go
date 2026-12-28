@@ -248,7 +248,7 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 				return chatRequest{}, fmt.Errorf("message %d: %w", i, err)
 			}
 			if message.Role == "tool" {
-				toolImages = appendImageParts(toolImages, protocol.MCPImageMessage(message.ToolCallID, message.Images))
+				toolImages = appendImageParts(toolImages, protocol.ToolImageMessage(message.Name, message.ToolCallID, message.Images))
 			} else {
 				wire.Content = appendImageParts(make([]contentPart, 0, len(message.Images)+1), message)
 			}

@@ -5,9 +5,34 @@ import (
 	"errors"
 	"math"
 
+	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+type imageGrantKey struct{}
+type imageGrant struct {
+	owner, name string
+	slots       int
+}
+
+// WithToolImages grants the addressed top-level call its remaining group slots.
+// An inherited context cannot grant pixels to a different call or nested worker.
+func WithToolImages(ctx context.Context, call protocol.ToolCall, limit int) context.Context {
+	grant := imageGrant{}
+	if limit > 0 && call.ID == protocol.ToolCallID(ctx) && call.CanReturnImages() {
+		grant = imageGrant{call.ID, call.Name, min(protocol.MaxImages, limit)}
+	}
+	return context.WithValue(ctx, imageGrantKey{}, grant)
+}
+
+func imageSlots(ctx context.Context, name string) int {
+	grant, _ := ctx.Value(imageGrantKey{}).(imageGrant)
+	if grant.name != name || grant.owner != protocol.ToolCallID(ctx) || evalapi.CallDepth(ctx) != 0 {
+		return 0
+	}
+	return grant.slots
+}
 
 type resultBudgetKey struct{}
 

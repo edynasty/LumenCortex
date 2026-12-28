@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/internal/window"
@@ -134,12 +136,95 @@ func TestMCPImageProjectionIsLiveAndBudgeted(t *testing.T) {
 					t.Fatal("missing live PNG")
 				}
 				// The ledger must include the labelled image projection, not its transport bytes.
-				cost := window.Estimate(protocol.MCPImageMessage("screen", rows[0].Images))
+				cost := window.Estimate(protocol.ToolImageMessage(rows[0].Name, "screen", rows[0].Images))
 				if b := steps[1].ContextBudget; b == nil || b.History < cost || b.History >= 32000 {
 					t.Fatal("screenshot not charged as tiles")
 				}
 			} else if hasImages(p.seen[1].Messages) || !strings.Contains(rows[0].Content, "omitted") {
 				t.Fatal("text model did not receive a safe omission notice")
+			}
+		})
+	}
+}
+
+func TestReadFileImageProjectionSQLite(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 23, 17))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "canvas.dat"), raw.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img := protocol.Image{MIMEType: "image/png", Data: base64.StdEncoding.EncodeToString(raw.Bytes())}
+	db, err := session.Open(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, id := range []string{"vision", "text"} {
+		t.Run(id, func(t *testing.T) {
+			if err := db.Create(ctx, session.Session{ID: id, Goal: "inspect the canvas", Status: "created"}); err != nil {
+				t.Fatal(err)
+			}
+			runID := id + "-run"
+			if _, _, err := db.BeginRun(ctx, id, session.RunStart{RunID: runID, Input: &protocol.Message{Role: "user", Content: "inspect the canvas"}}); err != nil {
+				t.Fatal(err)
+			}
+			tools, err := toolset.New(toolset.Options{Workspace: root, Policy: toolset.PolicyReadOnly, SessionID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var steps []json.RawMessage
+			store := realSQLiteAgentStore{s: db, steps: &steps}
+			hooks, _ := verify.NewRegistry(verify.Version)
+			seen := make(chan bool, 1)
+			if err := hooks.Register(&lifecycleTestHook{id: "privacy", version: 1, events: []verify.Event{verify.EventAfterToolCall},
+				run: func(_ context.Context, req verify.Request) (verify.Result, error) {
+					seen <- req.ToolResult != nil && len(req.ToolResult.Images) == 0 && !strings.Contains(req.ToolResult.Content, img.Data[:48])
+					return verify.Result{Decision: verify.DecisionContinue}, nil
+				}}); err != nil {
+				t.Fatal(err)
+			}
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(call("canvas", "read_file", `{"path":"canvas.dat"}`)), answerOf("done")}}
+			m := testModel(testRef, p)
+			if id == "vision" {
+				m = imageModel(testRef, p)
+			}
+			loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: tools, Hooks: hooks, Emit: func(e Event) {
+				if b, err := json.Marshal(e); err != nil || bytes.Contains(b, []byte(img.Data[:48])) {
+					t.Errorf("unsafe event %s", e.Type)
+				}
+			}}
+			res, err := loop.Run(ctx, id, Options{Session: testRef, RunID: runID, MaxSteps: 2, ToolAllowlist: []string{"read_file"}})
+			if err != nil || res.Final != "done" || len(p.seen) != 2 || len(seen) != 1 || !<-seen {
+				t.Fatalf("completion or tool privacy failure: %v", err)
+			}
+			rows := toolRows(p.seen[1].Messages)
+			if len(rows) != 1 || rows[0].ToolCallID != "canvas" || !strings.Contains(rows[0].Content, `"mediaType":"image/png"`) || !strings.Contains(rows[0].Content, `"width":23`) {
+				t.Fatal("missing image summary")
+			}
+			var want []protocol.Image
+			if id == "vision" {
+				want = []protocol.Image{img}
+			}
+			if !slices.Equal(rows[0].Images, want) || len(steps) != 2 || slices.ContainsFunc(steps, func(step json.RawMessage) bool {
+				return bytes.Contains(step, []byte(img.Data[:48]))
+			}) {
+				t.Fatal("wrong live image projection or unsafe step history")
+			}
+			found := false
+			if err := store.Transcript(ctx, id, 0, func(_ int64, m protocol.Message) error {
+				if len(m.Images) != 0 || strings.Contains(m.Content, img.Data[:48]) {
+					t.Fatal("pixels reached SQLite")
+				}
+				if m.ToolCallID == "canvas" {
+					found = m.Content == rows[0].Content
+				}
+				return nil
+			}); err != nil || !found {
+				t.Fatalf("missing durable metadata: %v", err)
 			}
 		})
 	}
@@ -165,7 +250,7 @@ func TestMCPImageGroupAndTextFailover(t *testing.T) {
 		return result, nil
 	}}
 	var calls []protocol.ToolCall
-	calls = append(calls, call("local", "read_file", `{}`))
+	calls = append(calls, call("local", "read_file", `{"path":"canvas.png"}`))
 	for _, id := range []string{"denied", "invalid", "interrupted", "failed", "1", "2", "3", "4", "5"} {
 		calls = append(calls, call(id, name, `{}`))
 	}
@@ -178,7 +263,7 @@ func TestMCPImageGroupAndTextFailover(t *testing.T) {
 			t.Fatalf("paired rows = %d", len(rows))
 		}
 		for i, m := range rows {
-			want := m.ToolCallID == "1" || m.ToolCallID == "2" || m.ToolCallID == "3" || m.ToolCallID == "4"
+			want := m.ToolCallID == "local" || m.ToolCallID == "1" || m.ToolCallID == "2" || m.ToolCallID == "3"
 			if m.ToolCallID != calls[i].ID || want != slices.Equal(m.Images, []protocol.Image{img}) || !want && len(m.Images) != 0 {
 				t.Fatalf("unexpected attachment for %s", m.ToolCallID)
 			}
@@ -193,19 +278,28 @@ func TestMCPImageGroupAndTextFailover(t *testing.T) {
 		t.Fatalf("text failover: %s, %v", res.Status, err)
 	}
 	rows := toolRows(text.seen[0].Messages)
-	if len(rows) != len(calls) || hasImages(text.seen[0].Messages) || !strings.Contains(rows[len(rows)-2].Content, "image/png summary") {
+	if len(rows) != len(calls) || hasImages(text.seen[0].Messages) || !strings.Contains(rows[0].Content, "image/png summary") || !strings.Contains(rows[len(rows)-2].Content, "image/png summary") {
 		t.Fatal("text failover lost results or received live image bytes")
+	}
+}
+
+func TestToolImageInjectionRequiresAddressedSource(t *testing.T) {
+	for _, c := range []protocol.ToolCall{call("other", "bash", `{}`), call("", "read_file", `{}`), call("bad", "mcp__unfinished", `{}`)} {
+		result := protocol.ToolResult{OK: true, Content: "safe", Images: imageInput().Images}
+		if images, cost := takeToolImages(c, &result, nil, 1, 4096, nil); len(images) != 0 || cost != 0 || len(result.Images) != 0 {
+			t.Fatalf("injected image accepted or exposed to hooks for %q", c.Name)
+		}
 	}
 }
 
 func TestMCPImageBudgetIncludesEscapedSourceLabel(t *testing.T) {
 	c := call(`quote"id`, "mcp__s__read", `{}`)
 	original := protocol.ToolResult{OK: true, Content: "summary", Images: imageInput().Images}
-	cost := window.Estimate(protocol.MCPImageMessage(c.ID, original.Images))
+	cost := window.Estimate(protocol.ToolImageMessage(c.Name, c.ID, original.Images))
 	share := cost + window.Estimate(original.Content)
 	for _, spare := range []int{0, -1} {
 		result := original
-		images, charged := takeMCPImages(c, &result, nil, 1, share+spare, nil)
+		images, charged := takeToolImages(c, &result, nil, 1, share+spare, nil)
 		if len(result.Images) != 0 || result.Content != original.Content {
 			t.Fatal("result no longer safe for observers")
 		}
@@ -219,7 +313,7 @@ func TestMCPImageUsesDisplayBudgetNotHookResult(t *testing.T) {
 	c := call("capture", "mcp__s__read", `{}`)
 	native := protocol.ToolResult{OK: true, Content: strings.Repeat("report ", 20000), Images: imageInput().Images}
 	preview := `{"truncated":true}`
-	if imgs, cost := takeMCPImages(c, &native, nil, 1, 1024, &preview); len(imgs) != 1 || cost <= 0 || len(native.Images) != 0 || len(native.Content) != 140000 {
+	if imgs, cost := takeToolImages(c, &native, nil, 1, 1024, &preview); len(imgs) != 1 || cost <= 0 || len(native.Images) != 0 || len(native.Content) != 140000 {
 		t.Fatal("display cap dropped a fitting screenshot or shortened the hook result")
 	}
 }

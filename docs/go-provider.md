@@ -100,6 +100,8 @@ Set `"modalities": {"input": ["text", "image"]}` on each tool-calling model that
 
 In-process callers can attach `[]protocol.Image` (`MIMEType`, raw base64 `Data`) to `SessionOptions` or `AgentOptions`. Use PNG, JPEG, WebP or GIF, at most four images per message and 10 MiB per decoded file. The runtime checks the declared format and estimates image tokens from dimensions, not base64 length. OpenAI-compatible user content uses `image_url` data URLs; Anthropic Messages uses base64 `image` source blocks. Text-only requests keep their existing wire format. Images are user input and are stored with their transcript row, unlike transient model reasoning.
 
+An authorized `read_file` recognizes PNG, JPEG, GIF and WebP by content, not suffix (10 MiB per image; a batch still has a 4 MiB source limit). The receipt contains path, `mediaType`, `width`, `height` and `bytes`. Line ranges, revisions and anchors are for text. A successful top-level read on an image-capable route can attach pixels within the shared four-image tool-group limit and result budget. Text-only routes, nested evaluations and exhausted slots get metadata. Only `read_file` and native MCP calls may supply tool images. Unlike user attachments, these pixels are live-only: not transcript text, hooks, diagnostics or cold replay.
+
 ## Anthropic Messages adapter
 
 `package: "anthropic-messages"` selects `provider/anthropic`. Differences from the chat-completions

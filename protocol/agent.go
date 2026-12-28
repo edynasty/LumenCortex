@@ -112,7 +112,7 @@ type ToolResult struct {
 	Denied      bool   `json:"denied,omitempty"`
 	Permission  string `json:"permission,omitempty"`
 	Content     string `json:"content"`
-	// Images belong only to a live MCP response. The durable result is its text summary.
+	// Images belong only to a live MCP or read_file response. Only the text summary is durable.
 	Images []Image `json:"-"`
 	// MutatesWorkspace: this call changed the workspace, or may have when the tool cannot tell. It is
 	// set whatever OK says: a failed command can still have changed files.

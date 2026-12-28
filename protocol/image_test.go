@@ -50,16 +50,33 @@ func TestMCPImagesNeverSerializeAsToolResults(t *testing.T) {
 	}
 }
 
-func TestToolImagesRequireAddressedMCPResult(t *testing.T) {
+func TestToolImagesRequireAddressedResult(t *testing.T) {
 	const name = "mcp__browser__capture"
 	image := Image{MIMEType: "image/png", Data: pixelPNG}
-	assistant := Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: name}, {ID: "b", Name: name}, {ID: "c", Name: "read_file"}}}
+	assistant := Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: name}, {ID: "b", Name: name}, {ID: "c", Name: "read_file"}, {ID: "d", Name: "bash"}}}
 	result := Message{Role: "tool", ToolCallID: "a", Name: name, Images: []Image{image}}
+	local := Message{Role: "tool", ToolCallID: "c", Name: "read_file", Images: []Image{image}}
+	group := []Message{assistant, result, {Role: "tool", ToolCallID: "b", Name: name}, local, {Role: "tool", ToolCallID: "d", Name: "bash"}}
+	for _, index := range []int{1, 3} {
+		if err := ValidateMessageImages(group, index); err != nil {
+			t.Fatalf("paired %s result rejected: %v", group[index].Name, err)
+		}
+	}
+	for _, call := range []ToolCall{{Name: "read_file"}, {ID: " ", Name: name}, {ID: "c", Name: "read_file_extra"}, {ID: "c", Name: "mcp__incomplete"}} {
+		if call.CanReturnImages() {
+			t.Fatalf("unexpected image authority: %+v", call)
+		}
+	}
 	for reason, rows := range map[string][]Message{
 		"orphan":          {result},
+		"duplicate":       {assistant, local, local},
+		"ambiguous":       {{Role: "assistant", ToolCalls: []ToolCall{{ID: "c", Name: "read_file"}, {ID: "c", Name: "bash"}}}, local},
 		"wrong source":    {assistant, {Role: "tool", ToolCallID: "a", Name: name + "2", Images: result.Images}},
 		"not started":     {assistant, {Role: "tool", ToolCallID: "a", Name: name, Origin: OriginToolNotStarted, Images: result.Images}},
-		"builtin":         {assistant, {Role: "tool", ToolCallID: "c", Name: "read_file", Images: result.Images}},
+		"builtin":         {assistant, {Role: "tool", ToolCallID: "d", Name: "bash", Images: result.Images}},
+		"misaddressed":    {assistant, {Role: "tool", ToolCallID: "a", Name: "read_file", Images: result.Images}},
+		"interrupted":     {assistant, {Role: "tool", ToolCallID: "c", Name: "read_file", Origin: OriginToolInterrupted, Images: result.Images}},
+		"mixed limit":     {assistant, result, {Role: "tool", ToolCallID: "c", Name: "read_file", Images: []Image{image, image, image, image}}},
 		"different group": {assistant, {Role: "user", Content: "next"}, result},
 		"group limit":     {assistant, result, {Role: "tool", ToolCallID: "b", Name: name, Images: []Image{image, image, image, image}}},
 	} {

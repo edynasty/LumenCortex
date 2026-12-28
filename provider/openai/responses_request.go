@@ -105,7 +105,7 @@ func (c *Client) marshalResponses(req protocol.ProviderRequest, cache cacheField
 		case "tool":
 			out.Input = append(out.Input, responsesResult{Type: "function_call_output", CallID: m.ToolCallID, Output: m.Content})
 			if len(m.Images) != 0 {
-				toolImages = responsesParts(toolImages, protocol.MCPImageMessage(m.ToolCallID, m.Images))
+				toolImages = responsesParts(toolImages, protocol.ToolImageMessage(m.Name, m.ToolCallID, m.Images))
 			}
 			// Insert one labelled user item after the entire result group, without
 			// introducing a turn boundary in the actual transcript or Echo indexes.

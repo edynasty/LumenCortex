@@ -286,12 +286,20 @@ func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, er
 	if err := ctx.Err(); err != nil {
 		return protocol.ToolResult{}, err
 	}
+	var images []*fileView
 	for i := range rows[:len(items)] {
 		if view := rows[i].fileView; view != nil {
 			s.registerFileRead(view)
+			if ok && view.pixels != nil {
+				images = append(images, view)
+			}
 		}
 	}
-	return protocol.ToolResult{OK: ok, Content: content}, nil
+	out := protocol.ToolResult{OK: ok, Content: content}
+	if len(images) > 0 {
+		out.Images = readAttachments(ctx, content, images...)
+	}
+	return out, nil
 }
 
 func encodeBatch(rows []batchReadResult) (string, bool) {

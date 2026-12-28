@@ -3,11 +3,13 @@ package toolset
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/editing"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -66,7 +69,11 @@ func (s *Set) readFile(ctx context.Context, args map[string]any, _ func(protocol
 		return protocol.ToolResult{}, err
 	}
 	s.registerFileRead(view)
-	return protocol.ToolResult{OK: true, Content: content}, nil
+	out := protocol.ToolResult{OK: true, Content: content}
+	if view.pixels != nil {
+		out.Images = readAttachments(ctx, content, view)
+	}
+	return out, nil
 }
 
 // A read is only registered once its view is known to fit in the result. The native path and
@@ -78,7 +85,11 @@ type fileView struct {
 	Rev       string `json:"rev,omitempty"`
 	Truncated bool   `json:"truncated"`
 	Anchors   bool   `json:"anchors,omitempty"`
+	MediaType string `json:"mediaType,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
 
+	pixels      []byte
 	file        string
 	doc         *editing.Doc
 	from, shown int
@@ -128,7 +139,9 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	// Stop on the first binary block and charge only the source bytes actually read.
 	raw := make([]byte, want)
 	binary := false
-	for block := range slices.Chunk(raw, maxReadBytes) {
+	var img *fileView
+	for offset := 0; offset < len(raw); offset += maxReadBytes {
+		block := raw[offset:min(offset+maxReadBytes, len(raw))]
 		n, err := io.ReadFull(f, block)
 		if remaining != nil {
 			*remaining -= n
@@ -136,8 +149,20 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 		if err != nil {
 			return nil, s.sanitizeToolError(err)
 		}
-		if bytes.IndexByte(block, 0) >= 0 {
-			binary = true
+		binary = bytes.IndexByte(block, 0) >= 0
+		if offset == 0 {
+			switch mediaType := http.DetectContentType(block); mediaType {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+				if req.anchors {
+					return nil, errors.New("read_file: line ranges and anchors require text, not an image")
+				}
+				img, err = s.readImage(ctx, f, raw, rel, mediaType, size, remaining)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		if binary || img != nil {
 			break
 		}
 	}
@@ -152,12 +177,11 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if img != nil {
+		return img, nil
+	}
 	if binary {
-		limit := math.MaxInt // batches fit the complete row, including its error
-		if remaining == nil {
-			limit = resultBudget(ctx)
-		}
-		return nil, binaryReadError(rel, size, limit)
+		return nil, binaryReadError(ctx, rel, size, remaining != nil)
 	}
 	view := &fileView{file: file, Path: rel, Bytes: size, Anchors: req.anchors}
 	if !req.anchors {
@@ -210,9 +234,71 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 	return view, nil
 }
 
+// The first block was already charged and sniffed on the checked descriptor.
+// A metadata-only read needs at most the header, even for a long JPEG APP chain.
+func (s *Set) readImage(ctx context.Context, f *os.File, raw []byte, rel, mediaType string, size int64, remaining *int) (*fileView, error) {
+	if size > protocol.MaxImageBytes {
+		return nil, errors.New("read_file: image exceeds 10 MiB")
+	}
+	head := raw[:min(len(raw), maxReadBytes)]
+	tail := io.LimitedReader{R: f, N: size - int64(len(head))}
+	if remaining != nil {
+		if tail.N > int64(*remaining) {
+			return nil, errBatchSourceLimit
+		}
+		defer func(start int64) { *remaining -= int(start - tail.N) }(tail.N)
+	}
+	view := &fileView{Path: rel, Bytes: size, MediaType: mediaType}
+	var r io.Reader
+	if imageSlots(ctx, "read_file") > 0 {
+		if int64(len(raw)) < size {
+			raw = slices.Grow(raw, int(size)-len(raw))[:size]
+		}
+		if _, err := io.ReadFull(&tail, raw[len(head):]); err != nil {
+			return nil, s.sanitizeToolError(err)
+		}
+		view.pixels = raw
+		r = bytes.NewReader(raw)
+	} else {
+		r = io.MultiReader(bytes.NewReader(head), &tail)
+	}
+	w, h, err := protocol.ImageDimensions(mediaType, r, int(size))
+	if err != nil {
+		if bytes.IndexByte(head, 0) >= 0 {
+			return nil, binaryReadError(ctx, rel, size, remaining != nil)
+		}
+		return nil, err
+	}
+	view.Width, view.Height = w, h
+	return view, nil
+}
+
+// Fit complete receipts first. Only then encode the visible images, in file order.
+func readAttachments(ctx context.Context, content string, views ...*fileView) []protocol.Image {
+	slots := imageSlots(ctx, "read_file")
+	tokens := resultBudget(ctx) - window.Estimate(content) - window.Estimate(protocol.ToolImageMessage("read_file", protocol.ToolCallID(ctx), nil))
+	var images []protocol.Image
+	for _, view := range views {
+		if len(images) == slots {
+			break
+		}
+		cost := window.ImageTokens(protocol.FileBudgetDimensions(view.MediaType, view.pixels, view.Width, view.Height))
+		if cost > tokens {
+			break
+		}
+		images = append(images, protocol.Image{MIMEType: view.MediaType, Data: base64.StdEncoding.EncodeToString(view.pixels)})
+		tokens -= cost
+	}
+	return images
+}
+
 // The agent wraps a single tool error in JSON. Keep the guidance and path tail
 // visible even when the escaped path alone would exceed the result share.
-func binaryReadError(rel string, size int64, limit int) error {
+func binaryReadError(ctx context.Context, rel string, size int64, batch bool) error {
+	limit := math.MaxInt // batches fit the complete row, including its error
+	if !batch {
+		limit = resultBudget(ctx)
+	}
 	for rel != "" {
 		err := fmt.Errorf("read_file: text files only; binary NUL byte detected (%d bytes). Use a script or command to inspect metadata: %q", size, rel)
 		if limit == math.MaxInt {

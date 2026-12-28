@@ -151,7 +151,7 @@ func compactBuiltinToolDescription(spec protocol.ToolSpec) string {
 		}
 		return text
 	case "read_file":
-		text := "Read a workspace path; anchors=true for rev and N:hhh|text rows, start_line/end_line to page."
+		text := "Read workspace text or image (metadata if no vision slot); for text use anchors=true for rev and N:hhh|text rows, start_line/end_line to page."
 		if props, _ := spec.Parameters["properties"].(map[string]any); props["files"] != nil {
 			text += " Or files alone for 1-8 path/range objects."
 		}

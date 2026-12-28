@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -21,7 +22,7 @@ type Image struct {
 }
 
 const (
-	// MaxImages bounds one user message or one assistant group of MCP results.
+	// MaxImages bounds one user message or one assistant group of tool results.
 	MaxImages = 4
 	// MaxImageBytes is the per-attachment limit after base64 decoding.
 	MaxImageBytes = 10 << 20
@@ -32,18 +33,22 @@ var strictBase64 = base64.StdEncoding.Strict()
 
 var mcpImageSource = regexp.MustCompile(`^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$`)
 
-// CanReturnImages restricts live result attachments to named, addressable MCP calls.
+// CanReturnImages restricts live attachments to addressed MCP and local file reads.
 func (c ToolCall) CanReturnImages() bool {
-	return strings.TrimSpace(c.ID) != "" && mcpImageSource.MatchString(c.Name)
+	return strings.TrimSpace(c.ID) != "" && (c.Name == "read_file" || mcpImageSource.MatchString(c.Name))
 }
 
-// MCPImageMessage is the labelled wire projection for adapters whose tool role
+// ToolImageMessage is the labelled wire projection for adapters whose tool role
 // only accepts text. Budget it even on adapters with native tool-result images.
-func MCPImageMessage(toolCallID string, images []Image) Message {
-	return Message{Role: "user", Content: fmt.Sprintf("[MCP tool images, toolCallId=%q]", toolCallID), Images: images}
+func ToolImageMessage(name, toolCallID string, images []Image) Message {
+	source := "MCP tool"
+	if name == "read_file" {
+		source = name
+	}
+	return Message{Role: "user", Content: fmt.Sprintf("[%s images, toolCallId=%q]", source, toolCallID), Images: images}
 }
 
-// ValidateMessageImages admits user attachments and live MCP results only. An
+// ValidateMessageImages admits user attachments and live tool results only. An
 // image on a tool row must belong to the adjacent, paired assistant call; a
 // tool name alone is not sufficient. The window pairs all rows before dispatch.
 func ValidateMessageImages(messages []Message, index int) error {
@@ -54,6 +59,9 @@ func ValidateMessageImages(messages []Message, index int) error {
 	if m.Role == "tool" && m.Origin == "" {
 		start, count := index, 0
 		for start >= 0 && messages[start].Role == "tool" {
+			if start != index && messages[start].ToolCallID == m.ToolCallID {
+				return errors.New("duplicate image tool result")
+			}
 			count += len(messages[start].Images)
 			start--
 		}
@@ -61,14 +69,22 @@ func ValidateMessageImages(messages []Message, index int) error {
 			return fmt.Errorf("at most %d images per tool group", MaxImages)
 		}
 		if start >= 0 && messages[start].Role == "assistant" {
+			matched := false
 			for _, c := range messages[start].ToolCalls {
-				if c.ID == m.ToolCallID && c.Name == m.Name && c.CanReturnImages() {
-					return ValidateImages(m.Images)
+				if c.ID != m.ToolCallID {
+					continue
 				}
+				if matched || c.Name != m.Name || !c.CanReturnImages() {
+					return errors.New("invalid or ambiguous image tool call")
+				}
+				matched = true
+			}
+			if matched {
+				return ValidateImages(m.Images)
 			}
 		}
 	}
-	return errors.New("images require a user message or a paired MCP tool result")
+	return errors.New("images require a user message or a paired MCP or read_file result")
 }
 
 // ValidateImages checks a single message's attachments without materializing the
@@ -101,9 +117,6 @@ func (img Image) validate() error {
 		return errors.New("expected non-empty padded base64")
 	}
 	size := img.decodedSize()
-	if size > MaxImageBytes {
-		return errors.New("decoded image exceeds 10 MiB")
-	}
 	if _, _, err := img.dimensions(img.Data); err != nil {
 		return err
 	}
@@ -116,23 +129,45 @@ func (img Image) validate() error {
 	return nil
 }
 
+const budgetImagePrefix = 256 << 10 // encoded bytes
+
 // BudgetDimensions reads only a bounded header prefix on repeated window builds.
 // If metadata (notably JPEG APP segments) hides the dimensions, reserve the
 // maximum accepted canvas. This is not a substitute for admission validation.
 func (img Image) BudgetDimensions() (width, height int) {
-	const prefix = 256 << 10
-	w, h, err := img.dimensions(img.Data[:min(len(img.Data), prefix)])
+	w, h, err := img.dimensions(img.Data[:min(len(img.Data), budgetImagePrefix)])
 	if err != nil {
 		return maxImageSide, maxImageSide
 	}
 	return w, h
 }
 
+// FileBudgetDimensions applies the same bounded-header fallback before encoding
+// a validated local file. Only JPEG can hide dimensions behind long metadata.
+func FileBudgetDimensions(mediaType string, data []byte, w, h int) (int, int) {
+	prefix := base64.StdEncoding.DecodedLen(budgetImagePrefix)
+	if mediaType == "image/jpeg" && len(data) > prefix {
+		if _, _, err := ImageDimensions(mediaType, bytes.NewReader(data[:prefix]), len(data)); err != nil {
+			return maxImageSide, maxImageSide
+		}
+	}
+	return w, h
+}
+
 func (img Image) dimensions(data string) (int, int, error) {
 	r := base64.NewDecoder(strictBase64, strings.NewReader(data))
+	return ImageDimensions(img.MIMEType, r, img.decodedSize())
+}
+
+// ImageDimensions validates the declared type and canvas without decoding pixels.
+// size is the complete file length, even when r supplies only a bounded prefix.
+func ImageDimensions(mediaType string, r io.Reader, size int) (int, int, error) {
+	if size > MaxImageBytes {
+		return 0, 0, errors.New("decoded image exceeds 10 MiB")
+	}
 	var cfg image.Config
 	var err error
-	switch img.MIMEType {
+	switch mediaType {
 	case "image/png":
 		cfg, err = png.DecodeConfig(r)
 	case "image/jpeg":
@@ -140,7 +175,7 @@ func (img Image) dimensions(data string) (int, int, error) {
 	case "image/gif":
 		cfg, err = gif.DecodeConfig(r)
 	case "image/webp":
-		cfg, err = webpConfig(r, img.decodedSize())
+		cfg, err = webpConfig(r, size)
 	default:
 		return 0, 0, errors.New("unsupported image MIME type (expected image/png, image/jpeg, image/gif or image/webp)")
 	}

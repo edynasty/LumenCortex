@@ -8,7 +8,13 @@ import (
 )
 
 func TestMCPImagesStayInsideMatchingToolResult(t *testing.T) {
-	const tool = "mcp__browser__capture"
+	for _, tool := range []string{"mcp__browser__capture", "read_file"} {
+		t.Run(tool, func(t *testing.T) { checkImageToolResult(t, tool) })
+	}
+}
+
+func checkImageToolResult(t *testing.T, tool string) {
+	t.Helper()
 	png := protocol.Image{MIMEType: "image/png", Data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
 	req := protocol.ProviderRequest{Messages: []protocol.Message{
 		{Role: "user", Content: "inspect"},
