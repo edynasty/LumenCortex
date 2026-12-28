@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Fresh `go test` (-count=1) of the given packages, default ./..., with the serial Core package
-# ./runtime split over parallel processes. Run it from the root of the module under test:
-#   scripts/test.sh [--race] [--jobs=N] [--timeout=30m] [--json=FILE] [package ...]
-# --json keeps the `go test -json` events; ./runtime reports one package event per batch.
-# Does not vet: run `go vet ./...` beside it.
+# From the module root: scripts/test.sh [--short] [--run=REGEXP] [--race] [--jobs=N]
+#   [--timeout=30m] [--json=FILE] [package ...]     (default: fresh ./...)
+# --run needs explicit packages and a Go regexp for top-level names only.
+# --run or --short allows cached go test results outside ./runtime. Runtime always
+# executes fresh batches, one package event each in --json. Run go vet separately.
 set -euo pipefail
 fail() { printf 'test.sh: %s\n' "$*" >&2; exit 2; }
 
-race=(); jobs=$(getconf _NPROCESSORS_ONLN); timeout=30m; json=''
+race=(); jobs=$(getconf _NPROCESSORS_ONLN); timeout=30m; json=''; run=''; short=false
 while (($#)); do
   case $1 in
     --race) race=(-race) ;;
+    --short) short=true ;;
+    --run=*)
+      run=${1#*=}
+      [[ -n $run && $run != */* ]] || fail '--run needs a nonempty top-level regexp (no /)'
+      ;;
     --jobs=*) jobs=${1#*=} ;;
     --timeout=*) timeout=${1#*=} ;;
     --json=*) json=${1#*=} ;;
@@ -20,8 +25,10 @@ while (($#)); do
   esac
   shift
 done
+if [[ -n $run ]] && (($# == 0)); then fail '--run requires explicit packages'; fi
 (($#)) || set -- ./...
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || fail '--jobs takes a positive number'
+if ((${#race[@]} && jobs > 4)); then jobs=4; fi # bound links and runtime processes together
 command -v jq >/dev/null || fail 'jq is required'
 export GOWORK=off CGO_ENABLED=1 GOFLAGS=
 
@@ -69,7 +76,6 @@ go list ${race[@]+"${race[@]}"} "$@" > "$tmp/packages"
 [[ -s $tmp/packages ]] || fail 'no packages match'
 grep -vxF "$runtime" "$tmp/packages" > "$tmp/rest" || :
 shards=0; width=$jobs
-if ((${#race[@]} && width > 4)); then width=4; fi # race links are large
 if grep -qxF "$runtime" "$tmp/packages"; then
   shards=$jobs
   if [[ -s $tmp/rest ]] && ((jobs > 1)); then
@@ -91,15 +97,31 @@ run_runtime() {
   jq -Rne '[inputs] | length > 0 and length == (unique | length) and
     all(.[]; test("^(Test|Fuzz|Example)[\\p{L}\\p{Nd}_]*$"))' < "$tmp/listed" >/dev/null ||
     fail 'empty, duplicate or invalid runtime test names'
-  # Neighbours in the list are alike in cost, so deal them out; four batches per process even out the rest.
-  awk -v n=$((shards * 4)) -v out="$tmp/batch." '{ print > (out NR % n) }' "$tmp/listed"
+  # Let Go match the regexp, then intersect with the validated inventory (not
+  # benchmarks or TestMain output). The user pattern never enters a batch command.
+  local batches=$((shards * 4))
+  if [[ -n $run ]]; then
+    mv "$tmp/listed" "$tmp/all"
+    "$tmp/runtime.test" -test.list "$run" > "$tmp/matches"
+    grep -Fxf "$tmp/matches" "$tmp/all" > "$tmp/listed" || fail '--run matched no runtime tests'
+    # Avoid paying for four process starts per worker on a small selection.
+    if (($(wc -l < "$tmp/listed") <= batches)); then batches=$shards; fi
+  fi
+  # Deal neighbouring (often similarly expensive) tests to different workers.
+  awk -v n="$batches" -v out="$tmp/batch." '{ print > (out NR % n) }' "$tmp/listed"
   printf '%s\0' "$tmp"/batch.* | xargs -0 -n 1 -P "$shards" bash -c '
-    go tool test2json -t -p "$1" "$2" -test.v=test2json -test.paniconexit0 -test.count=1 \
-      -test.timeout="$3" -test.run "^($(paste -sd "|" "$4"))\$" > "$4.jsonl"' _ "$runtime" "$tmp/runtime.test" "$timeout"
+    go tool test2json -t -p "$1" "$2" -test.v=test2json -test.paniconexit0 -test.short="$4" \
+      -test.timeout="$3" -test.run "^($(paste -sd "|" "$5"))\$" > "$5.jsonl"' _ "$runtime" "$tmp/runtime.test" "$timeout" "$short"
 }
 
 if [[ -s $tmp/rest ]]; then
-  xargs go test -json -count=1 -timeout="$timeout" -p "$width" ${race[@]+"${race[@]}"} < "$tmp/rest" > "$tmp/rest.jsonl" &
+  flags=()
+  # Go splits top-level alternatives in -run, but not -list. Keep switches
+  # such as (?i) in scope for the entire regexp on both paths.
+  if [[ -n $run ]]; then flags+=("-run=($run)"); fi
+  if [[ $short == true ]]; then flags+=(-short); fi
+  if ((${#flags[@]} == 0)); then flags+=(-count=1); fi
+  xargs go test -json "${flags[@]}" -timeout="$timeout" -p "$width" ${race[@]+"${race[@]}"} < "$tmp/rest" > "$tmp/rest.jsonl" &
   pids+=($!)
   if ((jobs == 1 && shards)); then wait_jobs; fi
 fi

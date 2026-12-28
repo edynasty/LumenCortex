@@ -29,18 +29,23 @@ This monorepo contains two Go modules: the repository root is **Core** (coding-a
 - **Document Critical Formulas**: Whenever adding or modifying formulas governing context budgets, watermarks, quota splits, scoring/ranking, calibration, or cost accounting, record the closed-form equations, symbol definitions, units (upstream BPE tokens vs. calibrated local estimator units), and boundary/fallback cases in the governing ADR and the canonical Layer 3 reference docs (both `.md` and `.zh-CN.md`) in the same change, mapped directly to the Go function names.
 - Add regression tests (including failure paths) for behavioral changes. Report only verifications actually run, and explicitly state anything unverified.
 
-## Verification & Build (Apple Silicon)
+## Core verification: choose by failure radius
 
-```bash
-scripts/test.sh                                   # Full suite; supports --race, --json=FILE, and package paths
-CGO_ENABLED=1 go vet ./... && CGO_ENABLED=1 go build ./...
-```
+From this module root, `export GOWORK=off CGO_ENABLED=1 GOFLAGS=`. Keep the normal toolchain, shared `GOCACHE`, tags and build flags stable across edits and worktrees. Never clear caches to measure a change. Use package-list mode (`go test ./pkg`, not bare `go test`); omit `-count=1` except for deliberate fresh evidence, external state or flake reproduction. `-run` saves execution, not a changed package's compile/link. Check for `(cached)` or diagnose a small repeat with `GODEBUG=gocachetest=1`.
 
-- Run affected packages during iteration; run the full gate above before completion. For Desktop verification commands, see `desktop/AGENTS.md`.
-- Always run the full `./runtime` package (including `./...`) via `scripts/test.sh` rather than raw `go test`: `./runtime` contains 1,100+ tests (~22 min serially vs. ~10s compile time), and the script shards execution across processes while verifying every test produces exactly one result.
-- Run full and `-race` gates once on the final commit. Start independent review concurrently with the full gate; if review leads to further code changes, stop the running gate first and test only affected packages until fixes are complete.
-- Always compile and test SQLite paths with `CGO_ENABLED=1`; do not mix non-standard `GOTOOLCHAIN` or `GOFLAGS` settings (which fragment the Go build cache).
-- Bound `-race` concurrency (e.g. `-p 4`). Remove `/tmp/lcx-*` temporary artifacts immediately after use.
+Choose the smallest row that covers the **behavior and its consumers**, not the diff size. Higher risks override lower ones. Check that the intended tests actually ran; a skip or no matches is not evidence.
+
+| Change | Minimum evidence on the final change |
+|---|---|
+| Docs only / local wording, prompt or pure function | Check docs or shell syntax as applicable. For executable changes select actual cases, e.g. `go test ./internal/agent -run '^TestSystemPromptFollowsTheRunPurpose$'`, including affected projections, boundaries and direct callers. Escalate permission or model-context changes. |
+| Cross-package contracts, tool routing, provider or fixture behavior | Run affected packages and consumers, e.g. `go test -short ./internal/agent ./internal/session`, plus relevant **non-short** integration cases. For Host changes include `go test ./hostapi` and affected wire/consumer tests. Run scoped vet/build for changed production packages or binaries. `-short` only skips explicit opt-outs; it does not make all of runtime fast. |
+| Persistence/migrations, recovery, trust, reasoning isolation, locks, shared state or process ownership | Run the affected suites **without `-short`**, including real SQLite/reopen, failure, cancellation, isolation and OS-specific cases as applicable. Exercise concurrency and ownership with `go test -race -p 4 ./internal/session` or e.g. `scripts/test.sh --race --run='^TestConcurrentPublishSubscribeAndStats$' ./runtime` on the relevant paths. Expand to the full gate if the impact cannot be bounded. |
+| Unbounded/shared changes or release candidate | Once on the settled candidate: `scripts/test.sh`, `go vet ./...`, `go build ./...`. Add `scripts/test.sh --race --jobs=4` for unbounded concurrency/state risk and before release. CI and release checks below remain mandatory on their triggers. |
+
+- Full `./runtime` (including `./...`) **always** goes through `scripts/test.sh`, never serial `go test`. For a few cases prefer cacheable `go test ./runtime -run '...'`; for many, use `scripts/test.sh --run='^Test(AutoEffort|AutoJudge)' ./runtime`. The latter matches top-level Go names only, rejects an empty runtime selection and accounts for exactly one terminal event per selected test. Use native `go test -run 'TestName/subcase'` for subtests.
+- The script's default is a fresh gate. `--short` or `--run` allows result caching for ordinary packages; runtime shards always execute. `--json=FILE` retains events. `--race` caps workers at four. Do not run competing gates on the same tree. For runner changes use `bash scripts/test-runner_test.sh`.
+- After review, retest fixes and their consumers. Reuse unaffected evidence; repeat broad gates only if the risk expands or the change invalidates that gate. Report commands, scope, skips and unverified platforms. Validate Desktop independently per `desktop/AGENTS.md` when affected. Remove task-owned `/tmp/lcx-*` artifacts immediately after use.
+- Extend the behavior's existing tests, not a new file per fix. Keep pure checks free of Engine/Git/DDL; share only immutable fixtures, never live databases or working trees. Keep real integration tests for the invariants above.
 - When local RepoWiki hooks do not need regeneration: `RWIKI_HOOK_ACTIVE=1 git commit ...`.
 
 ## CI
