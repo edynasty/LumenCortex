@@ -171,9 +171,15 @@ func commandAnchor(command string) string {
 		return ""
 	}
 	anchor := " cmd=" + locator(cmd)
-	if _, rest, ok := strings.Cut(command, "import "); ok {
-		if module := word(rest); module != "" {
-			anchor += " import=" + locator(module)
+	// Only a standalone, quoted Python import is a module probe. Never
+	// interpret text inside an arbitrary command as an import statement.
+	if cmd == "python" || cmd == "python3" {
+		code, ok := strings.CutPrefix(command[len(cmd):], " -c ")
+		if ok && len(code) > 2 && (code[0] == '\'' || code[0] == '"') && code[len(code)-1] == code[0] {
+			module, ok := strings.CutPrefix(code[1:len(code)-1], "import ")
+			if ok && module != "" && word(module) == module && !strings.Contains(module, "-") {
+				anchor += " import=" + locator(module)
+			}
 		}
 	}
 	return anchor
@@ -200,8 +206,18 @@ func (h *historyLocators) collect(rows []window.Entry) {
 			ExitCode              *int
 			Stdout, Stderr        struct{ Middle struct{ Handle string } }
 			Files                 []struct{ Path string }
+			Results               []struct {
+				Path string
+				OK   bool
+			}
 		}
-		if json.Unmarshal([]byte(m.Content), &result) != nil {
+		// Successful apply_patch reports a top-level array; partial results
+		// and batched reads have distinct, typed envelopes.
+		if m.Name == "apply_patch" && strings.HasPrefix(m.Content, "[") {
+			if json.Unmarshal([]byte(m.Content), &result.Files) != nil {
+				continue
+			}
+		} else if json.Unmarshal([]byte(m.Content), &result) != nil {
 			continue
 		}
 		if m.Name == protocol.ToolBash {
@@ -233,6 +249,13 @@ func (h *historyLocators) collect(rows []window.Entry) {
 		} else {
 			if path := locator(result.Path); path != "" {
 				h.add(e.Seq, m.Name+" "+path)
+			}
+			for _, f := range result.Results {
+				if f.OK {
+					if path := locator(f.Path); path != "" {
+						h.add(e.Seq, m.Name+" "+path)
+					}
+				}
 			}
 			for _, f := range result.Files {
 				if path := locator(f.Path); path != "" {

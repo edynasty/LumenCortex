@@ -267,6 +267,23 @@ func TestSQLiteOverflowApertureFailureAndFailover(t *testing.T) {
 	}
 }
 
+func TestOverflowLocatorsExcludeArgumentsAndKeepBatchPaths(t *testing.T) {
+	for _, command := range []string{`echo 'import CUSTOMER_PRIVATE_ID'`, `cli import CUSTOMER_PRIVATE_ID`, `python3 -c 'print("import CUSTOMER_PRIVATE_ID")'`, `python -c 'import os' && echo CUSTOMER_PRIVATE_ID`} {
+		if anchor := commandAnchor(command); strings.Contains(anchor, "CUSTOMER_PRIVATE_ID") || strings.Contains(anchor, "import=") {
+			t.Errorf("argument misidentified as a discovery: %s", anchor)
+		}
+	}
+	var loc historyLocators
+	loc.collect([]window.Entry{
+		{Seq: 2, Msg: protocol.Message{Role: "tool", Name: "read_file", Content: `{"results":[{"ok":true,"path":"read.go","content":"PRIVATE"},{"ok":false,"path":"failed.go"}]}`}},
+		{Seq: 4, Msg: protocol.Message{Role: "tool", Name: "apply_patch", Content: `[{"operation":"update","path":"changed.go"}]`}},
+	})
+	lines := strings.Join(loc.lines[:loc.n], "\n")
+	if !strings.Contains(lines, "read.go") || !strings.Contains(lines, "changed.go") || strings.Contains(lines, "failed.go") || strings.Contains(lines, "PRIVATE") {
+		t.Fatalf("bad locators: %s", lines)
+	}
+}
+
 func TestOverflowShakeProtectsUnreadAndHeadroom(t *testing.T) {
 	for _, tc := range []string{"room", "tight", "repair", "withheld", "epoch"} {
 		t.Run(tc, func(t *testing.T) {

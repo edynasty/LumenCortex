@@ -1753,7 +1753,7 @@ candidateLoop:
 				retriedEmpty = true
 				// Reuse the sent observations, not a fresh poll. The normal candidate
 				// path still checks pending inputs, fences and the now reduced budget.
-				r.view = proj.view
+				r.view = proj.view.withoutHistory()
 				if len(r.view.items) != 0 {
 					canonical.omitView = false // dropView may have kept just the latest observation
 				}
