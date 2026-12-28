@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,11 +13,7 @@ import (
 
 func openMetadataStore(t *testing.T, metadata string) *Store {
 	t.Helper()
-	store, err := Open(filepath.Join(t.TempDir(), ".lumencortex"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
+	store := openFixtureStore(t)
 	if err := store.Create(context.Background(), Session{ID: "s", Goal: "goal", Status: "created", Metadata: json.RawMessage(metadata)}); err != nil {
 		t.Fatal(err)
 	}

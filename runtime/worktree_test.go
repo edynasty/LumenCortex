@@ -3,29 +3,64 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
+// TestMain owns this directory for the process lifetime. Never run commands
+// against the seed after publishing it: each workspace gets its own .git,
+// including the index and objects (no hard links or alternates).
+var gitSeed = sync.OnceValues(func() (string, error) {
+	root, err := os.MkdirTemp(os.Getenv(testHomeEnv), "git-seed-")
+	if err != nil {
+		return "", err
+	}
+	return root, seedGitRepo(root)
+})
+
+func newGitWorkspace(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	seed, err := gitSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(seed)); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// Tests that initialize a particular directory still use a fresh git init.
 func initGitRepo(t *testing.T, root string) {
 	t.Helper()
-	run := func(args ...string) {
+	if err := seedGitRepo(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedGitRepo(root string) error {
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("base\n"), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"init"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"},
+		{"add", "README.md"}, {"commit", "-m", "initial"},
+	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = root
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
+			return fmt.Errorf("git %v: %w: %s", args, err, out)
 		}
 	}
-	run("init")
-	run("config", "user.email", "test@example.com")
-	run("config", "user.name", "Test")
-	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "README.md")
-	run("commit", "-m", "initial")
+	return nil
 }
 
 func TestSessionWorktreeLifecycleAndAgentWorkspace(t *testing.T) {

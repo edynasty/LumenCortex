@@ -287,8 +287,9 @@ func TestToolPolicyRefusesSymlinkedSourceAndMissingPolicy(t *testing.T) {
 }
 
 func TestToolPolicyInvalidInputIsRefused(t *testing.T) {
-	engine := openPolicyEngine(t, t.TempDir())
-	ctx := context.Background()
+	// Invalid requests must fail before accessing workspace state.
+	var engine Engine
+	ctx := t.Context()
 	if _, err := engine.PrepareToolPolicy(ctx, -1, nil); !errors.Is(err, ErrToolPolicyInvalid) {
 		t.Fatalf("negative revision accepted: %v", err)
 	}

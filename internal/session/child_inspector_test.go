@@ -75,6 +75,26 @@ func TestChildInspectionReviewLatestInsertionCAS(t *testing.T) {
 	}
 }
 
+// A pre-ref alone is not a captured witness. Check the actual legacy row on
+// both sides of reconciliation, including that the row and column exist.
+func TestSR03InspectorLegacyHasNoWitness(t *testing.T) {
+	store, child := reconcileFixture(t)
+	pending := settledFixture(t, store, child)
+	assertUnwitnessed := func() {
+		t.Helper()
+		var missing bool
+		err := store.db.QueryRowContext(t.Context(), `SELECT inspection_pre_json IS NULL FROM derived_origins WHERE execution_id = ?`, pending.ExecutionID).Scan(&missing)
+		if err != nil || !missing {
+			t.Fatalf("legacy execution %q: witness absent=%v, err=%v", pending.ExecutionID, missing, err)
+		}
+	}
+	assertUnwitnessed()
+	if _, err := store.ReconcileNativeChild(t.Context(), "p", child); err != nil {
+		t.Fatal(err)
+	}
+	assertUnwitnessed()
+}
+
 // inspectorFixture is an interrupted native child with one unknown effect carrying a witness, admitted before the crash.
 func inspectorFixture(t *testing.T) (*Store, string) {
 	t.Helper()

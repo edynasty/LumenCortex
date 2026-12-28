@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,16 +22,11 @@ var t0 = time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 
 func maintenanceStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := t.TempDir()
-	s, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := openFixtureStore(t)
 	if err := s.EnsureMaintenanceState(context.Background(), "project", testPolicy, t0); err != nil {
 		t.Fatal(err)
 	}
-	return s, dir
+	return s, filepath.Dir(s.Path())
 }
 
 func finish(t *testing.T, s *Store, id, status string) {

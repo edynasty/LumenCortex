@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -188,44 +187,43 @@ func seedR204RangeOnRealSQLite(
 	}
 }
 
-// TestR204MeasureProfile captures quantitative wall-clock time, allocation bytes, live heap bytes,
-// and exact SQLite query/row counts at 2048, 2049, 6000, and 12000 groups (3,000B body per group)
-// on a real SQLite database across both 10 simulated 3-candidate steps (40 deriveRepairContext calls)
-// and cold SQLite Resume load.
-func TestR204MeasureProfile(t *testing.T) {
-	ctx := context.Background()
-	dbDir := filepath.Join(t.TempDir(), "r204-profile.db")
-	rawStore, err := session.Open(dbDir)
+func startRepairHistory(t *testing.T, sid, goal, input string, maxCtx int) (realSQLiteAgentStore, *run, []HistoryGroupMeta) {
+	t.Helper()
+	ctx := t.Context()
+	rawStore, err := session.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = rawStore.Close() }()
-
-	const (
-		sid    = "s-r204-profile"
-		maxCtx = 32768
-	)
-	if err := rawStore.Create(ctx, session.Session{ID: sid, Goal: "R2-04 scaling profile", Status: "running"}); err != nil {
+	t.Cleanup(func() { rawStore.Close() })
+	if err := rawStore.Create(ctx, session.Session{ID: sid, Goal: goal, Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := rawStore.BeginRun(ctx, sid, session.RunStart{
 		RunID: "run-r204",
-		Input: &protocol.Message{Role: "user", Content: "long multi-thousand-step turn"},
+		Input: &protocol.Message{Role: "user", Content: input},
 	}); err != nil {
 		t.Fatal(err)
 	}
-
-	baseStore := realSQLiteAgentStore{s: rawStore}
-	cStore := &countingAgentStore{Store: baseStore}
-
-	rLive := &run{}
-	if err := rLive.load(ctx, baseStore, sid, nil, maxCtx); err != nil {
+	store := realSQLiteAgentStore{s: rawStore}
+	live := &run{}
+	if err := live.load(ctx, store, sid, nil, maxCtx); err != nil {
 		t.Fatal(err)
 	}
-	allGroups := []HistoryGroupMeta{{
-		Seq: rLive.transcript[0].Seq, LastSeq: rLive.transcript[0].Seq,
+	return store, live, []HistoryGroupMeta{{
+		Seq: live.transcript[0].Seq, LastSeq: live.transcript[0].Seq,
 		Role: "user", AnsweredSeq: -1, MutationEvidence: MutationNone,
 	}}
+}
+
+// TestR204MeasureProfile measures 40 derives and cold SQLite resume per checkpoint.
+func TestR204MeasureProfile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skip the allocation/latency profile; the 12k-group parity and scan checks still run")
+	}
+	ctx := t.Context()
+	const sid, maxCtx = "s-r204-profile", 32768
+	baseStore, rLive, allGroups := startRepairHistory(t, sid, "R2-04 scaling profile", "long multi-thousand-step turn", maxCtx)
+	cStore := &countingAgentStore{Store: baseStore}
 
 	body := strings.Repeat("x", 3000)
 	checkpoints := []int{2048, 2049, 6000, 12000}
@@ -239,8 +237,6 @@ func TestR204MeasureProfile(t *testing.T) {
 
 		runtime.GC()
 		var msBefore, msAfter runtime.MemStats
-		runtime.ReadMemStats(&msBefore)
-
 		t0 := time.Now()
 		repSingle, err := rLive.deriveRepairContext(ctx, cStore, sid)
 		if err != nil {
@@ -302,39 +298,10 @@ func TestR204MeasureProfile(t *testing.T) {
 //     and explicit SQLite streaming reconstruction produce 100% identical RepairContext structs across
 //     2047, 2048, 2049, 2050, 6000, and 12000 groups, as well as after a new external user turn post-overflow.
 func TestR204IncrementalBaseSMParityAndZeroPerStepSQLiteScans(t *testing.T) {
-	ctx := context.Background()
-	dbDir := filepath.Join(t.TempDir(), "r204-parity.db")
-	rawStore, err := session.Open(dbDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rawStore.Close() }()
-
-	const (
-		sid    = "s-r204-parity"
-		maxCtx = 16384
-	)
-	if err := rawStore.Create(ctx, session.Session{ID: sid, Goal: "R2-04 baseSM parity", Status: "running"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := rawStore.BeginRun(ctx, sid, session.RunStart{
-		RunID: "run-r204",
-		Input: &protocol.Message{Role: "user", Content: "initial turn"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	baseStore := realSQLiteAgentStore{s: rawStore}
+	ctx := t.Context()
+	const sid, maxCtx = "s-r204-parity", 16384
+	baseStore, rLive, allGroups := startRepairHistory(t, sid, "R2-04 baseSM parity", "initial turn", maxCtx)
 	cStore := &countingAgentStore{Store: baseStore}
-
-	rLive := &run{}
-	if err := rLive.load(ctx, baseStore, sid, nil, maxCtx); err != nil {
-		t.Fatal(err)
-	}
-	allGroups := []HistoryGroupMeta{{
-		Seq: rLive.transcript[0].Seq, LastSeq: rLive.transcript[0].Seq,
-		Role: "user", AnsweredSeq: -1, MutationEvidence: MutationNone,
-	}}
-
 	body := strings.Repeat("z", 1024)
 	nextGroup := 2
 	for _, target := range []int{2047, 2048, 2049, 2050, 6000, 12000} {
@@ -346,13 +313,13 @@ func TestR204IncrementalBaseSMParityAndZeroPerStepSQLiteScans(t *testing.T) {
 				target, len(rLive.historyGroups), MaxInMemoryHistoryGroups)
 		}
 
+		wantRep := DeriveRepairContextFromHistory(allGroups)
 		cStore.resetCounts()
 		for k := 0; k < 4; k++ {
 			liveRep, err := rLive.deriveRepairContext(ctx, cStore, sid)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantRep := DeriveRepairContextFromHistory(allGroups)
 			if liveRep != wantRep {
 				t.Fatalf("at %d groups: liveRep != reference DeriveRepairContextFromHistory:\nlive=%+v\nwant=%+v",
 					target, liveRep, wantRep)
@@ -381,7 +348,6 @@ func TestR204IncrementalBaseSMParityAndZeroPerStepSQLiteScans(t *testing.T) {
 			t.Fatalf("at %d groups: post-load cold deriveRepairContext executed %d Transcript scans and %d exec queries, want 0!",
 				target, scans, execQ)
 		}
-		wantRep := DeriveRepairContextFromHistory(allGroups)
 		if coldRep != wantRep {
 			t.Fatalf("at %d groups: coldRep != reference:\ncold=%+v\nwant=%+v", target, coldRep, wantRep)
 		}

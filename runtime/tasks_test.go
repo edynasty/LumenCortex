@@ -170,22 +170,13 @@ func contains(names []string, name string) bool {
 // taskRepo is a git workspace with one commit that holds link, a symlink to escape outside it.
 func taskRepo(t *testing.T) (root, escape string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	root = t.TempDir()
+	root = newGitWorkspace(t)
 	escape = t.TempDir()
-	initGitRepo(t, root)
 	if err := os.Symlink(escape, filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"add", "link"}, {"commit", "-m", "link"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
+	runGitIn(t, root, "add", "link")
+	runGitIn(t, root, "commit", "-m", "link")
 	return root, escape
 }
 

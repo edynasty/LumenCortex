@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,14 +17,10 @@ import (
 // the workspace trusted (ADR-0013) unless untrusted is set.
 func trustedProject(t *testing.T, checks string, untrusted bool) (*Engine, string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	root := t.TempDir()
+	root := newGitWorkspace(t)
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
-	initGitRepo(t, root)
 	setProjectChecks(t, root, checks)
 	trust := `"trustedWorkspaces": [` + quoteJSON(root) + `], `
 	if untrusted {

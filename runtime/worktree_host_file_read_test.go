@@ -47,7 +47,7 @@ func TestReadWorkspaceFileReportsTextShapeAndTheEditingRevision(t *testing.T) {
 }
 
 func TestReadWorkspaceFileReportsBinaryWithoutContent(t *testing.T) {
-	engine := openTestEngine(t)
+	engine := &Engine{workspace: t.TempDir()}
 	for name, raw := range map[string][]byte{
 		"nul":          []byte("text\x00more"),
 		"invalid utf8": {'a', 0xff, 0xfe, '\n'},

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,11 +11,7 @@ import (
 
 func openJobsStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(filepath.Join(t.TempDir(), ".lumencortex"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openFixtureStore(t)
 	if err := store.Create(context.Background(), Session{ID: "session_jobs", Goal: "jobs"}); err != nil {
 		t.Fatal(err)
 	}

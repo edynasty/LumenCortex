@@ -18,7 +18,7 @@ import (
 )
 
 // These tests exercise the request-provenance persistence layer (ADR-0018) against a real SQLite
-// database migrated to version 6, with HOME and the XDG directories pointed at temporary directories.
+// database at the current schema, with HOME and the XDG directories pointed at temporary directories.
 
 func provStore(t *testing.T) *Store {
 	t.Helper()
