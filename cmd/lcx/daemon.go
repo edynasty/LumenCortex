@@ -60,11 +60,13 @@ func runDaemonServe(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	build := currentBuild()
 	d, err := daemon.Start(daemon.Config{
 		Profile:            pf.profile,
 		RuntimeDir:         pf.runtimeDir,
 		StateDir:           pf.stateDir,
-		ProductVersion:     currentBuild().Version,
+		ProductVersion:     build.Version,
+		BuildRevision:      daemon.BuildRevision{Commit: build.Commit, CommitTime: build.CommitTime, Modified: build.Modified},
 		ProviderFactory:    providerFactory,
 		CredentialResolver: cliCredentials(),
 		Eval:               evalOptionsFromEnv(),
@@ -108,8 +110,21 @@ func runDaemonStatus(args []string) error {
 	}
 	if running {
 		out["endpoint"] = ep
+		out["companion"] = currentBuild()
+		out["verifiedDefault"] = daemon.VerifiedDefault(paths, ep)
 	}
 	return printJSON(out)
+}
+
+// The build of the ensuring executable can differ from the resident daemon even at the same
+// product version. Return both in one invocation; do not infer a resident revision from its path.
+func printEnsured(paths daemon.ProfilePaths, ep daemon.EndpointInfo, started bool) error {
+	return printJSON(map[string]any{
+		"started":         started,
+		"endpoint":        ep,
+		"companion":       currentBuild(),
+		"verifiedDefault": daemon.VerifiedDefault(paths, ep),
+	})
 }
 
 func runDaemonEnsure(ctx context.Context, args []string) error {
@@ -124,7 +139,7 @@ func runDaemonEnsure(ctx context.Context, args []string) error {
 		return err
 	}
 	if ep, running, err := daemon.IsRunning(paths); err == nil && running && probeUnixSocket(ep.SocketPath) {
-		return printJSON(map[string]any{"started": false, "endpoint": ep})
+		return printEnsured(paths, ep, false)
 	}
 
 	exe, err := os.Executable()
@@ -143,6 +158,7 @@ func runDaemonEnsure(ctx context.Context, args []string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon process: %w", err)
 	}
+	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(*wait)
@@ -151,7 +167,7 @@ func runDaemonEnsure(ctx context.Context, args []string) error {
 			return ctx.Err()
 		}
 		if ep, running, err := daemon.IsRunning(paths); err == nil && running && probeUnixSocket(ep.SocketPath) {
-			return printJSON(map[string]any{"started": true, "endpoint": ep})
+			return printEnsured(paths, ep, ep.PID == pid)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

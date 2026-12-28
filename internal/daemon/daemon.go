@@ -28,6 +28,7 @@ type Config struct {
 	RuntimeDir         string
 	StateDir           string
 	ProductVersion     string
+	BuildRevision      BuildRevision
 	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
 	CredentialResolver config.CredentialResolver
 	// Eval is a host-only startup opt-in. Nil disables eval for every workspace.
@@ -92,7 +93,7 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	inst, err := AcquireInstance(paths)
+	inst, err := acquireInstance(paths, cfg.BuildRevision)
 	if err != nil {
 		return nil, err
 	}

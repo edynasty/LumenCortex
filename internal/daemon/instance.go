@@ -113,6 +113,14 @@ func defaultStateDir(profile string) (string, error) {
 	return filepath.Join(home, ".local", "state", "lumencortex", "daemon", profile), nil
 }
 
+// BuildRevision supplements the version in host.handshake without changing the Host wire format.
+// It describes the running image, not whatever executable currently occupies its pathname.
+type BuildRevision struct {
+	Commit     string `json:"commit,omitempty"`
+	CommitTime string `json:"commitTime,omitempty"`
+	Modified   bool   `json:"modified,omitempty"`
+}
+
 // EndpointInfo is the rendezvous document published atomically to <runtimeDir>/endpoint.json while
 // the daemon holds its single-instance lock.
 type EndpointInfo struct {
@@ -124,6 +132,7 @@ type EndpointInfo struct {
 	HostAPI          string    `json:"hostApi"`
 	WireProtocol     string    `json:"wireProtocol"`
 	StartedAt        time.Time `json:"startedAt"`
+	BuildRevision
 }
 
 // Instance holds the exclusive single-instance daemon lock, the exclusive ownership of the persistent
@@ -142,6 +151,10 @@ type Instance struct {
 // TCP fallback), safely cleans up any stale socket left by a dead process, binds the 0600 Unix domain
 // socket, and atomically writes endpoint.json.
 func AcquireInstance(paths ProfilePaths) (*Instance, error) {
+	return acquireInstance(paths, BuildRevision{})
+}
+
+func acquireInstance(paths ProfilePaths, revision BuildRevision) (*Instance, error) {
 	if runtime.GOOS == "windows" {
 		return nil, ErrWindowsIPCNotAuthorized
 	}
@@ -223,6 +236,7 @@ func AcquireInstance(paths ProfilePaths) (*Instance, error) {
 		HostAPI:          hostapi.APIVersion,
 		WireProtocol:     hostapi.WireProtocolVersion,
 		StartedAt:        time.Now().UTC(),
+		BuildRevision:    revision,
 	}
 	encoded, err := json.MarshalIndent(ep, "", "  ")
 	if err != nil {
@@ -294,6 +308,31 @@ func VerifyEndpointPeer(paths ProfilePaths, ep EndpointInfo) error {
 		return ErrPeerMismatch
 	}
 	return nil
+}
+
+// VerifiedDefault reports whether the kernel peer and both ownership locks identify the default
+// profile. Older desktops did not publish stateDir: require the held state lock's PID to corroborate
+// the peer in that case, never a stale PID file alone. The caller must still authenticate and fence
+// the original server instance on the very connection that carries a drain.
+func VerifiedDefault(paths ProfilePaths, ep EndpointInfo) bool {
+	defaults, err := ResolveProfilePaths(DefaultProfileName, "", "")
+	if err != nil || paths != defaults || ep.ServerInstanceID == "" || ep.StartedAt.IsZero() ||
+		(ep.StateDir != "" && ep.StateDir != defaults.StateDir) || VerifyEndpointPeer(paths, ep) != nil {
+		return false
+	}
+	live, running, err := IsRunning(paths)
+	if err != nil || !running || live != ep {
+		return false
+	}
+	held, err := runlock.ExclusiveHeld(paths.StateDir, daemonStateLockID)
+	if err != nil || !held {
+		return false
+	}
+	if ep.StateDir == "" {
+		data, err := os.ReadFile(filepath.Join(paths.StateDir, daemonStateLockID+".lock"))
+		return err == nil && strings.HasPrefix(string(data), fmt.Sprintf("pid=%d ", ep.PID))
+	}
+	return true
 }
 
 // ReadEndpoint reads <runtimeDir>/endpoint.json if present.

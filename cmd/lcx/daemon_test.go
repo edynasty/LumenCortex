@@ -26,7 +26,7 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 
 	bin := filepath.Join(base, "lcx")
-	build := exec.Command("go", "build", "-o", bin, ".")
+	build := exec.Command("go", "build", "-ldflags", "-X main.commit=fixture-revision", "-o", bin, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=1", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build lcx: %v\n%s", err, out)
@@ -81,8 +81,21 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	if _, running, err := daemon.IsRunning(pathsDefault); err != nil || running {
 		t.Fatalf("started an idle profile: %v", err)
 	}
-	runCLI("daemon", "ensure")
+	rawDefault := runCLI("daemon", "ensure")
 	t.Cleanup(func() { _ = exec.Command(bin, "daemon", "stop", "--confirm").Run() })
+	var discovered struct {
+		VerifiedDefault bool                `json:"verifiedDefault"`
+		Companion       buildInfo           `json:"companion"`
+		Endpoint        daemon.EndpointInfo `json:"endpoint"`
+	}
+	if err := json.Unmarshal(rawDefault, &discovered); err != nil || !discovered.VerifiedDefault || discovered.Companion.Version == "" ||
+		discovered.Companion.Commit != "fixture-revision" || discovered.Endpoint.Commit != discovered.Companion.Commit {
+		t.Fatalf("default daemon build discovery: %+v, %v", discovered, err)
+	}
+	var status struct{ Companion buildInfo }
+	if err := json.Unmarshal(runCLI("daemon", "status"), &status); err != nil || status.Companion != discovered.Companion {
+		t.Fatalf("status must identify the executable that would perform the restart: %+v, %v", status.Companion, err)
+	}
 	prior, running, err := daemon.IsRunning(pathsDefault)
 	if err != nil || !running {
 		t.Fatalf("default profile: %v", err)
@@ -92,6 +105,31 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 	if err := daemon.VerifyEndpointPeer(pathsDefault, wrong); err == nil {
 		t.Fatal("accepted a stale daemon PID")
 	}
+	t.Run("legacy endpoint needs the matching held state lock", func(t *testing.T) {
+		publish := func(ep daemon.EndpointInfo) {
+			t.Helper()
+			raw, err := json.Marshal(ep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pathsDefault.EndpointPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer publish(prior)
+		legacy := prior
+		legacy.StateDir = ""
+		legacy.BuildRevision = daemon.BuildRevision{}
+		publish(legacy)
+		if !daemon.VerifiedDefault(pathsDefault, legacy) || daemon.VerifiedDefault(pathsDefault, prior) {
+			t.Fatal("did not distinguish the live legacy endpoint from a changed rendezvous")
+		}
+		t.Setenv("XDG_STATE_HOME", filepath.Join(home, "other-default"))
+		other, err := daemon.ResolveProfilePaths(daemon.DefaultProfileName, "", "")
+		if err != nil || daemon.VerifiedDefault(other, legacy) {
+			t.Fatalf("legacy endpoint gave authority over unrelated state: %v", err)
+		}
+	})
 	if notice, err := afterSwap(t.Context(), bin, false); err != nil || !strings.Contains(notice, "Restart") {
 		t.Fatalf("notice: %s %v", notice, err)
 	}
@@ -117,6 +155,9 @@ func TestDaemonCLIEndToEndEnsureClientRegisterAndStop(t *testing.T) {
 		prior, running, err := daemon.IsRunning(p)
 		if err != nil || !running {
 			t.Fatal("custom daemon did not start")
+		}
+		if daemon.VerifiedDefault(p, prior) {
+			t.Fatal("default runtime with custom state was eligible for automatic replacement")
 		}
 		_, err = afterSwap(t.Context(), bin, true)
 		live, running, probeErr := daemon.IsRunning(p)
