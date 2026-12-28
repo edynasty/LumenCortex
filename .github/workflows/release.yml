@@ -1,35 +1,80 @@
 name: Core release
 
-# A Core tag vX.Y.Z publishes the Go module consumed by Desktop. The tag must agree with
-# runtime.GoRuntimePreviewVersion and point at a clean, tested commit; Desktop pins the tag only
-# after it is published. scripts/release-check.sh is the same gate used locally.
-
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '1'
+  GOFLAGS: ''
 
 concurrency:
   group: core-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  validate-and-publish:
-    runs-on: ubuntu-latest
+  validate:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-          cache: true
-      - name: Release check (tag, version, Go tests)
-        run: scripts/release-check.sh --mode release
+      - run: scripts/release-check.sh --mode release
+
+  package:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, platform: linux_amd64}
+          - {runner: macos-15, platform: darwin_arm64}
+          - {runner: macos-15-intel, platform: darwin_amd64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build and smoke-test the native SQLite CLI
+        run: bash scripts/package-cli.sh "$GITHUB_REF_NAME" '${{ matrix.platform }}' "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.platform }}
+          path: ${{ runner.temp }}/dist/lcx_*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: dist
+      - name: Require the complete platform set and checksum archive basenames
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          files=(lcx_"${GITHUB_REF_NAME#v}"_{darwin_amd64,darwin_arm64,linux_amd64}.tar.gz)
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/lcx_*.tar.gz
+            dist/SHA256SUMS
