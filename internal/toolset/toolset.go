@@ -476,7 +476,7 @@ func (s *Set) registerBuiltins(noRecall, singleRead bool) {
 	}
 	s.registerLSPTools()
 	if s.mcp != nil || s.clientMCP != nil {
-		s.registerMCPTools()
+		s.registerMCPTools(nil)
 	}
 	if s.subagents != nil {
 		s.registerSubagentTools()

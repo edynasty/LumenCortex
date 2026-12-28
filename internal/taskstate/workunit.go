@@ -173,10 +173,23 @@ func (m *WorkUnitManager) Seed(units []WorkUnit) error {
 	}
 	status := make(map[string]WorkUnitStatus, len(units))
 	for i := range units {
-		units[i].DependsOn = uniqueStrings(units[i].DependsOn)
-		status[units[i].ID] = units[i].Status
+		unit := &units[i]
+		unit.DependsOn = uniqueStrings(unit.DependsOn)
+		unit.RequiredEvidence = uniqueStrings(unit.RequiredEvidence)
+		unit.Checks = uniqueStrings(unit.Checks)
+		unit.CheckResults = nil
+		status[unit.ID] = unit.Status
 	}
 	for _, unit := range units {
+		// A new seed has no evaluator verdicts. Restoring a persisted unit does not use Seed.
+		if unit.Status == WorkCompleted {
+			if len(unit.Checks) > 0 {
+				return fmt.Errorf("work unit %s cannot start completed: its checks must run first", unit.ID)
+			}
+			if err := unit.validateEvidence(); err != nil {
+				return err
+			}
+		}
 		for _, dep := range unit.DependsOn {
 			if dep == unit.ID {
 				return fmt.Errorf("work unit %s cannot depend on itself", unit.ID)
@@ -194,9 +207,6 @@ func (m *WorkUnitManager) Seed(units []WorkUnit) error {
 		return err
 	}
 	for _, unit := range units {
-		unit.RequiredEvidence = uniqueStrings(unit.RequiredEvidence)
-		unit.Checks = uniqueStrings(unit.Checks)
-		unit.CheckResults = nil
 		m.State.Order = append(m.State.Order, unit.ID)
 		m.State.Items[unit.ID] = unit
 	}
@@ -312,31 +322,57 @@ func (m *WorkUnitManager) EnsureActive() (*WorkUnit, error) {
 	return nil, nil
 }
 
+// ValidateCompletion checks what can be decided before running any check commands.
+// A supplied evidence list replaces the stored list rather than extending it.
+func (m *WorkUnitManager) ValidateCompletion(id string, evidence *[]EvidenceRef) error {
+	unit, ok := m.State.Items[id]
+	if !ok {
+		return fmt.Errorf("unknown work unit: %s", id)
+	}
+	if unit.Status != WorkCompleted {
+		if err := m.DependenciesCompleted(id); err != nil {
+			return err
+		}
+		if !allowedWorkTransition(unit.Status, WorkCompleted) {
+			return fmt.Errorf("work unit %s cannot transition %s -> completed: only active or verifying units can complete", id, unit.Status)
+		}
+	}
+	if evidence != nil {
+		unit.Evidence = *evidence
+	}
+	return unit.validateEvidence()
+}
+
 func (m *WorkUnitManager) Update(id string, patch WorkUnitPatch) (WorkUnit, error) {
 	unit, ok := m.State.Items[id]
 	if !ok {
 		return WorkUnit{}, fmt.Errorf("unknown work unit: %s", id)
 	}
+	changing := patch.Status != nil && *patch.Status != unit.Status
+	completing := changing && *patch.Status == WorkCompleted
+	if changing && !completing && !allowedWorkTransition(unit.Status, *patch.Status) {
+		return WorkUnit{}, fmt.Errorf("work unit %s cannot transition %s -> %s", id, unit.Status, *patch.Status)
+	}
+	if patch.CheckResults != nil {
+		unit.CheckResults = slices.Clone(*patch.CheckResults)
+	}
+	// A later evidence edit cannot strip the basis of a completed unit.
+	if completing || unit.Status == WorkCompleted && (patch.Evidence != nil || patch.CheckResults != nil) {
+		if err := m.ValidateCompletion(id, patch.Evidence); err != nil {
+			return WorkUnit{}, err
+		}
+		if failing := unit.FailingChecks(); len(failing) > 0 {
+			return WorkUnit{}, fmt.Errorf("work unit %s has checks that did not pass: %s", id, strings.Join(failing, ", "))
+		}
+	}
 	if patch.Summary != nil {
 		unit.Summary = strings.TrimSpace(*patch.Summary)
 	}
 	if patch.Evidence != nil {
-		unit.Evidence = append([]EvidenceRef(nil), (*patch.Evidence)...)
+		unit.Evidence = slices.Clone(*patch.Evidence)
 	}
-	if patch.CheckResults != nil {
-		unit.CheckResults = append([]UnitCheck(nil), (*patch.CheckResults)...)
-	}
-	if patch.Status != nil && *patch.Status != unit.Status {
-		if !allowedWorkTransition(unit.Status, *patch.Status) {
-			return WorkUnit{}, fmt.Errorf("work unit %s cannot transition %s -> %s", id, unit.Status, *patch.Status)
-		}
-		if *patch.Status == WorkCompleted {
-			if err := m.DependenciesCompleted(id); err != nil {
-				return WorkUnit{}, err
-			}
-			if err := completionReady(unit); err != nil {
-				return WorkUnit{}, err
-			}
+	if changing {
+		if completing {
 			now := m.now().UTC()
 			unit.CompletedAt = &now
 		}
@@ -351,6 +387,16 @@ func (m *WorkUnitManager) Update(id string, patch WorkUnitPatch) (WorkUnit, erro
 		_, _ = m.EnsureActive()
 	}
 	return unit, nil
+}
+
+// HasIncomplete checks the completion gate without copying the open units.
+func (s *WorkUnitState) HasIncomplete() bool {
+	for _, id := range s.Order {
+		if !terminalWorkStatus(s.Items[id].Status) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *WorkUnitManager) Incomplete() []WorkUnit {
@@ -423,20 +469,26 @@ func (m *WorkUnitManager) DependenciesCompleted(id string) error {
 	return fmt.Errorf("work unit %s cannot complete before its dependencies: %s", id, strings.Join(unmet, ", "))
 }
 
-// completionReady: the unit's required evidence is recorded and every listed check has a passed
-// evaluator verdict. A check without a verdict never counts as passed.
-func completionReady(unit WorkUnit) error {
-	evidence := map[string]bool{}
-	for _, item := range unit.Evidence {
-		evidence[strings.TrimSpace(item.Requirement)] = true
+// The requirement identifies the question, not its answer. Model-supplied references
+// and summaries document it; neither is an evaluator verdict.
+func (u WorkUnit) validateEvidence() error {
+	if len(u.RequiredEvidence) == 0 {
+		return nil
 	}
-	for _, required := range unit.RequiredEvidence {
-		if !evidence[required] {
-			return fmt.Errorf("work unit %s missing required evidence: %s", unit.ID, required)
+	recorded := make(map[string]bool, len(u.Evidence))
+	for _, item := range u.Evidence {
+		if strings.TrimSpace(item.Ref) != "" || strings.TrimSpace(item.Summary) != "" {
+			recorded[strings.TrimSpace(item.Requirement)] = true
 		}
 	}
-	if failing := unit.FailingChecks(); len(failing) > 0 {
-		return fmt.Errorf("work unit %s has checks that did not pass: %s", unit.ID, strings.Join(failing, ", "))
+	var missing []string
+	for _, required := range u.RequiredEvidence {
+		if !recorded[required] {
+			missing = append(missing, required)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("work unit %s missing required evidence: %s; provide each requirement with a nonblank ref or summary", u.ID, strings.Join(missing, ", "))
 	}
 	return nil
 }

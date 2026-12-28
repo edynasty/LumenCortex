@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/toolset"
+	"github.com/edynasty/LumenCortex/internal/workflow"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -103,6 +105,11 @@ type ToolCatalog interface {
 	Catalog() []toolset.CatalogTool
 }
 
+func workUnitToolsEnabled(tools Tools) bool {
+	gate, ok := tools.(interface{ WorkUnitToolsEnabled() bool })
+	return !ok || gate.WorkUnitToolsEnabled()
+}
+
 // resolveStepTools makes one policy observation for all three views. In particular,
 // Catalog describes registration, not an MCP server's current effective permission.
 func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
@@ -148,7 +155,7 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	}
 	// Work units execute inside the loop, but their schemas follow the same
 	// admission snapshot as the toolset, including in reports and replay.
-	if gate, ok := tools.(interface{ WorkUnitToolsEnabled() bool }); !ok || gate.WorkUnitToolsEnabled() {
+	if workUnitToolsEnabled(tools) {
 		for _, spec := range workUnitToolSpecs() {
 			add(spec, "task", "")
 		}
@@ -172,6 +179,50 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	}
 	add(delegationSpec(grant, in.TaskAgents), "delegation", reason)
 	return entries
+}
+
+// ForAction uses the same filtered catalog for workflow admission and dispatch.
+// Extension calls are observed under the method name, not the gateway name.
+func (in StepToolsInput) ForAction(tools Tools, wf *workflow.Runtime) (StepToolsInput, []StepTool, error) {
+	if wf != nil {
+		in.Allowlist = wf.EffectiveAllowlist(in.Allowlist)
+	}
+	included := IncludedStepTools(tools, in)
+	if wf == nil || wf.CanFinish() {
+		return in, included, nil
+	}
+	has := func(name string) bool {
+		_, ok := slices.BinarySearchFunc(included, name, func(t StepTool, name string) int {
+			return strings.Compare(t.Spec.Name, name)
+		})
+		return ok
+	}
+	var methods []string
+	canUseExtension := func(name string) bool {
+		if methods == nil {
+			if registry, ok := tools.(interface{ ExtensionMethods() []string }); ok {
+				methods = registry.ExtensionMethods()
+			}
+		}
+		return slices.ContainsFunc(methods, func(method string) bool {
+			return (name == toolset.ToolUseExtension || name == method) && in.restriction(method) == ""
+		})
+	}
+	// A replay reports only its inner calls. Even a gateway describe is
+	// denied unless the current action grants at least one method.
+	observable := func(name string) bool {
+		return name != toolApplyExperience && (name != toolset.ToolUseExtension || canUseExtension(name))
+	}
+	if !slices.ContainsFunc(included, func(t StepTool) bool { return observable(t.Spec.Name) }) {
+		return in, nil, fmt.Errorf("workflow action %q needs evidence but has no available tools", wf.CurrentAction)
+	}
+	err := wf.CheckProgress(func(name string) bool {
+		if has(name) {
+			return observable(name)
+		}
+		return has(toolset.ToolUseExtension) && canUseExtension(name)
+	})
+	return in, included, err
 }
 
 // StepSpecs is the dispatch and recovery view, in composition order.

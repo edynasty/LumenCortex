@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // The approval of a check set is bound to the generation the host read: of two approvals naming the
@@ -214,6 +215,34 @@ func TestAcceptCheckResultRefusesAnUnapprovedDefinition(t *testing.T) {
 	}
 	if state := approvalState(t, engine); state.Approved {
 		t.Fatalf("the refused acceptance approved the set: %+v", state)
+	}
+}
+
+func TestWorkflowToolCannotGrantHumanApproval(t *testing.T) {
+	e := openTestEngine(t)
+	ctx := t.Context()
+	id := newTestSession(t, e, "inspect the directory before approval").ID
+	wf := []byte(`{"id":"ship","actions":{"review":{"terminal":true,"allowedTools":["list_dir"],
+		"outcomes":[{"when":{"tool":"list_dir","ok":true},"set":{"ready":true,"approved":true}},
+			{"when":{"tool":"bash"},"set":{"ready":false}}],
+		"completeWhen":{"fact":"ready"},"gates":[{"id":"release","type":"human","fact":"approved"}]}}}`)
+	batch := toolCallResponse("inspect", "list_dir", `{"path":"."}`)
+	batch.Message.ToolCalls = append(batch.Message.ToolCalls, toolCallResponse("refused", "bash", `{"command":"true"}`).Message.ToolCalls...)
+	p := &notebookProvider{responses: []protocol.ProviderResponse{batch, finalResponse("unapproved")}}
+	result, err := e.runAgentWith(ctx, id, p, AgentOptions{Workflow: wf, MaxSteps: 3})
+	if err != nil || result.Status != "waiting_gate" || len(p.requests) != 1 || result.Spend.ToolCalls != 1 {
+		t.Fatalf("tool or refused sibling changed the gate: %+v %v", result, err)
+	}
+	view, err := e.SessionWorkflow(ctx, id)
+	if err != nil || view.CanFinish || len(view.WaitingGates) != 1 || view.WaitingGates[0].ID != "release" {
+		t.Fatalf("gate after reload: %+v %v", view, err)
+	}
+	if _, err := e.ApproveWorkflowGate(ctx, id, "release", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	view, err = e.SessionWorkflow(ctx, id)
+	if err != nil || !view.CanFinish || len(view.PendingGates) != 0 {
+		t.Fatalf("explicit approval lost: %+v %v", view, err)
 	}
 }
 

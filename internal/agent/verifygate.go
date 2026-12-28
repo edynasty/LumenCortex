@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/evaluator"
@@ -36,49 +38,61 @@ type VerificationOptions struct {
 	Review bool
 }
 
-// verificationGate runs the completion gate's verification levels: PreVerify hooks, the configured
-// required checks, the semantic verifier, the claims' coverage, the single independent review, and
-// Stop/Completion hooks. It returns the correction text to give the model, or an exit when the
-// repair budget is used up. An empty correction with a nil exit means completion may proceed.
-func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, opts Options, step int64, final string, usage *protocol.Usage, executionVerdicts []evaluator.Verdict) (string, *ExitCause) {
-	fingerprint := l.currentFingerprint(ctx)
+// An advisory opinion on a read-only answer does not opt the conversation
+// into running project commands. Explicit requirements still apply.
+func (r *run) advisoryTurn(opts Options) bool {
+	return opts.Interactive && r.wf == nil && !r.mutated &&
+		!opts.Verification.RequireSemantic && !opts.Verification.RequireIndependent && len(r.ts.RequiredClaims()) == 0
+}
+
+// verificationGate adds semantic verification, claim coverage, the single independent
+// review and PostVerify hooks to this proposal's already decided required checks.
+func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run, opts Options, step int64, final string, usage *protocol.Usage, executionVerdicts []evaluator.Verdict) (string, *ExitCause) {
+	sessionID, goal := state.ID, r.ts.Objective(state.Goal)
 	// The repair budget is the run's own: a new turn starts with a fresh one, however many attempts
 	// the previous turn recorded (the record keeps them as history).
 	attempt := len(r.attempts) + 1
-	pre := l.runHook(ctx, sessionID, opts.RunID, verifyEventBeforeVerification, HookRequest{
-		Step: step, Detail: map[string]any{"attempt": attempt},
-	})
-	if pre.Denied() {
-		return hookFeedback(pre), nil
-	}
-
-	verdicts := executionVerdicts
-	if verdicts == nil {
-		// An interactive turn that changed nothing decided no checks above; decide them once here.
-		var cause *ExitCause
-		if verdicts, cause = l.decideRequired(ctx); cause != nil {
-			return "", cause
-		}
-	}
-	execution, semantic := CheckVerdicts(verdicts)
+	execution, semantic := CheckVerdicts(executionVerdicts)
 	requireSemantic := opts.Verification.RequireSemantic || len(r.ts.RequiredClaims()) > 0
-	if l.Verifier != nil {
+	// Pin required evidence before any additional commands. Sample only once
+	// when the proposal has just one batch of checks.
+	var fingerprint string
+	if len(executionVerdicts) > 0 {
+		fingerprint = l.currentFingerprint(ctx)
+	}
+	if l.Verifier != nil && !r.advisoryTurn(opts) {
 		verified, verifyErr := l.Verifier.Verify(ctx, verify.VerifyRequest{
-			SessionID: sessionID, RunID: opts.RunID, Goal: r.ts.Objective(""), Final: final,
+			SessionID: sessionID, RunID: opts.RunID, Goal: goal, Final: final,
 			Attempt: attempt, Claims: r.ts.Claims, Execution: execution,
 		})
 		if verifyErr != nil {
-			if ctx.Err() != nil {
-				return "", &ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: verifyErr}
-			}
-			// A verifier that could not run decides nothing: the semantic level stays UNKNOWN rather
-			// than becoming a pass.
+			// A failed evaluator is not missing evidence that a reviewer can
+			// supply. In particular, a fence or store error ends the run.
 			l.emit("verification.verifier_failed", sessionID, map[string]any{"step": step, "error": verifyErr.Error()})
-		} else {
-			semantic = append(semantic, verified...)
+			cause := checkFailureExit(ctx, verifyErr)
+			return "", &cause
 		}
+		for _, v := range verified {
+			if v.Level == verify.LevelSemantic && v.Source.Trusted() && v.Status == verify.StatusSpecUnapproved {
+				return "", &ExitCause{Status: StatusFailed, Kind: KindSpecUnapproved,
+					Err: fmt.Errorf("%w: %s", ErrChecksUnapproved, v.Check)}
+			}
+		}
+		if len(verified) > 0 && len(executionVerdicts) > 0 {
+			after := l.currentFingerprint(ctx)
+			if after != fingerprint {
+				// The commands really passed, but not for this proposal. Keep
+				// their history and require a fresh decision on the next attempt.
+				invalidatePasses(execution)
+				invalidatePasses(semantic)
+				fingerprint = after
+			}
+		}
+		semantic = append(semantic, verified...)
 	}
-
+	if len(executionVerdicts) == 0 {
+		fingerprint = l.currentFingerprint(ctx)
+	}
 	// A confirmation tied to a workspace state that moved is stale: invalidate it first so the gate
 	// sees the real coverage and the model is asked to revalidate.
 	if changed := r.ts.InvalidateStaleClaims(fingerprint, time.Now().UTC()); len(changed) > 0 {
@@ -93,21 +107,36 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		RequireSemantic:    requireSemantic,
 		RequireIndependent: opts.Verification.RequireIndependent,
 		MaxRepairs:         opts.Verification.MaxRepairs,
-		Attempts:           append([]verify.Attempt(nil), r.attempts...),
-	}
-	// An optional opinion never decides the gate. A required semantic level that an approved check already
-	// satisfies needs no opinion; RequireIndependent always requires one when a review was requested.
-	reviewRequired := opts.Verification.RequireIndependent || (requireSemantic && !verify.Evaluate(gateIn, time.Now().UTC()).Passed)
-	if r.review != nil && reviewRequired {
-		// A moved workspace needs fresh host semantic evidence, not another review
-		// and not the old verdict. Keep that review in the durable history.
-		if fingerprint != "" && r.reviewFingerprint != "" && fingerprint != r.reviewFingerprint {
-			gateIn.RequireSemantic = true
-		} else {
-			gateIn.Semantic = append(gateIn.Semantic, r.review.Verdict())
-		}
+		Attempts:           r.attempts,
 	}
 	result := verify.Evaluate(gateIn, time.Now().UTC())
+	passedWithoutReview := result.Passed
+	// An approved check can already satisfy RequireSemantic. In that case a requested
+	// opinion is advisory, not evidence for a later proposal.
+	reviewRequired := opts.Verification.RequireIndependent || (requireSemantic && !result.Passed)
+	reviewRequest := func() verify.ReviewRequest {
+		// Match the reviewer's evidence view. Cached checks retain their evidence
+		// IDs but not the diagnostic tail; neither it nor the clock is evidence.
+		verdicts := slices.Concat(execution, semantic)
+		for i := range verdicts {
+			verdicts[i].Detail, verdicts[i].At = "", time.Time{}
+		}
+		return verify.ReviewRequest{
+			SessionID: sessionID, RunID: opts.RunID, Goal: goal, Final: final,
+			Claims: r.ts.Claims, Verdicts: verdicts, Evidence: evidenceRefs(execution, semantic),
+		}
+	}
+	if r.review != nil && reviewRequired {
+		// An unknown fingerprint never clears a refusal or reuses a pass. A changed
+		// proposal needs fresh evidence, not a second reviewer call.
+		known := fingerprint != "" && r.reviewFingerprint != ""
+		same := fingerprint == r.reviewFingerprint
+		if (!r.review.Passed && (!known || same)) || (r.review.Passed && known && same &&
+			r.reviewInputDigest != "" && r.reviewInputDigest == reviewDigest(reviewRequest())) {
+			gateIn.Semantic = append(gateIn.Semantic, r.review.Verdict())
+			result = verify.Evaluate(gateIn, time.Now().UTC())
+		}
+	}
 
 	// The single independent review runs at most once per run: when the rest of the gate passed, and
 	// when an independent semantic pass is the only thing between the gate and completion (the case
@@ -116,11 +145,7 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	// never by a second review.
 	if opts.Verification.Review && l.Reviewer != nil && !r.reviewed && (result.Passed || reviewCanDecide(gateIn, time.Now().UTC())) {
 		r.reviewed = true
-		request := verify.ReviewRequest{
-			SessionID: sessionID, RunID: opts.RunID, Goal: r.ts.Objective(""), Final: final,
-			Claims: r.ts.Claims, Verdicts: append(append([]verify.Verdict(nil), execution...), semantic...),
-			Evidence: evidenceRefs(execution, semantic),
-		}
+		request := reviewRequest()
 		// The review is a model request like any other: it is admitted against the run's budget
 		// before it is sent, so a request limit or token budget cannot be overrun by it.
 		reviewModel, reviewInput := l.reviewAdmission(ctx, opts, request)
@@ -149,6 +174,9 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 			}
 			r.review = &normalized
 			r.reviewFingerprint = fingerprint
+			if normalized.Passed && reviewRequired && fingerprint != "" {
+				r.reviewInputDigest = reviewDigest(request)
+			}
 			r.ts.SetReview(normalized, time.Now().UTC())
 			// Settle the reviewer attempt through the common Spend policy. Only a proven local
 			// pre-send refusal skips request accounting; an empty RequestID alone never proves
@@ -173,7 +201,9 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		}
 	}
 
-	r.attempts = append([]verify.Attempt(nil), result.Attempts...)
+	// Recompute even on a cached review: a host denial can change the evidence.
+	r.reviewDecisive = result.Passed && !passedWithoutReview
+	r.attempts = result.Attempts
 	r.ts.SetVerification(result, fingerprint, time.Now().UTC())
 	// The correction carries this verdict itself. Only refresh a conflicting older view;
 	// a future window cut will recover the verdict independently.
@@ -192,8 +222,8 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 	})
 	// An exhausted repair budget ends the run whatever a hook says: a PostVerify denial can correct a
 	// completion, not extend the budget the host set.
-	if post.Denied() && !(result.Exhausted && !result.Passed) {
-		return hookFeedback(post), nil
+	if ctx.Err() != nil || (post.Denied() && !result.Exhausted) {
+		return completionDenial(ctx, verifyEventAfterVerification, post)
 	}
 	if post.Denied() {
 		l.emit("verification.post_verify_overridden", sessionID, map[string]any{"step": step, "reason": "repair_exhausted"})
@@ -207,19 +237,25 @@ func (l *Loop) verificationGate(ctx context.Context, sessionID string, r *run, o
 		return result.Feedback, nil
 	}
 
-	// Stop runs only on a completion the verification levels accepted: a Stop hook can ask for more
-	// work, but it can never override an independent failure (the gate above already returned).
-	stop := l.runHook(ctx, sessionID, opts.RunID, verifyEventStop, HookRequest{Step: step,
-		Detail: map[string]any{"status": string(result.Status)}})
-	if stop.Denied() {
-		return hookFeedback(stop), nil
-	}
-	completion := l.runHook(ctx, sessionID, opts.RunID, verifyEventCompletion, HookRequest{Step: step,
-		Detail: map[string]any{"status": string(result.Status)}})
-	if completion.Denied() {
-		return hookFeedback(completion), nil
-	}
 	return "", nil
+}
+
+func invalidatePasses(verdicts []verify.Verdict) {
+	for i := range verdicts {
+		if verdicts[i].Status == verify.StatusPassed {
+			verdicts[i].Status = verify.StatusError
+			verdicts[i].Detail = "workspace changed during semantic verification; recheck the current deliverable"
+		}
+	}
+}
+
+// Keep a run-local comparison key, never another copy of the answer or claims.
+func reviewDigest(req verify.ReviewRequest) string {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return ""
+	}
+	return digestOf(raw)
 }
 
 // requiredCheckRepair records a failing required check as a verification attempt against the run's repair
@@ -258,38 +294,68 @@ func (l *Loop) verificationRequested(opts Options, r *run) bool {
 	return l.verificationOffered(opts) || len(r.ts.RequiredClaims()) > 0
 }
 
-// completionHooks runs Stop and Completion for a completion the verification levels did not gate. It
-// does nothing when the host configured no hooks, which is the legacy path.
-func (l *Loop) completionHooks(ctx context.Context, sessionID string, opts Options, step int64) string {
-	if l.hookRegistry() == nil {
-		return ""
+// A discretionary probe needs a tool turn and a reply. Admission checks tool room
+// even before a text-only reply. The last input is a preflight, not a reservation:
+// every actual request still goes through normal admission.
+func (s *Spend) probeBudget(opts *Options, steps int, last *attempt, clock *runClock) bool {
+	if clock.set() {
+		left := clock.remaining(time.Now())
+		if left <= clock.reserve || clock.longStepRisk(left) {
+			return false
+		}
 	}
-	stop := l.runHook(ctx, sessionID, opts.RunID, verifyEventStop, HookRequest{Step: step,
-		Detail: map[string]any{"status": string(verify.StatusPassed)}})
-	if stop.Denied() {
-		return hookFeedback(stop)
+	b := opts.Budget
+	if (opts.MaxSteps > 0 && opts.MaxSteps-steps < 2) ||
+		(b.MaxModelRequests > 0 && b.MaxModelRequests-s.ModelRequests < 2) ||
+		(b.MaxToolCalls > 0 && s.toolRoom(b) < 2) {
+		return false
 	}
-	completion := l.runHook(ctx, sessionID, opts.RunID, verifyEventCompletion, HookRequest{Step: step,
-		Detail: map[string]any{"status": string(verify.StatusPassed)}})
-	if completion.Denied() {
-		return hookFeedback(completion)
+	if b.TokenBudget <= 0 && b.CostLimitUSD <= 0 {
+		return true
 	}
-	return ""
+	m, input := &last.Model, last.Window.Tokens
+	if s.admitRequest(b, *m, input) != nil {
+		return false
+	}
+	// The last route already fit the static limits. A smaller run budget can
+	// now rule out its mandatory output, or still fit a lower auto effort.
+	if _, ok := m.Client.(protocol.EffortOutputPlanner); !ok {
+		return true
+	}
+	cand := Candidate{Ref: m.Ref, Output: m.Output}
+	_, _, _, cause := planEffortOutput(s.effortInput(opts, cand, m, input, 0))
+	return cause == nil
 }
 
-// requiredChecksAndVerdicts decides the required checks once and returns both the failing verdicts and
-// every verdict, so the caller's correction path and the verification gate share one decision.
-func (l *Loop) requiredChecksAndVerdicts(ctx context.Context) ([]evaluator.Verdict, []evaluator.Verdict, *ExitCause) {
-	verdicts, cause := l.decideRequired(ctx)
-	if cause != nil {
-		return nil, nil, cause
+// Stop and Completion see only proposals accepted by every required gate. A budget
+// hint is for discretionary work; it cannot override a denial.
+func (l *Loop) completionHooks(ctx context.Context, sessionID, runID string, step int64, canProbe bool) (string, *ExitCause) {
+	stop := l.runHook(ctx, sessionID, runID, verifyEventStop, HookRequest{Step: step,
+		Detail: map[string]any{"status": string(verify.StatusPassed), "probeBudgetAvailable": canProbe}})
+	if stop.Denied() || ctx.Err() != nil {
+		return completionDenial(ctx, verifyEventStop, stop)
 	}
-	return failing(verdicts), verdicts, nil
+	completion := l.runHook(ctx, sessionID, runID, verifyEventCompletion, HookRequest{Step: step,
+		Detail: map[string]any{"status": string(verify.StatusPassed)}})
+	if completion.Denied() || ctx.Err() != nil {
+		return completionDenial(ctx, verifyEventCompletion, completion)
+	}
+	return "", nil
 }
 
-// decideRequired decides every configured required check and returns all verdicts, passing and
-// failing. It is the gate's execution-level source; requiredChecks filters it for the existing
-// correction path.
+func completionDenial(ctx context.Context, event verify.Event, out HookOutcome) (string, *ExitCause) {
+	if err := ctx.Err(); err != nil {
+		return "", &ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err}
+	}
+	if out.CorrectionAllowed {
+		return hookFeedback(out), nil
+	}
+	return "", &ExitCause{Status: StatusInterrupted, Kind: "hook_denied",
+		Err: fmt.Errorf("%s hook blocked completion: guard failed or correction limit reached", event)}
+}
+
+// decideRequired returns this proposal's required checks. A changed or revoked
+// approval fails the set as a whole, even if the new list is empty (ADR-0017).
 func (l *Loop) decideRequired(ctx context.Context) ([]evaluator.Verdict, *ExitCause) {
 	if l.Checks == nil {
 		return nil, nil

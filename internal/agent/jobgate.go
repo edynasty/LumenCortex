@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -12,6 +15,59 @@ import (
 type RunJobs interface {
 	// ActiveJobs lists the run's queued and running jobs.
 	ActiveJobs(ctx context.Context, runID string) ([]ActiveJob, error)
+}
+
+// A report-only action cannot ask the model to wait. The managed queue can
+// observe a terminal transition without pulling output or executing a tool.
+type reportJobWaiter interface {
+	WaitForReportJob(ctx context.Context, id string) error
+}
+
+// Wait before collecting the step's inputs, so terminal notices, host edits
+// and deadline advice all reflect the time spent waiting. This is a soft wait,
+// not permission to finish: the ordinary gate still checks every proposal.
+func (l *Loop) waitForReportJobs(ctx context.Context, r *run, opts *Options, served config.ModelRef, clock *runClock) error {
+	allowed := r.wf.Action().AllowedTools
+	if allowed == nil || len(*allowed) != 0 || r.units.State.HasIncomplete() || opts.RunID == "" {
+		return nil
+	}
+	waiter, ok := l.Jobs.(reportJobWaiter)
+	// Even a text-only report needs nonempty input. The actual window is
+	// still priced and admitted normally after the terminal notices arrive.
+	if !ok || r.spend.admitTools(opts.Budget) != nil || r.spend.admitRequest(opts.Budget, l.Models[served], 1) != nil {
+		return nil
+	}
+	start := time.Now()
+	until := start.Add(time.Minute) // one default job_wait window shared by all jobs
+	if cutoff, limited := clock.toolDeadline(); limited && cutoff.Before(until) {
+		if !cutoff.After(start) {
+			return nil
+		}
+		until = cutoff
+	}
+	// Bound the database reads too: the queue's timer alone cannot interrupt
+	// a blocked lookup. Expiry of this window is not expiry of the run.
+	waitCtx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	active, err := l.Jobs.ActiveJobs(waitCtx, opts.RunID)
+	if err == nil {
+		for _, job := range active {
+			if err = waiter.WaitForReportJob(waitCtx, job.ID); err != nil {
+				break
+			}
+		}
+	}
+	clock.wait += time.Since(start)
+	if waitCtx.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) {
+		return ctx.Err()
+	}
+	return err
+}
+
+// A terminal transition can race a request *after* its notice basis was
+// admitted. Only the owning store knows which marks are still deliverable.
+type jobNoticeStore interface {
+	PendingRunJobNotice(context.Context) (string, error)
 }
 
 // Lease warnings are owner-scoped even when the command was started on a
@@ -59,9 +115,21 @@ func (l *Loop) jobsCorrection(ctx context.Context, sessionID string, step int64,
 		return "", nil
 	}
 	active, err := l.Jobs.ActiveJobs(ctx, opts.RunID)
+	// Check in this order: a job leaves the active set and publishes its
+	// mark in one commit. Reading the mark first could miss both states.
+	if err == nil && len(active) == 0 {
+		if store, ok := l.Store.(jobNoticeStore); ok {
+			var id string
+			id, err = store.PendingRunJobNotice(ctx)
+			if err == nil && id != "" {
+				l.emit("jobs.blocked_final", sessionID, map[string]any{"step": step, "jobs": []string{id}, "reason": "pending_notice"})
+				return "Completion refused: a background job from this run ended without its status reaching this request. Review the runtime notice before reporting the outcome.", nil
+			}
+		}
+	}
 	if err != nil {
 		l.emit("jobs.gate_error", sessionID, map[string]any{"step": step, "error": err.Error()})
-		return "", fmt.Errorf("checking active background jobs: %w", err)
+		return "", fmt.Errorf("checking background jobs: %w", err)
 	}
 	if len(active) == 0 {
 		return "", nil

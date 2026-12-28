@@ -56,17 +56,22 @@ func workUnitToolSpecs() []protocol.ToolSpec {
 			},
 		},
 		{
-			Name: toolWorkUnitUpdate,
-			Description: "Update Work Unit status, summary and evidence. Setting status completed runs the unit's checks through the runtime evaluator; " +
-				"the unit completes only if all of them pass. Check results cannot be written by this tool.",
-			Permission: "read",
+			Name:        toolWorkUnitUpdate,
+			Description: "Update a Work Unit; only active or verifying units can complete, after dependencies, evidence and runtime checks pass. Check results cannot be supplied.",
+			Permission:  "read",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"id":       map[string]any{"type": "string"},
-					"status":   map[string]any{"type": "string", "enum": []string{"pending", "active", "blocked", "verifying", "completed", "failed", "cancelled"}},
-					"summary":  map[string]any{"type": "string"},
-					"evidence": map[string]any{"type": "array"},
+					"id":      map[string]any{"type": "string"},
+					"status":  map[string]any{"type": "string", "enum": []string{"pending", "active", "blocked", "verifying", "completed", "failed", "cancelled"}},
+					"summary": map[string]any{"type": "string"},
+					"evidence": map[string]any{"type": "array", "description": "Replaces all evidence. Give each requirement a nonblank ref or summary.",
+						"items": map[string]any{"type": "object", "required": []string{"requirement"}, "properties": map[string]any{
+							"requirement": map[string]any{"type": "string"},
+							"ref":         map[string]any{"type": "string"},
+							"summary":     map[string]any{"type": "string"},
+						}},
+					},
 				},
 				"required":             []string{"id"},
 				"additionalProperties": false,
@@ -365,16 +370,13 @@ func updateWorkUnit(ctx context.Context, checks Checks, r *run, args map[string]
 	if !ok {
 		return nil, fmt.Errorf("unknown work unit: %s", id)
 	}
-	// An unmet dependency refuses the completion whatever the checks say, so they do not run for it.
-	if patch.Status != nil && *patch.Status == taskstate.WorkCompleted && current.Status != taskstate.WorkCompleted {
-		if err := r.units.DependenciesCompleted(id); err != nil {
-			return nil, err
-		}
-	}
-	// Completing a unit with checks decides them first (design §4.4). The verdicts are recorded on the
-	// unit whether or not they pass, and the tool result carries them.
+	// A check can run a command. Do not start it for a proposal that cannot complete even
+	// with a pass. A real decision is recorded on the unit whether or not it passed.
 	var verdicts []verdictView
 	if patch.Status != nil && *patch.Status == taskstate.WorkCompleted && current.Status != taskstate.WorkCompleted && len(current.Checks) > 0 {
+		if err := r.units.ValidateCompletion(id, patch.Evidence); err != nil {
+			return nil, err
+		}
 		if checks == nil {
 			return nil, fmt.Errorf("work unit %s has checks, but this run cannot decide checks", id)
 		}

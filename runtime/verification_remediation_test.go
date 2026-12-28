@@ -170,6 +170,142 @@ func TestIgnoredDeliverableInvalidatesAConfirmation(t *testing.T) {
 	}
 }
 
+// A non-Git workspace cannot reuse runtime results. A duplicate invocation
+// here is a second command, not merely a redundant lookup of a cached pass.
+func TestSemanticChecksRunOncePerProposal(t *testing.T) {
+	useChecks(t, `{
+		"answer":{"kind":"semantic","command":"test $(cat answer.txt) = 42","files":[],"required":true},
+		"format":{"kind":"semantic","command":"test $(wc -c < answer.txt) -eq 2","files":[],"required":false}
+	}`)
+	e := openTestEngine(t)
+	approveChecks(t, e)
+	id := newTestSession(t, e, "return 42").ID
+	writeFile(t, filepath.Join(e.workspace, "answer.txt"), "42")
+	var input struct {
+		Verdicts []verify.Verdict `json:"verdicts"`
+		Evidence []string         `json:"evidence"`
+	}
+	reviewer := &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if err := json.Unmarshal([]byte(req.Messages[len(req.Messages)-1].Content), &input); err != nil {
+			return protocol.ProviderResponse{}, err
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Content: `{"findings":[{"issue":"verified both checks","severity":"note","evidence":["check:answer@eval:1"]}],"passed":true}`}}, nil
+	}}
+	res, err := e.runAgentWith(t.Context(), id, &answering{final: "42"}, AgentOptions{
+		MaxSteps: 1, Verification: &VerificationOptions{RequireIndependent: true},
+		Review: &ReviewOptions{Enabled: true, Model: bind(e, reviewer)},
+	})
+	if err != nil || res.Status != agent.StatusCompleted || reviewer.n != 1 {
+		t.Fatalf("result=%+v err=%v reviews=%d", res, err, reviewer.n)
+	}
+	rows, err := e.CheckResults(t.Context(), id, -1, 0)
+	if err != nil || len(rows) != 2 || len(input.Verdicts) != 2 || len(input.Evidence) != 2 {
+		t.Fatalf("check history=%+v review=%+v err=%v", rows, input, err)
+	}
+	for i, name := range []string{"answer", "format"} {
+		v := input.Verdicts[i]
+		if v.Check != name || v.Level != verify.LevelSemantic || v.Status != verify.StatusPassed || len(v.Evidence) != 1 || v.Evidence[0] != input.Evidence[i] || !strings.HasPrefix(v.Evidence[0], "check:"+name+"@eval:") {
+			t.Fatalf("incorrect evidence for %s: %+v", name, input)
+		}
+	}
+}
+
+func TestSemanticCheckCannotCertifyChangedWorkspace(t *testing.T) {
+	useChecks(t, `{
+		"z-answer":{"kind":"semantic","command":"test $(cat answer.txt) = 42","files":[],"required":true},
+		"a-format":{"kind":"semantic","command":"printf 41 > answer.txt","files":[],"required":false}
+	}`)
+	e := openTestEngine(t)
+	approveChecks(t, e)
+	id := newTestSession(t, e, "return 42").ID
+	writeFile(t, filepath.Join(e.workspace, "answer.txt"), "42")
+	p := &answering{final: "done"}
+	res, err := e.runAgentWith(t.Context(), id, p, AgentOptions{
+		MaxSteps: 4, Verification: &VerificationOptions{RequireSemantic: true, MaxRepairs: 1},
+	})
+	if !errors.Is(err, agent.ErrSemanticUnverified) || res.Status != agent.StatusInterrupted || p.calls.Load() != 2 {
+		t.Fatalf("result=%+v err=%v requests=%d", res, err, p.calls.Load())
+	}
+	rows, err := e.CheckResults(t.Context(), id, -1, 0)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("want two checks, then one failed recheck: %+v err=%v", rows, err)
+	}
+	view, err := e.SessionVerification(t.Context(), id)
+	if err != nil || len(view.Attempts) != 2 || !strings.Contains(view.Attempts[0].Feedback, "workspace changed") || !strings.Contains(view.Attempts[0].Feedback, "z-answer") {
+		t.Fatalf("verification=%+v err=%v", view, err)
+	}
+	obs, err := e.ObserveVerification(t.Context(), id)
+	if err != nil || obs.VerifiedNow == nil || *obs.VerifiedNow || obs.RecordStatus != "failed" {
+		t.Fatalf("observation=%+v err=%v", obs, err)
+	}
+}
+
+func TestSemanticCheckRejectsReclassifiedCommandBeforeExecution(t *testing.T) {
+	e, root := trustedProject(t, `{"gate":{"kind":"semantic","command":"true","files":[],"required":false}}`, false)
+	approveChecks(t, e)
+	id := newTestSession(t, e, "verify").ID
+	ev, err := e.sessionEvaluator(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, _, _, err := e.approvedChecks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := runChecks{engine: e, ev: ev, specs: specs, store: e.store, sessionID: id}
+	setProjectChecks(t, root, `{"gate":{"kind":"test","command":"echo ran > wrong-kind","required":false}}`)
+	approveChecks(t, e)
+	if _, err := checks.Verify(t.Context(), verify.VerifyRequest{}); err == nil || !strings.Contains(err.Error(), "gate") {
+		t.Fatalf("reclassified check was not rejected: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "wrong-kind")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("replacement command ran: stat err=%v", err)
+	}
+	if rows, err := e.CheckResults(t.Context(), id, -1, 0); err != nil || len(rows) != 0 {
+		t.Fatalf("unexpected evaluation: %+v err=%v", rows, err)
+	}
+}
+
+func TestVerificationGuardRunsBeforeRequiredChecks(t *testing.T) {
+	useChecks(t, `{"answer":{"kind":"semantic","command":"true","files":[],"required":true}}`)
+	e := openTestEngine(t)
+	approveChecks(t, e)
+	id := newTestSession(t, e, "verify").ID
+	if err := e.RegisterLifecycleHook(&platformHook{id: "guard", events: []LifecycleEvent{LifecycleBeforeVerification}, fn: func(context.Context, LifecycleRequest) (LifecycleResult, error) {
+		return LifecycleResult{}, errors.New("guard unavailable")
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &answering{final: "done"}
+	res, err := e.runAgentWith(t.Context(), id, p, AgentOptions{MaxSteps: 2, Verification: &VerificationOptions{RequireSemantic: true}})
+	if err == nil || res.ExitKind != "hook_denied" || res.Status != agent.StatusInterrupted || p.calls.Load() != 1 {
+		t.Fatalf("result=%+v err=%v requests=%d", res, err, p.calls.Load())
+	}
+	if rows, err := e.CheckResults(t.Context(), id, -1, 0); err != nil || len(rows) != 0 {
+		t.Fatalf("checks ran despite the guard: %+v err=%v", rows, err)
+	}
+}
+
+func TestUnapprovedSemanticSourceNeedsNoModelRepair(t *testing.T) {
+	useChecks(t, `{"units":{"kind":"semantic","command":"true","files":[],"required":false}}`)
+	e := openTestEngine(t)
+	id := newTestSession(t, e, "verify units").ID
+	p := &answering{final: "done"}
+	opts := AgentOptions{MaxSteps: 4, Verification: &VerificationOptions{RequireSemantic: true}}
+	res, err := e.runAgentWith(t.Context(), id, p, opts)
+	if !errors.Is(err, agent.ErrChecksUnapproved) || res.ExitKind != agent.KindSpecUnapproved || p.calls.Load() != 1 {
+		t.Fatalf("result=%+v err=%v requests=%d", res, err, p.calls.Load())
+	}
+	if rows, err := e.CheckResults(t.Context(), id, -1, 0); err != nil || len(rows) != 0 {
+		t.Fatalf("unapproved command ran: %+v err=%v", rows, err)
+	}
+	approveChecks(t, e)
+	res, err = e.runAgentWith(t.Context(), id, p, opts)
+	if err != nil || res.Status != agent.StatusCompleted || p.calls.Load() != 2 {
+		t.Fatalf("after approval: result=%+v err=%v requests=%d", res, err, p.calls.Load())
+	}
+}
+
 // EVAL-02: the host commits the expected answer, approves the semantic check, and the model writes a
 // wrong deliverable and rewrites the oracle to match it. The reviewed runtime passed the check; the
 // approval now covers the oracle's bytes, so the check decides nothing and the run cannot complete.

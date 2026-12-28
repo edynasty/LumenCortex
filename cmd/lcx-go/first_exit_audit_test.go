@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -68,6 +69,52 @@ func TestCLIFirstExitAudit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An optional audit must not sacrifice a checked deliverable to a known cap.
+func TestCLIFirstExitAuditKeepsRoomForProbeAndReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, steps, requests, tools string
+		wantAudit                    bool
+	}{
+		{"last step", "2", "", "", false},
+		{"one more step", "3", "", "", false},
+		{"last request", "", "2", "", false},
+		{"one tool left", "", "", "2", false},
+		{"room for both", "4", "4", "3", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LCX_MAX_STEPS", tc.steps)
+			t.Setenv("LCX_MAX_MODEL_REQUESTS", tc.requests)
+			t.Setenv("LCX_MAX_TOOL_CALLS", tc.tools)
+			run := cliStopRun{audit: "1", delivery: "1", contract: `{"files":[{"path":"out.txt","changed":true}]}`, writeAt: 0}
+			reqs, delivery, events := run.run(t)
+			want := 2 // write, then propose completion
+			if tc.wantAudit {
+				want++
+			}
+			if delivery != "verified" || len(reqs) != want || (tc.wantAudit && !strings.Contains(lastUserFeedback(reqs[2]), "independent tool evidence")) {
+				t.Fatalf("delivery=%q requests=%d want=%d\n%s", delivery, len(reqs), want, events)
+			}
+		})
+	}
+}
+
+func TestCLIFirstExitAuditSkipsReportOnlyWorkflow(t *testing.T) {
+	clearAgentOptionsEnv(t)
+	path := filepath.Join(t.TempDir(), "workflow.json")
+	writeConfig(t, path, `{"id":"deliver","entry":"write","actions":{
+		"write":{"allowedTools":["write_file"],"outcomes":[{"when":{"tool":"write_file","ok":true,"mutatesWorkspace":true},"set":{"written":true}}],
+		"routes":[{"to":"report","when":{"fact":"written"}}]},"report":{"terminal":true,"allowedTools":[]}}}`)
+	t.Setenv("LCX_WORKFLOW", path)
+	run := cliStopRun{audit: "1", delivery: "1", contract: `{"files":[{"path":"out.txt","changed":true}]}`, writeAt: 0}
+	reqs, delivery, events := run.run(t)
+	if len(reqs) != 2 || delivery != "verified" || !strings.Contains(events, "cli.first_exit_audit") {
+		t.Fatalf("write and report should suffice: requests=%d delivery=%q\n%s", len(reqs), delivery, events)
+	}
+	if tools, _ := reqs[1].Body["tools"].([]any); len(tools) != 0 {
+		t.Fatalf("report ran with tools: %v", tools)
 	}
 }
 

@@ -42,12 +42,31 @@ func completeRuntimeUsage(prompt, completion int64) protocol.Usage {
 }
 
 func TestProviderReviewerKeepsUsageOnRejectedResponse(t *testing.T) {
-	for _, failedCall := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unparsable", true: "provider error"}[failedCall], func(t *testing.T) {
+	const pass = `{"passed":true,"findings":[]}`
+	for _, tc := range []struct {
+		name, content, finish string
+		calls                 []protocol.ToolCall
+		failedCall            bool
+	}{
+		{name: "unparsable", content: "not JSON"},
+		{name: "provider error", content: pass, failedCall: true},
+		{name: "cut after object", content: pass, finish: protocol.FinishLength},
+		{name: "provisional tool turn", content: pass, calls: []protocol.ToolCall{{ID: "read", Name: "read_file"}}},
+		{name: "missing findings", content: `{"passed":true}`},
+		{name: "conflicting verdict", content: `{"passed":false,"passed":true,"findings":[]}`},
+		{name: "case folded verdict", content: `{"passed":false,"Passed":true,"findings":[]}`},
+		{name: "erased blocker", content: `{"passed":true,"findings":[{"severity":"blocker","issue":"wrong answer"}],"find\u0069ngs":[]}`},
+		{name: "downgraded blocker", content: `{"passed":true,"findings":[{"severity":"major","severity":"note","issue":"wrong answer"}]}`},
+		{name: "unknown field", content: `{"passed":true,"findings":[],"blockers":["data loss"]}`},
+		{name: "second object", content: pass + ` {"passed":false,"findings":[]}`},
+		{name: "retracted verdict", content: pass + " actually, this is incorrect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			engine := openTestEngine(t)
 			p := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-				response := protocol.ProviderResponse{Message: protocol.Message{Content: "not JSON"}, Usage: protocol.Usage{PromptTokens: 23, CompletionTokens: 7, TotalTokens: 30}}
-				if failedCall {
+				response := protocol.ProviderResponse{Message: protocol.Message{Content: tc.content, ToolCalls: tc.calls}, FinishReason: tc.finish,
+					Usage: protocol.Usage{PromptTokens: 23, CompletionTokens: 7, TotalTokens: 30}}
+				if tc.failedCall {
 					return response, errors.New("broken response")
 				}
 				return response, nil
@@ -66,7 +85,7 @@ func TestProviderReviewerKeepsUsageOnRejectedResponse(t *testing.T) {
 				t.Fatalf("failed/unpriced review cost was treated as known: %+v", result)
 			}
 			wantState := verify.ReviewAttemptAnswered
-			if failedCall {
+			if tc.failedCall {
 				wantState = verify.ReviewAttemptSent
 			}
 			if result.AttemptState != wantState || !result.ModelResolved {

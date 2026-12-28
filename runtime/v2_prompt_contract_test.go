@@ -45,6 +45,8 @@ func TestV2VerificationVerifierWanted(t *testing.T) {
 // tool is offered in both.
 func TestV2HostPromptAndVerificationClaimMatchTheRun(t *testing.T) {
 	f := newPromptFixture(t, true)
+	setProjectChecks(t, f.workspace, `{"answer":{"kind":"semantic","command":"test -f .lumencortex/skills/project-skill/SKILL.md","files":[]}}`)
+	approveChecks(t, f.engine)
 	provider := &recordingProvider{final: "answered"}
 	bindRef(f.engine, "a", provider)
 	supervisor, err := NewRunSupervisor(f.engine)

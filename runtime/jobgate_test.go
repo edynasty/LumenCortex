@@ -93,6 +93,100 @@ func TestRunJobsGateCancelAndIndexRow(t *testing.T) {
 	}
 }
 
+func TestRunJobsReportUsesLastRequestAfterSettlement(t *testing.T) {
+	skipWithoutSh(t)
+	e, _ := trustedProject(t, `{}`, false)
+	h := newTestSession(t, e, "report the background result")
+	workflow := json.RawMessage(`{"id":"run","entry":"start","actions":{
+		"start":{"allowedTools":["bash"],"outcomes":[{"when":{"tool":"bash","ok":true},"set":{"started":true}}],
+		"completeWhen":{"fact":"started"},"routes":[{"to":"report"}]},
+		"report":{"terminal":true,"allowedTools":[]}}}`)
+	p := &exitProvider{fn: func(ctx context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			args := json.RawMessage(`{"command":"printf hidden-output; exit 7","mode":"background"}`)
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "launch", Name: "bash", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+		}
+		if len(req.Tools) != 0 {
+			t.Fatalf("report gained tools: %v", req.Tools)
+		}
+		for _, m := range req.Messages {
+			if m.Origin == protocol.OriginRuntimeNotice && strings.Contains(m.Content, `"source":"job"`) && strings.Contains(m.Content, `"status":"failed"`) {
+				return finalResponse("job failed"), nil
+			}
+		}
+		return finalResponse("no result yet"), nil
+	}}
+	result, err := e.runAgentWith(t.Context(), h.ID, p, AgentOptions{Policy: "full", MaxSteps: 2, Workflow: workflow})
+	if err != nil || result.Final != "job failed" || p.n != 2 || result.Spend.ToolCalls != 1 {
+		t.Fatalf("report consumed an extra step or missed the job: %+v %v", result, err)
+	}
+	marks, err := e.store.TaskNotifications(t.Context(), h.ID)
+	if err != nil || len(marks) != 1 || marks[0].AckRequestID == "" || marks[0].Disposition != "" {
+		t.Fatalf("waiting should deliver metadata without reading output: %+v %v", marks, err)
+	}
+}
+
+// The job reaches a terminal state after admission but before the answer.
+// No active row remains by the time the completion gate runs.
+func TestRunJobsNoticeRacesFinal(t *testing.T) {
+	e, _ := trustedProject(t, `{}`, false)
+	for _, tc := range []struct {
+		name        string
+		interactive bool
+		steps       int
+		want        string
+	}{
+		{"task", false, 2, "corrected"},
+		{"no remaining step", false, 1, ""},
+		{"ordinary conversation", true, 1, "initial"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestSession(t, e, "check the background result")
+			p := &exitProvider{fn: func(ctx context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				if n == 1 {
+					row, err := e.store.Get(ctx, h.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					job := session.Job{ID: "job_" + h.ID, SessionID: h.ID, RunID: row.CurrentRunID, Source: session.JobSourceAgent,
+						State: session.JobRunning, Workspace: e.workspace, Command: "private-command", CreatedAt: time.Now(), RunnerID: "peer", RunnerPID: os.Getpid()}
+					if err := e.store.InsertJob(ctx, job, 0, 0); err != nil {
+						t.Fatal(err)
+					}
+					if changed, err := e.store.UpdateJob(ctx, job.ID, job.State, session.JobChange{State: session.JobFailed}); err != nil || !changed {
+						t.Fatalf("job transition: %t %v", changed, err)
+					}
+					req.OnDelta(protocol.StreamDelta{Thought: "display-only"})
+					return finalResponse("initial"), nil
+				}
+				var notices, corrections int
+				for _, m := range req.Messages {
+					if strings.Contains(m.Content, "private-command") || strings.Contains(m.Content, "display-only") {
+						t.Fatal("command or display thought entered correction context")
+					}
+					if m.Origin == protocol.OriginRuntimeNotice && strings.Contains(m.Content, `"status":"failed"`) {
+						notices++
+					}
+					if m.Origin == protocol.OriginCompletionBlocked {
+						corrections++
+					}
+				}
+				if notices != 1 || corrections != 1 {
+					t.Fatalf("notices=%d corrections=%d", notices, corrections)
+				}
+				return finalResponse("corrected"), nil
+			}}
+			result, err := e.runAgentWith(t.Context(), h.ID, p, AgentOptions{Policy: "full", MaxSteps: tc.steps, Interactive: tc.interactive})
+			if p.n != tc.steps || result.Final != tc.want || (err != nil) != (tc.want == "") {
+				t.Fatalf("result=%+v requests=%d err=%v", result, p.n, err)
+			}
+			if tc.want == "" && (result.Status != agent.StatusInterrupted || result.ExitKind != agent.KindMaxSteps) {
+				t.Fatalf("stale answer escaped the step limit: %+v", result)
+			}
+		})
+	}
+}
+
 // An interactive Turn ends with its answer: a background job it started is kept, and the next explicit Run of the
 // session sees it as a live job rather than a duplicate.
 func TestInteractiveTurnKeepsExplicitBackgroundJob(t *testing.T) {
@@ -157,8 +251,10 @@ func TestWaitingGateKeepsBackgroundJobThroughApproval(t *testing.T) {
 		}
 		return protocol.ProviderResponse{Message: protocol.Message{Content: "ready for approval"}, FinishReason: "stop"}, nil
 	}}
-	result, err := engine.runAgentWith(ctx, handle.ID, first, AgentOptions{Input: "ship it", Policy: "full", MaxSteps: 4, Workflow: workflow})
-	if err != nil || result.Status != agent.StatusWaitingGate {
+	// The final permitted step reaches the pause. Reporting it must not cost
+	// another step or let max_steps cleanup cancel the live job.
+	result, err := engine.runAgentWith(ctx, handle.ID, first, AgentOptions{Input: "ship it", Policy: "full", MaxSteps: 1, Workflow: workflow})
+	if err != nil || result.Status != agent.StatusWaitingGate || result.ExitKind != agent.KindWorkflowGate || !result.WaitingGate || first.n != 1 {
 		t.Fatalf("run to the gate: result=%+v err=%v, want waiting_gate", result, err)
 	}
 	jobs, err := engine.Jobs(ctx, JobQuery{SessionID: handle.ID})

@@ -250,25 +250,6 @@ func TestAutoJudgeAdmitsOneEnvelopeBeforeEachRequest(t *testing.T) {
 	}
 }
 
-func TestAutoEffortWithoutAJudgeWritesNoEnvelope(t *testing.T) {
-	engine := openTestEngine(t)
-	main := &answering{final: "done"}
-	bindRef(engine, "b0", main)
-	useGlobalConfig(t, autoConfig("test/b0", "", "high", ""))
-
-	handle := newTestSession(t, engine, "explain the build")
-	if r := run(t, engine, handle.ID, AgentOptions{Effort: config.EffortAuto, MaxSteps: 2}); r.Status != "completed" {
-		t.Fatalf("run=%+v", r)
-	}
-	if envs := storedEnvelopes(t, engine, handle.ID); len(envs) != 0 {
-		t.Fatalf("a Start without a judge model wrote %+v", envs)
-	}
-	d := autoDecision(t, steps(t, engine, handle.ID))
-	if decisionField(t, d, "source") != agent.AutoSourceHeuristic || decisionField(t, d, "fallbackReason") != agent.AutoFallbackNoModel {
-		t.Fatalf("auto decision inputs=%s", d.Inputs)
-	}
-}
-
 func TestAutoEffortReusedDecisionWritesNoEnvelope(t *testing.T) {
 	engine := openTestEngine(t)
 	main, judge := &answering{final: "done"}, &judgeProvider{level: "high"}
@@ -283,6 +264,10 @@ func TestAutoEffortReusedDecisionWritesNoEnvelope(t *testing.T) {
 	}
 	if envs := storedEnvelopes(t, engine, handle.ID); len(envs) != 0 {
 		t.Fatalf("a Start without a judge model wrote %+v", envs)
+	}
+	d := autoDecision(t, steps(t, engine, handle.ID))
+	if decisionField(t, d, "source") != agent.AutoSourceHeuristic || decisionField(t, d, "fallbackReason") != agent.AutoFallbackNoModel {
+		t.Fatalf("auto decision inputs=%s", d.Inputs)
 	}
 
 	// A judge is now configured, but the continuation has no new input: the turn reuses the level it
@@ -373,51 +358,39 @@ func TestCancelledAutoJudgeSettlesUnknownWithoutTouchingTheSession(t *testing.T)
 	}
 }
 
-func TestUnparsableAutoJudgeSettlesUnknownAndUsesTheHeuristic(t *testing.T) {
-	engine := openTestEngine(t)
-	main := &answering{final: "done"}
-	judge := &judgeProvider{level: "definitely-not-a-level"}
-	bindRef(engine, "b0", main)
-	bindRef(engine, "b1", judge)
-	useGlobalConfig(t, autoConfig("test/b0", "test/b1", "high", ""))
-
-	const input = "First create the file, then update the handler, run the tests, and fix the failures"
-	handle := newTestSession(t, engine, "heuristic fallback")
-	if r := run(t, engine, handle.ID, AgentOptions{Input: input, Effort: config.EffortAuto, MaxSteps: 2}); r.Status != "completed" {
-		t.Fatalf("run=%+v", r)
-	}
-	if got := lastRequest(t, main).ReasoningEffort; got != "high" {
-		t.Fatalf("main request effort=%q, want the heuristic's high", got)
-	}
-	envs := storedEnvelopes(t, engine, handle.ID)
-	if len(envs) != 1 || envs[0].State != string(session.RequestUnknown) || envs[0].Reason != agent.AutoFallbackUnparsable {
-		t.Fatalf("envelopes=%+v, want one unknown/unparsable", envs)
-	}
-	d := autoDecision(t, steps(t, engine, handle.ID))
-	if decisionField(t, d, "source") != agent.AutoSourceHeuristic || decisionField(t, d, "fallbackReason") != agent.AutoFallbackUnparsable {
-		t.Fatalf("auto decision inputs=%s", d.Inputs)
-	}
-}
-
-func TestFailedAutoJudgeSettlesUnknownAndUsesTheHeuristic(t *testing.T) {
-	engine := openTestEngine(t)
-	main := &answering{final: "done"}
-	judge := &judgeProvider{err: classed(protocol.ClassAvailability)}
-	bindRef(engine, "b0", main)
-	bindRef(engine, "b1", judge)
-	useGlobalConfig(t, autoConfig("test/b0", "test/b1", "high", ""))
-
-	const input = "First create the file, then update the handler, run the tests, and fix the failures"
-	handle := newTestSession(t, engine, "provider failure")
-	if r := run(t, engine, handle.ID, AgentOptions{Input: input, Effort: config.EffortAuto, MaxSteps: 2}); r.Status != "completed" {
-		t.Fatalf("run=%+v", r)
-	}
-	if got := lastRequest(t, main).ReasoningEffort; got != "high" {
-		t.Fatalf("main request effort=%q, want the heuristic's high", got)
-	}
-	envs := storedEnvelopes(t, engine, handle.ID)
-	if len(envs) != 1 || envs[0].State != string(session.RequestUnknown) || envs[0].Reason != string(protocol.ClassAvailability) {
-		t.Fatalf("envelopes=%+v, want one unknown/%s", envs, protocol.ClassAvailability)
+func TestAutoEffortJudgeFailureFallsBack(t *testing.T) {
+	const task = "First create the file, then update the handler, run the tests, and fix the failures"
+	for _, tc := range []struct {
+		name, goal, input string
+		judge             *judgeProvider
+		reason            string
+	}{
+		{"unparsable", "heuristic fallback", task, &judgeProvider{level: "definitely-not-a-level"}, agent.AutoFallbackUnparsable},
+		{"availability/input", "provider failure", task, &judgeProvider{err: classed(protocol.ClassAvailability)}, string(protocol.ClassAvailability)},
+		{"availability/goal", task, "", &judgeProvider{err: classed(protocol.ClassAvailability)}, string(protocol.ClassAvailability)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := openTestEngine(t)
+			main := &answering{final: "done"}
+			bindRef(engine, "b0", main)
+			bindRef(engine, "b1", tc.judge)
+			useGlobalConfig(t, autoConfig("test/b0", "test/b1", "high", ""))
+			handle := newTestSession(t, engine, tc.goal)
+			if r := run(t, engine, handle.ID, AgentOptions{Input: tc.input, Effort: config.EffortAuto, MaxSteps: 2}); r.Status != "completed" {
+				t.Fatalf("run=%+v", r)
+			}
+			if got := lastRequest(t, main).ReasoningEffort; got != "high" {
+				t.Fatalf("main request effort=%q, want the heuristic's high", got)
+			}
+			envs := storedEnvelopes(t, engine, handle.ID)
+			if len(envs) != 1 || envs[0].State != string(session.RequestUnknown) || envs[0].Reason != tc.reason {
+				t.Fatalf("envelopes=%+v, want one unknown/%s", envs, tc.reason)
+			}
+			d := autoDecision(t, steps(t, engine, handle.ID))
+			if decisionField(t, d, "source") != agent.AutoSourceHeuristic || decisionField(t, d, "fallbackReason") != tc.reason {
+				t.Fatalf("auto decision inputs=%s", d.Inputs)
+			}
+		})
 	}
 }
 

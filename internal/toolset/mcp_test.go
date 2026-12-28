@@ -125,11 +125,16 @@ func TestMCPRegisteredAliasCannotFollowAnotherTool(t *testing.T) {
 	if _, shown := findSpec(set.Specs(nil), alias); !shown {
 		t.Fatal("unique initial tool not offered")
 	}
+	plan, _, ok := reg.PlanDiscovery("web")
+	if !ok {
+		t.Fatal("missing discovery plan")
+	}
 	for _, next := range []int32{1, 2} {
 		phase.Store(next)
 		if _, err := reg.RefreshTools(ctx, "web", ws); err != nil {
 			t.Fatal(err)
 		}
+		set.AddDiscoveredMCPTools([]mcp.Discovery{plan})
 		if _, shown := findSpec(set.Specs(nil), alias); shown {
 			t.Fatal("original spec offered with an ambiguous or reassigned alias")
 		}
@@ -142,6 +147,47 @@ func TestMCPRegisteredAliasCannotFollowAnotherTool(t *testing.T) {
 		if err != nil || !result.Denied || calls.Load() != 0 {
 			t.Fatal("stale binding dispatched")
 		}
+	}
+}
+
+func TestMCPDiscoveryDoesNotAdmitAReplacementServer(t *testing.T) {
+	ws := t.TempDir()
+	reg, err := mcp.NewLayeredRegistry(ws, filepath.Join(t.TempDir(), "global.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	cfg := mcp.Config{ID: "cold", Command: os.Args[0], Args: []string{"-test.run=TestToolsetMCPServer"}, ProtocolMode: mcp.ModeLegacy}
+	if err := reg.UpsertScope(mcp.ScopeGlobal, cfg); err != nil {
+		t.Fatal(err)
+	}
+	set, err := New(Options{Workspace: ws, Policy: PolicyFull, MCP: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, ok := reg.PlanDiscovery(cfg.ID)
+	if !ok {
+		t.Fatal("missing discovery plan")
+	}
+	cfg.Env = map[string]string{"LCX_TOOLSET_MCP_HELPER": "1"}
+	if err := reg.UpsertScope(mcp.ScopeGlobal, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Start(t.Context(), cfg.ID, ws); err != nil {
+		t.Fatal(err)
+	}
+	set.AddDiscoveredMCPTools([]mcp.Discovery{plan})
+	alias := mcp.AgentToolName(cfg.ID, "inspect")
+	if _, offered := findSpec(set.Specs(nil), alias); offered {
+		t.Fatal("a cold start inherited the replacement server's tools")
+	}
+	current, _, ok := reg.PlanDiscovery(cfg.ID)
+	if !ok {
+		t.Fatal("missing replacement plan")
+	}
+	set.AddDiscoveredMCPTools([]mcp.Discovery{current})
+	if _, offered := findSpec(set.Specs(nil), alias); !offered {
+		t.Fatal("current binding was not offered")
 	}
 }
 

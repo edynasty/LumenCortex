@@ -139,15 +139,17 @@ func (d *callbackDispatcher) dirtyPartialSummary() ([]string, bool) {
 	return out, d.hadDirtyPublish
 }
 
+const toolApplyExperience = "apply_experience"
+
 // toolCallback binds the existing dispatcher for an eval or explicit Experience
 // application. Both keep the same sandbox/tool/budget policy; neither recurses.
 func (l *Loop) toolCallback(sessionID, runID, requestID string, step int64, call protocol.ToolCall, specs []protocol.ToolSpec, spend *Spend, budget config.Budget, lineage bool) protocol.ToolCaller {
-	if !isEvalTool(call.Name) && call.Name != "apply_experience" {
+	if !isEvalTool(call.Name) && call.Name != toolApplyExperience {
 		return nil
 	}
 	return &callbackDispatcher{
 		loop: l, sessionID: sessionID, runID: runID, requestID: requestID, step: step,
-		parentCall: call.ID, specs: specs, spend: spend, budget: budget, lineage: lineage, application: call.Name == "apply_experience",
+		parentCall: call.ID, specs: specs, spend: spend, budget: budget, lineage: lineage, application: call.Name == toolApplyExperience,
 		journal: &callbackJournal{},
 	}
 }

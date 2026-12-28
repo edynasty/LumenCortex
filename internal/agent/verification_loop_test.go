@@ -45,15 +45,18 @@ type scriptedVerifier struct {
 	mu      sync.Mutex
 	results [][]verify.Verdict
 	calls   int
+	goal    string
+	err     error
 }
 
-func (v *scriptedVerifier) Verify(context.Context, verify.VerifyRequest) ([]verify.Verdict, error) {
+func (v *scriptedVerifier) Verify(_ context.Context, req verify.VerifyRequest) ([]verify.Verdict, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.goal = req.Goal
 	index := v.calls
 	v.calls++
 	if index >= len(v.results) {
-		return nil, nil
+		return nil, v.err
 	}
 	return v.results[index], nil
 }
@@ -86,6 +89,37 @@ func completionBlocked(store *memoryStore) []protocol.Message {
 		}
 	}
 	return out
+}
+
+func TestVerificationUsesTheAgentsBoundedObjective(t *testing.T) {
+	for _, tc := range []struct{ name, goal, brief, want string }{
+		{"session goal", "deliver in metres", "", "deliver in metres"},
+		{"brief wins", "old objective", "deliver in feet", "deliver in feet"},
+		{"long goal", strings.Repeat("界", 2000) + "outside the task block", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newRunningStore("objective")
+			store.state.Goal, store.ts.Brief = tc.goal, tc.brief
+			verifier := &scriptedVerifier{}
+			reviewer := &resultReviewer{result: verify.ReviewResult{Passed: true}}
+			provider := &scriptedProvider{responses: []protocol.ProviderResponse{answer("report attached")}}
+			loop := Loop{Models: testModels(provider), Store: store, Tools: fakeTools{}, Verifier: verifier, Reviewer: reviewer}
+			res, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 1,
+				Verification: VerificationOptions{Review: true, RequireIndependent: true}})
+			if err != nil || res.Status != StatusCompleted || verifier.calls != 1 || reviewer.calls != 1 {
+				t.Fatalf("result=%+v err=%v verifier=%d reviewer=%d", res, err, verifier.calls, reviewer.calls)
+			}
+			goal := reviewer.request.Goal
+			if goal == "" || goal != verifier.goal || (tc.want != "" && goal != tc.want) || len(goal) > 4096 || strings.Contains(goal, "outside the task block") {
+				t.Fatalf("review goal=%q verifier goal=%q", goal, verifier.goal)
+			}
+			if !slices.ContainsFunc(provider.seen[0].Messages, func(m protocol.Message) bool {
+				return strings.Contains(m.Content, "Objective:\n"+goal+"\n")
+			}) {
+				t.Fatal("review did not cover the objective shown to the agent")
+			}
+		})
+	}
 }
 
 // A model's own claim is not verification: the independent semantic level fails once, the bounded
@@ -152,6 +186,41 @@ func TestLoopStopsAtUnknownSemanticWithinBudget(t *testing.T) {
 	}
 	if len(record.Attempts) < 2 {
 		t.Fatalf("attempts=%+v", record.Attempts)
+	}
+}
+
+func TestVerificationFailureCannotBeReplacedByAReview(t *testing.T) {
+	for _, tc := range []struct {
+		err          error
+		status, kind string
+	}{
+		{context.Canceled, StatusInterrupted, KindCancelled},
+		{evaluator.ErrStore, StatusFailed, KindStorage},
+		{errors.New("cannot inspect workspace"), StatusFailed, KindConfig},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			store := newRunningStore("verification-error")
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answer("done")}}
+			reviewer := &resultReviewer{result: verify.ReviewResult{Passed: true}}
+			loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Verifier: &scriptedVerifier{err: tc.err}, Reviewer: reviewer}
+			result, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef,
+				Verification: VerificationOptions{RequireIndependent: true, Review: true}})
+			if !errors.Is(err, tc.err) || result.Status != tc.status || result.ExitKind != tc.kind || store.cause["kind"] != tc.kind || reviewer.calls != 0 || len(p.seen) != 1 {
+				t.Fatalf("result=%+v err=%v cause=%v review=%d requests=%d", result, err, store.cause, reviewer.calls, len(p.seen))
+			}
+		})
+	}
+}
+
+func TestRevokedEpisodeStopsEvenWhenTheCommandFailed(t *testing.T) {
+	store := newRunningStore("approval")
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{answer("done")}}
+	checks := &scriptedChecks{verdicts: []evaluator.Verdict{{Episode: evaluator.EpisodeSpecUnapproved,
+		Result: evaluator.Result{Check: "units", Kind: evaluator.KindSemantic, Status: evaluator.StatusFailed}}}}
+	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Checks: checks}
+	result, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef})
+	if !errors.Is(err, ErrChecksUnapproved) || result.ExitKind != KindSpecUnapproved || checks.decided != 1 || len(completionBlocked(store)) != 0 {
+		t.Fatalf("result=%+v err=%v decisions=%d", result, err, checks.decided)
 	}
 }
 

@@ -185,36 +185,10 @@ func Evaluate(in GateInput, now time.Time) GateResult {
 	out := GateResult{Levels: map[Level]Status{}, Attempts: append([]Attempt(nil), in.Attempts...)}
 	// Requiring an independent source is requiring the semantic level: nothing else can satisfy it.
 	in.RequireSemantic = in.RequireSemantic || in.RequireIndependent
-	out.Levels[LevelDelivery] = levelStatus(in.Delivery, false, false)
-	out.Levels[LevelExecution] = levelStatus(in.Execution, false, false)
-	out.Levels[LevelSemantic] = semanticStatus(in.Semantic, in.RequireSemantic, in.RequireIndependent)
+	out.readLevel(LevelDelivery, in.Delivery, false)
+	out.readLevel(LevelExecution, in.Execution, false)
+	out.readLevel(LevelSemantic, in.Semantic, in.RequireIndependent)
 	out.Claims = ClaimCoverage(in.Claims, in.CurrentFingerprint)
-
-	for _, verdicts := range [][]Verdict{in.Delivery, in.Execution} {
-		for _, v := range verdicts {
-			if !v.Deciding() {
-				out.Unknown = append(out.Unknown, v)
-				continue
-			}
-			if v.Failed() {
-				out.Blocking = append(out.Blocking, v)
-			} else if v.Unsettled() {
-				out.Unknown = append(out.Unknown, v)
-			}
-		}
-	}
-	// A model's own verdict is recorded but never satisfies a semantic requirement: it is neither
-	// blocking nor deciding. Only trusted semantic verdicts count.
-	for _, v := range in.Semantic {
-		if !v.Deciding() || !v.Source.Trusted() {
-			continue
-		}
-		if v.Failed() {
-			out.Blocking = append(out.Blocking, v)
-		} else if v.Unsettled() {
-			out.Unknown = append(out.Unknown, v)
-		}
-	}
 
 	switch {
 	case len(out.Blocking) > 0:
@@ -246,49 +220,34 @@ func Evaluate(in GateInput, now time.Time) GateResult {
 	return out
 }
 
-// levelStatus reads the status of one level. It ignores sources the level does not accept.
-func levelStatus(verdicts []Verdict, requireSemantic, requireIndependent bool) Status {
-	if len(verdicts) == 0 {
-		return StatusUnknown
-	}
+// Use the same evidence for the level and the final decision. A verifier
+// returning an execution pass in the semantic list cannot promote it to a
+// semantic pass. A model's self-assessment is neither proof nor a veto.
+func (g *GateResult) readLevel(level Level, verdicts []Verdict, requireIndependent bool) {
 	status := StatusPassed
+	var seen, independent bool
 	for _, v := range verdicts {
-		switch {
-		case v.Failed():
-			return StatusFailed
-		case v.Unsettled():
-			status = StatusUnknown
-		}
-	}
-	return status
-}
-
-// semanticStatus reads the semantic level from trusted verdicts only. A required level with no
-// trusted verdict, or with only a model self-check, is UNKNOWN: without independent truth there is
-// nothing to accept.
-func semanticStatus(verdicts []Verdict, required, requireIndependent bool) Status {
-	var trusted []Verdict
-	independent := false
-	for _, v := range verdicts {
-		if !v.Deciding() || !v.Source.Trusted() {
+		if level == LevelSemantic && v.Source == SourceModelSelf {
 			continue
 		}
-		trusted = append(trusted, v)
-		if v.Source.Independent() && !v.Failed() && !v.Unsettled() {
-			independent = true
+		seen = true
+		switch {
+		case v.Level != level || !v.Deciding() || v.Unsettled():
+			g.Unknown = append(g.Unknown, v)
+			if status != StatusFailed {
+				status = StatusUnknown
+			}
+		case v.Failed():
+			g.Blocking = append(g.Blocking, v)
+			status = StatusFailed
+		default:
+			independent = independent || v.Source.Independent()
 		}
 	}
-	if len(trusted) == 0 {
-		if required {
-			return StatusUnknown
-		}
-		return StatusUnknown
+	if !seen || (status == StatusPassed && requireIndependent && !independent) {
+		status = StatusUnknown
 	}
-	status := levelStatus(trusted, required, requireIndependent)
-	if requireIndependent && status == StatusPassed && !independent {
-		return StatusUnknown
-	}
-	return status
+	g.Levels[level] = status
 }
 
 func blockingChecks(verdicts []Verdict) []string {

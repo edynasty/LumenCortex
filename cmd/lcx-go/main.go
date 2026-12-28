@@ -638,9 +638,21 @@ func agentOptionsFromEnv() (lcx.AgentOptions, error) {
 	if policy == "" {
 		policy = "read-only"
 	}
-	maxSteps := envInt("LCX_MAX_STEPS", config.DefaultMaxSteps)
-	maxTokens := envInt("LCX_MAX_TOKENS", 0)
-	maxToolCalls := envInt("LCX_MAX_TOOL_CALLS_PER_STEP", 0)
+	maxSteps, err := envInt("LCX_MAX_STEPS", config.DefaultMaxSteps, -1)
+	if err != nil {
+		return lcx.AgentOptions{}, err
+	}
+	maxTokens, err := envInt("LCX_MAX_TOKENS", 0, 0)
+	if err != nil {
+		return lcx.AgentOptions{}, err
+	}
+	maxToolCalls, err := envInt("LCX_MAX_TOOL_CALLS_PER_STEP", 0, -1)
+	if err != nil {
+		return lcx.AgentOptions{}, err
+	}
+	// Both CLI spellings mean no per-step override. Passing -1 through
+	// would bypass a configured model profile's batch limit.
+	maxToolCalls = max(0, maxToolCalls)
 	var workflow []byte
 	if path := strings.TrimSpace(os.Getenv("LCX_WORKFLOW")); path != "" {
 		var err error
@@ -801,16 +813,17 @@ func envBool(name string) bool {
 	return err == nil && parsed
 }
 
-func envInt(name string, fallback int) int {
+// Only an omitted limit takes the default: a typo must not remove a run's cap.
+func envInt(name string, fallback, minimum int) (int, error) {
 	value := strings.TrimSpace(os.Getenv(name))
 	if value == "" {
-		return fallback
+		return fallback, nil
 	}
 	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed < 0 {
-		return fallback
+	if err != nil || parsed < minimum {
+		return 0, fmt.Errorf("%s: expected an integer >= %d", name, minimum)
 	}
-	return parsed
+	return parsed, nil
 }
 
 // printRunResult prints the result of a run that reached an exit, an interrupted or failed one too, so

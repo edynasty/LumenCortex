@@ -1688,6 +1688,46 @@ func TestMCPDisabledServerIsAbsentFromTheStepToolList(t *testing.T) {
 	}
 }
 
+func TestHostWorkflowUsesColdMCPCatalogBeforeAdmission(t *testing.T) {
+	marker, log := helperEnv(t, "")
+	useGlobalMCP(t, map[string]any{
+		"helper": mcpTestServerConfig(t, "helper", map[string]any{"include": []string{"echo"}}),
+	})
+	e := openEngineWithGlobalConfig(t, t.TempDir())
+	id := newTestSession(t, e, "verify with the helper").ID
+	p := &notebookProvider{responses: []protocol.ProviderResponse{
+		toolCallResponse("verify", "mcp__helper__echo", `{"text":"evidence"}`), finalResponse("verified"),
+	}}
+	opts := AgentOptions{
+		ModelRef: bind(e, p), Policy: "read-only", MaxSteps: 3,
+		Workflow: json.RawMessage(`{"id":"wf","actions":{"verify":{"terminal":true,"allowedTools":["mcp__helper__echo"],
+			"outcomes":[{"when":{"tool":"mcp__helper__echo","ok":true},"set":{"ok":true}}],"completeWhen":{"fact":"ok"}}}}`),
+	}
+	sup, err := NewRunSupervisor(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Close()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected a cold server before start, stat: %v", err)
+	}
+	settled := make(chan HostRunSettlement, 1)
+	if _, err := sup.StartHostRun(t.Context(), id, opts, nil, nil, func(s HostRunSettlement) { settled <- s }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-settled:
+		if got.Status != "completed" || len(p.requests) != 2 || !slices.Contains(toolNames(p.requests[0]), "mcp__helper__echo") {
+			t.Fatalf("cold tool not offered or workflow did not complete: %+v, requests=%d", got, len(p.requests))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("host workflow did not settle")
+	}
+	if calls, err := os.ReadFile(log); err != nil || strings.TrimSpace(string(calls)) != `echo {"text":"evidence"}` {
+		t.Fatalf("server calls=%q, err=%v", calls, err)
+	}
+}
+
 // ADR-0021 §3: a run that may use MCP offers a server's tools on its first run — the catalog is
 // discovered then, not at Engine open — and the model's call reaches the server.
 func TestMCPRunDiscoversTheCatalogAndCallsTheTool(t *testing.T) {

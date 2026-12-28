@@ -108,6 +108,54 @@ func TestWorkUnitCompletionGateAndDependencyOrder(t *testing.T) {
 	}
 }
 
+func TestCompletedSeedRequiresEvidenceAndCannotPreapproveChecks(t *testing.T) {
+	for _, bad := range []WorkUnit{
+		{Checks: []string{" test "}, CheckResults: []UnitCheck{{Check: "test", Status: "passed"}}},
+		{RequiredEvidence: []string{"trace"}},
+		{RequiredEvidence: []string{"trace"}, Evidence: []EvidenceRef{{Requirement: "trace", Ref: " \t", Summary: " "}}},
+	} {
+		bad.ID, bad.Goal, bad.Status = "b", "verify", WorkCompleted
+		m := NewWorkUnitManager(nil)
+		if err := m.Seed([]WorkUnit{{ID: "a", Goal: "prepare"}, bad}); err == nil || len(m.State.Items) != 0 || len(m.State.Order) != 0 {
+			t.Fatalf("invalid completed seed %+v: err=%v state=%+v", bad, err, m.State)
+		}
+	}
+	m := seedUnits(t, WorkUnit{ID: "a", Goal: "trace", Status: WorkCompleted,
+		RequiredEvidence: []string{" path ", "path"}, Evidence: []EvidenceRef{{Requirement: "path", Ref: "main.go:42"}}},
+		WorkUnit{ID: "b", Goal: "fix", DependsOn: []string{"a"}})
+	if got := m.Current(); got == nil || got.ID != "b" {
+		t.Fatalf("valid completed prerequisite did not release its dependent: %+v", got)
+	}
+}
+
+func TestCompletedUnitKeepsRequiredEvidenceOnReplacement(t *testing.T) {
+	m := seedUnits(t, WorkUnit{ID: "a", Goal: "inspect", RequiredEvidence: []string{"trace"}, Checks: []string{"test"}})
+	done := WorkCompleted
+	passed := []UnitCheck{{Check: "test", Status: "passed", Seq: 7}}
+	before, err := m.Update("a", WorkUnitPatch{Status: &done, CheckResults: &passed,
+		Evidence: &[]EvidenceRef{{Requirement: "trace", Summary: "caller skips rollback"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, patch := range []WorkUnitPatch{
+		{Evidence: &[]EvidenceRef{}},
+		{Status: &done, Evidence: &[]EvidenceRef{{Requirement: "trace"}}},
+		{CheckResults: &[]UnitCheck{}},
+	} {
+		if _, err := m.Update("a", patch); err == nil {
+			t.Fatalf("stripped completed proof with %+v", patch)
+		}
+	}
+	got := m.State.Items["a"]
+	if got.Status != WorkCompleted || got.UpdatedAt != before.UpdatedAt || len(got.Evidence) != 1 || got.Evidence[0].Summary != "caller skips rollback" || len(got.CheckResults) != 1 || got.CheckResults[0].Seq != 7 {
+		t.Fatalf("refused patch changed completion: %+v", got)
+	}
+	after, err := m.Update("a", WorkUnitPatch{Evidence: &[]EvidenceRef{{Requirement: " trace ", Ref: "tx.go:18"}}})
+	if err != nil || after.Evidence[0].Ref != "tx.go:18" || after.CompletedAt != before.CompletedAt || after.CheckResults[0].Seq != 7 {
+		t.Fatalf("valid correction changed the decision: %+v %v", after, err)
+	}
+}
+
 func TestWorkUnitDependencyCycle(t *testing.T) {
 	manager := NewWorkUnitManager(nil)
 	err := manager.Seed([]WorkUnit{

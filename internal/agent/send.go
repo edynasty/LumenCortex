@@ -1518,24 +1518,8 @@ candidateLoop:
 			if cause := r.spend.admitRequest(opts.Budget, m, built.Tokens); cause != nil {
 				return attempt{}, cause
 			}
-			def, ceiling := opts.EffortDefault, opts.EffortAutoCeiling
-			if ce, ok := opts.CandidateEfforts[cand.Ref]; ok {
-				def, ceiling = ce.Default, ce.AutoCeiling
-			}
-			// max_tokens is what the caller asked for, else what the model's configuration says, else
-			// nothing: the effective default only reserves capacity (D4). It is never scaled by effort.
-			maxTokens := opts.MaxTokens
-			if maxTokens <= 0 && m.OutputSet {
-				maxTokens = m.Output
-			}
-			planner, _ := m.Client.(protocol.EffortOutputPlanner)
-			sent, reserved, effortDecision, cause := planEffortOutput(effortPlanInput{
-				ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: WireEfforts(m.Client, m.Efforts),
-				taskState: taskStateVersion, planner: planner,
-				explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
-				reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
-				input: built.Tokens, budget: opts.Budget, spend: r.spend, price: m.Price,
-			})
+			plan := r.spend.effortInput(&opts, cand, &m, built.Tokens, taskStateVersion)
+			sent, reserved, effortDecision, cause := planEffortOutput(plan)
 			if cause != nil {
 				return attempt{}, cause
 			}
@@ -1552,12 +1536,12 @@ candidateLoop:
 				req.CacheAffinity = r.affinity
 				req.OmitCacheRetention = m.CacheTTL == "24h" && r.retentionUnsupported[cand.Ref]
 			}
-			receipt = session.RequestEffort{Requested: def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
+			receipt = session.RequestEffort{Requested: plan.def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
 			switch {
 			case opts.Effort != "":
 				receipt.Requested, receipt.Source = opts.Effort, "override"
-			case ceiling != "":
-				receipt.Requested, receipt.Resolved, receipt.Source = config.EffortAuto, def, opts.EffortAutoSource
+			case plan.ceiling != "":
+				receipt.Requested, receipt.Resolved, receipt.Source = config.EffortAuto, plan.def, opts.EffortAutoSource
 				if receipt.Source == "" {
 					receipt.Source = "auto"
 				}

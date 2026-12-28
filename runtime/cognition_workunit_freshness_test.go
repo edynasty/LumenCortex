@@ -152,14 +152,24 @@ func workUnitFreshnessChecks(t *testing.T, checks string) (*cognitionFixture, st
 func workUnitPortCheck(t *testing.T, e *Engine, r *freshnessRun, unit, want string) CheckResult {
 	t.Helper()
 	prepareFreshnessUnit(t, r, unit, "port")
-	request := r.tool(t, unit+"-decide", "work_unit_update", `{"id":"`+unit+`","status":"completed"}`)
+	// A previous failure can still occupy the active slot. A pending unit cannot run checks.
+	r.send(t, toolCalls(tc(unit+"-activate", "work_unit_update", `{"id":"`+unit+`","status":"active"}`),
+		tc(unit+"-decide", "work_unit_update", `{"id":"`+unit+`","status":"completed"}`)))
+	request := r.next(t)
 	row := freshnessUnitResult(t, e, r.id, unit, "port")
 	if row.Status != want || row.EpisodeStatus != evaluator.EpisodeClosed || row.Provenance != evaluator.ProvenanceRuntime ||
 		row.Fingerprint == "" || row.PreFingerprint != row.Fingerprint || row.PostFingerprint != row.Fingerprint {
 		t.Fatalf("Work Unit did not persist a qualified %s: %+v", want, row)
 	}
-	if want == evaluator.StatusFailed && !strings.Contains(lastToolResult(request, unit+"-decide"), "port: failed") {
-		t.Fatalf("failed Work Unit was not refused: %s", lastToolResult(request, unit+"-decide"))
+	decision := lastToolResult(request, unit+"-decide")
+	if want == evaluator.StatusFailed && !strings.Contains(decision, "port: failed") {
+		t.Fatalf("failed Work Unit was not refused: %s", decision)
+	}
+	if want == evaluator.StatusPassed {
+		var receipt struct{ Unit struct{ ID, Status string } }
+		if err := json.Unmarshal([]byte(decision), &receipt); err != nil || receipt.Unit.ID != unit || receipt.Unit.Status != "completed" {
+			t.Fatalf("check passed without completing %s: %s", unit, decision)
+		}
 	}
 	return row
 }

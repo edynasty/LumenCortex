@@ -104,6 +104,29 @@ func TestInteractiveTurnEndsWithOpenUnits(t *testing.T) {
 		}
 	})
 
+	t.Run("advisory review does not run project checks", func(t *testing.T) {
+		store, checks, _, loop, provider := setup(t)
+		reviewer, verifier := &resultReviewer{}, &scriptedVerifier{}
+		loop.Reviewer, loop.Verifier = reviewer, verifier
+		result, err := loop.Run(t.Context(), "conv", Options{Session: testRef, MaxSteps: 2, Interactive: true,
+			Verification: VerificationOptions{Review: true}})
+		if err != nil || result.Status != StatusCompleted || len(provider.seen) != 1 || reviewer.calls != 1 {
+			t.Fatalf("result=%+v err=%v requests=%d reviews=%d", result, err, len(provider.seen), reviewer.calls)
+		}
+		if len(checks.calls) != 0 || verifier.calls != 0 || len(blockedRows(store)) != 0 {
+			t.Fatalf("question triggered checks=%v verifications=%d corrections=%v", checks.calls, verifier.calls, blockedRows(store))
+		}
+	})
+
+	t.Run("required verification still gates a read-only answer", func(t *testing.T) {
+		_, checks, _, loop, provider := setup(t)
+		result, err := loop.Run(t.Context(), "conv", Options{Session: testRef, MaxSteps: 3, Interactive: true,
+			Verification: VerificationOptions{RequireSemantic: true, MaxRepairs: 1}})
+		if err == nil || result.ExitKind != KindSemanticUnverified || len(provider.seen) != 2 || len(checks.calls) != 2 {
+			t.Fatalf("result=%+v err=%v requests=%d checks=%v", result, err, len(provider.seen), checks.calls)
+		}
+	})
+
 	t.Run("non-interactive keeps the gate", func(t *testing.T) {
 		store, _, events, loop, provider := setup(t)
 		result, _ := loop.Run(context.Background(), "conv", Options{Session: testRef, MaxSteps: 2})

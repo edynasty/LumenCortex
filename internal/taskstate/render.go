@@ -47,6 +47,14 @@ func itemRefID(id string) string {
 // NoteItemRef identifies a note in the request envelope, whether shown in the block or by a receipt.
 func NoteItemRef(id string) string { return "ts:note:" + itemRefID(id) }
 
+// Objective is the same bounded task description for the agent, verifier and reviewer.
+func (s State) Objective(goal string) string {
+	if s.Brief != "" {
+		goal = s.Brief
+	}
+	return truncate(strings.TrimSpace(goal), MaxBriefBytes)
+}
+
 // Render builds the Task State block: one user message placed after the system prompt in every
 // request. It is deterministic and at most MaxBlockBytes. It shows the objective (the brief, else the
 // goal), the references the user included, the workflow, the open work units, the notes, the execution
@@ -72,7 +80,7 @@ func RenderBlock(goal string, s State, wf *workflow.Runtime) RenderedBlock {
 	if s.Brief != "" {
 		record(b.Len(), "ts:brief")
 	}
-	b.WriteString(truncate(strings.TrimSpace(s.Objective(goal)), MaxBriefBytes))
+	b.WriteString(s.Objective(goal))
 	b.WriteString("\n")
 	if d := s.Delivery; d != nil {
 		b.WriteString("\nRequired delivery (verified after execution; a final reply is not proof):\n")
@@ -189,6 +197,9 @@ func renderUnits(b *strings.Builder, m *WorkUnitManager, record func(int, string
 			marker = "*"
 		}
 		fmt.Fprintf(b, "%s %s [%s/%s] %s", marker, u.ID, u.Status, u.Risk, truncate(u.Goal, 512))
+		if len(u.RequiredEvidence) > 0 {
+			fmt.Fprintf(b, " (required evidence: %s)", truncate(strings.Join(u.RequiredEvidence, ", "), 512))
+		}
 		if len(u.Checks) > 0 {
 			status := map[string]string{}
 			for _, r := range u.CheckResults {

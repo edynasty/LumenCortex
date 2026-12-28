@@ -252,6 +252,81 @@ func TestHookFeedbackDoesNotReachWorkflowFromExperienceActions(t *testing.T) {
 	}
 }
 
+// Run the shipped contract against a real, small foreground test. The first
+// repair fails, and the run stops at its limit before it can try again.
+func TestVerifiedCodeFixWorkflowResumesAtFailedRepair(t *testing.T) {
+	ctx := t.Context()
+	wf, err := os.ReadFile("../examples/workflows/verified-code-fix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := openTestEngine(t)
+	root := e.workspace
+	writeFile(t, filepath.Join(root, "scripts", "test.sh"), `if [[ $(<answer) == broken ]]; then
+`+bigCommand+`
+fi
+[[ $(<answer) == fixed ]]`)
+	writeFile(t, filepath.Join(root, "answer"), "broken")
+	id := newTestSession(t, e, "repair the failing check").ID
+	const check = `{"command":"bash scripts/test.sh","timeout_sec":60,"yield_sec":60}`
+	first := (&scriptedTools{}).
+		call("red", "bash", fixed(check)).
+		call("diagnose", "read_output", func(req protocol.ProviderRequest) string {
+			out := stdoutOf(t, lastToolResult(req, "red"))
+			if out.Middle == nil || strings.Contains(out.Head+out.Tail, "needle") {
+				t.Fatalf("expected a diagnostic only in retained output, got %d bytes, middle %+v", out.Total, out.Middle)
+			}
+			return `{"handle":"` + out.Middle.Handle + `","offset":0,"find":"needle","limit":64}`
+		}).
+		call("attempt", "write_file", fixed(`{"path":"answer","content":"still broken"}`)).
+		call("red-again", "bash", fixed(check))
+	r, err := e.runAgentWith(ctx, id, first, AgentOptions{Policy: "full", Workflow: wf, MaxSteps: 4})
+	if err == nil || r.Status != "interrupted" || r.ExitKind != "max_steps" || r.Final != "" || len(first.requests) != 4 {
+		t.Fatalf("failed attempt: %+v, %v", r, err)
+	}
+	if got := lastToolResult(first.requests[2], "diagnose"); !strings.Contains(got, "needle-in-the-middle") {
+		t.Fatalf("repair lost the failed test's diagnostic: %s", got)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(Options{Workspace: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	view, err := reopened.SessionWorkflow(ctx, id)
+	if err != nil || view.CurrentAction != "repair" || view.CanFinish || !slices.Contains(view.AllowedTools, "write_file") {
+		t.Fatalf("reopened after a failed retest: %+v, %v", view, err)
+	}
+	// Reading diagnostics is still allowed, but none of the repair outcomes
+	// can fire under a read-only policy. No request or correction is useful.
+	blocked := &notebookProvider{responses: []protocol.ProviderResponse{finalResponse("not fixed")}}
+	r, err = reopened.runAgentWith(ctx, id, blocked, AgentOptions{Policy: "read-only", MaxSteps: 2})
+	if err == nil || r.Status != "failed" || r.ExitKind != "config" || len(blocked.requests) != 0 || r.Final != "" {
+		t.Fatalf("unavailable repair: %+v, %v, requests=%d", r, err, len(blocked.requests))
+	}
+	view, err = reopened.SessionWorkflow(ctx, id)
+	if err != nil || view.CurrentAction != "repair" || view.CanFinish {
+		t.Fatalf("unavailable edits lost the failed retest: %+v, %v", view, err)
+	}
+	second := &notebookProvider{responses: []protocol.ProviderResponse{
+		finalResponse("done too early"),
+		toolCallResponse("unchanged", "write_file", `{"path":"answer","content":"still broken"}`),
+		toolCallResponse("fix", "write_file", `{"path":"answer","content":"fixed"}`),
+		toolCallResponse("green", "bash", check),
+		finalResponse("verified"),
+	}}
+	r, err = reopened.runAgentWith(ctx, id, second, AgentOptions{Policy: "full", MaxSteps: 5})
+	if err != nil || r.Status != "completed" || r.Final != "verified" || len(second.requests) != 5 || r.Spend.ToolCalls != 3 {
+		t.Fatalf("repair and retest: %+v, %v", r, err)
+	}
+	view, err = reopened.SessionWorkflow(ctx, id)
+	if err != nil || !view.CanFinish || view.CurrentAction != "report" || len(second.requests[4].Tools) != 0 {
+		t.Fatalf("verified result still open for edits: %+v, %v", view, err)
+	}
+}
+
 // H-HOOK-4: Core records no provenance for hook feedback.
 func TestHookFeedbackCarriesNoProvenance(t *testing.T) {
 	for _, tc := range []struct {

@@ -13,6 +13,10 @@ func (s agentStore) AppendTaskNotices(ctx context.Context, id string) ([]session
 	return s.store.AppendTaskNotices(ctx, s.owner)
 }
 
+func (s agentStore) PendingRunJobNotice(ctx context.Context) (string, error) {
+	return s.store.PendingRunJobNotice(ctx, s.owner)
+}
+
 // InspectTaskResult retrieves a named native-child transition without starting a child or its parent.
 func (e *Engine) InspectTaskResult(ctx context.Context, parentID, notificationID string) (map[string]any, error) {
 	return e.store.InspectTaskResult(ctx, parentID, notificationID)

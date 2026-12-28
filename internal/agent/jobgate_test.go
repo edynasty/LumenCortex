@@ -5,7 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -43,6 +46,99 @@ func (t specTools) Specs([]string) []protocol.ToolSpec {
 		out = append(out, protocol.ToolSpec{Name: name})
 	}
 	return out
+}
+
+type reportJobs struct {
+	active      []ActiveJob
+	stallLookup bool
+	wait        func(context.Context, string) error
+}
+
+func (j *reportJobs) ActiveJobs(ctx context.Context, runID string) ([]ActiveJob, error) {
+	if j.stallLookup {
+		j.stallLookup = false
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return j.active, nil
+}
+
+func (j *reportJobs) WaitForReportJob(ctx context.Context, id string) error {
+	return j.wait(ctx, id)
+}
+
+func TestJobGateReportOnlyWait(t *testing.T) {
+	const workflow = `{"id":"build","entry":"start","actions":{
+		"start":{"allowedTools":["bash"],"outcomes":[{"when":{"tool":"bash","ok":true},"set":{"started":true}}],
+		"completeWhen":{"fact":"started"},"routes":[{"to":"report"}]},
+		"report":{"terminal":true,"allowedTools":[]}}}`
+	for _, tc := range []struct {
+		name, status, kind string
+		limit, requests    int
+		waitLimit          time.Duration
+	}{
+		{"finished", StatusCompleted, "", 2, 2, 0},
+		{"still active at cutoff", StatusInterrupted, KindMaxSteps, 2, 2, 10 * time.Second},
+		{"blocked lookup", StatusInterrupted, KindMaxSteps, 2, 2, 10 * time.Second},
+		{"no deadline", StatusInterrupted, KindMaxSteps, 2, 2, time.Minute},
+		{"cancelled", StatusInterrupted, KindCancelled, 2, 1, 0},
+		{"read failed", StatusFailed, KindStorage, 2, 1, 0},
+		{"request limit", StatusInterrupted, KindBudgetModelRequests, 1, 1, 0},
+		{"exact token limit", StatusInterrupted, KindBudgetTokens, 2, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				store := newState("report")
+				store.seed(t, []byte(workflow), nil)
+				active := []ActiveJob{{ID: "one", State: "queued"}, {ID: "two", State: "running"}}
+				jobs := &reportJobs{active: active, stallLookup: tc.name == "blocked lookup"}
+				start := time.Now()
+				jobs.wait = func(ctx context.Context, id string) error {
+					switch tc.name {
+					case "cancelled":
+						cancel()
+						return ctx.Err()
+					case "read failed":
+						<-ctx.Done()
+						return errors.New("unavailable job state")
+					case "request limit", "exact token limit":
+						t.Fatal("waited for a report the budget cannot admit")
+					}
+					if id == "two" && tc.waitLimit > 0 {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					time.Sleep(3 * time.Second)
+					jobs.active = jobs.active[1:]
+					return nil
+				}
+				opts := Options{Session: testRef, RunID: "run", MaxSteps: 2, Budget: config.Budget{MaxModelRequests: tc.limit}}
+				first := shellCall("start")
+				if tc.kind == KindBudgetTokens {
+					first.Usage = completePricedUsage(8000, 0, 192)
+					opts.Budget.TokenBudget = first.Usage.TotalTokens
+				}
+				p := &scriptedProvider{responses: []protocol.ProviderResponse{first, answer("report")}}
+				loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Jobs: jobs}
+				if tc.name != "no deadline" {
+					opts.Deadline = start.Add(20 * time.Second)
+				}
+				result, err := loop.Run(ctx, "report", opts)
+				assertExit(t, store, result, tc.status, tc.kind)
+				if (err == nil) != (tc.kind == "") || len(p.seen) != tc.requests || result.Spend.ToolCalls != 1 {
+					t.Fatalf("requests=%d result=%+v err=%v", len(p.seen), result, err)
+				}
+				if tc.name == "finished" && (result.Final != "report" || time.Since(start) != 6*time.Second || len(blockedRows(store)) != 0) {
+					t.Fatalf("report not held until both jobs settled: %+v elapsed=%s", result, time.Since(start))
+				}
+				if tc.waitLimit > 0 && (time.Since(start) != tc.waitLimit || len(blockedRows(store)) != 1) {
+					t.Fatalf("wait bypassed reply margin or final gate: elapsed=%s rows=%v", time.Since(start), blockedRows(store))
+				}
+			})
+		})
+	}
 }
 
 // A final answer while the run's job is running is refused with a correction naming the job; once the

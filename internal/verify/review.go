@@ -155,9 +155,8 @@ func FindingsFeedback(findings []ReviewFinding, limit int) string {
 // NormalizeReview validates a reviewer's answer: a passed review may not carry a blocking finding,
 // and every severity is one of the four. It bounds the findings to MaxReviewFindings.
 func NormalizeReview(r ReviewResult, at time.Time) (ReviewResult, error) {
-	if len(r.Findings) > MaxReviewFindings {
-		r.Findings = append([]ReviewFinding(nil), r.Findings[:MaxReviewFindings]...)
-	}
+	// Validate the whole answer before bounding the stored findings. A late
+	// blocker must not turn a contradictory answer into a pass.
 	for i := range r.Findings {
 		f := &r.Findings[i]
 		f.Issue = strings.TrimSpace(f.Issue)
@@ -170,9 +169,23 @@ func NormalizeReview(r ReviewResult, at time.Time) (ReviewResult, error) {
 		if f.Issue == "" {
 			return ReviewResult{}, fmt.Errorf("review finding %d has no issue", i+1)
 		}
+		if r.Passed && f.Blocking() {
+			return ReviewResult{}, fmt.Errorf("a passed review cannot carry a %s or %s finding", SeverityBlocker, SeverityMajor)
+		}
 	}
-	if r.Passed && len(BlockingFindings(r.Findings)) > 0 {
-		return ReviewResult{}, fmt.Errorf("a passed review cannot carry a %s or %s finding", SeverityBlocker, SeverityMajor)
+	if len(r.Findings) > MaxReviewFindings {
+		kept := make([]ReviewFinding, 0, MaxReviewFindings)
+		for _, blocking := range []bool{true, false} {
+			for _, f := range r.Findings {
+				if len(kept) == MaxReviewFindings {
+					break
+				}
+				if f.Blocking() == blocking {
+					kept = append(kept, f)
+				}
+			}
+		}
+		r.Findings = kept
 	}
 	if r.Source == "" {
 		r.Source = SourceIndependent

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -308,46 +308,47 @@ func (e *Engine) DispatchExecutionHook(ctx context.Context, req LifecycleRequest
 	return converted, nil
 }
 
-// engineVerifier decides the semantic level from the host's approved semantic checks. It runs the
-// same evaluator the completion gate uses, so a semantic check is a real command or schema, never a
-// model's claim. It never calls a model.
-type engineVerifier struct {
-	engine    *Engine
-	sessionID string
-	checks    runChecks
+// Only an explicitly enabled reviewer can supply independent evidence in the
+// Engine. The effective check catalog is fixed at Start; approval and actual
+// results are still decided at use. Never turn a requirement into permission
+// to make an extra model request.
+func verificationAdmissionError(v *VerificationOptions, reviewEnabled bool, checks []evaluator.Spec) error {
+	if v == nil || reviewEnabled {
+		return nil
+	}
+	if v.RequireIndependent {
+		return errors.New("requireIndependent needs an independent reviewer: enable AgentOptions.Review.Enabled")
+	}
+	if v.RequireSemantic {
+		for _, spec := range checks {
+			if spec.Kind == evaluator.KindSemantic {
+				return nil
+			}
+		}
+		return errors.New("requireSemantic needs a configured semantic check or an explicitly enabled reviewer")
+	}
+	return nil
 }
 
-func (v engineVerifier) Verify(ctx context.Context, req verify.VerifyRequest) ([]verify.Verdict, error) {
-	all, _ := v.checks.Configured()
-	specs := v.engine.mustApprovedSpecs(ctx)
-	var semanticIDs []string
-	for _, id := range all {
-		if spec, ok := findSpec(specs, id); ok && spec.Kind == evaluator.KindSemantic {
-			semanticIDs = append(semanticIDs, id)
+// Verify supplies only additional semantic checks. Required ones already
+// contributed their verdicts to this proposal. Decide re-reads the definitions,
+// approval and workspace for the remaining IDs as it does for required checks.
+func (c runChecks) Verify(ctx context.Context, _ verify.VerifyRequest) ([]verify.Verdict, error) {
+	var ids []string
+	for _, spec := range c.specs {
+		if !spec.Required && spec.Kind == evaluator.KindSemantic {
+			ids = append(ids, spec.ID)
 		}
 	}
-	if len(semanticIDs) == 0 {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	verdicts, err := v.checks.Decide(ctx, semanticIDs, "")
+	verdicts, err := c.decide(ctx, ids, "", evaluator.KindSemantic)
 	if err != nil {
 		return nil, err
 	}
 	_, semantic := agent.CheckVerdicts(verdicts)
-	for i := range semantic {
-		semantic[i].Source = verify.SourceApprovedSpec
-	}
 	return semantic, nil
-}
-
-// mustApprovedSpecs reads the current approved specs, nil when they cannot be read. The verifier
-// treats an unreadable set as no semantic evidence, never as a pass.
-func (e *Engine) mustApprovedSpecs(ctx context.Context) []evaluator.Spec {
-	specs, _, _, err := e.approvedChecks(ctx)
-	if err != nil {
-		return nil
-	}
-	return specs
 }
 
 // VerificationOptions configures a run's completion gate (spec §24-25). nil keeps the existing gate:
@@ -356,14 +357,13 @@ type VerificationOptions struct {
 	// RequireSemantic makes a semantic-level decision a condition of completion. A required claim in
 	// Task State also turns it on.
 	RequireSemantic bool `json:"requireSemantic,omitempty"`
-	// RequireIndependent makes at least one independent source a condition of the semantic level. It
-	// implies RequireSemantic: only an independent source can satisfy it.
+	// RequireIndependent implies RequireSemantic. It needs AgentOptions.Review.Enabled;
+	// it never authorizes a model request on its own.
 	RequireIndependent bool `json:"requireIndependent,omitempty"`
 	// MaxRepairs bounds the feedback → repair → recheck loop. Zero takes the runtime default.
 	MaxRepairs int `json:"maxRepairs,omitempty"`
-	// Review requests one independent opinion. Without a required semantic or independent level the opinion is
-	// advisory: it is reported on the verification.review event and in the durable review record, and it never
-	// compels another step or blocks completion.
+	// Review opts into verification. Only AgentOptions.Review.Enabled authorizes
+	// the independent opinion; it is advisory when the gate does not need it.
 	Review bool `json:"review,omitempty"`
 }
 
@@ -508,7 +508,7 @@ func (r providerReviewer) Review(ctx context.Context, req verify.ReviewRequest) 
 				(b.Read.Known == 0 && resolved.Cost.CacheRead == nil)
 		}
 	}
-	parsed, parseErr := parseReview(response.Message.Content)
+	parsed, parseErr := parseReview(&response)
 	if parseErr != nil {
 		_ = r.settle(requestID, session.RequestUnknown, "unparsable", nil)
 		return result, parseErr
@@ -589,22 +589,60 @@ func (r providerReviewer) settle(requestID string, to session.RequestState, reas
 }
 
 // parseReview reads the reviewer's strict JSON answer.
-func parseReview(content string) (verify.ReviewResult, error) {
-	text := strings.TrimSpace(content)
-	if start := strings.Index(text, "{"); start > 0 {
-		text = text[start:]
+func parseReview(response *protocol.ProviderResponse) (verify.ReviewResult, error) {
+	if response.FinishReason == protocol.FinishLength || len(response.Message.ToolCalls) != 0 {
+		return verify.ReviewResult{}, errors.New("review did not end with a complete verdict")
 	}
-	if end := strings.LastIndex(text, "}"); end >= 0 && end+1 < len(text) {
-		text = text[:end+1]
+	var passed *bool
+	var findings []verify.ReviewFinding
+	dec := json.NewDecoder(strings.NewReader(response.Message.Content))
+	if !utf8.ValidString(response.Message.Content) || !readReviewObject(dec, map[string]any{"passed": &passed, "findings": &findings}) || passed == nil || findings == nil {
+		return verify.ReviewResult{}, errors.New("review requires a single unambiguous object with a boolean passed and a findings array")
 	}
-	var raw struct {
-		Passed   bool                   `json:"passed"`
-		Findings []verify.ReviewFinding `json:"findings"`
+	if _, err := dec.Token(); err != io.EOF {
+		return verify.ReviewResult{}, errors.New("unexpected data after review verdict")
 	}
-	if err := json.Unmarshal([]byte(text), &raw); err != nil {
-		return verify.ReviewResult{}, fmt.Errorf("review reply is not the required JSON object: %w", err)
+	return verify.ReviewResult{Passed: *passed, Findings: findings}, nil
+}
+
+// encoding/json otherwise folds names and accepts later fields overwriting
+// earlier ones, even a second findings array that erases a blocker. Consume
+// each exact key once. Only the top-level findings field can nest objects.
+func readReviewObject(dec *json.Decoder, fields map[string]any) bool {
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
 	}
-	return verify.ReviewResult{Passed: raw.Passed, Findings: raw.Findings}, nil
+	for dec.More() {
+		tok, err := dec.Token()
+		name, ok := tok.(string)
+		dst := fields[name]
+		if err != nil || !ok || dst == nil {
+			return false
+		}
+		delete(fields, name)
+		if findings, ok := dst.(*[]verify.ReviewFinding); ok {
+			if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+				return false
+			}
+			*findings = []verify.ReviewFinding{}
+			for dec.More() {
+				var f verify.ReviewFinding
+				if !readReviewObject(dec, map[string]any{
+					"severity": &f.Severity, "issue": &f.Issue, "suggestion": &f.Suggestion, "evidence": &f.Evidence,
+				}) {
+					return false
+				}
+				*findings = append(*findings, f)
+			}
+			if tok, err := dec.Token(); err != nil || tok != json.Delim(']') {
+				return false
+			}
+		} else if dec.Decode(dst) != nil {
+			return false
+		}
+	}
+	tok, err := dec.Token()
+	return err == nil && tok == json.Delim('}')
 }
 
 // claimViews renders claims for a reviewer without any hidden state.

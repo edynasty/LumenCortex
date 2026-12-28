@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/mcp"
@@ -113,7 +114,15 @@ func mcpErrorContent(ctx context.Context, binding mcp.AgentTool, err error) stri
 	return ""
 }
 
-func (s *Set) registerMCPTools() {
+// AddDiscoveredMCPTools completes a Host run's cold registration before its
+// first step. Like initial registration, it must precede concurrent use of s.
+func (s *Set) AddDiscoveredMCPTools(plans []mcp.Discovery) {
+	if len(plans) != 0 && s.liveMCPRegistry() == s.mcp {
+		s.registerMCPTools(plans)
+	}
+}
+
+func (s *Set) registerMCPTools(plans []mcp.Discovery) {
 	bindings, shadowed, err := s.mcp.AgentToolsWithClient(s.workspace, s.clientMCP)
 	if shadowed {
 		s.log.Warn("skipping client MCP tools that conflict with the engine catalog")
@@ -122,7 +131,22 @@ func (s *Set) registerMCPTools() {
 		s.log.Warn("MCP catalog unavailable; only resolved tools will be registered")
 	}
 	for _, binding := range bindings {
-		binding := binding
+		if plans != nil {
+			// Never rebind a name from the original catalog, even if the old
+			// tool is now hidden by a collision, trust change or removal.
+			if _, registered := s.tools[binding.Name]; registered {
+				continue
+			}
+			owner := s.mcp
+			if binding.FromClient {
+				owner = s.clientMCP
+			}
+			if !slices.ContainsFunc(plans, func(d mcp.Discovery) bool {
+				return d.Matches(owner, binding.ServerID, binding.BindingSerial)
+			}) {
+				continue
+			}
+		}
 		// AgentTools resolves the effective permission: the server annotation, or a user override
 		// from a global or trusted-project entry (ADR-0013). Anything unannotated stays exec.
 		permission := mcpEffectiveToolPermission(binding)

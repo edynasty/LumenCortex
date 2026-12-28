@@ -677,17 +677,23 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		return nil, err
 	}
 	checks := runChecks{engine: e, ev: ev, specs: plan.checks, store: e.store, sessionID: sessionID}
+	reviewEnabled := opts.Review != nil && opts.Review.Enabled
+	firstRequestErr := verificationAdmissionError(opts.Verification, reviewEnabled, plan.checks)
 	// The seeds are validated here, before anything is written; the task results of the parent's
 	// execution children are read here and commit with their cursor in the Start transaction. The
 	// thread's constraints are decided here too, by the checks bound to them, in the session's workspace
 	// (plan T4-S3): that runs commands, so only once the seeds were accepted, and the decisions commit
 	// with the Start's Task State version. A pass of those checks counts for the rest of this run.
 	var workUnits, notebookIndex bool
+	var autoState *taskstate.State
 	taskState, results, pendingDelivery, err := e.startTaskState(ctx, sessionID, runID, opts, func(ctx context.Context, state *taskstate.State) error {
 		workUnits = state.Workflow != nil || state.WorkUnits != nil
 		notebookIndex = notebookIndexAllowed(effective.Features.Notebooks, opts.ToolAllowlist, opts.ToolDenylist, state.Workflow)
 		if opts.hostStart != nil {
 			return nil // bound checks run only under the admitted owner
+		}
+		if workUnits {
+			autoState = state
 		}
 		return e.decideConstraints(ctx, runID, state, checks)
 	})
@@ -737,15 +743,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// discovers the missing catalogs here, once per server, in parallel and under a bounded wait. A
 	// server whose catalog is already recorded costs nothing: this is a no-op in the steady state
 	// (ADR-0021 §3).
-	discover := func(ctx context.Context) {
-		e.discoverMCPCatalogs(ctx, mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
+	discover := func(ctx context.Context) []mcp.Discovery {
+		return e.discoverMCPCatalogs(ctx, mcpRegistry, clientMCP, agentWorkspace, opts.ToolAllowlist, opts.ToolDenylist)
 	}
 	life := ctx
-	if opts.hostStart == nil {
-		discover(ctx)
-	} else {
+	if opts.hostStart != nil {
 		// StartHostRun cancels preparation when it returns, not the admitted run.
 		life = opts.hostStart.owner
+	} else if firstRequestErr == nil {
+		discover(ctx)
 	}
 	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
@@ -760,6 +766,12 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	})
 	if err != nil {
 		return nil, err
+	}
+	var discoverTools func(context.Context)
+	if opts.hostStart != nil && (mcpRegistry != nil || clientMCP != nil) {
+		discoverTools = func(ctx context.Context) {
+			tools.AddDiscoveredMCPTools(discover(ctx))
+		}
 	}
 	// A child never executes inside the parent's kernel: a kernel is one actor's
 	// authority domain, so the child gets its own kernel (its own session
@@ -821,7 +833,31 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		budget = intersectProposalBudget(budget, *ceiling)
 	}
 	budget = intent.constrainBudget(plan.resolved.Profile, budget)
-	needsAuto := plan.needsAuto(opts.Effort)
+	verificationWanted := verificationVerifierWanted(opts.Verification, reviewEnabled)
+	toolGrant := func() agent.StepToolsInput {
+		return agent.StepToolsInput{
+			Context:   agent.ToolContext(plan.models, plan.session, plan.failover),
+			Allowlist: protocol.CanonicalToolNames(opts.ToolAllowlist), Denylist: opts.ToolDenylist, Interactive: interactive,
+			Delegation: delegation, Tasks: opts.tasks != nil, TaskAgents: plan.taskAgents,
+			Claims: verificationWanted || reviewEnabled,
+		}
+	}
+	needsAuto := firstRequestErr == nil && plan.needsAuto(opts.Effort)
+	// Ordinary Starts classify before BeginRun; host Starts classify in BeforeFirstRequest,
+	// after the loop checks the same grant. Let the loop persist the actual exit in both cases.
+	if needsAuto && autoState != nil {
+		wf, err := autoState.RestoreWorkflow()
+		if err != nil {
+			return nil, err
+		}
+		grant := toolGrant()
+		needsAuto = (wf == nil || wf.Status != "waiting_gate") &&
+			(autoState.WorkUnits == nil || !grant.WorkUnitsBlocked(tools, autoState.WorkUnits, wf))
+		if needsAuto && wf != nil && !wf.CanFinish() {
+			_, _, firstRequestErr = grant.ForAction(tools, wf)
+			needsAuto = firstRequestErr == nil
+		}
+	}
 	// A new image-only turn must not reuse the previous auto decision. The
 	// text-only classifier receives a label, never the underlying attachment.
 	judgeInput := opts.Input
@@ -935,8 +971,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		retry = retry.Over(*opts.Retry)
 	}
 	loopOpts.Recovery = agent.RecoveryFrom(retry)
-	reviewEnabled := opts.Review != nil && opts.Review.Enabled
-	verificationWanted := verificationVerifierWanted(opts.Verification, reviewEnabled)
 	if opts.Verification != nil {
 		loopOpts.Verification = agent.VerificationOptions{
 			RequireSemantic:    opts.Verification.RequireSemantic,
@@ -1001,12 +1035,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if opts.resumeToolCeiling != nil {
 		// Compare the verified ceiling against the registry actually bound to
 		// this Run. A workflow's per-step filter is not a revocation of a tool.
-		specs := agent.StepSpecs(tools, agent.StepToolsInput{
-			Context:   agent.ToolContext(plan.models, plan.session, plan.failover),
-			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: interactive,
-			Delegation: delegation, Tasks: opts.tasks != nil, TaskAgents: plan.taskAgents,
-			Claims: verificationWanted || reviewEnabled,
-		})
+		specs := agent.StepSpecs(tools, toolGrant())
 		start.DescribeRecoveryTools(opts.resumeToolCeiling, withExtensionMethods(specs, tools))
 	}
 	retryLimit := loopOpts.Recovery.MaxRetries
@@ -1094,7 +1123,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 
 	var verifier verify.Verifier
 	if verificationWanted {
-		verifier = engineVerifier{engine: e, sessionID: sessionID, checks: checks}
+		verifier = checks
 	}
 	var reviewer verify.Reviewer
 	if reviewEnabled {
@@ -1148,8 +1177,9 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Prepare: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
 				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, row.Goal+" "+opts.Input, agentWorkspace, checks, inheritKnowledge)
 			}),
+			FirstRequestErr: firstRequestErr,
+			DiscoverTools:   discoverTools,
 			BeforeFirstRequest: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
-				discover(ctx)
 				if err := resolveAuto(ctx); err != nil {
 					return err
 				}

@@ -34,9 +34,13 @@ func (*firstExitAuditHook) MutableArgs() bool                    { return false 
 func (*firstExitAuditHook) Safety() bool                         { return false }
 
 func (h *firstExitAuditHook) Handle(_ context.Context, req lcx.LifecycleRequest) (lcx.LifecycleResult, error) {
-	if req.SessionID != h.sessionID ||
-		(h.deadline != nil && time.Until(*h.deadline) < firstExitAuditMargin) ||
-		!h.spent.CompareAndSwap(false, true) {
+	if req.SessionID != h.sessionID || (h.deadline != nil && time.Until(*h.deadline) < firstExitAuditMargin) {
+		return lcx.LifecycleResult{Decision: lcx.HookContinue}, nil
+	}
+	if req.Detail["probeBudgetAvailable"] == false {
+		return lcx.LifecycleResult{Decision: lcx.HookContinue, Reason: "no room for an optional probe and verified reply"}, nil
+	}
+	if !h.spent.CompareAndSwap(false, true) {
 		return lcx.LifecycleResult{Decision: lcx.HookContinue}, nil
 	}
 	return lcx.LifecycleResult{Decision: lcx.HookDeny, Reason: "first exit audit", Feedback: firstExitAuditFeedback}, nil

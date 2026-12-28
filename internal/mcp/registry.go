@@ -1292,9 +1292,16 @@ func (r *Registry) Start(ctx context.Context, id, workspace string) (Status, err
 // Discovery pins the registry and definition the run filtered. No endpoint,
 // command or client credential needs to leave the registry for a cold start.
 type Discovery struct {
-	owner *Registry
-	id    string
-	life  uint64
+	owner  *Registry
+	id     string
+	life   uint64
+	serial uint64
+}
+
+// Matches identifies tools from this exact binding, not a replacement with
+// the same server ID or an identically named server in another registry.
+func (d Discovery) Matches(owner *Registry, id string, serial uint64) bool {
+	return d.owner == owner && d.id == id && d.serial == serial
 }
 
 // PlanDiscovery returns a start handle and only the fields used by tool filters.
@@ -1304,10 +1311,9 @@ func (r *Registry) PlanDiscovery(id string) (Discovery, Config, bool) {
 	defer r.mu.Unlock()
 	if !r.closed {
 		trusted = r.acceptTrustObservationLocked(seq, trusted)
-		cfg, scope, ok := r.resolveLocked(id, trusted)
+		cfg, scope, entry, bind, ok := r.observeBindingLocked(id, trusted)
 		if ok && scope == ScopeGlobal && !cfg.Disabled && !cfg.HostOnly {
-			_, entry, _ := r.configEntryLocked(scope, id)
-			return Discovery{r, id, entry.life}, Config{ID: id, Include: slices.Clone(cfg.Include)}, true
+			return Discovery{r, id, entry.life, bind.bindSerial}, Config{ID: id, Include: slices.Clone(cfg.Include)}, true
 		}
 	}
 	return Discovery{}, Config{}, false

@@ -110,6 +110,59 @@ func TestTaskNoticeAdmissionAdvance(t *testing.T) {
 	}
 }
 
+func TestPendingRunJobNoticeFollowsDeliveryAcrossReopen(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gapSession(t, s, "session_jobs", "created", "")
+	start, _, err := s.BeginRun(ctx, "session_jobs", RunStart{RunID: "run_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := RunOwner{SessionID: start.ID, RunID: start.CurrentRunID, Epoch: start.RunEpoch}
+	settle := func(id, run string) {
+		t.Helper()
+		j := jobRow(id, JobRunning, time.Now())
+		j.RunID = run
+		if err := s.InsertJob(ctx, j, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.UpdateJob(ctx, id, JobRunning, JobChange{State: JobFailed}); err != nil || !ok {
+			t.Fatalf("settle %s: %t %v", id, ok, err)
+		}
+	}
+	// A full earlier batch is still deliverable, but cannot by itself force a new answer.
+	for i := range 8 {
+		settle(fmt.Sprintf("earlier-%d", i), "run_0")
+	}
+	settle("read", owner.RunID)
+	if err := s.ReadJobDisposition(ctx, owner.SessionID, "read", JobFailed); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.PendingRunJobNotice(ctx, owner); err != nil || id != "" {
+		t.Fatalf("prior run or consumed result blocked completion: %q %v", id, err)
+	}
+	settle("late", owner.RunID)
+	peer, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	for i, want := range []string{"late", "late", ""} {
+		if id, err := peer.PendingRunJobNotice(ctx, owner); err != nil || id != want {
+			t.Fatalf("batch %d: pending=%q want %q err=%v", i, id, want, err)
+		}
+		rows, _, err := s.AppendTaskNotices(ctx, owner)
+		if err != nil || len(rows) != []int{8, 1, 0}[i] || i == 1 && !strings.Contains(rows[0].Message.Content, `"sourceId":"late"`) {
+			t.Fatalf("batch %d: %+v %v", i, rows, err)
+		}
+	}
+}
+
 func TestTaskNoticeTerminalRollbackReopenAndLostACK(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state")

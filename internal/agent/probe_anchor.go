@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -182,8 +183,13 @@ func (l *Loop) captureProbeResidue(ctx context.Context, r *probeResidue, executi
 			count += ex.FileEdgeCount
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
-	defer cancel()
+	// Reuse a tighter or equal settlement deadline. Two timers at the same
+	// instant can wake the snapshot before the outer probe sees cancellation.
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > snapshotTimeout {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, snapshotTimeout)
+		defer cancel()
+	}
 	ws := l.Snapshots.SnapshotWorkspace(ctx)
 	if !ws.OK || !ws.Complete || ctx.Err() != nil {
 		return false

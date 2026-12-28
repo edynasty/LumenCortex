@@ -143,14 +143,6 @@ func SameContent(a, b State) bool {
 	return errA == nil && errB == nil && bytes.Equal(left, right)
 }
 
-// Objective is the text the Task State block leads with: the brief when the user set one, else the goal.
-func (s State) Objective(goal string) string {
-	if s.Brief != "" {
-		return s.Brief
-	}
-	return goal
-}
-
 // RestoreWorkflow rebuilds the host workflow runtime from the snapshot; nil when there is none.
 func (s State) RestoreWorkflow() (*workflow.Runtime, error) {
 	if s.Workflow == nil {

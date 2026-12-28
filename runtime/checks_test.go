@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,17 +30,8 @@ func quoteCheckPath(path string) string {
 
 func gitEngine(t *testing.T) (*Engine, string) {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	root := t.TempDir()
-	initGitRepo(t, root)
-	engine, err := Open(Options{Workspace: root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { engine.Close() })
-	return engine, root
+	root := newGitWorkspace(t)
+	return openEngineAt(t, root), root
 }
 
 // approveChecks approves the engine's current effective check set as a user would after reading

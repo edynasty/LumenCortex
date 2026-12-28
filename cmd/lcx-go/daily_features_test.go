@@ -6,11 +6,47 @@ import (
 	"testing"
 )
 
-func TestAgentOptionsMoveLightFromEnv(t *testing.T) {
+func clearAgentOptionsEnv(t *testing.T) {
+	t.Helper()
 	for _, key := range []string{"LCX_WORKFLOW", "LCX_WORK_UNITS", "LCX_DELIVERY", "LCX_DEADLINE", "LCX_DEADLINE_RESERVE",
+		"LCX_MAX_STEPS", "LCX_MAX_TOKENS", "LCX_MAX_TOOL_CALLS_PER_STEP", "LCX_MOVE_LIGHT",
 		"LCX_TOKEN_BUDGET", "LCX_MAX_TOOL_CALLS", "LCX_MAX_MODEL_REQUESTS", "LCX_COST_WARNING_USD", "LCX_COST_LIMIT_USD"} {
 		t.Setenv(key, "")
 	}
+}
+
+func TestAgentOptionsRunLimitsFromEnv(t *testing.T) {
+	clearAgentOptionsEnv(t)
+	for _, tc := range []struct{ name, value string }{
+		{"LCX_MAX_STEPS", "12h"}, {"LCX_MAX_STEPS", "-2"},
+		{"LCX_MAX_TOKENS", "9223372036854775808"}, {"LCX_MAX_TOKENS", "-1"},
+		{"LCX_MAX_TOOL_CALLS_PER_STEP", "1.5"}, {"LCX_MAX_TOOL_CALLS_PER_STEP", "-2"},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.name, tc.value)
+			if _, err := agentOptionsFromEnv(); err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("invalid limit silently removed or wrong error: %v", err)
+			}
+		})
+	}
+	t.Setenv("LCX_MAX_STEPS", " -1 ")
+	t.Setenv("LCX_MAX_TOKENS", "0")
+	for _, batch := range []string{"0", "-1"} {
+		t.Setenv("LCX_MAX_TOOL_CALLS_PER_STEP", batch)
+		if opts, err := agentOptionsFromEnv(); err != nil || opts.MaxSteps != -1 || opts.MaxTokens != 0 || opts.MaxToolCallsPerStep != 0 {
+			t.Fatalf("batch %q must preserve profile limits: %+v, %v", batch, opts, err)
+		}
+	}
+	t.Setenv("LCX_MAX_STEPS", "0")
+	t.Setenv("LCX_MAX_TOKENS", " 512 ")
+	t.Setenv("LCX_MAX_TOOL_CALLS_PER_STEP", "3")
+	if opts, err := agentOptionsFromEnv(); err != nil || opts.MaxSteps != 0 || opts.MaxTokens != 512 || opts.MaxToolCallsPerStep != 3 {
+		t.Fatalf("explicit request controls: %+v, %v", opts, err)
+	}
+}
+
+func TestAgentOptionsMoveLightFromEnv(t *testing.T) {
+	clearAgentOptionsEnv(t)
 	for _, raw := range []string{"", "0", "1"} {
 		t.Setenv("LCX_MOVE_LIGHT", raw)
 		opts, err := agentOptionsFromEnv()

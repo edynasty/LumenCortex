@@ -79,6 +79,28 @@ type effortPlanInput struct {
 	price  *config.Cost
 }
 
+// effortInput keeps request admission and discretionary preflight on the same route policy.
+func (s *Spend) effortInput(opts *Options, cand Candidate, m *Model, input int, taskState int64) effortPlanInput {
+	def, ceiling := opts.EffortDefault, opts.EffortAutoCeiling
+	if ce, ok := opts.CandidateEfforts[cand.Ref]; ok {
+		def, ceiling = ce.Default, ce.AutoCeiling
+	}
+	// Only the caller or an explicit model limit sets max_tokens. The effective
+	// default reserves capacity without setting the wire parameter (D4).
+	maxTokens := opts.MaxTokens
+	if maxTokens <= 0 && m.OutputSet {
+		maxTokens = m.Output
+	}
+	planner, _ := m.Client.(protocol.EffortOutputPlanner)
+	return effortPlanInput{
+		ref: cand.Ref, def: def, override: opts.Effort, ceiling: ceiling, efforts: WireEfforts(m.Client, m.Efforts),
+		taskState: taskState, planner: planner,
+		explicit: opts.MaxTokens, limit: m.Output, limitSet: m.OutputSet,
+		reserve: OutputBudget(opts.MaxTokens, cand), maxTokens: maxTokens,
+		input: input, budget: opts.Budget, spend: s, price: m.Price,
+	}
+}
+
 // planEffortOutput decides the reasoning effort a request sends and the max_tokens it reserves. Any
 // provider that enforces a configured limit.output refuses an explicit max_tokens above it here, before
 // admission. A provider that reports the output a legacy budget effort needs also gets its output planned

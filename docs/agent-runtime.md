@@ -225,8 +225,42 @@ Goal
 
 In this historical model the current Active Subgraph and recent complete rounds formed the model input. The Go request budget is enforced by `window.Build`, not by this diagram.
 
+For unattended tasks, specify what must pass and set an explicit deadline or request limit.
+The default task prompt asks for a working result by the shortest safe path, then checks every
+requirement. Repair demonstrated gaps and recheck. Continue past acceptance only for a requested,
+measurable improvement. A prompt is guidance, not a verifier: use approved checks or a workflow for
+mandatory conditions. An interactive reply still ends the turn, not necessarily the task.
+
+For `Engine` runs, `Verification.RequireSemantic` needs a configured `semantic` check or an enabled
+reviewer. `Verification.RequireIndependent` needs `AgentOptions.Review.Enabled`; neither a check nor
+`Verification.Review` alone authorizes a model call. Without a source the run ends `failed/config`
+before the auto-effort judge or main model runs. A pending human gate still takes priority. Correct
+the options on the next start. A missing or revoked check approval ends a task `failed/spec_unapproved`;
+only the host can supply it. With verification enabled, `BeforeVerification` precedes required checks
+for a complete proposal. Each required semantic check contributes once, including outside Git.
+If additional semantic checks change the workspace fingerprint, earlier passes no longer count and
+rechecking uses the existing repair budget. Advisory review alone does not run project checks on a
+read-only conversation turn.
+
+The verifier and independent reviewer receive the same bounded objective as the agent (user brief,
+otherwise the session goal). A truncated review, a tool turn, or a reply other than the requested JSON
+object with `passed` and `findings` cannot certify success. Field names must match exactly and occur
+only once, including inside each finding. Blocking findings count even beyond the
+16 stored entries. A required review pass can be reused after a hook correction only for the same
+proposal and evidence at the same known workspace fingerprint. Otherwise fresh verification is needed;
+the single review is not repeated.
+
+At BeforeVerification, AfterVerification, Stop and Completion, a fail-closed hook error interrupts the
+run (`hook_denied`) instead of asking the model to repair a broken guard. An explicit safety denial can
+request bounded repairs; at the denial limit it still blocks and the run is interrupted. Ordinary
+non-safety denials retain their existing override limits. A new Start gets a fresh allowance.
+
 Each Start has no implicit step cap (`config.DefaultMaxSteps=-1`, shared by CLI and Loop).
 `MaxSteps=0` means unspecified; `-1` explicitly removes the cap; a positive value is the host's limit.
+For `agent` and `resume`, `LCX_MAX_STEPS` accepts those same integers. `LCX_MAX_TOKENS` accepts
+nonnegative integers (zero keeps the default). `LCX_MAX_TOOL_CALLS_PER_STEP` accepts a positive cap,
+`0` or `-1`; both `0` and `-1` leave any model profile cap in effect. Malformed, out-of-range or
+overflowing values reject the run rather than silently removing the limit.
 A response/tool cycle consumes one step, including completion corrections; HTTP retries stay inside
 that step. Explicit exhaustion is resumable `interrupted/max_steps`, never success. Tool batches are
 uncapped unless `MaxToolCallsPerStep` is positive. Permissions and resource concurrency remain enforced.
@@ -295,6 +329,13 @@ is missing, run 1–2 minimal independent probes in total. If a probe disproves 
 or omission, fix the deliverable and verify the fix before finishing. If all key assumptions are supported,
 answer concisely without speculative edits or an audit report. `cli.first_exit_audit` runs after `cli.delivery`:
 a delivery refusal does not spend the audit. It fails open and requires no deadline or at least 240 s remaining.
+The audit skips when no tools are offered or when passing depends on the run's one independent review:
+a revised answer may no longer be covered. An advisory opinion alone does not prevent an audit.
+The audit also skips when the run is in its delivery reserve or at risk of losing its tool window. It
+skips if the remaining step or model request limit cannot cover a probe and an answer, if spending one
+tool call would block the next turn, or if the last input would no longer be admitted. This Stop hint
+(`detail.probeBudgetAvailable`) is not a budget reservation: actual usage, retries and repairs can still
+exhaust a limit. It never waives a required check or a host denial.
 Both hooks share the Stop limit: after three consecutive refusals, an audit cannot force another round.
 
 `AgentResult.status` is execution status. `AgentResult.delivery` and durable
@@ -332,6 +373,12 @@ Child result and subagent views carry the same separate delivery result. A verif
 updates the task-result cursor without changing the child's execution status; identical verification
 evidence is not re-delivered. An unverified completed child retains a parent task obligation.
 
+
+## Work Unit completion
+
+For each `requiredEvidence` entry, give `work_unit_update` a matching `requirement` and a nonblank `ref` or `summary`. For example: `{"id":"fix","status":"completed","evidence":[{"requirement":"call path","ref":"tx.go:18"}]}`. Supplying `evidence` replaces the list; omitting it keeps the recorded items. A later edit cannot remove required proof. A reference documents a finding, not a check pass.
+
+Only active or verifying units with completed dependencies and the required evidence run their checks on completion. A new unit with checks cannot be seeded as completed. If a task or a terminal workflow action has open units but cannot call `work_unit_update`, the run ends `failed/config` before another model request, including the auto-effort judge. The units remain open. A pending human gate takes precedence. An earlier action can still advance to one that permits updates, and a plain conversation may leave units open.
 
 ## Built-in coding tools
 
@@ -394,10 +441,18 @@ Background job tools, registered with `bash` and under the same `exec` permissio
 
 A job's row in `jobs` is its source of truth: every transition is one compare-and-set `UPDATE`, so a
 restart finds each job where its last committed transition left it. Output is written head-and-tail,
-bounded, under `<state>/jobs/<job_id>/`; the database holds byte counts only. The completion gate refuses
-a final answer while the run's own jobs are queued or running (a correction naming them, at most twice per
-run), and every run end cancels the run's remaining jobs (`run_ended`); host and schedule jobs are never
-cancelled by a run. A run whose session has queued, running or `outcome_unknown` jobs starts with one
+bounded, under `<state>/jobs/<job_id>/`; the database holds byte counts only.
+
+For a task or an active workflow, a final answer cannot bypass queued or running jobs of that run.
+If one finishes during the model request and its notice is still pending, the next step presents the
+status before accepting a new answer. A notice is not an output read or proof of success. In a ready
+workflow action with `allowedTools: []`, Core first waits locally for its jobs for up to 60 seconds per
+report step, shared across jobs and capped by the ordinary tool cutoff. Waiting spends no request or tool
+call. A wait timeout does not cancel a job or waive the gate. Step and request limits still apply.
+
+Ordinary top-level conversation turns and human approval waits can keep their jobs. Other endings cancel
+remaining run jobs (`run_ended`); host and schedule jobs are never cancelled by a run.
+A run whose session has queued, running or `outcome_unknown` jobs starts with one
 runtime row (origin `jobs`, ≤ 600 bytes) naming them. The manager that opens a database cancels never-started
 jobs of a dead owner; it records running jobs as `outcome_unknown` and does not replay either command. On Unix a
 newly managed job's guard reaps its contained group on owner death or job exit. Older unguarded job groups require

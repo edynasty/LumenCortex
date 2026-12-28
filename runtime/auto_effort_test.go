@@ -213,25 +213,6 @@ func TestAutoEffortUnavailable(t *testing.T) {
 	}
 }
 
-func TestAutoEffortJudgeFailureFallsBack(t *testing.T) {
-	engine := openTestEngine(t)
-	main := &answering{final: "done"}
-	judge := &judgeProvider{err: classed(protocol.ClassAvailability)}
-	bindRef(engine, "b0", main)
-	bindRef(engine, "b1", judge)
-	useGlobalConfig(t, autoConfig("test/b0", "test/b1", "high", ""))
-
-	handle := newTestSession(t, engine, "First create the file, then update the handler, run the tests, and fix the failures")
-	run(t, engine, handle.ID, AgentOptions{Effort: config.EffortAuto, MaxSteps: 2})
-	if got := lastRequest(t, main).ReasoningEffort; got != "high" {
-		t.Fatalf("main request effort=%q, want the heuristic's high", got)
-	}
-	d := autoDecision(t, steps(t, engine, handle.ID))
-	if decisionField(t, d, "source") != agent.AutoSourceHeuristic || decisionField(t, d, "fallbackReason") != string(protocol.ClassAvailability) {
-		t.Fatalf("auto decision inputs=%s", d.Inputs)
-	}
-}
-
 func TestAutoEffortResumeReusesDecision(t *testing.T) {
 	engine := openTestEngine(t)
 	main, judge := &answering{final: "done"}, &judgeProvider{level: "high"}

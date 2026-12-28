@@ -565,6 +565,13 @@ func (g runJobGate) ActiveJobs(ctx context.Context, runID string) ([]agent.Activ
 	return out, nil
 }
 
+// Only IDs from ActiveJobs for the current run reach this barrier. A report
+// has no job controls; neither a lease warning nor partial output settles it.
+func (g runJobGate) WaitForReportJob(ctx context.Context, id string) error {
+	_, _, err := g.manager.Wait(ctx, []string{id}, 0) // ctx carries the shared cutoff
+	return err
+}
+
 // jobGate is the run's job view, nil when this Engine has no job queue.
 func (e *Engine) jobGate() agent.RunJobs {
 	if e.jobs == nil {

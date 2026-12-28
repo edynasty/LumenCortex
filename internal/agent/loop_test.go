@@ -503,6 +503,106 @@ func TestLoopWorkflowAndWindowedTranscript(t *testing.T) {
 	}
 }
 
+func TestWorkflowCannotRequestUnobtainableEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, action string
+		opts         Options
+	}{
+		{"no route", `"outcomes":[{"set":{"done":true}}]`, Options{}},
+		{"no writer", `"terminal":true,"completeWhen":{"fact":"tested"}`, Options{}},
+		{"empty set", `"terminal":true,"completeWhen":{"fact":"tested"},"outcomes":[{"set":{}}]`, Options{}},
+		{"unrelated evidence", `"terminal":true,"completeWhen":{"all":[{"fact":"edited"},{"fact":"tested"}]},"outcomes":[{"when":{"tool":"apply_patch"},"set":{"edited":true}},{"when":{"tool":"bash"},"set":{"tested":true}}]`, Options{ToolDenylist: []string{"bash"}}},
+		{"disabled completion", `"terminal":true,"completeWhen":false,"outcomes":[{"set":{"tested":true}}]`, Options{}},
+		{"empty catalog", `"terminal":true,"completeWhen":{"fact":"tested"},"outcomes":[{"when":{"ok":true},"set":{"tested":true}}]`, Options{ToolAllowlist: []string{}}},
+		{"denied alternatives", `"terminal":true,"completeWhen":{"fact":"tested"},"outcomes":[{"when":{"any":[{"tool":"shell"},{"tool":["apply_patch","missing"]}]},"set":{"tested":true}}]`, Options{ToolDenylist: []string{"bash", "apply_patch"}, Interactive: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newState("blocked")
+			store.seed(t, []byte(`{"id":"test","actions":{"verify":{`+tc.action+`}}}`), nil)
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answer("done")}}
+			tc.opts.Session, tc.opts.MaxSteps = testRef, 2
+			result, err := (&Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}).Run(t.Context(), "blocked", tc.opts)
+			assertExit(t, store, result, StatusFailed, KindConfig)
+			if err == nil || !strings.Contains(err.Error(), "verify") || len(p.seen) != 0 || len(store.requests) != 0 || len(blockedRows(store)) != 0 || result.Final != "" {
+				t.Fatalf("err=%v requests=%d result=%+v", err, len(p.seen), result)
+			}
+		})
+	}
+}
+
+func TestWorkflowAdmissionPreservesCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		kind  string
+	}{{ErrUserStopped, KindCancelled}, {ErrRunDeadline, KindDeadline}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			store := newState("discover")
+			store.seed(t, []byte(finishableWorkflow), nil)
+			p := &scriptedProvider{}
+			loop := Loop{Models: testModels(p), Store: store, Tools: catalogFake{}, DiscoverTools: func(context.Context) { cancel(tc.cause) }}
+			result, err := loop.Run(ctx, "discover", Options{Session: testRef})
+			assertExit(t, store, result, StatusInterrupted, tc.kind)
+			if !errors.Is(err, tc.cause) || len(p.seen) != 0 || len(store.requests) != 0 {
+				t.Fatalf("cancelled discovery: %+v, %v, requests=%d", result, err, len(p.seen))
+			}
+		})
+	}
+}
+
+func TestWorkflowChecksTheCurrentActionOnly(t *testing.T) {
+	store := newState("stages")
+	store.seed(t, []byte(`{"id":"wf","entry":"check","actions":{
+		"check":{"outcomes":[{"when":{"all":[{"any":[{"tool":"missing"},{"tool":["shell","missing"]}]},{"not":{"ok":false}}]},"set":{"tested":true}}],
+		"routes":[{"to":"repair","when":{"fact":"tested"}}]},
+		"repair":{"terminal":true,"allowedTools":["bash"],"completeWhen":{"fact":"edited"},
+		"outcomes":[{"when":{"tool":"apply_patch"},"set":{"edited":true}}]}}}`), nil)
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{shellCall("check"), answer("not fixed")}}
+	result, err := (&Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}).Run(t.Context(), "stages", Options{Session: testRef, MaxSteps: 3})
+	assertExit(t, store, result, StatusFailed, KindConfig)
+	if err == nil || !strings.Contains(err.Error(), "repair") || len(p.seen) != 1 || store.ts.Workflow.CurrentAction != "repair" || store.ts.Workflow.Facts["tested"] != true {
+		t.Fatalf("lost progress or admitted a blocked step: %+v, %v, requests=%d", store.ts.Workflow, err, len(p.seen))
+	}
+}
+
+func TestWorkflowPauseDoesNotStartAnotherStep(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			store := newState("pause")
+			store.seed(t, []byte(`{"id":"wf","actions":{"review":{"terminal":true,
+				"outcomes":[{"when":{"tool":"bash","ok":true},"set":{"verified":true}}],
+				"completeWhen":{"fact":"verified"},"gates":[{"type":"human","id":"ship"}]}}}`), nil)
+			brief := "include the verification result"
+			p := &funcProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				store.queue(taskstate.Edit{Brief: &brief})
+				return shellCall("verify"), nil
+			}}
+			loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}
+			result, err := loop.Run(t.Context(), "pause", Options{Session: testRef, MaxSteps: limit})
+			assertExit(t, store, result, StatusWaitingGate, KindWorkflowGate)
+			if err != nil || !result.WaitingGate || result.Final != "" || p.n != 1 || len(store.steps) != 1 || len(store.inbox) != 1 {
+				t.Fatalf("pause: %+v %v, requests=%d steps=%d inbox=%d", result, err, p.n, len(store.steps), len(store.inbox))
+			}
+			wf, err := store.ts.RestoreWorkflow()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wf.Approve("ship", "owner"); err != nil {
+				t.Fatal(err)
+			}
+			store.ts.SetWorkflow(wf)
+			store.state.Status = StatusRunning
+			report := &scriptedProvider{responses: []protocol.ProviderResponse{answer("verified")}}
+			loop.Models = testModels(report)
+			result, err = loop.Run(t.Context(), "pause", Options{Session: testRef, MaxSteps: 1})
+			if err != nil || result.Final != "verified" || len(report.seen) != 1 || !strings.Contains(taskBlock(report.seen[0]), brief) || len(store.inbox) != 0 {
+				t.Fatalf("resume lost input: %+v %v, inbox=%d", result, err, len(store.inbox))
+			}
+		})
+	}
+}
+
 func TestLoopRejectsPrematureFinal(t *testing.T) {
 	store := &memoryStore{state: SessionState{ID: "s2", Goal: "verify", Status: "running"}, steps: map[int64]any{}}
 	store.seedGoal()
@@ -964,6 +1064,84 @@ func TestWorkUnitChecksAreDecidedByTheEvaluator(t *testing.T) {
 	if store2.ts.WorkUnits.Items["u"].Status == taskstate.WorkCompleted || len(store2.ts.WorkUnits.Order) != 1 {
 		t.Fatalf("units=%+v", store2.ts.WorkUnits)
 	}
+}
+
+func TestWorkUnitRejectsIneligibleCompletionBeforeRunningChecks(t *testing.T) {
+	store := newState("preflight")
+	store.seed(t, nil, []byte(`[{"id":"fix","goal":"fix rollback","checks":["focused"],"requiredEvidence":["call path","reproduction"]},
+		{"id":"other","goal":"independent work","checks":["focused"]}]`))
+	checks := &fakeChecks{all: []string{"focused"}}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{
+		toolStep(call("pending", "work_unit_update", `{"id":"other","status":"completed"}`),
+			call("empty", "work_unit_update", `{"id":"fix","status":"completed","evidence":[{"requirement":"call path"},{"requirement":"reproduction","ref":" "}]}`)),
+		toolStep(call("record", "work_unit_update", `{"id":"fix","evidence":[{"requirement":"call path","ref":"tx.go:18"},{"requirement":"reproduction","summary":"rollback skipped on error"}]}`),
+			call("replace", "work_unit_update", `{"id":"fix","status":"completed","evidence":[]}`),
+			call("finish", "work_unit_update", `{"id":"fix","status":"completed"}`),
+			call("finish-other", "work_unit_update", `{"id":"other","status":"completed"}`)),
+		answer("verified"),
+	}}
+	loop := Loop{Store: store, Models: testModels(p), Tools: fakeTools{}, Checks: checks}
+	result, err := loop.Run(t.Context(), "preflight", Options{Session: testRef, MaxSteps: 3})
+	if err != nil || result.Final != "verified" || !slices.Equal(checks.calls, []string{"fix:focused", "other:focused"}) {
+		t.Fatalf("result=%+v err=%v decisions=%v", result, err, checks.calls)
+	}
+	if !slices.ContainsFunc(p.seen[0].Messages, func(m protocol.Message) bool {
+		return strings.Contains(m.Content, "call path") && strings.Contains(m.Content, "reproduction")
+	}) {
+		t.Fatal("the first request did not tell the agent which evidence it needs")
+	}
+	for id, want := range map[string]string{"pending": "pending -> completed", "empty": "call path, reproduction", "replace": "call path, reproduction"} {
+		if !slices.ContainsFunc(store.messages, func(m protocol.Message) bool {
+			var refusal struct{ Error string }
+			return m.Role == "tool" && m.ToolCallID == id && json.Unmarshal([]byte(m.Content), &refusal) == nil && strings.Contains(refusal.Error, want)
+		}) {
+			t.Errorf("%s: no actionable refusal naming %q", id, want)
+		}
+	}
+	if u := store.ts.WorkUnits.Items["fix"]; u.Status != taskstate.WorkCompleted || len(u.Evidence) != 2 || len(u.CheckResults) != 1 || u.CheckResults[0].Seq != 1 {
+		t.Fatalf("the rejected replacement lost recorded evidence or ran a check: %+v", u)
+	}
+}
+
+func TestWorkUnitGateRespectsWorkflowToolAvailability(t *testing.T) {
+	const units = `[{"id":"u","goal":"verify"}]`
+	for _, tc := range []struct {
+		name, workflow string
+		opts           Options
+		status, kind   string
+		requests       int
+	}{
+		{"task denylist", "", Options{ToolDenylist: []string{"work_unit_update"}}, StatusFailed, KindConfig, 0},
+		{"terminal waiting on denied update", `{"id":"wf","actions":{"work":{"terminal":true,"allowedTools":["work_unit_update"],"outcomes":[{"when":{"tool":"work_unit_update","ok":true},"set":{"done":true}}],"completeWhen":{"fact":"done","equals":true}}}}`, Options{ToolDenylist: []string{"work_unit_update"}}, StatusFailed, KindConfig, 0},
+		{"task allowlist", "", Options{ToolAllowlist: []string{"work_unit_list"}}, StatusFailed, KindConfig, 0},
+		{"conversation", "", Options{Interactive: true, ToolDenylist: []string{"work_unit_update"}}, StatusCompleted, "", 1},
+		{"finishable workflow", `{"id":"wf","actions":{"done":{"terminal":true,"completeWhen":true,"allowedTools":[]}}}`, Options{Interactive: true}, StatusFailed, KindConfig, 0},
+		{"human gate", `{"id":"wf","actions":{"done":{"terminal":true,"completeWhen":true,"allowedTools":[],"gates":[{"id":"review","type":"human","fact":"approved"}]}}}`, Options{}, StatusWaitingGate, KindWorkflowGate, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newState("gated")
+			store.seed(t, []byte(tc.workflow), []byte(units))
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{answer("done")}}
+			tc.opts.Session = testRef
+			result, err := (&Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}).Run(t.Context(), "gated", tc.opts)
+			assertExit(t, store, result, tc.status, tc.kind)
+			if (err != nil) != (tc.status == StatusFailed) || len(p.seen) != tc.requests || len(blockedRows(store)) != 0 || len(store.ts.Units().Incomplete()) != 1 {
+				t.Fatalf("err=%v requests=%d corrections=%v units=%+v", err, len(p.seen), blockedRows(store), store.ts.WorkUnits)
+			}
+		})
+	}
+	t.Run("later action grants update", func(t *testing.T) {
+		store := newState("staged")
+		store.seed(t, []byte(`{"id":"wf","entry":"test","actions":{
+			"test":{"allowedTools":["bash"],"outcomes":[{"when":{"tool":"bash","ok":true},"set":{"tested":true}}],"completeWhen":{"fact":"tested","equals":true},"routes":[{"to":"done"}]},
+			"done":{"terminal":true,"completeWhen":true,"allowedTools":["work_unit_update"]}}}`), []byte(units))
+		p := &scriptedProvider{responses: []protocol.ProviderResponse{shellCall("test"),
+			toolStep(call("finish", "work_unit_update", `{"id":"u","status":"completed"}`)), answer("verified")}}
+		result, err := (&Loop{Models: testModels(p), Store: store, Tools: fakeTools{}}).Run(t.Context(), "staged", Options{Session: testRef, MaxSteps: 3})
+		if err != nil || result.Final != "verified" || store.ts.WorkUnits.Items["u"].Status != taskstate.WorkCompleted {
+			t.Fatalf("later action could not close the unit: %+v %v", result, err)
+		}
+	})
 }
 
 // The completion gate decides every required check (design §4.7): a failing one appends a

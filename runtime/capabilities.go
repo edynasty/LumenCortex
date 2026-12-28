@@ -876,7 +876,8 @@ func specBytes(specs []protocol.ToolSpec) int {
 // is recorded as that server's lastError: the server contributes no tools and the run continues. A
 // server the host's tool filters keep from the whole run is not started (mcpServerOfferable). The
 // wait is bounded in total, and the calls run concurrently so N cold servers cost one handshake, not N.
-func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Registry, workspace string, allowlist, denylist []string) {
+// Return the pinned plans so a preassembled Host toolset can register only their live tools.
+func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Registry, workspace string, allowlist, denylist []string) []mcp.Discovery {
 	// One discovery deadline, but no shared process, credentials or catalog cache.
 	var missing []mcp.Discovery
 	var configured map[string]bool
@@ -898,7 +899,7 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 		}
 	}
 	if len(missing) == 0 {
-		return
+		return nil
 	}
 	discoverCtx, cancel := context.WithTimeout(ctx, mcpCatalogDiscoveryBudget)
 	defer cancel()
@@ -913,9 +914,10 @@ func (e *Engine) discoverMCPCatalogs(ctx context.Context, engine, client *mcp.Re
 		select {
 		case <-done:
 		case <-discoverCtx.Done():
-			return
+			return missing
 		}
 	}
+	return missing
 }
 
 // mcpServerOfferable reports whether a run with the host's allowlist and denylist could be offered a

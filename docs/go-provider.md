@@ -322,11 +322,13 @@ failure. No agent scheduler or isolated write delegation is enabled. A child inh
 as **its own** budget, not a share of a pooled cap; parent `spend` excludes children. Leave this off if one
 hard aggregate spending cap is required. `LCX_SUBAGENTS=0` overrides an enabled setting.
 
-Use a Workflow Contract:
+Use the [Workflow Contract](workflow-contract.md#quick-start) in a trusted, isolated workspace after
+setting its exact foreground test command. `full` permits arbitrary commands:
 
 ```bash
-export LCX_WORKFLOW=examples/workflows/verified-code-fix.json
-go run ./cmd/lcx-go agent "repair the failing test and prove it passes"
+LCX_POLICY=full LCX_MAX_MODEL_REQUESTS=16 LCX_DEADLINE=10m \
+  LCX_WORKFLOW=examples/workflows/verified-code-fix.json \
+  go run ./cmd/lcx-go agent "repair the failing test and prove it passes"
 ```
 
 Human gate approval:
@@ -348,8 +350,8 @@ Set `LCX_EVENTS=true` to emit the bounded runtime event stream as JSON lines on 
 | `LCX_AGENT` | catalog agent of this run; re-pins the session's agent (ADR-0009); `lcx-go agents` lists the merged catalog | the session's agent, else `agent` |
 | `LCX_WORKFLOW` | Workflow Contract JSON path | none |
 | `LCX_MAX_STEPS` | response/tool cycles per Start; 0 unspecified, -1 unlimited, positive explicit cap; HTTP retries do not consume steps | -1 |
-| `LCX_MAX_TOOL_CALLS_PER_STEP` | positive value caps tools per response; 0/-1 leave the batch uncapped | -1 |
-| `LCX_MAX_TOKENS` | provider output-token request limit | provider default |
+| `LCX_MAX_TOOL_CALLS_PER_STEP` | positive value caps tools per response; 0/-1 keep the model profile cap if set | model profile, else uncapped |
+| `LCX_MAX_TOKENS` | provider output-token request limit; 0 keeps the default | provider default |
 | `LCX_DEADLINE` | run deadline (ADR-0019 §2): a Go duration from process start (`870s`) or an RFC 3339 time; the model sees the time left, `bash` commands stop before it, and the run ends `interrupted`/`deadline` at it. A malformed value is an error | none |
 | `LCX_DEADLINE_RESERVE` | time before the deadline from which the model is asked to deliver, as a Go duration | a tenth of the budget, 30 s-120 s |
 | `LCX_MAX_TOOL_CALLS`, `LCX_MAX_MODEL_REQUESTS`, `LCX_TOKEN_BUDGET` | run budget (ADR-0019 §6), positive integers: tool calls executed, model requests sent (retries and failovers included), tokens used (provider usage, else estimated); reached → `interrupted`/`budget:*`. Malformed → error | `execution.budget` of the global file, else none |

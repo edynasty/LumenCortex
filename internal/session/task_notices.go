@@ -95,6 +95,20 @@ func (s *Store) TaskNotifications(ctx context.Context, id string) ([]taskstate.T
 	return taskMarks(ctx, s.db, `SELECT notification_id,json FROM task_state_inbox WHERE session_id=? AND notification_id IS NOT NULL ORDER BY seq`, id)
 }
 
+// PendingRunJobNotice names the first job of this run eligible for the next
+// notice batch. Do not consume output, claim an ACK or force redelivery of a
+// notice already attempted in this run (including one trimmed from a window).
+func (s *Store) PendingRunJobNotice(ctx context.Context, owner RunOwner) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT json_extract(json,'$.sourceId') FROM task_state_inbox
+		WHERE session_id=? AND json_extract(json,'$.source')='job' AND json_extract(json,'$.sourceRunId')=?
+		AND `+pendingMarks+` ORDER BY seq LIMIT 1`, owner.SessionID, owner.RunID, owner.RunID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func requireNoticeOwner(ctx context.Context, q rowQuerier, owner RunOwner) error {
 	var ok bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND status='running' AND current_run_id=? AND run_epoch=?)`, owner.SessionID, owner.RunID, owner.Epoch).Scan(&ok); err != nil {

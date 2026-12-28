@@ -320,6 +320,70 @@ func TestCompletionDenialsAreBounded(t *testing.T) {
 	}
 }
 
+func TestCompletionGuardCannotLoopOrFailOpen(t *testing.T) {
+	for _, event := range []verify.Event{verify.EventBeforeVerification, verify.EventAfterVerification, verify.EventStop, verify.EventCompletion} {
+		for _, mode := range []string{"guard error", "invalid decision", "safety denial", "repair", "fail open", "cancel"} {
+			t.Run(string(event)+"/"+mode, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				registry, _ := verify.NewRegistry(verify.Version)
+				registry.MaxStopDenials, registry.MaxBlockingDenials = 1, 1
+				guard := &lifecycleTestHook{id: "guard", version: 1, events: []verify.Event{event}, safety: mode == "safety denial" || mode == "repair"}
+				if mode == "fail open" {
+					guard.policy = verify.FailOpen
+				}
+				guard.run = func(_ context.Context, req verify.Request) (verify.Result, error) {
+					switch mode {
+					case "guard error", "fail open":
+						return verify.Result{}, errors.New("internal guard diagnostic")
+					case "invalid decision":
+						return verify.Result{Decision: "invalid"}, nil
+					case "cancel":
+						cancel()
+						return verify.Result{}, context.Canceled
+					case "repair":
+						if req.Step == 2 {
+							return verify.Result{Decision: verify.DecisionContinue}, nil
+						}
+					}
+					return verify.Result{Decision: verify.DecisionDeny, Feedback: "add missing evidence"}, nil
+				}
+				if err := registry.Register(guard); err != nil {
+					t.Fatal(err)
+				}
+				store := newRunningStore("guard")
+				p := &scriptedProvider{responses: []protocol.ProviderResponse{answer("first"), answer("revised")}}
+				loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Hooks: registry}
+				if event == verify.EventBeforeVerification || event == verify.EventAfterVerification {
+					loop.Verifier = &scriptedVerifier{}
+				}
+				res, err := loop.Run(ctx, store.state.ID, Options{Session: testRef})
+				want := 1
+				if mode == "safety denial" || mode == "repair" {
+					want = 2
+				}
+				if len(p.seen) != want || len(completionBlocked(store)) != want-1 {
+					t.Fatalf("requests=%d corrections=%v", len(p.seen), completionBlocked(store))
+				}
+				switch mode {
+				case "fail open", "repair":
+					if err != nil || res.Status != StatusCompleted || (mode == "repair" && res.Final != "revised") {
+						t.Fatalf("result=%+v err=%v", res, err)
+					}
+				case "cancel":
+					if !errors.Is(err, context.Canceled) || res.ExitKind != KindCancelled || store.state.Status != StatusInterrupted {
+						t.Fatalf("lost cancellation: %+v err=%v", res, err)
+					}
+				default:
+					if err == nil || res.ExitKind != "hook_denied" || store.cause["kind"] != "hook_denied" || store.state.Status != StatusInterrupted || store.state.Final != "" {
+						t.Fatalf("result=%+v err=%v stored=%+v", res, err, store.state)
+					}
+				}
+			})
+		}
+	}
+}
+
 // LOOP-05: an exhausted repair budget ends the run even when a PostVerify hook keeps denying: the
 // hook can correct a completion, not extend the budget the host set.
 func TestPostVerifyDenialDoesNotBypassExhaustedRepairs(t *testing.T) {

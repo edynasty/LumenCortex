@@ -62,6 +62,35 @@ func TestUnknownSourceNeverPasses(t *testing.T) {
 	}
 }
 
+func TestIndependentVerdictMustDecideTheRequestedLevel(t *testing.T) {
+	for _, level := range []Level{LevelDelivery, LevelExecution, LevelFinal} {
+		got := Evaluate(GateInput{RequireIndependent: true, Semantic: []Verdict{
+			verdict(level, SourceIndependent, "report", StatusPassed),
+		}}, time.Now())
+		if got.Passed || got.Levels[LevelSemantic] != StatusUnknown || got.Status != StatusUnknown || len(got.Unknown) != 1 {
+			t.Fatalf("a %s verdict certified semantic correctness: %+v", level, got)
+		}
+	}
+}
+
+func TestSemanticEvidenceOrderCannotHideAnUnsettledCheck(t *testing.T) {
+	pass := verdict(LevelSemantic, SourceIndependent, "review", StatusPassed)
+	unknown := verdict(LevelSemantic, SourceApprovedSpec, "accuracy", StatusUnknown)
+	failed := verdict(LevelSemantic, SourceApprovedSpec, "currency", StatusFailed)
+	for _, tc := range []struct {
+		checks []Verdict
+		want   Status
+	}{
+		{[]Verdict{unknown, pass}, StatusUnknown}, {[]Verdict{pass, unknown}, StatusUnknown},
+		{[]Verdict{failed, unknown, pass}, StatusFailed}, {[]Verdict{unknown, pass, failed}, StatusFailed},
+	} {
+		got := Evaluate(GateInput{RequireIndependent: true, Semantic: tc.checks}, time.Now())
+		if got.Passed || got.Status != tc.want || got.Levels[LevelSemantic] != tc.want || len(got.Unknown) != 1 {
+			t.Fatalf("evidence=%v want=%s got=%+v", tc.checks, tc.want, got)
+		}
+	}
+}
+
 func TestSemanticLevelRequiresIndependentSource(t *testing.T) {
 	in := GateInput{
 		Semantic:           []Verdict{verdict(LevelSemantic, SourceApprovedSpec, "semantic", StatusPassed)},
@@ -253,6 +282,21 @@ func TestConfirmationWithoutProofIsRefused(t *testing.T) {
 	}
 	if err := proposed.Settle(ClaimConfirmed, ClaimSource{Kind: SourceKindCheck}, "fp", []string{"check:x@eval:1"}, "", at); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReviewLimitDoesNotHideALateBlocker(t *testing.T) {
+	findings := make([]ReviewFinding, MaxReviewFindings+1)
+	for i := range findings {
+		findings[i] = ReviewFinding{Severity: SeverityNote, Issue: "style"}
+	}
+	findings[MaxReviewFindings] = ReviewFinding{Severity: SeverityBlocker, Issue: "wrong currency"}
+	if _, err := NormalizeReview(ReviewResult{Passed: true, Findings: findings}, time.Now()); err == nil {
+		t.Fatal("contradictory pass accepted after truncating a blocker")
+	}
+	got, err := NormalizeReview(ReviewResult{Findings: findings}, time.Now())
+	if err != nil || len(got.Findings) != MaxReviewFindings || !strings.Contains(got.Verdict().Detail, "wrong currency") {
+		t.Fatalf("repair lost the blocker: %+v err=%v", got, err)
 	}
 }
 

@@ -69,6 +69,34 @@ func TestLifecycleHooksControlRealExecution(t *testing.T) {
 	t.Log("HOOK_ENGINE_REAL: denied first file absent; allowed second file TWO; model/tool/session lifecycle observed; external model requests=0")
 }
 
+func TestCompletionHookFailureSurvivesReopen(t *testing.T) {
+	e := openTestEngine(t)
+	p := completingProvider("unverified")
+	id := newParentSession(t, e, p)
+	if err := e.RegisterLifecycleHook(&platformHook{id: "guard", events: []LifecycleEvent{LifecycleStop}, fn: func(context.Context, LifecycleRequest) (LifecycleResult, error) {
+		return LifecycleResult{}, errors.New("guard unavailable")
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.RunAgent(t.Context(), id, AgentOptions{MaxSteps: 3})
+	if err == nil || result.Status != "interrupted" || result.ExitKind != "hook_denied" || result.Final != "" || p.n != 1 {
+		t.Fatalf("stop guard failure: %+v err=%v requests=%d", result, err, p.n)
+	}
+	ws := e.workspace
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(Options{Workspace: ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	info, cause := sessionState(t, reopened, id)
+	if info.Status != "interrupted" || info.Final != nil || cause == nil || cause.Kind != "hook_denied" {
+		t.Fatalf("reopened session: %+v cause=%+v", info, cause)
+	}
+}
+
 func TestLifecycleBeforeModelDenialMakesNoRequest(t *testing.T) {
 	e := openTestEngine(t)
 	p := &debuggerProvider{}

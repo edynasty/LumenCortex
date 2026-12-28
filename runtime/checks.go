@@ -166,6 +166,10 @@ func (c runChecks) SetApproved(ctx context.Context) (bool, error) {
 // verdict passes. In a fenced session nothing runs: a check is a command with effects, and a
 // revocation stops the session's next one (session.ErrFenced).
 func (c runChecks) Decide(ctx context.Context, ids []string, workUnitID string) ([]evaluator.Verdict, error) {
+	return c.decide(ctx, ids, workUnitID, "")
+}
+
+func (c runChecks) decide(ctx context.Context, ids []string, workUnitID, expectedKind string) ([]evaluator.Verdict, error) {
 	if c.store != nil {
 		fenced, err := c.store.SessionFenced(ctx, c.sessionID)
 		if err != nil {
@@ -181,7 +185,13 @@ func (c runChecks) Decide(ctx context.Context, ids []string, workUnitID string) 
 	}
 	var specs []evaluator.Spec
 	for _, id := range ids {
-		if s, ok := findSpec(current, id); ok {
+		s, ok := findSpec(current, id)
+		// Validate the very definitions the evaluator will execute, before
+		// starting any command in a kind-specific batch.
+		if expectedKind != "" && (!ok || s.Kind != expectedKind) {
+			return nil, fmt.Errorf("check %q is no longer configured as %s", id, expectedKind)
+		}
+		if ok {
 			specs = append(specs, s)
 		}
 	}

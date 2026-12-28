@@ -121,6 +121,51 @@ func TestInteractiveConversationAcrossTurns(t *testing.T) {
 	assertNoSentinelAtRest(t, path)
 }
 
+func TestWorkUnitPolicyFailureKeepsEvidenceForResume(t *testing.T) {
+	useGlobalConfig(t, modelConfig(""))
+	ctx := t.Context()
+	root := t.TempDir()
+	e := openEngineAt(t, root)
+	id := newTestSession(t, e, "trace rollback").ID
+	p := &threadProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("record", "work_unit_update", `{"id":"fix","evidence":[{"requirement":"path","ref":"tx.go:18"}]}`)), finalResponse("noted"),
+	}}
+	bindRef(e, "a", p)
+	first, err := e.RunAgent(ctx, id, AgentOptions{Interactive: true, MaxSteps: 2,
+		WorkUnits: json.RawMessage(`[{"id":"fix","goal":"trace","requiredEvidence":["path"]}]`)})
+	if err != nil || first.Final != "noted" {
+		t.Fatalf("record evidence: %+v %v", first, err)
+	}
+	blocked, err := e.RunAgent(ctx, id, AgentOptions{Input: "finish", ToolDenylist: []string{"work_unit_update"}, MaxSteps: 2})
+	if err == nil || blocked.Status != "failed" || blocked.ExitKind != "config" || !strings.Contains(err.Error(), "work_unit_update") || len(p.requests) != 2 || blockedMessages(t, e, id) != 0 {
+		t.Fatalf("blocked run: %+v err=%v requests=%d", blocked, err, len(p.requests))
+	}
+	path := e.store.Path()
+	e.Close()
+	e = openEngineAt(t, root)
+	if _, cause := sessionState(t, e, id); cause == nil || cause.Kind != "config" {
+		t.Fatalf("lost terminal cause after reopen: %+v", cause)
+	}
+	p = &threadProvider{responses: []protocol.ProviderResponse{
+		toolCalls(tc("finish", "work_unit_update", `{"id":"fix","status":"completed"}`)), finalResponse("verified"),
+	}}
+	bindRef(e, "a", p)
+	resumed, err := e.RunAgent(ctx, id, AgentOptions{Input: "resume", MaxSteps: 2})
+	if err != nil || resumed.Status != "completed" || resumed.Final != "verified" {
+		t.Fatalf("resume: %+v err=%v", resumed, err)
+	}
+	info, err := e.TaskState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := info.State.WorkUnits.Items["fix"]
+	if u.Status != taskstate.WorkCompleted || len(u.Evidence) != 1 || u.Evidence[0].Ref != "tx.go:18" {
+		t.Fatalf("resume lost evidence: %+v", u)
+	}
+	e.Close()
+	assertNoSentinelAtRest(t, path)
+}
+
 // Subagent runs are never interactive (ADR-0006 D3), whatever their options say: a child with an open
 // unit is held to the completion gate.
 func TestSubagentRunsAreNeverInteractive(t *testing.T) {

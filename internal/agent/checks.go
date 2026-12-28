@@ -77,10 +77,12 @@ func unapprovedChecks(failed []evaluator.Verdict) []string {
 	return out
 }
 
-// verdictStatus is the status a verdict reports: its result's, except that a result that passed in an
-// episode that did not close reports the episode's status (scope_changed, spec_unapproved,
-// interrupted), since it decides nothing.
+// Revoked approval takes precedence even if the command also failed: only
+// the host can restore it. Other unclosed episodes invalidate a passing result.
 func verdictStatus(v evaluator.Verdict) string {
+	if v.Episode == evaluator.EpisodeSpecUnapproved {
+		return evaluator.StatusSpecUnapproved
+	}
 	if !v.Passed && v.Result.Status == evaluator.StatusPassed && v.Episode != "" && v.Episode != evaluator.EpisodeClosed {
 		return v.Episode
 	}

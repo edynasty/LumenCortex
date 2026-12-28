@@ -214,6 +214,10 @@ type Outcome struct {
 	// and the event was not denied. It is a copy: the caller's map was never shared with a hook.
 	Args  map[string]any
 	Audit []Audit
+	// CorrectionAllowed is true only for an explicit completion denial within the
+	// feedback limit. A failed guard or an exhausted safety denial still blocks,
+	// but asking the model for another proposal must not keep the run alive.
+	CorrectionAllowed bool
 	// StopDenials counts the Stop denials of this session before the event.
 	StopDenials int
 	// StopLimitReached reports that a Stop denial was overridden so the run can end.
@@ -567,6 +571,7 @@ func (r *Registry) Decide(ctx context.Context, req Request) Outcome {
 					r.stopDenials[req.SessionID] = priorStopDenials + 1
 					r.mu.Unlock()
 					out.StopDenials = priorStopDenials + 1
+					out.CorrectionAllowed = priorStopDenials < maxStop
 				case blockingEvent:
 					// A completion gate hook is bounded too: a denial the model cannot satisfy must
 					// not hold the run open past the repair budget.
@@ -581,6 +586,7 @@ func (r *Registry) Decide(ctx context.Context, req Request) Outcome {
 					r.blockingDenials[denialKey] = priorDenials + 1
 					r.mu.Unlock()
 					out.Denials = priorDenials + 1
+					out.CorrectionAllowed = priorDenials < maxBlocking
 				}
 				out.Audit = append(out.Audit, entry)
 				out.Decision = DecisionDeny

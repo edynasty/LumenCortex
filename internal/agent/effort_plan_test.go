@@ -218,6 +218,38 @@ func (plannedProvider) EffortEncoding(level string) string {
 	return ""
 }
 
+func TestProbeBudgetRespectsEffortOutput(t *testing.T) {
+	last := attempt{Model: Model{
+		Ref: testRef, Client: plannedProvider{}, Efforts: []config.Effort{config.EffortLow, config.EffortHigh},
+		Output: 16_384, OutputSet: true, Price: &config.Cost{Input: 1, Output: 10},
+	}}
+	last.Window.Tokens = 4_000
+	spend := Spend{ModelRequests: 1, KnownTokens: 21_000, KnownCostUSD: 0.03}
+	for _, tc := range []struct {
+		name   string
+		budget config.Budget
+		auto   bool
+		want   bool
+	}{
+		{"input fits but high does not", config.Budget{TokenBudget: 29_000}, false, false},
+		{"high fits exactly", config.Budget{TokenBudget: 34_216}, false, true},
+		{"cost cannot hold high", config.Budget{CostLimitUSD: 0.10}, false, false},
+		{"auto can lower to low", config.Budget{TokenBudget: 29_000}, true, true},
+		{"auto below lowest level", config.Budget{TokenBudget: 27_047}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := Options{Budget: tc.budget, Effort: config.EffortHigh}
+			if tc.auto {
+				opts.Effort = ""
+				opts.CandidateEfforts = map[config.ModelRef]CandidateEffort{testRef: {Default: config.EffortHigh, AutoCeiling: config.EffortHigh}}
+			}
+			if got := spend.probeBudget(&opts, 1, &last, &runClock{}); got != tc.want {
+				t.Fatalf("allow optional audit = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 // A run budget that leaves less output than the effort needs, on a model whose own output holds that
 // effort, stops the run as a budget does (ADR-0019 §6): interrupted with the budget's kind, never a failed
 // bad request, and the request that is not sent is not accounted.

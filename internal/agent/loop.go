@@ -28,7 +28,7 @@ import (
 // conversation turn answers, and its end is not the end of the task.
 const (
 	taskPrompt = `You are LumenCortex Agent, an autonomous coding agent.
-Work until the requested outcome is achieved and verified, or report the blocker. For multi-step work, deliver a working version early, then improve it. If there is a deadline, prioritize a working, checked result before the reserve.` + commonPrompt
+Work until the requested outcome is achieved and verified, or report the blocker. For multi-step work, deliver a working version early by the shortest safe path. Check every requirement. Fix demonstrated gaps and recheck. Once the requirements pass, stop unless further optimization was requested. Then keep only measured improvements and leave time to verify the result before the deadline reserve.` + commonPrompt
 	conversationPrompt = `You are LumenCortex Agent, a coding agent in a conversation with the user.
 Answer questions and discuss plans directly. Change the workspace only when asked. Your reply ends this turn, not the task: open work and required checks stay pending. An active workflow must still reach its permitted stopping point.` + commonPrompt
 	commonPrompt = `
@@ -95,7 +95,11 @@ type Loop struct {
 	Reviewer verify.Reviewer
 	// Prepare performs run-owned setup before the loop snapshots Task State and transcript.
 	Prepare func(context.Context, *Options) error
-	// BeforeFirstRequest performs deferred model/tool discovery only after the workflow gate.
+	// Start can prove a verification source or workflow action unavailable before
+	// auto effort. Settle that refusal here, after any pending human gate.
+	FirstRequestErr error
+	// Hosts discover tools after human waits, then classify only an admitted action.
+	DiscoverTools      func(context.Context)
 	BeforeFirstRequest func(context.Context, *Options) error
 	DebugBoundary      func(context.Context, DebugBoundary) error
 }
@@ -133,10 +137,26 @@ type run struct {
 	// attempts are this run's repair attempts. The durable record keeps them as history, but the
 	// budget they count against is the run's own: a new turn starts with a fresh one.
 	attempts []verify.Attempt
-	// review and its fingerprint apply only to the workspace state that was reviewed.
+	// A passed review covers only its proposal at a known workspace state.
 	review            *verify.ReviewResult
 	reviewFingerprint string
+	reviewInputDigest string
+	// The current proposal would not have passed without the run's one review.
+	reviewDecisive bool
 	runTranscript
+}
+
+// WorkUnitsBlocked checks the host grant before either the effort judge or the main model.
+// Earlier actions may grant updates later. A terminal action cannot transition, even
+// when its completion condition is still false. A plain conversation may leave units open.
+func (in StepToolsInput) WorkUnitsBlocked(tools Tools, units *taskstate.WorkUnitState, wf *workflow.Runtime) bool {
+	if len(units.Order) == 0 || (wf == nil && in.Interactive) || (wf != nil && !wf.Action().Terminal) {
+		return false
+	}
+	if workUnitToolsEnabled(tools) && in.restriction(toolWorkUnitUpdate) == "" && (wf == nil || wf.IsToolAllowed(toolWorkUnitUpdate)) {
+		return false
+	}
+	return units.HasIncomplete()
 }
 
 // change returns the write that stores the run's unsaved Task State, or nil when nothing changed.
@@ -158,7 +178,7 @@ func (r *run) stored(change *TaskStateChange, version int64) {
 // observeWorkflow is shared by top-level tools and the actions of an Experience.
 // The caller commits its Task State change with the exact execution result.
 func (l *Loop) observeWorkflow(ctx context.Context, r *run, sessionID, runID string, step int64, name string, args map[string]any, result protocol.ToolResult) (transitioned, denied bool, err error) {
-	if r.wf == nil {
+	if r.wf == nil || result.Interrupted {
 		return false, false, nil
 	}
 	candidate := r.wf
@@ -166,7 +186,10 @@ func (l *Loop) observeWorkflow(ctx context.Context, r *run, sessionID, runID str
 		snapshot := r.wf.Snapshot()
 		candidate = &workflow.Runtime{Definition: snapshot.Definition, CurrentAction: snapshot.CurrentAction, Facts: snapshot.Facts, FactSources: snapshot.FactSources, History: snapshot.History, Status: snapshot.Status}
 	}
-	update, err := candidate.ObserveTool(workflow.ToolObservation{Tool: name, Args: args, Result: map[string]any{"ok": result.OK, "denied": result.Denied, "permission": result.Permission, "content": result.Content}, Step: step})
+	update, err := candidate.ObserveTool(workflow.ToolObservation{Tool: name, Args: args, Step: step, Result: map[string]any{
+		"ok": result.OK, "denied": result.Denied, "permission": result.Permission,
+		"mutatesWorkspace": result.MutatesWorkspace, "content": result.Content,
+	}})
 	if err != nil {
 		return false, false, err
 	}
@@ -320,11 +343,35 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	toolContext := ToolContext(l.Models, opts.Session, opts.Failover)
 	var served config.ModelRef
 	var warned map[string]int64
-	for turn := 0; opts.MaxSteps < 0 || turn < opts.MaxSteps; turn++ {
+	for turn := 0; ; turn++ {
 		if err := ctx.Err(); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 		}
 		step := startStep + int64(turn)
+		// Settling a human pause takes no step. In particular, a gate reached
+		// by the last allowed tool batch keeps its jobs and consumes no inbox.
+		if r.wf != nil && r.wf.Status == "waiting_gate" {
+			gates := r.wf.WaitingHumanGates()
+			cause := ExitCause{Status: StatusWaitingGate, Kind: KindWorkflowGate, Err: errors.New("workflow human gate is pending")}
+			if err := l.finish(ctx, state, usage, cause, nil, nil); err != nil {
+				return finishFailure(state, usage, cause, err)
+			}
+			l.checkpoint(sessionID, "agent.safe", map[string]any{
+				"phase": "waiting_gate",
+				"step":  step,
+				"gates": gates,
+			})
+			l.emit("workflow.gate_waiting", sessionID, map[string]any{"step": step, "gates": gates})
+			return Result{SessionID: sessionID, Status: cause.Status, ExitKind: cause.Kind, Usage: usage, WaitingGate: true, Workflow: r.wf.Summary()}, nil
+		}
+		if opts.MaxSteps > 0 && turn >= opts.MaxSteps {
+			break
+		}
+		if turn > 0 && r.wf != nil && r.wf.Status == "ready_to_finish" {
+			if err := l.waitForReportJobs(ctx, r, &opts, served, &clock); err != nil {
+				return l.exit(ctx, state, usage, *storeExit(err))
+			}
+		}
 		// Host edits queued since the last step become visible before this step's request is built.
 		if _, err := l.applyPendingInputs(ctx, sessionID, state.Goal, opts, r, nil); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
@@ -354,41 +401,41 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			r.appendRow(seq, notice)
 		}
-		if r.wf != nil && len(r.wf.WaitingHumanGates()) > 0 {
-			gates := r.wf.WaitingHumanGates()
-			cause := ExitCause{Status: StatusWaitingGate, Kind: KindWorkflowGate, Err: errors.New("workflow human gate is pending")}
-			if err := l.finish(ctx, state, usage, cause, nil, nil); err != nil {
-				return finishFailure(state, usage, cause, err)
-			}
-			l.checkpoint(sessionID, "agent.safe", map[string]any{
-				"phase": "waiting_gate",
-				"step":  step,
-				"gates": gates,
-			})
-			l.emit("workflow.gate_waiting", sessionID, map[string]any{"step": step, "gates": gates})
-			return Result{SessionID: sessionID, Status: StatusWaitingGate, Usage: usage, WaitingGate: true, Workflow: r.wf.Summary()}, nil
-		}
 		// No request is sent for a reply whose tool calls the budget could not execute (ADR-0019 §6).
 		if cause := spend.admitTools(opts.Budget); cause != nil {
 			return l.exit(ctx, state, usage, *cause)
 		}
-		if l.BeforeFirstRequest != nil && turn == 0 {
-			if err := l.BeforeFirstRequest(ctx, &opts); err != nil {
-				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
-			}
-		}
-
 		grant := StepToolsInput{
 			Context:   toolContext,
 			Allowlist: opts.ToolAllowlist, Denylist: opts.ToolDenylist, Interactive: opts.Interactive,
 			Delegation: opts.Delegation, Tasks: l.Tasks != nil, TaskAgents: opts.TaskAgents,
 			Claims: l.verificationOffered(opts),
 		}
-		stepGrant := grant
-		if r.wf != nil {
-			stepGrant.Allowlist = r.wf.EffectiveAllowlist(grant.Allowlist)
+		if grant.WorkUnitsBlocked(l.Tools, &r.units.State, r.wf) {
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig,
+				Err: errors.New("open work units cannot be completed: work_unit_update is unavailable under the current tool policy or workflow")})
 		}
-		includedTools := IncludedStepTools(l.Tools, stepGrant)
+		if turn == 0 {
+			if l.FirstRequestErr != nil {
+				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: l.FirstRequestErr})
+			}
+			if l.DiscoverTools != nil {
+				l.DiscoverTools(ctx)
+			}
+		}
+		stepGrant, includedTools, err := grant.ForAction(l.Tools, r.wf)
+		// Cancelled discovery can leave the catalog empty. That is not a policy refusal.
+		if stopped := ctx.Err(); stopped != nil {
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: stopped})
+		}
+		if err != nil {
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindConfig, Err: err})
+		}
+		if l.BeforeFirstRequest != nil && turn == 0 {
+			if err := l.BeforeFirstRequest(ctx, &opts); err != nil {
+				return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+			}
+		}
 		specs := make([]protocol.ToolSpec, len(includedTools))
 		for i, st := range includedTools {
 			specs[i] = st.Spec
@@ -556,9 +603,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				return l.exit(ctx, state, usage, *storeExit(jobsErr))
 			}
 			var correction string
-			// decided are the required checks this completion already decided: the verification gate
-			// reuses them, so a check is never run twice for one proposal.
 			var decided []evaluator.Verdict
+			conversation := opts.Interactive && r.wf == nil
+			var verifyProposal bool
 			switch {
 			case jobsCorrection != "":
 				correction = jobsCorrection
@@ -566,31 +613,36 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				reason := r.wf.BlockReason()
 				correction = "Workflow contract rejected completion: " + reason + ". Continue the current action and obtain the required evidence or gate approval."
 				l.emit("workflow.blocked_final", sessionID, map[string]any{"step": step, "reason": reason})
-			case opts.Interactive && r.wf == nil:
-				// A conversation turn without a host workflow ends with its answer (ADR-0006 D3): the run
-				// completed, the task did not. Open work units and unpassed required checks stay
-				// obligations that keep the thread open, and no correction is appended. A turn that changed
-				// the workspace still has its required checks decided, so the evidence rule below sees
-				// results for the new state; a question-only turn runs none and latches only on results
-				// already stored.
-				if r.mutated {
-					_, all, cause := l.requiredChecksAndVerdicts(ctx)
-					if cause != nil {
-						return l.exit(ctx, state, usage, *cause)
-					}
-					decided = all
-				}
-			case len(r.units.Incomplete()) > 0:
+			case !conversation && r.units.State.HasIncomplete():
 				remaining := r.units.Incomplete()
 				correction = workUnitCompletionCorrection(remaining)
 				l.emit("work_unit.blocked_final", sessionID, map[string]any{"step": step, "remaining": remaining})
 			default:
-				// The completion gate's last condition: every required check decided passed (§4.7).
-				failed, all, cause := l.requiredChecksAndVerdicts(ctx)
-				if cause != nil {
+				// Decide required checks once, after the verification guard. The
+				// semantic gate uses the same results, even outside a Git workspace.
+				verifyProposal = !cut && (l.verificationRequested(opts, r) || len(r.attempts) > 0)
+				if verifyProposal {
+					pre := l.runHook(ctx, sessionID, opts.RunID, verifyEventBeforeVerification, HookRequest{
+						Step: step, Detail: map[string]any{"attempt": len(r.attempts) + 1},
+					})
+					if pre.Denied() || ctx.Err() != nil {
+						if correction, cause = completionDenial(ctx, verifyEventBeforeVerification, pre); cause != nil {
+							return l.exit(ctx, state, usage, *cause)
+						}
+						break
+					}
+				}
+				// A plain conversation ends the turn, not the task (ADR-0006 D3).
+				if r.advisoryTurn(opts) || (cut && conversation && !r.mutated) {
+					break
+				}
+				if decided, cause = l.decideRequired(ctx); cause != nil {
 					return l.exit(ctx, state, usage, *cause)
 				}
-				decided = all
+				if conversation {
+					break
+				}
+				failed := failing(decided)
 				if unapproved := unapprovedChecks(failed); len(unapproved) > 0 {
 					// Only the user can approve a check definition (ADR-0017): the model cannot clear
 					// this, so the run ends here instead of looping on a correction.
@@ -618,13 +670,17 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				// an explicit verifier keeps the pre-existing completion path. When they are on, they
 				// run before the evidence rule, so a delivery or execution pass never becomes a
 				// semantic pass.
-				if l.verificationRequested(opts, r) || len(r.attempts) > 0 {
-					var cause *ExitCause
-					if correction, cause = l.verificationGate(ctx, sessionID, r, opts, step, assistant.Content, &usage, decided); cause != nil {
+				if verifyProposal {
+					if correction, cause = l.verificationGate(ctx, &state, r, opts, step, assistant.Content, &usage, decided); cause != nil {
 						return l.exit(ctx, state, usage, *cause)
 					}
-				} else {
-					correction = l.completionHooks(ctx, sessionID, opts, step)
+				}
+				if correction == "" && l.Hooks != nil {
+					// An optional probe needs a tool and a way to verify a revised answer.
+					canProbe := len(specs) > 0 && !r.reviewDecisive && spend.probeBudget(&opts, turn+1, &answered, &clock)
+					if correction, cause = l.completionHooks(ctx, sessionID, opts.RunID, step, canProbe); cause != nil {
+						return l.exit(ctx, state, usage, *cause)
+					}
 				}
 			}
 			if correction == "" {
@@ -1215,15 +1271,6 @@ func (l *Loop) latchEvidence(ctx context.Context, sessionID string, r *run) {
 	if r.ts.AutoDone(ev, time.Now().UTC()) {
 		l.emit("task_state.resolved", sessionID, map[string]any{"state": r.ts.Resolution.State, "by": r.ts.Resolution.By})
 	}
-}
-
-// requiredChecks decides the configured required checks for the completion gate and returns those
-// that did not pass, or the exit when deciding was cancelled or failed. A check set the host approved
-// and that was changed since (emptied, a check removed or made optional) fails as a whole with one
-// spec_unapproved verdict, whatever it requires now (ADR-0017).
-func (l *Loop) requiredChecks(ctx context.Context) ([]evaluator.Verdict, *ExitCause) {
-	failed, _, cause := l.requiredChecksAndVerdicts(ctx)
-	return failed, cause
 }
 
 // flush writes the run's unsaved Task State on its own, if any.
