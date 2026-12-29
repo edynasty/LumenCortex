@@ -416,31 +416,39 @@ func rawSourcesFenced(ctx context.Context, conn *sql.Conn, a RequestAdmission) (
 // admission the message is NOT stored: the envelope becomes 'unknown' (reason fenced_before_answer),
 // that is committed, and ErrFenced is returned. T3 may refine this branch; until then it fails closed.
 func (s *Store) AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message) (int64, error) {
-	return s.appendAnswered(ctx, sessionID, requestID, m, "", nil)
+	return s.appendAnswered(ctx, sessionID, requestID, m, "", nil, nil)
 }
 
 // AppendAnsweredForRun is AppendAnswered bound to the run that sent the request. The answer is stored only while the
 // owner's run and epoch still own the session and the request belongs to that run; then the owner's recovery owed is
 // cleared in the same transaction. A superseded owner gets ErrRunSuperseded and nothing is written.
 // displayThought is the accepted attempt's display-only stream, never part of m or a replay input.
-func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message, displayThought string) (int64, error) {
+// usage is the cumulative snapshot after metering the accepted request, not a delta to add on replay.
+func (s *Store) AppendAnsweredForRun(ctx context.Context, owner RunOwner, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
 	if err := checkID("session id", owner.SessionID); err != nil {
 		return 0, err
 	}
 	if err := checkID("run id", owner.RunID); err != nil {
 		return 0, err
 	}
-	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner)
+	return s.appendAnswered(ctx, owner.SessionID, requestID, m, displayThought, &owner, usage)
 }
 
 // appendAnswered stores an answer. A nil owner is the unbound form and clears no recovery contract.
-func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, owner *RunOwner) (int64, error) {
+func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, owner *RunOwner, usage *protocol.Usage) (int64, error) {
 	if m.Role != "assistant" {
 		return 0, invalid("AppendAnswered stores an assistant message, not %q", m.Role)
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return 0, err
+	}
+	var counters []byte
+	if usage != nil {
+		counters, err = json.Marshal(usage)
+		if err != nil {
+			return 0, err
+		}
 	}
 	var seq int64
 	err = s.writeTx(ctx, func(conn *sql.Conn) error {
@@ -482,8 +490,20 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 		if err := requireOne(res, requestID); err != nil {
 			return err
 		}
+		// Only the accepted envelope's actual, inclusive suffix counts as exposure.
+		if _, err := conn.ExecContext(ctx, `UPDATE steer_messages SET observed_seq=?
+			WHERE session_id=? AND applied_seq>=0 AND observed_seq IS NULL
+			AND applied_seq BETWEEN (SELECT first_seq FROM request_envelopes WHERE request_id=?)
+			AND (SELECT last_seq FROM request_envelopes WHERE request_id=?)`, seq, sessionID, requestID, requestID); err != nil {
+			return err
+		}
 		if owner == nil {
 			return nil
+		}
+		if counters != nil {
+			if _, err := conn.ExecContext(ctx, `UPDATE sessions SET usage_json=? WHERE id=?`, string(counters), sessionID); err != nil {
+				return err
+			}
 		}
 		// The owner's answer clears the recovery owed to its run and epoch. An ordinary answer writes nothing here.
 		_, err = conn.ExecContext(ctx, `UPDATE sessions SET retry_contract_json = json_set(retry_contract_json, '$.pending', json('false'))

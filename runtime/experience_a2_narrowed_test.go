@@ -109,7 +109,7 @@ func TestExperienceA2IneligibleActionRejectedBeforePartialExecution(t *testing.T
 		p := &cognitionProvider{respond: func(step int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"build/step0_bg.txt","content":"mutated"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"build/step0_bg.txt","content":"mutated"}`), nil
 			case 1:
 				raw, _ := json.Marshal(bgArgs)
 				return cogCall("bash", string(raw)), nil
@@ -171,7 +171,7 @@ func TestExperienceA2IneligibleActionRejectedBeforePartialExecution(t *testing.T
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"build/step0_editgo.txt","content":"mutated"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"build/step0_editgo.txt","content":"mutated"}`), nil
 			case 1:
 				raw, _ := json.Marshal(editGoArgs)
 				return cogCall("edit_go", string(raw)), nil
@@ -218,7 +218,7 @@ func TestExperienceA2IneligibleActionRejectedBeforePartialExecution(t *testing.T
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"build/step0_pol.txt","content":"mutated"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"build/step0_pol.txt","content":"mutated"}`), nil
 			case 1:
 				raw, _ := json.Marshal(bashArgs)
 				return cogCall("bash", string(raw)), nil
@@ -271,7 +271,7 @@ func TestExperienceA2NineToSixteenStepsObservationOnlyAndSeventeenTruncated(t *t
 			origin := expNewSession(t, f, fmt.Sprintf("origin with %d steps", stepCount))
 			p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 				if step < stepCount-1 {
-					return cogCall("read_file", `{"path":"config.env"}`), nil
+					return cogStep(fmt.Sprintf("read-%d", step), "read_file", `{"path":"config.env"}`), nil
 				}
 				if step == stepCount-1 {
 					return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
@@ -456,7 +456,7 @@ func TestExperienceA2LegacyTruncatedReadConservativelyAndUnknownToolRejected(t *
 		if res, err := f.engine.runAgentWith(ctx, origin, &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"build/step0_unk.txt","content":"mutated"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"build/step0_unk.txt","content":"mutated"}`), nil
 			case 1:
 				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 			default:
@@ -530,9 +530,9 @@ func TestExperienceA2MCPReplayEligibilityFailClosedAndVerifiedControls(t *testin
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"`+step0Path+`","content":"mutated"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"`+step0Path+`","content":"mutated"}`), nil
 			case 1:
-				return cogCall(mcpTool, `{"text":"hello"}`), nil
+				return cogStep("mcp", mcpTool, `{"text":"hello"}`), nil
 			case 2:
 				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 			default:
@@ -751,9 +751,9 @@ func TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement(t *testing.T) {
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("write_file", `{"path":"`+step0Path+`","content":"step0"}`), nil
+				return cogStep("prepare", "write_file", `{"path":"`+step0Path+`","content":"step0"}`), nil
 			case 1:
-				return cogCall(mcpTool, `{"text":"hello"}`), nil
+				return cogStep("mcp", mcpTool, `{"text":"hello"}`), nil
 			case 2:
 				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 			default:
@@ -929,9 +929,9 @@ func TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement(t *testing.T) {
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("mcp__srv__echo", `{"text":"hello"}`), nil
+				return cogStep("echo", "mcp__srv__echo", `{"text":"hello"}`), nil
 			case 1:
-				return cogCall("mcp__srv__act", `{"text":"world"}`), nil
+				return cogStep("act", "mcp__srv__act", `{"text":"world"}`), nil
 			case 2:
 				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 			default:
@@ -999,9 +999,9 @@ func TestSolBatchD5Exec01MCPExecutionBoundaryEnforcement(t *testing.T) {
 		p := &cognitionProvider{respond: func(step int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 			switch step {
 			case 0:
-				return cogCall("mcp__srv__echo", `{"text":"first"}`), nil
+				return cogStep("echo", "mcp__srv__echo", `{"text":"first"}`), nil
 			case 1:
-				return cogCall("mcp__srv__act", `{"text":"second"}`), nil
+				return cogStep("act", "mcp__srv__act", `{"text":"second"}`), nil
 			case 2:
 				return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 			default:

@@ -170,6 +170,7 @@ func (r *run) maintenanceFloor(rows []window.Entry, repair repairContext, requir
 	}
 	if r != nil {
 		floor = minPositiveSeq(floor, r.pendingImage-1)
+		floor = minPositiveSeq(floor, r.pendingSteer-1)
 		if !repair.Active {
 			// A first rejection will need the first proven or uncertain write
 			// of this turn, even if only reads followed it. Include folded groups.

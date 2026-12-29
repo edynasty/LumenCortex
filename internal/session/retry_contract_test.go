@@ -283,7 +283,7 @@ func TestRecoveryContractObservationAndAnswerClear(t *testing.T) {
 	a3 := mainAdmission("s", "req-3")
 	a3.RunID = "run-1"
 	admit(t, store, a3)
-	if _, err := store.AppendAnsweredForRun(ctx, owner, "req-3", protocol.Message{Role: "assistant", Content: "answer"}, ""); err != nil {
+	if _, err := store.AppendAnsweredForRun(ctx, owner, "req-3", protocol.Message{Role: "assistant", Content: "answer"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.Get(ctx, "s"); got.Retry.Pending {
@@ -478,7 +478,7 @@ func TestAnswerClearIsBoundToCurrentEpoch(t *testing.T) {
 	}
 	begin(peer, "run-2")
 	answer := protocol.Message{Role: "assistant", Content: "answer"}
-	if _, err := owner.AppendAnsweredForRun(ctx, run1, "req-1", answer, "stale"); !errors.Is(err, ErrRunSuperseded) {
+	if _, err := owner.AppendAnsweredForRun(ctx, run1, "req-1", answer, "stale", nil); !errors.Is(err, ErrRunSuperseded) {
 		t.Fatalf("stale answer: %v, want ErrRunSuperseded", err)
 	}
 	if n := retryInt(t, owner, `SELECT count(*) FROM session_messages WHERE session_id = 's' AND role = 'assistant'`); n != 0 {
@@ -489,7 +489,7 @@ func TestAnswerClearIsBoundToCurrentEpoch(t *testing.T) {
 	}
 	admitRun("run-2", "req-2")
 	run2 := RunOwner{SessionID: "s", RunID: "run-2", Epoch: 2}
-	if _, err := peer.AppendAnsweredForRun(ctx, run2, "req-2", answer, ""); err != nil {
+	if _, err := peer.AppendAnsweredForRun(ctx, run2, "req-2", answer, "", nil); err != nil {
 		t.Fatalf("current answer: %v", err)
 	}
 	if got, _ := peer.Get(ctx, "s"); got.Retry == nil || got.Retry.Pending || got.Retry.Used != 1 {

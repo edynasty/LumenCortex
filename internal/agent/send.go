@@ -401,9 +401,11 @@ func projectCandidateForSend(
 	turnProgressSeq int64,
 	allowFloorRelaxation bool,
 ) (candidateProjection, Decision, error) {
-	if r != nil && r.pendingImage > 0 {
-		minRequiredSeq = minPositiveSeq(minRequiredSeq, r.pendingImage-1)
-		turnProgressSeq = minPositiveSeq(turnProgressSeq, r.pendingImage-1)
+	if r != nil {
+		// Neither the repair fallbacks nor capacity retries can relax unread input.
+		unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
+		minRequiredSeq = minPositiveSeq(minRequiredSeq, unseen)
+		turnProgressSeq = minPositiveSeq(turnProgressSeq, unseen)
 	}
 	proj, prefixDec, err := projectCandidate(r, cand, m, opts, canonical, transcript, repair, minRequiredSeq)
 	if err == nil || !allowFloorRelaxation || !repair.Active || minRequiredSeq < 0 || !errors.Is(err, window.ErrOverflow) {
@@ -1723,8 +1725,15 @@ candidateLoop:
 		if conflict != nil {
 			err = conflict
 		}
-		if err == nil {
-			// Meter every completed request, even one with no usable assistant message.
+		var rejected *protocol.ProviderError
+		if err == nil || conflict == nil && errors.As(err, &rejected) && rejected.RejectedToolUsage != nil {
+			// Meter even a malformed tool exchange, before truncation or dispatch.
+			if rejected != nil {
+				response.Usage = *rejected.RejectedToolUsage
+				response.ObservedOutputTokensEstimate = rejected.ObservedOutputTokensEstimate
+			} else {
+				err = validateAnswerCalls(response.Message.ToolCalls, req.Messages)
+			}
 			addUsage(usage, response.Usage)
 			if n := response.Usage.PromptTokens; n > 0 && built.Tokens > 0 {
 				r.calibration[cand.Ref] = window.Calibration{Estimated: int64(built.Tokens), Observed: n}
@@ -1735,6 +1744,12 @@ candidateLoop:
 			}
 			r.spend.record(m, response.Usage, built.Tokens, output)
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
+			if err != nil {
+				l.settle(sessionID, requestID, reasonInvalidToolCalls)
+				stream.reset()
+				cause := exitFor(protocol.ClassAvailability, err)
+				return attempt{}, &cause
+			}
 			l.Health.Success(cand.Ref)
 			discard := !retriedEmpty && response.FinishReason != protocol.FinishLength &&
 				len(response.Message.ToolCalls) == 0 && strings.TrimSpace(response.Message.Content) == ""

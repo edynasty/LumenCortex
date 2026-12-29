@@ -91,7 +91,7 @@ func (s *replyStream) Recv(ctx context.Context) (json.RawMessage, error) {
 
 // ended closes the stream and names why it ended.
 func (s *replyStream) ended(ctx context.Context, err error) error {
-	_ = s.Close()
+	defer s.Close() // Close cancels s.ctx; classify the failure before that cancellation.
 	switch {
 	case s.h.closed.Load() || s.gate.Closed():
 		return hostapi.NewError(hostapi.CodeServerDraining, "")

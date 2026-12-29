@@ -363,9 +363,16 @@ The runtime controls admission, never the model:
   effort its own reserve holds (the run's `max_tokens`, else the model's output) and that cap does not is
   refused like any other request the budget refuses: it is not sent and the run ends `interrupted` with
   `budget:tokens` or `budget:cost`.
-- Tool calls: a reply's calls past the remaining allowance are neither stored nor run (event
-  `tools.deferred`, reason `budget:tool_calls`), so the transcript stays paired; once the allowance is used,
-  the run ends `budget:tool_calls` before its next request (a reply could only ask for tools it may not run).
+- Tool calls: let $L$ be `maxToolCalls` and $U$ be `Spend.ToolCalls`, both in calls per run, not tokens.
+  `Spend.toolRoom` returns $R=\max(0,L-U)$ for $L>0$, otherwise $-1$ (unlimited). For $N$ calls after
+  the per-step cap, `Loop.Run` stores the first $\min(N,R)$ if limited, otherwise all $N$. The tail is
+  neither stored nor run (`tools.deferred`, reason `budget:tool_calls`). Storage does not reserve quota.
+  `Loop.Run` and `callbackDispatcher.Call` share `Spend.reserveTool`: each top-level call and each nested
+  `eval` or `apply_experience` action reserves one slot before effect admission. If $R\ne0$, set $U'=U+1$;
+  otherwise refuse with $U'=U$. A later failure does not refund the slot. If a callback took the last
+  slot, each already stored sibling refused for budget gets a paired `tool_not_started` error without
+  admission or dispatch. Nested refusals stay in the callback journal. `Spend.admitTools` interrupts
+  the run with `budget:tool_calls` before the next model request when $R=0$.
 
 Spend is settled per sent request and split three ways (`agent.Spend`, returned in `AgentResult.spend`;
 event `budget.spend` at the exit of a run that sent a request or started a tool call; event `budget.warning`

@@ -346,7 +346,7 @@ func TestE5SteerIsDurableAndAppliedOnce(t *testing.T) {
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored steers %+v %v", stored, err)
 	}
-	if stored[0].Body != "IDLE-STEER" || stored[0].AppliedAt == nil || stored[0].AppliedSeq < 0 {
+	if stored[0].Body != "IDLE-STEER" || stored[0].AppliedAt == nil || stored[0].AppliedSeq < 0 || stored[0].ObservedSeq == nil || *stored[0].ObservedSeq <= stored[0].AppliedSeq {
 		t.Fatalf("stored steer %+v", stored[0])
 	}
 }

@@ -201,7 +201,7 @@ func (s *outStream) read(maxBytes int) Stream {
 		Head:      string(head),
 		Tail:      string(tail),
 		Total:     s.total,
-		Truncated: s.truncated || s.total > int64(len(s.head)+len(s.tail)),
+		Truncated: s.truncated || s.total > int64(len(head)+len(tail)),
 		Omitted:   max(0, s.total-int64(len(head)+len(tail))),
 	}
 }

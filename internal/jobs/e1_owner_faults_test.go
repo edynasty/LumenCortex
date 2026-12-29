@@ -21,6 +21,7 @@ type faultJobStore struct {
 	*session.Store
 	onUpdate func(context.Context, string, string, session.JobChange) (bool, error)
 	onGet    func(context.Context, string) (Job, error)
+	onQueued func(context.Context, string) (Job, error)
 	onInsert func()
 }
 
@@ -29,6 +30,13 @@ func (s *faultJobStore) InsertJob(ctx context.Context, j Job, queued, active int
 		s.onInsert()
 	}
 	return s.Store.InsertJob(ctx, j, queued, active)
+}
+
+func (s *faultJobStore) QueuedJob(ctx context.Context, runnerID string) (Job, error) {
+	if s.onQueued != nil {
+		return s.onQueued(ctx, runnerID)
+	}
+	return s.Store.QueuedJob(ctx, runnerID)
 }
 
 func (s *faultJobStore) UpdateJob(ctx context.Context, id, from string, c session.JobChange) (bool, error) {
@@ -185,6 +193,207 @@ func TestE1OwnerReapsOnLossOfAuthority(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkerRecoversStorageFaultWithoutResubmission(t *testing.T) {
+	for _, phase := range []string{"read", "claim", "claim-committed", "finish", "finish-committed"} {
+		t.Run(phase, func(t *testing.T) {
+			fault := errors.New("temporary store failure")
+			var failures, launches int
+			var receipts []session.JobChange
+			m, _ := faultOwner(t, func(s *faultJobStore) {
+				s.onQueued = func(ctx context.Context, runner string) (Job, error) {
+					row, err := s.Store.QueuedJob(ctx, runner)
+					// Exhaust both the startup and submission wake-ups even
+					// when one was still buffered as the insert committed.
+					if err == nil && phase == "read" && failures < 3 {
+						failures++
+						return Job{}, fault
+					}
+					return row, err
+				}
+				s.onUpdate = func(ctx context.Context, id, from string, c session.JobChange) (bool, error) {
+					if c.PID != nil {
+						launches++
+					}
+					claim := from == session.JobQueued && c.State == session.JobRunning
+					finish := from == session.JobRunning && session.JobTerminal(c.State)
+					if finish {
+						receipts = append(receipts, c)
+					}
+					if (claim && phase == "claim" || finish && phase == "finish") && failures < 3 {
+						failures++
+						return false, fault
+					}
+					moved, err := s.Store.UpdateJob(ctx, id, from, c)
+					if moved && (claim && phase == "claim-committed" || finish && phase == "finish-committed") {
+						failures++
+						return false, fault // SQLite committed, but the acknowledgement was lost
+					}
+					return moved, err
+				}
+			})
+			ws := t.TempDir()
+			job, err := m.Submit(t.Context(), Spec{Workspace: ws, Command: "printf x >> calls; printf abc; printf de >&2; exit 7"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, ended, err := m.Wait(t.Context(), []string{job.ID}, 5*time.Second)
+			if err != nil || !ended || row.State != session.JobFailed || row.ExitCode == nil || *row.ExitCode != 7 || row.StdoutBytes != 3 || row.StderrBytes != 2 || row.RunnerID != m.RunnerID() {
+				t.Fatalf("terminal receipt: %+v, ended=%t err=%v", row, ended, err)
+			}
+			if err := m.Close(); err != nil {
+				t.Fatal(err)
+			}
+			calls, err := os.ReadFile(filepath.Join(ws, "calls"))
+			if err != nil || string(calls) != "x" || launches != 1 || failures == 0 {
+				t.Fatalf("faults=%d launches=%d effects=%q err=%v", failures, launches, calls, err)
+			}
+			if phase == "finish" && len(receipts) != 4 || phase == "finish-committed" && len(receipts) != 1 {
+				t.Fatalf("unexpected write attempts: %d", len(receipts))
+			}
+			for _, c := range receipts {
+				if !reflect.DeepEqual(c, receipts[0]) || c.ExpectedRunnerID != row.RunnerID || !row.FinishedAt.Equal(*c.FinishedAt) {
+					t.Fatalf("terminal receipt or owner changed across attempts: %+v", c)
+				}
+			}
+		})
+	}
+}
+
+func TestWorkerQueueOutageIsVisibleAndSelfHealing(t *testing.T) {
+	fault := errors.New("queue inaccessible")
+	restored, started := make(chan struct{}), make(chan struct{})
+	m, store := faultOwner(t, func(s *faultJobStore) {
+		s.onQueued = func(ctx context.Context, runner string) (Job, error) {
+			job, err := s.Store.QueuedJob(ctx, runner)
+			if err == nil {
+				select {
+				case <-restored:
+				default:
+					return Job{}, fault
+				}
+			}
+			return job, err
+		}
+		s.onUpdate = func(ctx context.Context, id, from string, c session.JobChange) (bool, error) {
+			if c.PID != nil {
+				close(started)
+			}
+			return s.Store.UpdateJob(ctx, id, from, c)
+		}
+	})
+	ctx := t.Context()
+	job, err := m.Submit(ctx, Spec{RunID: "blocked", Workspace: t.TempDir(), Command: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ended, err := m.Wait(ctx, []string{job.ID}, 5*time.Second); ended || !errors.Is(err, fault) {
+		t.Fatalf("queue outage hidden: ended=%t err=%v", ended, err)
+	}
+	if _, err := m.ActiveForRun(ctx, job.RunID); !errors.Is(err, fault) || !strings.Contains(err.Error(), job.ID) {
+		t.Fatalf("gate did not identify failed queue: %v", err)
+	}
+	if row, err := store.GetJob(ctx, job.ID); err != nil || row.State != session.JobQueued {
+		t.Fatalf("job moved before recovery: %+v %v", row, err)
+	}
+	close(restored) // no new submission or worker signal
+	awaitFault(t, started)
+	if row, ended, err := m.Wait(ctx, []string{job.ID}, 5*time.Second); err != nil || !ended || row.State != session.JobCompleted {
+		t.Fatalf("queue did not recover: %+v %v", row, err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDrainResolvesInterruptedClaimWithoutLaunching(t *testing.T) {
+	committed, interrupted := make(chan struct{}), make(chan struct{})
+	m, store := faultOwner(t, func(s *faultJobStore) {
+		s.onUpdate = func(ctx context.Context, id, from string, c session.JobChange) (bool, error) {
+			moved, err := s.Store.UpdateJob(ctx, id, from, c)
+			if moved && from == session.JobQueued && c.State == session.JobRunning {
+				close(committed)
+				select {
+				case <-ctx.Done():
+					close(interrupted)
+					return false, ctx.Err()
+				case <-time.After(5 * time.Second):
+					return false, errors.New("dequeue context was not cancelled")
+				}
+			}
+			return moved, err
+		}
+	})
+	ws := t.TempDir()
+	job, err := m.Submit(t.Context(), Spec{Command: "printf x > launched", Workspace: ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitFault(t, committed)
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-interrupted:
+	default:
+		t.Fatal("drain did not cancel the in-flight claim")
+	}
+	if row, err := store.GetJob(t.Context(), job.ID); err != nil || row.State != session.JobCancelled || row.PID != 0 {
+		t.Fatalf("claim escaped drain: %+v %v", row, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "launched")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("command launched while draining: %v", err)
+	}
+}
+
+func failTerminalWrites(t *testing.T, fault error) (*Manager, *session.Store) {
+	t.Helper()
+	return faultOwner(t, func(s *faultJobStore) {
+		s.onUpdate = func(ctx context.Context, id, from string, c session.JobChange) (bool, error) {
+			if from == session.JobRunning && session.JobTerminal(c.State) {
+				return false, fault
+			}
+			return s.Store.UpdateJob(ctx, id, from, c)
+		}
+	})
+}
+
+func assertTerminalFault(t *testing.T, m *Manager, store *session.Store, id, runID string, fault error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, wait := range []func(context.Context, []string, time.Duration) (Job, bool, error){m.Wait, m.WaitForDecision} {
+		if _, ended, err := wait(ctx, []string{id}, 0); ended || !errors.Is(err, fault) || !strings.Contains(err.Error(), id) {
+			t.Fatalf("unconfirmed receipt hidden: ended=%t err=%v", ended, err)
+		}
+	}
+	if err := m.WaitRevoked(ctx, []string{id}); !errors.Is(err, fault) {
+		t.Fatalf("revocation accepted missing receipt: %v", err)
+	}
+	if _, err := m.ActiveForRun(ctx, runID); !errors.Is(err, fault) || !strings.Contains(err.Error(), id) {
+		t.Fatalf("gate failed to surface storage error: %v", err)
+	}
+	if rows, err := m.ActiveForRun(ctx, "unrelated"); err != nil || len(rows) != 0 {
+		t.Fatalf("other run poisoned: %+v %v", rows, err)
+	}
+	if err := m.Close(); !errors.Is(err, fault) {
+		t.Fatalf("cleanup failure lost: %v", err)
+	}
+	row, err := store.GetJob(ctx, id)
+	if err != nil || row.State != session.JobRunning || !row.FinishedAt.IsZero() || row.PID <= 0 || processAlive(row.PID) {
+		t.Fatalf("invented terminal state or live process after failed write: %+v %v", row, err)
+	}
+}
+
+func TestWorkerTerminalStorageFailureReachesGateAndWaiters(t *testing.T) {
+	fault := errors.New("terminal write denied")
+	m, store := failTerminalWrites(t, fault)
+	job, err := m.Submit(t.Context(), Spec{Command: "true", Workspace: t.TempDir(), RunID: "failed-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTerminalFault(t, m, store, job.ID, job.RunID, fault)
 }
 
 func TestE1CloseJoinsPersistenceFailuresAndDrains(t *testing.T) {

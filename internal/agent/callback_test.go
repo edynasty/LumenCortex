@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/provider"
 )
 
 func TestPostToolFeedbackPreservesBoundedViews(t *testing.T) {
@@ -300,15 +305,152 @@ func TestCallbackRefusesToolsOutsideTheEffectiveSet(t *testing.T) {
 
 func TestCallbackCountsAgainstTheRunBudget(t *testing.T) {
 	tools := &callbackFakeTools{}
-	spend := &Spend{ToolCalls: 2}
+	spend := &Spend{ToolCalls: 1}
 	d := &callbackDispatcher{loop: callbackLoop(tools), specs: callbackSpecs(), spend: spend,
 		budget: config.Budget{MaxToolCalls: 2}, journal: &callbackJournal{}}
-	result, err := d.Call(context.Background(), "read_file", nil)
-	if err != nil || !result.Denied {
-		t.Fatalf("result=%+v err=%v", result, err)
+	// Two callbacks in one cell compete for the last slot. Either may win.
+	var wg sync.WaitGroup
+	var results [2]protocol.ToolResult
+	for i := range results {
+		wg.Go(func() {
+			result, err := d.Call(t.Context(), "read_file", nil)
+			if err != nil {
+				t.Error(err)
+			}
+			results[i] = result
+		})
 	}
-	if len(tools.calls) != 0 {
-		t.Fatalf("a budget-refused call ran: %v", tools.calls)
+	wg.Wait()
+	if results[0].Denied {
+		results[0], results[1] = results[1], results[0]
+	}
+	if !results[0].OK || results[1].OK || !results[1].Denied || !strings.Contains(results[1].Content, "tool budget exhausted") ||
+		spend.ToolCalls != 2 || !slices.Equal(tools.calls, []string{"read_file"}) {
+		t.Fatalf("results=%+v spend=%+v calls=%v", results, spend, tools.calls)
+	}
+}
+
+// Both wrappers spend the last two slots inside the first call of a stored batch.
+type nestedBudgetTools struct {
+	callbackFakeTools
+	blocked protocol.ToolResult
+}
+
+func (f *nestedBudgetTools) Specs(allow []string) []protocol.ToolSpec {
+	return append(f.callbackFakeTools.Specs(allow), protocol.ToolSpec{Name: toolApplyExperience, Permission: "read", MutatesWorkspace: true})
+}
+
+func (f *nestedBudgetTools) Execute(ctx context.Context, name string, args map[string]any, emit func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	if name != "eval" && name != toolApplyExperience {
+		return f.callbackFakeTools.Execute(ctx, name, args, emit)
+	}
+	caller, ok := protocol.ToolCallbackFromContext(ctx)
+	if !ok {
+		return protocol.ToolResult{}, errors.New("missing nested caller")
+	}
+	for range 2 {
+		read, err := caller.Call(ctx, "read_file", nil)
+		if err != nil || !read.OK {
+			return read, err
+		}
+	}
+	blocked, err := caller.Call(ctx, "write_file", map[string]any{"path": "nested"})
+	f.blocked = blocked
+	return protocol.ToolResult{OK: true, Content: `{"status":"done"}`}, err
+}
+
+func TestNestedToolBudgetPairsStoredCallsWithoutStartingWrites(t *testing.T) {
+	for _, name := range []string{"eval", toolApplyExperience} {
+		t.Run(name, func(t *testing.T) {
+			store := &settlingStore{}
+			store.state = SessionState{ID: "nested-budget", Goal: "inspect files", Status: "running"}
+			store.steps = map[int64]any{}
+			store.seedGoal()
+			tools := &nestedBudgetTools{}
+			p := &scriptedProvider{responses: []protocol.ProviderResponse{toolStep(
+				call("outer", name, `{}`),
+				call("first-write", "write_file", `{"path":"first"}`),
+				call("last-write", "write_file", `{"path":"last"}`),
+				call("over-limit", "write_file", `{"path":"omitted"}`),
+			)}}
+			var starts []string
+			loop := Loop{Store: store, Tools: tools, Models: testModels(p), Emit: func(e Event) {
+				if e.Type == "tool.start" {
+					starts = append(starts, e.Data["toolCallId"].(string))
+				}
+			}}
+			res, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 3, Budget: config.Budget{MaxToolCalls: 3}})
+			assertBudgetExit(t, &store.memoryStore, res, err, KindBudgetToolCalls)
+			if res.Spend.ToolCalls != 3 || len(p.seen) != 1 || !slices.Equal(starts, []string{"outer"}) ||
+				!slices.Equal(tools.calls, []string{"read_file", "read_file"}) || !tools.blocked.Denied || tools.blocked.OK ||
+				!strings.Contains(tools.blocked.Content, "tool budget exhausted") {
+				t.Fatalf("spend=%+v requests=%d starts=%v calls=%v nested=%+v", res.Spend, len(p.seen), starts, tools.calls, tools.blocked)
+			}
+			for _, x := range store.executions {
+				if x.admission.ToolName == "write_file" {
+					t.Fatalf("budget-refused write was admitted: %+v", x.admission)
+				}
+			}
+			rows := store.messages
+			if len(rows) != 5 || rows[1].Role != "assistant" || len(rows[1].ToolCalls) != 3 {
+				t.Fatalf("unexpected transcript after trimming the initial tail: %+v", rows)
+			}
+			for i, id := range []string{"outer", "first-write", "last-write"} {
+				row := rows[i+2]
+				if rows[1].ToolCalls[i].ID != id || row.Role != "tool" || row.ToolCallID != id || row.Name != rows[1].ToolCalls[i].Name {
+					t.Fatalf("unpaired %s: %+v", id, rows)
+				}
+				if i > 0 && (row.Origin != protocol.OriginToolNotStarted || !strings.Contains(row.Content, "tool budget exhausted")) {
+					t.Fatalf("missing not-started budget receipt: %+v", row)
+				}
+			}
+			assertBudgetWirePairs(t, rows)
+		})
+	}
+}
+
+// Capture real adapter encodings entirely in memory; no provider connection.
+type budgetWireCapture struct {
+	body  []byte
+	reply string
+}
+
+func (c *budgetWireCapture) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	c.body = body
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(c.reply))}, nil
+}
+
+func assertBudgetWirePairs(t *testing.T, rows []protocol.Message) {
+	t.Helper()
+	for _, tc := range []struct{ pkg, resultID, reply string }{
+		{config.PackageOpenAICompatible, "tool_call_id", `{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`},
+		{config.PackageOpenAIResponses, "call_id", `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`},
+		{config.PackageAnthropicMessages, "tool_use_id", `{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`},
+	} {
+		t.Run(tc.pkg, func(t *testing.T) {
+			wire := &budgetWireCapture{reply: tc.reply}
+			client, err := provider.FromModel(config.ResolvedModel{ModelID: "m", BaseURL: "https://offline.invalid", Package: tc.pkg, Output: 1000},
+				provider.Options{DisableStreaming: true, HTTPClient: &http.Client{Transport: wire}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Complete(t.Context(), protocol.ProviderRequest{Messages: rows}); err != nil {
+				t.Fatal(err)
+			}
+			for _, call := range rows[1].ToolCalls {
+				if bytes.Count(wire.body, []byte(`"`+call.ID+`"`)) != 2 || !bytes.Contains(wire.body, []byte(`"`+tc.resultID+`":"`+call.ID+`"`)) {
+					t.Fatalf("unpaired %s on wire: %s", call.ID, wire.body)
+				}
+			}
+			if bytes.Count(wire.body, []byte("tool budget exhausted")) != 2 || bytes.Contains(wire.body, []byte("over-limit")) {
+				t.Fatalf("wrong budget refusals on wire: %s", wire.body)
+			}
+		})
 	}
 }
 

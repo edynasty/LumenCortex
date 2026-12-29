@@ -72,6 +72,10 @@ type ProviderError struct {
 	// streamed output/reasoning/tool-argument bytes observed on a post-2xx stream
 	// before failure. It is metering context only and is never a hard upper bound.
 	ObservedOutputTokensEstimate int
+	// RejectedToolUsage is set only when the adapter rejected a completed
+	// answer's tool calls. Meter the terminal usage once, without returning
+	// any message or Echo. An absent upstream usage report yields zero Usage.
+	RejectedToolUsage *Usage `json:"-"`
 	// Diagnostic carries an optional closed diagnostic code (no raw IDs, credentials,
 	// or private reasoning).
 	Diagnostic string

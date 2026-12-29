@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -65,7 +66,9 @@ func (p *scriptedParent) Complete(_ context.Context, req protocol.ProviderReques
 		p.results = append(p.results, last.Content)
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "parent done"}, FinishReason: "stop"}, nil
 	}
-	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{p.call}}, FinishReason: "tool_calls"}, nil
+	call := p.call
+	call.ID = fmt.Sprintf("%s-%d", call.ID, len(p.requests))
+	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call}}, FinishReason: "tool_calls"}, nil
 }
 
 // workerFake is an execution child that writes one file and completes its unit, recording requests.

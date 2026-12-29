@@ -580,6 +580,44 @@ func TestExecutionMachineEveryPairAndLineageRules(t *testing.T) {
 	}
 }
 
+func TestToolOutcomeSurvivesReopenOutsideModelMessages(t *testing.T) {
+	ctx, store := t.Context(), provStore(t)
+	gapSession(t, store, "s", "idle", "")
+	yes, no := true, false
+	for i, ok := range []*bool{&yes, &no, nil} {
+		msg := protocol.Message{Role: "tool", ToolCallID: fmt.Sprintf("c%d", i), Name: "read_file", Content: "unchanged"}
+		if _, _, err := store.CommitToolResult(ctx, ToolCommit{SessionID: "s", Message: msg, OK: ok}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(filepath.Dir(store.Path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	rows, err := reopened.HostMessageRows(ctx, "s", []int64{0, 1, 2})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("after reopen: %d tool rows, %v", len(rows), err)
+	}
+	for i, want := range []string{"true", "false", ""} {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rows[i].JSON, &fields); err != nil || string(fields["ok"]) != want {
+			t.Fatalf("row %d: outcome %s, want %q (%v)", i, fields["ok"], want, err)
+		}
+		var replay protocol.Message
+		if err := json.Unmarshal(rows[i].JSON, &replay); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(replay)
+		if err != nil || strings.Contains(string(wire), `"ok"`) || replay.Content != "unchanged" || replay.ToolCallID != fmt.Sprintf("c%d", i) {
+			t.Fatalf("row %d: invalid model replay %s (%v)", i, wire, err)
+		}
+	}
+}
+
 func TestCommitToolResultWritesRowStateExecutionAndEdgesTogether(t *testing.T) {
 	ctx := context.Background()
 	store := provStore(t)

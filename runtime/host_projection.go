@@ -290,6 +290,7 @@ type storedMessage struct {
 	Content    string `json:"content"`
 	Name       string `json:"name"`
 	ToolCallID string `json:"tool_call_id"`
+	OK         *bool  `json:"ok"`
 	ToolCalls  []struct {
 		ID        string          `json:"id"`
 		Name      string          `json:"name"`
@@ -355,7 +356,7 @@ func projectHostRow(row session.Message, maxText int, details bool) HostMessage 
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageToolResult, HostContentOmitted, "detail_required"
 		entry.ToolCallID, entry.ToolName, entry.ToolOutputBytes = m.ToolCallID, m.Name, len(m.Content)
 		if details {
-			entry.ToolOutcome, entry.ToolExitCode, entry.ToolDurationMS = toolOutcome(m.Origin, m.Content)
+			entry.ToolOutcome, entry.ToolExitCode, entry.ToolDurationMS = toolOutcome(m.Origin, m.Content, m.OK)
 		}
 	case m.Origin != "":
 		// Any other runtime-authored row is a notice, never user input. Its raw text is not public.

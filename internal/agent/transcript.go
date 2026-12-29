@@ -122,6 +122,7 @@ type runTranscript struct {
 	// One past the first unanswered image row. Keep the floor even if trimming the
 	// transcript or appending a runtime notice would otherwise hide the input.
 	pendingImage int64
+	pendingSteer int64 // one past the earliest persisted steer without an accepted answer
 }
 
 type turnEntry struct {
@@ -222,6 +223,13 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 
 func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, withheld []int64, maxContext, batch int) error {
 	r.maxPhysical = maxContext
+	if inbox, ok := store.(SteerStore); ok {
+		seq, err := inbox.FirstUnobservedSteer(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		r.pendingSteer = seq + 1
+	}
 	if reader, ok := store.(contextMarkStore); ok {
 		state, err := reader.ContextMarks(ctx, sessionID)
 		if err != nil {
@@ -295,6 +303,10 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 				m.Images = nil
 			}
 			if _, found := slices.BinarySearch(withheld, seq); found {
+				if r.pendingSteer != 0 && seq >= r.pendingSteer-1 && m.Origin == protocol.OriginSteer {
+					// A tombstone is not proof of reading a host instruction.
+					return session.ErrFenced
+				}
 				m = window.Withhold(m)
 			}
 			if session.IsContextDelta(m) && (r.epoch == nil || r.epoch.deltaSeq != seq) {

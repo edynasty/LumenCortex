@@ -319,7 +319,7 @@ func TestT3A_RepairFloorFailoverAndControlledWindowOverflow(t *testing.T) {
 			Role:      "assistant",
 			ToolCalls: []protocol.ToolCall{call("w1", "write_file", `{"path":"a.go","content":"v2"}`)},
 		}
-		seq1, err := store.AppendAnswered(context.Background(), "t3a1", req1.RequestID, assistantEdit, "")
+		seq1, err := store.AppendAnswered(context.Background(), "t3a1", req1.RequestID, assistantEdit, "", nil)
 		if err != nil || seq1 != 1 {
 			t.Fatalf("seq1=%d err=%v", seq1, err)
 		}
@@ -409,7 +409,7 @@ func TestT3A_RepairFloorFailoverAndControlledWindowOverflow(t *testing.T) {
 		seqBash, err := store.AppendAnswered(context.Background(), "t3a2a", reqU.RequestID, protocol.Message{
 			Role:      "assistant",
 			ToolCalls: []protocol.ToolCall{call("b1", "bash", `{"command":"./gen.sh"}`)},
-		}, "")
+		}, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -529,18 +529,36 @@ func (s *steerTestStore) PendingSteers(_ context.Context, sessionID string, limi
 	return out, nil
 }
 
-func (s *steerTestStore) MarkSteerApplied(_ context.Context, sessionID string, seq, appliedSeq int64) error {
+func (s *steerTestStore) PersistSteer(ctx context.Context, m session.SteerMessage) (int64, error) {
 	s.steersMu.Lock()
 	defer s.steersMu.Unlock()
-	now := time.Now().UTC()
 	for i := range s.steers {
-		if s.steers[i].SessionID == sessionID && s.steers[i].Seq == seq {
+		if s.steers[i].SessionID == m.SessionID && s.steers[i].Seq == m.Seq {
+			if s.steers[i].AppliedAt != nil {
+				return s.steers[i].AppliedSeq, nil
+			}
+			seq, _, err := s.AppendMessage(ctx, m.SessionID, m.TranscriptMessage(), nil)
+			if err != nil {
+				return 0, err
+			}
+			now := time.Now().UTC()
 			s.steers[i].AppliedAt = &now
-			s.steers[i].AppliedSeq = appliedSeq
-			return nil
+			s.steers[i].AppliedSeq = seq
+			return seq, nil
 		}
 	}
-	return fmt.Errorf("steer %d not found", seq)
+	return 0, session.ErrNotFound
+}
+
+func (s *steerTestStore) FirstUnobservedSteer(_ context.Context, id string) (int64, error) {
+	s.steersMu.Lock()
+	defer s.steersMu.Unlock()
+	for _, m := range s.steers {
+		if m.SessionID == id && m.AppliedAt != nil && m.ObservedSeq == nil {
+			return m.AppliedSeq, nil
+		}
+	}
+	return -1, nil
 }
 
 func (s *steerTestStore) enqueueSteer(sessionID, body string) {
@@ -554,6 +572,73 @@ func (s *steerTestStore) enqueueSteer(sessionID, body string) {
 		Body:      body,
 		CreatedAt: time.Now().UTC(),
 	})
+}
+
+func TestUnreadSteerCannotBeHiddenBehindAShortFollowup(t *testing.T) {
+	for _, withdrawn := range []bool{false, true} {
+		store := &steerTestStore{memoryStore: envStore("guard")}
+		for i := range 8 {
+			store.enqueueSteer("guard", strings.Repeat("read only ", 400))
+			if _, err := store.PersistSteer(t.Context(), store.steers[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		store.enqueueSteer("guard", "ok")
+		p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("unsafe")}}
+		m := testModel(testRef, p)
+		m.Context, m.Output = 5000, 512
+		opts := Options{Session: testRef, MaxSteps: 2}
+		want := KindWindowOverflow
+		if withdrawn {
+			opts.Withheld = []int64{3}
+			want = KindFenced
+		}
+		loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: fakeTools{}}
+		res, err := loop.Run(t.Context(), "guard", opts)
+		if err == nil || res.ExitKind != want || len(p.seen) != 0 || store.admissions != 0 {
+			t.Fatalf("withdrawn=%v result=%+v error=%v requests=%d", withdrawn, res, err, len(p.seen))
+		}
+	}
+}
+
+func TestUnreadSteerSurvivesCapacityRetryAndReload(t *testing.T) {
+	const id = "steer-retry"
+	for _, failover := range []bool{false, true} {
+		store := &steerTestStore{memoryStore: envStore(id)}
+		first := "READ ONLY: " + strings.Repeat("x", 3500)
+		store.enqueueSteer(id, first)
+		store.enqueueSteer(id, "continue")
+		// Simulate a stop after persistence but before any answer. Loading the
+		// transcript must reconstruct the hard floor, not inject another copy.
+		if _, err := store.PersistSteer(t.Context(), store.steers[0]); err != nil {
+			t.Fatal(err)
+		}
+		p := &rejectingProvider{class: protocol.ClassCapacity, scriptedProvider: scriptedProvider{responses: []protocol.ProviderResponse{answerOf("lost constraint")}}}
+		fallback := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("read only")}}
+		const large config.ModelRef = "test/large"
+		m, big := testModel(testRef, p), testModel(large, fallback)
+		m.Context, m.Output, big.Context = 16000, 2048, 64000
+		loop := Loop{Models: map[config.ModelRef]Model{testRef: m, large: big}, Store: store, Tools: fakeTools{}}
+		opts := Options{Session: testRef, MaxSteps: 2}
+		if failover {
+			opts.Failover = []config.ModelRef{large}
+		}
+		res, err := loop.Run(t.Context(), id, opts)
+		if len(p.seen) != 1 || (failover && (err != nil || len(fallback.seen) != 1 || res.Final != "read only")) || (!failover && (err == nil || res.ExitKind != KindProviderCapacity && res.ExitKind != KindWindowOverflow)) {
+			t.Fatalf("failover=%v result=%+v err=%v first=%d larger=%d", failover, res, err, len(p.seen), len(fallback.seen))
+		}
+		for _, req := range slices.Concat(p.seen, fallback.seen) {
+			var got []string
+			for _, row := range req.Messages {
+				if row.Origin == protocol.OriginSteer {
+					got = append(got, row.Content)
+				}
+			}
+			if !slices.Equal(got, []string{protocol.SteerHeader + "\n" + first, protocol.SteerHeader + "\ncontinue"}) {
+				t.Fatalf("model did not see each instruction once, in order: %q", got)
+			}
+		}
+	}
 }
 
 // TestT7_BeforeModelCallSteerRebuildsWindowClearsEchoAndUpdatesEnvelope exercises ADR-0024 §6 T7.

@@ -139,10 +139,15 @@ type Manager struct {
 	runnerID  string
 	runnerPID int
 
-	mu      sync.Mutex
-	closed  bool
-	started bool
-	active  map[string]*runningJob
+	claimMu      sync.Mutex // serializes only dequeue, not execution or cancellation
+	mu           sync.Mutex
+	closed       bool
+	started      bool
+	active       map[string]*runningJob
+	cancelClaims context.CancelFunc
+	claimErr     error
+	uncertainID  string
+	finishErrors map[string]error
 	// beforeAdmission is an instance-only seam for deterministic tests: it runs after a job is registered and
 	// before its start admission. Nil in production.
 	beforeAdmission func(jobID string)
@@ -265,9 +270,14 @@ func (m *Manager) Start(ctx context.Context) error {
 		workers = 1
 	}
 	m.queue = make(chan struct{}, workers)
+	// Start's caller only owns startup. BeginDrain cancels dequeues, never a
+	// running command's reaping or terminal write.
+	claimCtx, cancel := context.WithCancel(context.Background())
+	m.cancelClaims = cancel
 	m.mu.Unlock()
 
 	if err := m.recover(ctx); err != nil {
+		cancel()
 		return err
 	}
 	if err := m.Sweep(ctx); err != nil {
@@ -275,7 +285,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	for range workers {
 		m.wg.Add(1)
-		go m.worker()
+		go m.worker(claimCtx)
 	}
 	m.signal(workers)
 	m.wg.Add(1)
@@ -442,7 +452,31 @@ func (m *Manager) List(ctx context.Context, filter Filter) ([]Job, error) {
 
 // ActiveForRun reads a run's queued and running jobs, newest first.
 func (m *Manager) ActiveForRun(ctx context.Context, runID string) ([]Job, error) {
-	return m.store.ActiveJobsForRun(ctx, runID)
+	active, err := m.store.ActiveJobsForRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range active {
+		if err := m.progressError(job); err != nil {
+			return nil, err
+		}
+	}
+	return active, nil
+}
+
+// A stale active row must not turn a failed store write into an endless
+// wait. Only the affected owner and state are suspect: external settlement
+// or transfer takes precedence, and cleanup still inventories the raw rows.
+func (m *Manager) progressError(job Job) error {
+	if job.RunnerID != m.runnerID || session.JobTerminal(job.State) {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.claimErr != nil && (job.State == session.JobQueued || job.ID == m.uncertainID) {
+		return fmt.Errorf("job %s: claim storage failure: %w", job.ID, m.claimErr)
+	}
+	return m.finishErrors[job.ID]
 }
 
 // Output reads a job's bounded stdout and stderr: the head and the tail of each stream, the byte total
@@ -578,6 +612,9 @@ func (m *Manager) waitStopped(ctx context.Context, id string, deadline time.Time
 func (m *Manager) readOrReconcileJob(ctx context.Context, id string, reconcile bool) (Job, error) {
 	job, err := m.store.GetJob(ctx, id)
 	if err != nil {
+		return Job{}, err
+	}
+	if err := m.progressError(job); err != nil {
 		return Job{}, err
 	}
 	if reconcile && job.State == session.JobRunning && job.RunnerID != "" && job.RunnerID != m.runnerID && job.RunnerPID > 0 && !processAlive(job.RunnerPID) {
@@ -892,8 +929,8 @@ func (m *Manager) Close() error {
 	return m.closeErr
 }
 
-// BeginDrain closes the manager to new work and asks every running job it owns to stop, TERM first on Unix. It
-// does not close the stop channel, the workers or the store; Close finishes the teardown. A second call is a no-op.
+// BeginDrain stops admission and dequeue, then asks running jobs to stop, TERM first on Unix.
+// Close joins workers and settles remaining queued rows. A second call is a no-op.
 func (m *Manager) BeginDrain() {
 	m.mu.Lock()
 	if m.closed {
@@ -901,6 +938,9 @@ func (m *Manager) BeginDrain() {
 		return
 	}
 	m.closed = true
+	if m.cancelClaims != nil {
+		m.cancelClaims()
+	}
 	active := make([]*runningJob, 0, len(m.active))
 	for _, rj := range m.active {
 		active = append(active, rj)
@@ -975,57 +1015,137 @@ func (m *Manager) retentionLoop() {
 	}
 }
 
-func (m *Manager) worker() {
+func (m *Manager) worker(ctx context.Context) {
 	defer m.wg.Done()
-	for {
-		for {
-			select {
-			case <-m.stop:
-				return
-			default:
-			}
-			job, ok := m.claim()
-			if !ok {
-				break
-			}
+	for ctx.Err() == nil {
+		job := m.claim(ctx)
+		if job.ID != "" {
+			m.emit(job.ID)
 			m.execute(context.Background(), job)
+			continue
 		}
 		select {
 		case <-m.queue:
-		case <-m.stop:
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-// claim moves the oldest queued job of this runner to running. Two workers may read the same row; the
-// compare-and-set decides, and the loser tries the next row.
-func (m *Manager) claim() (Job, bool) {
-	for range 8 {
-		job, err := m.store.QueuedJob(context.Background(), m.runnerID)
-		if err != nil {
-			if !errors.Is(err, session.ErrNotFound) {
-				m.logger.Warn("claim job", "error", err)
+const storageAttempts = 5
+
+func waitRetry(ctx context.Context, failures int) bool {
+	delay := time.Second // slow queue probe after the bounded retry burst
+	if failures < storageAttempts {
+		delay = 20 * time.Millisecond << (failures - 1)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Only an empty queue parks a worker until the next submission. One worker
+// probes a sick queue at a time; a lost UPDATE acknowledgement is resolved
+// before another local worker can claim the same row under our runner ID.
+func (m *Manager) claim(ctx context.Context) Job {
+	m.claimMu.Lock()
+	defer m.claimMu.Unlock()
+	var pending Job
+	failures := 0
+	for ctx.Err() == nil {
+		job, err := m.tryClaim(ctx, &pending)
+		if err == nil {
+			if failures >= storageAttempts {
+				m.mu.Lock()
+				m.claimErr, m.uncertainID = nil, ""
+				m.mu.Unlock()
 			}
-			return Job{}, false
+			return job
+		}
+		failures++
+		if failures >= storageAttempts {
+			m.mu.Lock()
+			m.claimErr, m.uncertainID = err, pending.ID
+			if failures == storageAttempts {
+				m.wakeLocked("") // a failed queue read has no job ID
+			}
+			m.mu.Unlock()
+			if failures == storageAttempts {
+				m.logger.Warn("job queue unavailable", "error", err)
+			}
+		}
+		if !waitRetry(ctx, failures) {
+			break
+		}
+	}
+	// Cancellation can race a committed claim. The queued sweep cannot see
+	// it; return it to execute's closed-manager path, which never launches.
+	if pending.ID != "" {
+		checkCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		job, err := m.resolveClaim(checkCtx, pending)
+		if err != nil {
+			m.recordCleanupError(pending.ID, fmt.Errorf("resolve claim on drain: %w", err))
+		}
+		return job
+	}
+	return Job{}
+}
+
+func (m *Manager) resolveClaim(ctx context.Context, pending Job) (Job, error) {
+	row, err := m.store.GetJob(ctx, pending.ID)
+	if errors.Is(err, session.ErrNotFound) {
+		return Job{}, nil
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	if row.State == session.JobRunning && row.RunnerID == m.runnerID && row.StartedAt.Equal(pending.StartedAt) {
+		return row, nil
+	}
+	return Job{}, nil
+}
+
+func (m *Manager) tryClaim(ctx context.Context, pending *Job) (Job, error) {
+	if pending.ID != "" {
+		row, err := m.resolveClaim(ctx, *pending)
+		if err != nil || row.ID != "" {
+			return row, err
+		}
+		*pending = Job{}
+	}
+	for range 8 {
+		if err := ctx.Err(); err != nil {
+			return Job{}, err
+		}
+		job, err := m.store.QueuedJob(ctx, m.runnerID)
+		if errors.Is(err, session.ErrNotFound) {
+			return Job{}, nil
+		}
+		if err != nil {
+			return Job{}, err
 		}
 		now := m.now()
-		moved, err := m.store.UpdateJob(context.Background(), job.ID, session.JobQueued, session.JobChange{
+		moved, err := m.store.UpdateJob(ctx, job.ID, session.JobQueued, session.JobChange{
 			State: session.JobRunning, StartedAt: &now, ExpectedRunnerID: m.runnerID,
 		})
-		if err != nil {
-			m.logger.Warn("claim job", "job_id", job.ID, "error", err)
-			return Job{}, false
-		}
-		if !moved {
-			continue
-		}
-		job.State = session.JobRunning
 		job.StartedAt = now
-		m.emit(job.ID)
-		return job, true
+		if err != nil {
+			*pending = job
+			return Job{}, err
+		}
+		if moved {
+			job.State = session.JobRunning
+			return job, nil
+		}
+		// A cancellation won the CAS. Keep draining without a new signal.
 	}
-	return Job{}, false
+	return Job{}, errors.New("queued transition repeatedly lost")
 }
 
 // cancelPollInterval bounds how long a request recorded on a running row waits before its owner's worker
@@ -1249,7 +1369,7 @@ func timedOutMessage(timeout time.Duration) string {
 
 // finish commits a job's terminal state with its output totals. A job another writer already moved
 // stays where that writer put it.
-func (m *Manager) finish(job Job, out *jobOutput, state string, exitCode *int, errText string) {
+func (m *Manager) finish(job Job, out *jobOutput, state string, exitCode *int, errText string) error {
 	defer m.wake(job)
 	now := m.now()
 	change := session.JobChange{State: state, ExitCode: exitCode, Error: &errText, FinishedAt: &now, ExpectedRunnerID: m.runnerID}
@@ -1259,21 +1379,63 @@ func (m *Manager) finish(job Job, out *jobOutput, state string, exitCode *int, e
 		change.StderrBytes = &stderrTotal
 		change.OutputTruncated = &truncated
 	}
-	moved, err := m.store.UpdateJob(context.Background(), job.ID, session.JobRunning, change)
-	if err != nil {
-		m.recordCleanupError(job.ID, fmt.Errorf("persist terminal %s: %w", state, err))
-		return
+	// The process and its streams are already closed. Keep a single immutable
+	// receipt (including owner and timestamp), independent of caller shutdown.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := m.persistTerminal(ctx, job.ID, change)
+	if err == nil {
+		return nil
 	}
-	if !moved {
-		row, readErr := m.store.GetJob(context.Background(), job.ID)
-		if readErr != nil && !errors.Is(readErr, session.ErrNotFound) {
-			m.recordCleanupError(job.ID, fmt.Errorf("read after lost terminal transition: %w", readErr))
-		} else if row.State == session.JobOutcomeUnknown {
-			m.recordCleanupError(job.ID, fmt.Errorf("external outcome unknown: %s", row.Error))
+	err = fmt.Errorf("persist terminal %s: %w", state, err)
+	m.recordCleanupError(job.ID, err)
+	err = fmt.Errorf("job %s: %w", job.ID, err)
+	m.mu.Lock()
+	if m.finishErrors == nil {
+		m.finishErrors = make(map[string]error)
+	}
+	m.finishErrors[job.ID] = err
+	m.mu.Unlock()
+	return err
+}
+
+func (m *Manager) persistTerminal(ctx context.Context, id string, change session.JobChange) error {
+	for attempt := 1; ; attempt++ {
+		moved, err := m.store.UpdateJob(ctx, id, session.JobRunning, change)
+		if err == nil && moved {
+			m.emit(id)
+			return nil
 		}
-		return
+		// An error need not mean rollback. Read before retrying, including
+		// on the last attempt; a different writer's result is never ours.
+		row, readErr := m.store.GetJob(ctx, id)
+		switch {
+		case errors.Is(readErr, session.ErrNotFound):
+			return nil
+		case readErr != nil:
+			err = errors.Join(err, fmt.Errorf("read terminal transition: %w", readErr))
+		case matchesReceipt(row, change):
+			m.publish(row)
+			return nil
+		case row.State == session.JobOutcomeUnknown:
+			return fmt.Errorf("external outcome unknown: %s", row.Error)
+		case row.State != session.JobRunning || row.RunnerID != change.ExpectedRunnerID:
+			return nil
+		case err == nil:
+			err = errors.New("terminal transition not applied")
+		}
+		if attempt >= storageAttempts || !waitRetry(ctx, attempt) {
+			return err
+		}
 	}
-	m.emit(job.ID)
+}
+
+func matchesReceipt(row Job, change session.JobChange) bool {
+	return row.RunnerID == change.ExpectedRunnerID && row.State == change.State &&
+		row.FinishedAt.Equal(*change.FinishedAt) && row.Error == *change.Error &&
+		row.ExitCode != nil && *row.ExitCode == *change.ExitCode &&
+		(change.StdoutBytes == nil || (row.StdoutBytes == *change.StdoutBytes &&
+			row.StderrBytes == *change.StderrBytes && row.OutputTruncated == *change.OutputTruncated))
 }
 
 func (m *Manager) recordCleanupError(id string, err error) {
@@ -1371,8 +1533,12 @@ func (m *Manager) emit(id string) {
 		m.logger.Warn("read job after transition", "job_id", id, "error", err)
 		return
 	}
+	m.publish(job)
+}
+
+func (m *Manager) publish(job Job) {
 	if session.JobTerminal(job.State) {
-		m.takeAdmission(id)
+		m.takeAdmission(job.ID)
 	}
 	m.logTransition(job)
 	m.notify(job)
@@ -1451,7 +1617,7 @@ func (m *Manager) wake(job Job) {
 
 func (m *Manager) wakeLocked(id string) {
 	for _, w := range m.watchers {
-		if !w.ids[id] {
+		if id != "" && !w.ids[id] {
 			continue
 		}
 		select {

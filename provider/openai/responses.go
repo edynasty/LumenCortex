@@ -232,10 +232,13 @@ func (b *responsesBuilder) finish(doc responsesEnvelope, model string) (protocol
 				return protocol.ProviderResponse{}, errInterrupted
 			}
 			if strings.TrimSpace(item.Name) == "" {
-				return protocol.ProviderResponse{}, &malformedError{err: errors.New("Responses function call missing name"), diagnostic: protocol.DiagnosticMalformedToolCallMissingName}
+				usage := b.usage.Usage()
+				return protocol.ProviderResponse{}, &malformedError{err: errors.New("Responses function call missing name"),
+					diagnostic: protocol.DiagnosticMalformedToolCallMissingName, rejectedToolUsage: &usage}
 			}
 			if strings.TrimSpace(item.CallID) == "" || callIDs[item.CallID] {
-				return protocol.ProviderResponse{}, malformed(errors.New("missing or duplicate Responses call ID"))
+				usage := b.usage.Usage()
+				return protocol.ProviderResponse{}, &malformedError{err: errors.New("missing or duplicate Responses call ID"), rejectedToolUsage: &usage}
 			}
 			if callIDs == nil {
 				callIDs = make(map[string]bool)

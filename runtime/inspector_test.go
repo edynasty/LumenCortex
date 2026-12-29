@@ -17,12 +17,19 @@ func TestInspectorResolvesToolContentWithinRun(t *testing.T) {
 	}
 	var ids []string
 	for _, path := range []string{"first-marker", "second-marker"} {
+		// Keep the first run's events and transcript, but move its call out
+		// of the active window before reusing its ID in the second run.
+		if len(ids) != 0 {
+			if _, err := engine.ResetContext(ctx, handle.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
 		raw, _ := json.Marshal(map[string]string{"path": path, "password": "PASSWORD_SENTINEL"})
 		provider := &scriptedProvider{responses: []protocol.ProviderResponse{
 			{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "same-call", Name: "list_dir", Arguments: raw}}}},
 			{Message: protocol.Message{Content: "observed"}},
 		}}
-		if _, err = engine.runAgentWith(ctx, handle.ID, provider, AgentOptions{Policy: "read-only", MaxSteps: 3}); err != nil {
+		if _, err = engine.runAgentWith(ctx, handle.ID, provider, AgentOptions{Input: "inspect the directory", Policy: "read-only", MaxSteps: 3}); err != nil {
 			t.Fatal(err)
 		}
 		page, err := engine.QueryRuntimeEvents(ctx, RuntimeEventQuery{SessionID: handle.ID, Type: "tool.end"})

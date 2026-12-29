@@ -229,7 +229,7 @@ func (s *memoryStore) AdmitRequest(_ context.Context, a session.RequestAdmission
 	s.requests = append(s.requests, &env)
 	return env, s.admitErr
 }
-func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID string, m protocol.Message, displayThought string) (int64, error) {
+func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	env := s.request(requestID)
@@ -247,6 +247,9 @@ func (s *memoryStore) AppendAnswered(_ context.Context, _ string, requestID stri
 			s.thoughts = make(map[int64]string)
 		}
 		s.thoughts[seq] = displayThought
+	}
+	if usage != nil {
+		s.state.Usage = *usage
 	}
 	env.State, env.AnsweredSeq = session.RequestAnswered, &seq
 	return seq, nil

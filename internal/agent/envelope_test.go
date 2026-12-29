@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
+	"github.com/edynasty/LumenCortex/provider"
 )
 
 // T1-S2: every provider request has a durable envelope before it is sent, the envelope describes
@@ -95,6 +99,165 @@ func TestEnvelopeDescribesTheRequestThatWasSent(t *testing.T) {
 		if strings.Contains(ref, "BASE") || strings.Contains(ref, "layer text") || strings.Contains(ref, "goal") {
 			t.Errorf("ref %q carries body text", ref)
 		}
+	}
+}
+
+func TestAnswerCallIdentityIsScopedToTheSentWindow(t *testing.T) {
+	history := []protocol.Message{
+		{Role: "assistant", ToolCalls: []protocol.ToolCall{call("old", "bash", `{}`)}},
+		{Role: "tool", ToolCallID: "old", Content: "ok"},
+		{Role: "user", Content: "old"},
+	}
+	// IDs are opaque, not tool names. Unknown tools and malformed arguments
+	// still reach the ordinary per-call refusal and pairing path.
+	calls := []protocol.ToolCall{
+		call("old", "mcp__"+strings.Repeat("x", 16)+"__"+strings.Repeat("y", 40), `{}`),
+		call(`opaque:id/2`, "unknown-tool_9", `{`),
+	}
+	if err := validateAnswerCalls(calls, history[2:]); err != nil {
+		t.Fatalf("pruned ID rejected: %v", err)
+	}
+	if err := validateAnswerCalls(calls, history); err == nil {
+		t.Fatal("reused an ID from the selected window")
+	}
+}
+
+func TestInvalidAnswerRejectsWholeBatchBeforeTruncation(t *testing.T) {
+	for _, tc := range []struct{ name, id, tool string }{
+		{"empty-id", "", "bash"},
+		{"blank-id", "\t\u3000", "bash"},
+		{"invalid-utf8-id", "\xff", "bash"},
+		{"duplicate", "private-first", "apply_patch"},
+		{"prior-call", "prior", "bash"},
+		{"blank-name", "private-id", " "},
+		{"invalid-name", "private-id", "private/name"},
+		{"oversized-name", "private-id", strings.Repeat("a", 65)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &funcProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				req.OnDelta(protocol.StreamDelta{Thought: "private-thought"})
+				out := toolStep(call("private-first", "bash", `{"command":"private-argument"}`), call(tc.id, tc.tool, `{}`))
+				out.Message.Content = "private-text"
+				out.Echo = protocol.NewEcho("test", []byte("private-echo"), 3)
+				out.Usage = completeFlatUsage(11, 7)
+				return out, nil
+			}}
+			assertRejectedAnswer(t, p, "", Options{MaxToolCallsPerStep: 1})
+		})
+	}
+}
+
+func assertRejectedAnswer(t *testing.T, p protocol.Provider, pkg string, opts Options) {
+	t.Helper()
+	store := envStore("malformed")
+	store.messages = append(store.messages,
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("prior", "bash", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "prior", Name: "bash", Content: "ok"},
+		protocol.Message{Role: "user", Content: "continue"})
+	before := slices.Clone(store.messages)
+	store.state.Usage = protocol.Usage{Requests: 1, PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5}
+	tools := okTools()
+	log := &eventLog{}
+	model := testModel(testRef, p)
+	model.ProviderPkg = pkg
+	const fallback config.ModelRef = "test/fallback"
+	other := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("should not retry")}}
+	loop := Loop{Store: store, Tools: tools, Emit: log.emit, Models: map[config.ModelRef]Model{testRef: model, fallback: testModel(fallback, other)}}
+	var terminals []protocol.StreamDelta
+	opts.Session, opts.Failover, opts.MaxSteps, opts.PersistThoughts = testRef, []config.ModelRef{fallback}, 3, true
+	opts.OnDelta = func(d protocol.StreamDelta) {
+		if d.Committed || d.Reset {
+			terminals = append(terminals, d)
+		}
+	}
+	result, err := loop.Run(t.Context(), store.state.ID, opts)
+	assertExit(t, store, result, StatusInterrupted, KindProviderAvailability)
+	var pe *protocol.ProviderError
+	if !errors.As(err, &pe) || pe.Class != protocol.ClassAvailability || pe.Reason != protocol.ReasonMalformedResponse {
+		t.Fatalf("expected a malformed provider answer, got %v", err)
+	}
+	if !slices.Equal(states(store.envelopes()), []string{"unknown:invalid_tool_calls"}) || store.requests[0].AnsweredSeq != nil || len(other.seen) != 0 {
+		t.Fatalf("unexpected settlement or retry: %v", states(store.envelopes()))
+	}
+	if !slices.Equal(terminals, []protocol.StreamDelta{{Step: 1, RequestID: store.requests[0].RequestID, Reset: true}}) {
+		t.Fatalf("stream settlements: %+v", terminals)
+	}
+	if !reflect.DeepEqual(store.messages, before) || len(store.steps) != 0 || len(store.thoughts) != 0 || len(store.executions) != 0 || tools.executed != 0 || result.Spend.ToolCalls != 0 {
+		t.Fatalf("rejected batch had effects: rows=%d steps=%d executions=%d tools=%d", len(store.messages), len(store.steps), len(store.executions), tools.executed)
+	}
+	if strings.Contains(fmt.Sprint(store.cause, log.events, err, store.messages, store.ts), "private-") {
+		t.Fatal("discarded answer escaped into history, errors or events")
+	}
+	u := result.Usage
+	if u.Requests != 2 || u.PromptTokens != 14 || u.CompletionTokens != 9 || u.TotalTokens != 23 || u.InputUsage == nil || u.InputUsage.CompleteOutputs != 1 ||
+		!reflect.DeepEqual(u, store.state.Usage) || result.Spend.ModelRequests != 1 || result.Spend.KnownTokens != 18 {
+		t.Fatalf("rejected answer was not metered exactly once: usage=%+v saved=%+v spend=%+v", u, store.state.Usage, result.Spend)
+	}
+}
+
+func TestInvalidAnswerAcrossProviderWires(t *testing.T) {
+	for _, pkg := range []string{config.PackageOpenAICompatible, config.PackageOpenAIResponses, config.PackageAnthropicMessages} {
+		for _, stream := range []bool{false, true} {
+			for _, tc := range []struct{ name, id, tool string }{
+				{"blank-id", " ", "bash"}, {"duplicate", "private-first", "bash"}, {"prior-call", "prior", "bash"},
+				{"nameless", "private-id", ""}, {"invalid-name", "private-id", "private name"},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", pkg, stream, tc.name), func(t *testing.T) {
+					body := invalidAnswerWire(pkg, stream, tc.id, tc.tool)
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						if stream {
+							w.Header().Set("Content-Type", "text/event-stream")
+						} else {
+							w.Header().Set("Content-Type", "application/json")
+						}
+						fmt.Fprint(w, body)
+					}))
+					defer srv.Close()
+					m := config.ResolvedModel{ModelID: "m", BaseURL: srv.URL, Package: pkg, Output: 4096}
+					p, err := provider.FromModel(m, provider.Options{DisableStreaming: !stream})
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertRejectedAnswer(t, p, pkg, Options{Budget: config.Budget{MaxToolCalls: 1}})
+				})
+			}
+		}
+	}
+}
+
+// The bad call follows an executable one. Streamed usage arrives at the end,
+// not alongside the malformed field, and must still be counted.
+func invalidAnswerWire(pkg string, stream bool, id, name string) string {
+	sse := func(events ...string) string { return "data: " + strings.Join(events, "\n\ndata: ") + "\n\n" }
+	switch pkg {
+	case config.PackageOpenAICompatible:
+		calls := fmt.Sprintf(`[{"index":0,"id":"private-first","type":"function","function":{"name":"bash","arguments":"{}"}},`+
+			`{"index":1,"id":%q,"type":"function","function":{"name":%q,"arguments":"{}"}}]`, id, name)
+		const usage = `{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}`
+		if stream {
+			return sse(`{"choices":[{"delta":{"tool_calls":`+calls+`},"finish_reason":"tool_calls"}]}`,
+				`{"choices":[],"usage":`+usage+`}`, `[DONE]`)
+		}
+		return `{"choices":[{"message":{"role":"assistant","tool_calls":` + calls + `},"finish_reason":"tool_calls"}],"usage":` + usage + `}`
+	case config.PackageOpenAIResponses:
+		doc := fmt.Sprintf(`{"status":"completed","output":[{"type":"function_call","call_id":"private-first","name":"bash","arguments":"{}"},`+
+			`{"type":"function_call","call_id":%q,"name":%q,"arguments":"{}"}],"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}`, id, name)
+		if stream {
+			return sse(`{"type":"response.completed","response":` + doc + `}`)
+		}
+		return doc
+	case config.PackageAnthropicMessages:
+		const first = `{"type":"tool_use","id":"private-first","name":"bash","input":{}}`
+		second := fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":{}}`, id, name)
+		if stream {
+			return sse(`{"type":"message_start","message":{"usage":{"input_tokens":11}}}`,
+				`{"type":"content_block_start","index":0,"content_block":`+first+`}`, `{"type":"content_block_stop","index":0}`,
+				`{"type":"content_block_start","index":1,"content_block":`+second+`}`, `{"type":"content_block_stop","index":1}`,
+				`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}`, `{"type":"message_stop"}`)
+		}
+		return `{"content":[` + first + `,` + second + `],"stop_reason":"tool_use","usage":{"input_tokens":11,"output_tokens":7}}`
+	default:
+		panic("unknown test provider")
 	}
 }
 

@@ -73,7 +73,7 @@ func TestPreAdmissionRunFailureDoesNotSplicePreviousRunTraceOrFinalizeStalePropo
 		if step == 0 {
 			return cogCall("read_file", `{"path":"config.env"}`), nil
 		}
-		return cogCall("propose_experience", string(rawProposal)), nil
+		return cogStep("propose", "propose_experience", string(rawProposal)), nil
 	}}, AgentOptions{MaxSteps: 2, Policy: "workspace"})
 	if interrupted.Status != "interrupted" {
 		t.Fatalf("fixture: expected interrupted proposer run, got %+v", interrupted)
@@ -176,7 +176,7 @@ func TestPreAdmissionRunFailureSettlesConsumerAdoptionsWithoutFalseAttributionOr
 				"adoptionId": adoptionID,
 				"actions":    []experienceAction{{Tool: "bash", Arguments: map[string]any{"command": cmd}}},
 			})
-			return cogCall("apply_experience", string(raw)), nil
+			return cogStep("apply", "apply_experience", string(raw)), nil
 		}}, AgentOptions{MaxSteps: 2, Policy: "full"})
 		if interrupted.Status != "interrupted" {
 			t.Fatalf("fixture: expected interrupted R1, got %+v", interrupted)

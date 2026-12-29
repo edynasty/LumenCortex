@@ -2,10 +2,14 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func openHubTestStore(t *testing.T) *Store {
@@ -22,6 +26,122 @@ func createHubTestSession(t *testing.T, store *Store, id string) {
 	t.Helper()
 	if err := store.Create(context.Background(), Session{ID: id, Goal: "hub test"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSteerAndUsageCommitWithAcceptedAnswer(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	openStore := func() *Store {
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := openStore()
+	defer func() { _ = s.Close() }()
+	createHubTestSession(t, s, "steer")
+	start, _, err := s.BeginRun(ctx, "steer", RunStart{RunID: "run1", Input: &protocol.Message{Role: "user", Content: "goal"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := RunOwner{SessionID: "steer", RunID: "run1", Epoch: start.RunEpoch}
+	m, err := s.QueueSteerMessage(ctx, "steer", "run1", "cmd", "read only")
+	if err != nil || m.AppliedSeq != -1 || m.ObservedSeq != nil {
+		t.Fatalf("pending=%+v err=%v", m, err)
+	}
+	if _, err := s.QueueSteerMessage(ctx, "steer", "run1", "cmd", "different"); !errors.Is(err, ErrSteerExists) {
+		t.Fatalf("command identity collision: %v", err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER fail_bind BEFORE UPDATE OF applied_seq ON steer_messages BEGIN SELECT RAISE(ABORT, 'bind'); END`)
+	if _, err := s.PersistSteer(ctx, owner, m); err == nil || newest(t, s, "steer") != 0 {
+		t.Fatalf("partial transcript on failed steer bind: %v", err)
+	}
+	exec(`DROP TRIGGER fail_bind`)
+	for range 2 {
+		if seq, err := s.PersistSteer(ctx, owner, m); err != nil || seq != 1 || newest(t, s, "steer") != 1 {
+			t.Fatalf("persisted=%d err=%v", seq, err)
+		}
+	}
+	reopen := func() {
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s = openStore()
+	}
+	reopen()
+	if queued, err := s.PendingSteerMessages(ctx, "steer", 8); err != nil || len(queued) != 0 {
+		t.Fatalf("persisted instruction redelivered: %+v err=%v", queued, err)
+	}
+	check := func(floor, requests, tokens int64) {
+		t.Helper()
+		if got, err := s.FirstUnobservedSteer(ctx, "steer"); err != nil || got != floor {
+			t.Fatalf("floor=%d want=%d err=%v", got, floor, err)
+		}
+		row, err := s.Get(ctx, "steer")
+		var u protocol.Usage
+		if err != nil || len(row.Usage) > 0 && json.Unmarshal(row.Usage, &u) != nil || u.Requests != requests || u.TotalTokens != tokens {
+			t.Fatalf("usage=%s err=%v", row.Usage, err)
+		}
+	}
+	a := mainAdmission("steer", "refused")
+	a.LastSeq = i64(1)
+	admit(t, s, a)
+	if err := s.SettleRequest(ctx, "refused", Settlement{To: RequestUnknown, Reason: "capacity"}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0, 0)
+	a.RequestID, a.LastSeq = "narrow", i64(0)
+	admit(t, s, a)
+	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, assistant("earlier input"), "", &protocol.Usage{Requests: 2, TotalTokens: 70}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 2, 70)
+	a.RequestID, a.LastSeq = "full", i64(2)
+	admit(t, s, a)
+	usage := protocol.Usage{Requests: 3, TotalTokens: 91}
+	msg := assistant("")
+	msg.ToolCalls = []protocol.ToolCall{{Name: "bash", ID: "pending-tool", Arguments: json.RawMessage(`{}`)}}
+	accept := func() (int64, error) {
+		return s.AppendAnsweredForRun(ctx, owner, a.RequestID, msg, "DISPLAY-ONLY", &usage)
+	}
+	exec(`CREATE TRIGGER fail_usage BEFORE UPDATE OF usage_json ON sessions BEGIN SELECT RAISE(ABORT, 'usage'); END`)
+	if _, err := accept(); err == nil || newest(t, s, "steer") != 2 {
+		t.Fatalf("partial answer after usage failure: %v", err)
+	}
+	check(1, 2, 70)
+	exec(`DROP TRIGGER fail_usage`)
+	if seq, err := accept(); err != nil || seq != 3 {
+		t.Fatalf("answer=%d err=%v", seq, err)
+	}
+	reopen() // no tool result, step or final usage write
+	if _, err := accept(); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("duplicate answer: %v", err)
+	}
+	for range 2 {
+		if _, err := s.Reconcile(ctx, "steer"); err != nil {
+			t.Fatal(err)
+		}
+		check(-1, 3, 91)
+		rows, err := s.SteerMessages(ctx, "steer", 8)
+		if err != nil || len(rows) != 1 || rows[0].ObservedSeq == nil || *rows[0].ObservedSeq != 3 {
+			t.Fatalf("observed=%+v err=%v", rows, err)
+		}
+		if err := s.EachMessageFrom(ctx, "steer", 0, func(row Message) error {
+			if strings.Contains(string(row.JSON), "DISPLAY-ONLY") {
+				t.Fatal("display thought entered recovered history")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reopen()
 	}
 }
 

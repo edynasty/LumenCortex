@@ -48,7 +48,7 @@ func prepareMark(t *testing.T, s *Store, owner RunOwner, kind, text string) Tool
 	a.LastSeq = i64(seq - 1)
 	admit(t, s, a)
 	m := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: call, Name: "probe", Arguments: json.RawMessage(`{}`)}}}
-	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, m, "PRIVATE-DISPLAY-THOUGHT"); err != nil {
+	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, m, "PRIVATE-DISPLAY-THOUGHT", nil); err != nil {
 		t.Fatal(err)
 	}
 	x := execAdmission(id, "exec-"+a.RequestID, a.RequestID)

@@ -320,6 +320,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		kind := KindStorage
 		if errors.Is(err, window.ErrUnpaired) {
 			kind = KindTranscriptUnpaired
+		} else if errors.Is(err, session.ErrFenced) {
+			kind = KindFenced
 		}
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: kind, Err: err})
 	}
@@ -513,7 +515,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		calls = preserveToolArguments(maskProbeCalls(calls))
 		assistant.ToolCalls = calls
-		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought)
+		seq, err := l.Store.AppendAnswered(ctx, sessionID, answered.RequestID, assistant, answered.displayThought, &usage)
 		if err != nil {
 			stream.reset()
 			if errors.Is(err, session.ErrFenced) {
@@ -526,6 +528,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			l.settle(sessionID, answered.RequestID, reasonAnswerNotSaved)
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
+		r.pendingSteer = 0
 		stream.emit(protocol.StreamDelta{Committed: true, Seq: seq})
 		// Only the accepted request can advance the durable shake projection.
 		// The answer is already terminal: never settle or resend it on write failure.
@@ -802,6 +805,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				}
 				probeSeen = true
 			}
+			// An earlier callback may have taken the last slot since this reply was stored.
+			// Refuse before hooks, workflow observers or execution admission can run.
+			if refusal == "" && !spend.reserveTool(opts.Budget) {
+				refusal = fmt.Sprintf(toolBudgetExhaustedFormat, spend.ToolCalls)
+			}
 			if refusal != "" {
 				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
 				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, r); err != nil {
@@ -925,6 +933,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if tier != tierNone {
 						var cause *ExitCause
 						if x, cause = l.admitExecution(ctx, sessionID, opts, answered.RequestID, call, args, tier); cause != nil {
+							spend.ToolCalls--
 							return l.exit(ctx, state, usage, *cause)
 						}
 					}
@@ -937,7 +946,6 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 					var toolErr error
 					toolStarted := time.Now()
-					spend.ToolCalls++
 					l.emit("tool.start", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "args": args})
 					if err := ctx.Err(); err != nil {
 						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -1096,6 +1104,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 				}
 			}
+			if notStarted {
+				spend.ToolCalls-- // policy or hook refused the reserved call before dispatch
+			}
 			// Post hooks observe every call, a denied one included. Their feedback (and any pre-hook
 			// denial feedback) is advice to the model, not tool output: the Workflow observes the
 			// tool's real result without appended hook feedback (CORE-HOOK-WF-ID09).
@@ -1230,9 +1241,6 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if err := l.recordStep(ctx, sessionID, step, record, &opts); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
-		if err := l.Store.Update(ctx, sessionID, SessionPatch{Usage: &usage}); err != nil {
-			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
-		}
 		l.checkpoint(sessionID, "agent.safe", map[string]any{
 			"phase":    "step_complete",
 			"step":     step,
@@ -1347,7 +1355,7 @@ func takeToolImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr
 // refused, and empty for every row a tool produced, including one that reported itself denied after running.
 func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, r *run) (int64, error) {
 	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content, Origin: origin}
-	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, Change: change, Context: marks, Execution: post, Edges: edges})
+	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, OK: &result.OK, Change: change, Context: marks, Execution: post, Edges: edges})
 	if err != nil {
 		return 0, err
 	}
@@ -1384,7 +1392,8 @@ func (l *Loop) closeStoppedCall(ctx context.Context, sessionID, runID string, ca
 	} else if x != nil {
 		post = &session.ExecutionResult{ExecutionID: x.id, Outcome: session.OutcomeUnknown, Coverage: session.CoverageUnavailable}
 	}
-	seq, _, err := l.Store.CommitToolResult(writeCtx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, Execution: post, Edges: edges})
+	failed := false
+	seq, _, err := l.Store.CommitToolResult(writeCtx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, OK: &failed, Execution: post, Edges: edges})
 	if err != nil {
 		l.emit("tool.end", sessionID, map[string]any{"toolCallId": call.ID, "name": call.Name, "ok": false, "stopped": true, "error": err.Error()})
 		return fmt.Errorf("persist the interrupted result of call %s: %w", call.ID, err)
@@ -1420,7 +1429,11 @@ func (l *Loop) finish(ctx context.Context, state SessionState, usage protocol.Us
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	status := cause.Status
-	patch := SessionPatch{Status: &status, Usage: &usage}
+	patch := SessionPatch{Status: &status}
+	// An early Get failure (including cancellation) did not load the cumulative counters.
+	if state.Status == StatusRunning {
+		patch.Usage = &usage
+	}
 	if cause.Status == StatusCompleted {
 		patch.Final = final
 		patch.Abandon = abandon

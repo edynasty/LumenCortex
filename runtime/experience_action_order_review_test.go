@@ -27,7 +27,7 @@ func TestExperienceApplicationNamesAReorderedProcedure(t *testing.T) {
 		case 0:
 			return cogCall("read_file", `{"path":"build/fixture"}`), nil
 		case 1:
-			return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
+			return cogStep("write", "write_file", `{"path":"build/reused","content":"ready"}`), nil
 		default:
 			return cogFinal("origin completed"), nil
 		}

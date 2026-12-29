@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -15,6 +16,7 @@ import (
 )
 
 func TestWorkspaceApprovalLifetimeAndCancellation(t *testing.T) {
+	var calls atomic.Int32
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
 		last := req.Messages[len(req.Messages)-1]
 		if last.Role == "tool" {
@@ -26,7 +28,8 @@ func TestWorkspaceApprovalLifetimeAndCancellation(t *testing.T) {
 		if !slices.ContainsFunc(req.Tools, func(spec protocol.ToolSpec) bool { return spec.Name == "bash" }) {
 			t.Error("command approval is inaccessible")
 		}
-		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "invoke", Name: "bash", Arguments: json.RawMessage(`{"command":"printf x >> executed"}`)}}}}
+		id := fmt.Sprintf("invoke-%d", calls.Add(1))
+		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: id, Name: "bash", Arguments: json.RawMessage(`{"command":"printf x >> executed"}`)}}}}
 	})
 	t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
 	id := p.newSession(`[]`)
@@ -39,7 +42,8 @@ func TestWorkspaceApprovalLifetimeAndCancellation(t *testing.T) {
 			if f.Method == "session/update" {
 				continue
 			}
-			if f.Method != "session/request_permission" || !bytes.Contains(f.Params, []byte(`"toolCallId":"invoke"`)) || !bytes.Contains(f.Params, []byte(`printf x`)) || !bytes.Contains(f.Params, []byte(`"allow_always"`)) {
+			wantID := fmt.Sprintf(`"toolCallId":"invoke-%d"`, calls.Load())
+			if f.Method != "session/request_permission" || !bytes.Contains(f.Params, []byte(wantID)) || !bytes.Contains(f.Params, []byte(`printf x`)) || !bytes.Contains(f.Params, []byte(`"allow_always"`)) {
 				t.Fatalf("bad permission request: %s %s %s", f.Params, f.Error, f.Result)
 			}
 			return f

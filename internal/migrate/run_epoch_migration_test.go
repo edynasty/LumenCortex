@@ -9,6 +9,48 @@ import (
 	"testing/fstest"
 )
 
+func TestRunOutcomeMigrationPreservesSteerExposure(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	old, next := embeddedUpTo(t, 37), embeddedUpTo(t, 38)
+	ws := open(t, dir, old)
+	mustExec(t, ws.DB, `INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json) VALUES('s','t','t','created','old','{}');
+		INSERT INTO steer_messages(session_id,run_id,command_id,body,created_at,applied_at,applied_seq)
+		VALUES('s','r','pending','a','t','',-1),('s','r','covered','b','t','t',0),('s','r','lost','c','t','t',2);
+		INSERT INTO request_envelopes(request_id,session_id,purpose,state,first_seq,last_seq,answered_seq,reason,lineage_complete,fence_epoch,created_at,updated_at)
+		VALUES('ok','s','main','answered',0,0,1,NULL,1,0,'t','t'),('bad','s','main','unknown',0,2,NULL,'capacity',1,0,'t','t'),
+		('other','s','main','answered',3,3,4,NULL,1,0,'t','t')`)
+	closeWS(t, ws)
+	ws = open(t, dir, next)
+	if got := qStrings(t, ws.DB, `SELECT command_id || ':' || coalesce(observed_seq,'-') FROM steer_messages ORDER BY seq`); !reflect.DeepEqual(got, []string{"pending:-", "covered:1", "lost:-"}) {
+		t.Fatalf("observed: %v", got)
+	}
+	if _, err := ws.DB.Exec(`INSERT INTO session_run_outcomes VALUES('s','r',1,1,0,1,'partial_truncated','{}')`); err == nil {
+		t.Fatal("unverified delivery was accepted")
+	}
+	closeWS(t, ws)
+	if _, _, err := Downgrade(ctx, dir, next, 37); err == nil {
+		t.Fatal("downgrade lost unread steer protection")
+	}
+	ws = open(t, dir, next)
+	mustExec(t, ws.DB, `DELETE FROM steer_messages WHERE command_id='lost'`)
+	closeWS(t, ws)
+	if _, _, err := Downgrade(ctx, dir, next, 37); err != nil {
+		t.Fatal(err)
+	}
+	ws = open(t, dir, next)
+	if qInt(t, ws.DB, `SELECT count(*) FROM steer_messages WHERE observed_seq=1`) != 1 {
+		t.Fatal("accepted answer was lost on roundtrip")
+	}
+	closeWS(t, ws)
+	bad := hotWALCopy(t, dir, `DROP INDEX idx_steer_unobserved`)
+	if opened, err := Open(ctx, bad, next); !errors.Is(err, ErrSchemaMismatch) {
+		if opened != nil {
+			closeWS(t, opened)
+		}
+		t.Fatalf("accepted partial version: %v", err)
+	}
+}
+
 func TestRunEpochMigrationRoundTripAndFailure(t *testing.T) {
 	dir := newFixture(t, fixtureGo)
 	path := filepath.Join(dir, dbFile)

@@ -75,6 +75,7 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 	}))
 	defer srv.Close()
 	name := mcp.AgentToolName("remote", "inspect")
+	var turns atomic.Int32
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
 		names, selector := mcpOffer(req)
 		last := req.Messages[len(req.Messages)-1]
@@ -86,21 +87,22 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 			if !selector {
 				return textAnswer("not authorized")
 			}
-			return selectInspect("select-remote")
+			return selectInspect(fmt.Sprintf("select-remote-%d", turns.Add(1)))
 		}
 		if len(names) != 1 || names[0] != name {
 			t.Errorf("expected only the selected client tool, got %v", names)
 			return textAnswer("missing client")
 		}
-		if last.ToolCallID == "select-remote" {
+		remoteID := fmt.Sprintf("remote-%d", turns.Load())
+		if last.ToolCallID == "select-"+remoteID {
 			var receipt struct{ Selected []string }
 			if json.Unmarshal([]byte(last.Content), &receipt) != nil || len(receipt.Selected) != 1 || receipt.Selected[0] != name {
 				t.Errorf("missing client selection receipt: %s", last.Content)
 				return textAnswer("missing selection")
 			}
-			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "remote-1", Name: name, Arguments: json.RawMessage(`{}`)}}}}
+			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: remoteID, Name: name, Arguments: json.RawMessage(`{}`)}}}}
 		}
-		if last.ToolCallID != "remote-1" || !strings.Contains(last.Content, "remote-receipt") {
+		if last.ToolCallID != remoteID || !strings.Contains(last.Content, "remote-receipt") {
 			t.Error("missing HTTP tool receipt")
 		}
 		return textAnswer("inspected")

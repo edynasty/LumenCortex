@@ -27,7 +27,7 @@ func lightCommit(t *testing.T, s *Store, owner RunOwner, request string, outcome
 	a.Step = int(*a.LastSeq + 1)
 	admit(t, s, a)
 	call := protocol.ToolCall{ID: "apply", Name: "apply_patch", Arguments: json.RawMessage(`{"text":"PRIVATE-ARGS"}`)}
-	if _, err := s.AppendAnsweredForRun(ctx, owner, request, protocol.Message{Role: "assistant", Content: "PRIVATE-ANSWER", ToolCalls: []protocol.ToolCall{call}}, "PRIVATE-DISPLAY"); err != nil {
+	if _, err := s.AppendAnsweredForRun(ctx, owner, request, protocol.Message{Role: "assistant", Content: "PRIVATE-ANSWER", ToolCalls: []protocol.ToolCall{call}}, "PRIVATE-DISPLAY", nil); err != nil {
 		t.Fatal(err)
 	}
 	x := execAdmission(id, "x-"+request, request)
@@ -456,7 +456,7 @@ func TestLightCheckUsesReceiptSequence(t *testing.T) {
 	a := mainAdmission("s", "unit")
 	admit(t, s, a)
 	m := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "u", Name: "work_unit_update", Arguments: json.RawMessage(`{}`)}}}
-	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, m, "PRIVATE"); err != nil {
+	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, m, "PRIVATE", nil); err != nil {
 		t.Fatal(err)
 	}
 	u := taskstate.WorkUnit{ID: "api", Goal: "PRIVATE", Status: taskstate.WorkCompleted}
@@ -496,7 +496,7 @@ func TestLightCheckUsesReceiptSequence(t *testing.T) {
 	later := mainAdmission("s", "summary")
 	later.Step, later.LastSeq = 2, i64(seq)
 	admit(t, s, later)
-	if _, err := s.AppendAnsweredForRun(ctx, owner, later.RequestID, m, ""); err != nil {
+	if _, err := s.AppendAnsweredForRun(ctx, owner, later.RequestID, m, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	u.Summary = "changed summary only"

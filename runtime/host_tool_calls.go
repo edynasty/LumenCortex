@@ -77,13 +77,11 @@ const (
 	hostToolBackground = "background"
 )
 
-// toolOutcome reads how a call ended from the row it stored. A call that was refused or interrupted says
-// so in the row's origin, whatever its text; any other in its result: an error, an MCP failure, a
-// command's exit status, or a command that went on as a job. Only the first JSON value counts; hook
-// advice may follow it.
-func toolOutcome(origin, content string) (outcome string, exitCode *int, durationMS int64) {
+// toolOutcome trusts refusal/interruption and the tool's reported result. Only legacy rows infer
+// failure from text. The first JSON value still supplies command details; hook advice may follow it.
+func toolOutcome(origin, content string, ok *bool) (outcome string, exitCode *int, durationMS int64) {
 	outcome = hostToolOK
-	if origin == protocol.OriginToolNotStarted || origin == protocol.OriginToolInterrupted {
+	if origin == protocol.OriginToolNotStarted || origin == protocol.OriginToolInterrupted || ok != nil && !*ok {
 		outcome = hostToolFailed
 	}
 	var result struct {
@@ -97,10 +95,13 @@ func toolOutcome(origin, content string) (outcome string, exitCode *int, duratio
 	if !strings.HasPrefix(content, "{") || json.NewDecoder(strings.NewReader(content)).Decode(&result) != nil {
 		return outcome, nil, 0
 	}
-	switch failure := string(result.Error); {
-	case failure != "" && failure != "null" && failure != `""` && failure != "false", result.IsError, result.ExitCode != nil && *result.ExitCode != 0:
-		outcome = hostToolFailed
-	case outcome == hostToolOK && result.JobID != "" && result.Mode == "background":
+	if ok == nil {
+		failure := string(result.Error)
+		if failure != "" && failure != "null" && failure != `""` && failure != "false" || result.IsError || result.ExitCode != nil && *result.ExitCode != 0 {
+			outcome = hostToolFailed
+		}
+	}
+	if outcome == hostToolOK && result.JobID != "" && result.Mode == "background" {
 		outcome = hostToolBackground
 	}
 	return outcome, result.ExitCode, max(result.DurationNanos, 0) / 1e6

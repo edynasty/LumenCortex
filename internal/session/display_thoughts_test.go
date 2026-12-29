@@ -35,7 +35,7 @@ func TestDisplayThoughtsCommitAndProjection(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'reject'); END`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.AppendAnsweredForRun(ctx, owner, id, assistant("answer"), "uncommitted"); err == nil {
+			if _, err := s.AppendAnsweredForRun(ctx, owner, id, assistant("answer"), "uncommitted", nil); err == nil {
 				t.Fatal("ignored envelope write failure")
 			}
 			check(0, 10, nil)
@@ -43,7 +43,7 @@ func TestDisplayThoughtsCommitAndProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := s.AppendAnsweredForRun(ctx, owner, id, assistant("answer"), "display-"+id); err != nil {
+		if _, err := s.AppendAnsweredForRun(ctx, owner, id, assistant("answer"), "display-"+id, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,7 +70,7 @@ func TestDisplayThoughtsCommitAndProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, 10, nil)
-	if _, err := s.AppendAnsweredForRun(ctx, owner, "in-flight", assistant("late"), "late"); !errors.Is(err, ErrFenced) {
+	if _, err := s.AppendAnsweredForRun(ctx, owner, "in-flight", assistant("late"), "late", nil); !errors.Is(err, ErrFenced) {
 		t.Fatalf("fenced answer: %v", err)
 	}
 	if err := s.AcknowledgeProjection(ctx, "s", rev.Epoch); err != nil {

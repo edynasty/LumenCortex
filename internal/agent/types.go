@@ -70,7 +70,7 @@ type Store interface {
 	// AppendAnswered stores the assistant message of an admitted main request and marks the
 	// request answered in one transaction. session.ErrFenced means the message was not stored and
 	// the envelope is committed as unknown.
-	AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string) (int64, error)
+	AppendAnswered(ctx context.Context, sessionID, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage) (int64, error)
 	// SettleRequest ends an admitted request that produced no stored answer.
 	SettleRequest(ctx context.Context, requestID string, st session.Settlement) error
 	// AdmitExecution durably records that a side-effect tool is about to run (ADR-0018, plan T1-S4).
@@ -101,6 +101,7 @@ type ToolResultCommit struct {
 	SessionID string
 	RunID     string
 	Message   protocol.Message
+	OK        *bool // storage-only outcome; not part of the model transcript
 	Change    *TaskStateChange
 	Context   *session.ContextChange
 	Execution *session.ExecutionResult

@@ -575,7 +575,7 @@ func TestR401LiveLoopAndColdResumeExactIdentityCases(t *testing.T) {
 				{ID: "c-leg-2", Name: "write_file", Arguments: json.RawMessage(`{"path":"y.txt","content":"2"}`)},
 			},
 		}
-		if _, err := st.AppendAnswered(ctx, sid, "req-leg", asst, ""); err != nil {
+		if _, err := st.AppendAnswered(ctx, sid, "req-leg", asst, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		_, _, _ = st.CommitToolResult(ctx, ToolResultCommit{

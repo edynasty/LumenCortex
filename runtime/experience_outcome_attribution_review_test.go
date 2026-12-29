@@ -67,7 +67,7 @@ func TestExperienceOutcomeReachedAfterTheApplicationIsNotASuccess(t *testing.T) 
 	writeFile(t, filepath.Join(f.root, "build/block"), "blocked")
 	var applied string
 	actions := []experienceAction{{Tool: "bash", Arguments: map[string]any{"command": expConditionalCommand}}}
-	result, err := f.engine.runAgentWith(ctx, consumer, expApplyThen(n, adoption.ID, actions, &applied, cogCall("write_file", `{"path":"build/reused","content":"ready"}`)), AgentOptions{MaxSteps: 6, Policy: "full"})
+	result, err := f.engine.runAgentWith(ctx, consumer, expApplyThen(n, adoption.ID, actions, &applied, cogStep("later", "write_file", `{"path":"build/reused","content":"ready"}`)), AgentOptions{MaxSteps: 6, Policy: "full"})
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("consumer %+v %v", result, err)
 	}
@@ -107,7 +107,7 @@ func TestExperienceOutcomeRemovedAfterTheApplicationIsNotACounterexample(t *test
 	}
 	var applied string
 	actions := []experienceAction{{Tool: "write_file", Arguments: map[string]any{"path": "build/reused", "content": "ready"}}}
-	result, err := f.engine.runAgentWith(ctx, consumer, expApplyThen(n, adoption.ID, actions, &applied, cogCall("bash", `{"command":"rm -f build/reused"}`)), AgentOptions{MaxSteps: 6, Policy: "full"})
+	result, err := f.engine.runAgentWith(ctx, consumer, expApplyThen(n, adoption.ID, actions, &applied, cogStep("later", "bash", `{"command":"rm -f build/reused"}`)), AgentOptions{MaxSteps: 6, Policy: "full"})
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("consumer %+v %v", result, err)
 	}

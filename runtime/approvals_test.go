@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,10 +75,10 @@ func decideNow(t *testing.T, engine *Engine, sessionID, check string) evaluator.
 // writingProvider writes lumencortex.json with each body in turn (one write_file call per step), then
 // answers "done" on every later step.
 func writingProvider(bodies ...string) *exitProvider {
-	return &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	return &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if n <= len(bodies) {
 			args, _ := json.Marshal(map[string]string{"path": config.FileName, "content": bodies[n-1]})
-			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: "w" + string(rune('0'+n)), Name: "write_file", Arguments: args}}}, FinishReason: "tool_calls"}, nil
+			return protocol.ProviderResponse{Message: protocol.Message{ToolCalls: []protocol.ToolCall{{ID: fmt.Sprintf("w%d", len(req.Messages)), Name: "write_file", Arguments: args}}}, FinishReason: "tool_calls"}, nil
 		}
 		return protocol.ProviderResponse{Message: protocol.Message{Content: "done"}, FinishReason: "stop"}, nil
 	}}

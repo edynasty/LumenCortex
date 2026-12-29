@@ -1332,7 +1332,9 @@ func (s agentStore) Get(ctx context.Context, id string) (agent.SessionState, err
 	}
 	usage := protocol.Usage{}
 	if len(value.Usage) > 0 {
-		_ = json.Unmarshal(value.Usage, &usage)
+		if err := json.Unmarshal(value.Usage, &usage); err != nil {
+			return agent.SessionState{}, fmt.Errorf("decode cumulative usage: %w", err)
+		}
 	}
 	final := ""
 	if value.Final != nil {
@@ -1421,7 +1423,7 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 	}
 	seq, version, err := s.store.CommitToolResult(ctx, session.ToolCommit{
 		Owner: s.owner, Context: c.Context,
-		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, TaskState: write, Execution: c.Execution, Edges: c.Edges,
+		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: write, Execution: c.Execution, Edges: c.Edges,
 	})
 	if err == nil && testHookAfterToolCommit != nil {
 		testHookAfterToolCommit()
@@ -1460,14 +1462,14 @@ func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission
 	return env, err
 }
 
-func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string) (int64, error) {
+func (s agentStore) AppendAnswered(ctx context.Context, sessionID, requestID string, message protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
 	if testHookBeforeAnswer != nil {
 		testHookBeforeAnswer()
 	}
 	if s.owner.SessionID != sessionID {
 		return 0, session.ErrRunSuperseded
 	}
-	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message, displayThought)
+	return s.store.AppendAnsweredForRun(ctx, s.owner, requestID, message, displayThought, usage)
 }
 
 func (s agentStore) ChargeRecovery(ctx context.Context, owner session.RunOwner, requestID string) error {
@@ -1514,14 +1516,18 @@ func (s agentStore) InboxEdits(ctx context.Context, id string) ([]taskstate.Queu
 	return queuedEdits(rows), nil
 }
 
-// PendingSteers and MarkSteerApplied make the store the loop's steer inbox (agent.SteerStore): the loop
+// PendingSteers and PersistSteer make the store the loop's steer inbox (agent.SteerStore): the loop
 // injects a queued instruction at the request window it builds next.
 func (s agentStore) PendingSteers(ctx context.Context, id string, limit int) ([]session.SteerMessage, error) {
 	return s.store.PendingSteerMessages(ctx, id, limit)
 }
 
-func (s agentStore) MarkSteerApplied(ctx context.Context, id string, seq, appliedSeq int64) error {
-	return s.store.MarkSteerApplied(ctx, id, seq, appliedSeq)
+func (s agentStore) PersistSteer(ctx context.Context, m session.SteerMessage) (int64, error) {
+	return s.store.PersistSteer(ctx, s.owner, m)
+}
+
+func (s agentStore) FirstUnobservedSteer(ctx context.Context, id string) (int64, error) {
+	return s.store.FirstUnobservedSteer(ctx, id)
 }
 
 // PendingWorkerMessages and MarkWorkerMessagesDelivered make the store the loop's push message queue

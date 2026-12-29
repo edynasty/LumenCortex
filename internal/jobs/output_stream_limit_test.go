@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+// Terminal publication can precede removal from Manager.active. A smaller
+// reader budget must describe the same gap on either side of that handoff.
+func TestOutputReadBudgetAcrossTerminalHandoff(t *testing.T) {
+	dir := t.TempDir()
+	out, err := newJobOutput(dir, 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("retained"), 4096)
+	_, _ = out.stdout.Write(data)
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const budget = 8192
+	active, _ := out.Read(budget)
+	disk, err := readStream(dir, "stdout", budget, int64(len(data)), false)
+	if err != nil || active != disk || !active.Truncated || active.Omitted != int64(len(data)-budget) {
+		t.Fatalf("live gap %d (%t), disk gap %d (%t), err=%v", active.Omitted, active.Truncated, disk.Omitted, disk.Truncated, err)
+	}
+}
+
 // JobOutputBytes is per stream. Both channels may independently retain the
 // configured limit; the combined bytes are not a single global quota.
 func TestOutputPerStreamDiskBoundWithBothChannels(t *testing.T) {

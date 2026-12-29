@@ -43,13 +43,26 @@ func (s *Spend) toolRoom(b config.Budget) int {
 	return max(0, b.MaxToolCalls-s.ToolCalls)
 }
 
+// reserveTool checks and charges one call under exclusive ownership. Loop.Run
+// dispatches serially, callbackDispatcher.Call holds mu, and close drains the
+// dispatcher before the loop resumes. A stored call is not a reservation.
+func (s *Spend) reserveTool(b config.Budget) bool {
+	if s.toolRoom(b) == 0 {
+		return false
+	}
+	s.ToolCalls++
+	return true
+}
+
+const toolBudgetExhaustedFormat = "tool budget exhausted: the run used all %d tool calls"
+
 // admitTools is the exit of a run whose budget admits no further tool call. It is checked before the
 // next model request: the reply could only ask for tools the run may not execute.
 func (s *Spend) admitTools(b config.Budget) *ExitCause {
 	if s.toolRoom(b) != 0 {
 		return nil
 	}
-	return budgetExit(KindBudgetToolCalls, "the run executed %d tool calls, its limit", s.ToolCalls)
+	return budgetExit(KindBudgetToolCalls, toolBudgetExhaustedFormat, s.ToolCalls)
 }
 
 // admitRequest is the exit of a run whose budget does not admit a request of input estimated tokens to

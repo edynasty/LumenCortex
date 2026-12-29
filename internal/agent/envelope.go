@@ -52,12 +52,46 @@ var ErrIncompleteModelRefChunks = errors.New("incomplete model ref chunks: missi
 // Reasons the loop settles an envelope with. They are machine codes (the store refuses prose, because
 // a provider's error text can echo the request).
 const (
-	reasonProviderError  = "provider_error"
-	reasonCancelled      = "cancelled"
-	reasonCapacity       = "capacity_rejected"
-	reasonPanic          = "panic"
-	reasonAnswerNotSaved = "answer_not_stored"
+	reasonProviderError    = "provider_error"
+	reasonCancelled        = "cancelled"
+	reasonCapacity         = "capacity_rejected"
+	reasonPanic            = "panic"
+	reasonAnswerNotSaved   = "answer_not_stored"
+	reasonInvalidToolCalls = "invalid_tool_calls"
 )
+
+// The wire alphabet includes qualified MCP tools (mcp__<server>__<tool>).
+// Whether a well-formed name is offered or allowed is a dispatch decision.
+var answerToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// validateAnswerCalls checks the whole answer, including calls past the dispatch
+// limit. Only IDs in the transmitted window are reserved, not pruned history.
+func validateAnswerCalls(calls []protocol.ToolCall, messages []protocol.Message) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	invalid := func() error {
+		return &protocol.ProviderError{Class: protocol.ClassAvailability, Reason: protocol.ReasonMalformedResponse,
+			Err: errors.New("provider returned invalid tool calls")}
+	}
+	// Index the new batch, not the potentially much larger transcript.
+	ids := make(map[string]bool, len(calls))
+	for i := range calls {
+		c := &calls[i]
+		if strings.TrimSpace(c.ID) == "" || !utf8.ValidString(c.ID) || ids[c.ID] || !answerToolName.MatchString(c.Name) {
+			return invalid()
+		}
+		ids[c.ID] = true
+	}
+	for i := range messages {
+		for j := range messages[i].ToolCalls {
+			if ids[messages[i].ToolCalls[j].ID] {
+				return invalid()
+			}
+		}
+	}
+	return nil
+}
 
 // settleTimeout bounds the write that settles an envelope after the run's context ended or failed.
 const settleTimeout = 5 * time.Second

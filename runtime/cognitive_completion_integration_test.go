@@ -36,7 +36,7 @@ func TestCompletionLearningThroughOrdinaryTools(t *testing.T) {
 			return cogCall("write_file", `{"path":"build/reused","content":"ready"}`), nil
 		case 1:
 			raw, _ := json.Marshal(map[string]any{"proposal": proposal})
-			return cogCall("propose_experience", string(raw)), nil
+			return cogStep("propose", "propose_experience", string(raw)), nil
 		default:
 			return cogFinal("origin executed"), nil
 		}

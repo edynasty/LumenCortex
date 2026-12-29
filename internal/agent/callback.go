@@ -324,10 +324,9 @@ func (d *callbackDispatcher) Call(ctx context.Context, name string, args map[str
 	if err := toolset.ValidateToolArgs(spec, args); err != nil {
 		return deny(err.Error())
 	}
-	if d.budget.MaxToolCalls > 0 && d.spend.ToolCalls >= d.budget.MaxToolCalls {
-		return deny(fmt.Sprintf("the run executed %d tool calls, its limit", d.spend.ToolCalls))
+	if !d.spend.reserveTool(d.budget) {
+		return deny(fmt.Sprintf(toolBudgetExhaustedFormat, d.spend.ToolCalls))
 	}
-	d.spend.ToolCalls++
 	pre := d.loop.runHook(ctx, d.sessionID, d.runID, verifyEventBeforeToolCall, HookRequest{
 		Step: d.step, ToolCallID: callID, ToolName: name, ToolArgs: args,
 		ValidateArgs: func(candidate map[string]any) error { return toolset.ValidateToolArgs(spec, candidate) },

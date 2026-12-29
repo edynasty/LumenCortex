@@ -364,6 +364,7 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 	case errors.As(err, &malformed):
 		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonMalformedResponse
 		out.Diagnostic = malformed.diagnostic
+		out.RejectedToolUsage = malformed.rejectedToolUsage
 	case errors.Is(err, errMalformedDSMLToolStop):
 		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonMalformedResponse
 	default:
@@ -436,8 +437,9 @@ func wrapObservedOutput(err error, observedBytes int64) error {
 // malformedError is a 2xx body that is not a response: undecodable JSON, a body past the byte limit,
 // a reply with no choices or a nameless tool call.
 type malformedError struct {
-	err        error
-	diagnostic string
+	err               error
+	diagnostic        string
+	rejectedToolUsage *protocol.Usage
 }
 
 func (e *malformedError) Error() string { return e.err.Error() }

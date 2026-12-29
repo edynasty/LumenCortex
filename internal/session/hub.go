@@ -5,10 +5,13 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // The Hub control plane's durable host state (migration 0013): the free-text steer inbox, the pause a
@@ -42,6 +45,8 @@ type SteerMessage struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	AppliedAt  *time.Time `json:"appliedAt,omitempty"`
 	AppliedSeq int64      `json:"appliedSeq"`
+	// ObservedSeq is the first accepted answer that covered AppliedSeq. Never change the Host wire shape.
+	ObservedSeq *int64 `json:"-"`
 }
 
 // QueueSteerMessage appends one steer message. A command id already used by the session returns the
@@ -59,8 +64,9 @@ func (s *Store) QueueSteerMessage(ctx context.Context, sessionID, runID, command
 		var applied string
 		var appliedSeq int64
 		var created string
-		err := conn.QueryRowContext(ctx, `SELECT seq, run_id, body, created_at, applied_at, applied_seq FROM steer_messages WHERE session_id=? AND command_id=?`, sessionID, commandID).
-			Scan(&m.Seq, &m.RunID, &m.Body, &created, &applied, &appliedSeq)
+		requested := m.Body
+		err := conn.QueryRowContext(ctx, `SELECT seq, run_id, body, created_at, applied_at, applied_seq, observed_seq FROM steer_messages WHERE session_id=? AND command_id=?`, sessionID, commandID).
+			Scan(&m.Seq, &m.RunID, &m.Body, &created, &applied, &appliedSeq, &m.ObservedSeq)
 		if err == nil {
 			if len([]byte(m.Body)) > MaxSteerBytes {
 				return ErrInvalid
@@ -71,7 +77,9 @@ func (s *Store) QueueSteerMessage(ctx context.Context, sessionID, runID, command
 				at := parseTime(applied)
 				m.AppliedAt = &at
 			}
-			// A reused id may only replay the same instruction.
+			if requested != m.Body {
+				return ErrSteerExists
+			}
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -124,7 +132,7 @@ func (s *Store) SteerMessages(ctx context.Context, sessionID string, limit int) 
 		limit = 50
 	}
 	limit = min(limit, 200)
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, run_id, command_id, body, created_at, applied_at, applied_seq
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, run_id, command_id, body, created_at, applied_at, applied_seq, observed_seq
 FROM steer_messages WHERE session_id = ? ORDER BY seq LIMIT ?`, sessionID, limit)
 	if err != nil {
 		return nil, err
@@ -134,7 +142,7 @@ FROM steer_messages WHERE session_id = ? ORDER BY seq LIMIT ?`, sessionID, limit
 	for rows.Next() {
 		m := SteerMessage{SessionID: sessionID}
 		var created, applied string
-		if err := rows.Scan(&m.Seq, &m.RunID, &m.CommandID, &m.Body, &created, &applied, &m.AppliedSeq); err != nil {
+		if err := rows.Scan(&m.Seq, &m.RunID, &m.CommandID, &m.Body, &created, &applied, &m.AppliedSeq, &m.ObservedSeq); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = parseTime(created)
@@ -147,29 +155,60 @@ FROM steer_messages WHERE session_id = ? ORDER BY seq LIMIT ?`, sessionID, limit
 	return out, rows.Err()
 }
 
-// MarkSteerApplied records the transcript row a steer message became. The write is idempotent: a message
-// already applied keeps its first row.
-func (s *Store) MarkSteerApplied(ctx context.Context, sessionID string, seq, appliedSeq int64) error {
-	if seq <= 0 || appliedSeq < 0 {
-		return ErrInvalid
+// TranscriptMessage is the host-authored row shared by the live and recovered window.
+func (m SteerMessage) TranscriptMessage() protocol.Message {
+	return protocol.Message{Role: "user", Origin: protocol.OriginSteer, Content: protocol.SteerHeader + "\n" + m.Body}
+}
+
+// PersistSteer binds a command to exactly one physical message, even if the
+// writer loses the commit acknowledgement. Only the current owner may inject it.
+func (s *Store) PersistSteer(ctx context.Context, owner RunOwner, m SteerMessage) (int64, error) {
+	if owner.SessionID != m.SessionID || m.Seq <= 0 {
+		return 0, ErrInvalid
 	}
-	var applied, runID string
-	var prior int64
-	if err := s.db.QueryRowContext(ctx, `SELECT applied_at, applied_seq, run_id FROM steer_messages WHERE session_id=? AND seq=?`, sessionID, seq).Scan(&applied, &prior, &runID); err != nil {
+	raw, err := json.Marshal(m.TranscriptMessage())
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	err = s.writeTx(ctx, func(conn *sql.Conn) error {
+		if err := requireNoticeOwner(ctx, conn, owner); err != nil {
+			return err
+		}
+		if _, fenced, err := consumerFence(ctx, conn, m.SessionID); err != nil {
+			return err
+		} else if fenced {
+			return ErrFenced
+		}
+		err := conn.QueryRowContext(ctx, `SELECT applied_seq FROM steer_messages
+			WHERE session_id=? AND seq=? AND command_id=? AND body=?`, m.SessionID, m.Seq, m.CommandID, m.Body).Scan(&seq)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
-		return err
-	}
-	if applied != "" {
-		if prior != appliedSeq {
-			return ErrSteerExists
+		if err != nil || seq >= 0 {
+			return err
 		}
-		return nil
-	}
-	_, err := s.db.ExecContext(ctx, `UPDATE steer_messages SET applied_at=?, applied_seq=? WHERE session_id=? AND seq=? AND applied_at=''`,
-		now(), appliedSeq, sessionID, seq)
-	return err
+		seq, err = appendMessageRow(ctx, conn, m.SessionID, "user", raw, "")
+		if err != nil {
+			return err
+		}
+		res, err := conn.ExecContext(ctx, `UPDATE steer_messages SET applied_at=?, applied_seq=?
+			WHERE session_id=? AND seq=? AND applied_seq=-1`, now(), seq, m.SessionID, m.Seq)
+		if err != nil {
+			return err
+		}
+		return requireOne(res, m.CommandID)
+	})
+	return seq, err
+}
+
+// FirstUnobservedSteer survives a new run, an unanswered request or a failed capacity retry.
+// -1 means that no persisted command still needs exposure.
+func (s *Store) FirstUnobservedSteer(ctx context.Context, id string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(applied_seq), -1) FROM steer_messages
+		WHERE session_id=? AND applied_seq>=0 AND observed_seq IS NULL`, id).Scan(&seq)
+	return seq, err
 }
 
 // RunPause is the pause a session's run is held at.

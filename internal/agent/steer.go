@@ -25,7 +25,8 @@ import (
 // SteerStore is the durable steer inbox of the run's store. A Store without it injects no steer.
 type SteerStore interface {
 	PendingSteers(ctx context.Context, sessionID string, limit int) ([]session.SteerMessage, error)
-	MarkSteerApplied(ctx context.Context, sessionID string, seq, appliedSeq int64) error
+	PersistSteer(context.Context, session.SteerMessage) (int64, error)
+	FirstUnobservedSteer(ctx context.Context, sessionID string) (int64, error)
 }
 
 // WorkerMessageStore is the root's push message queue. A Store without it injects no message.
@@ -93,16 +94,13 @@ func (l *Loop) applySteers(ctx context.Context, sessionID string, r *run) (bool,
 		return false, err
 	}
 	for _, m := range pending {
-		row := protocol.Message{Role: "user", Origin: protocol.OriginSteer, Content: protocol.SteerHeader + "\n" + m.Body}
-		seq, _, err := l.Store.AppendMessage(ctx, sessionID, row, nil)
+		seq, err := store.PersistSteer(ctx, m)
 		if err != nil {
 			return false, err
 		}
-		r.appendRow(seq, row)
-		if err := store.MarkSteerApplied(ctx, sessionID, m.Seq, seq); err != nil {
-			// The row is in the transcript; a failed mark would redeliver it at the next window, so the
-			// run stops rather than duplicating the host's instruction.
-			return false, fmt.Errorf("record steer %d applied: %w", m.Seq, err)
+		r.appendRow(seq, m.TranscriptMessage())
+		if r.pendingSteer == 0 {
+			r.pendingSteer = seq + 1
 		}
 		l.emit("agent.steer.applied", sessionID, map[string]any{
 			"steerSeq": m.Seq, "requestSeq": seq, "commandId": m.CommandID,

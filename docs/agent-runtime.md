@@ -215,6 +215,10 @@ An `agent_steps` row describes only the accepted answer. Join `projection.reques
 
 ## Runtime loop
 
+A queued steer becomes **persisted** when it enters history exactly once. It becomes **observed** only when an accepted main answer covers that message. Cancelling, restarting or retrying a smaller window cannot silently drop persisted, unread instructions. If no model can fit them, the run reports a capacity error. Invalid tool identities are rejected before dispatch; the request still counts toward usage.
+
+`projectCandidateForSend` uses `F = min(P, I, S)` for mandatory progress, where P is the existing progress floor, I the earliest unanswered image and S the earliest persisted, unobserved steer. These are zero-based physical message sequences, not tokens. Ignore absent (−1) terms; the empty minimum is −1. Even repair relaxation and a capacity retry must start at or before F; otherwise try another eligible route or report overflow.
+
 ```text
 Goal
   -> optional Workflow Contract (Facts / Action / Route / Gate)
@@ -284,6 +288,18 @@ overflowing values reject the run rather than silently removing the limit.
 A response/tool cycle consumes one step, including completion corrections; HTTP retries stay inside
 that step. Explicit exhaustion is resumable `interrupted/max_steps`, never success. Tool batches are
 uncapped unless `MaxToolCallsPerStep` is positive. Permissions and resource concurrency remain enforced.
+
+`execution.budget.maxToolCalls` limits a whole run, not a batch. Let $L$ be that effective limit and $U$
+be `Spend.ToolCalls` (both in calls, not tokens). `Spend.toolRoom` gives $R=\max(0,L-U)$ for $L>0$,
+otherwise $-1$ (unlimited). Of $N$ calls after the step cap, `Loop.Run` stores the first $\min(N,R)$
+when limited, otherwise all $N$. It skips the tail without storing results. `Loop.Run` and
+`callbackDispatcher.Call` share `Spend.reserveTool`: a top-level tool and each nested action of `eval`
+or `apply_experience` count separately. If $R\ne0$, $U'=U+1$ even if the operation later fails; at
+$R=0$ the call is refused and $U'=U$. For example, with two slots, `eval` plus one nested read can use
+both. A write already stored after `eval` then gets a paired `tool_not_started` error, not an execution.
+Nested refusals add no transcript rows. `Spend.admitTools` stops the run before the next model request
+with `interrupted/budget:tool_calls`.
+
 Immediate children inherit execution controls; `ChildExecutionOptions` lets the host override their
 step/batch caps and tighten their Deadline without extending the parent's lifetime or authority.
 There is no default global Deadline. Caller cancellation, host Cancel and explicit Deadline reach

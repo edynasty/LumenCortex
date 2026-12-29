@@ -56,7 +56,7 @@ func (s *faultStore) AppendMessage(ctx context.Context, id string, m protocol.Me
 }
 
 // AppendAnswered is where the loop stores an assistant row now: the same fault hook applies to it.
-func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m protocol.Message, displayThought string) (int64, error) {
+func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m protocol.Message, displayThought string, usage *protocol.Usage) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -65,7 +65,7 @@ func (s *faultStore) AppendAnswered(ctx context.Context, id, requestID string, m
 			return 0, err
 		}
 	}
-	return s.memoryStore.AppendAnswered(ctx, id, requestID, m, displayThought)
+	return s.memoryStore.AppendAnswered(ctx, id, requestID, m, displayThought, usage)
 }
 
 // CommitToolResult is where the loop stores a tool row now: the same fault hook applies to it.
@@ -117,6 +117,38 @@ func shellCall(id string) protocol.ProviderResponse {
 func newState(id string) *memoryStore {
 	return &memoryStore{state: SessionState{ID: id, Goal: "goal", Status: "running"}, steps: map[int64]any{},
 		messages: []protocol.Message{{Role: "user", Content: "goal"}}}
+}
+
+type initialReadFailure struct {
+	*memoryStore
+	err error
+}
+
+func (s initialReadFailure) Get(context.Context, string) (SessionState, error) {
+	return SessionState{}, s.err
+}
+
+func TestInitialReadFailurePreservesPriorUsage(t *testing.T) {
+	for _, cancelled := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		fault := errors.New("storage read failed")
+		if cancelled {
+			cancel()
+			fault = ctx.Err()
+		}
+		store := newState("prior")
+		store.state.Usage = protocol.Usage{Requests: 7, TotalTokens: 271}
+		loop := Loop{Models: testModels(&scriptedProvider{}), Store: initialReadFailure{store, fault}, Tools: fakeTools{}}
+		res, err := loop.Run(ctx, "prior", Options{Session: testRef, MaxSteps: 1})
+		cancel()
+		want := StatusFailed
+		if cancelled {
+			want = StatusInterrupted
+		}
+		if !errors.Is(err, fault) || res.Status != want || store.state.Status != want || store.state.Usage.Requests != 7 || store.state.Usage.TotalTokens != 271 {
+			t.Fatalf("cancelled=%v: result=%+v stored=%+v err=%v", cancelled, res, store.state, err)
+		}
+	}
 }
 
 // assertStoppedCallStored checks that a command-tool call stopped by the run's cancellation has exactly

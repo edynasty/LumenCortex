@@ -49,8 +49,8 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, lim
 			err = errors.Join(err, out.Close())
 		}
 		err = errors.Join(err, killErr)
-		m.finish(job, out, session.JobOutcomeUnknown, intPtr(-1), err.Error())
-		return Job{}, err
+		persistErr := m.finish(job, out, session.JobOutcomeUnknown, intPtr(-1), err.Error())
+		return Job{}, errors.Join(err, persistErr)
 	}
 	rj := &runningJob{jobID: job.ID, output: out, cmd: cmd, settled: make(chan struct{})}
 	if job.Timeout == 0 && job.Source == session.JobSourceAgent {

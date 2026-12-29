@@ -243,7 +243,9 @@ type ToolCommit struct {
 	SessionID string
 	RunID     string
 	// Message is the tool row (role tool).
-	Message   protocol.Message
+	Message protocol.Message
+	// OK is the tool's reported result, independent of execution provenance. Nil means unknown.
+	OK        *bool
 	TaskState *TaskStateWrite
 	// Execution is set for a tool that went through AdmitExecution; read-only tools leave it nil.
 	Execution *ExecutionResult
@@ -315,7 +317,11 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 	if err := c.validate(); err != nil {
 		return 0, 0, err
 	}
-	raw, err := json.Marshal(c.Message)
+	// Keep the outcome in the same row, but out of protocol.Message and model replay.
+	raw, err := json.Marshal(struct {
+		protocol.Message
+		OK *bool `json:"ok,omitempty"`
+	}{Message: c.Message, OK: c.OK})
 	if err != nil {
 		return 0, 0, err
 	}

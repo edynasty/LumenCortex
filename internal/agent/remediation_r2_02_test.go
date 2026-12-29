@@ -177,7 +177,7 @@ func TestR202FiveWindowConfigsPostBlockLongRepairAndColdResume(t *testing.T) {
 				}
 				cid := fmt.Sprintf("%s%d", tag, idx)
 				aMsg := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"go test ./..."}`)}}
-				aSeq, err := st.AppendAnswered(ctx, sid, req.RequestID, aMsg, "")
+				aSeq, err := st.AppendAnswered(ctx, sid, req.RequestID, aMsg, "", nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -317,7 +317,7 @@ func TestR202PostBlockStageR2RetainsProvenAnchorAndFailoverFirst(t *testing.T) {
 			cid := fmt.Sprintf("b%d", i)
 			_, _ = store.AppendAnswered(context.Background(), "r202-fo", req.RequestID, protocol.Message{
 				Role: "assistant", ToolCalls: []protocol.ToolCall{call(cid, "bash", `{"command":"true"}`)},
-			}, "")
+			}, "", nil)
 			exID := fmt.Sprintf("exfo-%d", i)
 			_ = store.AdmitExecution(context.Background(), session.ExecutionAdmission{
 				SessionID: "r202-fo", ExecutionID: exID, RequestID: req.RequestID,

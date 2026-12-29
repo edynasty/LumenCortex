@@ -540,9 +540,11 @@ func responseToProtocol(resp messagesResponse) (protocol.ProviderResponse, error
 				return protocol.ProviderResponse{}, err
 			}
 			if strings.TrimSpace(block.Name) == "" {
+				usage := resp.Usage.toProtocol()
 				return protocol.ProviderResponse{}, &malformedError{
-					err:        errors.New("provider returned a tool_use block without a name"),
-					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+					err:               errors.New("provider returned a tool_use block without a name"),
+					diagnostic:        protocol.DiagnosticMalformedToolCallMissingName,
+					rejectedToolUsage: &usage,
 				}
 			}
 			input := bytes.TrimSpace(block.Input)
@@ -967,9 +969,11 @@ func (b *streamBuilder) resultWithMeta(drainStatus string, extraDiags ...string)
 			text.WriteString(block.text.String())
 		case "tool_use":
 			if strings.TrimSpace(block.name) == "" {
+				usage := b.usage.toProtocol()
 				return protocol.ProviderResponse{}, &malformedError{
-					err:        errors.New("provider streamed a tool_use block without a name"),
-					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+					err:               errors.New("provider streamed a tool_use block without a name"),
+					diagnostic:        protocol.DiagnosticMalformedToolCallMissingName,
+					rejectedToolUsage: &usage,
 				}
 			}
 			input := json.RawMessage(strings.TrimSpace(block.input.String()))

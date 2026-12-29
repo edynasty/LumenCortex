@@ -29,7 +29,7 @@ func TestH08InterruptedProbeRecovery(t *testing.T) {
 			admit(t, s, req)
 			call := protocol.ToolCall{ID: "call", Name: tc.tool, Arguments: json.RawMessage(tc.args)}
 			msg := protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call}}
-			if _, err := s.AppendAnsweredForRun(ctx, owner, req.RequestID, msg, "private-display"); err != nil {
+			if _, err := s.AppendAnsweredForRun(ctx, owner, req.RequestID, msg, "private-display", nil); err != nil {
 				t.Fatal(err)
 			}
 			x := execAdmission("child", "unfinished", req.RequestID)

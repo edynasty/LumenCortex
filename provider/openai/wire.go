@@ -341,7 +341,7 @@ func (r chatResponse) toProtocol(echo string) (protocol.ProviderResponse, error)
 	if err := finishError(r.Choices[0].FinishReason); err != nil {
 		return protocol.ProviderResponse{}, err
 	}
-	message, err := r.Choices[0].Message.toProtocol(r.Choices[0].FinishReason)
+	message, err := r.Choices[0].Message.toProtocol(r.Choices[0].FinishReason, &r.Usage)
 	if err != nil {
 		return protocol.ProviderResponse{}, err
 	}
@@ -366,13 +366,15 @@ func (r chatResponse) toProtocol(echo string) (protocol.ProviderResponse, error)
 	}, nil
 }
 
-func (m responseMessage) toProtocol(finish string) (protocol.Message, error) {
+func (m responseMessage) toProtocol(finish string, usage *wireUsage) (protocol.Message, error) {
 	out := protocol.Message{Role: m.Role, Content: m.Content, Name: m.Name, ToolCallID: m.ToolCallID}
 	for _, call := range m.ToolCalls {
 		if strings.TrimSpace(call.Function.Name) == "" {
+			u := usage.Usage()
 			return protocol.Message{}, &malformedError{
-				err:        errors.New("provider returned tool call without a function name"),
-				diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+				err:               errors.New("provider returned tool call without a function name"),
+				diagnostic:        protocol.DiagnosticMalformedToolCallMissingName,
+				rejectedToolUsage: &u,
 			}
 		}
 		args := json.RawMessage(strings.TrimSpace(call.Function.Arguments))
@@ -531,9 +533,11 @@ func (b *streamBuilder) result(echo, termination, drainStatus string, extraDiags
 			partial := b.toolCalls[index]
 			name := partial.name.String()
 			if strings.TrimSpace(name) == "" {
+				usage := b.usage.Usage()
 				return protocol.ProviderResponse{}, &malformedError{
-					err:        errors.New("provider streamed tool call without a function name"),
-					diagnostic: protocol.DiagnosticMalformedToolCallMissingName,
+					err:               errors.New("provider streamed tool call without a function name"),
+					diagnostic:        protocol.DiagnosticMalformedToolCallMissingName,
+					rejectedToolUsage: &usage,
 				}
 			}
 			args := json.RawMessage(partial.arguments.String())

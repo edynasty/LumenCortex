@@ -50,6 +50,28 @@ func TestPromotionOutputFailureReapsAndClosesRunningRow(t *testing.T) {
 	}
 }
 
+func TestPromotionTerminalStorageFailureReachesGateAndWaiters(t *testing.T) {
+	fault := errors.New("promoted terminal write denied")
+	m, store := failTerminalWrites(t, fault)
+	ws := t.TempDir()
+	r := shell.New(ws)
+	r.Interpreter = shell.System()
+	r.Interpreter.Args = []string{"-c"}
+	const command = "exec sleep 30"
+	const runID = "promoted-write"
+	_, id, err := r.RunForeground(t.Context(), command, 5*time.Second, 20*time.Millisecond, 65536, nil, func(ctx context.Context, p *shell.Foreground) (string, error) {
+		job, err := m.Promote(ctx, Spec{Command: command, Workspace: ws, RunID: runID}, p)
+		return job.ID, err
+	})
+	if err != nil || id == "" {
+		t.Fatalf("handoff: id=%q err=%v", id, err)
+	}
+	if _, err := m.Cancel(t.Context(), id); !errors.Is(err, fault) {
+		t.Fatalf("cancel hid missing receipt: %v", err)
+	}
+	assertTerminalFault(t, m, store, id, runID, fault)
+}
+
 func TestPromotionRetainsBoundedHeadTailAndExactCounts(t *testing.T) {
 	const n = 1 << 17
 	for _, preLen := range []int{0, 4097, 49152, n} {

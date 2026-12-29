@@ -25,8 +25,8 @@ type overflowStore struct {
 	answer int64
 }
 
-func (s *overflowStore) AppendAnswered(ctx context.Context, id, req string, msg protocol.Message, display string) (int64, error) {
-	seq, err := s.realSQLiteAgentStore.AppendAnswered(ctx, id, req, msg, display)
+func (s *overflowStore) AppendAnswered(ctx context.Context, id, req string, msg protocol.Message, display string, usage *protocol.Usage) (int64, error) {
+	seq, err := s.realSQLiteAgentStore.AppendAnswered(ctx, id, req, msg, display, usage)
 	if err == nil {
 		s.answer = seq
 		s.live.appendAssistant(seq, msg, testRef, protocol.Echo{})
