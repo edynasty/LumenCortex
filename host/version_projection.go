@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
@@ -41,29 +42,29 @@ func ProjectResponse(minor int, method string, raw json.RawMessage) (json.RawMes
 	if minor < 8 && method == hostapi.MethodRecoveryChildPlan && len(raw) != 0 {
 		return projectSliceFields(raw, "entries", "worktreeDigest")
 	}
-	if minor >= 10 || len(raw) == 0 {
+	if minor >= 12 || len(raw) == 0 {
 		return raw, nil
 	}
 	m, ok := hostapi.LookupMethod(method)
 	if !ok {
 		return raw, nil
 	}
-	sessionFields := []string{"harness"}
-	if minor < 4 {
-		if err := requireCompleteLegacySession(m.Response, raw); err != nil {
+	switch m.Response {
+	case "HarnessView":
+		var view hostapi.HarnessView
+		if err := json.Unmarshal(raw, &view); err != nil {
 			return nil, err
 		}
-		sessionFields = append(sessionFields, "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
-	}
-	switch m.Response {
-	case "SessionView":
-		return projectObjectFields(raw, sessionFields...)
-	case "SessionPage":
-		return projectSliceFields(raw, "sessions", sessionFields...)
-	case "SessionRow":
-		return projectNestedField(raw, "session", sessionFields...)
-	case "SessionRowPage":
-		return projectNestedSliceField(raw, "sessions", "session", sessionFields...)
+		if !legacyExecutor(view.Harness) {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "session requires Host API 1.12")
+		}
+		view.Settings = nil
+		if p := view.Permission; p != nil {
+			p.Options = slices.DeleteFunc(p.Options, func(o hostapi.HarnessPermissionOption) bool { return !oneShot(o.Kind) })
+		}
+		return json.Marshal(view)
+	case "SessionView", "SessionRow", "SessionPage", "SessionRowPage":
+		return projectLegacySessions(minor, m.Response, raw)
 	}
 	if minor >= 4 {
 		return raw, nil
@@ -122,53 +123,75 @@ func projectObjectFields(raw json.RawMessage, remove ...string) (json.RawMessage
 	return json.Marshal(fields)
 }
 
-func requireCompleteLegacySession(response string, raw json.RawMessage) error {
-	type sessionShape struct {
-		ContentOmitted bool `json:"contentOmitted"`
+// A legacy page can skip rows but must keep the original keyset cursor. An
+// exact read cannot be represented as a different (or native) executor.
+func projectLegacySessions(minor int, response string, raw json.RawMessage) (json.RawMessage, error) {
+	row := response == "SessionRow" || response == "SessionRowPage"
+	project := func(item json.RawMessage) (json.RawMessage, error) {
+		var shape struct {
+			Harness        string `json:"harness"`
+			ContentOmitted bool   `json:"contentOmitted"`
+		}
+		session := item
+		if row {
+			var wrapper struct {
+				Session json.RawMessage `json:"session"`
+			}
+			if err := json.Unmarshal(item, &wrapper); err != nil {
+				return nil, err
+			}
+			session = wrapper.Session
+		}
+		if err := json.Unmarshal(session, &shape); err != nil {
+			return nil, err
+		}
+		if !legacyExecutor(shape.Harness) {
+			return nil, nil
+		}
+		if minor >= 10 {
+			return item, nil
+		}
+		fields := []string{"harness"}
+		if minor < 4 {
+			if shape.ContentOmitted {
+				return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "complete Session response exceeds the negotiated API limit")
+			}
+			fields = append(fields, "resourceRevision", "contentOmitted", "omittedFields", "originalBytes")
+		}
+		if row {
+			return projectNestedField(item, "session", fields...)
+		}
+		return projectObjectFields(item, fields...)
 	}
-	var omitted bool
-	switch response {
-	case "SessionView":
-		var v sessionShape
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return err
+	if response == "SessionView" || response == "SessionRow" {
+		out, err := project(raw)
+		if out == nil && err == nil {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "session requires Host API 1.12")
 		}
-		omitted = v.ContentOmitted
-	case "SessionRow":
-		var v struct {
-			Session sessionShape `json:"session"`
+		return out, err
+	}
+	var page struct {
+		Sessions      []json.RawMessage `json:"sessions"`
+		NextPageToken string            `json:"nextPageToken,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return nil, err
+	}
+	visible := page.Sessions[:0]
+	for _, item := range page.Sessions {
+		out, err := project(item)
+		if err != nil {
+			return nil, err
 		}
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return err
-		}
-		omitted = v.Session.ContentOmitted
-	case "SessionPage":
-		var v struct {
-			Sessions []sessionShape `json:"sessions"`
-		}
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return err
-		}
-		for _, s := range v.Sessions {
-			omitted = omitted || s.ContentOmitted
-		}
-	case "SessionRowPage":
-		var v struct {
-			Sessions []struct {
-				Session sessionShape `json:"session"`
-			} `json:"sessions"`
-		}
-		if err := json.Unmarshal(raw, &v); err != nil {
-			return err
-		}
-		for _, s := range v.Sessions {
-			omitted = omitted || s.Session.ContentOmitted
+		if out != nil {
+			visible = append(visible, out)
 		}
 	}
-	if omitted {
-		return hostapi.NewError(hostapi.CodePayloadTooLarge, "complete Session response exceeds the negotiated API limit")
+	if minor >= 10 && len(visible) == len(page.Sessions) {
+		return raw, nil
 	}
-	return nil
+	page.Sessions = visible
+	return json.Marshal(page)
 }
 
 func projectNestedField(raw json.RawMessage, nestedKey string, removeKeys ...string) (json.RawMessage, error) {

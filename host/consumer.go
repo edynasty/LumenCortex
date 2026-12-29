@@ -116,7 +116,7 @@ func handlePatchPresentation(ctx context.Context, h *callEnv, raw json.RawMessag
 		return nil, err
 	}
 	if !h.cc.AllowEmbeddedLegacy {
-		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+		if err := h.executionAccess(ctx, req.Scope.SessionID); err != nil {
 			return nil, err
 		}
 	}
@@ -134,9 +134,13 @@ func handlePatchPresentation(ctx context.Context, h *callEnv, raw json.RawMessag
 }
 
 func sessionRow(info runtime.SessionInfo) hostapi.SessionRow {
-	v := hostapi.SessionRow{Session: sessionView(info), Provider: consumerID(info.Provider), Model: consumerID(info.Model), Usage: sessionUsageView(info.Usage)}
-	v.Session.ModelRef, v.Session.AgentID = consumerID(v.Session.ModelRef), consumerID(v.Session.AgentID)
-	v.Cause = sessionCauseView(info.Error, externalHarness(info.Harness))
+	v := hostapi.SessionRow{Session: sessionView(info)}
+	external := externalHarness(info.Harness)
+	if !external {
+		v.Provider, v.Model, v.Usage = consumerID(info.Provider), consumerID(info.Model), sessionUsageView(info.Usage)
+		v.Session.ModelRef, v.Session.AgentID = consumerID(v.Session.ModelRef), consumerID(v.Session.AgentID)
+	}
+	v.Cause = sessionCauseView(info.Error, external)
 	v.Session.ErrorKind = ""
 	if v.Cause != nil {
 		v.Session.ErrorKind = v.Cause.Kind
@@ -150,10 +154,8 @@ func sessionRow(info runtime.SessionInfo) hostapi.SessionRow {
 		return v
 	}
 	v.Runtime = sessionRuntimeView(metadata.Runtime)
-	if externalHarness(info.Harness) {
-		// Native usage and delegation are not the external agent's contract.
-		v.Provider, v.Model, v.Usage = "", "", nil
-		return v
+	if external {
+		return v // Native usage and delegation are not the external agent's contract.
 	}
 	if v.Session.Kind == "child" {
 		v.Delegation = runtime.DelegationNone
@@ -242,7 +244,7 @@ func sessionCauseView(raw json.RawMessage, external bool) *hostapi.SessionCauseV
 	}
 	cause.Kind = recorded.Kind
 	switch cause.Kind {
-	case "missing", "untrusted", "auth_required", "setup_required", "protocol_error":
+	case "missing", "untrusted", "auth_required", "setup_required", "protocol_error", "refusal", "resume_unsupported":
 		if !external {
 			return nil
 		}

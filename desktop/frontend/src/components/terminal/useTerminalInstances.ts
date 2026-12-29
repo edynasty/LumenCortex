@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
-import { HarnessTerminalContext, type HarnessLogin } from "./harness-login";
+import { HarnessTerminalContext, type LoginRequest } from "./harness-login";
 import { bridge } from "../../lib/bridge";
 import type { StartTerminal, TerminalCheckout } from "./types";
 
@@ -17,7 +17,7 @@ export type TerminalInstance = {
   /** Where its shell started; a shell never changes directory. */
   checkout: TerminalCheckout;
   start: StartTerminal;
-  login?: HarnessLogin;
+  login?: LoginRequest;
   /** Bumped by "New terminal": the shell is replaced in place, in the IDE's checkout of the moment. */
   restart: number;
   status: TerminalStatus;
@@ -68,7 +68,7 @@ export function mayTakeFocus(focus: TerminalFocus, guard: TerminalFocusGuard | u
   return now === null || now === document.body || now === origin || Boolean(host?.contains(now));
 }
 
-type Target = { checkout: TerminalCheckout; start: StartTerminal; login?: HarnessLogin };
+type Target = { checkout: TerminalCheckout; start: StartTerminal; login?: LoginRequest };
 /** What the terminals belong to: a change of any part is a new generation. */
 export type TerminalOwner = { workspace: string; generation?: number; open: boolean; managed?: readonly ExistingTerminal[] };
 type State = { owner: TerminalOwner; instances: TerminalInstance[]; active: number; focus: TerminalFocus };
@@ -109,13 +109,13 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
   const request = terminal?.request;
   // A newly opened, empty panel can use its first shell. A restored shell must never receive input.
   const initial = useRef(owner.open && !owner.managed?.length ? request : undefined);
-  const [state, setState] = useState(() => generation(owner, { ...target, login: initial.current?.id }, { key: 0, tick: 0 }));
+  const [state, setState] = useState(() => generation(owner, { ...target, login: initial.current }, { key: 0, tick: 0 }));
   const { workspace, generation: ownerGeneration, open, managed } = state.owner;
   if (workspace !== owner.workspace || ownerGeneration !== owner.generation || open !== owner.open || managed !== owner.managed) {
     setState(generation(owner, target, state.focus));
   }
 
-  const addShell = useCallback((login?: HarnessLogin) => {
+  const addShell = useCallback((login?: LoginRequest) => {
     setState((current) => {
       if (current.instances.length >= MAX_TERMINALS) return current;
       const instance = createInstance(current.instances, { ...targetRef.current, login }, current.owner.managed ? (current.owner.generation ?? 0) : undefined);
@@ -129,7 +129,7 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
     if (!terminal || !request || request === handled.current || !owner.open) return;
     handled.current = request;
     const full = state.instances.length >= MAX_TERMINALS;
-    if (request !== initial.current && !full) addShell(request.id);
+    if (request !== initial.current && !full) addShell(request);
     terminal.consume(request, full && request !== initial.current);
   }, [request, owner.open, terminal, state.instances.length, addShell]);
 

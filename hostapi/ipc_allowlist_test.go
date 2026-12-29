@@ -37,7 +37,11 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.11" {
+		if m.Since == "1.12" {
+			if m.Name != hostapi.MethodListHarnesses || m.Capability != hostapi.CapExternalHarness || m.Kind != hostapi.KindQuery || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID || hostapi.MethodAvailableAt(m, 11) || !hostapi.MethodAvailableAt(m, 12) {
+				t.Fatalf("invalid 1.12 registry classification: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.11" {
 			if m.Kind != hostapi.KindStream || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID {
 				t.Errorf("invalid 1.11 classification: %+v", spec)
 			}
@@ -150,7 +154,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if harnessQueries != 2 || harnessDecisions != 1 {
 		t.Fatalf("1.10 split %d/%d, want 2 queries / 1 live decision", harnessQueries, harnessDecisions)
 	}
-	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1+1 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {

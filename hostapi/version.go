@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 11
+	APIMinor = 12
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -57,6 +57,9 @@ const SchemaV110ID = "lc.hostapi.v1.10"
 
 // SchemaV111ID identifies the additive live reply contract; wire protocol remains 1.0.
 const SchemaV111ID = "lc.hostapi.v1.11"
+
+// SchemaV112ID identifies the registry and session settings contract; wire protocol remains 1.0.
+const SchemaV112ID = "lc.hostapi.v1.12"
 
 // Transport kinds a handshake reports.
 const (

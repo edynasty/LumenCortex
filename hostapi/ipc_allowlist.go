@@ -286,6 +286,7 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodProvidersTestConnection: {MethodProvidersTestConnection, ExposureIPC, MutationNone, false, "bounded provider reachability probe; the request is never persisted"},
 	MethodProvidersDiscoverModels: {MethodProvidersDiscoverModels, ExposureIPC, MutationNone, false, "bounded provider model list; the request is never persisted"},
 
+	MethodListHarnesses:           {MethodListHarnesses, ExposureIPC, MutationNone, false, "workspace registry metadata without starting an agent"},
 	MethodProbeHarness:            {MethodProbeHarness, ExposureIPC, MutationNone, false, "agent discovery without a model turn"},
 	MethodHarnessState:            {MethodHarnessState, ExposureIPC, MutationNone, false, "bounded live agent view"},
 	MethodAnswerHarnessPermission: {MethodAnswerHarnessPermission, ExposureIPC, MutationLivePermission, true, "command ID is the live callback ID; never replay"},

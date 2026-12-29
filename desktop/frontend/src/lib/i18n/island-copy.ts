@@ -58,6 +58,7 @@ const LABELS: Record<Locale, IslandConfig["labels"]> = {
 const CAUSES = [
   "cancelled", "max_steps", "empty_response", "output_limit", "provider:availability", "stale_run_recovered", "provider:auth",
   "provider:bad_request", "provider:capacity", "window_overflow", "transcript_unpaired", "config", "storage", "panic",
+  "refusal", "resume_unsupported", "auth_required", "setup_required", "untrusted", "missing", "protocol_error",
 ];
 
 export function islandWords(locale: Locale): Pick<IslandConfig, "labels" | "verbs" | "causes"> {

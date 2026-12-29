@@ -641,6 +641,9 @@ func prepareIPCResponse(minor int, method string, result json.RawMessage, receip
 			}
 			return nil, nil, err
 		}
+		if hostapi.CodeOf(err) == hostapi.CodeNotSupported {
+			return nil, nil, err
+		}
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to project response")
 	}
 	if len(projectedResult) > hostapi.MaxPageBytes {
@@ -1122,8 +1125,19 @@ func validateIPCCommandMeta(method string, req hostapi.IPCRequest, client *Authe
 		CommandNamespace     string   `json:"commandNamespace"`
 		CommandID            string   `json:"commandId"`
 		RequiredCapabilities []string `json:"requiredCapabilities"`
+		Harness              string   `json:"harness"`
 	}
 	_ = json.Unmarshal(req.Params, &embedded)
+	// StartIntent predates P4. A caller need not name its implicit external
+	// grant; check it here, before resolving even an unknown workspace.
+	if method == hostapi.MethodStartIntent && embedded.Harness != "" && embedded.Harness != "lcx" {
+		if err := hostapi.CheckExternalHarnessID(embedded.Harness, minor); err != nil {
+			return err
+		}
+		if err := verifyDaemonRequiredCapabilities(client, minor, append(embedded.RequiredCapabilities, hostapi.CapExecutionIntent, hostapi.CapExternalHarness)); err != nil {
+			return err
+		}
+	}
 
 	if meta != nil && len(meta.RequiredCapabilities) > 0 {
 		metaCaps, err := canonicalRequiredCapabilities(meta.RequiredCapabilities)

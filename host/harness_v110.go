@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/runtime"
 )
 
 // A field added to an existing request is a constraint even when empty. Check
 // presence after strict decoding, including escaped JSON member names.
-func rejectLegacyHarnessFields(minor int, raw json.RawMessage) error {
+func rejectLegacyHarnessFields(minor int, raw json.RawMessage, id string) error {
 	if minor >= 10 {
+		if id != "" && id != "lcx" {
+			return hostapi.CheckExternalHarnessID(id, minor)
+		}
 		return nil
 	}
 	var fields struct {
@@ -26,7 +30,30 @@ func rejectLegacyHarnessFields(minor int, raw json.RawMessage) error {
 	return nil
 }
 
-func externalHarness(name string) bool { return name == "omp" || name == "agy" }
+func externalHarness(name string) bool { return config.ValidExternalHarnessID(name) }
+
+// Never omit a new executor ID and let a legacy caller mistake it for lcx.
+func legacyExecutor(id string) bool { return id == "" || id == "lcx" || id == "omp" || id == "agy" }
+
+func (h *callEnv) executionAccess(ctx context.Context, sid string) error {
+	if err := h.engine.HostSessionAccess(ctx, sid); err != nil {
+		return err
+	}
+	return h.executorAccess(ctx, sid, h.cc.HostAPIMinor)
+}
+
+func (f *WorkspaceFacade) executorAccess(ctx context.Context, sid string, minor int) error {
+	if minor < 12 {
+		id, err := f.engine.SessionHarness(ctx, sid)
+		if err != nil {
+			return err
+		}
+		if !legacyExecutor(id) {
+			return hostapi.NewError(hostapi.CodeNotSupported, "session requires Host API 1.12")
+		}
+	}
+	return nil
+}
 
 func validHarnessSettings(settings []hostapi.HarnessSetting) bool {
 	if len(settings) > 128 {
@@ -59,15 +86,27 @@ type harnessAdmission struct {
 	decision *hostapi.AnswerHarnessPermissionRequest
 }
 
-func decodeHarness(method string, raw json.RawMessage, meta *hostapi.IPCCommandMeta) (*harnessAdmission, error) {
+func decodeHarness(minor int, method string, raw json.RawMessage, meta *hostapi.IPCCommandMeta) (*harnessAdmission, error) {
 	var a harnessAdmission
 	switch method {
+	case hostapi.MethodListHarnesses:
+		var r hostapi.ListHarnessesRequest
+		if err := decode(raw, &r); err != nil {
+			return nil, err
+		}
+		if r.Scope.SessionID != "" {
+			return nil, p3Invalid()
+		}
+		a.scope = r.Scope
 	case hostapi.MethodProbeHarness:
 		var r hostapi.ProbeHarnessRequest
 		if err := decode(raw, &r); err != nil {
 			return nil, err
 		}
-		if !externalHarness(r.Harness) || !validHarnessSettings(r.Settings) {
+		if err := hostapi.CheckExternalHarnessID(r.Harness, minor); err != nil {
+			return nil, err
+		}
+		if !validHarnessSettings(r.Settings) {
 			return nil, p3Invalid()
 		}
 		a.scope, a.probe = r.Scope, &r
@@ -89,7 +128,7 @@ func decodeHarness(method string, raw json.RawMessage, meta *hostapi.IPCCommandM
 	default:
 		return nil, p3Invalid()
 	}
-	if !hostapi.ValidP4ID(a.scope.WorkspaceID) || (a.scope.SessionID != "" || a.probe == nil) && !p3ID.MatchString(a.scope.SessionID) {
+	if !hostapi.ValidP4ID(a.scope.WorkspaceID) || (a.scope.SessionID != "" || method == hostapi.MethodHarnessState || a.decision != nil) && !p3ID.MatchString(a.scope.SessionID) {
 		return nil, p3Invalid()
 	}
 	return &a, nil
@@ -98,8 +137,19 @@ func decodeHarness(method string, raw json.RawMessage, meta *hostapi.IPCCommandM
 func handleExternalHarness(ctx context.Context, h *callEnv, _ json.RawMessage) (any, error) {
 	pf := ctx.Value(p4PreflightKey{}).(*p4Preflight)
 	a := pf.harness
-	if err := h.scope(a.scope, a.probe == nil); err != nil {
+	if err := h.scope(a.scope, pf.method == hostapi.MethodHarnessState || a.decision != nil); err != nil {
 		return nil, err
+	}
+	if pf.method == hostapi.MethodListHarnesses {
+		entries, err := h.engine.HarnessRegistry(ctx)
+		if err != nil {
+			return nil, err
+		}
+		result := hostapi.ListHarnessesResponse{Harnesses: make([]hostapi.HarnessDescriptor, len(entries))}
+		for i, e := range entries {
+			result.Harnesses[i] = hostapi.HarnessDescriptor{ID: e.ID, Label: e.Label, LoginCommand: e.LoginCommand}
+		}
+		return result, nil
 	}
 	sid := a.scope.SessionID
 	if sid != "" && h.engine.WP8SessionAccess(ctx, sid) != nil {
@@ -123,6 +173,17 @@ func handleExternalHarness(ctx context.Context, h *callEnv, _ json.RawMessage) (
 		}
 		defer release()
 		r := a.decision
+		if h.cc.HostAPIMinor < 12 {
+			// The callback ID is bound to immutable options. A client cannot
+			// guess a hidden persistent choice or cancel an invisible session.
+			live, err := h.engine.HarnessState(ctx, sid)
+			if err != nil {
+				return nil, err
+			}
+			if err := legacyDecision(live, r); err != nil {
+				return nil, err
+			}
+		}
 		view, err = h.engine.AnswerHarnessPermission(ctx, sid, r.RunID, r.PermissionID, r.OptionID)
 	default:
 		view, err = h.engine.HarnessState(ctx, sid)
@@ -133,14 +194,41 @@ func handleExternalHarness(ctx context.Context, h *callEnv, _ json.RawMessage) (
 	return publicHarnessView(view), nil
 }
 
+func legacyDecision(live runtime.HarnessView, r *hostapi.AnswerHarnessPermissionRequest) error {
+	if !legacyExecutor(live.Harness) {
+		return hostapi.NewError(hostapi.CodeNotSupported, "session requires Host API 1.12")
+	}
+	p := live.Permission
+	if p == nil || live.RunID != r.RunID || p.ID != r.PermissionID {
+		return hostapi.NewError(hostapi.CodeStaleEpoch, "")
+	}
+	if r.OptionID == "" {
+		return nil
+	}
+	for _, choice := range p.Options {
+		if choice.OptionID == r.OptionID && oneShot(choice.Kind) {
+			return nil
+		}
+	}
+	return hostapi.NewError(hostapi.CodePreconditionFailed, "")
+}
+
+func oneShot(kind string) bool { return kind == "allow_once" || kind == "reject_once" }
+
 func publicHarnessView(v runtime.HarnessView) hostapi.HarnessView {
 	out := hostapi.HarnessView{Harness: v.Harness, Status: v.Status, Version: v.Version, RunID: v.RunID}
+	if len(v.Settings) != 0 {
+		out.Settings = make([]hostapi.HarnessSetting, len(v.Settings))
+		for i, s := range v.Settings {
+			out.Settings[i] = hostapi.HarnessSetting{ID: s.ID, Value: s.Value}
+		}
+	}
 	if v.Status == "running" {
 		out.Text, out.Thought = v.Text, v.Thought
 		if p := v.Permission; p != nil {
 			out.Permission = &hostapi.HarnessPermission{ID: p.ID, Title: p.Title, Options: make([]hostapi.HarnessPermissionOption, 0, len(p.Options))}
 			for _, o := range p.Options {
-				if o.Kind == "allow_once" || o.Kind == "reject_once" {
+				if oneShot(o.Kind) || o.Kind == "allow_always" || o.Kind == "reject_always" {
 					out.Permission.Options = append(out.Permission.Options, hostapi.HarnessPermissionOption{OptionID: o.OptionID, Name: o.Name, Kind: o.Kind})
 				}
 			}

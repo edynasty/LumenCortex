@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/mcp"
@@ -19,7 +20,7 @@ var ErrUntrusted = errors.New("external harness requires a trusted workspace")
 // Resolve is used for probes and turns alike. The engine supplies the original
 // project for trust and config, and the independently leased checkout for cwd.
 func Resolve(workspace, dir, harness string) (Launch, error) {
-	if harness != "omp" && harness != "agy" {
+	if !config.ValidExternalHarnessID(harness) {
 		return Launch{}, ErrProtocol
 	}
 	cfg, err := config.Load(workspace)
@@ -41,34 +42,53 @@ func Resolve(workspace, dir, harness string) (Launch, error) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return Launch{}, ErrSetup
 	}
-	spec := eff.Harnesses[harness]
-	dirs, env := launchEnvironment(eff.Execution)
+	spec, ok := eff.HarnessRegistry()[harness]
+	if !ok {
+		return Launch{}, ErrMissing
+	}
+	dirs, env := launchEnvironment(eff.Execution, spec.EnvPassthrough)
 	path := executablePath(harness, spec.Path, dirs)
 	if path == "" {
 		return Launch{}, ErrMissing
-	}
-	if spec.Args == nil {
-		spec.Args = []string{"acp"}
 	}
 	servers, err := delegatedServers(eff, spec.MCPServers)
 	if err != nil {
 		return Launch{}, err
 	}
-	return Launch{Harness: harness, Path: path, Args: spec.Args, Dir: dir, Env: env, MCPServers: servers}, nil
+	return Launch{Harness: harness, Path: path, Args: spec.Args, Dir: dir, Env: env, MCPServers: servers, AuthMethod: spec.AuthMethod}, nil
 }
 
 // Keep the agent's own login/config directories, not the daemon's providers,
 // shell hooks or native tool overrides. ChildEnv removes even allowlisted names
 // bound to a provider, and applies the global pathPrepend before absolute PATH.
-func launchEnvironment(execution config.Execution) (dirs, env []string) {
-	keys := [...]string{
+func launchEnvironment(execution config.Execution, passthrough []string) (dirs, env []string) {
+	keys := []string{
 		"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TMP", "TEMP",
 		"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 		"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
 	}
-	base := make([]string, 0, len(keys))
-	for _, key := range keys {
-		if value := os.Getenv(key); value != "" && config.SafeProcessArgument(value) {
+	base := make([]string, 0, len(keys)+len(passthrough))
+	seen := make(map[string]bool, len(keys)+len(passthrough))
+	for _, names := range [][]string{keys, passthrough} {
+		for _, key := range names {
+			name := key
+			if runtime.GOOS == "windows" {
+				name = strings.ToUpper(key)
+			}
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			value := os.Getenv(key)
+			if value == "" || strings.ContainsFunc(value, unicode.IsControl) || !config.SafeProcessArgument(value) {
+				continue
+			}
+			// Proxy variables can contain userinfo even without a URL scheme.
+			if strings.Contains(value, "@") && strings.HasSuffix(strings.ToUpper(key), "_PROXY") {
+				continue
+			}
 			base = append(base, key+"="+value)
 		}
 	}
@@ -89,7 +109,12 @@ func launchEnvironment(execution config.Execution) (dirs, env []string) {
 	// tools launched by the agent must see the same directories as lookup.
 	if runtime.GOOS != "windows" {
 		if filepath.IsAbs(home) && !strings.ContainsRune(home, filepath.ListSeparator) {
-			dirs = append(dirs, filepath.Join(home, ".bun", "bin"), filepath.Join(home, ".local", "bin"))
+			for _, suffix := range []string{
+				".bun/bin", ".local/bin", ".opencode/bin", ".cargo/bin", ".local/share/mise/shims", ".volta/bin",
+				".local/share/fnm/aliases/default/bin", "Library/Application Support/fnm/aliases/default/bin", ".fnm/aliases/default/bin",
+			} {
+				dirs = append(dirs, filepath.Join(home, suffix))
+			}
 		}
 		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 	}

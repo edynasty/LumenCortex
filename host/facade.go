@@ -383,7 +383,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
-	harness := method == hostapi.MethodProbeHarness || method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission
+	harness := method == hostapi.MethodListHarnesses || method == hostapi.MethodProbeHarness || method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission
 	if hostapi.IsP4Method(method) || harness {
 		if cc.TransportKind != hostapi.TransportDaemon {
 			return hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")

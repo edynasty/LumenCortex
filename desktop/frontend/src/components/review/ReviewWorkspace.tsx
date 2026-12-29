@@ -15,6 +15,7 @@ type Props = {
   runtime: SessionRuntimeView;
   agentBusy: boolean;
   agentRunning: boolean;
+  sendBlocked?: string;
   onSendInstruction: SendInstruction;
   labels: AppCopy;
   /** Opens a file in the IDE, in this session's checkout (CP-F09); absent where nothing can. */
@@ -22,7 +23,7 @@ type Props = {
 };
 
 /** A thread's Changes page: what is still missing before its work can be delivered, then the changes. */
-export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, agentBusy, agentRunning, onSendInstruction, labels, onOpenInIde }: Props) {
+export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, agentBusy, agentRunning, sendBlocked, onSendInstruction, labels, onOpenInIde }: Props) {
   // `revision` moves when the changes were acted on, `refreshKey` when something here changed the checkout.
   const [revision, setRevision] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -65,6 +66,7 @@ export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, a
         labels={labels}
         refreshKey={refreshKey}
         onChanged={() => setRevision((value) => value + 1)}
+        sendBlocked={sendBlocked}
         onSendInstruction={onSendInstruction}
         onOpenInIde={onOpenInIde}
       />

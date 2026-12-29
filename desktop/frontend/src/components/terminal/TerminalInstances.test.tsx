@@ -96,7 +96,7 @@ vi.mock("../../lib/bridge", () => ({
 
 import TerminalPanel from "../inspector/TerminalPanel";
 import TerminalDock from "./TerminalDock";
-import { HarnessTerminalContext } from "./harness-login";
+import { HarnessTerminalContext, loginCommand, useHarnessTerminal } from "./harness-login";
 import { useTerminalFocusGuard } from "./useTerminalInstances";
 
 const labels = copy.en;
@@ -124,6 +124,18 @@ function panel(start: (cols: number, rows: number) => Promise<string>, workspace
       labels={labels}
     />
   );
+}
+
+function LoginDock({ start, digest = "v1", generation = 6, allowed = true, loaded = true }: {
+  start: () => Promise<string>; digest?: string; generation?: number; allowed?: boolean; loaded?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const terminal = useHarnessTerminal("/repo", generation, allowed, digest, () => setOpen(true), vi.fn());
+  const command = loginCommand({ id: "omp", label: "OMP", loginCommand: "omp login" })!;
+  return <HarnessTerminalContext.Provider value={terminal}>
+    <button onClick={() => terminal.open(command)}>Login</button>
+    {open && loaded && <TerminalDock {...panel(start, "/repo", generation).props} />}
+  </HarnessTerminalContext.Provider>;
 }
 
 const addButton = () => screen.getByRole("button", { name: new RegExp(`^${labels.terminalAdd}`) });
@@ -159,10 +171,10 @@ describe("TerminalPanel with several terminals", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each([["omp", "omp login"], ["agy", "agy acp --login"]] as const)("writes %s login once to a fresh shell, not the restored process", async (id, command) => {
+  it.each([["omp", "omp login"], ["agy", "agy acp --login"], ["my-acp", "my-agent auth --interactive"]] as const)("writes %s login once to a fresh shell, not the restored process", async (id, command) => {
     mocks.list.mockResolvedValue([{ id: "restore-me", cwdKind: "workspace", cols: 80, rows: 24 }]);
     const start = counter();
-    const request = { id, workspace: "/repo", generation: 6 };
+    const request = { login: loginCommand({ id, label: id, loginCommand: command })!, isCurrent: () => true };
     const value = { request, open: vi.fn(), consume: vi.fn() };
     const dock = <HarnessTerminalContext.Provider value={value}><TerminalDock {...panel(start, "/repo", 6).props} /></HarnessTerminalContext.Provider>;
     const view = render(dock);
@@ -172,6 +184,49 @@ describe("TerminalPanel with several terminals", () => {
     expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("term-1", command + "\r");
     expect(value.consume).toHaveBeenCalledExactlyOnceWith(request, false);
   });
+  it.each([
+    { digest: "v2" }, { generation: 7 }, { allowed: false },
+  ])("drops a click when its scope changes before the terminal loads: %j", async (change) => {
+    const start = counter();
+    mocks.list.mockResolvedValue([{ id: "existing", cwdKind: "workspace" }]);
+    const view = render(<LoginDock start={start} loaded={false} />);
+    fireEvent.click(screen.getByText("Login"));
+    view.rerender(<LoginDock start={start} loaded={false} {...change} />);
+    await act(async () => view.rerender(<LoginDock start={start} />));
+    expect(mocks.attach).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+    expect(mocks.terminalWrite).not.toHaveBeenCalled();
+  });
+
+  it("invalidates a login during inventory and accepts only a fresh click for the new revision", async () => {
+    const inventory = Promise.withResolvers<{ id: string; cwdKind: string }[]>();
+    mocks.list.mockReturnValue(inventory.promise);
+    const start = counter();
+    const view = render(<LoginDock start={start} />);
+    fireEvent.click(screen.getByText("Login"));
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    view.rerender(<LoginDock start={start} digest="v2" />);
+    await act(async () => inventory.resolve([{ id: "existing", cwdKind: "workspace" }]));
+    expect(start).not.toHaveBeenCalled();
+    expect(mocks.terminalWrite).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByText("Login")); });
+    expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("term-1", "omp login\r");
+  });
+
+  it.each([true, false])("checks the registry again when a slow shell starts (managed: %s)", async (managed) => {
+    mocks.list.mockResolvedValue(managed ? [] : undefined);
+    const shell = Promise.withResolvers<string>();
+    const start = vi.fn(() => shell.promise);
+    const view = render(<LoginDock start={start} />);
+    await act(async () => { fireEvent.click(screen.getByText("Login")); });
+    expect(start).toHaveBeenCalledTimes(1);
+    view.rerender(<LoginDock start={start} digest="v2" />);
+    view.rerender(<LoginDock start={start} />);
+    await act(async () => shell.resolve("new-shell"));
+    await act(async () => terminals[0].type("manual input"));
+    expect(mocks.terminalWrite).toHaveBeenCalledExactlyOnceWith("new-shell", "manual input");
+  });
+
   it("reattaches the listed terminal, shows an output gap, and resumes only the consumed offset", async () => {
     mocks.list.mockResolvedValue([{ id: "managed-ref-6", cwdKind: "workspace", cols: 80, rows: 24 }]);
     const start = counter();

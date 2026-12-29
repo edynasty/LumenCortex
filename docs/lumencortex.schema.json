@@ -285,13 +285,16 @@
       }
     },
     "harnesses": {
-      "description": "Global file only. External ACP agents run as the user in trusted projects and cannot run with a nonempty execution.budget. Omitted entries use omp acp or agy acp, with no MCP servers delegated by Core.",
+      "description": "Global file only. ACP agents run as the user in trusted projects, never with a nonempty execution.budget. Built-ins: omp, agy, opencode. Custom IDs require an absolute executable path. No MCP delegation by default.",
       "type": "object",
-      "additionalProperties": false,
+      "maxProperties": 64,
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,63}$", "not": {"const": "lcx"}},
       "properties": {
         "omp": {"$ref": "#/$defs/harness"},
-        "agy": {"$ref": "#/$defs/harness"}
-      }
+        "agy": {"$ref": "#/$defs/harness"},
+        "opencode": {"$ref": "#/$defs/harness"}
+      },
+      "additionalProperties": {"$ref": "#/$defs/harness", "required": ["path"]}
     },
     "worktreeQuarantine": {
       "description": "Limits of the recoverable worktree quarantine vault (ADR-0005). Read from the global file only (ignored with a warning in a workspace file). Core never deletes vaulted data on its own: these limits decide when a new removal that would quarantine is refused, never when old data is destroyed. The user takes an item back out with `lcx worktree quarantine restore` or the Host API 1.3 `worktree.quarantine.restore`.",
@@ -532,14 +535,31 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "label": {
+          "description": "Printable display name without credentials; defaults to the built-in name or custom ID.",
+          "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]+$"
+        },
         "path": {
-          "description": "Absolute executable path. Omit to search execution.pathPrepend, absolute PATH entries and common install directories.",
-          "type": "string", "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\x00\\r\\n]+$", "maxLength": 4096
+          "description": "Absolute executable path. Only built-ins may omit this to search execution.pathPrepend, absolute PATH entries and common install directories.",
+          "type": "string", "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\x00-\\x1f\\x7f-\\x9f]+$", "maxLength": 4096
         },
         "args": {
           "description": "Full literal argument vector without the executable. No shell expansion or credentials. An explicit empty list supplies no arguments.",
           "type": "array", "maxItems": 128, "default": ["acp"],
-          "items": {"type": "string", "pattern": "^[^\\x00\\r\\n]*$", "maxLength": 8192}
+          "items": {"type": "string", "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$", "maxLength": 8192}
+        },
+        "loginCommand": {
+          "description": "Optional terminal login command. A bare executable name and single-space-separated literal words only; no shell syntax, credentials or substitutions.",
+          "type": "string", "maxLength": 256, "pattern": "^[A-Za-z][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*$"
+        },
+        "authMethod": {
+          "description": "Optional advertised ACP method ID to use for authenticate. Never a password or token.",
+          "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]+$"
+        },
+        "envPassthrough": {
+          "description": "Additional safe host variable names, not values. HTTP_PROXY, HTTPS_PROXY, NO_PROXY, ALL_PROXY (also lowercase), SSL_CERT_FILE and NODE_EXTRA_CA_CERTS are already considered. LCX internals, provider bindings, startup hooks and credential values are excluded.",
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}
         },
         "mcpServers": {
           "description": "Opt-in server IDs from the trusted MCP configuration. Only enabled, non-host-only entries without credential references can be delegated.",

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -421,12 +422,42 @@ func cloneDocument(d Document) Document {
 	return d
 }
 
+var builtinHarnesses = map[string]Harness{
+	"omp":      {Label: "OMP", LoginCommand: "omp login"},
+	"agy":      {Label: "Antigravity", LoginCommand: "agy acp --login"},
+	"opencode": {Label: "OpenCode", LoginCommand: "opencode auth login"},
+}
+
+// HarnessRegistry returns an independent launch catalog without probing any
+// executable or reading credentials. Only built-ins may use PATH discovery.
+func (e Effective) HarnessRegistry() map[string]Harness {
+	out := maps.Clone(builtinHarnesses)
+	for id, spec := range e.Harnesses {
+		preset := out[id]
+		spec.Label = cmp.Or(spec.Label, preset.Label, id)
+		spec.LoginCommand = cmp.Or(spec.LoginCommand, preset.LoginCommand)
+		out[id] = spec.clone()
+	}
+	for id, spec := range out {
+		if spec.Args == nil {
+			spec.Args = []string{"acp"}
+			out[id] = spec
+		}
+	}
+	return out
+}
+
+func (h Harness) clone() Harness {
+	h.Args = slices.Clone(h.Args)
+	h.EnvPassthrough = slices.Clone(h.EnvPassthrough)
+	h.MCPServers = slices.Clone(h.MCPServers)
+	return h
+}
+
 func cloneHarnesses(in map[string]Harness) map[string]Harness {
 	out := maps.Clone(in)
 	for name, h := range out {
-		h.Args = slices.Clone(h.Args)
-		h.MCPServers = slices.Clone(h.MCPServers)
-		out[name] = h
+		out[name] = h.clone()
 	}
 	return out
 }

@@ -18,7 +18,9 @@ func TestHarnessSourceIsPinnedAtCreation(t *testing.T) {
 		t.Fatalf("missing row: %v", err)
 	}
 	for _, binding := range []HarnessBinding{
-		{Harness: "unknown"}, {Harness: "agy", RemoteID: "injected"},
+		{Harness: "Bad"}, {Harness: "exec\x00hidden"}, {Harness: "agy", RemoteID: "injected"},
+		{Harness: "opencode", Settings: []HarnessSetting{{ID: "mode", Value: "default"}}},
+		{Harness: "lcx", Settings: []HarnessSetting{{ID: "mode", Value: "plan"}}},
 		{Harness: "lcx", Paths: []string{"a.go"}}, {Harness: "omp", Paths: []string{""}},
 	} {
 		if err := s.Create(ctx, Session{ID: "invalid", Executor: binding}); !errors.Is(err, ErrInvalid) {
@@ -32,6 +34,8 @@ func TestHarnessSourceIsPinnedAtCreation(t *testing.T) {
 		{"native", `{"harness":null}`, "lcx", "lcx"},
 		{"external", `{"harness":{"harness":"lcx"}}`, "omp", "omp"},
 		{"external-other", `{"harness":{"harness":"omp","remoteId":"spoof"}}`, "agy", "agy"},
+		{"open", `{"harness":{"settings":[{"id":"mode","value":"default"}]}}`, "opencode", "opencode"},
+		{"registered", `{"harness":"lcx"}`, "custom-agent-2", "custom-agent-2"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			v := Session{ID: tc.id, Status: "created", Goal: "pin", Metadata: json.RawMessage(tc.metadata), Executor: HarnessBinding{Harness: tc.executor}}
@@ -42,14 +46,14 @@ func TestHarnessSourceIsPinnedAtCreation(t *testing.T) {
 				t.Fatal(err)
 			}
 			row, err := s.Get(ctx, v.ID)
-			if err != nil || row.Executor.Harness != tc.name || row.Executor.RemoteID != "" || string(row.Metadata) != tc.metadata {
+			if err != nil || row.Executor.Harness != tc.name || row.Executor.RemoteID != "" || len(row.Executor.Settings) != 0 || string(row.Metadata) != tc.metadata {
 				t.Fatalf("stored binding = %+v, host data = %s, err=%v", row.Executor, row.Metadata, err)
 			}
 			members, err := s.ConfirmSessionMembership(ctx, []string{v.ID}, func(row Session) string { return row.Executor.Harness })
 			if err != nil || len(members) != 1 || members[0].Revision != tc.name {
 				t.Fatalf("membership projected wrong executor: %+v err=%v", members, err)
 			}
-			for _, requested := range []string{"", "omp", "agy"} {
+			for _, requested := range []string{"", "omp", "agy", "opencode", "custom-agent-2"} {
 				if requested == tc.name || (requested == "" && tc.name == "lcx") {
 					continue
 				}
@@ -68,7 +72,7 @@ func TestHarnessSourceIsPinnedAtCreation(t *testing.T) {
 					t.Fatal(err)
 				}
 				assertHarnessStart(t, s, row, "lcx")
-				if err := s.BindHarness(ctx, RunOwner{SessionID: v.ID, RunID: "native", Epoch: row.RunEpoch}, "remote"); !errors.Is(err, ErrRunSuperseded) {
+				if err := s.BindHarness(ctx, RunOwner{SessionID: v.ID, RunID: "native", Epoch: row.RunEpoch}, "remote", nil); !errors.Is(err, ErrRunSuperseded) {
 					t.Fatalf("bound native run: %v", err)
 				}
 			}
@@ -148,12 +152,13 @@ func TestHarnessAnswerAtomicDisplayAndCognitionIsolation(t *testing.T) {
 	if err := s.SetHostMetadataKey(ctx, "s", "title", json.RawMessage(`"kept"`)); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if err := s.BindHarness(ctx, owner, "remote.1"); err != nil {
+	settings := []HarnessSetting{{ID: "mode", Value: "plan"}, {ID: "model", Value: "engine/model-a"}}
+	for _, snapshot := range [][]HarnessSetting{settings, nil} {
+		if err := s.BindHarness(ctx, owner, "remote.1", snapshot); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.BindHarness(ctx, owner, "remote.2"); !errors.Is(err, ErrRunAdmission) {
+	if err := s.BindHarness(ctx, owner, "remote.2", []HarnessSetting{{ID: "mode", Value: "default"}}); !errors.Is(err, ErrRunAdmission) {
 		t.Fatalf("replaced remote session: %v", err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -187,10 +192,10 @@ func TestHarnessAnswerAtomicDisplayAndCognitionIsolation(t *testing.T) {
 	}
 	b := got.Executor
 	meta := metadataOf(t, s)
-	if b.RemoteID != "remote.1" || !slices.Equal(b.Paths, []string{"a.go"}) || meta["title"] != "kept" || meta["harness"] != "custom" || strings.Contains(string(got.Metadata), thought) {
+	if b.RemoteID != "remote.1" || !slices.Equal(b.Settings, settings) || !slices.Equal(b.Paths, []string{"a.go"}) || meta["title"] != "kept" || meta["harness"] != "custom" || strings.Contains(string(got.Metadata), thought) {
 		t.Fatalf("binding or metadata drifted: %+v %s", b, got.Metadata)
 	}
-	if raw, err := json.Marshal(got); err != nil || strings.Contains(string(raw), "remote.1") || strings.Contains(string(raw), "a.go") {
+	if raw, err := json.Marshal(got); err != nil || strings.Contains(string(raw), "remote.1") || strings.Contains(string(raw), "a.go") || strings.Contains(string(raw), "engine/model-a") {
 		t.Fatalf("exposed executor details: %s %v", raw, err)
 	}
 	if display, err := s.DisplayThoughts(ctx, "s", 0, seq); err != nil || len(display) != 1 || display[seq] != thought {
@@ -228,7 +233,7 @@ func TestHarnessCancellationBetweenAnswerAndCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := RunOwner{SessionID: row.ID, RunID: row.CurrentRunID, Epoch: row.RunEpoch}
-	if err := s.BindHarness(ctx, owner, "remote"); err != nil {
+	if err := s.BindHarness(ctx, owner, "remote", nil); err != nil {
 		t.Fatal(err)
 	}
 	// Cancel while SQLite is executing the final status UPDATE, not before
@@ -262,7 +267,7 @@ func TestHarnessCancellationBetweenAnswerAndCommit(t *testing.T) {
 	}
 }
 
-func leaveHarnessRunning(t *testing.T, dir string) (HostCommandReceipt, RunOwner) {
+func leaveHarnessRunning(t *testing.T, dir string, settings []HarnessSetting) (HostCommandReceipt, RunOwner) {
 	t.Helper()
 	ctx := t.Context()
 	s, err := Open(dir)
@@ -283,7 +288,7 @@ func leaveHarnessRunning(t *testing.T, dir string) (HostCommandReceipt, RunOwner
 		t.Fatal(err)
 	}
 	old := RunOwner{SessionID: "s", RunID: first.CurrentRunID, Epoch: first.RunEpoch}
-	if err := s.BindHarness(ctx, old, "remote"); err != nil {
+	if err := s.BindHarness(ctx, old, "remote", settings); err != nil {
 		t.Fatal(err)
 	}
 	return rec, old
@@ -291,7 +296,8 @@ func leaveHarnessRunning(t *testing.T, dir string) (HostCommandReceipt, RunOwner
 
 func TestHarnessReopenReconcilesReceiptAndRejectsStaleWrites(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
-	rec, old := leaveHarnessRunning(t, dir)
+	settings := []HarnessSetting{{ID: "model", Value: "p/m"}, {ID: "effort", Value: "high"}, {ID: "mode", Value: "plan"}, {ID: "thinking", Value: "false"}}
+	rec, old := leaveHarnessRunning(t, dir, settings)
 	reopened, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +307,7 @@ func TestHarnessReopenReconcilesReceiptAndRejectsStaleWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := reopened.Get(ctx, "s")
-	if err != nil || got.Status != "interrupted" || got.Final != nil || !strings.Contains(string(got.Error), KindStaleRunRecovered) || got.Executor.RemoteID != "remote" {
+	if err != nil || got.Status != "interrupted" || got.Final != nil || !strings.Contains(string(got.Error), KindStaleRunRecovered) || got.Executor.RemoteID != "remote" || !slices.Equal(got.Executor.Settings, settings) {
 		t.Fatalf("recovered session: %+v %v", got, err)
 	}
 	if _, err := reopened.ReconcileOrphanedHostReceipts(ctx); err != nil {
@@ -317,13 +323,13 @@ func TestHarnessReopenReconcilesReceiptAndRejectsStaleWrites(t *testing.T) {
 	}
 	start.Input = &protocol.Message{Role: "user", Content: "two"}
 	next, seqs, err := reopened.BeginRun(ctx, "s", start)
-	if err != nil || !slices.Equal(seqs, []int64{1}) || next.RunEpoch != old.Epoch+1 || len(next.Error) != 0 {
+	if err != nil || !slices.Equal(seqs, []int64{1}) || next.RunEpoch != old.Epoch+1 || len(next.Error) != 0 || !slices.Equal(next.Executor.Settings, settings) {
 		t.Fatalf("successor row=%+v seqs=%v err=%v", next, seqs, err)
 	}
 	assertHarnessStart(t, reopened, next, "agy")
 	owner := RunOwner{SessionID: "s", RunID: next.CurrentRunID, Epoch: next.RunEpoch}
 	for _, stale := range []RunOwner{old, {SessionID: "s", RunID: owner.RunID, Epoch: old.Epoch}, {SessionID: "s", RunID: old.RunID, Epoch: owner.Epoch}} {
-		if err := reopened.BindHarness(ctx, stale, "remote"); !errors.Is(err, ErrRunSuperseded) {
+		if err := reopened.BindHarness(ctx, stale, "remote", []HarnessSetting{{ID: "mode", Value: "default"}}); !errors.Is(err, ErrRunSuperseded) {
 			t.Fatalf("stale binding: %v", err)
 		}
 		if _, err := reopened.FinishHarness(ctx, stale, "completed", "", "old", "stale"); !errors.Is(err, ErrRunSuperseded) {
@@ -333,7 +339,7 @@ func TestHarnessReopenReconcilesReceiptAndRejectsStaleWrites(t *testing.T) {
 	if _, err := reopened.RevokeSession(ctx, "s", "withdrawn"); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.BindHarness(ctx, owner, "remote"); !errors.Is(err, ErrFenced) {
+	if err := reopened.BindHarness(ctx, owner, "remote", []HarnessSetting{{ID: "mode", Value: "default"}}); !errors.Is(err, ErrFenced) {
 		t.Fatalf("fenced binding: %v", err)
 	}
 	if _, err := reopened.FinishHarness(ctx, owner, "completed", "", "late", "private"); !errors.Is(err, ErrFenced) {
@@ -343,7 +349,60 @@ func TestHarnessReopenReconcilesReceiptAndRejectsStaleWrites(t *testing.T) {
 		t.Fatalf("failure settlement: seq=%d err=%v", seq, err)
 	}
 	got, err = reopened.Get(ctx, "s")
-	if err != nil || got.Status != "failed" || got.Final != nil || !strings.Contains(string(got.Error), `"kind":"fenced"`) || strings.Contains(string(got.Error), "discard") || strings.Contains(string(got.Error), "private") || newest(t, reopened, "s") != 1 {
+	if err != nil || got.Status != "failed" || got.Final != nil || !slices.Equal(got.Executor.Settings, settings) || !strings.Contains(string(got.Error), `"kind":"fenced"`) || strings.Contains(string(got.Error), "discard") || strings.Contains(string(got.Error), "private") || newest(t, reopened, "s") != 1 {
 		t.Fatalf("failed terminal: %+v err=%v", got, err)
+	}
+}
+
+func TestCustomHarnessSettingsAndFailures(t *testing.T) {
+	ctx, s := t.Context(), openFixtureStore(t)
+	const name = "custom-agent-2"
+	if err := s.Create(ctx, Session{ID: "s", Goal: "inspect", Status: "created", Executor: HarnessBinding{Harness: name}}); err != nil {
+		t.Fatal(err)
+	}
+	var confirmed []HarnessSetting
+	for i, kind := range []string{"refusal", "output_limit", "resume_unsupported"} {
+		row, _, err := s.BeginRun(ctx, "s", RunStart{Harness: name, RunID: kind, Input: &protocol.Message{Role: "user", Content: "inspect"}})
+		if err != nil || !slices.Equal(row.Executor.Settings, confirmed) {
+			t.Fatalf("start %s: %+v err=%v", kind, row, err)
+		}
+		assertHarnessStart(t, s, row, name)
+		owner := RunOwner{SessionID: row.ID, RunID: row.CurrentRunID, Epoch: row.RunEpoch}
+		if kind != "resume_unsupported" {
+			for _, invalid := range [][]HarnessSetting{
+				{{ID: "mode", Value: "plan"}, {ID: "mode", Value: "default"}},
+				{{ID: "", Value: "plan"}}, {{ID: "mode", Value: "  "}}, {{ID: "mode", Value: "x\x00y"}},
+				{{ID: "mode", Value: "\xff"}}, {{ID: "model", Value: strings.Repeat("a", 1025)}},
+				{{ID: "api_key", Value: "unmasked"}}, {{ID: "model", Value: "Bearer abcdefghijklmnopqrstuvwxyz123456"}},
+			} {
+				if err := s.BindHarness(ctx, owner, "remote", invalid); !errors.Is(err, ErrInvalid) {
+					t.Fatalf("invalid settings: %v", err)
+				}
+			}
+			if got, err := s.Get(ctx, row.ID); err != nil || !slices.Equal(got.Executor.Settings, confirmed) || got.Executor.RemoteID != row.Executor.RemoteID {
+				t.Fatalf("rejected settings changed binding: %+v err=%v", got.Executor, err)
+			}
+			confirmed = []HarnessSetting{{ID: "mode", Value: "plan"}, {ID: "model", Value: kind}, {ID: "thinking", Value: "true"}}
+			if err := s.BindHarness(ctx, owner, "remote", confirmed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if seq, err := s.FinishHarness(ctx, owner, "failed", kind, "discard", "private"); err != nil || seq != -1 {
+			t.Fatalf("settling %s: seq=%d err=%v", kind, seq, err)
+		}
+		got, err := s.Get(ctx, row.ID)
+		if err != nil || got.Status != "failed" || got.Final != nil || !strings.Contains(string(got.Error), `"kind":"`+kind+`"`) ||
+			strings.Contains(string(got.Error), "discard") || strings.Contains(string(got.Error), "private") || newest(t, s, row.ID) != int64(i) ||
+			!slices.Equal(got.Executor.Settings, confirmed) {
+			t.Fatalf("failed terminal %s: %+v err=%v", kind, got, err)
+		}
+	}
+	for _, invalid := range []string{`[null]`, `[{"id":"mode","value":"plan","rawInput":"extra"}]`, `[{"id":"mode","value":"plan"},{"id":"mode","value":"default"}]`} {
+		if _, err := s.db.Exec(`UPDATE sessions SET harness_settings_json=? WHERE id='s'`, invalid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Get(ctx, "s"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("replayed malformed settings: %v", err)
+		}
 	}
 }

@@ -174,10 +174,24 @@ func (f File) MarshalJSON() ([]byte, error) {
 // Harness configures an external ACP executable in the global file only.
 // Args replaces the entire argument vector (default ["acp"]); an explicit
 // empty array runs a wrapper with no arguments. MCP delegation is opt-in.
+// LoginCommand is a local terminal hint, not an executable supplied by a peer.
+// AuthMethod selects an advertised ACP method; it never holds credentials.
 type Harness struct {
-	Path       string   `json:"path,omitempty"`
-	Args       []string `json:"args,omitzero"`
-	MCPServers []string `json:"mcpServers,omitzero"`
+	Label          string   `json:"label,omitempty"`
+	Path           string   `json:"path,omitempty"`
+	Args           []string `json:"args,omitzero"`
+	LoginCommand   string   `json:"loginCommand,omitempty"`
+	AuthMethod     string   `json:"authMethod,omitempty"`
+	EnvPassthrough []string `json:"envPassthrough,omitzero"`
+	MCPServers     []string `json:"mcpServers,omitzero"`
+}
+
+var externalHarnessID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// ValidExternalHarnessID checks syntax only. Only the global registry can
+// authorize an external launch; the native lcx executor cannot be replaced.
+func ValidExternalHarnessID(id string) bool {
+	return id != "lcx" && externalHarnessID.MatchString(id)
 }
 
 // Concurrency bounds the agent runs of one process. It is read from the global file only. A zero

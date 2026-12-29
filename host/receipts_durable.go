@@ -325,10 +325,42 @@ func (f *WorkspaceFacade) reconcileRetiredDaemonNamespaces(ctx context.Context, 
 //     On capacity rejection, reconcile verified globally-retired local mirrors once (SOL-P2-INC-02).
 //     c) ConfirmReserve durably bumps committed_seq in global_receipts.db BEFORE any side effect.
 func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallContext, baseRec session.HostCommandReceipt) (*session.HostCommandReceipt, bool, error) {
-	if cc == nil || cc.WorkspaceContinuity == nil {
-		if err := f.syncNamespaceFromDaemon(ctx, cc, baseRec.Namespace); err != nil {
-			return nil, false, err
+	continuous := cc != nil && cc.WorkspaceContinuity != nil
+	legacyDelete := cc != nil && cc.HostAPIMinor < 12 && baseRec.Method == hostapi.MethodDeleteSession
+	if continuous {
+		f.continuityMu.Lock()
+		defer f.continuityMu.Unlock()
+	}
+
+	if err := f.syncNamespaceFromDaemon(ctx, cc, baseRec.Namespace); err != nil {
+		return nil, false, err
+	}
+
+	// Check existing command receipt BEFORE touching external pending_seq so replays on active or
+	// retired namespaces reconcile cleanly without advancing continuity state.
+	if continuous || legacyDelete {
+		cur, gerr := f.engine.GetHostReceipt(ctx, baseRec.Namespace, baseRec.CommandID, baseRec.PrincipalID, baseRec.WorkspaceID)
+		if gerr == nil {
+			if cur.PrincipalID != baseRec.PrincipalID {
+				return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptForbidden)
+			}
+			if cur.WorkspaceID != baseRec.WorkspaceID || cur.Method != baseRec.Method || cur.IntentDigest != baseRec.IntentDigest {
+				return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptConflict)
+			}
+			return &cur, false, nil
 		}
+		if !errors.Is(gerr, session.ErrHostReceiptNotFound) {
+			return nil, false, f.mapDurableReceiptError(ctx, cc, gerr)
+		}
+	}
+	// Only a fresh delete needs an executor check. Do it before reserving a
+	// command ID, not in the effect guard: Core retires the peer before that guard.
+	if legacyDelete {
+		if err := f.deleteExecutorAccess(ctx, baseRec.SessionID, cc.HostAPIMinor); err != nil {
+			return nil, false, f.mapError(err)
+		}
+	}
+	if !continuous {
 		existing, created, err := f.engine.ReserveHostReceipt(ctx, baseRec)
 		if err != nil {
 			if errors.Is(err, session.ErrHostNamespaceSaturated) {
@@ -337,29 +369,6 @@ func (f *WorkspaceFacade) reserveWithContinuity(ctx context.Context, cc *CallCon
 			return nil, false, f.mapDurableReceiptError(ctx, cc, err)
 		}
 		return existing, created, nil
-	}
-
-	f.continuityMu.Lock()
-	defer f.continuityMu.Unlock()
-
-	if err := f.syncNamespaceFromDaemon(ctx, cc, baseRec.Namespace); err != nil {
-		return nil, false, err
-	}
-
-	// Check existing command receipt BEFORE touching external pending_seq so replays on active or
-	// retired namespaces reconcile cleanly without advancing continuity state.
-	cur, gerr := f.engine.GetHostReceipt(ctx, baseRec.Namespace, baseRec.CommandID, baseRec.PrincipalID, baseRec.WorkspaceID)
-	if gerr == nil {
-		if cur.PrincipalID != baseRec.PrincipalID {
-			return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptForbidden)
-		}
-		if cur.WorkspaceID != baseRec.WorkspaceID || cur.Method != baseRec.Method || cur.IntentDigest != baseRec.IntentDigest {
-			return nil, false, f.mapDurableReceiptError(ctx, cc, session.ErrHostReceiptConflict)
-		}
-		return &cur, false, nil
-	}
-	if !errors.Is(gerr, session.ErrHostReceiptNotFound) {
-		return nil, false, f.mapDurableReceiptError(ctx, cc, gerr)
 	}
 
 	reconciledOnce := false
@@ -659,6 +668,14 @@ func (f *WorkspaceFacade) encodeChecked(method string, resp any) (json.RawMessag
 		}
 	}
 	out, err := f.encodeResponse(resp)
+	if err != nil && hostapi.CodeOf(err) == hostapi.CodePayloadTooLarge && (method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission) {
+		// JSON escaping can push a large catalog over the envelope budget.
+		// Never truncate individual choices or strand a pending permission.
+		if v, ok := resp.(hostapi.HarnessView); ok && len(v.ConfigOptions) > 0 {
+			v.ConfigOptions = nil
+			return f.encodeResponse(v)
+		}
+	}
 	if (hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method)) && len(out) > hostapi.MaxProjectionPageBytes {
 		return nil, hostapi.NewError(hostapi.CodePayloadTooLarge, "")
 	}
@@ -720,6 +737,11 @@ func (h *callEnv) durableStartHost(
 	principalID := strings.TrimSpace(h.cc.ClientID)
 	if principalID == "" {
 		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotAuthenticated, "missing authenticated client identity")
+	}
+	if externalHarness(opts.Harness) {
+		if err := h.engine.ValidateHarness(opts.Harness); err != nil {
+			return hostapi.CommandReceipt{}, h.mapError(err)
+		}
 	}
 	methodName := hostapi.MethodStartExecution
 	if limits != nil {
@@ -1016,6 +1038,17 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		out.Error = &cp
 	}
 	return out, nil
+}
+
+// Deletion must be able to resume a privacy purge even after the source is
+// fenced or the root row has been removed. Check only the executor binding;
+// Core distinguishes a missing session from an outstanding cleanup obligation.
+func (f *WorkspaceFacade) deleteExecutorAccess(ctx context.Context, sid string, minor int) error {
+	err := f.executorAccess(ctx, sid, minor)
+	if errors.Is(err, session.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // callDurableDeleteSession executes session.delete over daemon IPC with pre-effect reservation

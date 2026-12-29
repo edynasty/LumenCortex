@@ -49,6 +49,7 @@ type Options = {
   harnessBlocked?: string;
   harnessStartHint?: string;
   harnessMismatch?: string;
+  onHarnessSubmitted?: () => void;
   setWorkspaceState: Dispatch<SetStateAction<WorkspaceState>>;
   /**
    * A new conversation has become this thread: show it where the conversation was (the Agents route,
@@ -96,6 +97,7 @@ export function useAgentActions({
   harnessBlocked,
   harnessStartHint,
   harnessMismatch,
+  onHarnessSubmitted,
   setWorkspaceState,
   onCreated,
   onReviewSent,
@@ -150,8 +152,8 @@ export function useAgentActions({
   const childGuardMessage = childRestartHint
     || "A child runs only with its parent's authority and limits: start it again from the parent session's task.";
   const isBlockedChild = (targetSession?: Session) => Boolean(targetSession && isChildSession(targetSession));
-  const followUpBlocked = harnessBlocked || (needsHarnessStart(currentSession)
-    ? harnessStartHint ?? copy["zh-CN"].harnessStartHint : undefined);
+  const followUpBlocked = needsHarnessStart(currentSession)
+    ? harnessStartHint ?? copy["zh-CN"].harnessStartHint : harnessBlocked;
 
   // R3-D2: Reconcile workspace state and per-thread authoritative state independently so a failure in
   // bridge.state() never prevents refreshCurrent/workflowSummary from running (and vice versa), while
@@ -178,6 +180,7 @@ export function useAgentActions({
   async function startAndRefresh(sessionId: string, config: AgentConfig, owner: OwnerSnapshot) {
     if (!owner.isSameWorkspace()) return;
     const outcome = await startAgentRun(sessionId, config);
+    onHarnessSubmitted?.();
     if (!owner.isSameWorkspace()) return;
     const external = config.harness && config.harness !== "lcx";
     let settled = false;
@@ -242,6 +245,7 @@ export function useAgentActions({
         // The visible message keeps its path list. Core also resolves external attachments in the bound checkout.
         await continueAgentRun(targetSession, composeFollowUpInput(task, contextPaths, contextLabel),
           external && contextPaths.length ? { ...config, harnessPaths: contextPaths } : config);
+        onHarnessSubmitted?.();
         if (owner.isSameWorkspace()) {
           setGoal((current) => current === goal ? "" : current);
           clearQuotes();
@@ -414,6 +418,7 @@ export function useAgentActions({
         "Retry the previous incomplete attempt. Re-read the durable thread context, identify why the previous run stopped or failed, continue from the current workspace state, and verify the result.",
         getAgentConfig(),
       );
+      onHarnessSubmitted?.();
       const readErr = await reconcileAuthoritative(targetSession, owner);
       if (readErr && owner.isSameSelection()) setError(String(readErr));
     } catch (err) {
@@ -432,6 +437,7 @@ export function useAgentActions({
     }
     const targetSession = currentSession.id;
     const owner = captureOwner(targetSession);
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
@@ -442,6 +448,7 @@ export function useAgentActions({
         "Address this feedback in the current task, inspect the relevant code before editing, and verify the resulting change.",
       ].join("\n");
       await continueAgentRun(targetSession, prompt, getAgentConfig());
+      onHarnessSubmitted?.();
       const readErr = await reconcileAuthoritative(targetSession, owner);
       if (owner.isSameSelection()) {
         if (readErr) setError(String(readErr));
@@ -453,6 +460,7 @@ export function useAgentActions({
       const reason = String(err);
       return { status: isStartOutcomeUnknown(reason) ? "unknown" : "not_sent", reason };
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }

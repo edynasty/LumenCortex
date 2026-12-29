@@ -313,14 +313,16 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('harness_remote_id','harness_paths_json')
 		AND type='TEXT' AND "notnull"=0) = 2
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND tbl_name='sessions' AND name='session_harness_immutable')))
+		AND (? < 37 OR EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='harness_settings_json'
+		AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL))
 		AND (? < 23 OR ((SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('contract_version','contract_digest','contract_json')) = 3
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='session_contract_immutable')))`,
-		version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
+		version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
 	if err != nil {
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

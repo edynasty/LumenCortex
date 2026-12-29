@@ -81,7 +81,7 @@ func bindingClassification() map[string]bindingClass {
 			"CreateSessionWithRuntime", "CreateHarnessSession", "DeleteSession", "MessagePage", "GetSessionCheckpoints"),
 		classes("execution", targetHost,
 			"StartAgent", "ContinueAgent", "CancelSubtree", "RunShell",
-			"DiscoverHarness", "HarnessState", "AnswerHarnessPermission",
+			"ListHarnesses", "DiscoverHarness", "HarnessState", "AnswerHarnessPermission",
 			"EvalKernels", "CreateEvalKernel", "ExecuteEvalKernel", "InspectEvalKernel", "RestartEvalKernel",
 			"ResetEvalKernel", "InterruptEvalKernel", "CloseEvalKernel", "ProcessCensus", "ExecutionResources",
 			"ExecutionNotebooks", "ExecutionNotebook", "ExecutionRuntimes", "ExecutionKernels", "ExecutionNotebookRuns",

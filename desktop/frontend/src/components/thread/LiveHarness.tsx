@@ -14,8 +14,13 @@ import type { CallState } from "./work-log";
 
 export const LiveHarnessContext = createContext<HarnessView | undefined>(undefined);
 
-function onceOptions(permission: HarnessPermission) {
-  return (permission.options ?? []).filter((option) => option.optionId && (option.kind === "allow_once" || option.kind === "reject_once"));
+function permissionLabel(kind: string, labels: AppCopy) {
+  switch (kind) {
+    case "allow_once": return labels.harnessAllow;
+    case "reject_once": return labels.harnessReject;
+    case "allow_always": return labels.harnessAllowAlways;
+    case "reject_always": return labels.harnessRejectAlways;
+  }
 }
 
 // Compare in place: polling must not serialize another copy of a long diff or model list.
@@ -35,8 +40,8 @@ type Props = {
  * A decision invalidates an older read and cannot be sent twice, even if its receipt is lost. */
 export function LiveHarness({ sessionId, runId, labels, reconcile, children }: Props) {
   const controls = useContext(HarnessContext)!;
-  const latest = useRef({ controls, reconcile });
-  latest.current = { controls, reconcile };
+  const latest = useRef({ controls, reconcile, labels });
+  latest.current = { controls, reconcile, labels };
   const [view, setView] = useState<HarnessView>();
   const [disconnected, setDisconnected] = useState(false);
   const [unknown, setUnknown] = useState(false);
@@ -99,7 +104,7 @@ export function LiveHarness({ sessionId, runId, labels, reconcile, children }: P
     }
     answer.current = (permission, choice) => {
       if (stopped || deciding || !permission.id || current?.permission?.id !== permission.id || consumed === permission.id) return;
-      if (choice && !onceOptions(permission).some((option) => option.optionId === choice)) return;
+      if (choice && !current.permission.options?.some((option) => option.optionId === choice && permissionLabel(option.kind, latest.current.labels))) return;
       window.clearTimeout(timer);
       revision++;
       consumed = permission.id;
@@ -138,17 +143,18 @@ export function LiveHarness({ sessionId, runId, labels, reconcile, children }: P
       {disconnected && <p className="notice-line tone-warn" role="status">{labels.harnessDisconnected}</p>}
       {unknown && <p className="notice-line tone-warn" role="alert">{labels.harnessDecisionUnknown}</p>}
       {children}
-      {request && <Dialog key={request.id} open title={`${harnessName(controls.id)} · ${labels.harnessPermission}`}
-        description={labels.harnessExternal} closeLabel={labels.cancel}
+      {request && <Dialog key={request.id} open title={`${harnessName(controls.id, controls.registry)} · ${labels.harnessPermission}`}
+        description={labels.harnessPermissionScope} closeLabel={labels.harnessCloseRequest}
         onOpenChange={(open) => { if (!open) answer.current?.(request, ""); }}>
-        <p className="harness-request" dir="auto">{request.title}</p>
+        {request.title.includes("[truncated]") && <p className="notice-line tone-warn">{labels.harnessTruncated}</p>}
+        <pre className="harness-request" tabIndex={0} dir="auto">{request.title}</pre>
         <div className="harness-decisions">
-          <button type="button" className="btn btn-ghost" disabled={sending} onClick={() => answer.current?.(request, "")}>{labels.cancel}</button>
-          {onceOptions(request).map((option) => (
+          <button type="button" className="btn btn-ghost" disabled={sending} onClick={() => answer.current?.(request, "")}>{labels.harnessCancelRun}</button>
+          {request.options?.map((option) => option.optionId && permissionLabel(option.kind, labels) && (
             <button key={option.optionId} type="button" disabled={sending}
               className={option.kind === "allow_once" ? "btn btn-primary" : "btn btn-secondary"}
               onClick={() => answer.current?.(request, option.optionId)}>
-              {option.kind === "allow_once" ? labels.harnessAllow : labels.harnessReject}
+              <span>{permissionLabel(option.kind, labels)}</span>
               {option.name && <bdi>{option.name}</bdi>}
             </button>
           ))}
@@ -167,6 +173,7 @@ const ACTIVITY_STATE: Record<string, CallState> = { in_progress: "running", comp
  * Message, verification or clipboard action is made from it.
  */
 export function HarnessTurn({ view, labels }: { view: HarnessView; labels: AppCopy }) {
+  const controls = useContext(HarnessContext);
   const text = view.text ?? "";
   // What was written when the thread was opened is there at once; once Core's 128 KiB tail slides
   // (or redaction rewrites an earlier prefix), skip prefix-only pacing and draw the latest tail directly.
@@ -180,7 +187,7 @@ export function HarnessTurn({ view, labels }: { view: HarnessView; labels: AppCo
   const shown = useLiveReplyText(text, sliding, caughtUp);
   const activities = view.activities ?? [];
   return (
-    <div className="harness-turn" aria-label={harnessName(view.harness)} role="group">
+    <div className="harness-turn" aria-label={harnessName(view.harness, controls?.registry)} role="group">
       {view.thought && (
         <Thought id={`${view.harness}/${view.runId}`} text={view.thought} live={!view.text && !activities.length} label={labels.messageThought} />
       )}

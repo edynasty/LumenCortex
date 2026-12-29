@@ -375,6 +375,17 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	}
 	p.checkoutDigest = checkoutDigest
 
+	// A known ID cannot authorize cancelling an invisible session or modifying
+	// its checkout. Preflight and read-only workspace requests need no executor.
+	if h.cc.HostAPIMinor < 12 {
+		switch m.Name {
+		case hostapi.MethodHubControl, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodWorktreesRemove:
+			if err := h.executionAccess(ctx, sessionID); err != nil {
+				return h.mapError(err)
+			}
+		}
+	}
+
 	// Session existence and fencing; a borrowed owner's visibility is enforced inside Core.
 	if sessionID != "" && p.v17 == nil {
 		if err := h.engine.HostSessionAccess(ctx, sessionID); err != nil {
@@ -402,6 +413,12 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	// never blocked by untrust.
 	if p.v17 != nil {
 		p.requiresTrust = requiresV17Trust(m.Name) || (hostapi.IsV17Skill(m.Name) && !p.v17.globalSkill)
+		if create, ok := p.v17.body.(*hostapi.SessionCreateWithContextRequest); ok && externalHarness(create.Harness) {
+			if err := h.engine.ValidateHarness(create.Harness); err != nil {
+				return h.mapError(err)
+			}
+			p.requiresTrust = true
+		}
 	} else {
 		p.requiresTrust = p4RequiresTrust(m.Name, raw)
 	}

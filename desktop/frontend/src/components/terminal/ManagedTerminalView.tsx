@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge, onManagedTerminalExit, onManagedTerminalOutput } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
-import { loginCommand } from "./harness-login";
+import type { LoginRequest } from "./harness-login";
 import { refusedAsUntrusted, TerminalTrustNotice } from "./TerminalTrustNotice";
 import type { TerminalViewProps } from "./TerminalView";
 import { mayTakeFocus } from "./useTerminalInstances";
@@ -35,6 +35,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
   // This promise belongs to the tab, not its observer. Restarting the view does not resend start.
   const startedRef = useRef<Promise<string> | null>(null);
   const login = useRef(instance.login);
+  if (!trust.trusted) login.current = undefined;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -84,14 +85,15 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
     };
     fitRef.current = fit;
     focusRef.current = () => terminal.focus();
-    const send = (data: string) => {
+    const send = (data: string | LoginRequest) => {
       // xterm gives the input in order. Do not race Wails promises for input sequence, coalesce
       // distinct keystrokes, or send the same input again if a response goes missing.
       const currentObserver = observer;
       input = input.then(async () => {
         if (detached || !ready || observer !== currentObserver) return;
         try {
-          await bridge.terminalWrite(id, data);
+          if (typeof data !== "string" && !data.isCurrent()) return;
+          await bridge.terminalWrite(id, typeof data === "string" ? data : data.login + "\r");
         } catch (reason) {
           refuse(reason, currentObserver);
         }
@@ -171,7 +173,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
         ready = true;
         connecting = false;
         if (login.current) {
-          send(loginCommand(login.current) + "\r");
+          send(login.current);
           login.current = undefined;
         }
         for (const data of early.splice(0)) send(data);

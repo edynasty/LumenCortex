@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { isExternal } from "./hooks/useHarness";
+import { HarnessRegistryContext, isExternal } from "./hooks/useHarness";
 import { HarnessTerminalContext, useHarnessTerminal } from "../components/terminal/harness-login";
 import { MAX_TERMINALS } from "../components/terminal/useTerminalInstances";
 import { fill } from "../lib/i18n/fill";
@@ -58,7 +58,7 @@ export function WorkspaceView(props: Props) {
     void ideNav.navigate({ checkoutKey: quote.checkoutKey, path: quote.path, line: quote.startLine, revision: quote.revision });
   const debug = useWorkspaceDebug({ workspace, workbenchState: props.workbenchState, ide, sessions: props.sessions, labels, onError: props.onError });
   const panel = usePanelDock(props.workbenchState.mode);
-  const login = useHarnessTerminal(workspace, props.workspaceGeneration ?? 0, () => {
+  const login = useHarnessTerminal(workspace, props.workspaceGeneration ?? 0, c.harness.canInteract, props.config.globalDigest, () => {
     if (!panel.open || panel.shown !== "terminal") panel.toggleTerminal();
   }, () => props.onError(fill(labels.terminalAddLimit, { max: MAX_TERMINALS })));
   const nativeRuns = useMemo(() => {
@@ -69,7 +69,7 @@ export function WorkspaceView(props: Props) {
   const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
   runCommand.current = run;
   const plugins = usePluginCatalog({ workspace, workspaceGeneration: props.workspaceGeneration, labels, onError: props.onError });
-  const page = useWorkspacePages(props);
+  const page = useWorkspacePages(props, c.harness.registry);
   const home = useHomeSections(props.sessions, props.activeRunIds);
   const needsYou = useNeedsYou(
     props.sessions,
@@ -156,6 +156,7 @@ export function WorkspaceView(props: Props) {
   }
 
   return (
+    <HarnessRegistryContext.Provider value={c.harness.registry}>
     <HarnessTerminalContext.Provider value={login}>
     <WorkspaceChrome
       shell={shell}
@@ -294,5 +295,6 @@ export function WorkspaceView(props: Props) {
       <IdeSwitchDialog ask={ideNav.ask} labels={labels} onCancel={ideNav.cancelAsk} />
     </WorkspaceChrome>
     </HarnessTerminalContext.Provider>
+    </HarnessRegistryContext.Provider>
   );
 }

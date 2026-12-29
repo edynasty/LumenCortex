@@ -91,6 +91,7 @@ var errorCodes = []struct {
 	{runtime.ErrUnknownModel, hostapi.CodeInvalidArgument},
 	{runtime.ErrModelWithoutToolCalling, hostapi.CodeInvalidArgument},
 	{runtime.ErrUnknownAgent, hostapi.CodeInvalidArgument},
+	{runtime.ErrUnknownHarness, hostapi.CodeInvalidArgument},
 	{runtime.ErrAgentNotForConversation, hostapi.CodeInvalidArgument},
 	{runtime.ErrAgentUseMismatch, hostapi.CodeInvalidArgument},
 	{runtime.ErrInvalidCleanupOptions, hostapi.CodeInvalidArgument},

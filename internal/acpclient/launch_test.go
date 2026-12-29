@@ -86,6 +86,46 @@ func TestResolveChecksProjectTrustAndPinsGlobalExecutable(t *testing.T) {
 	}
 }
 
+func TestResolveCustomHarnessRequiresGlobalRegistration(t *testing.T) {
+	home, global, ws := launchFixture(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "custom-1"
+	shadow := filepath.Join(home, id)
+	if runtime.GOOS == "windows" {
+		shadow += ".exe"
+	}
+	launchFile(t, shadow, "")
+	t.Setenv("PATH", home)
+	t.Setenv("PROJECT_SETTING", "project-only")
+	launchConfig(t, ws, config.File{Harnesses: map[string]config.Harness{id: {
+		Path: shadow, AuthMethod: "project", EnvPassthrough: []string{"PROJECT_SETTING"},
+	}}})
+	f := config.File{TrustedWorkspaces: []string{ws}}
+	launchConfig(t, global, f)
+	if _, err := Resolve(ws, ws, id); err != ErrMissing {
+		t.Fatalf("unregistered executable on PATH or project override was eligible: %v", err)
+	}
+	f.Harnesses = map[string]config.Harness{id: {Path: bin, AuthMethod: "oauth-device"}}
+	launchConfig(t, global, f)
+	got, err := Resolve(ws, ws, id)
+	if err != nil || got.Harness != id || got.Path != bin || got.AuthMethod != "oauth-device" || !slices.Equal(got.Args, []string{"acp"}) || slices.Contains(got.Env, "PROJECT_SETTING=project-only") {
+		t.Fatalf("global registration or defaults lost: %v", err)
+	}
+	f.Harnesses[id] = config.Harness{Path: bin, Args: []string{}}
+	launchConfig(t, global, f)
+	if got, err := Resolve(ws, ws, id); err != nil || len(got.Args) != 0 || got.AuthMethod != "" {
+		t.Fatalf("custom wrapper received unexpected defaults: %v", err)
+	}
+	f.TrustedWorkspaces = nil
+	launchConfig(t, global, f)
+	if _, err := Resolve(ws, ws, id); err != ErrUntrusted {
+		t.Fatalf("custom harness bypassed trust revocation: %v", err)
+	}
+}
+
 func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 	home, global, ws := launchFixture(t)
 	t.Chdir(ws)
@@ -104,10 +144,28 @@ func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "not-for-child")
 	t.Setenv("NODE_OPTIONS", "--require=unsafe")
 	t.Setenv("UNRELATED", "private")
+	t.Setenv("LCX_INTERNAL", "private")
+	t.Setenv("CUSTOM_REGION", "east")
+	t.Setenv("VENDOR_ROUTE", "provider-only")
+	t.Setenv("AGENT_MODE", "{secret:private}")
+	t.Setenv("AGENT_HOST", "test\nBASH_ENV=unsafe")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:1234")
+	t.Setenv("HTTPS_PROXY", "user:private@proxy.invalid")
+	t.Setenv("ALL_PROXY", "socks5://proxy.invalid")
+	t.Setenv("NO_PROXY", "localhost,.example.org")
+	if runtime.GOOS != "windows" {
+		t.Setenv("https_proxy", "http://lowercase.invalid")
+	}
+	t.Setenv("SSL_CERT_FILE", filepath.Join(home, "cert.pem"))
+	t.Setenv("NODE_EXTRA_CA_CERTS", filepath.Join(home, "extra.pem"))
 	f := config.File{
 		TrustedWorkspaces: []string{ws},
 		Execution:         &config.Execution{PathPrepend: []string{"~/my tools"}, Env: map[string]string{"NATIVE_TOOL_SETTING": "yes"}},
-		Providers:         map[string]config.Provider{"p": {Settings: &config.ProviderSettings{APIKey: "{env:LANG}"}}},
+		Harnesses:         map[string]config.Harness{"omp": {EnvPassthrough: []string{"CUSTOM_REGION", "VENDOR_ROUTE", "AGENT_MODE", "AGENT_HOST", "HTTP_PROXY"}}},
+		Providers: map[string]config.Provider{
+			"p": {Settings: &config.ProviderSettings{APIKey: "{env:LANG}"}},
+			"q": {Settings: &config.ProviderSettings{APIKey: "{env:VENDOR_ROUTE}"}},
+		},
 	}
 	launchConfig(t, global, f)
 	got, err := Resolve(ws, ws, "omp")
@@ -117,11 +175,24 @@ func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 	if !slices.Contains(got.Env, "HOME="+home) || !slices.Contains(got.Env, "XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME")) {
 		t.Fatal("agent lost its own login directories")
 	}
+	for _, key := range []string{"CUSTOM_REGION", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
+		if !slices.Contains(got.Env, key+"="+os.Getenv(key)) {
+			t.Errorf("safe default or configured %s was not inherited", key)
+		}
+	}
+	if runtime.GOOS != "windows" && !slices.Contains(got.Env, "https_proxy=http://lowercase.invalid") {
+		t.Fatal("lowercase proxy missing")
+	}
 	var path []string
+	seen := make(map[string]bool)
 	for _, entry := range got.Env {
 		key, value, _ := strings.Cut(entry, "=")
+		if seen[key] {
+			t.Errorf("duplicate inherited variable %s", key)
+		}
+		seen[key] = true
 		switch key {
-		case "LANG", "OPENAI_API_KEY", "NODE_OPTIONS", "UNRELATED", "NATIVE_TOOL_SETTING":
+		case "LANG", "OPENAI_API_KEY", "NODE_OPTIONS", "UNRELATED", "NATIVE_TOOL_SETTING", "LCX_INTERNAL", "VENDOR_ROUTE", "AGENT_MODE", "AGENT_HOST", "HTTPS_PROXY":
 			t.Fatalf("leaked %s to external agent", key)
 		case "PATH":
 			path = filepath.SplitList(value)
@@ -131,9 +202,10 @@ func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 		t.Fatal("child PATH differs from safe executable search")
 	}
 	f.Execution = nil
+	f.Harnesses = nil
 	launchConfig(t, global, f)
-	if got, err := Resolve(ws, ws, "omp"); err != nil || got.Path != filepath.Join(inherited, name) {
-		t.Fatalf("searched the daemon cwd ahead of absolute PATH: %v", err)
+	if got, err := Resolve(ws, ws, "omp"); err != nil || got.Path != filepath.Join(inherited, name) || slices.Contains(got.Env, "CUSTOM_REGION=east") {
+		t.Fatalf("searched the daemon cwd ahead of absolute PATH or retained a revoked environment grant: %v", err)
 	}
 }
 
@@ -141,19 +213,25 @@ func TestResolveGUIInstallDirectories(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix GUI install paths")
 	}
-	home, global, ws := launchFixture(t)
-	launchConfig(t, global, config.File{TrustedWorkspaces: []string{ws}})
-	for tool, location := range map[string]string{"omp": ".bun", "agy": ".local"} {
-		dir := filepath.Join(home, location, "bin")
-		bin := filepath.Join(dir, tool)
-		launchFile(t, bin, "")
-		got, err := Resolve(ws, ws, tool)
-		if err != nil || got.Path != bin || !slices.ContainsFunc(got.Env, func(entry string) bool {
-			value, ok := strings.CutPrefix(entry, "PATH=")
-			return ok && slices.Contains(filepath.SplitList(value), dir)
-		}) {
-			t.Fatalf("%s not usable from a GUI environment: %v", tool, err)
-		}
+	for _, tc := range []struct{ tool, location string }{
+		{"omp", ".bun/bin"}, {"agy", ".local/bin"}, {"opencode", ".opencode/bin"},
+		{"opencode", ".cargo/bin"}, {"opencode", ".local/share/mise/shims"}, {"opencode", ".volta/bin"},
+		{"opencode", ".local/share/fnm/aliases/default/bin"}, {"opencode", "Library/Application Support/fnm/aliases/default/bin"},
+	} {
+		t.Run(tc.location, func(t *testing.T) {
+			home, global, ws := launchFixture(t)
+			launchConfig(t, global, config.File{TrustedWorkspaces: []string{ws}})
+			dir := filepath.Join(home, tc.location)
+			bin := filepath.Join(dir, tc.tool)
+			launchFile(t, bin, "")
+			got, err := Resolve(ws, ws, tc.tool)
+			if err != nil || got.Path != bin || !slices.ContainsFunc(got.Env, func(entry string) bool {
+				value, ok := strings.CutPrefix(entry, "PATH=")
+				return ok && slices.Contains(filepath.SplitList(value), dir)
+			}) {
+				t.Fatalf("%s not usable from a GUI environment: %v", tc.tool, err)
+			}
+		})
 	}
 }
 

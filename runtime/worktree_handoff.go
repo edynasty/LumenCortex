@@ -181,7 +181,7 @@ func (e *Engine) ApplySessionWorktree(ctx context.Context, sessionID string) (Wo
 		case role == WorktreeUncertain:
 			return WorktreeApplyResult{}, fmt.Errorf("%w: %s", ErrWorktreeOwnership, reason)
 		}
-		lease, err := e.acquireWorktreeLease(identity.Path, true)
+		lease, err := e.ownerCheckoutLease(sessionID, identity.Path)
 		if err != nil {
 			return WorktreeApplyResult{}, err
 		}

@@ -554,10 +554,10 @@ func TestPinnedDaemonHost13Primitives(t *testing.T) {
 }
 
 // Host API 1.10 adds the three external execution methods behind a daemon-only, explicitly granted
-// capability; 1.11 adds the live reply stream behind an ordinary one.
+// capability; 1.11 adds the ordinary live reply stream; 1.12 adds the opt-in registry read.
 func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
-	if hostapi.APIVersion != "1.11" || len(hostapi.Catalog()) != 212 {
-		t.Fatalf("Host API %s with %d methods, want 1.11 with 212", hostapi.APIVersion, len(hostapi.Catalog()))
+	if hostapi.APIVersion != "1.12" || len(hostapi.Catalog()) != 213 {
+		t.Fatalf("Host API %s with %d methods, want 1.12 with 213", hostapi.APIVersion, len(hostapi.Catalog()))
 	}
 	v17 := 0
 	for _, m := range hostapi.Catalog() {
@@ -615,7 +615,7 @@ func explicitCapability(c string) bool {
 // and "--grants all" negotiates the current Host version without any of them.
 // The 1.8 provider probe and the 1.11 live reply are ordinary capabilities: both have them.
 func TestPinnedDaemonHarnessAllExcludesExplicit(t *testing.T) {
-	_, d := startPinnedDaemon(t, [2]string{"v17-owner", daemonGrants()}, [2]string{"v17-all", "all"})
+	ctx, d := startPinnedDaemon(t, [2]string{"v17-owner", daemonGrants()}, [2]string{"v17-all", "all"})
 	owner, all := d.open(d.tokens[0]), d.open(d.tokens[1])
 	for _, c := range hostapi.SupportedCapabilities() {
 		if !explicitCapability(c) || c == hostapi.CapSessionContextExperience {
@@ -641,4 +641,31 @@ func TestPinnedDaemonHarnessAllExcludesExplicit(t *testing.T) {
 	if owner.Host.Handshake().HostAPI != hostapi.APIVersion || all.Host.Handshake().HostAPI != hostapi.APIVersion {
 		t.Fatalf("handshake did not select %s", hostapi.APIVersion)
 	}
+	w, err := owner.Host.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: d.ws})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := hostapi.Scope{WorkspaceID: w.Workspace.WorkspaceID}
+	registry, err := owner.Host.ListHarnesses(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtins := map[string]bool{"omp": true, "agy": true, "opencode": true}
+	for _, entry := range registry {
+		if !builtins[entry.ID] || entry.Label == "" {
+			t.Fatalf("unexpected untrusted workspace registry entry: %+v", entry)
+		}
+		delete(builtins, entry.ID)
+	}
+	if len(builtins) != 0 {
+		t.Fatalf("missing builtins: %v", builtins)
+	}
+	_, err = all.Host.ListHarnesses(ctx, scope)
+	requireCode(t, err, hostapi.CodePermissionDenied)
+	params, err := json.Marshal(hostapi.ListHarnessesRequest{Scope: scope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = all.transport.Call(ctx, hostapi.MethodListHarnesses, params)
+	requireCode(t, err, hostapi.CodePermissionDenied)
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 
 // A private stdio child of this test binary, never an installed agent. The
 // permission is the synchronization point: the turn cannot finish before the
-// SDK receives the pending callback and sends the matching one-shot decision.
+// SDK receives the pending callback and sends the matching decision. This
+// peer has no load or resume support: only the original child can continue.
 func TestHarnessWirePeer(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "harness-wire-peer" {
 		return
@@ -30,6 +32,7 @@ func TestHarnessWirePeer(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	var prompt json.RawMessage
 	selected := false
+	turn := 0
 	for scanner.Scan() {
 		var r struct {
 			ID     json.RawMessage
@@ -50,6 +53,9 @@ func TestHarnessWirePeer(t *testing.T) {
 		case "initialize":
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"wire","version":"fixture"},"agentCapabilities":{"promptCapabilities":{"embeddedContext":true}}}}`+"\n", r.ID)
 		case "session/new", "session/set_config_option":
+			if turn != 0 && r.Method == "session/new" {
+				os.Exit(7)
+			}
 			model := "a"
 			if r.Method == "session/set_config_option" {
 				if r.Params.ConfigID != "model" || r.Params.Value != "b" {
@@ -59,15 +65,21 @@ func TestHarnessWirePeer(t *testing.T) {
 			}
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"remote","configOptions":[{"id":"model","type":"select","name":"Model","category":"model","currentValue":%q,"options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}]}}`+"\n", r.ID, model)
 		case "session/prompt":
-			if !selected || len(r.Params.Prompt) != 2 || r.Params.Prompt[0].Text != "review\n\nWorkspace context attachments:\n- @sample.txt" || r.Params.Prompt[1].Resource.Text != "attached text" {
+			turn++
+			if turn == 2 && selected && len(r.Params.Prompt) == 1 && r.Params.Prompt[0].Text == "follow-up" {
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"remote","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"same child"}}}}`)
+				fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", r.ID)
+				continue
+			}
+			if turn != 1 || !selected || len(r.Params.Prompt) != 2 || r.Params.Prompt[0].Text != "review\n\nWorkspace context attachments:\n- @sample.txt" || !strings.Contains(r.Params.Prompt[1].Resource.Text, "File: sample.txt ---\nattached text\n--- End file: sample.txt") {
 				os.Exit(4)
 			}
 			prompt = r.ID
 			fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"remote","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"display only"}}}}`)
 			fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"remote","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}`)
-			fmt.Println(`{"jsonrpc":"2.0","method":"session/request_permission","id":"ask","params":{"sessionId":"remote","toolCall":{"title":"Read sample"},"options":[{"kind":"allow_once","name":"Once","optionId":"once"}]}}`)
+			fmt.Println(`{"jsonrpc":"2.0","method":"session/request_permission","id":"ask","params":{"sessionId":"remote","toolCall":{"title":"Read sample"},"options":[{"kind":"allow_once","name":"Once","optionId":"once"},{"kind":"allow_always","name":"Always","optionId":"persist"},{"kind":"reject_always","name":"Never","optionId":"never"}]}}`)
 		case "":
-			if string(r.ID) != `"ask"` || r.Result.Outcome.OptionID != "once" {
+			if string(r.ID) != `"ask"` || r.Result.Outcome.OptionID != os.Args[len(os.Args)-2] {
 				os.Exit(5)
 			}
 			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", prompt)
@@ -79,6 +91,12 @@ func TestHarnessWirePeer(t *testing.T) {
 }
 
 func TestExternalHarnessWireLifecycle(t *testing.T) {
+	for _, name := range []string{"agy", "sample-agent"} {
+		t.Run(name, func(t *testing.T) { harnessWireLifecycle(t, name) })
+	}
+}
+
+func harnessWireLifecycle(t *testing.T, name string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	e, root := p4WP2TrustedDaemon(t)
@@ -91,7 +109,11 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	global := filepath.Join(dir, config.FileName)
-	doc := fmt.Sprintf(`{"trustedWorkspaces":[%q],"harnesses":{"agy":{"path":%q,"args":["-test.run=^TestHarnessWirePeer$","--","harness-wire-peer"]}}}`, root, exe)
+	choice := "persist"
+	if name == "agy" {
+		choice = "once"
+	}
+	doc := fmt.Sprintf(`{"trustedWorkspaces":[%q],"harnesses":{%q:{"label":"Wire Agent","loginCommand":"wire login","path":%q,"args":["-test.run=^TestHarnessWirePeer$","--",%q,"harness-wire-peer"]}}}`, root, name, exe, choice)
 	if err := os.WriteFile(global, []byte(doc), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -110,22 +132,30 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 	scope := hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
 	ns := c.Handshake().CommandNamespace
 	cmd := hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "create"}
+	entries, err := c.ListHarnesses(ctx, scope)
+	if err != nil || !slices.Contains(entries, hostapi.HarnessDescriptor{ID: name, Label: "Wire Agent", LoginCommand: "wire login"}) || !slices.ContainsFunc(entries, func(d hostapi.HarnessDescriptor) bool { return d.ID == "opencode" }) {
+		t.Fatalf("registered harnesses: %+v %v", entries, err)
+	}
+	wire, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.12", hostapi.MethodListHarnesses, hostapi.ListHarnessesRequest{Scope: scope}, nil)
+	if he != nil || bytes.Contains(wire, []byte(exe)) || bytes.Contains(wire, []byte("harness-wire-peer")) {
+		t.Fatalf("registry exposed private launch details or failed: %v", he)
+	}
 	settings := []hostapi.HarnessSetting{{ID: "model", Value: "b"}}
-	probe, err := c.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "agy", Settings: settings})
+	probe, err := c.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{Scope: scope, Harness: name, Settings: settings})
 	if err != nil || probe.Status != "ready" || probe.Version != "fixture" || len(probe.ConfigOptions) != 1 || probe.ConfigOptions[0].CurrentValue != "b" {
 		t.Fatalf("probe: %+v %v", probe, err)
 	}
-	req := hostapi.SessionCreateWithContextRequest{Scope: scope, AttachmentID: ws.AttachmentID, Goal: "review", ContextPaths: []string{"sample.txt"}, Harness: "agy"}
+	req := hostapi.SessionCreateWithContextRequest{Scope: scope, AttachmentID: ws.AttachmentID, Goal: "review", ContextPaths: []string{"sample.txt"}, Harness: name}
 	created, rec, err := c.SessionCreateWithContext(ctx, cmd, req)
-	if err != nil || rec == nil || created.Harness != "agy" || created.SessionID == "" {
+	if err != nil || rec == nil || created.Harness != name || created.SessionID == "" {
 		t.Fatalf("create: %+v %v", created, err)
 	}
 	replay, _, err := c.SessionCreateWithContext(ctx, cmd, req)
-	if err != nil || replay.SessionID != created.SessionID || replay.Harness != "agy" {
+	if err != nil || replay.SessionID != created.SessionID || replay.Harness != name {
 		t.Fatalf("replay: %+v %v", replay, err)
 	}
 	rows, err := c.ListSessionRows(ctx, hostapi.ListSessionsRequest{Scope: scope})
-	if err != nil || len(rows.Sessions) != 1 || rows.Sessions[0].Session.Harness != "agy" || rows.Sessions[0].Delegation != "" {
+	if err != nil || len(rows.Sessions) != 1 || rows.Sessions[0].Session.Harness != name || rows.Sessions[0].Delegation != "" {
 		t.Fatalf("session rows: %+v %v", rows, err)
 	}
 	scope.SessionID = created.SessionID
@@ -138,10 +168,10 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 		}
 		return v
 	}
-	if v := read(); v.Harness != "agy" || v.Status != "idle" {
+	if v := read(); v.Harness != name || v.Status != "idle" {
 		t.Fatalf("before admission: %+v", v)
 	}
-	start := hostapi.StartIntentRequest{Scope: scope, CommandNamespace: ns, CommandID: "start", Harness: "agy", Mode: hostapi.ModeInteractive, HarnessSettings: settings, RequiredCapabilities: []string{hostapi.CapExternalHarness}}
+	start := hostapi.StartIntentRequest{Scope: scope, CommandNamespace: ns, CommandID: "start", Harness: name, Mode: hostapi.ModeInteractive, HarnessSettings: settings, RequiredCapabilities: []string{hostapi.CapExternalHarness}}
 	receipt, err := c.StartIntent(ctx, start)
 	if err != nil || receipt.RunID == "" || receipt.EffectiveIntent != nil {
 		t.Fatalf("start: %+v %v", receipt, err)
@@ -153,9 +183,21 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 		for {
 			v := read()
 			if done(v) {
-				return v
-			}
-			if v.Status != "running" {
+				if v.Status != "completed" {
+					return v
+				}
+				// The terminal snapshot precedes release of the run lock. Wait
+				// for that release before exercising continuation or deletion.
+				raw, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.12", hostapi.MethodActiveRuns, hostapi.ActiveRunsRequest{Scope: req.Scope}, nil)
+				var envelope hostapi.IPCResponse
+				var active hostapi.ActiveRunsView
+				if he != nil || json.Unmarshal(raw, &envelope) != nil || json.Unmarshal(envelope.Result, &active) != nil {
+					t.Fatalf("active runs: %s %v", raw, he)
+				}
+				if len(active.Runs) == 0 {
+					return v
+				}
+			} else if v.Status != "running" {
 				t.Fatalf("unexpected state: %+v", v)
 			}
 			select {
@@ -166,14 +208,48 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 		}
 	}
 	live := wait(func(v hostapi.HarnessView) bool { return v.Permission != nil })
-	if live.RunID != receipt.RunID || live.Thought != "display only" || live.Text != "answer" || len(live.Permission.Options) != 1 {
+	if live.RunID != receipt.RunID || live.Thought != "display only" || live.Text != "answer" || len(live.Permission.Options) != 3 || !slices.Equal(live.Settings, settings) {
 		t.Fatalf("pending: %+v", live)
 	}
 	answer := hostapi.AnswerHarnessPermissionRequest{Scope: scope, RunID: live.RunID, PermissionID: live.Permission.ID, OptionID: "other"}
 	if _, err := c.AnswerHarnessPermission(ctx, answer); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
 		t.Fatalf("unknown choice: %v", err)
 	}
-	answer.OptionID = "once"
+	answer.OptionID = "persist"
+	for _, version := range []string{"1.10", "1.11"} {
+		raw, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, version, hostapi.MethodHarnessState, state, nil)
+		want := hostapi.CodePreconditionFailed
+		if name == "agy" {
+			if he != nil || !bytes.Contains(raw, []byte(`"allow_once"`)) || bytes.Contains(raw, []byte("_always")) || bytes.Contains(raw, []byte(`"settings"`)) {
+				t.Fatalf("%s state projection: %s %v", version, raw, he)
+			}
+		} else {
+			want = hostapi.CodeNotSupported
+			if he == nil || he.Code != want {
+				t.Fatalf("%s revealed incompatible session: %v", version, he)
+			}
+			for method, params := range map[string]any{hostapi.MethodListSessionRows: hostapi.ListSessionsRequest{Scope: req.Scope}, hostapi.MethodActiveRuns: hostapi.ActiveRunsRequest{Scope: req.Scope}} {
+				raw, he, _ = callDaemonRPCRawVersion(t, e.cli, tok, version, method, params, nil)
+				if he != nil || bytes.Contains(raw, []byte(created.SessionID)) {
+					t.Fatalf("%s %s leaked session: %s %v", version, method, raw, he)
+				}
+			}
+			stop := hostapi.StopRunRequest{Scope: scope, RunID: receipt.RunID, SessionEpoch: receipt.SessionEpoch}
+			_, he, _ = callDaemonRPCRawVersion(t, e.cli, tok, version, hostapi.MethodStopRun, stop, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "legacy-stop-" + version})
+			if he == nil || he.Code != want {
+				t.Fatalf("%s stop incompatible session: %v", version, he)
+			}
+		}
+		forged := answer
+		if name != "agy" {
+			forged.OptionID = ""
+		}
+		_, he, _ = callDaemonRPCRawVersion(t, e.cli, tok, version, hostapi.MethodAnswerHarnessPermission, forged, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: live.Permission.ID})
+		if he == nil || he.Code != want {
+			t.Fatalf("%s forged option: %v", version, he)
+		}
+	}
+	answer.OptionID = choice
 	if v, err := c.AnswerHarnessPermission(ctx, answer); err != nil || v.Permission != nil {
 		t.Fatalf("decision: %+v %v", v, err)
 	}
@@ -181,7 +257,7 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 		t.Fatalf("decision replay: %v", err)
 	}
 	final := wait(func(v hostapi.HarnessView) bool { return v.Status == "completed" })
-	if final.Text != "" || final.Thought != "" || final.Permission != nil {
+	if final.Text != "" || final.Thought != "" || final.Permission != nil || !slices.Equal(final.Settings, settings) || len(final.ConfigOptions) != 1 || final.ConfigOptions[0].CurrentValue != "b" {
 		t.Fatalf("terminal snapshot retained live body: %+v", final)
 	}
 	page, err := c.MessageViews(ctx, hostapi.MessageViewsRequest{Scope: scope})
@@ -191,6 +267,49 @@ func TestExternalHarnessWireLifecycle(t *testing.T) {
 	engine := e.d.workspaces.Engines()[scope.WorkspaceID]
 	if _, err := engine.GetHostReceipt(ctx, ns, answer.PermissionID, id, scope.WorkspaceID); !errors.Is(err, session.ErrHostReceiptNotFound) {
 		t.Fatalf("live decision wrote a durable receipt: %v", err)
+	}
+	deleteReq := hostapi.DeleteSessionRequest{Scope: scope}
+	deleteCmd := &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "delete"}
+	if name != "agy" {
+		// The run has released the session, but its child is still resident.
+		// Refusal must precede both receipt reservation and peer retirement.
+		_, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.11", hostapi.MethodDeleteSession, deleteReq, deleteCmd)
+		if he == nil || he.Code != hostapi.CodeNotSupported {
+			t.Fatalf("1.11 deleted an invisible session: %v", he)
+		}
+		if _, err := engine.GetHostReceipt(ctx, ns, deleteCmd.CommandID, id, scope.WorkspaceID); !errors.Is(err, session.ErrHostReceiptNotFound) {
+			t.Fatalf("legacy refusal reserved the delete: %v", err)
+		}
+	}
+	// Reconnect without probing or re-sending selections. A new peer cannot
+	// load this session and cannot produce the second answer.
+	c = p4WP2Dial(t, ctx, e, tok)
+	start.CommandID, start.Input, start.HarnessSettings = "follow-up", "follow-up", nil
+	second, err := c.StartIntent(ctx, start)
+	if err != nil || second.RunID == "" || second.RunID == receipt.RunID {
+		t.Fatalf("continue: %+v %v", second, err)
+	}
+	continued := wait(func(v hostapi.HarnessView) bool { return v.Status == "completed" })
+	if !slices.Equal(continued.Settings, settings) {
+		t.Fatalf("settings lost on continuation: %+v", continued)
+	}
+	page, err = c.MessageViews(ctx, hostapi.MessageViewsRequest{Scope: scope})
+	if err != nil || len(page.Messages) != 4 || page.Messages[2].Text != "follow-up" || page.Messages[3].Text != "same child" || page.Messages[3].DisplayThought != "" {
+		t.Fatalf("second turn: %+v %v", page, err)
+	}
+	version := "1.12"
+	if name == "agy" {
+		version = "1.11"
+	}
+	deleted, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, version, hostapi.MethodDeleteSession, deleteReq, deleteCmd)
+	var envelope hostapi.IPCResponse
+	var result hostapi.DeleteSessionResult
+	if he != nil || json.Unmarshal(deleted, &envelope) != nil || envelope.Receipt == nil || envelope.Receipt.Outcome != hostapi.OutcomeSucceeded || json.Unmarshal(envelope.Result, &result) != nil || result.SessionID != scope.SessionID {
+		t.Fatalf("%s delete: %s %v", version, deleted, he)
+	}
+	replayed, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.11", hostapi.MethodDeleteSession, deleteReq, deleteCmd)
+	if he != nil || !bytes.Equal(replayed, deleted) {
+		t.Fatalf("1.11 delete receipt replay: %s %v", replayed, he)
 	}
 }
 
@@ -229,6 +348,24 @@ func TestExternalHarnessWireNegotiation(t *testing.T) {
 			t.Fatalf("%s %s: got %v, want %s", version, method, he, want)
 		}
 	}
+	for _, version := range []string{"1.10", "1.11"} {
+		refuse(version, hostapi.MethodListHarnesses, hostapi.ListHarnessesRequest{Scope: scope}, nil, hostapi.CodeNotSupported)
+		newer := create
+		newer.Harness = "opencode"
+		refuse(version, hostapi.MethodSessionCreateWithContext, newer, meta, hostapi.CodeNotSupported)
+		refuse(version, hostapi.MethodProbeHarness, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "opencode"}, nil, hostapi.CodeNotSupported)
+	}
+	unknown := create
+	unknown.Harness = "unregistered-agent"
+	if _, _, err := c.SessionCreateWithContext(t.Context(), *meta, unknown); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("unknown executor created a session: %v", err)
+	}
+	if _, err := c.ProbeHarness(t.Context(), hostapi.ProbeHarnessRequest{Scope: scope, Harness: unknown.Harness}); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("unknown executor probed: %v", err)
+	}
+	if rows, err := c.ListSessionRows(t.Context(), hostapi.ListSessionsRequest{Scope: scope}); err != nil || len(rows.Sessions) != 0 {
+		t.Fatalf("unknown executor wrote a session: %+v %v", rows, err)
+	}
 	refuse("1.9", hostapi.MethodSessionCreateWithContext, create, meta, hostapi.CodeNotSupported)
 	refuse("1.9", hostapi.MethodProbeHarness, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "omp"}, nil, hostapi.CodeNotSupported)
 	created, _, err := c.SessionCreateWithContext(t.Context(), *meta, create)
@@ -242,6 +379,16 @@ func TestExternalHarnessWireNegotiation(t *testing.T) {
 	}
 	meta.CommandID = "start"
 	start := hostapi.StartIntentRequest{Scope: scope, CommandNamespace: ns, CommandID: meta.CommandID, Harness: "omp", Mode: hostapi.ModeInteractive}
+	unknownStart := start
+	unknownStart.Harness = unknown.Harness
+	if _, err := c.StartIntent(t.Context(), unknownStart); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("unknown start: %v", err)
+	}
+	engine := e.d.workspaces.Engines()[scope.WorkspaceID]
+	if _, err := engine.GetHostReceipt(t.Context(), ns, meta.CommandID, id, scope.WorkspaceID); !errors.Is(err, session.ErrHostReceiptNotFound) {
+		t.Fatalf("unknown start reserved a receipt: %v", err)
+	}
+	refuse("1.11", hostapi.MethodStartIntent, unknownStart, meta, hostapi.CodeNotSupported)
 	refuse("1.9", hostapi.MethodStartIntent, start, meta, hostapi.CodeNotSupported)
 	for _, field := range []string{`"harness":""`, `"harnessSettings":[]`, `"harnessPaths":[]`} {
 		body := json.RawMessage(fmt.Sprintf(`{"scope":{"workspaceId":%q,"sessionId":%q},"commandNamespace":%q,"commandId":"start","mode":"interactive",%s}`, scope.WorkspaceID, scope.SessionID, ns, field))
@@ -266,7 +413,58 @@ func TestExternalHarnessWireNegotiation(t *testing.T) {
 	absent.WorkspaceID = "unopened-workspace"
 	refuse("1.10", hostapi.MethodHarnessState, hostapi.HarnessStateRequest{Scope: absent}, nil, hostapi.CodePermissionDenied)
 	without(hostapi.CapExternalHarness)
+	refuse("1.12", hostapi.MethodListHarnesses, hostapi.ListHarnessesRequest{Scope: hostapi.Scope{WorkspaceID: absent.WorkspaceID}}, nil, hostapi.CodePermissionDenied)
+	unknownStart.Scope = absent
+	refuse("1.12", hostapi.MethodStartIntent, unknownStart, meta, hostapi.CodePermissionDenied)
 	refuse("1.10", hostapi.MethodStartIntent, start, meta, hostapi.CodePermissionDenied)
 	refuse("1.10", hostapi.MethodSessionCreateWithContext, create, meta, hostapi.CodePermissionDenied)
 	refuse("1.10", hostapi.MethodProbeHarness, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "omp"}, nil, hostapi.CodePermissionDenied)
+}
+
+func TestExternalHarnessWireUntrustedNoEffects(t *testing.T) {
+	e, root := p4WP2TrustedDaemon(t)
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent := filepath.Join(e.base, "missing-agent")
+	doc := fmt.Sprintf(`{"harnesses":{"omp":{"path":%q,"label":"Private label","loginCommand":"custom login"},"private-agent":{"path":%q,"args":["acp"],"label":"Private label"}}}`, absent, absent)
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	id, tok := e.register(t, "untrusted-wire", nil)
+	c := p4WP2Dial(t, ctx, e, tok)
+	ws, err := c.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: root, KeepOpen: true})
+	if err != nil || ws.Workspace.Trusted {
+		t.Fatalf("untrusted workspace: %+v %v", ws, err)
+	}
+	scope := hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+	entries, err := c.ListHarnesses(ctx, scope)
+	if err != nil || len(entries) != 3 || slices.ContainsFunc(entries, func(d hostapi.HarnessDescriptor) bool {
+		return d.ID == "private-agent" || d.Label == "Private label" || d.LoginCommand == "custom login"
+	}) {
+		t.Fatalf("private registry disclosed: %+v %v", entries, err)
+	}
+	probe, err := c.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "omp"})
+	if err != nil || probe.Status != "untrusted" {
+		t.Fatalf("untrusted probe touched executable: %+v %v", probe, err)
+	}
+	meta := hostapi.IPCCommandMeta{CommandNamespace: c.Handshake().CommandNamespace, CommandID: "denied"}
+	// The first refusal happens before namespace sync. Seed a known active
+	// namespace so a lookup proves the absence of this exact command receipt.
+	engine := e.d.workspaces.Engines()[scope.WorkspaceID]
+	if err := engine.SyncHostNamespace(ctx, meta.CommandNamespace, id, scope.WorkspaceID, session.HostNamespaceActive); err != nil {
+		t.Fatal(err)
+	}
+	create := hostapi.SessionCreateWithContextRequest{Scope: scope, AttachmentID: ws.AttachmentID, Goal: "blocked", Harness: "omp"}
+	if _, _, err := c.SessionCreateWithContext(ctx, meta, create); hostapi.CodeOf(err) != hostapi.CodeWorkspaceUntrusted {
+		t.Fatalf("untrusted create: %v", err)
+	}
+	if rows, err := c.ListSessionRows(ctx, hostapi.ListSessionsRequest{Scope: scope}); err != nil || len(rows.Sessions) != 0 {
+		t.Fatalf("untrusted session written: %+v %v", rows, err)
+	}
+	if _, err := engine.GetHostReceipt(ctx, meta.CommandNamespace, meta.CommandID, id, scope.WorkspaceID); !errors.Is(err, session.ErrHostReceiptNotFound) {
+		t.Fatalf("untrusted create reserved a receipt: %v", err)
+	}
 }

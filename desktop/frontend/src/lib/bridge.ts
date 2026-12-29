@@ -13,6 +13,7 @@ import type { PluginContributionTarget, PluginDeclarativeActionResult, PluginDec
 import type {
   AgentCatalog,
   AgentConfig,
+  HarnessDescriptor,
   HarnessSetting,
   HarnessView,
   AgentEntry,
@@ -200,6 +201,7 @@ export type AppAPI = {
   CreateSession(goal: string): Promise<Session>;
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
   CreateHarnessSession(goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number): Promise<Session>;
+  ListHarnesses(generation: number): Promise<HarnessDescriptor[]>;
   DiscoverHarness(sessionId: string, harness: string, settings: HarnessSetting[], generation: number): Promise<HarnessView>;
   HarnessState(sessionId: string): Promise<HarnessView>;
   AnswerHarnessPermission(sessionId: string, runId: string, permissionId: string, optionId: string): Promise<HarnessView>;
@@ -485,6 +487,7 @@ export const bridge = {
   createSession: (goal: string) => api().CreateSession(goal),
   createSessionWithRuntime: (goal: string, paths: string[], runtimeKind: string, base = "HEAD") => api().CreateSessionWithRuntime(goal, paths, runtimeKind, base),
   createHarnessSession: (goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number) => api().CreateHarnessSession(goal, paths, runtimeKind, base, harness, generation),
+  listHarnesses: (generation: number) => api().ListHarnesses(generation),
   probeHarness: (sessionId: string, harness: string, settings: HarnessSetting[], generation: number) => api().DiscoverHarness(sessionId, harness, settings, generation),
   harnessState: (sessionId: string) => api().HarnessState(sessionId),
   answerHarnessPermission: (sessionId: string, runId: string, permissionId: string, optionId: string) => api().AnswerHarnessPermission(sessionId, runId, permissionId, optionId),

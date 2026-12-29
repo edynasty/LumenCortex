@@ -21,6 +21,13 @@ func (a *App) CreateHarnessSession(goal string, paths []string, runtimeKind, bas
 	return a.backend.CreateHarnessSession(ctx, goal, paths, runtimeKind, base, harness, generation)
 }
 
+func (a *App) ListHarnesses(generation uint64) ([]hostapi.HarnessDescriptor, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.ListHarnesses(ctx, generation)
+}
+
 func (a *App) DiscoverHarness(sessionID, harness string, settings []hostapi.HarnessSetting, generation uint64) (hostapi.HarnessView, error) {
 	ctx, cancel := a.controlContext()
 	defer cancel()

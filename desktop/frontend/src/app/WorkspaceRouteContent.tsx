@@ -113,6 +113,7 @@ export function WorkspaceRouteContent({
         busy={conversation.busy}
         running={conversation.running}
         labels={labels}
+        sendBlocked={conversation.harnessBlocked}
         onSendInstruction={conversation.sendReviewInstruction}
         onOpenInIde={onOpenFileInIde ? (path) => onOpenFileInIde(current.id, path) : undefined}
       />

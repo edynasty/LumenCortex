@@ -60,6 +60,7 @@
         "core/hostapi.HarnessOption",
         "core/hostapi.HarnessPermission",
         "core/hostapi.HarnessPermissionOption",
+        "core/hostapi.HarnessSetting",
         "core/hostapi.HarnessView"
       ]
     },
@@ -1537,6 +1538,7 @@
         "core/hostapi.HarnessOption",
         "core/hostapi.HarnessPermission",
         "core/hostapi.HarnessPermissionOption",
+        "core/hostapi.HarnessSetting",
         "core/hostapi.HarnessView"
       ]
     },
@@ -1715,6 +1717,21 @@
       "coreTypes": [
         "core/internal/repository.DirEntry",
         "core/internal/repository.DirListing"
+      ]
+    },
+    {
+      "method": "ListHarnesses",
+      "params": [
+        "uint64"
+      ],
+      "results": [
+        "[]core/hostapi.HarnessDescriptor",
+        "error"
+      ],
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.HarnessDescriptor"
       ]
     },
     {
@@ -3981,6 +3998,14 @@
         "name string"
       ]
     },
+    "core/hostapi.HarnessDescriptor": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "label string",
+        "loginCommand string ,omitempty"
+      ]
+    },
     "core/hostapi.HarnessOption": {
       "kind": "struct",
       "fields": [
@@ -4024,6 +4049,7 @@
         "text string ,omitempty",
         "thought string ,omitempty",
         "configOptions []core/hostapi.HarnessOption ,omitempty",
+        "settings []core/hostapi.HarnessSetting ,omitempty",
         "activities []core/hostapi.HarnessActivity ,omitempty",
         "permission *core/hostapi.HarnessPermission ,omitempty"
       ]

@@ -1,9 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
+import { useAgentCatalog } from "../../app/hooks/useAgentCatalog";
+import { useComposerDrafts } from "../../app/hooks/useComposerDraft";
+import { useConversation } from "../../app/hooks/useConversation";
+import { useComposerQuotes } from "../../app/hooks/useEditorSelectionQuotes";
+import { WorkspaceReviewRoute } from "../../app/WorkspaceReviewRoute";
+import { AGENT_LIMITS, builtinAgents } from "../../app/agent-catalog";
 import { ChangesPanel, type ChangesPanelProps } from "./ChangesPanel";
 
-const mocks = vi.hoisted(() => ({ sessionGitStatus: vi.fn(), sessionGitDiff: vi.fn(), sessionReadWorkspaceFile: vi.fn(), sessionGitRevert: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  sessionGitStatus: vi.fn(), sessionGitDiff: vi.fn(), sessionReadWorkspaceFile: vi.fn(), sessionGitRevert: vi.fn(),
+  sessionRuntime: vi.fn(), agents: vi.fn(), messagePage: vi.fn(), getSession: vi.fn(), state: vi.fn(),
+  listHarnesses: vi.fn(), harnessState: vi.fn(), probeHarness: vi.fn(), continueAgent: vi.fn(),
+}));
 vi.mock("../../lib/bridge", () => ({ bridge: mocks, onRuntimeEvent: () => () => undefined }));
 
 const patch = (path: string, ...rows: string[]) => [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, ...rows, ""].join("\n");
@@ -34,6 +44,63 @@ beforeEach(() => {
 });
 
 describe("ChangesPanel", () => {
+  it("sends from Changes after an external turn without discovery, preserving feedback typed while sending", async () => {
+    const session = { id: "bound-review", createdAt: "", updatedAt: "", harness: "review-agent", status: "completed", goal: "review" };
+    const workspace = "/repo";
+    const sent = vi.fn();
+    const pending = Promise.withResolvers<void>();
+    mocks.sessionRuntime.mockResolvedValue({ kind: "local", path: workspace });
+    mocks.agents.mockResolvedValue({ agents: builtinAgents(), limits: AGENT_LIMITS, globalPath: "", globalDigest: "" });
+    mocks.messagePage.mockResolvedValue({ messages: [], hasMore: false, nextBefore: 0 });
+    mocks.getSession.mockResolvedValue(session);
+    mocks.state.mockResolvedValue({ workspace, sessions: [session], activeRuns: [] });
+    mocks.listHarnesses.mockResolvedValue([{ id: session.harness, label: "Review Agent" }]);
+    mocks.harnessState.mockResolvedValue({ harness: session.harness, status: "idle", settings: [{ id: "mode", value: "plan" }] });
+    mocks.continueAgent.mockReturnValue(pending.promise);
+    function Changes({ running, trusted }: { running: boolean; trusted: boolean }) {
+      const limit = { maxAgents: 2, maxChildrenPerParent: 1 };
+      const c = useConversation({
+        workspace, workspaceGeneration: 17, sessionId: session.id, newDraftKey: "new", sessions: [session],
+        activeRunIds: new Set(running ? [session.id] : []), catalog: useAgentCatalog({ workspace }),
+        config: { workspace, trusted, models: [], model: "", failover: [], warnings: [], globalPath: "", globalDigest: "",
+          concurrency: { current: limit, default: limit, max: limit } },
+        drafts: useComposerDrafts(), quoteStore: useComposerQuotes(), policy: "workspace", rememberModel: vi.fn(), maxSteps: 24,
+        labels: copy.en, busy: false, setBusy: vi.fn(), setWorkspaceState: vi.fn(), setError: vi.fn(), onNotice: vi.fn(),
+        onCreated: vi.fn(), onReviewSent: sent,
+      });
+      return <WorkspaceReviewRoute session={session} runtime={c.runtime} busy={c.busy} running={c.running}
+        labels={copy.en} sendBlocked={c.harnessBlocked} onSendInstruction={c.sendReviewInstruction} />;
+    }
+    const view = render(<Changes running trusted />);
+    const note = await screen.findByLabelText(copy.en.reviewInstruction);
+    fireEvent.change(note, { target: { value: "Keep the old API" } });
+    const send = screen.getByRole("button", { name: copy.en.sendToAgent });
+    expect(send).toBeDisabled();
+    view.rerender(<Changes running={false} trusted={false} />);
+    await act(async () => { fireEvent.click(send); });
+    expect(mocks.continueAgent).not.toHaveBeenCalled();
+    expect(note).toHaveValue("Keep the old API");
+    mocks.harnessState.mockRejectedValueOnce("WORKSPACE_UNTRUSTED: the workspace is not trusted for this operation");
+    await act(async () => view.rerender(<Changes running={false} trusted />));
+    expect(mocks.harnessState).toHaveBeenCalledWith(session.id);
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute("title", copy.en.harnessTrust);
+    fireEvent.keyDown(note, { key: "Enter", metaKey: true });
+    expect(mocks.continueAgent).not.toHaveBeenCalled();
+    expect(note).toHaveValue("Keep the old API");
+    view.rerender(<Changes running={false} trusted={false} />);
+    await act(async () => view.rerender(<Changes running={false} trusted />));
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    expect(mocks.continueAgent).toHaveBeenCalledExactlyOnceWith(session.id, expect.stringContaining("Keep the old API"),
+      { harness: session.harness, harnessSettings: [] });
+    fireEvent.change(note, { target: { value: "Next change" } });
+    await act(async () => pending.resolve());
+    expect(note).toHaveValue("Next change");
+    expect(sent).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(mocks.probeHarness).not.toHaveBeenCalled();
+  });
+
   it("sends the collected comments as one instruction, and only then lets go of them", async () => {
     const onSendInstruction = vi.fn<ChangesPanelProps["onSendInstruction"]>().mockResolvedValueOnce({ status: "not_sent", reason: "lock held" }).mockResolvedValueOnce({ status: "sent" });
     const { container } = open({ onSendInstruction });

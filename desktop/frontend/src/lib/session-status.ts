@@ -23,6 +23,7 @@ export function isRunningElsewhere(status: string | undefined, activeHere: boole
 }
 
 type KindCopyKey =
+  | "harnessRefusal" | "harnessResumeUnsupported" | "harnessAuth" | "harnessSetup" | "harnessTrust" | "harnessMissing" | "harnessProtocol"
   | "kindCancelled" | "kindMaxSteps" | "kindEmptyResponse" | "kindOutputLimit" | "kindProviderAvailability" | "kindStaleRunRecovered"
   | "kindWorkflowGate" | "kindProviderAuth" | "kindProviderBadRequest" | "kindProviderCapacity"
   | "kindWindowOverflow" | "kindTranscriptUnpaired" | "kindConfig" | "kindStorage" | "kindPanic";
@@ -33,6 +34,13 @@ const kindKeys: Record<string, KindCopyKey> = {
   max_steps: "kindMaxSteps",
   empty_response: "kindEmptyResponse",
   output_limit: "kindOutputLimit",
+  refusal: "harnessRefusal",
+  resume_unsupported: "harnessResumeUnsupported",
+  auth_required: "harnessAuth",
+  setup_required: "harnessSetup",
+  untrusted: "harnessTrust",
+  missing: "harnessMissing",
+  protocol_error: "harnessProtocol",
   "provider:availability": "kindProviderAvailability",
   stale_run_recovered: "kindStaleRunRecovered",
   workflow_gate: "kindWorkflowGate",

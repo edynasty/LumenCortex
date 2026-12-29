@@ -11,10 +11,14 @@ func (c *Client) StartIntent(ctx context.Context, req hostapi.StartIntentRequest
 		return hostapi.CommandReceipt{}, err
 	}
 	if req.Harness != "" || req.HarnessSettings != nil || req.HarnessPaths != nil {
-		if err := c.requireHarnessVersion(); err != nil {
+		if err := c.requireHarnessVersion(req.Harness); err != nil {
 			return hostapi.CommandReceipt{}, err
 		}
-		if req.Harness != "lcx" {
+		if req.Harness == "" || req.Harness == "lcx" {
+			if req.HarnessSettings != nil || req.HarnessPaths != nil {
+				return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeInvalidArgument, "harness options require an external executor")
+			}
+		} else {
 			if err := c.require(hostapi.CapExternalHarness); err != nil {
 				return hostapi.CommandReceipt{}, err
 			}
@@ -22,7 +26,7 @@ func (c *Client) StartIntent(ctx context.Context, req hostapi.StartIntentRequest
 	}
 	for _, cap := range req.RequiredCapabilities {
 		if cap == hostapi.CapExternalHarness {
-			if err := c.requireHarnessVersion(); err != nil {
+			if err := c.requireHarnessVersion(req.Harness); err != nil {
 				return hostapi.CommandReceipt{}, err
 			}
 		}

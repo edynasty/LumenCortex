@@ -4,7 +4,7 @@ import { useSourceControlPage } from "../components/scm/useSourceControlPage";
 import { useSessionsPage } from "../components/sessions/useSessionsPage";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
-import type { Session } from "../types";
+import type { HarnessDescriptor, Session } from "../types";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { WorkspaceRoute } from "./workspace-route";
 import type { AppNotice } from "./NoticeToast";
@@ -55,7 +55,7 @@ function pageSplit({ sidebar, content }: { sidebar: ReactNode; content: ReactNod
  * The pages beside the conversations. Each page hook stays mounted (and idle while its page is hidden)
  * so its selection survives page switches; only the current page is shown.
  */
-export function useWorkspacePages(input: WorkspacePagesInput): Pages {
+export function useWorkspacePages(input: WorkspacePagesInput, harnesses?: HarnessDescriptor[]): Pages {
   const { route, workspace, sessions, labels, locale, onError } = input;
   const openThread = (sessionId: string) => input.onSetRoute({ kind: "thread", sessionId });
 
@@ -77,6 +77,7 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     liveRevision: input.liveRevision,
     activeRunIds: input.activeRunIds,
     agents: input.catalog.agents,
+    harnesses,
     labels,
     locale,
     onSetRoute: input.onSetRoute,

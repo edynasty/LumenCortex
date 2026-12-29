@@ -43,9 +43,9 @@
         "(*hostclient.Client).Capability",
         "(*hostclient.Client).Session"
       ],
-      "reason": "Submits the selected one-shot option or cancellation for the presented session, run and permission over the daemon connection; never retries a lost answer.",
+      "reason": "Submits one presented option (including an agent-managed session choice) or turn cancellation for the pinned session, run and permission; never retries a lost answer.",
       "embeddedOnly": false,
-      "targetPhase": "Host API 1.10",
+      "targetPhase": "Host API 1.12",
       "retireSlice": "ADR-0028 (done)"
     },
     {
@@ -1763,6 +1763,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "ListHarnesses",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).ListHarnesses",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Reads the pinned workspace's external harness display registry from the daemon without launching or probing an agent.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.12",
+      "retireSlice": "ADR-0028 (done)"
     },
     {
       "binding": "ListImportSessions",

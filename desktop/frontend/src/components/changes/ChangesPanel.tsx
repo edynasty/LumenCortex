@@ -39,6 +39,7 @@ export type ChangesPanelProps = {
   reveal?: { path: string; line?: number; nonce: number };
   /** Another value reads the changes again: something outside the view changed the checkout. */
   refreshKey?: number;
+  sendBlocked?: string;
   onSendInstruction: SendInstruction;
   onOpenInIde?: (path: string, line?: number) => void;
   /** After an action here changed the checkout, or a refresh was asked for. */
@@ -54,7 +55,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
   return <Panel key={props.sessionId} {...props} />;
 }
 
-function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey = 0, onSendInstruction, onOpenInIde, onChanged, onClose, onMaximize }: ChangesPanelProps) {
+function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey = 0, sendBlocked, onSendInstruction, onOpenInIde, onChanged, onClose, onMaximize }: ChangesPanelProps) {
   const copy = changesCopy(labels);
   const source = useMemo(() => sessionChangesSource(sessionId), [sessionId]);
   const [chosen, setChosen] = useState<DiffScope>();
@@ -269,7 +270,7 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
     setPick({ path: reveal.path, pick: { from: row, to: row } });
   });
 
-  const blocked = running || busy ? copy.sendWait : "";
+  const blocked = running || busy ? copy.sendWait : sendBlocked ?? "";
   const listOpen = variant === "page" ? view.listOnPage : view.listInPanel;
   const listOver = width < 640;
   const toggleList = () => setView(variant === "page" ? { listOnPage: !listOpen } : { listInPanel: !listOpen });

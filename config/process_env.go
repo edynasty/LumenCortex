@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
 )
@@ -16,10 +17,11 @@ import (
 // Execution settings are plain configuration, not a credential store or a
 // second way to override PATH. Reject startup hooks and loader overrides too.
 var (
-	processEnvName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	processSecretName  = regexp.MustCompile(`AUTH$|AUTHORIZATION|APIKEY|TOKEN|BEARER|CREDENTIAL|COOKIE|PASSWD|PASSWORD|PASSPHRASE|SECRET|PRIVATEKEY|ACCESSKEY`)
-	processSecretFlag  = regexp.MustCompile(`(?i)^--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|secret|password|passwd|token|authorization|credential|cookie)(?:$|[=:\s])`)
-	processSecretValue = regexp.MustCompile(`(?i)\{\s*(?:env|secret)\s*:|\b(?:basic|bearer)\s+|` +
+	processEnvName      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	harnessLoginCommand = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*$`)
+	processSecretName   = regexp.MustCompile(`AUTH$|AUTHORIZATION|APIKEY|TOKEN|BEARER|CREDENTIAL|COOKIE|PASSWD|PASSWORD|PASSPHRASE|SECRET|PRIVATEKEY|ACCESSKEY`)
+	processSecretFlag   = regexp.MustCompile(`(?i)^--?(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|secret|password|passwd|token|authorization|credential|cookie)(?:$|[=:\s])`)
+	processSecretValue  = regexp.MustCompile(`(?i)\{\s*(?:env|secret)\s*:|\b(?:basic|bearer)\s+|` +
 		`\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[a-z0-9._-]{6,}|\b(?:AKIA|ASIA)[0-9a-z]{16}\b|\b(?:AIza|eyJ)[a-z0-9._-]{16,}|` +
 		`-----BEGIN .*PRIVATE KEY|(?:api[_-]?key|access[_-]?key|secret|password|passwd|token|authorization|credential|cookie|[?&]key)\s*[:=]|://[^/\s]+@`)
 )
@@ -56,14 +58,59 @@ func SafeProcessEnv(env map[string]string) bool {
 	return validateProcessEnv(&Execution{Env: env}) == nil
 }
 
+// An external agent inherits only selected host variables, never LCX internals,
+// credential names, loader hooks or shell/interpreter startup instructions.
+func unsafeHarnessEnv(name string) bool {
+	if unsafeProcessName(name) {
+		return true
+	}
+	upper := strings.ToUpper(name)
+	switch upper {
+	case "SHELL", "PS1", "PS2", "PS3", "ZDOTDIR", "FPATH", "NODE_PATH", "NODE_REPL_EXTERNAL_MODULE", "PYTHONPATH", "PYTHONHOME",
+		"RUBYOPT", "RUBYLIB", "PERL5OPT", "PERL5LIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"SSLKEYLOGFILE", "SSH_ASKPASS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_EDITOR", "GIT_PAGER":
+		return true
+	}
+	return strings.HasPrefix(strings.TrimLeft(upper, "_"), "LCX_") || strings.HasPrefix(upper, "GIT_CONFIG") ||
+		strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_PAT")
+}
+
 func validateHarnesses(harnesses map[string]Harness) error {
-	for _, h := range harnesses {
-		if h.Path != "" && (!filepath.IsAbs(h.Path) || strings.TrimSpace(h.Path) != h.Path || unsafeProcessValue(h.Path)) {
+	for id, h := range harnesses {
+		if !ValidExternalHarnessID(id) || unsafeProcessValue(id) {
+			return invalid("invalid external harness id")
+		}
+		if _, builtin := builtinHarnesses[id]; !builtin && h.Path == "" {
+			return invalid("custom harnesses require an absolute executable path")
+		}
+		if h.Path != "" && (!filepath.IsAbs(h.Path) || strings.TrimSpace(h.Path) != h.Path || strings.ContainsFunc(h.Path, unicode.IsControl) || unsafeProcessValue(h.Path)) {
 			return invalid("harness path must be an absolute executable path without credentials")
 		}
+		for _, text := range []string{h.Label, h.AuthMethod} {
+			if strings.TrimSpace(text) != text || strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) || unsafeProcessValue(text) {
+				return invalid("harness label and authMethod must be printable text without credentials")
+			}
+		}
+		// Unlike argv this text reaches an interactive terminal. Validate the
+		// exact decoded command, including flags with a separate value word.
+		if cmd := h.LoginCommand; cmd != "" {
+			if len(cmd) > 256 || !harnessLoginCommand.MatchString(cmd) || unsafeProcessValue(cmd) {
+				return invalid("harness loginCommand must be literal command words without credentials")
+			}
+			for word := range strings.SplitSeq(cmd, " ") {
+				if processSecretFlag.MatchString(word) {
+					return invalid("harness loginCommand cannot contain credential flags")
+				}
+			}
+		}
 		for _, arg := range h.Args {
-			if !SafeProcessArgument(arg) {
+			if !SafeProcessArgument(arg) || strings.ContainsFunc(arg, unicode.IsControl) {
 				return invalid("harness args must be literal arguments without credentials")
+			}
+		}
+		for _, name := range h.EnvPassthrough {
+			if unsafeHarnessEnv(name) {
+				return invalid("harness envPassthrough requires safe, non-sensitive environment variable names")
 			}
 		}
 	}

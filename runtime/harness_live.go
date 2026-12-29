@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/session"
@@ -27,8 +28,10 @@ var errHarnessOutputLimit = errors.New("external agent exceeded the answer size 
 // Owned by the tracked run. Readers get a bounded snapshot, never an update
 // queue; no slow reader can block the child or lose a permission request.
 type harnessTurn struct {
-	dir, remoteID                 string
-	settings                      []HarnessSetting
+	dir, remoteID, checkout       string
+	worktree                      bool
+	peer                          *harnessPeer // accessed only by the turn owner
+	saved, settings               []HarnessSetting
 	prompt                        []map[string]any
 	streamThought, persistThought bool
 	onDelta                       func(protocol.StreamDelta)
@@ -53,6 +56,10 @@ func (e *Engine) HarnessState(ctx context.Context, id string) (HarnessView, erro
 	if err := e.HostSessionAccess(ctx, id); err != nil {
 		return HarnessView{}, err
 	}
+	if _, _, trusted, err := config.ReadCheckSettings(e.workspace); err != nil || !trusted {
+		e.InvalidateHarnesses()
+		return HarnessView{}, ErrUntrustedWorkspace
+	}
 	if t := e.harnessTurn(id); t != nil {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -70,7 +77,17 @@ func (e *Engine) HarnessState(ctx context.Context, id string) (HarnessView, erro
 	if status == "created" {
 		status = "idle"
 	}
-	return HarnessView{Harness: name, RunID: row.CurrentRunID, Status: status}, nil
+	info := e.cachedHarness(id, row.RunEpoch)
+	return HarnessView{Harness: name, RunID: row.CurrentRunID, Status: status, Version: info.Version,
+		ConfigOptions: cloneHarnessOptions(info.ConfigOptions), Settings: storedHarnessSettings(row.Executor.Settings)}, nil
+}
+
+func cloneHarnessOptions(options []HarnessOption) []HarnessOption {
+	out := slices.Clone(options)
+	for i := range out {
+		out[i].Options = slices.Clone(out[i].Options)
+	}
+	return out
 }
 
 func (t *harnessTurn) snapshotLocked() HarnessView {
@@ -80,10 +97,8 @@ func (t *harnessTurn) snapshotLocked() HarnessView {
 		v.Thought = harnessPrefix(diag.MaskSecrets(t.thought.String()), session.MaxDisplayThoughtBytes)
 	}
 	v.Activities = slices.Clone(v.Activities)
-	v.ConfigOptions = slices.Clone(v.ConfigOptions)
-	for i := range v.ConfigOptions {
-		v.ConfigOptions[i].Options = slices.Clone(v.ConfigOptions[i].Options)
-	}
+	v.ConfigOptions = cloneHarnessOptions(v.ConfigOptions)
+	v.Settings = slices.Clone(v.Settings)
 	if v.Permission != nil {
 		p := *v.Permission
 		p.Options = slices.Clone(p.Options)
@@ -131,12 +146,6 @@ func (t *harnessTurn) appendThought(s string) {
 	if t.streamThought && s != "" {
 		t.delta(protocol.StreamDelta{Thought: s})
 	}
-}
-
-func (t *harnessTurn) config(options []HarnessOption) {
-	t.mu.Lock()
-	t.view.ConfigOptions = options
-	t.mu.Unlock()
 }
 
 func harnessPrefix(text string, limit int) string {
@@ -199,7 +208,7 @@ func (t *harnessTurn) activity(update HarnessActivity) {
 
 func harnessChoice(p HarnessPermission, option string) bool {
 	return option == "" || slices.ContainsFunc(p.Options, func(o HarnessPermissionOption) bool {
-		return o.OptionID == option && (o.Kind == "allow_once" || o.Kind == "reject_once")
+		return o.OptionID == option && (o.Kind == "allow_once" || o.Kind == "reject_once" || o.Kind == "allow_always" || o.Kind == "reject_always")
 	})
 }
 
@@ -234,6 +243,10 @@ func (t *harnessTurn) permission(ctx context.Context, p HarnessPermission) strin
 // label, option kind, session id or a previous answer alone grants nothing.
 func (e *Engine) AnswerHarnessPermission(ctx context.Context, id, runID, permissionID, optionID string) (HarnessView, error) {
 	if err := e.HostSessionAccess(ctx, id); err != nil {
+		return HarnessView{}, err
+	}
+	if _, err := e.trustedHarnessConfig(); err != nil {
+		e.InvalidateHarnesses()
 		return HarnessView{}, err
 	}
 	t := e.harnessTurn(id)

@@ -16,7 +16,7 @@ import (
 )
 
 // updateSchema regenerates only the current additive schema; every earlier one is frozen.
-var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.11 schema only")
+var updateSchema = flag.Bool("update-schema", false, "regenerate the Host API 1.12 schema only")
 
 const schemaPath = "schema/host-api-v1.json"
 const schemaV11Path = "schema/host-api-v1.1.json"
@@ -433,7 +433,7 @@ func TestCatalogIsConsistent(t *testing.T) {
 		if m.Kind != hostapi.KindQuery && m.Kind != hostapi.KindCommand && m.Kind != hostapi.KindStream {
 			t.Fatalf("%s: kind %q", m.Name, m.Kind)
 		}
-		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4" && m.Since != "1.5" && m.Since != "1.6" && m.Since != "1.7" && m.Since != "1.8" && m.Since != "1.10" && m.Since != "1.11") {
+		if !supported[m.Capability] || (m.Since != "1.0" && m.Since != "1.1" && m.Since != "1.2" && m.Since != "1.3" && m.Since != "1.4" && m.Since != "1.5" && m.Since != "1.6" && m.Since != "1.7" && m.Since != "1.8" && m.Since != "1.10" && m.Since != "1.11" && m.Since != "1.12") {
 			t.Fatalf("%s: capability %s since %s", m.Name, m.Capability, m.Since)
 		}
 		if got, ok := hostapi.LookupMethod(m.Name); !ok || got != m {
@@ -483,7 +483,7 @@ func TestSchemaMatchesTheDTOs(t *testing.T) {
 	for _, spec := range []struct {
 		path  string
 		minor int
-	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}, {schemaV15Path, 5}, {schemaV16Path, 6}, {"schema/host-api-v1.7.json", 7}, {"schema/host-api-v1.8.json", 8}, {"schema/host-api-v1.9.json", 9}, {"schema/host-api-v1.10.json", 10}, {"schema/host-api-v1.11.json", 11}} {
+	}{{schemaPath, 0}, {schemaV11Path, 1}, {schemaV12Path, 2}, {schemaV13Path, 3}, {schemaV14Path, 4}, {schemaV15Path, 5}, {schemaV16Path, 6}, {"schema/host-api-v1.7.json", 7}, {"schema/host-api-v1.8.json", 8}, {"schema/host-api-v1.9.json", 9}, {"schema/host-api-v1.10.json", 10}, {"schema/host-api-v1.11.json", 11}, {"schema/host-api-v1.12.json", 12}} {
 		t.Run(spec.path, func(t *testing.T) {
 			got, err := json.MarshalIndent(generateSchema(spec.minor), "", "  ")
 			if err != nil {
@@ -616,6 +616,9 @@ func generateSchema(minor int) map[string]any {
 					if minor < 4 && isV14Field(name, jname) {
 						continue
 					}
+					if minor < 12 && name == "HarnessView" && jname == "settings" {
+						continue
+					}
 					if minor < 11 && isV111Field(name, jname) {
 						continue
 					}
@@ -630,7 +633,7 @@ func generateSchema(minor int) map[string]any {
 					}
 					props[jname] = define(f.Type)
 					if minor >= 10 && requests[name] {
-						v110Constraints(name, jname, props[jname].(map[string]any))
+						v110Constraints(minor, name, jname, props[jname].(map[string]any))
 					}
 					if minor >= 7 && requests[name] && v17DTOs[name] {
 						v17Constraints(name, jname, props[jname].(map[string]any))
@@ -702,7 +705,7 @@ func generateSchema(minor int) map[string]any {
 	}
 	names := make([]string, 0, len(dtos))
 	for name := range dtos {
-		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) || (minor < 5 && v15DTOs[name]) || (minor < 6 && v16DTOs[name]) || (minor < 7 && v17DTOs[name]) || (minor < 8 && v18DTOs[name]) || (minor < 10 && v110DTOs[name]) || (minor < 11 && v111DTOs[name]) {
+		if (legacy && v11DTOs[name]) || (minor < 2 && v12DTOs[name]) || (minor < 3 && v13DTOs[name]) || (minor < 4 && v14DTOs[name]) || (minor < 5 && v15DTOs[name]) || (minor < 6 && v16DTOs[name]) || (minor < 7 && v17DTOs[name]) || (minor < 8 && v18DTOs[name]) || (minor < 10 && v110DTOs[name]) || (minor < 11 && v111DTOs[name]) || (minor < 12 && v112DTOs[name]) {
 			continue
 		}
 		names = append(names, name)
@@ -747,8 +750,8 @@ func generateSchema(minor int) map[string]any {
 	for _, name := range unsupportedNames {
 		unsupportedList = append(unsupportedList, map[string]string{"name": name, "reason": unsupported[name]})
 	}
-	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID, hostapi.SchemaV15ID, hostapi.SchemaV16ID, hostapi.SchemaV17ID, hostapi.SchemaV18ID, hostapi.SchemaV19ID, hostapi.SchemaV110ID, hostapi.SchemaV111ID}[minor]
-	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"}[minor]
+	id := [...]string{hostapi.SchemaID, hostapi.SchemaV11ID, hostapi.SchemaV12ID, hostapi.SchemaV13ID, hostapi.SchemaV14ID, hostapi.SchemaV15ID, hostapi.SchemaV16ID, hostapi.SchemaV17ID, hostapi.SchemaV18ID, hostapi.SchemaV19ID, hostapi.SchemaV110ID, hostapi.SchemaV111ID, hostapi.SchemaV112ID}[minor]
+	version := [...]string{"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11", "1.12"}[minor]
 	transports := []string{hostapi.TransportEmbedded}
 	durability := []string{hostapi.ReceiptDurabilityProcess}
 	if minor >= 3 {

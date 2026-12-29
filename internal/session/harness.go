@@ -9,8 +9,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+// HarnessSetting is a confirmed option, not a peer-provided catalog entry.
+type HarnessSetting struct {
+	ID    string `json:"id"`
+	Value string `json:"value"`
+}
 
 // HarnessBinding is Core's session-level executor identity. Paths belong to the
 // initial user message; later turns supply their own, never a replay of these.
@@ -18,22 +26,44 @@ type HarnessBinding struct {
 	Harness  string
 	RemoteID string
 	Paths    []string
+	Settings []HarnessSetting // replay in confirmation order, never via host metadata
 }
 
 func (b HarnessBinding) valid() bool {
-	switch b.Harness {
-	case "lcx":
-		return b.RemoteID == "" && len(b.Paths) == 0
-	case "agy", "omp":
-		for _, path := range b.Paths {
-			if path == "" || !utf8.ValidString(path) {
+	if b.Harness == "lcx" {
+		return b.RemoteID == "" && len(b.Paths) == 0 && len(b.Settings) == 0
+	}
+	if !config.ValidExternalHarnessID(b.Harness) {
+		return false
+	}
+	for _, path := range b.Paths {
+		if path == "" || !utf8.ValidString(path) {
+			return false
+		}
+	}
+	if b.RemoteID == "" {
+		return len(b.Settings) == 0
+	}
+	return validRemoteID(b.RemoteID) && validHarnessSettings(b.Settings)
+}
+
+func validHarnessSettings(settings []HarnessSetting) bool {
+	if len(settings) > 64 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(settings))
+	for _, option := range settings {
+		for _, field := range [...]string{option.ID, option.Value} {
+			if len(field) > 1024 || !validRemoteID(field) || diag.MaskSecrets(field) != field {
 				return false
 			}
 		}
-		return b.RemoteID == "" || validRemoteID(b.RemoteID)
-	default:
-		return false
+		if _, duplicate := seen[option.ID]; duplicate || diag.IsSecretKey(option.ID) {
+			return false
+		}
+		seen[option.ID] = struct{}{}
 	}
+	return true
 }
 
 // SessionHarness is the narrow source check for context and history readers.
@@ -86,7 +116,7 @@ func externalOwner(ctx context.Context, conn *sql.Conn, owner RunOwner) (string,
 			SELECT MAX(seq) FROM session_checkpoints WHERE session_id=s.id AND reason='agent.start')
 		WHERE s.id=? AND s.status='running' AND s.current_run_id=? AND s.run_epoch=?
 		AND json_extract(c.json,'$.runId')=s.current_run_id
-		AND s.harness IN ('omp','agy')
+		AND s.harness <> 'lcx'
 		AND json_extract(c.json,'$.harness')=s.harness`, owner.SessionID, owner.RunID, owner.Epoch).Scan(&remoteID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrRunSuperseded
@@ -96,9 +126,19 @@ func externalOwner(ctx context.Context, conn *sql.Conn, owner RunOwner) (string,
 
 // BindHarness is called after session/new or session/load, before the prompt.
 // A subsequent run can confirm, but never replace, the remote conversation.
-func (s *Store) BindHarness(ctx context.Context, owner RunOwner, remoteID string) error {
-	if !validRemoteID(remoteID) {
+// A nonempty settings slice replaces the full confirmed snapshot. No confirmation
+// leaves the previous snapshot intact, including any read-only mode.
+func (s *Store) BindHarness(ctx context.Context, owner RunOwner, remoteID string, settings []HarnessSetting) error {
+	if !validRemoteID(remoteID) || diag.MaskSecrets(remoteID) != remoteID || !validHarnessSettings(settings) {
 		return ErrInvalid
+	}
+	var snapshot any
+	if len(settings) > 0 {
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			return err
+		}
+		snapshot = string(raw)
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
 		bound, err := externalOwner(ctx, conn, owner)
@@ -114,10 +154,13 @@ func (s *Store) BindHarness(ctx context.Context, owner RunOwner, remoteID string
 			if bound != remoteID {
 				return ErrRunAdmission
 			}
-			return ctx.Err()
+			if snapshot == nil {
+				return ctx.Err()
+			}
 		}
-		if err := updateOne(ctx, conn, `UPDATE sessions SET harness_remote_id=?, updated_at=? WHERE id=?`,
-			[]any{remoteID, now(), owner.SessionID}); err != nil {
+		if err := updateOne(ctx, conn, `UPDATE sessions SET harness_remote_id=?,
+			harness_settings_json=COALESCE(?, harness_settings_json), updated_at=? WHERE id=?`,
+			[]any{remoteID, snapshot, now(), owner.SessionID}); err != nil {
 			return err
 		}
 		return ctx.Err()
@@ -145,7 +188,7 @@ func (s *Store) FinishHarness(ctx context.Context, owner RunOwner, status, kind,
 		}
 	case "failed":
 		switch kind {
-		case "missing", "untrusted", "auth_required", "setup_required", "protocol_error", "output_limit", "fenced":
+		case "missing", "untrusted", "auth_required", "setup_required", "protocol_error", "output_limit", "refusal", "resume_unsupported", "fenced":
 		default:
 			return -1, ErrInvalid
 		}

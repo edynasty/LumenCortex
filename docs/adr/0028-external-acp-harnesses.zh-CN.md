@@ -1,35 +1,35 @@
-# ADR-0028：外部 ACP 引擎由 Core 作为运行执行器托管
+# ADR-0028：Core 托管外部 ACP v1 引擎
 
 - **状态：** 已接受
 - **日期：** 2026-12-28
 - **负责人：** LumenCortex 维护者
 - **取代 / 被取代：** 无
 
-## 背景与本机证据
+## 证据与约束
 
-macOS arm64 上，`~/.bun/bin/omp` 19.8.15 提供 `omp acp`（stdio，无专用参数），`~/.local/bin/agy` 1.6.4 提供 `agy acp`（默认 stdio，可用 `--login`、`--sandbox`、`--process-per-session`、`--add-dir`、`--agent`、`--app-data-dir` 等）。不需监听端口。探测使用干净目录和白名单环境，未发送模型 Prompt。
-
-两者均声明协议 1、load、resume、list、fork、close、图片、嵌入上下文和 HTTP MCP；OMP 另有 SSE，Antigravity 另有音频。新建、用 `session/set_config_option` 设置当前模式和跨进程加载均返回 select 型 `configOptions`。OMP 有 `model`（22）、`thinking`（6）、`mode`（2）；Antigravity 有 `model`（8）、`thought_level`（4）、`mode`（4）及旧版 models/modes。这些是观测值，不是默认值。空 HOME 下，`agy` 握手通过而新建返回 -32000 Authentication required；`omp` 有模式和思考但无模型。不能根据 `authMethods` 存在就判定未登录。区分缺少程序、需登录、未配置完成、信任与协议错误。终端只运行 `omp login` 或 `agy acp --login`，不执行对端提供的 shell 字符串。
+macOS arm64 上的 `~/.bun/bin/omp acp`（19.8.15）、`~/.local/bin/agy acp`（1.6.4）和 `~/.opencode/bin/opencode acp`（2.6.7）均使用 stdio，声明协议 1、load、resume 和嵌入上下文。本次实测止于握手和建会话，未调用推理。三者的模型/推理档位/模式数分别为 22/6/2、8/4/4、131/7/2；这些是观测值，不是默认值。Antigravity 还返回了不同的旧版模型列表。此前空 HOME 实测：Antigravity 新建返回 -32000；OMP 仅返回模式和思考而没有模型。只对 OMP 使用空模型诊断。声明 `authMethods` 不等于未登录；仅当全局配置的 `authMethod` 在声明列表内才发送 `authenticate`。区分程序缺失、需要鉴权、初始化不完整、工作区未信任和协议故障，不泄露原始诊断。
 
 ## 决策与边界
 
-`输入框 → Wails → backend → UDS → host/hostapi → Engine/RunSupervisor → stdio ACP 子进程`。Core 持有权威，Desktop 只做交互展示（DT-08，0 coreCalls）。外部引擎管理模型、策略、工具和上下文，不管理 LCX 的历史；它不是 Provider。`internal/acp` 方向相反，其分发器依赖 runtime、自行持有会话并丢弃回调错误。复用 NDJSON、原始 ID、有界帧和单写者原则，不复用服务端生命周期与为图片设计的大缓冲。优先复用现有进程托管设施。
+`输入框 → Wails → backend → UDS → host/hostapi → Engine/RunSupervisor → stdio ACP 子进程`。Core 是 LCX 历史、命令回执、运行准入、Worktree 租约和事件游标的唯一权威。Desktop 负责交互展示（DT-08：0 coreCalls）。外部引擎管理自己的模型、工具、策略和上下文，不是 Provider。`internal/acp` 是反方向的服务端且依赖 runtime；复用 NDJSON、原始 ID、帧限制和单写者原则，不复用其分发器或会话所有权。
 
-- Host API 1.10 通过增量协商承载引擎、动态选项值、初始化探测、有界实时视图和单次审批。创建时锁定来源，禁止跨引擎续聊；旧数据无来源视为 `lcx`。上下文创建、Worktree、Start 意图、命令回执、停止、分页消息、会话行和持久事件游标仍使用同一权威。重连时读取实时视图并按原游标对账，不把 load 重放写回历史。实时视图不是第二套事件存储。
-- 用户选择或刷新时才探测。发送前协商，按对端选项校验并消费替换后的完整列表。使用 `session/new` 或在绑定目录下加载已有远程会话 ID。加载失败不另起空白会话；结果不明不重放 Prompt。探测不得触发对话。
-- `已创建 → 已准入/运行中 → 完成 | 失败 | 中断`。沿用运行锁、epoch、Worktree 租约和回执提交准入。只有确认正常结束的回答才能与成功状态一起提交。意外 EOF、坏帧、初始化失败或非成功停止不能算成功。取消或超时先发 `session/cancel`，再限时终止并回收进程组，管道堵塞也要回收，不接纳残缺回答。进程组有崩溃守护。daemon 死亡后由下次打开时的对账把失主运行标记为中断，不能恢复成功。macOS 下主动脱离进程组的后代不在组级隔离范围内。
-- ⌘W 隐藏、WebView 刷新、Desktop 重启均不拥有或取消子进程。daemon 关闭则取消所属运行，回合结束不留后台 ACP 执行权。审批只对一个会话、运行和回调有效；只能选择已提供选项，过期或取消时拒绝。
+- Host 1.10 引入外部执行能力，1.12 增加注册表、开放 ID、已确认设置与会话内审批选项。旧 minor 不得操作不识别的引擎或批准未展示的选项。既有 schema 冻结。`lcx` 表示原生执行，含没有来源标识的历史行。创建后不可换引擎。列出引擎不启动程序。受信任的全局 `harnesses.<id>` 可覆盖 `omp`、`agy`、`opencode` 或以绝对路径注册程序，指定参数数组、名称、字面登录命令及环境变量白名单。不执行对端返回的登录命令。
+- SQLite 格式 37 在不可变引擎、远端 ID、首轮附件路径之外增加 `harness_settings_json`。无法无损表示时拒绝降级。只持久化已确认的 ID/值，不存目录、审批决定和凭证。按运行代次缓存有界视图，不建立第二套历史。受信任的已绑定会话可直接追问或发送 Changes 评审，不预拉进程；只在选择无缓存引擎或主动刷新时探测。探测不发送提示词。
+- 工作区 Engine 在运行锁内将子进程独占交给会话。绑定、前后运行代次、启动配置和检出目录身份均匹配才复用。每工作区至多保留四个空闲进程，优先回收最旧项，空闲五分钟过期。审批回调不跨轮。关闭工作区、daemon 停机或撤回信任时取消活动运行并清空驻留池。隐藏窗口、刷新 WebView、重启 Desktop 不控制 daemon 子进程。独立 CLI 命令结束时关闭自己的 Engine。
+- 驻留失效后优先 `session/resume`，否则 `session/load`，均不支持时明确提示另开会话。不静默新建、不重试结果未知的请求、不把重放写回历史。用显式改动覆盖已确认值，先应用模型、处理变化的推理档位，最后恢复模式，**发送提示词前**核对最终目录，防止 OMP 在加载时把只读 `plan` 静默重置为可写 `default`。无法恢复则中止。优先使用 `configOptions`（含 JSON 布尔值）；只为缺失维度补齐 `modes`/`models`，分别路由到 `session/set_mode`、`session/set_model`。
+- `已创建 → 已准入/运行中 → 完成 | 失败 | 中断`。只有 `end_turn` 成功，包括纯工具回合。令牌或请求步数上限为 `output_limit`，拒答单独归类，取消归为中断。拒绝本次选 `reject_once`，引擎可继续调整；关闭审批返回 cancelled 并取消整轮。`allow_always`/`reject_always` 交给当前对端，LCX 不重放。答复绑定会话、运行与待决请求。从本轮工具增量补齐摘要，明确标识脱敏与截断。
+- 取消时发送 `session/cancel`。回收先关 stdin，短暂等待后向进程组发 TERM，再等至多 1.5 秒，最后 KILL 并回收。意外 EOF、畸形数据、初始化失败不提交部分成功。保留进程组崩溃守护，重开时将失主运行对账为中断。macOS 下主动脱离进程组的后代不在组级隔离范围内。
 
-## 信任、持久化与真实能力
+## 信任与能力边界
 
-按 ADR-0005 / 0013，启动（含探测）前核验规范项目路径的全局信任；`cwd` 由受租约保护的会话目录决定，不接受前端任意目录。只解析已知工具或全局覆盖，支持 `execution.pathPrepend` 和 GUI 常见绝对目录。禁用 shell 拼接，不继承 Provider 凭证，不暴露原始 stderr 和错误体。MCP 属于显式授权，仅转发已选择且已启用的可信 `mcp.yaml` 条目，遵守协商能力（stdio 的 name/command/args/env 名值对；HTTP/SSE 的 type/url/header 名值对）。不隐式转交凭证库或环境密钥。外部二进制以用户身份运行，并非 LCX 沙箱。客户端不声明文件或终端执行能力，拒绝 `fs/*`、`terminal/*` 反向请求；附件路径含符号链接按 checkout 边界检查（`toolset.ErrPathEscape`）。选区作为用户引用。
+探测同样遵守 ADR-0005 / 0013：核验规范项目路径的全局信任，`cwd` 取受租约保护的检出目录。使用全局 `execution.pathPrepend`、绝对 PATH 和 GUI 目录解析程序。不拼接 shell；允许安全的代理和证书变量，不继承 Provider 凭证或 shell 钩子。只转交明确指定且已启用的可信 `mcp.yaml` 条目，按协商使用 stdio 的 command/args/env 名值对或 HTTP/SSE 的 URL/header 名值对。不得隐式转交凭证库密钥。外部程序以用户身份运行，**不是 LCX 沙箱**。拒绝 `fs/*` 和 `terminal/*` 反向请求。按 checkout 边界授权附件及符号链接（`toolset.ErrPathEscape`），首轮缺失的 Worktree 文件降级为提示，绝不回主工作区读取。内嵌文件、链接和纯文本降级均保留相对路径说明。选区属于用户引用。
 
-SQLite 格式 36 在 `sessions` 独立列保存执行器、远端会话 ID 和首轮附件路径。旧会话一律归属 `lcx`，即便宿主曾自行写入 `metadata.harness`。仍有外部会话时拒绝降级，避免丢失绑定。沿用运行检查点记录来源。只把已接纳且开启持久化的展示思考写入 `session_messages.reasoning_text`，读取沿用来源撤回围栏。思考不进 JSON、Echo、事件、任务状态、压缩、记忆、恢复或后续 Prompt。外部工具、计划和差异是有界展示数据，不是原生执行或验证证据。不伪造 AnchorFold、Light、EffectivePrompt、用量、原生委派或工具策略（ADR-0026 第 12 条）。
+单帧上限 64 MiB，初始化期间跳过历史通知，配置上限 4 MiB/8192 项，超长工具展示截断。OMP 延迟到达的 MCP 连接警告不进助手正文。展示思考只进入实时流和开启持久化后已接纳消息的 `session_messages.reasoning_text`，读取沿用撤回围栏。禁止进入 JSON 历史、Echo、事件、任务、压缩、记忆、恢复或后续提示词。活动、计划和差异不是原生验证证据。不伪造 AnchorFold、Light、EffectivePrompt、用量、委派或原生工具策略（ADR-0026 第 12 条）。
 
 ## 备选与代价
 
-只扩展 Wails 虽少改契约，却引入第二套运行、历史和游标，生命周期还依赖窗口。Desktop 持进程而 Core 建影子运行则有崩溃、审批和双阶段对账问题。把 ACP 包成 Provider 会重复上下文与工具循环并误导恢复。Core 托管的代价是 minor 协商、夹具、每回合一个进程及对端独立存储；收益是 CLI 和未来多端可共用同一生命周期。删除 LCX 历史不代表擦除其他应用的数据。
+只扩展 Desktop 绑定虽少改契约，却重复历史、运行和游标。两端分持进程与影子运行会留下崩溃和审批归属争议。包装成 Provider 会重复上下文循环。每轮重启则丢失不可加载会话和临时策略，增加冷启动开销并带来模式重置风险。Core 托管的代价是 minor 协商、夹具和有界驻留内存，收益是 CLI 与未来宿主共用生命周期。删除 LCX 历史不等于删除对端记录。
 
-## 验证与文档
+## 验证
 
-冻结旧 schema；检查 Host 夹具、Desktop 调用基线和零直调。用假 stdio 对端覆盖审批、配置、重放、路径、思考、取消、崩溃与重开，在竞态检测下验证。验收四档视口及安装后的程序。实机探测不能证明推理、额度或计费可用。本文及 ADR 索引记录决策。
+核对冻结 schema、线协议投影、Desktop 调用基线和零直调。竞态检测下使用假 stdio 对端验证审批、选项变化、重放、路径、隔离、取消、崩溃与重启。验收四档视口和安装后的程序。探测不能证明推理、额度或计费可用。

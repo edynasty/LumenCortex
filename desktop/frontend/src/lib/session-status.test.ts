@@ -5,7 +5,7 @@ import { isRunHeldError, isRunningElsewhere, kindLabel, sessionCause } from "./s
 
 const kinds = [
   "cancelled", "max_steps", "empty_response", "output_limit", "provider:availability", "stale_run_recovered",
-  "workflow_gate",
+  "workflow_gate", "refusal", "resume_unsupported", "auth_required", "setup_required", "untrusted", "missing", "protocol_error",
   "provider:auth", "provider:bad_request", "provider:capacity", "window_overflow",
   "transcript_unpaired", "config", "storage", "panic",
 ];

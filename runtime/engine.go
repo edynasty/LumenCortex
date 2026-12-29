@@ -126,6 +126,7 @@ type Engine struct {
 	jobAdmissions      int
 	oneShotRuns        sync.WaitGroup                // Add under runsMu before closing; includes terminal event publication.
 	harnessProbes      map[string]context.CancelFunc // bounded setup-only processes, guarded by runsMu
+	harnesses          harnessPool                   // exclusive per-session ACP peers and bounded option snapshots
 	workspaceEffects   int                           // effects and resource transitions in flight, guarded by runsMu
 	schedulerQuiescing bool                          // blocks new occurrences, not work already admitted
 	// A job/effect transition or a Run leaving resources behind invalidates an
@@ -675,6 +676,9 @@ func (e *Engine) beginShutdownLocked() <-chan struct{} {
 		for _, cancel := range e.harnessProbes {
 			cancel()
 		}
+		if stop := e.harnesses.stop; stop != nil {
+			close(stop)
+		}
 		if e.schedules != nil {
 			e.schedules.BeginClose()
 		}
@@ -695,6 +699,8 @@ func (e *Engine) close() error {
 		e.jobs.BeginDrain()
 	}
 	var closeErr error
+	e.InvalidateHarnesses()
+	e.harnesses.watch.Wait()
 	// The scheduler stops next: it starts jobs and runs, which the managers below own. The job drain began above.
 	if e.schedules != nil {
 		closeErr = errors.Join(closeErr, e.schedules.Close())
@@ -707,6 +713,9 @@ func (e *Engine) close() error {
 	// One-shot supervisors never own schedules. A tracked run leaves the map before
 	// its supervisor publishes run.stopped and subagent.stopped; drain both first.
 	e.oneShotRuns.Wait()
+	e.runsMu.Lock()
+	closeErr = errors.Join(closeErr, e.harnesses.cleanupErr)
+	e.runsMu.Unlock()
 	// Every admitted maintenance pass settles its lease while the store is still open, including
 	// manual verification that continues after the nested model run ended.
 	e.cognitionWG.Wait()

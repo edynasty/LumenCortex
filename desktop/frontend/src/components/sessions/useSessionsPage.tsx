@@ -11,7 +11,7 @@ import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { phaseFolder } from "../../lib/session-phase";
 import { sessionUI } from "../../lib/session-ui";
 import { useNow } from "../../lib/use-now";
-import type { AgentEntry, Session } from "../../types";
+import type { AgentEntry, HarnessDescriptor, Session } from "../../types";
 import { Button } from "../primitives/Button";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
@@ -36,6 +36,7 @@ type Input = SessionMenuActions & {
   liveRevision?: number;
   activeRunIds: ReadonlySet<string>;
   agents: readonly AgentEntry[];
+  harnesses?: HarnessDescriptor[];
   labels: AppCopy;
   locale: Locale;
   onSetRoute: (route: WorkspaceRoute) => void;
@@ -89,10 +90,11 @@ export function useSessionsPage(input: Input): SessionsPage {
       locale,
       now,
       titles,
+      harnesses: input.harnesses,
       agentLabel: (id: string | undefined) => (id ? agents.get(id) ?? id : ""),
     };
     return visible.map((entry) => sessionRowView(entry, context));
-  }, [visible, entries, input.agents, workspace, labels, locale, now]);
+  }, [visible, entries, input.agents, input.harnesses, workspace, labels, locale, now]);
 
   const menu = useSessionMenu(labels, input);
   const batch = useSessionsBatch({

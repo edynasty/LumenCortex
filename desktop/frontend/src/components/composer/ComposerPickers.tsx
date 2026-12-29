@@ -92,6 +92,8 @@ function pickerEntries(groups: PickerGroup[], listId: string): { id: string; opt
 
 export type ModelPickerHandle = { open: () => void };
 
+const PAGE_SIZE = 128;
+
 /**
  * The model picker: a composer chip that opens a searchable, provider-grouped list. Type filters
  * (name, ref, provider, metadata), arrows + Enter pick, Esc closes and returns focus to the chip.
@@ -104,6 +106,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   emptyLabel: string;
   recentLabel: string;
   recentRefs: string[];
+  pagination?: { previous: string; next: string };
   pendingLabel?: string;
   /** Optional footer row (e.g. "Manage providers"); rendered inside the popover. */
   footer?: { label: string; onSelect: () => void };
@@ -117,6 +120,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     emptyLabel,
     recentLabel,
     recentRefs,
+    pagination,
     pendingLabel,
     disabled,
     onChange,
@@ -126,6 +130,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 ) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   // Position among enabled rows; only readers translate it to a flat entry index.
   const [activeIndex, setActiveIndex] = useState(-1);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -134,7 +139,14 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 
   const selected = options.find((option) => option.value === value);
   const filtered = useMemo(() => filterPickerOptions(options, query), [options, query]);
-  const groups = useMemo(() => pickerGroups(filtered, recentRefs, recentLabel), [filtered, recentRefs, recentLabel]);
+  // Keep the DOM and keyboard index bounded, but search the whole catalog, not just this page.
+  const pages = pagination ? Math.ceil(filtered.length / PAGE_SIZE) : 1;
+  const currentPage = Math.max(0, Math.min(page, pages - 1));
+  const groups = useMemo(() => {
+    const start = currentPage * PAGE_SIZE;
+    const rows = pages > 1 ? filtered.slice(start, start + PAGE_SIZE) : filtered;
+    return pickerGroups(rows, recentRefs, recentLabel);
+  }, [filtered, recentRefs, recentLabel, currentPage, pages]);
   const entries = useMemo(() => pickerEntries(groups, listId), [groups, listId]);
   // Index of each group's first row in `entries`. A Recent row and its provider row share one
   // option object, so a row's index comes from its position, never from looking the option up.
@@ -163,6 +175,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   const openPicker = useCallback(() => {
     if (disabled) return;
     setQuery("");
+    setPage(0);
     setActiveIndex(-1);
     setOpen(true);
   }, [disabled]);
@@ -179,6 +192,13 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   const select = (next: string) => {
     setOpen(false);
     onChange(next);
+  };
+
+  const movePage = (delta: number) => {
+    setPage(currentPage + delta);
+    setActiveIndex(-1);
+    document.getElementById(listId)?.scrollTo?.(0, 0);
+    searchRef.current?.focus();
   };
 
   const moveActive = (delta: number) => {
@@ -233,6 +253,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
+              setPage(0);
               setActiveIndex(-1);
             }}
             onKeyDown={onSearchKeyDown}
@@ -281,6 +302,11 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
             </div>
           ))}
         </div>
+        {pagination && pages > 1 && <div className="model-pages">
+          <button type="button" className="btn btn-sm btn-ghost" disabled={!currentPage} onClick={() => movePage(-1)}>{pagination.previous}</button>
+          <span role="status">{currentPage + 1} / {pages}</span>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={currentPage + 1 === pages} onClick={() => movePage(1)}>{pagination.next}</button>
+        </div>}
         {footer && (
           <button
             type="button"

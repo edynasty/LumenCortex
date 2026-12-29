@@ -10,9 +10,13 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-var errInvalidHarness = errors.New("unknown external harness")
+var errInvalidHarness = errors.New("invalid external harness ID")
 
-func externalHarness(name string) bool { return name == "omp" || name == "agy" }
+// Only check wire syntax here. The negotiated client checks version support and
+// the daemon owns registration, workspace trust and executable resolution.
+func externalHarness(name string) bool {
+	return hostapi.CheckExternalHarnessID(name, hostapi.APIMinor) == nil
+}
 
 func harnessIntent(sessionID, input string, cfg AgentConfig) (hostapi.StartIntentRequest, error) {
 	if !externalHarness(cfg.Harness) {
@@ -56,25 +60,33 @@ func (r *Runtime) ownsWorkspacePin(pin workspacePin) bool {
 
 // A probe may take seconds. Keep the original client but never hold the workspace lock across
 // the RPC or expose a stale result in another attachment, even on an A → B → A switch.
-func (r *Runtime) harnessCall(ctx context.Context, expected *uint64, call func(*hostAdapter) (hostapi.HarnessView, error)) (hostapi.HarnessView, error) {
+func harnessCall[T any](ctx context.Context, r *Runtime, expected *uint64, call func(*hostAdapter) (T, error)) (T, error) {
+	var zero T
 	pin, err := r.pinHarnessWorkspace(expected)
 	if err != nil {
-		return hostapi.HarnessView{}, err
+		return zero, err
 	}
 	if err := pin.host.supported(hostapi.CapExternalHarness); err != nil {
-		return hostapi.HarnessView{}, err
+		return zero, err
 	}
 	if err := ctx.Err(); err != nil {
-		return hostapi.HarnessView{}, err
+		return zero, err
 	}
 	view, err := call(pin.host)
 	if !r.ownsWorkspacePin(pin) {
-		return hostapi.HarnessView{}, ErrWorkspaceChanged
+		return zero, ErrWorkspaceChanged
 	}
 	if err != nil {
-		return hostapi.HarnessView{}, err
+		return zero, err
 	}
 	return view, nil
+}
+
+// ListHarnesses reads display metadata only. Never probe an agent to populate the picker.
+func (r *Runtime) ListHarnesses(ctx context.Context, generation uint64) ([]hostapi.HarnessDescriptor, error) {
+	return harnessCall(ctx, r, &generation, func(h *hostAdapter) ([]hostapi.HarnessDescriptor, error) {
+		return h.client.ListHarnesses(ctx, h.client.Workspace())
+	})
 }
 
 // ProbeHarness accepts an empty session ID for a draft. It never submits a prompt.
@@ -82,16 +94,16 @@ func (r *Runtime) ProbeHarness(ctx context.Context, sessionID, harness string, s
 	if !externalHarness(harness) {
 		return hostapi.HarnessView{}, errInvalidHarness
 	}
-	return r.harnessCall(ctx, &generation, func(h *hostAdapter) (hostapi.HarnessView, error) {
+	return harnessCall(ctx, r, &generation, func(h *hostAdapter) (hostapi.HarnessView, error) {
 		return h.client.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{
 			Scope: h.client.Session(sessionID), Harness: harness, Settings: settings,
 		})
 	})
 }
 
-// HarnessState is a live snapshot, not session history or a cached run registry.
+// HarnessState reads confirmed settings and any live presentation without probing.
 func (r *Runtime) HarnessState(ctx context.Context, sessionID string) (hostapi.HarnessView, error) {
-	return r.harnessCall(ctx, nil, func(h *hostAdapter) (hostapi.HarnessView, error) {
+	return harnessCall(ctx, r, nil, func(h *hostAdapter) (hostapi.HarnessView, error) {
 		return h.client.HarnessState(ctx, hostapi.HarnessStateRequest{Scope: h.client.Session(sessionID)})
 	})
 }
@@ -99,7 +111,7 @@ func (r *Runtime) HarnessState(ctx context.Context, sessionID string) (hostapi.H
 // AnswerHarnessPermission sends the presented option once. Empty means cancel; a lost answer is
 // never replayed, even if the caller has not seen the permission disappear yet.
 func (r *Runtime) AnswerHarnessPermission(ctx context.Context, sessionID, runID, permissionID, optionID string) (hostapi.HarnessView, error) {
-	return r.harnessCall(ctx, nil, func(h *hostAdapter) (hostapi.HarnessView, error) {
+	return harnessCall(ctx, r, nil, func(h *hostAdapter) (hostapi.HarnessView, error) {
 		return h.client.AnswerHarnessPermission(ctx, hostapi.AnswerHarnessPermissionRequest{
 			Scope: h.client.Session(sessionID), RunID: runID, PermissionID: permissionID, OptionID: optionID,
 		})

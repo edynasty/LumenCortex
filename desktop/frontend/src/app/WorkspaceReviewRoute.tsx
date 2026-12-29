@@ -10,6 +10,7 @@ type Props = {
   busy: boolean;
   running: boolean;
   labels: AppCopy;
+  sendBlocked?: string;
   onSendInstruction: (path: string, instruction: string) => Promise<ReviewInstructionOutcome>;
   onOpenInIde?: (path: string, line?: number) => void;
 };
@@ -20,6 +21,7 @@ export function WorkspaceReviewRoute({
   busy,
   running,
   labels,
+  sendBlocked,
   onSendInstruction,
   onOpenInIde,
 }: Props) {
@@ -31,6 +33,7 @@ export function WorkspaceReviewRoute({
       runtime={runtime}
       agentBusy={busy || needsHarnessStart(session)}
       agentRunning={running}
+      sendBlocked={sendBlocked}
       onSendInstruction={onSendInstruction}
       onOpenInIde={onOpenInIde}
       labels={labels}

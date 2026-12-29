@@ -309,8 +309,8 @@ export function Composer({
           running={Boolean(running)}
           disabled={running ? busy : Boolean(blocked)}
           label={running ? copy.stop : variant === "new" ? copy.start : copy.resume}
-          title={running ? copy.stop : noAgent ? copy.agentNoneEnabled : harness?.ready === false ? copy.harnessUnavailable
-            : harness?.needsStart ? copy.harnessStartHint : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
+          title={running ? copy.stop : noAgent ? copy.agentNoneEnabled : harness?.needsStart ? copy.harnessStartHint
+            : harness?.ready === false ? copy.harnessUnavailable : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
           onCancel={onCancel}
         />
       </div>

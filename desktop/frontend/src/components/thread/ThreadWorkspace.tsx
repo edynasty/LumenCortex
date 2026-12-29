@@ -1,5 +1,5 @@
 import { useContext, useMemo, useRef, type ComponentProps, type FormEvent, type ReactNode, type Ref } from "react";
-import { harnessName, isExternal, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
+import { HarnessContext, harnessName, isExternal, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
 import { useAnswerOutline } from "../../app/hooks/useLiveReply";
 import { sessionPhase } from "../../lib/session-phase";
 import { isChildSession } from "../../lib/session-ui";
@@ -165,6 +165,7 @@ export function ThreadWorkspace({
   const ledger = useRef<HTMLDivElement>(null);
   const external = isExternal(session);
   const harness = useContext(LiveHarnessContext);
+  const controls = useContext(HarnessContext);
   const answerCommitted = useLiveAnswerCommitted(harness?.runId, messages.at(-1));
   const follow = useThreadFollow({ scroller, content: ledger, ready: loaded, firstSeq: messages[0]?.seq, historical: historicalMessages });
 
@@ -188,7 +189,7 @@ export function ThreadWorkspace({
       <div className="ledger-scroll" ref={scroller}>
         <div className="ledger" ref={ledger}>
           <ThreadIntro session={session} resolution={resolution}>
-            {external && <span>{harnessName(session.harness!)}</span>}
+            {external && <span>{harnessName(session.harness!, controls?.registry)}</span>}
             {whisper && <WhisperChip whisper={whisper} labels={labels} onOpen={openContext} />}
           </ThreadIntro>
 

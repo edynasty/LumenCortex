@@ -44,6 +44,17 @@ func TestHarnessIntentKeepsNativeOptionsOutOfExternalRequests(t *testing.T) {
 	if _, err := r.StartAgent(t.Context(), "session", AgentConfig{Harness: "lcx", HarnessSettings: cfg.HarnessSettings}); !errors.Is(err, ErrStartOptionUnsupported) {
 		t.Fatalf("external settings silently dropped on a native start: %v", err)
 	}
+	for _, id := range []string{"opencode", "external-2"} {
+		intent, err := startIntentRequest("session", "continue", AgentConfig{Harness: id})
+		if err != nil || intent.Harness != id || !slices.Contains(intent.RequiredCapabilities, hostapi.CapExternalHarness) {
+			t.Fatalf("external continuation %q: %+v, %v", id, intent, err)
+		}
+	}
+	for _, id := range []string{"../agent", "Agent", "agent --exec", "1agent", "a_b"} {
+		if _, err := startIntentRequest("session", "continue", AgentConfig{Harness: id}); !errors.Is(err, errInvalidHarness) {
+			t.Fatalf("invalid harness %q: %v", id, err)
+		}
+	}
 }
 
 func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
@@ -60,6 +71,9 @@ func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
 		return nil, false, nil
 	})
 	for _, generation := range []uint64{0, displayed} {
+		if entries, err := r.ListHarnesses(ctx, generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
+			t.Fatalf("registry at generation %d: %+v, %v", generation, entries, err)
+		}
 		for _, id := range []string{"", "existing"} {
 			if view, err := r.ProbeHarness(ctx, id, "agy", nil, generation); !errors.Is(err, ErrWorkspaceChanged) || view.Status != "" {
 				t.Fatalf("probe session %q at generation %d: %+v, %v", id, generation, view, err)
@@ -70,6 +84,36 @@ func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
 				t.Fatalf("create %s at generation %d: %+v, %v", kind, generation, row, err)
 			}
 		}
+	}
+}
+
+func TestHarnessRegistryDiscardedAcrossWorkspaceSwitch(t *testing.T) {
+	r, workspace := openHostRuntime(t)
+	ctx := t.Context()
+	generation := r.Generation()
+	wantScope := r.host.client.Workspace()
+	useInterceptedClient(t, r, func(method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+		if method == hostapi.MethodHandshake {
+			return nil, false, nil
+		}
+		var req hostapi.ListHarnessesRequest
+		if err := json.Unmarshal(raw, &req); method != hostapi.MethodListHarnesses || err != nil || req.Scope != wantScope {
+			t.Fatalf("unexpected registry request %s: %+v, %v", method, req, err)
+		}
+		for _, target := range []string{canonicalDir(t), workspace} {
+			if _, err := r.OpenWorkspace(ctx, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return json.RawMessage(`{"harnesses":[{"id":"external-2","label":"Private agent"}]}`), true, nil
+	})
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.ListHarnesses(cancelled, generation); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled registry request: %v", err)
+	}
+	if entries, err := r.ListHarnesses(ctx, generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
+		t.Fatalf("registry leaked across attachments: %+v, %v", entries, err)
 	}
 }
 

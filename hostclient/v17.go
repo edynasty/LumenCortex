@@ -61,7 +61,7 @@ func (c *Client) WorktreesPreflight(ctx context.Context, req hostapi.WorktreesPr
 
 func (c *Client) SessionCreateWithContext(ctx context.Context, ref hostapi.IPCCommandMeta, req hostapi.SessionCreateWithContextRequest) (hostapi.SessionView, *hostapi.CommandReceipt, error) {
 	if req.Harness != "" {
-		if err := c.requireHarnessVersion(); err != nil {
+		if err := c.requireHarnessVersion(req.Harness); err != nil {
 			return hostapi.SessionView{}, nil, err
 		}
 		if req.Harness != "lcx" {

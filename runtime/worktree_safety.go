@@ -910,7 +910,7 @@ func (e *Engine) leaseWorkspaceMode(ctx context.Context, sessionID string, exclu
 // step so it can check for interrupted quarantine, drain jobs and commit the privacy fence under the
 // final Host guard without dropping the lease.
 // The caller holds the session's run lock and releases the returned lease after its database work.
-func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, apply func(prepare func(context.Context) error, worktree func(context.Context) error) error, receipt *provisionReceipt) (cleanupPlan, *runlock.Lock, error) {
+func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opts WorktreeCleanup, apply func(prepare func(context.Context) error, worktree func(context.Context) error) error, receipt *provisionReceipt) (cleanupPlan, *ownerCheckoutLease, error) {
 	identity, err := e.recordedRuntime(ctx, sessionID)
 	if err != nil {
 		return cleanupPlan{}, nil, wrapPreflightError(err)
@@ -921,19 +921,19 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 			return cleanupPlan{}, nil, wrapPreflightError(err)
 		}
 	}
-	var lease *runlock.Lock
+	var lease *ownerCheckoutLease
 	if identity.Kind == RuntimeWorktree {
 		role, _, _, err := e.worktreeRole(ctx, sessionID, identity)
 		if err != nil {
 			return cleanupPlan{}, nil, wrapPreflightError(err)
 		}
 		if role == WorktreeOwner {
-			if lease, err = e.acquireWorktreeLease(identity.Path, true); err != nil {
+			if lease, err = e.ownerCheckoutLease(sessionID, identity.Path); err != nil {
 				return cleanupPlan{}, nil, wrapPreflightError(err)
 			}
 		}
 	}
-	fail := func(err error) (cleanupPlan, *runlock.Lock, error) {
+	fail := func(err error) (cleanupPlan, *ownerCheckoutLease, error) {
 		return cleanupPlan{}, nil, errors.Join(err, lease.Release())
 	}
 
@@ -1108,6 +1108,9 @@ func (e *Engine) RemoveSessionWorktree(ctx context.Context, sessionID string, op
 	}
 	e.events.publish("worktree.removed", sessionID, cleanupEventData(plan.result))
 	_ = e.store.Journal(ctx, "worktree.removed", map[string]any{"sessionId": sessionID, "result": plan.result})
+	if err := e.forgetHarness(sessionID); err != nil {
+		return plan.result, &CleanupEffectError{Stage: DeleteStageExecuteCleanup, SideEffectStarted: true, Err: err}
+	}
 	return plan.result, nil
 }
 
@@ -1283,7 +1286,10 @@ func (e *Engine) deleteSession(ctx context.Context, sessionID string, opts Workt
 	}
 	// The committed cleanup_pending fence owns the rest. A cancellation or failure must leave it
 	// recoverable by Core Open regardless of the Host grant that originally admitted the delete.
-	err = errors.Join(e.purgeDeletion(ctx, deletion), lease.Release(), releaseAll())
+	for _, id := range ids {
+		err = errors.Join(err, e.forgetHarness(id))
+	}
+	err = errors.Join(err, e.purgeDeletion(ctx, deletion), lease.Release(), releaseAll())
 	if err != nil {
 		return DeleteSessionResult{}, &CleanupEffectError{
 			Stage:             DeleteStagePurge,

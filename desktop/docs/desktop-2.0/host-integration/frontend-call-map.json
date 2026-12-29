@@ -25,7 +25,7 @@
       "method": "AnswerHarnessPermission",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 6,
+      "coreTypes": 7,
       "callers": [
         "components/thread/LiveHarness.tsx"
       ]
@@ -893,8 +893,9 @@
       "method": "HarnessState",
       "domain": "execution",
       "target": "host",
-      "coreTypes": 6,
+      "coreTypes": 7,
       "callers": [
+        "app/hooks/useHarness.ts",
         "components/thread/LiveHarness.tsx"
       ]
     },
@@ -1000,6 +1001,15 @@
       "callers": [
         "components/ide/checkout-endpoint.ts",
         "lib/useDirTree.ts"
+      ]
+    },
+    {
+      "method": "ListHarnesses",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 1,
+      "callers": [
+        "app/hooks/useHarness.ts"
       ]
     },
     {

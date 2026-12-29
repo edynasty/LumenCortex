@@ -40,11 +40,72 @@ type HarnessView struct {
 	Text          string             `json:"text,omitempty"`
 	Thought       string             `json:"thought,omitempty"`
 	ConfigOptions []HarnessOption    `json:"configOptions,omitempty"`
+	Settings      []HarnessSetting   `json:"settings,omitempty"`
 	Activities    []HarnessActivity  `json:"activities,omitempty"`
 	Permission    *HarnessPermission `json:"permission,omitempty"`
 }
 
-func externalHarness(name string) bool { return name == "omp" || name == "agy" }
+func externalHarness(name string) bool { return config.ValidExternalHarnessID(name) }
+
+var ErrUnknownHarness = errors.New("unregistered external harness")
+
+// HarnessDescriptor is the complete public registry surface. In particular
+// there are no executable paths, process arguments, MCP grants or env values.
+type HarnessDescriptor struct {
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	LoginCommand string `json:"loginCommand,omitempty"`
+}
+
+func (e *Engine) HarnessRegistry(ctx context.Context) ([]HarnessDescriptor, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(e.workspace)
+	if err != nil {
+		return nil, err
+	}
+	eff := cfg.Effective()
+	if !eff.Trusted {
+		eff = config.Effective{}
+	}
+	registry := eff.HarnessRegistry()
+	out := make([]HarnessDescriptor, 0, len(registry))
+	for id, h := range registry {
+		d := HarnessDescriptor{ID: id, Label: h.Label}
+		if eff.Trusted {
+			d.LoginCommand = h.LoginCommand
+		}
+		out = append(out, d)
+	}
+	slices.SortFunc(out, func(a, b HarnessDescriptor) int { return cmp.Compare(a.ID, b.ID) })
+	return out, ctx.Err()
+}
+
+// ValidateHarness is the pre-effect admission check. Resolve loads fresh
+// global configuration again at the launch/reuse boundary.
+func (e *Engine) ValidateHarness(name string) error {
+	eff, err := e.trustedHarnessConfig()
+	if err != nil {
+		return err
+	}
+	if _, ok := eff.HarnessRegistry()[name]; !ok {
+		return ErrUnknownHarness
+	}
+	return nil
+}
+
+func (e *Engine) SessionHarness(ctx context.Context, id string) (string, error) {
+	return e.store.SessionHarness(ctx, id)
+}
+
+func storedHarnessSettings(settings []session.HarnessSetting) []HarnessSetting {
+	out := make([]HarnessSetting, len(settings))
+	for i, s := range settings {
+		out[i] = HarnessSetting(s)
+	}
+	return out
+}
 
 func (e *Engine) requireNativeContext(ctx context.Context, id string) error {
 	name, err := e.store.SessionHarness(ctx, id)
@@ -79,7 +140,7 @@ func (e *Engine) validateSessionHarness(ctx context.Context, opts SessionOptions
 		if !externalHarness(name) || len(opts.Images) != 0 {
 			return ErrHostIntentUnsupported
 		}
-		if _, err := e.trustedHarnessConfig(); err != nil {
+		if err := e.ValidateHarness(name); err != nil {
 			return err
 		}
 		if len(opts.HarnessPaths) > 0 {
@@ -87,7 +148,7 @@ func (e *Engine) validateSessionHarness(ctx context.Context, opts SessionOptions
 			if err != nil {
 				return err
 			}
-			if err := authorizeHarnessPaths(c, opts.HarnessPaths); err != nil {
+			if err := authorizeHarnessPaths(c, opts.HarnessPaths, false); err != nil {
 				return err
 			}
 		}
@@ -95,7 +156,7 @@ func (e *Engine) validateSessionHarness(ctx context.Context, opts SessionOptions
 	return nil
 }
 
-func authorizeHarnessPaths(c WP8Checkout, paths []string) error {
+func authorizeHarnessPaths(c WP8Checkout, paths []string, allowMissing bool) error {
 	if len(paths) > 32 {
 		return session.ErrInvalid
 	}
@@ -103,21 +164,42 @@ func authorizeHarnessPaths(c WP8Checkout, paths []string) error {
 		if !filepath.IsLocal(p) || strings.ContainsAny(p, `:\`) || filepath.ToSlash(filepath.Clean(p)) != p || len(p) > 4096 || strings.IndexFunc(p, unicode.IsControl) >= 0 {
 			return toolset.ErrPathEscape
 		}
-		if _, err := c.Authorize(p, false); err != nil {
+		if _, err := c.Authorize(p, allowMissing); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func harnessFileURI(path string) string {
+	// RFC 8089 drive paths use an empty authority and an absolute /C:/ path.
+	if len(path) >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\') {
+		path = "/" + strings.ReplaceAll(path, `\`, "/")
+	} else {
+		path = filepath.ToSlash(path)
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	if strings.HasPrefix(path, "//") {
+		host, tail, ok := strings.Cut(path[2:], "/")
+		if ok && host != "" {
+			u.Host = host
+			u.Path = "/" + tail
+		}
+	}
+	return u.String()
+}
+
 // Resolve attachments under the session lease, not in the workspace from
 // which the user provisioned a worktree. Never reconstruct a prompt from a
 // UI message view: that projection also carries display-only thoughts.
-func harnessPrompt(ctx context.Context, c WP8Checkout, text string, paths []string) ([]map[string]any, error) {
+func harnessPrompt(ctx context.Context, c WP8Checkout, text string, paths []string, initial bool) ([]map[string]any, error) {
 	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
 		return nil, session.ErrInvalid
 	}
-	if err := authorizeHarnessPaths(c, paths); err != nil {
+	// An initial path validated in the main checkout may be absent at HEAD.
+	// Resolve its nearest existing ancestor; never fall back to the original file.
+	allowMissing := initial && c.worktree
+	if err := authorizeHarnessPaths(c, paths, allowMissing); err != nil {
 		return nil, err
 	}
 	blocks := make([]map[string]any, 1, 1+len(paths))
@@ -127,10 +209,14 @@ func harnessPrompt(ctx context.Context, c WP8Checkout, text string, paths []stri
 	for _, p := range paths {
 		abs := filepath.Join(c.root, filepath.FromSlash(p))
 		info, err := os.Stat(abs)
+		if allowMissing && errors.Is(err, os.ErrNotExist) {
+			blocks = append(blocks, map[string]any{"type": "text", "text": "\n[Attachment unavailable in this worktree: " + p + "; no file content was provided.]\n"})
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+		uri := harnessFileURI(abs)
 		link := map[string]any{"type": "resource_link", "uri": uri, "name": p}
 		switch {
 		case info.IsDir():
@@ -143,9 +229,17 @@ func harnessPrompt(ctx context.Context, c WP8Checkout, text string, paths []stri
 				return nil, err
 			}
 			if !large && utf8.Valid(raw) && !slices.Contains(raw, byte(0)) {
-				link = map[string]any{"type": "resource", "resource": map[string]any{"uri": uri, "mimeType": "text/plain", "text": string(raw)}}
+				body := "\n--- File: " + p + " ---\n" + string(raw) + "\n--- End file: " + p + " ---\n"
+				link = map[string]any{"type": "resource", "resource": map[string]any{"uri": uri, "mimeType": "text/plain", "text": body}}
 				remaining -= len(raw)
 			}
+		}
+		if link["type"] == "resource_link" {
+			kind := "File reference"
+			if info.IsDir() {
+				kind = "Directory reference"
+			}
+			blocks = append(blocks, map[string]any{"type": "text", "text": "\n--- " + kind + ": " + p + " ---\n"})
 		}
 		blocks = append(blocks, link)
 	}
@@ -164,6 +258,12 @@ func harnessStatus(err error) string {
 		return "auth_required"
 	case errors.Is(err, acpclient.ErrSetup):
 		return "setup_required"
+	case errors.Is(err, acpclient.ErrOutputLimit):
+		return agent.KindOutputLimit
+	case errors.Is(err, acpclient.ErrRefusal):
+		return "refusal"
+	case errors.Is(err, acpclient.ErrResumeUnsupported):
+		return "resume_unsupported"
 	default:
 		return "protocol_error"
 	}
@@ -175,7 +275,18 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	if !externalHarness(name) {
 		return HarnessView{}, ErrHostIntentUnsupported
 	}
-	key := name + ":" + id
+	if err := e.ValidateHarness(name); err != nil {
+		if errors.Is(err, ErrUnknownHarness) {
+			return HarnessView{}, err
+		}
+		return HarnessView{Harness: name, Status: harnessStatus(err)}, nil
+	}
+	// One probe per bound session. Draft probes instead share an engine key
+	// outside the runlock session ID alphabet.
+	key := id
+	if key == "" {
+		key = ":" + name
+	}
 	e.runsMu.Lock()
 	if len(e.harnessProbes) >= 4 || e.harnessProbes[key] != nil {
 		e.runsMu.Unlock()
@@ -191,6 +302,7 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	}
 	probe, cancel := context.WithTimeout(ctx, 30*time.Second)
 	e.harnessProbes[key] = cancel
+	e.watchHarnessesLocked()
 	e.oneShotRuns.Add(1)
 	e.runsMu.Unlock()
 	defer func() {
@@ -202,6 +314,8 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 		e.oneShotRuns.Done()
 	}()
 	var remoteID string
+	var saved []HarnessSetting
+	var epoch int64
 	if id != "" {
 		lock, err := e.acquireRun(probe, id)
 		if err != nil {
@@ -220,6 +334,7 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 			return HarnessView{}, ErrHostIntentUnsupported
 		}
 		remoteID = binding.RemoteID
+		saved, epoch = storedHarnessSettings(binding.Settings), row.RunEpoch
 		_, lease, err := e.leaseWorkspace(probe, id)
 		if err != nil {
 			return HarnessView{}, err
@@ -232,15 +347,50 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	}
 	launch, err := acpclient.Resolve(e.workspace, c.root, name)
 	var info acpclient.Info
-	if err == nil {
+	if err == nil && remoteID != "" && len(settings) == 0 {
+		// Refreshing a resident, non-loadable agent must not open a competing
+		// session or cause an unsupported load. The run lock pins this peer.
+		e.runsMu.Lock()
+		if p := e.harnesses.idle[id]; p != nil && p.epoch == epoch && p.checkout == c.identity && p.Alive() && p.matches(launch) {
+			info = p.Info()
+		}
+		e.runsMu.Unlock()
+	}
+	if err == nil && info.SessionID == "" {
 		// A catalog read never delegates additional servers or their environment.
 		launch.MCPServers = nil
-		info, err = acpclient.Run(probe, launch, remoteID, settings, nil, acpclient.Callbacks{})
+		var peer *acpclient.Session
+		peer, err = acpclient.Open(probe, launch, remoteID)
+		if err == nil {
+			err = peer.Turn(probe, saved, settings, nil, acpclient.Callbacks{})
+			info = peer.Info()
+			if closeErr := peer.Close(); err == nil {
+				err = closeErr
+			}
+		}
 	}
-	if ctx.Err() != nil {
-		return HarnessView{}, ctx.Err()
+	if probe.Err() != nil {
+		return HarnessView{}, probe.Err()
 	}
-	return HarnessView{Harness: name, Status: harnessStatus(err), Version: info.Version, ConfigOptions: info.ConfigOptions}, nil
+	if id != "" {
+		if accessErr := e.HostSessionAccess(probe, id); accessErr != nil {
+			return HarnessView{}, accessErr
+		}
+	}
+	if _, trustErr := e.trustedHarnessConfig(); trustErr != nil {
+		return HarnessView{}, trustErr
+	}
+	if err == nil && id != "" && len(settings) == 0 {
+		e.runsMu.Lock()
+		if !e.closing && probe.Err() == nil {
+			e.cacheHarnessLocked(id, epoch, info)
+		}
+		e.runsMu.Unlock()
+	}
+	if probe.Err() != nil {
+		return HarnessView{}, probe.Err()
+	}
+	return HarnessView{Harness: name, Status: harnessStatus(err), Version: info.Version, ConfigOptions: cloneHarnessOptions(info.ConfigOptions), Settings: saved}, nil
 }
 
 // prepareHarness runs under exactly the same session lock, capacity slot and
@@ -272,6 +422,9 @@ func (e *Engine) prepareHarness(ctx context.Context, row session.Session, bindin
 	if err != nil {
 		return nil, err
 	}
+	if _, ok := eff.HarnessRegistry()[binding.Harness]; !ok {
+		return nil, ErrUnknownHarness
+	}
 	checkout, err := e.WP8OpenCheckout(ctx, row.ID)
 	if err != nil {
 		return nil, err
@@ -294,13 +447,14 @@ func (e *Engine) prepareHarness(ctx context.Context, row session.Session, bindin
 	} else {
 		start.Input = &protocol.Message{Role: "user", Content: text}
 	}
-	blocks, err := harnessPrompt(ctx, checkout, text, paths)
+	blocks, err := harnessPrompt(ctx, checkout, text, paths, row.RunEpoch == 0)
 	if err != nil {
 		return nil, err
 	}
 	turn := &harnessTurn{
 		view: HarnessView{Harness: binding.Harness, Status: agent.StatusRunning, RunID: start.RunID},
-		dir:  checkout.root, remoteID: binding.RemoteID, settings: slices.Clone(opts.HarnessSettings), prompt: blocks,
+		dir:  checkout.root, checkout: checkout.identity, worktree: checkout.worktree, remoteID: binding.RemoteID,
+		saved: storedHarnessSettings(binding.Settings), settings: slices.Clone(opts.HarnessSettings), prompt: blocks,
 		streamThought: config.Enabled(eff.Features.ReasoningStream, true), persistThought: config.Enabled(eff.Reasoning.Persist, true),
 		onDelta: opts.OnDelta, approve: opts.ApproveHarness,
 	}
@@ -310,6 +464,7 @@ func (e *Engine) prepareHarness(ctx context.Context, row session.Session, bindin
 	}
 	e.runsMu.Lock()
 	e.runs[row.ID].harness = turn
+	e.watchHarnessesLocked()
 	e.runsMu.Unlock()
 	e.noteRunStarted(row.ID, start.RunID)
 	for _, seq := range seqs {
@@ -329,22 +484,27 @@ func (r *preparedRun) executeHarness(ctx context.Context) (AgentResult, error) {
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	var seq int64
 	if err == nil {
 		text, thought := t.acceptedText()
+		// end_turn is authoritative even for tool-only agents. An explicit
+		// neutral summary is not evidence that any particular tool succeeded.
 		if strings.TrimSpace(text) == "" {
-			err = acpclient.ErrProtocol
-		} else {
-			seq, err = e.store.FinishHarness(ctx, owner, agent.StatusCompleted, "", text, thought)
-			if err == nil {
-				answer.Status, answer.Final = agent.StatusCompleted, text
-				t.end(answer.Status)
-				e.events.publish("session.message", r.sessionID, map[string]any{"seq": seq, "role": "assistant"})
-				e.events.publish("session.complete", r.sessionID, map[string]any{"runId": r.runID})
-				t.delta(protocol.StreamDelta{Committed: true, Seq: seq})
-				return answer, nil
-			}
+			text = "External agent completed the turn without a text response."
 		}
+		var seq int64
+		seq, err = e.store.FinishHarness(ctx, owner, agent.StatusCompleted, "", text, thought)
+		if err == nil {
+			answer.Status, answer.Final = agent.StatusCompleted, text
+			t.end(answer.Status)
+			e.parkHarness(ctx, r.sessionID, t.peer)
+			e.events.publish("session.message", r.sessionID, map[string]any{"seq": seq, "role": "assistant"})
+			e.events.publish("session.complete", r.sessionID, map[string]any{"runId": r.runID})
+			t.delta(protocol.StreamDelta{Committed: true, Seq: seq})
+			return answer, nil
+		}
+	}
+	if t.peer != nil {
+		e.closeHarnessPeer(t.peer)
 	}
 	answer.Status, answer.ExitKind = agent.StatusFailed, harnessStatus(err)
 	switch {
@@ -374,27 +534,48 @@ func (r *preparedRun) callHarness(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	owner := r.loopOpts.RecoveryOwner
 	call, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	_, err = acpclient.Run(call, launch, t.remoteID, t.settings, t.prompt, acpclient.Callbacks{
-		Ready: func(info acpclient.Info) error {
-			if _, err := e.trustedHarnessConfig(); err != nil {
-				return err
-			}
-			if err := e.store.BindHarness(call, r.loopOpts.RecoveryOwner, info.SessionID); err != nil {
-				return err
-			}
-			t.mu.Lock()
-			t.view.Version, t.view.ConfigOptions = info.Version, info.ConfigOptions
-			t.mu.Unlock()
-			return nil
-		},
+	t.peer, err = e.takeHarness(call, r.sessionID, owner.Epoch, t, launch)
+	if err != nil {
+		return err
+	}
+	bind := func(info acpclient.Info) error {
+		if err := e.ValidateHarness(t.view.Harness); err != nil {
+			return err
+		}
+		settings := acpclient.Confirmed(info.ConfigOptions)
+		stored := make([]session.HarnessSetting, len(settings))
+		for i, s := range settings {
+			stored[i] = session.HarnessSetting(s)
+		}
+		if err := e.store.BindHarness(call, owner, info.SessionID, stored); err != nil {
+			return err
+		}
+		e.runsMu.Lock()
+		if !e.closing && call.Err() == nil {
+			e.cacheHarnessLocked(r.sessionID, owner.Epoch, info)
+		}
+		e.runsMu.Unlock()
+		t.mu.Lock()
+		t.view.Version, t.view.ConfigOptions, t.view.Settings = info.Version, info.ConfigOptions, settings
+		t.mu.Unlock()
+		return call.Err()
+	}
+	err = t.peer.Turn(call, t.saved, t.settings, t.prompt, acpclient.Callbacks{
+		Ready: bind,
 		Text: func(s string) {
 			if !t.appendText(s) {
 				cancel(errHarnessOutputLimit)
 			}
 		},
-		Thought: t.appendThought, Activity: t.activity, Config: t.config,
+		Thought: t.appendThought, Activity: t.activity,
+		Config: func(options []HarnessOption) {
+			if err := bind(t.peer.Info()); err != nil {
+				cancel(err)
+			}
+		},
 		Permission: func(ask context.Context, p HarnessPermission) string {
 			choice := t.permission(ask, p)
 			if ask.Err() != nil || choice == "" {
@@ -411,6 +592,9 @@ func (r *preparedRun) callHarness(ctx context.Context) error {
 			return choice
 		},
 	})
+	if errors.Is(err, context.Canceled) {
+		cancel(context.Canceled)
+	}
 	if cause := context.Cause(call); cause != nil {
 		return cause
 	}

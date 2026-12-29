@@ -16,7 +16,31 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
+
+func TestCLIExternalHarnessPastedApprovals(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	choose := harnessApprover(ctx, slave)
+	if _, err := master.Write([]byte("2\n1\n\n")); err != nil {
+		t.Fatal(err)
+	}
+	p := lcx.HarnessPermission{Options: []lcx.HarnessPermissionOption{
+		{OptionID: "yes", Kind: "allow_once"}, {OptionID: "no", Kind: "reject_once"},
+	}}
+	for i, want := range []string{"no", "yes", ""} {
+		if got := choose(ctx, p); got != want || ctx.Err() != nil {
+			t.Fatalf("approval %d: %q want %q, %v", i, got, want, ctx.Err())
+		}
+	}
+}
 
 // Make EOF happen after the CLI is actually waiting at the terminal, not
 // while the protocol reader is still delivering the callback.

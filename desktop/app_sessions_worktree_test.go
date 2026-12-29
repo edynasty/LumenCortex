@@ -21,14 +21,15 @@ import (
 )
 
 // Exercise the bound methods over a real isolated UDS daemon and a local stdio peer. No provider,
-// installed agent or user account is involved. The second process must load the first one's ID.
+// installed agent or user account is involved. This peer has no cross-process resume capability.
 func TestHarnessSessionThroughDaemon(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("no python3 for the local ACP test peer")
 	}
-	peer := filepath.Join(canonicalTempDir(t), "peer.py")
-	if err := os.WriteFile(peer, []byte(`import json, sys
+	dir := canonicalTempDir(t)
+	peer, trace := filepath.Join(dir, "peer.py"), filepath.Join(dir, "requests")
+	if err := os.WriteFile(peer, []byte(`import json, os, sys
 
 def send(**fields):
     print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
@@ -39,17 +40,24 @@ def update(kind, text):
 
 model = dict(id="model", type="select", name="Model", currentValue="one",
              options=[dict(value=v, name=v) for v in ["one", "two"]])
+turns = 0
+authenticated = False
 for line in sys.stdin:
     req = json.loads(line)
     method, p = req["method"], req["params"]
+    if method in ["initialize", "session/prompt"]:
+        with open(sys.argv[1], "a") as trace:
+            print(method, os.getpid(), file=trace)
     if method == "initialize":
-        result = dict(protocolVersion=1, agentInfo=dict(name="omp", version="test"),
-                      agentCapabilities=dict(loadSession=True, promptCapabilities=dict(embeddedContext=True)))
-    elif method in ["session/new", "session/load"]:
-        loaded = method == "session/load"
-        if loaded:
-            assert p["sessionId"] == "peer-thread"
-            update("agent_message_chunk", "replayed text")
+        result = dict(protocolVersion=1, agentInfo=dict(name="test-agent", version="test"),
+                      authMethods=[dict(id="local", name="Local")],
+                      agentCapabilities=dict(loadSession=False, promptCapabilities=dict(embeddedContext=True)))
+    elif method == "authenticate":
+        assert p["methodId"] == "local"
+        authenticated = True
+        result = {}
+    elif method == "session/new":
+        assert authenticated
         result = dict(sessionId="peer-thread", configOptions=[model])
     elif method == "session/set_config_option":
         assert p["configId"] == "model"
@@ -59,17 +67,21 @@ for line in sys.stdin:
         assert model["currentValue"] == "two" and p["sessionId"] == "peer-thread"
         prompt = json.dumps(p["prompt"])
         assert "display only" not in prompt and "note.txt" in prompt
-        assert any(b["type"] in ["resource", "resource_link"] for b in p["prompt"])
-        if loaded:
-            assert "follow up" in prompt
+        assert any(b["type"] == "resource" and "File: note.txt" in b["resource"]["text"]
+                   and "attached note" in b["resource"]["text"] for b in p["prompt"])
+        turns += 1
+        if turns == 2:
+            assert "follow up" in prompt and "first answer" not in prompt
             update("agent_message_chunk", "continued")
         else:
-            assert "first turn" in prompt
+            assert turns == 1 and "first turn" in prompt
             update("agent_thought_chunk", "display only")
             update("agent_message_chunk", "first answer")
             send(id="permission", method="session/request_permission", params=dict(
                 sessionId="peer-thread", toolCall=dict(title="Read note", toolCallId="read"),
-                options=[dict(optionId="once", name="Allow once", kind="allow_once")]))
+                options=[dict(optionId="once", name="Allow once", kind="allow_once"),
+                         dict(optionId="always", name="Allow this session", kind="allow_always"),
+                         dict(optionId="never", name="Reject this session", kind="reject_always")]))
             answer = json.loads(sys.stdin.readline())
             assert answer["id"] == "permission" and answer["result"]["outcome"] == dict(outcome="selected", optionId="once")
         result = dict(stopReason="end_turn")
@@ -79,8 +91,10 @@ for line in sys.stdin:
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	custom := hostapi.HarnessDescriptor{ID: "test-agent-2", Label: "Local Test", LoginCommand: "test-agent auth login"}
 	catalog, err := json.Marshal(map[string]any{"harnesses": map[string]any{
-		"omp": map[string]any{"path": python, "args": []string{"-I", peer}},
+		custom.ID: map[string]any{"path": python, "args": []string{"-I", peer, trace}, "authMethod": "local",
+			"label": custom.Label, "loginCommand": custom.LoginCommand},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -91,8 +105,18 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	app := baselineApp(t, workspace)
-	cfg := backend.AgentConfig{Harness: "omp", HarnessSettings: []hostapi.HarnessSetting{{ID: "model", Value: "two"}}}
+	cfg := backend.AgentConfig{Harness: custom.ID, HarnessSettings: []hostapi.HarnessSetting{{ID: "model", Value: "two"}}}
 	generation := app.backend.Generation()
+	entries, err := app.ListHarnesses(generation)
+	if err != nil || !slices.Contains(entries, custom) {
+		t.Fatalf("registry: %+v, %v", entries, err)
+	}
+	if _, err := os.Stat(trace); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("registry must not launch the peer: %v", err)
+	}
+	if rejected, err := app.CreateHarnessSession("unknown", nil, backend.RuntimeLocal, "", "unregistered", generation); err == nil || rejected.ID != "" {
+		t.Fatalf("created unregistered session: %+v, %v", rejected, err)
+	}
 	probe, err := app.DiscoverHarness("", cfg.Harness, cfg.HarnessSettings, generation)
 	if err != nil || probe.Status != "ready" || len(probe.ConfigOptions) != 1 || probe.ConfigOptions[0].CurrentValue != "two" {
 		t.Fatalf("draft probe: %+v, %v", probe, err)
@@ -120,6 +144,11 @@ for line in sys.stdin:
 	if live.RunID != started.RunID || live.Text != "first answer" || live.Thought != "display only" || live.Permission.ID == "" {
 		t.Fatalf("live run: %+v", live)
 	}
+	for _, kind := range []string{"allow_once", "allow_always", "reject_always"} {
+		if !slices.ContainsFunc(live.Permission.Options, func(o hostapi.HarnessPermissionOption) bool { return o.Kind == kind }) {
+			t.Fatalf("missing permission choice %s: %+v", kind, live.Permission)
+		}
+	}
 	if _, err := app.AnswerHarnessPermission(row.ID, "stale", live.Permission.ID, "once"); err == nil {
 		t.Fatal("a stale run resolved the pending permission")
 	}
@@ -137,14 +166,35 @@ for line in sys.stdin:
 	if err != nil || len(page.Messages) == 0 || page.Messages[len(page.Messages)-1].DisplayThought != "display only" {
 		t.Fatalf("accepted answer lost its display thought: %+v, %v", page, err)
 	}
-	cfg.HarnessPaths = []string{"note.txt"}
-	if _, err := app.ContinueAgent(row.ID, "follow up", cfg); err != nil {
+	checkState := func() {
+		t.Helper()
+		state, err := app.HarnessState(row.ID)
+		if err != nil || state.Harness != custom.ID || state.Status != "completed" || !slices.Equal(state.Settings, cfg.HarnessSettings) ||
+			len(state.ConfigOptions) != 1 || state.ConfigOptions[0].CurrentValue != "two" || state.Thought != "" || state.Text != "" || state.Permission != nil {
+			t.Fatalf("settled settings and presentation: %+v, %v", state, err)
+		}
+	}
+	checkState()
+	// No discovery, model selection or transcript replay is needed on a continuation.
+	follow := backend.AgentConfig{Harness: custom.ID, HarnessPaths: []string{"note.txt"}}
+	if _, err := app.ContinueAgent(row.ID, "follow up", follow); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "continued run release", func() bool { return !activeRun(t, app, row.ID) })
+	checkState()
 	text := assistantText(t, app, row.ID)
-	if strings.Count(text, "first answer") != 1 || strings.Count(text, "continued") != 1 || strings.Contains(text, "replayed text") || strings.Contains(text, "display only") {
+	if strings.Count(text, "first answer") != 1 || strings.Count(text, "continued") != 1 || strings.Contains(text, "display only") {
 		t.Fatalf("unexpected assistant history: %s", text)
+	}
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exactly one draft probe, then one resident process for both prompts.
+	fields := strings.Fields(string(raw))
+	if len(fields) != 8 || fields[0] != "initialize" || fields[2] != "initialize" || fields[4] != "session/prompt" || fields[6] != "session/prompt" ||
+		fields[3] != fields[5] || fields[5] != fields[7] {
+		t.Fatalf("unexpected process lifecycle:\n%s", raw)
 	}
 }
 

@@ -3,6 +3,7 @@ package hostclient
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -52,6 +53,61 @@ func TestHarnessSDKRefusesDowngradeAndMissingGrants(t *testing.T) {
 	}
 	if len(tr.calls) != 0 {
 		t.Fatalf("refused calls were sent: %v", tr.calls)
+	}
+}
+
+func TestHarnessSDKRegistryAndIDNegotiation(t *testing.T) {
+	ctx := t.Context()
+	scope := hostapi.Scope{WorkspaceID: "w"}
+	tr := &p3cSDKTransport{result: json.RawMessage(`{"harnesses":[{"id":"my-agent","label":"Example","loginCommand":"example login"}]}`)}
+	for _, version := range []string{"1.10", "1.11", "1.12"} {
+		c := p3cSDKClient(tr, version, hostapi.TransportDaemon, hostapi.SupportedCapabilities()...)
+		ids := []string{"My-Agent", "other/path", "1bad", strings.Repeat("a", 65)}
+		if version != "1.12" {
+			if _, err := c.ListHarnesses(ctx, scope); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+				t.Fatalf("%s list: %v", version, err)
+			}
+			ids = append(ids, "my-agent", "opencode")
+		}
+		for _, id := range ids {
+			want := hostapi.CodeInvalidArgument
+			if id == "my-agent" || id == "opencode" {
+				want = hostapi.CodeNotSupported
+			}
+			_, probeErr := c.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{Scope: scope, Harness: id})
+			_, _, createErr := c.SessionCreateWithContext(ctx, hostapi.IPCCommandMeta{}, hostapi.SessionCreateWithContextRequest{Scope: scope, Harness: id})
+			_, startErr := c.StartIntent(ctx, hostapi.StartIntentRequest{Scope: scope, Harness: id})
+			for _, err := range []error{probeErr, createErr, startErr} {
+				if hostapi.CodeOf(err) != want {
+					t.Fatalf("%s %q: want %s, got %v", version, id, want, err)
+				}
+			}
+		}
+	}
+	denied := p3cSDKClient(tr, "1.12", hostapi.TransportDaemon, hostapi.CapWorkspace, hostapi.CapDaemonDetach, hostapi.CapExternalHarness)
+	denied.handshake.Capabilities[2].Permitted = false
+	if _, err := denied.ListHarnesses(ctx, scope); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+		t.Fatalf("denied listing: %v", err)
+	}
+	c := p3cSDKClient(tr, "1.12", hostapi.TransportDaemon, hostapi.CapWorkspace, hostapi.CapExternalHarness, hostapi.CapDaemonDetach)
+	for _, name := range []string{"", "lcx"} {
+		client := p3cSDKClient(tr, "1.12", hostapi.TransportDaemon, hostapi.SupportedCapabilities()...)
+		if _, err := client.StartIntent(ctx, hostapi.StartIntentRequest{Scope: scope, Harness: name, HarnessSettings: []hostapi.HarnessSetting{{ID: "model", Value: "x"}}}); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+			t.Fatalf("native settings accepted for %q: %v", name, err)
+		}
+	}
+	if _, err := c.ListHarnesses(WithCommand(ctx, hostapi.IPCCommandMeta{CommandID: "forged"}), scope); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("commanded list: %v", err)
+	}
+	if _, err := c.ListHarnesses(ctx, hostapi.Scope{WorkspaceID: "w", SessionID: "s"}); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+		t.Fatalf("session list: %v", err)
+	}
+	if len(tr.calls) != 0 {
+		t.Fatalf("refused calls dispatched: %v", tr.calls)
+	}
+	list, err := c.ListHarnesses(ctx, scope)
+	if err != nil || !slices.Equal(tr.calls, []string{hostapi.MethodListHarnesses}) || string(tr.raw) != `{"scope":{"workspaceId":"w"}}` || len(list) != 1 || list[0].ID != "my-agent" || list[0].LoginCommand != "example login" {
+		t.Fatalf("passive list: %v %s %+v %v", tr.calls, tr.raw, list, err)
 	}
 }
 

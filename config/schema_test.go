@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,12 +73,14 @@ func TestGlobalHarnessSettingsRemainLocal(t *testing.T) {
 	_, dir := env(t)
 	ws := canon(t, t.TempDir())
 	path := filepath.Join(dir, "lumencortex.yaml")
+	custom := filepath.Join(dir, "private-agent")
 	writeFile(t, path, `trustedWorkspaces: [`+quote(ws)+`]
 harnesses:
-  omp: {args: [acp, --literal], mcpServers: [docs]}
+  omp: {args: [acp, --literal], mcpServers: [docs], envPassthrough: [MY_REGION]}
   agy: {args: []}
+  custom-1: {path: `+quote(custom)+`, label: 自定义, loginCommand: private-agent auth login, authMethod: oauth-device}
 `)
-	writeFile(t, filepath.Join(ws, FileName), `{"harnesses":{"omp":{"args":["--login"],"mcpServers":["project"]}}}`)
+	writeFile(t, filepath.Join(ws, FileName), `{"harnesses":{"omp":{"args":["--login"],"mcpServers":["project"],"envPassthrough":["PROJECT"]},"custom-1":{"path":`+quote(ws)+`,"loginCommand":"project login"},"project":{"path":`+quote(ws)+`}}}`)
 	cfg, err := Load(ws)
 	if err != nil {
 		t.Fatal(err)
@@ -89,12 +92,31 @@ harnesses:
 		t.Fatal("trusted workspace harness overrides must be ignored with a warning")
 	}
 	raw, err := json.Marshal(eff)
-	if err != nil || bytes.Contains(raw, []byte("--literal")) {
+	if err != nil || bytes.Contains(raw, []byte("--literal")) || bytes.Contains(raw, []byte("private-agent")) || bytes.Contains(raw, []byte("MY_REGION")) {
 		t.Fatal("effective config exposed local launch instructions")
 	}
+	registry := eff.HarnessRegistry()
+	if len(registry) != 4 || registry["agy"].Args == nil || len(registry["agy"].Args) != 0 {
+		t.Fatal("workspace registered another agent or explicit empty argv was lost")
+	}
+	if h := registry["custom-1"]; h.Label != "自定义" || h.Path != custom || h.LoginCommand != "private-agent auth login" || h.AuthMethod != "oauth-device" || !slices.Equal(h.Args, []string{"acp"}) {
+		t.Fatal("custom agent did not retain its global settings and default argv")
+	}
+	for id, want := range map[string][2]string{"omp": {"OMP", "omp login"}, "agy": {"Antigravity", "agy acp --login"}, "opencode": {"OpenCode", "opencode auth login"}} {
+		if h := registry[id]; h.Label != want[0] || h.LoginCommand != want[1] {
+			t.Errorf("%s lost default display or login settings", id)
+		}
+	}
+	registry["omp"].EnvPassthrough[0] = "changed"
+	registry["omp"].Args[0] = "changed"
+	registry["omp"].MCPServers[0] = "changed"
+	if h := eff.Harnesses["omp"]; h.EnvPassthrough[0] != "MY_REGION" || h.Args[0] != "acp" || h.MCPServers[0] != "docs" {
+		t.Fatal("registry aliased the source configuration")
+	}
 	eff.Harnesses["omp"].Args[0] = "changed"
+	eff.Harnesses["omp"].EnvPassthrough[0] = "changed"
 	cfg.Global().File.Harnesses["omp"].MCPServers[0] = "changed"
-	if h := cfg.Effective().Harnesses["omp"]; !slices.Equal(h.Args, []string{"acp", "--literal"}) || !slices.Equal(h.MCPServers, []string{"docs"}) {
+	if h := cfg.Effective().Harnesses["omp"]; !slices.Equal(h.Args, []string{"acp", "--literal"}) || !slices.Equal(h.MCPServers, []string{"docs"}) || !slices.Equal(h.EnvPassthrough, []string{"MY_REGION"}) {
 		t.Fatal("workspace settings or a returned copy altered the launch policy")
 	}
 	doc := cfg.Global()
@@ -102,8 +124,8 @@ harnesses:
 		t.Fatal(err)
 	}
 	saved, err := ReadDocument(path)
-	if err != nil || saved.File.Harnesses["agy"].Args == nil {
-		t.Fatalf("explicit empty argv did not survive an edit: %v", err)
+	if err != nil || saved.File.Harnesses["agy"].Args == nil || saved.File.Harnesses["custom-1"].AuthMethod != "oauth-device" || !slices.Equal(saved.File.Harnesses["omp"].EnvPassthrough, []string{"MY_REGION"}) {
+		t.Fatalf("private settings or explicit empty argv did not survive an edit: %v", err)
 	}
 }
 
@@ -113,10 +135,56 @@ func TestHarnessSettingsRejectUnsafeLaunchInstructions(t *testing.T) {
 		`{"omp":{"args":["--api-key","private-marker"]}}`, `{"omp":{"args":["{secret:private-marker}"]}}`,
 		`{"agy":{"args":["private-marker\u0000"]}}`, `{"agy":{"mcpServers":["bad id"]}}`,
 		`{"omp":{"mcpServers":["docs","docs"]}}`,
+		`{"opencode":{"label":" "}}`, `{"omp":{"label":"a\u202eb"}}`, `{"agy":{"authMethod":"oauth\tdevice"}}`,
+		`{"omp":{"label":"Bearer private-marker"}}`, `{"agy":{"authMethod":"{secret:private-marker}"}}`,
+		`{"omp":{"loginCommand":"cmd; private-marker"}}`, `{"agy":{"loginCommand":"a $(private-marker)"}}`,
+		"{\"omp\":{\"loginCommand\":\"a `private-marker`\"}}", `{"omp":{"loginCommand":"tool\nprivate-marker"}}`,
+		`{"omp":{"loginCommand":"tool auth login --token private-marker"}}`, `{"agy":{"loginCommand":"tool login sk-private-marker"}}`,
+		`{"agy":{"envPassthrough":["VAR=private-marker"]}}`, `{"omp":{"envPassthrough":["ZONE","ZONE"]}}`,
+		`{"agy":{"args":["\u001bprivate-marker"]}}`, `{"opencode":{"loginCommand":"a $HOME"}}`,
 	} {
 		_, err := Parse([]byte(`{"harnesses":` + spec + `}`))
 		if !errors.Is(err, ErrInvalidConfig) || strings.Contains(err.Error(), "private-marker") {
 			t.Errorf("invalid harness configuration was accepted or echoed: %v", err)
+		}
+	}
+}
+
+func TestHarnessRegistryBoundsAndEnvironmentPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-installed")
+	for _, id := range []string{"", "lcx", "Upper", "-prefix", "0bad", "a_b", "a/b", "a\n", "é", strings.Repeat("a", 65)} {
+		if ValidExternalHarnessID(id) || !errors.Is(ValidateYAML(File{Harnesses: map[string]Harness{id: {Path: path}}}), ErrInvalidConfig) {
+			t.Errorf("invalid external ID %q accepted", id)
+		}
+	}
+	for _, name := range []string{"PATH", "BASH_ENV", "ZDOTDIR", "NODE_OPTIONS", "PYTHONPATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "LCX_INTERNAL", "__lcx_daemon", "OPENAI_API_KEY", "CUSTOM_TOKEN", "bad name", strings.Repeat("A", 129)} {
+		err := ValidateYAML(File{Harnesses: map[string]Harness{"omp": {EnvPassthrough: []string{name}}}})
+		if !errors.Is(err, ErrInvalidConfig) || strings.Contains(err.Error(), name) {
+			t.Errorf("invalid passthrough name accepted or echoed: %q", name)
+		}
+	}
+	id := "x" + strings.Repeat("9-", 31) + "a"
+	maxSpec := Harness{Path: path, Label: strings.Repeat("引", 128), LoginCommand: strings.Repeat("a", 256), AuthMethod: strings.Repeat("a", 256)}
+	maxSpec.EnvPassthrough = []string{strings.Repeat("A", 128)}
+	f := File{Harnesses: make(map[string]Harness, 64)}
+	for i := 1; i < 64; i++ {
+		f.Harnesses[fmt.Sprintf("agent-%d", i)] = Harness{Path: path}
+		maxSpec.EnvPassthrough = append(maxSpec.EnvPassthrough, fmt.Sprintf("REGION_%d", i))
+	}
+	f.Harnesses[id] = maxSpec
+	if err := ValidateYAML(f); err != nil || !ValidExternalHarnessID(id) {
+		t.Fatalf("valid registry at bounds rejected: %v", err)
+	}
+	f.Harnesses["extra"] = Harness{Path: path}
+	if !errors.Is(ValidateYAML(f), ErrInvalidConfig) {
+		t.Fatal("accepted too many configured harnesses")
+	}
+	for _, h := range []Harness{
+		{Label: maxSpec.Label + "!"}, {AuthMethod: maxSpec.AuthMethod + "a"}, {LoginCommand: maxSpec.LoginCommand + "a"},
+		{EnvPassthrough: append(maxSpec.EnvPassthrough, "EXTRA")},
+	} {
+		if !errors.Is(ValidateYAML(File{Harnesses: map[string]Harness{"opencode": h}}), ErrInvalidConfig) {
+			t.Error("accepted oversized harness settings")
 		}
 	}
 }

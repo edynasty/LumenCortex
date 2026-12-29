@@ -1,26 +1,30 @@
-// Package acpclient runs one external Agent Client Protocol v1 turn or setup probe.
+// Package acpclient drives a single, serial Agent Client Protocol v1 session over stdio.
 package acpclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 )
 
 // Peer error bodies and process diagnostics must not cross the runtime boundary.
 var (
-	ErrMissing  = errors.New("external harness executable unavailable")
-	ErrAuth     = errors.New("external harness authentication required")
-	ErrSetup    = errors.New("external harness setup required")
-	ErrProtocol = errors.New("external harness protocol failure")
+	ErrMissing           = errors.New("external harness executable unavailable")
+	ErrAuth              = errors.New("external harness authentication required")
+	ErrSetup             = errors.New("external harness setup required")
+	ErrProtocol          = errors.New("external harness protocol failure")
+	ErrOutputLimit       = errors.New("external agent reached its token or turn request limit")
+	ErrRefusal           = errors.New("external agent refused the request")
+	ErrResumeUnsupported = errors.New("external agent cannot restore a closed session; start a new conversation")
 )
 
 type Launch struct {
 	Harness, Path, Dir string
 	Args, Env          []string
 	MCPServers         []map[string]any
+	AuthMethod         string
 }
 
 type Setting struct {
@@ -39,6 +43,9 @@ type Option struct {
 	Category     string   `json:"category,omitempty"`
 	CurrentValue string   `json:"currentValue"`
 	Options      []Choice `json:"options"`
+	// Dispatch metadata stays in the adapter, never in a public catalog or storage.
+	setter  string
+	boolean bool
 }
 
 type PermissionOption struct {
@@ -80,70 +87,141 @@ type Callbacks struct {
 
 type client struct {
 	*transport
-	info   Info
-	cb     Callbacks
-	nextID int
+	info    Info
+	cb      Callbacks
+	nextID  int
+	harness string
+	caps    capabilities
+	legacy  []Option
+	tools   map[string]toolSummary
 }
 
-// Run opens a fresh, contained process even on continuation. A nil prompt is
-// strictly discovery/configuration; never retry a prompt or replace a lost ID.
-func Run(ctx context.Context, launch Launch, remoteID string, settings []Setting, prompt []map[string]any, cb Callbacks) (info Info, err error) {
+// Session has exactly one owner at a time. It may be parked between turns,
+// but never retains the caller's context, approval callback or output buffers.
+type Session struct{ c client }
+
+// Open starts the transport outside the caller's cancellation tree so that a
+// per-turn deadline cannot kill a parked process or preempt session/cancel.
+func Open(ctx context.Context, launch Launch, remoteID string) (*Session, error) {
 	if err := ctx.Err(); err != nil {
-		return Info{}, err
+		return nil, err
 	}
-	if prompt != nil && len(prompt) == 0 || len(settings) > maxOptions {
-		return Info{}, ErrProtocol
+	t, err := start(context.Background(), launch)
+	if err != nil {
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
-	defer cancel()
-	t, err := start(ctx, launch)
+	s := &Session{c: client{transport: t, harness: launch.Harness}}
+	setup, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	if err := s.c.open(setup, launch, remoteID); err != nil {
+		s.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Session) Close() error          { return s.c.close() }
+func (s *Session) Done() <-chan struct{} { return s.c.peer.Done() }
+func (s *Session) Alive() bool           { return s.c.peer.Err() == nil && !s.c.process.RootExited() }
+func (s *Session) Info() Info            { return s.c.info }
+
+// Run is the short-lived discovery path. A nil prompt never sends a turn.
+func Run(ctx context.Context, launch Launch, remoteID string, settings []Setting, prompt []map[string]any, cb Callbacks) (Info, error) {
+	s, err := Open(ctx, launch, remoteID)
 	if err != nil {
 		return Info{}, err
 	}
-	c := client{transport: t, cb: cb}
+	err = s.Turn(ctx, nil, settings, prompt, cb)
+	if closeErr := s.Close(); err == nil {
+		err = closeErr
+	}
+	return s.Info(), err
+}
+
+// Turn restores confirmed settings before accepting any user input. The caller
+// must discard the session on error: a prompt with unknown outcome is never retried.
+func (s *Session) Turn(ctx context.Context, saved, settings []Setting, prompt []map[string]any, cb Callbacks) (err error) {
+	c := &s.c
+	if prompt != nil && len(prompt) == 0 {
+		return ErrProtocol
+	}
+	ctx, stop := context.WithTimeout(ctx, 2*time.Hour)
+	defer stop()
 	defer func() {
+		c.cb, c.tools = Callbacks{}, nil
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		if c.info.SessionID != "" && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			control, stop := context.WithTimeout(context.Background(), stopGrace)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			control, cancel := context.WithTimeout(context.Background(), stopGrace)
 			_ = c.send(control, map[string]any{"method": "session/cancel", "params": map[string]string{"sessionId": c.info.SessionID}})
-			stop()
-		}
-		if t.close() != nil && err == nil {
-			err = ErrProtocol
-		}
-		if ctx.Err() != nil {
-			err = ctx.Err()
+			cancel()
 		}
 	}()
-
-	setup, stop := context.WithTimeout(ctx, 30*time.Second)
-	err = c.open(setup, launch, remoteID, settings, prompt)
-	stop()
+	// Runtime labels embedded text with the relative file path. Preserve that
+	// context for text-only peers without advertising unsupported resources.
+	if !c.caps.PromptCapabilities.EmbeddedContext {
+		copied := false
+		for i, block := range prompt {
+			if block["type"] != "resource" {
+				continue
+			}
+			r, _ := block["resource"].(map[string]any)
+			text, ok := r["text"].(string)
+			if !ok {
+				return ErrSetup
+			}
+			if !copied {
+				prompt = slices.Clone(prompt)
+				copied = true
+			}
+			prompt[i] = map[string]any{"type": "text", "text": text}
+		}
+	}
+	if !c.caps.supports(nil, prompt) {
+		return ErrSetup
+	}
+	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	err = c.configure(setup, saved, settings)
+	cancel()
 	if err != nil {
-		return c.info, err
+		return err
 	}
 	if cb.Ready != nil {
 		if err := cb.Ready(c.info); err != nil {
-			return c.info, err
+			return err
 		}
 	}
 	if prompt == nil {
-		return c.info, nil
+		return ctx.Err()
 	}
+	c.cb = cb
 	var result struct{ StopReason string }
-	err = c.call(ctx, "session/prompt", map[string]any{"sessionId": c.info.SessionID, "prompt": prompt}, &result)
-	if err == nil && result.StopReason != "end_turn" {
-		err = ErrProtocol
+	if err := c.call(ctx, "session/prompt", map[string]any{"sessionId": c.info.SessionID, "prompt": prompt}, &result); err != nil {
+		return err
 	}
-	return c.info, err
+	switch result.StopReason {
+	case "end_turn":
+		return nil
+	case "cancelled":
+		return context.Canceled
+	case "max_tokens", "max_turn_requests":
+		return ErrOutputLimit
+	case "refusal":
+		return ErrRefusal
+	default:
+		return ErrProtocol
+	}
 }
 
 type capabilities struct {
-	LoadSession        bool
-	MCPCapabilities    struct{ HTTP, SSE bool }
-	PromptCapabilities struct{ EmbeddedContext, Image, Audio bool }
+	LoadSession         bool
+	SessionCapabilities struct{ Resume json.RawMessage }
+	MCPCapabilities     struct{ HTTP, SSE bool }
+	PromptCapabilities  struct{ EmbeddedContext, Image, Audio bool }
 }
 
 func (caps capabilities) supports(servers, prompt []map[string]any) bool {
@@ -184,23 +262,34 @@ func (caps capabilities) supports(servers, prompt []map[string]any) bool {
 	return true
 }
 
-func (c *client) open(ctx context.Context, launch Launch, remoteID string, settings []Setting, prompt []map[string]any) error {
+func (c *client) open(ctx context.Context, launch Launch, remoteID string) error {
 	var init struct {
 		ProtocolVersion   int
 		AgentInfo         struct{ Name, Version string }
 		AgentCapabilities capabilities
+		AuthMethods       []struct{ ID string }
 	}
 	if err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": 1, "clientCapabilities": struct{}{},
 	}, &init); err != nil {
 		return err
 	}
-	if init.ProtocolVersion != 1 || remoteID != "" && !init.AgentCapabilities.LoadSession {
+	if init.ProtocolVersion != 1 {
 		return ErrProtocol
 	}
+	c.caps = init.AgentCapabilities
 	c.info.Version = display(init.AgentInfo.Version, 128)
-	if !init.AgentCapabilities.supports(launch.MCPServers, prompt) {
+	if !c.caps.supports(launch.MCPServers, nil) {
 		return ErrSetup
+	}
+	// Merely advertising authMethods says nothing about the user's login state.
+	if method := launch.AuthMethod; method != "" {
+		if !slices.ContainsFunc(init.AuthMethods, func(m struct{ ID string }) bool { return m.ID == method }) {
+			return ErrAuth
+		}
+		if err := c.call(ctx, "authenticate", map[string]string{"methodId": method}, &struct{}{}); err != nil {
+			return err
+		}
 	}
 	servers := launch.MCPServers
 	if servers == nil {
@@ -209,13 +298,22 @@ func (c *client) open(ctx context.Context, launch Launch, remoteID string, setti
 	params := map[string]any{"cwd": launch.Dir, "mcpServers": servers}
 	method := "session/new"
 	if remoteID != "" {
-		method, params["sessionId"] = "session/load", remoteID
+		if !validID(remoteID) {
+			return ErrSetup
+		}
+		resume := c.caps.SessionCapabilities.Resume
+		switch {
+		case len(resume) > 0 && (resume[0] == '{' || string(resume) == "true"):
+			method = "session/resume"
+		case c.caps.LoadSession:
+			method = "session/load"
+		default:
+			return ErrResumeUnsupported
+		}
+		params["sessionId"] = remoteID
 		c.info.SessionID = remoteID
 	}
-	var session struct {
-		SessionID     string
-		ConfigOptions catalog
-	}
+	var session sessionResult
 	if err := c.call(ctx, method, params, &session); err != nil {
 		return err
 	}
@@ -228,54 +326,30 @@ func (c *client) open(ctx context.Context, launch Launch, remoteID string, setti
 	if !validID(session.SessionID) {
 		return ErrProtocol
 	}
-	c.info.SessionID, c.info.ConfigOptions = session.SessionID, session.ConfigOptions
-	if err := c.configure(ctx, settings); err != nil {
+	c.info.SessionID = session.SessionID
+	if err := c.setCatalog(session); err != nil {
 		return err
 	}
-	// authMethods advertises possibilities, not login state. An unconfigured
-	// OMP can initialize and create a session with only mode and thinking.
-	var model, thinking, mode bool
-	for _, o := range c.info.ConfigOptions {
-		switch {
-		case o.ID == "model" || o.Category == "model":
-			if !o.accepts(o.CurrentValue) {
-				return ErrSetup
+	// Only OMP is known to return a catalog with mode/effort but no model
+	// when its account has not been initialized. Other v1 agents need no model menu.
+	if launch.Harness == "omp" {
+		model, mode, thinking := false, false, false
+		for _, o := range c.info.ConfigOptions {
+			switch optionKind(o) {
+			case "model":
+				if !o.accepts(o.CurrentValue) {
+					return ErrSetup
+				}
+				model = true
+			case "mode":
+				mode = true
+			case "thought_level":
+				thinking = true
 			}
-			model = true
-		case o.ID == "thinking":
-			thinking = true
-		case o.ID == "mode":
-			mode = true
 		}
-	}
-	if !model && (strings.EqualFold(init.AgentInfo.Name, "omp") || launch.Harness == "omp" && mode && thinking) {
-		return ErrSetup
+		if !model && (mode && thinking || init.AgentInfo.Name == "omp") {
+			return ErrSetup
+		}
 	}
 	return ctx.Err()
-}
-
-func (c *client) configure(ctx context.Context, settings []Setting) error {
-	for i, s := range settings {
-		if slices.ContainsFunc(settings[:i], func(prior Setting) bool { return s.ID == prior.ID }) ||
-			!slices.ContainsFunc(c.info.ConfigOptions, func(o Option) bool { return o.ID == s.ID && o.accepts(s.Value) }) {
-			return ErrSetup
-		}
-		var result struct{ ConfigOptions catalog }
-		if err := c.call(ctx, "session/set_config_option", map[string]string{
-			"sessionId": c.info.SessionID, "configId": s.ID, "value": s.Value,
-		}, &result); err != nil {
-			return err
-		}
-		// A model change can replace the available effort values. Validate
-		// each subsequent choice against the new catalog, never a probe cache.
-		c.info.ConfigOptions = result.ConfigOptions
-	}
-	for _, s := range settings {
-		if !slices.ContainsFunc(c.info.ConfigOptions, func(o Option) bool {
-			return o.ID == s.ID && o.CurrentValue == s.Value && o.accepts(s.Value)
-		}) {
-			return ErrSetup
-		}
-	}
-	return nil
 }

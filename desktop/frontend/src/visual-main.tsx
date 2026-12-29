@@ -29,7 +29,7 @@ if (params.get("sidebar") === "collapsed") localStorage.setItem("lcx-layout", JS
 const recent = ["/Users/demo/Projects/lumencortex", "/Users/demo/Projects/runtime", "/Users/demo/Archive/old-prototype", "/Users/demo/Projects/payments-api"];
 const gone = recent.filter((path) => path.includes("/Archive/"));
 localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project") === "none" ? [...gone, ...recent.filter((path) => !gone.includes(path))] : recent));
-// ?harness=live|permission|missing|auth_required|setup_required|untrusted|protocol_error: choose OMP or Antigravity in a new thread.
+// ?harness=live|permission|large|legacy|missing|auth_required|setup_required|untrusted|protocol_error: pick an executor in a new thread.
 // ?live=1: the running thread writes an answer (visual/live-fixture.ts).
 const app = visualApp(params.get("project") !== "none", params.get("sessions") !== "none", params.get("harness") ?? "", params.get("live") === "1");
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.

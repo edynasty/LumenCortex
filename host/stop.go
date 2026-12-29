@@ -33,7 +33,7 @@ func (h *callEnv) stopExact(ctx context.Context, capability string, scope hostap
 	if err != nil {
 		return result, err
 	}
-	if err := h.engine.HostSessionAccess(ctx, scope.SessionID); err != nil {
+	if err := h.executionAccess(ctx, scope.SessionID); err != nil {
 		return result, err
 	}
 	target := runtime.HostStopTarget{SessionID: scope.SessionID, RunID: runID, Epoch: n}
@@ -94,7 +94,7 @@ func handlePreviewStopSubtree(ctx context.Context, h *callEnv, raw json.RawMessa
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
 	}
-	if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+	if err := h.executionAccess(ctx, req.Scope.SessionID); err != nil {
 		return nil, err
 	}
 	rows, more, err := h.supervisor.PreviewHostSubtree(ctx, req.Scope.SessionID, hostapi.MaxStopTargets)
@@ -126,7 +126,7 @@ func handleStopSubtree(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 		seen[target.SessionID] = true
 		targets = append(targets, runtime.HostStopTarget{SessionID: target.SessionID, RunID: target.RunID, Epoch: epoch})
 	}
-	if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+	if err := h.executionAccess(ctx, req.Scope.SessionID); err != nil {
 		return nil, err
 	}
 	rows, more, err := h.supervisor.PreviewHostSubtree(ctx, req.Scope.SessionID, hostapi.MaxStopTargets)

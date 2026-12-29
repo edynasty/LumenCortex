@@ -53,6 +53,13 @@ func (e *Engine) RevokeSource(ctx context.Context, kind, ref, reason string) (Ex
 	// every failure is joined into the returned error. Sessions holds every fenced session unless the walk expanded;
 	// then every run is fenced.
 	cleanupErr := e.cancelRuns(ctx, func(id string) bool { return rev.Expanded || fenced[id] })
+	if rev.Expanded {
+		e.InvalidateHarnesses()
+	} else {
+		for _, id := range rev.Sessions {
+			cleanupErr = errors.Join(cleanupErr, e.forgetHarness(id))
+		}
+	}
 	if len(jobsToSettle) > 0 {
 		if e.jobs == nil {
 			cleanupErr = errors.Join(cleanupErr, ErrJobsUnavailable)

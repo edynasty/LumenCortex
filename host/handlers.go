@@ -229,6 +229,9 @@ func sessionView(info runtime.SessionInfo) hostapi.SessionView {
 		Goal: info.Goal, ModelRef: info.ModelRef, AgentID: info.Agent, Final: info.Final, Kind: "thread", Harness: info.Harness,
 		ErrorKind: errorKind(info.Error),
 	}
+	if externalHarness(info.Harness) {
+		v.ModelRef, v.AgentID = "", ""
+	}
 	var meta map[string]json.RawMessage
 	if len(info.Metadata) > 0 && json.Unmarshal(info.Metadata, &meta) == nil {
 		if _, ok := meta[session.MetadataKeySubagent]; ok {
@@ -530,7 +533,7 @@ func handleUpdateSessionUI(ctx context.Context, h *callEnv, raw json.RawMessage)
 		return nil, err
 	}
 	if !h.cc.AllowEmbeddedLegacy {
-		if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+		if err := h.executionAccess(ctx, req.Scope.SessionID); err != nil {
 			return nil, err
 		}
 	}
@@ -571,6 +574,9 @@ func handleDeleteSession(ctx context.Context, h *callEnv, raw json.RawMessage) (
 		if err := h.checkCapabilityStatus(name, true); err != nil {
 			return nil, err
 		}
+	}
+	if err := h.deleteExecutorAccess(ctx, req.Scope.SessionID, h.cc.HostAPIMinor); err != nil {
+		return nil, err
 	}
 	res, err := h.engine.DeleteHostSession(ctx, req.Scope.SessionID, opts, guard)
 	if err != nil {
@@ -814,7 +820,7 @@ func handleGetExecution(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := h.scope(req.Scope, true); err != nil {
 		return nil, err
 	}
-	if err := h.engine.HostSessionAccess(ctx, req.Scope.SessionID); err != nil {
+	if err := h.executionAccess(ctx, req.Scope.SessionID); err != nil {
 		return nil, err
 	}
 	obs, err := h.engine.ObserveRun(ctx, h.supervisor, req.Scope.SessionID)

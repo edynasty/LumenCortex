@@ -17,7 +17,7 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	if err := decode(raw, &req); err != nil {
 		return nil, err
 	}
-	if err := rejectLegacyHarnessFields(h.cc.HostAPIMinor, raw); err != nil {
+	if err := rejectLegacyHarnessFields(h.cc.HostAPIMinor, raw, req.Harness); err != nil {
 		return nil, err
 	}
 	return startHostIntent(ctx, h, req, nil, raw)

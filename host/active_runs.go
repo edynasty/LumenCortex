@@ -28,8 +28,8 @@ func handleActiveRuns(ctx context.Context, h *callEnv, raw json.RawMessage) (any
 		}
 		out := hostapi.ActiveRunsView{Runs: make([]hostapi.ObservedRun, 0, len(rows)), Truncated: more}
 		for _, r := range rows {
-			if err := h.engine.HostSessionAccess(ctx, r.SessionID); err != nil {
-				if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrFenced) {
+			if err := h.executionAccess(ctx, r.SessionID); err != nil {
+				if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrFenced) || hostapi.CodeOf(err) == hostapi.CodeNotSupported {
 					continue
 				}
 				return nil, err
@@ -49,8 +49,8 @@ func handleActiveRuns(ctx context.Context, h *callEnv, raw json.RawMessage) (any
 	rows, more := h.supervisor.HostActiveRuns(hostapi.MaxPageItems)
 	out := hostapi.ActiveRunsView{Runs: make([]hostapi.ObservedRun, 0, len(rows)), Truncated: more}
 	for _, r := range rows {
-		if err := h.engine.HostSessionAccess(ctx, r.SessionID); err != nil {
-			if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrFenced) {
+		if err := h.executionAccess(ctx, r.SessionID); err != nil {
+			if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrFenced) || hostapi.CodeOf(err) == hostapi.CodeNotSupported {
 				continue
 			}
 			return nil, err

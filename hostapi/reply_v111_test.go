@@ -38,7 +38,7 @@ func init() {
 
 // 1.11 appends exactly one stream and one capability that no frozen schema names.
 func TestV111AddsOnlyTheLiveReply(t *testing.T) {
-	added := hostapi.Catalog()[211:]
+	added := slices.DeleteFunc(hostapi.Catalog()[211:], func(m hostapi.Method) bool { return !hostapi.MethodAvailableAt(m, 11) })
 	if len(added) != 1 || added[0].Name != hostapi.MethodWatchReply || added[0].Kind != hostapi.KindStream || added[0].Capability != hostapi.CapReplyWatch ||
 		hostapi.MethodAvailableAt(added[0], 10) || !hostapi.MethodAvailableAt(added[0], 11) {
 		t.Fatalf("bad 1.11 catalog: %+v", added)

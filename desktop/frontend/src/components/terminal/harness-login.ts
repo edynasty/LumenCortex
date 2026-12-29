@@ -1,28 +1,40 @@
-import { createContext, useState } from "react";
+import { createContext, useMemo, useRef, useState } from "react";
+import type { HarnessDescriptor } from "../../types";
 
-/** Login is a local gesture, never an instruction received from a peer. */
-export type HarnessLogin = "omp" | "agy";
-export function loginCommand(id: HarnessLogin) {
-  return id === "omp" ? "omp login" : "agy acp --login";
+/** Only a clicked host registry command may become terminal input. Agent metadata, prompt
+ * content and authentication responses are not sources of shell commands. */
+export type HarnessLogin = string & { readonly __registryCommand: unique symbol };
+export function loginCommand(descriptor?: HarnessDescriptor): HarnessLogin | undefined {
+  const command = descriptor?.loginCommand;
+  return command && command.length <= 256 && /^[A-Za-z][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*$/.test(command)
+    ? command as HarnessLogin : undefined;
 }
 
-type Request = { id: HarnessLogin; workspace: string; generation: number };
+export type LoginRequest = { login: HarnessLogin; isCurrent: () => boolean };
 export const HarnessTerminalContext = createContext<{
-  request?: Request;
-  open: (id: HarnessLogin) => void;
-  consume: (request: Request, full: boolean) => void;
+  request?: LoginRequest;
+  open: (login: HarnessLogin) => void;
+  consume: (request: LoginRequest, full: boolean) => void;
 } | null>(null);
 
-/** The terminal chunk may still be loading. Hold at most one launch, scoped to this workspace. */
-export function useHarnessTerminal(workspace: string, generation: number, reveal: () => void, onFull: () => void) {
-  const [pending, setPending] = useState<Request>();
+/** The terminal chunk, inventory or shell may still be loading. Keep the click tied to the
+ * registry revision through the actual write, even if a previous configuration returns. */
+export function useHarnessTerminal(workspace: string, generation: number, trusted: boolean, globalDigest: string,
+  reveal: () => void, onFull: () => void) {
+  const scope = useMemo(() => ({}), [workspace, generation, trusted, globalDigest]);
+  const latest = useRef(scope);
+  latest.current = scope;
+  const [pending, setPending] = useState<LoginRequest>();
+  const request = pending?.isCurrent() ? pending : undefined;
+  if (pending && !request) setPending(undefined);
   return {
-    request: pending?.workspace === workspace && pending.generation === generation ? pending : undefined,
-    open: (id: HarnessLogin) => {
-      setPending({ id, workspace, generation });
+    request,
+    open: (login: HarnessLogin) => {
+      if (!workspace || !trusted || pending || latest.current !== scope) return;
+      setPending({ login, isCurrent: () => latest.current === scope });
       reveal();
     },
-    consume: (request: Request, full: boolean) => {
+    consume: (request: LoginRequest, full: boolean) => {
       setPending((current) => current === request ? undefined : current);
       if (full) onFull();
     },

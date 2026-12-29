@@ -5,7 +5,8 @@
  * It hangs from the badge, inside the window; Escape, a press outside or the focus leaving close it, and
  * Escape gives the focus back to the badge.
  */
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { HarnessRegistryContext } from "../../app/hooks/useHarness";
 import { createPortal } from "react-dom";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { useNow } from "../../lib/use-now";
@@ -45,6 +46,7 @@ export function PulseInbox({ anchor, entries, titles, workspace, labels, locale,
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const now = useNow(30_000);
+  const harnesses = useContext(HarnessRegistryContext);
 
   // Placed from the badge while it is there; once everything is handled the badge goes and the list
   // stays where it was.
@@ -107,7 +109,7 @@ export function PulseInbox({ anchor, entries, titles, workspace, labels, locale,
             {entries.map((entry) => (
               <NeedsYouRow
                 key={entry.session.id}
-                row={sessionRowView(entry, { workspace, labels, locale, now, titles, agentLabel: () => "" })}
+                row={sessionRowView(entry, { workspace, labels, locale, now, titles, harnesses, agentLabel: () => "" })}
                 gates={gates}
                 labels={labels}
                 onOpen={open}

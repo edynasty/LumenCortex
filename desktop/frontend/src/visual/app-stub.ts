@@ -350,30 +350,42 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     finish: (final) => { replace({ ...find(session.id), status: "completed", final }); },
   }) : undefined;
   const views = new Map<string, HarnessView>();
+  let trusted = scenario !== "untrusted";
+  function selections(id: string, changes: HarnessSetting[]) {
+    return [...(views.get(id)?.settings ?? []).filter((saved) => !changes.some((c) => c.id === saved.id)), ...changes];
+  }
   function catalog(harness: string, changes: HarnessSetting[]): HarnessView {
     const state = changes.find((item) => item.id === "model")?.value ?? "demo/fast";
     const option = (id: string, name: string, choices: string[]) => ({
       id, name, currentValue: changes.find((item) => item.id === id && choices.includes(item.value))?.value ?? choices[0],
       options: choices.map((value) => ({ value, name: value })),
     });
-    return { harness, status: "ready", version: "QA", configOptions: [
-      option("model", "Model", ["demo/fast", "demo/long-context-model-with-a-very-long-label"]),
+    const models = scenario === "large" ? Array.from({ length: 8192 - 6 }, (_, i) => `demo/model-${i}`)
+      : ["demo/fast", "demo/long-context-model-with-a-very-long-label"];
+    const configOptions = [
+      option("model", "Model", models),
       option(harness === "agy" ? "thought_level" : "thinking", "Thinking", state === "demo/fast" ? ["Low", "Medium"] : ["High"]),
       option("mode", "Mode", ["Plan", "Edit"]),
-    ] };
+      option("auto-review", "Auto review", ["false", "true"]),
+    ];
+    return { harness, status: "ready", version: "QA", configOptions,
+      settings: configOptions.map(({ id, currentValue }) => ({ id, value: currentValue })) };
   }
   function start(id: string, cfg: AgentConfig) {
     const row = replace(pinModel({ ...find(id) }, cfg, "running"));
     if (cfg.harness) views.set(id, {
-      ...catalog(cfg.harness, cfg.harnessSettings ?? []), status: "running", runId: `run-${id}`,
+      ...catalog(cfg.harness, selections(id, cfg.harnessSettings ?? [])), status: "running", runId: `run-${id}`,
       text: "Reviewing the selected file…", thought: "Checking the scope of this change.",
       activities: [
         { id: "plan", kind: "plan", title: "Review", text: "Inspect file and suggest a change", status: "in_progress" },
         { id: "read", kind: "tool_call", title: "Read src/view.ts", status: "completed", text: "Read one file" },
         { id: "edit", kind: "diff", title: "src/view.ts", text: "-const page = 0;\n+const page = 1;" },
       ],
-      permission: scenario === "permission" ? { id: "edit-1", title: "Edit src/view.ts?", options: [
+      permission: scenario === "permission" || scenario === "large" ? { id: "edit-1",
+        title: `Edit src/view.ts?\n${"-const before = 0;\n+const page = 1;\n".repeat(scenario === "large" ? 440 : 1)}[redacted]${scenario === "large" ? " [truncated]" : ""}`,
+        options: [
         { optionId: "deny", kind: "reject_once", name: "Skip edit" }, { optionId: "allow", kind: "allow_once", name: "Apply edit" },
+        { optionId: "deny-all", kind: "reject_always", name: "Skip edits" }, { optionId: "allow-all", kind: "allow_always", name: "Apply edits" },
       ] } : undefined,
     });
     return started(row);
@@ -576,21 +588,37 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     CreateSession: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
     CreateHarnessSession: async (goal, _paths, kind, _base, harness, _generation) => replace({ ...createSession(goal, kind), modelRef: undefined, harness }),
+    ListHarnesses: async () => {
+      if (scenario === "legacy") throw new Error("NOT_SUPPORTED");
+      return [
+        { id: "omp", label: "OMP", loginCommand: "omp login" },
+        { id: "agy", label: "Antigravity", loginCommand: "agy acp --login" },
+        { id: "opencode", label: "OpenCode", loginCommand: "opencode auth login" },
+        ...(trusted ? [{ id: "review-agent", label: "Review Agent", loginCommand: "review-agent auth login" }] : []),
+      ];
+    },
     DiscoverHarness: async (id, harness, settings, _generation) => {
-      if (scenario === "missing" || scenario === "auth_required" || scenario === "setup_required" || scenario === "untrusted" || scenario === "protocol_error") {
+      if (!trusted) return { harness, status: "untrusted" };
+      if (scenario === "missing" || scenario === "auth_required" || scenario === "setup_required" || scenario === "protocol_error") {
         return { harness, status: scenario };
       }
-      return id && !settings.length && views.has(id) ? { ...catalog(harness, []), configOptions: views.get(id)?.configOptions } : catalog(harness, settings);
+      return catalog(harness, selections(id, settings));
     },
     HarnessState: async (id) => views.get(id) ?? { harness: find(id).harness ?? "lcx", status: "idle" },
     AnswerHarnessPermission: async (id, runId, permissionId, choice) => {
       const view = views.get(id);
       if (!view || view.runId !== runId || view.permission?.id !== permissionId) throw new Error("Expired request");
-      const content = choice === "allow" ? "Applied the edit." : "Skipped the edit.";
+      if (!choice) {
+        replace({ ...find(id), status: "interrupted" });
+        const cancelled: HarnessView = { harness: view.harness, runId, status: "interrupted", settings: view.settings };
+        views.set(id, cancelled);
+        return cancelled;
+      }
+      const content = choice === "allow" || choice === "allow-all" ? "Applied the edit." : "Skipped the edit.";
       const rows = transcripts[id];
       rows.push({ sessionId: id, seq: rows.length, role: "assistant", json: { content }, displayThought: "Reviewed the requested change." });
       replace({ ...find(id), status: "completed", final: content });
-      const done: HarnessView = { harness: view.harness, runId, status: "completed", configOptions: view.configOptions };
+      const done: HarnessView = { harness: view.harness, runId, status: "completed", configOptions: view.configOptions, settings: view.settings };
       views.set(id, done);
       return done;
     },
@@ -640,7 +668,11 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
       const page = rows.slice(-limit);
       return { messages: page, hasMore: rows.length > page.length, nextBefore: page[0]?.seq ?? 0 };
     },
-    TrustWorkspace: async () => visualAppStub().GetConfigState(),
+    GetConfigState: async () => ({ ...await visualAppStub().GetConfigState(), trusted }),
+    TrustWorkspace: async () => {
+      trusted = true;
+      return visualAppStub().GetConfigState();
+    },
     SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
     StartAgent: async (id, cfg) => start(id, cfg),
     ContinueAgent: async (id, content, cfg) => {

@@ -27,7 +27,11 @@ func runHarnessPeer(scenario string) int {
 	const catalog = `[{"id":"model","type":"select","name":"Model","category":"model","currentValue":"%s","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}]`
 	var promptID int
 	var loaded bool
-	model := "a"
+	var turns int
+	model, mode := "a", "default"
+	modeCatalog := func() json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`%s,{"id":"mode","type":"select","currentValue":%q,"options":[{"value":"default"},{"value":"plan"}]}]`, strings.TrimSuffix(fmt.Sprintf(catalog, model), "]"), mode))
+	}
 	update := func(body string) {
 		fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":%s}}`+"\n", remote, body)
 	}
@@ -57,7 +61,13 @@ func runHarnessPeer(scenario string) int {
 				return 10
 			}
 			out["result"] = json.RawMessage(`{"protocolVersion":1,"agentInfo":{"name":"omp","version":"test"},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"embeddedContext":true}}}`)
-		case "session/new", "session/load":
+			switch scenario {
+			case "resident":
+				out["result"] = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":false}}`)
+			case "resume":
+				out["result"] = json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}`)
+			}
+		case "session/new", "session/load", "session/resume":
 			if !sameDirectory(cwd, p.CWD) {
 				return 11
 			}
@@ -65,16 +75,50 @@ func runHarnessPeer(scenario string) int {
 				out["error"] = map[string]any{"code": -32000, "message": "private test diagnostics"}
 				break
 			}
-			loaded = frame.Method == "session/load"
+			loaded = frame.Method != "session/new"
 			if loaded {
+				if (scenario == "resume") != (frame.Method == "session/resume") || scenario == "resident" {
+					return 23
+				}
 				if p.SessionID != remote {
 					return 12
+				}
+				if scenario == "held-probe" {
+					if err := os.WriteFile("awaiting-load", nil, 0600); err != nil {
+						return 30
+					}
+					// A fenced probe closes the pipe without applying saved settings.
+					if dec.Decode(&frame) == nil {
+						_ = os.WriteFile("post-revoke", nil, 0600)
+					}
+					return 0
 				}
 				update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"load replay"}}`)
 				update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"old thought"}}`)
 			}
 			out["result"] = map[string]any{"sessionId": remote, "configOptions": json.RawMessage(fmt.Sprintf(catalog, model))}
+			if scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode" {
+				// A fresh OMP process lost plan mode even though the remote id matches.
+				out["result"] = map[string]any{"sessionId": remote, "configOptions": modeCatalog()}
+			}
 		case "session/set_config_option":
+			if scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode" {
+				if p.SessionID != remote {
+					return 24
+				}
+				switch {
+				case p.ConfigID == "model" && p.Value == "b":
+					model, mode = "b", "default"
+				case p.ConfigID == "mode" && p.Value == "plan" && model == "b":
+					if !loaded || scenario != "refuse-plan" {
+						mode = "plan"
+					}
+				default:
+					return 25
+				}
+				out["result"] = map[string]any{"configOptions": modeCatalog()}
+				break
+			}
 			if p.ConfigID != "model" || p.SessionID != remote || p.Value != "b" {
 				return 13
 			}
@@ -84,28 +128,60 @@ func runHarnessPeer(scenario string) int {
 			if p.SessionID != remote || len(p.Prompt) == 0 || p.Prompt[0].Type != "text" {
 				return 14
 			}
+			turns++
 			if scenario == "conversation" {
-				if loaded {
-					if len(p.Prompt) != 1 || p.Prompt[0].Text != "next turn" {
+				if turns > 1 {
+					if loaded || model != "b" || len(p.Prompt) != 1 || p.Prompt[0].Text != "next turn" {
 						return 15
 					}
-				} else {
-					if len(p.Prompt) != 3 || p.Prompt[0].Text != "first: quoted selection" || model != "b" || p.Prompt[1].Resource.Text != "worktree bytes" || p.Prompt[2].Type != "resource_link" || p.Prompt[2].Name != "src" {
-						return 16
-					}
+				} else if len(p.Prompt) != 4 || p.Prompt[0].Text != "first: quoted selection" || model != "b" ||
+					p.Prompt[1].Resource.Text != "\n--- File: README.md ---\nworktree bytes\n--- End file: README.md ---\n" ||
+					!strings.Contains(p.Prompt[2].Text, "Directory reference: src") || p.Prompt[3].Type != "resource_link" || p.Prompt[3].Name != "src" {
+					return 16
 				}
 			}
 			promptID = frame.ID
-			update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"display-only-思考"}}`)
-			update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"prefix "}}`)
-			if scenario == "crash" {
-				return 17
+			switch scenario {
+			case "held-probe":
+				out["result"] = map[string]any{"stopReason": "end_turn"}
+			case "resume", "load", "refuse-plan", "resident", "untracked", "partial-mode":
+				if scenario == "partial-mode" && !loaded {
+					update(fmt.Sprintf(`{"sessionUpdate":"config_option_update","configOptions":%s}`, fmt.Sprintf(catalog, model)))
+				}
+				if scenario == "untracked" {
+					if len(p.Prompt) != 2 || !strings.Contains(p.Prompt[1].Text, "unavailable in this worktree: draft/note.txt") || p.Prompt[1].Resource.Text != "" {
+						return 26
+					}
+				} else if scenario != "resident" && (mode != "plan" || model != "b") {
+					_ = os.WriteFile("unsafe-prompt", nil, 0600)
+					return 27
+				}
+				if loaded && (len(p.Prompt) != 1 || p.Prompt[0].Text != "next turn") {
+					return 28
+				}
+				update(fmt.Sprintf(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn %d loaded %t"}}`, turns, loaded))
+				out["result"] = map[string]any{"stopReason": "end_turn"}
+				break
+			case "tools-only", "max_tokens", "max_turn_requests", "refusal", "cancelled":
+				update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"display-only"}}`)
+				reason := scenario
+				if scenario == "tools-only" {
+					update(`{"sessionUpdate":"tool_call","toolCallId":"done","title":"Check","status":"completed"}`)
+					reason = "end_turn"
+				}
+				out["result"] = map[string]any{"stopReason": reason}
+			default:
+				update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"display-only-思考"}}`)
+				update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"prefix "}}`)
+				if scenario == "crash" {
+					return 17
+				}
+				update(`{"sessionUpdate":"tool_call","toolCallId":"op-1","title":"Edit README","status":"in_progress"}`)
+				update(`{"sessionUpdate":"tool_call_update","toolCallId":"op-1","content":[{"type":"content","content":{"type":"text","text":"read files"}},{"type":"diff","path":"README.md","oldText":"a","newText":"b"},{"type":"diff","path":"src/b.go","oldText":"c","newText":"d"}]}`)
+				update(`{"sessionUpdate":"plan","entries":[{"content":"Review","status":"pending"}]}`)
+				fmt.Printf(`{"jsonrpc":"2.0","id":81,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"title":"Write README"},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow"},{"optionId":"no","kind":"reject_once","name":"Reject"}]}}`+"\n", remote)
+				continue
 			}
-			update(`{"sessionUpdate":"tool_call","toolCallId":"op-1","title":"Edit README","status":"in_progress"}`)
-			update(`{"sessionUpdate":"tool_call_update","toolCallId":"op-1","content":[{"type":"content","content":{"type":"text","text":"read files"}},{"type":"diff","path":"README.md","oldText":"a","newText":"b"},{"type":"diff","path":"src/b.go","oldText":"c","newText":"d"}]}`)
-			update(`{"sessionUpdate":"plan","entries":[{"content":"Review","status":"pending"}]}`)
-			fmt.Printf(`{"jsonrpc":"2.0","id":81,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"title":"Write README"},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow"},{"optionId":"no","kind":"reject_once","name":"Reject"}]}}`+"\n", remote)
-			continue
 		case "session/cancel":
 			if p.SessionID != remote {
 				return 18
@@ -115,6 +191,13 @@ func runHarnessPeer(scenario string) int {
 			}
 			return 0
 		case "":
+			if scenario == "dismiss" && frame.Result.Outcome.Outcome == "cancelled" {
+				if err := os.WriteFile("dismissed", nil, 0600); err != nil {
+					return 29
+				}
+				out["id"], out["result"] = promptID, map[string]any{"stopReason": "cancelled"}
+				break
+			}
 			choice := frame.Result.Outcome.OptionID
 			if frame.ID != 81 || frame.Result.Outcome.Outcome != "selected" || (choice != "yes" && choice != "no") {
 				return 20
@@ -129,6 +212,9 @@ func runHarnessPeer(scenario string) int {
 		}
 		if enc.Encode(out) != nil {
 			return 22
+		}
+		if scenario == "load" && !loaded && frame.Method == "session/prompt" {
+			return 0 // clean peer exit between turns, without restarting the daemon
 		}
 	}
 }
@@ -250,6 +336,7 @@ func TestExternalHarnessTurnOwnershipAndIsolation(t *testing.T) {
 		opts := AgentOptions{Harness: "omp", Interactive: true, HarnessSettings: []HarnessSetting{{ID: "model", Value: "b"}}}
 		if i != 0 {
 			opts.Input = "next turn"
+			opts.HarnessSettings = nil
 		}
 		request, disconnect := context.WithCancel(ctx)
 		settled := make(chan HostRunSettlement, 1)
@@ -328,7 +415,7 @@ func TestExternalHarnessTurnOwnershipAndIsolation(t *testing.T) {
 	}
 	defer e.Close()
 	_, info, err := e.Session(ctx, h.ID)
-	if err != nil || info.Harness != "omp" || info.Status != "completed" || info.Final == nil || *info.Final != "prefix loaded no" {
+	if err != nil || info.Harness != "omp" || info.Status != "completed" || info.Final == nil || *info.Final != "prefix no" {
 		t.Fatalf("reopened: %+v %v", info, err)
 	}
 	rows, err := e.store.RecentMessages(ctx, h.ID, 10)
@@ -405,6 +492,368 @@ func TestExternalHarnessFailedAndCancelledNeverCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExternalHarnessResidentRestoreAndModeFence(t *testing.T) {
+	for _, scenario := range []string{"load", "resume", "refuse-plan", "resident"} {
+		t.Run(scenario, func(t *testing.T) {
+			e, root := harnessEngine(t, scenario, true)
+			ctx := t.Context()
+			h, err := e.NewSession(ctx, SessionOptions{Harness: "omp", Goal: "first turn"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts := AgentOptions{Harness: "omp", Interactive: true}
+			if scenario != "resident" {
+				opts.HarnessSettings = []HarnessSetting{{ID: "mode", Value: "plan"}, {ID: "model", Value: "b"}}
+			}
+			first, err := e.RunAgent(ctx, h.ID, opts)
+			if err != nil || first.Final != "turn 1 loaded false" {
+				t.Fatalf("first=%+v %v", first, err)
+			}
+			view, err := e.HarnessState(ctx, h.ID)
+			if err != nil || view.Status != "completed" || len(view.ConfigOptions) == 0 || len(view.Settings) == 0 {
+				t.Fatalf("state=%+v %v", view, err)
+			}
+			opts.Input, opts.HarnessSettings = "next turn", nil
+			if scenario == "resident" {
+				fresh, err := e.ProbeHarness(ctx, h.ID, "omp", nil)
+				if err != nil || fresh.Status != "ready" {
+					t.Fatalf("resident refresh: %+v %v", fresh, err)
+				}
+				next, err := e.RunAgent(ctx, h.ID, opts)
+				if err != nil || next.Final != "turn 2 loaded false" {
+					t.Fatalf("lost peer: %+v %v", next, err)
+				}
+				e.expireHarnesses(time.Now().Add(harnessIdleTimeout))
+			} else {
+				if !slices.Contains(view.Settings, HarnessSetting{ID: "mode", Value: "plan"}) {
+					t.Fatalf("lost mode: %v", view.Settings)
+				}
+				if scenario == "load" {
+					e.runsMu.Lock()
+					p := e.harnesses.idle[h.ID]
+					e.runsMu.Unlock()
+					if p != nil {
+						select {
+						case <-p.Done():
+						case <-time.After(5 * time.Second):
+							t.Fatal("peer did not exit")
+						}
+					}
+				} else {
+					if err := e.Close(); err != nil {
+						t.Fatal(err)
+					}
+					e, err = Open(Options{Workspace: root})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer e.Close()
+				}
+				state, err := e.HarnessState(ctx, h.ID)
+				if err != nil || !slices.Equal(state.Settings, view.Settings) {
+					t.Fatalf("reopened settings: %+v %v", state, err)
+				}
+			}
+			next, err := e.RunAgent(ctx, h.ID, opts)
+			switch scenario {
+			case "resident":
+				if err == nil || next.ExitKind != "resume_unsupported" {
+					t.Fatalf("silently restarted: %+v %v", next, err)
+				}
+			case "refuse-plan":
+				if err == nil || next.ExitKind != "setup_required" {
+					t.Fatalf("unsafe replay: %+v %v", next, err)
+				}
+			default:
+				if err != nil || next.Final != "turn 1 loaded true" {
+					t.Fatalf("replay: %+v %v", next, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, "unsafe-prompt")); !os.IsNotExist(err) {
+				t.Fatal("peer received a prompt outside plan mode")
+			}
+			if thoughts, err := e.store.DisplayThoughts(ctx, h.ID, 0, 20); err != nil || len(thoughts) != 0 {
+				t.Fatalf("replay thought escaped: %v %v", thoughts, err)
+			}
+		})
+	}
+}
+
+func TestExternalHarnessPartialCatalogCannotDropPlan(t *testing.T) {
+	e, _ := harnessEngine(t, "partial-mode", true)
+	ctx := t.Context()
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "safe", Harness: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := AgentOptions{Harness: "omp", Interactive: true, HarnessSettings: []HarnessSetting{{ID: "model", Value: "b"}, {ID: "mode", Value: "plan"}}}
+	if first, err := e.RunAgent(ctx, h.ID, opts); err == nil || first.ExitKind != "setup_required" {
+		t.Fatalf("partial catalog was accepted: %+v %v", first, err)
+	}
+	v, err := e.HarnessState(ctx, h.ID)
+	if err != nil || !slices.Contains(v.Settings, HarnessSetting{ID: "mode", Value: "plan"}) {
+		t.Fatalf("dropped confirmed mode: %+v %v", v, err)
+	}
+	opts.Input, opts.HarnessSettings = "next turn", nil
+	if second, err := e.RunAgent(ctx, h.ID, opts); err != nil || second.Final != "turn 1 loaded true" {
+		t.Fatalf("restore after partial catalog: %+v %v", second, err)
+	}
+}
+
+func TestExternalHarnessRevocationCancelsProbe(t *testing.T) {
+	e, root := harnessEngine(t, "held-probe", true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "test", Harness: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.expireHarnesses(time.Now().Add(harnessIdleTimeout))
+	done := make(chan error, 1)
+	go func() {
+		view, err := e.ProbeHarness(ctx, h.ID, "omp", nil)
+		if len(view.Settings)+len(view.ConfigOptions) != 0 {
+			err = errors.New("revoked settings were published")
+		}
+		done <- err
+	}()
+	for !pathExists(filepath.Join(root, "awaiting-load")) {
+		select {
+		case err := <-done:
+			t.Fatalf("probe ended before load: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := e.RevokeSource(ctx, SourceSession, h.ID, "owner_withdrawal"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, session.ErrFenced) {
+			t.Fatalf("probe: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("probe survived revocation")
+	}
+	if pathExists(filepath.Join(root, "post-revoke")) || e.cachedHarness(h.ID, 1).SessionID != "" {
+		t.Fatal("revoked probe retained state")
+	}
+}
+
+func TestExternalHarnessRefusedCleanupKeepsResident(t *testing.T) {
+	for _, worktree := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worktree=%t", worktree), func(t *testing.T) {
+			e, root := harnessEngine(t, "resident", true)
+			ctx := t.Context()
+			h, err := e.NewSession(ctx, SessionOptions{Goal: "first", Harness: "omp"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var path string
+			if worktree {
+				wt, err := e.AttachWorktree(ctx, h.ID, "HEAD")
+				if err != nil {
+					t.Fatal(err)
+				}
+				path = wt.Path
+			}
+			opts := AgentOptions{Harness: "omp", Interactive: true}
+			if _, err := e.RunAgent(ctx, h.ID, opts); err != nil {
+				t.Fatal(err)
+			}
+			refused := errors.New("grant replaced")
+			want := refused
+			if worktree {
+				want = ErrWorktreeAutoMoveUnsupported
+			}
+			if _, err := e.DeleteHostSession(ctx, h.ID, WorktreeCleanup{}, func(context.Context, func() error) error { return refused }); !errors.Is(err, want) {
+				t.Fatalf("delete: %v", err)
+			}
+			if worktree {
+				if _, err := e.RemoveSessionWorktree(ctx, h.ID, WorktreeCleanup{}); !errors.Is(err, ErrWorktreeAutoMoveUnsupported) {
+					t.Fatalf("remove: %v", err)
+				}
+				writeFile(t, filepath.Join(path, "new.txt"), "ok")
+				runGitIn(t, path, "add", "new.txt")
+				runGitIn(t, path, "commit", "-m", "apply from idle agent")
+				other, err := e.acquireWorktreeLease(path, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = e.ApplySessionWorktree(ctx, h.ID)
+				if releaseErr := other.Release(); releaseErr != nil {
+					t.Fatal(releaseErr)
+				}
+				if !errors.Is(err, ErrWorktreeBusy) {
+					t.Fatalf("ignored unrelated lease: %v", err)
+				}
+				if _, err := e.ApplySessionWorktree(ctx, h.ID); err != nil || !pathExists(filepath.Join(root, "new.txt")) {
+					t.Fatalf("apply: %v", err)
+				}
+			}
+			opts.Input = "continue"
+			if second, err := e.RunAgent(ctx, h.ID, opts); err != nil || second.Final != "turn 2 loaded false" {
+				t.Fatalf("resident lost: %+v %v", second, err)
+			}
+			if !worktree {
+				e.runsMu.Lock()
+				peer := e.harnesses.idle[h.ID]
+				e.runsMu.Unlock()
+				if _, err := e.DeleteSession(ctx, h.ID, WorktreeCleanup{}); err != nil || peer == nil || peer.Alive() {
+					t.Fatalf("authorized deletion failed to retire peer: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestExternalHarnessStopReasonsAndDismissal(t *testing.T) {
+	for _, tc := range []struct{ scenario, status, kind string }{
+		{"tools-only", "completed", ""}, {"max_tokens", "failed", "output_limit"}, {"max_turn_requests", "failed", "output_limit"},
+		{"refusal", "failed", "refusal"}, {"cancelled", "interrupted", "cancelled"}, {"dismiss", "interrupted", "cancelled"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			e, root := harnessEngine(t, tc.scenario, true)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			h, err := e.NewSession(ctx, SessionOptions{Harness: "omp", Goal: "check"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true, ApproveHarness: func(context.Context, HarnessPermission) string { return "" }})
+			if result.Status != tc.status || result.ExitKind != tc.kind || (err == nil) != (tc.status == "completed") {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			if tc.scenario == "dismiss" {
+				if _, err := os.Stat(filepath.Join(root, "dismissed")); err != nil {
+					t.Fatal("cancelled outcome did not reach peer", err)
+				}
+			}
+			row, err := e.store.Get(ctx, h.ID)
+			if err != nil || row.Status != tc.status {
+				t.Fatalf("persisted %s %v", row.Status, err)
+			}
+			messages, err := e.store.RecentMessages(ctx, h.ID, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			thoughts, err := e.store.DisplayThoughts(ctx, h.ID, 0, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.status == "completed" {
+				if len(messages) != 2 || strings.TrimSpace(result.Final) == "" || strings.Contains(string(messages[1].JSON), "display-only") || thoughts[messages[1].Seq] != "display-only" {
+					t.Fatalf("tool-only acceptance: %+v %+v", messages, thoughts)
+				}
+			} else if len(messages) != 1 || len(thoughts) != 0 || result.Final != "" {
+				t.Fatalf("partial commit: %+v %+v", messages, thoughts)
+			}
+		})
+	}
+}
+
+func TestExternalHarnessIdleTrustRevocation(t *testing.T) {
+	e, _ := harnessEngine(t, "resident", true)
+	ctx := t.Context()
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "first", Harness: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.runsMu.Lock()
+	p := e.harnesses.idle[h.ID]
+	e.runsMu.Unlock()
+	if p == nil || !p.Alive() {
+		t.Fatal("no live resident")
+	}
+	global, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(global, config.FileName), `{"trustedWorkspaces":[]}`)
+	select {
+	case <-p.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("idle peer survived external trust removal")
+	}
+	if _, err := e.HarnessState(ctx, h.ID); !errors.Is(err, ErrUntrustedWorkspace) {
+		t.Fatalf("untrusted read: %v", err)
+	}
+	if _, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true, Input: "another turn"}); !errors.Is(err, ErrUntrustedWorkspace) {
+		t.Fatalf("untrusted continuation: %v", err)
+	}
+	registry, err := e.HarnessRegistry(ctx)
+	if err != nil || len(registry) != 3 || slices.ContainsFunc(registry, func(d HarnessDescriptor) bool { return d.LoginCommand != "" }) {
+		t.Fatalf("untrusted registry: %+v %v", registry, err)
+	}
+}
+
+func TestExternalHarnessWorktreeUntrackedAndAttachmentBoundaries(t *testing.T) {
+	e, root := harnessEngine(t, "untracked", true)
+	ctx := t.Context()
+	if err := os.Mkdir(filepath.Join(root, "draft"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "draft", "note.txt"), "must stay in the main checkout")
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "review", Harness: "omp", HarnessPaths: []string{"draft/note.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, err := e.AttachWorktree(ctx, h.ID, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true})
+	if err != nil || result.Status != "completed" {
+		t.Fatalf("initial prompt deadlocked: %+v %v", result, err)
+	}
+	checkout, err := e.WP8OpenCheckout(ctx, h.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, filepath.Join(wt.Path, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harnessPrompt(ctx, checkout, "inspect", []string{"out/absent"}, true); !errors.Is(err, toolset.ErrPathEscape) {
+		t.Fatalf("unsafe missing ancestor: %v", err)
+	}
+	if _, err := harnessPrompt(ctx, checkout, "inspect", []string{"missing"}, false); !os.IsNotExist(err) {
+		t.Fatalf("ignored missing follow-up: %v", err)
+	}
+	for _, file := range []string{"a.txt", "b.txt"} {
+		writeFile(t, filepath.Join(wt.Path, file), "payload")
+	}
+	writeFile(t, filepath.Join(wt.Path, "large.txt"), strings.Repeat("x", (512<<10)+1))
+	blocks, err := harnessPrompt(ctx, checkout, "read", []string{"a.txt", "b.txt", "large.txt"}, false)
+	if err != nil || len(blocks) != 5 {
+		t.Fatalf("blocks=%d %v", len(blocks), err)
+	}
+	for i, file := range []string{"a.txt", "b.txt"} {
+		text := blocks[i+1]["resource"].(map[string]any)["text"].(string)
+		if !strings.Contains(text, "File: "+file+" ---\npayload\n--- End file: "+file) {
+			t.Fatalf("ambiguous file: %s", text)
+		}
+	}
+	if !strings.Contains(blocks[3]["text"].(string), "File reference: large.txt") || blocks[4]["type"] != "resource_link" {
+		t.Fatalf("ambiguous reference: %v", blocks[3:])
+	}
+}
+
+func TestHarnessFileURI(t *testing.T) {
+	for path, want := range map[string]string{`C:\dir\read me#.txt`: "file:///C:/dir/read%20me%23.txt", "C:/foo": "file:///C:/foo", "/a b/file": "file:///a%20b/file", "//server/share/notes": "file://server/share/notes"} {
+		if got := harnessFileURI(path); got != want {
+			t.Errorf("%q: %s want %s", path, got, want)
+		}
 	}
 }
 

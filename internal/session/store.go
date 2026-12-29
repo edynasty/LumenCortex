@@ -147,7 +147,7 @@ func insertSession(ctx context.Context, db execer, v Session) error {
 	if v.Executor.Harness == "" {
 		v.Executor.Harness = "lcx"
 	}
-	// Only BindHarness may attach the remote ID, under a live RunOwner.
+	// Only BindHarness may attach the remote ID and settings, under a live RunOwner.
 	if v.Executor.RemoteID != "" || !v.Executor.valid() {
 		return ErrInvalid
 	}
@@ -194,13 +194,13 @@ func getSession(ctx context.Context, q rowQuerier, id string) (Session, error) {
 	var provider, model, modelRef, agentID sql.NullString
 	var metadata string
 	var final, usage, errJSON, retry sql.NullString
-	var paths []byte
+	var paths, settings []byte
 	err := q.QueryRowContext(ctx, `
 SELECT id, created_at, updated_at, status, provider, model, model_ref, agent_id, goal, metadata_json, final, usage_json, error_json, run_epoch, current_run_id, retry_contract_json,
-       harness, COALESCE(harness_remote_id, ''), harness_paths_json
+       harness, COALESCE(harness_remote_id, ''), harness_paths_json, harness_settings_json
 FROM sessions WHERE id = ?
 `, id).Scan(&v.ID, &created, &updated, &v.Status, &provider, &model, &modelRef, &agentID, &v.Goal, &metadata, &final, &usage, &errJSON, &v.RunEpoch, &v.CurrentRunID, &retry,
-		&v.Executor.Harness, &v.Executor.RemoteID, &paths)
+		&v.Executor.Harness, &v.Executor.RemoteID, &paths, &settings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -210,6 +210,13 @@ FROM sessions WHERE id = ?
 	if paths != nil {
 		if err := json.Unmarshal(paths, &v.Executor.Paths); err != nil {
 			return Session{}, err
+		}
+	}
+	if settings != nil {
+		decoder := json.NewDecoder(bytes.NewReader(settings))
+		decoder.DisallowUnknownFields()
+		if !utf8.Valid(settings) || decoder.Decode(&v.Executor.Settings) != nil || len(v.Executor.Settings) == 0 {
+			return Session{}, ErrInvalid
 		}
 	}
 	if !v.Executor.valid() {

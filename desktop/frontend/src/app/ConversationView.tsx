@@ -75,7 +75,7 @@ export function ConversationView(props: Props) {
   const shown = props.variant === "page" ? wb.mode === "agents" : wb.mode === "ide" && wb.ide.chat.open;
   // The IDE and Agents keep separate pages. The other surface may have sent
   // this turn while our thread was hidden and had no event subscription.
-  const liveRun = shown && c.harness.external ? c.activeRunId : undefined;
+  const liveRun = shown && c.harness.external && c.harness.canInteract ? c.activeRunId : undefined;
   const { atLatest, jumpToLatest } = c;
   useEffect(() => {
     if (liveRun && atLatest) void jumpToLatest();
@@ -187,9 +187,7 @@ function ConversationBody({
   // kind is detail under the durable status; only statuses that carry a cause show it.
   const cause = sessionCause(current);
   const failure = !c.running && cause?.kind && ["interrupted", "waiting_gate", "failed"].includes(current.status) ? cause.kind : "";
-  const statusDetail = !failure ? "" : failure === "auth_required" ? labels.harnessAuth : failure === "setup_required" ? labels.harnessSetup
-    : failure === "untrusted" ? labels.harnessTrust : failure === "missing" ? labels.harnessMissing
-    : failure === "protocol_error" ? labels.harnessProtocol : kindLabel(labels, failure);
+  const statusDetail = c.harness.external && failure === "output_limit" ? labels.harnessOutputLimit : kindLabel(labels, failure);
 
   const thread = (extras?: ThreadTaskExtras) => (
         <ThreadWorkspace

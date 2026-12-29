@@ -99,6 +99,32 @@ func TestHarnessProjectionPreservesFrozenSessionShapes(t *testing.T) {
 	}
 }
 
+func TestLegacySessionProjectionNeverRelabelsCustomExecutors(t *testing.T) {
+	const custom = `{"sessionId":"hidden","harness":"my-agent"}`
+	const known = `{"sessionId":"visible","harness":"omp"}`
+	for _, minor := range []int{9, 10, 11, 12} {
+		for method, raw := range map[string]string{
+			hostapi.MethodGetSession:    custom,
+			hostapi.MethodGetSessionRow: `{"session":` + custom + `}`,
+			hostapi.MethodHarnessState:  `{"harness":"my-agent","status":"running"}`,
+		} {
+			out, err := ProjectResponse(minor, method, json.RawMessage(raw))
+			if minor < 12 && (hostapi.CodeOf(err) != hostapi.CodeNotSupported || out != nil) || minor == 12 && (err != nil || string(out) != raw) {
+				t.Fatalf("1.%d %s: %s, %v", minor, method, out, err)
+			}
+		}
+		for method, rows := range map[string]string{
+			hostapi.MethodListSessions:    custom + "," + known,
+			hostapi.MethodListSessionRows: `{"session":` + custom + `},{"session":` + known + `}`,
+		} {
+			raw, err := ProjectResponse(minor, method, json.RawMessage(`{"sessions":[`+rows+`],"nextPageToken":"next"}`))
+			if err != nil || strings.Contains(string(raw), "hidden") != (minor >= 12) || !strings.Contains(string(raw), "visible") || !strings.Contains(string(raw), `"nextPageToken":"next"`) {
+				t.Fatalf("1.%d %s: %s, %v", minor, method, raw, err)
+			}
+		}
+	}
+}
+
 func TestDisplayThoughtIsNegotiatedSeparatelyFromAnswer(t *testing.T) {
 	const fixture = `{"messages":[{"seq":1,"kind":"assistant","contentState":"visible","text":"answer","displayThought":"public summary","rowBytes":45},{"seq":2,"kind":"tool_call","contentState":"visible","rowBytes":52,"displayThought":"second summary"}],"hasMore":true,"nextBefore":1}`
 	for minor := 1; minor <= hostapi.APIMinor; minor++ {

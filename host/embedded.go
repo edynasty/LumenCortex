@@ -206,6 +206,7 @@ func (h *Embedded) callContext() CallContext {
 type handler func(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error)
 
 var handlers = map[string]handler{
+	hostapi.MethodListHarnesses:                   handleExternalHarness,
 	hostapi.MethodProbeHarness:                    handleExternalHarness,
 	hostapi.MethodHarnessState:                    handleExternalHarness,
 	hostapi.MethodAnswerHarnessPermission:         handleExternalHarness,

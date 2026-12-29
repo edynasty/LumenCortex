@@ -1,6 +1,7 @@
 package acpclient
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -13,20 +14,24 @@ import (
 )
 
 const (
-	maxOptions     = 64
-	maxChoices     = 1024
 	maxDisplayText = 16 << 10
+	maxToolItems   = 256
+	truncated      = "… [truncated]"
 )
 
 func display(s string, limit int) string {
-	s = diag.MaskSecrets(s)
+	return clip(diag.MaskSecrets(s), limit)
+}
+
+func clip(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
-	for !utf8.RuneStart(s[limit]) {
+	limit -= len(truncated)
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
 		limit--
 	}
-	return s[:limit] + "…"
+	return s[:max(0, limit)] + truncated
 }
 
 func validID(s string) bool {
@@ -37,132 +42,224 @@ func (o Option) accepts(value string) bool {
 	return slices.ContainsFunc(o.Options, func(choice Choice) bool { return choice.Value == value })
 }
 
-type catalog []Option
-
-// ACP select options may be flat or grouped. Drop metadata and descriptions;
-// never reinterpret a future type as a selectable string.
-func (cat *catalog) UnmarshalJSON(data []byte) error {
-	var raw []struct {
-		ID, Name, Category, Type string
-		CurrentValue, Options    json.RawMessage
+func (t *transport) answer(ctx context.Context, id json.RawMessage, chosen string) error {
+	outcome := map[string]string{"outcome": "cancelled"}
+	if chosen != "" {
+		outcome = map[string]string{"outcome": "selected", "optionId": chosen}
 	}
-	if len(data) > 512<<10 || json.Unmarshal(data, &raw) != nil || len(raw) > maxOptions {
-		return ErrProtocol
-	}
-	result := make(catalog, 0, len(raw))
-	choices := 0
-	for _, item := range raw {
-		if item.Type != "select" {
-			continue
-		}
-		if !validID(item.ID) || slices.ContainsFunc(result, func(o Option) bool { return o.ID == item.ID }) {
-			return ErrProtocol
-		}
-		o := Option{ID: item.ID, Name: display(cmp.Or(item.Name, item.ID), 256), Category: display(item.Category, 128)}
-		var groups []struct {
-			Choice
-			Options []Choice
-		}
-		if json.Unmarshal(item.Options, &groups) != nil || json.Unmarshal(item.CurrentValue, &o.CurrentValue) != nil ||
-			o.CurrentValue != "" && !validID(o.CurrentValue) {
-			return ErrProtocol
-		}
-		for _, g := range groups {
-			if g.Options == nil {
-				o.Options = append(o.Options, g.Choice)
-			} else {
-				o.Options = append(o.Options, g.Options...)
-			}
-		}
-		choices += len(o.Options)
-		if choices > maxChoices {
-			return ErrProtocol
-		}
-		for i, choice := range o.Options {
-			if !validID(choice.Value) {
-				return ErrProtocol
-			}
-			o.Options[i].Name = display(cmp.Or(choice.Name, choice.Value), 256)
-		}
-		result = append(result, o)
-	}
-	*cat = result
-	return nil
+	return t.send(ctx, map[string]any{"id": id, "result": map[string]any{"outcome": outcome}})
 }
 
-func (c *client) receive(ctx context.Context, f frame, prompting bool) error {
+func (c *client) receive(ctx context.Context, f frame, pending *[]frame) error {
 	if f.ID == nil {
-		// session/load replays history on this same stream. It must not be
-		// displayed, accumulated or fed back as part of this turn.
-		if prompting && f.Method == "session/update" {
-			return c.update(f.Params)
-		}
-		return nil
+		return c.update(f.Params)
 	}
-	if f.ID[0] != '"' && f.ID[0] != '-' && (f.ID[0] < '0' || f.ID[0] > '9') {
+	if c.peer.Err() != nil || c.active.Load() <= 0 {
 		return ErrProtocol
 	}
-	if f.Method != "session/request_permission" {
-		// Includes every fs/* and terminal/* callback. No local side effects.
-		return c.send(ctx, map[string]any{"id": f.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
+	p, ok := c.permission(f.Params)
+	if !ok || c.cb.Permission == nil {
+		return c.answer(ctx, f.ID, "")
 	}
-	outcome := map[string]string{"outcome": "cancelled"}
-	if prompting && c.cb.Permission != nil {
-		if permission, ok := c.permission(f.Params); ok && c.peer.Err() == nil {
-			chosen := c.cb.Permission(c.peer, permission)
-			if c.peer.Err() == nil && slices.ContainsFunc(permission.Options, func(o PermissionOption) bool { return o.OptionID == chosen }) {
-				outcome = map[string]string{"outcome": "selected", "optionId": chosen}
+	// Keep callbacks serial on the caller. A peer may send progress, exit or
+	// prematurely end the prompt while the user is deciding. Drain only a
+	// bounded backlog and revoke the question if it no longer has an owner.
+	ask, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		var size int
+		for _, item := range *pending {
+			size += len(item.Params) + len(item.ID)
+		}
+		for {
+			select {
+			case <-done:
+				return
+			case <-ask.Done():
+				return
+			case <-c.peer.Done():
+				cancel()
+				return
+			case item, ok := <-c.frames:
+				size += len(item.Params) + len(item.ID)
+				if !ok || item.Method == "" || len(*pending) >= maxToolItems || size > maxFrame {
+					cancel()
+					return
+				}
+				*pending = append(*pending, item)
 			}
 		}
+	}()
+	chosen := c.cb.Permission(ask, p)
+	close(done)
+	<-stopped
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return c.send(ctx, map[string]any{"id": f.ID, "result": map[string]any{"outcome": outcome}})
+	if ask.Err() != nil || c.peer.Err() != nil || c.active.Load() <= 0 {
+		return ErrProtocol
+	}
+	if chosen != "" && !slices.ContainsFunc(p.Options, func(o PermissionOption) bool { return o.OptionID == chosen }) {
+		return c.answer(ctx, f.ID, "")
+	}
+	if chosen == "" {
+		control, stop := context.WithTimeout(ctx, stopGrace)
+		defer stop()
+		// A peer may exit immediately after reading this answer. Its shutdown
+		// must not override the user's already accepted cancellation.
+		_ = c.answer(control, f.ID, "")
+		return context.Canceled
+	}
+	return c.answer(ctx, f.ID, chosen)
+}
+
+// Cache only bounded, public fields. Neither the raw invocation nor previous
+// content/diffs are evidence of what the agent is currently asking to do.
+type toolSummary struct {
+	title, kind, locations string
+}
+
+type toolPatch struct {
+	ToolCallID, Title, Kind string
+	Locations, Content      json.RawMessage
+}
+
+func (c *client) summary(p toolPatch, initial bool) (toolSummary, error) {
+	var s toolSummary
+	if !initial {
+		s = c.tools[p.ToolCallID]
+	}
+	if strings.TrimSpace(p.Title) != "" {
+		s.title = strings.TrimSpace(display(p.Title, 1024))
+	}
+	if strings.TrimSpace(p.Kind) != "" {
+		s.kind = strings.TrimSpace(display(p.Kind, 128))
+	}
+	if len(p.Locations) > 0 && string(p.Locations) != "null" {
+		paths, more, err := prefixItems[struct{ Path string }](p.Locations, 32)
+		if err != nil {
+			return toolSummary{}, err
+		}
+		var b strings.Builder
+		for _, path := range paths {
+			appendLine(&b, display(path.Path, 1024))
+		}
+		if more {
+			appendLine(&b, truncated)
+		}
+		s.locations = clip(b.String(), 4096)
+	}
+	return s, nil
 }
 
 func (c *client) permission(params json.RawMessage) (Permission, bool) {
 	var request struct {
 		SessionID string
-		ToolCall  struct {
-			Title     string
-			Content   []toolContent
-			Locations []struct{ Path string }
+		ToolCall  *struct {
+			toolPatch
+			RawInput json.RawMessage
 		}
-		Options []PermissionOption
+		Options json.RawMessage
 	}
-	if len(params) > 512<<10 || json.Unmarshal(params, &request) != nil || request.SessionID != c.info.SessionID || len(request.Options) > maxOptions {
+	if json.Unmarshal(params, &request) != nil || request.SessionID != c.info.SessionID || request.ToolCall == nil {
 		return Permission{}, false
 	}
-	// The external agent owns execution. Show only its public description,
-	// paths and display content, never rawInput/rawOutput or opaque metadata.
 	call := request.ToolCall
-	var title strings.Builder
-	title.WriteString(call.Title)
-	for _, loc := range call.Locations {
-		title.WriteString("\n" + loc.Path)
+	if call.ToolCallID != "" && !validID(call.ToolCallID) {
+		return Permission{}, false
 	}
-	for _, item := range call.Content {
-		if text := item.text(); text != "" {
-			title.WriteString("\n" + text)
-		} else if item.Type == "diff" {
-			title.WriteString("\n" + item.Path + "\n" + item.diff())
+	s, err := c.summary(call.toolPatch, false)
+	if err != nil {
+		return Permission{}, false
+	}
+	parts, more, err := prefixItems[toolContent](call.Content, maxToolItems)
+	if err != nil {
+		return Permission{}, false
+	}
+	var title strings.Builder
+	appendLine(&title, s.title)
+	if s.kind != s.title {
+		appendLine(&title, s.kind)
+	}
+	appendLine(&title, s.locations)
+	for _, part := range parts {
+		if title.Len() >= maxDisplayText {
+			more = true
+			break
 		}
+		if part.Type == "diff" {
+			appendLine(&title, display(part.Path, 1024))
+			appendLine(&title, part.diff())
+		} else if text := part.text(); text != "" {
+			appendLine(&title, display(text, maxDisplayText))
+		}
+	}
+	if more {
+		appendLine(&title, truncated)
 	}
 	description := strings.TrimSpace(title.String())
-	if description == "" || display(description, maxDisplayText) != description {
-		return Permission{}, false // don't authorize an obscured request
-	}
-	p := Permission{ID: rand.Text(), Title: description}
-	for i, o := range request.Options {
-		if !validID(o.OptionID) || slices.ContainsFunc(request.Options[:i], func(other PermissionOption) bool { return o.OptionID == other.OptionID }) {
+	if description == "" {
+		if call.ToolCallID == "" && (len(call.RawInput) == 0 || string(call.RawInput) == "null") {
 			return Permission{}, false
 		}
-		if o.Kind == "allow_once" || o.Kind == "reject_once" {
-			if !validID(o.Name) {
-				return Permission{}, false
-			}
+		description = "External tool request (details unavailable)"
+		if call.ToolCallID != "" {
+			description += "\n" + display(call.ToolCallID, 256)
+		}
+	}
+	options, more, err := prefixItems[PermissionOption](request.Options, maxOptions)
+	if err != nil || more {
+		return Permission{}, false
+	}
+	p := Permission{ID: rand.Text(), Title: display(description, maxDisplayText)}
+	for i, o := range options {
+		if !validID(o.OptionID) || slices.ContainsFunc(options[:i], func(other PermissionOption) bool { return o.OptionID == other.OptionID }) {
+			return Permission{}, false
+		}
+		switch o.Kind {
+		case "allow_once", "reject_once", "allow_always", "reject_always":
+			o.Name = display(cmp.Or(strings.TrimSpace(o.Name), o.Kind), 256)
 			p.Options = append(p.Options, o)
 		}
 	}
 	return p, len(p.Options) != 0
+}
+
+// The enclosing frame has already been validated. Stop decoding before an
+// unbounded list can allocate one object per display item.
+func prefixItems[T any](raw json.RawMessage, limit int) ([]T, bool, error) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, false, nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if token, _ := d.Token(); token != json.Delim('[') {
+		return nil, false, ErrProtocol
+	}
+	var items []T
+	for d.More() {
+		if len(items) == limit {
+			return items, true, nil
+		}
+		var item T
+		if d.Decode(&item) != nil {
+			return nil, false, ErrProtocol
+		}
+		items = append(items, item)
+	}
+	return items, false, nil
+}
+
+func appendLine(b *strings.Builder, text string) {
+	if text == "" {
+		return
+	}
+	if b.Len() > 0 {
+		b.WriteByte('\n')
+	}
+	b.WriteString(text)
 }
 
 type textBlock struct{ Type, Text string }
@@ -180,13 +277,20 @@ func (item toolContent) text() string {
 }
 
 func (item toolContent) diff() string {
-	return "- " + strings.ReplaceAll(item.OldText, "\n", "\n- ") + "\n+ " + strings.ReplaceAll(item.NewText, "\n", "\n+ ")
+	oldText, newText := display(item.OldText, maxDisplayText), display(item.NewText, maxDisplayText)
+	return clip("- "+strings.ReplaceAll(oldText, "\n", "\n- ")+"\n+ "+strings.ReplaceAll(newText, "\n", "\n+ "), maxDisplayText)
 }
 
 func (c *client) update(params json.RawMessage) error {
 	var notification struct {
 		SessionID string
-		Update    json.RawMessage
+		Update    struct {
+			toolPatch
+			SessionUpdate, Status         string
+			CurrentModeID, CurrentModelID string
+			ConfigOptions                 catalog
+			Entries                       json.RawMessage
+		}
 	}
 	if json.Unmarshal(params, &notification) != nil || notification.SessionID == "" {
 		return ErrProtocol
@@ -194,16 +298,10 @@ func (c *client) update(params json.RawMessage) error {
 	if notification.SessionID != c.info.SessionID {
 		return nil
 	}
-	var u struct {
-		SessionUpdate, ToolCallID, Title, Status string
-		Content                                  json.RawMessage
-		ConfigOptions                            catalog
-		Entries                                  []struct{ Content, Status string }
-	}
-	if json.Unmarshal(notification.Update, &u) != nil || u.SessionUpdate == "" {
-		return ErrProtocol
-	}
+	u := notification.Update
 	switch u.SessionUpdate {
+	case "":
+		return ErrProtocol
 	case "agent_message_chunk", "agent_thought_chunk":
 		var block textBlock
 		if json.Unmarshal(u.Content, &block) != nil || block.Type == "" {
@@ -213,62 +311,112 @@ func (c *client) update(params json.RawMessage) error {
 			emit := c.cb.Text
 			if u.SessionUpdate == "agent_thought_chunk" {
 				emit = c.cb.Thought
+			} else if c.harness == "omp" && ompConnectWarning(block.Text) {
+				if c.cb.Activity != nil {
+					c.cb.Activity(Activity{Kind: "warning", Text: display(block.Text, maxDisplayText)})
+				}
+				return nil
 			}
 			if emit != nil {
 				emit(block.Text)
 			}
 		}
-	case "config_option_update":
-		if u.ConfigOptions == nil {
-			return ErrProtocol
+	case "config_option_update", "current_mode_update", "current_model_update":
+		switch u.SessionUpdate {
+		case "config_option_update":
+			if u.ConfigOptions == nil {
+				return ErrProtocol
+			}
+			if err := c.replaceOptions(u.ConfigOptions); err != nil {
+				return err
+			}
+		case "current_mode_update":
+			if err := c.current("mode", u.CurrentModeID); err != nil {
+				return err
+			}
+		case "current_model_update":
+			if err := c.current("model", u.CurrentModelID); err != nil {
+				return err
+			}
 		}
-		c.info.ConfigOptions = u.ConfigOptions
 		if c.cb.Config != nil {
-			c.cb.Config(u.ConfigOptions)
+			c.cb.Config(c.info.ConfigOptions)
 		}
 	case "tool_call", "tool_call_update":
 		if !validID(u.ToolCallID) {
 			return ErrProtocol
 		}
-		var parts []toolContent
-		if u.Content != nil && (json.Unmarshal(u.Content, &parts) != nil || len(parts) > 256) {
-			return ErrProtocol
+		s, err := c.summary(u.toolPatch, u.SessionUpdate == "tool_call")
+		if err != nil {
+			return err
 		}
+		if c.tools == nil {
+			c.tools = make(map[string]toolSummary)
+		}
+		if _, exists := c.tools[u.ToolCallID]; !exists && len(c.tools) >= maxToolItems {
+			for id := range c.tools {
+				delete(c.tools, id)
+				break
+			}
+		}
+		c.tools[u.ToolCallID] = s
 		if c.cb.Activity == nil {
 			return nil
 		}
-		a := Activity{ID: u.ToolCallID, Kind: u.SessionUpdate, Title: display(u.Title, 1024), Status: display(u.Status, 64)}
+		parts, more, err := prefixItems[toolContent](u.Content, maxToolItems)
+		if err != nil {
+			return err
+		}
+		a := Activity{ID: u.ToolCallID, Kind: u.SessionUpdate, Title: cmp.Or(s.title, s.kind), Status: display(u.Status, 64)}
 		var text strings.Builder
 		for _, part := range parts {
-			if msg := part.text(); msg != "" && text.Len() < maxDisplayText {
-				if text.Len() > 0 {
-					text.WriteByte('\n')
-				}
-				text.WriteString(msg)
+			if text.Len() >= maxDisplayText {
+				more = true
+				break
 			}
+			if msg := part.text(); msg != "" {
+				appendLine(&text, display(msg, maxDisplayText))
+			}
+		}
+		if more {
+			appendLine(&text, truncated)
 		}
 		a.Text = display(text.String(), maxDisplayText)
 		c.cb.Activity(a)
 		for _, part := range parts {
 			if part.Type == "diff" {
-				c.cb.Activity(Activity{ID: a.ID, Kind: "diff", Title: display(part.Path, 1024), Status: a.Status, Text: display(part.diff(), maxDisplayText)})
+				c.cb.Activity(Activity{ID: a.ID, Kind: "diff", Title: display(part.Path, 1024), Status: a.Status, Text: part.diff()})
 			}
 		}
 	case "plan":
 		if c.cb.Activity == nil {
 			return nil
 		}
+		entries, more, err := prefixItems[struct{ Content, Status string }](u.Entries, maxToolItems)
+		if err != nil {
+			return err
+		}
 		var plan strings.Builder
-		for _, e := range u.Entries {
-			if plan.Len() > 0 {
-				plan.WriteByte('\n')
-			}
-			plan.WriteString("[" + e.Status + "] " + e.Content)
+		for _, e := range entries {
 			if plan.Len() >= maxDisplayText {
+				more = true
 				break
 			}
+			appendLine(&plan, "["+display(e.Status, 64)+"] "+display(e.Content, maxDisplayText))
+		}
+		if more {
+			appendLine(&plan, truncated)
 		}
 		c.cb.Activity(Activity{Kind: "plan", Text: display(plan.String(), maxDisplayText)})
 	}
 	return nil
+}
+
+func ompConnectWarning(text string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(text), `MCP server "`)
+	if !ok {
+		return false
+	}
+	name, tail, ok := strings.Cut(rest, `" failed to connect`)
+	return ok && name != "" && !strings.ContainsAny(name, "\"\r\n") && (tail == "" || strings.HasPrefix(tail, ":"))
 }

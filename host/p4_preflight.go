@@ -55,7 +55,7 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 	var harness *harnessAdmission
 	var fixed []string
 	if m.Capability == hostapi.CapExternalHarness {
-		parsed, err := decodeHarness(method, raw, meta)
+		parsed, err := decodeHarness(minor, method, raw, meta)
 		if err != nil {
 			return ctx, err
 		}
@@ -68,7 +68,7 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 		}
 		body = parsed
 		if method == hostapi.MethodSessionCreateWithContext {
-			if err := rejectLegacyHarnessFields(minor, raw); err != nil {
+			if err := rejectLegacyHarnessFields(minor, raw, parsed.body.(*hostapi.SessionCreateWithContextRequest).Harness); err != nil {
 				return ctx, err
 			}
 		}

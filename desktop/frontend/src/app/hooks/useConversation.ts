@@ -65,7 +65,7 @@ export function useConversation(options: Options) {
   const busy = options.busy || workspaceOpening;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
-  const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening);
+  const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening, config.globalDigest);
   const activeRunId = running ? options.activeRuns?.find((run) => run.sessionId === sessionId)?.runId : undefined;
   const resolvedRuntime = useResolvedRuntime(session);
   const runtime = useMemo<SessionRuntimeView>(
@@ -96,6 +96,8 @@ export function useConversation(options: Options) {
   });
   const models = useComposerModelControls({ config, session, labels, selectModel, modelRef, onModelChosen: options.rememberModel });
 
+  const harnessBlocked = harness.ready ? undefined : harness.status === "untrusted" ? labels.harnessTrust
+    : harness.status === "resume_unsupported" ? labels.harnessResumeUnsupported : labels.harnessUnavailable;
   const actions = useAgentActions({
     selectedSessionId: sessionId,
     currentSession: session,
@@ -116,9 +118,10 @@ export function useConversation(options: Options) {
     clearQuotes: quotes.clear,
     runtimeKind,
     // The turn names the agent and carries the user's grant; a child keeps Core's pin, so none is sent.
-    harnessBlocked: harness.ready ? undefined : labels.harnessUnavailable,
+    harnessBlocked,
     harnessMismatch: labels.harnessUnavailable,
     harnessStartHint: labels.harnessStartHint,
+    onHarnessSubmitted: harness.external ? harness.submitted : undefined,
     getAgentConfig: () => harness.external ? { harness: harness.id, harnessSettings: harness.settings }
       : buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
       session ? sessionUI(session).delegation : "none", agent.composerAgent.locked ? undefined : agent.agentId, models.effectiveEffort),
@@ -159,6 +162,7 @@ export function useConversation(options: Options) {
     sessionId,
     session,
     harness,
+    harnessBlocked,
     activeRunId,
     workspaceGeneration,
     reconcileHarness: async () => {

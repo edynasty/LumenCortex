@@ -268,7 +268,7 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 	if err := host.DecodeStrict(req.Params, &p); err != nil {
 		return nil, nil, err
 	}
-	wsPath, _, err := d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
+	wsPath, engine, err := d.workspaces.AuthorizeWorkspace(client, p.Scope.WorkspaceID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -317,6 +317,9 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
 		effect.MarkCommitted()
+		if !p.Trusted && engine != nil {
+			engine.InvalidateHarnesses()
+		}
 		if herr := d.checkPostEffectHook(hostapi.MethodConfigTrustSet); herr != nil {
 			return nil, herr
 		}

@@ -10,15 +10,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/config"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
-const harnessUsage = "usage: lcx harness <omp|agy> [--probe] [--session ID | --worktree] [--set ID=VALUE] [--context PATH] [--] <message>"
+const harnessUsage = "usage: lcx harness <id> [--probe] [--session ID | --worktree] [--set ID=VALUE] [--context PATH] [--] <message>"
 
 // An external executor does not inherit the native provider, tool grants,
 // cognitive maintenance, or the native CLI's default read-only policy.
 func runHarnessCommand(ctx context.Context, engine *lcx.Engine, args []string) error {
-	if len(args) == 0 || (args[0] != "omp" && args[0] != "agy") {
+	if len(args) == 0 || !config.ValidExternalHarnessID(args[0]) {
 		return errors.New(harnessUsage)
 	}
 	name := args[0]
@@ -70,16 +71,7 @@ func runHarnessCommand(ctx context.Context, engine *lcx.Engine, args []string) e
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	opts := lcx.AgentOptions{Harness: name, HarnessSettings: settings, Interactive: true, Deadline: deadline}
-	opts.ApproveHarness = func(ask context.Context, permission lcx.HarnessPermission) string {
-		choice := chooseHarnessPermission(ask, permission)
-		// A terminal read cannot always be interrupted. Never leave it racing
-		// the next approval for input after this prompt expires.
-		// Peer EOF also cancels ask, but must remain a protocol failure.
-		if errors.Is(ask.Err(), context.DeadlineExceeded) {
-			stop()
-		}
-		return choice
-	}
+	opts.ApproveHarness = harnessApprover(ctx, os.Stdin)
 	if *id == "" {
 		handle, err := engine.NewSession(ctx, lcx.SessionOptions{Harness: name, Goal: text, HarnessPaths: paths})
 		if err != nil {
@@ -110,31 +102,60 @@ func runHarnessCommand(ctx context.Context, engine *lcx.Engine, args []string) e
 	return runErr
 }
 
-// Do not read approvals from a pipe or render peer-supplied terminal controls.
-func chooseHarnessPermission(ctx context.Context, p lcx.HarnessPermission) string {
-	stat, err := os.Stdin.Stat()
+// One demand-driven reader per CLI invocation. Keep any pasted lines buffered
+// for the next challenge, and never start another read after a cancelled ask.
+// A terminal read can outlive a disconnect; this command then exits without
+// closing or changing the blocking mode of the caller's standard input.
+func harnessApprover(ctx context.Context, in *os.File) func(context.Context, lcx.HarnessPermission) string {
+	stat, err := in.Stat()
 	if err != nil || stat.Mode()&os.ModeCharDevice == 0 {
-		return ""
+		return func(context.Context, lcx.HarnessPermission) string { return "" }
 	}
-	fmt.Fprintf(os.Stderr, "External agent requests permission: %q\n", p.Title)
-	for i, option := range p.Options {
-		fmt.Fprintf(os.Stderr, "%d. %s: %q\n", i+1, option.Kind, option.Name)
-	}
-	fmt.Fprint(os.Stderr, "Choose a number (Enter to cancel): ")
-	answer := make(chan string, 1)
+	requests := make(chan struct{})
+	answers := make(chan int)
 	go func() {
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		n, parseErr := strconv.Atoi(strings.TrimSpace(line))
-		if err == nil && parseErr == nil && n > 0 && n <= len(p.Options) {
-			answer <- p.Options[n-1].OptionID
-		} else {
-			answer <- ""
+		defer close(answers)
+		reader := bufio.NewReader(in)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-requests:
+			}
+			line, err := reader.ReadSlice('\n')
+			if err != nil {
+				return
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(string(line)))
+			if err != nil {
+				n = 0
+			}
+			select {
+			case answers <- n:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
-	select {
-	case <-ctx.Done():
-		return ""
-	case choice := <-answer:
-		return choice
+	return func(ask context.Context, p lcx.HarnessPermission) string {
+		fmt.Fprintf(os.Stderr, "External agent requests permission: %q\n", p.Title)
+		for i, option := range p.Options {
+			fmt.Fprintf(os.Stderr, "%d. %s: %q\n", i+1, option.Kind, option.Name)
+		}
+		fmt.Fprint(os.Stderr, "Choose a number (Enter to cancel the turn): ")
+		select {
+		case <-ask.Done():
+			return ""
+		case requests <- struct{}{}:
+		}
+		select {
+		case <-ask.Done():
+			return ""
+		case n := <-answers:
+			if n > 0 && n <= len(p.Options) {
+				return p.Options[n-1].OptionID
+			}
+			return ""
+		}
 	}
 }

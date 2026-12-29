@@ -348,13 +348,13 @@ func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, config.FileName)
-	const original = `{"harnesses":{"agy":{"path":"/local/private-executable","args":["acp","private-argument"]}},"execution":{"pathPrepend":["/local/private-tools"],"env":{"LCX_FIXTURE":"private-value"}}}`
+	const original = `{"harnesses":{"agy":{"path":"/local/private-executable","args":["acp","private-argument"]},"private-agent":{"path":"/local/private-agent","label":"private-name","args":[],"loginCommand":"private-agent login","authMethod":"private-method","envPassthrough":["PRIVATE_ZONE"]}},"execution":{"pathPrepend":["/local/private-tools"],"env":{"LCX_FIXTURE":"private-value"}}}`
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"1.9", "1.10"} {
+	for _, version := range []string{"1.9", "1.10", "1.12"} {
 		raw, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{}, nil)
-		if he != nil || bytes.Contains(raw, []byte("private-")) {
+		if he != nil || bytes.Contains(raw, []byte("private-")) || bytes.Contains(raw, []byte("PRIVATE_ZONE")) {
 			t.Fatalf("%s: config read failed or disclosed launch authority: %v", version, he)
 		}
 		var view struct{ Result hostapi.ConfigView }
@@ -365,7 +365,12 @@ func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
 			_, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigPatch, hostapi.ConfigPatchRequest{ScopeKind: hostapi.ConfigScopeGlobal, ExpectedDigest: view.Result.GlobalDigest, Document: json.RawMessage(document)}, &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id + version})
 			return he
 		}
-		for id, document := range map[string]string{"replace": `{"harnesses":{"omp":{"path":"/other/agent"}}}`, "redirect": `{"execution":{"pathPrepend":["/other/tools"]}}`, "environment": `{"execution":{"env":{"LCX_FIXTURE":"changed"}}}`} {
+		for id, document := range map[string]string{
+			"replace":     `{"harnesses":{"omp":{"path":"/other/agent"}}}`,
+			"register":    `{"harnesses":{"custom":{"path":"/other/agent","loginCommand":"other login"}}}`,
+			"redirect":    `{"execution":{"pathPrepend":["/other/tools"]}}`,
+			"environment": `{"execution":{"env":{"LCX_FIXTURE":"changed"}}}`,
+		} {
 			if he := patch(id, document); he == nil || he.Code != hostapi.CodePermissionDenied {
 				t.Errorf("%s %s: %v", version, id, he)
 			}
@@ -375,6 +380,10 @@ func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
 		}
 		doc, err := config.ReadDocument(path)
 		launch := doc.File.Harnesses["agy"]
+		custom := doc.File.Harnesses["private-agent"]
+		if custom.Path != "/local/private-agent" || custom.Label != "private-name" || custom.Args == nil || len(custom.Args) != 0 || custom.LoginCommand != "private-agent login" || custom.AuthMethod != "private-method" || len(custom.EnvPassthrough) != 1 || custom.EnvPassthrough[0] != "PRIVATE_ZONE" {
+			t.Fatalf("%s: custom registry settings lost on unrelated edit: %v", version, err)
+		}
 		exec := doc.File.Execution
 		if err != nil || launch.Path != "/local/private-executable" || len(launch.Args) != 2 || launch.Args[1] != "private-argument" || exec == nil || exec.MaxConcurrentJobs != 2 || len(exec.PathPrepend) != 1 || exec.PathPrepend[0] != "/local/private-tools" || exec.Env["LCX_FIXTURE"] != "private-value" {
 			t.Fatalf("%s: lost local settings or failed to save edit: %v", version, err)

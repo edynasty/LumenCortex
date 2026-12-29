@@ -4,7 +4,7 @@ import { sessionRuntime } from "../../lib/session-runtime";
 import { PHASE_HINT, type SessionPhase } from "../../lib/session-phase";
 import { phaseLabel } from "../../app/presentation-model";
 import { isExternal, harnessName } from "../../app/hooks/useHarness";
-import type { Session } from "../../types";
+import type { HarnessDescriptor, Session } from "../../types";
 import { situation, type SessionEntry } from "./sessions-model";
 
 /** One session as a row or a card draws it: every string already in the interface language. */
@@ -32,6 +32,7 @@ type Context = {
   locale: Locale;
   now: number;
   titles: ReadonlyMap<string, string>;
+  harnesses?: HarnessDescriptor[];
   agentLabel: (id: string | undefined) => string;
 };
 
@@ -50,7 +51,7 @@ export function sessionRowView(entry: SessionEntry, context: Context): SessionRo
     situation: situation(entry, labels),
     parent: parentTitle ? labels.sessionsInParent(parentTitle) : "",
     children: entry.children > 0 ? labels.sessionsChildren(entry.children) : "",
-    agent: isExternal(session) ? harnessName(session.harness!) : context.agentLabel(session.agent),
+    agent: isExternal(session) ? harnessName(session.harness!, context.harnesses) : context.agentLabel(session.agent),
     model: isExternal(session) ? "" : session.model ?? "",
     runtime: runtime.kind === "worktree"
       ? { kind: "worktree", label: runtime.branch || labels.worktreeRuntime }

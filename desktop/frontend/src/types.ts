@@ -1021,6 +1021,7 @@ export type ReasoningEffortChoices = { levels: string[]; accepted: Record<string
 
 export type AgentEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "auto";
 
+export type HarnessDescriptor = { id: string; label: string; loginCommand?: string };
 export type HarnessSetting = { id: string; value: string };
 export type HarnessChoice = { value: string; name: string };
 export type HarnessOption = {
@@ -1032,12 +1033,13 @@ export type HarnessActivity = { id: string; kind: string; title?: string; status
 export type HarnessView = {
   harness: string;
   status: "ready" | "missing" | "auth_required" | "setup_required" | "untrusted" | "protocol_error"
-    | "running" | "idle" | "failed" | "interrupted" | "completed";
+    | "running" | "idle" | "failed" | "interrupted" | "completed" | "resume_unsupported" | "refusal" | "output_limit";
   version?: string;
   runId?: string;
   text?: string;
   thought?: string;
   configOptions?: HarnessOption[] | null;
+  settings?: HarnessSetting[] | null;
   activities?: HarnessActivity[] | null;
   permission?: HarnessPermission | null;
 };

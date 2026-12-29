@@ -3,7 +3,8 @@
  * that it has a new result, or else how long ago it moved. A running thread has a second line that says
  * what it is doing.
  */
-import { harnessName, isExternal } from "../../app/hooks/useHarness";
+import { useContext } from "react";
+import { HarnessRegistryContext, harnessName, isExternal } from "../../app/hooks/useHarness";
 import type { Locale } from "../../lib/i18n/app-copy";
 import type { ListedThread } from "../../lib/projects";
 import { Icon } from "../primitives/Icon";
@@ -30,7 +31,8 @@ export function ThreadRow({ thread, current, project, statusLabel, menuLabel, me
   const note = threadNote(thread, locale);
   const quiet = phase === "completed" || phase === "created" || phase === "unknown";
   const said = quiet && unseen ? sidebarCopy[locale].unseen : statusLabel;
-  const engine = isExternal(session) ? harnessName(session.harness!) : "";
+  const registry = useContext(HarnessRegistryContext);
+  const engine = isExternal(session) ? harnessName(session.harness!, registry) : "";
   return (
     <div className={`side-wrap ${menuOpen ? "is-held" : ""}`}>
       <button
