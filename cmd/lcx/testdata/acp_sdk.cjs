@@ -34,7 +34,7 @@ function checkTier({ configOptions }, model, expected) {
   assert.equal(configOptions.find(option => option.id === 'model').currentValue, model);
   const tier = configOptions.find(option => option.id === 'service_tier');
   assert.equal(tier.type, 'select');
-  assert.equal(tier.category, undefined);
+  assert.equal(tier.category, 'model_config');
   assert.equal(tier.currentValue, expected);
   const choices = model.startsWith('messages/')
     ? ['none', 'priority']

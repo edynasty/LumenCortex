@@ -330,7 +330,7 @@ func checkACPOptions(t *testing.T, r acpResult, mode, model, effort string, leve
 	for _, opt := range r.ConfigOptions {
 		category := opt.ID
 		if opt.ID == "service_tier" {
-			category = "" // ACP reserves categories for its standard pickers.
+			category = "model_config"
 		}
 		if opt.Category != category || opt.Type != "select" || opt.CurrentValue == "" || opt.CurrentValue != current[opt.ID] {
 			t.Fatalf("unexpected option: %+v; want %v", opt, current)

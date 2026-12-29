@@ -204,8 +204,15 @@ func (c *selection) set(key, value string) error {
 		c.manual = true
 	case "service_tier":
 		m := c.lookup(c.model)
-		if m == nil || value == "" || config.ValidateServiceTier(m.pkg, value) != nil {
+		if m == nil || value == "" {
 			return errors.New("unsupported service tier for the current model")
+		}
+		if config.ValidateServiceTier(m.pkg, value) != nil {
+			if value == "fast" && config.ValidateServiceTier(m.pkg, "priority") == nil {
+				value = "priority"
+			} else {
+				return errors.New("unsupported service tier for the current model")
+			}
 		}
 		c.tier, c.tierOverride = value, value
 	case "thought_level":
@@ -258,9 +265,16 @@ func (c selection) describe() map[string]any {
 		for _, e := range m.efforts {
 			levels = append(levels, map[string]any{"id": string(e), "label": effortLabel(e)})
 		}
+		mTiers := config.ServiceTiers(m.pkg)
+		if mTiers == nil {
+			mTiers = []string{}
+		}
 		meta := map[string]any{
 			"contextWindow": m.context, "supportsImageInput": m.image,
 			"supportsReasoningEffort": len(m.efforts) > 0, "reasoningEfforts": levels,
+			"serviceTiers":       mTiers,
+			"defaultServiceTier": m.tier,
+			"supportsFastMode":   slices.Contains(mTiers, "priority"),
 		}
 		models = append(models, map[string]any{"modelId": id, "name": m.name, "_meta": meta})
 		modelOptions = append(modelOptions, map[string]any{"value": id, "name": m.name, "_meta": meta})
@@ -288,7 +302,12 @@ func (c selection) describe() map[string]any {
 		tierOptions = append(tierOptions, map[string]any{"value": tier, "name": name})
 	}
 	tierOption := selectOption("service_tier", "Service Tier", c.tier, tierOptions)
-	delete(tierOption, "category") // ACP reserves categories for standard pickers.
+	tierOption["category"] = "model_config"
+	tierOption["_meta"] = map[string]any{
+		"fastValue":        "priority",
+		"standardValue":    "none",
+		"supportsFastMode": slices.Contains(tiers, "priority"),
+	}
 	result["models"] = map[string]any{"currentModelId": string(c.model), "availableModels": models}
 	result["configOptions"] = append(options,
 		selectOption("model", "Model", string(c.model), modelOptions),

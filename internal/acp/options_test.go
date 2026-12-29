@@ -52,8 +52,12 @@ func TestSelectionMirrorsPickerStateWithoutCredentials(t *testing.T) {
 			t.Errorf("unexpected option: %v", o)
 		}
 	}
-	if o := options[3]; o["type"] != "select" || o["id"] != "service_tier" || o["category"] != nil || o["currentValue"] != "none" {
-		t.Fatalf("expected generic service tier option: %v", o)
+	if o := options[3]; o["type"] != "select" || o["id"] != "service_tier" || o["category"] != "model_config" || o["currentValue"] != "none" {
+		t.Fatalf("expected model_config service tier option: %v", o)
+	}
+	tierMeta, ok := options[3]["_meta"].(map[string]any)
+	if !ok || tierMeta["fastValue"] != "priority" || tierMeta["standardValue"] != "none" || tierMeta["supportsFastMode"] != true {
+		t.Fatalf("unexpected service_tier _meta: %v", options[3]["_meta"])
 	}
 	modelOptions := options[1]["options"].([]map[string]any)
 	for i, ref := range []string{"p/z", "p/a", "p/b"} {
@@ -66,6 +70,9 @@ func TestSelectionMirrorsPickerStateWithoutCredentials(t *testing.T) {
 		{"id": "auto", "label": "Auto"}, {"id": "low", "label": "Low"}, {"id": "high", "label": "High"},
 	}) {
 		t.Fatalf("unexpected reasoning metadata: %v", meta)
+	}
+	if !reflect.DeepEqual(meta["serviceTiers"], config.ServiceTiers("")) || meta["defaultServiceTier"] != "none" || meta["supportsFastMode"] != true {
+		t.Fatalf("unexpected model service tier metadata: %v", meta)
 	}
 	if available[2]["_meta"].(map[string]any)["supportsReasoningEffort"] != false {
 		t.Fatal("advertised manual reasoning for a model without efforts")
@@ -118,10 +125,18 @@ func TestSelectionTierFollowsProtocolAndExplicitModelOnly(t *testing.T) {
 	if err := c.set("model", "other/msg"); err != nil || !c.manual || c.tierOverride != "" || c.tier != "priority" {
 		t.Fatalf("protocol change did not restore configured tier: %+v, %v", c, err)
 	}
-	option := c.describe()["configOptions"].([]map[string]any)[3]
+	d := c.describe()
+	option := d["configOptions"].([]map[string]any)[3]
 	values := option["options"].([]map[string]any)
-	if option["currentValue"] != "priority" || len(values) != 2 || values[0]["value"] != "none" || values[1]["value"] != "priority" {
+	if option["category"] != "model_config" || option["currentValue"] != "priority" || len(values) != 2 || values[0]["value"] != "none" || values[1]["value"] != "priority" {
 		t.Fatalf("wrong Anthropic options: %v", option)
+	}
+	if tierMeta, ok := option["_meta"].(map[string]any); !ok || tierMeta["fastValue"] != "priority" || tierMeta["standardValue"] != "none" || tierMeta["supportsFastMode"] != true {
+		t.Fatalf("unexpected Anthropic service_tier _meta: %v", option["_meta"])
+	}
+	currentModelMeta := d["models"].(map[string]any)["availableModels"].([]map[string]any)[0]["_meta"].(map[string]any)
+	if !reflect.DeepEqual(currentModelMeta["serviceTiers"], []string{"none", "priority"}) || currentModelMeta["defaultServiceTier"] != "priority" || currentModelMeta["supportsFastMode"] != true {
+		t.Fatalf("unexpected Anthropic model tier metadata: %v", currentModelMeta)
 	}
 	for _, invalid := range []string{"", "flex", "default", "secret"} {
 		if err := c.set("service_tier", invalid); err == nil || strings.Contains(err.Error(), "secret") || c.tier != "priority" || c.tierOverride != "" {
@@ -131,8 +146,47 @@ func TestSelectionTierFollowsProtocolAndExplicitModelOnly(t *testing.T) {
 	if err := c.set("service_tier", "none"); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.set("service_tier", "fast"); err != nil || c.tier != "priority" || c.tierOverride != "priority" {
+		t.Fatalf("fast alias did not map to priority: %+v, %v", c, err)
+	}
+	if err := c.set("service_tier", "none"); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.set("model", "p/z"); err != nil || c.tier != "none" || c.tierOverride != "none" {
 		t.Fatalf("explicit off lost across compatible model switch: %+v, %v", c, err)
+	}
+}
+
+func TestSelectionTierMetadataNormalizesUnsupportedProtocol(t *testing.T) {
+	eff := config.Effective{
+		Model: "custom/no-tier",
+		Catalog: []config.ModelInfo{
+			{Ref: "custom/no-tier", Package: "grpc", ToolCalling: true, Context: 8000},
+		},
+	}
+	c, err := newSelection(eff, "full", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.describe()
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"serviceTiers":null`) {
+		t.Fatalf("serviceTiers serialized as null: %s", raw)
+	}
+	modelMeta := d["models"].(map[string]any)["availableModels"].([]map[string]any)[0]["_meta"].(map[string]any)
+	if !reflect.DeepEqual(modelMeta["serviceTiers"], []string{}) || modelMeta["defaultServiceTier"] != "none" || modelMeta["supportsFastMode"] != false {
+		t.Fatalf("unexpected unsupported-protocol model tier metadata: %v", modelMeta)
+	}
+	tierOpt := d["configOptions"].([]map[string]any)[3]
+	tierMeta := tierOpt["_meta"].(map[string]any)
+	if tierOpt["category"] != "model_config" || tierMeta["fastValue"] != "priority" || tierMeta["standardValue"] != "none" || tierMeta["supportsFastMode"] != false {
+		t.Fatalf("unexpected unsupported-protocol service_tier option: %v", tierOpt)
+	}
+	if err := c.set("service_tier", "fast"); err == nil || c.tier != "none" || c.tierOverride != "" {
+		t.Fatalf("accepted fast alias when protocol does not support priority: %+v, %v", c, err)
 	}
 }
 
