@@ -264,6 +264,24 @@ only once, including inside each finding. Blocking findings count even beyond th
 proposal and evidence at the same known workspace fingerprint. Otherwise fresh verification is needed;
 the single review is not repeated.
 
+`prepareReview` prices the exact encoded request using `I = window.Estimate(request.Messages)`
+(local estimator tokens, not billed BPE). It requires `0 < I <= C - O` for model context `C` and
+output reserve `O = min(2048, configured output)` (2048 if unset). The same prepared bytes and
+model pass `Loop.reviewAdmission` and dispatch once. Custom reviewers without a budgeter use
+`max(1, window.Estimate(req))`. `Final` is split at UTF-8 boundaries into at most 16 KiB per segment.
+Start with `b = min(answer bytes, 128 KiB)`; if context or the 256 KiB JSON limit is exceeded, try
+`floor(b/2)` locally, refusing before dispatch if no candidate fits. A partial input keeps at most
+`floor(b/2)` leading and `ceil(b/2)` trailing bytes, rounded inward. Missing byte intervals are
+half-open. Only `full` or `chunked_full` can decide verification, never `partial_truncated`.
+
+`Engine.RunOutcome(ctx, sessionID, epoch)` reads an exact run (zero: current). A missing receipt
+never inherits a previous success. `TaskCompleted` marks a finished turn, `VerificationPassed`
+requires a covered decision with real evidence, and `DeliverySucceeded` also requires verified
+artifacts or a verified delivery contract, successful cleanup and no unresolved gates. Evidence
+links and repair gaps distinguish execution, artifact, semantic and reporting facts. A required
+claim must cite a matching witness, not merely a plausible ID. Review inputs can include approved
+check exits, masked file-change summaries and observed instructions, never display thoughts.
+
 At BeforeVerification, AfterVerification, Stop and Completion, a fail-closed hook error interrupts the
 run (`hook_denied`) instead of asking the model to repair a broken guard. An explicit safety denial can
 request bounded repairs; at the denial limit it still blocks and the run is interrupted. Ordinary

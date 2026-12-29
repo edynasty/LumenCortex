@@ -73,7 +73,9 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 	stateMessage := func(s taskstate.State) protocol.Message {
 		return protocol.Message{Role: "user", Content: block + handoffText(s, opts)}
 	}
-	price := func(s taskstate.State) int { return prefix.Tokens + window.Estimate(stateMessage(s)) }
+	price := func(s taskstate.State) int {
+		return window.Fixed(window.Input{State: stateMessage(s), ToolTokens: prefix.Tokens, Pinned: r.retiredSteers})
+	}
 	fixed := price(*state)
 	usable := cal.Limit(budget.Context - budget.Output - budget.Margin)
 	base := BaseGateSlack(Model{}, opts.Presentation, prefix.Mode)
@@ -89,7 +91,7 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 			// A prior sample's hold can belong to a different aperture. A new
 			// run starts from the durable floor, just like this cold projection.
 			budget.Margin = budget.Context - budget.Output - usable
-			in := window.Input{State: stateMessage(*state), ToolTokens: prefix.Tokens, Transcript: rows,
+			in := window.Input{State: stateMessage(*state), ToolTokens: prefix.Tokens, Transcript: rows, Pinned: r.retiredSteers,
 				Hold: &window.Hold{Start: -1, Floor: need}}
 			built, err := window.Build(in, budget)
 			if err != nil {

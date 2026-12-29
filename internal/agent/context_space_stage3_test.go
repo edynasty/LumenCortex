@@ -550,12 +550,17 @@ func (s *steerTestStore) PersistSteer(ctx context.Context, m session.SteerMessag
 	return 0, session.ErrNotFound
 }
 
-func (s *steerTestStore) FirstUnobservedSteer(_ context.Context, id string) (int64, error) {
+func (s *steerTestStore) ReadSteerFloor(_ context.Context, id string, start int64, retired func(int64, protocol.Message) error) (int64, error) {
 	s.steersMu.Lock()
 	defer s.steersMu.Unlock()
 	for _, m := range s.steers {
 		if m.SessionID == id && m.AppliedAt != nil && m.ObservedSeq == nil {
-			return m.AppliedSeq, nil
+			if m.AppliedSeq >= start {
+				return m.AppliedSeq, nil
+			}
+			if err := retired(m.AppliedSeq, m.TranscriptMessage()); err != nil {
+				return -1, err
+			}
 		}
 	}
 	return -1, nil
@@ -597,6 +602,59 @@ func TestUnreadSteerCannotBeHiddenBehindAShortFollowup(t *testing.T) {
 		res, err := loop.Run(t.Context(), "guard", opts)
 		if err == nil || res.ExitKind != want || len(p.seen) != 0 || store.admissions != 0 {
 			t.Fatalf("withdrawn=%v result=%+v error=%v requests=%d", withdrawn, res, err, len(p.seen))
+		}
+	}
+}
+
+func TestRetiredSteerSurvivesWindowCutWithoutRestoringFolds(t *testing.T) {
+	const id = "retired-steer"
+	store := &steerTestStore{memoryStore: envStore(id)}
+	store.enqueueSteer(id, "read only")
+	seq, err := store.PersistSteer(t.Context(), store.steers[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.messages = append(store.messages,
+		protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call("retired", "read_file", `{}`)}},
+		protocol.Message{Role: "tool", ToolCallID: "retired", Content: "retired body"},
+		protocol.Message{Role: "user", Content: strings.Repeat("old ", 200)},
+		protocol.Message{Role: "user", Content: "new"})
+	store.ts.WindowStartSeq = seq + 3
+	load := func(withheld []int64) (*run, error) {
+		r := &run{ts: store.ts}
+		r.marks.Folds = []session.ContextMark{{Kind: "fold", Revision: 1, From: seq + 1, Through: seq + 2, Anchor: "retired anchor"}}
+		return r, r.load(t.Context(), store, id, withheld, 16000)
+	}
+	if _, err := load([]int64{seq}); !errors.Is(err, session.ErrFenced) {
+		t.Fatalf("withheld steer loaded: %v", err)
+	}
+	r, err := load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cand, m := epochModel(16000)
+	canonical := canonicalStepInput{State: protocol.Message{Role: "user", Content: "state"}, retiredSteers: r.retiredSteers}
+	for _, cap := range []int{16000, window.Estimate(store.messages[len(store.messages)-1])} {
+		r.transcriptCap = map[config.ModelRef]int{cand.Ref: cap}
+		p, _, err := projectCandidateForSend(r, cand, m, Options{}, canonical, r.transcript, noRepair, -1, -1, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := p.Window
+		if w.FirstSeq < store.ts.WindowStartSeq || cap < 16000 && w.FirstSeq != seq+4 || len(w.FoldRevisions) != 0 {
+			t.Fatalf("cap=%d physical window=%+v", cap, w)
+		}
+		count := 0
+		for _, msg := range w.Messages {
+			if strings.Contains(msg.Content, "retired ") {
+				t.Fatal("retired content entered the resumed window")
+			}
+			if msg.Origin == protocol.OriginSteer && msg.Content == protocol.SteerHeader+"\nread only" {
+				count++
+			}
+		}
+		if count != 1 || !slices.Contains(p.StateRefs, fmt.Sprintf("v:steer:%d", store.ts.WindowStartSeq)) {
+			t.Fatalf("cap=%d recovered steer count=%d refs=%v", cap, count, p.StateRefs)
 		}
 	}
 }

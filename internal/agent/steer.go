@@ -26,7 +26,7 @@ import (
 type SteerStore interface {
 	PendingSteers(ctx context.Context, sessionID string, limit int) ([]session.SteerMessage, error)
 	PersistSteer(context.Context, session.SteerMessage) (int64, error)
-	FirstUnobservedSteer(ctx context.Context, sessionID string) (int64, error)
+	ReadSteerFloor(ctx context.Context, id string, start int64, retired func(int64, protocol.Message) error) (int64, error)
 }
 
 // WorkerMessageStore is the root's push message queue. A Store without it injects no message.
@@ -70,6 +70,18 @@ func (l *Loop) applyPendingInputs(ctx context.Context, sessionID, goal string, o
 			r.appendRow(row.Seq, row.Message)
 		}
 		changed = changed || len(rows) != 0
+	}
+	// A legacy reset can hide the last user row. BeginRun sees a user tail
+	// and adds no resume marker, but a main admission needs a physical suffix.
+	// Create the usual control row only if no newer input has supplied one.
+	if len(r.retiredSteers) != 0 && len(r.transcript) == 0 {
+		resume := protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: protocol.ResumeContent}
+		seq, _, err := l.Store.AppendMessage(ctx, sessionID, resume, nil)
+		if err != nil {
+			return false, err
+		}
+		r.appendRow(seq, resume)
+		changed = true
 	}
 	if !changed || in == nil {
 		return changed, nil

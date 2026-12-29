@@ -90,7 +90,8 @@ const reconcileBatchSize = 32
 
 // Walk only the contiguous tool suffix and its first non-tool predecessor. The
 // role column is authoritative, including on legacy rows with no role in JSON.
-// Never fetch display thoughts, message bodies or tool output into recovery.
+// Never fetch display thoughts or tool output into recovery. Decode the one
+// assistant in Go: a valid stored argument can exceed SQLite's JSON depth.
 func readReconcilePlan(ctx context.Context, q interface {
 	rowQuerier
 	rowsQuerier
@@ -104,7 +105,7 @@ func readReconcilePlan(ctx context.Context, q interface {
 	for through := head.seq; through >= 0; {
 		rows, err := q.QueryContext(ctx, `SELECT seq, role, CASE role
 			WHEN 'tool' THEN json -> '$.tool_call_id'
-			WHEN 'assistant' THEN json -> '$.tool_calls' END
+			WHEN 'assistant' THEN json END
 			FROM session_messages WHERE session_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?`,
 			sessionID, through, reconcileBatchSize)
 		if err != nil {
@@ -150,12 +151,14 @@ func readReconcilePlan(ctx context.Context, q interface {
 }
 
 func interruptedResults(raw []byte, answered map[string]bool) ([]string, error) {
-	var calls []struct{ ID, Name string }
-	if err := json.Unmarshal(raw, &calls); err != nil {
+	var answer struct {
+		Calls []struct{ ID, Name string } `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(raw, &answer); err != nil {
 		return nil, err
 	}
 	var results []string
-	for _, call := range calls {
+	for _, call := range answer.Calls {
 		if answered[call.ID] {
 			continue
 		}

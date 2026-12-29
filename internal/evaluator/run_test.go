@@ -148,6 +148,48 @@ func TestDecideStoresEvidenceAndReusesOnlyAtTheSameFingerprint(t *testing.T) {
 	}
 }
 
+func TestCommandExitCodeIsRunLocal(t *testing.T) {
+	f := newFixture(t, true)
+	pass := Spec{ID: "build", Kind: KindBuild, Command: "exit 0", Timeout: 30 * time.Second, ApprovalEpoch: 1}
+	fail := Spec{ID: "test", Kind: KindTest, Command: "echo exit 0 && exit 37", Timeout: 30 * time.Second, ApprovalEpoch: 1}
+	// An embedded NUL cannot be passed to the shell, even though the script quotes an exit code.
+	bad := Spec{ID: "launch", Kind: KindTest, Command: "exit 0\x00", Timeout: 30 * time.Second, ApprovalEpoch: 1}
+	specs := []Spec{pass, fail, bad}
+	verdicts, err := f.ev.Decide(t.Context(), specs, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed, failed, launch := verdicts[0], verdicts[1], verdicts[2]
+	if !passed.Passed || passed.Result.ExitCode == nil || *passed.Result.ExitCode != 0 {
+		t.Fatalf("expected exit 0: %+v", passed)
+	}
+	if failed.Result.Status != StatusFailed || failed.Result.ExitCode == nil || *failed.Result.ExitCode != 37 {
+		t.Fatalf("expected exit 37 despite stdout: %+v", failed)
+	}
+	if launch.Result.Status != StatusError || launch.Result.ExitCode != nil || !strings.Contains(launch.Tail, "could not run") {
+		t.Fatalf("launch failure must have no exit: %+v", launch)
+	}
+	if data, err := json.Marshal(failed.Result); err != nil || strings.Contains(strings.ToLower(string(data)), "exitcode") {
+		t.Fatalf("run-local exit on wire: %s, %v", data, err)
+	}
+	// A caller's pointer must not be able to alter the recorded observation.
+	*passed.Result.ExitCode = 91
+	if again := f.decide(pass); !again.Reused || again.Result.Seq != passed.Result.Seq || again.Result.ExitCode == nil || *again.Result.ExitCode != 0 {
+		t.Fatalf("reused pass lost its exit: %+v", again)
+	}
+	_, results, _, err := f.ev.SatisfiedAll(t.Context(), specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[1] == nil || results[1].ExitCode == nil || *results[1].ExitCode != 37 || results[2] == nil || results[2].ExitCode != nil {
+		t.Fatalf("same-run failure and launch evidence: %+v, %+v", results[1], results[2])
+	}
+	f.ev.Mutated()
+	if ok, r, err := f.ev.Satisfied(t.Context(), pass); err != nil || ok || r == nil || r.ExitCode != nil {
+		t.Fatalf("stale result retained an exit: %+v, %v", r, err)
+	}
+}
+
 // A person's acceptance is a passed human:<id> row at the current fingerprint. It decides the check
 // without running it until the fingerprint changes; then the check runs and its failure blocks again.
 func TestHumanAcceptanceHoldsUntilTheFingerprintChanges(t *testing.T) {
@@ -164,7 +206,7 @@ func TestHumanAcceptanceHoldsUntilTheFingerprintChanges(t *testing.T) {
 	}
 	before := len(f.rows())
 	v := f.decide(statusOK)
-	if !v.Passed || !v.Reused || v.Result.Seq != accepted.Seq || len(f.rows()) != before {
+	if !v.Passed || !v.Reused || v.Result.Seq != accepted.Seq || len(f.rows()) != before || accepted.ExitCode != nil || v.Result.ExitCode != nil {
 		t.Fatalf("acceptance not reused: %+v", v)
 	}
 	if ok, r, err := f.ev.Satisfied(context.Background(), statusOK); !ok || r == nil || r.Seq != accepted.Seq || err != nil {
@@ -252,7 +294,7 @@ func TestTimeoutIsAnErrorAndCancellationStoresNothing(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 10*time.Second {
 		t.Fatalf("timeout took %s", elapsed)
 	}
-	if v.Passed || v.Result.Status != StatusError || !strings.Contains(string(f.artifact(v.Result.Artifacts[0]).Data), "timed out") {
+	if v.Passed || v.Result.Status != StatusError || v.Result.ExitCode != nil || !strings.Contains(string(f.artifact(v.Result.Artifacts[0]).Data), "timed out") {
 		t.Fatalf("timeout: %+v", v)
 	}
 
@@ -309,8 +351,8 @@ func TestEpisodeReuseIsInRunOnly(t *testing.T) {
 
 	// The next run: the same fingerprint, the same approval, still decided again.
 	f.nextRun()
-	if ok, _, err := f.ev.Satisfied(context.Background(), statusOK); ok || err != nil {
-		t.Fatalf("another run's pass satisfies: %v %v", ok, err)
+	if ok, r, err := f.ev.Satisfied(context.Background(), statusOK); ok || err != nil || r == nil || r.ExitCode != nil {
+		t.Fatalf("another run's pass or exit was reused: %v %+v %v", ok, r, err)
 	}
 	before = len(f.rows())
 	if v := f.decide(statusOK); !v.Passed || v.Reused || len(f.rows()) != before+1 {
@@ -472,11 +514,11 @@ func TestSchemaCheck(t *testing.T) {
 	f.write("good.json", `{"name":"x"}`)
 	f.write("bad.json", `{"name":3}`)
 	spec := Spec{ID: "cfg", Kind: KindSchema, Schema: "schema.json", Files: []string{"good.json"}, Required: true, ApprovalEpoch: 1}
-	if v := f.decide(spec); !v.Passed {
+	if v := f.decide(spec); !v.Passed || v.Result.ExitCode != nil {
 		t.Fatalf("valid file: %+v %s", v, v.Tail)
 	}
 	spec.Files = []string{"good.json", "bad.json"}
-	if v := f.decide(spec); v.Passed || v.Result.Status != StatusFailed || !strings.Contains(v.Tail, "bad.json") {
+	if v := f.decide(spec); v.Passed || v.Result.Status != StatusFailed || v.Result.ExitCode != nil || !strings.Contains(v.Tail, "bad.json") {
 		t.Fatalf("invalid file: %+v %s", v, v.Tail)
 	}
 	spec.Files = []string{"missing.json"}

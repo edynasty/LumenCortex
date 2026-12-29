@@ -14,6 +14,7 @@ import (
 
 // A normal checkout owns its .git directory. A linked worktree must have
 // a reciprocal registration: a gitfile alone can select any foreign index.
+// A normal initialized submodule registers through core.worktree instead.
 func (r gitRepoInfo) ownsGitDir() bool {
 	marker, err := os.Lstat(filepath.Join(r.topLevel, ".git"))
 	if err != nil {
@@ -35,7 +36,7 @@ func (r gitRepoInfo) ownsGitDir() bool {
 	}
 	raw, ok := readGitMetadata(filepath.Join(r.gitDir, "gitdir"), 8<<10)
 	if !ok {
-		return false
+		return r.registeredSubmodule(marker)
 	}
 	target := strings.TrimSuffix(string(raw), "\n")
 	if !filepath.IsAbs(target) {
@@ -43,6 +44,45 @@ func (r gitRepoInfo) ownsGitDir() bool {
 	}
 	linked, err := os.Lstat(target)
 	return err == nil && os.SameFile(linked, marker)
+}
+
+// Require a physical module directory under an ancestor's .git/modules and
+// exactly one reciprocal worktree path in its own config. Do not follow
+// configuration includes, redirects or a one-sided pointer to another index.
+func (r gitRepoInfo) registeredSubmodule(marker os.FileInfo) bool {
+	gitDir, err := filepath.EvalSymlinks(r.gitDir)
+	if err != nil || gitDir != filepath.Clean(r.gitDir) {
+		return false
+	}
+	for _, name := range []string{"gitdir", "commondir"} {
+		if _, err := os.Lstat(filepath.Join(gitDir, name)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	for parent := filepath.Dir(r.topLevel); parent != filepath.Dir(parent); parent = filepath.Dir(parent) {
+		modules := filepath.Join(parent, ".git", "modules")
+		if !strings.HasPrefix(gitDir, modules+string(filepath.Separator)) {
+			continue
+		}
+		config := filepath.Join(gitDir, "config")
+		if f, err := os.Lstat(config); err != nil || !f.Mode().IsRegular() || f.Size() > 64<<10 {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		raw, cut, err := runBoundedExactEnv(ctx, r.topLevel, 8<<10, sanitizedGitEnv(), snapshotGit(), "config", "--no-includes", "--file", config, "--null", "--get-all", "core.worktree")
+		target, rest, ok := bytes.Cut(raw, []byte{0})
+		if err != nil || cut || !ok || len(target) == 0 || len(rest) != 0 {
+			return false
+		}
+		path := string(target)
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(gitDir, path)
+		}
+		linked, err := os.Lstat(filepath.Join(path, ".git"))
+		return err == nil && os.SameFile(linked, marker)
+	}
+	return false
 }
 
 func readGitMetadata(path string, limit int64) ([]byte, bool) {

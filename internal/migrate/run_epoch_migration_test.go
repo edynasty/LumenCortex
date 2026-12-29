@@ -32,14 +32,17 @@ func TestRunOutcomeMigrationPreservesSteerExposure(t *testing.T) {
 		t.Fatal("downgrade lost unread steer protection")
 	}
 	ws = open(t, dir, next)
-	mustExec(t, ws.DB, `DELETE FROM steer_messages WHERE command_id='lost'`)
+	// Recovery pins the retired steer without widening the physical suffix.
+	mustExec(t, ws.DB, `INSERT INTO request_envelopes(request_id,session_id,purpose,state,first_seq,last_seq,answered_seq,refs_json,lineage_complete,fence_epoch,created_at,updated_at)
+		VALUES('recovered','s','main','answered',5,5,6,'["v:steer:3"]',1,0,'t','t');
+		UPDATE steer_messages SET observed_seq=6 WHERE command_id='lost'`)
 	closeWS(t, ws)
 	if _, _, err := Downgrade(ctx, dir, next, 37); err != nil {
 		t.Fatal(err)
 	}
 	ws = open(t, dir, next)
-	if qInt(t, ws.DB, `SELECT count(*) FROM steer_messages WHERE observed_seq=1`) != 1 {
-		t.Fatal("accepted answer was lost on roundtrip")
+	if got := qStrings(t, ws.DB, `SELECT command_id || ':' || coalesce(observed_seq,'-') FROM steer_messages ORDER BY seq`); !reflect.DeepEqual(got, []string{"pending:-", "covered:1", "lost:6"}) {
+		t.Fatalf("accepted answers after roundtrip: %v", got)
 	}
 	closeWS(t, ws)
 	bad := hotWALCopy(t, dir, `DROP INDEX idx_steer_unobserved`)

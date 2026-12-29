@@ -156,6 +156,32 @@ func TestReconcileClosedTailSkipsWriterAndHistoricalAudit(t *testing.T) {
 	}
 }
 
+func TestReconcileDeepAcceptedArguments(t *testing.T) {
+	ctx, s := t.Context(), gapStore(t)
+	gapSession(t, s, "deep", "created", "")
+	start, _, err := s.BeginRun(ctx, "deep", RunStart{RunID: "r1", Input: &protocol.Message{Role: "user", Content: "read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := RunOwner{SessionID: "deep", RunID: "r1", Epoch: start.RunEpoch}
+	a := mainAdmission("deep", "deep-accepted")
+	a.RunID = owner.RunID
+	a.LastSeq = i64(newest(t, s, "deep"))
+	admit(t, s, a)
+	batch := calls("deep-call")
+	batch[0].Arguments = json.RawMessage(`{"values":` + strings.Repeat("[", 1100) + "0" + strings.Repeat("]", 1100) + "}")
+	if _, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, protocol.Message{Role: "assistant", ToolCalls: batch}, "display only", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Reconcile(ctx, "deep"); err != nil || n != 1 {
+		t.Fatalf("repair=%d error=%v", n, err)
+	}
+	rows := rowsOf(t, s, "deep")
+	if got := rows[len(rows)-1]; got.ToolCallID != "deep-call" || got.Origin != protocol.OriginToolInterrupted || got.Content != InterruptedToolResult {
+		t.Fatalf("unpaired call: %+v", got)
+	}
+}
+
 func TestReconcileBatchedToolSuffixIsolatesDisplay(t *testing.T) {
 	ctx, s := t.Context(), gapStore(t)
 	gapSession(t, s, "s", "created", "")

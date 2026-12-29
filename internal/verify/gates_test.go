@@ -10,6 +10,54 @@ func verdict(level Level, source Source, check string, status Status) Verdict {
 	return Verdict{Level: level, Source: source, Check: check, Status: status}
 }
 
+func TestReportingMatchesKindsAndRefusesUnscannedClaims(t *testing.T) {
+	checks := []Verdict{{Check: "json", CheckKind: "schema", Source: SourceApprovedSpec, Level: LevelExecution, Status: StatusPassed, Evidence: []string{"check:json@eval:1"}}}
+	for _, text := range []string{"Tests passed", "构建已通过"} {
+		p := AssessProposal(text, RunEvidence{}, nil, checks, nil)
+		got := Evaluate(GateInput{Proof: &p, Execution: checks}, time.Now())
+		if got.Report.Passed || got.Passed || !strings.Contains(got.Feedback, "missing_evidence") {
+			t.Fatalf("wrong check kind for %s: %+v", text, got)
+		}
+	}
+	checks = append(checks, Verdict{Check: "units", CheckKind: "test", Source: SourceApprovedSpec, Level: LevelExecution, Status: StatusPassed, Evidence: []string{"check:units@eval:2"}})
+	p := AssessProposal("Tests passed", RunEvidence{}, nil, checks, nil)
+	if len(p.Links) != 1 || len(p.Links[0].Evidence) != 1 || p.Links[0].Evidence[0] != "check:units@eval:2" {
+		t.Fatalf("wrong witness %+v", p)
+	}
+	facts := RunEvidence{Executions: []ExecutionFact{{ID: "exec:x", Outcome: "completed"}}, Artifacts: []ArtifactFact{{ID: "file:x", ExecutionID: "exec:x", Path: "ok.go", Exists: true, Verified: true}}}
+	final := "Updated " + strings.Repeat("`ok.go` ", MaxClaims+1) + "`missing.go`"
+	p = AssessProposal(final, facts, nil, checks, nil)
+	p.RecordReview(ReviewResult{Passed: true, Scope: ReviewScope{Coverage: CoverageFull}}, nil)
+	got := Evaluate(GateInput{Proof: &p, Execution: checks}, time.Now())
+	if got.Report.Passed || got.Report.Scope.Coverage != CoveragePartial || len(got.Report.Scope.Uncovered) != 1 || got.Report.Scope.Uncovered[0].To != len(final) {
+		t.Fatalf("false coverage: %+v", got.Report.Scope)
+	}
+}
+
+func TestProposalRejectsMissingAndContradictoryEvidence(t *testing.T) {
+	facts := RunEvidence{
+		Executions:  []ExecutionFact{{ID: "exec:edit", Outcome: "completed"}},
+		Artifacts:   []ArtifactFact{{ID: "file:ok", ExecutionID: "exec:edit", Path: "ok.json", Change: "changed", Verified: true, Exists: true}},
+		Constraints: []Constraint{{ID: "steer:123", Text: "Do not modify any files."}},
+	}
+	p := AssessProposal("Updated `ok.json` and `not-here.go`\nTests passed", facts, nil, nil, nil)
+	result := Evaluate(GateInput{Proof: &p, Semantic: []Verdict{verdict(LevelSemantic, SourceIndependent, "review", StatusPassed)}}, time.Now())
+	if result.Passed || !result.RepairAllowed || result.Levels[LevelReporting] != StatusFailed || result.Levels[LevelArtifact] != StatusPassed || len(result.Report.Links) != 1 {
+		t.Fatalf("missing evidence passed: %+v", result)
+	}
+	for _, want := range []string{"constraint_unmet", "steer:123", "missing_diff", "not-here.go", "missing_evidence"} {
+		if !strings.Contains(result.Feedback, want) {
+			t.Fatalf("omitted %s in %s", want, result.Feedback)
+		}
+	}
+	facts.Constraints = nil
+	facts.Artifacts[0].Verified = false
+	p = AssessProposal("Updated `ok.json`", facts, nil, nil, nil)
+	if v := Evaluate(GateInput{Proof: &p}, time.Now()); v.Passed || v.Levels[LevelArtifact] != StatusFailed || len(v.Report.Links) != 0 {
+		t.Fatalf("tampered post-image certified: %+v", v)
+	}
+}
+
 func TestModelSelfCheckNeverPassesAHostFailure(t *testing.T) {
 	got := Evaluate(GateInput{
 		Execution: []Verdict{verdict(LevelExecution, SourceApprovedSpec, "go-test", StatusFailed)},
@@ -122,8 +170,13 @@ func TestRequiredClaimsMustBeConfirmedAtTheCurrentState(t *testing.T) {
 	}
 	// Revalidated at the new state: it counts.
 	claim.Status, claim.Fingerprint = ClaimRevalidated, "head-b+dirty-b@local"
-	if got := Evaluate(GateInput{Claims: []Claim{claim}, CurrentFingerprint: "head-b+dirty-b@local"}, time.Now()); !got.Passed {
-		t.Fatalf("a revalidated claim must count: %+v", got)
+	in := GateInput{Claims: []Claim{claim}, CurrentFingerprint: "head-b+dirty-b@local"}
+	if got := Evaluate(in, time.Now()); got.Passed || !strings.Contains(got.Feedback, "missing_evidence") {
+		t.Fatalf("a locator alone was treated as evidence: %+v", got)
+	}
+	in.Execution = []Verdict{{Level: LevelExecution, Source: SourceApprovedSpec, Status: StatusPassed, Check: "units", Evidence: []string{"check:units@eval:1"}}}
+	if got := Evaluate(in, time.Now()); !got.Passed || len(got.Report.Links) != 1 || got.Report.Links[0].ClaimID != claim.ID {
+		t.Fatalf("revalidated claim did not bind to its check: %+v", got)
 	}
 }
 

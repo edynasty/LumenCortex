@@ -257,6 +257,10 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 
 验证器和独立评审使用与主任务相同的有界目标（用户简报优先，否则用会话目标）。截断回复、带工具调用的回复、不是单个含 `passed` 和 `findings` 的 JSON 对象的回复均不能证明通过。字段名必须精确且唯一，单条发现内部也一样。最多保留 16 条发现，但排在其后的阻塞项也参与裁决。钩子要求继续后，只有提案、证据和已知工作区指纹一致，才可复用必需评审的通过结论；否则需要新证据，不重复调用评审。
 
+`prepareReview` 用实际编码后的请求计算 `I = window.Estimate(request.Messages)`（本地估算 Token，不是上游计费 BPE）。模型上下文为 `C`，输出预留 `O = min(2048, 显式输出上限)`，未设时为 2048。只允许 `0 < I <= C - O`；`Loop.reviewAdmission` 与发送使用同一个模型和同一份请求，最多发送一次。无报价接口的自定义评审按 `max(1, window.Estimate(req))` 估算。`Final` 按 UTF-8 边界分为每段不超过 16 KiB 的片段；初始 `b = min(答案字节数, 128 KiB)`。上下文或 256 KiB JSON 限制放不下时，在本地按 `floor(b/2)` 递减，无可用候选则拒绝发送。局部输入首尾最多分别保留 `floor(b/2)` 和 `ceil(b/2)` 字节，向内对齐字符边界，记录未覆盖的左闭右开字节区间。仅 `full`、`chunked_full` 能决定验证通过，`partial_truncated` 不能。
+
+`Engine.RunOutcome(ctx, sessionID, epoch)` 查询指定轮次，0 表示当前轮。没有回执时不沿用上一轮结果。`TaskCompleted` 表示回合结束；`VerificationPassed` 要求覆盖完整且有实际验证依据；`DeliverySucceeded` 还要求产物或交付契约核验通过、收尾成功且没有未决门禁。执行、产物、语义、报告四层分别记录证据关联与缺口。必需声明要匹配真实证据 ID；评审可读取批准检查的退出码、脱敏变更摘要和已读指令，不读取展示思考。
+
 `BeforeVerification`、`AfterVerification`、`Stop` 和 `Completion` 钩子若按失败关闭策略报错，运行以 `interrupted/hook_denied` 中断，不让模型空转。安全钩子明确驳回时可在限额内纠正，超限仍拒绝并中断；普通非安全驳回保留原放行上限。新一次运行重新计算限额。
 
 - 默认没有隐式步数上限。

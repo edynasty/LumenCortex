@@ -10,6 +10,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
+	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -276,7 +277,8 @@ type Result struct {
 	WaitingGate bool
 	Workflow    any
 	// Spend is what this run used against its budget, whether or not it set one.
-	Spend Spend
+	Spend  Spend
+	Report verify.Report `json:"-"`
 }
 
 // Session statuses the loop writes.

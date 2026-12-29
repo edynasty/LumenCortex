@@ -94,6 +94,47 @@ func TestPromptUsageTerminations(t *testing.T) {
 	}
 }
 
+func TestRejectedToolAnswerUpdatesUsageOnceBeforeError(t *testing.T) {
+	p := testPeer(t, func(protocol.ProviderRequest) protocol.ProviderResponse {
+		call := protocol.ToolCall{ID: "private-duplicate", Name: "list_dir", Arguments: json.RawMessage(`{}`)}
+		return protocol.ProviderResponse{
+			Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call, call}},
+			Usage:   protocol.Usage{PromptTokens: 37, CompletionTokens: 4, TotalTokens: 41},
+		}
+	})
+	id := p.newSession(`[]`)
+	p.ask(id, `{"type":"text","text":"Inspect the directory."}`)
+	updates := 0
+	for {
+		f := p.read(`"jsonrpc":"2.0"`)
+		if strings.Contains(string(f.Params), "private-duplicate") || strings.Contains(string(f.Error), "private-duplicate") {
+			t.Fatal("rejected tool call reached ACP")
+		}
+		if f.Method != "session/update" {
+			var failure rpcError
+			if json.Unmarshal(f.Error, &failure) != nil || failure.Code != -32053 || updates != 1 {
+				t.Fatalf("expected one usage update before provider failure: updates=%d error=%s", updates, f.Error)
+			}
+			return
+		}
+		var event struct {
+			Update struct {
+				SessionUpdate string
+				Used          int
+			}
+		}
+		if err := json.Unmarshal(f.Params, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Update.SessionUpdate == "usage_update" {
+			updates++
+			if event.Update.Used != 37 {
+				t.Fatalf("wrong discarded prompt usage: %s", f.Params)
+			}
+		}
+	}
+}
+
 func TestPromptUsageResumeAndLocalCommand(t *testing.T) {
 	p := testPeer(t, func(req protocol.ProviderRequest) protocol.ProviderResponse {
 		u := protocol.Usage{PromptTokens: 12, CompletionTokens: 3, TotalTokens: 15}

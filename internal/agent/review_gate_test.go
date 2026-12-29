@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/evaluator"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -23,6 +25,38 @@ func (r *resultReviewer) Review(_ context.Context, req verify.ReviewRequest) (ve
 	r.calls++
 	r.request = req
 	return r.result, r.err
+}
+
+func TestPartialReviewDoesNotCertifyLongAnswer(t *testing.T) {
+	for _, scope := range []verify.ReviewScope{{}, {Coverage: verify.CoveragePartial, Uncovered: []verify.ByteRange{{From: 4096, To: 18000}}}} {
+		store := newRunningStore("scope")
+		final := strings.Repeat("a", 18000) + " critical tail"
+		p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf(final), answerOf("again")}}
+		reviewer := &resultReviewer{result: verify.ReviewResult{Passed: true, Scope: scope}}
+		loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Reviewer: reviewer}
+		result, err := loop.Run(t.Context(), "scope", Options{Session: testRef, MaxSteps: 3, Verification: VerificationOptions{RequireIndependent: true, Review: true, MaxRepairs: 1}})
+		if !errors.Is(err, ErrSemanticUnverified) || reviewer.calls != 1 || result.Report.Passed || len(p.seen) != 2 {
+			t.Fatalf("partial pass %+v calls=%d err=%v", result, reviewer.calls, err)
+		}
+		if got := completionBlocked(store); len(got) != 1 || !strings.Contains(got[0].Content, "incomplete_coverage") {
+			t.Fatalf("repair did not identify missing coverage: %v", got)
+		}
+	}
+}
+
+func TestEvidenceGapRepairsBeforeReviewer(t *testing.T) {
+	store := newRunningStore("artifacts")
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("Updated `wrong.go`"), answerOf("Updated `ok.go`")}}
+	reviewer := &resultReviewer{result: verify.ReviewResult{Passed: true, RequestID: "rq-ok"}}
+	facts := verify.RunEvidence{Executions: []verify.ExecutionFact{{ID: "exec:1", Outcome: "completed"}}, Artifacts: []verify.ArtifactFact{{ID: "file:1", Path: "ok.go", ExecutionID: "exec:1", Verified: true, Exists: true, Change: "changed"}}}
+	loop := Loop{Models: testModels(p), Store: store, Tools: fakeTools{}, Reviewer: reviewer, ReviewEvidence: func(context.Context, session.RunOwner) (verify.RunEvidence, error) { return facts, nil }}
+	result, err := loop.Run(t.Context(), "artifacts", Options{Session: testRef, MaxSteps: 3, Verification: VerificationOptions{RequireIndependent: true, Review: true, MaxRepairs: 1}})
+	if err != nil || result.Final != "Updated `ok.go`" || !result.Report.Passed || reviewer.calls != 1 || len(reviewer.request.Links) != 1 || reviewer.request.Links[0].Evidence[0] != "file:1" {
+		t.Fatalf("wrong review: %+v err=%v calls=%d request=%+v", result, err, reviewer.calls, reviewer.request)
+	}
+	if got := completionBlocked(store); len(got) != 1 || !strings.Contains(got[0].Content, `"kind":"missing_diff","ref":"wrong.go"`) {
+		t.Fatalf("repair did not name the false claim: %v", got)
+	}
 }
 
 func TestInvalidReviewBlocksCompletionAndKeepsUsage(t *testing.T) {

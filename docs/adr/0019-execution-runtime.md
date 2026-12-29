@@ -395,6 +395,16 @@ the actual resolved reviewer model/price evidence, preserving known usage from r
 review parse, judgment, or storage errors rather than treating them as transport failures. A request
 the runtime stops before dispatch (budget refusal or effort/output plan refusal) adds nothing to spend.
 
+`prepareReview` prices the exact encoded request using `I = window.Estimate(request.Messages)`
+(local estimator tokens, not billed BPE). It requires `0 < I <= C - O` for model context `C` and
+output reserve `O = min(2048, configured output)` (2048 if unset). The same prepared bytes and
+model pass `Loop.reviewAdmission` and dispatch once. Custom reviewers without a budgeter use
+`max(1, window.Estimate(req))`. `Final` is split at UTF-8 boundaries into at most 16 KiB per segment.
+Start with `b = min(answer bytes, 128 KiB)`; if context or the 256 KiB JSON limit is exceeded, try
+`floor(b/2)` locally, refusing before dispatch if no candidate fits. A partial input keeps at most
+`floor(b/2)` leading and `ceil(b/2)` trailing bytes, rounded inward. Missing byte intervals are
+half-open. Only `full` or `chunked_full` can decide verification, never `partial_truncated`.
+
 Overshoot: a request already sent is settled whatever its reply costs, and admission compares the limits
 with the runtime's estimate of the request's input, not with the input or output the provider then
 reports or bills. Neither local token estimates nor `max_tokens` guarantees an upper bound on upstream

@@ -161,7 +161,7 @@ func TestStage2ReviewEstimateAndRequestCountReachSpend(t *testing.T) {
 	var usage protocol.Usage
 	opts := Options{Verification: VerificationOptions{Review: true, MaxRepairs: 1}}
 	_, _ = loop.verificationGate(context.Background(), &store.state, run, opts, 1, "done", &usage, nil)
-	_, reviewInput := loop.reviewAdmission(context.Background(), opts, reviewer.request)
+	reviewInput := loop.reviewAdmission(context.Background(), opts, reviewer.request).InputTokens
 	if run.spend.ModelRequests != 1 || run.spend.KnownCostUSD != 0 ||
 		run.spend.EstimatedCostUSD != 0.00002 || run.spend.UnknownCostRequests != 1 ||
 		reviewInput <= 5 || run.spend.EstimatedTokens != int64(reviewInput-5) {

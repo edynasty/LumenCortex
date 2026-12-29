@@ -121,8 +121,9 @@ type runTranscript struct {
 	latestUserSet     bool
 	// One past the first unanswered image row. Keep the floor even if trimming the
 	// transcript or appending a runtime notice would otherwise hide the input.
-	pendingImage int64
-	pendingSteer int64 // one past the earliest persisted steer without an accepted answer
+	pendingImage  int64
+	pendingSteer  int64              // one past the earliest unread steer in the physical window
+	retiredSteers []protocol.Message // unread user inputs outside the window, pinned until an accepted answer
 }
 
 type turnEntry struct {
@@ -224,7 +225,20 @@ func (r *run) load(ctx context.Context, store Store, sessionID string, withheld 
 func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, withheld []int64, maxContext, batch int) error {
 	r.maxPhysical = maxContext
 	if inbox, ok := store.(SteerStore); ok {
-		seq, err := inbox.FirstUnobservedSteer(ctx, sessionID)
+		remaining := maxContext
+		seq, err := inbox.ReadSteerFloor(ctx, sessionID, r.ts.WindowStartSeq, func(seq int64, m protocol.Message) error {
+			if _, revoked := slices.BinarySearch(withheld, seq); revoked {
+				return session.ErrFenced
+			}
+			if maxContext > 0 {
+				remaining -= window.Estimate(m)
+				if remaining < 0 {
+					return window.ErrOverflow
+				}
+			}
+			r.retiredSteers = append(r.retiredSteers, m)
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -804,6 +818,7 @@ func (r *run) appendRow(seq int64, m protocol.Message) {
 
 // appendAssistant records an assistant row this run received from model, with its echo.
 func (r *run) appendAssistant(seq int64, m protocol.Message, model config.ModelRef, echo protocol.Echo) {
+	r.retiredSteers = nil
 	r.transcript = append(r.transcript, window.Entry{Seq: seq, Msg: m, EchoTokens: echo.Tokens()})
 	if r.turn == nil {
 		r.turn = map[int64]turnEntry{}

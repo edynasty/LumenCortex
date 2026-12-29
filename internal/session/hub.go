@@ -211,6 +211,34 @@ func (s *Store) FirstUnobservedSteer(ctx context.Context, id string) (int64, err
 	return seq, err
 }
 
+// ReadSteerFloor returns the first unread steer in the physical window, or -1.
+// Before the observation ledger, a reset or compaction could retire unanswered
+// instructions. Stream only those instructions, never the surrounding history.
+func (s *Store) ReadSteerFloor(ctx context.Context, id string, start int64, retired func(int64, protocol.Message) error) (int64, error) {
+	if start == 0 {
+		return s.FirstUnobservedSteer(ctx, id)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT applied_seq, CASE WHEN applied_seq < ? THEN body ELSE '' END
+		FROM steer_messages WHERE session_id=? AND applied_seq>=0 AND observed_seq IS NULL ORDER BY applied_seq`, start, id)
+	if err != nil {
+		return -1, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m SteerMessage
+		if err := rows.Scan(&m.AppliedSeq, &m.Body); err != nil {
+			return -1, err
+		}
+		if m.AppliedSeq >= start {
+			return m.AppliedSeq, nil
+		}
+		if err := retired(m.AppliedSeq, m.TranscriptMessage()); err != nil {
+			return -1, err
+		}
+	}
+	return -1, rows.Err()
+}
+
 // RunPause is the pause a session's run is held at.
 type RunPause struct {
 	SessionID string    `json:"sessionId"`

@@ -109,6 +109,59 @@ func TestWorkspaceSnapshotChanges(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSnapshotContentChange(t *testing.T) {
+	s, root := blobWorkspace(t)
+	ctx := t.Context()
+	for _, p := range []string{"mode", "tracked", "cached", ".gitignore"} {
+		write(t, filepath.Join(root, p), "ignored/\n")
+	}
+	gitIn(t, root, "config", "core.filemode", "true")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "base")
+	for _, p := range []string{"touched", "staged", "rewritten", "removed", "ignored/hidden"} {
+		write(t, filepath.Join(root, p), "one\n")
+	}
+	stamp := time.Unix(123456789, 0)
+	setTime := func(name string) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(root, name), stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTime("rewritten")
+	pre := s.SnapshotWorkspace(ctx)
+	setTime("touched")
+	write(t, filepath.Join(root, "rewritten"), "two\n")
+	setTime("rewritten") // same size and mtime, different bytes
+	write(t, filepath.Join(root, "tracked"), "changed\n")
+	write(t, filepath.Join(root, "created"), "new\n")
+	if err := os.Remove(filepath.Join(root, "removed")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "add", "staged")
+	gitIn(t, root, "add", "-f", "ignored/hidden")
+	gitIn(t, root, "rm", "--cached", "cached")
+	gitIn(t, root, "update-index", "--chmod=+x", "mode")
+	post := s.SnapshotWorkspace(ctx)
+	paths, whole := ChangedPaths(pre, post)
+	files, err := s.SnapshotFiles(ctx, paths)
+	if err != nil || !whole || !files.Complete {
+		t.Fatalf("incomplete observation: %v %v %v", paths, whole, err)
+	}
+	want := map[string]bool{"mode": false, "cached": false, "touched": false, "staged": false, "ignored/hidden": false,
+		"rewritten": true, "removed": true, "tracked": true, "created": true}
+	for _, f := range files.Files {
+		digest, changed := pre.ContentChange(post, f)
+		if expected, ok := want[f.Path]; !ok || changed != expected || (digest == "") != (f.Path == "ignored/hidden") {
+			t.Fatalf("path %q: changed=%t digest=%q", f.Path, changed, digest)
+		}
+		delete(want, f.Path)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing mutation edges: %v", want)
+	}
+}
+
 func TestWorkspaceSnapshotHeadIdentity(t *testing.T) {
 	s, root := blobWorkspace(t)
 	ctx := t.Context()
@@ -132,7 +185,10 @@ func TestWorkspaceSnapshotHeadIdentity(t *testing.T) {
 	next := s.SnapshotWorkspace(ctx)
 	check(branch, next)
 	gitIn(t, root, "checkout", "-q", "--detach")
-	check(next, s.SnapshotWorkspace(ctx))
+	detached := s.SnapshotWorkspace(ctx)
+	check(next, detached)
+	gitIn(t, root, "checkout", "-qb", "(detached)")
+	check(detached, s.SnapshotWorkspace(ctx))
 }
 
 func TestWorkspaceSnapshotLinkedCheckoutAndScope(t *testing.T) {

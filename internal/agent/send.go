@@ -102,6 +102,7 @@ type canonicalStepInput struct {
 	Instructions  string
 	State         protocol.Message
 	StateRefs     []string
+	retiredSteers []protocol.Message
 	IncludedTools []StepTool
 	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
 	pinEpoch      bool  // last resort after current-state overflow; not an elastic repair floor
@@ -158,8 +159,12 @@ func (p candidateProjection) contextBudget(defaultContext bool, floor, shakeBefo
 		system += window.Estimate(msg)
 	}
 	state := window.Estimate(p.Window.Messages[len(p.System)])
-	history := p.Window.Tokens - p.Fixed + p.view.tokens
-	if history < 0 || system+state+p.ToolTokens != p.Fixed {
+	pinned := 0
+	for i := len(p.System) + 1; i < len(p.Window.Seqs) && p.Window.Seqs[i] < 0; i++ {
+		pinned += window.Estimate(p.Window.Messages[i])
+	}
+	history := p.Window.Tokens - p.Fixed + p.view.tokens + pinned
+	if history < 0 || system+state+p.ToolTokens+pinned != p.Fixed {
 		return nil // never persist a fabricated residual
 	}
 	source := "configured"
@@ -237,6 +242,7 @@ func compactToolPrefForCandidate(
 	guard, outBudget int,
 	compactSystem []protocol.Message,
 	state protocol.Message,
+	pinned []protocol.Message,
 	included []StepTool,
 	toolPref string,
 ) string {
@@ -247,6 +253,7 @@ func compactToolPrefForCandidate(
 	verbatimFixed := window.Fixed(window.Input{
 		System:     compactSystem,
 		State:      state,
+		Pinned:     pinned,
 		ToolTokens: window.Estimate(verbatimTools),
 	})
 	if cand.Context < verbatimFixed+guard+outBudget {
@@ -672,14 +679,14 @@ func projectRows(
 
 	compactLayers := projectLayers(canonical.Layers, ModeCompact)
 	compactSystem := buildSystemMessages(canonical.SystemPrompt, compactLayers, canonical.Instructions)
-	compactToolPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, compactState, canonical.IncludedTools, toolPref)
+	compactToolPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, compactState, canonical.retiredSteers, canonical.IncludedTools, toolPref)
 	compactTools := presentStepTools(canonical.IncludedTools, compactToolPref, ModeCompact)
 
 	// Step 2: Fixed prefixes, candidate base pool, and required transcript suffix tokens.
 	fullToolTokens := window.Estimate(fullTools)
 	compactToolTokens := window.Estimate(compactTools)
-	fullFixed := window.Fixed(window.Input{System: fullSystem, State: fullState, ToolTokens: fullToolTokens})
-	compactFixed := window.Fixed(window.Input{System: compactSystem, State: compactState, ToolTokens: compactToolTokens})
+	fullFixed := window.Fixed(window.Input{System: fullSystem, State: fullState, Pinned: canonical.retiredSteers, ToolTokens: fullToolTokens})
+	compactFixed := window.Fixed(window.Input{System: compactSystem, State: compactState, Pinned: canonical.retiredSteers, ToolTokens: compactToolTokens})
 
 	var cal window.Calibration
 	var aperture int
@@ -787,6 +794,7 @@ func projectRows(
 	candIn := window.Input{
 		System:     sentSystem,
 		State:      sentState,
+		Pinned:     canonical.retiredSteers,
 		Transcript: transcript,
 		ToolTokens: sentToolTokens,
 	}
@@ -832,6 +840,11 @@ func projectRows(
 			"%w: required context floor seq %d evicted (window firstSeq=%d)",
 			window.ErrOverflow, minRequiredSeq, built.FirstSeq,
 		)
+	}
+	if len(candIn.Pinned) > 0 {
+		// This receipt must precede truncatable state items. The actual physical
+		// suffix can shrink on a retry; its start is not the retired boundary.
+		canonical.StateRefs = append([]string{fmt.Sprintf("v:steer:%d", r.ts.WindowStartSeq)}, canonical.StateRefs...)
 	}
 	return candidateProjection{
 		Mode:               mode,
@@ -888,11 +901,12 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 		guard := GuardTokens(m.Context, m.ProviderPkg, len(canonical.IncludedTools))
 		outBudget := OutputBudget(opts.MaxTokens, cand)
 		toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
-		compactPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, state, canonical.IncludedTools, toolPref)
+		compactPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, state, canonical.retiredSteers, canonical.IncludedTools, toolPref)
 		compactTools := presentStepTools(canonical.IncludedTools, compactPref, ModeCompact)
 		compactFixed[ref] = window.Fixed(window.Input{
 			System:     compactSystem,
 			State:      state,
+			Pinned:     canonical.retiredSteers,
 			ToolTokens: window.Estimate(compactTools),
 		})
 		guards[ref] = guard
@@ -1726,7 +1740,7 @@ candidateLoop:
 			err = conflict
 		}
 		var rejected *protocol.ProviderError
-		if err == nil || conflict == nil && errors.As(err, &rejected) && rejected.RejectedToolUsage != nil {
+		if err == nil || conflict == nil && errors.As(err, &rejected) && !rejected.PreSend && rejected.RejectedToolUsage != nil {
 			// Meter even a malformed tool exchange, before truncation or dispatch.
 			if rejected != nil {
 				response.Usage = *rejected.RejectedToolUsage
@@ -1744,27 +1758,33 @@ candidateLoop:
 			}
 			r.spend.record(m, response.Usage, built.Tokens, output)
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
+			var discard string
 			if err != nil {
-				l.settle(sessionID, requestID, reasonInvalidToolCalls)
-				stream.reset()
-				cause := exitFor(protocol.ClassAvailability, err)
-				return attempt{}, &cause
+				discard = reasonInvalidToolCalls
+				l.settle(sessionID, requestID, discard)
+			} else {
+				l.Health.Success(cand.Ref)
+				if !retriedEmpty && response.FinishReason != protocol.FinishLength &&
+					len(response.Message.ToolCalls) == 0 && strings.TrimSpace(response.Message.Content) == "" {
+					discard = KindEmptyResponse
+				}
 			}
-			l.Health.Success(cand.Ref)
-			discard := !retriedEmpty && response.FinishReason != protocol.FinishLength &&
-				len(response.Message.ToolCalls) == 0 && strings.TrimSpace(response.Message.Content) == ""
 			completed := map[string]any{
 				"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID,
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 				"sessionRequests": usage.Requests, "spend": *r.spend,
 			}
-			if discard {
+			if discard != "" {
 				stream.reset()
-				completed["discarded"] = KindEmptyResponse
+				completed["discarded"] = discard
 			}
 			l.emit("llm.complete", sessionID, completed)
-			if discard {
+			if err != nil {
+				cause := exitFor(protocol.ClassAvailability, err)
+				return attempt{}, &cause
+			}
+			if discard == KindEmptyResponse {
 				// Sent, but no stored answer: preserve exposure and close the envelope
 				// before another admission. Never append or echo the discarded reply.
 				if err := l.settleWithin(ctx, requestID, session.Settlement{To: session.RequestUnknown, Reason: KindEmptyResponse}); err != nil {

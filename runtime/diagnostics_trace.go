@@ -233,9 +233,13 @@ func (b *traceBuilder) apply(record diag.Record, sessionID string) {
 			return
 		}
 		delete(b.requests, span.ID)
-		closeSpan(span, record.Time, TraceOK, "", false)
+		if discarded := nestedText(attrs, "data", "discarded"); discarded != "" {
+			closeSpan(span, record.Time, TraceError, discarded, false)
+		} else {
+			closeSpan(span, record.Time, TraceOK, "", false)
+		}
 	case "provider.failover", "window.capacity_retry", "provider.cache_fallback", "provider.tier_fallback":
-		// A rejected attempt never emits llm.complete. Close it before the
+		// A failed send has no completion receipt. Close it before the
 		// replacement attempt reuses the same step and possibly the same model.
 		span := b.openRequest(runID, requestSpanID(runID, sessionID, step))
 		if span == nil {

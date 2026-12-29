@@ -121,8 +121,7 @@ func TestHostRequiredClaimGatesCompletionUntilConfirmed(t *testing.T) {
 	verifier := &scriptedVerifier{results: [][]verify.Verdict{
 		{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "host-check", Status: verify.StatusPassed}},
 		{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "host-check", Status: verify.StatusPassed}},
-		{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "host-check", Status: verify.StatusPassed}},
-		{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "host-check", Status: verify.StatusPassed}},
+		{{Level: verify.LevelSemantic, Source: verify.SourceApprovedSpec, Check: "units", Status: verify.StatusPassed, Evidence: []string{"check:units@eval:1"}}},
 	}}
 	provider := &scriptedProvider{responses: []protocol.ProviderResponse{
 		{Message: protocol.Message{Content: "done"}}, {Message: protocol.Message{Content: "done"}},

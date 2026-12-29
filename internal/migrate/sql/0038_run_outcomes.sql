@@ -5,7 +5,9 @@ ALTER TABLE steer_messages ADD COLUMN observed_seq INTEGER
 UPDATE steer_messages AS s SET observed_seq = (
   SELECT min(e.answered_seq) FROM request_envelopes AS e
   WHERE e.session_id=s.session_id AND e.state='answered' AND e.purpose='main'
-    AND s.applied_seq BETWEEN e.first_seq AND e.last_seq AND e.answered_seq>s.applied_seq
+    AND e.answered_seq>s.applied_seq AND (s.applied_seq BETWEEN e.first_seq AND e.last_seq
+      OR EXISTS (SELECT 1 FROM json_each(e.refs_json) WHERE value GLOB 'v:steer:*'
+        AND s.applied_seq < CAST(substr(value,length('v:steer:')+1) AS INTEGER)))
 ) WHERE applied_seq>=0;
 CREATE INDEX idx_steer_unobserved ON steer_messages(session_id, applied_seq)
   WHERE applied_seq>=0 AND observed_seq IS NULL;

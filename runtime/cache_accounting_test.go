@@ -10,6 +10,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -195,17 +196,16 @@ func TestStage2ProviderReviewerReturnsCacheCostEstimate(t *testing.T) {
 			WriteNotApplicable: 1, CompleteOutputs: 1,
 		},
 	}
-	p := &exitProvider{fn: func(context.Context, int, protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	var input int
+	p := &exitProvider{fn: func(_ context.Context, _ int, request protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		input = window.Estimate(request.Messages)
 		return protocol.ProviderResponse{Message: protocol.Message{Content: `{"passed":true,"findings":[]}`}, Usage: usage}, nil
 	}}
 	id := newParentSession(t, engine, completingProvider("unused"))
 	ref := bindRef(engine, "cache", p)
 	reviewer := providerReviewer{engine: engine, sessionID: id, model: ref}
 	req := verify.ReviewRequest{SessionID: id, Goal: "check usage", Final: "done"}
-	input := reviewInputEstimate(req)
-	if admission := reviewer.ReviewBudget(context.Background(), req); admission.InputTokens != input {
-		t.Fatalf("review admission input=%d, estimate=%d", admission.InputTokens, input)
-	}
+	admission := reviewer.ReviewBudget(t.Context(), req)
 	cfg, err := config.Load(engine.workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -214,11 +214,14 @@ func TestStage2ProviderReviewerReturnsCacheCostEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCost, wantExact := resolved.Cost.PriceUsage(usage, input, 0)
-	got, err := reviewer.Review(context.Background(), req)
+	got, err := admission.Send(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if input == 0 || admission.InputTokens != input {
+		t.Fatalf("review admission input=%d, estimate=%d", admission.InputTokens, input)
+	}
+	wantCost, wantExact := resolved.Cost.PriceUsage(usage, input, 0)
 	if got.CostKnown != wantExact || got.CostUSD != wantCost || got.CostKnown ||
 		got.CostUSD <= 0 || !got.CostUnpriced || got.Usage.TotalTokens != 12 {
 		t.Fatalf("review estimate=%+v", got)

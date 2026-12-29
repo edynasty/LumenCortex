@@ -252,6 +252,7 @@ type AgentResult struct {
 	Spend agent.Spend `json:"spend"`
 	// Delivery is a separate verification outcome; it never changes Status or the Agent error.
 	Delivery *DeliveryResult `json:"delivery,omitempty"`
+	Outcome  RunOutcome      `json:"-"` // internal receipt; Host v1 is frozen
 	// Cognition is a separate terminal memory outcome, never a task success claim.
 	Cognition *CognitionCompletion `json:"cognition,omitempty"`
 }
@@ -392,7 +393,8 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 		if r.finishOwned != nil {
 			defer r.finishOwned()
 		}
-		return r.executeHarness(ctx)
+		result, err := r.executeHarness(ctx)
+		return r.withOutcome(ctx, result, verify.Report{}, err)
 	}
 	ctx = withCognitionRun(ctx, r.admission.Enabled)
 	result, err := func() (agent.Result, error) {
@@ -454,7 +456,7 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	var delivery *DeliveryResult
 	if r.delivery != nil {
 		if result.Status == agent.StatusCompleted {
-			delivery = r.engine.settleDelivery(ctx, r.sessionID, r.loopOpts.RunID)
+			delivery = r.engine.settleDelivery(ctx, r.loopOpts.RecoveryOwner)
 		} else {
 			recorded := *r.delivery
 			delivery = &recorded
@@ -495,7 +497,7 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 	if err == nil && result.Status == agent.StatusCompleted && r.title != nil {
 		r.engine.startTitle(ctx, r.title)
 	}
-	return AgentResult{
+	return r.withOutcome(ctx, AgentResult{
 		SessionID:   result.SessionID,
 		Status:      result.Status,
 		ExitKind:    result.ExitKind,
@@ -506,7 +508,16 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 		Spend:       result.Spend,
 		Delivery:    delivery,
 		Cognition:   cognitionReport,
-	}, err
+	}, result.Report, err)
+}
+
+func (r *preparedRun) withOutcome(ctx context.Context, result AgentResult, report verify.Report, runErr error) (AgentResult, error) {
+	outcome, err := r.engine.recordRunOutcome(ctx, r.loopOpts.RecoveryOwner, result.Status, report, result.Delivery, runErr == nil && ctx.Err() == nil, r.loop.Evidence)
+	result.Outcome = outcome
+	if err != nil {
+		return result, errors.Join(runErr, fmt.Errorf("record run outcome: %w", err))
+	}
+	return result, runErr
 }
 
 // newRunID is a 128-bit random run identity in lower-case hex.
@@ -1231,6 +1242,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			Hooks:               e.hookRegistryForRun(),
 			Verifier:            verifier,
 			Reviewer:            reviewer,
+			ReviewEvidence:      e.reviewEvidence,
 			DebugBoundary: func(ctx context.Context, point agent.DebugBoundary) error {
 				point.Agent = plan.agentID
 				// A worker renews its Task Lease claims at the model step boundary while its run context is
@@ -1526,8 +1538,8 @@ func (s agentStore) PersistSteer(ctx context.Context, m session.SteerMessage) (i
 	return s.store.PersistSteer(ctx, s.owner, m)
 }
 
-func (s agentStore) FirstUnobservedSteer(ctx context.Context, id string) (int64, error) {
-	return s.store.FirstUnobservedSteer(ctx, id)
+func (s agentStore) ReadSteerFloor(ctx context.Context, id string, start int64, retired func(int64, protocol.Message) error) (int64, error) {
+	return s.store.ReadSteerFloor(ctx, id, start, retired)
 }
 
 // PendingWorkerMessages and MarkWorkerMessagesDelivered make the store the loop's push message queue

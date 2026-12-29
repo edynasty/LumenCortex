@@ -93,7 +93,8 @@ type Loop struct {
 	// level is decided.
 	Verifier verify.Verifier
 	// Reviewer is the single, opt-in, read-only independent review (spec §22); nil disables it.
-	Reviewer verify.Reviewer
+	Reviewer       verify.Reviewer
+	ReviewEvidence func(context.Context, session.RunOwner) (verify.RunEvidence, error)
 	// Prepare performs run-owned setup before the loop snapshots Task State and transcript.
 	Prepare func(context.Context, *Options) error
 	// Start can prove a verification source or workflow action unavailable before
@@ -144,6 +145,7 @@ type run struct {
 	reviewInputDigest string
 	// The current proposal would not have passed without the run's one review.
 	reviewDecisive bool
+	report         verify.Report
 	runTranscript
 }
 
@@ -297,6 +299,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 	}
 	r := &run{ts: ts, wf: wf, units: ts.Units(), saved: saved, spend: spend, lightEnabled: l.MoveLight != nil}
+	defer func() {
+		result.Report = r.report
+		if result.Status != StatusCompleted {
+			result.Report.Passed = false
+		}
+	}()
 	// Bind independently of step, model and process. Session identifiers may
 	// contain arbitrary host text: never put the identifier itself on the wire.
 	r.affinity = strings.TrimPrefix(digestOf([]byte("lcx.session:"+sessionID)), "sha256:")[:32]
@@ -320,6 +328,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		kind := KindStorage
 		if errors.Is(err, window.ErrUnpaired) {
 			kind = KindTranscriptUnpaired
+		} else if errors.Is(err, window.ErrOverflow) {
+			kind = KindWindowOverflow
 		} else if errors.Is(err, session.ErrFenced) {
 			kind = KindFenced
 		}
@@ -467,6 +477,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			Instructions:  opts.Instructions,
 			State:         protocol.Message{Role: "user", Content: renderedState.Text},
 			StateRefs:     renderedState.ItemRefs,
+			retiredSteers: r.retiredSteers,
 			IncludedTools: includedTools,
 			needsImage:    r.pendingImage > 0,
 		}
@@ -685,6 +696,24 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				if verifyProposal {
 					if correction, cause = l.verificationGate(ctx, &state, r, opts, step, assistant.Content, &usage, decided); cause != nil {
 						return l.exit(ctx, state, usage, *cause)
+					}
+				}
+				if !verifyProposal && len(decided) != 0 && !conversation {
+					// Report on this exact answer without opting the host into a
+					// reviewer or changing the legacy check-only stop decision.
+					var facts verify.RunEvidence
+					if l.ReviewEvidence != nil {
+						facts, err = l.ReviewEvidence(ctx, opts.RecoveryOwner)
+						if err != nil {
+							return l.exit(ctx, state, usage, *storeExit(err))
+						}
+					}
+					execution, semantic := CheckVerdicts(decided)
+					proof := verify.AssessProposal(assistant.Content, facts, r.ts.Claims, execution, semantic)
+					gate := verify.Evaluate(verify.GateInput{Proof: &proof, Execution: execution, Semantic: semantic}, time.Now().UTC())
+					r.report = gate.Report
+					if gate.Report.Passed && (gate.Levels[verify.LevelArtifact] == verify.StatusPassed || r.ts.Delivery != nil) {
+						r.ts.SetVerification(gate, l.currentFingerprint(ctx), time.Now().UTC())
 					}
 				}
 				if correction == "" && l.Hooks != nil {

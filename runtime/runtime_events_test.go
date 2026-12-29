@@ -101,7 +101,7 @@ func TestRuntimeEventRedactionPrecedesSubscriptions(t *testing.T) {
 func TestCompletionReceiptIsNumericOnlyAndScoped(t *testing.T) {
 	e := openTestEngine(t)
 	h := newTestSession(t, e, "receipt redaction")
-	data := json.RawMessage(`{"requestId":"receipt","reasoning":"PRIVATE", "usage":{
+	data := json.RawMessage(`{"requestId":"receipt","discarded":"invalid_tool_calls","reasoning":"PRIVATE", "usage":{
 		"inputUsage":{"cacheRead":{"tokens":8,"known":1,"content":"PRIVATE"}},
 		"outputUsage":{"reasoning":{"tokens":3,"known":1,"text":"PRIVATE","signature":"PRIVATE"}},
 		"echo":"PRIVATE","message":"PRIVATE"},"args":{"usage":{"outputUsage":{"reasoning":{"tokens":99}}}}}`)
@@ -111,9 +111,13 @@ func TestCompletionReceiptIsNumericOnlyAndScoped(t *testing.T) {
 		t.Fatalf("history: %+v, %v", page, err)
 	}
 	for _, ev := range []Event{live, page.Events[0]} {
-		var receipt struct{ Usage protocol.Usage }
+		var receipt struct {
+			RequestID, Discarded string
+			Usage                protocol.Usage
+		}
 		decodeJSON(t, ev.Data, &receipt)
-		if strings.Contains(string(ev.Data), "PRIVATE") || strings.Count(string(ev.Data), `"reasoning"`) != 1 ||
+		if receipt.RequestID != "receipt" || receipt.Discarded != "invalid_tool_calls" ||
+			strings.Contains(string(ev.Data), "PRIVATE") || strings.Count(string(ev.Data), `"reasoning"`) != 1 ||
 			receipt.Usage.OutputUsage == nil || receipt.Usage.OutputUsage.Reasoning != (protocol.TokenBucket{Tokens: 3, Known: 1}) {
 			t.Fatalf("invalid numeric projection: %s", ev.Data)
 		}

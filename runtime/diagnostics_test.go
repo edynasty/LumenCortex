@@ -358,7 +358,9 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 	}
 	request("a")
 	engine.events.publish("llm.complete", sessionID, map[string]any{"step": 1, "provider": "test", "model": "a"})
-	waitForRecords(t, engine, sessionID, 16)
+	engine.events.publish("llm.request", sessionID, map[string]any{"step": 2, "model": "a", "requestId": "invalid"})
+	engine.events.publish("llm.complete", sessionID, map[string]any{"step": 2, "requestId": "invalid", "purpose": "main", "discarded": "invalid_tool_calls"})
+	waitForRecords(t, engine, sessionID, 18)
 	spans, err := engine.DiagnosticTrace(context.Background(), sessionID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +375,7 @@ func TestDiagnosticTraceClosesEveryRequestOfARecoveringStep(t *testing.T) {
 		}
 		got = append(got, span.Model+":"+span.Status+":"+span.ErrorCode)
 	}
-	want := []string{"a:error:availability", "b:error:capacity", "b:error:capacity", "a:error:bad_request", "a:error:bad_request", "a:ok:"}
+	want := []string{"a:error:availability", "b:error:capacity", "b:error:capacity", "a:error:bad_request", "a:error:bad_request", "a:ok:", "a:error:invalid_tool_calls"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("request spans = %v, want %v", got, want)
 	}

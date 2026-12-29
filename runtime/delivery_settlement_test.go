@@ -49,6 +49,67 @@ func hasIssue(r *DeliveryResult, phase string) bool {
 	return r != nil && slices.ContainsFunc(r.Issues, func(is DeliveryIssue) bool { return is.Phase == phase })
 }
 
+func TestDeliveryReceiptAndPendingRetryCommitTogether(t *testing.T) {
+	e, id := notebookEngine(t)
+	ctx := t.Context()
+	owner := beginOutcomeRun(t, e, id, "completed", true)
+	if err := os.WriteFile(filepath.Join(e.workspace, "result.txt"), []byte("ready"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	initial := e.settleDelivery(ctx, owner)
+	out, err := e.recordRunOutcome(ctx, owner, "completed", checkReceiptReport(), initial, true, nil)
+	if err != nil || !out.DeliverySucceeded {
+		t.Fatalf("first delivery: %+v %v", out, err)
+	}
+	assertState := func(engine *Engine, status string, success bool) {
+		t.Helper()
+		got, err := engine.RunOutcome(ctx, id, 0)
+		if err != nil || !got.VerificationPassed || got.DeliverySucceeded != success || got.Facts.Delivery != status {
+			t.Fatalf("receipt: %+v %v", got, err)
+		}
+		state, err := engine.loadTaskState(ctx, id)
+		if err != nil || state.DeliveryResult == nil || state.DeliveryResult.Status != status {
+			t.Fatalf("task state: %+v %v", state.DeliveryResult, err)
+		}
+	}
+	// Rejecting pending must not start a verification or partially commit.
+	faultSQL(t, e, `CREATE TRIGGER reject_receipt BEFORE UPDATE ON session_run_outcomes
+		BEGIN SELECT RAISE(ABORT,'reject pending receipt'); END`)
+	if got, err := e.VerifyDelivery(ctx, id); err == nil || got != nil {
+		t.Fatalf("unrecorded retry: %+v %v", got, err)
+	}
+	assertState(e, DeliveryVerified, true)
+	faultSQL(t, e, `DROP TRIGGER reject_receipt`, `CREATE TRIGGER reject_positive BEFORE UPDATE ON session_run_outcomes
+		WHEN NEW.delivery_succeeded=1 BEGIN SELECT RAISE(ABORT,'receipt cleanup failed'); END`)
+	got, err := e.VerifyDelivery(ctx, id)
+	if err != nil || got.Status != DeliveryUnavailable || !hasIssue(got, "persistence") {
+		t.Fatalf("settlement fault: %+v %v", got, err)
+	}
+	assertState(e, DeliveryPending, false)
+	workspace := e.workspace
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(Options{Workspace: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	assertState(reopened, DeliveryPending, false)
+	faultSQL(t, reopened, `DROP TRIGGER reject_positive`)
+	if got, err := reopened.VerifyDelivery(ctx, id); err != nil || got.Status != DeliveryVerified {
+		t.Fatalf("retry recovery: %+v %v", got, err)
+	}
+	assertState(reopened, DeliveryVerified, true)
+	if _, err := reopened.store.QueueSteerMessage(ctx, id, owner.RunID, "steer", "new obligation"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reopened.VerifyDelivery(ctx, id); err != nil || got.Status != DeliveryVerified {
+		t.Fatalf("contract-only retry: %+v %v", got, err)
+	}
+	assertState(reopened, DeliveryVerified, false)
+}
+
 // A retry whose outcome cannot be saved leaves pending in the store, not the earlier verified: the
 // obligation stays, the evidence resolution is withdrawn, a restart reads pending and a later retry
 // records the real outcome. Nothing reruns the Agent.

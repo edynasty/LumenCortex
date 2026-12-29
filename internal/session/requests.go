@@ -303,7 +303,23 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		// physical suffix, the fold exemptions, or the repair interval. Check
 		// its sources under this same writer lock on every admission.
 		if !fenced && a.Purpose == PurposeMain {
-			for _, ref := range a.Refs {
+			for i, ref := range a.Refs {
+				if raw, ok := strings.CutPrefix(ref, "v:steer:"); ok {
+					before, err := strconv.ParseInt(raw, 10, 64)
+					if err != nil || before <= 0 || before > *a.FirstSeq || i >= MaxEnvelopeRefs {
+						return invalid("invalid retired steer boundary")
+					}
+					// A reset is not permission to bypass a later source withdrawal.
+					if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM steer_messages s
+						JOIN source_fences f ON f.scope_kind='source' AND f.scope_ref='message:'||s.session_id||':'||s.applied_seq
+						WHERE s.session_id=? AND s.applied_seq>=0 AND s.applied_seq<? AND s.observed_seq IS NULL)`, a.SessionID, before).Scan(&fenced); err != nil {
+						return err
+					}
+					if fenced {
+						break
+					}
+					continue
+				}
 				raw, ok := strings.CutPrefix(ref, "v:history:")
 				if !ok {
 					continue
@@ -407,6 +423,13 @@ func rawSourcesFenced(ctx context.Context, conn *sql.Conn, a RequestAdmission) (
 	return false, rows.Err()
 }
 
+// A recovered prefix covers only previously unread instructions before the
+// retired boundary. A shorter retry must not imply exposure of the gap between
+// that boundary and its actual suffix. Keep this predicate in sync with 0038.
+const steerExposureSQL = `s.applied_seq BETWEEN a.first_seq AND a.last_seq OR EXISTS (
+	SELECT 1 FROM json_each(a.refs_json) WHERE value GLOB 'v:steer:*'
+	AND s.applied_seq < CAST(substr(value,length('v:steer:')+1) AS INTEGER))`
+
 // AppendAnswered stores the assistant message of a main request and marks the request answered, in
 // one transaction: either the visible response exists with answered_seq pointing at it, or neither
 // does. It returns the message's seq.
@@ -490,11 +513,10 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 		if err := requireOne(res, requestID); err != nil {
 			return err
 		}
-		// Only the accepted envelope's actual, inclusive suffix counts as exposure.
-		if _, err := conn.ExecContext(ctx, `UPDATE steer_messages SET observed_seq=?
-			WHERE session_id=? AND applied_seq>=0 AND observed_seq IS NULL
-			AND applied_seq BETWEEN (SELECT first_seq FROM request_envelopes WHERE request_id=?)
-			AND (SELECT last_seq FROM request_envelopes WHERE request_id=?)`, seq, sessionID, requestID, requestID); err != nil {
+		// Only the accepted envelope's suffix and explicitly pinned inputs count.
+		if _, err := conn.ExecContext(ctx, `UPDATE steer_messages AS s SET observed_seq=?
+			WHERE s.session_id=? AND s.applied_seq>=0 AND s.observed_seq IS NULL AND EXISTS (
+			SELECT 1 FROM request_envelopes a WHERE a.request_id=? AND (`+steerExposureSQL+`))`, seq, sessionID, requestID); err != nil {
 			return err
 		}
 		if owner == nil {
@@ -774,10 +796,14 @@ func (s *Store) Request(ctx context.Context, requestID string) (RequestEnvelope,
 }
 
 // A continuity splice conservatively exposes [source start, first_seq) as
-// well as the physical suffix. Keep reporting and revocation identical.
+// well as the physical suffix. A steer prefix exposes only instructions not
+// yet answered at admission. Keep reporting and revocation identical.
 const coversSourceSQL = `last_seq >= ? AND (first_seq <= ? OR EXISTS (
-	SELECT 1 FROM json_each(request_envelopes.refs_json)
-	WHERE value GLOB 'v:history:*' AND CAST(substr(value,length('v:history:')+1) AS INTEGER) <= ?))`
+	SELECT 1 FROM json_each(request_envelopes.refs_json) CROSS JOIN (SELECT ? AS source_seq)
+	WHERE (value GLOB 'v:history:*' AND CAST(substr(value,length('v:history:')+1) AS INTEGER) <= source_seq)
+	OR (value GLOB 'v:steer:*' AND source_seq < CAST(substr(value,length('v:steer:')+1) AS INTEGER)
+		AND EXISTS (SELECT 1 FROM steer_messages s WHERE s.session_id=request_envelopes.session_id
+		AND s.applied_seq=source_seq AND (s.observed_seq IS NULL OR s.observed_seq>request_envelopes.last_seq)))))`
 
 // RequestsExposing returns, in admission order, the ids of the session's requests that may have
 // carried the transcript row seq to a provider: a main request whose window covers it, an

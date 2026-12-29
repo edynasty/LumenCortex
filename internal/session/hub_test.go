@@ -29,6 +29,48 @@ func createHubTestSession(t *testing.T, store *Store, id string) {
 	}
 }
 
+func TestRetiredSteerReceiptIsLimitedToItsAcceptedPrefix(t *testing.T) {
+	ctx, s := t.Context(), openHubTestStore(t)
+	owner := contextRun(t, s, "retired")
+	for _, body := range []string{"retired", "not-covered", "current"} {
+		m, err := s.QueueSteerMessage(ctx, owner.SessionID, owner.RunID, body, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.PersistSteer(ctx, owner, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := mainAdmission(owner.SessionID, "unanswered")
+	a.FirstSeq, a.LastSeq, a.Refs = i64(3), i64(3), []string{"v:steer:2"}
+	admit(t, s, a)
+	if err := s.SettleRequest(ctx, a.RequestID, Settlement{To: RequestUnknown, Reason: "capacity"}); err != nil {
+		t.Fatal(err)
+	}
+	if seq, err := s.FirstUnobservedSteer(ctx, owner.SessionID); err != nil || seq != 1 {
+		t.Fatalf("unanswered prefix consumed: seq=%d err=%v", seq, err)
+	}
+	a.RequestID = "accepted"
+	admit(t, s, a)
+	seq, err := s.AppendAnsweredForRun(ctx, owner, a.RequestID, assistant("ack"), "DISPLAY-ONLY", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.SteerMessages(ctx, owner.SessionID, 3)
+	if err != nil || len(rows) != 3 || rows[0].ObservedSeq == nil || *rows[0].ObservedSeq != seq || rows[1].ObservedSeq != nil || rows[2].ObservedSeq == nil || *rows[2].ObservedSeq != seq {
+		t.Fatalf("wrong observed set: %+v err=%v", rows, err)
+	}
+	review, err := s.ReadReviewRecords(ctx, owner)
+	if err != nil || len(review.Inputs) != 2 || review.Inputs[0].Text != "retired" || review.Inputs[1].Text != "current" {
+		t.Fatalf("review inputs=%+v err=%v", review.Inputs, err)
+	}
+	addFence(t, s, "source", "message:retired:2")
+	a.RequestID, a.Refs = "revoked", []string{"v:steer:3"}
+	if _, err := s.AdmitRequest(ctx, a); !errors.Is(err, ErrFenced) {
+		t.Fatalf("withdrew hidden steer between load and admission: %v", err)
+	}
+}
+
 func TestSteerAndUsageCommitWithAcceptedAnswer(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	openStore := func() *Store {

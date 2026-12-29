@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -48,6 +49,8 @@ type ReviewRequest struct {
 	Verdicts  []Verdict
 	// Evidence are locators the reviewer may cite, e.g. "check:io@eval:12".
 	Evidence []string
+	Facts    RunEvidence
+	Links    []Link
 }
 
 // Review severities.
@@ -99,6 +102,43 @@ type ReviewResult struct {
 	ObservedOutputTokens int                `json:"-"`
 	ModelPrice           *config.Cost       `json:"-"`
 	ModelResolved        bool               `json:"-"`
+	// The host determines coverage; it is neither a model field nor part of Task State.
+	Scope ReviewScope `json:"-"`
+}
+
+// ReviewSegmentBytes is the largest answer a single review segment can cover.
+const ReviewSegmentBytes = 16 << 10
+
+// WithRequestScope binds an opinion to the actual proposal. Only a trusted
+// single-segment reviewer may omit scope. A long answer needs affirmative
+// coverage of every segment, not a pass over an unspecified prefix.
+func (r ReviewResult) WithRequestScope(req ReviewRequest) ReviewResult {
+	unanswered := r.AttemptState == ReviewAttemptPreSendRefused || r.AttemptState == ReviewAttemptSent
+	missingSegments := len(req.Final) > ReviewSegmentBytes && r.Scope.Coverage != CoverageChunked && r.Scope.Coverage != CoveragePartial
+	if unanswered || missingSegments || !utf8.ValidString(req.Final) {
+		r.Scope = UnreviewedScope(req.Final)
+	} else if r.Scope.Coverage == "" && len(r.Scope.Uncovered) == 0 {
+		r.Scope.Coverage = CoverageFull
+	}
+	if req.Facts.Partial || !r.Scope.Complete() {
+		r.Scope.Coverage = CoveragePartial
+		r.Passed = false
+	}
+	return r
+}
+
+// UnreviewedScope attributes no coverage to a refused or unsuccessful request.
+func UnreviewedScope(final string) ReviewScope {
+	s := ReviewScope{Coverage: CoveragePartial}
+	if len(final) > 0 {
+		s.Uncovered = []ByteRange{{To: len(final)}}
+	}
+	return s
+}
+
+func (r ReviewResult) incomplete() bool {
+	return r.AttemptState == ReviewAttemptPreSendRefused || r.AttemptState == ReviewAttemptSent ||
+		len(r.Scope.Uncovered) != 0 || (r.Scope.Coverage != "" && !r.Scope.Complete())
 }
 
 // Blocking reports whether a finding must be fixed before the task can be accepted.
@@ -115,9 +155,12 @@ func (r ReviewResult) Verdict() Verdict {
 	}
 	status := StatusPassed
 	detail := ""
-	if !r.Passed || len(BlockingFindings(r.Findings)) > 0 {
+	if !r.Passed || r.incomplete() || len(BlockingFindings(r.Findings)) > 0 {
 		status = StatusFailed
 		detail = FindingsFeedback(r.Findings, MaxGateFeedbackBytes)
+		if detail == "" && r.incomplete() {
+			detail = "The independent review did not cover the complete answer and evidence."
+		}
 	}
 	return Verdict{Level: LevelSemantic, Source: source, Check: "independent_review", Status: status, Detail: detail, At: r.At}
 }
@@ -192,6 +235,9 @@ func NormalizeReview(r ReviewResult, at time.Time) (ReviewResult, error) {
 	}
 	if r.Source != SourceIndependent && r.Source != SourceOfficial {
 		return ReviewResult{}, fmt.Errorf("a review's source must be independent or official")
+	}
+	if r.incomplete() {
+		r.Passed = false
 	}
 	if r.At.IsZero() {
 		r.At = at

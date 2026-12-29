@@ -11,6 +11,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
 	"github.com/edynasty/LumenCortex/internal/verify"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -99,8 +100,18 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 		l.emit("verification.claims_invalidated", sessionID, map[string]any{"step": step, "claims": changed})
 	}
 
+	var facts verify.RunEvidence
+	if l.ReviewEvidence != nil && (opts.Verification.Review || requireSemantic || opts.Verification.RequireIndependent || r.mutated) {
+		var err error
+		facts, err = l.ReviewEvidence(ctx, opts.RecoveryOwner)
+		if err != nil {
+			return "", storeExit(err)
+		}
+	}
+	proof := verify.AssessProposal(final, facts, r.ts.Claims, execution, semantic)
 	gateIn := verify.GateInput{
 		Execution:          execution,
+		Proof:              &proof,
 		Semantic:           semantic,
 		Claims:             r.ts.Claims,
 		CurrentFingerprint: fingerprint,
@@ -123,7 +134,8 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 		}
 		return verify.ReviewRequest{
 			SessionID: sessionID, RunID: opts.RunID, Goal: goal, Final: final,
-			Claims: r.ts.Claims, Verdicts: verdicts, Evidence: evidenceRefs(execution, semantic),
+			Claims: r.ts.Claims, Verdicts: verdicts, Evidence: proof.EvidenceIDs,
+			Facts: facts, Links: proof.Links,
 		}
 	}
 	if r.review != nil && reviewRequired {
@@ -133,6 +145,7 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 		same := fingerprint == r.reviewFingerprint
 		if (!r.review.Passed && (!known || same)) || (r.review.Passed && known && same &&
 			r.reviewInputDigest != "" && r.reviewInputDigest == reviewDigest(reviewRequest())) {
+			proof.RecordReview(*r.review, facts.Constraints)
 			gateIn.Semantic = append(gateIn.Semantic, r.review.Verdict())
 			result = verify.Evaluate(gateIn, time.Now().UTC())
 		}
@@ -148,18 +161,27 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 		request := reviewRequest()
 		// The review is a model request like any other: it is admitted against the run's budget
 		// before it is sent, so a request limit or token budget cannot be overrun by it.
-		reviewModel, reviewInput := l.reviewAdmission(ctx, opts, request)
+		admission := l.reviewAdmission(ctx, opts, request)
+		reviewModel, reviewInput := admission.Model, admission.InputTokens
 		if cause := r.spend.admitRequest(opts.Budget, reviewModel, reviewInput); cause != nil {
 			if reviewRequired {
 				return "", cause
 			}
 			l.emit("verification.review_skipped", sessionID, map[string]any{"step": step, "reason": "budget"})
 		} else {
-			reviewed, err := l.Reviewer.Review(ctx, request)
+			var reviewed verify.ReviewResult
+			var err error
+			if admission.Send != nil {
+				reviewed, err = admission.Send(ctx)
+			} else {
+				reviewed, err = l.Reviewer.Review(ctx, request)
+			}
+			reviewed = reviewed.WithRequestScope(request)
 			if err != nil {
 				// A review that could not run is UNKNOWN, never a pass: the gate keeps the semantic level
 				// undecided and says so.
 				l.emit("verification.review_failed", sessionID, map[string]any{"step": step, "error": err.Error()})
+				reviewed.Scope = verify.UnreviewedScope(final)
 				reviewed.Passed = false
 				reviewed.Source = verify.SourceIndependent
 				reviewed.Findings = []verify.ReviewFinding{{Severity: verify.SeverityMajor, Issue: "the independent review could not complete: " + err.Error()}}
@@ -191,10 +213,11 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 				// may end without settling another request.
 				l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 			}
+			proof.RecordReview(normalized, facts.Constraints)
 			if reviewRequired {
 				gateIn.Semantic = append(gateIn.Semantic, normalized.Verdict())
-				result = verify.Evaluate(gateIn, time.Now().UTC())
 			}
+			result = verify.Evaluate(gateIn, time.Now().UTC())
 			l.emit("verification.review", sessionID, map[string]any{"step": step, "passed": normalized.Passed, "advisory": !reviewRequired,
 				"findings": len(normalized.Findings), "model": normalized.Model,
 				"tokens": total, "costUsd": normalized.CostUSD, "costKnown": normalized.CostKnown})
@@ -203,6 +226,7 @@ func (l *Loop) verificationGate(ctx context.Context, state *SessionState, r *run
 
 	// Recompute even on a cached review: a host denial can change the evidence.
 	r.reviewDecisive = result.Passed && !passedWithoutReview
+	r.report = result.Report
 	r.attempts = result.Attempts
 	r.ts.SetVerification(result, fingerprint, time.Now().UTC())
 	// The correction carries this verdict itself. Only refresh a conflicting older view;
@@ -267,6 +291,7 @@ func (l *Loop) requiredCheckRepair(ctx context.Context, sessionID string, r *run
 		MaxRepairs: opts.Verification.MaxRepairs, Attempts: r.attempts,
 	}, time.Now().UTC())
 	r.attempts = res.Attempts
+	r.report = res.Report
 	r.ts.SetVerification(res, l.currentFingerprint(ctx), time.Now().UTC())
 	if err := l.flush(ctx, sessionID, r, taskstate.ReasonStep); err != nil {
 		return "", storeExit(err)
@@ -275,7 +300,7 @@ func (l *Loop) requiredCheckRepair(ctx context.Context, sessionID string, r *run
 		return "", &ExitCause{Status: StatusInterrupted, Kind: KindSemanticUnverified,
 			Err: fmt.Errorf("%w: %s", ErrSemanticUnverified, res.Feedback)}
 	}
-	return checksCorrection(failed), nil
+	return res.Report.RepairFeedback() + checksCorrection(failed), nil
 }
 
 // verificationOffered reports that the host opted this run into the verification levels: it asked
@@ -393,8 +418,8 @@ func CheckVerdicts(verdicts []evaluator.Verdict) (execution, semantic []verify.V
 			level = verify.LevelSemantic
 		}
 		mapped := verify.Verdict{
-			Level: level, Source: verify.SourceApprovedSpec, Check: v.Result.Check,
-			Status: verifyStatus(v), Detail: v.Tail, At: v.Result.At,
+			Level: level, Source: verify.SourceApprovedSpec, Check: v.Result.Check, CheckKind: v.Result.Kind,
+			Status: verifyStatus(v), Detail: v.Tail, At: v.Result.At, ExitCode: v.Result.ExitCode,
 		}
 		if v.Result.Seq > 0 {
 			mapped.Evidence = []string{fmt.Sprintf("check:%s@eval:%d", v.Result.Check, v.Result.Seq)}
@@ -442,6 +467,8 @@ func reviewCanDecide(in verify.GateInput, now time.Time) bool {
 type ReviewAdmission struct {
 	Model       Model
 	InputTokens int
+	// Send pins the prepared model, payload and price across admission.
+	Send func(context.Context) (verify.ReviewResult, error)
 }
 
 // ReviewBudgeter is a Reviewer that can price its own request. A reviewer that does not implement it
@@ -451,38 +478,18 @@ type ReviewBudgeter interface {
 }
 
 // reviewAdmission is the model and input estimate a review is admitted with.
-func (l *Loop) reviewAdmission(ctx context.Context, opts Options, req verify.ReviewRequest) (Model, int) {
+func (l *Loop) reviewAdmission(ctx context.Context, opts Options, req verify.ReviewRequest) ReviewAdmission {
 	if budgeted, ok := l.Reviewer.(ReviewBudgeter); ok {
 		adm := budgeted.ReviewBudget(ctx, req)
-		if adm.InputTokens > 0 || adm.Model.Ref != "" {
-			return adm.Model, adm.InputTokens
+		if adm.Send != nil || adm.InputTokens > 0 || adm.Model.Ref != "" {
+			return adm
 		}
 	}
 	model, ok := l.Models[opts.Session]
 	if !ok {
 		model = Model{Ref: opts.Session}
 	}
-	// A review request is the goal, the final answer, the claims and the verdicts; four characters
-	// per token is the estimator the window uses.
-	estimate := len(req.Goal) + len(req.Final) + 512
-	for _, c := range req.Claims {
-		estimate += len(c.Statement) + 64
-	}
-	for _, v := range req.Verdicts {
-		estimate += len(v.Check) + len(v.Detail) + 64
-	}
-	return model, max(1, estimate/4)
-}
-
-// evidenceRefs are the locators a reviewer may cite.
-func evidenceRefs(groups ...[]verify.Verdict) []string {
-	var out []string
-	for _, group := range groups {
-		for _, v := range group {
-			out = append(out, v.Evidence...)
-		}
-	}
-	return out
+	return ReviewAdmission{Model: model, InputTokens: max(1, window.Estimate(req))}
 }
 
 // currentFingerprint is the workspace state the gate decides at, from the run's evidence callback.

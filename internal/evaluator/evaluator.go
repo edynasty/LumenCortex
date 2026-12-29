@@ -241,6 +241,8 @@ type Result struct {
 	PostFingerprint string    `json:"postFingerprint,omitempty"`
 	Artifacts       []string  `json:"artifacts"`
 	At              time.Time `json:"at"`
+	// ExitCode is the observed shell exit in this run only. It is never stored or inferred from status.
+	ExitCode *int `json:"-"`
 }
 
 // Approved reports whether spec runs under a host approval.

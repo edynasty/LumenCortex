@@ -869,6 +869,7 @@ func (l *Loop) postExecutionWithResultLineage(ctx context.Context, x *execution,
 	post := &session.ExecutionResult{ExecutionID: x.id, Coverage: session.CoverageComplete}
 	var changed []repository.FileState
 	var postSnap repository.FilesSnapshot
+	var postWorkspace repository.WorkspaceSnapshot
 	var postSnapOK bool
 	receipt, hasReceipt := x.recorder.Receipt()
 	var sandwichOK bool
@@ -876,7 +877,8 @@ func (l *Loop) postExecutionWithResultLineage(ctx context.Context, x *execution,
 	case tierFiles:
 		changed, postSnap, postSnapOK, post.Coverage, sandwichOK = l.postFiles(sctx, x, receipt, hasReceipt)
 	case tierWorkspace:
-		changed, post.PostRef, post.Coverage = l.postWorkspace(sctx, x)
+		changed, postWorkspace, post.Coverage = l.postWorkspace(sctx, x)
+		post.PostRef = postWorkspace.Ref()
 	}
 	dirtyReceipt := receiptHasDirtyOrUncommittedPublish(receipt)
 	switch {
@@ -914,7 +916,21 @@ func (l *Loop) postExecutionWithResultLineage(ctx context.Context, x *execution,
 			}
 			continue
 		}
-		edges = append(edges, session.DerivedEdge{Kind: "file", TargetRef: ref,
+		// Keep the original path@Git-blob provenance and mutation accounting
+		// even for staging or touch. Only a separate content witness can
+		// attest delivery, in the same raw domain used by the live reader.
+		var content string
+		if x.tier == tierWorkspace && complete && sctx.Err() == nil {
+			content = session.FileContentRef(x.ws.ContentChange(postWorkspace, f))
+		} else if x.tier == tierFiles && sandwichOK {
+			for _, rf := range receipt.Files {
+				if rf.Wrote && filepath.ToSlash(rf.Path) == f.Path {
+					content = session.FileContentRef(rf.NewSHA256, rf.OldSHA256 != rf.NewSHA256)
+					break
+				}
+			}
+		}
+		edges = append(edges, session.DerivedEdge{Kind: "file", TargetRef: ref, DerivedFrom: content,
 			SourceKind: session.SourceRequest, SourceRef: requestID, OriginClass: session.OriginAgentGen,
 		})
 	}
@@ -1178,9 +1194,9 @@ func splitFilesSnapshotPostRef(postRef string) (snapRef string, seal string) {
 // postWorkspace reads the work tree again, lists the paths whose status entry changed and hashes at most
 // MaxEdgesPerCommit of them. A moved HEAD, a cut status, more paths than that, or a path that cannot be
 // hashed makes the coverage partial.
-func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.FileState, string, session.Coverage) {
+func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.FileState, repository.WorkspaceSnapshot, session.Coverage) {
 	if l.Snapshots == nil {
-		return nil, "", session.CoverageUnavailable
+		return nil, repository.WorkspaceSnapshot{}, session.CoverageUnavailable
 	}
 	var after repository.WorkspaceSnapshot
 	if x.shell != nil {
@@ -1189,7 +1205,7 @@ func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.Fi
 		after = l.Snapshots.SnapshotWorkspace(ctx)
 	}
 	if !x.ws.OK || !after.OK {
-		return nil, after.Ref(), session.CoverageUnavailable
+		return nil, after, session.CoverageUnavailable
 	}
 	paths, whole := repository.ChangedPaths(x.ws, after)
 	if len(paths) > session.MaxEdgesPerCommit {
@@ -1199,7 +1215,7 @@ func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.Fi
 	if len(paths) > 0 {
 		blobs, err := l.Snapshots.SnapshotFiles(ctx, paths)
 		if err != nil {
-			return nil, after.Ref(), session.CoveragePartial
+			return nil, after, session.CoveragePartial
 		}
 		whole = whole && blobs.Complete
 		for _, f := range blobs.Files {
@@ -1212,7 +1228,7 @@ func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.Fi
 	if !whole || !x.preOK {
 		coverage = session.CoveragePartial
 	}
-	return changed, after.Ref(), coverage
+	return changed, after, coverage
 }
 
 // fileEdgeRef is the target ref of a file edge, "<path>@<blob>" (blob "-" for a path the call

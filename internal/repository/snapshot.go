@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -109,7 +110,7 @@ func (f FilesSnapshot) Blob(path string) (string, bool) {
 }
 
 // WorkspaceSnapshot is the work tree as `git status` sees it: HEAD and, for every listed path (tracked
-// changes and untracked files, ignored files excluded), its status code, size and modification time.
+// changes and untracked files, ignored files excluded), its status, stat and bounded content tokens.
 // Two snapshots tell which listed paths changed in between; a path that stayed clean, an ignored file
 // and anything outside the work tree are not seen.
 type WorkspaceSnapshot struct {
@@ -118,12 +119,19 @@ type WorkspaceSnapshot struct {
 	// Complete is false when the status was cut at MaxStatusBytes.
 	Complete bool
 	// Head is the commit HEAD names, "" in a repository without a commit.
-	Head    string
-	branch  string // branch.head, including detached and unborn identities
-	root    os.FileInfo
-	gitDir  os.FileInfo // the worktree's own metadata directory, not the common one
-	entries map[string]string
-	digest  string
+	Head      string
+	branch    string
+	detached  bool
+	root      os.FileInfo
+	gitDir    os.FileInfo // the worktree's own metadata directory, not the common one
+	workspace string
+	entries   map[string]workspaceEntry
+	ignored   map[string]bool // exclusion evidence only, never part of the mutation inventory
+	digest    string
+}
+
+type workspaceEntry struct {
+	token, content, headBlob string
 }
 
 // Dirty includes an incomplete inventory: only a fully observed checkout
@@ -147,7 +155,7 @@ func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 	}
 	snap := WorkspaceSnapshot{root: s.workspaceInfo, gitDir: gitDir}
 	raw, truncated, err := s.runSnapshotRead(ctx, repo, MaxStatusBytes,
-		"status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
+		"status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=dirty", "--", ".")
 	if err != nil {
 		return snap
 	}
@@ -159,12 +167,36 @@ func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 	if !ok {
 		return snap
 	}
+	// Porcelain prints the same name for a detached HEAD and a perfectly
+	// legal branch named (detached). Read only this worktree's HEAD to tell.
+	if branch == "(detached)" {
+		raw, ok := readGitMetadata(filepath.Join(repo.gitDir, "HEAD"), 8<<10)
+		if !ok {
+			return snap
+		}
+		ref := strings.TrimSpace(string(raw))
+		snap.detached = head != "" && ref == head
+		if !snap.detached && ref != "ref: refs/heads/"+branch {
+			return snap
+		}
+	}
 	snap.Head, snap.branch, snap.Complete = head, branch, !truncated
-	snap.entries = make(map[string]string, len(entries))
+	snap.workspace = s.workspace
+	snap.entries = make(map[string]workspaceEntry, len(entries))
 	for _, f := range entries {
+		if f.status == "!" {
+			f.path = strings.TrimSuffix(f.path, "/")
+		}
 		rel, ok := repo.checkoutRel(f.path)
 		if !ok || !filepath.IsLocal(rel) || ctx.Err() != nil {
 			return WorkspaceSnapshot{}
+		}
+		if f.status == "!" {
+			if snap.ignored == nil {
+				snap.ignored = make(map[string]bool)
+			}
+			snap.ignored[rel] = true
+			continue
 		}
 		token := f.status + " " + BlobAbsent
 		if info, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(rel))); err == nil {
@@ -172,7 +204,14 @@ func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			snap.Complete = false
 		}
-		snap.entries[rel] = token
+		// A staged deletion with an untracked replacement has two rows.
+		// Preserve its original HEAD blob even when '?' is listed last.
+		entry := snap.entries[rel]
+		entry.token = token
+		if f.headBlob != "" {
+			entry.headBlob = f.headBlob
+		}
+		snap.entries[rel] = entry
 	}
 	snap.OK = true
 	paths := make([]string, 0, len(snap.entries))
@@ -181,17 +220,126 @@ func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 	}
 	sort.Strings(paths)
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%s\n%t\n", snap.Head, snap.branch, snap.Complete)
-	for _, p := range paths {
-		fmt.Fprintf(h, "%s\x00%s\n", p, snap.entries[p])
+	fmt.Fprintf(h, "%s\n%s\n%t\n%t\n", snap.Head, snap.branch, snap.detached, snap.Complete)
+	// Bound the extra work independently of status coverage. A skipped
+	// digest cannot prove a delta, but its path still counts as a mutation.
+	var root *os.Root
+	if len(paths) != 0 {
+		root, _ = os.OpenRoot(s.workspace)
+		if root != nil {
+			defer root.Close()
+		}
+	}
+	reader := contentReader{budget: MaxInspectionTotal}
+	for i, p := range paths {
+		entry := snap.entries[p]
+		if root != nil && i < MaxInspectionEntries && ctx.Err() == nil && !s.inStateDir(repo.topLevel, repo.prefix+p) {
+			entry.content = reader.read(root, p)
+			snap.entries[p] = entry
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%s\n", p, entry.token, entry.content)
 	}
 	snap.digest = hex.EncodeToString(h.Sum(nil))
 	return snap
 }
 
+// contentReader uses the same raw byte domain as editing receipts, not
+// Git's potentially normalized object ID. Never run drivers or follow a leaf
+// symlink. Empty means unknown; only a confined ENOENT proves absence.
+type contentReader struct {
+	budget int64
+	buffer []byte
+}
+
+func (r *contentReader) read(root *os.Root, path string) string {
+	if _, ok := inspectionRel(path); !ok {
+		return ""
+	}
+	name := filepath.FromSlash(path)
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return BlobAbsent
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxBlobFileBytes || info.Size() > r.budget {
+		return ""
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|searchOpenFlags, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || info.Size() != opened.Size() {
+		return ""
+	}
+	r.budget -= info.Size()
+	if r.buffer == nil {
+		r.buffer = make([]byte, 32<<10)
+	}
+	h := sha256.New()
+	n, err := io.CopyBuffer(h, io.LimitReader(f, info.Size()+1), r.buffer)
+	if err != nil || n != info.Size() {
+		return ""
+	}
+	after, err := root.Lstat(name)
+	if err != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+		return ""
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// ContentChange compares dirty paths by raw bytes. For a previously clean
+// tracked path, porcelain supplies HEAD's blob in the same domain as FileBlobs.
+// A previously ignored path becoming visible does not establish creation.
+// An empty digest means the status edge is not proof of a file effect.
+func (pre WorkspaceSnapshot) ContentChange(post WorkspaceSnapshot, f FileState) (digest string, changed bool) {
+	if !pre.unchangedCheckout(post) || !pre.Complete || !post.Complete {
+		return "", false
+	}
+	before, listed := pre.entries[f.Path]
+	if listed && before.content == "" {
+		return "", false
+	}
+	after, stillListed := post.entries[f.Path]
+	digest = after.content
+	if !stillListed && listed {
+		// A restore can make a dirty path clean, or remove an untracked file.
+		root, err := os.OpenRoot(post.workspace)
+		if err != nil {
+			return "", false
+		}
+		defer root.Close()
+		reader := contentReader{budget: MaxBlobFileBytes}
+		digest = reader.read(root, f.Path)
+	}
+	if digest == "" || f.Blob == "" || (digest == BlobAbsent) != (f.Blob == BlobAbsent) {
+		return "", false
+	}
+	if listed {
+		return digest, before.content != digest
+	}
+	if strings.HasPrefix(after.token, "u ") {
+		return "", false // no single clean baseline in an unmerged entry
+	}
+	if after.headBlob != "" {
+		return digest, after.headBlob != f.Blob
+	}
+	for path := f.Path; ; {
+		if pre.ignored[path] {
+			return "", false
+		}
+		i := strings.LastIndexByte(path, '/')
+		if i < 0 {
+			break
+		}
+		path = path[:i]
+	}
+	return digest, digest != BlobAbsent
+}
+
 // Retain the status metadata (including staged blob ids) but never file
 // contents. A rename or copy contributes both paths to the observation.
-type snapshotEntry struct{ path, status string }
+type snapshotEntry struct{ path, status, headBlob string }
 
 func parseStatusV2(raw []byte) (head, branch string, files []snapshotEntry, ok bool) {
 	if len(raw) == 0 || raw[len(raw)-1] != 0 {
@@ -217,8 +365,8 @@ func parseStatusV2(raw []byte) (head, branch string, files []snapshotEntry, ok b
 			branch = strings.TrimPrefix(item, "# branch.head ")
 		case strings.HasPrefix(item, "# "):
 			// Other headers, e.g. upstream, are not part of HEAD identity.
-		case strings.HasPrefix(item, "? "):
-			files = append(files, snapshotEntry{item[2:], "?"})
+		case strings.HasPrefix(item, "? "), strings.HasPrefix(item, "! "):
+			files = append(files, snapshotEntry{path: item[2:], status: item[:1]})
 		default:
 			fields := 0
 			switch {
@@ -232,21 +380,30 @@ func parseStatusV2(raw []byte) (head, branch string, files []snapshotEntry, ok b
 				return "", "", nil, false
 			}
 			path := item
-			for range fields {
-				_, path, _ = strings.Cut(path, " ")
+			var headBlob string
+			for i := range fields {
+				var field string
+				field, path, _ = strings.Cut(path, " ")
+				if i == 6 && item[0] != 'u' && strings.Trim(field, "0") != "" {
+					if !isValidGitOID(field) {
+						return "", "", nil, false
+					}
+					headBlob = field
+				}
 			}
 			if path == "" {
 				return "", "", nil, false
 			}
 			status := item[:len(item)-len(path)-1]
-			files = append(files, snapshotEntry{path, status})
 			if item[0] == '2' {
+				// The recorded HEAD blob belongs to the source, not the destination.
+				files = append(files, snapshotEntry{path: path, status: status})
 				path, rest, _ = strings.Cut(rest, "\x00")
 				if path == "" {
 					return "", "", nil, false
 				}
-				files = append(files, snapshotEntry{path, status})
 			}
+			files = append(files, snapshotEntry{path: path, status: status, headBlob: headBlob})
 		}
 	}
 	return head, branch, files, ok && branch != "" && branch != "(unknown)"
@@ -279,12 +436,16 @@ func (w WorkspaceSnapshot) sameCheckout(other WorkspaceSnapshot) bool {
 	return os.SameFile(w.root, other.root) && os.SameFile(w.gitDir, other.gitDir)
 }
 
+func (w WorkspaceSnapshot) unchangedCheckout(other WorkspaceSnapshot) bool {
+	return w.OK && other.OK && w.sameCheckout(other) && w.Head == other.Head && w.branch == other.branch && w.detached == other.detached
+}
+
 // Unchanged requires two complete observations of the same checkout.
 func (w WorkspaceSnapshot) Unchanged(other WorkspaceSnapshot) bool {
 	return w.OK && other.OK && w.Complete && other.Complete && w.sameCheckout(other) && w.digest == other.digest
 }
 
-// ChangedPaths returns the paths whose status, size or modification time differs between pre and post,
+// ChangedPaths returns the paths whose status, stat or observed content differs between pre and post,
 // sorted, and whether that list is the whole change the two snapshots can show: both read whole and HEAD
 // unchanged. A moved HEAD means commits were made or checked out in between, and the paths they touched
 // are not listed. Neither snapshot OK returns nothing and false. Another writer in the same work tree
@@ -305,5 +466,5 @@ func ChangedPaths(pre, post WorkspaceSnapshot) ([]string, bool) {
 		}
 	}
 	sort.Strings(changed)
-	return changed, pre.Complete && post.Complete && pre.Head == post.Head && pre.branch == post.branch
+	return changed, pre.Complete && post.Complete && pre.unchangedCheckout(post)
 }

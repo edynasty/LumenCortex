@@ -15,6 +15,8 @@ const (
 	LevelDelivery Level = "delivery"
 	// LevelExecution: the program or command ran.
 	LevelExecution Level = "execution"
+	LevelArtifact  Level = "artifact"
+	LevelReporting Level = "reporting"
 	// LevelSemantic: the result's content is correct, not merely produced.
 	LevelSemantic Level = "semantic"
 	// LevelFinal: the task is accepted.
@@ -57,7 +59,7 @@ func (s Source) Independent() bool { return s == SourceIndependent || s == Sourc
 // Valid reports a level this runtime knows.
 func (l Level) Valid() bool {
 	switch l {
-	case LevelDelivery, LevelExecution, LevelSemantic, LevelFinal:
+	case LevelDelivery, LevelExecution, LevelArtifact, LevelSemantic, LevelReporting, LevelFinal:
 		return true
 	}
 	return false
@@ -89,13 +91,15 @@ const (
 
 // Verdict is one verification result. Detail is a bounded diagnostic tail, never model reasoning.
 type Verdict struct {
-	Level    Level     `json:"level"`
-	Source   Source    `json:"source"`
-	Check    string    `json:"check"`
-	Status   Status    `json:"status"`
-	Detail   string    `json:"detail,omitempty"`
-	Evidence []string  `json:"evidence,omitempty"`
-	At       time.Time `json:"at,omitempty"`
+	Level     Level     `json:"level"`
+	Source    Source    `json:"source"`
+	Check     string    `json:"check"`
+	CheckKind string    `json:"checkKind,omitempty"`
+	Status    Status    `json:"status"`
+	Detail    string    `json:"detail,omitempty"`
+	Evidence  []string  `json:"evidence,omitempty"`
+	ExitCode  *int      `json:"exitCode,omitempty"`
+	At        time.Time `json:"at,omitempty"`
 }
 
 // Failed reports a verdict that blocks completion.
@@ -125,6 +129,9 @@ type GateInput struct {
 	Execution []Verdict
 	Semantic  []Verdict
 	Claims    []Claim
+	// Proof is the deterministic projection of the current proposal, never a
+	// re-reading of cached reviewer text or a previous run's tool successes.
+	Proof *Report
 	// CurrentFingerprint is the workspace state the gate decides at. Empty means there is no
 	// fingerprint: a confirmation tied to a fingerprint is then stale.
 	CurrentFingerprint string
@@ -152,6 +159,7 @@ const MaxGateFeedbackBytes = 4096
 // GateResult is the final gate's decision.
 type GateResult struct {
 	Passed bool   `json:"passed"`
+	Report Report `json:"-"`
 	Status Status `json:"status"`
 	// Levels is the status of each level that was read.
 	Levels map[Level]Status `json:"levels"`
@@ -189,9 +197,10 @@ func Evaluate(in GateInput, now time.Time) GateResult {
 	out.readLevel(LevelExecution, in.Execution, false)
 	out.readLevel(LevelSemantic, in.Semantic, in.RequireIndependent)
 	out.Claims = ClaimCoverage(in.Claims, in.CurrentFingerprint)
+	out.assess(in)
 
 	switch {
-	case len(out.Blocking) > 0:
+	case len(out.Blocking) > 0 || out.Levels[LevelArtifact] == StatusFailed || out.Levels[LevelReporting] == StatusFailed:
 		out.Status = StatusFailed
 	case out.Levels[LevelSemantic] == StatusUnknown && in.RequireSemantic:
 		out.Status = StatusUnknown
@@ -204,6 +213,8 @@ func Evaluate(in GateInput, now time.Time) GateResult {
 		out.Passed = true
 	}
 	out.Levels[LevelFinal] = out.Status
+	out.Report.Passed = out.Passed && out.Report.Scope.Complete() && len(out.Report.Gaps) == 0 &&
+		(out.Levels[LevelExecution] == StatusPassed || out.Levels[LevelSemantic] == StatusPassed)
 
 	if !out.Passed {
 		out.Feedback = gateFeedback(out, in)
@@ -265,6 +276,7 @@ func blockingChecks(verdicts []Verdict) []string {
 func gateFeedback(result GateResult, in GateInput) string {
 	var b strings.Builder
 	b.WriteString("Completion gate rejected completion.")
+	b.WriteString(result.Report.RepairFeedback())
 	if len(result.Blocking) > 0 {
 		b.WriteString("\nFailed verification:")
 		for _, v := range result.Blocking {

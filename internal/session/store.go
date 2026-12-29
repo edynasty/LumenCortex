@@ -704,7 +704,7 @@ func journalField(key string, value any) (any, bool) {
 	case bool, json.Number:
 		return typed, true
 	case string:
-		if key == "purpose" && knownPurposes[typed] || key == "discarded" && typed == "empty_response" {
+		if key == "purpose" && knownPurposes[typed] || key == "discarded" && (typed == "empty_response" || typed == "invalid_tool_calls") {
 			return typed, true
 		}
 		if journalPayloadStrings[key] && len(typed) <= journalMaxString {

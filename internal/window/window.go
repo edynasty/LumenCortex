@@ -1,6 +1,6 @@
 // Package window implements the request-window builder from the M3.2 design: the model request is
 //
-//	System ++ [Task State] ++ <contiguous suffix of whole tool-call groups>
+//	System ++ [Task State] ++ pinned inputs ++ <contiguous suffix of whole tool-call groups>
 //
 // chosen newest→oldest under a token budget. Groups are taken atomically (user alone; assistant plus
 // its tool results), transcript selection starts at TaskState.windowStartSeq, and no group is skipped.
@@ -69,6 +69,7 @@ type Budget struct{ Context, Output, Margin int }
 type Input struct {
 	System     []protocol.Message // fixed prefix (system prompt)
 	State      protocol.Message   // Task State block, role "user"; always included (I3)
+	Pinned     []protocol.Message // required user inputs outside the physical suffix
 	Transcript []Entry            // reconciled transcript from TaskState.windowStartSeq, ascending seq
 	ToolTokens int                // estimate for tool specs
 	Hold       *Hold              // nil takes the largest suffix that fits
@@ -91,7 +92,7 @@ type Held struct {
 // Result is the built request.
 type Result struct {
 	Messages       []protocol.Message
-	Seqs           []int64    // parallel to Messages: physical starts, -1 for System and State
+	Seqs           []int64    // parallel to Messages: physical starts, -1 for the fixed prefix
 	FoldRevisions  []int64    // live anchors only, in the order sent
 	WithdrawnFolds [][2]int64 `json:"-"` // inclusive physical intervals replaced by content-free markers
 	Shaken         []int64    // receipts actually replaced by metadata, not the proposed boundary
@@ -196,10 +197,13 @@ func Groups(t []Entry) ([][]Entry, error) {
 	return groups, nil
 }
 
-// Fixed is the part of every request outside the transcript budget: System, State and tool specs.
+// Fixed is the part of every request outside the transcript budget, including pinned inputs.
 func Fixed(in Input) int {
 	fixed := in.ToolTokens + Estimate(in.State)
 	for _, m := range in.System {
+		fixed += Estimate(m)
+	}
+	for _, m := range in.Pinned {
 		fixed += Estimate(m)
 	}
 	return fixed
@@ -274,8 +278,7 @@ func RetryMargin(b Budget, fixed, rejectedTokens, largestTokens int) int {
 	return b.Context - b.Output - fixed - keep
 }
 
-// Build assembles one request. available = Context − Output − Margin −
-// Σ Estimate(System) − Estimate(State) − ToolTokens; groups are taken
+// Build assembles one request. available = Context − Output − Margin − Fixed(in); groups are taken
 // newest→oldest while the running total ≤ available and selection stops at
 // the first group that does not fit (contiguous suffix, no skipping). in.Hold
 // may leave out more of the oldest ones.
@@ -313,13 +316,14 @@ func Build(in Input, b Budget) (Result, error) {
 			res.Tokens += cost
 		}
 	}
-	size := len(in.System) + 1 + len(in.Transcript)
+	size := len(in.System) + 1 + len(in.Pinned) + len(in.Transcript)
 	for _, g := range groups[:first] {
 		size -= len(g)
 	}
 	res.Messages = make([]protocol.Message, 0, size)
 	res.Messages = append(res.Messages, in.System...)
 	res.Messages = append(res.Messages, in.State)
+	res.Messages = append(res.Messages, in.Pinned...)
 	res.Seqs = make([]int64, len(res.Messages), size)
 	for i := range res.Seqs {
 		res.Seqs[i] = -1

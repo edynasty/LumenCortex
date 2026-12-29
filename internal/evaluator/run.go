@@ -86,6 +86,8 @@ type Evaluator struct {
 type runEvidence struct {
 	generation  uint64
 	environment [sha256.Size]byte
+	exitCode    int
+	hasExitCode bool
 }
 
 func processEnvironmentDigest() [sha256.Size]byte {
@@ -108,28 +110,43 @@ func (e *Evaluator) Mutated() {
 	e.mu.Unlock()
 }
 
-// inRun reports whether seq is a result of an episode this Evaluator closed, with no side-effect tool
-// completed since.
-func (e *Evaluator) inRun(seq int64) bool {
+func (e *Evaluator) inRun(seq int64) (runEvidence, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	evidence, ok := e.closed[seq]
-	return ok && evidence.generation == e.generation && evidence.environment == processEnvironmentDigest()
+	return evidence, ok && evidence.generation == e.generation && evidence.environment == processEnvironmentDigest()
+}
+
+func (e *Evaluator) currentResult(row session.EvalRow) (*Result, bool) {
+	r := fromRow(row)
+	evidence, current := e.inRun(row.Seq)
+	if current && evidence.hasExitCode {
+		code := evidence.exitCode
+		r.ExitCode = &code
+	}
+	return &r, current
 }
 
 // InRun reports whether seq is a runtime result of an episode this Evaluator closed in its run, with no
 // side-effect tool completed since: the only results the run may reuse. Persistent cognition uses it
 // to decide whether an observation of a run-bound check is still fresh for the run that made it.
-func (e *Evaluator) InRun(seq int64) bool { return e.inRun(seq) }
+func (e *Evaluator) InRun(seq int64) bool {
+	_, ok := e.inRun(seq)
+	return ok
+}
 
-func (e *Evaluator) register(seqs []int64, evidence runEvidence) {
+func (e *Evaluator) register(fresh map[int64]int, verdicts []Verdict, evidence runEvidence) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed == nil {
 		e.closed = make(map[int64]runEvidence)
 	}
-	for _, seq := range seqs {
-		e.closed[seq] = evidence
+	for seq, i := range fresh {
+		record := evidence
+		if code := verdicts[i].Result.ExitCode; code != nil {
+			record.exitCode, record.hasExitCode = *code, true
+		}
+		e.closed[seq] = record
 	}
 }
 
@@ -187,19 +204,19 @@ func (e *Evaluator) Decide(ctx context.Context, specs []Spec, workUnitID string,
 		}
 		current := Fingerprint(pre.env, spec)
 		var stored *Result
+		var inRun bool
 		if current != "" && Approved(spec) {
 			row, err := e.Store.DecidingEvalResult(ctx, e.SessionID, spec.ID, current, SpecDigest(spec), spec.ApprovalEpoch)
 			if err != nil {
 				return nil, e.interrupt(ctx, episode, fresh, storeErr(ctx, err))
 			}
 			if row != nil {
-				r := fromRow(*row)
-				stored = &r
+				stored, inRun = e.currentResult(*row)
 			}
 		}
 		var tail string
 		ran := false
-		result, passed, err := CheckVerdict(stored, current, spec, stored != nil && e.inRun(stored.Seq), func() (Result, error) {
+		result, passed, err := CheckVerdict(stored, current, spec, inRun, func() (Result, error) {
 			ran = true
 			r, t, err := e.run(ctx, spec, current, workUnitID, pre, episode)
 			tail = t
@@ -260,11 +277,7 @@ func (e *Evaluator) Decide(ctx context.Context, specs []Spec, workUnitID string,
 		return nil, storeErr(ctx, err)
 	}
 	if status == EpisodeClosed {
-		seqs := make([]int64, 0, len(fresh))
-		for seq := range fresh {
-			seqs = append(seqs, seq)
-		}
-		e.register(seqs, evidence)
+		e.register(fresh, out, evidence)
 	}
 	for seq, i := range fresh {
 		out[i].Result.EpisodeStatus, out[i].Result.PostFingerprint = status, postFingerprints[seq]
@@ -357,8 +370,8 @@ func (e *Evaluator) satisfied(ctx context.Context, spec Spec, env Env) (bool, *R
 	if err != nil || row == nil {
 		return false, nil, storeErr(ctx, err)
 	}
-	r := fromRow(*row)
-	return Satisfies(r, current, spec, e.inRun(r.Seq)), &r, nil
+	r, inRun := e.currentResult(*row)
+	return Satisfies(*r, current, spec, inRun), r, nil
 }
 
 // Environment returns the workspace's current fingerprint environment.
@@ -514,13 +527,14 @@ func fromRow(row session.EvalRow) Result {
 // and, unless it passed, the diff its fingerprint covers.
 func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID string, snap snapshot, episode string) (Result, string, error) {
 	var (
-		status string
-		log    []byte
+		status   string
+		log      []byte
+		exitCode *int
 	)
 	switch spec.Kind {
 	case KindTest, KindBuild, KindSemantic:
 		var err error
-		status, log, err = e.runCommand(ctx, spec)
+		status, log, exitCode, err = e.runCommand(ctx, spec)
 		if err != nil {
 			return Result{}, "", err
 		}
@@ -545,7 +559,7 @@ func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID 
 	stored, err := e.store(ctx, Result{WorkUnitID: workUnitID, Check: spec.ID, Kind: spec.Kind, Status: status,
 		Provenance: ProvenanceRuntime, Fingerprint: fingerprint, SpecDigest: SpecDigest(spec), ApprovalEpoch: spec.ApprovalEpoch,
 		EpisodeID: episode, EpisodeStatus: EpisodeOpen, PreFingerprint: fingerprint,
-		Artifacts: artifacts, At: at})
+		Artifacts: artifacts, At: at, ExitCode: exitCode})
 	if err != nil {
 		return Result{}, "", err
 	}
@@ -556,22 +570,23 @@ func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID 
 // process group is killed on timeout or cancellation and reaped after it exits. Exit 0 is passed,
 // another exit failed, a failure to start or a timeout error. The caller's cancellation is an error,
 // not a result.
-func (e *Evaluator) runCommand(ctx context.Context, spec Spec) (string, []byte, error) {
+func (e *Evaluator) runCommand(ctx context.Context, spec Spec) (string, []byte, *int, error) {
 	if strings.TrimSpace(spec.Command) == "" {
-		return StatusError, []byte("check has no command\n"), nil
+		return StatusError, []byte("check has no command\n"), nil, nil
 	}
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
 	runner := &shell.Runner{Workspace: e.Workspace, HeadBytes: MaxArtifactBytes / 4, TailBytes: MaxArtifactBytes / 4, Reap: true}
 	result, err := runner.Run(runCtx, spec.Command, nil)
 	if ctx.Err() != nil {
-		return "", nil, ctx.Err()
+		return "", nil, nil, ctx.Err()
 	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "$ %s\n", spec.Command)
 	status := StatusPassed
+	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	switch {
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	case timedOut:
 		status = StatusError
 		fmt.Fprintf(&b, "timed out after %s; process group killed\n", spec.Timeout)
 	case err != nil:
@@ -585,7 +600,13 @@ func (e *Evaluator) runCommand(ctx context.Context, spec Spec) (string, []byte, 
 	}
 	writeStream(&b, "stdout", result.Stdout)
 	writeStream(&b, "stderr", result.Stderr)
-	return status, b.Bytes(), nil
+	// The runner reports -1 when the shell never started or died by signal.
+	var exitCode *int
+	if !timedOut && result.ExitCode >= 0 {
+		code := result.ExitCode
+		exitCode = &code
+	}
+	return status, b.Bytes(), exitCode, nil
 }
 
 // runSchema validates each of spec.Files against spec.Schema, both relative to the workspace. A schema

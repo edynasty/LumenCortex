@@ -182,6 +182,17 @@ func assertRejectedAnswer(t *testing.T, p protocol.Provider, pkg string, opts Op
 	if !slices.Equal(terminals, []protocol.StreamDelta{{Step: 1, RequestID: store.requests[0].RequestID, Reset: true}}) {
 		t.Fatalf("stream settlements: %+v", terminals)
 	}
+	receipts := log.of("llm.complete")
+	if len(receipts) != 1 || len(log.of("provider.failover")) != 0 {
+		t.Fatalf("expected one terminal receipt for a rejected answer: %+v", log.events)
+	}
+	receipt := receipts[0]
+	metered, _ := receipt["usage"].(protocol.Usage)
+	if receipt["requestId"] != store.requests[0].RequestID || receipt["discarded"] != "invalid_tool_calls" ||
+		receipt["modelRef"] != testRef || receipt["purpose"] != session.PurposeMain || receipt["sessionRequests"] != result.Usage.Requests ||
+		metered.PromptTokens != 11 || metered.CompletionTokens != 7 || metered.TotalTokens != 18 || !reflect.DeepEqual(receipt["spend"], result.Spend) {
+		t.Fatalf("wrong discarded request receipt: %+v", receipt)
+	}
 	if !reflect.DeepEqual(store.messages, before) || len(store.steps) != 0 || len(store.thoughts) != 0 || len(store.executions) != 0 || tools.executed != 0 || result.Spend.ToolCalls != 0 {
 		t.Fatalf("rejected batch had effects: rows=%d steps=%d executions=%d tools=%d", len(store.messages), len(store.steps), len(store.executions), tools.executed)
 	}

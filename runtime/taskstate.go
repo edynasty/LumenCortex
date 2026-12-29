@@ -150,7 +150,8 @@ func (e *Engine) ResolveThread(ctx context.Context, sessionID, state, actor stri
 
 // ResetContext moves the window start to the seq the next transcript row will get (design §4.4), so
 // later requests hold System, Task State and the rows added after the reset. It takes the run lock and
-// returns ErrRunHeld while a run holds it. The cancel or crash residue of an earlier run is repaired
+// returns ErrRunHeld while a run holds it. A persisted steer must be answered before resetting.
+// The cancel or crash residue of an earlier run is repaired
 // first (session.Store.Reconcile), so the tool row that answers an interrupted call falls before the
 // new window start with its call, and the next run does not find a result whose call it cannot see.
 func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateInfo, error) {
@@ -161,6 +162,11 @@ func (e *Engine) ResetContext(ctx context.Context, sessionID string) (TaskStateI
 	defer lock.Release()
 	if err := e.requireNativeContext(ctx, sessionID); err != nil {
 		return TaskStateInfo{}, err
+	}
+	if seq, err := e.store.FirstUnobservedSteer(ctx, sessionID); err != nil {
+		return TaskStateInfo{}, err
+	} else if seq >= 0 {
+		return TaskStateInfo{}, fmt.Errorf("%w: resume to answer the unread steer before resetting context", session.ErrInvalidTransition)
 	}
 	if _, err := e.store.Reconcile(ctx, sessionID); err != nil {
 		return TaskStateInfo{}, err

@@ -26,6 +26,10 @@
 
 `Loop.Run` 与 `callbackDispatcher.Call` 共用 `Spend.reserveTool`。顶层调用和 `eval`、`apply_experience` 的每个嵌套动作在副作用准入前分别申请一次：$R\ne0$ 时 $U'=U+1$，后续失败不退还；否则拒绝且 $U'=U$。回调耗尽名额后，已入库而因额度不足被拒的同批调用逐一配对写入 `tool_not_started` 错误，不准入、不执行。嵌套拒绝仅记入回调日志，不增添转录行。$R=0$ 时，`Spend.admitTools` 在下一次模型请求前以 `budget:tool_calls` 中断运行。
 
+## 独立评审准入与覆盖范围
+
+`prepareReview` 用实际编码后的请求计算 `I = window.Estimate(request.Messages)`（本地估算 Token，不是上游计费 BPE）。模型上下文为 `C`，输出预留 `O = min(2048, 显式输出上限)`，未设时为 2048。只允许 `0 < I <= C - O`；`Loop.reviewAdmission` 与发送使用同一个模型和同一份请求，最多发送一次。无报价接口的自定义评审按 `max(1, window.Estimate(req))` 估算。`Final` 按 UTF-8 边界分为每段不超过 16 KiB 的片段；初始 `b = min(答案字节数, 128 KiB)`。上下文或 256 KiB JSON 限制放不下时，在本地按 `floor(b/2)` 递减，无可用候选则拒绝发送。局部输入首尾最多分别保留 `floor(b/2)` 和 `ceil(b/2)` 字节，向内对齐字符边界，记录未覆盖的左闭右开字节区间。仅 `full`、`chunked_full` 能决定验证通过，`partial_truncated` 不能。
+
 ## 交付窗口与后台任务
 
 `LCX_DEADLINE` 是硬截止时间。默认收尾区取总预算的十分之一，限制在 30～120 秒内且不超过总预算的一半。普通工具的截止点提前最近三次成功请求中最长耗时的 1.5 倍，不含重试等待；至少留 10 秒，若收尾区更短则以收尾区为上限。窗口关闭后，后续快速回复不能重新打开它。风险提示也采用同一滚动峰值；启动、收尾区外首次触发风险、进入收尾区时分别追加通知，不改写固定前缀。

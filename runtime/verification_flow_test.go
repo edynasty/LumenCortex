@@ -379,6 +379,65 @@ func TestScenarioCExecutionChildSharedKernelAndReview(t *testing.T) {
 	}
 }
 
+func TestCheckOnlyOutcomeCannotCertifyMissingChange(t *testing.T) {
+	useChecks(t, `{"unit":{"kind":"test","command":"true"}}`)
+	e, _ := gitEngine(t)
+	approveChecks(t, e)
+	h := newTestSession(t, e, "inspect")
+	p := completingProvider("Updated `missing.go`")
+	got, err := e.runAgentWith(t.Context(), h.ID, p, AgentOptions{MaxSteps: 1})
+	if err != nil || !got.Outcome.TaskCompleted || got.Outcome.VerificationPassed || got.Outcome.DeliverySucceeded || p.n != 1 {
+		t.Fatalf("check-only answer incorrectly certified: %+v err=%v requests=%d", got.Outcome, err, p.n)
+	}
+	if len(got.Outcome.Facts.Gaps) != 1 || got.Outcome.Facts.Gaps[0].Kind != "missing_diff" {
+		t.Fatalf("no missing-diff gap %+v", got.Outcome.Facts)
+	}
+}
+
+func TestReviewedArtifactBindsOutcomeToRun(t *testing.T) {
+	useChecks(t, `{"build":{"kind":"test","command":"test -s report.json"}}`)
+	e, _ := gitEngine(t)
+	approveChecks(t, e)
+	h := newTestSession(t, e, "write report.json")
+	ctx := t.Context()
+	var payload reviewPayload
+	reviewer := &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if len(req.Messages) != 2 || len(req.Echo) != 0 {
+			return protocol.ProviderResponse{}, fmt.Errorf("unexpected review context")
+		}
+		if err := json.Unmarshal([]byte(req.Messages[1].Content), &payload); err != nil {
+			return protocol.ProviderResponse{}, err
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: `{"passed":true,"findings":[]}`}}, nil
+	}}
+	p := &exitProvider{fn: func(_ context.Context, n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			return toolCalls(tc("write-report", "write_file", `{"path":"report.json","content":"{\"ok\":true}"}`)), nil
+		}
+		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "Updated `report.json`"}}, nil
+	}}
+	result, err := e.runAgentWith(ctx, h.ID, p, AgentOptions{Policy: "workspace", Input: "save the requested report", MaxSteps: 3, Review: &ReviewOptions{Enabled: true, Model: bind(e, reviewer)}, Verification: &VerificationOptions{RequireIndependent: true}})
+	if err != nil || !result.Outcome.TaskCompleted || !result.Outcome.VerificationPassed || !result.Outcome.DeliverySucceeded || result.Outcome.Coverage != "full" || reviewer.n != 1 {
+		t.Fatalf("outcome=%+v err=%v calls=%d facts=%+v", result.Outcome, err, reviewer.n, payload.Facts)
+	}
+	facts := payload.Facts
+	if len(facts.Artifacts) != 1 || facts.Artifacts[0].Path != "report.json" || !facts.Artifacts[0].Verified || facts.Artifacts[0].Diff == "" || len(payload.Links) != 1 || payload.Links[0].Evidence[0] != facts.Artifacts[0].ID || len(payload.Verdicts) != 1 || payload.Verdicts[0]["exitCode"] != float64(0) {
+		t.Fatalf("missing file or check proof: %+v", payload)
+	}
+	prior := result.Outcome.RunEpoch
+	if _, err := e.runAgentWith(ctx, h.ID, completingProvider("not a delivery"), AgentOptions{Interactive: true, Input: "what changed?", MaxSteps: 1}); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := e.RunOutcome(ctx, h.ID, 0)
+	if err != nil || !latest.TaskCompleted || latest.VerificationPassed || latest.DeliverySucceeded || latest.RunEpoch <= prior {
+		t.Fatalf("borrowed success: %+v %v", latest, err)
+	}
+	first, err := e.RunOutcome(ctx, h.ID, prior)
+	if err != nil || !first.DeliverySucceeded || len(first.Facts.Links) != 1 || first.Facts.Links[0].Evidence[0] != facts.Artifacts[0].ID {
+		t.Fatalf("lost proof %+v %v", first, err)
+	}
+}
+
 // The reviewer is opt-in: a run without ReviewOptions makes no review request.
 func TestIndependentReviewIsOffByDefault(t *testing.T) {
 	engine := openTestEngine(t)

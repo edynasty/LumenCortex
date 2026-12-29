@@ -68,6 +68,31 @@ func TestFileBlobsOnlyHashFilesInsideTheWorkspace(t *testing.T) {
 	}
 }
 
+func TestFileBlobsRegisteredSubmodule(t *testing.T) {
+	source, dir := blobWorkspace(t)
+	write(t, filepath.Join(dir, "proof.txt"), "real content\n")
+	gitIn(t, dir, "add", "proof.txt")
+	gitIn(t, dir, "commit", "-qm", "seed")
+	_, parent := blobWorkspace(t)
+	gitIn(t, parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", dir, "child")
+	child, err := New(filepath.Join(parent, "child"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"proof.txt"}
+	want, err := source.FileBlobs(t.Context(), paths)
+	if err != nil || want[paths[0]] == "" {
+		t.Fatalf("source: %v %v", want, err)
+	}
+	if got, err := child.FileBlobs(t.Context(), paths); err != nil || got[paths[0]] != want[paths[0]] {
+		t.Fatalf("submodule: %v %v", got, err)
+	}
+	gitIn(t, parent, "config", "--file", filepath.Join(parent, ".git", "modules", "child", "config"), "core.worktree", dir)
+	if got, err := child.FileBlobs(t.Context(), paths); err != nil || got[paths[0]] != "" {
+		t.Fatalf("foreign index accepted: %v %v", got, err)
+	}
+}
+
 // A file that git cannot read does not fail the others: it gets no blob, the rest are hashed.
 func TestFileBlobsOneUnreadableFileDoesNotFailTheRest(t *testing.T) {
 	if os.Geteuid() == 0 {
