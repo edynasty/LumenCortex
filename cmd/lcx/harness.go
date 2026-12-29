@@ -45,6 +45,9 @@ func runHarnessCommand(ctx context.Context, engine *lcx.Engine, args []string) e
 		return err
 	}
 	if *probe {
+		if *id != "" && len(settings) > 0 {
+			return errors.New("--probe with --session is read-only; use --set on the next turn")
+		}
 		if fs.NArg() != 0 || *worktree || len(paths) > 0 {
 			return errors.New(harnessUsage)
 		}

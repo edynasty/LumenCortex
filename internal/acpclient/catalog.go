@@ -215,6 +215,11 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 		if err := c.call(ctx, o.setter, map[string]string{"sessionId": id, o.ID + "Id": value}, &struct{}{}); err != nil {
 			return err
 		}
+		// Legacy acknowledgements carry no catalog. Infer success only in
+		// the absence of an explicit report about this particular control.
+		if reported, err := c.applyPending(o.ID); err != nil || reported {
+			return err
+		}
 		return c.current(o.ID, value)
 	}
 	var v any = value
@@ -223,6 +228,9 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 	}
 	var result struct{ ConfigOptions catalog }
 	if err := c.call(ctx, "session/set_config_option", map[string]any{"sessionId": id, "configId": o.ID, "value": v}, &result); err != nil {
+		return err
+	}
+	if _, err := c.applyPending(""); err != nil {
 		return err
 	}
 	if result.ConfigOptions == nil {
@@ -237,6 +245,9 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 func (c *client) configure(ctx context.Context, saved, requested []Setting) error {
 	if len(saved) > maxOptions || len(requested) > maxOptions {
 		return ErrSetup
+	}
+	if _, err := c.applyPending(""); err != nil {
+		return err
 	}
 	options := c.info.ConfigOptions
 	kind := func(id string) string {
@@ -283,6 +294,9 @@ func (c *client) configure(ctx context.Context, saved, requested []Setting) erro
 				return err
 			}
 		}
+	}
+	if _, err := c.applyPending(""); err != nil {
+		return err
 	}
 	for _, s := range settings {
 		i := optionIndex(c.info.ConfigOptions, s.ID)

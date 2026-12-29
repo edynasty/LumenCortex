@@ -87,13 +87,14 @@ type Callbacks struct {
 
 type client struct {
 	*transport
-	info    Info
-	cb      Callbacks
-	nextID  int
-	harness string
-	caps    capabilities
-	legacy  []Option
-	tools   map[string]toolSummary
+	info     Info
+	cb       Callbacks
+	nextID   int
+	harness  string
+	caps     capabilities
+	legacy   []Option
+	stateErr error // an idle Info read cannot return a failed state transition
+	tools    map[string]toolSummary
 }
 
 // Session has exactly one owner at a time. It may be parked between turns,
@@ -126,7 +127,16 @@ func Open(ctx context.Context, launch Launch, remoteID string) (*Session, error)
 func (s *Session) Close() error          { return s.c.close() }
 func (s *Session) Done() <-chan struct{} { return s.c.peer.Done() }
 func (s *Session) Alive() bool           { return s.c.peer.Err() == nil && !s.c.process.RootExited() }
-func (s *Session) Info() Info            { return s.c.info }
+func (s *Session) Info() Info {
+	// A catalog probe can inspect a parked peer before the next Turn. Keep
+	// transition errors sticky so this read cannot bypass admission checks.
+	_, s.c.stateErr = s.c.applyPending("")
+	return s.c.info
+}
+
+// Restorable reports the immutable initialization handshake, not peer liveness.
+// Pool owners can inspect it without sending an RPC or waiting on the reader.
+func (s *Session) Restorable() bool { return s.c.caps.restoreMethod() != "" }
 
 // Run is the short-lived discovery path. A nil prompt never sends a turn.
 func Run(ctx context.Context, launch Launch, remoteID string, settings []Setting, prompt []map[string]any, cb Callbacks) (Info, error) {
@@ -224,6 +234,18 @@ type capabilities struct {
 	PromptCapabilities  struct{ EmbeddedContext, Image, Audio bool }
 }
 
+func (caps capabilities) restoreMethod() string {
+	resume := caps.SessionCapabilities.Resume
+	switch {
+	case len(resume) > 0 && (resume[0] == '{' || string(resume) == "true"):
+		return "session/resume"
+	case caps.LoadSession:
+		return "session/load"
+	default:
+		return ""
+	}
+}
+
 func (caps capabilities) supports(servers, prompt []map[string]any) bool {
 	for _, server := range servers {
 		switch server["type"] {
@@ -301,13 +323,8 @@ func (c *client) open(ctx context.Context, launch Launch, remoteID string) error
 		if !validID(remoteID) {
 			return ErrSetup
 		}
-		resume := c.caps.SessionCapabilities.Resume
-		switch {
-		case len(resume) > 0 && (resume[0] == '{' || string(resume) == "true"):
-			method = "session/resume"
-		case c.caps.LoadSession:
-			method = "session/load"
-		default:
+		method = c.caps.restoreMethod()
+		if method == "" {
 			return ErrResumeUnsupported
 		}
 		params["sessionId"] = remoteID
@@ -328,6 +345,11 @@ func (c *client) open(ctx context.Context, launch Launch, remoteID string) error
 	}
 	c.info.SessionID = session.SessionID
 	if err := c.setCatalog(session); err != nil {
+		return err
+	}
+	// A new session's ID and all legacy menus may first appear in the
+	// response. Apply the stream over that baseline, in wire order.
+	if _, err := c.applyPending(""); err != nil {
 		return err
 	}
 	// Only OMP is known to return a catalog with mode/effort but no model

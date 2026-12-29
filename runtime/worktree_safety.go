@@ -928,7 +928,7 @@ func (e *Engine) cleanupOwnedWorktree(ctx context.Context, sessionID string, opt
 			return cleanupPlan{}, nil, wrapPreflightError(err)
 		}
 		if role == WorktreeOwner {
-			if lease, err = e.ownerCheckoutLease(sessionID, identity.Path); err != nil {
+			if lease, err = e.ownerCheckoutLease(ctx, sessionID, identity.Path); err != nil {
 				return cleanupPlan{}, nil, wrapPreflightError(err)
 			}
 		}

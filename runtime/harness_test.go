@@ -495,6 +495,165 @@ func TestExternalHarnessFailedAndCancelledNeverCommit(t *testing.T) {
 	}
 }
 
+func parkedSession(t *testing.T, e *Engine, worktree bool) (string, string, *harnessPeer) {
+	t.Helper()
+	ctx := t.Context()
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "first", Harness: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	if worktree {
+		w, err := e.AttachWorktree(ctx, h.ID, "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = w.Path
+	}
+	if _, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.runsMu.Lock()
+	p := e.harnesses.idle[h.ID]
+	e.runsMu.Unlock()
+	if p == nil || !p.Alive() {
+		t.Fatal("expected live parked peer")
+	}
+	return h.ID, path, p
+}
+
+func TestExternalHarnessIdleShutdownFence(t *testing.T) {
+	for _, scenario := range []string{"resident", "tools-only"} {
+		t.Run(scenario, func(t *testing.T) {
+			e, _ := harnessEngine(t, scenario, true)
+			id, _, p := parkedSession(t, e, false)
+			ctx := t.Context()
+			inv := e.ResourceInventory(ctx)
+			if scenario == "tools-only" {
+				if !p.Restorable() || inv.NonRestorableHarnesses != 0 || !e.CanShutdownIdle(ctx) {
+					t.Fatalf("loadable peer blocked shutdown: %+v", inv)
+				}
+				return
+			}
+			if p.Restorable() || inv.NonRestorableHarnesses != 1 || e.CanShutdownIdle(ctx) || inv.SafeToReplace() {
+				t.Fatalf("idle conversation at risk: %+v", inv)
+			}
+			if res, err := e.ShutdownIdle(ctx); err != nil || res.State != ShutdownConfirmationRequired || !p.Alive() {
+				t.Fatalf("lost resident: %+v %v", res, err)
+			}
+			if _, err := e.ProbeHarness(ctx, id, "omp", []HarnessSetting{{ID: "mode", Value: "plan"}}); !errors.Is(err, ErrHostIntentUnsupported) {
+				t.Fatalf("bound mutation: %v", err)
+			}
+			if next, err := e.RunAgent(ctx, id, AgentOptions{Harness: "omp", Interactive: true, Input: "again"}); err != nil || next.Final != "turn 2 loaded false" {
+				t.Fatalf("lost resident: %+v %v", next, err)
+			}
+			e.expireHarnesses(time.Now().Add(harnessIdleTimeout))
+			if p.Alive() || !e.CanShutdownIdle(ctx) {
+				t.Fatal("expired peer kept workspace busy")
+			}
+		})
+	}
+}
+
+// Observe entry into the cancellation select, not a scheduling delay.
+type harnessWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (ctx harnessWaitContext) Done() <-chan struct{} {
+	select {
+	case ctx.waiting <- struct{}{}:
+	default:
+	}
+	return ctx.Context.Done()
+}
+
+func TestExternalHarnessRetirementHoldsCheckoutUntilClose(t *testing.T) {
+	e, _ := harnessEngine(t, "resident", true)
+	id, path, p := parkedSession(t, e, true)
+	alias := filepath.Join(t.TempDir(), filepath.Base(path))
+	loan, err := e.ownerCheckoutLease(t.Context(), id, alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.acquireWorktreeLease(path, false); !errors.Is(err, ErrWorktreeBusy) {
+		t.Fatalf("lease not exclusive: %v", err)
+	}
+	if err := loan.Release(); err != nil {
+		t.Fatal(err)
+	}
+	e.runsMu.Lock()
+	e.detachHarnessLocked(id)
+	e.runsMu.Unlock()
+	defer func() {
+		if p != nil {
+			e.retireHarness(id, p)
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wait := harnessWaitContext{ctx, make(chan struct{}, 1)}
+	errs := make(chan error, 1)
+	go func() {
+		_, err := e.takeHarness(wait, id, p.epoch+1, &harnessTurn{remoteID: p.Info().SessionID}, p.launch)
+		errs <- err
+	}()
+	select {
+	case <-wait.waiting:
+	case err := <-errs:
+		t.Fatalf("ran while closing: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("no wait")
+	}
+	cancel()
+	if err := <-errs; !errors.Is(err, context.Canceled) {
+		t.Fatalf("take: %v", err)
+	}
+	probeCtx, stop := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer stop()
+	if _, err := e.ProbeHarness(probeCtx, id, "omp", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("probe bypassed retiring peer: %v", err)
+	}
+	wait = harnessWaitContext{t.Context(), make(chan struct{}, 1)}
+	go func() { held, err := e.ownerCheckoutLease(wait, id, path); errs <- errors.Join(err, held.Release()) }()
+	select {
+	case <-wait.waiting:
+	case err := <-errs:
+		t.Fatalf("false busy or double lease: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("no lease wait")
+	}
+	err = e.retireHarness(id, p)
+	p = nil
+	if leaseErr := <-errs; err != nil || leaseErr != nil {
+		t.Fatalf("close: %v, lease: %v", err, leaseErr)
+	}
+}
+
+func TestExternalHarnessLRUSkipsPinnedOwners(t *testing.T) {
+	e, _ := harnessEngine(t, "resident", true)
+	var ids []string
+	var peers []*harnessPeer
+	for range maxIdleHarnesses {
+		id, _, p := parkedSession(t, e, false)
+		ids = append(ids, id)
+		peers = append(peers, p)
+	}
+	e.runsMu.Lock()
+	e.runs[ids[0]] = &trackedRun{}
+	if e.harnessProbes == nil {
+		e.harnessProbes = make(map[string]context.CancelFunc)
+	}
+	e.harnessProbes[ids[1]] = func() {}
+	e.runsMu.Unlock()
+	defer func() { e.runsMu.Lock(); delete(e.runs, ids[0]); delete(e.harnessProbes, ids[1]); e.runsMu.Unlock() }()
+	parkedSession(t, e, false)
+	if !peers[0].Alive() || !peers[1].Alive() || peers[2].Alive() || !peers[3].Alive() {
+		t.Fatal("evicted a running or probed owner instead of oldest unpinned peer")
+	}
+}
+
 func TestExternalHarnessResidentRestoreAndModeFence(t *testing.T) {
 	for _, scenario := range []string{"load", "resume", "refuse-plan", "resident"} {
 		t.Run(scenario, func(t *testing.T) {

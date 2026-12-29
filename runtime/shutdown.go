@@ -282,9 +282,11 @@ type HostResourceInventory struct {
 	DisablingPlugins         int
 	ActiveEvalKernels        int
 	ActiveNotebookRuns       int
-	workspaceEffects         int
-	idleBuiltins             int
-	incomplete               bool
+	// Live, idle conversations that cannot be reconstructed after closing.
+	NonRestorableHarnesses int `json:"-"`
+	workspaceEffects       int
+	idleBuiltins           int
+	incomplete             bool
 }
 
 // HasActiveExecutionWork reports whether the Engine currently owns active runs, queued/running
@@ -303,7 +305,7 @@ func (inv HostResourceInventory) SafeToReplace() bool {
 // The on-demand language cache and unleased, worker-free built-ins are
 // automatic services, not user sessions. Host-managed LSP is never exempt.
 func (inv HostResourceInventory) canShutdownIdle() bool {
-	return !inv.incomplete && inv.workspaceEffects == 0 && !inv.HasActiveExecutionWork() &&
+	return !inv.incomplete && inv.workspaceEffects == 0 && inv.NonRestorableHarnesses == 0 && !inv.HasActiveExecutionWork() &&
 		inv.MCPServers == 0 && inv.RunningPlugins == inv.idleBuiltins && inv.DisablingPlugins == 0 &&
 		inv.ActiveDebugSessions == 0 && inv.PausedDebugSessions == 0 &&
 		inv.ActiveAgentDebugSessions == 0 && inv.ActiveEvalKernels == 0 && inv.ActiveNotebookRuns == 0
@@ -314,6 +316,12 @@ func (e *Engine) finishInventoryLocked(inv *HostResourceInventory, jobs int) {
 	inv.ActiveJobs = jobs
 	inv.AdmittingJobs = e.jobAdmissions
 	inv.workspaceEffects = e.workspaceEffects
+	now := time.Now()
+	for _, p := range e.harnesses.idle {
+		if now.Sub(p.idleSince) < harnessIdleTimeout && p.Alive() && !p.Restorable() {
+			inv.NonRestorableHarnesses++
+		}
+	}
 }
 
 // ResourceInventory samples the Engine's existing registries. Each manager

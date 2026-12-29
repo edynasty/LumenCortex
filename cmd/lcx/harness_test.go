@@ -8,6 +8,15 @@ import (
 	"testing"
 )
 
+func TestCLIExternalHarnessProbeCannotSetBoundSession(t *testing.T) {
+	file, ws := isolatedCLIEnv(t)
+	writeConfig(t, file, fmt.Sprintf(`{"trustedWorkspaces":[%q]}`, ws))
+	_, stderr, err := runCLISubprocess(t, ws, nil, "harness", "omp", "--probe", "--session", "bound", "--set", "mode=plan")
+	if err == nil || !strings.Contains(stderr, "--probe with --session is read-only") {
+		t.Fatalf("bound probe: %v %s", err, stderr)
+	}
+}
+
 func TestCLIExternalHarnessCannotFallBackToNative(t *testing.T) {
 	file, ws := isolatedCLIEnv(t)
 	missing := filepath.Join(t.TempDir(), "missing-agent")

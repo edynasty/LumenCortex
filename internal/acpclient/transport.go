@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -19,9 +20,10 @@ import (
 )
 
 const (
-	maxFrame  = 64 << 20
-	stopGrace = 250 * time.Millisecond
-	termGrace = 1500 * time.Millisecond
+	maxFrame   = 64 << 20
+	stopGrace  = 250 * time.Millisecond
+	termGrace  = 1500 * time.Millisecond
+	drainLimit = 4 * time.Second
 	// Negative phases never allow a reverse permission request. Setters may
 	// still notify us of changes to other controls, especially the mode.
 	phaseSetup  = -1
@@ -58,6 +60,13 @@ type transport struct {
 	// Positive while prompting, negative during setup, zero while idle. The
 	// reader ends each exchange at the response, before delivering it.
 	active atomic.Int64
+	// Non-prompt pushes have no guaranteed caller (the session may be
+	// parked). Only the serial owner applies them or invokes callbacks.
+	stateMu        sync.Mutex
+	states         []statePush
+	stateBytes     int
+	stateSessionID string
+	readingIdle    bool
 }
 
 func start(ctx context.Context, launch Launch) (*transport, error) {
@@ -113,8 +122,8 @@ func start(ctx context.Context, launch Launch) (*transport, error) {
 	go t.write(stdin)
 	go func() {
 		t.waitErr = process.Wait()
-		stdin.Close() // interrupt a write even if a detached reader kept its end
-		output.drain(t.readerDone)
+		stdin.Close()               // interrupt a write even if a detached reader kept its end
+		output.drain(t.peer.Done()) // reader EOF or explicit owner cancellation
 		close(t.exited)
 	}()
 	return t, nil
@@ -143,9 +152,8 @@ func (t *transport) close() error {
 }
 
 // A peer can exit while a large tool update is still being decoded. Its
-// end_turn may still be in the kernel pipe. Only interrupt a physical read
-// that has remained blocked since group exit (a detached writer kept its FD),
-// never put a time limit on decoding or handing frames to the turn owner.
+// end_turn may still be in the kernel pipe. Give queued frames time to drain,
+// but bound even a detached writer trickling bytes without a newline.
 type peerOutput struct {
 	pipe     *os.File
 	sequence atomic.Uint64 // odd during Read; each physical read has a distinct value
@@ -163,9 +171,13 @@ func (o *peerOutput) drain(done <-chan struct{}) {
 	before := o.sequence.Load()
 	ticker := time.NewTicker(stopGrace)
 	defer ticker.Stop()
+	deadline := time.NewTimer(drainLimit)
+	defer deadline.Stop()
 	for {
 		select {
 		case <-done:
+			return
+		case <-deadline.C:
 			return
 		case <-ticker.C:
 			after := o.sequence.Load()
@@ -182,16 +194,41 @@ func (t *transport) read(stdout *peerOutput) {
 	defer t.disconnect() // interrupt an approval on peer EOF
 	defer close(t.frames)
 	r := bufio.NewReaderSize(stdout, 32<<10)
+	var reply frame
 	idleBytes := 0
 	for t.peer.Err() == nil {
+		if reply.Result != nil || reply.Error != nil {
+			// Process complete notifications already buffered behind a response
+			// before the owner verifies settings or begins another exchange.
+			buffered, _ := r.Peek(idleBytes)
+			if bytes.IndexByte(buffered, '\n') < 0 {
+				if idleBytes != 0 {
+					t.stateMu.Lock()
+					t.readingIdle = true // a partial frame cannot be classified yet
+					t.stateMu.Unlock()
+				}
+				select {
+				case t.frames <- reply:
+				case <-t.peer.Done():
+					return
+				}
+				reply = frame{}
+			}
+		}
 		if _, err := r.Peek(1); err != nil {
 			return
 		}
 		active := t.active.Load()
-		if idleBytes > 0 {
-			active = 0 // already buffered behind the preceding response
+		if active == 0 || idleBytes > 0 {
+			t.stateMu.Lock()
+			active = t.active.Load()
+			if idleBytes > 0 {
+				active = 0 // already buffered behind the preceding response
+			}
+			t.readingIdle = active == 0
+			t.stateMu.Unlock()
 		}
-		line, size, err := readFrame(r, active == phasePrompt || active == phaseConfig)
+		line, size, err := readFrame(r, active == phasePrompt)
 		if err != nil {
 			return
 		}
@@ -207,8 +244,16 @@ func (t *transport) read(stdout *peerOutput) {
 			if f.Result != nil || f.Error != nil {
 				return
 			}
+			if f.ID == nil && f.Method == "session/update" && active != phasePrompt && !t.queueState(f.Params) {
+				return
+			}
+			if active == 0 {
+				t.stateMu.Lock()
+				t.readingIdle = idleBytes != 0
+				t.stateMu.Unlock()
+			}
 			if f.ID == nil {
-				if (active != phasePrompt && active != phaseConfig) || f.Method != "session/update" {
+				if active != phasePrompt || f.Method != "session/update" {
 					continue
 				}
 			} else {
@@ -230,6 +275,10 @@ func (t *transport) read(stdout *peerOutput) {
 			}
 			t.active.Store(0)
 			idleBytes = r.Buffered()
+			if idleBytes != 0 {
+				reply = f
+				continue
+			}
 		}
 		select {
 		case t.frames <- f:
@@ -239,9 +288,9 @@ func (t *transport) read(stdout *peerOutput) {
 	}
 }
 
-// Keep the common case in the reader's buffer. During load, history can be
-// many MiB per update. Skip only the top-level params value, never a suffix:
-// method, id, result or error can follow the payload in any order.
+// Keep the common case in the reader's buffer. For fragmented non-prompt
+// frames, project the envelope and state fields while validating skipped
+// history in place. Neither method nor sessionUpdate has to come first.
 func readFrame(r *bufio.Reader, prompting bool) ([]byte, int, error) {
 	p := frameReader{r: r}
 	if !p.readChunk() {
@@ -252,14 +301,13 @@ func readFrame(r *bufio.Reader, prompting bool) ([]byte, int, error) {
 	}
 	var line []byte
 	if !prompting {
-		if start := paramsStart(p.chunk); start >= 0 {
-			line = append(line, p.chunk[:start]...)
-			p.chunk = p.chunk[start:]
-			if !p.skipValue(1) {
-				return nil, p.size, ErrProtocol
-			}
-			line = append(line, '{', '}')
+		p.space()
+		line, ok := p.project(nil, 0)
+		p.space()
+		if !ok || !p.take('\n') {
+			return nil, p.size, ErrProtocol
 		}
+		return append(line, '\n'), p.size, nil
 	}
 	for {
 		line = append(line, p.chunk...)
@@ -279,9 +327,20 @@ type frameReader struct {
 	chunk []byte
 	size  int
 	more  bool
+	// While copying a selected value, keep its current fragment until the
+	// next ReadSlice invalidates the buffer. Skipped values need no copy.
+	fragment, captured []byte
+	limit              int
 }
 
 func (p *frameReader) readChunk() bool {
+	if p.fragment != nil {
+		if len(p.captured)+len(p.fragment) > p.limit {
+			p.more = false
+			return false
+		}
+		p.captured = append(p.captured, p.fragment...)
+	}
 	chunk, err := p.r.ReadSlice('\n')
 	p.size += len(chunk)
 	p.more = err == bufio.ErrBufferFull
@@ -290,6 +349,9 @@ func (p *frameReader) readChunk() bool {
 		return false
 	}
 	p.chunk = chunk
+	if p.fragment != nil {
+		p.fragment = chunk
+	}
 	return true
 }
 
@@ -439,31 +501,71 @@ func (p *frameReader) skipString() bool {
 	}
 }
 
-// Inspect the first fragment only. If the envelope is unusual or inconclusive,
-// fall back to ordinary bounded decoding rather than guessing at its meaning.
-func paramsStart(chunk []byte) int {
-	d := json.NewDecoder(bytes.NewReader(chunk))
-	if tok, _ := d.Token(); tok != json.Delim('{') {
-		return -1
+func (p *frameReader) copyValue(dst []byte, depth, limit int) ([]byte, bool) {
+	p.captured, p.fragment, p.limit = dst, p.chunk, len(dst)+limit
+	if !p.skipValue(depth) {
+		return nil, false
 	}
-	for d.More() {
-		key, err := d.Token()
-		if err != nil {
-			break
-		}
-		if key == "params" {
-			tok, _ := d.Token()
-			if tok == json.Delim('{') || tok == json.Delim('[') {
-				return int(d.InputOffset()) - 1
-			}
-			break
-		}
-		var value json.RawMessage
-		if d.Decode(&value) != nil {
-			break
-		}
+	tail := p.fragment[:len(p.fragment)-len(p.chunk)]
+	if len(p.captured)+len(tail) > p.limit {
+		return nil, false
 	}
-	return -1
+	dst = append(p.captured, tail...)
+	p.captured, p.fragment = nil, nil
+	return dst, true
+}
+
+// Only descend into envelope.params.update. A nested tool or history payload
+// cannot masquerade as a configuration change by using the same field names.
+func (p *frameReader) project(dst []byte, depth int) ([]byte, bool) {
+	if !p.take('{') {
+		return append(dst, '{', '}'), depth != 0 && p.skipValue(depth)
+	}
+	dst = append(dst, '{')
+	p.space()
+	if p.take('}') {
+		return append(dst, '}'), true
+	}
+	for {
+		if p.peek() != '"' {
+			return nil, false
+		}
+		start := len(dst)
+		if dst[start-1] != '{' {
+			dst = append(dst, ',')
+		}
+		keyStart := len(dst)
+		var ok bool
+		dst, ok = p.copyValue(dst, depth+1, maxFrame)
+		var key string
+		if !ok || json.Unmarshal(dst[keyStart:], &key) != nil {
+			return nil, false
+		}
+		p.space()
+		if !p.take(':') {
+			return nil, false
+		}
+		p.space()
+		dst = append(dst, ':')
+		switch {
+		case depth == 0 && key == "params", depth == 1 && key == "update":
+			dst, ok = p.project(dst, depth+1)
+		case depth == 0, depth == 1 && key == "sessionId", depth == 2 && (key == "sessionUpdate" || key == "currentModeId" || key == "currentModelId"):
+			dst, ok = p.copyValue(dst, depth+1, maxFrame)
+		case depth == 2 && key == "configOptions":
+			dst, ok = p.copyValue(dst, depth+1, maxCatalogBytes)
+		default:
+			dst, ok = dst[:start], p.skipValue(depth+1)
+		}
+		if !ok {
+			return nil, false
+		}
+		p.space()
+		if !p.take(',') {
+			return append(dst, '}'), p.take('}')
+		}
+		p.space()
+	}
 }
 
 func (t *transport) decline(f frame) error {
@@ -484,7 +586,20 @@ func (t *transport) write(stdin *os.File) {
 		case <-t.stopWriter:
 			return
 		case req := <-t.writes:
-			if req.active != 0 {
+			if req.active == phasePrompt {
+				// A push during Ready or prompt encoding invalidates the verified
+				// snapshot. Never send user input on the strength of stale state.
+				t.stateMu.Lock()
+				pending := t.readingIdle || len(t.states) != 0
+				if !pending {
+					t.active.Store(phasePrompt)
+				}
+				t.stateMu.Unlock()
+				if pending {
+					req.done <- ErrSetup
+					continue
+				}
+			} else if req.active != 0 {
 				t.active.Store(req.active)
 			}
 			_, err := stdin.Write(req.data)
@@ -533,6 +648,9 @@ func (t *transport) send(ctx context.Context, msg map[string]any) error {
 	case <-peerGone:
 		return ErrProtocol
 	case err := <-req.done:
+		if err == ErrSetup {
+			return ErrSetup
+		}
 		if err != nil {
 			return ErrProtocol
 		}

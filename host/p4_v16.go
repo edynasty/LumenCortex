@@ -375,30 +375,17 @@ func (h *callEnv) admitP4(ctx context.Context, m hostapi.Method, raw json.RawMes
 	}
 	p.checkoutDigest = checkoutDigest
 
-	// A known ID cannot authorize cancelling an invisible session or modifying
-	// its checkout. Preflight and read-only workspace requests need no executor.
-	if h.cc.HostAPIMinor < 12 {
-		switch m.Name {
-		case hostapi.MethodHubControl, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodWorktreesRemove:
-			if err := h.executionAccess(ctx, sessionID); err != nil {
-				return h.mapError(err)
-			}
+	// A known session ID must not bypass executor visibility, even on optional
+	// session scopes, queries and streams. Check before reserving any receipt.
+	if sessionID != "" && (p.v17 == nil || h.cc.HostAPIMinor < 12) {
+		if err := h.p4SessionAccess(ctx, sessionID, ""); err != nil {
+			return err
 		}
 	}
-
-	// Session existence and fencing; a borrowed owner's visibility is enforced inside Core.
-	if sessionID != "" && p.v17 == nil {
-		if err := h.engine.HostSessionAccess(ctx, sessionID); err != nil {
-			if hostapi.IsV16WP3Method(m.Name) {
-				return hostapi.NewError(hostapi.CodeNotFound, "")
-			}
-			return h.p3Error(err)
-		}
-		// WP3 uses the checkout pinned above, never a terminal working directory.
-		if !hostapi.IsV16WP3Method(m.Name) {
-			if _, _, err := h.engine.HostTerminalCwd(ctx, sessionID); err != nil {
-				return h.p4Error(err)
-			}
+	// WP3 and 1.7 use the checkout pinned above, never a terminal working directory.
+	if sessionID != "" && p.v17 == nil && !hostapi.IsV16WP3Method(m.Name) {
+		if _, _, err := h.engine.HostTerminalCwd(ctx, sessionID); err != nil {
+			return h.p4Error(err)
 		}
 	}
 
@@ -490,6 +477,31 @@ func (p *p4Call) projectionOnly() bool {
 	return p.method.Kind == hostapi.KindQuery && (p.v17 != nil || hostapi.IsV16WP3Method(p.method.Name))
 }
 
+// A create-with-context receipt has a workspace scope but binds the session
+// it created. Use that durable ID, not an optional receipt lookup filter.
+func (h *callEnv) p4SessionAccess(ctx context.Context, sid, created string) error {
+	if sid != "" {
+		if err := h.executionAccess(ctx, sid); err != nil {
+			if hostapi.CodeOf(err) == hostapi.CodeNotSupported {
+				return err
+			}
+			if h.p4 != nil && (h.p4.v17 != nil || hostapi.IsV16WP3Method(h.p4.method.Name)) {
+				return hostapi.NewError(hostapi.CodeNotFound, "")
+			}
+			return h.p3Error(err)
+		}
+	}
+	if created != "" {
+		if h.engine.WP8SessionAccess(ctx, created) != nil {
+			return hostapi.NewError(hostapi.CodeNotFound, "")
+		}
+		if err := h.executorAccess(ctx, created, h.cc.HostAPIMinor); err != nil {
+			return h.p3Error(err)
+		}
+	}
+	return nil
+}
+
 func (h *callEnv) recheckP4(ctx context.Context) error {
 	p := h.p4
 	if err := ctx.Err(); err != nil {
@@ -516,16 +528,17 @@ func (h *callEnv) recheckP4(ctx context.Context) error {
 		return hostapi.NewError(hostapi.CodeNotFound, "")
 	default:
 	}
-	if p.sessionID != "" {
-		if err := h.engine.HostSessionAccess(ctx, p.sessionID); err != nil {
-			if p.v17 != nil || hostapi.IsV16WP3Method(p.method.Name) {
-				return hostapi.NewError(hostapi.CodeNotFound, "")
-			}
-			return h.p3Error(err)
-		}
+	if err := h.p4SessionAccess(ctx, p.sessionID, p.createdSession); err != nil {
+		return err
 	}
-	if p.createdSession != "" && h.engine.WP8SessionAccess(ctx, p.createdSession) != nil {
-		return hostapi.NewError(hostapi.CodeNotFound, "")
+	// A handoff may start a second session. The source's executor grants no
+	// authority over the destination, including on replay.
+	if p.v17 != nil && h.cc.HostAPIMinor < 12 {
+		if r, ok := p.v17.body.(*hostapi.HubControlRequest); ok && r.Args != nil && r.Args.Target != "" && r.Args.Target != p.sessionID {
+			if err := h.p4SessionAccess(ctx, r.Args.Target, ""); err != nil {
+				return err
+			}
+		}
 	}
 	if current, cerr := h.p4BoundCheckout(ctx, p.scope, p.checkoutDigest); cerr != nil || current != p.checkoutDigest {
 		return hostapi.NewError(hostapi.CodeNotFound, "")

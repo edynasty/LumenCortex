@@ -162,7 +162,7 @@ func TestCheckResultsPageAndArtifactsReadAsText(t *testing.T) {
 	var requests atomic.Int32
 	r := openChecksWorkspace(t, workspace, func(w http.ResponseWriter, _ *http.Request) {
 		if n := requests.Add(1); n%2 == 1 {
-			replyToolCall(w, "w", "write_file", fmt.Sprintf(`{"path":"README.md","content":"edited by the run %d\n"}`, n))
+			replyToolCall(w, fmt.Sprintf("w-%d", n), "write_file", fmt.Sprintf(`{"path":"README.md","content":"edited by the run %d\n"}`, n))
 			return
 		}
 		replyText(w, "done")

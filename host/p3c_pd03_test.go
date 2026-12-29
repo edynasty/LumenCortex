@@ -206,6 +206,60 @@ func TestP3CPD03SnapshotTruthBoundsAndRevision(t *testing.T) {
 	}
 }
 
+func TestP3CPD03LegacyExecutorMembership(t *testing.T) {
+	ctx := t.Context()
+	f := newP4Fixture(t, true)
+	visible := []string{"absent"}
+	var hidden string
+	want := []hostapi.SessionMembershipEntry{{SessionID: "absent", Status: hostapi.MembershipAbsent}}
+	for _, harness := range []string{"lcx", "omp", "agy", "opencode"} {
+		s, err := f.engine.NewSession(ctx, runtime.SessionOptions{Goal: "private membership goal", Harness: harness})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, info, err := f.engine.Session(ctx, s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, hostapi.SessionMembershipEntry{SessionID: s.ID, Status: hostapi.MembershipPresent, ResourceRevision: sessionView(info).ResourceRevision})
+		if harness == "opencode" {
+			hidden = s.ID
+		} else {
+			visible = append(visible, s.ID)
+		}
+	}
+	mixed := append(slices.Clone(visible), hidden)
+	for minor := 5; minor <= 12; minor++ {
+		cc := f.cc("")
+		cc.HostAPIMinor = minor
+		for _, ids := range [][]string{visible, mixed, {hidden}} {
+			req := mustJSON(t, hostapi.SessionMembershipConfirmRequest{Scope: f.scope(), SessionIDs: ids})
+			out, err := f.facade.Call(ctx, cc, hostapi.MethodSessionConfirmMembership, req)
+			if minor < 12 && slices.Contains(ids, hidden) {
+				if hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 || strings.Contains(err.Error(), hidden) || strings.Contains(err.Error(), "opencode") {
+					t.Fatalf("1.%d exposed hidden membership: %s %v", minor, out, err)
+				}
+				continue
+			}
+			var got hostapi.SessionMembershipConfirmResponse
+			expected := want[:len(ids)]
+			if ids[0] == hidden {
+				expected = want[len(want)-1:]
+			}
+			if err != nil || json.Unmarshal(out, &got) != nil || !slices.Equal(got.Entries, expected) {
+				t.Fatalf("1.%d membership: %s %v", minor, out, err)
+			}
+		}
+	}
+	cc := f.cc("")
+	cc.HostAPIMinor = 11
+	cc.Gate = NewGrantGate([]string{hostapi.CapSessionsConfirmMembership}, nil)
+	req := mustJSON(t, hostapi.SessionMembershipConfirmRequest{Scope: f.scope(), SessionIDs: mixed})
+	if out, err := f.facade.Call(ctx, cc, hostapi.MethodSessionConfirmMembership, req); hostapi.CodeOf(err) != hostapi.CodePermissionDenied || len(out) != 0 {
+		t.Fatalf("missing sessions.read: %s %v", out, err)
+	}
+}
+
 func TestP3CPD03SameReadSnapshotAcrossCommittedWrite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

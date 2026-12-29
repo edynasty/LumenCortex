@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +35,7 @@ func openEditingRuntime(t *testing.T) *editingRun {
 		run.mu.Unlock()
 		// One write per run: the first request of each run calls write_file, the next answers done.
 		if n%2 == 1 {
-			replyToolCall(w, "write-1", "write_file", `{"path":"a.txt","content":"alpha\n"}`)
+			replyToolCall(w, fmt.Sprintf("write-%d", n), "write_file", `{"path":"a.txt","content":"alpha\n"}`)
 			return
 		}
 		replyText(w, "done")

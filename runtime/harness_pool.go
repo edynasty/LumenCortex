@@ -24,6 +24,7 @@ const (
 // never wait for process I/O or an approval while holding that lock.
 type harnessPool struct {
 	idle       map[string]*harnessPeer
+	closing    map[string]chan struct{} // detached, still owns the process or checkout
 	catalogs   []harnessCatalog
 	stop       chan struct{}
 	watch      sync.WaitGroup
@@ -43,6 +44,7 @@ type harnessPeer struct {
 	epoch     int64
 	idleSince time.Time
 	lease     *runlock.Lock
+	borrowed  bool // ownerCheckoutLease lends this peer's shared checkout lock
 }
 
 func (p *harnessPeer) matches(launch acpclient.Launch) bool {
@@ -74,13 +76,62 @@ func (l *ownerCheckoutLease) Release() error {
 	return err
 }
 
-func (e *Engine) ownerCheckoutLease(id, path string) (*ownerCheckoutLease, error) {
-	l := new(ownerCheckoutLease)
+// lockHarness returns with runsMu held on success. A peer removed from idle
+// is not reusable until both the process and its checkout lease have gone.
+func (e *Engine) lockHarness(ctx context.Context, id string) error {
+	for {
+		e.runsMu.Lock()
+		if err := ctx.Err(); err != nil {
+			e.runsMu.Unlock()
+			return err
+		}
+		done := e.harnesses.closing[id]
+		if done == nil {
+			return nil
+		}
+		e.runsMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+}
+
+// detachHarnessLocked transfers ownership to exactly one retireHarness.
+func (e *Engine) detachHarnessLocked(id string) *harnessPeer {
+	p := e.harnesses.idle[id]
+	if p != nil {
+		delete(e.harnesses.idle, id)
+		if e.harnesses.closing == nil {
+			e.harnesses.closing = make(map[string]chan struct{})
+		}
+		e.harnesses.closing[id] = make(chan struct{})
+	}
+	return p
+}
+
+func (e *Engine) retireHarness(id string, p *harnessPeer) error {
+	err := p.close()
 	e.runsMu.Lock()
+	if err != nil {
+		e.harnesses.cleanupErr = errors.Join(e.harnesses.cleanupErr, err)
+	}
+	close(e.harnesses.closing[id])
+	delete(e.harnesses.closing, id)
+	e.runsMu.Unlock()
+	return err
+}
+
+func (e *Engine) ownerCheckoutLease(ctx context.Context, id, path string) (*ownerCheckoutLease, error) {
+	l := new(ownerCheckoutLease)
+	if err := e.lockHarness(ctx, id); err != nil {
+		return nil, err
+	}
 	p := e.harnesses.idle[id]
 	var shared *runlock.Lock
-	if p != nil && p.launch.Dir == path {
-		shared, p.lease = p.lease, nil
+	if p != nil && p.lease != nil && sameDirectory(p.launch.Dir, e.worktreeResourcePath(path)) {
+		shared, p.lease, p.borrowed = p.lease, nil, true
 	}
 	e.runsMu.Unlock()
 	if shared != nil {
@@ -98,11 +149,11 @@ func (e *Engine) ownerCheckoutLease(id, path string) (*ownerCheckoutLease, error
 				return lease.Release()
 			}
 			if err != nil {
-				delete(e.harnesses.idle, id)
+				e.detachHarnessLocked(id)
 				e.runsMu.Unlock()
-				return errors.Join(err, p.close())
+				return errors.Join(err, e.retireHarness(id, p))
 			}
-			p.lease = lease
+			p.lease, p.borrowed = lease, false
 			e.runsMu.Unlock()
 			return nil
 		}
@@ -140,19 +191,23 @@ func (e *Engine) cacheHarnessLocked(id string, epoch int64, info acpclient.Info)
 }
 
 func (e *Engine) takeHarness(ctx context.Context, id string, epoch int64, t *harnessTurn, launch acpclient.Launch) (*harnessPeer, error) {
-	e.runsMu.Lock()
+	if err := e.lockHarness(ctx, id); err != nil {
+		return nil, err
+	}
 	p := e.harnesses.idle[id]
-	delete(e.harnesses.idle, id)
+	// Environment, MCP grants, executable, checkout and remote ownership
+	// all have to match. The previous run might have been on another host.
+	if p != nil && p.epoch+1 == epoch && p.checkout == t.checkout && p.Info().SessionID == t.remoteID &&
+		time.Since(p.idleSince) < harnessIdleTimeout && p.matches(launch) && p.Alive() {
+		delete(e.harnesses.idle, id)
+		e.runsMu.Unlock()
+		p.epoch = epoch
+		return p, nil
+	}
+	e.detachHarnessLocked(id)
 	e.runsMu.Unlock()
 	if p != nil {
-		// Environment, MCP grants, executable, checkout and remote ownership
-		// all have to match. The previous run might have been on another host.
-		if p.epoch+1 == epoch && p.checkout == t.checkout && p.Info().SessionID == t.remoteID &&
-			time.Since(p.idleSince) < harnessIdleTimeout && p.matches(launch) && p.Alive() {
-			p.epoch = epoch
-			return p, nil
-		}
-		if err := p.close(); err != nil {
+		if err := e.retireHarness(id, p); err != nil {
 			return nil, err
 		}
 	}
@@ -175,28 +230,39 @@ func (e *Engine) takeHarness(ctx context.Context, id string, epoch int64, t *har
 
 func (e *Engine) parkHarness(ctx context.Context, id string, p *harnessPeer) {
 	var retire *harnessPeer
+	var oldest string
 	e.runsMu.Lock()
 	if !e.closing && ctx.Err() == nil && p.Alive() {
 		if e.harnesses.idle == nil {
 			e.harnesses.idle = make(map[string]*harnessPeer)
 		}
 		if len(e.harnesses.idle) >= maxIdleHarnesses {
-			var oldest string
 			for key, old := range e.harnesses.idle {
+				if e.runs[key] != nil || e.harnessProbes[key] != nil || old.borrowed {
+					continue
+				}
 				if retire == nil || old.idleSince.Before(retire.idleSince) {
 					oldest, retire = key, old
 				}
 			}
-			delete(e.harnesses.idle, oldest)
+			if retire == nil {
+				// All slots are pinned; do not evict another owner's peer.
+				e.runsMu.Unlock()
+				e.closeHarnessPeer(p)
+				return
+			}
+			e.detachHarnessLocked(oldest)
 		}
 		p.idleSince = time.Now()
 		e.harnesses.idle[id] = p
 	} else {
-		retire = p
+		e.runsMu.Unlock()
+		e.closeHarnessPeer(p)
+		return
 	}
 	e.runsMu.Unlock()
 	if retire != nil {
-		e.closeHarnessPeer(retire)
+		e.retireHarness(oldest, retire)
 	}
 }
 
@@ -252,17 +318,15 @@ func (e *Engine) watchHarnessesLocked() {
 
 func (e *Engine) expireHarnesses(now time.Time) {
 	e.runsMu.Lock()
-	var expired []*harnessPeer
+	var wg sync.WaitGroup
 	for id, p := range e.harnesses.idle {
-		if now.Sub(p.idleSince) >= harnessIdleTimeout || !p.Alive() {
-			delete(e.harnesses.idle, id)
-			expired = append(expired, p)
+		if !p.borrowed && (now.Sub(p.idleSince) >= harnessIdleTimeout || !p.Alive()) {
+			e.detachHarnessLocked(id)
+			wg.Go(func() { e.retireHarness(id, p) })
 		}
 	}
 	e.runsMu.Unlock()
-	for _, p := range expired {
-		e.closeHarnessPeer(p)
-	}
+	wg.Wait()
 }
 
 // InvalidateHarnesses revokes both outstanding and idle ACP authority without
@@ -277,14 +341,19 @@ func (e *Engine) InvalidateHarnesses() {
 	for _, cancel := range e.harnessProbes {
 		cancel()
 	}
-	idle := e.harnesses.idle
-	e.harnesses.idle, e.harnesses.catalogs = nil, nil
-	e.runsMu.Unlock()
-	var wg sync.WaitGroup
-	for _, p := range idle {
-		wg.Go(func() { e.closeHarnessPeer(p) })
+	e.harnesses.catalogs = nil
+	for id, p := range e.harnesses.idle {
+		e.detachHarnessLocked(id)
+		go e.retireHarness(id, p)
 	}
-	wg.Wait()
+	pending := make([]chan struct{}, 0, len(e.harnesses.closing))
+	for _, done := range e.harnesses.closing {
+		pending = append(pending, done)
+	}
+	e.runsMu.Unlock()
+	for _, done := range pending {
+		<-done
+	}
 }
 
 // Called only after a committed fence or authorized checkout unbind. A probe
@@ -294,12 +363,15 @@ func (e *Engine) forgetHarness(id string) error {
 	if cancel := e.harnessProbes[id]; cancel != nil {
 		cancel()
 	}
-	p := e.harnesses.idle[id]
-	delete(e.harnesses.idle, id)
+	p := e.detachHarnessLocked(id)
+	done := e.harnesses.closing[id]
 	e.harnesses.catalogs = slices.DeleteFunc(e.harnesses.catalogs, func(entry harnessCatalog) bool { return entry.id == id })
 	e.runsMu.Unlock()
 	if p != nil {
-		return p.close()
+		return e.retireHarness(id, p)
+	}
+	if done != nil {
+		<-done
 	}
 	return nil
 }

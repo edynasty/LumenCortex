@@ -539,8 +539,8 @@ func (h *callEnv) p3GuardedWrite(ctx context.Context, write func(json.RawMessage
 	// caller's optional filter, must still be visible at actual delivery.
 	if p := h.outboundReceiptProof; p != nil {
 		return func(out json.RawMessage, receipt *hostapi.CommandReceipt) error {
-			if p.createdSession != "" && h.engine.WP8SessionAccess(ctx, p.createdSession) != nil {
-				return hostapi.NewError(hostapi.CodeNotFound, "")
+			if err := h.p4SessionAccess(ctx, p.Scope.SessionID, p.createdSession); err != nil {
+				return err
 			}
 			if err := h.CheckP4ReceiptCheckout(ctx, p.Scope, p.CheckoutDigest); err != nil {
 				return err

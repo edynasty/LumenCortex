@@ -808,6 +808,9 @@ func (h *callEnv) durableStartHost(
 			if !ok || proof.Scope != scope || proof.CheckoutDigest != h.p4.checkoutDigest || !slices.Equal(proof.Required, required) {
 				return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
 			}
+			if err := h.checkMutationErrorAccess(ctx, capability, h.p4.generation, required...); err != nil {
+				return hostapi.CommandReceipt{}, err
+			}
 		}
 		return h.replayDurableStartReceipt(ctx, *existing, capability, required)
 	}
@@ -977,19 +980,14 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		// Session binding: the original session must still be visible, and a request-scoped
 		// session filter applies exactly — even when the request carries no session at all,
 		// the proof's own session is still validated.
-		if proof.Scope.SessionID != "" {
-			if err := h.engine.HostSessionAccess(ctx, proof.Scope.SessionID); err != nil {
-				return hostapi.CommandReceipt{}, h.p3Error(err)
-			}
-		}
 		if req.Scope.SessionID != "" && proof.Scope.SessionID != "" && req.Scope.SessionID != proof.Scope.SessionID {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
 		}
+		if err := h.p4SessionAccess(ctx, proof.Scope.SessionID, proof.createdSession); err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
 		// Checkout rotation invalidates the authority the original execution was admitted
 		// under; the receipt stays durable truth but its conjunction is no longer live.
-		if proof.createdSession != "" && h.engine.WP8SessionAccess(ctx, proof.createdSession) != nil {
-			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "")
-		}
 		if current, cerr := h.p4BoundCheckout(ctx, proof.Scope, proof.CheckoutDigest); cerr != nil || current != proof.CheckoutDigest {
 			return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")
 		}
@@ -1284,7 +1282,7 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return err
 	}
 	if !created && existing != nil {
-		if hostapi.IsV16WP3Method(m.Name) || hostapi.IsV17Method(m.Name) {
+		if env.recheckP4Mutation() {
 			if m.Name == hostapi.MethodSessionCreateWithContext {
 				env.p4.createdSession = existing.SessionID
 			}
@@ -1554,10 +1552,15 @@ func (f *WorkspaceFacade) deliverReplayedMutation(
 	}
 }
 
+func (h *callEnv) recheckP4Mutation() bool {
+	return h.p4 != nil && (h.p4.v17 != nil || hostapi.IsV16WP3Method(h.p4.method.Name) ||
+		h.p4.sessionID != "" && h.cc.HostAPIMinor < 12)
+}
+
 // An error can carry a public receipt. Recheck the original scope under the
 // grant hold even on failure, without cancelling durable settlement itself.
 func (h *callEnv) checkMutationErrorAccess(ctx context.Context, capability string, grant uint64, required ...string) error {
-	if h.p4 == nil || (h.p4.v17 == nil && !hostapi.IsV16WP3Method(h.p4.method.Name)) {
+	if !h.recheckP4Mutation() {
 		return h.checkOutboundGrant(ctx, h.cc.Gate, capability, grant, required...)
 	}
 	ctx = context.WithoutCancel(ctx)

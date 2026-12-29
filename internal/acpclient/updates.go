@@ -281,15 +281,96 @@ func (item toolContent) diff() string {
 	return clip("- "+strings.ReplaceAll(oldText, "\n", "\n- ")+"\n+ "+strings.ReplaceAll(newText, "\n", "\n+ "), maxDisplayText)
 }
 
+// A parked transport retains only decoded control state, never replay text,
+// thought, tool metadata or raw params. Bound both bytes and tiny pushes.
+type stateChange struct {
+	SessionUpdate                 string
+	CurrentModeID, CurrentModelID string
+	ConfigOptions                 catalog
+}
+
+type statePush struct {
+	SessionID string
+	Update    stateChange
+}
+
+func (t *transport) queueState(params json.RawMessage) bool {
+	var push statePush
+	if json.Unmarshal(params, &push) != nil {
+		return false
+	}
+	switch push.Update.SessionUpdate {
+	case "config_option_update", "current_mode_update", "current_model_update":
+	default:
+		return true
+	}
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	if t.stateSessionID != "" && push.SessionID != t.stateSessionID {
+		return true
+	}
+	if !validID(push.SessionID) || len(t.states) >= maxToolItems || t.stateBytes+len(params) > maxFrame {
+		return false
+	}
+	t.stateBytes += len(params)
+	t.states = append(t.states, push)
+	return true
+}
+
+// The owner drains the reader's queue after setup and at configuration
+// boundaries. A report counts even if the peer reasserted the old value.
+func (c *client) applyPending(setter string) (reported bool, err error) {
+	if c.stateErr != nil {
+		return false, c.stateErr
+	}
+	c.stateMu.Lock()
+	c.stateSessionID = c.info.SessionID
+	states := c.states
+	c.states, c.stateBytes = nil, 0
+	c.stateMu.Unlock()
+	for _, push := range states {
+		if push.SessionID != c.info.SessionID {
+			continue
+		}
+		u := push.Update
+		switch u.SessionUpdate {
+		case "config_option_update":
+			reported = reported || setter != "" && hasKind(u.ConfigOptions, setter)
+		case "current_mode_update":
+			reported = reported || setter == "mode"
+		case "current_model_update":
+			reported = reported || setter == "model"
+		}
+		if err := c.applyState(u); err != nil {
+			return false, err
+		}
+	}
+	return reported, nil
+}
+
+func (c *client) applyState(u stateChange) error {
+	switch u.SessionUpdate {
+	case "config_option_update":
+		if u.ConfigOptions == nil {
+			return ErrProtocol
+		}
+		return c.replaceOptions(u.ConfigOptions)
+	case "current_mode_update":
+		return c.current("mode", u.CurrentModeID)
+	case "current_model_update":
+		return c.current("model", u.CurrentModelID)
+	}
+	return ErrProtocol
+}
+
 func (c *client) update(params json.RawMessage) error {
 	var notification struct {
 		SessionID string
 		Update    struct {
 			toolPatch
-			SessionUpdate, Status         string
-			CurrentModeID, CurrentModelID string
-			ConfigOptions                 catalog
-			Entries                       json.RawMessage
+			stateChange
+			Status  string
+			Entries json.RawMessage
 		}
 	}
 	if json.Unmarshal(params, &notification) != nil || notification.SessionID == "" {
@@ -322,22 +403,8 @@ func (c *client) update(params json.RawMessage) error {
 			}
 		}
 	case "config_option_update", "current_mode_update", "current_model_update":
-		switch u.SessionUpdate {
-		case "config_option_update":
-			if u.ConfigOptions == nil {
-				return ErrProtocol
-			}
-			if err := c.replaceOptions(u.ConfigOptions); err != nil {
-				return err
-			}
-		case "current_mode_update":
-			if err := c.current("mode", u.CurrentModeID); err != nil {
-				return err
-			}
-		case "current_model_update":
-			if err := c.current("model", u.CurrentModelID); err != nil {
-				return err
-			}
+		if err := c.applyState(u.stateChange); err != nil {
+			return err
 		}
 		if c.cb.Config != nil {
 			c.cb.Config(c.info.ConfigOptions)

@@ -272,7 +272,8 @@ func harnessStatus(err error) string {
 // ProbeHarness is an explicit, bounded setup operation. No draft is written
 // to LCX and a live session cannot be reconfigured behind its owner's back.
 func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []HarnessSetting) (HarnessView, error) {
-	if !externalHarness(name) {
+	// Bound settings are changed only by a turn that can persist BindHarness.
+	if !externalHarness(name) || id != "" && len(settings) != 0 {
 		return HarnessView{}, ErrHostIntentUnsupported
 	}
 	if err := e.ValidateHarness(name); err != nil {
@@ -347,14 +348,22 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	}
 	launch, err := acpclient.Resolve(e.workspace, c.root, name)
 	var info acpclient.Info
-	if err == nil && remoteID != "" && len(settings) == 0 {
-		// Refreshing a resident, non-loadable agent must not open a competing
-		// session or cause an unsupported load. The run lock pins this peer.
-		e.runsMu.Lock()
-		if p := e.harnesses.idle[id]; p != nil && p.epoch == epoch && p.checkout == c.identity && p.Alive() && p.matches(launch) {
+	if err == nil && id != "" {
+		if err := e.lockHarness(probe, id); err != nil {
+			return HarnessView{}, err
+		}
+		p := e.harnesses.idle[id]
+		if p != nil && remoteID != "" && p.Info().SessionID == remoteID && p.epoch == epoch && p.checkout == c.identity && p.Alive() && time.Since(p.idleSince) < harnessIdleTimeout && p.matches(launch) {
 			info = p.Info()
+		} else if p != nil {
+			// The launch or binding changed. Never attach to a remote ID
+			// while the previously authorized process can still own it.
+			e.detachHarnessLocked(id)
 		}
 		e.runsMu.Unlock()
+		if p != nil && info.SessionID == "" {
+			err = e.retireHarness(id, p)
+		}
 	}
 	if err == nil && info.SessionID == "" {
 		// A catalog read never delegates additional servers or their environment.
@@ -380,7 +389,7 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	if _, trustErr := e.trustedHarnessConfig(); trustErr != nil {
 		return HarnessView{}, trustErr
 	}
-	if err == nil && id != "" && len(settings) == 0 {
+	if err == nil && id != "" {
 		e.runsMu.Lock()
 		if !e.closing && probe.Err() == nil {
 			e.cacheHarnessLocked(id, epoch, info)

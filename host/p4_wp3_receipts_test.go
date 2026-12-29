@@ -121,6 +121,58 @@ func TestP4WP3SensitiveIntent(t *testing.T) {
 	}
 }
 
+func TestLegacyExecutorP4Receipts(t *testing.T) {
+	ctx := t.Context()
+	f := newP4Fixture(t, true)
+	call := func(minor int, method, id string, req any) (json.RawMessage, error) {
+		cc := f.cc(id)
+		cc.HostAPIMinor = minor
+		return f.facade.Call(ctx, cc, method, mustJSON(t, req))
+	}
+	create := hostapi.SessionCreateWithContextRequest{Scope: f.scope(), AttachmentID: f.attachment, Goal: "private", Harness: "opencode"}
+	out, err := call(12, hostapi.MethodSessionCreateWithContext, "session", create)
+	var view hostapi.SessionView
+	if err != nil || json.Unmarshal(out, &view) != nil || view.SessionID == "" || view.Harness != "opencode" {
+		t.Fatalf("create: %s %v", out, err)
+	}
+	scope := f.scope()
+	scope.SessionID = view.SessionID
+	book := hostapi.NotebooksCreateRequest{Scope: scope, AttachmentID: f.attachment, Title: "private book"}
+	out, err = call(12, hostapi.MethodNotebooksCreate, "book", book)
+	var doc hostapi.NotebookView
+	if err != nil || json.Unmarshal(out, &doc) != nil || doc.NotebookID == "" {
+		t.Fatalf("create notebook: %s %v", out, err)
+	}
+	if out, err = call(11, hostapi.MethodNotebooksCreate, "book", book); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+		t.Fatalf("legacy replay: %s %v", out, err)
+	}
+	out, err = call(12, hostapi.MethodNotebooksCreate, "book", book)
+	var replay hostapi.NotebookView
+	if err != nil || json.Unmarshal(out, &replay) != nil || !replay.Omitted || replay.NotebookID != doc.NotebookID {
+		t.Fatalf("modern replay: %s %v", out, err)
+	}
+	// Neither a workspace-scoped creation nor an omitted lookup filter can
+	// hide the session binding from receipt authorization.
+	for _, id := range []string{"session", "book"} {
+		if err := f.engine.AttachHostReceiptDisposition(ctx, f.ns, id, session.HostDispositionOutcomeUnknown); err != nil {
+			t.Fatal(err)
+		}
+		lookup := hostapi.ReceiptRequest{Scope: f.scope(), CommandNamespace: f.ns, CommandID: id}
+		ack := hostapi.AcknowledgeReceiptRequest{Scope: f.scope(), CommandNamespace: f.ns, CommandID: id}
+		if out, err := call(11, hostapi.MethodCommandReceipt, "", lookup); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+			t.Fatalf("legacy %s lookup: %s %v", id, out, err)
+		}
+		if out, err := call(11, hostapi.MethodAcknowledgeReceipt, id, ack); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+			t.Fatalf("legacy %s ack: %s %v", id, out, err)
+		}
+		out, err := call(12, hostapi.MethodAcknowledgeReceipt, id, ack)
+		var result hostapi.AcknowledgeReceiptResult
+		if err != nil || json.Unmarshal(out, &result) != nil || !result.Acknowledged || result.AlreadyAcknowledged {
+			t.Fatalf("modern %s ack: %s %v", id, out, err)
+		}
+	}
+}
+
 func TestP4WP3FenceAtDelivery(t *testing.T) {
 	for _, method := range []string{hostapi.MethodNotebooksGet, hostapi.MethodCommandReceipt, hostapi.MethodAcknowledgeReceipt} {
 		t.Run(method, func(t *testing.T) {

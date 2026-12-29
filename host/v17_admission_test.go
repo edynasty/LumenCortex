@@ -35,6 +35,10 @@ func TestV17Admission(t *testing.T) {
 	if !errors.Is(f.engine.HostSessionAccess(ctx, scope.SessionID), session.ErrFenced) {
 		t.Fatal("missing fence")
 	}
+	const hidden = "hidden-executor"
+	if err := peer.Create(ctx, session.Session{ID: hidden, Status: "created", Goal: "private", Executor: session.HarnessBinding{Harness: "opencode"}}); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name             string
 		command, session bool
@@ -136,6 +140,20 @@ func TestV17Admission(t *testing.T) {
 				}
 			}
 			if row.session {
+				// Exercise every optional and required session scope with a valid
+				// checkout. No Git, shell or other effect may reach reservation.
+				legacy := *cc
+				legacy.SensitiveDigest = func(string, []byte) string {
+					t.Fatal("hidden session reached durable command processing")
+					return ""
+				}
+				for minor := 7; minor < 12; minor++ {
+					legacy.HostAPIMinor = minor
+					out, err := f.facade.Call(ctx, &legacy, row.name, payload(hidden))
+					if hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+						t.Fatalf("1.%d hidden executor: %s, %v", minor, out, err)
+					}
+				}
 				var want []byte
 				for _, id := range []string{"absent", scope.SessionID} {
 					out, err := f.facade.Call(ctx, cc, row.name, payload(id))
@@ -161,6 +179,112 @@ func TestV17Admission(t *testing.T) {
 				t.Error("rejected preflight advanced receipt slot")
 			}
 		})
+	}
+}
+
+func TestLegacyExecutorP4Admission(t *testing.T) {
+	ctx := t.Context()
+	// Trust is deliberately absent: a permitted command reaches the trust
+	// guard, never a PTY, shell, Git remote or model.
+	f := newP4Fixture(t, false)
+	peer := v17CTaskStore(t, f)
+	for _, harness := range []string{"lcx", "omp", "agy", "opencode"} {
+		s := session.Session{ID: "session-" + harness, Status: "created", Goal: "private", Executor: session.HarnessBinding{Harness: harness}}
+		if err := peer.Create(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope := f.scope()
+	scope.SessionID = "session-opencode"
+	for minor := 6; minor <= 12; minor++ {
+		cc := f.cc("")
+		cc.HostAPIMinor = minor
+		for _, id := range []string{"", "session-lcx", "session-omp", "session-agy", scope.SessionID} {
+			s := f.scope()
+			s.SessionID = id
+			out, err := f.facade.Call(ctx, cc, hostapi.MethodTerminalList, mustJSON(t, hostapi.TerminalListRequest{Scope: s, AttachmentID: f.attachment}))
+			if id == scope.SessionID && minor < 12 {
+				if hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+					t.Fatalf("1.%d hidden list: %s %v", minor, out, err)
+				}
+			} else if err != nil || !bytes.Contains(out, []byte(`"items":[]`)) {
+				t.Fatalf("1.%d list %q: %s %v", minor, id, out, err)
+			}
+		}
+		want := hostapi.CodeNotSupported
+		if minor == 12 {
+			want = hostapi.CodeWorkspaceUntrusted
+		}
+		ref := hostapi.TerminalRef{ServerInstanceID: f.serverInstance, TerminalID: "terminal", Generation: "1"}
+		stream, err := f.facade.OpenStream(ctx, cc, hostapi.MethodTerminalOutput, mustJSON(t, hostapi.TerminalOutputRequest{Scope: scope, AttachmentID: f.attachment, Target: ref, Offset: "0"}))
+		if stream != nil || hostapi.CodeOf(err) != want {
+			t.Fatalf("1.%d output: %v", minor, err)
+		}
+		for _, tc := range []struct {
+			method string
+			req    any
+		}{
+			{hostapi.MethodTerminalStart, hostapi.TerminalStartRequest{Scope: scope, AttachmentID: f.attachment, Cols: 80, Rows: 24}},
+			{hostapi.MethodDebugAgentStart, hostapi.DebugAgentStartRequest{Scope: scope, AttachmentID: f.attachment, Intent: hostapi.AgentDebugStartIntent{Mode: hostapi.ModeInteractive, Input: "start"}}},
+			{hostapi.MethodNotebooksCreate, hostapi.NotebooksCreateRequest{Scope: scope, AttachmentID: f.attachment, Title: "private"}},
+			{hostapi.MethodGitStage, hostapi.GitStageRequest{Scope: scope, AttachmentID: f.attachment, Path: "main.go"}},
+			{hostapi.MethodGitUnstage, hostapi.GitUnstageRequest{Scope: scope, AttachmentID: f.attachment, Path: "main.go"}},
+			{hostapi.MethodGitRevert, hostapi.GitRevertRequest{Scope: scope, AttachmentID: f.attachment, Path: "main.go"}},
+			{hostapi.MethodGitCommit, hostapi.GitCommitRequest{Scope: scope, AttachmentID: f.attachment, Message: "update"}},
+			{hostapi.MethodGitPush, hostapi.GitPushRequest{Scope: scope, AttachmentID: f.attachment}},
+			{hostapi.MethodExecutionRunShell, hostapi.ExecutionRunShellRequest{Scope: scope, AttachmentID: f.attachment, Command: "printf fixture"}},
+		} {
+			if minor == 6 && hostapi.IsV17Method(tc.method) {
+				continue
+			}
+			command := f.cc(tc.method)
+			command.HostAPIMinor = minor
+			before := *f.continuity.ns[f.ns]
+			out, err := f.facade.Call(ctx, command, tc.method, mustJSON(t, tc.req))
+			if hostapi.CodeOf(err) != want || len(out) != 0 || *f.continuity.ns[f.ns] != before {
+				t.Fatalf("1.%d %s: %s %v", minor, tc.method, out, err)
+			}
+		}
+	}
+	cc := f.cc("")
+	cc.HostAPIMinor = 11
+	cc.Gate = NewGrantGate(hostapi.V16RequiredCapabilities(hostapi.MethodTerminalList, false), nil)
+	for _, s := range []hostapi.Scope{scope, f.scope()} {
+		out, err := f.facade.Call(ctx, cc, hostapi.MethodTerminalList, mustJSON(t, hostapi.TerminalListRequest{Scope: s, AttachmentID: f.attachment}))
+		if s.SessionID != "" && (hostapi.CodeOf(err) != hostapi.CodePermissionDenied || len(out) != 0) || s.SessionID == "" && err != nil {
+			t.Fatalf("workspace-only grants for %q: %s %v", s.SessionID, out, err)
+		}
+	}
+}
+
+func TestLegacyExecutorHandoffAndRevalidation(t *testing.T) {
+	ctx := t.Context()
+	f := newP4Fixture(t, true)
+	source := v17CTaskScope(t, f)
+	peer := v17CTaskStore(t, f)
+	hidden := session.Session{ID: "handoff-target", Goal: "private", Status: "created", Executor: session.HarnessBinding{Harness: "opencode"}}
+	if err := peer.Create(ctx, hidden); err != nil {
+		t.Fatal(err)
+	}
+	before := *f.continuity.ns[f.ns]
+	req := hostapi.HubControlRequest{Scope: source, AttachmentID: f.attachment, Verb: "handoff", Args: &hostapi.HubControlArgs{Target: hidden.ID}}
+	if out, err := v17Call(t, f, hostapi.MethodHubControl, "handoff", req); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 || *f.continuity.ns[f.ns] != before {
+		t.Fatalf("hidden destination: %s %v", out, err)
+	}
+	// Reuse the same ID and checkout between the read and publication. A
+	// checkout-only recheck cannot distinguish the replacement executor.
+	entered := false
+	f.facade.testEncodeHook = func(method string, _ any) error {
+		entered = true
+		if err := peer.Delete(ctx, source.SessionID); err != nil {
+			return err
+		}
+		hidden.ID = source.SessionID
+		return peer.Create(ctx, hidden)
+	}
+	out, err := v17Call(t, f, hostapi.MethodSessionToolOutputs, "", hostapi.SessionToolOutputsRequest{Scope: source, AttachmentID: f.attachment, Limit: 5})
+	if !entered || hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(out) != 0 {
+		t.Fatalf("replacement at publication: entered=%v %s %v", entered, out, err)
 	}
 }
 

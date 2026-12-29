@@ -70,13 +70,8 @@ func (h *callEnv) durableAcknowledgeReceipt(ctx context.Context, req hostapi.Ack
 			return hostapi.AcknowledgeReceiptResult{}, err
 		}
 		defer release()
-		if proof.Scope.SessionID != "" {
-			if err := h.engine.HostSessionAccess(ctx, proof.Scope.SessionID); err != nil {
-				return hostapi.AcknowledgeReceiptResult{}, h.p3Error(err)
-			}
-		}
-		if proof.createdSession != "" && h.engine.WP8SessionAccess(ctx, proof.createdSession) != nil {
-			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeNotFound, "")
+		if err := h.p4SessionAccess(ctx, proof.Scope.SessionID, proof.createdSession); err != nil {
+			return hostapi.AcknowledgeReceiptResult{}, err
 		}
 		if current, cerr := h.p4BoundCheckout(ctx, proof.Scope, proof.CheckoutDigest); cerr != nil || current != proof.CheckoutDigest {
 			return hostapi.AcknowledgeReceiptResult{}, hostapi.NewError(hostapi.CodeOutcomeUnknown, "previous command execution requires reconciliation")

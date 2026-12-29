@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,7 @@ var question = []map[string]any{{"type": "text", "text": "question"}}
 
 const models = `{"type":"select","id":"model","name":"Model","currentValue":"a","options":[{"group":"g","name":"Group","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]}]}`
 const effort = `{"type":"select","id":"thinking","name":"Effort","category":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}`
+const modes = `{"type":"select","id":"mode","currentValue":"edit","options":[{"value":"edit"},{"value":"plan"},{"value":"default"}]}`
 const permissionRequest = `{"jsonrpc":"2.0","id":9007199254740993,"method":"session/request_permission","params":{"sessionId":"bound","toolCall":{"title":"Write","rawInput":{"secret":"private"},"locations":[{"path":"notes.txt"}]},"options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"},{"optionId":"forever","name":"Always\nallow","kind":"allow_always"},{"optionId":"no","name":"Deny","kind":"reject_once"},{"optionId":"never","name":"Always deny","kind":"reject_always"}]}}`
 
 // TestACPProcess runs in a separate OS process. Its stdout is strictly ACP.
@@ -95,6 +97,82 @@ func TestACPProcess(t *testing.T) {
 	next("initialize")
 	require(msg.Params.ProtocolVersion == 1 && len(msg.Params.ClientCapabilities) == 0)
 	switch scenario {
+	case "stream-new", "stream-load", "stream-resume":
+		method := strings.TrimPrefix(scenario, "stream-")
+		caps := `{}`
+		switch method {
+		case "load":
+			caps = `{"loadSession":true}`
+		case "resume":
+			caps = `{"sessionCapabilities":{"resume":{}}}`
+		}
+		reply(`{"protocolVersion":1,"agentCapabilities":` + caps + `}`)
+		next("session/" + method)
+		require((method == "new" && msg.Params.SessionID == "") || (method != "new" && msg.Params.SessionID == "bound"))
+		// Neither the discriminator, the session nor the method need be
+		// known until the end of a fragmented, multi-MiB replay.
+		fmt.Println(`{"params":{"update":{"content":{"text":"` + strings.Repeat("private", 700000) + `","type":"text"},"sessionUpdate":"agent_thought_chunk"},"sessionId":"bound"},"method":"session/update","jsonrpc":"2.0"}`)
+		update("bound", `{"sessionUpdate":"tool_call","toolCallId":"old","title":"private"}`)
+		update("bound", `{"sessionUpdate":"plan","entries":[{"content":"private"}]}`)
+		fmt.Println(`{"params":{"update":{"configOptions":[` + models + `,` + strings.Repeat(" ", 40<<10) + modes + `],"sessionUpdate":"config_option_update"},"sessionId":"bound"},"method":"session/update","jsonrpc":"2.0"}`)
+		update("bound", `{"currentModelId":"b","sessionUpdate":"current_model_update"}`)
+		update("bound", `{"currentModeId":"plan","sessionUpdate":"current_mode_update"}`)
+		update("foreign", `{"sessionUpdate":"current_mode_update","currentModeId":"edit"}`)
+		if method == "load" {
+			reply(`{}`)
+		} else {
+			reply(`{"sessionId":"bound","configOptions":[` + models + `,` + modes + `]}`)
+		}
+		next("session/prompt")
+		require(len(msg.Params.Prompt) == 1 && msg.Params.Prompt[0]["text"] == "question")
+		update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh"}}`)
+		reply(`{"stopReason":"end_turn"}`)
+		return
+	case "refuse-mode", "refuse-model", "refuse-reset", "refuse-catalog":
+		reply(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
+		next("session/load")
+		// A mode reset may arrive before its menu. The setup result still
+		// claims plan; restoration must notice and attempt the setter.
+		update("bound", `{"sessionUpdate":"current_mode_update","currentModeId":"edit"}`)
+		reply(`{"modes":{"currentModeId":"plan","availableModes":[{"id":"edit"},{"id":"plan"},{"id":"default"}]},"models":{"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]}}`)
+		if scenario == "refuse-model" {
+			next("session/set_model")
+			require(msg.Params.ModelID == "b")
+			update("bound", `{"sessionUpdate":"current_model_update","currentModelId":"a"}`)
+		} else {
+			next("session/set_mode")
+			require(msg.Params.ModeID == "plan")
+			switch scenario {
+			case "refuse-catalog":
+				update("bound", `{"sessionUpdate":"config_option_update","configOptions":[`+modes+`]}`)
+			case "refuse-reset":
+				update("bound", `{"sessionUpdate":"current_mode_update","currentModeId":"default"}`)
+			default:
+				update("bound", `{"sessionUpdate":"current_mode_update","currentModeId":"edit"}`)
+			}
+		}
+		reply(`null`)
+		if dec.Decode(&msg) != io.EOF {
+			_ = os.WriteFile("unexpected", []byte(msg.Method), 0600)
+		}
+		return
+	case "state-gap":
+		reply(`{"protocolVersion":1}`)
+		next("session/new")
+		reply(`{"sessionId":"bound","configOptions":[` + models + `,` + modes + `]}`)
+		next("session/prompt")
+		reply(`{"stopReason":"end_turn"}`)
+		update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"private"}}`)
+		update("bound", `{"sessionUpdate":"config_option_update","configOptions":[`+models+`,`+modes+`,`+effort+`]}`)
+		update("bound", `{"sessionUpdate":"current_mode_update","currentModeId":"plan"}`)
+		update("bound", `{"sessionUpdate":"current_model_update","currentModelId":"b"}`)
+		fmt.Println(permissionRequest)
+		next("")
+		require(msg.Result.Outcome.Outcome == "cancelled")
+		require(os.WriteFile("idle", nil, 0600) == nil)
+		next("session/prompt")
+		reply(`{"stopReason":"end_turn"}`)
+		return
 	case "legacy", "mixed", "wrong-auth", "denied-auth":
 		reply(`{"protocolVersion":1,"authMethods":[{"id":"local"}]}`)
 		next("authenticate")
@@ -305,6 +383,147 @@ func TestACPProcess(t *testing.T) {
 		}
 	}
 	fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", promptID)
+}
+
+func TestSetupStreamOverridesSessionResultWithoutReplay(t *testing.T) {
+	for _, method := range []string{"new", "load", "resume"} {
+		t.Run(method, func(t *testing.T) {
+			remote := "bound"
+			if method == "new" {
+				remote = ""
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			s, err := Open(ctx, fakeLaunch(t, "stream-"+method), remote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if s.Restorable() != (method != "new") {
+				t.Fatal("restore capability does not match handshake")
+			}
+			var text string
+			err = s.Turn(ctx, []Setting{{"mode", "plan"}, {"model", "b"}}, nil, question, Callbacks{
+				Ready: func(info Info) error {
+					if info.SessionID != "bound" || !slices.Equal(Confirmed(info.ConfigOptions), []Setting{{"model", "b"}, {"mode", "plan"}}) {
+						t.Fatalf("setup discarded streamed choices: %+v", info)
+					}
+					return nil
+				},
+				Text:     func(s string) { text += s },
+				Thought:  func(string) { t.Fatal("replayed thought") },
+				Activity: func(Activity) { t.Fatal("replayed activity") },
+			})
+			if err != nil || text != "fresh" {
+				t.Fatalf("turn err=%v text bytes=%d", err, len(text))
+			}
+		})
+	}
+}
+
+func TestRestorableNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		caps string
+		want bool
+	}{
+		{`{}`, false}, {`{"sessionCapabilities":{"resume":false}}`, false},
+		{`{"sessionCapabilities":{"resume":null}}`, false}, {`{"sessionCapabilities":{"resume":"true"}}`, false},
+		{`{"sessionCapabilities":{"resume":true}}`, true}, {`{"sessionCapabilities":{"resume":{}}}`, true},
+		{`{"loadSession":true,"sessionCapabilities":{"resume":false}}`, true},
+	} {
+		var s Session
+		if err := json.Unmarshal([]byte(tc.caps), &s.c.caps); err != nil || s.Restorable() != tc.want {
+			t.Errorf("capabilities %s: restorable=%v err=%v", tc.caps, s.Restorable(), err)
+		}
+	}
+}
+
+func TestLegacySetterRefusalBlocksPrompt(t *testing.T) {
+	for _, tc := range []struct{ scenario, id, request, reported string }{
+		{"refuse-mode", "mode", "plan", "edit"}, {"refuse-model", "model", "b", "a"},
+		{"refuse-reset", "mode", "plan", "default"}, {"refuse-catalog", "mode", "plan", "edit"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			launch := fakeLaunch(t, tc.scenario)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			s, err := Open(ctx, launch, "bound")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.Turn(ctx, []Setting{{tc.id, tc.request}}, nil, question, Callbacks{Ready: func(Info) error {
+				t.Error("admitted prompt after refused setting")
+				return nil
+			}})
+			_ = s.Close()
+			options := s.Info().ConfigOptions
+			if i := optionIndex(options, tc.id); err != ErrSetup || i < 0 || options[i].CurrentValue != tc.reported {
+				t.Fatalf("refusal overwritten: %v, options=%+v", err, options)
+			}
+			if b, err := os.ReadFile(filepath.Join(launch.Dir, "unexpected")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected message %q", b)
+			}
+		})
+	}
+}
+
+func TestParkedStatePushesPrecedeNextAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	launch := fakeLaunch(t, "state-gap")
+	s, err := Open(ctx, launch, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cb := Callbacks{
+		Text:       func(string) { t.Fatal("idle text replayed") },
+		Permission: func(context.Context, Permission) string { t.Fatal("idle permission escaped"); return "" },
+	}
+	if err := s.Turn(ctx, nil, nil, question, cb); err != nil {
+		t.Fatal(err)
+	}
+	// The automatic rejection is a barrier for all three preceding pushes.
+	for {
+		if _, err := os.Stat(filepath.Join(launch.Dir, "idle")); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("parked reader blocked behind state pushes")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	want := []Setting{{"model", "b"}, {"mode", "plan"}, {"thinking", "low"}}
+	if got := Confirmed(s.Info().ConfigOptions); !slices.Equal(got, want) {
+		t.Fatalf("parked catalog: %+v", got)
+	}
+	if err := s.Turn(ctx, want, nil, question, cb); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatePushDuringReadyBlocksStalePrompt(t *testing.T) {
+	launch := fakeLaunch(t, "probe")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := Open(ctx, launch, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Turn(ctx, nil, nil, question, Callbacks{Ready: func(Info) error {
+		if !s.c.queueState([]byte(`{"sessionId":"bound","update":{"configOptions":[` + modes + `],"sessionUpdate":"config_option_update"}}`)) {
+			t.Error("failed to inject late catalog")
+		}
+		return nil
+	}})
+	_ = s.Close()
+	if err != ErrSetup || !slices.Equal(Confirmed(s.Info().ConfigOptions), []Setting{{"mode", "edit"}}) {
+		t.Fatalf("late state was not respected: %v, %+v", err, s.Info())
+	}
+	if b, err := os.ReadFile(filepath.Join(launch.Dir, "unexpected")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected method %q", b)
+	}
 }
 
 func TestHarnessV1AuthenticationAndSettings(t *testing.T) {
