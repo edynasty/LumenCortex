@@ -7,6 +7,22 @@ import (
 	"strings"
 )
 
+// LegacyThinkingBudget is shared by gateway sizing and the Anthropic Messages
+// budget encoder. Zero means no supported thinking budget for this level.
+func LegacyThinkingBudget(level Effort) (thinking, minimumOutput int) {
+	switch level {
+	case EffortLow:
+		thinking = 1024
+	case EffortMedium:
+		thinking = 4096
+	case EffortHigh:
+		thinking = 8192
+	default:
+		return 0, 0
+	}
+	return thinking, thinking + 1024
+}
+
 // ValidEffortEncoding accepts only comparable semantic keys, never adapter-supplied prose.
 func ValidEffortEncoding(level Effort, key string) bool {
 	if !level.IsLevel() {

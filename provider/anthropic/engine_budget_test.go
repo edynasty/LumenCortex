@@ -229,6 +229,7 @@ func TestEngineLegacyEffortLockAndDefault(t *testing.T) {
 	cases := []struct {
 		name       string
 		def        string
+		gateway    bool
 		output     int
 		efforts    string
 		effort     config.Effort
@@ -240,6 +241,8 @@ func TestEngineLegacyEffortLockAndDefault(t *testing.T) {
 		{name: "explicit medium is not represented", output: 20000, efforts: `["low", "high"]`, effort: config.EffortMedium, wantErr: "cannot faithfully represent"},
 		{name: "configured default above the list", def: `"effort": {"default": "max"},`, output: 20000, efforts: `["low", "medium", "high"]`, wantBudget: 8192},
 		{name: "supported explicit high the output cannot hold", output: 4096, efforts: `["low", "high"]`, effort: config.EffortHigh, wantErr: "needs 9216 output tokens but this request reserves 4096"},
+		{name: "reduced gateway retains legacy high", gateway: true, efforts: `["none", "high"]`, effort: config.EffortHigh, wantBudget: 8192},
+		{name: "explicit gateway limit wins", gateway: true, output: 8000, efforts: `["none", "high"]`, effort: config.EffortHigh, wantErr: "needs 9216 output tokens but this request reserves 8000"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -271,6 +274,14 @@ func TestEngineLegacyEffortLockAndDefault(t *testing.T) {
 					"models": {"claude": {"modelID": "claude-fake", "limit": {"context": 32000, "output": %d},
 						"reasoning": {"efforts": %s}}}}}
 			}`, c.def, api.URL, c.output, c.efforts)
+			if c.gateway {
+				doc = strings.Replace(doc, `"claude-fake"`, `"claude-haiku-5"`, 1)
+				doc = strings.Replace(doc, `"context": 32000`, `"context": 64000`, 1)
+				if c.output == 0 {
+					doc = strings.Replace(doc, `, "output": 0`, "", 1)
+					c.output = 9216 // inferred, not set in the gateway catalog
+				}
+			}
 			if err := os.WriteFile(filepath.Join(xdg, "lumencortex", config.FileName), []byte(doc), 0o644); err != nil {
 				t.Fatal(err)
 			}

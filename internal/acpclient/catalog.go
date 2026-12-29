@@ -230,13 +230,19 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 	if err := c.call(ctx, "session/set_config_option", map[string]any{"sessionId": id, "configId": o.ID, "value": v}, &result); err != nil {
 		return err
 	}
-	if _, err := c.applyPending(""); err != nil {
+	// The returned catalog supersedes earlier pushes, never a later reset.
+	states, boundary := c.takePending()
+	if _, err := c.applyStates(states[:boundary], ""); err != nil {
 		return err
 	}
 	if result.ConfigOptions == nil {
 		return ErrSetup
 	}
-	return c.replaceOptions(result.ConfigOptions)
+	if err := c.replaceOptions(result.ConfigOptions); err != nil {
+		return err
+	}
+	_, err := c.applyStates(states[boundary:], "")
+	return err
 }
 
 // An explicit choice supersedes a saved value. A model change can replace

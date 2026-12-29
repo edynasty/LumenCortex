@@ -352,17 +352,20 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 		if err := e.lockHarness(probe, id); err != nil {
 			return HarnessView{}, err
 		}
-		p := e.harnesses.idle[id]
-		if p != nil && remoteID != "" && p.Info().SessionID == remoteID && p.epoch == epoch && p.checkout == c.identity && p.Alive() && time.Since(p.idleSince) < harnessIdleTimeout && p.matches(launch) {
-			info = p.Info()
-		} else if p != nil {
-			// The launch or binding changed. Never attach to a remote ID
-			// while the previously authorized process can still own it.
-			e.detachHarnessLocked(id)
+		var stale *harnessPeer
+		if p := e.harnesses.idle[id]; p != nil {
+			if p.matches(launch, remoteID, c.identity, epoch) {
+				// Keep a failed inspection sticky for the next turn. It must
+				// not be mistaken for a miss and retried on a fresh peer.
+				info, err = p.Inspect()
+			} else {
+				// Retire the old owner before loading the same remote ID.
+				stale = e.detachHarnessLocked(id)
+			}
 		}
 		e.runsMu.Unlock()
-		if p != nil && info.SessionID == "" {
-			err = e.retireHarness(id, p)
+		if stale != nil {
+			err = e.retireHarness(id, stale)
 		}
 	}
 	if err == nil && info.SessionID == "" {
@@ -371,8 +374,14 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 		var peer *acpclient.Session
 		peer, err = acpclient.Open(probe, launch, remoteID)
 		if err == nil {
-			err = peer.Turn(probe, saved, settings, nil, acpclient.Callbacks{})
-			info = peer.Info()
+			if id != "" {
+				// Only a real turn may restore the durable settings. Show
+				// the catalog as loaded, even if the peer has reset a mode.
+				info, err = peer.Inspect()
+			} else {
+				err = peer.Turn(probe, nil, settings, nil, acpclient.Callbacks{})
+				info = peer.Info()
+			}
 			if closeErr := peer.Close(); err == nil {
 				err = closeErr
 			}
@@ -389,7 +398,10 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 	if _, trustErr := e.trustedHarnessConfig(); trustErr != nil {
 		return HarnessView{}, trustErr
 	}
-	if err == nil && id != "" {
+	if id != "" {
+		if err != nil {
+			info = acpclient.Info{}
+		}
 		e.runsMu.Lock()
 		if !e.closing && probe.Err() == nil {
 			e.cacheHarnessLocked(id, epoch, info)
@@ -572,6 +584,9 @@ func (r *preparedRun) callHarness(ctx context.Context) error {
 		t.mu.Unlock()
 		return call.Err()
 	}
+	// Session identity is fixed at Open. Bind only the options delivered for
+	// this turn, never a later reset from the parked peer.
+	snapshot := t.peer.Info()
 	err = t.peer.Turn(call, t.saved, t.settings, t.prompt, acpclient.Callbacks{
 		Ready: bind,
 		Text: func(s string) {
@@ -581,7 +596,8 @@ func (r *preparedRun) callHarness(ctx context.Context) error {
 		},
 		Thought: t.appendThought, Activity: t.activity,
 		Config: func(options []HarnessOption) {
-			if err := bind(t.peer.Info()); err != nil {
+			snapshot.ConfigOptions = options
+			if err := bind(snapshot); err != nil {
 				cancel(err)
 			}
 		},

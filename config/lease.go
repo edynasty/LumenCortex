@@ -84,6 +84,33 @@ func (e Effective) HasAuxiliaryRole(name string) bool {
 	return len(e.Roles[name]) > 0
 }
 
+// AuxiliaryCandidates returns only routes authorized for a paid maintenance
+// call. Read the validated role declaration, not the normalized foreground
+// chain: even @default must not acquire a legacy or source profile failover.
+// A missing role authorizes no call. The caller owns the returned slice.
+func (c *Config) AuxiliaryCandidates(selector string) []AgentModel {
+	name, role := strings.CutPrefix(selector, "@")
+	if !role {
+		candidate, err := c.eff.AuxiliaryRoute(selector)
+		if err != nil {
+			return nil
+		}
+		return []AgentModel{candidate}
+	}
+	chain := c.global.File.Roles[name]
+	if c.eff.Trusted && c.workspace.File.Roles[name] != nil {
+		chain = c.workspace.File.Roles[name]
+	}
+	if len(chain) == 0 {
+		return nil
+	}
+	candidates := make([]AgentModel, len(chain))
+	for i, raw := range chain {
+		candidates[i] = roleCandidate(raw, c.providers)
+	}
+	return candidates
+}
+
 // AuxiliaryRoute keeps the candidate's effort and excludes untrusted routing
 // from off-transcript operations, including inherited default selections.
 func (e Effective) AuxiliaryRoute(selector string) (AgentModel, error) {

@@ -153,7 +153,8 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 	if theta <= 0 {
 		return nil
 	}
-	unread := unreadSeq(r.transcript)
+	unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
+	unread := minPositiveSeq(unreadSeq(r.transcript), unseen)
 	change := session.ContextChange{Expected: r.marks.Revision, Cause: fmt.Sprintf("pressure:%d", r.marks.Revision)}
 	for _, mark := range r.marks.Pending {
 		if mark.From < r.ts.WindowStartSeq || mark.Through >= unread ||
@@ -173,14 +174,16 @@ func (l *Loop) activateConfirmed(ctx context.Context, id, goal string, r *run, o
 	if due, _ := TurnBoundary(r.turnRows(), cand.Ref); due {
 		rows, progress = r.cloneForTurnPreview()
 	}
-	p, _, err := projectCandidate(r, cand, m, trial, *canonical, rows, repair, minPositiveSeq(progress, repair.MinRequiredSeq))
+	required := minPositiveSeq(unseen, minPositiveSeq(progress, repair.MinRequiredSeq))
+	p, _, err := projectCandidate(r, cand, m, trial, *canonical, rows, repair, required)
 	if err != nil && !errors.Is(err, window.ErrOverflow) {
 		return err
 	}
 	if err == nil {
 		start := r.heldStart(cand.Ref, p.Tools, p.System)
 		forced := p.Window.Dropped > 0 && (start < 0 || p.Window.FirstSeq > start)
-		if !forced && p.Window.Tokens+p.view.validityTokens() < maintenanceWatermark(p.UsableInput, theta) {
+		watermark := maintenanceWatermark(p.UsableInput, theta)
+		if !forced && p.Window.Tokens+p.view.validityTokens() < r.maintenanceTrigger(cand.Ref, repair, forced, watermark, p.UsableInput) {
 			return nil
 		}
 	}

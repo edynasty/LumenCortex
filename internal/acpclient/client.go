@@ -93,7 +93,7 @@ type client struct {
 	harness  string
 	caps     capabilities
 	legacy   []Option
-	stateErr error // an idle Info read cannot return a failed state transition
+	stateErr error // a failed parked transition invalidates subsequent inspections and turns
 	tools    map[string]toolSummary
 }
 
@@ -127,11 +127,17 @@ func Open(ctx context.Context, launch Launch, remoteID string) (*Session, error)
 func (s *Session) Close() error          { return s.c.close() }
 func (s *Session) Done() <-chan struct{} { return s.c.peer.Done() }
 func (s *Session) Alive() bool           { return s.c.peer.Err() == nil && !s.c.process.RootExited() }
-func (s *Session) Info() Info {
-	// A catalog probe can inspect a parked peer before the next Turn. Keep
-	// transition errors sticky so this read cannot bypass admission checks.
-	_, s.c.stateErr = s.c.applyPending("")
-	return s.c.info
+
+// Info returns the applied snapshot without consuming later idle updates.
+func (s *Session) Info() Info { return s.c.info }
+
+// Inspect applies queued updates while the session is parked, without sending
+// an RPC. A failed transition cannot be cleared by inspecting the peer again.
+func (s *Session) Inspect() (Info, error) {
+	if _, err := s.c.applyPending(""); err != nil {
+		return Info{}, err
+	}
+	return s.Info(), nil
 }
 
 // Restorable reports the immutable initialization handshake, not peer liveness.

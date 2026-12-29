@@ -38,7 +38,7 @@ The [YAML example](configuration-example.md) sets the global defaults. Trusted p
 ACP includes metered summaries and titles in the next cumulative `usage_update.cost`. These separate requests do not change the main turn's token counts or its context calibration. When delivery or pricing is uncertain the cumulative cost is omitted.
 
 - `compaction.enabled` defaults to true. The watermark uses calibrated usable input. `modelThresholds` and `keepRecentTokens` control when to act and how much recent history to target (equations below). The hard context limit still applies when disabled.
-- `methodOrder` defaults to `shake`, `remote`, `summary`, `trim`. Shake shortens old file and command receipts in the projection only. No current transport advertises lossless remote compaction, so remote is skipped without a request. Summary asks `compaction.model` (default `@smol`) for goals, decisions, changes and pending work. `/compact summary API compatibility` focuses that handoff. A handoff is not verification evidence. Trim needs no model. Reset discards both the handoff and the projection boundary.
+- `methodOrder` defaults to `shake`, `remote`, `summary`, `trim`. Routes with `promptCache` enabled skip shake by default to avoid rewriting the cached prefix. An explicit order or manual shake still applies. No current transport advertises lossless remote compaction, so remote is skipped without a request. Summary asks `compaction.model` (default `@smol`) for goals, decisions, changes and pending work. `/compact summary API compatibility` focuses that handoff. A handoff is not verification evidence. Trim needs no model. Reset discards both the handoff and the projection boundary.
 - An explicit method that cannot make progress leaves the window unchanged. Only automatic maintenance falls through to another configured strategy. Committed shake boundaries survive the next turn. Summaries use a bounded sample of the original authorized messages, arguments and receipts, not the shortened display. A hard request, token or cost limit disables auxiliary summarization.
 - `title.enabled` defaults to true. Title generation after the first interactive turn does not hold up the answer or overwrite a manual name. Select `title.model` (default `@smol`) and `title.icons` (`none` or `emoji`). With no configured lightweight role, use a cleaned first line. The session list receives `session_info_update` when a title is set.
 - If the first turn was interrupted, the next completed turn can still supply the title. Sensitive text is omitted, not saved as a redaction marker. Titles and summaries honor the auxiliary candidate's effort; untrusted projects cannot redirect these calls.
@@ -101,6 +101,14 @@ $$
 M = \left\lceil \frac{U \cdot \theta}{100} \right\rceil
 $$
 
+`config.Config.Resolve` uses upstream tokens for context $C$ and output reserve $O$. An explicit `limit.output` wins. Inferred reservations start at $O_0=\min(O_{family\ or\ fallback},\max(1,\lfloor C/2\rfloor))$. Only when `limit.context` reduces a known family's native window use $O=\min(O_0,\max(1,\lfloor C/8\rfloor,L))$; otherwise $O=O_0$. Set $L=0$ except for legacy Messages budget encoding, where it is the maximum minimum for declared levels: `config.LegacyThinkingBudget` uses 1024/4096/8192 thinking tokens for low/medium/high plus 1024 output tokens. Insufficient capacity remains a refusal. An inferred reserve does not set an explicit output field on the wire.
+
+`Calibration.SoftTrigger` affects **only when** to start voluntary maintenance. For the latest answered prompt on this route let $E$ be its local estimate and $B$ its observed input tokens. In auto mode without retry or repair, if $E>B\ge16{,}384$, use $T=\max(M,\min(\lfloor0.95U\rfloor,\lceil1.10M\rceil,\lceil ME/B\rceil))$; otherwise $T=M$. Use local tokens for $T,M,U$. Never enlarge the hard limit or the post-cut target. A forced cut does not wait for $T$.
+
+A new run may reuse the last answered suffix on a matching route, aperture and prefix even when the live Echo has expired. It never restores Echo text or converts this hold into a permanent cut. Unread instructions and repair evidence remain mandatory. A preview, failed request or legacy record without compatible evidence cannot establish the hold.
+
+`Config.AuxiliaryCandidates` selects a single named model or an explicitly configured trusted role, never an implicit default chain. `Engine.auxiliaryCompletion` sets one deadline $D=\min(D_{caller},t_0+L)$, with $L=10$ s for titles and $30$ s for summaries. At dispatch time $t$, `auxiliaryCall` gives each non-final candidate $\min(5\,\mathrm{s},\lfloor(D-t)/n\rfloor)$ (nanosecond resolution, $n$ candidates left including this one); the last or only candidate gets the remainder. Cancellation stops dispatch. Each request settles separately; cleanup has its own 5 s limit.
+
 $$
 K_0 = \begin{cases}
 \text{cal.Limit}(K_{\text{cfg}}), & K_{\text{cfg}} \text{ explicitly configured} \\
@@ -109,7 +117,7 @@ K_0 = \begin{cases}
 \end{cases}
 $$
 
-The defaults above apply to resolved configuration. Raw `agent.Options` with $W=0$ and `KeepRecentTokens=0` preserve the legacy half-window fallback ($K_0=0$). Skip voluntary maintenance if disabled, below $M$, or if $F \ge M$. Otherwise use $K=K_0$ unless $K_0 \le 0 \lor K_0 \ge M - F$; then use $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$. This keeps an oversized default from pinning an 8K window (F-06). The adaptive branch tests **positive** $W$, even when $W \ge C$ bypasses the aperture. Whole groups and protected floors take precedence over the target. Bare `/compact` retains its separate 30% target.
+The defaults above apply to resolved configuration. Raw `agent.Options` with $W=0$ and `KeepRecentTokens=0` preserve the legacy half-window fallback ($K_0=0$). Skip voluntary maintenance if disabled, below $T$, or if $F \ge M$. Otherwise use $K=K_0$ unless $K_0 \le 0 \lor K_0 \ge M - F$; then use $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$. This keeps an oversized default from pinning an 8K window (F-06). The adaptive branch tests **positive** $W$, even when $W \ge C$ bypasses the aperture. Whole groups and protected floors take precedence over the target. Bare `/compact` retains its separate 30% target.
 
 #### 3. Net savings before changing the prefix
 

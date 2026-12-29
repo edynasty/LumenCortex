@@ -533,6 +533,7 @@ func projectCandidate(
 	repair repairContext,
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
+	opts.Compaction = opts.Compaction.ForPromptCache(m.ProviderPkg, m.CacheTTL)
 	if r != nil && len(transcript) > 0 {
 		if shake := r.ts.ShakeBeforeSeq; shake > 0 {
 			floor := r.maintenanceFloor(transcript, repair, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1))
@@ -1749,9 +1750,6 @@ candidateLoop:
 				err = validateAnswerCalls(response.Message.ToolCalls, req.Messages)
 			}
 			addUsage(usage, response.Usage)
-			if n := response.Usage.PromptTokens; n > 0 && built.Tokens > 0 {
-				r.calibration[cand.Ref] = window.Calibration{Estimated: int64(built.Tokens), Observed: n}
-			}
 			output := response.ObservedOutputTokensEstimate
 			if output == 0 {
 				output = window.Estimate(response.Message)

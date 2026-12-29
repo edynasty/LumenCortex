@@ -4,11 +4,41 @@ import (
 	"context"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 )
 
 type promptSampleStore interface {
 	LatestPromptSample(context.Context, string, string) (window.Calibration, error)
+}
+
+type windowHoldStore interface {
+	LatestWindowHold(context.Context, string) (session.WindowHold, error)
+}
+
+// Only the start is reusable. Reprice the complete physical suffix under the
+// current calibration, state and unread floors, without any old Echo or views.
+func (r *run) matchesWindow(h session.WindowHold, route string, limit, output int) bool {
+	return route != "" && h.Route == route && len(h.Base) == len(prefixDigest{}) &&
+		h.FirstSeq > r.ts.WindowStartSeq && h.Floor == r.ts.WindowStartSeq && h.ShakeBeforeSeq == r.ts.ShakeBeforeSeq &&
+		h.WorkingTokens == r.ts.WorkingTokens && h.Revision == r.marks.Revision && h.Context == limit && h.Output == output
+}
+
+func (l *Loop) restoreWindow(ctx context.Context, id string, r *run, opts Options) error {
+	reader, ok := l.Store.(windowHoldStore)
+	if !ok || len(r.transcript) == 0 {
+		return nil
+	}
+	h, err := reader.LatestWindowHold(ctx, id)
+	if err != nil {
+		return err
+	}
+	m, ok := l.Models[h.ModelRef]
+	if ok && r.matchesWindow(h, m.RouteDigest, m.Context, OutputBudget(opts.MaxTokens, Candidate{Output: m.Output})) {
+		base := windowBase{model: h.ModelRef, head: prefixDigest(h.Base)}
+		r.windowStarts = map[windowBase]int64{base: h.FirstSeq}
+	}
+	return nil
 }
 
 // Seed each route at most once, only if actually attempted. The absence of

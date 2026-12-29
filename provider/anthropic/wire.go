@@ -57,17 +57,6 @@ const echoThinking = "anthropic-thinking"
 // override it.
 const defaultAnthropicVersion = "2023-06-01"
 
-// thinkingOutputReserve is the output a budget request keeps beyond its thinking budget.
-const thinkingOutputReserve = 1024
-
-// thinkingBudgets maps the levels the legacy budget encoding can carry faithfully to thinking budget tokens.
-// minimal, xhigh and max have no budget here: they are refused rather than mapped to another level's budget.
-var thinkingBudgets = map[string]int{
-	"low":    1024,
-	"medium": 4096,
-	"high":   8192,
-}
-
 type messagesRequest struct {
 	Model        string          `json:"model"`
 	MaxTokens    int             `json:"max_tokens"`
@@ -388,7 +377,7 @@ func EffortEncoding(format, level string) string {
 	if level == "none" {
 		return "off"
 	}
-	if n, ok := thinkingBudgets[level]; ok {
+	if n, _ := config.LegacyThinkingBudget(config.Effort(level)); n != 0 {
 		return fmt.Sprintf("budget:%d", n)
 	}
 	return ""
@@ -426,11 +415,8 @@ func (c *Client) MinimumOutputForEffort(effort string) (int, bool) {
 	if level == "" || level == "none" {
 		return 1, true
 	}
-	budget, ok := thinkingBudgets[level]
-	if !ok {
-		return 0, false
-	}
-	return budget + thinkingOutputReserve, true
+	_, minimum := config.LegacyThinkingBudget(config.Effort(level))
+	return minimum, minimum != 0
 }
 
 // thinkingBudget maps a reasoning effort to a thinking budget within maxTokens. An effort that asks for
@@ -441,12 +427,12 @@ func thinkingBudget(effort string, maxTokens int) (int, error) {
 	if level == "" || level == "none" {
 		return 0, nil
 	}
-	budget, ok := thinkingBudgets[level]
-	if !ok {
+	budget, minimum := config.LegacyThinkingBudget(config.Effort(level))
+	if budget == 0 {
 		return 0, &badRequestError{err: fmt.Errorf("unsupported budget thinking effort %q", level), preSend: true}
 	}
-	if maxTokens < budget+thinkingOutputReserve {
-		return 0, &badRequestError{err: fmt.Errorf("effort %s needs %d thinking tokens plus %d output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, thinkingOutputReserve, maxTokens), preSend: true}
+	if maxTokens < minimum {
+		return 0, &badRequestError{err: fmt.Errorf("effort %s needs %d thinking tokens plus %d output tokens; max_tokens is %d: lower effort or configure sufficient output capacity", level, budget, minimum-budget, maxTokens), preSend: true}
 	}
 	return budget, nil
 }

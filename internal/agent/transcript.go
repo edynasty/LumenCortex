@@ -92,8 +92,8 @@ type HistoryGroupMeta struct {
 // ends (design §5).
 //
 // windowStarts holds, for each base whose last answered request left groups out, the first row of that
-// request's window. Later windows behind the same base start there again (heldStart). Only an answer
-// changes it, and it goes when the run returns. A committed handoff starts a new suffix.
+// request's window. Only a matching last answered window can seed it at Start. A committed handoff,
+// a changed working limit or a new fold starts a new suffix. Never restore the live turn or its Echo.
 //
 // turn is the run memory of the current turn: for each assistant row this run produced after the
 // last user row, the model that produced it and the echo the adapter returned with it. It is never

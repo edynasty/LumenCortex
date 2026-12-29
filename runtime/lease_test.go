@@ -110,9 +110,11 @@ func TestWatchdogVerdictHasNoToolOrTranscriptAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: h.ID, Purpose: session.PurposeWatchdog, Model: "test/judge", Budget: config.Budget{CostLimitUSD: 1}, MaxTokens: 256})
-	if err == nil || judge.n != 0 {
-		t.Fatal("watchdog bypassed hard cost limit")
+	for _, budget := range []config.Budget{{}, {CostLimitUSD: 1}} {
+		_, err = e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: h.ID, Purpose: session.PurposeWatchdog, Candidates: cfg.AuxiliaryCandidates("@smol"), Budget: budget, MaxTokens: 256})
+		if err == nil || judge.n != 0 {
+			t.Fatal("watchdog reached the auxiliary provider path")
+		}
 	}
 }
 

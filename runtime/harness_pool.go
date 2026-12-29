@@ -47,8 +47,10 @@ type harnessPeer struct {
 	borrowed  bool // ownerCheckoutLease lends this peer's shared checkout lock
 }
 
-func (p *harnessPeer) matches(launch acpclient.Launch) bool {
-	return reflect.DeepEqual(p.launch, launch)
+// A probe and a turn must agree on which parked peer owns the binding.
+func (p *harnessPeer) matches(launch acpclient.Launch, remoteID, checkout string, epoch int64) bool {
+	return remoteID != "" && p.epoch == epoch && p.checkout == checkout && p.Info().SessionID == remoteID &&
+		time.Since(p.idleSince) < harnessIdleTimeout && reflect.DeepEqual(p.launch, launch) && p.Alive()
 }
 
 func (p *harnessPeer) close() error {
@@ -184,6 +186,11 @@ func (e *Engine) cachedHarness(id string, epoch int64) acpclient.Info {
 
 func (e *Engine) cacheHarnessLocked(id string, epoch int64, info acpclient.Info) {
 	entries := slices.DeleteFunc(e.harnesses.catalogs, func(c harnessCatalog) bool { return c.id == id })
+	if info.SessionID == "" {
+		// A failed inspection invalidates the previous catalog for this epoch.
+		e.harnesses.catalogs = entries
+		return
+	}
 	if len(entries) == maxIdleHarnesses {
 		entries = slices.Delete(entries, 0, 1)
 	}
@@ -197,8 +204,7 @@ func (e *Engine) takeHarness(ctx context.Context, id string, epoch int64, t *har
 	p := e.harnesses.idle[id]
 	// Environment, MCP grants, executable, checkout and remote ownership
 	// all have to match. The previous run might have been on another host.
-	if p != nil && p.epoch+1 == epoch && p.checkout == t.checkout && p.Info().SessionID == t.remoteID &&
-		time.Since(p.idleSince) < harnessIdleTimeout && p.matches(launch) && p.Alive() {
+	if p != nil && p.matches(launch, t.remoteID, t.checkout, epoch-1) {
 		delete(e.harnesses.idle, id)
 		e.runsMu.Unlock()
 		p.epoch = epoch

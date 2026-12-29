@@ -369,6 +369,79 @@ func shakeHistory() *memoryStore {
 	return s
 }
 
+func TestAutomaticMaintenanceUsesCandidateCachePolicy(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := cfg.Effective().Compaction
+	policy.ThresholdPercent, policy.KeepRecentTokens = 30, 900
+	for _, tc := range []struct {
+		pkg, ttl string
+		shake    bool
+	}{
+		{config.PackageOpenAICompatible, "5m", false},
+		{config.PackageOpenAICompatible, "", true},
+		{config.PackageOpenAIResponses, "", false},
+		{config.PackageOpenAIResponses, "off", true},
+	} {
+		s := shakeHistory()
+		p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("done")}}
+		m := testModel(testRef, p)
+		m.Context, m.Output, m.CacheTTL, m.ProviderPkg = 32000, 1000, tc.ttl, tc.pkg
+		l := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+		res, err := l.Run(t.Context(), s.state.ID, Options{Session: testRef, Interactive: true, Compaction: policy})
+		if err != nil || res.Status != StatusCompleted || len(p.seen) != 1 {
+			t.Fatalf("%+v: %s %v", tc, res.Status, err)
+		}
+		wire, _ := json.Marshal(p.seen[0].Messages)
+		step := s.steps[1].(stepRecord)
+		if strings.Contains(string(wire), "omittedBytes") != tc.shake || (s.ts.ShakeBeforeSeq > 0) != tc.shake || (step.Window.FirstSeq > 0) == tc.shake {
+			t.Fatalf("%+v: shake=%d first=%d", tc, s.ts.ShakeBeforeSeq, step.Window.FirstSeq)
+		}
+	}
+}
+
+func TestMeasuredOverestimateDoesNotDelayRequiredCuts(t *testing.T) {
+	s := maintenanceHistory()
+	s.messages[0].Content = strings.Repeat("input ", 32000)
+	r := &run{}
+	r.calibration = map[config.ModelRef]window.Calibration{testRef: {Estimated: 138997, Observed: 95832}}
+	for i, msg := range s.messages {
+		r.appendRow(int64(i), msg)
+	}
+	in := window.Input{Transcript: r.transcript, Hold: &window.Hold{Start: -1, Floor: unreadSeq(r.transcript)}}
+	groups, err := window.Groups(r.transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := window.Fixed(in) + window.GroupTokens(r.transcript)
+	budget := window.Budget{Context: n * 100 / 89}
+	opts := Options{Compaction: config.Compaction{ThresholdPercent: 85, KeepRecentTokens: 1800, MethodOrder: []string{"trim"}}}
+	check := func(ref config.ModelRef, wantCut bool) {
+		t.Helper()
+		raw, err := window.Build(in, budget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _, err := r.maintainWindow(in, budget, raw, groups, noRepair, ref, opts)
+		if err != nil || (w.FirstSeq > 0) != wantCut || w.Tokens > budget.Context || w.FirstSeq > in.Hold.Floor {
+			t.Fatalf("%s: first=%d tokens=%d/%d wantCut=%t err=%v", ref, w.FirstSeq, w.Tokens, budget.Context, wantCut, err)
+		}
+	}
+	check(testRef, false)
+	check("test/unsampled", true)
+	r.transcriptCap = map[config.ModelRef]int{testRef: budget.Context}
+	check(testRef, true)
+	r.transcriptCap = nil
+	r.ts.WorkingTokens = budget.Context - 1
+	check(testRef, true)
+	r.ts.WorkingTokens = 0
+	budget.Context = n - 1
+	check(testRef, true)
+}
+
 func TestAutomaticShakeKeepsBoundEchoAndOriginalHandoffSource(t *testing.T) {
 	s := shakeHistory()
 	step := toolStep(call("new", "read_file", `{"path":"recent.go"}`))

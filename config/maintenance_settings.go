@@ -21,8 +21,9 @@ type Compaction struct {
 	ModelThresholds  map[string]int `json:"modelThresholds,omitempty"`
 	KeepRecentTokens int            `json:"keepRecentTokens,omitempty"`
 	defaultKeep      bool           // distinguish the effective default from an explicit 64000
-	MethodOrder      []string       `json:"methodOrder,omitempty"`
-	Model            string         `json:"model,omitempty"`
+	defaultMethods   bool
+	MethodOrder      []string `json:"methodOrder,omitempty"`
+	Model            string   `json:"model,omitempty"`
 }
 
 type ReasoningDisplay struct {
@@ -41,6 +42,17 @@ type Title struct {
 // ConfiguredKeep reports a retention target selected by the user, not the resolved default.
 func (c Compaction) ConfiguredKeep() (int, bool) {
 	return c.KeepRecentTokens, c.KeepRecentTokens != 0 && !c.defaultKeep
+}
+
+// ForPromptCache avoids rewriting cached receipts in automatic projections.
+// A configured strategy order (including an explicit shake) always wins.
+func (c Compaction) ForPromptCache(pkg, ttl string) Compaction {
+	// Native Responses sends a cache key even when retention is implicit.
+	cached := ttl != "off" && (ttl != "" || pkg == PackageOpenAIResponses)
+	if c.defaultMethods && cached && len(c.MethodOrder) > 0 && c.MethodOrder[0] == "shake" {
+		c.MethodOrder = c.MethodOrder[1:]
+	}
+	return c
 }
 
 // Threshold applies exact model overrides before provider-wide defaults.
@@ -82,6 +94,7 @@ func (c *Compaction) overlay(x *Compaction) {
 	}
 	if len(x.MethodOrder) > 0 {
 		c.MethodOrder = slices.Clone(x.MethodOrder)
+		c.defaultMethods = false
 	}
 	if x.Model != "" {
 		c.Model = x.Model
@@ -217,7 +230,8 @@ func (c *Config) mergeMaintenance(drop func(string, string)) error {
 	e := &c.eff
 	g, w := c.global.File, c.workspace.File
 	enabled, persist, titles := true, true, true
-	e.Compaction = Compaction{Enabled: &enabled, ThresholdPercent: 85, KeepRecentTokens: 64000, defaultKeep: true, MethodOrder: []string{"shake", "remote", "summary", "trim"}, Model: "@smol"}
+	e.Compaction = Compaction{Enabled: &enabled, ThresholdPercent: 85, KeepRecentTokens: 64000, defaultKeep: true,
+		MethodOrder: []string{"shake", "remote", "summary", "trim"}, defaultMethods: true, Model: "@smol"}
 	e.Reasoning = ReasoningDisplay{Persist: &persist}
 	e.Title = Title{Enabled: &titles, Model: "@smol", Icons: "none"}
 	e.Compaction.overlay(g.Compaction)

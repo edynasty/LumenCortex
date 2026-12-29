@@ -65,6 +65,7 @@ type transport struct {
 	stateMu        sync.Mutex
 	states         []statePush
 	stateBytes     int
+	setterBoundary int // number of queued pushes preceding the setter response
 	stateSessionID string
 	readingIdle    bool
 }
@@ -195,6 +196,17 @@ func (t *transport) read(stdout *peerOutput) {
 	defer close(t.frames)
 	r := bufio.NewReaderSize(stdout, 32<<10)
 	var reply frame
+	var promptReply bool
+	// A failure in buffered idle traffic retires the peer, not the answer
+	// already received. Setup and setter replies must still fail closed.
+	defer func() {
+		if promptReply {
+			select {
+			case t.frames <- reply:
+			case <-t.peer.Done():
+			}
+		}
+	}()
 	idleBytes := 0
 	for t.peer.Err() == nil {
 		if reply.Result != nil || reply.Error != nil {
@@ -212,7 +224,7 @@ func (t *transport) read(stdout *peerOutput) {
 				case <-t.peer.Done():
 					return
 				}
-				reply = frame{}
+				reply, promptReply = frame{}, false
 			}
 		}
 		if _, err := r.Peek(1); err != nil {
@@ -273,10 +285,15 @@ func (t *transport) read(stdout *peerOutput) {
 			if active == 0 || f.Params != nil || (f.Error != nil) == (f.Result != nil) {
 				return
 			}
+			if active == phaseConfig {
+				t.stateMu.Lock()
+				t.setterBoundary = len(t.states)
+				t.stateMu.Unlock()
+			}
 			t.active.Store(0)
 			idleBytes = r.Buffered()
 			if idleBytes != 0 {
-				reply = f
+				reply, promptReply = f, active == phasePrompt
 				continue
 			}
 		}

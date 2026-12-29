@@ -128,7 +128,30 @@ func TestACPProcess(t *testing.T) {
 		update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh"}}`)
 		reply(`{"stopReason":"end_turn"}`)
 		return
-	case "refuse-mode", "refuse-model", "refuse-reset", "refuse-catalog":
+	case "typed-reset-before", "typed-reset-after":
+		reply(`{"protocolVersion":1}`)
+		next("session/new")
+		update("bound", `{"sessionUpdate":"config_option_update","configOptions":[`+modes+`]}`)
+		reply(`{"sessionId":"bound"}`)
+		next("session/set_config_option")
+		require(msg.Params.ConfigID == "mode" && msg.Params.Value == "plan")
+		plan := strings.Replace(modes, `"currentValue":"edit"`, `"currentValue":"plan"`, 1)
+		ack := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}`+"\n", msg.ID, plan)
+		const reset = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"bound","update":{"sessionUpdate":"current_mode_update","currentModeId":"edit"}}}` + "\n"
+		// One write puts both frames in the reader's buffer. Only a reset
+		// preceding the acknowledgement can be superseded by its catalog.
+		if scenario == "typed-reset-before" {
+			fmt.Print(reset + ack)
+			next("session/prompt")
+			reply(`{"stopReason":"end_turn"}`)
+		} else {
+			fmt.Print(ack + reset)
+			if dec.Decode(&msg) != io.EOF {
+				_ = os.WriteFile("unexpected", []byte(msg.Method), 0600)
+			}
+		}
+		return
+	case "refuse-mode", "refuse-model", "refuse-reset", "refuse-catalog", "missing-session", "missing-discriminator":
 		reply(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
 		next("session/load")
 		// A mode reset may arrive before its menu. The setup result still
@@ -143,6 +166,10 @@ func TestACPProcess(t *testing.T) {
 			next("session/set_mode")
 			require(msg.Params.ModeID == "plan")
 			switch scenario {
+			case "missing-session":
+				fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"edit"}}}`)
+			case "missing-discriminator":
+				update("bound", `{"currentModeId":"edit"}`)
 			case "refuse-catalog":
 				update("bound", `{"sessionUpdate":"config_option_update","configOptions":[`+modes+`]}`)
 			case "refuse-reset":
@@ -311,6 +338,10 @@ func TestACPProcess(t *testing.T) {
 	update("foreign", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"foreign"}}`)
 	update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh","_meta":{"signature":"private"}}}`)
 	switch scenario {
+	case "closed-idle":
+		require(os.Stdin.Close() == nil)
+		fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n%s\n", promptID, permissionRequest)
+		return
 	case "tree", "cancel", "approval-cancel", "approval-eof":
 		if strings.HasPrefix(scenario, "approval-") {
 			fmt.Println(permissionRequest)
@@ -438,10 +469,41 @@ func TestRestorableNegotiation(t *testing.T) {
 	}
 }
 
+func TestTypedSetterRespectsWireOrder(t *testing.T) {
+	for _, tc := range []struct {
+		scenario, mode string
+		wantErr        error
+	}{
+		{"typed-reset-before", "plan", nil},
+		{"typed-reset-after", "edit", ErrSetup},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			launch := fakeLaunch(t, tc.scenario)
+			ready := false
+			info, err := Run(ctx, launch, "", []Setting{{"mode", "plan"}}, question, Callbacks{Ready: func(Info) error {
+				ready = true
+				return nil
+			}})
+			if err != tc.wantErr || ready != (tc.wantErr == nil) || !slices.Equal(Confirmed(info.ConfigOptions), []Setting{{"mode", tc.mode}}) {
+				t.Fatalf("ready=%t info=%+v err=%v", ready, info, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(launch.Dir, "unexpected")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected message %q", b)
+			}
+		})
+	}
+}
+
 func TestLegacySetterRefusalBlocksPrompt(t *testing.T) {
-	for _, tc := range []struct{ scenario, id, request, reported string }{
-		{"refuse-mode", "mode", "plan", "edit"}, {"refuse-model", "model", "b", "a"},
-		{"refuse-reset", "mode", "plan", "default"}, {"refuse-catalog", "mode", "plan", "edit"},
+	for _, tc := range []struct {
+		scenario, id, request, reported string
+		wantErr                         error
+	}{
+		{"refuse-mode", "mode", "plan", "edit", ErrSetup}, {"refuse-model", "model", "b", "a", ErrSetup},
+		{"refuse-reset", "mode", "plan", "default", ErrSetup}, {"refuse-catalog", "mode", "plan", "edit", ErrSetup},
+		{"missing-session", "mode", "plan", "edit", ErrProtocol}, {"missing-discriminator", "mode", "plan", "edit", ErrProtocol},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			launch := fakeLaunch(t, tc.scenario)
@@ -457,7 +519,7 @@ func TestLegacySetterRefusalBlocksPrompt(t *testing.T) {
 			}})
 			_ = s.Close()
 			options := s.Info().ConfigOptions
-			if i := optionIndex(options, tc.id); err != ErrSetup || i < 0 || options[i].CurrentValue != tc.reported {
+			if i := optionIndex(options, tc.id); err != tc.wantErr || i < 0 || options[i].CurrentValue != tc.reported {
 				t.Fatalf("refusal overwritten: %v, options=%+v", err, options)
 			}
 			if b, err := os.ReadFile(filepath.Join(launch.Dir, "unexpected")); !os.IsNotExist(err) {
@@ -494,9 +556,13 @@ func TestParkedStatePushesPrecedeNextAdmission(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	if got := Confirmed(s.Info().ConfigOptions); !slices.Equal(got, []Setting{{"model", "a"}, {"mode", "edit"}}) {
+		t.Fatalf("snapshot consumed future idle state: %+v", got)
+	}
 	want := []Setting{{"model", "b"}, {"mode", "plan"}, {"thinking", "low"}}
-	if got := Confirmed(s.Info().ConfigOptions); !slices.Equal(got, want) {
-		t.Fatalf("parked catalog: %+v", got)
+	info, err := s.Inspect()
+	if got := Confirmed(info.ConfigOptions); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("parked catalog: %+v, err=%v", got, err)
 	}
 	if err := s.Turn(ctx, want, nil, question, cb); err != nil {
 		t.Fatal(err)
@@ -517,9 +583,10 @@ func TestStatePushDuringReadyBlocksStalePrompt(t *testing.T) {
 		}
 		return nil
 	}})
+	info, inspectErr := s.Inspect()
 	_ = s.Close()
-	if err != ErrSetup || !slices.Equal(Confirmed(s.Info().ConfigOptions), []Setting{{"mode", "edit"}}) {
-		t.Fatalf("late state was not respected: %v, %+v", err, s.Info())
+	if err != ErrSetup || inspectErr != nil || !slices.Equal(Confirmed(info.ConfigOptions), []Setting{{"mode", "edit"}}) {
+		t.Fatalf("late state was not respected: %v, %+v, inspect=%v", err, info, inspectErr)
 	}
 	if b, err := os.ReadFile(filepath.Join(launch.Dir, "unexpected")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected method %q", b)
@@ -676,6 +743,32 @@ func TestPermissionPatchesAndBoundsPublicDetails(t *testing.T) {
 		if _, ok := c.permission([]byte(raw)); ok {
 			t.Error("permission with foreign session or ambiguous options accepted")
 		}
+	}
+}
+
+func TestCompletedPromptSurvivesFailedIdleDecline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := Open(ctx, fakeLaunch(t, "closed-idle"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var text string
+	err = s.Turn(ctx, nil, nil, question, Callbacks{
+		Text:       func(v string) { text += v },
+		Permission: func(context.Context, Permission) string { t.Fatal("late permission reached the caller"); return "" },
+	})
+	if err != nil || text != "fresh" {
+		t.Fatalf("lost completed answer: text=%q err=%v", text, err)
+	}
+	select {
+	case <-s.Done():
+		if s.Alive() {
+			t.Fatal("retained peer after failed decline")
+		}
+	case <-ctx.Done():
+		t.Fatal("peer did not disconnect")
 	}
 }
 

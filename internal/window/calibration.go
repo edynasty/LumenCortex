@@ -55,6 +55,17 @@ func (c Calibration) Limit(usable int) int {
 	return usable
 }
 
+// SoftTrigger may delay a voluntary cut after a substantial answered prompt.
+// Retain at least 5% headroom unless the configured watermark is already
+// higher. A single sample cannot raise the trigger by more than 10%.
+func (c Calibration) SoftTrigger(watermark, usable int) int {
+	if c.Observed < 16384 || c.Estimated <= c.Observed || watermark <= 0 {
+		return watermark
+	}
+	ceiling := usable - scaleCeil(usable, 1, 20)
+	return max(watermark, min(ceiling, scaleCeil(watermark, 11, 10), scaleCeil(watermark, uint64(c.Estimated), uint64(c.Observed))))
+}
+
 // Project estimates physical use for a local view; it is not billed usage.
 func (c Calibration) Project(estimated int) int {
 	n, d := c.factor()

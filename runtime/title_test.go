@@ -92,6 +92,43 @@ func TestTitleAsyncFirstUserSentenceOnly(t *testing.T) {
 	}
 }
 
+func TestTitleTrustedChainChargesOnlyDeliveredCandidate(t *testing.T) {
+	first := &exitProvider{fn: func(ctx context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 5*time.Second || req.ReasoningEffort != "low" || len(req.Messages) != 2 || req.Messages[1].Content != "Repair parser." {
+			t.Error("unexpected title request on first candidate")
+		}
+		return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassAvailability, PreSend: true}
+	}}
+	e := titleEngine(t, auxiliaryChainConfig, first)
+	second := &exitProvider{fn: func(ctx context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 10*time.Second || req.ReasoningEffort != "medium" || !req.DisablePromptCache || len(req.Messages) != 2 || req.Messages[1].Content != "Repair parser." {
+			t.Error("unexpected title request on fallback")
+		}
+		r := finalResponse("Parser repair")
+		r.Usage = completeRuntimeUsage(10, 2)
+		return r, nil
+	}}
+	bindRef(e, "c", second)
+	h := newTestSession(t, e, "Repair parser. Do not send this sentence.")
+	updated := make(chan struct{})
+	if r := run(t, e, h.ID, AgentOptions{Interactive: true, OnTitle: func(context.Context) { close(updated) }}); r.Status != "completed" {
+		t.Fatal(r.Status)
+	}
+	waitTitle(t, updated)
+	if got := readTitle(t, e, h.ID); got != "Parser repair" || first.n != 1 || second.n != 1 {
+		t.Fatalf("title=%q, calls=%d/%d", got, first.n, second.n)
+	}
+	if countRows(t, e, `SELECT count(*) FROM request_envelopes WHERE session_id=? AND purpose='title' AND first_seq=0 AND last_seq=0
+		AND ((attempt=0 AND state='failed') OR (attempt=1 AND state='answered'))`, h.ID) != 2 {
+		t.Fatal("title attempts did not retain distinct delivery evidence")
+	}
+	if usd, complete, err := e.AuxiliaryCost(t.Context(), h.ID); err != nil || !complete || usd != 14e-6 {
+		t.Fatalf("title cost=%g, complete=%t, err=%v", usd, complete, err)
+	}
+}
+
 func TestTitleLocalFallbackAndPrivacy(t *testing.T) {
 	legacy := strings.Replace(titleConfig, `"roles":{"default":"test/a","smol":"test/b"}`, `"model":"test/a"`, 1)
 	for _, tc := range []struct {
@@ -99,6 +136,7 @@ func TestTitleLocalFallbackAndPrivacy(t *testing.T) {
 		budget                      *config.Budget
 	}{
 		{"legacy", legacy, "First line\nsecond line", "First line", nil},
+		{"missing role", `{"title":{"model":"@task"},` + titleConfig[1:], "First line", "First line", nil},
 		{"budget", titleConfig, "First line\nsecond line", "First line", &config.Budget{MaxModelRequests: 1}},
 		{"credential", titleConfig, strings.Repeat("x", 149) + " sk-PRIVATE123456789012345", "", nil},
 		{"private", titleConfig, `{"reasoning_content":"PRIVATE"}`, "", nil},

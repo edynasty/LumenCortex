@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
@@ -21,8 +20,8 @@ func (e *Engine) summarizer(cfg *config.Config, eff config.Effective, sessionID,
 	if hasModelLimit(budget) {
 		return nil
 	}
-	route, err := eff.AuxiliaryRoute(eff.Compaction.Model)
-	if err != nil || route.Model == "" {
+	candidates := cfg.AuxiliaryCandidates(eff.Compaction.Model)
+	if len(candidates) == 0 {
 		return nil
 	}
 	return func(ctx context.Context, first, last int64, transcript, focus string) (string, error) {
@@ -36,9 +35,11 @@ func (e *Engine) summarizer(cfg *config.Config, eff config.Effective, sessionID,
 		if err != nil {
 			return "", err
 		}
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		answer, err := e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{SessionID: sessionID, RunID: runID, Purpose: session.PurposeCompaction, Model: route.Model, Effort: route.Effort, FirstSeq: &first, LastSeq: &last, Instruction: handoffInstructions, Data: string(data), MaxTokens: 1536, Budget: budget})
+		answer, err := e.auxiliaryCompletion(ctx, cfg, auxiliaryRequest{
+			SessionID: sessionID, RunID: runID, Purpose: session.PurposeCompaction,
+			Candidates: candidates, FirstSeq: &first, LastSeq: &last, Budget: budget,
+			Instruction: handoffInstructions, Data: string(data), MaxTokens: 1536,
+		})
 		if err != nil {
 			return "", err
 		}

@@ -50,6 +50,30 @@ func TestModelFamilyRoutedCatalog(t *testing.T) {
 	}
 }
 
+func TestGatewayReservationScalesOnlyInferredShrunkenWindows(t *testing.T) {
+	_, dir := env(t)
+	writeFile(t, filepath.Join(dir, "lumencortex.yaml"), `providers:
+  p:
+    package: openai-compatible
+    models:
+      reduced: {modelID: combo/gpt-6, limit: {context: 320000}}
+      explicit: {modelID: combo/gpt-6, limit: {context: 320000, output: 96000}}
+      native: {modelID: glm-5.3, limit: {context: 202752}}
+      enlarged: {modelID: kimi-k3, limit: {context: 320000}}
+      smaller: {modelID: gemini-4, limit: {context: 800000}}
+`)
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[ModelRef]int{"p/reduced": 40000, "p/explicit": 96000, "p/native": 65536, "p/enlarged": 65536, "p/smaller": 65536} {
+		m, err := c.Resolve(ref)
+		if err != nil || m.Output != want || m.OutputSet != (ref == "p/explicit") {
+			t.Errorf("%s: output=%d explicit=%t err=%v", ref, m.Output, m.OutputSet, err)
+		}
+	}
+}
+
 func TestModelFamilyExplicitLimitsAndCapabilities(t *testing.T) {
 	_, dir := env(t)
 	writeFile(t, filepath.Join(dir, "lumencortex.yaml"), `providers:

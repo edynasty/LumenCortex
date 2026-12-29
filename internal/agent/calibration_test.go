@@ -83,6 +83,23 @@ func TestObservedPromptCutsOnceBeforeNextDispatch(t *testing.T) {
 	assertAllStepsVerify(t, raw)
 }
 
+// A metered but discarded empty attempt must not shrink its own retry. A
+// successful answer still accounts for the discarded attempt's spend.
+func TestDiscardedPromptDoesNotSeedCalibration(t *testing.T) {
+	s := newState("discarded-meter")
+	s.messages[0].Content = strings.Repeat("ab ", 4000)
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{
+		{Usage: protocol.Usage{PromptTokens: 18000}}, answerOf("accepted"),
+	}}
+	m := testModel(testRef, p)
+	m.Context, m.Output = 10000, 1000
+	loop := Loop{Store: s, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+	res, err := loop.Run(t.Context(), s.state.ID, Options{Session: testRef, Interactive: true})
+	if err != nil || res.Final != "accepted" || len(p.seen) != 2 || res.Usage.PromptTokens != 18000 {
+		t.Fatalf("retry after discarded meter: %s, %d requests, %d prompt tokens: %v", res.Status, len(p.seen), res.Usage.PromptTokens, err)
+	}
+}
+
 type measuredStore struct{ *memoryStore }
 
 func (s measuredStore) LatestPromptSample(_ context.Context, _ string, route string) (window.Calibration, error) {

@@ -29,11 +29,19 @@ func runHarnessPeer(scenario string) int {
 	var loaded bool
 	var turns int
 	model, mode := "a", "default"
+	parked := scenario == "parked-reset" || scenario == "parked-invalid" || scenario == "parked-mismatch"
+	hasMode := parked || scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode"
+	if parked {
+		model = "b"
+	}
 	modeCatalog := func() json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`%s,{"id":"mode","type":"select","currentValue":%q,"options":[{"value":"default"},{"value":"plan"}]}]`, strings.TrimSuffix(fmt.Sprintf(catalog, model), "]"), mode))
 	}
 	update := func(body string) {
 		fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":%s}}`+"\n", remote, body)
+	}
+	ask := func() {
+		fmt.Printf(`{"jsonrpc":"2.0","id":81,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"title":"Write README"},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow"},{"optionId":"no","kind":"reject_once","name":"Reject"}]}}`+"\n", remote)
 	}
 	for {
 		var frame struct {
@@ -97,12 +105,20 @@ func runHarnessPeer(scenario string) int {
 				update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"old thought"}}`)
 			}
 			out["result"] = map[string]any{"sessionId": remote, "configOptions": json.RawMessage(fmt.Sprintf(catalog, model))}
-			if scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode" {
-				// A fresh OMP process lost plan mode even though the remote id matches.
+			if hasMode {
+				// A fresh process can stream a reset over the load result.
+				if loaded {
+					mode = "plan"
+					update(`{"sessionUpdate":"current_mode_update","currentModeId":"default"}`)
+				}
 				out["result"] = map[string]any{"sessionId": remote, "configOptions": modeCatalog()}
+				mode = "default"
 			}
 		case "session/set_config_option":
-			if scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode" {
+			if hasMode {
+				if loaded && os.WriteFile("restored-settings", nil, 0600) != nil {
+					return 31
+				}
 				if p.SessionID != remote {
 					return 24
 				}
@@ -144,7 +160,14 @@ func runHarnessPeer(scenario string) int {
 			switch scenario {
 			case "held-probe":
 				out["result"] = map[string]any{"stopReason": "end_turn"}
-			case "resume", "load", "refuse-plan", "resident", "untracked", "partial-mode":
+			case "resume", "load", "refuse-plan", "resident", "untracked", "partial-mode", "parked-reset", "parked-invalid", "parked-mismatch":
+				if parked && turns == 1 && !loaded {
+					ask()
+					update(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"waiting"}}`)
+					update(`{"sessionUpdate":"current_mode_update","currentModeId":"plan"}`)
+					fmt.Println(`{"jsonrpc":"2.0","id":82,"method":"fs/read_text_file","params":{}}`)
+					continue
+				}
 				if scenario == "partial-mode" && !loaded {
 					update(fmt.Sprintf(`{"sessionUpdate":"config_option_update","configOptions":%s}`, fmt.Sprintf(catalog, model)))
 				}
@@ -179,7 +202,7 @@ func runHarnessPeer(scenario string) int {
 				update(`{"sessionUpdate":"tool_call","toolCallId":"op-1","title":"Edit README","status":"in_progress"}`)
 				update(`{"sessionUpdate":"tool_call_update","toolCallId":"op-1","content":[{"type":"content","content":{"type":"text","text":"read files"}},{"type":"diff","path":"README.md","oldText":"a","newText":"b"},{"type":"diff","path":"src/b.go","oldText":"c","newText":"d"}]}`)
 				update(`{"sessionUpdate":"plan","entries":[{"content":"Review","status":"pending"}]}`)
-				fmt.Printf(`{"jsonrpc":"2.0","id":81,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"title":"Write README"},"options":[{"optionId":"yes","kind":"allow_once","name":"Allow"},{"optionId":"no","kind":"reject_once","name":"Reject"}]}}`+"\n", remote)
+				ask()
 				continue
 			}
 		case "session/cancel":
@@ -191,6 +214,12 @@ func runHarnessPeer(scenario string) int {
 			}
 			return 0
 		case "":
+			if parked && (frame.ID == 82 || frame.ID == 83) {
+				if os.WriteFile(fmt.Sprintf("declined-%d", frame.ID), nil, 0600) != nil {
+					return 32
+				}
+				continue
+			}
 			if scenario == "dismiss" && frame.Result.Outcome.Outcome == "cancelled" {
 				if err := os.WriteFile("dismissed", nil, 0600); err != nil {
 					return 29
@@ -201,6 +230,16 @@ func runHarnessPeer(scenario string) int {
 			choice := frame.Result.Outcome.OptionID
 			if frame.ID != 81 || frame.Result.Outcome.Outcome != "selected" || (choice != "yes" && choice != "no") {
 				return 20
+			}
+			if parked {
+				if scenario != "parked-reset" {
+					mode = "unknown"
+				}
+				fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{"stopReason":"end_turn"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"current_mode_update","currentModeId":%q}}}
+{"jsonrpc":"2.0","id":83,"method":"fs/read_text_file","params":{}}
+`, promptID, remote, mode)
+				continue
 			}
 			if loaded {
 				choice = "loaded " + choice
@@ -654,6 +693,106 @@ func TestExternalHarnessLRUSkipsPinnedOwners(t *testing.T) {
 	}
 }
 
+func TestExternalHarnessParkedProbeAndTurn(t *testing.T) {
+	for _, scenario := range []string{"parked-reset", "parked-invalid", "parked-mismatch"} {
+		t.Run(scenario, func(t *testing.T) {
+			e, root := harnessEngine(t, scenario, true)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			h, err := e.NewSession(ctx, SessionOptions{Harness: "omp", Goal: "first turn"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The reader declines unsupported reverse requests itself. Barrier 82
+			// puts text and plan in the approval backlog; 83 queues the idle
+			// reset before the text callback lets the active Config callback run.
+			wait := func(id int) {
+				path := filepath.Join(root, fmt.Sprintf("declined-%d", id))
+				for !pathExists(path) {
+					select {
+					case <-ctx.Done():
+						t.Errorf("reader never reached barrier %d", id)
+						return
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+			}
+			first, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true,
+				ApproveHarness: func(context.Context, HarnessPermission) string { wait(82); return "no" },
+				OnDelta: func(d protocol.StreamDelta) {
+					if d.Text == "waiting" {
+						wait(83)
+					}
+				},
+			})
+			if err != nil || first.Final != "waiting" {
+				t.Fatalf("first turn: %+v %v", first, err)
+			}
+			check := func(v HarnessView, err error, status, mode string) {
+				t.Helper()
+				if err != nil || v.Status != status || !slices.Contains(v.Settings, HarnessSetting{ID: "mode", Value: "plan"}) {
+					t.Fatalf("lost active binding: %+v %v", v, err)
+				}
+				if mode == "" {
+					if len(v.ConfigOptions) != 0 {
+						t.Fatalf("published invalid catalog: %+v", v)
+					}
+				} else if v.Version != "test" || !slices.ContainsFunc(v.ConfigOptions, func(o HarnessOption) bool { return o.ID == "mode" && o.CurrentValue == mode }) {
+					t.Fatalf("expected mode %q: %+v", mode, v)
+				}
+			}
+			v, err := e.HarnessState(ctx, h.ID)
+			check(v, err, "completed", "plan")
+			status, mode := "ready", "default"
+			if scenario == "parked-invalid" {
+				status, mode = "setup_required", ""
+			} else if scenario == "parked-mismatch" {
+				// Invalid pending state belongs to the old owner, not the
+				// session loaded from the currently authorized checkout.
+				e.runsMu.Lock()
+				p := e.harnesses.idle[h.ID]
+				if p != nil {
+					p.checkout = "previous checkout"
+				}
+				e.runsMu.Unlock()
+				if p == nil {
+					t.Fatal("missing parked owner")
+				}
+			}
+			for range 2 {
+				v, err = e.ProbeHarness(ctx, h.ID, "omp", nil)
+				check(v, err, status, mode)
+			}
+			v, err = e.HarnessState(ctx, h.ID)
+			check(v, err, "completed", mode)
+			if pathExists(filepath.Join(root, "restored-settings")) {
+				t.Fatal("probe sent a setter")
+			}
+			next, err := e.RunAgent(ctx, h.ID, AgentOptions{Harness: "omp", Interactive: true, Input: "next turn"})
+			switch scenario {
+			case "parked-invalid":
+				if err == nil || next.ExitKind != "setup_required" || pathExists(filepath.Join(root, "unsafe-prompt")) {
+					t.Fatalf("invalid parked state bypassed: %+v %v", next, err)
+				}
+			case "parked-mismatch":
+				if err != nil || next.Final != "turn 1 loaded true" {
+					t.Fatalf("stale owner reused: %+v %v", next, err)
+				}
+			default:
+				if err != nil || next.Final != "turn 2 loaded false" {
+					t.Fatalf("plan not restored: %+v %v", next, err)
+				}
+				e.expireHarnesses(time.Now().Add(harnessIdleTimeout))
+				v, err = e.ProbeHarness(ctx, h.ID, "omp", nil)
+				check(v, err, "ready", "default")
+				if pathExists(filepath.Join(root, "restored-settings")) {
+					t.Fatal("probe restored plan after expiry")
+				}
+			}
+		})
+	}
+}
+
 func TestExternalHarnessResidentRestoreAndModeFence(t *testing.T) {
 	for _, scenario := range []string{"load", "resume", "refuse-plan", "resident"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -714,6 +853,12 @@ func TestExternalHarnessResidentRestoreAndModeFence(t *testing.T) {
 				state, err := e.HarnessState(ctx, h.ID)
 				if err != nil || !slices.Equal(state.Settings, view.Settings) {
 					t.Fatalf("reopened settings: %+v %v", state, err)
+				}
+				fresh, err := e.ProbeHarness(ctx, h.ID, "omp", nil)
+				if err != nil || fresh.Status != "ready" || !slices.Equal(fresh.Settings, view.Settings) ||
+					!slices.ContainsFunc(fresh.ConfigOptions, func(o HarnessOption) bool { return o.ID == "mode" && o.CurrentValue == "default" }) ||
+					pathExists(filepath.Join(root, "restored-settings")) {
+					t.Fatalf("cold probe restored settings or missed streamed reset: %+v %v", fresh, err)
 				}
 			}
 			next, err := e.RunAgent(ctx, h.ID, opts)

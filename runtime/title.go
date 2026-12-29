@@ -62,17 +62,14 @@ type titleRequest struct {
 func newTitleRequest(cfg *config.Config, eff config.Effective, row session.Session, budget config.Budget, fromGoal bool, notify func(context.Context)) *titleRequest {
 	r := &titleRequest{created: row.CreatedAt, fromGoal: fromGoal, notify: notify}
 	r.request.SessionID, r.request.RunID = row.ID, row.CurrentRunID
-	// Normal role lookup falls back to default. Legacy configurations did not
-	// authorize another paid request merely by choosing a main model.
-	if hasModelLimit(budget) || eff.Title.Model == "@smol" && !eff.HasAuxiliaryRole("smol") {
+	if hasModelLimit(budget) {
 		return r
 	}
-	route, err := eff.AuxiliaryRoute(eff.Title.Model)
-	if err != nil || route.Model == "" {
+	r.request.Candidates = cfg.AuxiliaryCandidates(eff.Title.Model)
+	if len(r.request.Candidates) == 0 {
 		return r
 	}
-	r.cfg = cfg
-	r.request.Model, r.request.Effort, r.request.Budget = route.Model, route.Effort, budget
+	r.cfg, r.request.Budget = cfg, budget
 	r.request.Purpose, r.request.MaxTokens = session.PurposeTitle, 64
 	first := int64(0)
 	r.request.FirstSeq, r.request.LastSeq = &first, &first
@@ -126,9 +123,7 @@ func (e *Engine) generateTitle(ctx context.Context, r *titleRequest) {
 			return
 		}
 		r.request.Data = title
-		call, cancel := context.WithTimeout(ctx, 10*time.Second)
-		result, err := e.auxiliaryCompletion(call, r.cfg, r.request)
-		cancel()
+		result, err := e.auxiliaryCompletion(ctx, r.cfg, r.request)
 		_ = lock.Release()
 		if err == nil && len(result) <= 160 && !strings.ContainsAny(result, "\r\n") && !strings.Contains(result, "</") {
 			if clean := titleSentence(strings.Trim(result, `"`)); clean != "" && clean != diag.Redacted {

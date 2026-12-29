@@ -98,7 +98,14 @@ func TestParkedInvalidModeCannotBeConsumedByProbe(t *testing.T) {
 			t.Fatal("failed to enqueue push")
 		}
 	}
-	_ = s.Info()
+	if got := s.Info(); got.ConfigOptions != nil {
+		t.Fatalf("snapshot drained pending state: %+v", got)
+	}
+	for range 2 {
+		if info, err := s.Inspect(); err != ErrSetup || info.ConfigOptions != nil {
+			t.Fatalf("invalid parked mode published a catalog: %+v, err=%v", info, err)
+		}
+	}
 	if err := s.Turn(t.Context(), nil, nil, nil, Callbacks{}); err != ErrSetup {
 		t.Fatalf("parked invalid mode bypassed setup: %v", err)
 	}

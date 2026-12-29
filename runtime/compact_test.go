@@ -73,6 +73,48 @@ func TestEstimateContextWindowSampleGuards(t *testing.T) {
 	}
 }
 
+func TestEstimateContextWindowKeepsHoldOnIdenticalQueuedSpace(t *testing.T) {
+	ctx := t.Context()
+	useGlobalConfig(t, modelConfig(`"title":{"enabled":false},"compaction":{"thresholdPercent":70,"keepRecentTokens":900,"methodOrder":["trim"]}`))
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "stable auto window")
+	compactHistory(t, e, h.ID, 22)
+	p := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			resp := toolCalls(tc("read", "read_file", `{"path":"missing"}`))
+			resp.Echo = protocol.NewEcho("reasoning_content", []byte("live-only"), 20000)
+			return resp, nil
+		}
+		if n == 3 && len(req.Echo) != 0 {
+			t.Fatal("reopened request restored the previous Echo")
+		}
+		return finalResponse("done"), nil
+	}}
+	ref := bindRef(e, "c", p)
+	opts := AgentOptions{ModelRef: ref, Input: "continue", Interactive: true, ToolAllowlist: []string{"read_file"}}
+	if r := run(t, e, h.ID, opts); r.Status != "completed" || p.n != 2 {
+		t.Fatalf("setup: %s, calls=%d", r.Status, p.n)
+	}
+	before, err := e.contextPlan(ctx, h.ID, ref, false, "", "")
+	if err != nil || before.FirstSeq <= 0 {
+		t.Fatalf("missing answered hold: %+v %v", before, err)
+	}
+	if _, err := e.SetContextSpace(ctx, h.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	after, err := e.contextPlan(ctx, h.ID, ref, false, "", "")
+	if err != nil || after.Before != before.Before || after.FirstSeq != before.FirstSeq {
+		t.Fatalf("identical aperture rebounded: %+v -> %+v %v", before, after, err)
+	}
+	if r := run(t, e, h.ID, opts); r.Status != "completed" || p.n != 3 {
+		t.Fatalf("reopen: %s, calls=%d", r.Status, p.n)
+	}
+	sample, err := e.store.ReadContextWindowSample(ctx, h.ID)
+	if err != nil || !sample.FirstSeq.Valid || sample.FirstSeq.Int64 != after.FirstSeq {
+		t.Fatalf("dispatch first=%v vs estimate=%d: %v", sample.FirstSeq, after.FirstSeq, err)
+	}
+}
+
 func TestEstimateContextWindowUsesPendingSpaceWithoutConsumingIt(t *testing.T) {
 	ctx := t.Context()
 	useGlobalConfig(t, strings.ReplaceAll(modelConfig(`"title":{"enabled":false}`), `"context": 8000`, `"context": 1000000`))

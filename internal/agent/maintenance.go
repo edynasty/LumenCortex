@@ -24,6 +24,18 @@ func maintenanceWatermark(usable, percent int) int {
 	return (usable*percent + 99) / 100
 }
 
+// A measured overestimate may postpone voluntary maintenance, never expand
+// a retry, a repair, a working aperture or the post-cut target.
+func (r *run) maintenanceTrigger(ref config.ModelRef, repair repairContext, forced bool, watermark, usable int) int {
+	if r == nil || forced || repair.Active || r.ts.WorkingTokens != 0 {
+		return watermark
+	}
+	if _, retry := r.transcriptCap[ref]; retry {
+		return watermark
+	}
+	return r.calibration[ref].SoftTrigger(watermark, usable)
+}
+
 func keepRecentTokens(policy config.Compaction, cal window.Calibration, working, watermark, fixed, available int) int {
 	n, explicit := policy.ConfiguredKeep()
 	keep := cal.Limit(n)
@@ -63,7 +75,7 @@ func (r *run) maintainWindow(in window.Input, budget window.Budget, built window
 		return w.Dropped > 0 && (in.Hold.Start < 0 || w.FirstSeq > in.Hold.Start)
 	}
 	forcedCut := advanced(built)
-	if !forcedCut && built.Tokens < watermark || fixed >= watermark {
+	if !forcedCut && built.Tokens < r.maintenanceTrigger(ref, repair, forcedCut, watermark, usable) || fixed >= watermark {
 		return built, maintenance{}, nil
 	}
 	floor := r.maintenanceFloor(in.Transcript, repair, in.Hold.Floor)

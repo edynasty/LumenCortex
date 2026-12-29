@@ -42,6 +42,7 @@ type MaintenancePrefix struct {
 	ToolPresence int // guard indicator (0 or 1), not the serialized catalog cost
 	ProviderPkg  string
 	Mode         ProjectionMode
+	RouteDigest  string
 }
 
 // PlanMaintenance prepares a manual action. The host commits the updated state
@@ -84,15 +85,30 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 	aperture := workingAperture(state.WorkingTokens, budget.Context, prefix.ProviderPkg, prefix.ToolPresence, cal)
 	if aperture > 0 || method == "estimate" {
 		need := minPositiveSeq(repair.MinRequiredSeq, unreadSeq(rows))
+		unseen := minPositiveSeq(r.pendingImage-1, r.pendingSteer-1)
+		if method == "estimate" {
+			need = minPositiveSeq(need, unseen)
+		}
 		if aperture > 0 {
 			usable = usableInput(usable, fixed, aperture, suffixTokens(groups, need))
 		}
 		if method == "estimate" {
-			// A prior sample's hold can belong to a different aperture. A new
-			// run starts from the durable floor, just like this cold projection.
+			// Estimates have sampled system/tool costs, not their live bytes.
+			// Require the same linked sample, route, mode and epoch. Dispatch
+			// additionally checks the exact system and tool digest.
+			start := int64(-1)
+			if reader, ok := store.(windowHoldStore); ok && held > state.WindowStartSeq && prefix.RouteDigest != "" {
+				h, err := reader.LatestWindowHold(ctx, id)
+				if err != nil {
+					return out, err
+				}
+				if h.FirstSeq == held && h.ModelRef == opts.Session && h.Mode == string(prefix.Mode) && r.matchesWindow(h, prefix.RouteDigest, budget.Context, budget.Output) {
+					start = minPositiveSeq(held, need)
+				}
+			}
 			budget.Margin = budget.Context - budget.Output - usable
 			in := window.Input{State: stateMessage(*state), ToolTokens: prefix.Tokens, Transcript: rows, Pinned: r.retiredSteers,
-				Hold: &window.Hold{Start: -1, Floor: need}}
+				Hold: &window.Hold{Start: start, Floor: need}}
 			built, err := window.Build(in, budget)
 			if err != nil {
 				return out, err
@@ -101,6 +117,9 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 			built, _, err = r.maintainWindow(in, budget, built, groups, repair, opts.Session, opts)
 			if err != nil {
 				return out, err
+			}
+			if unseen >= 0 && built.FirstSeq > unseen {
+				return out, window.ErrOverflow
 			}
 			out.FirstSeq, out.Before = built.FirstSeq, cal.Project(built.Tokens)
 			out.After = out.Before

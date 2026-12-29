@@ -95,7 +95,8 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	if err != nil {
 		return Compaction{}, err
 	}
-	cal, err := e.store.LatestPromptSample(ctx, id, modelRouteDigest(model))
+	route := modelRouteDigest(model)
+	cal, err := e.store.LatestPromptSample(ctx, id, route)
 	if err != nil {
 		return Compaction{}, err
 	}
@@ -113,8 +114,9 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 		return Compaction{}, session.ErrFenced
 	}
 	eff := cfg.Effective()
-	opts := agent.Options{Withheld: projection.Withheld, Compaction: eff.Compaction}
+	opts := agent.Options{Withheld: projection.Withheld, Compaction: eff.Compaction.ForPromptCache(model.Package, model.PromptCache)}
 	opts.Session = model.Ref
+	sampled.RouteDigest = route
 	if model.Profile != nil {
 		opts.Presentation.Feedback = model.Profile.Feedback
 	}
@@ -124,7 +126,7 @@ func (e *Engine) contextPlan(ctx context.Context, id string, ref config.ModelRef
 	if err != nil {
 		return Compaction{}, err
 	}
-	if working, ok := taskstate.PendingWorkingTokens(edits); ok {
+	if working, ok := taskstate.PendingWorkingTokens(edits); ok && (commit || working != state.WorkingTokens) {
 		// The sample can predate the queued aperture, even on a second
 		// compact before the next run consumes the edit. Reprice from the
 		// durable floor rather than making the last soft hold permanent.

@@ -206,6 +206,44 @@ func TestUntrustedForegroundRoutesNeverSelectAuxiliaries(t *testing.T) {
 	}
 }
 
+func TestAuxiliaryCandidatesUseOnlyExplicitTrustedChains(t *testing.T) {
+	const global = `{"providers":{"p":{"models":{"a":{},"b":{},"c":{},"tag:low":{}}}},
+		"model":"p/a","failover":["p/c"],"roles":{"smol":["p/b:low","p/tag:low"],"custom":"p/c:auto"}}`
+	const workspace = `{"roles":{"smol":["p/c:high","p/a"],"task":"p/c"},"title":{"model":"@task"}}`
+	for _, trusted := range []bool{false, true} {
+		var trust func(string) []string
+		want := []AgentModel{{Model: "p/b", Effort: EffortLow}, {Model: "p/tag:low"}}
+		if trusted {
+			trust = trustSelf
+			want = []AgentModel{{Model: "p/c", Effort: EffortHigh}, {Model: "p/a"}}
+		}
+		e, err := loadedGlobal(t, global, trust, workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(e.Workspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.AuxiliaryCandidates("@smol")
+		if !slices.Equal(got, want) {
+			t.Fatalf("trusted=%t: smol=%+v, want %+v", trusted, got, want)
+		}
+		got[0] = AgentModel{}
+		if !slices.Equal(cfg.AuxiliaryCandidates("@smol"), want) {
+			t.Fatal("caller mutated the trusted chain")
+		}
+		if !slices.Equal(cfg.AuxiliaryCandidates("@custom"), []AgentModel{{Model: "p/c", Effort: EffortAuto}}) ||
+			!slices.Equal(cfg.AuxiliaryCandidates("p/b"), []AgentModel{{Model: "p/b"}}) {
+			t.Fatal("custom role or explicit selector acquired another route")
+		}
+		if len(cfg.AuxiliaryCandidates("@slow")) != 0 || len(cfg.AuxiliaryCandidates("@default")) != 0 ||
+			(len(cfg.AuxiliaryCandidates("@task")) != 0) != trusted {
+			t.Fatal("foreground or inherited selection authorized a maintenance request")
+		}
+	}
+}
+
 func TestAuxiliaryRolesDoNotUseUntrustedFallback(t *testing.T) {
 	const global = `{"providers":{"p":{"models":{"judge":{"toolCalling":false},"chat":{}}}},"model":"p/judge"}`
 	e, err := loadedGlobal(t, global, nil, `{"model":"p/chat","roles":{"smol":"p/chat"}}`)

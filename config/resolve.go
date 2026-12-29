@@ -291,21 +291,32 @@ func (c *Config) Resolve(ref ModelRef) (ResolvedModel, error) {
 	} else if family == nil {
 		out.Warnings = append(out.Warnings, limitWarning(ref, "limit.context", out.Context))
 	}
-	if m.Limit != nil && m.Limit.Output > 0 {
-		out.Output, out.OutputSet = m.Limit.Output, true
-	} else {
-		// An inferred reservation must leave input room on smaller gateway windows.
-		out.Output = min(out.Output, max(1, out.Context/2))
-		if family == nil {
-			out.Warnings = append(out.Warnings, limitWarning(ref, "limit.output", out.Output))
-		}
-	}
-	if r := m.Reasoning; r != nil {
-		out.Efforts = slices.Clone(r.Efforts)
-		out.ReasoningEcho = r.Echo
+	if m.Reasoning != nil {
+		out.Efforts = slices.Clone(m.Reasoning.Efforts)
+		out.ReasoningEcho = m.Reasoning.Echo
 	}
 	if family != nil && out.Efforts == nil {
 		out.Efforts = family.defaultEfforts(out.ReasoningFormat)
+	}
+	if m.Limit != nil && m.Limit.Output > 0 {
+		out.Output, out.OutputSet = m.Limit.Output, true
+	} else {
+		// A gateway can expose only a fraction of a family's native window.
+		// Scale its inferred reserve, not an explicit wire output limit.
+		out.Output = min(out.Output, max(1, out.Context/2))
+		if family != nil && out.Context < family.context {
+			cap := max(1, out.Context/8)
+			if out.Package == PackageAnthropicMessages && out.ReasoningFormat == "" {
+				for _, level := range out.Efforts {
+					_, need := LegacyThinkingBudget(level)
+					cap = max(cap, need)
+				}
+			}
+			out.Output = min(out.Output, cap)
+		}
+		if family == nil {
+			out.Warnings = append(out.Warnings, limitWarning(ref, "limit.output", out.Output))
+		}
 	}
 	if out.ReasoningEcho == "" {
 		out.ReasoningEcho = ReasoningEchoNone

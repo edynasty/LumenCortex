@@ -292,7 +292,10 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 	if errors.As(err, &obs) {
 		observedOut = obs.observedOutEst
 	}
-	if ctx.Err() != nil {
+	// Non-success headers settle the HTTP outcome. A later deadline while
+	// draining its diagnostic body must not turn a refusal into failover.
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) && ctx.Err() != nil {
 		var bad *badRequestError
 		return &protocol.ProviderError{
 			Class:                        protocol.ClassCancelled,
@@ -301,8 +304,7 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 			Err:                          err,
 		}
 	}
-	var httpErr *HTTPError
-	if errors.As(err, &httpErr) {
+	if httpErr != nil {
 		out := &protocol.ProviderError{
 			Status:                       httpErr.StatusCode,
 			RetryAfter:                   httpErr.RetryAfter,
@@ -613,11 +615,11 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return protocol.ProviderResponse{}, timeoutOr(c.readHTTPError(resp, wireerror.Sent{
+		return protocol.ProviderResponse{}, c.readHTTPError(resp, wireerror.Sent{
 			CacheKey:       cache.PromptCacheKey != "",
 			CacheRetention: cache.PromptCacheRetention != "",
 			ServiceTier:    wireServiceTier(req.ServiceTier),
-		}))
+		})
 	}
 	if err := c.validateContentType(resp); err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)

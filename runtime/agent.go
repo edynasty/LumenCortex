@@ -1458,6 +1458,10 @@ func (s agentStore) ProbeFilePaths(ctx context.Context, executionIDs []string) (
 	return s.store.ProbeFilePaths(ctx, s.owner.SessionID, executionIDs)
 }
 
+func (s agentStore) LatestWindowHold(ctx context.Context, id string) (session.WindowHold, error) {
+	return s.store.LatestWindowHold(ctx, id)
+}
+
 func (s agentStore) LatestPromptSample(ctx context.Context, id, route string) (window.Calibration, error) {
 	return s.store.LatestPromptSample(ctx, id, route)
 }

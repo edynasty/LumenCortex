@@ -76,6 +76,280 @@ func droppedInputs(t *testing.T, step stepRecord) (in windowDroppedInputs, out w
 	return in, out, ok
 }
 
+type holdSQLiteStore struct {
+	realSQLiteAgentStore
+	windowHoldStore
+	contextMarkStore
+	owner session.RunOwner
+}
+
+func (s holdSQLiteStore) AppendAnswered(ctx context.Context, _, request string, m protocol.Message, display string, usage *protocol.Usage) (int64, error) {
+	return s.s.AppendAnsweredForRun(ctx, s.owner, request, m, display, usage)
+}
+
+func startHoldRun(t *testing.T, db *session.Store, id, runID, input string, records *[]json.RawMessage) holdSQLiteStore {
+	t.Helper()
+	row, _, err := db.BeginRun(t.Context(), id, session.RunStart{RunID: runID, Input: &protocol.Message{Role: "user", Content: input}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return holdSQLiteStore{realSQLiteAgentStore: realSQLiteAgentStore{s: db, steps: records}, windowHoldStore: db, contextMarkStore: db,
+		owner: session.RunOwner{SessionID: id, RunID: runID, Epoch: row.RunEpoch}}
+}
+
+// The second request crosses the watermark only because the read carries an
+// Echo. Removing it on reopen makes all history fit again, including row zero.
+func TestAnsweredWindowHoldReopens(t *testing.T) {
+	for _, method := range []string{"summary", "trim"} {
+		t.Run(method, func(t *testing.T) {
+			const id, display, echo = "hold", "display-only-marker", "private-echo-marker"
+			ctx, dir := t.Context(), filepath.Join(t.TempDir(), "state")
+			db, err := session.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			if err := db.Create(ctx, session.Session{ID: id, Status: "created", Goal: "g"}); err != nil {
+				t.Fatal(err)
+			}
+			for range 19 {
+				for _, msg := range []protocol.Message{{Role: "user", Content: "early-marker " + strings.Repeat("ab ", 420)}, {Role: "assistant", Content: "ack"}} {
+					if _, err := db.AppendMessage(ctx, id, msg.Role, msg); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var records []json.RawMessage
+			store := startHoldRun(t, db, id, "live", "read", &records)
+			calls := 0
+			opts := Options{Session: testRef, SystemPrompt: "stable", RunID: store.owner.RunID, Interactive: true, PersistThoughts: true,
+				Compaction: config.Compaction{ThresholdPercent: 70, KeepRecentTokens: 900, MethodOrder: []string{"trim"}}}
+			if method == "summary" {
+				opts.Compaction.MethodOrder = []string{"summary", "trim"}
+				opts.Summarize = func(_ context.Context, first, last int64, text, _ string) (string, error) {
+					calls++
+					if first != 0 || last != 38 || !strings.Contains(text, "early-marker") || strings.Contains(text, display) || strings.Contains(text, echo) {
+						t.Errorf("summary source %d..%d", first, last)
+					}
+					return "", errors.New("summary unavailable")
+				}
+			}
+			p := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+				if n == 1 {
+					req.OnDelta(protocol.StreamDelta{Thought: display})
+					answer := toolStep(call("read", "read_file", `{"path":"f"}`))
+					answer.Echo = protocol.NewEcho("fixture", []byte(echo), 5600)
+					return answer, nil
+				}
+				wire, _ := json.Marshal(req.Messages)
+				if strings.Contains(string(wire), display) || strings.Contains(string(wire), echo) || strings.Contains(string(wire), "early-marker") || !slices.ContainsFunc(req.Messages, func(m protocol.Message) bool { return m.ToolCallID == "read" }) {
+					t.Errorf("request %d lost the read, restored old history, or leaked private data", n)
+				}
+				if n == 2 && !slices.ContainsFunc(req.Echo, func(e protocol.Echo) bool { return e.Tokens() == 5600 }) || n == 3 && len(req.Echo) != 0 {
+					t.Errorf("request %d has wrong Echo", n)
+				}
+				return answerOf("accepted"), nil
+			}}
+			m := testModel(testRef, p)
+			m.Context, m.Output, m.RouteDigest = 24000, 1000, digestOf([]byte("route"))
+			loop := Loop{Store: store, Models: map[config.ModelRef]Model{testRef: m}, Tools: &sizedTools{sizes: []int{450}}}
+			if res, err := loop.Run(ctx, id, opts); err != nil || res.Status != StatusCompleted || len(records) != 2 || (calls == 1) != (method == "summary") {
+				t.Fatalf("live: %s %v, summaries=%d", res.Status, err, calls)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := session.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db = reopened
+			store = startHoldRun(t, db, id, "cold", "continue", &records)
+			opts.RunID = store.owner.RunID
+			loop.Store = store
+			state, err := store.TaskState(ctx, id)
+			if err != nil || state.WindowStartSeq != 0 || state.Handoff != nil || state.ShakeBeforeSeq != 0 {
+				t.Fatalf("trim became durable: %v", err)
+			}
+			if got, err := db.DisplayThoughts(ctx, id, 39, 39); err != nil || got[39] != display {
+				t.Fatalf("missing display-only fixture: %v", err)
+			}
+			var step stepRecord
+			if err := json.Unmarshal(records[1], &step); err != nil || step.Window.FirstSeq != 39 {
+				t.Fatalf("live cut: %+v %v", step.Window, err)
+			}
+			budget := window.Budget{Context: m.Context, Output: m.Output, Margin: GuardTokens(m.Context, m.ProviderPkg, 1)}
+			prefix := MaintenancePrefix{Tokens: step.ContextBudget.System + step.ContextBudget.Tools, Mode: step.Projection.Mode, RouteDigest: m.RouteDigest}
+			for _, tc := range []struct {
+				name string
+				want int64
+			}{{"same", 39}, {"route", 0}, {"working", 0}, {"physical", 0}, {"compacted", 2}, {"shake", 0}} {
+				b, pr, ts := budget, prefix, state
+				switch tc.name {
+				case "route":
+					pr.RouteDigest = digestOf([]byte("other"))
+				case "working":
+					ts.WorkingTokens = m.Context
+				case "physical":
+					b.Context *= 2
+				case "compacted":
+					ts.WindowStartSeq = 2
+				case "shake":
+					ts.ShakeBeforeSeq = 2
+				}
+				plan, err := PlanMaintenance(ctx, store, id, &ts, "g", b, window.Calibration{}, pr, 39, opts, "estimate", "")
+				if err != nil || plan.FirstSeq != tc.want {
+					t.Fatalf("%s estimate: %+v %v", tc.name, plan, err)
+				}
+			}
+			if res, err := loop.Run(ctx, id, opts); err != nil || res.Status != StatusCompleted || len(records) != 3 || p.n != 3 {
+				t.Fatalf("cold: %s %v", res.Status, err)
+			}
+			var cold stepRecord
+			if err := json.Unmarshal(records[2], &cold); err != nil || cold.Window.FirstSeq != 39 || cold.Window.Tokens >= step.Window.Tokens {
+				t.Fatalf("cold lost hold or priced Echo: %+v %v", cold.Window, err)
+			}
+			for _, raw := range records {
+				if strings.Contains(string(raw), display) || strings.Contains(string(raw), echo) {
+					t.Fatal("step persisted private data")
+				}
+			}
+			assertAllStepsVerify(t, records)
+
+			// A different route or system must price row zero again. Stop after
+			// acceptance, before the step write: the old hold cannot be revived.
+			store = startHoldRun(t, db, id, "changed", "again", &records)
+			opts.RunID = store.owner.RunID
+			if method == "summary" {
+				m.RouteDigest = digestOf([]byte("other"))
+			} else {
+				opts.SystemPrompt = "changed"
+			}
+			other := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("after change")}}
+			m.Client = other
+			loop.Models[testRef], loop.Store = m, store
+			loop.DebugBoundary = func(_ context.Context, b DebugBoundary) error {
+				if b.Event == "AfterModelCall" {
+					return errors.New("interrupted before step receipt")
+				}
+				return nil
+			}
+			if _, err := loop.Run(ctx, id, opts); err == nil || len(other.seen) != 1 || !slices.ContainsFunc(other.seen[0].Messages, func(m protocol.Message) bool { return strings.Contains(m.Content, "early-marker") }) {
+				t.Fatalf("changed base reused hold or failed to answer: %v", err)
+			}
+			if h, err := db.LatestWindowHold(ctx, id); err != nil || h.Route != "" {
+				t.Fatalf("resurrected skipped hold: %d %v", h.FirstSeq, err)
+			}
+		})
+	}
+}
+
+type steerHoldStore struct{ holdSQLiteStore }
+
+func (s steerHoldStore) PendingSteers(ctx context.Context, id string, limit int) ([]session.SteerMessage, error) {
+	return s.s.PendingSteerMessages(ctx, id, limit)
+}
+func (s steerHoldStore) PersistSteer(ctx context.Context, m session.SteerMessage) (int64, error) {
+	return s.s.PersistSteer(ctx, s.owner, m)
+}
+func (s steerHoldStore) ReadSteerFloor(ctx context.Context, id string, start int64, retired func(int64, protocol.Message) error) (int64, error) {
+	return s.s.ReadSteerFloor(ctx, id, start, retired)
+}
+
+func TestReopenedWindowYieldsToUnreadSteer(t *testing.T) {
+	const id = "hold-steer"
+	ctx, dir := t.Context(), filepath.Join(t.TempDir(), "state")
+	db, err := session.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.Create(ctx, session.Session{ID: id, Status: "created", Goal: "g"}); err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce a legacy client that left an already applied steer outside
+	// its answered suffix. Only the reopened store exposes the 0038 reader.
+	store := startHoldRun(t, db, id, "legacy", "first", nil)
+	steer, err := db.QueueSteerMessage(ctx, id, "legacy", "readonly", "read only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, err := db.PersistSteer(ctx, store.owner, steer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []protocol.Message{{Role: "assistant", Content: "ok"}, {Role: "user", Content: strings.Repeat("ab ", 8500)}, {Role: "assistant", Content: "last"}, {Role: "user", Content: "continue"}} {
+		if _, err := db.AppendMessage(ctx, id, msg.Role, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &scriptedProvider{responses: []protocol.ProviderResponse{answerOf("legacy"), answerOf("seen")}}
+	m := testModel(testRef, p)
+	m.Context, m.Output, m.RouteDigest = 24000, 1000, digestOf([]byte("route"))
+	loop := Loop{Store: store, Models: map[config.ModelRef]Model{testRef: m}, Tools: fakeTools{}}
+	opts := Options{Session: testRef, Interactive: true, RunID: "legacy", Compaction: config.Compaction{ThresholdPercent: 35, KeepRecentTokens: 1, MethodOrder: []string{"trim"}}}
+	if _, err := loop.Run(ctx, id, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := session.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db = reopened
+	cold := steerHoldStore{startHoldRun(t, db, id, "cold", "continue", nil)}
+	h, err := db.LatestWindowHold(ctx, id)
+	if err != nil || h.FirstSeq <= seq {
+		t.Fatalf("legacy window did not skip steer: %+v %v", h, err)
+	}
+	if floor, err := db.FirstUnobservedSteer(ctx, id); err != nil || floor != seq {
+		t.Fatalf("unread %d: %v", floor, err)
+	}
+	opts.RunID = "cold"
+	loop.Store = cold
+	state, err := cold.TaskState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := window.Budget{Context: m.Context, Output: m.Output, Margin: GuardTokens(m.Context, m.ProviderPkg, 0)}
+	prefix := MaintenancePrefix{Mode: ProjectionMode(h.Mode), RouteDigest: m.RouteDigest}
+	plan, err := PlanMaintenance(ctx, cold, id, &state, "g", budget, window.Calibration{}, prefix, h.FirstSeq, opts, "estimate", "")
+	if err != nil || plan.FirstSeq != seq {
+		t.Fatalf("preview ignored unread steer: %+v %v", plan, err)
+	}
+	if floor, err := db.FirstUnobservedSteer(ctx, id); err != nil || floor != seq {
+		t.Fatal("preview acknowledged steer")
+	}
+	if _, err := loop.Run(ctx, id, opts); err != nil || len(p.seen) != 2 || !slices.ContainsFunc(p.seen[1].Messages, func(m protocol.Message) bool {
+		return m.Origin == protocol.OriginSteer && strings.Contains(m.Content, "read only")
+	}) {
+		t.Fatalf("steer lost on reopen: %v", err)
+	}
+	if floor, err := db.FirstUnobservedSteer(ctx, id); err != nil || floor != -1 {
+		t.Fatalf("accepted answer did not acknowledge steer: %d %v", floor, err)
+	}
+	// Even if the physical floor has the same numeric value, reset opens a
+	// new context-mark epoch. Do not restore the previous step's soft cut.
+	h, err = db.LatestWindowHold(ctx, id)
+	if err != nil || h.FirstSeq != seq {
+		t.Fatalf("answer did not replace the held start: %d %v", h.FirstSeq, err)
+	}
+	state, err = cold.TaskState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cold.PutTaskState(ctx, id, TaskStateChange{Reason: taskstate.ReasonContextReset, Next: state}); err != nil {
+		t.Fatal(err)
+	}
+	opts.Compaction = config.Compaction{}
+	plan, err = PlanMaintenance(ctx, cold, id, &state, "g", budget, window.Calibration{}, prefix, h.FirstSeq, opts, "estimate", "")
+	if err != nil || plan.FirstSeq != state.WindowStartSeq {
+		t.Fatalf("reset failed to invalidate hold: %+v %v", plan, err)
+	}
+}
+
 // On a full window the largest suffix loses its oldest group on nearly every step, and with it the cached
 // prefix of the whole history. The loop moves the start seldom, and every request between two moves
 // continues the one before it byte for byte.
@@ -812,6 +1086,33 @@ func (h *holdSim) sendWithLimit(cand Candidate, m Model, canonical canonicalStep
 		t.Fatalf("retry first=%d cap=%d want %d, relaxed=%v requests=%d cause=%v", got.Window.FirstSeq, h.transcriptCap[testRef], limit, hasRule(decisions, RuleWindowFloorRelaxed), len(store.requests), cause)
 	}
 	return got
+}
+
+// A stale start after an unanswered attachment cannot authorize even a
+// capacity retry to send the small follow-up by itself.
+func TestHeldStartYieldsToUnreadImage(t *testing.T) {
+	cand, m := holdModel(testRef, 24000)
+	m.InputModalities = []string{"image"}
+	h := &holdSim{run: &run{}, t: t}
+	h.row(protocol.Message{Role: "user", Content: "old"})
+	const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	image := h.row(protocol.Message{Role: "user", Images: []protocol.Image{{MIMEType: "image/png", Data: pixel}}})
+	later := h.row(protocol.Message{Role: "user", Content: "use the image"})
+	canonical := canonicalStepInput{SystemPrompt: "base", State: protocol.Message{Role: "user", Content: "state"}}
+	initial := h.must(projectCandidate(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1))
+	base := newWindowBase(testRef, initial.Tools, initial.System)
+	h.windowStarts = map[windowBase]int64{base: later}
+	project := func() (candidateProjection, Decision, error) {
+		return projectCandidateForSend(h.run, cand, m, Options{}, canonical, h.transcript, noRepair, -1, -1, true)
+	}
+	p := h.must(project())
+	if p.Window.FirstSeq != image || !hasImages(p.Window.Messages) {
+		t.Fatalf("held start displaced unread attachment: %d", p.Window.FirstSeq)
+	}
+	h.transcriptCap = map[config.ModelRef]int{testRef: window.Estimate(h.transcript[later].Msg)}
+	if _, _, err := project(); !errors.Is(err, window.ErrOverflow) {
+		t.Fatalf("small retry lost unread image: %v", err)
+	}
 }
 
 // The rows a repair needs come before the held start. They are sent whenever they fit, without relaxing

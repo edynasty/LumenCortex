@@ -335,6 +335,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: kind, Err: err})
 	}
+	if err := l.restoreWindow(ctx, sessionID, r, opts); err != nil {
+		return l.exit(ctx, state, usage, *storeExit(err))
+	}
 	startStep, err := l.Store.NextStep(ctx, sessionID)
 	if err != nil {
 		return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
@@ -539,6 +542,10 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			l.settle(sessionID, answered.RequestID, reasonAnswerNotSaved)
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
 		}
+		// Discarded responses still count towards spend, never calibration.
+		if n := response.Usage.PromptTokens; n > 0 && answered.Window.Tokens > 0 {
+			r.calibration[answered.Model.Ref] = window.Calibration{Estimated: int64(answered.Window.Tokens), Observed: n}
+		}
 		r.pendingSteer = 0
 		stream.emit(protocol.StreamDelta{Committed: true, Seq: seq})
 		// Only the accepted request can advance the durable shake projection.
@@ -590,6 +597,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			Window:           &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
 			Projection:       answered.Projection,
 			ContextBudget:    answered.ContextBudget,
+		}
+		if answered.Window.Held != nil && answered.Window.Dropped > 0 && answered.Model.RouteDigest != "" {
+			head := answered.Base.head
+			record.Window.Hold = &session.WindowEpoch{
+				Base: head[:], WorkingTokens: r.ts.WorkingTokens, Revision: r.marks.Revision,
+			}
 		}
 		if activeWorkUnit != nil {
 			record.WorkUnit = map[string]any{

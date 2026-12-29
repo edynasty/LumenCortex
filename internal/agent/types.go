@@ -450,9 +450,10 @@ type PromptProjection struct {
 // windowSummary is the request window of one step: the oldest transcript row it held (-1 for none),
 // the groups left out, oldest first, and its estimated tokens.
 type windowSummary struct {
-	FirstSeq int64 `json:"firstSeq"`
-	Dropped  int   `json:"dropped"`
-	Tokens   int   `json:"tokens"`
+	FirstSeq int64                `json:"firstSeq"`
+	Dropped  int                  `json:"dropped"`
+	Tokens   int                  `json:"tokens"`
+	Hold     *session.WindowEpoch `json:"hold,omitempty"`
 }
 
 type toolCallRecord struct {

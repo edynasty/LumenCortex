@@ -296,7 +296,7 @@ type statePush struct {
 
 func (t *transport) queueState(params json.RawMessage) bool {
 	var push statePush
-	if json.Unmarshal(params, &push) != nil {
+	if json.Unmarshal(params, &push) != nil || !validID(push.SessionID) || strings.TrimSpace(push.Update.SessionUpdate) == "" {
 		return false
 	}
 	switch push.Update.SessionUpdate {
@@ -309,7 +309,7 @@ func (t *transport) queueState(params json.RawMessage) bool {
 	if t.stateSessionID != "" && push.SessionID != t.stateSessionID {
 		return true
 	}
-	if !validID(push.SessionID) || len(t.states) >= maxToolItems || t.stateBytes+len(params) > maxFrame {
+	if len(t.states) >= maxToolItems || t.stateBytes+len(params) > maxFrame {
 		return false
 	}
 	t.stateBytes += len(params)
@@ -317,17 +317,27 @@ func (t *transport) queueState(params json.RawMessage) bool {
 	return true
 }
 
-// The owner drains the reader's queue after setup and at configuration
-// boundaries. A report counts even if the peer reasserted the old value.
-func (c *client) applyPending(setter string) (reported bool, err error) {
+// Only the serial owner drains the queue. Keep both sides of a setter
+// response in one bounded batch, including any buffered idle updates.
+func (c *client) takePending() ([]statePush, int) {
+	c.stateMu.Lock()
+	defer c.stateMu.Unlock()
+	c.stateSessionID = c.info.SessionID
+	states, boundary := c.states, c.setterBoundary
+	c.states, c.stateBytes, c.setterBoundary = nil, 0, 0
+	return states, boundary
+}
+
+func (c *client) applyPending(setter string) (bool, error) {
+	states, _ := c.takePending()
+	return c.applyStates(states, setter)
+}
+
+// A report counts even if the peer reasserted the old value.
+func (c *client) applyStates(states []statePush, setter string) (reported bool, err error) {
 	if c.stateErr != nil {
 		return false, c.stateErr
 	}
-	c.stateMu.Lock()
-	c.stateSessionID = c.info.SessionID
-	states := c.states
-	c.states, c.stateBytes = nil, 0
-	c.stateMu.Unlock()
 	for _, push := range states {
 		if push.SessionID != c.info.SessionID {
 			continue
@@ -342,6 +352,7 @@ func (c *client) applyPending(setter string) (reported bool, err error) {
 			reported = reported || setter == "model"
 		}
 		if err := c.applyState(u); err != nil {
+			c.stateErr = err
 			return false, err
 		}
 	}

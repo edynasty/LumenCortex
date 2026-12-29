@@ -26,6 +26,23 @@ func TestMaintenanceSettings(t *testing.T) {
 		t.Fatalf("trusted overrides: %+v", e)
 	}
 }
+func TestPromptCachePreservesPrefixUnlessShakeExplicit(t *testing.T) {
+	e, err := loadedGlobal(t, `{}`, nil, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ttl := range []string{"5m", "1h", "24h", "off", ""} {
+		methods := e.Compaction.ForPromptCache(PackageOpenAICompatible, ttl).MethodOrder
+		if slices.Contains(methods, "shake") != (ttl == "off" || ttl == "") || !slices.Contains(methods, "summary") || !slices.Contains(methods, "trim") {
+			t.Errorf("route %q: %v", ttl, methods)
+		}
+	}
+	explicit, err := loadedGlobal(t, `{"compaction":{"methodOrder":["shake","remote","summary","trim"]}}`, nil, `{}`)
+	if err != nil || !slices.Equal(explicit.Compaction.ForPromptCache(PackageOpenAIResponses, "5m").MethodOrder, e.Compaction.MethodOrder) {
+		t.Fatalf("explicit strategies were overridden: %v %v", explicit.Compaction.MethodOrder, err)
+	}
+}
+
 func TestExplicitDefaultKeepDisablesAdaptiveRetention(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		g := `{}`

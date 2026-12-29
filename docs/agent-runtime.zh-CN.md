@@ -36,7 +36,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 已计量的摘要和标题请求会计入下一次 ACP `usage_update.cost` 累计费用，不改变主回合 Token 数和窗口校准。交付或计价不确定时，省略累计费用。
 
 - `compaction.enabled` 默认开启。水位按校准后的可用输入计算。`modelThresholds` 和 `keepRecentTokens` 控制触发时机与近期历史保留目标（公式见下文）。禁用自动维护也不能突破硬上限。
-- `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。先在请求视图中折叠早期文件和命令收据。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
+- `methodOrder` 默认 `shake`、`remote`、`summary`、`trim`。启用 `promptCache` 的路由默认跳过 `shake`，避免重写旧收据使缓存前缀失效；显式配置的顺序和手动命令不变。当前协议未声明无损远端压缩能力，跳过 `remote`，不发网络请求。`summary` 使用 `compaction.model`（默认 `@smol`）交接目标、决策、改动与待办；例如 `/compact summary 接口兼容性`。交接不作为验证证据。`trim` 不调用模型。重置上下文会清除交接与折叠边界。
 - 显式指定的策略不可用或无进展时保持原窗口，不改用裁剪。仅自动维护按配置顺延。已提交的折叠边界跨回合复用；摘要从有权读取的原始消息、参数和收据限量取样，不使用折叠存根。设有请求数、Token 或费用硬预算时不调用辅助模型生成摘要。
 - Desktop 的 `config.get` 返回 Markdown Agent 目录，不复制指令正文；正文在 Markdown 文件中编辑。Host API 1.9 之前的客户端仍可读取配置，但保存无法无损回写的文档时会收到 `VERSION_INCOMPATIBLE`，需升级客户端。
 - `title.enabled` 默认开启。首个交互回合完成后后台生成标题，不阻塞答复、不覆盖手动命名。`title.model` 默认 `@smol`，无显式轻量模型时使用清洗后的首句；`title.icons` 支持 `none`（默认）、`emoji`。标题更新通过 `session_info_update` 通知。
@@ -103,6 +103,14 @@ $$
 M = \left\lceil \frac{U \cdot \theta}{100} \right\rceil
 $$
 
+`config.Config.Resolve` 的上下文 $C$ 和输出预留 $O$ 用上游 Token 计量。显式 `limit.output` 优先。推断时先取 $O_0=\min(O_{family\ or\ fallback},\max(1,\lfloor C/2\rfloor))$。仅当 `limit.context` 缩小已知家族的原生窗口时，取 $O=\min(O_0,\max(1,\lfloor C/8\rfloor,L))$，其余取 $O=O_0$。$L$ 默认为 0；旧式 Messages 预算编码取已声明档位的最大最低输出，`config.LegacyThinkingBudget` 对低、中、高分别用 1024、4096、8192 思考 Token，另加 1024 输出 Token。放不下不绕过上限。推断预留不等于显式指定线上输出上限。
+
+`Calibration.SoftTrigger` 仅调整自愿维护的**触发时间**。设同路由最近一次已接纳应答的请求本地估算为 $E$，实测输入为 $B$ 个上游 Token。自动窗口且无容量重试或修复时，若 $E>B\ge16{,}384$，取 $T=\max(M,\min(\lfloor0.95U\rfloor,\lceil1.10M\rceil,\lceil ME/B\rceil))$；其余情况 $T=M$。$T,M,U$ 均为本地估算单位。硬上限和裁剪后目标不放宽，强制裁剪不等待 $T$。
+
+新回合在路由、窗口与前缀匹配时可复用最近一次已应答的历史起点，不因内存 Echo 消失而补回前缀。它不恢复 Echo 正文，也不把暂时缩窗变成永久裁剪。未读指令和修复证据仍须保留。预览、失败请求和无兼容凭据的旧记录不能建立该起点。
+
+`Config.AuxiliaryCandidates` 只选指定模型或显式配置的可信角色，不借用隐式默认链。`Engine.auxiliaryCompletion` 共用截止时间 $D=\min(D_{caller},t_0+L)$，标题 $L=10$ 秒，摘要 $L=30$ 秒。调度时刻为 $t$，剩余 $n$ 个候选（含当前），`auxiliaryCall` 给非末位候选 $\min(5\,\mathrm{s},\lfloor(D-t)/n\rfloor)$，按纳秒取整；末位或唯一候选用剩余时间。取消后不再发起请求。每次请求独立结算，清理另限 5 秒。
+
 $$
 K_0 = \begin{cases}
 \text{cal.Limit}(K_{\text{cfg}}), & K_{\text{cfg}} \text{ explicitly configured} \\
@@ -111,7 +119,7 @@ K_0 = \begin{cases}
 \end{cases}
 $$
 
-以上默认值指已解析的配置。直接传入未解析的 `agent.Options` 且 $W=0$、`KeepRecentTokens=0` 时，沿用 $K_0=0$ 的半窗回退。禁用自动维护、未达到 $M$ 或 $F \ge M$ 时，跳过自愿维护。否则通常取 $K=K_0$；若 $K_0 \le 0 \lor K_0 \ge M - F$，改取 $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$，避免默认值过大锁死 8K 小窗口（F-06）。自适应分支判断的是 **$W$ 是否为正**，即使 $W \ge C$ 不限制软窗口也一样。完整组与受保护下界优先于保留目标。不带参数的 `/compact` 仍单独使用 30% 目标。
+以上默认值指已解析的配置。直接传入未解析的 `agent.Options` 且 $W=0$、`KeepRecentTokens=0` 时，沿用 $K_0=0$ 的半窗回退。禁用自动维护、未达到 $T$ 或 $F \ge M$ 时，跳过自愿维护。否则通常取 $K=K_0$；若 $K_0 \le 0 \lor K_0 \ge M - F$，改取 $K = \min(\lfloor \text{Available}/2 \rfloor, \lfloor (M - F)/2 \rfloor)$，避免默认值过大锁死 8K 小窗口（F-06）。自适应分支判断的是 **$W$ 是否为正**，即使 $W \ge C$ 不限制软窗口也一样。完整组与受保护下界优先于保留目标。不带参数的 `/compact` 仍单独使用 30% 目标。
 
 #### 3. 改写前缀前的净节省门槛
 
