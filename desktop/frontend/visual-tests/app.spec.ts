@@ -29,10 +29,10 @@ async function open(page: Page, query = "", width = 1440) {
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main navigation" });
 
-/** Switches rail page; below 820px the rail rides in the sidebar drawer, as in the Demo. */
+/** The sidebar, including the Settings footer, lives in the drawer on narrow windows. */
 async function goToPage(page: Page, name: RegExp) {
   if (!(await nav(page).isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-  await nav(page).getByRole("button", { name }).click();
+  await page.locator(".sidebar [data-page]").and(page.getByRole("button", { name })).click();
 }
 
 /** Opens Settings from the rail on one pane; Agents and Plugins are Settings panes (module-1-shell DESIGN §7.6). */
@@ -45,9 +45,9 @@ async function openSettingsPane(page: Page, pane: RegExp) {
 
 /** Opens a thread from the sidebar; below 820px the sidebar is a drawer behind the toolbar button. */
 async function openThread(page: Page, title: string) {
-  const row = page.locator(".sidebar").getByText(title, { exact: true }).first();
-  if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-  await row.click();
+  if (!(await nav(page).isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
+  // A pinned thread's visible title also names the project it belongs to.
+  await page.locator(".sidebar .is-thread").filter({ hasText: title }).first().click();
   await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText(title);
 }
 
@@ -112,7 +112,8 @@ test.describe("window shell", () => {
 
     await nav(page).getByRole("button", { name: /^Source Control/ }).click();
     await expect(nav(page).getByRole("button", { name: /^Source Control/ })).toHaveAttribute("aria-current", "page");
-    await nav(page).getByRole("button", { name: /^Threads(?! &)/ }).click();
+    await page.getByRole("tab", { name: /^Provider settings refactor/ }).click();
+    await expect(page.locator(".sidebar .is-thread[aria-current=page]")).toContainText("Provider settings refactor");
     await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");
   });
 
@@ -274,9 +275,10 @@ test.describe("window shell", () => {
   test("the shell has one polite live region and a running thread carries its label beside the activity ring", async ({ page }) => {
     await open(page);
     await expect(page.locator(".lc-window > [role=status][aria-live=polite]")).toHaveCount(1);
-    const running = page.locator(".thread-row", { has: page.locator(".lumen-indicator") }).first();
+    const running = page.locator(".sidebar .side-row.is-thread", { has: page.locator(".lumen-indicator") }).first();
     await expect(running).toBeVisible();
-    await expect(running.locator(".thread-row-status")).toHaveText(/\S/);
+    await expect(running).toHaveAccessibleName(/ · Active · /);
+    await expect(running.locator(".side-doing")).toHaveText(/\S/);
     await expect(page.locator(".shimmer, .spin, .thread-progress-bar")).toHaveCount(0);
   });
 
@@ -438,9 +440,9 @@ test.describe("window shell", () => {
       return {
         blurred,
         drawerFilter: getComputedStyle(document.querySelector(".drawer-start")!).backdropFilter,
-        chrome: [select(".toolbar"), select(".rail"), select(".thread-row"), select(".chip")],
+        chrome: [select(".toolbar"), select(".side-nav"), select(".side-row.is-thread"), select(".chip")],
         content: [select(".msg-assistant"), select(".msg-user")],
-        overscroll: getComputedStyle(document.querySelector(".sidebar-scroll")!).overscrollBehaviorY,
+        overscroll: getComputedStyle(document.querySelector(".side-scroll")!).overscrollBehaviorY,
       };
     });
     const state = await probe();
@@ -485,6 +487,50 @@ test.describe("window shell", () => {
     await expect(page.locator(".sidebar")).toBeHidden();
     await emit("toggle-sidebar");
     await expect(page.locator(".sidebar")).toBeVisible();
+  });
+
+  test("welcome starts a conversation without a project or a worktree", async ({ page }) => {
+    await open(page, "project=none");
+    await page.getByRole("button", { name: "Start without a project" }).click();
+    await expect(page.getByRole("button", { name: "Choose a project: No project" })).toBeVisible();
+    const input = page.locator(".composer textarea");
+    await expect(input).toHaveAttribute("placeholder", /Ask a question/);
+    await input.fill("Draft the meeting agenda");
+    await input.press("Enter");
+    await expect(page.locator(".composer-env .env-project")).toHaveText("No project");
+    await expect(page.locator(".composer-env").getByRole("button", { name: /^Run in:/ })).toHaveCount(0);
+    await expect(page.locator(".sidebar .is-thread[aria-current=page]")).toContainText("Draft the meeting agenda");
+  });
+
+  test("cancelling the folder picker keeps the draft and checkout without reopening the project", async ({ page }) => {
+    await open(page);
+    const input = page.locator(".composer textarea");
+    await input.fill("Keep this draft");
+    await page.getByRole("button", { name: /^Run in:/ }).click();
+    await page.getByRole("menuitemradio", { name: /^New worktree/ }).click();
+    await page.getByRole("button", { name: /^Choose a project:/ }).click();
+    await page.getByRole("menuitem", { name: /^Open another folder/ }).click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("Keep this draft");
+    await expect(page.getByRole("button", { name: "Run in: New worktree" })).toBeVisible();
+    expect(await openCalls(page)).toBe(0);
+  });
+
+  test("picking a different folder opens it once, replacing its restored tab with the new draft", async ({ page }) => {
+    await open(page);
+    await openThread(page, "Cache eviction benchmarks");
+    await openThread(page, "Provider settings refactor");
+    await page.locator('.sidebar [data-page="new"]').click();
+    await page.locator(".composer textarea").fill("Use the new folder");
+    await page.evaluate(() => {
+      const app = window.go!.main.App;
+      app.PickWorkspace = () => app.OpenWorkspace("/Users/demo/Projects/runtime");
+    });
+    await page.getByRole("button", { name: /^Choose a project:/ }).click();
+    await page.getByRole("menuitem", { name: /^Open another folder/ }).click();
+    await expect(page.getByRole("heading", { name: "What should we do in runtime?" })).toBeVisible();
+    await expect(page.locator(".composer textarea")).toHaveValue("Use the new folder");
+    expect(await openCalls(page)).toBe(3);
   });
 
   test("welcome shows the A1 mark and opens a project", async ({ page }) => {
@@ -589,26 +635,13 @@ test.describe("layout at real window widths", () => {
   });
 
   test("project switcher menu stays inside the window at every width", async ({ page }) => {
-    await page.addInitScript((projects: string[]) => {
-      localStorage.setItem("lcx-recent-projects", JSON.stringify(projects));
-    }, [
-      "/Users/demo/Projects/lumencortex",
-      "/Users/demo/Projects/really-long-workspace-directory-name-for-geometry-checks",
-    ]);
     for (const width of WIDTHS) {
       await open(page, "", width);
-      const trigger = page.locator(".project-button");
-      // Below 880px the sidebar lives in the drawer; open it like a user would.
-      if (!(await trigger.isVisible())) {
-        await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-        await expect(trigger).toBeVisible();
-      }
-      await expect(page.locator(".project-button .project-name")).toHaveText(/lumencortex/i);
+      const trigger = page.getByRole("button", { name: "Choose a project: lumencortex" });
+      await expect(trigger).toHaveAttribute("title", "/Users/demo/Projects/lumencortex");
       await trigger.click();
-      const menu = page.locator(".project-menu-popover");
-      await expect(menu).toBeVisible();
-      // Portaled to the body, so neither the sidebar frame nor the drawer can clip it.
-      expect(await page.evaluate(() => document.querySelector(".project-menu-popover")?.parentElement === document.body), `portal @${width}`).toBe(true);
+      const menu = page.getByRole("menu", { name: "Choose a project" });
+      await expect(menu).toBeInViewport({ ratio: 1 });
       const box = (await menu.boundingBox())!;
       expect(box.y, `top @${width}`).toBeGreaterThanOrEqual(0);
       expect(box.x, `left @${width}`).toBeGreaterThanOrEqual(0);
@@ -618,13 +651,12 @@ test.describe("layout at real window widths", () => {
       const triggerBox = (await trigger.boundingBox())!;
       expect(box.width, `width @${width}`).toBeGreaterThan(triggerBox.width);
       // Names stay complete (wrap, not silent truncation) and every path keeps its tooltip.
-      const problems = await page.evaluate(() => {
-        const el = document.querySelector<HTMLElement>(".project-menu-popover")!;
-        const clippedNames = [...el.querySelectorAll<HTMLElement>(".project-menu-name")]
+      const problems = await menu.evaluate((el) => {
+        const clippedNames = [...el.querySelectorAll<HTMLElement>(".menu-item-body > span:first-child")]
           .filter((name) => name.scrollWidth > name.clientWidth + 1)
           .map((name) => name.textContent);
-        const pathsWithoutTooltip = [...el.querySelectorAll<HTMLElement>(".project-menu-item")]
-          .filter((row) => row.querySelector(".project-menu-path") && !row.title.startsWith("/"))
+        const pathsWithoutTooltip = [...el.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+          .filter((row) => !row.textContent?.startsWith("No project") && !row.title.startsWith("/"))
           .map((row) => row.textContent);
         const menuClipped = el.scrollWidth > el.clientWidth + 1 ? ["menu-hscroll"] : [];
         return [...clippedNames, ...pathsWithoutTooltip, ...menuClipped];
@@ -632,15 +664,15 @@ test.describe("layout at real window widths", () => {
       expect(problems, `content @${width}`).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
-      expect(await page.evaluate(() => document.activeElement?.className), `focus @${width}`).toContain("project-button");
+      await expect(trigger).toBeFocused();
     }
   });
 
   test("a thread row's menu is a real menu that nothing clips, and gives the focus back on Escape", async ({ page }) => {
     await open(page);
-    const row = page.locator(".sidebar .thread-row-wrap").first();
+    const row = page.locator(".sidebar .side-wrap:has(> .is-thread)").first();
     await row.hover();
-    const trigger = row.locator(".thread-row-menu");
+    const trigger = row.locator(".side-action");
     await trigger.click();
     // The shared session menu (useSessionMenu) is portaled to the body: the sidebar slot cannot clip it.
     const menu = page.getByRole("menu");
@@ -658,18 +690,16 @@ test.describe("layout at real window widths", () => {
 
   test("a thread row that has the keyboard focus shows its menu button in place of the time, not over it", async ({ page }) => {
     await open(page);
-    const row = page.locator(".sidebar .thread-row-wrap").first();
+    const row = page.locator(".sidebar .side-wrap:has(.side-age)").first();
     await page.mouse.move(700, 450);
-    await row.locator(".thread-row").focus();
-    await expect(row.locator(".thread-row-menu")).toHaveCSS("opacity", "1");
-    // The time sits under the button's corner; drawn together, a digit or two shows beside the button.
-    await expect(row.locator(".thread-row-time")).toHaveCSS("visibility", "hidden");
+    await row.locator(".is-thread").focus();
+    await expect(row.locator(".side-actions")).toHaveCSS("opacity", "1");
+    await expect(row.locator(".side-age")).toHaveCSS("visibility", "hidden");
   });
 
   test("All Sessions: a right-click opens the session menu at the pointer and keeps its row tinted", async ({ page }) => {
     await open(page);
-    if (!(await page.locator('.rail .rail-btn[data-page="sessions"]').isVisible())) await page.getByRole("button", { name: /切换侧边栏|Toggle sidebar/ }).click();
-    await page.locator('.rail .rail-btn[data-page="sessions"]').click();
+    await goToPage(page, /^All sessions/);
     const rows = page.locator(".sessions-row");
     await expect(rows.nth(2)).toBeVisible();
     const box = (await rows.nth(1).locator(".sessions-title").boundingBox())!;
@@ -697,10 +727,9 @@ test.describe("layout at real window widths", () => {
     // Titles of a word or two (a first message like "hi") must not shrink a row to its text, or let two
     // rows share a line: the selection and hover fill the full row, the menu button sits at its end.
     const rows = await page.evaluate(() => {
-      const group = [...document.querySelectorAll<HTMLElement>(".sidebar .thread-group")]
-        .find((section) => section.querySelectorAll(".thread-row-wrap").length >= 2)!;
-      const wraps = [...group.querySelectorAll<HTMLElement>(".thread-row-wrap")].slice(0, 2);
-      wraps.forEach((wrap, index) => { wrap.querySelector(".thread-row-title")!.textContent = index ? "b" : "a"; });
+      const group = [...document.querySelectorAll<HTMLElement>(".sidebar .side-threads")]
+        .find((section) => section.querySelectorAll(".side-wrap").length >= 2)!;
+      const wraps = [...group.querySelectorAll<HTMLElement>(".side-wrap")].slice(0, 2);
       return wraps.map((wrap) => {
         const box = wrap.getBoundingClientRect();
         const list = group.getBoundingClientRect();
@@ -712,27 +741,16 @@ test.describe("layout at real window widths", () => {
     expect(rows[1].top, "second row below the first").toBeGreaterThan(rows[0].top);
   });
 
-  test("removing a recent project leaves no x showing on the row that takes its place", async ({ page }) => {
+  test("a missing project can be removed from the sidebar without opening its neighbour", async ({ page }) => {
     await open(page);
-    await page.locator(".project-button").click();
-    const remove = (name: string) => page.getByRole("menuitem", { name: `Remove from recent projects: ${name}` });
-    const opacity = (name: string) => remove(name).evaluate((el) => getComputedStyle(el).opacity);
-    // Fixture list: lumencortex (open), runtime, old-prototype (folder gone), payments-api.
-    await expect.poll(() => opacity("old-prototype")).toBe("1"); // a gone folder always offers removal
-    await page.mouse.move(900, 700);
-    expect(await opacity("payments-api")).toBe("0"); // an existing folder reveals it on hover only
-
-    // Mouse removal hands focus to payments-api, which now sits where old-prototype was.
-    await remove("old-prototype").click();
-    await page.mouse.move(900, 700);
-    await expect(page.getByRole("menuitemradio", { name: /payments-api/ })).toBeFocused();
-    expect(await opacity("payments-api"), "x on a row that is neither hovered nor keyboard-focused").toBe("0");
-
-    // Keyboard removal is a keyboard interaction: the successor row shows its x.
-    await page.getByRole("menuitemradio", { name: /runtime/ }).focus();
-    await page.keyboard.press("Delete");
-    await expect(page.getByRole("menuitemradio", { name: /payments-api/ })).toBeFocused();
-    await expect.poll(() => opacity("payments-api")).toBe("1");
+    const missing = page.locator(".sidebar .is-project.is-missing");
+    await expect(missing).toContainText("old-prototype");
+    await missing.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove from list" }).click();
+    await expect(missing).toHaveCount(0);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.locator(".sidebar .is-project").filter({ hasText: "payments-api" })).toBeVisible();
+    expect(await openCalls(page)).toBe(0);
   });
 });
 
@@ -866,8 +884,7 @@ test("no console errors across pages, themes and locales", async ({ page }) => {
       await page.goto(`/visual.html?theme=${theme}&locale=${locale}`);
       await page.locator(".lc-window").waitFor();
       for (const index of [1, 2, 0]) {
-        // Locale-independent: the rail's accessible name is translated.
-        await page.locator("nav.rail .rail-items button").nth(index).click();
+        await page.locator(".side-nav [data-page]").nth(index).click();
         await page.waitForTimeout(100);
       }
     }
@@ -1150,15 +1167,13 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("button", { name: /^Model:/ })).not.toContainText("Pending");
   });
 
-  test("the environment is configured on the new-task strip and read-only in a thread", async ({ page }) => {
+  test("a new conversation is given its project and checkout in the strip, and a thread keeps them", async ({ page }) => {
     await open(page, "", 1180);
-    // New task: the project is a read-only label in the strip, never a toolbar chip.
     const strip = page.locator(".composer-env");
-    await expect(strip).toBeVisible();
-    await expect(strip.locator(".env-project")).toContainText("lumencortex");
-    await expect(strip.locator(".env-project")).toHaveAttribute("title", "/Users/demo/Projects/lumencortex");
-    await expect(page.locator(".composer-bar").getByRole("button", { name: "lumencortex" })).toHaveCount(0);
-    await expect(strip.locator(".env-target")).toContainText("Local");
+    const project = strip.getByRole("button", { name: /^Choose a project:/ });
+    const runIn = strip.getByRole("button", { name: /^Run in:/ });
+    await expect(project).toHaveAccessibleName("Choose a project: lumencortex");
+    await expect(runIn).toHaveAccessibleName("Run in: Local");
 
     // Full access is the one permission that carries the warning colour.
     await page.getByRole("button", { name: /^Permissions:/ }).click();
@@ -1176,27 +1191,50 @@ test.describe("Core-backed interactions", () => {
     await expect(page.locator(".composer-policy")).not.toHaveClass(/is-full/);
     await expect(chip).toBeFocused();
 
-    // The gear opens the environment popover: New worktree is the Local/Worktree switch.
-    const gear = page.getByRole("button", { name: "Configure environment" });
-    await gear.click();
-    const popover = page.getByRole("dialog", { name: "Configure environment" });
-    const toggle = popover.getByRole("switch", { name: "New worktree" });
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(popover.locator(".env-setting-value")).toHaveText("HEAD");
-    await expect(popover.locator(".env-setting-value")).toHaveAttribute("title", /stays HEAD/);
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await expect(strip.locator(".env-target")).toContainText("Worktree");
-    await page.keyboard.press("Escape");
-    await expect(gear).toBeFocused();
+    await runIn.click();
+    await page.getByRole("menuitemradio", { name: /^New worktree/ }).click();
+    await expect(runIn).toHaveAccessibleName("Run in: New worktree");
+    await expect(runIn).toBeFocused();
+
+    // What is written goes along to another project, and to none; the keyboard stays with it.
+    const input = page.locator(".composer textarea");
+    await input.fill("Compare the two caches");
+    await project.click();
+    await page.getByRole("menuitemradio", { name: "runtime", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "What should we do in runtime?" })).toBeVisible();
+    await expect(input).toHaveValue("Compare the two caches");
+    await expect(input).toBeFocused();
+    await project.click();
+    await page.getByRole("menuitemradio", { name: /^No project/ }).click();
+    await expect(project).toHaveAccessibleName("Choose a project: No project");
+    await expect(input).toHaveValue("Compare the two caches");
+    await expect(runIn).toHaveCount(0);
+    await expect(page.locator(".composer-bar").getByRole("button", { name: "Context", exact: true })).toHaveCount(0);
+    await project.click();
+    await page.getByRole("menuitemradio", { name: "lumencortex", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "What should we do in lumencortex?" })).toBeVisible();
 
     // An existing conversation shows the session's runtime identity in the same strip, read-only.
     await openThread(page, "Provider settings refactor");
     await expect(page.locator(".composer-env .runtime-identity")).toBeVisible();
     await expect(page.locator(".composer-env .runtime-identity")).toContainText("Worktree");
     await expect(page.locator(".composer-env .runtime-identity")).toContainText("lumencortex/demo");
-    await expect(page.getByRole("button", { name: "Configure environment" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Run environment:/ })).toHaveCount(0);
+    await expect(strip.getByRole("button")).toHaveCount(0);
+  });
+
+  test("the external executor's model menu stays usable near the top of a scrolling home page", async ({ page }) => {
+    await open(page, "harness=live", 820);
+    await page.setViewportSize({ width: 820, height: 510 });
+    await page.getByRole("button", { name: /^Executor:/ }).click();
+    await page.getByRole("menuitemradio", { name: /^OMP/ }).click();
+    const chip = page.locator(".harness-options .model-chip");
+    await expect(chip).toBeEnabled();
+    await chip.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await chip.click();
+    const model = page.getByRole("option", { name: /demo\/long-context/ });
+    await expect(model).toBeInViewport();
+    await model.click();
+    await expect(chip).toContainText("demo/long-context");
   });
 
   test("the composer shortcuts focus the input and open the model picker", async ({ page }) => {
@@ -1208,6 +1246,22 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("textbox", { name: "Search models" })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: /^Model:/ })).toBeFocused();
+  });
+
+  test("the changes shortcut opens a diff beside the draft, then closes it without leaving chat", async ({ page }) => {
+    await open(page, "", 1440);
+    await openThread(page, "Provider settings refactor");
+    const input = page.getByRole("textbox", { name: FOLLOW_UP });
+    await input.fill("Check this diff");
+    await page.keyboard.press("ControlOrMeta+d");
+    const panel = page.locator(".changes.is-panel");
+    await expect(panel.locator(".diff-row").first()).toBeVisible();
+    await expect(input).toHaveValue("Check this diff");
+    const box = (await input.boundingBox())!;
+    expect((await panel.boundingBox())!.x).toBeGreaterThanOrEqual(box.x + box.width);
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(panel).toBeHidden();
+    await expect(input).toHaveValue("Check this diff");
   });
 
   // CP-F04: at 1440×900 the folded checklist leaves the diff most of the view.
@@ -1234,13 +1288,23 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("radio", { name: /^Split/ })).toBeDisabled();
   });
 
-  test("picking a worktree from the compact drawer closes it and shows that worktree", async ({ page }) => {
+  test("long checkout lists scroll without hiding the selected diff on compact windows", async ({ page }) => {
+    await open(page, "", 560);
+    await page.setViewportSize({ width: 560, height: 520 });
+    await goToPage(page, /^Threads & files/);
+    const list = page.locator(".context-page .page-list");
+    await expect(list.locator(".context-row").first()).toBeVisible();
+    await list.locator(".context-row").last().click();
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const pane = page.locator(".context-page .page-body");
+    await expect(pane).toBeInViewport();
+    expect((await pane.boundingBox())!.height).toBeGreaterThan((await list.boundingBox())!.height);
+  });
+
+  test("on a compact window a worktree can be selected in Source Control without reopening the sidebar", async ({ page }) => {
     await open(page, "", 560);
     await goToPage(page, /Source Control/);
-    // Switching pages closed the drawer; open it again to reach the checkout list.
-    await page.getByRole("button", { name: /Toggle sidebar/ }).click();
     await page.locator(".scm-row").filter({ hasText: "lumencortex/demo" }).click();
-    // Closed: the sidebar drawer keeps its contents, hidden.
     await expect(page.locator(".drawer:visible")).toHaveCount(0);
     await expect(page.locator(".main-pane h2")).toContainText("lumencortex/demo");
   });
@@ -1399,11 +1463,10 @@ test.describe("skills pane: discovered sources and conflicts", () => {
 });
 
 test.describe("OMP session import", () => {
-  test("an OMP session imports from the rail plugin entry and opens as a native thread", async ({ page }) => {
+  test("an OMP session imports from the sidebar plugin entry and opens as a native thread", async ({ page }) => {
     await open(page);
-    // The import left the threads sidebar: the plugin owns the entry, pinned in the rail.
-    await expect(page.locator(".sidebar").getByRole("button", { name: "Import sessions" })).toHaveCount(0);
-    await page.locator(".rail-plugins").getByRole("button", { name: "Import sessions" }).click();
+    await expect(page.locator(".sidebar").getByRole("button", { name: "Import sessions" })).toHaveCount(1);
+    await nav(page).getByRole("button", { name: "Import sessions" }).click();
     const sheet = page.locator(".omp-import-sheet");
     await expect(sheet).toBeVisible();
     // The default scope is this workspace, so another workspace's session is not listed.
@@ -1420,7 +1483,7 @@ test.describe("OMP session import", () => {
     await expect(page.locator(".notice-line").filter({ hasText: "OMP notice" })).toBeVisible();
     await expect(page.locator(".notice-line").filter({ hasText: "History imported from another runtime" })).toBeVisible();
 
-    await page.locator(".rail-plugins").getByRole("button", { name: "Import sessions" }).click();
+    await nav(page).getByRole("button", { name: "Import sessions" }).click();
     await sheet.getByRole("button", { name: /Fix the parser bug/ }).click();
     await expect(sheet.getByText("Fix the parser bug in src/parse.go.")).toBeVisible();
     await expect(sheet.locator(".omp-safety")).toContainText("Hidden reasoning is not imported");
@@ -1436,7 +1499,7 @@ test.describe("OMP session import", () => {
     await open(page, "", 560);
     // The rail rides in the sidebar drawer at this width; its plugin entry works the same.
     await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-    await page.locator(".rail-plugins").getByRole("button", { name: "Import sessions" }).click();
+    await nav(page).getByRole("button", { name: "Import sessions" }).click();
     const sheet = page.locator(".omp-import-sheet");
     await sheet.getByRole("button", { name: /Fix the parser bug/ }).click();
     await expect(sheet.getByText("Fix the parser bug in src/parse.go.")).toBeVisible();
@@ -1462,22 +1525,26 @@ test.describe("plugins", () => {
     await expect(sheet.getByRole("button", { name: /Fix the parser bug/ })).toBeVisible();
   });
 
-  test("the activity bar switch hides the plugin's entry and the choice survives a reload", async ({ page }) => {
+  test("the sidebar switch hides the plugin's entry and the choice survives a reload", async ({ page }) => {
     await open(page);
     const settings = await openSettingsPane(page, /^Plugins/);
 
-    const toggle = settings.getByRole("switch", { name: "Show in the activity bar OMP session import" });
+    const toggle = settings.getByRole("switch", { name: "Show in the sidebar OMP session import" });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await expect(page.locator(".rail-plugins")).toHaveCount(0);
+    const home = page.getByRole("tab", { name: /^New thread/ });
+    await home.click();
+    await expect(nav(page)).toBeVisible();
+    await expect(nav(page).getByRole("button", { name: "Import sessions" })).toHaveCount(0);
 
     await page.reload();
     await page.locator(".lc-window").waitFor();
-    await expect(page.locator(".rail-plugins")).toHaveCount(0);
+    await expect(nav(page).getByRole("button", { name: "Import sessions" })).toHaveCount(0);
 
-    await (await openSettingsPane(page, /^Plugins/)).getByRole("switch", { name: "Show in the activity bar OMP session import" }).click();
-    await expect(page.locator(".rail-plugins").getByRole("button", { name: "Import sessions" })).toBeVisible();
+    await (await openSettingsPane(page, /^Plugins/)).getByRole("switch", { name: "Show in the sidebar OMP session import" }).click();
+    await home.click();
+    await expect(nav(page).getByRole("button", { name: "Import sessions" })).toBeVisible();
   });
 
   test("the rail carries no build version; Settings -> About lists the build identity", async ({ page }) => {
@@ -1485,7 +1552,7 @@ test.describe("plugins", () => {
     await expect(page.locator(".rail-version")).toHaveCount(0);
     await expect(nav(page)).not.toContainText("v0.1.0");
 
-    await nav(page).getByRole("button", { name: /^Settings/ }).click();
+    await goToPage(page, /^Settings/);
     const sheet = page.getByRole("region", { name: "Settings" });
     await expect(sheet).toBeVisible();
     await sheet.getByRole("button", { name: /^About/ }).click();
@@ -1625,7 +1692,7 @@ test.describe("tabs", () => {
       await openTabThread(page, "Migration notes");
       await openTabThread(page, "Improve review diff rendering");
       for (const name of [/^Threads & files/, /^Source Control/, /^Settings/]) {
-        await nav(page).getByRole("button", { name }).click();
+        await goToPage(page, name);
       }
       await expect(page.getByRole("tab")).toHaveCount(8);
 
@@ -1779,79 +1846,97 @@ test.describe("keymap, rail and project switch", () => {
     await expect(dock).toBeHidden();
   });
 
-  test("a rail tooltip sits to the right of its button inside the window; rail buttons are 36 × 36", async ({ page }) => {
+  test("switching projects keeps the first run in the sidebar and opens a thread only once", async ({ page }) => {
     await open(page);
-    const button = page.getByRole("button", { name: /^Threads(?! &)/ });
-    const box = await button.boundingBox();
-    expect(box && [box.width, box.height]).toEqual([36, 36]);
-    await button.hover();
-    await page.waitForTimeout(200);
-    const bubble = await page.evaluate(() => {
-      const el = document.querySelector<HTMLElement>(".rail .desktop-tooltip.is-right .desktop-tooltip-content")!;
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, opacity: getComputedStyle(el).opacity, width: window.innerWidth };
+    await openThread(page, "Provider settings refactor");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(1);
+    await openThread(page, "Cache eviction benchmarks");
+    await expect(page.locator(".composer-env .env-project")).toHaveText("runtime");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator(".sidebar .is-thread").filter({ hasText: "Provider settings refactor" }).locator(".lumen-indicator")).toBeVisible();
+    expect(await openCalls(page)).toBe(1);
+    await openThread(page, "Provider settings refactor");
+    await expect(page.locator(".composer-env .env-project")).toHaveText("lumencortex");
+    expect(await openCalls(page)).toBe(2);
+  });
+
+  test("an island jump wins over a pending project switch, even back to the original project", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const app = window.go!.main.App;
+      const request = app.OpenWorkspace;
+      const pause = Promise.withResolvers<void>();
+      window.addEventListener("resume-project-open", () => pause.resolve(), { once: true });
+      app.OpenWorkspace = async (path) => { await pause.promise; return request(path); };
     });
-    expect(bubble.opacity).toBe("1");
-    expect(bubble.left).toBeGreaterThanOrEqual(box!.x + box!.width);
-    expect(bubble.right).toBeLessThanOrEqual(bubble.width);
+    await page.getByRole("button", { name: /^Choose a project:/ }).click();
+    await page.getByRole("menuitemradio", { name: "runtime", exact: true }).click();
+    await expect(page.getByRole("button", { name: /^Choose a project:/ })).toBeDisabled();
+    await page.evaluate(() => {
+      (window as Window & { __lcxEmit: (name: string, data: unknown) => void })
+        .__lcxEmit("island:open", { path: "/Users/demo/Projects/lumencortex", sessionId: "session-demo" });
+      window.dispatchEvent(new Event("resume-project-open"));
+    });
+    await expect.poll(() => openCalls(page)).toBe(2);
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");
+    await expect(page.locator(".env-project")).toHaveText("lumencortex");
   });
 
-  test("clicking the current page's rail button collapses the sidebar, and clicking again restores it", async ({ page }) => {
-    await open(page);
-    const threads = page.getByRole("button", { name: /^Threads(?! &)/ });
-    await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
-    await threads.click();
-    await expect(page.locator(".lc-window")).toHaveClass(/no-sidebar/);
-    await threads.click();
-    await expect(page.locator(".lc-window")).toHaveClass(/has-sidebar/);
+  test("an island jump clears a compact changes drawer or a palette, but not a docked comparison", async ({ page }) => {
+    await open(page, "", 820);
+    await openThread(page, "Provider settings refactor");
+    const jump = (sessionId: string) => page.evaluate((sessionId) => (window as Window & { __lcxEmit: (name: string, data: unknown) => void })
+      .__lcxEmit("island:open", { path: "/Users/demo/Projects/lumencortex", sessionId }), sessionId);
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(page.locator(".drawer-end .changes")).toBeVisible();
+    await jump("session-demo");
+    await expect(page.locator(".drawer-end")).toBeHidden();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await expect(palette).toBeVisible();
+    await jump("session-demo");
+    await expect(palette).toBeHidden();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(nav(page)).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+d");
+    await expect(page.locator(".changes.is-panel")).toBeVisible();
+    await jump("session-demo");
+    await expect(page.locator(".changes.is-panel")).toBeVisible();
   });
 
-  test("switching to another project asks first when a thread is running; cancel keeps everything, confirm switches", async ({ page }) => {
+  test("an island jump restores the conversation, not its previous Changes tab", async ({ page }) => {
     await open(page);
-    await page.locator(".project-button").click();
-    const runtime = page.locator(".project-menu-item").filter({ hasText: "runtime" }).first();
-
-    await runtime.click();
-    const dialog = page.getByRole("dialog", { name: /1 thread\(s\) are still running in this project/ });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("They keep running in the background daemon");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog).toBeHidden();
-    expect(await openCalls(page)).toBe(0);
-    await expect(page.locator(".project-button .project-name")).toHaveText(/lumencortex/i);
-
-    await page.locator(".project-button").click();
-    await page.locator(".project-menu-item").filter({ hasText: "runtime" }).first().click();
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Keep running and switch" }).click();
-    await expect(dialog).toBeHidden();
-    await expect.poll(() => openCalls(page)).toBe(1);
+    await openThread(page, "Cache eviction benchmarks");
+    await page.getByRole("radio", { name: "Changes" }).click();
+    await openThread(page, "Provider settings refactor");
+    await page.evaluate(() => (window as Window & { __lcxEmit: (name: string, data: unknown) => void })
+      .__lcxEmit("island:open", { path: "/Users/demo/Projects/runtime", sessionId: "rt-evict" }));
+    await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Cache eviction benchmarks");
+    await expect(page.getByRole("textbox", { name: FOLLOW_UP })).toBeVisible();
+    expect(await openCalls(page)).toBe(3);
   });
 });
 
-test.describe("rail tooltip in the compact drawer, and ⌘W behind Settings", () => {
+test.describe("compact sidebar and ⌘W behind Settings", () => {
   for (const mode of ["hover", "focus"] as const) {
-    test(`at 560px the rail tooltip is visible inside the drawer on ${mode}`, async ({ page }) => {
+    test(`at 560px the sidebar shows the command and its shortcut inside the drawer on ${mode}`, async ({ page }) => {
       await open(page, "", 560);
       await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-      const drawer = page.locator(".drawer").first();
-      await expect(drawer).toBeVisible();
-      const threads = drawer.getByRole("button", { name: /^Threads(?! &)/ });
-      if (mode === "hover") await threads.hover();
-      else await threads.focus();
-      await page.waitForTimeout(200);
-      const geometry = await page.evaluate(() => {
-        const bubble = document.querySelector<HTMLElement>(".drawer .desktop-tooltip.is-right .desktop-tooltip-content")!;
-        const drawerEl = document.querySelector<HTMLElement>(".drawer")!;
-        const b = bubble.getBoundingClientRect();
-        const d = drawerEl.getBoundingClientRect();
-        return { opacity: getComputedStyle(bubble).opacity, b: [b.left, b.top, b.right, b.bottom], d: [d.left, d.top, d.right, d.bottom], vw: window.innerWidth, vh: window.innerHeight };
-      });
-      expect(geometry.opacity, `bubble visible on ${mode}`).toBe("1");
-      const [bl, bt, br, bb] = geometry.b;
-      const [dl, dt, dr, db] = geometry.d;
-      expect(bl >= dl && br <= dr && bt >= dt && bb <= db, `bubble inside the drawer on ${mode}: ${JSON.stringify(geometry)}`).toBe(true);
-      expect(br <= geometry.vw && bb <= geometry.vh).toBe(true);
+      const drawer = page.locator(".drawer-start");
+      const button = drawer.locator('[data-page="new"]');
+      if (mode === "hover") await button.hover();
+      else {
+        await button.focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        await expect(button).toBeFocused();
+      }
+      await expect(button.locator(".side-key")).toHaveCSS("opacity", "1");
+      for (const selector of [".side-key", ".side-title"]) {
+        const item = button.locator(selector);
+        await expect(item).toBeInViewport({ ratio: 1 });
+        expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
     });
   }
 

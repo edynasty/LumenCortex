@@ -47,8 +47,8 @@ export type ContextGraph = {
   truncatedFiles: number;
 };
 
-export type ContextFilter = "all" | "threads" | "files" | "notes";
-export type ContextLens = "list" | "graph";
+/** What the page shows: one kind of thing as a list, or all of them as a graph. */
+export type ContextView = "threads" | "files" | "notes" | "graph";
 
 /**
  * One thread's note freshness, as Core's read_thread reported it for a Task State version. Keyed
@@ -57,7 +57,7 @@ export type ContextLens = "list" | "graph";
  */
 export type NoteFreshness = { version: number; notes: Record<string, ThreadNoteView> };
 
-/** One note in the list lens: the Task State note joined with its source thread and freshness. */
+/** One note in the list of notes: the Task State note joined with its source thread and freshness. */
 export type ContextNoteRow = {
   id: string;
   sessionId: string;

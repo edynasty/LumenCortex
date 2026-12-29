@@ -38,7 +38,7 @@ export function ChangesNotices({ changes, actionError, labels, copy, onDismiss, 
 
 const SKELETON = [[34, [62, 48, 71, 39]], [26, [55, 68, 44, 60, 36]], [41, [50, 64, 33]]] as const;
 
-/** The view without a file: still reading, unreadable, or nothing changed. */
+/** The view without a file: still reading, unreadable, not known whether anything changed, or nothing changed. */
 export function ChangesBlank({ changes, staged, labels, copy, onRetry }: { changes: Changes; staged: boolean; labels: AppCopy; copy: ChangesCopy; onRetry: () => void }) {
   if (changes.phase === "loading") {
     return (
@@ -61,11 +61,20 @@ export function ChangesBlank({ changes, staged, labels, copy, onRetry }: { chang
       </div>
     );
   }
+  if (changes.incomplete) {
+    return (
+      <div className="changes-blank" role="status">
+        <Icon name="unknown" size={20} />
+        <strong>{labels.gitStatusIncomplete}</strong>
+        <Button size="sm" onClick={onRetry}>{copy.retry}</Button>
+      </div>
+    );
+  }
   return (
     <div className="changes-blank">
       <Icon name="changes" size={20} />
       <strong>{staged ? copy.emptyStaged : copy.empty}</strong>
-      <p>{changes.incomplete ? labels.gitStatusIncomplete : staged ? "" : copy.emptyBody}</p>
+      {!staged && <p>{copy.emptyBody}</p>}
     </div>
   );
 }

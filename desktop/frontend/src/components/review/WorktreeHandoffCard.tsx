@@ -1,56 +1,36 @@
 import { useState } from "react";
+import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { WorktreeHandoffPlan } from "../../types";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
+import { IconButton } from "../primitives/IconButton";
 
-export type HandoffReasonLabels = { sourceDirty: string; targetDirty: string; noCommits: string; overlap: string; incomplete: string; precondition: string };
-export type HandoffApplyLabels = { apply: string; confirmTitle: string; confirmBody: string; cancel: string };
-
-type Props = {
-  plan: WorktreeHandoffPlan | null;
-  loading: boolean;
-  busy: boolean;
-  notice: string;
-  /** A failed read or a failed Apply, as Core reported it. */
-  error?: string;
-  /** The worktree belongs to another session: Core refuses Apply for it, so no button is offered. */
-  borrowed?: boolean;
-  labels: HandoffReasonLabels & HandoffApplyLabels & {
-    title: string;
-    target: string;
-    commits: string;
-    ready: string;
-    refresh: string;
-    applied: string;
-  };
-  onRefresh: () => void;
-  onApply: () => Promise<void> | void;
-};
+type ReasonLabels = Pick<AppCopy, "handoffSourceDirty" | "handoffTargetDirty" | "handoffNoCommits" | "handoffOverlap" | "handoffIncomplete" | "deliveryHandoffBlocked">;
 
 /** Why Core's plan cannot be applied, in the order a person would fix it. */
-export function handoffBlockedReason(plan: WorktreeHandoffPlan, labels: HandoffReasonLabels) {
-  if (plan.blockedReason === "incomplete") return labels.incomplete;
-  if (plan.sourceDirty) return labels.sourceDirty;
-  if (plan.targetDirty) return labels.targetDirty;
-  if (!plan.commits.length) return labels.noCommits;
-  if (plan.overlappingFiles.length) return labels.overlap;
-  if (plan.blockedReason === "worktree_precondition") return labels.precondition;
+export function handoffBlockedReason(plan: WorktreeHandoffPlan, labels: ReasonLabels) {
+  if (plan.blockedReason === "incomplete") return labels.handoffIncomplete;
+  if (plan.sourceDirty) return labels.handoffSourceDirty;
+  if (plan.targetDirty) return labels.handoffTargetDirty;
+  if (!plan.commits.length) return labels.handoffNoCommits;
+  if (plan.overlappingFiles.length) return labels.handoffOverlap;
+  if (plan.blockedReason === "worktree_precondition") return labels.deliveryHandoffBlocked;
   return plan.blockedReason || "";
 }
 
 /** Apply with its confirmation: the one way a worktree's commits reach the main checkout from the UI. */
-export function HandoffApplyButton({ enabled, busy, labels, onApply }: { enabled: boolean; busy: boolean; labels: HandoffApplyLabels; onApply: () => Promise<void> | void }) {
+export function HandoffApplyButton({ enabled, busy, labels, onApply }: { enabled: boolean; busy: boolean; labels: AppCopy; onApply: () => Promise<void> | void }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   return (
     <>
       <Button size="sm" variant="primary" disabled={!enabled || busy} onClick={() => setConfirmOpen(true)}>
-        {labels.apply}
+        {labels.handoffApply}
       </Button>
       <Dialog
         open={confirmOpen}
-        title={labels.confirmTitle}
-        description={labels.confirmBody}
+        title={labels.handoffConfirmTitle}
+        description={labels.handoffConfirmBody}
         onOpenChange={setConfirmOpen}
         footer={
           <>
@@ -63,7 +43,7 @@ export function HandoffApplyButton({ enabled, busy, labels, onApply }: { enabled
                 setConfirmOpen(false);
               }}
             >
-              {labels.apply}
+              {labels.handoffApply}
             </Button>
           </>
         }
@@ -72,47 +52,44 @@ export function HandoffApplyButton({ enabled, busy, labels, onApply }: { enabled
   );
 }
 
-// The Demo's handoff strip: one quiet accent band that says where the commits go and whether
-// they can go there; Apply keeps the review's confirm-then-act semantics.
-export function WorktreeHandoffCard({ plan, loading, busy, notice, error, borrowed = false, labels, onRefresh, onApply }: Props) {
-  if (!plan && !loading && !error) return null;
+type Props = {
+  plan: WorktreeHandoffPlan | null;
+  loading: boolean;
+  /** An agent works in the worktree: what it will leave there is not known yet. */
+  running: boolean;
+  busy: boolean;
+  notice: string;
+  /** A failed read or a failed Apply, as Core reported it. */
+  error?: string;
+  /** The worktree belongs to another session: Core refuses Apply for it, so no button is offered. */
+  borrowed: boolean;
+  labels: AppCopy;
+  onRefresh: () => void;
+  onApply: () => Promise<void> | void;
+};
+
+/** The commits that wait to reach the project, whether they can, and the button that brings them there. */
+export function WorktreeHandoffCard({ plan, loading, running, busy, notice, error, borrowed, labels, onRefresh, onApply }: Props) {
+  const waiting = plan && plan.commits.length > 0 ? plan : null;
+  if (!waiting && !notice && !error) return null;
+  const blocked = waiting && (running ? labels.scmRunningNote : waiting.canApply ? "" : handoffBlockedReason(waiting, labels));
 
   return (
-    <section className="handoff" aria-label={labels.title}>
-      <Icon name="apply" size={15} />
+    <section className="handoff" aria-label={labels.handoffTitle}>
+      <Icon name="apply" size={14} />
       <div className="handoff-text">
-        {plan ? (
-          <>
-            <span>
-              <strong>{labels.title}</strong>
-              {" · "}{labels.target} <code>{plan.targetBranch || plan.targetHead?.slice(0, 10) || "HEAD"}</code>
-              {" · "}{labels.commits} {plan.commits.length}
-            </span>
-            {plan.canApply ? (
-              <span className="is-ready">
-                <Icon name="done" size={12} />{labels.ready}
-              </span>
-            ) : (
-              <span className="is-blocked">
-                <Icon name="stale" size={12} />{handoffBlockedReason(plan, labels)}
-              </span>
-            )}
-          </>
-        ) : (
-          <span>{labels.title}</span>
+        {waiting && (
+          <p>
+            <span>{labels.handoffCommits} <strong>{waiting.commits.length}</strong> → <code>{waiting.targetBranch || waiting.targetHead?.slice(0, 7) || "HEAD"}</code></span>
+            <span className={blocked ? "is-blocked" : "is-ready"}>{blocked || labels.handoffReady}</span>
+          </p>
         )}
-        {plan && plan.overlappingFiles.length > 0 && (
-          <span className="handoff-files">
-            {plan.overlappingFiles.map((path) => <code key={path}>{path}</code>)}
-          </span>
-        )}
-        {notice && <span className="handoff-notice">{labels.applied}: {notice}</span>}
-        {error && <span className="handoff-error" role="alert">{error}</span>}
+        {waiting && waiting.overlappingFiles.length > 0 && <p className="handoff-files">{waiting.overlappingFiles.map((path) => <code key={path}>{path}</code>)}</p>}
+        {notice && <p className="is-ready" role="status">{labels.handoffApplied}: {notice}</p>}
+        {error && <p className="is-failed" role="alert">{error}</p>}
       </div>
-      <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={12} />} disabled={loading || busy} onClick={onRefresh}>
-        {labels.refresh}
-      </Button>
-      {plan && !borrowed && <HandoffApplyButton enabled={plan.canApply && !loading} busy={busy} labels={labels} onApply={onApply} />}
+      <IconButton size="sm" label={labels.handoffRefresh} icon={<Icon name="refresh" size={13} />} disabled={loading || busy} onClick={onRefresh} />
+      {waiting && !borrowed && <HandoffApplyButton enabled={waiting.canApply && !loading && !running} busy={busy} labels={labels} onApply={onApply} />}
     </section>
   );
 }

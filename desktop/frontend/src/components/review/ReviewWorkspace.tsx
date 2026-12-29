@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { SessionRuntimeView } from "../../types";
 import { ChangesPanel } from "../changes/ChangesPanel";
+import { sessionChangesSource } from "../changes/useChanges";
 import type { SendInstruction } from "../changes/useReviewSend";
 import { DeliveryChecklist } from "./DeliveryChecklist";
 import { useWorktreeHandoff } from "./useWorktreeHandoff";
@@ -28,6 +29,7 @@ export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, a
   const [revision, setRevision] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const refreshChanges = () => setRefreshKey((value) => value + 1);
+  const source = useMemo(() => sessionChangesSource(sessionId), [sessionId]);
 
   // Only a recorded worktree offers worktree delivery; an unrecorded runtime keeps the non-worktree path it had.
   const deliveryKind = runtime.kind === "worktree" ? "worktree" : "local";
@@ -60,7 +62,7 @@ export function ReviewWorkspace({ sessionId, external, sessionStatus, runtime, a
       )}
       <ChangesPanel
         variant="page"
-        sessionId={sessionId}
+        source={source}
         running={agentRunning}
         busy={agentBusy}
         labels={labels}

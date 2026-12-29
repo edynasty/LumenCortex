@@ -2,7 +2,7 @@
  * One changed file as the view needs it: its hunks and rows, made when it is first looked at and kept as
  * long as the file's change is the same.
  */
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import type { ChangedFile, ChangesSource } from "./changes-loader";
 import { newFileHunks, parseHunks, type Hunk } from "./patch";
 import { UNFOLD_STEP, buildRows, fitsText, isGap, withoutBlankChanges, type DiffMode, type FileRows, type GapRow, type UnfoldPart, type Unfolded } from "./rows";

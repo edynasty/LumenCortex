@@ -41,7 +41,7 @@ export type SessionsBatch = {
   state: "none" | "some" | "all";
   actions: BatchKind[];
   running: { kind: BatchKind; done: number; total: number } | null;
-  /** The bar replaces the page bar while there is a selection or a batch is still running. */
+  /** The bar is there while something is selected or a batch is still running. */
   showBar: boolean;
   toggle: (id: string) => void;
   range: (id: string) => void;

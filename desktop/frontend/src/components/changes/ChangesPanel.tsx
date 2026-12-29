@@ -1,14 +1,14 @@
 /*
- * What a thread changed, read as one page: every file under its own header, the diff of each drawn as it
- * comes into view, comments on lines collected and sent to the agent together. Beside a conversation it is
- * a panel, in the main area the Changes page; the page adds the commit row.
+ * What changed in a checkout, read as one page: every file under its own header, the diff of each drawn as
+ * it comes into view, comments on lines collected and sent to the agent together. Beside a conversation it
+ * is a panel, in the main area a page; the page adds the commit row.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { presentError } from "../../lib/error-presentation";
 import type { GitActionResult } from "../../types";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import { ChangesBlank, ChangesNotices, RevertDialog } from "./ChangesNotices";
 import { changesCopy } from "./changes-copy";
 import { ChangesToolbar } from "./ChangesToolbar";
@@ -21,18 +21,21 @@ import { FileSection, type SectionActions } from "./FileSection";
 import { isDeleted, rowAtLine, rowsOf } from "./file-view";
 import { ReviewBar } from "./ReviewBar";
 import { closeDraft, editComment, fingerprint, openDraft, removeComment, saveDraft, updateReview, useThreadReview, type ThreadReview } from "./review-store";
-import { sessionChangesSource, useChanges } from "./useChanges";
+import { useChanges, type CheckoutSource } from "./useChanges";
 import { useDiffView } from "./useDiffView";
 import { useReviewSend, type SendInstruction } from "./useReviewSend";
 import { useViewPreference } from "./view-preference";
 import "./changes.css";
 
 export type ChangesPanelProps = {
-  sessionId: string;
-  /** The thread's agent is working: the changes are read again as it writes, and nothing can be sent. */
+  /** The checkout that is read; kept by its owner, since another object is another checkout. */
+  source: CheckoutSource;
+  /** An agent is working in it: the changes are read again as it writes, and nothing can be sent. */
   running: boolean;
   /** Something else keeps the thread from taking an instruction. */
-  busy: boolean;
+  busy?: boolean;
+  /** Nothing is staged, reverted or committed here: the checkout is another thread's. */
+  readOnly?: boolean;
   labels: AppCopy;
   variant: "panel" | "page";
   /** Opens a file at a line; a new `nonce` asks again for the same place. */
@@ -40,7 +43,8 @@ export type ChangesPanelProps = {
   /** Another value reads the changes again: something outside the view changed the checkout. */
   refreshKey?: number;
   sendBlocked?: string;
-  onSendInstruction: SendInstruction;
+  /** Sends the comments to the thread's agent; without it lines take no comments. */
+  onSendInstruction?: SendInstruction;
   onOpenInIde?: (path: string, line?: number) => void;
   /** After an action here changed the checkout, or a refresh was asked for. */
   onChanged?: () => void;
@@ -50,21 +54,20 @@ export type ChangesPanelProps = {
 
 const NO_COMMENTS: readonly Comment[] = [];
 
-/** Another thread is another panel: nothing of the one before is shown for a moment. */
+/** Another checkout is another panel: nothing of the one before is shown for a moment. */
 export function ChangesPanel(props: ChangesPanelProps) {
-  return <Panel key={props.sessionId} {...props} />;
+  return <Panel key={props.source.key} {...props} />;
 }
 
-function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey = 0, sendBlocked, onSendInstruction, onOpenInIde, onChanged, onClose, onMaximize }: ChangesPanelProps) {
+function Panel({ source, running, busy = false, readOnly = false, labels, variant, reveal, refreshKey = 0, sendBlocked, onSendInstruction, onOpenInIde, onChanged, onClose, onMaximize }: ChangesPanelProps) {
   const copy = changesCopy(labels);
-  const source = useMemo(() => sessionChangesSource(sessionId), [sessionId]);
   const [chosen, setChosen] = useState<DiffScope>();
   const scope = chosen ?? "worktree";
   const { changes, refresh, want, retry, seen } = useChanges(source, scope, running);
   const { files, counts, fresh, phase } = changes;
   const [view, setView] = useViewPreference();
-  const review = useThreadReview(sessionId);
-  const update = useCallback((change: (held: ThreadReview) => ThreadReview) => updateReview(sessionId, change), [sessionId]);
+  const review = useThreadReview(source.key);
+  const update = useCallback((change: (held: ThreadReview) => ThreadReview) => updateReview(source.key, change), [source.key]);
 
   const root = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -76,7 +79,7 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [reverting, setReverting] = useState<string>();
-  const { placed, sending, notice, clearNotice, send } = useReviewSend({ sessionId, review, files, listed: phase === "ready", copy, onSendInstruction });
+  const { placed, sending, notice, clearNotice, send } = useReviewSend({ reviewKey: source.key, review, files, listed: phase === "ready", copy, onSendInstruction });
 
   // A pick names rows; another version of the file, or another layout of it, has others.
   const layout = `${scope} ${mode} ${view.ignoreBlanks}`;
@@ -104,14 +107,17 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
   async function act(run: () => Promise<GitActionResult>) {
     setActionBusy(true);
     setActionError("");
+    let applied = false;
     try {
       await run();
+      applied = true;
     } catch (error) {
       setActionError(presentError(labels, String(error)));
     }
     setActionBusy(false);
     onChanged?.();
     await refresh();
+    return applied;
   }
 
   /** Without `open` the file goes back to what it is by itself: folded once it was read. */
@@ -167,24 +173,27 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
     scroller.current?.focus({ preventScroll: true });
   }
   const canOpenInIde = Boolean(onOpenInIde);
+  const canComment = Boolean(onSendInstruction);
   const actions = useMemo<SectionActions>(() => ({
     readFile: (path) => latest.current!.readFile(path),
     onOpenInIde: canOpenInIde ? (path, line) => latest.current!.onOpenInIde?.(path, line) : undefined,
-    onStage: (path) => latest.current!.onStage(path),
-    onUnstage: (path) => latest.current!.onUnstage(path),
-    onRevert: (path) => latest.current!.onRevert(path),
+    ...(!readOnly && {
+      onStage: (path: string) => latest.current!.onStage?.(path),
+      onUnstage: (path: string) => latest.current!.onUnstage?.(path),
+      onRevert: (path: string) => latest.current!.onRevert?.(path),
+    }),
     onToggle: (path) => latest.current!.onToggle(path),
     onViewed: (path, on) => latest.current!.onViewed(path, on),
     onNear: (path) => latest.current!.onNear(path),
     onRetry: (path) => latest.current!.onRetry(path),
     onPick: (path, next) => latest.current!.onPick(path, next),
-    onComment: (anchor) => latest.current!.onComment(anchor),
+    onComment: canComment ? (anchor) => latest.current!.onComment?.(anchor) : undefined,
     onDraftText: (text) => latest.current!.onDraftText(text),
     onDraftSave: () => latest.current!.onDraftSave(),
     onDraftCancel: () => latest.current!.onDraftCancel(),
     onCommentEdit: (id) => latest.current!.onCommentEdit(id),
     onCommentRemove: (id) => latest.current!.onCommentRemove(id),
-  }), [canOpenInIde]);
+  }), [canOpenInIde, canComment, readOnly]);
 
   /** Opens a file if it is folded, then goes to it or to one of its rows. */
   const visit = (path: string, row?: number) => {
@@ -224,14 +233,14 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || target.closest("textarea, input:not([type=checkbox]), [role=menu], [role=dialog]")) return;
     const command = event.metaKey || event.ctrlKey;
     if (command && event.key === "Enter") {
-      if (blocked) return;
+      if (blocked || !canComment) return;
       void send();
     } else if (command) return;
     else if (event.key === "]") stepChange(1);
     else if (event.key === "[") stepChange(-1);
     else if (event.key === "j") stepFile(1);
     else if (event.key === "k") stepFile(-1);
-    else if (event.key === "c" && pick) {
+    else if (event.key === "c" && pick && canComment) {
       const file = fileAt(pick.path);
       const { from, to, side } = pick.pick;
       const anchor = file && anchorOf(file.path, rowsOf(file, scope, mode, view.ignoreBlanks).rows, from, to, side);
@@ -316,7 +325,7 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
           {files.length === 0 && <ChangesBlank changes={changes} staged={scope === "staged"} labels={labels} copy={copy} onRetry={again} />}
         </div>
       </div>
-      {(review.comments.length > 0 || review.note || (variant === "page" && files.length > 0)) && (
+      {canComment && (review.comments.length > 0 || review.note || (variant === "page" && files.length > 0)) && (
         <ReviewBar
           comments={placed} note={review.note} blocked={blocked} sending={sending} notice={notice} labels={labels} copy={copy}
           onNote={(note) => { clearNotice(); update((held) => ({ ...held, note })); }}
@@ -331,8 +340,8 @@ function Panel({ sessionId, running, busy, labels, variant, reveal, refreshKey =
           }}
         />
       )}
-      {variant === "page" && counts.worktree + counts.staged > 0 && (
-        <CommitRow busy={actionBusy} labels={labels} onCommit={(message) => void act(() => source.git.commit(message))} onPush={() => void act(() => source.git.push())} />
+      {variant === "page" && (
+        <CommitRow visible={!readOnly && counts.worktree + counts.staged > 0} busy={actionBusy} labels={labels} onCommit={(message) => act(() => source.git.commit(message))} onPush={() => void act(() => source.git.push())} />
       )}
       <RevertDialog path={reverting} file={files.find((file) => file.path === reverting)} labels={labels} onClose={() => setReverting(undefined)} onRevert={(path) => void act(() => source.git.revert(path))} />
     </section>

@@ -1,8 +1,8 @@
 /*
- * All Sessions' page bar (module-2-agents DESIGN §3.1): search and sort on the left, the count and the
- * List | Board switch on the right. The bar works while the sessions load.
+ * All Sessions' page bar (module-2-agents DESIGN §3.1): the folders, then search, sort and the List | Board
+ * switch, on a second line where the page is too narrow for one. The bar works while the sessions load.
  */
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { keysFor } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
@@ -23,11 +23,14 @@ export function focusSessionsSearch(doc: Document = document): boolean {
 }
 
 type Props = {
+  folders: ReactNode;
   text: string;
   sort: SessionsSort;
   layout: SessionsLayout;
   /** The count or state line: "12 sessions", "Showing the latest 5000". */
   summary: string;
+  /** The page shows as much without the words: they are there for a screen reader. */
+  quiet: boolean;
   labels: AppCopy;
   /** `composing` is true while an input method is composing: the text is not a query yet. */
   onText: (text: string, composing: boolean) => void;
@@ -35,13 +38,15 @@ type Props = {
   onLayout: (layout: SessionsLayout) => void;
 };
 
-export function SessionsPageBar({ text, sort, layout, summary, labels, onText, onSort, onLayout }: Props) {
+export function SessionsPageBar({ folders, text, sort, layout, summary, quiet, labels, onText, onSort, onLayout }: Props) {
   const composing = useRef(false);
   const chord = keysFor("sessions.search")[0];
   return (
-    <div className="page-bar sessions-bar">
-      <div className="page-bar-lead">
-        <label className="search-field sessions-search" role="search">
+    <div className="page-tools">
+      {folders}
+      <div className="page-tools-end">
+        <span className={quiet ? "sr-only" : "sessions-summary"} role="status">{summary}</span>
+        <label className="search-field page-search" role="search">
           <Icon name="search" size={13} />
           <input
             className={SEARCH_CLASS}
@@ -65,10 +70,10 @@ export function SessionsPageBar({ text, sort, layout, summary, labels, onText, o
             }}
           />
           {text !== "" ? (
-            <button type="button" className="sessions-search-clear" aria-label={labels.clearFilter} onClick={() => onText("", false)}>
+            <button type="button" className="page-search-clear" aria-label={labels.clearFilter} onClick={() => onText("", false)}>
               <Icon name="close" size={12} />
             </button>
-          ) : chord && <kbd className="sessions-search-key" aria-hidden>{chordLabel(chord)}</kbd>}
+          ) : chord && <kbd aria-hidden>{chordLabel(chord)}</kbd>}
         </label>
         <DesktopSelect
           className="sessions-sort"
@@ -82,10 +87,6 @@ export function SessionsPageBar({ text, sort, layout, summary, labels, onText, o
             { value: "title", label: labels.sessionsSortTitle },
           ]}
         />
-      </div>
-      <div className="page-bar-actions">
-        {/* Hidden by a container query on a narrow page; the folder counts in the sidebar say the same. */}
-        <span className="sessions-summary" role="status">{summary}</span>
         <SegmentedControl
           size="sm"
           ariaLabel={labels.sessionsLayout}

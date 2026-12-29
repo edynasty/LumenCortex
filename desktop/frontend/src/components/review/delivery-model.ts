@@ -189,14 +189,7 @@ function handoff(sources: DeliverySources, labels: DeliveryLabels, present: (err
     if (plan.canApply) return { conclusion: "met", text: fill(labels.deliveryHandoffReady, { n: plan.commits.length, target }), details: commits };
     if (plan.blockedReason === "incomplete") return { conclusion: "unknown", text: labels.handoffIncomplete, details: commits };
     if (!plan.commits.length && !plan.sourceDirty) return { conclusion: "na", text: labels.deliveryHandoffNothing };
-    const reason = handoffBlockedReason(plan, {
-      sourceDirty: labels.handoffSourceDirty,
-      targetDirty: labels.handoffTargetDirty,
-      noCommits: labels.handoffNoCommits,
-      overlap: labels.handoffOverlap,
-      incomplete: labels.handoffIncomplete,
-      precondition: labels.deliveryHandoffBlocked,
-    });
+    const reason = handoffBlockedReason(plan, labels);
     const overlap: DeliveryDetail[] = plan.overlappingFiles.map((path) => ({ key: `o:${path}`, tone: "bad", text: path, mono: true }));
     // Core's own reason may be one of its errors; a refusal without any reason still says it is refused.
     const text = !reason ? labels.deliveryHandoffBlocked : reason === plan.blockedReason ? present(reason) : reason;

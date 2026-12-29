@@ -1,7 +1,7 @@
 /*
- * The All Sessions page's controller (module-2-agents DESIGN §3): the folder sidebar and the main area
- * for route.kind === "sessions". It stays mounted while other pages are in front, so the search text
- * and the sort survive a visit to a thread; the folder and the layout are the tab's position.
+ * The All Sessions page (module-2-agents DESIGN §3), shown for route.kind === "sessions". Its controller
+ * stays mounted while other pages are in front, so the search text and the sort survive a visit to a
+ * thread; the folder and the layout are the tab's position.
  */
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
 import { agentName } from "../../app/agent-catalog";
@@ -13,6 +13,7 @@ import { sessionUI } from "../../lib/session-ui";
 import { useNow } from "../../lib/use-now";
 import type { AgentEntry, HarnessDescriptor, Session } from "../../types";
 import { Button } from "../primitives/Button";
+import { RegionBanner } from "../primitives/ContributionBoundary";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
 import { SessionsBoard, type BoardColumn } from "./SessionsBoard";
@@ -48,7 +49,6 @@ type Input = SessionMenuActions & {
 };
 
 export type SessionsPage = {
-  sidebar: ReactNode;
   content: ReactNode;
   /** Sessions Core deleted (the delete dialog finished): drop them from what the page has read. */
   forget: (sessionIds: readonly string[], targetWorkspace?: string) => void;
@@ -101,7 +101,7 @@ export function useSessionsPage(input: Input): SessionsPage {
     enabled, workspace, folder, layout, rows, labels, onUpdateSessions: input.onUpdateSessions, onNotice: input.onNotice,
   });
 
-  if (!enabled) return { sidebar: null, content: null, forget: all.forget };
+  if (!enabled) return { content: null, forget: all.forget };
 
   const go = (next: { folder?: SessionsFolder; layout?: SessionsLayout }) =>
     onSetRoute({ kind: "sessions", folder: next.folder ?? folder, layout: next.layout ?? layout });
@@ -123,22 +123,6 @@ export function useSessionsPage(input: Input): SessionsPage {
       : all.capped
         ? labels.sessionsCapped(SESSIONS_MAX)
         : labels.sessionsCount(rows.length);
-
-  const bar = batch.showBar ? <SessionsBatchBar batch={batch} labels={labels} /> : (
-    <SessionsPageBar
-      text={text}
-      sort={sort}
-      layout={layout}
-      summary={summary}
-      labels={labels}
-      onText={(value, composing) => {
-        setText(value);
-        if (!composing) setQuery(value);
-      }}
-      onSort={setSort}
-      onLayout={(next) => go({ layout: next })}
-    />
-  );
 
   let body: ReactNode;
   if (loading && entries.length === 0) {
@@ -179,26 +163,28 @@ export function useSessionsPage(input: Input): SessionsPage {
   }
 
   return {
-    sidebar: (
-      <SessionsFolders
-        folder={folder}
-        counts={loading ? undefined : counts}
-        labels={labels}
-        onSelect={(next) => go({ folder: next })}
-      />
-    ),
     content: (
-      <section ref={batch.rootRef} className="sessions-page" aria-label={`${labels.allSessions}: ${folderTitle(folder, labels)}`}>
-        {bar}
-        {all.status === "error" && (
-          <div className="sessions-banner" role="alert">
-            <Icon name="failed" size={14} />
-            <span>{labels.sessionsLoadError}</span>
-            <Button variant="ghost" size="sm" onClick={all.reload}>{labels.retry}</Button>
-          </div>
-        )}
+      <section ref={batch.rootRef} className="page sessions-page" aria-label={`${labels.allSessions}: ${folderTitle(folder, labels)}`}>
+        <SessionsPageBar
+          folders={<SessionsFolders folder={folder} counts={loading ? undefined : counts} labels={labels} onSelect={(next) => go({ folder: next })} />}
+          text={text}
+          sort={sort}
+          layout={layout}
+          summary={summary}
+          // The folder in front counts them; a search and a read that is not whole have more to say.
+          quiet={loading || (all.status === "ready" && !all.capped && !query.trim())}
+          labels={labels}
+          onText={(value, composing) => {
+            setText(value);
+            if (!composing) setQuery(value);
+          }}
+          onSort={setSort}
+          onLayout={(next) => go({ layout: next })}
+        />
+        {all.status === "error" && <RegionBanner alert text={labels.sessionsLoadError} retry={{ label: labels.retry, run: all.reload }} />}
         {/* Keyed by layout: switching List and Board fades the new view in (DESIGN §9). */}
         <div key={layout} className={`sessions-body is-${layout}`}>{body}</div>
+        <SessionsBatchBar batch={batch} labels={labels} />
         {menu.node}
       </section>
     ),

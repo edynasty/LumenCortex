@@ -1,57 +1,53 @@
 /*
- * One worktree in Source Control (Demo ScmView's WorktreeView): ownership and lifecycle from
- * Core's inspection, its changes (stage/commit/revert) and its commits, with the only actions
- * the runtime allows — apply to base, open the thread, clean up. Borrowed and running
- * worktrees are read-only. The handoff strip keeps the review's confirmation semantics.
+ * One worktree in Source Control: its changes, and the commits that wait to reach the project. What can
+ * be done here is what the runtime allows: apply them, open the thread that works in it, remove it. A
+ * borrowed worktree and one an agent works in are read-only.
  */
 import { useMemo, useState } from "react";
-import type { Session, SessionRuntimeView, WorktreeInspection } from "../../types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { copyText } from "../../lib/clipboard";
 import { presentError } from "../../lib/error-presentation";
-import { sessionUI } from "../../lib/session-ui";
-import { AnchoredPopover } from "../primitives/AnchoredPopover";
-import { Button } from "../primitives/Button";
+import type { WorktreeInspection } from "../../types";
+import { ChangesPanel } from "../changes/ChangesPanel";
+import { sessionChangesSource } from "../changes/useChanges";
+import { ContextMenu } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
-import { statusGlyph } from "../../lib/session-phase";
-import { sessionGitEndpoint } from "../review/useReviewState";
 import { useWorktreeHandoff } from "../review/useWorktreeHandoff";
 import { WorktreeHandoffCard } from "../review/WorktreeHandoffCard";
-import { ScmChangesView } from "./ScmChangesView";
+import { PhaseMark } from "../sessions/PhaseMark";
 import type { WorktreeCleanupTarget } from "../worktree/WorktreeCleanupDialog";
-import "./scm.css";
+import { commitParts } from "./commits";
+import { worktreeName, type ScmWorktree } from "./ScmCheckouts";
+import { ScmHead } from "./ScmHead";
+import { ScmConflicts, ScmNote } from "./ScmNote";
 
 type Props = {
-  session: Session;
-  runtime: SessionRuntimeView;
-  inspection: WorktreeInspection | null;
+  worktree: ScmWorktree;
+  /** Core's report on the worktree; absent until it is read, or when it could not be. */
+  inspection?: WorktreeInspection;
+  /** Files another checkout changed too. */
+  conflicts: readonly string[];
   labels: AppCopy;
   onOpenThread: (sessionId: string) => void;
   onCleanupWorktree: (target: WorktreeCleanupTarget) => void;
-  /** Called after an apply reached the base, so the page re-queries Core. */
-  onApplied: () => void;
+  /** After an action here changed the worktree or the project. */
+  onChanged: () => void;
+  onOpenInIde?: (path: string, line?: number) => void;
 };
 
-const roleLabel: Record<string, keyof AppCopy> = {
-  owner: "wtOwner",
-  borrower: "wtBorrower",
-  uncertain: "wtUncertain",
-};
-
-function CommitList({ commits, labels }: { commits: string[]; labels: AppCopy }) {
-  if (commits.length === 0) return <p className="scm-empty">{labels.scmNoCommits}</p>;
+function CommitList({ commits, labels }: { commits: readonly string[]; labels: AppCopy }) {
+  if (commits.length === 0) return <p className="scm-none">{labels.scmNoCommits}</p>;
   return (
     <ol className="scm-commits">
       {commits.map((commit) => {
-        const sha = commit.slice(0, commit.indexOf(" ")) || commit;
-        const message = commit.slice(sha.length).trim();
+        const { sha, message } = commitParts(commit);
         return (
           <li key={commit}>
             <Icon name="commit" size={14} />
-            <span className="scm-commit-msg" title={message || sha}>{message || sha}</span>
-            <span className="scm-tag is-pending">{labels.scmPendingTag}</span>
-            <span className="mono scm-commit-sha">{sha}</span>
+            <span className="scm-commit-message" title={message}>{message || sha}</span>
+            <code>{sha}</code>
           </li>
         );
       })}
@@ -59,120 +55,46 @@ function CommitList({ commits, labels }: { commits: string[]; labels: AppCopy })
   );
 }
 
-export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenThread, onCleanupWorktree, onApplied }: Props) {
+export function ScmWorktreeView({ worktree, inspection, conflicts, labels, onOpenThread, onCleanupWorktree, onChanged, onOpenInIde }: Props) {
+  const { session, runtime, title, phase } = worktree;
   const [tab, setTab] = useState<"changes" | "commits">("changes");
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; endX: number; endY: number } | null>(null);
   const [revision, setRevision] = useState(0);
-  const running = session.status === "running";
-  const role = inspection?.role || "";
+  const running = phase === "running" || phase === "elsewhere";
+  const borrowed = inspection?.role === "borrower";
   const commits = inspection?.unappliedCommits ?? [];
-  const ignored = inspection?.ignoredFiles ?? [];
-  const title = sessionUI(session).title;
-  const glyph = statusGlyph(session.status);
+  const path = inspection?.path || runtime.path;
+  const source = useMemo(() => sessionChangesSource(session.id), [session.id]);
 
+  const changed = () => {
+    setRevision((value) => value + 1);
+    onChanged();
+  };
   const handoff = useWorktreeHandoff({
     sessionId: session.id,
     runtimeKind: "worktree",
     revision,
     agentRunning: running,
     appliedLabel: labels.handoffApplied,
-    onAfterApply: async () => {
-      setRevision((value) => value + 1);
-      onApplied();
-    },
+    onAfterApply: async () => changed(),
   });
-
-  const endpoint = useMemo(() => sessionGitEndpoint(session.id), [session.id]);
+  const failure = handoff.applyError || handoff.readError;
 
   return (
-    <div className="scm-worktree">
-      <header className="scm-head is-bar">
-        <span className="scm-head-icon"><Icon name="worktree" size={18} /></span>
-        <div className="scm-head-text">
-          <h2 className="mono" title={runtime.branch}>{runtime.branch || runtime.path || labels.worktreeRuntime}</h2>
-          <span className="scm-head-sub">
-            <Icon name={glyph.icon} size={11} className={`status-glyph ${glyph.tone}`} />
-            <span className="scm-head-thread">{title}</span>
-          </span>
-        </div>
-        <div className="scm-head-actions">
-          <Button size="sm" variant="ghost" icon={<Icon name="discussion" size={13} />} onClick={() => onOpenThread(session.id)}>
-            {labels.scmOpenThread}
-          </Button>
-          <div className="popover-anchor">
-            <IconButton
-              icon={<Icon name="more" size={14} />}
-              label={labels.scmMore}
-              disabled={running}
-              active={menuOpen}
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              title={running ? labels.worktreeBusyHint : undefined}
-              onClick={() => setMenuOpen(!menuOpen)}
-            />
-            <AnchoredPopover open={menuOpen} onClose={() => setMenuOpen(false)} placement="below-end" label={labels.scmMore} className="menu">
-              <button
-                type="button"
-                className="menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onCleanupWorktree({
-                    mode: "remove",
-                    sessionId: session.id,
-                    checkoutIdentity: inspection?.checkoutIdentity,
-                  });
-                }}
-              >
-                <Icon name="worktree" size={15} />
-                <span className="menu-item-body"><span>{labels.scmRemoveWorktree}</span></span>
-              </button>
-            </AnchoredPopover>
-          </div>
-        </div>
-      </header>
-
-      <dl className="scm-facts is-inline">
-        <div><dt>{labels.scmBase}</dt><dd className="mono">{runtime.base || labels.scmHead}</dd></div>
-        <div><dt>{labels.scmOwner}</dt><dd>{role ? labels[roleLabel[role]] as string : ""}</dd></div>
-        <div className="is-wide"><dt>{labels.scmPath}</dt><dd className="mono" title={runtime.path}>{runtime.path ?? labels.runtimeUnknown}</dd></div>
-      </dl>
-
-      {running && <p className="scm-note"><Icon name="idle" size={14} />{labels.scmRunningNote}</p>}
-      {!running && role === "borrower" && <p className="scm-note"><Icon name="readOnly" size={14} />{labels.scmBorrowerNote}</p>}
-
-      <WorktreeHandoffCard
-        plan={handoff.plan}
-        loading={handoff.loading}
-        busy={handoff.busy || running}
-        notice={handoff.notice}
-        borrowed={role === "borrower"}
-        error={handoff.applyError || handoff.readError ? presentError(labels, handoff.applyError || handoff.readError) : undefined}
-        labels={{
-          title: labels.handoffTitle,
-          target: labels.handoffTarget,
-          commits: labels.handoffCommits,
-          ready: labels.handoffReady,
-          sourceDirty: labels.handoffSourceDirty,
-          targetDirty: labels.handoffTargetDirty,
-          noCommits: labels.handoffNoCommits,
-          overlap: labels.handoffOverlap,
-          incomplete: labels.handoffIncomplete,
-          precondition: labels.deliveryHandoffBlocked,
-          apply: labels.handoffApply,
-          refresh: labels.handoffRefresh,
-          confirmTitle: labels.handoffConfirmTitle,
-          confirmBody: labels.handoffConfirmBody,
-          cancel: labels.cancel,
-          applied: labels.handoffApplied,
-        }}
-        onRefresh={() => void handoff.refresh()}
-        onApply={handoff.apply}
-      />
-
-      <div className="scm-tabs">
+    <>
+      <ScmHead
+        icon="worktree"
+        name={worktreeName(runtime, labels)}
+        detail={
+          <button type="button" className="scm-thread" title={labels.scmOpenThread} onClick={() => onOpenThread(session.id)}>
+            <PhaseMark phase={phase} size={12} />
+            <span>{title}</span>
+          </button>
+        }
+      >
         <SegmentedControl<"changes" | "commits">
           size="sm"
-          ariaLabel={runtime.branch || runtime.path || labels.worktreeRuntime}
+          ariaLabel={worktreeName(runtime, labels)}
           value={tab}
           onChange={setTab}
           options={[
@@ -180,18 +102,53 @@ export function ScmWorktreeView({ session, runtime, inspection, labels, onOpenTh
             { value: "commits", label: <>{labels.scmTabCommits}{commits.length > 0 && <span className="seg-count">{commits.length}</span>}</> },
           ]}
         />
-        {ignored.length > 0 && (
-          <span className="scm-ignored" title={ignored.join("\n")}>
-            {labels.wtIgnored} · <span className="mono">{ignored.slice(0, 3).join(" · ")}{ignored.length > 3 ? " ·…" : ""}</span>
-          </span>
-        )}
-      </div>
+        <IconButton
+          label={labels.scmMore}
+          icon={<Icon name="more" size={14} />}
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: box.left, y: box.bottom + 4, endX: box.right, endY: box.top - 4 });
+          }}
+        />
+      </ScmHead>
+      <ContextMenu
+        open={menu !== null}
+        at={menu ?? { x: 0, y: 0 }}
+        label={labels.scmMore}
+        onClose={() => setMenu(null)}
+        items={[
+          { id: "open", label: labels.scmOpenThread, icon: "discussion", run: () => onOpenThread(session.id) },
+          ...(path ? [{ id: "path", label: labels.copyPath, icon: "copy" as const, run: () => void copyText(path) }] : []),
+          { kind: "separator" },
+          {
+            id: "remove", label: labels.scmRemoveWorktree, icon: "delete", danger: true, disabled: running,
+            detail: running ? labels.worktreeBusyHint : undefined,
+            run: () => onCleanupWorktree({ mode: "remove", sessionId: session.id, checkoutIdentity: inspection?.checkoutIdentity }),
+          },
+        ]}
+      />
 
-      <div className="scm-tab-body">
-        {tab === "changes"
-          ? <ScmChangesView endpoint={endpoint} revision={revision} sessionId={session.id} labels={labels} />
-          : <div className="scm-scroll"><CommitList commits={commits} labels={labels} /></div>}
-      </div>
-    </div>
+      {borrowed && <ScmNote icon="readOnly">{labels.scmBorrowerNote}</ScmNote>}
+      {inspection?.role === "uncertain" && <ScmNote icon="unknown">{labels.wtUncertain}</ScmNote>}
+      <ScmConflicts paths={conflicts} labels={labels} />
+      <WorktreeHandoffCard
+        plan={handoff.plan}
+        loading={handoff.loading}
+        running={running}
+        busy={handoff.busy}
+        notice={handoff.notice}
+        borrowed={borrowed}
+        error={failure ? presentError(labels, failure) : undefined}
+        labels={labels}
+        onRefresh={() => void handoff.refresh()}
+        onApply={handoff.apply}
+      />
+
+      {tab === "changes"
+        ? <ChangesPanel variant="page" source={source} running={running} readOnly={borrowed || running} labels={labels} onChanged={changed} onOpenInIde={onOpenInIde} />
+        : <div className="scm-scroll"><CommitList commits={commits} labels={labels} /></div>}
+    </>
   );
 }

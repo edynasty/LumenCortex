@@ -351,6 +351,11 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
   }) : undefined;
   const views = new Map<string, HarnessView>();
   let trusted = scenario !== "untrusted";
+  async function currentConfig() {
+    const config = await visualAppStub().GetConfigState();
+    const warnings = trusted ? config.warnings.filter((item) => item.code !== "untrusted_override") : config.warnings;
+    return { ...config, workspace: open ? openPath : "", trusted, warnings };
+  }
   function selections(id: string, changes: HarnessSetting[]) {
     return [...(views.get(id)?.settings ?? []).filter((saved) => !changes.some((c) => c.id === saved.id)), ...changes];
   }
@@ -668,10 +673,10 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
       const page = rows.slice(-limit);
       return { messages: page, hasMore: rows.length > page.length, nextBefore: page[0]?.seq ?? 0 };
     },
-    GetConfigState: async () => ({ ...await visualAppStub().GetConfigState(), trusted }),
+    GetConfigState: currentConfig,
     TrustWorkspace: async () => {
       trusted = true;
-      return visualAppStub().GetConfigState();
+      return currentConfig();
     },
     SaveConcurrency: async (_digest, limits) => visualSaveConcurrency(limits),
     StartAgent: async (id, cfg) => start(id, cfg),

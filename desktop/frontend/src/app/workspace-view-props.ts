@@ -92,6 +92,8 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
   onWorktreeCleanupCompleted: (deletedSessionIds: string[], completedWorkspace?: string) => void;
   onNewTask: () => void;
+  /** Moves the conversation being written to a folder the user picks. */
+  onNewTaskInFolder: () => void;
   onNewPanelConversation: () => void;
   onAskAgent: () => boolean;
   onFocusComposer: () => boolean;

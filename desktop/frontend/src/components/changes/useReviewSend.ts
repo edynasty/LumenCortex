@@ -9,14 +9,15 @@ import { clearSent, reviewOf, updateReview, type ThreadReview } from "./review-s
 export type SendInstruction = (path: string, instruction: string) => Promise<ReviewInstructionOutcome | void> | void;
 
 /** The collected comments with where each stands now, and sending them as one instruction. */
-export function useReviewSend({ sessionId, review, files, listed, copy, onSendInstruction }: {
-  sessionId: string;
+export function useReviewSend({ reviewKey, review, files, listed, copy, onSendInstruction }: {
+  /** Whose review it is in the store. */
+  reviewKey: string;
   review: ThreadReview;
   files: readonly ChangedFile[];
   /** The file list has been read: a file missing from it has no change any more. */
   listed: boolean;
   copy: ChangesCopy;
-  onSendInstruction: SendInstruction;
+  onSendInstruction?: SendInstruction;
 }) {
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -34,13 +35,13 @@ export function useReviewSend({ sessionId, review, files, listed, copy, onSendIn
   }), [review.comments, files, listed]);
 
   async function send() {
-    const sent = reviewOf(sessionId);
-    if (sending || (sent.comments.length === 0 && !sent.note.trim())) return;
+    const sent = reviewOf(reviewKey);
+    if (sending || !onSendInstruction || (sent.comments.length === 0 && !sent.note.trim())) return;
     setSending(true);
     setNotice("");
     try {
       const outcome = await onSendInstruction(instructionSubject(sent.comments.map((comment) => comment.anchor.path)), composeInstruction(sent.note, placed, copy));
-      if (outcome?.status === "sent") updateReview(sessionId, clearSent(sent));
+      if (outcome?.status === "sent") updateReview(reviewKey, clearSent(sent));
       else if (mounted.current) setNotice(outcome?.reason || copy.notSent);
     } finally {
       if (mounted.current) setSending(false);

@@ -83,6 +83,7 @@
 .welcome-card { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(440px, 100%); text-align: center; }
 .welcome-card h1 { font-size: var(--text-display); font-weight: 600; margin-top: 6px; }
 .welcome-card > p { color: var(--fg-3); line-height: 1.6; margin-bottom: 8px; }
+.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
 .welcome-recent { width: 100%; margin-top: 18px; text-align: left; display: flex; flex-direction: column; gap: 1px; }
 .welcome-project-row { position: relative; display: flex; align-items: center; }
 .welcome-project { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px auto minmax(0, 1fr); align-items: center; gap: 10px; height: 36px; padding: 0 40px 0 10px; border: none; border-radius: var(--r-md); background: transparent; text-align: left; }

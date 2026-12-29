@@ -4,8 +4,18 @@ import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 
 /** The page's last row: commits what is staged, and pushes. */
-export function CommitRow({ busy, labels, onCommit, onPush }: { busy: boolean; labels: AppCopy; onCommit: (message: string) => void; onPush: () => void }) {
+type Props = {
+  visible: boolean;
+  busy: boolean;
+  labels: AppCopy;
+  onCommit: (message: string) => Promise<boolean>;
+  onPush: () => void;
+};
+
+export function CommitRow({ visible, busy, labels, onCommit, onPush }: Props) {
   const [message, setMessage] = useState("");
+  // Keep the draft with this checkout when a different scope has not loaded yet.
+  if (!visible) return null;
   const ready = message.trim() !== "" && !busy;
   return (
     <form
@@ -13,8 +23,9 @@ export function CommitRow({ busy, labels, onCommit, onPush }: { busy: boolean; l
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready) return;
-        onCommit(message.trim());
-        setMessage("");
+        void onCommit(message.trim()).then((applied) => {
+          if (applied) setMessage((now) => now === message ? "" : now);
+        });
       }}
     >
       <Icon name="commit" size={14} />

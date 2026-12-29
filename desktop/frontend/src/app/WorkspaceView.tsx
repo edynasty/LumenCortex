@@ -3,6 +3,9 @@ import { HarnessRegistryContext, isExternal } from "./hooks/useHarness";
 import { HarnessTerminalContext, useHarnessTerminal } from "../components/terminal/harness-login";
 import { MAX_TERMINALS } from "../components/terminal/useTerminalInstances";
 import { fill } from "../lib/i18n/fill";
+import { placeOf } from "../lib/projects";
+import { ProjectPicker } from "../components/composer/ProjectPicker";
+import { sidebarCopy } from "../components/sidebar/sidebar-copy";
 import type { CommandId } from "../workbench/commands/default-keybindings";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
@@ -15,6 +18,7 @@ import { agentName } from "./agent-catalog";
 import { AgentPanel } from "./AgentPanel";
 import { WorkspaceChrome } from "./WorkspaceChrome";
 import { AgentsInspector } from "./AgentsInspector";
+import { ThreadChanges } from "./ThreadChanges";
 import { WorkspaceLayers } from "./WorkspaceLayers";
 import { WorkspaceRouteContent } from "./WorkspaceRouteContent";
 import { useWorkspacePages } from "./useWorkspacePages";
@@ -29,8 +33,9 @@ import { HomeSections, useHomeSections } from "../components/home/HomeSections";
 import type { WorkspaceViewProps as Props } from "./workspace-view-props";
 
 export function WorkspaceView(props: Props) {
-  const { route, conversation: c, labels, workspace, groups, settings, error } = props;
+  const { route, conversation: c, labels, workspace, groups, settings, error, projects } = props;
   const current = c.session;
+  const place = placeOf(workspace, projects.loosePath, sidebarCopy[props.locale].loose);
   const inspectorShowsCurrent = ["", current?.id].includes(props.workbenchState.agents.inspectorPin);
   const openInspector = (tab: InspectorTab) => () => {
     props.onInspectorTabChange(tab);
@@ -69,7 +74,10 @@ export function WorkspaceView(props: Props) {
   const { run, navigate, openSessionsFolder, openSettings, closeSettings, openThread, openTimeline, paletteActions, recovery } = useWorkspaceCommands({ ...props, current, shell, ide, debug, panel });
   runCommand.current = run;
   const plugins = usePluginCatalog({ workspace, workspaceGeneration: props.workspaceGeneration, labels, onError: props.onError });
-  const page = useWorkspacePages(props, c.harness.registry);
+  const page = useWorkspacePages(props, {
+    harnesses: c.harness.registry,
+    onOpenFileInIde: (session, path, line) => void ideNav.navigate({ session, checkoutKey: "", path, line }),
+  });
   const home = useHomeSections(props.sessions, props.activeRunIds);
   const needsYou = useNeedsYou(
     props.sessions,
@@ -144,12 +152,13 @@ export function WorkspaceView(props: Props) {
     return (
       <WorkspaceWelcome
         labels={labels}
-        recentProjects={props.recentProjects}
+        recentProjects={props.recentProjects.filter((path) => path !== projects.loosePath)}
         missingProjects={props.missingProjects}
         onRemoveRecentProject={props.onRemoveRecentProject}
         busy={props.busy}
         onPickWorkspace={props.onPickWorkspace}
         onOpenWorkspace={props.onOpenWorkspace}
+        onNoProject={projects.loosePath ? () => props.onGo(projects.loosePath, { kind: "new-task" }) : undefined}
         overlays={overlays}
       />
     );
@@ -173,9 +182,10 @@ export function WorkspaceView(props: Props) {
       locale={props.locale}
       labels={labels}
       workspace={workspace}
+      place={place}
       workspaceGeneration={props.workspaceGeneration}
       groups={groups}
-      projects={props.projects}
+      projects={projects}
       onRemoveRecentProject={props.onRemoveRecentProject}
       selectedSessionId={props.selectedSessionId}
       plugins={plugins.catalog?.plugins ?? []}
@@ -196,7 +206,17 @@ export function WorkspaceView(props: Props) {
           onClose={closeAuxiliary}
         />
       )}
-      changes={null}
+      changes={current && (
+        <ThreadChanges
+          session={current}
+          conversation={c}
+          reveal={props.auxiliary.reveal}
+          labels={labels}
+          onOpenInIde={(path, line) => void ideNav.navigate({ session: current.id, path, line })}
+          onMaximize={() => props.onSetRoute({ kind: "thread", sessionId: current.id, view: "changes" })}
+          onClose={closeAuxiliary}
+        />
+      )}
       agentPanel={(
         <AgentPanel
           chat={props.workbenchState.ide.chat}
@@ -204,7 +224,7 @@ export function WorkspaceView(props: Props) {
           groups={groups}
           sessions={props.sessions}
           activeRunIds={props.activeRunIds}
-          workspace={workspace}
+          place={place}
           locale={props.locale}
           labels={labels}
           config={props.config}
@@ -214,7 +234,6 @@ export function WorkspaceView(props: Props) {
           textareaRef={props.panelTextareaRef}
           onTrustWorkspace={props.onTrustWorkspace}
           onPolicyChange={props.onPolicyChange}
-          onPickWorkspace={props.onPickWorkspace}
           onOpenSettings={openSettings}
           onDelegationChange={props.onDelegationChange}
           onNew={props.onNewPanelConversation}
@@ -269,10 +288,22 @@ export function WorkspaceView(props: Props) {
             gates={needsYou.gates}
           />
         )}
+        homeProject={(
+          <ProjectPicker
+            place={place}
+            projects={projects.projects}
+            loosePath={projects.loosePath}
+            locale={props.locale}
+            disabled={props.busy}
+            onChoose={(path) => props.onGo(path, { kind: "new-task" })}
+            onOpenFolder={props.onNewTaskInFolder}
+          />
+        )}
         route={route}
         conversation={c}
         labels={labels}
         workspace={workspace}
+        place={place}
         workspaceGeneration={props.workspaceGeneration}
         config={props.config}
         trusting={props.trusting}
@@ -281,15 +312,14 @@ export function WorkspaceView(props: Props) {
         events={props.events}
         onTrustWorkspace={props.onTrustWorkspace}
         onPolicyChange={props.onPolicyChange}
-        onPickWorkspace={props.onPickWorkspace}
         onOpenSettings={openSettings}
         onOpenSession={(sessionId) => props.onSetRoute({ kind: "thread", sessionId })}
         onDelegationChange={props.onDelegationChange}
         onOpenChecks={openChecks}
         onOpenContext={openContext}
-        onOpenChanges={(sessionId) => props.onSetRoute({ kind: "thread", sessionId, view: "changes" })}
+        onOpenChanges={(sessionId, path) => props.onAuxiliaryChange({ view: "changes", open: true, reveal: path ? { sessionId, path, nonce: Date.now() } : undefined })}
         onOpenInIde={(sessionId) => void ideNav.navigate({ session: sessionId })}
-        onOpenFileInIde={(sessionId, path) => void ideNav.navigate({ session: sessionId, path })}
+        onOpenFileInIde={(sessionId, path, line) => void ideNav.navigate({ session: sessionId, path, line })}
         onJumpToQuote={jumpToQuote}
       />
       <IdeSwitchDialog ask={ideNav.ask} labels={labels} onCancel={ideNav.cancelAsk} />

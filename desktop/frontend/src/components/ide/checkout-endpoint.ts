@@ -8,7 +8,7 @@ import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { DirListing, FileRead, FileResult, SearchResult } from "../../types";
 import type { Checkout } from "../../workbench/store/types";
-import { checkoutGitEndpoint, sessionGitEndpoint, type GitEndpoint } from "../review/useReviewState";
+import { checkoutGitEndpoint, sessionGitEndpoint, type GitEndpoint } from "../changes/git-endpoint";
 
 export type CheckoutEndpoint = {
   /** The checkout's identity: "" for the project checkout, else the worktree's opaque identity. */

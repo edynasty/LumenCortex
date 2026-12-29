@@ -1,28 +1,30 @@
-/* New thread (Lumen Glass): the Demo's new-thread view — mark, title, one-line subtitle, composer. */
+/* The new conversation and a thread share a reading column, including the composer's edges. */
 
 .new-thread { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
 .new-thread-center {
-  display: flex; flex-direction: column; align-items: stretch; gap: 0;
-  width: 100%; max-width: 720px; margin: auto; padding: 32px 28px 56px;
+  display: flex; flex-direction: column; align-items: stretch;
+  width: 100%; max-width: var(--reading-w); margin: auto; padding: var(--sp-8) var(--sp-6) calc(var(--sp-8) + var(--sp-6));
 }
 /* With the home page's sections under the composer, the composer sits in the upper third and the
    sections follow; the page scrolls (module-2-agents DESIGN §4). */
-.new-thread-center.has-sections { margin: 0 auto; padding-top: clamp(24px, 9vh, 96px); }
-.new-thread-mark { color: var(--fg); margin: 0 auto 18px; }
+.new-thread-center.has-sections { margin: 0 auto; padding-top: clamp(var(--sp-6), 9vh, 96px); }
+.new-thread-mark { color: var(--fg); margin: 0 auto var(--sp-4); }
+.new-thread-mark, .new-thread-center h2, .new-thread-sub { animation: rise-in var(--dur-page) var(--ease-out); }
 /* A page title, not display: the display size is the welcome card's product name alone (DESIGN_SYSTEM §7,
    RC-DEL-03). The composer below is what the page is for; the question does not compete with it. */
 .new-thread-center h2 {
-  text-align: center; font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; line-height: 1.25; color: var(--fg);
+  text-align: center; font-family: var(--font-display); font-size: var(--text-xl); font-weight: var(--weight-semibold); line-height: 1.25; color: var(--fg);
+  overflow-wrap: anywhere; text-wrap: balance;
 }
-.new-thread-sub { margin: 10px auto 26px; max-width: 520px; text-align: center; color: var(--fg-3); font-size: var(--text-sm); line-height: 1.6; }
+.new-thread-sub { margin: var(--sp-2) auto var(--sp-6); max-width: 40em; text-align: center; text-wrap: balance; color: var(--fg-3); font-size: var(--text-sm); line-height: var(--leading-read); }
 .new-thread .composer { max-width: none; }
 
 @media (max-width: 820px) {
-  .new-thread-center { padding: 24px 16px 40px; }
+  .new-thread-center { padding: var(--sp-6) var(--sp-4) calc(2 * var(--sp-5)); }
 }
 
 @media (max-width: 560px) {
-  .new-thread-center { padding: 20px 12px 32px; }
+  .new-thread-center { padding: var(--sp-5) var(--sp-3) var(--sp-8); }
   .new-thread-center h2 { font-size: var(--text-lg); }
-  .new-thread-sub { margin-bottom: 20px; }
+  .new-thread-sub { margin-bottom: var(--sp-5); }
 }

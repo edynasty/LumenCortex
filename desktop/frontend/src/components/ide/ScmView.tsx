@@ -13,7 +13,7 @@ import { IconButton } from "../primitives/IconButton";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { Change } from "../../workbench/ide/git-status";
 import { baseName } from "../../workbench/ide/resources";
-import type { GitEndpoint } from "../review/useReviewState";
+import type { GitEndpoint } from "../changes/git-endpoint";
 import type { CheckoutStatus } from "./useCheckoutStatus";
 
 type Props = {

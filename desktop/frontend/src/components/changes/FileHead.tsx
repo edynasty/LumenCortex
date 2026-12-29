@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { copyText } from "../../lib/clipboard";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -12,10 +12,11 @@ import { DiffCount } from "./DiffCount";
 import { firstChangedLine, isDeleted, letterOf } from "./file-view";
 
 export type FileActions = {
-  onStage: (path: string) => void;
-  onUnstage: (path: string) => void;
+  /** The checkout's own actions are absent where it is only read. */
+  onStage?: (path: string) => void;
+  onUnstage?: (path: string) => void;
   /** Asks first. */
-  onRevert: (path: string) => void;
+  onRevert?: (path: string) => void;
   onOpenInIde?: (path: string, line?: number) => void;
 };
 
@@ -49,11 +50,13 @@ export function FileHead({ file, scope, open, viewed, fresh, busy, labels, copy,
   const items: ContextMenuItem[] = [
     { id: "copy", label: copy.copyPath, icon: "copy", run: () => void copyPath() },
     ...(actions.onOpenInIde && !isDeleted(file) ? [{ id: "ide", label: labels.reviewOpenInIde, icon: "modeIde" as const, run: () => actions.onOpenInIde?.(file.path, firstChangedLine(file)) }] : []),
-    { kind: "separator" },
-    file.worktree !== " "
-      ? { id: "stage", label: labels.stage, icon: "plus", disabled: busy, run: () => actions.onStage(file.path) }
-      : { id: "unstage", label: labels.unstage, icon: "minus", disabled: busy, run: () => actions.onUnstage(file.path) },
-    { id: "revert", label: labels.revert, icon: "revert", danger: true, disabled: busy, run: () => actions.onRevert(file.path) },
+    ...(actions.onRevert ? [
+      { kind: "separator" as const },
+      scope === "worktree"
+        ? { id: "stage", label: labels.stage, icon: "plus" as const, disabled: busy, run: () => actions.onStage?.(file.path) }
+        : { id: "unstage", label: labels.unstage, icon: "minus" as const, disabled: busy, run: () => actions.onUnstage?.(file.path) },
+      { id: "revert", label: labels.revert, icon: "revert" as const, danger: true, disabled: busy, run: () => actions.onRevert?.(file.path) },
+    ] : []),
   ];
 
   return (

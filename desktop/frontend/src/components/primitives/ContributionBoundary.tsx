@@ -96,10 +96,15 @@ export function regionErrorText(kind: RegionErrorKind, labels: Omit<BannerLabels
 export function RegionErrorBanner({ error, labels, onRetry }: { error: unknown; labels: BannerLabels; onRetry?: () => void }) {
   const kind: RegionErrorKind = regionErrorKind(error);
   const text = regionErrorText(kind, labels);
+  return <RegionBanner alert={kind === "error"} text={text} retry={kind !== "unsupported" && onRetry ? { label: labels.regionRetry, run: onRetry } : undefined} />;
+}
+
+/** The banner itself, for an area that has words of its own; `alert` when nothing of what was asked for is there. */
+export function RegionBanner({ text, alert = false, retry }: { text: string; alert?: boolean; retry?: { label: string; run: () => void } }) {
   return (
-    <div className={`region-banner is-${kind}`} role={kind === "error" ? "alert" : "status"}>
+    <div className={`region-banner ${alert ? "is-error" : ""}`} role={alert ? "alert" : "status"}>
       <span>{text}</span>
-      {kind !== "unsupported" && onRetry ? <Button size="sm" variant="ghost" onClick={onRetry}>{labels.regionRetry}</Button> : null}
+      {retry && <Button size="sm" variant="ghost" onClick={retry.run}>{retry.label}</Button>}
     </div>
   );
 }

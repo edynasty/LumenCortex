@@ -21,20 +21,14 @@
 }
 .harness-options .chip, .harness-picker .chip { max-width: 100%; }
 .harness-options .popover-anchor { max-width: min(100%, 14em); }
-.harness-options .option-menu { max-height: min(40vh, 20em); overflow-y: auto; }
-.is-new .harness-options .model-popover { max-height: min(38vh, 24em); }
+.composer .harness-options .option-menu { max-height: min(40vh, 20em, var(--popover-room, 100vh)); }
+.is-new .harness-options .model-popover { max-height: min(38vh, 24em, var(--popover-room, 100vh)); }
 .harness-options .menu-item-body > span:first-child, .harness-picker .menu-item-body > span,
 .harness-options .model-row-name, .harness-options .model-row-ref { white-space: normal; overflow-wrap: anywhere; }
 .harness-options .model-pages {
   display: flex; align-items: center; justify-content: space-between; padding: var(--sp-1) var(--sp-2);
   border-top: 1px solid var(--line); color: var(--fg-2); font-size: var(--text-xs);
 }
-.harness-picker .popover-anchor, .harness-options .popover-anchor { position: static; }
-.harness-picker .popover, .harness-options .popover {
-  right: var(--sp-2); max-width: calc(100% - var(--sp-4));
-}
-.harness-options .popover { bottom: calc(var(--ctl-sm) + var(--sp-3)); }
-.harness-picker .popover { bottom: auto; top: calc(var(--ctl-sm) + var(--sp-2)); max-height: 36vh; overflow-y: auto; }
 @container composer (max-width: 620px) {
   .harness-options .chip.is-collapsible .chip-label { position: static; width: auto; height: auto; clip: auto; }
   .harness-options .chip.is-collapsible { max-width: 9em; }
@@ -43,8 +37,6 @@
   .harness-options .chip.is-collapsible .chip-label { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
   .harness-picker .chip { padding-inline: var(--sp-1); }
   .composer-env:has(.harness-picker, .harness-pin) { flex-wrap: wrap; }
-  .composer-env:has(.harness-picker, .harness-pin) .env-left { min-width: 8em; }
-  .harness-picker, .harness-pin { margin-left: auto; }
 }
 .dialog:has(.harness-request) .dialog-title { overflow-wrap: anywhere; }
 .harness-request {

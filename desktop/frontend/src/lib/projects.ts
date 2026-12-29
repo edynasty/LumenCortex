@@ -46,6 +46,20 @@ export function basename(path: string): string {
 
 const segments = (path: string) => path.replace(/\\/g, "/").split("/").filter(Boolean);
 
+/** Where a conversation runs, as the window names it. */
+export type Place = {
+  path: string;
+  name: string;
+  /** It belongs to no project. */
+  loose: boolean;
+};
+
+/** `path` as a place; the folder of the conversations without a project is called `looseName`. */
+export function placeOf(path: string, loosePath: string, looseName: string): Place {
+  const loose = path !== "" && path === loosePath;
+  return { path, name: loose ? looseName : basename(path), loose };
+}
+
 /** Each project's name, with the folder it lies in when the name alone would not tell it apart. */
 export function projectNames(paths: readonly string[]): Map<string, { name: string; within?: string }> {
   const count = new Map<string, number>();

@@ -4,6 +4,8 @@
  */
 
 .changes { position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; min-width: 0; min-height: 0; color: var(--fg); }
+.changes.is-page { animation: fade-in var(--dur-page) var(--ease-out); }
+.changes.is-panel .changes-bar { animation: rise-in var(--dur-panel) var(--ease-out); }
 
 /* —— Toolbar —— */
 .changes-bar { display: flex; align-items: center; gap: var(--sp-2); flex: none; min-width: 0; height: 40px; padding: 0 var(--sp-2) 0 var(--sp-3); border-bottom: 1px solid var(--line); }

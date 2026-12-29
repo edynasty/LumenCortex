@@ -14,7 +14,9 @@ import { copy } from "../lib/i18n/app-copy";
 import { TabStrip, type TabStripLabels, type TabView } from "../workbench/tabs/TabStrip";
 
 /** Fixture: the IDE following a session that works in its own worktree. */
+const LAB_PLACE = { path: "/Users/me/LumenCortex-Desktop", name: "LumenCortex-Desktop", loose: false };
 const LAB_CHECKOUT = {
+  place: LAB_PLACE,
   checkout: { key: "/Users/me/LumenCortex-Desktop/.lumencortex/worktrees/s1", session: "s1", branch: "lc/tether-fix" },
   tether: { followed: "s1", pinned: null },
   error: "",
@@ -102,7 +104,7 @@ export function LabTitleRow({ height, lights, mode, tabs = SAMPLE_TABS, active =
             {!ide && <TitleNav labels={labels} canGoBack canGoForward={false} onBack={() => undefined} onForward={() => undefined} />}
           </div>
           {ide ? (
-            <IdeTopbar workspace="/Users/me/LumenCortex-Desktop" checkout={LAB_CHECKOUT} terminalOpen={false} agentPanelOpen labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} onToggleAgentPanel={() => undefined} />
+            <IdeTopbar place={LAB_PLACE} checkout={LAB_CHECKOUT} terminalOpen={false} agentPanelOpen labels={labels} onQuickOpen={() => undefined} onOpenPalette={() => undefined} onToggleTerminal={() => undefined} onToggleAgentPanel={() => undefined} />
           ) : (
           <div className="toolbar-main">
             <TabStrip

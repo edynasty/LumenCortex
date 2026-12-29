@@ -11,7 +11,12 @@ import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { AGENT_PANEL_WIDTH, CHANGES_WIDTH, INSPECTOR_WIDTH } from "../lib/layout-preference";
 
 /** The Agents right-hand column: what it shows, and whether it is there. */
-export type Auxiliary = { view: "inspector" | "changes"; open: boolean };
+export type Auxiliary = {
+  view: "inspector" | "changes";
+  open: boolean;
+  /** A file of a thread the changes are to show; another `nonce` asks for the same one again. */
+  reveal?: { sessionId: string; path: string; line?: number; nonce: number };
+};
 
 type SpecLabels = Pick<AppCopy, "agentPanel" | "resizeAgentPanel" | "inspector" | "resizeInspector" | "changesView">;
 

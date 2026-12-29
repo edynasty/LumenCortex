@@ -1,0 +1,45 @@
+/*
+ * The pages beside the conversations (All Sessions, Source Control, Threads & files). What a page shows is
+ * chosen along its top or in its list; what is chosen stands under or beside that, on the same sheet.
+ */
+.page { container: page / inline-size; position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; animation: fade-in var(--dur-page) var(--ease-out); }
+.page > .region-banner, .page-body > .region-banner { flex: none; margin: var(--sp-2) var(--sp-3) 0; padding-left: var(--sp-3); }
+
+/* —— Along the top —— */
+.page-tools { display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); flex: none; min-height: 44px; padding: 8px var(--sp-3) 7px 10px; border-bottom: 1px solid var(--line); }
+.page-tools-end { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); flex: 1 1 auto; min-width: 0; }
+.page-search { flex: 0 1 240px; min-width: 96px; height: var(--ctl-sm); }
+.page-search input { font-size: var(--text-xs); }
+.page-search input[type="search"]::-webkit-search-cancel-button { display: none; }
+.page-search kbd { flex: none; color: var(--fg-3); font-family: var(--font-ui); font-size: var(--text-2xs); }
+.page-search-clear { display: grid; place-items: center; flex: none; width: 18px; height: 18px; margin-right: -4px; padding: 0; border: none; border-radius: var(--r-xs); background: none; color: var(--fg-3); }
+.page-search-clear:hover { background: var(--state-hover); color: var(--fg); }
+
+/* The padding is the room a focus ring needs inside a box that clips what scrolls. */
+.filter-row { flex: 0 1 auto; min-width: 0; margin: -4px; padding: 4px; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.filter-row::-webkit-scrollbar { display: none; }
+.filter-list { display: inline-flex; gap: 2px; vertical-align: top; }
+.filter {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 10px; border: none; border-radius: var(--r-md);
+  background: none; color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; transition: color var(--dur-fast) var(--ease-standard);
+}
+.filter:hover, .filter.is-on { color: var(--fg); }
+.filter.is-on { font-weight: var(--weight-medium); }
+.filter-count { color: var(--fg-3); font-size: var(--text-2xs); font-weight: 400; font-variant-numeric: tabular-nums; }
+.filter-count.is-urgent { color: var(--warn); font-weight: var(--weight-semibold); }
+
+/* —— A list beside what is chosen in it —— */
+.page-split { display: grid; grid-template-columns: minmax(208px, 272px) minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0; }
+.page-list { min-width: 0; min-height: 0; padding: 10px; border-right: 1px solid var(--line); overflow: hidden auto; overscroll-behavior: contain; }
+.page-body { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* Too narrow for one line, the tools take a second; for two columns, the list lies along the top. */
+@container page (max-width: 859px) {
+  .page-tools { flex-wrap: wrap; }
+  .page-tools > .filter-row { flex-basis: 100%; }
+  .page-tools-end > .page-search { flex: 1 1 96px; }
+}
+@container page (max-width: 719px) {
+  .page-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(35%) minmax(0, 1fr); }
+  .page-list { border-right: none; border-bottom: 1px solid var(--line); }
+}

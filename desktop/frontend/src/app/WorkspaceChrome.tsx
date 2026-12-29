@@ -26,7 +26,7 @@ import { IdeTopbar } from "../components/ide/IdeTopbar";
 import { Sidebar } from "../components/sidebar/Sidebar";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { defaultLayoutPreference, paneBounds, type LayoutPreference } from "../lib/layout-preference";
-import type { ListedThread } from "../lib/projects";
+import type { ListedThread, Place } from "../lib/projects";
 import type { ThreadGroup } from "../lib/thread-groups";
 import type { Projects } from "./hooks/useProjects";
 import { useInspectorSpecs, type Auxiliary } from "./inspector-specs";
@@ -58,6 +58,8 @@ export type WorkspaceChromeProps = {
   locale: Locale;
   labels: AppCopy;
   workspace: string;
+  /** The open project as the IDE names it. */
+  place: Place;
   workspaceGeneration?: number;
   groups: ThreadGroup[];
   projects: Projects;
@@ -126,7 +128,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   // Each area fails alone (DT-01d): the IDE's Agent panel, its side bar, the panel, the Agents main area.
   const agentPanel = bounded(labels.agentPanel, [chat.active], labels, props.agentPanel);
   // The checkout the IDE works on, as the command center and the status bar both show it.
-  const ideCheckout = checkoutSegmentProps(props.workspace, ide, workbenchState, props.sessions);
+  const ideCheckout = checkoutSegmentProps(props.place, ide, workbenchState, props.sessions);
   const terminalCheckout = useMemo(
     () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key ? "" : props.workspace }),
     [ide.checkout, labels, props.workspace],
@@ -237,7 +239,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           mode={mode}
           agents={agentsSidebar}
           ide={ideSeen ? bounded(labels.sidebar, [props.workspace, workbenchState.ide.view], labels, (
-            <IdeSideBar key={props.workspace} workspace={props.workspace} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} />
+            <IdeSideBar key={props.workspace} workspace={props.workspace} name={props.place.name} state={workbenchState.ide} ide={ide} debug={props.ideDebug} debugLinks={props.debugLinks} debugAgents={props.debugAgents} shown={!agents && sidebarOpen} labels={labels} />
           )) : null}
         />
       )}
@@ -298,7 +300,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         />
       ) : (
         <IdeTopbar
-          workspace={props.workspace}
+          place={props.place}
           checkout={ideCheckout}
           terminalOpen={props.panel.open && props.panel.shown === "terminal"}
           agentPanelOpen={inspectorShowing}

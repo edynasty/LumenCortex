@@ -2,7 +2,7 @@
  * Notes for the Context page: one row per Task State note across the loaded threads, and the
  * freshness Core's read_thread reports for their cited files (ADR-0010 D4). Freshness is fetched
  * lazily — for the selected thread, and for every loaded thread with cited notes while the notes
- * filter is active — and cached per Task State version, so an edit never shows a stale cache.
+ * are listed — and cached per Task State version, so an edit never shows a stale cache.
  * Files change without a Task State edit, so the cache is dropped when the page is left and every
  * visit reads freshness again. A failed read leaves freshness unknown (no marker) and never blocks
  * the list.
@@ -11,16 +11,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session, TaskStateInfo } from "../../types";
 import { bridge } from "../../lib/bridge";
 import { sessionUI } from "../../lib/session-ui";
-import type { ContextFilter, ContextNoteRow, NoteFreshness } from "./context-page-types";
+import type { ContextNoteRow, ContextView, NoteFreshness } from "./context-page-types";
 
 export function useContextNotes(input: {
   enabled: boolean;
-  filter: ContextFilter;
+  view: ContextView;
   states: Record<string, TaskStateInfo>;
   threads: Session[];
   selectedThread: string | null;
 }): { freshnessFor: (sessionId: string) => NoteFreshness | undefined; rows: ContextNoteRow[] } {
-  const { enabled, filter, states, threads, selectedThread } = input;
+  const { enabled, view, states, threads, selectedThread } = input;
   const [freshness, setFreshness] = useState<Record<string, NoteFreshness>>({});
   const cache = useRef(freshness);
 
@@ -41,7 +41,7 @@ export function useContextNotes(input: {
       if (cache.current[id]?.version === info!.version) return;
       wanted.set(id, info!.version);
     };
-    if (filter === "notes") {
+    if (view === "notes") {
       for (const id of Object.keys(states)) consider(id);
     }
     consider(selectedThread);
@@ -70,7 +70,7 @@ export function useContextNotes(input: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, filter, states, selectedThread]);
+  }, [enabled, view, states, selectedThread]);
 
   // Only freshness read for the Task State version on screen is used; a stale cache never shows.
   const freshnessFor = (sessionId: string) => {

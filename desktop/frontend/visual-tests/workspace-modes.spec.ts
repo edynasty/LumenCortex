@@ -68,7 +68,7 @@ test("a switch keeps the Agents composer's draft and focus, and the one terminal
   await expect(composer).toBeFocused();
 });
 
-test("a switch asks nothing of Core: a running thread, its runtime and the terminal are left alone", async ({ page }) => {
+test("a switch updates only the visible thread and its reply stream, leaving runtime and terminal alone", async ({ page }) => {
   await open(page);
   const calls = () => page.evaluate(() => (window as unknown as { __lcxCalls: string[] }).__lcxCalls.splice(0));
   // Every call made until none has come for two 250ms windows in a row. A fixed sleep let reads that
@@ -86,8 +86,8 @@ test("a switch asks nothing of Core: a running thread, its runtime and the termi
     return seen;
   };
   // A running thread in front and the terminal open: what a switch could stop, restart or resend.
-  await page.locator(".sidebar .thread-row", { hasText: "Provider settings refactor" }).click();
-  await expect(page.locator(".sidebar .thread-row.is-selected")).toContainText("Provider settings refactor");
+  await page.locator(".sidebar .side-row.is-thread", { hasText: "Provider settings refactor" }).click();
+  await expect(page.locator(".sidebar .is-thread[aria-current=page]")).toContainText("Provider settings refactor");
   await page.keyboard.press("Control+Backquote");
   await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
   // The stub's start-up runtime events are answered with reads; they belong before the baseline.
@@ -107,8 +107,12 @@ test("a switch asks nothing of Core: a running thread, its runtime and the termi
     await segment(page, "Agents").click();
     await expect(segment(page, "Agents")).toHaveAttribute("aria-checked", "true");
   }
-  expect(await quiet(), "Core calls made by switching back and forth").toEqual([]);
-  await expect(page.locator(".sidebar .thread-row.is-selected .lumen-indicator")).toBeVisible();
+  const switches = await quiet();
+  expect(switches.filter((name) => name !== "ShowThread" && name !== "WatchReplies"), "No reads or mutations beyond visibility subscriptions").toEqual([]);
+  for (const method of ["ShowThread", "WatchReplies"]) {
+    expect(switches.filter((name) => name === method), `one ${method} update per switch`).toHaveLength(6);
+  }
+  await expect(page.locator(".sidebar .is-thread[aria-current=page] .lumen-indicator")).toBeVisible();
 
   // A real size change still reaches the shell, and once: the panel 48px taller has more rows.
   await page.getByRole("separator", { name: "Resize terminal" }).focus();
@@ -125,7 +129,7 @@ test("a switch asks nothing of Core: a running thread, its runtime and the termi
   await page.keyboard.press("ControlOrMeta+w");
   await expect(runningTab).toHaveCount(0);
   const read = /^(Get|List|Read|Recent|Query|Search|Inspect|Describe|Watch)/;
-  expect((await quiet()).filter((name) => !read.test(name)), "Core calls other than reads made by closing a running thread's tab").toEqual([]);
+  expect((await quiet()).filter((name) => name !== "ShowThread" && !read.test(name)), "Closing a running tab changes only its visibility and reads").toEqual([]);
   await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
 });
 

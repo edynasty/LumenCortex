@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import type { SettingsPane } from "../components/settings/SettingsView";
 import type { AppCopy } from "../lib/i18n/app-copy";
+import type { Place } from "../lib/projects";
 import { activeTab } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
@@ -20,10 +21,14 @@ type Props = {
   pageContent?: ReactNode;
   /** The Agents home page's sections under the new-conversation composer; null when there are none. */
   homeSections?: ReactNode;
+  /** The new conversation's project picker. */
+  homeProject?: ReactNode;
   /** The Agents workspace's conversation: the open thread, or a new one. */
   conversation: Conversation;
   labels: AppCopy;
   workspace: string;
+  /** Where the conversation runs; a new one's may still be being opened. */
+  place: Place;
   workspaceGeneration?: number;
   config: ConfigState;
   trusting: boolean;
@@ -33,7 +38,6 @@ type Props = {
   events: RuntimeEvent[];
   onTrustWorkspace: () => void;
   onPolicyChange: (value: AgentPolicy) => void;
-  onPickWorkspace: () => void;
   /** Settings on a pane: the composer's model and agent menus end with a way there. */
   onOpenSettings: (pane: SettingsPane) => void;
   onOpenSession: (sessionId: string) => void;
@@ -46,8 +50,9 @@ type Props = {
   onOpenContext?: () => void;
   onJumpToQuote?: (quote: EditorSelectionQuote) => void;
   /** Opens a file of the session's checkout in the IDE (the Changes view, CP-F09). */
-  onOpenFileInIde?: (sessionId: string, path: string) => void;
-  onOpenChanges?: (sessionId: string) => void;
+  onOpenFileInIde?: (sessionId: string, path: string, line?: number) => void;
+  /** Shows what the thread changed beside it, at a file when one is named. */
+  onOpenChanges?: (sessionId: string, path?: string) => void;
   onOpenInIde?: (sessionId: string) => void;
 };
 
@@ -55,9 +60,11 @@ export function WorkspaceRouteContent({
   route,
   pageContent,
   homeSections,
+  homeProject,
   conversation,
   labels,
   workspace,
+  place,
   workspaceGeneration,
   config,
   trusting,
@@ -66,7 +73,6 @@ export function WorkspaceRouteContent({
   events,
   onTrustWorkspace,
   onPolicyChange,
-  onPickWorkspace,
   onOpenSettings,
   onOpenSession,
   onDelegationChange,
@@ -115,7 +121,7 @@ export function WorkspaceRouteContent({
         labels={labels}
         sendBlocked={conversation.harnessBlocked}
         onSendInstruction={conversation.sendReviewInstruction}
-        onOpenInIde={onOpenFileInIde ? (path) => onOpenFileInIde(current.id, path) : undefined}
+        onOpenInIde={onOpenFileInIde ? (path, line) => onOpenFileInIde(current.id, path, line) : undefined}
       />
     );
   }
@@ -125,7 +131,7 @@ export function WorkspaceRouteContent({
       conversation={conversation}
       variant="page"
       labels={labels}
-      workspace={workspace}
+      place={place}
       config={config}
       trusting={trusting}
       policy={policy}
@@ -133,10 +139,10 @@ export function WorkspaceRouteContent({
       textareaRef={textareaRef}
       newTitle={labels.newThreadTitle}
       newSubtitle={labels.newThreadSubtitle}
+      newProject={homeProject}
       newSections={homeSections}
       onTrustWorkspace={onTrustWorkspace}
       onPolicyChange={onPolicyChange}
-      onPickWorkspace={onPickWorkspace}
       onOpenSettings={onOpenSettings}
       onOpenSession={onOpenSession}
       onDelegationChange={onDelegationChange}

@@ -8,9 +8,12 @@ import { useComposerQuotes } from "../../app/hooks/useEditorSelectionQuotes";
 import { WorkspaceReviewRoute } from "../../app/WorkspaceReviewRoute";
 import { AGENT_LIMITS, builtinAgents } from "../../app/agent-catalog";
 import { ChangesPanel, type ChangesPanelProps } from "./ChangesPanel";
+import { sessionChangesSource } from "./useChanges";
+import type { SendInstruction } from "./useReviewSend";
 
 const mocks = vi.hoisted(() => ({
   sessionGitStatus: vi.fn(), sessionGitDiff: vi.fn(), sessionReadWorkspaceFile: vi.fn(), sessionGitRevert: vi.fn(),
+  sessionGitUnstage: vi.fn(), sessionGitCommit: vi.fn(),
   sessionRuntime: vi.fn(), agents: vi.fn(), messagePage: vi.fn(), getSession: vi.fn(), state: vi.fn(),
   listHarnesses: vi.fn(), harnessState: vi.fn(), probeHarness: vi.fn(), continueAgent: vi.fn(),
 }));
@@ -22,7 +25,7 @@ const B = patch("b.go", "@@ -1 +1 @@", "-x", "+y");
 
 let threads = 0;
 function open(props: Partial<ChangesPanelProps> = {}) {
-  const all: ChangesPanelProps = { sessionId: `t${++threads}`, running: false, busy: false, labels: copy.en, variant: "panel", onSendInstruction: vi.fn(async () => ({ status: "sent" as const })), ...props };
+  const all: ChangesPanelProps = { source: sessionChangesSource(`t${++threads}`), running: false, busy: false, labels: copy.en, variant: "panel", onSendInstruction: vi.fn(async () => ({ status: "sent" as const })), ...props };
   const view = render(<ChangesPanel {...all} />);
   return { ...view, props: all, again: (next: Partial<ChangesPanelProps>) => view.rerender(<ChangesPanel {...all} {...next} />) };
 }
@@ -102,7 +105,7 @@ describe("ChangesPanel", () => {
   });
 
   it("sends the collected comments as one instruction, and only then lets go of them", async () => {
-    const onSendInstruction = vi.fn<ChangesPanelProps["onSendInstruction"]>().mockResolvedValueOnce({ status: "not_sent", reason: "lock held" }).mockResolvedValueOnce({ status: "sent" });
+    const onSendInstruction = vi.fn<SendInstruction>().mockResolvedValueOnce({ status: "not_sent", reason: "lock held" }).mockResolvedValueOnce({ status: "sent" });
     const { container } = open({ onSendInstruction });
     await screen.findByText("TWO");
     await comment(container, "TWO", "Lower case");
@@ -124,7 +127,7 @@ describe("ChangesPanel", () => {
     await comment(first.container, "TWO", "Lower case");
     first.unmount();
     mocks.sessionGitDiff.mockResolvedValue({ path: "", content: A.replace("+TWO", "+2") + B, bytes: 1, truncated: false, staged: false });
-    open({ sessionId: first.props.sessionId });
+    open({ source: first.props.source });
     expect(await screen.findByText("Code changed")).toBeVisible();
     expect(screen.getByText("Lower case")).toBeVisible();
   });
@@ -188,6 +191,34 @@ describe("ChangesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 9 lines" }));
     expect(await screen.findByText("line 9")).toBeVisible();
     expect(screen.queryByText(/Refresh to see its lines/)).toBeNull();
+  });
+
+  it("unstages the displayed side of a partially staged file and preserves its commit draft across scope loads", async () => {
+    mocks.sessionGitStatus.mockResolvedValue({ files: [{ path: "a.go", index: "M", worktree: "M" }] });
+    mocks.sessionGitUnstage.mockResolvedValue({ output: "" });
+    const { container } = open({ variant: "page" });
+    const message = () => screen.getByRole("textbox", { name: copy.en.commitPlaceholder });
+    await screen.findByText("TWO");
+    fireEvent.change(message(), { target: { value: "Commit only the index" } });
+    fireEvent.click(screen.getByRole("radio", { name: /^Staged/ }));
+    await screen.findByText("TWO");
+    expect(message()).toHaveValue("Commit only the index");
+    fireEvent.click(within(container.querySelector<HTMLElement>("[data-path='a.go']")!).getByRole("button", { name: "Actions for a.go" }));
+    expect(screen.queryByRole("menuitem", { name: copy.en.stage })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: copy.en.unstage })); });
+    expect(mocks.sessionGitUnstage).toHaveBeenCalledWith(expect.any(String), "a.go");
+  });
+
+  it("keeps the commit message after a refusal and does not carry it to another checkout", async () => {
+    mocks.sessionGitCommit.mockRejectedValueOnce(new Error("nothing staged"));
+    const { again } = open({ variant: "page" });
+    const input = await screen.findByRole("textbox", { name: copy.en.commitPlaceholder });
+    fireEvent.change(input, { target: { value: "Keep me" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: copy.en.commit })); });
+    expect(mocks.sessionGitCommit).toHaveBeenCalledWith(expect.any(String), "Keep me");
+    expect(input).toHaveValue("Keep me");
+    again({ source: sessionChangesSource("different-checkout") });
+    expect(await screen.findByRole("textbox", { name: copy.en.commitPlaceholder })).toHaveValue("");
   });
 
   it("asks before it reverts, and offers a retry when the list cannot be read", async () => {

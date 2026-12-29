@@ -31,7 +31,7 @@ async function open(page: Page, width: number, theme: "light" | "dark") {
 
 /** A running thread with its activity panel asked for: the Agents state with the most columns. */
 async function agentsThread(page: Page) {
-  const row = page.locator(".sidebar .thread-row", { hasText: "Provider settings refactor" });
+  const row = page.locator(".sidebar .side-row.is-thread", { hasText: "Provider settings refactor" });
   if (!(await row.isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
   await row.click();
   await expect(page.locator('.lc-window > .toolbar [role="tab"][aria-selected="true"]')).toContainText("Provider settings refactor");

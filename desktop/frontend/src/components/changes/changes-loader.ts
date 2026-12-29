@@ -5,7 +5,7 @@
  * differs: an unchanged file stays the same object, so its section is not drawn again.
  */
 import type { FileRead, GitFileStatus } from "../../types";
-import type { DiffScope, GitEndpoint } from "../review/useReviewState";
+import type { DiffScope, GitEndpoint } from "./git-endpoint";
 import { splitPatch, type PatchFile } from "./patch";
 
 export type ChangesSource = {

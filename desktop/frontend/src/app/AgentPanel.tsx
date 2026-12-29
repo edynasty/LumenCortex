@@ -11,6 +11,7 @@ import { LumenIndicator } from "../components/primitives/LumenIndicator";
 import type { SettingsPane } from "../components/settings/SettingsView";
 import type { ThreadGroup } from "../lib/thread-groups";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
+import type { Place } from "../lib/projects";
 import { formatRelative } from "../lib/relative-time";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent, Session } from "../types";
 import { keysFor } from "../workbench/commands/default-keybindings";
@@ -32,7 +33,7 @@ type Props = {
   groups: ThreadGroup[];
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
-  workspace: string;
+  place: Place;
   locale: Locale;
   labels: AppCopy;
   config: ConfigState;
@@ -43,7 +44,6 @@ type Props = {
   textareaRef: Ref<HTMLTextAreaElement>;
   onTrustWorkspace: () => void;
   onPolicyChange: (policy: AgentPolicy) => void;
-  onPickWorkspace: () => void;
   onOpenSettings: (pane: SettingsPane) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
   /** A new conversation in front, with a clean composer. */
@@ -61,7 +61,7 @@ const open = (sessionId: string) => workbench.dispatch({ type: "chatOpen", sessi
 export function AgentPanel(props: Props) {
   const { chat, conversation, labels, locale } = props;
   const tabs = chatTabViews({
-    chat, groups: props.groups, sessions: props.sessions, activeRunIds: props.activeRunIds, workspace: props.workspace, labels,
+    chat, groups: props.groups, sessions: props.sessions, activeRunIds: props.activeRunIds, workspace: props.place.path, labels,
   }).map((view) => (view.running ? { ...view, runningMark: <LumenIndicator size={14} /> } : view));
 
   // The project's threads as the sidebar lists them (archived ones aside), most recently updated first.
@@ -140,7 +140,7 @@ export function AgentPanel(props: Props) {
           conversation={conversation}
           variant="panel"
           labels={labels}
-          workspace={props.workspace}
+          place={props.place}
           config={props.config}
           trusting={props.trusting}
           policy={props.policy}
@@ -157,7 +157,6 @@ export function AgentPanel(props: Props) {
           )}
           onTrustWorkspace={props.onTrustWorkspace}
           onPolicyChange={props.onPolicyChange}
-          onPickWorkspace={props.onPickWorkspace}
           onOpenSettings={props.onOpenSettings}
           onOpenSession={open}
           onDelegationChange={props.onDelegationChange}

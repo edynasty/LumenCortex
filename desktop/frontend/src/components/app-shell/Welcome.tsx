@@ -1,6 +1,7 @@
-/* No project open: the A1 identity, Open project, and the recent projects Desktop remembers.
+/* Nothing open: the A1 identity, Open project or go on without one, and the recent projects Desktop remembers.
    A recent entry whose folder is gone is greyed and inert; any entry can be removed (×). */
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { basename } from "../../lib/projects";
 import { AppIcon } from "../brand/A1Mark";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
@@ -13,22 +14,22 @@ type Props = {
   busy: boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
+  onNoProject?: () => void;
 };
 
-function basename(path: string) {
-  return path.replace(/\\/g, "/").split("/").filter(Boolean).pop() || path;
-}
-
-export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, onPickWorkspace, onOpenWorkspace }: Props) {
+export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, onPickWorkspace, onOpenWorkspace, onNoProject }: Props) {
   return (
     <div className="welcome">
       <div className="welcome-card">
         <AppIcon size={88} />
         <h1>LumenCortex</h1>
         <p>{labels.welcomeBody}</p>
-        <Button variant="primary" icon={<Icon name="projectOpen" size={15} />} disabled={busy} onClick={onPickWorkspace}>
-          {labels.openProjectEllipsis}
-        </Button>
+        <div className="welcome-actions">
+          <Button variant="primary" icon={<Icon name="projectOpen" size={15} />} disabled={busy} onClick={onPickWorkspace}>
+            {labels.openProjectEllipsis}
+          </Button>
+          <Button variant="secondary" disabled={busy || !onNoProject} onClick={onNoProject}>{labels.welcomeNoProject}</Button>
+        </div>
         {recentProjects.length > 0 && (
           <div className="welcome-recent">
             <div className="menu-label">{labels.recentProjects}</div>

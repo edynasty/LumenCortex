@@ -181,11 +181,14 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   }, [disabled]);
   useImperativeHandle(ref, () => ({ open: openPicker }), [openPicker]);
 
-  // Closing (Esc, outside press, selection) returns focus to the chip, not the transcript.
+  // Escape and selection return to the chip. Tab or a press on another control keeps its new target.
   useEffect(() => {
     if (!open) return;
+    const anchor = triggerRef.current?.parentElement;
     searchRef.current?.focus();
-    return () => triggerRef.current?.focus();
+    return () => {
+      if (document.activeElement === document.body || anchor?.contains(document.activeElement)) triggerRef.current?.focus();
+    };
   }, [open]);
 
 

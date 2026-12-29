@@ -18,7 +18,7 @@ export function HarnessPicker({ copy, disabled }: { copy: AppCopy; disabled: boo
   }
   return <span className="harness-picker">
     <MenuPicker ariaLabel={copy.harnessLabel} value={control.id} placeholder={control.id} disabled={disabled}
-      placement="above-end" onChange={control.select}
+      placement="below-end" onChange={control.select}
       footer={control.registryFailed ? { label: copy.harnessRegistryUnavailable, onSelect: control.reloadRegistry } : undefined}
       options={[
         { value: "lcx", label: harnessName("lcx"), description: copy.harnessNative, icon: "agents" },

@@ -56,7 +56,8 @@ type Props = {
   onCancel?: () => void;
   // Context attachments (chips row above the input; the (+) trigger opens the pick menu).
   contextPaths: string[];
-  contextDisabled?: boolean;
+  /** Files are attached from the project's own; a conversation without one has none to attach. */
+  attachable: boolean;
   onPickContextFiles: () => void;
   onPickContextFolder: () => void;
   onRemoveContextPath: (path: string) => void;
@@ -81,8 +82,6 @@ type Props = {
   onEffortChange: (effort: AgentEffort | undefined) => void;
   /** The environment strip attached above the input card (shared by both variants). */
   environment?: ReactNode;
-  /** Replaces the send button's tooltip when the task cannot start (e.g. no project open). */
-  sendTitle?: string;
 };
 
 const policyIcon: Record<AgentPolicy, "readOnly" | "permission" | "permissionFull"> = {
@@ -118,7 +117,7 @@ export function Composer({
   running,
   onCancel,
   contextPaths,
-  contextDisabled,
+  attachable,
   onPickContextFiles,
   onPickContextFolder,
   onRemoveContextPath,
@@ -137,7 +136,6 @@ export function Composer({
   effortOptions,
   onEffortChange,
   environment,
-  sendTitle,
 }: Props) {
   const innerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const modelPickerRef = useRef<ModelPickerHandle>(null);
@@ -235,13 +233,15 @@ export function Composer({
       />
       {quotes ? <SelectionQuotes quotes={quotes} labels={copy} /> : null}
       <div className="composer-bar" onClick={(event) => event.stopPropagation()}>
-        <ContextAttachTrigger
-          disabled={contextDisabled || busy}
-          labels={{ context: copy.context, files: copy.attachFiles, folder: copy.attachFolder, remove: copy.removeContext }}
-          count={contextPaths.length}
-          onPickFiles={onPickContextFiles}
-          onPickFolder={onPickContextFolder}
-        />
+        {attachable && (
+          <ContextAttachTrigger
+            disabled={busy}
+            labels={{ context: copy.context, files: copy.attachFiles, folder: copy.attachFolder, remove: copy.removeContext }}
+            count={contextPaths.length}
+            onPickFiles={onPickContextFiles}
+            onPickFolder={onPickContextFolder}
+          />
+        )}
         {harness?.external ? <HarnessOptions control={harness} copy={copy} modelRef={modelPickerRef} busy={busy} /> : <>
         <span className={`composer-policy ${policyCap.effective === "full" ? "is-full" : ""}`}>
           <MenuPicker
@@ -310,7 +310,7 @@ export function Composer({
           disabled={running ? busy : Boolean(blocked)}
           label={running ? copy.stop : variant === "new" ? copy.start : copy.resume}
           title={running ? copy.stop : noAgent ? copy.agentNoneEnabled : harness?.needsStart ? copy.harnessStartHint
-            : harness?.ready === false ? copy.harnessUnavailable : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
+            : harness?.ready === false ? copy.harnessUnavailable : variant === "new" ? copy.start : copy.resume}
           onCancel={onCancel}
         />
       </div>

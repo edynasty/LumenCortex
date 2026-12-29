@@ -88,6 +88,9 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
   const executionEnabled = useExecutionEnabled(workspaceGeneration);
   // A child is not started here: Core refuses a plain Start of it (HB-D08); its parent's task starts it.
   const external = isExternal(current);
+  const view = external && route.kind === "thread" && route.view !== "changes" ? "conversation" : shownThreadView(route, executionEnabled);
+  // The conversation already has a Stop button and a runtime label. Keep the worktree actions accessible.
+  const showRuntime = !compact && (view !== "conversation" || runtime.kind === "worktree");
   const startable = !external && !running && !isChildSession(current) && (current.status === "created" || current.status === "interrupted");
   const startLabel = current.status === "interrupted" ? labels.resume : labels.start;
   return (
@@ -98,10 +101,10 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
             <button type="button" className="toolbar-crumb no-drag" title={labels.backToParent} onClick={() => onSetRoute({ kind: "thread", sessionId: parent.id })}>
               {compact ? <Icon name="back" size={14} /> : <span>{sessionUI(parent).title}</span>}
             </button>
-            {!compact && <Icon name="expand" size={13} className="toolbar-crumb-sep" />}
+            {showRuntime && <Icon name="expand" size={13} className="toolbar-crumb-sep" />}
           </>
         )}
-        {!compact && (
+        {showRuntime && (
           <WorktreePill
             runtime={runtime}
             running={running}
@@ -113,7 +116,7 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
         )}
       </div>
       <div className="page-bar-actions no-drag">
-        {running && (
+        {running && view !== "conversation" && (
           <Button size="sm" variant="secondary" icon={<Icon name="stop" size={13} />} disabled={busy} onClick={onCancelAgent} aria-label={narrow ? labels.stop : undefined} title={labels.stop}>
             {!narrow && labels.stop}
           </Button>
@@ -126,7 +129,7 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
         <SegmentedControl<ThreadView>
           size="sm"
           ariaLabel={labels.threadView}
-          value={external && route.kind === "thread" && route.view !== "changes" ? "conversation" : shownThreadView(route, executionEnabled)}
+          value={view}
           onChange={(view) => onSetRoute({ kind: "thread", sessionId: current.id, view })}
           options={[
             { value: "conversation", title: labels.conversationView, label: narrow ? <Icon name="discussion" size={14} /> : labels.conversationView },

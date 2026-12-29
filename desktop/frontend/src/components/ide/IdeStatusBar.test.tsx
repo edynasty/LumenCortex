@@ -21,7 +21,7 @@ function bar(shown: boolean) {
   return (
     <IdeStatusBar
       shown={shown}
-      checkout={{ workspace: "/repo", checkout: PROJECT_CHECKOUT, tether: { followed: "", pinned: null }, error: "", sessionIds: [], sessionTitle: (id) => id, onPin: () => undefined }}
+      checkout={{ place: { path: "/repo", name: "repo" }, checkout: PROJECT_CHECKOUT, tether: { followed: "", pinned: null }, error: "", sessionIds: [], sessionTitle: (id) => id, onPin: () => undefined }}
       activeGroupId="g1"
       onShowDebug={() => undefined}
       labels={labels}

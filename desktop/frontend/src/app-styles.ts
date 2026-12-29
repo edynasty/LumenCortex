@@ -3,6 +3,7 @@
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/overlays.css";
+import "./styles/pages.css";
 import "./components/primitives/primitives.css";
 import "./components/primitives/motion.css";
 import "./components/settings/settings.css";

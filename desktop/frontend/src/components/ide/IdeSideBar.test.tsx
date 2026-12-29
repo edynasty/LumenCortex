@@ -48,7 +48,7 @@ describe("IdeSideBar", () => {
       git: { decorations: { files: new Map(), dirs: new Set() } },
       tether: { error: "", retry: () => {} },
     } as unknown as IdeController;
-    const { container } = render(<Bar workspace="/repo" state={{ ...initialIde(), view: "debug" }} ide={ide} />);
+    const { container } = render(<Bar workspace="/repo" name="repo" state={{ ...initialIde(), view: "debug" }} ide={ide} />);
     expect(screen.getByRole("region", { name: labels.ideDebug })).toBeInTheDocument();
     expect(await screen.findByText(labels.rdNoDebugger)).toBeInTheDocument();
     const ignored = Array.from(container.querySelectorAll("[aria-label]"))
@@ -75,13 +75,13 @@ describe("IdeSideBar", () => {
       tether: { error: "", retry: () => {} },
     }) as unknown as IdeController;
     const state = { ...initialIde(), view: "scm" as const };
-    const { rerender } = render(<Bar workspace="/repo" state={state} ide={ide("/wt/a")} />);
+    const { rerender } = render(<Bar workspace="/repo" name="repo" state={state} ide={ide("/wt/a")} />);
     const box = () => screen.getByRole("textbox", { name: labels.commitPlaceholder });
     await userEvent.type(box(), "fix a");
     await userEvent.click(screen.getByRole("button", { name: labels.commit }));
     expect(await screen.findByText("hook declined")).toBeInTheDocument();
 
-    rerender(<Bar workspace="/repo" state={state} ide={ide("/wt/b")} />);
+    rerender(<Bar workspace="/repo" name="repo" state={state} ide={ide("/wt/b")} />);
     expect(box()).toHaveValue("");
     expect(screen.queryByText("hook declined")).toBeNull();
   });

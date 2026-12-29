@@ -1,7 +1,6 @@
-import type { FormEvent, Ref } from "react";
+import type { FormEvent, ReactNode, Ref } from "react";
 import { BrandMark } from "../brand/A1Mark";
-import type { AppCopy } from "../../lib/i18n/app-copy";
-import { fill } from "../../lib/i18n/fill";
+import type { Place } from "../../lib/projects";
 import type { AgentEffort, AgentPolicy, RuntimeKind } from "../../types";
 import { Composer, type ComposerAgent, type ComposerCopy } from "./Composer";
 import type { QuoteChips } from "./SelectionQuotes";
@@ -14,22 +13,22 @@ export type ComposerPolicy = AgentPolicy;
 export type ComposerRuntime = RuntimeKind;
 
 type Props = {
-  /** Title template; `{project}` is replaced with the open workspace's name. */
   title: string;
   subtitle: string;
   /** Between the subtitle and the composer (the IDE's Agent panel lists recent conversations there). */
-  shortcuts?: React.ReactNode;
+  shortcuts?: ReactNode;
   /**
    * Under the composer: the Agents home page's sections (module-2-agents DESIGN §4). With them the
    * composer sits in the upper third and the page scrolls; without them (null) it stays centred.
    */
-  sections?: React.ReactNode;
+  sections?: ReactNode;
   /** Focus the composer on mount; the IDE's Agent panel does not take focus from the editor. Default true. */
   autoFocus?: boolean;
   copy: ComposerCopy;
-  workspace: string;
-  workspaceName: string;
-  notice?: React.ReactNode;
+  /** Where the conversation will run, and the control that chooses it (absent where it is given). */
+  place: Place;
+  project?: ReactNode;
+  notice?: ReactNode;
   goal: string;
   busy: boolean;
   textareaRef: Ref<HTMLTextAreaElement>;
@@ -53,15 +52,13 @@ type Props = {
   onRemoveContextPath: (path: string) => void;
   /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
   quotes?: QuoteChips;
-  onPickWorkspace: () => void;
   onOpenSettings: (pane: SettingsPane) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
 // The new-task screen: mark, title, the shared composer card with the environment strip attached
-// above it. Local/Worktree is chosen in the strip's environment popover and fixed at session
-// creation (ADR-0005); the project itself is a read-only label because the sidebar's project
-// switcher is the only selector.
+// above it. The project, and Local or a worktree in it, are chosen in the strip and fixed at session
+// creation (ADR-0005).
 export function NewTaskComposer({
   sections,
   title,
@@ -69,8 +66,8 @@ export function NewTaskComposer({
   shortcuts,
   autoFocus = true,
   copy,
-  workspace,
-  workspaceName,
+  place,
+  project,
   notice,
   goal,
   busy,
@@ -93,18 +90,14 @@ export function NewTaskComposer({
   onPickContextFolder,
   onRemoveContextPath,
   quotes,
-  onPickWorkspace,
   onOpenSettings,
   onSubmit,
 }: Props) {
-  const canSubmit = Boolean(workspace && goal.trim());
-  const heading = workspaceName ? fill(title, { project: workspaceName }) : title;
-
   return (
     <div className="new-thread">
       <div className={`new-thread-center ${sections ? "has-sections" : ""}`}>
         <BrandMark size={34} className="new-thread-mark" />
-        <h2>{heading}</h2>
+        <h2>{title}</h2>
         <p className="new-thread-sub">{subtitle}</p>
         {shortcuts}
 
@@ -119,9 +112,9 @@ export function NewTaskComposer({
           textareaRef={textareaRef}
           autoFocus={autoFocus}
           busy={busy}
-          canSubmit={canSubmit}
+          canSubmit={Boolean(goal.trim())}
           contextPaths={contextPaths}
-          contextDisabled={!workspace}
+          attachable={!place.loose}
           onPickContextFiles={onPickContextFiles}
           onPickContextFolder={onPickContextFolder}
           onRemoveContextPath={onRemoveContextPath}
@@ -141,15 +134,13 @@ export function NewTaskComposer({
             <EnvironmentStrip
               variant="new"
               copy={copy}
-              projectName={workspaceName}
-              projectPath={workspace}
+              place={place}
+              project={project}
               runtime={runtime}
-              disabled={busy || !workspace}
+              disabled={busy}
               onRuntimeChange={onRuntimeChange}
-              onPickWorkspace={onPickWorkspace}
             />
           }
-          sendTitle={workspace ? undefined : copy.openProject}
         />
         </div>
         {sections}

@@ -27,10 +27,10 @@ export function usePresence(open: boolean, exit: "--dur-fast" | "--dur-base" = "
   if (open && !lingering) setLingering(true);
 
   useEffect(() => {
-    if (open) return;
+    if (open || !lingering) return;
     const timer = window.setTimeout(() => setLingering(false), tokenMs(exit));
     return () => window.clearTimeout(timer);
-  }, [open, exit]);
+  }, [open, lingering, exit]);
 
   return { present: open || lingering, state: open ? ("open" as const) : ("closed" as const), layer: open ? SHOWN : LEAVING };
 }

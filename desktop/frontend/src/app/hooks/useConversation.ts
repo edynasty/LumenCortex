@@ -33,6 +33,7 @@ type Options = {
   workspace: string;
   workspaceGeneration?: number;
   workspaceOpening?: boolean;
+  noProject?: boolean;
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
   activeRuns?: WorkspaceState["activeRuns"];
@@ -77,7 +78,8 @@ export function useConversation(options: Options) {
   const [goal, setGoal] = useComposerDraft(options.drafts, draftKey);
   const attachments = useContextAttachments({ workspace, workspaceGeneration, sessionId, setError });
   const quotes = useEditorSelectionQuotes(options.quoteStore, draftKey);
-  const [runtimeKind, setRuntimeKind] = useState<RuntimeKind>("local");
+  const [chosenRuntime, setRuntimeKind] = useState<RuntimeKind>("local");
+  const runtimeKind = options.noProject ? "local" : chosenRuntime;
   // Where this composer's quotes would go; re-read at send time by the actions (CP-F03).
   const quoteTarget = useMemo(
     () => quoteTargetOf({ workspace, session, runtime: session ? runtime : undefined, runtimeKind, draftKey }, labels),

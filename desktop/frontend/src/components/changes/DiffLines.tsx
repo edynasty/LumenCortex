@@ -43,7 +43,12 @@ export function DiffLines({ rows, mode, wrapAt, language, copy, pick, under, onU
       ref={body}
       className={`diff-lines${wrap ? " is-wrapped" : ""}${onPointerDown ? " can-comment" : ""}`}
       style={{ "--digits": rows.digits, "--columns": rows.columns } as CSSProperties}
-      onPointerDown={onPointerDown}
+      onPointerDown={(event) => {
+        // Text selection in the split layout stays in the column it starts in.
+        const side = (event.target as Element).closest<HTMLElement>("[data-side]")?.dataset.side;
+        if (side) event.currentTarget.dataset.selecting = side;
+        onPointerDown?.(event);
+      }}
       onWheel={wrap ? undefined : (event) => {
         if (sideways.current && Math.abs(event.deltaX) > Math.abs(event.deltaY)) sideways.current.scrollLeft += event.deltaX;
       }}

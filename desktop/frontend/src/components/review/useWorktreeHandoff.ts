@@ -49,7 +49,9 @@ export function useWorktreeHandoff({
     setHeld((prev) => ({ ...(prev.sessionId === id ? prev : none(id)), ...patch }));
   }, []);
 
+  const reads = useRef(0);
   const refresh = useCallback(async () => {
+    const read = ++reads.current;
     const id = sessionId;
     if (runtimeKind !== "worktree") {
       update(id, { plan: null, readError: "", loading: false });
@@ -58,9 +60,9 @@ export function useWorktreeHandoff({
     update(id, { loading: true });
     try {
       const plan = await bridge.worktreeHandoffPlan(id);
-      update(id, { plan, readError: "", loading: false });
+      if (read === reads.current) update(id, { plan, readError: "", loading: false });
     } catch (err) {
-      update(id, { readError: String(err), loading: false });
+      if (read === reads.current) update(id, { readError: String(err), loading: false });
     }
   }, [runtimeKind, sessionId, update]);
 
@@ -68,6 +70,13 @@ export function useWorktreeHandoff({
   useEffect(() => {
     void refresh();
   }, [refresh, revision, agentRunning]);
+
+  // A commit made outside the app can turn an empty (and therefore hidden) handoff into an action.
+  useEffect(() => {
+    if (runtimeKind !== "worktree") return;
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [runtimeKind, refresh]);
 
   async function apply() {
     if (runtimeKind !== "worktree" || busy || agentRunning) return;

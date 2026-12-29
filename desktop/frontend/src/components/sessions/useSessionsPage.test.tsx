@@ -48,8 +48,7 @@ function Harness({ initial = { kind: "sessions", folder: "all", layout: "list" }
   });
   return (
     <>
-      <aside>{page.sidebar}</aside>
-      <main>{page.content}</main>
+      {page.content}
       <button type="button" onClick={() => setRoute({ kind: "context" })}>away</button>
       <button type="button" onClick={() => setRoute({ kind: "sessions", folder: "all", layout: "list" })}>back</button>
       <button type="button" onClick={() => page.forget(["old"])}>deleted old</button>
@@ -95,7 +94,8 @@ describe("All Sessions page", () => {
     render(<Harness live={live} activeRunIds={new Set(["run"])} onOpenThread={onOpenThread} />);
     await waitFor(() => expect(folder(labels.attentionThreads)).toHaveTextContent("1"));
     expect(folder(labels.sessionsFolderAll)).toHaveTextContent("4");
-    expect(folder(labels.archivedThreads)).toHaveTextContent("0");
+    // An empty folder says no number.
+    expect(folder(labels.archivedThreads)).toHaveTextContent(new RegExp(`^${labels.archivedThreads}$`));
 
     await user.click(folder(labels.attentionThreads));
     expect(titles()).toEqual(["Goal gate"]);
@@ -360,8 +360,7 @@ function BatchHarness({ initial, activeRunIds = new Set(), calls, refuse = {} }:
   });
   return (
     <>
-      <aside>{page.sidebar}</aside>
-      <main>{page.content}</main>
+      {page.content}
       <NoticeToast notice={notice} closeLabel={labels.close} onDismiss={() => setNotice(null)} />
     </>
   );
@@ -392,13 +391,12 @@ describe("All Sessions multi-select", () => {
     rows()[0].focus();
     await user.keyboard("{Meta>}a{/Meta}");
     expect(within(bar()!).getByText(labels.sessionsSelected(5))).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: labels.sessionsSearch })).not.toBeInTheDocument();
 
     await user.click(within(bar()!).getByRole("button", { name: labels.archiveThread }));
     await waitFor(() => expect(titles()).toEqual(["Goal run"]));
     expect(calls).toEqual([{ ids: ["a", "b", "c", "d"], patch: { archived: true } }]);
     expect(notice()).toBe("Archived 4 sessions, skipped 1 running session");
-    // Archiving moved the rows out of the folder: the selection is gone with them, the page bar is back.
+    // Archiving moved the rows out of the folder: the selection is gone with them, and the bar with it.
     expect(bar()).toBeNull();
     expect(folder(labels.archivedThreads)).toHaveTextContent("4");
 

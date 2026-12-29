@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session, TaskNote, TaskStateInfo, ThreadNoteView } from "../../types";
@@ -76,7 +76,7 @@ const betaNotes: ThreadNoteView[] = [
 ];
 
 function Host({ onError = vi.fn(), enabled = true }: { onError?: (message: string) => void; enabled?: boolean }) {
-  const page = useContextPage({
+  return useContextPage({
     enabled,
     workspace: "/demo/Projects/LumenCortex",
     sessions,
@@ -85,12 +85,6 @@ function Host({ onError = vi.fn(), enabled = true }: { onError?: (message: strin
     onOpenThread: vi.fn(),
     onError,
   });
-  return (
-    <div>
-      <aside>{page.sidebar}</aside>
-      <main>{page.content}</main>
-    </div>
-  );
 }
 
 async function openNotes() {
@@ -183,6 +177,23 @@ describe("useContextPage notes", () => {
     expect(mocks.editTaskNote).toHaveBeenCalledWith(alpha.id, { id: alphaNewest.id, remove: true });
     await waitFor(() => expect(screen.queryByText(alphaNewest.text)).toBeNull());
     expect(within(screen.getByRole("article")).getByText(alphaOldest.text)).toBeInTheDocument();
+  });
+
+  it("keeps both removals when the first thread responds after the second", async () => {
+    const slow = Promise.withResolvers<TaskStateInfo>();
+    mocks.editTaskNote.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(info(beta.id, 2, []));
+    render(<Host />);
+    await openNotes();
+    for (const note of [alphaNewest, betaNote]) {
+      await userEvent.click(await screen.findByText(note.text));
+      const article = within(await screen.findByRole("article"));
+      await userEvent.click(article.getAllByRole("button", { name: labels.contextNoteForget })[0]);
+    }
+    await waitFor(() => expect(screen.queryByText(betaNote.text)).toBeNull());
+    await act(async () => slow.resolve(info(alpha.id, 4, [alphaOldest])));
+    expect(screen.queryByText(betaNote.text)).toBeNull();
+    expect(screen.queryByText(alphaNewest.text)).toBeNull();
+    expect(screen.getByText(alphaOldest.text)).toBeVisible();
   });
 
   it("still lists notes when freshness cannot be read", async () => {

@@ -11,7 +11,9 @@ import { useStorageHealth } from "./app/hooks/useStorageHealth";
 import { eventsOf, useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
-import { useProjects, type Arrival } from "./app/hooks/useProjects";
+import { useIsland } from "./app/hooks/useIsland";
+import { useNoProjectDirectory, useProjects, type Arrival } from "./app/hooks/useProjects";
+import { INSPECTOR_DOCK_MIN } from "./components/app-shell/AppShell";
 import { useComposerDrafts } from "./app/hooks/useComposerDraft";
 import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRoute";
 import { currentWorkspaceGeneration, useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
@@ -69,6 +71,7 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("task");
   const [worktreeCleanupTarget, setWorktreeCleanupTarget] = useState<WorktreeCleanupTarget | null>(null);
 
+  const directory = useNoProjectDirectory(setError);
   const drafts = useComposerDrafts();
   const quoteStore = useComposerQuotes();
   // Quotes live as long as their project and thread (CP-F03): another project's leave when the window
@@ -84,7 +87,8 @@ export default function App() {
   const activeRunIds = useMemo(() => new Set(state.activeRuns.map((run) => run.sessionId)), [state.activeRuns]);
   const shared = {
     workspace: state.workspace,
-    workspaceOpening: opening,
+    workspaceOpening: opening || directory === null,
+    noProject: state.workspace === directory,
     workspaceGeneration: state.workspaceGeneration ?? 0,
     sessions: state.sessions,
     activeRunIds,
@@ -188,6 +192,7 @@ export default function App() {
   const targets = useComposerTargets({ workspace: state.workspace, labels: t, addPanelQuote: panel.addQuote, onNotice: setNotice });
 
   const projects = useProjects({
+    directory, switching: opening,
     state, activeRunIds, recent: recentProjects, missing: missingProjects, arrival, setRoute, openWorkspace, pickWorkspace, updateSessionUI, setError,
     front: workbenchState.mode === "ide" ? (chat.open ? chat.active : "") : selected,
     onLeave: () => {
@@ -201,6 +206,13 @@ export default function App() {
     },
   });
 
+  useIsland({ locale, policy, maxSteps, onOpen: (path, sessionId) => {
+    setPaletteOpen(false);
+    setSidebarDrawerOpen(false);
+    if (window.innerWidth < INSPECTOR_DOCK_MIN) setAuxiliary((prev) => ({ ...prev, open: false }));
+    void projects.go(path, { kind: "thread", sessionId, view: "conversation" });
+  } });
+
   function newTask() {
     conversation.resetComposer();
     setRoute({ kind: "new-task" });
@@ -209,8 +221,12 @@ export default function App() {
   }
 
   async function goTo(path: string, next: WorkspaceRoute) {
-    if (next.kind === "new-task" && path === state.workspace) return newTask();
+    if (next.kind === "new-task" && path === state.workspace && !opening) return newTask();
     if (await projects.go(path, next) && next.kind === "new-task") targets.focusComposerSoon();
+  }
+
+  async function newTaskInFolder() {
+    if (await projects.pick({ kind: "new-task" })) targets.focusComposerSoon();
   }
 
   // The confirmation reads the thread's worktree through its project, which is opened for it.
@@ -270,7 +286,7 @@ export default function App() {
       lspDiagnosticPath={lspDiagnosticPath}
       lspDiagnostics={lspDiagnostics}
       lspDiagnosticsState={lspDiagnosticsState}
-      busy={busy || opening}
+      busy={busy || opening || directory === null}
       worktreeCleanupTarget={worktreeCleanupTarget}
       error={error}
       notice={notice}
@@ -287,6 +303,7 @@ export default function App() {
       onWorktreeCleanupTargetChange={setWorktreeCleanupTarget}
       onWorktreeCleanupCompleted={(deletedSessionIds, completedWorkspace) => void completeWorktreeCleanup(deletedSessionIds, completedWorkspace)}
       onNewTask={newTask}
+      onNewTaskInFolder={() => void newTaskInFolder()}
       onNewPanelConversation={newPanelConversation}
       onAskAgent={targets.askAgent}
       onFocusComposer={targets.focusComposer}

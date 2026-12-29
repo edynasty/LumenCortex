@@ -7,17 +7,17 @@
  * panel's toggle last, above the panel (module-3-ide/DESIGN.md §1).
  */
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { Place } from "../../lib/projects";
 import { keysFor } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
-import { baseName } from "../../workbench/ide/resources";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { CheckoutSegment, type CheckoutSegmentProps } from "./CheckoutSegment";
 import "./ide.css";
 
 type Props = {
-  workspace: string;
-  checkout: Omit<CheckoutSegmentProps, "workspace">;
+  place: Place;
+  checkout: CheckoutSegmentProps;
   terminalOpen: boolean;
   agentPanelOpen: boolean;
   labels: AppCopy;
@@ -27,10 +27,9 @@ type Props = {
   onToggleAgentPanel: () => void;
 };
 
-export function IdeTopbar({ workspace, checkout, terminalOpen, agentPanelOpen, labels, onQuickOpen, onOpenPalette, onToggleTerminal, onToggleAgentPanel }: Props) {
+export function IdeTopbar({ place, checkout, terminalOpen, agentPanelOpen, labels, onQuickOpen, onOpenPalette, onToggleTerminal, onToggleAgentPanel }: Props) {
   const chord = keysFor("ide.quickOpen")[0];
   const keys = chord ? chordLabel(chord) : "";
-  const project = baseName(workspace) || workspace;
   return (
     <div className="toolbar-main">
       <div className="ide-topbar-lead" aria-hidden="true" />
@@ -38,17 +37,17 @@ export function IdeTopbar({ workspace, checkout, terminalOpen, agentPanelOpen, l
         <button
           type="button"
           className="command-center-search"
-          aria-label={`${labels.ideQuickOpen}: ${project}`}
+          aria-label={`${labels.ideQuickOpen}: ${place.name}`}
           aria-keyshortcuts="Meta+P Control+P"
-          title={`${labels.ideQuickOpen} ${keys}\n${workspace}`}
+          title={`${labels.ideQuickOpen} ${keys}\n${place.path}`}
           onClick={onQuickOpen}
         >
           <Icon name="search" size={14} />
-          <span className="command-center-name">{project}</span>
+          <span className="command-center-name">{place.name}</span>
           {keys ? <span className="kbd" aria-hidden="true">{keys}</span> : null}
         </button>
         <span className="command-center-sep" aria-hidden="true" />
-        <CheckoutSegment workspace={workspace} labels={labels} {...checkout} />
+        <CheckoutSegment labels={labels} {...checkout} />
       </div>
       <div className="toolbar-spacer" aria-hidden="true" />
       <div className="toolbar-actions no-drag">

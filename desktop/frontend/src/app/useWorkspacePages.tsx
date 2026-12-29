@@ -39,23 +39,19 @@ type Pages = {
   onSessionsDeleted: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
 
-/** A page with a list of its own beside what is chosen in it; the window's sidebar stays the projects'. */
-function pageSplit({ sidebar, content }: { sidebar: ReactNode; content: ReactNode }): ReactNode {
-  return (
-    <div className="page-frame">
-      <div className="page-split">
-        <div className="page-list">{sidebar}</div>
-        <div className="page-body">{content}</div>
-      </div>
-    </div>
-  );
-}
+/** What WorkspaceView adds to its props for them. */
+type PageLinks = {
+  harnesses?: HarnessDescriptor[];
+  /** Opens a file in the IDE: in a thread's checkout, or in the project's. */
+  onOpenFileInIde: (sessionId: string | undefined, path: string, line?: number) => void;
+};
 
 /**
- * The pages beside the conversations. Each page hook stays mounted (and idle while its page is hidden)
- * so its selection survives page switches; only the current page is shown.
+ * The pages beside the conversations; the window's sidebar stays the projects'. Each page hook stays
+ * mounted (and idle while its page is hidden) so its selection survives page switches; only the current
+ * page is shown.
  */
-export function useWorkspacePages(input: WorkspacePagesInput, harnesses?: HarnessDescriptor[]): Pages {
+export function useWorkspacePages(input: WorkspacePagesInput, { harnesses, onOpenFileInIde }: PageLinks): Pages {
   const { route, workspace, sessions, labels, locale, onError } = input;
   const openThread = (sessionId: string) => input.onSetRoute({ kind: "thread", sessionId });
 
@@ -95,17 +91,14 @@ export function useWorkspacePages(input: WorkspacePagesInput, harnesses?: Harnes
     enabled: route.kind === "scm",
     workspace,
     sessions,
+    activeRunIds: input.activeRunIds,
     checkout: route.kind === "scm" ? route.checkout : "main",
     labels,
-    locale,
     onSelectCheckout: (checkout) => input.onSetRoute({ kind: "scm", checkout }),
     onOpenThread: openThread,
+    onOpenFileInIde,
     onCleanupWorktree: (target) => input.onWorktreeCleanupTargetChange({ ...target, workspace: target.workspace ?? workspace, workspaceGen: target.workspaceGen ?? input.workspaceGeneration }),
   });
 
-  const onSessionsDeleted = allSessions.forget;
-  if (route.kind === "context") return { content: pageSplit(context), onSessionsDeleted };
-  if (route.kind === "scm") return { content: pageSplit(sourceControl), onSessionsDeleted };
-  if (route.kind === "sessions") return { content: pageSplit(allSessions), onSessionsDeleted };
-  return { onSessionsDeleted };
+  return { content: allSessions.content ?? sourceControl ?? context, onSessionsDeleted: allSessions.forget };
 }

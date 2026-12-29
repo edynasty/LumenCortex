@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, onRuntimeEvent } from "../../lib/bridge";
-import { sessionGitEndpoint, type DiffScope, type GitEndpoint } from "../review/useReviewState";
+import { checkoutGitEndpoint, sessionGitEndpoint, type DiffScope, type GitEndpoint } from "./git-endpoint";
 import { ChangesLoader, LOADING, type Changes, type ChangesSource } from "./changes-loader";
 
+export type CheckoutSource = ChangesSource & {
+  git: GitEndpoint;
+  /** The thread whose agent writes this checkout; without one any thread's may. */
+  sessionId?: string;
+};
+
 /** A thread's own checkout: its worktree, or the project's working tree. */
-export function sessionChangesSource(sessionId: string): ChangesSource & { git: GitEndpoint } {
+export function sessionChangesSource(sessionId: string): CheckoutSource {
   return {
     key: sessionId,
+    sessionId,
     git: sessionGitEndpoint(sessionId),
     readFile: (path) => bridge.sessionReadWorkspaceFile(sessionId, path),
   };
+}
+
+/** The open project's working tree. */
+export function projectChangesSource(workspace: string): CheckoutSource {
+  return { key: `project:${workspace}`, git: checkoutGitEndpoint(), readFile: (path) => bridge.readWorkspaceFile(path) };
 }
 
 // What was last read, so a panel opened again shows it at once and corrects it, not a skeleton.
@@ -26,10 +38,10 @@ function hold(key: string, state: Changes) {
 const WRITES = new Set(["edit.committed", "tool.end", "worktree.applied"]);
 
 /**
- * A thread's changes in one scope. They are read again while its agent works, when a run starts or ends,
- * and when the window comes back to the front; the view keeps its place through each.
+ * A checkout's changes in one scope. They are read again while an agent works in it, when a run starts or
+ * ends, and when the window comes back to the front; the view keeps its place through each.
  */
-export function useChanges(source: ChangesSource, scope: DiffScope, running: boolean) {
+export function useChanges(source: CheckoutSource, scope: DiffScope, running: boolean) {
   const key = `${source.key}\0${scope}`;
   const [shown, setShown] = useState<{ key: string; state: Changes }>(() => ({ key, state: held.get(key) ?? LOADING }));
   const loader = useRef<ChangesLoader>();
@@ -43,7 +55,7 @@ export function useChanges(source: ChangesSource, scope: DiffScope, running: boo
     loader.current = made;
     const nudge = () => made.nudge();
     const stop = onRuntimeEvent((event) => {
-      if (event.sessionId === source.key && WRITES.has(event.type)) made.nudge();
+      if ((source.sessionId === undefined || event.sessionId === source.sessionId) && WRITES.has(event.type)) made.nudge();
     });
     window.addEventListener("focus", nudge);
     return () => {

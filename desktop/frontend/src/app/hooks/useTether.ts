@@ -105,13 +105,13 @@ export function openSessions(state: WorkbenchState): string[] {
  * open sessions, named by their titles (module-3-ide §4.7).
  */
 export function checkoutSegmentProps(
-  workspace: string,
+  place: CheckoutSegmentProps["place"],
   ide: { checkout: Checkout; tether: { error: string }; pin: (pinned: string | null) => void },
   state: WorkbenchState,
   sessions: readonly Session[],
 ): CheckoutSegmentProps {
   return {
-    workspace,
+    place,
     checkout: ide.checkout,
     tether: state.ide.tether,
     error: ide.tether.error,

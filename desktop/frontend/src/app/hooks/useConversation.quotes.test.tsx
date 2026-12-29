@@ -49,14 +49,15 @@ function quote(line: number, overrides: Partial<EditorSelectionQuote> = {}): Edi
   return { ...merged, id: [merged.workspace, merged.checkoutKey, merged.path, merged.revision, line, line].join("\n") };
 }
 
-function render(initial: { sessionId: string; workspace?: string; sessionList?: Session[] }) {
-  return renderHook((props: { sessionId: string; workspace?: string; sessionList?: Session[] }) => {
+function render(initial: { sessionId: string; workspace?: string; sessionList?: Session[]; noProject?: boolean }) {
+  return renderHook((props: typeof initial) => {
     const drafts = useComposerDrafts();
     const quotes = useComposerQuotes();
     return useConversation({
       sessionId: props.sessionId,
       newDraftKey: "panel:new",
       workspace: props.workspace ?? PROJECT,
+      noProject: props.noProject,
       sessions: props.sessionList ?? sessions,
       activeRunIds: new Set(),
       config: { models: [] } as never,
@@ -89,6 +90,14 @@ beforeEach(() => {
 });
 
 describe("useConversation quotes (CP-F03)", () => {
+  it("targets the local conversation folder even when its identity arrives after a worktree selection", () => {
+    const { result, rerender } = render({ sessionId: "" });
+    act(() => result.current.setRuntimeKind("worktree"));
+    rerender({ sessionId: "", noProject: true });
+    expect(result.current.runtimeKind).toBe("local");
+    expect(sent.options.at(-1)).toMatchObject({ runtimeKind: "local", quoteTarget: { workspace: PROJECT, checkoutKey: "" } });
+  });
+
   it("keeps a thread's quotes with that thread: A -> B shows none, back to A shows them again", () => {
     const { result, rerender } = render({ sessionId: "a" });
     act(() => { result.current.addQuote(quote(3)); });

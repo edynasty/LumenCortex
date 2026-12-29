@@ -31,8 +31,7 @@ function renderComposer(overrides: Partial<Parameters<typeof ThreadComposer>[0]>
   const props = {
     runtime: { kind: "local" as const, path: "/repo" },
     copy: labels,
-    projectName: "repo",
-    projectPath: "/repo",
+    place: { path: "/repo", name: "repo", loose: false },
     modelRef: "",
     models: [],
     recentModelRefs: [],
@@ -141,8 +140,7 @@ describe("ThreadComposer", () => {
     expect(chip).toBeInTheDocument();
     expect(chip.closest(".composer-env")).not.toBeNull();
     expect(chip.closest(".composer-bar")).toBeNull();
-    expect(screen.queryByRole("button", { name: new RegExp(t.environment) })).toBeNull();
-    expect(screen.queryByRole("button", { name: t.configureEnvironment })).toBeNull();
+    expect(chip.closest("button")).toBeNull();
   });
 
   it("offers the conversation agents and selects by id without touching the model", async () => {

@@ -1,11 +1,11 @@
 /* The home page's sections under the composer (module-2-agents DESIGN §4). No entrance motion: the
    composer is usable from the first frame and the rows appear as the data is there (DESIGN §9). */
-.home-sections { container: home / inline-size; display: flex; flex-direction: column; gap: var(--sp-5); margin-top: 32px; }
+.home-sections { container: home / inline-size; display: flex; flex-direction: column; gap: var(--sp-5); margin-top: var(--sp-8); animation: fade-in var(--dur-page) var(--ease-out); }
 .home-section-head { display: flex; align-items: center; justify-content: space-between; height: 24px; padding: 0 var(--sp-2); margin-bottom: 2px; }
 .home-section-title { display: inline-flex; align-items: baseline; gap: 6px; font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--fg-2); }
 /* Same colour as the sidebar's "Needs you" group; the words say it either way. */
 #home-needs-you { color: var(--warn); }
-.home-section-count { color: var(--fg-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.home-section-count { color: var(--fg-3); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .home-section-all {
   display: inline-flex; align-items: center; gap: 2px; height: 22px; margin-right: -6px; padding: 0 6px;
   border: none; border-radius: var(--r-xs); background: transparent; color: var(--fg-3); font-size: var(--text-xs);

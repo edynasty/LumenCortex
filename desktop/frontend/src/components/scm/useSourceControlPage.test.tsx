@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../../types";
 import { copy, type AppCopy } from "../../lib/i18n/app-copy";
+import { changesCopy } from "../changes/changes-copy";
 import { useSourceControlPage } from "./useSourceControlPage";
 
 const mocks = vi.hoisted(() => ({
@@ -12,12 +13,13 @@ const mocks = vi.hoisted(() => ({
   sessionRuntime: vi.fn(),
   sessionGitStatus: vi.fn(),
   sessionGitDiff: vi.fn(),
+  sessionReadWorkspaceFile: vi.fn(),
   worktreeConflicts: vi.fn(),
   worktreeHandoffPlan: vi.fn(),
   applySessionWorktree: vi.fn(),
 }));
 
-vi.mock("../../lib/bridge", () => ({ bridge: mocks }));
+vi.mock("../../lib/bridge", () => ({ bridge: mocks, onRuntimeEvent: () => () => undefined }));
 
 const labels: AppCopy = copy["zh-CN"];
 
@@ -85,6 +87,7 @@ beforeEach(() => {
   mocks.sessionRuntime.mockResolvedValue(worktreeRuntime);
   mocks.sessionGitStatus.mockResolvedValue({ files: mainFiles });
   mocks.sessionGitDiff.mockResolvedValue({ path: "docs/architecture.md", content: "@@ -1 +1 @@\n-old\n+new", bytes: 30, truncated: false, staged: false });
+  mocks.sessionReadWorkspaceFile.mockResolvedValue({});
   mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: false });
   mocks.worktreeHandoffPlan.mockResolvedValue(plan);
   mocks.applySessionWorktree.mockResolvedValue({ plan, action: { output: "Fast-forwarded main to 98ab42f", truncated: false }, targetHead: "98ab42f" });
@@ -93,51 +96,48 @@ beforeEach(() => {
 type HostProps = {
   enabled?: boolean;
   checkout?: "main" | string;
+  activeRunIds?: ReadonlySet<string>;
   onSelectCheckout?: (checkout: "main" | string) => void;
 };
 
-function Host({ enabled = true, checkout = "main", onSelectCheckout = vi.fn() }: HostProps) {
-  const page = useSourceControlPage({
+const NO_RUNS: ReadonlySet<string> = new Set();
+
+function Host({ enabled = true, checkout = "main", activeRunIds = NO_RUNS, onSelectCheckout = vi.fn() }: HostProps) {
+  return useSourceControlPage({
     enabled,
     workspace: "/demo/Projects/LumenCortex",
     sessions,
+    activeRunIds,
     checkout,
     labels,
-    locale: "zh-CN",
     onSelectCheckout,
     onOpenThread: vi.fn(),
     onCleanupWorktree: vi.fn(),
   });
-  return (
-    <div>
-      <aside>{page.sidebar}</aside>
-      <main>{page.content}</main>
-    </div>
-  );
 }
+
+const row = (name: RegExp) => within(screen.getByRole("navigation", { name: labels.sourceControl })).getByRole("button", { name });
 
 describe("useSourceControlPage", () => {
   it("does not present an empty partial status as clean", async () => {
     mocks.gitStatus.mockResolvedValue({ files: [], incomplete: true });
     mocks.worktreeConflicts.mockResolvedValue({ conflicts: [], incomplete: true });
-    render(<Host checkout="main" />);
+    render(<Host />);
     expect(await screen.findByText(labels.gitStatusIncomplete)).toBeInTheDocument();
     expect(await screen.findByText(labels.worktreeConflictsIncomplete)).toBeInTheDocument();
-    expect(screen.queryByText(labels.noChanges)).not.toBeInTheDocument();
+    expect(screen.queryByText(changesCopy(labels).empty)).not.toBeInTheDocument();
   });
 
-  it("lists Core's files for the main checkout", async () => {
-    render(<Host checkout="main" />);
+  it("shows what the project's checkout changed, and how much in its row", async () => {
+    const { container } = render(<Host />);
 
-    // PathLabel renders the directory dimmed and the name bright: the file row and the diff head.
-    const names = await screen.findAllByText("architecture.md");
-    expect(names.length).toBe(2);
-    expect(screen.getByText("tokens.css")).toBeInTheDocument();
-    // Once for the sidebar's change count, once for the changes view's file list.
-    expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
-    // The diff is read in an effect after the selection renders; under load it lands a tick later.
-    await waitFor(() => expect(mocks.gitDiff).toHaveBeenCalledWith("docs/architecture.md", false));
+    await waitFor(() => expect(container.querySelector("[data-path='docs/architecture.md']") ?? container.querySelector("[data-path='frontend/src/styles/tokens.css']")).not.toBeNull());
+    // Only what is not staged yet is in front; the row counts every changed file.
+    expect(container.querySelector("[data-path='docs/architecture.md']")).toBeNull();
+    expect(row(/LumenCortex/)).toHaveTextContent("2");
+    expect(mocks.sessionGitStatus).not.toHaveBeenCalled();
   });
+
   it("keeps worktree read failures on Source Control and allows retry", async () => {
     mocks.inspectSessionWorktree.mockRejectedValueOnce(new Error("temporary inspection failure"));
     render(<Host />);
@@ -149,60 +149,88 @@ describe("useSourceControlPage", () => {
     await waitFor(() => expect(screen.queryByText(labels.scmWorktreeReadError)).not.toBeInTheDocument());
   });
 
-  it("shows checkout-specific copy when the project Git status cannot be read", async () => {
+  it("says that the project's Git status cannot be read, and counts nothing", async () => {
     mocks.gitStatus.mockRejectedValue(new Error("not a git repository"));
     render(<Host />);
 
     expect(await screen.findByText(labels.scmCheckoutReadError)).toBeInTheDocument();
+    expect(within(row(/LumenCortex/)).queryByRole("img")).toBeNull();
   });
 
   it("selects a worktree row through onSelectCheckout", async () => {
     const onSelectCheckout = vi.fn();
-    render(<Host checkout="main" onSelectCheckout={onSelectCheckout} />);
+    render(<Host onSelectCheckout={onSelectCheckout} />);
 
-    await userEvent.click(await screen.findByTitle(/lumencortex\/s-wt/));
+    await userEvent.click(row(/lumencortex\/s-wt/));
     expect(onSelectCheckout).toHaveBeenCalledWith("s-wt");
   });
 
-  it("replaces the loading state with unknown when Core cannot read the checkout status", async () => {
-    mocks.gitStatus.mockRejectedValue(new Error("not a git repository"));
-    render(<Host checkout="main" />);
+  it("shows the project's checkout when the worktree that was open is gone", async () => {
+    render(<Host checkout="s-removed" />);
 
-    await waitFor(() => expect(screen.getAllByText(labels.unknown).length).toBeGreaterThan(0));
-    expect(screen.queryByText(labels.loading)).not.toBeInTheDocument();
+    expect(row(/LumenCortex/)).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("/demo/Projects/LumenCortex")).toBeInTheDocument();
   });
 
-  it("makes no bridge call while disabled", async () => {
-    render(<Host enabled={false} />);
-
-    await waitFor(() => {
-      expect(screen.getByTitle(/lumencortex\/s-wt/)).toBeInTheDocument();
-    });
+  it("reads Core only while it is in front, and again when the window comes back", async () => {
+    const { container, rerender } = render(<Host enabled={false} />);
+    expect(container).toBeEmptyDOMElement();
     expect(mocks.gitStatus).not.toHaveBeenCalled();
     expect(mocks.inspectSessionWorktree).not.toHaveBeenCalled();
-    expect(mocks.sessionGitStatus).not.toHaveBeenCalled();
-    expect(mocks.worktreeHandoffPlan).not.toHaveBeenCalled();
+
+    rerender(<Host />);
+    await waitFor(() => expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(1));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+
+    rerender(<Host enabled={false} />);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocks.inspectSessionWorktree).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the files another checkout changed too, for the checkout they are in", async () => {
+    mocks.worktreeConflicts.mockResolvedValue({
+      conflicts: [
+        { path: "shared.go", owners: [{ kind: "local" }, { kind: "session", sessionId: "s-wt" }] },
+        { path: "elsewhere.go", owners: [{ kind: "session", sessionId: "s-a" }, { kind: "session", sessionId: "s-b" }] },
+      ],
+      incomplete: false,
+    });
+    const { rerender } = render(<Host />);
+    expect(await screen.findByText("shared.go")).toBeInTheDocument();
+    expect(screen.queryByText("elsewhere.go")).toBeNull();
+    rerender(<Host checkout="s-wt" />);
+    expect(await screen.findByText("shared.go")).toBeInTheDocument();
+    expect(screen.queryByText("elsewhere.go")).toBeNull();
+  });
+
+  it("offers handoff after a commit made while another window was in front", async () => {
+    mocks.worktreeHandoffPlan.mockResolvedValueOnce({ ...plan, commits: [], canApply: false });
+    render(<Host checkout="s-wt" />);
+    await waitFor(() => expect(mocks.worktreeHandoffPlan).toHaveBeenCalledWith("s-wt"));
+    expect(screen.queryByRole("region", { name: labels.handoffTitle })).toBeNull();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    const handoff = await screen.findByRole("region", { name: labels.handoffTitle });
+    expect(within(handoff).getByRole("button", { name: labels.handoffApply })).toBeEnabled();
   });
 
   it("shows Core's inspection and applies through applySessionWorktree", async () => {
     render(<Host checkout="s-wt" />);
 
-    // The worktree header shows Core's branch; the commits tab lists its unapplied commits.
-    expect((await screen.findAllByText("lumencortex/s-wt")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "lumencortex/s-wt" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("radio", { name: new RegExp(labels.scmTabCommits) }));
     expect(await screen.findByText("Split provider settings controller")).toBeInTheDocument();
     expect(mocks.inspectSessionWorktree).toHaveBeenCalledWith("s-wt");
 
-    // The handoff strip's Apply confirms first, then calls Core.
-    expect(await screen.findByText(labels.handoffTitle)).toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole("button", { name: labels.handoffApply })[0]);
-    await userEvent.click(screen.getAllByRole("button", { name: labels.handoffApply })[1]);
-    await waitFor(() => {
-      expect(mocks.applySessionWorktree).toHaveBeenCalledTimes(1);
-    });
+    // Apply confirms first, then calls Core.
+    const handoff = await screen.findByRole("region", { name: labels.handoffTitle });
+    await userEvent.click(within(handoff).getByRole("button", { name: labels.handoffApply }));
+    expect(mocks.applySessionWorktree).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: labels.handoffApply }));
+    await waitFor(() => expect(mocks.applySessionWorktree).toHaveBeenCalledTimes(1));
   });
 
-  it("offers no Apply on a borrowed worktree in Source Control either, though Core's plan still says it can", async () => {
+  it("offers no Apply on a borrowed worktree, though Core's plan still says it can", async () => {
     mocks.inspectSessionWorktree.mockResolvedValue({ ...inspection, role: "borrower", owner: "s-owner" });
     render(<Host checkout="s-wt" />);
 
@@ -210,5 +238,13 @@ describe("useSourceControlPage", () => {
     // The plan landed (the strip says what Core reports); the button is withheld because Apply refuses it.
     expect(await screen.findByText(labels.handoffReady)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: labels.handoffApply })).toBeNull();
+  });
+
+  it("offers neither Apply nor a commit while the agent works in the worktree", async () => {
+    render(<Host checkout="s-wt" activeRunIds={new Set(["s-wt"])} />);
+
+    expect(await screen.findByText(labels.scmRunningNote)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: labels.handoffApply })).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: labels.commitPlaceholder })).toBeNull();
   });
 });

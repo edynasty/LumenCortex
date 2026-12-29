@@ -83,8 +83,7 @@ describe("SR-09: unified child execution entry guards across UI and actions", ()
       <ThreadComposer
         runtime={{ kind: "local" }}
         copy={labels}
-        projectName="repo"
-        projectPath="/repo"
+        place={{ path: "/repo", name: "repo", loose: false }}
         modelRef=""
         models={[]}
         recentModelRefs={[]}

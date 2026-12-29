@@ -26,6 +26,8 @@ export type Arrival = { path: string; route: WorkspaceRoute };
 
 type Input = {
   state: WorkspaceState;
+  directory: string | null;
+  switching: boolean;
   activeRunIds: ReadonlySet<string>;
   /** The projects opened before, the latest first, and those whose folder is gone. */
   recent: readonly string[];
@@ -36,7 +38,7 @@ type Input = {
   arrival: { current: Arrival | null };
   /** Opens a project, or the one the user picks; its path, or null when that failed. */
   openWorkspace: (path: string) => Promise<string | null>;
-  pickWorkspace: () => Promise<string | null>;
+  pickWorkspace: (onChange?: (path: string) => void) => Promise<string | null>;
   /** Another project came to the front: what the window held for the one before it goes. */
   onLeave: () => void;
   /** The open project's own write, which also closes an archived thread's tab. */
@@ -44,20 +46,27 @@ type Input = {
   setError: Dispatch<SetStateAction<string>>;
 };
 
+/** null until Desktop has identified the separate conversation folder; empty if it is unavailable. */
+export function useNoProjectDirectory(setError: Input["setError"]) {
+  const [directory, setDirectory] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void (async () => bridge.noProjectDir())().then((path) => { if (current) setDirectory(path); }, (error) => {
+      if (!current) return;
+      setDirectory("");
+      setError(String(error));
+    });
+    return () => { current = false; };
+  }, [setError]);
+  return directory;
+}
+
 export function useProjects(input: Input) {
-  const { state, activeRunIds, recent, missing, front } = input;
+  const { state, activeRunIds, recent, missing, front, directory, switching } = input;
   const { workspace } = state;
   const latest = useRef(input);
   latest.current = input;
-
-  // The folder of the conversations that belong to no project. It is listed once it was used.
-  const [loosePath, setLoosePath] = useState("");
-  useEffect(() => {
-    let current = true;
-    void (async () => bridge.noProjectDir())().then((path) => { if (current) setLoosePath(path); }, () => undefined);
-    return () => { current = false; };
-  }, []);
-
+  const loosePath = directory ?? "";
   const [kept, setKept] = useState(savedOrder);
   const order = useMemo(() => settleOrder(kept, recent.filter((path) => path !== loosePath)), [kept, recent, loosePath]);
   const setOrder = useCallback((next: string[]) => {
@@ -80,8 +89,8 @@ export function useProjects(input: Input) {
     void (async () => bridge.listProjects(readKey ? readKey.split("\0") : []))().catch(() => undefined);
   }, [readKey]);
   useEffect(() => {
-    if (loosePath) reload();
-  }, [loosePath, reload, runsKey]);
+    if (directory !== null) reload();
+  }, [directory, reload, runsKey]);
 
   useShownThread(front);
 
@@ -121,28 +130,46 @@ export function useProjects(input: Input) {
     return opened;
   }, []);
   const open = useCallback((path: string) => change(() => latest.current.openWorkspace(path)), [change]);
-  const pick = useCallback(() => change(() => latest.current.pickWorkspace()), [change]);
+  const pick = useCallback((route?: WorkspaceRoute) => change(() => latest.current.pickWorkspace((path) => {
+    latest.current.arrival.current = route ? { path, route } : null;
+  })), [change]);
 
-  // The place being opened, marked in the sidebar before the project answers.
+  // An OpenWorkspace already sent to Desktop cannot be cancelled. Keep only the newest destination,
+  // and compare it to the installed workspace after the pending switch (or file dialog) has settled.
   const [opening, setOpening] = useState<Arrival | null>(null);
-  const go = useCallback(async (path: string, route: WorkspaceRoute): Promise<boolean> => {
-    const { arrival, setRoute, state: { workspace: here } } = latest.current;
-    if (path === here) {
+  const pending = useRef<{ target: Arrival; resolve: (ok: boolean) => void }>();
+  const go = useCallback((path: string, route: WorkspaceRoute) => {
+    pending.current?.resolve(false);
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const target = { path, route };
+    pending.current = { target, resolve };
+    setOpening(target);
+    return promise;
+  }, []);
+  useEffect(() => {
+    const choice = pending.current;
+    if (switching || !choice || choice.target !== opening) return;
+    const { arrival, setRoute } = latest.current;
+    const { target, resolve } = choice;
+    const finish = (ok: boolean) => {
+      if (pending.current !== choice) return;
+      pending.current = undefined;
+      setOpening(null);
+      resolve(ok);
+    };
+    if (target.path === workspace) {
       arrival.current = null;
       workbench.dispatch({ type: "setMode", mode: "agents" });
-      setRoute(route);
-      return true;
+      setRoute(target.route);
+      finish(true);
+    } else {
+      arrival.current = target;
+      void open(target.path).then((opened) => {
+        if (opened === null && arrival.current === target) arrival.current = null;
+        finish(opened !== null);
+      });
     }
-    const target = { path, route };
-    arrival.current = target;
-    setOpening(target);
-    const opened = await open(path);
-    // A later choice took over, and answers for itself.
-    if (arrival.current !== null && arrival.current !== target) return false;
-    if (opened === null) arrival.current = null;
-    setOpening((current) => (current === target ? null : current));
-    return opened !== null;
-  }, [open]);
+  }, [opening, switching, workspace, open]);
 
   /** Runs a write on a listed project; what it changed arrives with the project's next state. */
   const write = useCallback(async (run: () => Promise<unknown>) => {

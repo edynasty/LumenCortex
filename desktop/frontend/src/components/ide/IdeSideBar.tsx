@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { baseName, editorPath, parseDiffKey } from "../../workbench/ide/resources";
+import { editorPath, parseDiffKey } from "../../workbench/ide/resources";
 import { activeEditor } from "../../workbench/store/ide-reducer";
 import type { IdeState, IdeView } from "../../workbench/store/types";
 import type { IdeController } from "../../app/hooks/useIdeController";
@@ -23,6 +23,8 @@ import "./ide.css";
 
 type Props = {
   workspace: string;
+  /** What the project is called. */
+  name: string;
   state: IdeState;
   ide: IdeController;
   /** The window's program debugging (useIdeDebug), which Run and Debug shows. */
@@ -37,7 +39,7 @@ type Props = {
 
 const NO_REQUESTS: Record<IdeView, number> = { explorer: 0, search: 0, scm: 0, debug: 0 };
 
-export function IdeSideBar({ workspace, state, ide, debug, debugLinks, debugAgents, shown, labels }: Props) {
+export function IdeSideBar({ workspace, name, state, ide, debug, debugLinks, debugAgents, shown, labels }: Props) {
   const { view } = state;
   const [seen, setSeen] = useState<ReadonlySet<IdeView>>(() => new Set([view]));
   if (!seen.has(view)) setSeen(new Set([...seen, view]));
@@ -68,7 +70,7 @@ export function IdeSideBar({ workspace, state, ide, debug, debugLinks, debugAgen
         <ExplorerView
           workspace={workspace}
           endpoint={ide.endpoint}
-          name={ide.checkout.key === "" ? baseName(workspace) || workspace : checkoutName(ide.checkout, labels)}
+          name={ide.checkout.key === "" ? name : checkoutName(ide.checkout, labels)}
           visible={shown && view === "explorer"}
           activePath={activePath}
           decorations={ide.git.decorations}

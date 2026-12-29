@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import { GlideList } from "../primitives/GlideList";
 import { Icon } from "../primitives/Icon";
 import type { ChangesCopy } from "./changes-copy";

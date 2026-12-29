@@ -11,7 +11,7 @@ import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DiffCount } from "../changes/DiffCount";
 import { FileDiff, useFilePatch, useSplitDiffAvailable } from "../changes/FileDiff";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "../changes/git-endpoint";
 import type { CheckoutEndpoint } from "./checkout-endpoint";
 import { CodeView, type CodeDebug } from "./code/CodeView";
 import { useWorkspaceFile, type FileState } from "./code/useWorkspaceFile";

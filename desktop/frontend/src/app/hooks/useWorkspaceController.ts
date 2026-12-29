@@ -4,7 +4,8 @@ import { bridge } from "../../lib/bridge";
 import type { WorkspaceRoute } from "../workspace-route";
 import type { ConfigState, WorkspaceState } from "../../types";
 
-const MAX_RECENT_PROJECTS = 8;
+/** The sidebar lists them all; app_sessions.go lists no more (maxListedProjects). */
+const MAX_RECENT_PROJECTS = 12;
 
 function initialRecentProjects(): string[] {
   try {
@@ -112,6 +113,9 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     if (state.schedulerActivationUnknown && activationWarning) setError(activationWarning);
   }, [state.schedulerActivationUnknown, state.workspaceGeneration, activationWarning, setError]);
   const current = useRef(state);
+  const [config, setConfig] = useState<ConfigState>(emptyConfig);
+  const [configError, setConfigError] = useState("");
+  const configRequest = useRef(0);
   const clock = useRef(0);
   // Full snapshots and local patches keep separate commit boundaries (OPUS-R5-A01). A snapshot is
   // superseded only by a newer snapshot; a patch only by any later commit. A snapshot that arrives
@@ -128,7 +132,13 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     if (open) {
       if ((next.workspaceGeneration ?? 0) < (before.workspaceGeneration ?? 0)) return false;
       if ((next.workspaceGeneration ?? 0) === (before.workspaceGeneration ?? 0) && seq < accepted.current) return false;
-      if (!sameOwner(next, before)) patches.current = [];
+      if (!sameOwner(next, before)) {
+        patches.current = [];
+        // Never offer the previous project's trust action while the new configuration is in flight.
+        configRequest.current++;
+        setConfig(emptyConfig);
+        setConfigError("");
+      }
     } else if (seq < snapshotSeq.current || seq < snapshotFloor.current || !sameOwner(owner, before) || !sameOwner(next, before)) {
       return false;
     } else {
@@ -169,8 +179,6 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
   boundaries.set(setState, capture);
   ownerGenerations.set(setState, () => current.current.workspaceGeneration);
   const [recentProjects, setRecentProjects] = useState<string[]>(initialRecentProjects);
-  const [config, setConfig] = useState<ConfigState>(emptyConfig);
-  const [configError, setConfigError] = useState("");
   // A clean restart already reattached the project in Go. Adopt its new generation without
   // issuing a second OpenWorkspace (ordinary reads deliberately reject a changed generation).
   const refreshAfterRestart = useCallback(async () => {
@@ -223,7 +231,6 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
 
   // Only the newest read is applied: a slow read of the previous project, or one started before a
   // save, must not replace what a later read returned.
-  const configRequest = useRef(0);
   const refreshConfig = useCallback(async (): Promise<void> => {
     const request = ++configRequest.current;
     try {
@@ -241,7 +248,7 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
 
   useEffect(() => {
     void refreshConfig();
-  }, [refreshConfig, state.workspace]);
+  }, [refreshConfig, state.workspace, state.workspaceGeneration]);
 
   // lumencortex.json may change in an editor or the CLI while the app is in the background. The
   // listener needs one stable function so it can be removed.
@@ -285,14 +292,17 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
 
   // An open may fail after schema recovery has already reattached the original project.
   // Refresh the generation, but report the refusal and never retry a workspace mutation.
-  const open = useCallback(async (request: () => Promise<WorkspaceState>): Promise<string | null> => {
+  const open = useCallback(async (request: () => Promise<WorkspaceState>, onChange?: (path: string) => void): Promise<string | null> => {
     const seq = ++clock.current;
     const owner = current.current;
     setError("");
     setOpening(true);
     try {
       const opened = await request();
-      return install(opened, seq, true) ? opened.workspace : null;
+      if (!install(opened, seq, true)) return null;
+      // PickWorkspace also returns the current state on cancel. Only arrange a new tab for a real switch.
+      if (opened.workspace !== owner.workspace) onChange?.(opened.workspace);
+      return opened.workspace;
     } catch (err) {
       if (owner.workspace && sameOwner(owner, current.current)) {
         // If the read is unavailable, keep the original error and projection.
@@ -304,7 +314,7 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
       setOpening(false);
     }
   }, [install, refreshAfterRestart, setError]);
-  const pickWorkspace = useCallback(() => open(() => bridge.pickWorkspace()), [open]);
+  const pickWorkspace = useCallback((onChange?: (path: string) => void) => open(() => bridge.pickWorkspace(), onChange), [open]);
   const openWorkspace = useCallback((path: string) => open(() => bridge.openWorkspace(path)), [open]);
 
   // Answers "" once the project is trusted, else why it is not, for the caller to show. The usual refusal is a global file changed

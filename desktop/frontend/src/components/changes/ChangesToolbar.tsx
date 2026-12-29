@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Pilcrow, WrapText } from "lucide-react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { ICON_STROKE } from "../primitives/icons";

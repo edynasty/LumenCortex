@@ -1,6 +1,7 @@
 import { useContext, useMemo, useRef, type ComponentProps, type FormEvent, type ReactNode, type Ref } from "react";
 import { HarnessContext, harnessName, isExternal, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
 import { useAnswerOutline } from "../../app/hooks/useLiveReply";
+import type { Place } from "../../lib/projects";
 import { sessionPhase } from "../../lib/session-phase";
 import { isChildSession } from "../../lib/session-ui";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
@@ -40,7 +41,7 @@ type Props = {
   statusLabel: string;
   statusDetail: string;
   runningElsewhere: boolean;
-  workspaceName: string; workspacePath: string;
+  place: Place;
   modelRef: string;
   models: PickerOption[];
   modelPending?: boolean;
@@ -115,8 +116,7 @@ export function ThreadWorkspace({
   statusLabel,
   statusDetail,
   runningElsewhere,
-  workspaceName,
-  workspacePath,
+  place,
   modelRef,
   models,
   modelPending,
@@ -179,6 +179,8 @@ export function ThreadWorkspace({
   const current = running && log?.kind === "work" ? log.items.findLast((item): item is WorkCall => item.kind === "call" && item.state === "running") : undefined;
   const writing = useAnswerOutline(session.id).findLast((answer) => answer.seq === undefined);
   const phase = sessionPhase(session.status, running);
+  const files = useMemo(() => changedFiles(turnItems(entries)), [entries]);
+  const reviewable = !place.loose || files > 0;
   const humanGate = workflowSummary?.pendingGates?.some((gate) => gate.type === "human");
   const step = workflowSummary && !workflowSummary.terminal ? workflowSummary.currentTitle || workflowSummary.currentAction : undefined;
   const harnessTurn = external && harness && !historicalMessages && !answerCommitted ? harness : undefined;
@@ -188,7 +190,7 @@ export function ThreadWorkspace({
     <div className="thread-view">
       <div className="ledger-scroll" ref={scroller}>
         <div className="ledger" ref={ledger}>
-          <ThreadIntro session={session} resolution={resolution}>
+          <ThreadIntro session={session} resolution={!reviewable && resolution?.tone === "review" ? undefined : resolution}>
             {external && <span>{harnessName(session.harness!, controls?.registry)}</span>}
             {whisper && <WhisperChip whisper={whisper} labels={labels} onOpen={openContext} />}
           </ThreadIntro>
@@ -263,12 +265,12 @@ export function ThreadWorkspace({
             checks={external ? undefined : signals.checks}
             ms={signals.times.ms}
             usage={signals.usage}
-            files={changedFiles(turnItems(entries))}
+            files={files}
             labels={labels}
             onRetry={onRetry}
             onOpenChecks={onOpenChecks}
-            onOpenChanges={onOpenChanges}
-            onOpenInIde={onOpenInIde}
+            onOpenChanges={reviewable ? onOpenChanges : undefined}
+            onOpenInIde={reviewable ? onOpenInIde : undefined}
           />
         </div>
       </div>
@@ -276,8 +278,7 @@ export function ThreadWorkspace({
       <ThreadComposer
         runtime={runtime}
         copy={composerLabels}
-        projectName={workspaceName}
-        projectPath={workspacePath}
+        place={place}
         modelRef={modelRef}
         models={models}
         modelPending={modelPending}

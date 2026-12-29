@@ -11,8 +11,8 @@ async function openSessions(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto("/visual.html?locale=en");
   await page.locator(".lc-window").waitFor();
-  if (!(await page.locator('.rail .rail-btn[data-page="sessions"]').isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
-  await page.locator('.rail .rail-btn[data-page="sessions"]').click();
+  if (!(await page.locator('.sidebar [data-page="sessions"]').isVisible())) await page.getByRole("button", { name: /Toggle sidebar/ }).click();
+  await page.locator('.sidebar [data-page="sessions"]').click();
   await expect(page.locator(".sessions-row")).toHaveCount(6);
 }
 
@@ -39,20 +39,21 @@ test("AC-A-07: five selected, one running here: Archive archives four, says it s
   await expect(toast).toContainText("Archived 4 sessions, skipped 1 running session");
   await expect.poll(() => titles(page)).toEqual(all.filter((title) => title === RUNNING || title === left));
   await expect(bar(page)).toHaveCount(0);
-  await expect(page.locator('.sessions-folder[data-folder="archived"] .list-row-meta')).toHaveText("4");
+  const archived = page.locator(".filter-row").getByRole("button", { name: /^Archived/ });
+  await expect(archived.locator(".filter-count")).toHaveText("4");
 
   // The notice belongs to the app: it is still there, with its Undo, on another page.
-  await page.locator('.rail .rail-btn[data-page="threads"]').click();
+  await page.locator('.sidebar [data-page="new"]').click();
   await expect(toast).toBeVisible();
-  await page.locator('.rail .rail-btn[data-page="sessions"]').click();
+  await page.locator('.sidebar [data-page="sessions"]').click();
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(toast).toContainText("Restored 4 sessions");
   await expect(toast.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await expect.poll(async () => (await titles(page)).length).toBe(6);
-  await expect(page.locator('.sessions-folder[data-folder="archived"] .list-row-meta')).toHaveText("0");
+  await expect(archived).toHaveText("Archived");
 });
 
-test("the batch bar takes the page bar's place without moving the rows, and the checkbox column never moves a title", async ({ page }) => {
+test("the batch bar floats below the rows without moving the titles or their checkboxes", async ({ page }) => {
   await openSessions(page);
   const firstTitle = page.locator(".sessions-row .sessions-title").first();
   const before = await firstTitle.boundingBox();
@@ -60,24 +61,24 @@ test("the batch bar takes the page bar's place without moving the rows, and the 
   await row(page, (await titles(page))[1]!).hover();
   await row(page, (await titles(page))[1]!).getByRole("checkbox").click();
   await expect(bar(page)).toBeVisible();
-  expect((await bar(page).boundingBox())!.height).toBe(36);
+  await expect(page.locator(".sessions-page .page-tools")).toBeVisible();
+  await expect(bar(page)).toBeInViewport({ ratio: 1 });
   expect((await page.locator(".sessions-rows").boundingBox())!.y).toBe(rowsTop);
   expect(await firstTitle.boundingBox()).toEqual(before);
-  // Selecting shows every row's box; the bar's box sits over them (one column).
   const boxes = page.locator(".sessions-row-check .sessions-check");
   await expect(boxes.first()).toHaveCSS("opacity", "1");
-  const barBox = (await bar(page).getByRole("checkbox").boundingBox())!;
-  const rowBox = (await boxes.first().boundingBox())!;
-  expect(Math.abs(barBox.x + barBox.width / 2 - (rowBox.x + rowBox.width / 2))).toBeLessThanOrEqual(1);
+  await expect(bar(page).getByRole("checkbox")).toHaveJSProperty("indeterminate", true);
+  const last = (await boxes.last().boundingBox())!;
+  expect(last.y + last.height).toBeLessThan((await bar(page).boundingBox())!.y);
 });
 
-test("at 560 the bar keeps its words and the count whole, and Clear becomes an icon with the same name", async ({ page }) => {
+test("at 560 the bar keeps its words and the count whole, and Clear has an accessible name", async ({ page }) => {
   await openSessions(page, 560);
   await page.locator(".sessions-row").first().focus();
   await page.keyboard.press("Meta+A");
   const clear = bar(page).getByRole("button", { name: "Clear selection" });
   await expect(clear.locator("svg")).toBeVisible();
-  await expect(clear.locator(".sessions-batch-clear-text")).toBeHidden();
+  await expect(clear).toHaveAccessibleName("Clear selection");
   for (const name of ["Pin", "Archive"]) {
     const button = bar(page).getByRole("button", { name });
     await expect(button).toBeVisible();

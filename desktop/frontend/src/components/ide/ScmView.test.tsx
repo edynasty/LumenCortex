@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Change } from "../../workbench/ide/git-status";
-import type { GitEndpoint } from "../review/useReviewState";
+import type { GitEndpoint } from "../changes/git-endpoint";
 import { ScmView } from "./ScmView";
 import type { CheckoutStatus } from "./useCheckoutStatus";
 

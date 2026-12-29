@@ -8,14 +8,14 @@ vi.mock("../../lib/bridge", () => ({ bridge: { evalConfig: vi.fn(() => Promise.r
 
 const labels = copy.en;
 const session = (overrides: Partial<Session>): Session => ({ id: "s", createdAt: "", updatedAt: "", goal: "g", status: "interrupted", ...overrides });
-const bar = (current: Session, parent?: Session) => (
+const bar = (current: Session, parent?: Session, view: "conversation" | "changes" = "conversation") => (
   <PageBar
-    route={{ kind: "thread", sessionId: current.id }}
+    route={{ kind: "thread", sessionId: current.id, view }}
     size={{ compact: false, narrow: false }}
     current={current}
     parent={parent}
     runtime={{ kind: "local" }}
-    running={false}
+    running={current.status === "running"}
     busy={false}
     labels={labels}
     onSetRoute={vi.fn()}
@@ -24,6 +24,16 @@ const bar = (current: Session, parent?: Session) => (
     onStartAgent={vi.fn()}
   />
 );
+
+it("leaves Stop and the fixed environment to the composer only while it is visible", () => {
+  const current = session({ status: "running" });
+  const view = render(bar(current));
+  expect(screen.queryByRole("button", { name: labels.stop })).toBeNull();
+  expect(screen.queryByText(labels.localRuntime)).toBeNull();
+  view.rerender(bar(current, undefined, "changes"));
+  expect(screen.getByRole("button", { name: labels.stop })).toBeEnabled();
+  expect(screen.getByText(labels.localRuntime)).toBeVisible();
+});
 
 // HB-D08: Core refuses a plain Start of a child (HB-RC3-05); the page bar offers none.
 it.each([

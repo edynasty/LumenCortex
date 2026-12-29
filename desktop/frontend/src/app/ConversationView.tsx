@@ -14,6 +14,7 @@ import { threadCopy, ThreadCopyContext } from "../components/thread/thread-copy"
 import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { fill } from "../lib/i18n/fill";
+import type { Place } from "../lib/projects";
 import { isRunningElsewhere, kindLabel, sessionCause } from "../lib/session-status";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent } from "../types";
 import { agentName } from "./agent-catalog";
@@ -32,23 +33,24 @@ type Props = {
   conversation: Conversation;
   variant: "page" | "panel";
   labels: AppCopy;
-  workspace: string;
+  place: Place;
   config: ConfigState;
   trusting: boolean;
   policy: AgentPolicy;
   /** The window's runtime events for this conversation's thread. */
   events: RuntimeEvent[];
   textareaRef: Ref<HTMLTextAreaElement>;
-  /** A new conversation's heading; `{project}` is the project's name. */
+  /** A new conversation's heading in a project; `{project}` is its name. */
   newTitle: string;
   newSubtitle: string;
+  /** Chooses the project of a new conversation; the panel's is always the IDE's. */
+  newProject?: ReactNode;
   /** Between a new conversation's subtitle and its composer (the panel's recent conversations). */
   newShortcuts?: ReactNode;
   /** Under a new conversation's composer (the Agents home page's sections); null keeps it centred. */
   newSections?: ReactNode;
   onTrustWorkspace: () => void;
   onPolicyChange: (policy: AgentPolicy) => void;
-  onPickWorkspace: () => void;
   onOpenSettings: (pane: SettingsPane) => void;
   onOpenSession: (sessionId: string) => void;
   onDelegationChange: (sessionId: string, delegation: Delegation) => void;
@@ -64,10 +66,6 @@ type Props = {
   onOpenChanges?: (sessionId: string) => void;
   onOpenInIde?: (sessionId: string) => void;
 };
-
-function basename(path: string) {
-  return path.replace(/\\/g, "/").split("/").filter(Boolean).pop() || path;
-}
 
 export function ConversationView(props: Props) {
   const c = props.conversation;
@@ -89,7 +87,7 @@ export function ConversationView(props: Props) {
   return (
     <HarnessContext.Provider value={{ ...c.harness, onTrust: () => props.onOpenSettings("workspace"), busy: c.busy }}>
       {liveRun
-        ? <LiveHarness key={[props.workspace, c.workspaceGeneration, c.sessionId, liveRun].join("\0")}
+        ? <LiveHarness key={[props.place.path, c.workspaceGeneration, c.sessionId, liveRun].join("\0")}
           runId={liveRun} sessionId={c.sessionId} labels={props.labels} reconcile={c.reconcileHarness}>{body}</LiveHarness>
         : body}
     </HarnessContext.Provider>
@@ -100,7 +98,7 @@ function ConversationBody({
   conversation: c,
   variant,
   labels,
-  workspace,
+  place,
   config,
   trusting,
   policy,
@@ -108,11 +106,11 @@ function ConversationBody({
   textareaRef,
   newTitle,
   newSubtitle,
+  newProject,
   newShortcuts,
   newSections,
   onTrustWorkspace,
   onPolicyChange,
-  onPickWorkspace,
   onOpenSettings,
   onOpenSession,
   onDelegationChange,
@@ -136,7 +134,7 @@ function ConversationBody({
     {},
     labels,
     { noModels: modelPlaceholder },
-    variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
+    variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : place.loose ? { composerPlaceholder: labels.noProjectPlaceholder } : {},
   );
   const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote, onJump: onJumpToQuote };
   const configNotice = !c.harness.external && <ConfigNotice labels={labels} warnings={config.warnings} trusting={trusting} onTrust={onTrustWorkspace} />;
@@ -147,14 +145,14 @@ function ConversationBody({
   if (!current) {
     return (
       <NewTaskComposer
-        title={workspace ? newTitle : labels.buildTitle}
-        subtitle={c.harness.external ? labels.harnessSubtitle : newSubtitle}
+        title={place.loose ? labels.buildTitle : fill(newTitle, { project: place.name })}
+        subtitle={c.harness.external ? labels.harnessSubtitle : place.loose ? labels.noProjectSubtitle : newSubtitle}
         shortcuts={newShortcuts}
         sections={newSections}
         autoFocus={variant === "page"}
         copy={composerCopy}
-        workspace={workspace}
-        workspaceName={workspace ? basename(workspace) : ""}
+        place={place}
+        project={newProject}
         modelRef={c.modelRef}
         models={composerModels}
         recentModelRefs={c.recentModelRefs}
@@ -177,7 +175,6 @@ function ConversationBody({
         quotes={quotes}
         onPolicyChange={onPolicyChange}
         onRuntimeChange={c.setRuntimeKind}
-        onPickWorkspace={onPickWorkspace}
         onOpenSettings={onOpenSettings}
         onSubmit={c.submit}
       />
@@ -204,8 +201,7 @@ function ConversationBody({
           statusLabel={sessionStatusLabel(labels, current.status, c.running)}
           statusDetail={statusDetail}
           runningElsewhere={isRunningElsewhere(current.status, c.running)}
-          workspaceName={basename(workspace)}
-          workspacePath={workspace}
+          place={place}
           modelRef={c.modelRef}
           models={composerModels}
           modelPending={modelPending}

@@ -10,14 +10,14 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { loadCheckoutChoices, type CheckoutChoice } from "../../app/hooks/useTether";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
-import { baseName } from "../../workbench/ide/resources";
+import type { Place } from "../../lib/projects";
 import type { Checkout, Tether } from "../../workbench/store/types";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { checkoutName } from "./checkout-endpoint";
 
 export type CheckoutSegmentProps = {
-  workspace: string;
+  place: Pick<Place, "path" | "name">;
   checkout: Checkout;
   tether: Tether;
   /** Why the intended checkout could not be read; "" when the one in front is the intended one. */
@@ -36,7 +36,7 @@ type Props = CheckoutSegmentProps & { labels: AppCopy };
  * status bar (DT-01e): one menu, opened from either. `open` places it at a point; `endY` lets it flip
  * up from a control at the bottom of the window.
  */
-export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds, sessionTitle, onPin, labels }: Props) {
+export function useCheckoutMenu({ place, checkout, tether, error, sessionIds, sessionTitle, onPin, labels }: Props) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; endY?: number } | null>(null);
   const [choices, setChoices] = useState<CheckoutChoice[] | null>(null);
   const opened = useRef(0);
@@ -57,7 +57,7 @@ export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds
     ? fill(labels.ideTetherFollowing, { session: tether.followed ? sessionTitle(tether.followed) : labels.scmCheckout })
     : labels.ideTetherPinned;
   const errorText = error ? fill(labels.ideTetherError, { error }) : "";
-  const hint = [errorText, checkout.key ? mode : `${mode} · ${workspace}`].filter(Boolean).join("\n");
+  const hint = [errorText, checkout.key ? mode : `${mode} · ${place.path}`].filter(Boolean).join("\n");
 
   const listed = choices ?? [];
   // The checkout in front is always offered, even when its session is no longer open.
@@ -78,7 +78,7 @@ export function useCheckoutMenu({ workspace, checkout, tether, error, sessionIds
     {
       id: "project",
       label: labels.scmCheckout,
-      detail: baseName(workspace) || workspace,
+      detail: place.name,
       icon: "local",
       checked: checkout.key === "",
       run: () => onPin(""),

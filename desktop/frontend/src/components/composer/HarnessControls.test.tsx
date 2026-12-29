@@ -31,11 +31,11 @@ function Draft({ send, row, opening = false, trusted = true }: { send: () => voi
   return <HarnessContext.Provider value={{ ...harness, onTrust: vi.fn(), busy: opening }}>
     <Composer variant={row ? "thread" : "new"} copy={labels} value="check" canSubmit busy={opening} onValueChange={vi.fn()}
       onSubmit={(e) => { e.preventDefault(); send(); }} models={[]} modelRef="" recentModelRefs={[]} effortOptions={[]}
-      agent={{ agents: [], selectedId: "", onSelect: vi.fn() }} policy="workspace" contextPaths={[]}
+      agent={{ agents: [], selectedId: "", onSelect: vi.fn() }} policy="workspace" contextPaths={[]} attachable
       onModelChange={vi.fn()} onEffortChange={vi.fn()} onPickContextFiles={vi.fn()} onPickContextFolder={vi.fn()}
       onRemoveContextPath={vi.fn()} onOpenSettings={vi.fn()} onPolicyChange={vi.fn()}
-      environment={<EnvironmentStrip variant="new" projectName="repo" projectPath="/repo" copy={labels}
-        runtime="local" disabled={opening} onRuntimeChange={vi.fn()} onPickWorkspace={vi.fn()} />} />
+      environment={<EnvironmentStrip variant="new" place={{ path: "/repo", name: "repo", loose: false }} copy={labels}
+        runtime="local" disabled={opening} onRuntimeChange={vi.fn()} />} />
   </HarnessContext.Provider>;
 }
 

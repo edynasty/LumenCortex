@@ -1,216 +1,189 @@
 /*
- * The Source Control page's controller (contract for the integrator): returns the sidebar
- * body and the main view for route.kind === "scm". The sidebar lists the project checkout
- * (change count from Core) and every worktree session with its branch, status and pending
- * counts; the content is the project checkout or one worktree. All data is Core's — the
- * per-worktree inspection, the project git status, and (inside the views) the review state.
- * Loading is lazy (only while the route is active) and re-queries after every mutation.
+ * The Source Control page: the project's checkout and every worktree a thread works in, and what is in the
+ * one chosen. Everything on it is Core's. It is read while the page is in front, again after an action, and
+ * when the window comes back to the front.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Session } from "../../types";
-import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
 import { bridge } from "../../lib/bridge";
+import type { AppCopy } from "../../lib/i18n/app-copy";
+import { sessionPhase } from "../../lib/session-phase";
 import { sessionRuntime } from "../../lib/session-runtime";
 import { sessionUI } from "../../lib/session-ui";
-import { ScmSidebar, type ScmWorktreeRow } from "./ScmSidebar";
-import { ScmCheckoutView } from "./ScmCheckoutView";
-import { ScmWorktreeView } from "./ScmWorktreeView";
-import type { ScmGraphWorktree } from "./ScmBranchGraph";
+import type { Session, SessionRuntime, WorktreeConflictReport, WorktreeInspection } from "../../types";
+import { RegionBanner } from "../primitives/ContributionBoundary";
 import type { WorktreeCleanupTarget } from "../worktree/WorktreeCleanupDialog";
-import type { SessionRuntime, WorktreeInspection } from "../../types";
+import type { ScmGraphWorktree } from "./ScmBranchGraph";
+import { ScmCheckouts, type ScmPending, type ScmWorktree } from "./ScmCheckouts";
+import { ScmCheckoutView } from "./ScmCheckoutView";
+import { ScmConflicts, ScmNote } from "./ScmNote";
+import { ScmWorktreeView } from "./ScmWorktreeView";
 import "./scm.css";
 
-/** Worktree sessions shown; the session list itself is already bounded by the workspace. */
+/** Worktrees read and listed, the most recently active first. */
 const WORKTREE_BOUND = 30;
 
-export function useSourceControlPage(input: {
+type Input = {
   enabled: boolean;
   workspace: string;
   sessions: Session[];
+  activeRunIds: ReadonlySet<string>;
   checkout: "main" | string;
   labels: AppCopy;
-  locale: Locale;
   onSelectCheckout: (checkout: "main" | string) => void;
   onOpenThread: (sessionId: string) => void;
   onCleanupWorktree: (target: WorktreeCleanupTarget) => void;
-}): { sidebar: ReactNode; content: ReactNode } {
-  const { enabled, workspace, sessions, checkout, labels, onSelectCheckout, onOpenThread, onCleanupWorktree } = input;
+  /** Opens a file in the IDE: in a thread's checkout, or in the project's. */
+  onOpenFileInIde?: (sessionId: string | undefined, path: string, line?: number) => void;
+};
 
-  const [mainCount, setMainCount] = useState<number | null | undefined>(undefined);
-  const [inspections, setInspections] = useState<Record<string, WorktreeInspection>>({});
-  // Host runtime metadata adds the fork base and HEAD, not a physical path.
-  const [resolved, setResolved] = useState<Record<string, SessionRuntime>>({});
+type Reads = {
+  /** Changed files of the project's checkout; null when Core could not read it, absent until it was asked. */
+  changed?: number | null;
+  /** By session. A worktree that could not be read is not in it. */
+  worktrees: Record<string, { inspection: WorktreeInspection; runtime: SessionRuntime }>;
+  conflicts?: WorktreeConflictReport;
+  failed?: "checkout" | "worktree";
+};
+
+const NOTHING: Reads = { worktrees: {} };
+
+async function readCheckouts(ids: readonly string[]): Promise<Reads> {
+  const [status, conflicts, rows] = await Promise.all([
+    bridge.gitStatus().catch(() => null),
+    bridge.worktreeConflicts().catch((): WorktreeConflictReport => ({ conflicts: [], incomplete: true })),
+    Promise.all(ids.map((id) => Promise.all([bridge.inspectSessionWorktree(id), bridge.sessionRuntime(id)]).catch(() => null))),
+  ]);
+  const worktrees: Reads["worktrees"] = {};
+  rows.forEach((row, index) => {
+    if (row) worktrees[ids[index]] = { inspection: row[0], runtime: row[1] };
+  });
+  return {
+    changed: !status || status.incomplete ? null : status.files.length,
+    worktrees,
+    conflicts,
+    failed: !status ? "checkout" : rows.includes(null) ? "worktree" : undefined,
+  };
+}
+
+export function useSourceControlPage(input: Input): ReactNode {
+  const { enabled, workspace, sessions, activeRunIds, checkout, labels } = input;
+  const [reads, setReads] = useState(NOTHING);
   const [revision, setRevision] = useState(0);
-  const [readError, setReadError] = useState<"worktree" | "checkout" | "">("");
+  const readAgain = () => setRevision((value) => value + 1);
 
-  const worktreeSessions = useMemo(
+  const listed = useMemo(
     () => sessions
       .filter((session) => sessionRuntime(session, workspace).kind === "worktree")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, WORKTREE_BOUND),
     [sessions, workspace],
   );
-  const worktrees = useMemo<ScmWorktreeRow[]>(
-    () => worktreeSessions.map((session) => ({
-      session,
-      runtime: sessionRuntime(session, workspace, resolved[session.id]),
-      title: sessionUI(session).title,
-    })),
-    [worktreeSessions, workspace, resolved],
-  );
-
-  // The worktree ids on screen; changes when a session moves in or out of a worktree.
-  const worktreeRevision = useMemo(() => worktreeSessions.map((session) => session.id).join("|"), [worktreeSessions]);
+  // Another worktree, or a run that ended in one, is a reason to read; a new row object is not.
+  const wanted = listed.map((session) => `${session.id} ${session.status}`).join("\n");
 
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    setReadError("");
-    void (async () => {
-      try {
-        const [status, rows] = await Promise.all([
-          bridge.gitStatus(),
-          Promise.all(
-            worktreeSessions.map((session) =>
-              Promise.all([bridge.inspectSessionWorktree(session.id), bridge.sessionRuntime(session.id)]).then(
-                ([inspection, runtime]): [string, WorktreeInspection, SessionRuntime] | null => [session.id, inspection, runtime],
-                (): [string, WorktreeInspection, SessionRuntime] | null => null,
-              ),
-            ),
-          ),
-        ]);
-        if (cancelled) return;
-        setMainCount(status.incomplete ? null : status.files.length);
-        const next: Record<string, WorktreeInspection> = {};
-        const nextRuntimes: Record<string, SessionRuntime> = {};
-        let failed = false;
-        rows.forEach((row) => {
-          if (row) {
-            next[row[0]] = row[1];
-            nextRuntimes[row[0]] = row[2];
-          } else failed = true;
-        });
-        const drop = <T,>(current: Record<string, T>, added: Record<string, T>) => {
-          const merged = { ...current, ...added };
-          rows.forEach((row, index) => {
-            if (!row) delete merged[worktreeSessions[index].id];
-          });
-          return merged;
-        };
-        setInspections((current) => drop(current, next));
-        setResolved((current) => drop(current, nextRuntimes));
-        if (failed) setReadError("worktree");
-      } catch {
-        if (cancelled) return;
-        // A failed read leaves no count to show; a stale one would read as current.
-        setMainCount(null);
-        setReadError("checkout");
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch follows page enablement, the worktree set, and the explicit revision only
-  }, [enabled, worktreeRevision, revision]);
-
-  const counts = useMemo(() => {
-    if (Object.keys(inspections).length === 0) return undefined;
-    const map: Record<string, { ahead: number; dirty: number }> = {};
-    worktrees.forEach((row) => {
-      const inspection = inspections[row.session.id];
-      if (inspection && !inspection.incomplete) {
-        map[row.session.id] = {
-          ahead: inspection.unappliedCommits?.length ?? 0,
-          dirty: inspection.dirtyFiles?.length ?? 0,
-        };
-      }
+    let left = false;
+    const read = () => void readCheckouts(wanted ? wanted.split("\n").map((line) => line.split(" ")[0]) : []).then((next) => {
+      if (!left) setReads(next);
     });
-    return map;
-  }, [inspections, worktrees]);
-
-  const graphWorktrees = useMemo<ScmGraphWorktree[]>(
-    () => worktrees.map((row) => {
-      const inspection = inspections[row.session.id];
-      return {
-        sessionId: row.session.id,
-        branch: row.runtime.branch || "",
-        dirty: inspection?.dirtyFiles?.length ?? 0,
-        commits: inspection?.unappliedCommits ?? [],
-      };
-    }),
-    [worktrees, inspections],
-  );
-
-  // The base branch and HEAD the worktrees fork from: the first worktree that names one.
-  const base = useMemo(() => {
-    for (const row of worktrees) {
-      if (row.runtime.kind !== "worktree") continue;
-      return {
-        branch: row.runtime.base || "",
-        head: inspections[row.session.id]?.targetHead,
-      };
-    }
-    return { branch: "", head: undefined };
-  }, [worktrees, inspections]);
-
-  const selected = worktrees.find((row) => row.session.id === checkout);
-  const withReadWarning = (content: ReactNode): ReactNode => (
-    <div className="scm-page-content">
-      {readError && (
-        <div className="scm-read-warning" role="status">
-          <span>{readError === "worktree" ? labels.scmWorktreeReadError : labels.scmCheckoutReadError}</span>
-          <button type="button" onClick={() => setRevision((value) => value + 1)}>{labels.retry}</button>
-        </div>
-      )}
-      {content}
-    </div>
-  );
-
-  const sidebar = (
-    <ScmSidebar
-      workspace={workspace}
-      checkout={checkout}
-      worktrees={worktrees}
-      counts={counts}
-      mainCount={mainCount}
-      labels={labels}
-      onSelectCheckout={onSelectCheckout}
-    />
-  );
-
-  if (!enabled) return { sidebar, content: null };
-
-  if (selected) {
-    return {
-      sidebar,
-      content: withReadWarning(
-        <ScmWorktreeView
-          key={selected.session.id}
-          session={selected.session}
-          runtime={selected.runtime}
-          inspection={inspections[selected.session.id] ?? null}
-          labels={labels}
-          onOpenThread={onOpenThread}
-          onCleanupWorktree={onCleanupWorktree}
-          onApplied={() => setRevision((value) => value + 1)}
-        />,
-      ),
+    read();
+    window.addEventListener("focus", read);
+    return () => {
+      left = true;
+      window.removeEventListener("focus", read);
     };
-  }
+  }, [enabled, workspace, wanted, revision]);
 
-  return {
-    sidebar,
-    content: withReadWarning(
-      <ScmCheckoutView
-        workspace={workspace}
-        worktrees={graphWorktrees}
-        baseBranch={base.branch}
-        baseHead={base.head}
-        changeCount={mainCount}
-        revision={revision}
-        labels={labels}
-        onSelectCheckout={onSelectCheckout}
-      />,
-    ),
-  };
+  const worktrees = useMemo<ScmWorktree[]>(
+    () => listed.map((session) => ({
+      session,
+      runtime: sessionRuntime(session, workspace, reads.worktrees[session.id]?.runtime),
+      title: sessionUI(session).title,
+      phase: sessionPhase(session.status, activeRunIds.has(session.id)),
+    })),
+    [listed, workspace, reads, activeRunIds],
+  );
+  const pending = useMemo(() => {
+    const counts: Record<string, ScmPending> = {};
+    for (const [id, { inspection }] of Object.entries(reads.worktrees)) {
+      if (!inspection.incomplete) counts[id] = { ahead: inspection.unappliedCommits?.length ?? 0, dirty: inspection.dirtyFiles?.length ?? 0 };
+    }
+    return counts;
+  }, [reads]);
+
+  if (!enabled) return null;
+
+  const chosen = worktrees.find((worktree) => worktree.session.id === checkout);
+  const conflicts = (reads.conflicts?.conflicts ?? [])
+    .filter(({ owners }) => owners.some((owner) => (chosen ? owner.sessionId === chosen.session.id : owner.kind === "local")))
+    .map(({ path }) => path);
+  const { onOpenFileInIde } = input;
+
+  return (
+    <section className="page scm-page" aria-label={labels.sourceControl}>
+      <div className="page-split">
+        <ScmCheckouts
+          workspace={workspace}
+          checkout={chosen ? checkout : "main"}
+          worktrees={worktrees}
+          pending={pending}
+          changed={reads.changed}
+          labels={labels}
+          onSelect={input.onSelectCheckout}
+        />
+        <div className="page-body">
+          {reads.failed && (
+            <RegionBanner
+              alert={reads.failed === "checkout"}
+              text={reads.failed === "checkout" ? labels.scmCheckoutReadError : labels.scmWorktreeReadError}
+              retry={{ label: labels.retry, run: readAgain }}
+            />
+          )}
+          {reads.conflicts?.incomplete && !reads.failed && <ScmNote icon="unknown">{labels.worktreeConflictsIncomplete}</ScmNote>}
+          {chosen ? (
+            <ScmWorktreeView
+              key={chosen.session.id}
+              worktree={chosen}
+              inspection={reads.worktrees[chosen.session.id]?.inspection}
+              conflicts={conflicts}
+              labels={labels}
+              onOpenThread={input.onOpenThread}
+              onCleanupWorktree={input.onCleanupWorktree}
+              onChanged={readAgain}
+              onOpenInIde={onOpenFileInIde && ((path, line) => onOpenFileInIde(chosen.session.id, path, line))}
+            />
+          ) : (
+            <>
+              <ScmConflicts paths={conflicts} labels={labels} />
+              <ScmCheckoutView
+                workspace={workspace}
+                worktrees={graphOf(worktrees, reads)}
+                // Every worktree forks off the project's branch: any of them names it.
+                baseBranch={worktrees.find(({ runtime }) => runtime.base)?.runtime.base ?? ""}
+                baseHead={Object.values(reads.worktrees).find(({ inspection }) => inspection.targetHead)?.inspection.targetHead}
+                running={sessions.some((session) => activeRunIds.has(session.id) && sessionRuntime(session, workspace).kind !== "worktree")}
+                labels={labels}
+                onSelectCheckout={input.onSelectCheckout}
+                onChanged={readAgain}
+                onOpenInIde={onOpenFileInIde && ((path, line) => onOpenFileInIde(undefined, path, line))}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function graphOf(worktrees: ScmWorktree[], reads: Reads): ScmGraphWorktree[] {
+  return worktrees.map(({ session, runtime }) => {
+    const inspection = reads.worktrees[session.id]?.inspection;
+    return {
+      sessionId: session.id,
+      branch: runtime.branch || "",
+      dirty: inspection?.dirtyFiles?.length ?? 0,
+      commits: inspection?.unappliedCommits ?? [],
+    };
+  });
 }

@@ -262,10 +262,15 @@ describe("useWorkspaceController", () => {
       window.dispatchEvent(new Event("focus"));
     });
     current = configFor("/repo-b", "beta/code");
+    const next = Promise.withResolvers<ConfigState>();
+    mocks.configState.mockImplementationOnce(() => next.promise);
     mocks.openWorkspace.mockResolvedValue({ ...emptyState, workspace: "/repo-b" });
     await act(async () => {
       await result.current.openWorkspace("/repo-b");
     });
+    expect(result.current.config.model).toBe("");
+    expect(result.current.config.globalDigest).toBe("");
+    await act(async () => next.resolve(current));
     await waitFor(() => expect(result.current.config.model).toBe("beta/code"));
 
     await act(async () => {

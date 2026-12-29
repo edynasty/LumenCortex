@@ -25,9 +25,6 @@ export function useLinePick({ last, onPick, onDone }: {
   return (event: ReactPointerEvent<HTMLElement>) => {
     const body = event.currentTarget;
     const target = event.target as Element;
-    // Text selection in the split layout stays in the column it starts in.
-    const side = target.closest<HTMLElement>("[data-side]")?.dataset.side;
-    if (side) body.dataset.selecting = side;
     if (event.button !== 0 || !target.closest(".diff-num")) return;
     const spot = spotAt(body, target);
     if (!spot) return;

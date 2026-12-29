@@ -79,7 +79,7 @@ export function DeliveryChecklist({ sessionId, runtimeKind, sessionStatus, revis
     <HandoffApplyButton
       enabled={handoff.plan.canApply && !handoff.loading && !handoff.readError}
       busy={handoff.busy || busy || running}
-      labels={{ apply: labels.handoffApply, confirmTitle: labels.handoffConfirmTitle, confirmBody: labels.handoffConfirmBody, cancel: labels.cancel }}
+      labels={labels}
       onApply={handoff.apply}
     />
   ) : null;

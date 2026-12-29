@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { languageFromPath } from "../../lib/code-language";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import type { DiffScope } from "../review/useReviewState";
+import type { DiffScope } from "./git-endpoint";
 import { Button } from "../primitives/Button";
 import { Fold } from "../primitives/Fold";
 import type { ChangesCopy } from "./changes-copy";
@@ -24,7 +24,8 @@ export type SectionActions = FileActions & {
   onRetry: (path: string) => void;
   readFile: ChangesSource["readFile"];
   onPick: (path: string, pick: Pick) => void;
-  onComment: (anchor: Anchor) => void;
+  /** Absent where lines take no comments. */
+  onComment?: (anchor: Anchor) => void;
   onDraftText: (text: string) => void;
   onDraftSave: () => void;
   onDraftCancel: () => void;
@@ -170,7 +171,7 @@ function FileLines({ file, scope, mode, ignoreBlanks, wrapAt, pick, comments, dr
     onPick: (next) => actions.onPick(file.path, next),
     onDone: ({ from, to, side }) => {
       const anchor = anchorOf(file.path, rows.rows, from, to, side);
-      if (anchor) actions.onComment(anchor);
+      if (anchor) actions.onComment?.(anchor);
     },
   });
 
@@ -184,7 +185,7 @@ function FileLines({ file, scope, mode, ignoreBlanks, wrapAt, pick, comments, dr
     <>
       {refusal && <p className="diff-refusal" role="status">{refusal}</p>}
       {loose.length > 0 && <div className="diff-under">{loose}</div>}
-      <DiffLines rows={rows} mode={mode} wrapAt={wrapAt} language={languageFromPath(file.path)} copy={copy} pick={pick} under={under} onUnfold={onUnfold} onPointerDown={press} />
+      <DiffLines rows={rows} mode={mode} wrapAt={wrapAt} language={languageFromPath(file.path)} copy={copy} pick={pick} under={under} onUnfold={onUnfold} onPointerDown={actions.onComment && press} />
     </>
   );
 }

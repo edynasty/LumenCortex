@@ -1,4 +1,5 @@
 import type { FormEvent, ReactNode, Ref } from "react";
+import type { Place } from "../../lib/projects";
 import type { AgentEffort, AgentPolicy, SessionRuntimeView } from "../../types";
 import type { PickerOption } from "../composer/ComposerPickers";
 import { Composer, type ComposerAgent, type ComposerCopy } from "../composer/Composer";
@@ -11,9 +12,8 @@ import type { SettingsPane } from "../settings/SettingsView";
 type Props = {
   runtime: SessionRuntimeView;
   copy: ComposerCopy;
-  /** The open project, shown as a read-only label in the environment strip. */
-  projectName: string;
-  projectPath: string;
+  /** The project it belongs to, or none. */
+  place: Place;
   modelRef: string;
   models: PickerOption[];
   modelPending?: boolean;
@@ -55,8 +55,7 @@ type Props = {
 export function ThreadComposer({
   runtime,
   copy,
-  projectName,
-  projectPath,
+  place,
   modelRef,
   models,
   modelPending,
@@ -91,13 +90,7 @@ export function ThreadComposer({
       <div className="composer-dock">
         {overlay}
         <div className="composer composer-thread composer-readonly">
-          <EnvironmentStrip
-            variant="thread"
-            copy={copy}
-            projectName={projectName}
-            projectPath={projectPath}
-            runtime={runtime}
-          />
+          <EnvironmentStrip variant="thread" copy={copy} place={place} runtime={runtime} />
           <div className="composer-card composer-readonly-bar" role="status">
             <p className="thread-outcome-hint">{readOnlyHint}</p>
             {running && (
@@ -126,6 +119,7 @@ export function ThreadComposer({
         running={running}
         onCancel={onCancel}
         contextPaths={contextPaths}
+        attachable={!place.loose}
         onPickContextFiles={onPickContextFiles}
         onPickContextFolder={onPickContextFolder}
         onRemoveContextPath={onRemoveContextPath}
@@ -143,15 +137,7 @@ export function ThreadComposer({
         effort={effort}
         effortOptions={effortOptions}
         onEffortChange={onEffortChange}
-        environment={
-          <EnvironmentStrip
-            variant="thread"
-            copy={copy}
-            projectName={projectName}
-            projectPath={projectPath}
-            runtime={runtime}
-          />
-        }
+        environment={<EnvironmentStrip variant="thread" copy={copy} place={place} runtime={runtime} />}
       />
     </div>
   );

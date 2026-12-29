@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { AnchoredPopover } from "../primitives/AnchoredPopover";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { AnchoredPopover, type PopoverPlacement } from "../primitives/AnchoredPopover";
+import { GlideList } from "../primitives/GlideList";
 import { Icon } from "../primitives/Icon";
+import type { IconName } from "../primitives/icons";
 import type { PickerOption } from "./ComposerPickers";
 import "./composer.css";
 
 type PickerProps = {
   ariaLabel: string;
   value: string;
-  options: PickerOption[];
+  /** `apart`: a line sets the option off from the ones before it. */
+  options: (PickerOption & { apart?: boolean; title?: string })[];
   disabled?: boolean;
   onChange: (value: string) => void;
 };
@@ -16,7 +19,7 @@ type PickerProps = {
 const MENU_ITEMS = '[role="menuitemradio"]:not([disabled]), [role="menuitem"]:not([disabled])';
 
 /**
- * A compact chip that opens a radio menu (mode, policy, runtime, delegation, recent projects). The
+ * A compact chip that opens a radio menu (project, runtime, policy, agent, delegation, effort). The
  * options carry their own icon and a description line under the name; an optional footer action after
  * a separator leads to where the choices are managed. Opening (click, Enter, Space, ArrowDown or
  * ArrowUp on the chip) moves focus to the checked option; arrow keys move through the menu (the footer
@@ -29,23 +32,25 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
   /** Why the control is capped (Ask mode); shown on the disabled chip. */
   disabledReason?: string;
   /** Right-side controls anchor their menu to the right edge so it stays in the viewport. */
-  placement?: "above-start" | "above-end";
+  placement?: PopoverPlacement;
   /** A last item after a separator, e.g. "Manage agents…". */
-  footer?: { label: string; onSelect: () => void };
+  footer?: { label: string; icon?: IconName; onSelect: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const selected = options.find((option) => option.value === value);
 
   // Focus goes into the menu on open (the checked option, else the first) and back to the chip on
   // close, so Esc or a pick keeps the toolbar keyboard flow.
   useEffect(() => {
     if (!open) return;
-    const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not([disabled])');
-    const checked = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])');
-    (checked ?? items?.[0])?.focus();
-    return () => triggerRef.current?.focus();
+    const anchor = triggerRef.current?.parentElement;
+    const checked = anchor?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])');
+    (checked ?? anchor?.querySelector<HTMLButtonElement>(MENU_ITEMS))?.focus();
+    return () => {
+      // Tab and a press outside already chose a different focus target.
+      if (document.activeElement === document.body || anchor?.contains(document.activeElement)) triggerRef.current?.focus();
+    };
   }, [open]);
 
   const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -77,7 +82,7 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
         ref={triggerRef}
         type="button"
         className={`chip${collapsible ? " is-collapsible" : ""}`}
-        title={disabled && disabledReason ? disabledReason : collapsible ? selected?.label ?? placeholder : undefined}
+        title={disabled && disabledReason ? disabledReason : selected?.title ?? (collapsible ? selected?.label ?? placeholder : undefined)}
         disabled={disabled}
         onClick={() => setOpen(!open)}
         onKeyDown={onTriggerKeyDown}
@@ -90,26 +95,29 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
         <Icon name="collapse" size={12} className="chip-caret" />
       </button>
       <AnchoredPopover open={open} onClose={() => setOpen(false)} placement={placement} label={ariaLabel} className="option-menu">
-        <div ref={menuRef} className="menu" role="menu" aria-label={ariaLabel} onKeyDown={onMenuKeyDown}>
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              role="menuitemradio"
-              aria-checked={option.value === value}
-              className="menu-item"
-              onClick={() => {
-                setOpen(false);
-                onChange(option.value);
-              }}
-            >
-              {option.icon && <Icon name={option.icon} size={15} />}
-              <span className="menu-item-body">
-                <span>{option.label}</span>
-                {option.description && <span className="menu-item-sub">{option.description}</span>}
-              </span>
-              {option.value === value && <Icon name="checkmark" size={14} className="menu-check" />}
-            </button>
+        <GlideList row=".menu-item" className="menu" role="menu" aria-label={ariaLabel} onKeyDown={onMenuKeyDown}>
+          {options.map((option, index) => (
+            <Fragment key={option.value}>
+              {option.apart && index > 0 && <div role="separator" className="menu-sep" />}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={option.value === value}
+                title={option.title}
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  onChange(option.value);
+                }}
+              >
+                {option.icon && <Icon name={option.icon} size={15} />}
+                <span className="menu-item-body">
+                  <span>{option.label}</span>
+                  {option.description && <span className="menu-item-sub">{option.description}</span>}
+                </span>
+                {option.value === value && <Icon name="checkmark" size={14} className="menu-check" />}
+              </button>
+            </Fragment>
           ))}
           {footer && (
             <>
@@ -123,12 +131,12 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
                   footer.onSelect();
                 }}
               >
-                <Icon name="tune" size={15} />
+                <Icon name={footer.icon ?? "tune"} size={15} />
                 <span className="menu-item-body"><span>{footer.label}</span></span>
               </button>
             </>
           )}
-        </div>
+        </GlideList>
       </AnchoredPopover>
     </span>
   );
