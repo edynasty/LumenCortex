@@ -18,151 +18,86 @@ type Props = {
   /** The body is still loading: the field stays read-only so nothing is typed over a placeholder. */
   loading: boolean;
   busy: boolean;
-  enabled: boolean;
   /** Core writes this skill: LumenCortex's own root, not a link. */
   editable: boolean;
-  canToggle: boolean;
-  deleteOpen: boolean;
-  copyOpen: boolean;
   onForm: (updater: (current: SkillForm) => SkillForm) => void;
-  onToggle: () => void;
-  onDeleteOpen: (open: boolean) => void;
-  onCopyOpen: (open: boolean) => void;
+  onCopy: () => void;
   /** The save bar of an editable or new skill. */
   bar: ReactNode;
-  onSaveAsCopy: () => void;
-  onDelete: () => void;
 };
 
 /**
- * Detail column: where the skill comes from (path, root, resolved link), its enablement, and the
- * body. A foreign or linked skill is read-only here — it can be toggled and copied into the
- * LumenCortex root, never edited or deleted (ADR-0015 D2).
+ * An open skill: what holds for it, its id and its text. A foreign or linked skill is read-only here: it
+ * can be switched and copied into the LumenCortex root, never edited or deleted (ADR-0015 D2).
  */
-export function SkillEditor({
-  labels,
-  selected,
-  blocked,
-  trusted,
-  form,
-  loading,
-  busy,
-  enabled,
-  editable,
-  canToggle,
-  deleteOpen,
-  copyOpen,
-  onForm,
-  onToggle,
-  onDeleteOpen,
-  onCopyOpen,
-  bar,
-  onSaveAsCopy,
-  onDelete,
-}: Props) {
+export function SkillEditor({ labels, selected, blocked, trusted, form, loading, busy, editable, onForm, onCopy, bar }: Props) {
+  if (selected && blocked) {
+    return (
+      <p className="extensions-note is-error" role="alert">
+        <Icon name="failed" size={13} />
+        <span>
+          {selected.error ? labels.brokenNote : labels.shadowedNote}
+          {!selected.error && <span className="mono skill-note-detail">{`${labels.shadowedBy} ${selected.shadowedBy}`}</span>}
+        </span>
+      </p>
+    );
+  }
   const readOnlyBody = Boolean(selected && !editable) || loading;
-
   return (
-    <div className="extensions-editor">
-      <div className="extensions-editor-head">
-        <div className="extensions-editor-id">
-          <strong>{selected?.name || selected?.id || labels.add}</strong>
-          <span className="mono">{selected ? selected.id : labels.content}</span>
-        </div>
-        {selected && !blocked && (
-          <div className="extensions-editor-actions">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busy || !canToggle}
-              title={canToggle ? undefined : labels.shadowedBy}
-              onClick={onToggle}
-            >
-              {enabled ? labels.enabled : labels.disabled}
-            </Button>
-            {editable && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="is-danger"
-                aria-label={labels.delete}
-                title={labels.delete}
-                disabled={busy}
-                onClick={() => onDeleteOpen(true)}
-              >
-                <Icon name="delete" size={13} />
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {selected?.description && <p className="skill-description">{selected.description}</p>}
-
-      {selected && blocked && (
-        <p className="extensions-note is-error" role="alert">
-          <Icon name="failed" size={13} />
-          <span>
-            {selected.error ? labels.brokenNote : labels.shadowedNote}
-            {!selected.error && <span className="mono skill-note-detail">{`${labels.shadowedBy} ${selected.shadowedBy}`}</span>}
-          </span>
-        </p>
-      )}
-
-      {selected?.readOnly && !blocked && (
-        <p className="extensions-note" role="note">
-          <Icon name="lock" size={13} />
-          <span>{labels.readOnlyNote}</span>
-        </p>
-      )}
-
+    <>
       {selected?.scope === "project" && !trusted && (
-        <p className="extensions-note" role="note">
-          <Icon name="lock" size={13} />
-          <span>{labels.notLoaded}</span>
-        </p>
+        <p className="extensions-note" role="note"><Icon name="lock" size={13} /><span>{labels.notLoaded}</span></p>
       )}
-
-      {!blocked && (
-        <div className="form-grid">
-          <label className="field">
-            <span className="field-label">{labels.id}</span>
-            <input
-              className="input mono"
-              value={selected?.id ?? form.id}
-              disabled={Boolean(selected)}
-              onChange={(event) => {
-                const id = event.target.value;
-                onForm((current) => ({ ...current, id }));
-              }}
-              placeholder="java-backend"
-            />
-          </label>
-          <label className="field span-2">
-            <span className="field-label">{labels.content}</span>
-            <textarea
-              className={`input extensions-content ${readOnlyBody ? "is-readonly" : ""}`.trim()}
-              value={form.content}
-              readOnly={readOnlyBody}
-              aria-busy={loading || undefined}
-              onChange={(event) => {
-                const content = event.target.value;
-                onForm((current) => ({ ...current, content }));
-              }}
-              spellCheck={false}
-            />
-          </label>
+      <label className="field">
+        <span className="field-label">{labels.id}</span>
+        <input
+          className="input mono"
+          value={selected?.id ?? form.id}
+          disabled={Boolean(selected)}
+          onChange={(event) => {
+            const id = event.target.value;
+            onForm((current) => ({ ...current, id }));
+          }}
+          placeholder="java-backend"
+        />
+      </label>
+      <label className="field">
+        <span className="field-label">{labels.content}</span>
+        <textarea
+          className="input extensions-content"
+          value={form.content}
+          readOnly={readOnlyBody}
+          aria-busy={loading || undefined}
+          onChange={(event) => {
+            const content = event.target.value;
+            onForm((current) => ({ ...current, content }));
+          }}
+          spellCheck={false}
+        />
+      </label>
+      {selected && !editable ? (
+        <div className="extensions-foreign">
+          <span>{selected.readOnly && labels.readOnlyNote}</span>
+          <Button size="sm" disabled={busy || loading || !form.content.trim()} onClick={onCopy}>{labels.saveAsCopy}</Button>
         </div>
-      )}
+      ) : bar}
+    </>
+  );
+}
 
-      {!blocked && (selected && !editable ? (
-        <footer className="editor-actions">
-          <Button variant="primary" size="sm" disabled={busy || loading || !form.content.trim()} onClick={() => onCopyOpen(true)}>
-            {labels.saveAsCopy}
-          </Button>
-        </footer>
-      ) : bar)}
-
+/** Both questions a skill can raise: shadowing a foreign one with a copy, and deleting one's own. */
+export function SkillDialogs({ labels, busy, copyOpen, deleteOpen, onCopyOpen, onDeleteOpen, onSaveAsCopy, onDelete }: {
+  labels: SkillLabels;
+  busy: boolean;
+  copyOpen: boolean;
+  deleteOpen: boolean;
+  onCopyOpen: (open: boolean) => void;
+  onDeleteOpen: (open: boolean) => void;
+  onSaveAsCopy: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <>
       <Dialog
         open={copyOpen}
         title={labels.saveAsCopyTitle}
@@ -171,16 +106,11 @@ export function SkillEditor({
         onOpenChange={onCopyOpen}
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => onCopyOpen(false)}>
-              {labels.cancel}
-            </Button>
-            <Button variant="primary" size="sm" disabled={busy} onClick={onSaveAsCopy}>
-              {labels.saveAsCopy}
-            </Button>
+            <Button variant="secondary" size="sm" onClick={() => onCopyOpen(false)}>{labels.cancel}</Button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={onSaveAsCopy}>{labels.saveAsCopy}</Button>
           </>
         }
       />
-
       <Dialog
         open={deleteOpen}
         title={labels.deleteTitle}
@@ -189,15 +119,11 @@ export function SkillEditor({
         onOpenChange={onDeleteOpen}
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => onDeleteOpen(false)}>
-              {labels.cancel}
-            </Button>
-            <Button variant="danger" size="sm" disabled={busy} onClick={onDelete}>
-              {labels.delete}
-            </Button>
+            <Button variant="secondary" size="sm" onClick={() => onDeleteOpen(false)}>{labels.cancel}</Button>
+            <Button variant="danger" size="sm" disabled={busy} onClick={onDelete}>{labels.delete}</Button>
           </>
         }
       />
-    </div>
+    </>
   );
 }

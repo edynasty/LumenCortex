@@ -1,6 +1,6 @@
 import { LumenIndicator } from "../components/primitives/LumenIndicator";
 import { useUnsavedPanes } from "../components/settings/unsaved-panes";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
 import { TabStrip } from "../workbench/tabs/TabStrip";
@@ -13,7 +13,7 @@ import { reopenValid } from "./hooks/useWorkbenchRoute";
 
 type Props = {
   state: AgentsState;
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   sessions: Session[];
   selectedSessionId: string;
   running: boolean;

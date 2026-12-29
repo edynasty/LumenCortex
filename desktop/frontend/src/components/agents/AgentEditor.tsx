@@ -11,9 +11,10 @@ import type { PickerOption } from "../composer/ComposerPickers";
 import { AgentModelList, type AgentModelOption } from "./AgentModelList";
 import { effortMenuOptions } from "./agent-effort";
 import { EffectivePromptPanel } from "./EffectivePromptPanel";
-import { ServiceTierField } from "../provider/ServiceTierField";
+import { ServiceTierSelect } from "../provider/ServiceTierField";
 import { standardRoles } from "../provider/catalog-draft";
 import { DesktopSelect } from "../primitives/Select";
+import { SettingRow, SettingSwitch } from "../settings/SettingRow";
 import "./agents.css";
 
 /** What the effective-prompt tab needs beyond the draft: the workspace, its trust and a session. */
@@ -39,7 +40,6 @@ export type AgentEditorProps = {
   saving: boolean;
   stale: boolean;
   error: string;
-  deleteConfirm: boolean;
   models: AgentModelOption[];
   recentModelRefs: string[];
   effortOptions: string[];
@@ -47,9 +47,7 @@ export type AgentEditorProps = {
   onChange: (next: AgentEntry) => void;
   onDuplicate: () => void;
   onReset: () => void;
-  onDeleteRequest: () => void;
-  onDeleteConfirm: () => void;
-  onDeleteCancel: () => void;
+  onDelete: () => void;
   /** The save bar, ending the editor on both of its tabs. */
   bar: ReactNode;
 };
@@ -59,8 +57,8 @@ export type AgentEditorProps = {
  * authority from a built-in or Markdown definition into the user's overrides.
  */
 export function AgentEditor({
-  labels, draft, prompt, creating, dirty, saving, stale, error, deleteConfirm, models, recentModelRefs, effortOptions,
-  onOpenProviders, onChange, onDuplicate, onReset, onDeleteRequest, onDeleteConfirm, onDeleteCancel, bar, overridesOnly, roles,
+  labels, draft, prompt, creating, dirty, saving, stale, error, models, recentModelRefs, effortOptions,
+  onOpenProviders, onChange, onDuplicate, onReset, onDelete, bar, overridesOnly, roles,
   tierPackage, tierLoading,
 }: AgentEditorProps) {
   // The editor's two views: the settings form, and the prompt Core would send for this agent.
@@ -104,53 +102,36 @@ export function AgentEditor({
 
   const roleChoices = [...new Set([...standardRoles, ...(roles ?? []).slice().sort(), ...(draft.role ? [draft.role.slice(1)] : [])])];
 
+  const useHint = draft.use === "delegation" ? labels.agentsUseDelegationDescription
+    : draft.use === "both" ? labels.agentsUseBothDescription : labels.agentsUseConversationDescription;
+
   return (
     <section className="agents-editor" aria-label={title}>
       <div className="agents-editor-head">
-        <div className="agents-editor-title">
-          <strong>{title}</strong>
-        </div>
-        <div className="agents-editor-actions">
-          {!overridesOnly && <Button size="sm" variant="ghost" disabled={readOnly || stale || creating} onClick={onDuplicate}>
-            <Icon name="copy" size={13} />{labels.agentsDuplicate}
-          </Button>}
-          {builtin || overridesOnly ? (
-            <Button size="sm" variant="ghost" disabled={readOnly || stale} title={labels.agentsResetHint} onClick={onReset}>
-              <Icon name="refresh" size={13} />{labels.agentsReset}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="is-danger"
-              disabled={readOnly || stale || creating}
-              onClick={onDeleteRequest}
-            >
-              <Icon name="delete" size={13} />{labels.agentsDelete}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="agents-tabs" role="tablist" aria-label={title}>
-        <button
-          type="button"
-          role="tab"
-          className={`agents-tab${tab === "settings" ? " is-selected" : ""}`}
-          aria-selected={tab === "settings"}
-          onClick={() => setTab("settings")}
-        >
-          {labels.agentsTabSettings}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className={`agents-tab${tab === "prompt" ? " is-selected" : ""}`}
-          aria-selected={tab === "prompt"}
-          onClick={() => setTab("prompt")}
-        >
-          {labels.agentsTabPrompt}
-        </button>
+        {creating ? <strong className="agents-editor-title">{title}</strong> : (
+          <SegmentedControl
+            size="sm"
+            ariaLabel={title}
+            value={tab}
+            options={[
+              { value: "settings", label: labels.agentsTabSettings },
+              { value: "prompt", label: labels.agentsTabPrompt },
+            ]}
+            onChange={setTab}
+          />
+        )}
+        {!creating && (
+          <div className="agents-editor-actions">
+            {!overridesOnly && (
+              <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} disabled={readOnly || stale} onClick={onDuplicate}>{labels.agentsDuplicate}</Button>
+            )}
+            {builtin || overridesOnly ? (
+              <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={13} />} disabled={readOnly || stale} title={labels.agentsResetHint} onClick={onReset}>{labels.agentsReset}</Button>
+            ) : (
+              <Button size="sm" variant="ghost" className="is-danger" icon={<Icon name="delete" size={13} />} disabled={readOnly || stale} onClick={onDelete}>{labels.agentsDelete}</Button>
+            )}
+          </div>
+        )}
       </div>
 
       {tab === "prompt" ? draft.disabled ? (
@@ -169,113 +150,122 @@ export function AgentEditor({
         />
       ) : (
         <>
-          {!draft.editable && <p className="agents-note agents-locked">{labels.agentsWorkspaceLocked}</p>}
-          {!creating && (
-            <div className="setting-row">
-              <span>{labels.agentEnabled}</span>
-              <button
-                type="button"
-                className="switch"
-                role="switch"
-                aria-label={labels.agentEnabled}
-                aria-checked={enabled}
-                disabled={readOnly}
-                onClick={() => onChange({ ...draft, enabled: !enabled })}
-              >
-                <span />
-              </button>
-            </div>
-          )}
+          {!draft.editable
+            ? <p className="setting-callout"><Icon name="lock" size={13} /><span>{labels.agentsWorkspaceLocked}</span></p>
+            : overridesOnly && <p className="agents-note">{labels.agentOverrideHint}</p>}
 
-          {deleteConfirm && (
-            <div className="agents-inline-confirm" role="alert">
-              <span>{labels.agentsDeleteBody}</span>
-              <Button size="sm" variant="danger" disabled={readOnly || stale} onClick={onDeleteConfirm}>{labels.agentsDeleteConfirm}</Button>
-              <Button size="sm" variant="ghost" onClick={onDeleteCancel}>{labels.agentsDeleteCancel}</Button>
-            </div>
-          )}
-
-          <label className="field">
-            <span className="field-label">{labels.agentsName}</span>
-            <input
-              className="input"
-              value={builtin ? agentName(draft, labels) : draft.name}
-              disabled={locked}
-              placeholder={labels.agentsNamePlaceholder}
-              onChange={(event) => onChange({ ...draft, name: event.target.value })}
-            />
-          </label>
-
-          <label className="field">
-            <span className="field-label">{labels.agentsDescription}</span>
-            <input
-              className="input"
-              value={draft.description ?? ""}
-              disabled={locked}
-              placeholder={labels.agentsDescriptionPlaceholder}
-              onChange={(event) => onChange({ ...draft, description: event.target.value })}
-            />
-          </label>
-
-          <div className="field">
-            <span className="field-label">{labels.agentsUse}</span>
-            <SegmentedControl
-              ariaLabel={labels.agentsUse}
-              value={draft.use}
-              options={[
-                { value: "conversation", label: labels.agentsUseConversation, title: labels.agentsUseConversationDescription, disabled: locked },
-                { value: "delegation", label: labels.agentsUseDelegation, title: labels.agentsUseDelegationDescription, disabled: locked },
-                { value: "both", label: labels.agentsUseBoth, title: labels.agentsUseBothDescription, disabled: locked },
-              ]}
-              onChange={(use) => onChange({
-                ...draft,
-                use: use as AgentUse,
-                delegation: use === "conversation" ? draft.delegation : "none",
-                // A delegated agent caps its policy at read-only or workspace; full is not offered.
-                policy: use !== "conversation" && draft.policy === "full" ? "workspace" : draft.policy,
-              })}
-            />
-            <small className="agents-note">
-              {builtin ? labels.agentsUseFixed : labels.agentsUseConversationDescription}
-            </small>
+          <div className="form-grid">
+            <label className="field">
+              <span className="field-label">{labels.agentsName}</span>
+              <input
+                className="input"
+                value={builtin ? agentName(draft, labels) : draft.name}
+                disabled={locked}
+                placeholder={labels.agentsNamePlaceholder}
+                onChange={(event) => onChange({ ...draft, name: event.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">{labels.agentsDescription}</span>
+              <input
+                className="input"
+                value={draft.description ?? ""}
+                title={locked ? draft.description : undefined}
+                disabled={locked}
+                placeholder={labels.agentsDescriptionPlaceholder}
+                onChange={(event) => onChange({ ...draft, description: event.target.value })}
+              />
+            </label>
           </div>
 
-          <div className="agents-ceilings">
-            <div className="field">
-              <span className="field-label">{labels.agentsPolicy}</span>
+          <div className="setting-rows">
+            {!creating && (
+              <SettingRow title={labels.agentEnabled}>
+                <SettingSwitch checked={enabled} label={labels.agentEnabled} disabled={readOnly} onChange={(next) => onChange({ ...draft, enabled: next })} />
+              </SettingRow>
+            )}
+            <SettingRow title={labels.agentsUse} hint={useHint}>
+              <SegmentedControl
+                size="sm"
+                ariaLabel={labels.agentsUse}
+                value={draft.use}
+                options={[
+                  { value: "conversation", label: labels.agentsUseConversation, disabled: locked },
+                  { value: "delegation", label: labels.agentsUseDelegation, disabled: locked },
+                  { value: "both", label: labels.agentsUseBoth, disabled: locked },
+                ]}
+                onChange={(use: AgentUse) => onChange({
+                  ...draft,
+                  use,
+                  delegation: use === "conversation" ? draft.delegation : "none",
+                  // A delegated agent caps its policy at read-only or workspace; full is not offered.
+                  policy: use !== "conversation" && draft.policy === "full" ? "workspace" : draft.policy,
+                })}
+              />
+            </SettingRow>
+            <SettingRow title={labels.agentsPolicy}>
               <MenuPicker
                 ariaLabel={labels.agentsPolicy}
                 value={draft.policy}
                 placeholder={labels.full}
+                placement="above-end"
                 disabled={locked}
                 options={policyChoices}
                 onChange={(policy) => onChange({ ...draft, policy: policy as AgentPolicy })}
               />
-            </div>
-            <div className="field">
-              <span className="field-label">{labels.agentsDelegation}</span>
+            </SettingRow>
+            <SettingRow title={labels.agentsDelegation} hint={delegationFixed ? labels.agentsDelegationFixed : undefined}>
               <MenuPicker
                 ariaLabel={labels.agentsDelegation}
                 value={delegationFixed ? "none" : draft.delegation}
                 placeholder={labels.delegationIsolated}
+                placement="above-end"
                 disabled={locked || delegationFixed}
-                disabledReason={delegationFixed ? labels.agentsDelegationFixed : undefined}
                 options={delegationChoices}
                 onChange={(delegation) => onChange({ ...draft, delegation: delegation as AgentDelegation })}
               />
-            </div>
-            <div className="field">
-              <span className="field-label">{labels.agentsDefaultEffort}</span>
+            </SettingRow>
+            <SettingRow title={labels.agentsDefaultEffort}>
               <MenuPicker
                 ariaLabel={labels.agentsDefaultEffort}
                 value={draft.effort ?? ""}
                 placeholder={labels.effortDefault}
+                placement="above-end"
                 disabled={readOnly}
                 options={effortChoices}
                 onChange={(effort) => onChange({ ...draft, effort: (effort || undefined) as AgentEffort | undefined })}
               />
-            </div>
+            </SettingRow>
+            <SettingRow title={labels.serviceTier}>
+              <ServiceTierSelect labels={labels} pkg={tierPackage} value={draft.serviceTier} disabled={readOnly || tierLoading}
+                onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
+            </SettingRow>
+            <SettingRow title={labels.modelRole}>
+              <DesktopSelect
+                ariaLabel={labels.modelRole}
+                placeholder={labels.roleCandidates}
+                disabled={routeLocked}
+                value={draft.role ?? ""}
+                options={[
+                  { value: "", label: labels.roleCandidates },
+                  ...roleChoices.map((name) => ({ value: `@${name}`, label: `@${name}` })),
+                ]}
+                onChange={(role) => onChange({ ...draft, role: role || undefined, models: role ? null : draft.models })}
+              />
+            </SettingRow>
           </div>
+
+          {!draft.role && <AgentModelList
+            labels={labels}
+            models={models}
+            recentModelRefs={recentModelRefs}
+            candidates={candidates}
+            roleChain={overridesOnly}
+            efforts={candidateEfforts}
+            readOnly={routeLocked}
+            onChange={(next) => onChange({ ...draft, models: next.length ? next : null })}
+            onOpenProviders={onOpenProviders}
+          />}
 
           <label className="field">
             <span className="field-label">
@@ -293,37 +283,6 @@ export function AgentEditor({
             />
             <small className="agents-note">{labels.agentsInstructionsNote}</small>
           </label>
-
-          <div className="form-grid">
-            <ServiceTierField labels={labels} pkg={tierPackage} value={draft.serviceTier} disabled={readOnly || tierLoading}
-              onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
-            <div className="field">
-              <span className="field-label">{labels.modelRole}</span>
-              <DesktopSelect
-                ariaLabel={labels.modelRole}
-                placeholder={labels.roleCandidates}
-                disabled={routeLocked}
-                value={draft.role ?? ""}
-                options={[
-                  { value: "", label: labels.roleCandidates },
-                  ...roleChoices.map((name) => ({ value: `@${name}`, label: `@${name}` })),
-                ]}
-                onChange={(role) => onChange({ ...draft, role: role || undefined, models: role ? null : draft.models })}
-              />
-            </div>
-          </div>
-
-          {!draft.role && <AgentModelList
-            labels={labels}
-            models={models}
-            recentModelRefs={recentModelRefs}
-            candidates={candidates}
-            roleChain={overridesOnly}
-            efforts={candidateEfforts}
-            readOnly={routeLocked}
-            onChange={(next) => onChange({ ...draft, models: next.length ? next : null })}
-            onOpenProviders={onOpenProviders}
-          />}
 
           {error && <p className="agents-error" role="alert"><Icon name="failed" size={13} /><span>{error}</span></p>}
         </>

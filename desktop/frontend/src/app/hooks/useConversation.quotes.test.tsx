@@ -20,7 +20,7 @@ vi.mock("./useAgentActions", () => ({
   },
 }));
 vi.mock("./useSessionRuntimeState", () => ({
-  useSessionRuntimeState: () => ({ reset: vi.fn(), refreshCurrent: vi.fn(), replaceWorkflowSummary: vi.fn(), messages: [], checkpoints: [], subagents: [] }),
+  useSessionRuntimeState: () => ({ reset: vi.fn(), refreshCurrent: vi.fn(), replaceWorkflowSummary: vi.fn(), messages: [], sliceStatus: { messages: "ready" }, checkpoints: [], subagents: [] }),
 }));
 vi.mock("./useComposerAgents", () => ({
   useComposerAgents: () => ({ agent: { composerAgent: { locked: false } }, modelRef: "", selectModel: vi.fn(), resetModelChoice: vi.fn(), agentModelRef: () => "" }),

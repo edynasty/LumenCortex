@@ -195,6 +195,7 @@ export function useConversation(options: Options) {
     selectModel: models.selectModelFromPicker,
     setEffort: models.setEffort,
     messages: data.messages,
+    messagesLoaded: data.sliceStatus.messages !== "idle",
     atLatest: data.atLatest,
     loadingOlder: data.loadingOlder,
     workflowSummary: data.workflowSummary,
@@ -204,6 +205,7 @@ export function useConversation(options: Options) {
     refresh: data.refreshCurrent,
     loadOlder: data.loadOlder,
     jumpToLatest: data.jumpToLatest,
+    loadNewest: data.loadNewest,
     handleRuntimeEvent: data.handleRuntimeEvent,
     /** Drops the loaded thread data only (its thread was deleted or archived); the composer stays. */
     resetData,

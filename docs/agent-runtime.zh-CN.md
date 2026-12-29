@@ -43,6 +43,7 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 - 首回合中断后，下一个完成的回合仍可生成标题。敏感内容不会以脱敏占位符存为标题。标题和摘要遵循候选模型的推理档位，未受信任的项目不能改写辅助模型路由。
 - `reasoning.persist: false` 停止新增展示记录，不删除旧数据；实时推送由 `features.reasoningStream` 单独控制。历史展示文本不进入任何后续请求、摘要、恢复或子代理。
 - Host API 1.9 在 `session.messageViews` 中增加可选 `displayThought`，Desktop 与正文分开展示，旧版协议不返回该字段。每条展示记录最多保存 64 KiB，Host 省略超过 16 KiB 的整段展示内容。已撤回消息不返回展示文本。
+- Host API 1.11 新增流 `session.reply.watch`：运行中的会话正在写、尚未入库的回答。每一项是新增文字、撤回（该次尝试失败、被取消或将重试）或回答对应的转录行号。Desktop 在会话中实时显示，结束后读取已入库的行。实时副本有大小上限，只在运行期间存在于内存，不会成为事件、转录行或模型输入。仅当 `features.reasoningStream` 开启时才携带实时思考；正在写的工具调用只给出名称和大小。该流需要单独的能力 `sessions.reply.watch.v1`。旧版客户端或服务端仍在回答入库后显示。
 - Desktop 将无正文的助手工具调用与对应收据归组。`detail_required` 只标识调用，不披露结果正文；它与超长省略、隐私撤回分别展示。
 - `storage.mode: central` 按规范工作区路径分库，默认 `~/.local/state/lumencortex/workspaces/<key>/`，支持 `XDG_STATE_HOME`。仅全局 `storage.dir` 可改集中根目录。`workspace` 使用项目 `.lumencortex/`，首次建库写入忽略规则 `*`，拒绝读取被 Git 追踪的库。选择路径不搬迁数据，未显式指定时保留旧库发现规则。
 - 禁用工具策略独立存于 `$XDG_STATE_HOME/lumencortex/tool-policies/<workspace-key>/`（默认根 `~/.local/state`），不随历史目录迁移。更换旧版自定义根目录前，请按原配置逐个打开工作区以承接旧策略；只读预览不迁移。无法核验旧策略时设置页拒绝切换。手改文件会绕过检查，此时请先恢复旧目录并打开工作区。宿主显式指定的 `RepoDir` 仍独立隔离。
@@ -92,7 +93,7 @@ $$
 - 非修复时，将非负的 $P-F$ 除以 4 向下取整，最多预留 `BaseGateSlack`（紧凑反馈 1,950，详细反馈 7,718）。刚收到 `OriginCompletionBlocked` 时预留为零；后续从扣除 $F$ 和必需修复组后的剩余空间中恢复，最多到基础预留。1,024 单位的保底空间和修复借用均不能突破 $H$。必需历史仍放不下时，沿用溢出、故障转移和受控放宽下界规则。
 - 用 `window.GroupTokens` 按完整组计入最近的助手交互、未读结果或尚未消费的用户输入。$N$ **不计** `epochSeq - 1`：早期 `note_write` 可以约束 State 表示方式，不能因此放大 $U$。
 - $W$ 是输入目标，不是第二个物理容量；不从 $W$ 再扣 $O$ 或 $G(C)$。校准为 1:1、无额外工具保护量、$C=1{,}000{,}000$、$W=272{,}000$ 时，$A=255{,}000$，且 $255{,}000+7{,}718=262{,}718<272{,}000$。这是算例，不保证计费档位。
-- HostAPI 1.5–1.9：`ContextLimit = C`，`UsableLimit = ContextLimit - OutputReserve - EffectiveMargin = U`，`Used = System + State + Tools + History <= UsableLimit`。发送的视图计入 History。上述恒等式不把估算值当成上游实测值。
+- HostAPI 1.5–1.11：`ContextLimit = C`，`UsableLimit = ContextLimit - OutputReserve - EffectiveMargin = U`，`Used = System + State + Tools + History <= UsableLimit`。发送的视图计入 History。上述恒等式不把估算值当成上游实测值。
 
 #### 2. 水位与近期历史
 

@@ -7,9 +7,10 @@
 import { useEffect, useMemo, type ReactNode, type Ref } from "react";
 import { NewTaskComposer } from "../components/composer/NewTaskComposer";
 import type { ComposerCopy } from "../components/composer/Composer";
-import { ConfigWarnings } from "../components/config/ConfigWarnings";
 import type { SettingsPane } from "../components/settings/SettingsView";
+import { ConfigNotice } from "../components/thread/ConfigNotice";
 import { ModelFallbackNotice } from "../components/thread/ModelFallbackNotice";
+import { threadCopy, ThreadCopyContext } from "../components/thread/thread-copy";
 import { ThreadWorkspace } from "../components/thread/ThreadWorkspace";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { fill } from "../lib/i18n/fill";
@@ -22,6 +23,7 @@ import { composerModelOptions, pickerPlaceholder } from "./model-selection";
 import { sessionStatusLabel, threadWorkspaceLabels } from "./presentation-model";
 import { ThreadTasksLayer, type ThreadTaskExtras } from "./ThreadTasksLayer";
 import { HarnessContext } from "./hooks/useHarness";
+import { useFollowReply } from "./hooks/useLiveReply";
 import { LiveHarness } from "../components/thread/LiveHarness";
 import { useWorkbenchState } from "../workbench/store/store";
 import { ThreadUnavailable } from "./ThreadUnavailable";
@@ -78,7 +80,12 @@ export function ConversationView(props: Props) {
   useEffect(() => {
     if (liveRun && atLatest) void jumpToLatest();
   }, [liveRun, atLatest, jumpToLatest, c.workspaceGeneration]);
-  const body = <ConversationBody {...props} />;
+  const followed = shown && !c.harness.external && c.session ? c.sessionId : "";
+  useFollowReply({
+    sessionId: followed, generation: c.workspaceGeneration, running: c.running,
+    loadedThrough: atLatest ? c.messages.at(-1)?.seq ?? -1 : undefined, loadRows: c.loadNewest,
+  });
+  const body = <ThreadCopyContext.Provider value={threadCopy(props.labels)}><ConversationBody {...props} /></ThreadCopyContext.Provider>;
   return (
     <HarnessContext.Provider value={{ ...c.harness, onTrust: () => props.onOpenSettings("workspace"), busy: c.busy }}>
       {liveRun
@@ -116,9 +123,10 @@ function ConversationBody({
   onOpenInIde,
   onJumpToQuote,
 }: Props) {
+  const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
+  const threadLabels = useMemo(() => threadWorkspaceLabels(labels), [labels]);
   const composerModels = composerModelOptions(c.pickerModels, labels);
   const activeSubagents = useMemo(() => c.subagents.filter((node) => node.active), [c.subagents]);
-  const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
   const current = c.session;
   // A chosen model the session is not pinned to yet is sent on the next turn; mark it pending.
   const modelPending = Boolean(current && c.modelRef !== current.modelRef);
@@ -131,7 +139,7 @@ function ConversationBody({
     variant === "panel" ? { composerPlaceholder: labels.agentPanelPlaceholder } : {},
   );
   const quotes = { items: c.quotes, target: c.quoteTarget, status: c.quoteStatus, onRemove: c.removeQuote, onConfirm: c.confirmQuote, onJump: onJumpToQuote };
-  const configNotice = !c.harness.external && <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} hideDefaultLimit onTrust={onTrustWorkspace} />;
+  const configNotice = !c.harness.external && <ConfigNotice labels={labels} warnings={config.warnings} trusting={trusting} onTrust={onTrustWorkspace} />;
 
   // A thread tab with no thread behind it is a state of its own, not the new-conversation composer.
   if (c.sessionId && !current) return <ThreadUnavailable labels={labels} onClose={onCloseUnavailable} />;
@@ -190,6 +198,7 @@ function ConversationBody({
           session={current}
           runtime={c.runtime}
           messages={c.messages}
+          loaded={c.messagesLoaded}
           hasOlderMessages={c.messages.length > 0 && c.messages[0].seq > 0}
           historicalMessages={!c.atLatest}
           loadingOlderMessages={c.loadingOlder}
@@ -216,10 +225,12 @@ function ConversationBody({
           quotes={quotes}
           contextPaths={c.contextPaths}
           notice={c.harness.external ? (c.harness.needsStart && !c.running &&
-            <div className="notice-line" role="status">{labels.harnessStartHint}
-              <button type="button" className="btn btn-secondary btn-sm" disabled={c.busy || !c.harness.ready} onClick={() => void c.start()}>{labels.start}</button>
+            <div className="dock-notice dock-notice-line" role="status">
+              <span className="dock-notice-text">{labels.harnessStartHint}</span>
+              <button type="button" className="thread-inline-action is-main" disabled={c.busy || !c.harness.ready} onClick={() => void c.start()}>{labels.start}</button>
             </div>)
-            : <>{configNotice}<ModelFallbackNotice events={events} sessionId={current.id} labels={labels} /></>}
+            : configNotice}
+          runNotice={!c.harness.external && <ModelFallbackNotice events={events} sessionId={current.id} labels={labels} />}
           goal={c.goal}
           busy={c.busy}
           workflowSummary={c.workflowSummary}
@@ -231,7 +242,7 @@ function ConversationBody({
           onOpenChanges={onOpenChanges ? () => onOpenChanges(current.id) : undefined}
           onOpenInIde={onOpenInIde ? () => onOpenInIde(current.id) : undefined}
           textareaRef={textareaRef}
-          labels={threadWorkspaceLabels(labels, modelPlaceholder)}
+          labels={threadLabels}
           composerLabels={composerCopy}
           onGoalChange={c.setGoal}
           onModelChange={c.selectModel}

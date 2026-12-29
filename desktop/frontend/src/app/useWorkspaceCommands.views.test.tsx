@@ -23,7 +23,7 @@ function setup(route: WorkspaceRoute, error: string) {
   const panel = { toggleTerminal: vi.fn(), toggleConsole: vi.fn() };
   const onSetRoute = vi.fn();
   const onInspectorTabChange = vi.fn();
-  const onInspectorOpenChange = vi.fn();
+  const onAuxiliaryChange = vi.fn();
   const shell = createRef<ShellActions | null>() as { current: ShellActions | null };
   shell.current = null;
   const { result } = renderHook(() => useWorkspaceCommands({
@@ -54,28 +54,31 @@ function setup(route: WorkspaceRoute, error: string) {
     error,
     onClearError: vi.fn(),
     onOpenWorkspace: vi.fn(),
+    auxiliary: { view: "inspector", open: false },
+    onAuxiliaryChange,
     onInspectorTabChange,
-    onInspectorOpenChange,
   }));
-  return { result, onSetRoute, onInspectorTabChange, onInspectorOpenChange };
+  return { result, onSetRoute, onInspectorTabChange, onAuxiliaryChange };
 }
 
 describe("recovery from a permissions error", () => {
   const permissions = "Error: tool is disabled by policy";
 
   it("opens the run tab where the conversation is in front", () => {
-    const { result, onSetRoute, onInspectorOpenChange } = setup({ kind: "thread", sessionId: "s1" }, permissions);
+    const { result, onSetRoute, onInspectorTabChange, onAuxiliaryChange } = setup({ kind: "thread", sessionId: "s1" }, permissions);
     act(() => result.current.recovery?.run());
     expect(onSetRoute).not.toHaveBeenCalled();
-    expect(onInspectorOpenChange).toHaveBeenCalledWith(true);
+    expect(onInspectorTabChange).toHaveBeenCalledWith("run");
+    expect(onAuxiliaryChange).toHaveBeenCalledWith({ view: "inspector", open: true });
   });
 
   // The tab's position is the Notebook and Core's execution runtimes are off, so the conversation is
   // what is in front (DESIGN §15.1). The position must survive: it comes back when execution is on.
   it("brings the notebook-positioned tab's conversation forward without rewriting the position", () => {
-    const { result, onSetRoute, onInspectorOpenChange } = setup({ kind: "thread", sessionId: "s1", view: "notebook" }, permissions);
+    const { result, onSetRoute, onInspectorTabChange, onAuxiliaryChange } = setup({ kind: "thread", sessionId: "s1", view: "notebook" }, permissions);
     act(() => result.current.recovery?.run());
     expect(onSetRoute).not.toHaveBeenCalled();
-    expect(onInspectorOpenChange).toHaveBeenCalledWith(true);
+    expect(onInspectorTabChange).toHaveBeenCalledWith("run");
+    expect(onAuxiliaryChange).toHaveBeenCalledWith({ view: "inspector", open: true });
   });
 });

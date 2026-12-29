@@ -1,5 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useLightDismiss } from "./useLightDismiss";
+import { usePresence } from "./usePresence";
+
+export type PopoverPlacement = "below-start" | "below-center" | "below-end" | "above-start" | "above-end";
 
 /**
  * Popover anchored to its parent `.popover-anchor` (position: relative). Closes on Escape, on a press
@@ -8,7 +11,7 @@ import { useLightDismiss } from "./useLightDismiss";
 export function AnchoredPopover({ open, onClose, placement = "below-start", label, className = "", children }: {
   open: boolean;
   onClose: () => void;
-  placement?: "below-start" | "below-end" | "above-start" | "above-end";
+  placement?: PopoverPlacement;
   label: string;
   className?: string;
   children: ReactNode;
@@ -16,6 +19,7 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const { present, layer } = usePresence(open);
 
   useLightDismiss(open, (node) => {
     const anchor = ref.current?.parentElement;
@@ -33,9 +37,9 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
-  if (!open) return null;
+  if (!present) return null;
   return (
-    <div ref={ref} role="dialog" aria-label={label} className={`popover popover-${placement} ${className}`.trim()}>
+    <div {...layer} ref={ref} role="dialog" aria-label={label} className={`popover popover-${placement} ${className}`.trim()}>
       {children}
     </div>
   );

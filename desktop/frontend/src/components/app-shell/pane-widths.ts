@@ -1,9 +1,9 @@
 /*
- * How AppShell shares the window's width between its columns: the rail, the sidebar, the main pane and
- * the right-hand column. Pure, so the arithmetic is tested without a layout engine (pane-widths.test.ts);
+ * How AppShell shares the window's width between its columns: the rail (the IDE's), the sidebar, the main
+ * pane and the right-hand column. Pure, so the arithmetic is tested without a layout engine (pane-widths.test.ts);
  * visual-tests/responsive.spec.ts measures the result in the browser.
  */
-import { SIDEBAR_WIDTH, type LayoutPreference } from "../../lib/layout-preference";
+import type { LayoutPreference, PaneBounds } from "../../lib/layout-preference";
 import type { InspectorSpec } from "./inspector-column";
 import type { KeptInspector } from "./InspectorFrame";
 
@@ -22,7 +22,10 @@ type Input = {
   width: number;
   /** A compact window has no right inset: the panes run to its edge. */
   compact: boolean;
+  /** The workspace in front has a rail. Without one the main pane keeps an inset of its own while the sidebar is away. */
+  rail: boolean;
   layout: Pick<LayoutPreference, "sidebarWidth" | "inspectorWidth">;
+  sidebar: PaneBounds;
   spec: InspectorSpec;
   sidebarInline: boolean;
   inspectorInline: boolean;
@@ -35,16 +38,17 @@ type Input = {
  * both before the main pane drops below its workspace's minimum (`spec.mainMin`, else MAIN_MIN). When even
  * the narrowest columns leave less than that, the columns keep their minimums and the main pane narrows.
  */
-export function paneWidths({ width, compact, layout, spec, sidebarInline, inspectorInline, kept }: Input) {
-  const panes = width - RAIL_W - (compact ? 0 : PANE_GAP);
+export function paneWidths({ width, compact, rail, layout, sidebar, spec, sidebarInline, inspectorInline, kept }: Input) {
+  const inset = compact ? 0 : PANE_GAP;
+  const panes = width - (rail ? RAIL_W : sidebarInline ? 0 : inset) - inset;
   const mainMin = spec.mainMin ?? MAIN_MIN;
   const inspectorReserved = inspectorInline ? PANE_GAP + layout.inspectorWidth : 0;
-  const sidebarMax = Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, panes - inspectorReserved - mainMin));
+  const sidebarMax = Math.max(sidebar.min, Math.min(sidebar.max, panes - inspectorReserved - mainMin));
   const sidebarW = Math.min(layout.sidebarWidth, sidebarMax);
   const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, panes - PANE_GAP - (sidebarInline ? sidebarW : 0) - mainMin));
   const inspectorW = Math.min(layout.inspectorWidth, inspectorMax);
   const keptDocks = kept?.open && width >= kept.spec.dockMin;
-  const keptMax = kept ? panes - PANE_GAP - (kept.spec.mainMin ?? MAIN_MIN) : 0;
+  const keptMax = kept ? width - RAIL_W - inset - PANE_GAP - (kept.spec.mainMin ?? MAIN_MIN) : 0;
   return {
     sidebarMax,
     sidebarW,

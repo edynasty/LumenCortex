@@ -30,7 +30,6 @@ const labels = {
   disabled: "Disabled",
   draftBar: draftBarLabels(copy.en),
   effect: copy.en.effectNextRun,
-  empty: "No tools",
   legacyChanged: "Legacy file changed",
 };
 
@@ -47,7 +46,7 @@ describe("ToolPermissionsPanel", () => {
     const user = userEvent.setup();
     mocks.toolPermissions.mockResolvedValue({ scope: "global", disabled: [], globalDisabled: [], globalDigest: "g1", revision: 0 });
     const onConfigChanged = vi.fn();
-    render(<ToolPermissionsPanel workspace="" mcpTools={[]} labels={labels} onError={vi.fn()} onConfigChanged={onConfigChanged} />);
+    render(<ToolPermissionsPanel locale="en" workspace="" mcpTools={[]} labels={labels} onError={vi.fn()} onConfigChanged={onConfigChanged} />);
     const bash = screen.getByRole("switch", { name: "bash" });
     await waitFor(() => expect(bash).toBeEnabled());
     await user.click(bash);
@@ -59,7 +58,7 @@ describe("ToolPermissionsPanel", () => {
   it("locks global restrictions without copying them into a project save", async () => {
     const user = userEvent.setup();
     mocks.toolPermissions.mockResolvedValue({ scope: "workspace", attachmentId: "a1", disabled: [], globalDisabled: ["bash"], globalDigest: "g1", revision: 4 });
-    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={vi.fn()} />);
+    render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={vi.fn()} />);
     const bash = screen.getByRole("switch", { name: "bash" });
     await waitFor(() => expect(bash).toHaveAttribute("aria-checked", "false"));
     expect(bash).toBeDisabled();
@@ -72,6 +71,7 @@ describe("ToolPermissionsPanel", () => {
     const user = userEvent.setup();
     render(
       <ToolPermissionsPanel
+        locale="en"
         workspace="/repo"
         mcpTools={[]}
         labels={labels}
@@ -100,6 +100,7 @@ describe("ToolPermissionsPanel", () => {
 
     render(
       <ToolPermissionsPanel
+        locale="en"
         workspace="/repo"
         mcpTools={[]}
         labels={labels}
@@ -120,7 +121,7 @@ describe("ToolPermissionsPanel", () => {
     mocks.saveToolPermissions
       .mockRejectedValueOnce(new Error("PRECONDITION_FAILED: policy changed"))
       .mockImplementationOnce(async (value) => value);
-    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={onError} />);
+    render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={onError} />);
 
     await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -146,11 +147,11 @@ describe("ToolPermissionsPanel", () => {
     mocks.toolPermissions
       .mockResolvedValueOnce({ disabled: [], revision: 3 })
       .mockResolvedValueOnce({ disabled: ["lsp_rename"], revision: 4 });
-    const first = render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    const first = render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
     await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
     first.unmount();
 
-    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
     await waitFor(() => expect(screen.getByRole("switch", { name: /^lsp_rename$/i })).toHaveAttribute("aria-checked", "false"));
     expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "false");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -163,7 +164,7 @@ describe("ToolPermissionsPanel", () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<{ disabled: string[]; revision: number }>();
     mocks.toolPermissions.mockReturnValueOnce(pending.promise);
-    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
     await user.click(await screen.findByRole("switch", { name: /^bash$/i }));
     expect(screen.getByRole("switch", { name: /^bash$/i })).toHaveAttribute("aria-checked", "true");
     expect(mocks.saveToolPermissions).not.toHaveBeenCalled();
@@ -181,7 +182,7 @@ describe("ToolPermissionsPanel", () => {
 
   it("says why saving is refused while the retired Desktop file changed", async () => {
     mocks.toolPermissions.mockResolvedValue({ disabled: [], revision: 2, legacyChanged: true });
-    render(<ToolPermissionsPanel workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
+    render(<ToolPermissionsPanel locale="en" workspace="/repo" mcpTools={[]} labels={labels} onError={() => undefined} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Legacy file changed");
   });
 });

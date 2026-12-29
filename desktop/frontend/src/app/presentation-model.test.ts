@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSidebarGroups } from "./presentation-model";
+import { buildThreadGroups } from "./presentation-model";
 import type { Session } from "../types";
 
 const labels = {
@@ -46,7 +46,7 @@ describe("presentation model", () => {
       session("child", "running", { parentSessionId: "active" }),
     ];
 
-    const groups = buildSidebarGroups({
+    const groups = buildThreadGroups({
       sessions,
       activeRunIds: new Set(["active"]),
       workspace: "/repo",
@@ -86,7 +86,7 @@ describe("presentation model", () => {
       session("archived-child", "failed", { parentSessionId: "parent", archived: true }),
     ];
 
-    const groups = buildSidebarGroups({ sessions, activeRunIds: new Set(["parent", "running-child"]), workspace: "/repo", labels });
+    const groups = buildThreadGroups({ sessions, activeRunIds: new Set(["parent", "running-child"]), workspace: "/repo", labels });
 
     // The Focus Pulse counts the attention group, so a subagent stopped at a gate reaches it too.
     expect(groups.map((group) => [group.key, group.sessions.map((item) => item.session.id)])).toEqual([
@@ -101,7 +101,7 @@ describe("presentation model", () => {
   it("files an archived child in the archived group, like the All Sessions archive", () => {
     // The sidebar and All Sessions share the filing rule (DESIGN §2): an archived child keeps its own
     // group instead of disappearing from every group.
-    const groups = buildSidebarGroups({
+    const groups = buildThreadGroups({
       sessions: [
         session("active", "running"),
         session("child", "completed", { parentSessionId: "active", archived: true }),

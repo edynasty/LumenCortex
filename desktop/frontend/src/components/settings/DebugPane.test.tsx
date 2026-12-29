@@ -21,7 +21,7 @@ describe("Settings → Debugging", () => {
   it("says a changed switch applies after the project reopens, and reopens it", async () => {
     mocks.host.mockResolvedValue({ environment: false, discover: true, source: "", adapters: [] });
     const reopen = vi.fn();
-    render(<DebugPane labels={labels} where={where} onReopenProject={reopen} onError={() => {}} />);
+    render(<DebugPane locale="en" labels={labels} where={where} onReopenProject={reopen} onError={() => {}} />);
     expect(await screen.findByText(labels.rdReopenBody)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: labels.rdReopen }));
     expect(reopen).toHaveBeenCalled();
@@ -32,7 +32,7 @@ describe("Settings → Debugging", () => {
       environment: false, discover: true, source: "setting",
       adapters: [{ id: "lldb", language: "c", available: true, version: "19" }, { id: "delve", language: "go", available: false, reason: "dlv not on PATH" }],
     });
-    render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    render(<DebugPane locale="en" labels={labels} where={where} onError={() => {}} />);
     expect(await screen.findByText("dlv not on PATH")).toBeInTheDocument();
     expect(screen.getByText(`${labels.settingsDebugAvailable} 19`)).toBeInTheDocument();
     expect(screen.queryByText(labels.rdReopenBody)).toBeNull();
@@ -41,7 +41,7 @@ describe("Settings → Debugging", () => {
   it("changes the daemon's preference against the revision shown, and leaves it alone when LCX_DEBUG_CONFIG decides", async () => {
     mocks.host.mockResolvedValue({ environment: false, discover: false, source: "", adapters: [], revision: "7" });
     mocks.set.mockResolvedValue({ environment: false, discover: true, source: "", adapters: [], revision: "8" });
-    const { unmount } = render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    const { unmount } = render(<DebugPane locale="en" labels={labels} where={where} onError={() => {}} />);
     const toggle = await screen.findByRole("switch", { name: labels.settingsDebugDiscover });
     await waitFor(() => expect(toggle).toBeEnabled());
     await userEvent.click(toggle);
@@ -50,7 +50,7 @@ describe("Settings → Debugging", () => {
     unmount();
 
     mocks.host.mockResolvedValue({ environment: true, discover: false, source: "environment", adapters: [] });
-    render(<DebugPane labels={labels} where={where} onError={() => {}} />);
+    render(<DebugPane locale="en" labels={labels} where={where} onError={() => {}} />);
     expect(await screen.findByText(labels.settingsDebugEnvironment)).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: labels.settingsDebugDiscover })).toBeDisabled();
   });

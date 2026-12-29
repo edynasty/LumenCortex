@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -308,4 +310,114 @@ func (a *App) stopSessionWatchForShutdown() {
 
 func emitRuntimeEventToPage(ctx context.Context, event runtimeEvent) {
 	wailsruntime.EventsEmit(ctx, runtimeEventName, event)
+}
+
+// replyEventName is the Wails event live replies are forwarded on. They are not runtime events: they are
+// never stored, and a notice holds only what is new since the previous one.
+const replyEventName = "session:reply"
+
+// maxReplyWatches bounds the sessions one window follows at a time. The daemon shares its stream slots
+// between every client.
+const maxReplyWatches = 8
+
+// replyWatches are the live replies the window follows, one stream per session it shows.
+type replyWatches struct {
+	mu     sync.Mutex
+	open   map[string]*replyWatch
+	closed bool
+}
+
+type replyWatch struct {
+	generation uint64
+	cancel     context.CancelFunc
+}
+
+// WatchReplies makes sessionIDs, sessions of the workspace of generation, the ones whose live reply
+// reaches the page as session:reply. One that is already followed keeps its stream; one that is not named
+// any more stops. It never waits for the daemon: a stream that cannot open, or that ends, sends one last
+// notice of kind "closed", and the thread shows answers when they are stored.
+func (a *App) WatchReplies(generation uint64, sessionIDs []string) error {
+	if len(sessionIDs) > maxReplyWatches {
+		return fmt.Errorf("a window follows at most %d live replies", maxReplyWatches)
+	}
+	if a.ctx == nil {
+		return errNoWindowContext
+	}
+	r := &a.replies
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errAppClosing
+	}
+	// Read under the lock: a call from the project the window has left must not take the place of the
+	// streams of the one it shows.
+	if generation != a.backend.Generation() {
+		return backend.ErrWorkspaceChanged
+	}
+	r.keepLocked(func(id string, w *replyWatch) bool {
+		return w.generation == generation && slices.Contains(sessionIDs, id)
+	})
+	for _, id := range sessionIDs {
+		if id == "" || r.open[id] != nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(a.life)
+		w := &replyWatch{generation: generation, cancel: cancel}
+		if r.open == nil {
+			r.open = make(map[string]*replyWatch)
+		}
+		r.open[id] = w
+		go a.followReply(ctx, id, w)
+	}
+	return nil
+}
+
+func (a *App) followReply(ctx context.Context, sessionID string, w *replyWatch) {
+	defer w.cancel()
+	// The workspace is replaced a moment before its streams are stopped; nothing of it is sent by then.
+	current := func() bool {
+		return a.replies.open[sessionID] == w && a.backend.Generation() == w.generation
+	}
+	// Why it ended does not matter to the page: whether the daemon cannot serve it, withdrew it or left,
+	// the thread is back to showing stored answers.
+	_ = a.backend.FollowReply(ctx, sessionID, w.generation, func(notice backend.ReplyNotice) {
+		a.replies.mu.Lock()
+		defer a.replies.mu.Unlock()
+		// Sent under the lock, so nothing of a replaced stream follows its replacement's first notice.
+		if current() {
+			a.emitReply(a.ctx, notice)
+		}
+	})
+	a.replies.mu.Lock()
+	defer a.replies.mu.Unlock()
+	if current() {
+		a.emitReply(a.ctx, backend.ReplyNotice{SessionID: sessionID, Kind: backend.ReplyClosed})
+	}
+	if a.replies.open[sessionID] == w {
+		delete(a.replies.open, sessionID)
+	}
+}
+
+// keepLocked stops every stream keep refuses.
+func (r *replyWatches) keepLocked(keep func(id string, w *replyWatch) bool) {
+	for id, w := range r.open {
+		if !keep(id, w) {
+			w.cancel()
+			delete(r.open, id)
+		}
+	}
+}
+
+// stopRepliesBefore stops the live replies of a workspace the window has left.
+func (a *App) stopRepliesBefore(generation uint64) {
+	a.replies.mu.Lock()
+	defer a.replies.mu.Unlock()
+	a.replies.keepLocked(func(_ string, w *replyWatch) bool { return w.generation >= generation })
+}
+
+func (a *App) stopRepliesForShutdown() {
+	a.replies.mu.Lock()
+	defer a.replies.mu.Unlock()
+	a.replies.closed = true
+	a.replies.keepLocked(func(string, *replyWatch) bool { return false })
 }

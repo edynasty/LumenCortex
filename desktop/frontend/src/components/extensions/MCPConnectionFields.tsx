@@ -62,7 +62,7 @@ export function MCPConnectionFields({ labels, controller }: { labels: Extensions
             />
           </label>
           {scopedMaskedConfig?.argsMasked && (
-            <label className="span-2 pane-hint">
+            <label className="span-2 field-help">
               <input type="checkbox" checked={details?.clearArgs ?? false} disabled={busy} onChange={(event) => setForm((current) => ({
                 ...current, argsText: "", daemon: { ...current.daemon!, clearArgs: event.target.checked || undefined },
               }))} /> {copy.clearArgs}
@@ -80,13 +80,13 @@ export function MCPConnectionFields({ labels, controller }: { labels: Extensions
             disabled={busy}
             onChange={(event) => setForm((current) => ({ ...current, daemon: { ...current.daemon!, includeText: event.target.value } }))}
           />
-          <small className="pane-hint">{copy.includeHint}</small>
+          <small className="field-help">{copy.includeHint}</small>
         </label>
       )}
       {details && fields.map((kind) => (
         <fieldset className="field span-2 mcp-secret-fields" key={kind}>
           <legend className="field-label">{copy[kind]}</legend>
-          {scopedMaskedConfig && <small className="pane-hint">{copy.referenceHint}</small>}
+          {scopedMaskedConfig && <small className="field-help">{copy.referenceHint}</small>}
           {Object.entries(maskedConfig?.[kind] ?? {}).map(([key, value]) => (
             <label className="field" key={key}>
               <span className="field-label"><span className="mono">{key}</span>{value.masked && <small> · {scopedMaskedConfig ? copy.masked : copy.hidden}</small>}</span>

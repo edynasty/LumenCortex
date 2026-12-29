@@ -1,5 +1,5 @@
-import { useContext } from "react";
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { StrictMode, useContext } from "react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HarnessView, Session } from "../../types";
@@ -218,8 +218,10 @@ describe("external executor", () => {
     const rendered = render(<Run runId="r1" reconcile={reconcile} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(750); });
     expect(rpc.harnessState).toHaveBeenCalledTimes(2);
+    const turn = screen.getByRole("group", { name: "OMP", hidden: true });
+    expect(turn).toHaveTextContent("Partial answer");
+    fireEvent.click(within(turn).getByRole("button", { name: labels.messageThought, hidden: true }));
     expect(screen.getByText("Visible thought")).toBeInTheDocument();
-    expect(screen.getByText("Partial answer")).toBeVisible();
     expect(screen.queryByText("Forever")).toBeNull();
     const allow = screen.getByRole("button", { name: /Allow once/ });
     fireEvent.click(allow);
@@ -228,12 +230,46 @@ describe("external executor", () => {
     await act(async () => decision.resolve({ harness: "omp", runId: "r1", status: "completed" }));
     await act(async () => pending.resolve(live));
     expect(reconcile).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Partial answer")).toBeNull();
+    expect(screen.queryByRole("group", { name: "OMP", hidden: true })).toBeNull();
     expect(screen.queryByText("Visible thought")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     rpc.harnessState.mockResolvedValueOnce(live);
     await act(async () => rendered.rerender(<Run runId="r2" reconcile={reconcile} />));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(rpc.probeHarness).not.toHaveBeenCalled();
+  });
+
+  it("bypasses prefix-only pacing when Core's 128 KiB tail slides or redacts an earlier prefix", async () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r1", text: "Start" }} labels={labels} /></StrictMode>,
+    );
+    const turn = () => screen.getByRole("group", { name: "OMP", hidden: true });
+    expect(turn()).toHaveTextContent("Start");
+
+    const grown = `Start ${"word ".repeat(40)}END_GROWTH`;
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r1", text: grown }} labels={labels} /></StrictMode>);
+    expect(turn()).not.toHaveTextContent("END_GROWTH");
+
+    const firstTail = `…${"a".repeat(131040)} TAIL_ONE`;
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r1", text: firstTail }} labels={labels} /></StrictMode>);
+    expect(turn().textContent).toContain("TAIL_ONE");
+    await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+    expect(turn().textContent).toContain("TAIL_ONE");
+
+    const secondTail = `…${"b".repeat(131040)} TAIL_TWO`;
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r1", text: secondTail }} labels={labels} /></StrictMode>);
+    expect(turn().textContent).toContain("TAIL_TWO");
+    expect(turn().textContent).not.toContain("TAIL_ONE");
+    await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+    expect(turn().textContent).toContain("TAIL_TWO");
+
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r2", text: "token sk-raw" }} labels={labels} /></StrictMode>);
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r2", text: "token redacted_value" }} labels={labels} /></StrictMode>);
+    expect(turn().textContent).toContain("token redacted_value");
+    rerender(<StrictMode><HarnessTurn view={{ harness: "omp", status: "running", runId: "r2", text: "token redacted_value AFTER" }} labels={labels} /></StrictMode>);
+    expect(turn().textContent).toContain("token redacted_value AFTER");
+    await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+    expect(turn().textContent).toContain("token redacted_value AFTER");
   });
 });

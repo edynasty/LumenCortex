@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, SIDEBAR_WIDTH } from "../../lib/layout-preference";
+import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, PROJECTS_WIDTH, SIDEBAR_WIDTH } from "../../lib/layout-preference";
 import type { InspectorSpec } from "./inspector-column";
 import { IDE_MAIN_MIN, MAIN_MIN, PANE_GAP, RAIL_W, paneWidths } from "./pane-widths";
 
@@ -8,8 +8,10 @@ const ide: InspectorSpec = { bounds: AGENT_PANEL_WIDTH, dockMin: 1024, mainMin: 
 
 /** What the main pane is left with: the panes' share less the docked columns and the gap before the right one. */
 function mainWidth(width: number, spec: InspectorSpec, sidebarWidth: number, inspectorWidth: number) {
-  const result = paneWidths({ width, compact: false, layout: { sidebarWidth, inspectorWidth }, spec, sidebarInline: true, inspectorInline: true });
-  return { ...result, main: width - RAIL_W - PANE_GAP - result.sidebarW - PANE_GAP - result.inspectorW };
+  const rail = spec === ide;
+  const sidebar = rail ? SIDEBAR_WIDTH : PROJECTS_WIDTH;
+  const result = paneWidths({ width, compact: false, rail, layout: { sidebarWidth, inspectorWidth }, sidebar, spec, sidebarInline: true, inspectorInline: true });
+  return { ...result, main: width - (rail ? RAIL_W : 0) - PANE_GAP - result.sidebarW - PANE_GAP - result.inspectorW };
 }
 
 describe("paneWidths", () => {
@@ -21,13 +23,13 @@ describe("paneWidths", () => {
   // Whatever widths were saved (dragged to either end), once both columns fit at their minimums the main
   // pane keeps its own: the gaps are counted, and each workspace's minimum is its own.
   it("never takes the main pane below its workspace's minimum while the narrowest columns fit", () => {
-    for (const [spec, mainMin] of [[agents, MAIN_MIN], [ide, IDE_MAIN_MIN]] as const) {
+    for (const [spec, mainMin, bounds] of [[agents, MAIN_MIN, PROJECTS_WIDTH], [ide, IDE_MAIN_MIN, SIDEBAR_WIDTH]] as const) {
       for (let width = spec.dockMin; width <= 2560; width += 7) {
-        for (const sidebar of [SIDEBAR_WIDTH.min, SIDEBAR_WIDTH.initial, SIDEBAR_WIDTH.max]) {
+        for (const sidebar of [bounds.min, bounds.initial, bounds.max]) {
           for (const inspector of [spec.bounds.min, spec.bounds.initial, spec.bounds.max]) {
             const result = mainWidth(width, spec, sidebar, inspector);
             expect(result.main, `${spec.label} @${width} sidebar ${sidebar} column ${inspector}`).toBeGreaterThanOrEqual(mainMin);
-            expect(result.sidebarW).toBeGreaterThanOrEqual(SIDEBAR_WIDTH.min);
+            expect(result.sidebarW).toBeGreaterThanOrEqual(bounds.min);
             expect(result.inspectorW).toBeGreaterThanOrEqual(spec.bounds.min);
             expect(result.sidebarW).toBeLessThanOrEqual(sidebar);
             expect(result.inspectorW).toBeLessThanOrEqual(inspector);
@@ -44,7 +46,7 @@ describe("paneWidths", () => {
 
   it("keeps the other workspace's column only where that workspace could dock it, within its own limits", () => {
     const kept = { mode: "ide", node: null, open: true, width: 700, spec: ide };
-    const base = { compact: false, layout: { sidebarWidth: 264, inspectorWidth: 320 }, spec: agents, sidebarInline: true, inspectorInline: false };
+    const base = { compact: false, rail: false, sidebar: PROJECTS_WIDTH, layout: { sidebarWidth: 264, inspectorWidth: 320 }, spec: agents, sidebarInline: true, inspectorInline: false };
     expect(paneWidths({ ...base, width: 1000, kept }).kept).toBeUndefined();
     expect(paneWidths({ ...base, width: 1100, kept: { ...kept, open: false } }).kept).toBeUndefined();
     // 1100 - rail - inset - gap - the IDE's own minimum.

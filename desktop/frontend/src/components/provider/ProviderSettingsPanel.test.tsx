@@ -212,7 +212,8 @@ describe("ProviderSettingsPanel", () => {
     mocks.providerCatalogScope.mockResolvedValue(file);
     mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "v2" }));
     renderPanel({ onConfigChanged });
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    await user.click(await screen.findByRole("button", { name: /^p .*2 models/ }));
+    const toggle = screen.getByRole("switch", { name: /Fast.*p\/a/ });
     expect(toggle).toBeChecked();
     expect(screen.getByRole("switch", { name: /Fast.*p\/b/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: /Role routing/ }));
@@ -392,6 +393,7 @@ describe("ProviderSettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "OpenAI Responses" }));
     expect(screen.getByRole("radio", { name: "OpenAI Responses" })).toBeChecked();
     expect(screen.getByText(/sends \/v1\/responses requests/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "More options" }));
     expect(screen.getByPlaceholderText("https://api.openai.com/v1/responses")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -686,7 +688,7 @@ describe("ProviderSettingsPanel", () => {
     renderPanel();
 
     // Setting a default model saves the catalog without touching the provider entry.
-    await screen.findByRole("button", { name: "Old old · 1 models" });
+    await screen.findByRole("button", { name: /^Old .*1 model/ });
     await user.click(screen.getByRole("button", { name: "Set default" }));
     await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1));
     const saved = mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.old;

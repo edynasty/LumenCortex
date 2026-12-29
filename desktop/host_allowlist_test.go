@@ -9,7 +9,8 @@ package main
 // What the walk does not see (HBS08-NEON-F06): a call through a function-typed field or variable
 // (startIntentHook, presentationWriteHook, rowReadHook, worktreeCreateStageHook, deleteDispatchHook,
 // daemonImportCommitHook, finderOpenHook, afterBackendOpenHook, afterHubSubscribeHook, eventKnown,
-// emitHubEvent, emitRuntimeEvent, stopHubEvents, openFilesDialog, openDirectoryDialog), through an
+// emitHubEvent, emitRuntimeEvent, stopHubEvents, openFilesDialog, openDirectoryDialog, and the island's
+// start, open and approve, which are the native panel, the window and ApproveListedGate), through an
 // interface method or of a generic function instantiated with several type arguments
 // (*ast.IndexListExpr) is not followed to its target. Such a seam must not call Core outside the Host
 // contract on the production path: today each is nil in production (test hooks), a Desktop-only

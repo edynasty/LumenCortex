@@ -31,8 +31,13 @@ keys.forEach(({ key, at }, i) => {
 const subscriptions = {
   onRuntimeEvent: "event:runtime:event",
   onHubEvent: "event:hub:event",
+  onReply: "event:session:reply",
+  onProjectState: "event:project:state",
+  onIslandOpen: "event:island:open",
   onTerminalOutput: "event:terminal:output",
   onTerminalExit: "event:terminal:exit",
+  onManagedTerminalOutput: "event:terminal:output",
+  onManagedTerminalExit: "event:terminal:exit",
   onMenuCommand: "event:menu:command",
 };
 

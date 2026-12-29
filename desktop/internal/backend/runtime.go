@@ -272,7 +272,7 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 	if r.host == nil {
 		return WorkspaceState{WorkspaceGeneration: r.generation, Sessions: []Session{}, ActiveRuns: []ActiveRun{}}, nil
 	}
-	state, err := r.host.state(ctx)
+	state, err := r.host.state(ctx, stateSessionPage)
 	if err != nil {
 		return WorkspaceState{}, err
 	}
@@ -280,9 +280,9 @@ func (r *Runtime) State(ctx context.Context) (WorkspaceState, error) {
 	return state, nil
 }
 
-// state reads the workspace view, the first page of session rows and the active runs, each through its
-// own Host method and capability. Any refusal fails the whole state: nothing is filled in from the Engine.
-func (h *hostAdapter) state(ctx context.Context) (WorkspaceState, error) {
+// state reads the workspace view, the newest session rows and the active runs, each through its own Host
+// method and capability. Any refusal fails the whole state: nothing is filled in from the Engine.
+func (h *hostAdapter) state(ctx context.Context, rows int) (WorkspaceState, error) {
 	if err := h.supported(hostapi.CapWorkspace); err != nil {
 		return WorkspaceState{}, err
 	}
@@ -290,7 +290,7 @@ func (h *hostAdapter) state(ctx context.Context) (WorkspaceState, error) {
 	if err != nil {
 		return WorkspaceState{}, err
 	}
-	page, err := h.sessionPage(ctx, stateSessionPage, "")
+	page, err := h.sessionPage(ctx, rows, "")
 	if err != nil {
 		return WorkspaceState{}, err
 	}

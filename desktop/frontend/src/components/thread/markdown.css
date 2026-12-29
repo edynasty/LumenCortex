@@ -1,0 +1,68 @@
+/* Markdown of the thread (Markdown.tsx), its code blocks, and the text an answer is writing. */
+.thread-markdown { color: var(--fg); font-size: var(--text-md); line-height: var(--leading-read); overflow-wrap: anywhere; }
+.thread-markdown > :first-child { margin-top: 0; }
+.thread-markdown > :last-child { margin-bottom: 0; }
+.thread-markdown p { margin: 0 0 12px; }
+.thread-markdown h1, .thread-markdown h2, .thread-markdown h3, .thread-markdown h4 { margin: 22px 0 8px; color: var(--fg); font-weight: var(--weight-semibold); line-height: 1.35; }
+.thread-markdown h1 { font-size: var(--text-lg); }
+.thread-markdown h2 { font-size: var(--text-lg); }
+.thread-markdown h3, .thread-markdown h4 { font-size: var(--text-md); }
+.thread-markdown ul, .thread-markdown ol { margin: 6px 0 12px; padding-left: 22px; }
+.thread-markdown li { margin: 4px 0; padding-left: 2px; }
+.thread-markdown li::marker { color: var(--fg-3); }
+.thread-markdown li > ul, .thread-markdown li > ol { margin: 3px 0 4px; }
+.thread-markdown li > p { margin: 0 0 6px; }
+.thread-markdown li.is-task { list-style: none; margin-left: -18px; }
+.thread-markdown li.is-task > input { margin: 0 6px 0 0; vertical-align: -2px; }
+.thread-markdown blockquote { margin: 6px 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); color: var(--fg-3); }
+.thread-markdown blockquote > :last-child { margin-bottom: 0; }
+.thread-markdown hr { margin: 14px 0; border: none; border-top: 1px solid var(--line); }
+.thread-markdown em { font-style: italic; }
+.thread-markdown del { color: var(--fg-3); }
+.thread-link { color: var(--accent-fg); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-fg) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.thread-link:hover { text-decoration-color: currentColor; }
+.thread-image-alt { color: var(--fg-3); font-style: italic; }
+.thread-raw-html { font-family: var(--font-mono); font-size: var(--mono-size); color: var(--fg-3); white-space: pre-wrap; }
+/* A GFM table scrolls sideways inside the column instead of squeezing its cells (CP-F02). */
+.thread-table-scroll { max-width: 100%; margin: 6px 0 12px; overflow-x: auto; border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--line); }
+.thread-table-scroll table { border-collapse: collapse; min-width: 100%; font-size: var(--text-xs); line-height: 1.45; }
+.thread-table-scroll th, .thread-table-scroll td { padding: 5px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; white-space: nowrap; }
+.thread-table-scroll td { white-space: normal; min-width: 80px; max-width: 360px; }
+.thread-table-scroll th { color: var(--fg); font-weight: var(--weight-semibold); background: var(--surface-sunken); }
+.thread-table-scroll tbody tr:last-child td { border-bottom: none; }
+
+.thread-inline-code {
+  padding: 1px 5px; border: none; border-radius: var(--r-xs); background: var(--surface-control);
+  color: var(--fg); font-family: var(--font-mono); font-size: var(--text-xs);
+}
+
+.thread-code-block { overflow: hidden; margin: 14px 0; border-radius: var(--r-lg); background: var(--surface-code); box-shadow: inset 0 0 0 0.5px var(--line); }
+.thread-code-head {
+  display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 0 5px 0 12px;
+  color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs);
+}
+.thread-code-copy {
+  display: inline-flex; align-items: center; gap: 4px; min-height: var(--ctl-xs); padding: 0 7px; border: 0; border-radius: var(--r-xs);
+  background: transparent; color: var(--fg-3); font: inherit; font-family: var(--font-ui); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+}
+.thread-code-copy:hover { background: var(--state-hover); color: var(--fg); }
+.thread-code-copy:focus-visible, .thread-code-fold:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* No height cap (CP-F11): a long block folds to its first lines instead of trapping the wheel. */
+.thread-code-block pre { overflow-x: auto; margin: 0; padding: 2px 12px 12px 0; white-space: pre; }
+.thread-code-block code { color: var(--fg-2); font-family: var(--font-mono); font-size: var(--mono-size); line-height: 1.65; }
+.thread-code-line { display: block; min-height: 1.65em; }
+/* Line numbers: a gutter the selection skips, as wide as the last number. */
+.thread-code-line::before {
+  content: attr(data-line); display: inline-block; width: var(--gutter, 2ch); margin-right: 12px; padding: 0 0 0 12px;
+  box-sizing: content-box; color: var(--fg-4); text-align: right; user-select: none; font-variant-numeric: tabular-nums;
+}
+.thread-code-block.is-folded pre { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.thread-code-fold {
+  display: block; width: 100%; min-height: 28px; padding: 0 12px; border: 0; border-top: 1px solid var(--line);
+  background: transparent; color: var(--fg-3); font: inherit; font-size: var(--text-2xs); text-align: left; cursor: pointer;
+}
+.thread-code-fold:hover { background: var(--state-hover); color: var(--fg); }
+/* While it is written, a long block shows its last lines and fades towards the ones above. */
+.thread-code-block.is-folded.is-writing pre { -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to top, #000 calc(100% - 28px), transparent); }
+.word-in { animation: text-in var(--dur-reveal) var(--ease-out); }

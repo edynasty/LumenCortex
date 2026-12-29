@@ -11,7 +11,7 @@ import (
 // renders (role, content, origin, name, tool_calls), built from the Host's typed projection
 // (session.messageViews): no stored Core row crosses the daemon boundary. Text the projection does not
 // carry (tool call arguments, tool output, runtime notice text) is absent, never invented. A public
-// tool identity or notice origin still forms a row. ContentOmitted and null JSON mean there is no
+// tool identity, with what the call acts on and how it ended, or a notice origin still forms a row. ContentOmitted and null JSON mean there is no
 // renderable row (size bound or unavailable). Withheld marks content hidden by a fence.
 type PageMessage struct {
 	SessionID      string          `json:"sessionId"`
@@ -62,6 +62,10 @@ type viewRow struct {
 	Name       string         `json:"name,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	ToolCalls  []viewToolCall `json:"tool_calls,omitempty"`
+	// How a tool result ended (hostapi.ToolOutcome); absent on a Host before 1.11.
+	Outcome    string `json:"outcome,omitempty"`
+	ExitCode   *int   `json:"exitCode,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
 }
 
 type viewToolCall struct {
@@ -70,6 +74,10 @@ type viewToolCall struct {
 	Function struct {
 		Name string `json:"name"`
 	} `json:"function"`
+	// Target is the path, command, query or goal the call acts on, masked by Core; MoreTargets counts the
+	// other files of a batch.
+	Target      string `json:"target,omitempty"`
+	MoreTargets int    `json:"moreTargets,omitempty"`
 }
 
 // viewRole is the transcript role of a projected kind. A runtime notice or task result is never the
@@ -100,6 +108,7 @@ func pageMessage(sessionID string, m hostapi.MessageViewEntry) PageMessage {
 		out.Withheld = true
 	case m.Kind == hostapi.MessageKindToolResult && (visible || m.ContentState == hostapi.ContentOmitted && m.Omitted == "detail_required"):
 		row.Name, row.ToolCallID = m.ToolName, m.ToolCallID
+		row.Outcome, row.ExitCode, row.DurationMS = m.ToolOutcome, m.ToolExitCode, m.ToolDurationMS
 	case m.Kind == hostapi.MessageKindRuntimeNotice && (visible || m.ContentState == hostapi.ContentOmitted && m.Omitted == "not_public_text"),
 		m.Kind == hostapi.MessageKindTaskResult && visible:
 		// A task result's first delivery shares the runtime_notice origin with other records.
@@ -118,7 +127,7 @@ func pageMessage(sessionID string, m hostapi.MessageViewEntry) PageMessage {
 			row.Content = nil
 		}
 		for _, c := range m.ToolCalls {
-			call := viewToolCall{ID: c.ID, Type: "function"}
+			call := viewToolCall{ID: c.ID, Type: "function", Target: c.Target, MoreTargets: c.MoreTargets}
 			call.Function.Name = c.Name
 			row.ToolCalls = append(row.ToolCalls, call)
 		}

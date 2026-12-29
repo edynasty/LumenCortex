@@ -1,0 +1,28 @@
+/*
+ * Motion that more than one surface uses (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md): the fold, the
+ * highlight that glides, the thumb that travels, and text that is alive.
+ */
+
+/* —— Fold (Fold.tsx) —— the one thing whose height moves, so what is below moves with it. */
+.fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-base) var(--ease-standard), opacity var(--dur-base) var(--ease-standard); }
+.fold[data-state="closed"] { grid-template-rows: 0fr; opacity: 0; }
+.fold > .fold-body { min-width: 0; min-height: 0; overflow: hidden; }
+/* Open and at rest, a focus ring or a shadow at the edge is whole again. */
+.fold[data-state="open"] > .fold-body { overflow: clip; overflow-clip-margin: 4px; }
+
+/* —— Glide (GlideList.tsx) —— */
+.glide-list { position: relative; isolation: isolate; }
+.glide-fill, .glide-mark, .segmented-thumb { position: absolute; top: 0; left: 0; z-index: -1; opacity: 0; pointer-events: none; contain: strict; }
+.glide-fill { border-radius: var(--r-md); background: var(--state-hover); transition: transform var(--dur-base) var(--ease-out), width var(--dur-base) var(--ease-out), height var(--dur-base) var(--ease-out), opacity var(--dur-fast) var(--ease-standard); }
+.glide-mark { border-radius: var(--r-md); background: var(--state-selected); transition: transform var(--dur-glide) var(--ease-spring), width var(--dur-glide) var(--ease-spring), height var(--dur-glide) var(--ease-spring), opacity var(--dur-fast) var(--ease-standard); }
+.segmented-thumb { border-radius: var(--r-inset); background: var(--surface-content-solid); box-shadow: var(--shadow-control); contain: layout style; transition: transform var(--dur-glide) var(--ease-spring), width var(--dur-glide) var(--ease-spring); }
+:root[data-theme="dark"] .segmented-thumb { background: rgba(255, 255, 255, .10); }
+.glide-fill[data-snap], .glide-mark[data-snap], .segmented-thumb[data-snap] { transition: none; }
+
+/* —— Live text —— a run that is working says so by breathing; the words carry the state. */
+.is-live-text { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .55; } }
+/* Text an answer has just written, and a mark that replaces another. */
+@keyframes text-in { from { opacity: 0; } }
+@keyframes mark-in { from { opacity: 0; transform: scale(.6); } }
+@media (prefers-reduced-motion: reduce) { .is-live-text { animation: none; } }

@@ -3,7 +3,7 @@ import type { FormEvent, Ref } from "react";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import type { OmpImportSheet } from "./hooks/useWorkspaceController";
 import type { LSPDiagnosticState } from "./hooks/useLSPController";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import type { LayoutPreference } from "../lib/layout-preference";
@@ -19,7 +19,9 @@ import type { SettingsState } from "./useWorkspaceCommands";
 import type { WorkspaceRoute } from "./workspace-route";
 import type { WorkbenchState } from "../workbench/store/types";
 import type { AppNotice } from "./NoticeToast";
-import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
+import type { Projects } from "./hooks/useProjects";
+import type { Auxiliary } from "./inspector-specs";
+import type { ListedThread } from "../lib/projects";
 
 export type WorkspaceViewProps = WorkspacePagesInput & {
   route: WorkspaceRoute;
@@ -34,17 +36,19 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   workspace: string;
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   recentProjects: string[];
   /** Recent projects whose directory no longer exists; greyed and removable. */
   missingProjects: string[];
   onRemoveRecentProject: (path: string) => void;
+  /** The projects the sidebar lists, with their threads. */
+  projects: Projects;
   selectedSessionId: string;
   health?: Health;
   pressure: number;
   layout: LayoutPreference;
   sidebarDrawerOpen: boolean;
-  inspectorOpen: boolean;
+  auxiliary: Auxiliary;
   inspectorTab: InspectorTab;
   settings: SettingsState;
   paletteOpen: boolean;
@@ -78,11 +82,10 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   textareaRef: Ref<HTMLTextAreaElement>;
   panelTextareaRef: Ref<HTMLTextAreaElement>;
   workbenchState: WorkbenchState;
-  projectSwitch: ProjectSwitchConfirm;
   onSetRoute: (route: WorkspaceRoute) => void;
   onLayoutChange: (layout: LayoutPreference) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
-  onInspectorOpenChange: (open: boolean) => void;
+  onAuxiliaryChange: (auxiliary: Auxiliary) => void;
   onInspectorTabChange: (tab: InspectorTab) => void;
   onSettingsChange: (settings: SettingsState) => void;
   onPaletteOpenChange: (open: boolean) => void;
@@ -95,6 +98,10 @@ export type WorkspaceViewProps = WorkspacePagesInput & {
   onPickModel: () => boolean;
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
+  /** A place in any listed project, which is opened for it. */
+  onGo: (path: string, route: WorkspaceRoute) => void;
+  /** Starts a thread's delete confirmation, in its own project. */
+  onDeleteThread: (thread: ListedThread) => void;
   /** Creates the conversation program debugging hangs under (module-4-debug DESIGN §3.2); its id. */
   onCreateDebugConversation: () => Promise<string>;
   // onRenameSession, onPinSession, onArchiveSession, onUpdateSessions and onNotice: WorkspacePagesInput.

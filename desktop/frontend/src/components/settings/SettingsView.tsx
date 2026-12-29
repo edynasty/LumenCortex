@@ -2,8 +2,9 @@
  * Settings: the product's real configuration surfaces (appearance, the provider/model catalogue, agents,
  * tool permissions, MCP servers, skills, plugins, workspace trust, keyboard shortcuts and identity). One
  * view with two hosts: the sheet over the welcome screen, and a tab in the main pane while a project is
- * open. Search (module-1-shell DESIGN §7.7) shows its results in place of the pane, which stays mounted
- * underneath: clearing the query returns to the pane as it was, scroll position included.
+ * open. Search sits over the navigation (module-1-shell DESIGN §7.7) and shows its results in place of
+ * the pane, which stays mounted underneath: clearing the query returns to the pane as it was, scroll
+ * position included.
  */
 import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { AgentCatalogController } from "../../app/hooks/useAgentCatalog";
@@ -63,6 +64,7 @@ export function SettingsView(props: SettingsViewProps) {
   const listId = useId();
   const scroll = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const layout = useRef<HTMLDivElement>(null);
   const reveal = useSettingsReveal({ pane, scroll, title: titleRef, onPaneChange: props.onPaneChange });
   const where: ScopeWhere = { globalPath: props.config.globalPath, workspace };
   const scope = searching ? undefined : PANE_SCOPE[pane];
@@ -123,18 +125,30 @@ export function SettingsView(props: SettingsViewProps) {
     return () => cancelAnimationFrame(frame);
   }, [revealRequest, search.entries]);
 
+  // "/" goes to the search field, from anywhere in the view that is not itself taking text.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.defaultPrevented) return;
+      const target = event.target instanceof HTMLElement ? event.target : document.body;
+      if (target.isContentEditable || target.matches("input, textarea, select")) return;
+      if (target !== document.body && !layout.current?.contains(target)) return;
+      if (!layout.current?.getClientRects().length) return;
+      const field = layout.current.querySelector<HTMLInputElement>(".settings-search-input");
+      if (!field) return;
+      event.preventDefault();
+      field.focus();
+      field.select();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <div className={props.host === "tab" ? "settings-page" : "settings-view"} role={props.host === "tab" ? "region" : undefined} aria-label={props.host === "tab" ? labels.settings : undefined}>
-      <SettingsNav pane={pane} labels={labels} workspace={workspace} onPaneChange={changePane} />
-      <div className="settings-content">
-        <header className="settings-head">
-          <span className="settings-head-title">
-            <h3 ref={titleRef} tabIndex={-1}>{searching ? labels.settingsSearchResults : paneTitle(pane, labels)}</h3>
-            {scope && <ScopeTag scope={scope} labels={labels} where={where} />}
-          </span>
-          <SettingsSearchField search={search} labels={labels} listId={listId} onOpen={open} />
-          {props.host === "sheet" && props.onClose && <IconButton icon={<Icon name="close" />} label={labels.close} onClick={props.onClose} />}
-        </header>
+      <div ref={layout} className="settings-layout">
+        <SettingsSearchField search={search} labels={labels} listId={listId} onOpen={open} />
+        <SettingsNav pane={pane} locale={props.locale} labels={labels} workspace={workspace} onPaneChange={changePane} />
+        {props.host === "sheet" && props.onClose && <IconButton className="settings-close" icon={<Icon name="close" />} label={labels.close} onClick={props.onClose} />}
         <div
           ref={scroll}
           className="settings-scroll"
@@ -142,20 +156,26 @@ export function SettingsView(props: SettingsViewProps) {
             if (!searching && scroll.current) paneScroll.current = scroll.current.scrollTop;
           }}
         >
-          {props.notice}
-          {searching && (
-            <SettingsSearchResults
-              search={search}
-              labels={labels}
-              listId={listId}
-              where={where}
-              paneTitle={(entry) => paneTitle(entry.pane, labels)}
-              paneIcon={(entry) => paneIcon(entry.pane)}
-              onOpen={open}
-            />
-          )}
-          <div className="settings-pane-body" hidden={searching}>
-            <SettingsPaneBody {...props} />
+          <div className="settings-column">
+            <header className="settings-title">
+              <h3 ref={titleRef} tabIndex={-1}>{searching ? labels.settingsSearchResults : paneTitle(pane, labels)}</h3>
+              {scope && <ScopeTag scope={scope} labels={labels} where={where} />}
+            </header>
+            {props.notice}
+            {searching && (
+              <SettingsSearchResults
+                search={search}
+                labels={labels}
+                listId={listId}
+                where={where}
+                paneTitle={(entry) => paneTitle(entry.pane, labels)}
+                paneIcon={(entry) => paneIcon(entry.pane)}
+                onOpen={open}
+              />
+            )}
+            <div className="settings-pane-body" hidden={searching}>
+              <SettingsPaneBody {...props} />
+            </div>
           </div>
         </div>
       </div>

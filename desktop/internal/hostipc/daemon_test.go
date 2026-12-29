@@ -553,10 +553,11 @@ func TestPinnedDaemonHost13Primitives(t *testing.T) {
 	t.Logf("namespace=%s plugins/config/trust/MCP CAS writes committed then stale digests refused; credential set/delete names-only; unregistered plugin NOT_FOUND with an open Engine; missing identity and ungranted capabilities refused", ns)
 }
 
-// External execution adds three methods and a daemon-only, explicitly granted capability.
+// Host API 1.10 adds the three external execution methods behind a daemon-only, explicitly granted
+// capability; 1.11 adds the live reply stream behind an ordinary one.
 func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
-	if hostapi.APIVersion != "1.10" || len(hostapi.Catalog()) != 211 {
-		t.Fatalf("Host API %s with %d methods, want 1.10 with 211", hostapi.APIVersion, len(hostapi.Catalog()))
+	if hostapi.APIVersion != "1.11" || len(hostapi.Catalog()) != 212 {
+		t.Fatalf("Host API %s with %d methods, want 1.11 with 212", hostapi.APIVersion, len(hostapi.Catalog()))
 	}
 	v17 := 0
 	for _, m := range hostapi.Catalog() {
@@ -612,7 +613,7 @@ func explicitCapability(c string) bool {
 
 // The explicit principal is permitted every explicit capability (the Cognitive experience aside),
 // and "--grants all" negotiates the current Host version without any of them.
-// The 1.8 provider probe is an ordinary capability: both have it.
+// The 1.8 provider probe and the 1.11 live reply are ordinary capabilities: both have them.
 func TestPinnedDaemonHarnessAllExcludesExplicit(t *testing.T) {
 	_, d := startPinnedDaemon(t, [2]string{"v17-owner", daemonGrants()}, [2]string{"v17-all", "all"})
 	owner, all := d.open(d.tokens[0]), d.open(d.tokens[1])
@@ -631,8 +632,10 @@ func TestPinnedDaemonHarnessAllExcludesExplicit(t *testing.T) {
 		t.Errorf("all %s permitted: %+v", hostapi.CapSessionContextExperience, s)
 	}
 	for _, c := range []*Client{owner, all} {
-		if s := c.Host.Capability(hostapi.CapProvidersProbe); !s.Supported || !s.Permitted {
-			t.Errorf("provider probe: %+v", s)
+		for _, name := range []string{hostapi.CapProvidersProbe, hostapi.CapReplyWatch} {
+			if s := c.Host.Capability(name); !s.Supported || !s.Permitted {
+				t.Errorf("%s: %+v", name, s)
+			}
 		}
 	}
 	if owner.Host.Handshake().HostAPI != hostapi.APIVersion || all.Host.Handshake().HostAPI != hostapi.APIVersion {

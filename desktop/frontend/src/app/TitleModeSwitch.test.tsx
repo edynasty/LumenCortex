@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import { copy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
 import { TitleModeSwitch } from "./TitleModeSwitch";
@@ -9,7 +9,7 @@ const labels = copy.en;
 const at = "2026-11-01T00:00:00Z";
 const session = (id: string): Session => ({ id, createdAt: at, updatedAt: at, status: "waiting_gate", goal: id });
 
-const attention: SidebarGroup = {
+const attention: ThreadGroup = {
   key: "attention",
   label: labels.attentionThreads,
   sessions: [{

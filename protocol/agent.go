@@ -139,11 +139,15 @@ type Usage struct {
 }
 
 // StreamDelta is a synchronous run-local observation, not a transcript row or
-// an event-journal payload. Providers supply Text or Thought. The loop attaches
+// an event-journal payload. Providers supply Text, Thought or Tool. The loop attaches
 // the step and request identity and closes speculative output with Reset or
 // Committed (the latter identifies the persisted, observable assistant row).
 type StreamDelta struct {
 	Text, Thought string `json:"-"`
+	// Tool names the tool call the model is writing and ToolBytes counts the arguments received so
+	// far. The arguments belong to response assembly and are never observable.
+	Tool      string `json:"-"`
+	ToolBytes int    `json:"-"`
 	// LiveOnly marks private fragments (raw reasoning or text stripped from a
 	// response). They may be observed live but must never enter display history.
 	LiveOnly         bool   `json:"-"`

@@ -38,17 +38,7 @@
   .composer-env:has(.harness-picker, .harness-pin) .env-left { min-width: 8em; }
   .harness-picker, .harness-pin { margin-left: auto; }
 }
-.harness-request, .harness-text, .harness-activity pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.harness-request { white-space: pre-wrap; overflow-wrap: anywhere; }
 .harness-decisions { display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: flex-end; }
 .harness-decisions .btn { min-height: var(--ctl-md); height: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .harness-decisions bdi { min-width: 0; font-size: var(--text-xs); }
-.harness-activity { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); font-size: var(--text-sm); color: var(--fg-2); }
-.harness-activity summary { cursor: pointer; min-height: var(--ctl-sm); overflow-wrap: anywhere; }
-.harness-activity summary:hover { color: var(--fg); }
-.harness-activity svg { vertical-align: middle; margin-inline-end: var(--sp-1); }
-.harness-activity small { margin-inline-start: var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); }
-.harness-activity pre {
-  max-height: 30vh; overflow: auto; margin: 0; padding: var(--sp-2); border-radius: var(--r-md);
-  background: var(--surface-code); color: var(--fg); font: var(--mono-size)/var(--leading-read) var(--font-mono);
-}
-.harness-text { color: var(--fg); font-size: var(--text-md); line-height: var(--leading-read); }

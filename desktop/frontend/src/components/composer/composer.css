@@ -1,33 +1,28 @@
 /*
- * Composer: one glass surface (Lumen Glass). Run strip, reference chips, the input and the
- * control bar all live inside the same rounded container, so it reads as a single object;
- * nothing inside draws its own border. Shared by the new-thread card and the thread dock.
+ * Composer: one raised card holds the message, its references and the controls; nothing inside draws its
+ * own border. The environment is a tray attached above it. Shared by the new conversation and the
+ * thread's dock. Nothing here clips, so the pickers' popovers can leave it.
  */
-
-/*
- * The glass lives on ::before, not on .composer itself: backdrop-filter on an ancestor makes it
- * the backdrop root, so the pickers' popovers (children) could only blur the composer's own
- * pixels and would look see-through. Nothing here clips, so popovers can escape upward.
- */
-.composer {
-  container: composer / inline-size;
-  position: relative; isolation: isolate; display: flex; flex-direction: column; width: 100%;
-  border-radius: var(--r-xl); box-shadow: var(--shadow-composer); cursor: text;
-  transition: box-shadow var(--dur-base) var(--ease-standard);
+.composer { container: composer / inline-size; position: relative; display: flex; flex-direction: column; width: 100%; }
+.composer-card {
+  position: relative; display: flex; flex-direction: column; min-width: 0; border-radius: var(--r-xl);
+  background: var(--surface-raised); box-shadow: var(--shadow-composer); cursor: text;
 }
-.composer::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: var(--surface-float);
-  backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
+/* The card's line; a little stronger while the card has the focus. */
+.composer-card::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line-strong); opacity: 0; pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-standard);
 }
-.composer:focus-within { box-shadow: var(--shadow-composer), 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft); }
+.composer-card:focus-within::after { opacity: 1; }
 
 /* Reference chips above the input. */
 .composer-context { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px 0; }
 .context-chip {
   display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 24px; padding: 0 4px 0 8px; border-radius: var(--r-sm);
-  background: var(--surface-sunken); color: var(--fg-2); font-size: var(--text-2xs); cursor: default;
+  background: var(--surface-control); color: var(--fg-2); font-size: var(--text-2xs); cursor: default;
+  animation: mark-in var(--dur-base) var(--ease-out);
 }
+.context-chip[data-state="closed"] { animation: fade-out var(--dur-fast) var(--ease-in) forwards; pointer-events: none; }
 .context-chip > svg { flex: none; color: var(--fg-3); }
 .context-chip .path { min-width: 0; font-size: var(--text-2xs); }
 .context-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -35,8 +30,7 @@
 .context-chip button:hover { background: var(--state-hover); color: var(--fg); }
 
 /* ⌘L excerpts (DT-D12, CP-F03): a chip opens its read-only preview; another checkout's waits for a confirmation. */
-.composer-quote-area { display: flex; flex-direction: column; min-width: 0; }
-.context-chip.is-quote { padding-left: 2px; background: var(--surface-card); box-shadow: inset 0 0 0 1px var(--line); }
+.context-chip.is-quote { padding-left: 2px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .context-chip.is-quote .quote-chip-open {
   display: inline-flex; align-items: center; gap: 5px; width: auto; min-width: 0; max-width: 260px; padding: 0 4px; color: inherit; font: inherit;
 }
@@ -104,14 +98,18 @@
 }
 
 .send-btn {
-  display: grid; place-items: center; flex: none; width: 30px; height: 30px; border: none; border-radius: var(--r-pill);
-  background: var(--accent-gradient); color: var(--fg-on-accent); box-shadow: var(--shadow-control);
-  transition: transform var(--dur-instant) var(--ease-standard), opacity var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard);
+  position: relative; display: grid; place-items: center; flex: none; width: 30px; height: 30px; border: none; border-radius: var(--r-pill);
+  background: var(--fill-strong); color: var(--fg-on-strong);
+  transition: transform var(--dur-instant) var(--ease-standard), background var(--dur-base) var(--ease-standard), color var(--dur-base) var(--ease-standard);
 }
-.send-btn:hover:not(:disabled) { transform: scale(1.04); }
-.send-btn:active:not(:disabled) { transform: scale(.96); }
-.send-btn:disabled { background: var(--surface-sunken); color: var(--fg-4); box-shadow: none; }
-.send-btn.is-stop { background: var(--fg); color: var(--surface-content-solid); }
+.send-btn:active:not(:disabled) { transform: scale(.94); }
+.send-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.send-btn:disabled { background: var(--surface-control); color: var(--fg-4); }
+/* Send and Stop are two glyphs of one button: one leaves upwards as the other grows in its place. */
+.send-glyph { grid-area: 1 / 1; display: grid; place-items: center; transition: transform var(--dur-glide) var(--ease-spring), opacity var(--dur-fast) var(--ease-standard); }
+.send-glyph.is-stop svg { fill: currentColor; }
+.send-btn[data-state="send"] .send-glyph.is-stop { transform: scale(.3); opacity: 0; }
+.send-btn[data-state="stop"] .send-glyph:not(.is-stop) { transform: translateY(-14px) scale(.6); opacity: 0; }
 
 /* Model popover: search, provider groups, footer link. */
 .model-popover { display: flex; flex-direction: column; width: min(360px, 86vw); max-height: min(460px, 70vh); padding: 0; }
@@ -145,4 +143,4 @@
 .model-row:disabled { opacity: .55; cursor: not-allowed; }
 .model-row:disabled:hover { background: transparent; }
 .model-row-reason { display: flex; align-items: center; gap: 4px; font-size: var(--text-2xs); color: var(--warn); }
-.model-row.is-active { box-shadow: inset 0 0 0 1px var(--accent-line); }
+.model-row.is-active { background: var(--state-hover); box-shadow: inset 0 0 0 1px var(--line-strong); }

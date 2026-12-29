@@ -14,7 +14,7 @@ import (
 func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
 	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands, v16Reads, v16Commands int
-	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands, v17Reads, v17Commands, v18Reads int
+	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands, v17Reads, v17Commands, v18Reads, v111Streams int
 	var harnessQueries, harnessDecisions int
 	seen := map[string]bool{}
 	for _, m := range cat {
@@ -37,7 +37,12 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.10" {
+		if m.Since == "1.11" {
+			if m.Kind != hostapi.KindStream || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID {
+				t.Errorf("invalid 1.11 classification: %+v", spec)
+			}
+			v111Streams++
+		} else if m.Since == "1.10" {
 			if spec.Exposure != hostapi.ExposureIPC || m.Capability != hostapi.CapExternalHarness || !hostapi.IsDaemonOnlyCapability(m.Capability) || hostapi.MethodAvailableAt(m, 9) || !hostapi.MethodAvailableAt(m, 10) {
 				t.Fatalf("invalid harness negotiation: %+v", m)
 			}
@@ -145,7 +150,7 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if harnessQueries != 2 || harnessDecisions != 1 {
 		t.Fatalf("1.10 split %d/%d, want 2 queries / 1 live decision", harnessQueries, harnessDecisions)
 	}
-	if len(cat) != 46+19+5+32+13+33+29+29+2+3 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
+	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {

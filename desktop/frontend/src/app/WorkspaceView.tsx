@@ -21,6 +21,7 @@ import { useWorkspacePages } from "./useWorkspacePages";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
 import { workbench } from "../workbench/store/store";
 import type { ShellActions } from "../components/app-shell/AppShell";
+import type { InspectorTab } from "../components/inspector/inspector-types";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
 import { PulseInbox } from "../components/sessions/PulseInbox";
 import { useNeedsYou } from "./hooks/useNeedsYou";
@@ -31,9 +32,14 @@ export function WorkspaceView(props: Props) {
   const { route, conversation: c, labels, workspace, groups, settings, error } = props;
   const current = c.session;
   const inspectorShowsCurrent = ["", current?.id].includes(props.workbenchState.agents.inspectorPin);
-  const openChecks = inspectorShowsCurrent ? () => { props.onInspectorTabChange("checks"); props.onInspectorOpenChange(true); } : undefined;
+  const openInspector = (tab: InspectorTab) => () => {
+    props.onInspectorTabChange(tab);
+    props.onAuxiliaryChange({ view: "inspector", open: true });
+  };
+  const openChecks = inspectorShowsCurrent ? openInspector("checks") : undefined;
   // The context whisper's click: the Context page (tab "window"), where its item is brought into view.
-  const openContext = inspectorShowsCurrent ? () => { props.onInspectorTabChange("window"); props.onInspectorOpenChange(true); } : undefined;
+  const openContext = inspectorShowsCurrent ? openInspector("window") : undefined;
+  const closeAuxiliary = () => props.onAuxiliaryChange({ ...props.auxiliary, open: false });
   // The Run pane is capped by the same agent the composer names (ADR-0009), so both agree.
   const selectedAgent = c.selectedAgent;
 
@@ -86,7 +92,6 @@ export function WorkspaceView(props: Props) {
       route={route}
       workbenchState={props.workbenchState}
       quickOpen={ide.quickOpen}
-      projectSwitch={props.projectSwitch}
       settings={settings}
       paletteOpen={props.paletteOpen}
       paletteActions={paletteActions}
@@ -160,7 +165,6 @@ export function WorkspaceView(props: Props) {
       terminalTrust={{ trusted: props.config.trusted, trusting: props.trusting, onTrust: props.onTrustFromTerminal }}
       debugLinks={{ onOpenConversation: openThread, onOpenSettings: () => openSettings("debug"), onReopenProject: () => props.onOpenWorkspace(workspace), onCreateConversation: props.onCreateDebugConversation, onOpenTimeline: openTimeline }}
       debugAgents={{ activeRunIds: nativeRuns, sessions: props.sessions }}
-      pageSidebar={page.sidebar}
       route={route}
       current={current}
       parent={props.parent}
@@ -170,14 +174,13 @@ export function WorkspaceView(props: Props) {
       workspace={workspace}
       workspaceGeneration={props.workspaceGeneration}
       groups={groups}
-      recentProjects={props.recentProjects}
-      missingProjects={props.missingProjects}
+      projects={props.projects}
       onRemoveRecentProject={props.onRemoveRecentProject}
       selectedSessionId={props.selectedSessionId}
       plugins={plugins.catalog?.plugins ?? []}
       layout={props.layout}
       sidebarDrawerOpen={props.sidebarDrawerOpen}
-      inspectorOpen={props.inspectorOpen}
+      auxiliary={props.auxiliary}
       inspector={(
         <AgentsInspector
           {...props}
@@ -189,8 +192,10 @@ export function WorkspaceView(props: Props) {
           configKey={props.config.globalDigest}
           onOpenFile={(path) => void ideNav.navigate({ checkoutKey: "", path })}
           onOpenProviders={openProviders}
+          onClose={closeAuxiliary}
         />
       )}
+      changes={null}
       agentPanel={(
         <AgentPanel
           chat={props.workbenchState.ide.chat}
@@ -238,17 +243,14 @@ export function WorkspaceView(props: Props) {
       )}
       onLayoutChange={props.onLayoutChange}
       onSidebarDrawerOpenChange={props.onSidebarDrawerOpenChange}
-      onInspectorOpenChange={props.onInspectorOpenChange}
+      onAuxiliaryChange={props.onAuxiliaryChange}
       onOpenSettings={() => openSettings()}
       onOpenPalette={() => props.onPaletteOpenChange(true)}
       onNewTask={props.onNewTask}
       onOpenImport={(sourceId) => props.ompImport.openFor(sourceId)}
       onPickWorkspace={props.onPickWorkspace}
-      onOpenWorkspace={props.onOpenWorkspace}
-      onRenameSession={props.onRenameSession}
-      onPinSession={props.onPinSession}
-      onArchiveSession={props.onArchiveSession}
-      onDeleteSession={(sessionId) => props.onWorktreeCleanupTargetChange({ mode: "delete", sessionId, workspace, workspaceGen: props.workspaceGeneration })}
+      onGo={props.onGo}
+      onDeleteThread={props.onDeleteThread}
       onCleanupWorktree={() => current && props.onWorktreeCleanupTargetChange({ mode: "remove", sessionId: current.id, workspace, workspaceGen: props.workspaceGeneration, checkoutIdentity: c.runtime.owner === current.id ? c.runtime.checkoutIdentity : undefined })}
       onCancelAgent={() => void c.cancel()}
       onStartAgent={() => void c.start()}

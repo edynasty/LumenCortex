@@ -5,14 +5,21 @@
  * image shows its description, and a link opens outside the window only for http(s) and mailto. Code
  * fences of any length go to CodeBlock (Shiki).
  */
-import { Fragment, useMemo, type ReactNode } from "react";
-import { Marked, type Token, type Tokens } from "marked";
+import { Fragment, memo, useMemo, useRef, type ReactNode } from "react";
+import type { Token, Tokens } from "marked";
+import { growBlocks, lexMarkdown, NO_BLOCKS, visibleBlocks } from "../../lib/live-reply-markdown";
+import { words } from "../../lib/live-reply-pace";
 import { CodeBlock } from "./CodeBlock";
+import "./markdown.css";
 
-type Props = { text: string };
+type Props = {
+  text: string;
+  /** The text is still being written: it may end anywhere, and its newest words fade in. */
+  writing?: boolean;
+};
 
-// A private instance: an extension another package registers on the global `marked` cannot change it.
-const parser = new Marked({ gfm: true, breaks: false, pedantic: false, async: false });
+/** Of a text that is being written, this many of the last blocks may hold words that are still fading in. */
+const FRESH_BLOCKS = 3;
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'" };
 
@@ -30,25 +37,31 @@ function openLink(href: string) {
   else window.open(href, "_blank", "noopener,noreferrer");
 }
 
-function inline(tokens: Token[] | undefined, key = "i"): ReactNode[] {
-  return (tokens ?? []).map((token, index) => inlineToken(token, `${key}-${index}`));
+/** `fresh` text is given word by word, so that each word fades in as it is written. */
+function plain(text: string, fresh: boolean): ReactNode {
+  if (!fresh) return text;
+  return words(text).map((word, index) => <span key={index} className="word-in">{word}</span>);
 }
 
-function inlineToken(token: Token, key: string): ReactNode {
+function inline(tokens: Token[] | undefined, fresh: boolean, key = "i"): ReactNode[] {
+  return (tokens ?? []).map((token, index) => inlineToken(token, fresh, `${key}-${index}`));
+}
+
+function inlineToken(token: Token, fresh: boolean, key: string): ReactNode {
   switch (token.type) {
     case "strong":
-      return <strong key={key}>{inline(token.tokens, key)}</strong>;
+      return <strong key={key}>{inline(token.tokens, fresh, key)}</strong>;
     case "em":
-      return <em key={key}>{inline(token.tokens, key)}</em>;
+      return <em key={key}>{inline(token.tokens, fresh, key)}</em>;
     case "del":
-      return <del key={key}>{inline(token.tokens, key)}</del>;
+      return <del key={key}>{inline(token.tokens, fresh, key)}</del>;
     case "codespan":
       return <code className="thread-inline-code" key={key}>{unescape(token.text)}</code>;
     case "br":
       return <br key={key} />;
     case "link": {
       const link = token as Tokens.Link;
-      const children = inline(link.tokens, key);
+      const children = inline(link.tokens, fresh, key);
       if (!SAFE_LINK.test(link.href.trim())) return <Fragment key={key}>{children}</Fragment>;
       return (
         <a
@@ -72,23 +85,23 @@ function inlineToken(token: Token, key: string): ReactNode {
     case "text":
     case "escape":
       return "tokens" in token && token.tokens?.length
-        ? <Fragment key={key}>{inline(token.tokens, key)}</Fragment>
-        : <Fragment key={key}>{unescape(token.text)}</Fragment>;
+        ? <Fragment key={key}>{inline(token.tokens, fresh, key)}</Fragment>
+        : <Fragment key={key}>{plain(unescape(token.text), fresh)}</Fragment>;
     default:
       return <Fragment key={key}>{"text" in token && typeof token.text === "string" ? unescape(token.text) : token.raw}</Fragment>;
   }
 }
 
-function blocks(tokens: Token[], key = "b"): ReactNode[] {
-  return tokens.map((token, index) => block(token, `${key}-${index}`));
+function blocks(tokens: Token[], fresh: boolean, key = "b"): ReactNode[] {
+  return tokens.map((token, index) => block(token, fresh && index >= tokens.length - 2, `${key}-${index}`));
 }
 
-function listItem(item: Tokens.ListItem, key: string, loose: boolean): ReactNode {
+function listItem(item: Tokens.ListItem, fresh: boolean, key: string, loose: boolean): ReactNode {
   // A tight item's text is a bare text token; a loose one's is a paragraph. A nested list is a block.
   const body = item.tokens.map((token, index) => (
     token.type === "text" && !loose
-      ? <Fragment key={`${key}-${index}`}>{inline((token as Tokens.Text).tokens ?? [token], `${key}-${index}`)}</Fragment>
-      : block(token, `${key}-${index}`)
+      ? <Fragment key={`${key}-${index}`}>{inline((token as Tokens.Text).tokens ?? [token], fresh, `${key}-${index}`)}</Fragment>
+      : block(token, fresh, `${key}-${index}`)
   ));
   return (
     <li key={key} className={item.task ? "is-task" : undefined}>
@@ -98,31 +111,31 @@ function listItem(item: Tokens.ListItem, key: string, loose: boolean): ReactNode
   );
 }
 
-function block(token: Token, key: string): ReactNode {
+function block(token: Token, fresh: boolean, key: string, writing = false): ReactNode {
   switch (token.type) {
     case "space":
     case "def":
       return null;
     case "code": {
       const code = token as Tokens.Code;
-      return <CodeBlock key={key} code={code.text} language={code.lang?.trim().split(/\s+/)[0]} />;
+      return <CodeBlock key={key} code={code.text} language={code.lang?.trim().split(/\s+/)[0]} writing={writing} />;
     }
     case "heading": {
       const heading = token as Tokens.Heading;
       const Tag = `h${Math.min(4, heading.depth)}` as keyof JSX.IntrinsicElements;
-      return <Tag key={key}>{inline(heading.tokens, key)}</Tag>;
+      return <Tag key={key}>{inline(heading.tokens, fresh, key)}</Tag>;
     }
     case "paragraph":
-      return <p key={key}>{inline((token as Tokens.Paragraph).tokens, key)}</p>;
+      return <p key={key}>{inline((token as Tokens.Paragraph).tokens, fresh, key)}</p>;
     case "text": {
       const text = token as Tokens.Text;
-      return <p key={key}>{text.tokens ? inline(text.tokens, key) : unescape(text.text)}</p>;
+      return <p key={key}>{text.tokens ? inline(text.tokens, fresh, key) : plain(unescape(text.text), fresh)}</p>;
     }
     case "blockquote":
-      return <blockquote key={key}>{blocks((token as Tokens.Blockquote).tokens, key)}</blockquote>;
+      return <blockquote key={key}>{blocks((token as Tokens.Blockquote).tokens, fresh, key)}</blockquote>;
     case "list": {
       const list = token as Tokens.List;
-      const items = list.items.map((item, index) => listItem(item, `${key}-${index}`, list.loose));
+      const items = list.items.map((item, index) => listItem(item, fresh && index >= list.items.length - 2, `${key}-${index}`, list.loose));
       if (!list.ordered) return <ul key={key}>{items}</ul>;
       return <ol key={key} start={typeof list.start === "number" && list.start !== 1 ? list.start : undefined}>{items}</ol>;
     }
@@ -133,12 +146,12 @@ function block(token: Token, key: string): ReactNode {
         <div key={key} className="thread-table-scroll" tabIndex={0}>
           <table>
             <thead>
-              <tr>{table.header.map((cell, index) => <th key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, `${key}-h${index}`)}</th>)}</tr>
+              <tr>{table.header.map((cell, index) => <th key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, fresh, `${key}-h${index}`)}</th>)}</tr>
             </thead>
             <tbody>
               {table.rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>
-                  {row.map((cell, index) => <td key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, `${key}-${rowIndex}-${index}`)}</td>)}
+                  {row.map((cell, index) => <td key={index} style={{ textAlign: align(index) }}>{inline(cell.tokens, fresh && rowIndex === table.rows.length - 1, `${key}-${rowIndex}-${index}`)}</td>)}
                 </tr>
               ))}
             </tbody>
@@ -155,7 +168,23 @@ function block(token: Token, key: string): ReactNode {
   }
 }
 
-export function Markdown({ text }: Props) {
-  const nodes = useMemo(() => blocks(parser.lexer(text.replace(/\r\n?/g, "\n"))), [text]);
-  return <div className="thread-markdown">{nodes}</div>;
+const Block = memo(function Block({ token, fresh, writing }: { token: Token; fresh: boolean; writing: boolean }) {
+  return <>{block(token, fresh, "b", writing)}</>;
+});
+
+export function Markdown({ text, writing = false }: Props) {
+  // A growing text parses only its end again; what is closed keeps its tokens and is not drawn again.
+  const grown = useRef(NO_BLOCKS);
+  const tokens = useMemo(() => {
+    if (!writing) return visibleBlocks(lexMarkdown(text));
+    grown.current = growBlocks(grown.current, text);
+    return [...grown.current.closed, ...grown.current.tail];
+  }, [text, writing]);
+  return (
+    <div className="thread-markdown">
+      {tokens.map((token, index) => (
+        <Block key={index} token={token} fresh={writing && index >= tokens.length - FRESH_BLOCKS} writing={writing && index === tokens.length - 1} />
+      ))}
+    </div>
+  );
 }

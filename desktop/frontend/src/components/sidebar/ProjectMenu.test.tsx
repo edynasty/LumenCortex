@@ -1,41 +1,101 @@
 /*
- * Project switcher menu: keyboard walk, selection, Escape/Tab close with focus restore, and
- * the per-row copy-path action with its accessible confirmation.
+ * Multi-project sidebar and project menu: no telemetry slot, fold/unfold with click and arrows,
+ * new thread / open project actions, context menu via button and Shift+F10, Escape close,
+ * copy path, reorder, missing-folder guard, and remove rules.
  */
 import { render, screen } from "@testing-library/react";
-import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Projects } from "../../app/hooks/useProjects";
+import type { WorkspaceRoute } from "../../app/workspace-route";
 import { copy } from "../../lib/i18n/app-copy";
+import type { ListedProject } from "../../lib/projects";
 import { Sidebar } from "./Sidebar";
 
-const PROJECTS = [
-  "/Users/demo/Projects/lumencortex",
-  "/Users/demo/Projects/very-long-workspace-name-with-many-segments",
-];
+vi.mock("../../lib/bridge", () => ({
+  bridge: { revealInFinder: vi.fn().mockResolvedValue(undefined) },
+}));
 
-const noop = () => undefined;
+const OPEN = "/Users/demo/Projects/lumencortex";
+const OTHER = "/Users/demo/Projects/very-long-workspace-name-with-many-segments";
+const GONE = "/Users/demo/Projects/deleted-repo";
 
-function renderSidebar() {
-  return render(
-    <Sidebar
-      label="Sidebar"
-      workspace={PROJECTS[0]}
-      recentProjects={PROJECTS}
-      labels={copy["en"]}
-      onPickWorkspace={noop}
-      onOpenWorkspace={noop}
-    >
-      <div />
-    </Sidebar>
-  );
+const OPEN_NAME = "lumencortex";
+const OTHER_NAME = "very-long-workspace-name-with-many-segments";
+const GONE_NAME = "deleted-repo";
+
+function listed(path: string, name: string, overrides: Partial<ListedProject> = {}): ListedProject {
+  return {
+    path,
+    name,
+    loose: false,
+    open: false,
+    missing: false,
+    loaded: true,
+    error: "",
+    threads: [],
+    pinned: [],
+    ...overrides,
+  };
 }
 
-const trigger = () => screen.getByRole("button", { name: /lumencortex/i });
-const menu = () => screen.getByRole("menu", { name: "Project menu" });
-const rowByName = (name: string | RegExp) => screen.getByRole("menuitemradio", { name });
+function makeProjects(list: ListedProject[], setOrder: (order: string[]) => void = vi.fn()): Projects {
+  return {
+    projects: list,
+    loose: undefined,
+    loosePath: "",
+    order: list.map((p) => p.path),
+    setOrder,
+    opening: null,
+    open: vi.fn().mockResolvedValue(null),
+    pick: vi.fn().mockResolvedValue(null),
+    go: vi.fn().mockResolvedValue(true),
+    patch: vi.fn(),
+    stop: vi.fn(),
+    reload: vi.fn(),
+  };
+}
 
-describe("project switcher menu", () => {
+function renderSidebar(options: {
+  list?: ListedProject[];
+  setOrder?: (order: string[]) => void;
+  onGo?: (path: string, route: WorkspaceRoute) => void;
+  onPickProject?: () => void;
+  onRemoveProject?: (path: string) => void;
+} = {}) {
+  const list = options.list ?? [
+    listed(OPEN, OPEN_NAME, { open: true }),
+    listed(OTHER, OTHER_NAME),
+  ];
+  const setOrder = options.setOrder ?? vi.fn<(order: string[]) => void>();
+  const onGo = options.onGo ?? vi.fn<(path: string, route: WorkspaceRoute) => void>();
+  const onPickProject = options.onPickProject ?? vi.fn<() => void>();
+  const onRemoveProject = options.onRemoveProject ?? vi.fn<(path: string) => void>();
+  const result = render(
+    <Sidebar
+      page="threads"
+      composing={false}
+      settingsOpen={false}
+      plugins={[]}
+      selectedSessionId=""
+      workspace={OPEN}
+      locale="en"
+      labels={copy.en}
+      projects={makeProjects(list, setOrder)}
+      onNewTask={vi.fn()}
+      onNavigate={vi.fn()}
+      onOpenImport={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onGo={onGo}
+      onPickProject={onPickProject}
+      onRemoveProject={onRemoveProject}
+      onDelete={vi.fn()}
+    />,
+  );
+  return { ...result, setOrder, onGo, onPickProject, onRemoveProject };
+}
+
+describe("multi-project sidebar and project menu", () => {
   afterEach(() => {
     window.localStorage.clear();
   });
@@ -47,136 +107,87 @@ describe("project switcher menu", () => {
     expect(screen.queryByText("Idle")).not.toBeInTheDocument();
   });
 
-  it("opens from the trigger with Enter and focuses the current project", async () => {
+  it("folds and unfolds a project section with click and arrows, and triggers open/new actions", async () => {
     const user = userEvent.setup();
-    renderSidebar();
-    trigger().focus();
-    await user.keyboard("{Enter}");
-    expect(trigger()).toHaveAttribute("aria-expanded", "true");
-    expect(menu()).toBeInTheDocument();
-    expect(rowByName(/lumencortex/)).toHaveFocus();
+    const onGo = vi.fn();
+    const onPickProject = vi.fn();
+    renderSidebar({ onGo, onPickProject });
+
+    const header = screen.getByRole("button", { name: OPEN_NAME });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    await user.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    await user.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "true");
+
+    header.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    await user.keyboard("{ArrowRight}");
+    expect(header).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(screen.getByRole("button", { name: "Open project…" }));
+    expect(onPickProject).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: `New thread in ${OTHER_NAME}` }));
+    expect(onGo).toHaveBeenCalledWith(OTHER, { kind: "new-task" });
   });
 
-  it("roves with arrows and Home/End through the rows", async () => {
+  it("opens the project menu from the more button and Shift+F10, closes on Escape, copies paths, and reorders", async () => {
     const user = userEvent.setup();
-    renderSidebar();
-    trigger().focus();
-    await user.keyboard("{ArrowDown}");
-    expect(rowByName(/lumencortex/)).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
-    expect(rowByName(/very-long-workspace/)).toHaveFocus();
-    await user.keyboard("{Home}");
-    expect(rowByName(/lumencortex/)).toHaveFocus();
-    await user.keyboard("{End}");
-    expect(screen.getByRole("menuitem", { name: /Open project…/ })).toHaveFocus();
-    await user.keyboard("{ArrowUp}");
-    expect(rowByName(/very-long-workspace/)).toHaveFocus();
-    await user.keyboard("{ArrowUp}");
-    expect(rowByName(/lumencortex/)).toHaveFocus();
-  });
+    const setOrder = vi.fn();
+    renderSidebar({ setOrder });
 
-  it("Enter selects the project, closes the menu and restores focus to the trigger", async () => {
-    const user = userEvent.setup();
-    const onOpenWorkspace = vi.fn();
-    const { rerender } = renderSidebar();
-    rerender(
-      <Sidebar
-        label="Sidebar"
-        workspace={PROJECTS[0]}
-        recentProjects={PROJECTS}
-        labels={copy["en"]}
-        onPickWorkspace={noop}
-        onOpenWorkspace={onOpenWorkspace}
-      >
-        <div />
-      </Sidebar>
-    );
-    trigger().focus();
-    await user.keyboard("{ArrowDown}");
-    await user.keyboard("{ArrowDown}"); // current row -> the second project
-    await user.keyboard("{Enter}");
-    expect(onOpenWorkspace).toHaveBeenCalledWith(PROJECTS[1]);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(trigger()).toHaveFocus();
-  });
-
-  it("Escape closes and restores focus; Tab closes without trapping focus", async () => {
-    const user = userEvent.setup();
-    renderSidebar();
-    trigger().focus();
-    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: `More actions for ${OPEN_NAME}` }));
+    expect(screen.getByRole("menu", { name: `More actions for ${OPEN_NAME}` })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(trigger()).toHaveFocus();
-    expect(trigger()).toHaveAttribute("aria-expanded", "false");
 
-    await user.keyboard("{Enter}");
-    await user.keyboard("{Tab}");
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    const firstHeader = screen.getByRole("button", { name: OPEN_NAME });
+    firstHeader.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.getByRole("menu", { name: `More actions for ${OPEN_NAME}` })).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
+    expect(await navigator.clipboard.readText()).toBe(OPEN);
+
+    await user.click(screen.getByRole("button", { name: `More actions for ${OPEN_NAME}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Move down" }));
+    expect(setOrder).toHaveBeenCalledWith([OTHER, OPEN]);
+
+    await user.click(screen.getByRole("button", { name: `More actions for ${OTHER_NAME}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+    expect(setOrder).toHaveBeenCalledWith([OTHER, OPEN]);
   });
 
-  it("copies a project path from its row with an accessible confirmation", async () => {
+  it("keeps a missing project collapsed, omits open/session actions, and allows removing non-open projects", async () => {
     const user = userEvent.setup();
-    renderSidebar();
-    trigger().focus();
-    await user.keyboard("{Enter}");
+    const onRemoveProject = vi.fn();
+    renderSidebar({
+      list: [
+        listed(OPEN, OPEN_NAME, { open: true }),
+        listed(OTHER, OTHER_NAME),
+        listed(GONE, GONE_NAME, { missing: true }),
+      ],
+      onRemoveProject,
+    });
 
-    await user.keyboard("{ArrowRight}");
-    const copyButton = screen.getAllByRole("menuitem", { name: "Copy path" })[0];
-    expect(copyButton).toHaveFocus();
-    await user.keyboard("{Enter}");
-    // userEvent's clipboard stub captured what the component wrote.
-    expect(await navigator.clipboard.readText()).toBe(PROJECTS[0]);
-    expect(copyButton).toHaveClass("is-copied");
-    expect(screen.getByRole("status")).toHaveTextContent("Path copied");
-    expect(screen.getAllByRole("menuitem", { name: "Path copied" })).toHaveLength(1);
-    expect(menu()).toBeInTheDocument(); // copying keeps the menu open
-  });
+    const goneHeader = screen.getByRole("button", { name: new RegExp(`${GONE_NAME} · Folder is gone`) });
+    expect(goneHeader).toHaveAttribute("aria-expanded", "false");
+    await user.click(goneHeader);
+    expect(goneHeader).toHaveAttribute("aria-expanded", "false");
 
-  it("greys a gone folder, never opens it, and removes entries but not the open project", async () => {
-    const user = userEvent.setup();
-    const gone = "/Users/demo/Projects/deleted-repo";
-    const onOpenWorkspace = vi.fn();
-    function Harness() {
-      const [recent, setRecent] = useState([...PROJECTS, gone]);
-      return (
-        <Sidebar
-          label="Sidebar"
-          workspace={PROJECTS[0]}
-          recentProjects={recent}
-          missingProjects={[gone]}
-          onRemoveRecentProject={(path) => setRecent((list) => list.filter((item) => item !== path))}
-          labels={copy["en"]}
-          onPickWorkspace={noop}
-          onOpenWorkspace={onOpenWorkspace}
-        >
-          <div />
-        </Sidebar>
-      );
-    }
-    render(<Harness />);
-    await user.click(trigger());
+    await user.click(screen.getByRole("button", { name: `More actions for ${GONE_NAME}` }));
+    expect(screen.queryByRole("menuitem", { name: `New thread in ${GONE_NAME}` })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Show all sessions" })).toBeNull();
+    await user.click(screen.getByRole("menuitem", { name: "Remove from list" }));
+    expect(onRemoveProject).toHaveBeenCalledWith(GONE);
 
-    const goneRow = rowByName(/deleted-repo/);
-    expect(goneRow).toHaveAttribute("aria-disabled", "true");
-    expect(goneRow).toHaveTextContent("Folder not found");
-    await user.click(goneRow);
-    expect(onOpenWorkspace).not.toHaveBeenCalled();
-    expect(menu()).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `More actions for ${OTHER_NAME}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove from list" }));
+    expect(onRemoveProject).toHaveBeenCalledWith(OTHER);
 
-    // The open project has no remove action; the other two do.
-    expect(screen.queryByRole("menuitem", { name: /Remove from recent projects: lumencortex$/ })).toBeNull();
-    await user.click(screen.getByRole("menuitem", { name: "Remove from recent projects: deleted-repo" }));
-    expect(screen.queryByRole("menuitemradio", { name: /deleted-repo/ })).toBeNull();
-
-    // Delete on a focused row removes it; focus stays at that position ("Open project…" now).
-    rowByName(/very-long-workspace/).focus();
-    await user.keyboard("{Delete}");
-    expect(screen.queryByRole("menuitemradio", { name: /very-long-workspace/ })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: /Open project…/ })).toHaveFocus();
-    // Delete on the open project does nothing.
-    rowByName(/lumencortex/).focus();
-    await user.keyboard("{Delete}");
-    expect(rowByName(/lumencortex/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `More actions for ${OPEN_NAME}` }));
+    expect(screen.queryByRole("menuitem", { name: "Remove from list" })).toBeNull();
   });
 });

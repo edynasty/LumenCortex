@@ -163,6 +163,52 @@ func TestSecretShapedValuesAreMaskedInsideStrings(t *testing.T) {
 	}
 }
 
+// An option can carry a credential without saying so. The text is then withheld whole; the same program
+// without one stays readable.
+func TestMaskEventTextWithholdsCredentialOptions(t *testing.T) {
+	for _, command := range []string{
+		"curl -u alice:example-password https://example.org",
+		"curl -ualice:example-password https://example.org",
+		"curl -fsSLu alice:example-password https://example.org",
+		`curl "https://example.org/?a=1&b=2" -u 'alice:example password'`,
+		"curl https://example.org/?a=1&b=2 --user=alice:example-password",
+		"curl https://example.org \\\n  -d '{\n \"a\": 1\n}' \\\n  --proxy-user alice:example-password",
+		`bash -c "curl \"https://example.org/?a=1&b=2\" -u alice:example-password"`,
+		"cd /tmp && /usr/bin/curl -U alice:example-password https://example.org | jq .",
+		"curl -b session=example-cookie https://example.org",
+		"curl --pass example-password --key k.pem https://example.org",
+		"mysqldump -u root -pexample-password app",
+		"mongosh -u root -p example-password",
+		"redis-cli -h cache -a example-password PING",
+		"docker login registry.example.org -u alice -p example-password",
+		"sshpass -p example-password ssh host",
+		"openssl enc -aes-256-cbc -in a -out b -pass pass:example-password",
+		"openssl enc -aes-256-cbc -k example-password",
+	} {
+		if got := MaskEventText(command); got != Redacted {
+			t.Errorf("%q became %q", command, got)
+		}
+	}
+	for _, text := range []string{
+		"curl -XPUT -fsSL -o out.json https://example.org/up",
+		"curl https://example.org | sort -u",
+		"curl https://example.org; git push -u origin main",
+		"Fetch it with curl.\nThen run git push -u origin main",
+		"mysql -u root -p app",
+		"mysql -P 3306 -h db",
+		"systemctl --user restart app",
+		"mkdir -p login",
+		"npm run login && mkdir -p dist",
+		"ssh -p 22 host",
+		"openssl x509 -in cert.pem -noout -text",
+		"go test ./... --bypass",
+	} {
+		if got := MaskEventText(text); got != text {
+			t.Errorf("%q became %q", text, got)
+		}
+	}
+}
+
 func TestContentKeysAreReducedToTheirLength(t *testing.T) {
 	content := map[string]string{
 		"content":           "the model's answer",

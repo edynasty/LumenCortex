@@ -389,6 +389,28 @@ func (d *daemonConn) current() *hostclient.Client {
 	return d.control
 }
 
+// live is the connected control client while the daemon it was dialed to still answers. It starts and
+// dials nothing: work the user did not ask for leaves a daemon the user stopped alone.
+func (d *daemonConn) live(ctx context.Context) (*hostclient.Client, daemonEndpoint, error) {
+	if d.initErr != nil {
+		return nil, daemonEndpoint{}, d.initErr
+	}
+	d.mu.Lock()
+	control, endpoint := d.control, d.endpoint
+	d.mu.Unlock()
+	if control == nil {
+		return nil, daemonEndpoint{}, hostapi.NewError(hostapi.CodeUnavailable, "the background service is not connected")
+	}
+	health, err := control.DaemonHealth(ctx)
+	if err != nil {
+		return nil, daemonEndpoint{}, err
+	}
+	if health.ServerInstanceID != endpoint.ServerInstanceID {
+		return nil, daemonEndpoint{}, hostapi.NewError(hostapi.CodeUnavailable, "the background service was replaced")
+	}
+	return control, endpoint, nil
+}
+
 // close drops the connection; the daemon and everything it admitted keep running (LIFE-01).
 func (d *daemonConn) close() {
 	d.mu.Lock()
@@ -461,8 +483,9 @@ const daemonCallTimeout = 35 * time.Second
 // cancels at once, and an interrupt is a separate bounded command.
 const daemonExecutionCallTimeout = 4 * time.Hour
 
-// daemonReleaseTimeout bounds the workspace.release sent while the app closes.
-const daemonReleaseTimeout = 3 * time.Second
+// ReleaseTimeout bounds letting one attachment go, so an app that closes does not wait for a daemon that
+// does not answer.
+const ReleaseTimeout = 3 * time.Second
 
 // daemonAttachment is the open workspace's daemon attachment.
 type daemonAttachment struct {
@@ -567,7 +590,7 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 		release()
 		return WorkspaceState{}, err
 	}
-	state, err := adapter.state(ctx)
+	state, err := adapter.state(ctx, stateSessionPage)
 	if err != nil {
 		release()
 		return WorkspaceState{}, err
@@ -581,12 +604,12 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 	state.WorkspaceGeneration = r.generation
 	r.clearWorktreeInspections()
 	r.mu.Unlock()
-	r.releaseAttachment(ctx, previous, endpoint.ServerInstanceID)
+	r.releaseAttachment(context.WithoutCancel(ctx), previous, endpoint.ServerInstanceID)
 	return state, nil
 }
 
-// releaseAttachment detaches one earlier attachment. An attachment of an earlier daemon instance is
-// already gone. A failed release is kept for the daemon status and never fails the switch.
+// releaseAttachment detaches one earlier attachment before ctx ends. An attachment of an earlier daemon
+// instance is already gone. A failed release is kept for the daemon status and never fails the caller.
 func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, instance string) {
 	if a.AttachmentID == "" || a.ServerInstanceID != instance {
 		return
@@ -594,7 +617,7 @@ func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, ins
 	control := r.daemon.current()
 	err := error(hostapi.NewError(hostapi.CodeUnavailable, "the daemon connection closed"))
 	if control != nil {
-		_, err = control.WorkspaceRelease(hostclient.WithCommand(context.WithoutCancel(ctx), newCommandMeta(control, "workspace-release")),
+		_, err = control.WorkspaceRelease(hostclient.WithCommand(ctx, newCommandMeta(control, "workspace-release")),
 			hostapi.WorkspaceReleaseRequest{Scope: hostclient.WorkspaceScope(a.WorkspaceID), AttachmentID: a.AttachmentID})
 	}
 	r.daemonStatusMu.Lock()
@@ -614,7 +637,7 @@ func (r *Runtime) closeDaemonSession() {
 	r.clearWorktreeInspections()
 	r.mu.Unlock()
 	if a.AttachmentID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonReleaseTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), ReleaseTimeout)
 		defer cancel()
 		r.releaseAttachment(ctx, a, a.ServerInstanceID)
 	}

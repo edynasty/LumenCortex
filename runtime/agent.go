@@ -395,7 +395,10 @@ func (r *preparedRun) execute(ctx context.Context) (AgentResult, error) {
 		return r.executeHarness(ctx)
 	}
 	ctx = withCognitionRun(ctx, r.admission.Enabled)
-	result, err := r.loop.Run(ctx, r.sessionID, r.loopOpts)
+	result, err := func() (agent.Result, error) {
+		defer r.engine.replies.begin(r.sessionID)()
+		return r.loop.Run(ctx, r.sessionID, r.loopOpts)
+	}()
 	if r.parentSessionID != "" {
 		s := result.Spend
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -936,7 +939,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	loopOpts := agent.Options{
 		Compaction:              effective.Compaction,
-		OnDelta:                 opts.OnDelta,
+		OnDelta:                 e.replies.observer(sessionID, config.Enabled(effective.Features.ReasoningStream, true), opts.OnDelta),
 		PersistThoughts:         interactive && config.Enabled(effective.Reasoning.Persist, true),
 		MaxSteps:                opts.MaxSteps,
 		MaxToolCallsPerStep:     opts.MaxToolCallsPerStep,

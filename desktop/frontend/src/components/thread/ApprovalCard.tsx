@@ -12,8 +12,8 @@ type Props = {
   onApprove: (gateId: string) => void;
 };
 
-// The approval gate (Lumen Glass gate block): a warn-tinted card that asks the reader for a
-// decision. One block per pending human gate; approving is the only writer Core offers here.
+// What waits for the reader's decision, one card per pending human gate; approving is the only writer
+// Core offers here.
 export function ApprovalCard({ summary, busy, approveLabels, titleLabel, onApprove }: Props) {
   const humanGates = (summary.pendingGates || []).filter((gate) => gate.type === "human");
   if (!humanGates.length) return null;
@@ -28,8 +28,8 @@ export function ApprovalCard({ summary, busy, approveLabels, titleLabel, onAppro
         <section className="block gate-block" key={gate.id} aria-live="polite" aria-label={titleLabel}>
           <header className="block-head">
             <Icon name="gate" size={16} className="block-icon" />
-            <span className="block-kicker">{titleLabel}</span>
             <h3>{gate.title || gate.id}</h3>
+            <span className="block-kicker">{titleLabel}</span>
           </header>
           {gate.description && <div className="block-body"><Markdown text={gate.description} /></div>}
           <footer className="block-actions">

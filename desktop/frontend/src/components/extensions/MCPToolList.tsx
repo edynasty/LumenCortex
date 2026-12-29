@@ -42,81 +42,52 @@ export function MCPToolList({ labels, tools, overrides, scope, trusted, daemon, 
   return (
     <>
       {overrideNames.length > 0 && (
-        <>
-          <h5 className="subhead">
-            {labels.toolOverrides}
-            <span className="muted"> · {overrideNames.length}</span>
-          </h5>
+        <section className="extensions-tools">
+          <h5 className="subhead">{labels.toolOverrides}<span className="setting-count">{overrideNames.length}</span></h5>
           {inactive && (
             <p className="extensions-note" role="note">
               <Icon name="lock" size={13} />
               <span>{labels.overrideInactive}</span>
             </p>
           )}
-          <ul className="setting-list">
+          <ul>
             {overrideNames.map((name) => (
-              <li key={name} className="setting-list-row">
+              <li key={name}>
                 <span className="mono extensions-tool-name">{name}</span>
-                <span className="badge mono">{permissionLabels[overrides[name].permission!]}</span>
-                <span className="toolbar-spacer" />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onSetPermission(name, null)}
-                >
-                  {labels.clearOverride}
-                </Button>
+                <span className="badge">{permissionLabels[overrides[name].permission!]}</span>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetPermission(name, null)}>{labels.clearOverride}</Button>
               </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
 
-      <h5 className="subhead">
-        {labels.tools}
-        <span className="muted"> · {tools.length}</span>
-      </h5>
-      {tools.length ? (
-        <ul className="setting-list">
-          {tools.map((tool) => (
-            <li key={tool.name} className="setting-list-row">
-              <span className="mono extensions-tool-name">{tool.toolName}</span>
-              {tool.description && <span className="extensions-tool-desc">{tool.description}</span>}
-              <span className="toolbar-spacer" />
-              <span className={`badge ${tool.permission === "read" ? "" : "tone-warn"}`}>
-                {daemon && !tool.readOnly ? labels.mcpDaemon.writable : permissionLabels[tool.permission]}
-              </span>
-              {!daemon && <span className="muted extensions-tool-source">
-                {tool.permissionSource === "override" ? labels.permissionFromOverride : labels.permissionFromAnnotation}
-              </span>}
-              {daemon && tool.toolSource === "cache" && <span className="muted">{labels.mcpDaemon.unavailable}</span>}
-              {tool.permission !== "read" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onSetPermission(tool.toolName, "read")}
-                >
-                  {labels.markReadOnly}
-                </Button>
-              )}
-              {tool.permissionSource === "override" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => onSetPermission(tool.toolName, null)}
-                >
-                  {labels.clearOverride}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="pane-intro">{labels.noTools}</p>
-      )}
+      <section className="extensions-tools">
+        <h5 className="subhead">{labels.tools}<span className="setting-count">{tools.length}</span></h5>
+        {tools.length ? (
+          <ul>
+            {tools.map((tool) => (
+              <li key={tool.name}>
+                <span className="mono extensions-tool-name">{tool.toolName}</span>
+                <span className="extensions-tool-desc" title={tool.description}>{tool.description}</span>
+                {!daemon && <span className="setting-quiet">{tool.permissionSource === "override" ? labels.permissionFromOverride : labels.permissionFromAnnotation}</span>}
+                {daemon && tool.toolSource === "cache" && <span className="setting-quiet">{labels.mcpDaemon.unavailable}</span>}
+                <span className={`badge ${tool.permission === "read" ? "" : "tone-warn"}`}>
+                  {daemon && !tool.readOnly ? labels.mcpDaemon.writable : permissionLabels[tool.permission]}
+                </span>
+                {tool.permission !== "read" && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetPermission(tool.toolName, "read")}>{labels.markReadOnly}</Button>
+                )}
+                {tool.permissionSource === "override" && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetPermission(tool.toolName, null)}>{labels.clearOverride}</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="extensions-quiet">{labels.noTools}</p>
+        )}
+      </section>
     </>
   );
 }

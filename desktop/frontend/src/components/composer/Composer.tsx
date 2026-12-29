@@ -101,8 +101,7 @@ const effortIconByLevel: Record<AgentEffort, "idle" | "effort" | "plan" | "workf
   auto: "autoEffort",
 };
 
-// The shared composer surface (Codex / Copilot Chat pattern over Lumen Glass): one rounded glass
-// card with an environment strip above the input, an auto-growing textarea, attachment chips, and
+// The shared composer surface: one raised card with an environment tray attached above it, an auto-growing textarea, attachment chips, and
 // one compact toolbar — left: attach, permission, agent, delegation; right: model, effort,
 // Send/Stop. The same component renders the new-task card and the thread follow-up so both stay
 // consistent.
@@ -216,6 +215,7 @@ export function Composer({
       onSubmit={blocked ? (event) => event.preventDefault() : onSubmit}
     >
       {environment}
+      <div className="composer-card">
       <HarnessStatus copy={copy} />
       <textarea
         ref={setTextarea}
@@ -305,30 +305,40 @@ export function Composer({
           onChange={(next) => onEffortChange(next === "" ? undefined : (next as AgentEffort))}
         />
         </>}
-        {running ? (
-          <button
-            className="send-btn is-stop"
-            type="button"
-            disabled={busy}
-            aria-label={copy.stop}
-            title={copy.stop}
-            onClick={onCancel}
-          >
-            <Icon name="stop" size={13} />
-          </button>
-        ) : (
-          <button
-            className="send-btn"
-            type="submit"
-            disabled={blocked}
-            aria-label={variant === "new" ? copy.start : copy.resume}
-            title={noAgent ? copy.agentNoneEnabled : harness?.ready === false ? copy.harnessUnavailable
-              : harness?.needsStart ? copy.harnessStartHint : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
-          >
-            <Icon name="send" size={16} />
-          </button>
-        )}
+        <SendButton
+          running={Boolean(running)}
+          disabled={running ? busy : Boolean(blocked)}
+          label={running ? copy.stop : variant === "new" ? copy.start : copy.resume}
+          title={running ? copy.stop : noAgent ? copy.agentNoneEnabled : harness?.ready === false ? copy.harnessUnavailable
+            : harness?.needsStart ? copy.harnessStartHint : sendTitle ?? (variant === "new" ? copy.start : copy.resume)}
+          onCancel={onCancel}
+        />
+      </div>
       </div>
     </form>
+  );
+}
+
+/** Send, and Stop while a run works: one button whose glyph changes, so the pointer never loses it. */
+function SendButton({ running, disabled, label, title, onCancel }: {
+  running: boolean; disabled: boolean; label: string; title: string; onCancel?: () => void;
+}) {
+  return (
+    <button
+      className="send-btn"
+      data-state={running ? "stop" : "send"}
+      type={running ? "button" : "submit"}
+      disabled={disabled}
+      aria-label={label}
+      title={title}
+      onClick={(event) => {
+        // The second click of a double click on Send must not stop what the first one started.
+        if (event.detail > 1) event.preventDefault();
+        else if (running) onCancel?.();
+      }}
+    >
+      <span className="send-glyph"><Icon name="send" size={16} /></span>
+      <span className="send-glyph is-stop"><Icon name="stop" size={13} /></span>
+    </button>
   );
 }

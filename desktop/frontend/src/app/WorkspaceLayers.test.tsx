@@ -51,7 +51,6 @@ function layers(overrides: Partial<Props>): Props {
     route: { kind: "settings", pane: "general" },
     workbenchState: initialState(),
     quickOpen: { open: false, recent: [], onOpen: vi.fn(), onClose: vi.fn() },
-    projectSwitch: { open: false, runs: 0, proceed: vi.fn(), cancel: vi.fn() },
     settings: { open: false, pane: "general", mounted: false },
     paletteOpen: false,
     paletteActions: [],

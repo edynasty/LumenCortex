@@ -14,6 +14,7 @@ import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { presentError } from "../../lib/error-presentation";
 import type { ConfigState } from "../../types";
+import { SettingRow, SettingSection } from "./SettingRow";
 
 const KNOWN_STATES: Record<string, true> = { ready: true, degraded: true, quiescing: true, stopping: true };
 
@@ -151,48 +152,65 @@ export function DaemonSection({ labels }: { labels: AppCopy }) {
   if (!status) return null;
   if (status.mode === "embedded") {
     return (
-      <section className="pane-section" data-testid="daemon-section">
-        <h4>{labels.daemonTitle}</h4>
-        <p className="pane-intro">{labels.daemonEmbedded}</p>
-      </section>
+      <SettingSection title={labels.daemonTitle} data-testid="daemon-section">
+        <p className="setting-empty">{labels.daemonEmbedded}</p>
+      </SettingSection>
     );
   }
   const health = status.connected ? status.health : undefined;
   const state = outcome?.state ?? health?.state ?? "";
   const active = (outcome?.workspaces ?? status.workspaces).filter((w) => activeResources(w.inventory) > 0);
   const stopUnconfirmed = outcome?.unconfirmed === true && outcome.state !== "stopping";
+  const problems = Boolean(status.error || status.lastReleaseError || error || outcome?.unconfirmed || (!status.connected && !status.error));
   return (
-    <section className="pane-section" data-testid="daemon-section">
-      <h4>{labels.daemonTitle}</h4>
-      <p className="pane-intro">{labels.daemonDetachNote}</p>
-      {!status.connected && !status.error && <p className="pane-intro" role="status" data-testid="daemon-disconnected">{labels.daemonNotConnected}</p>}
-      {status.error && <p className="pane-intro" role="alert">{fill(labels.daemonReadFailed, { error: presentError(labels, status.error) })}</p>}
-      {status.lastReleaseError && <p className="pane-intro" role="alert" data-testid="daemon-release-failed">{fill(labels.daemonReleaseFailed, { error: status.lastReleaseError })}</p>}
-      {health && (
-        <>
-          <div className="setting-row"><span>{labels.daemonState}</span><span className="mono muted" data-known={KNOWN_STATES[state] === true}>{daemonStateLabel(labels, state)}</span></div>
-          <div className="setting-row"><span>{labels.daemonInstance}</span><span className="mono muted">{health.serverInstanceId}</span></div>
-          <div className="setting-row"><span>{labels.daemonHostApi}</span><span className="mono muted">{health.hostApi} · {health.productVersion}</span></div>
-          <div className="setting-row"><span>{labels.daemonWorkspaces}</span><span className="mono muted">{health.workspaceCount}</span></div>
-        </>
-      )}
-      {status.workspaces.map((w) => <WorkspaceRow key={w.workspace.workspaceId} labels={labels} row={w} />)}
-      {outcome?.unconfirmed && (
-        <p className="pane-intro" role="status" data-testid="daemon-unconfirmed">
-          {outcome.state === "stopping" ? labels.daemonStopUnconfirmed : fill(labels.daemonActiveInventory, { count: String(active.length) })}
-        </p>
-      )}
-      {error && <p className="pane-intro" role="alert">{presentError(labels, error)}</p>}
-      <div className="editor-actions">
+    <>
+      <SettingSection
+        title={labels.daemonTitle}
+        data-testid="daemon-section"
+        note={labels.daemonDetachNote}
+        actions={
+          <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={13} />} disabled={busy} onClick={() => { setOutcome(null); void refresh(); }}>
+            {labels.daemonRefresh}
+          </Button>
+        }
+      >
+        {health && (
+          <>
+            <SettingRow title={labels.daemonState}>
+              <span className={`setting-state ${state === "ready" ? "is-ok" : state === "degraded" ? "is-warn" : ""}`} data-known={KNOWN_STATES[state] === true}>
+                {daemonStateLabel(labels, state)}
+              </span>
+            </SettingRow>
+            <SettingRow title={labels.daemonInstance} className="is-path"><span className="setting-value mono">{health.serverInstanceId}</span></SettingRow>
+            <SettingRow title={labels.daemonHostApi} className="is-path"><span className="setting-value mono">{health.hostApi} · {health.productVersion}</span></SettingRow>
+            <SettingRow title={labels.daemonWorkspaces}><span className="setting-value">{health.workspaceCount}</span></SettingRow>
+          </>
+        )}
+        {status.workspaces.map((w) => <WorkspaceRow key={w.workspace.workspaceId} labels={labels} row={w} />)}
+        {problems && (
+          <div className="setting-messages">
+            {!status.connected && !status.error && <p role="status" data-testid="daemon-disconnected">{labels.daemonNotConnected}</p>}
+            {status.error && <p className="is-bad" role="alert">{fill(labels.daemonReadFailed, { error: presentError(labels, status.error) })}</p>}
+            {status.lastReleaseError && <p className="is-bad" role="alert" data-testid="daemon-release-failed">{fill(labels.daemonReleaseFailed, { error: status.lastReleaseError })}</p>}
+            {outcome?.unconfirmed && (
+              <p role="status" data-testid="daemon-unconfirmed">
+                {outcome.state === "stopping" ? labels.daemonStopUnconfirmed : fill(labels.daemonActiveInventory, { count: String(active.length) })}
+              </p>
+            )}
+            {error && <p className="is-bad" role="alert">{presentError(labels, error)}</p>}
+          </div>
+        )}
+      </SettingSection>
+      {/* What ends or holds work stands apart from what only reports. */}
+      <div className="setting-danger">
         {state === "quiescing"
-          ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void drain("cancel_quiesce", false)}>{labels.daemonResume}</Button>
-          : <Button size="sm" variant="ghost" disabled={busy || !health || state === "stopping"} onClick={() => void drain("quiesce", false)}>{labels.daemonQuiesce}</Button>}
+          ? <Button size="sm" disabled={busy} onClick={() => void drain("cancel_quiesce", false)}>{labels.daemonResume}</Button>
+          : <Button size="sm" disabled={busy || !health || state === "stopping"} onClick={() => void drain("quiesce", false)}>{labels.daemonQuiesce}</Button>}
         {stopUnconfirmed
           ? <Button size="sm" variant="danger" disabled={busy} onClick={() => void drain("stop", true)}>{labels.daemonStopConfirm}</Button>
-          : <Button size="sm" variant="secondary" disabled={busy || !health || state === "stopping"} onClick={() => void drain("stop", false)}>{labels.daemonStop}</Button>}
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setOutcome(null); void refresh(); }}>{labels.daemonRefresh}</Button>
+          : <Button size="sm" className="is-danger" disabled={busy || !health || state === "stopping"} onClick={() => void drain("stop", false)}>{labels.daemonStop}</Button>}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -205,12 +223,10 @@ function WorkspaceRow({ labels, row }: { labels: AppCopy; row: DaemonManagedWork
     inv.activeDebugSessions ? fill(labels.daemonDebug, { count: String(inv.activeDebugSessions) }) : "",
   ].filter(Boolean);
   return (
-    <div className="setting-row" data-testid="daemon-workspace">
-      <span className="mono">{row.workspace.displayName || row.workspace.path}</span>
-      <span className="mono muted">
-        {fill(labels.daemonAttachments, { count: String(row.attachments) })}
-        {parts.length ? ` · ${parts.join(" · ")}` : ` · ${labels.daemonIdle}`}
-      </span>
-    </div>
+    <SettingRow
+      data-testid="daemon-workspace"
+      title={row.workspace.displayName || row.workspace.path}
+      hint={`${fill(labels.daemonAttachments, { count: String(row.attachments) })} · ${parts.length ? parts.join(" · ") : labels.daemonIdle}`}
+    />
   );
 }

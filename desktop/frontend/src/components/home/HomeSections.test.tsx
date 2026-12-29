@@ -1,7 +1,7 @@
 import { render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { buildSidebarGroups } from "../../app/presentation-model";
+import { buildThreadGroups } from "../../app/presentation-model";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
 import { HomeSections, useHomeSections } from "./HomeSections";
@@ -36,7 +36,7 @@ const rowsIn = (name: string) => within(section(name)).getAllByRole("listitem").
 describe("Home sections", () => {
   it("lists what needs you as the sidebar's Needs you group does, then what to continue", () => {
     renderHome();
-    const sidebar = buildSidebarGroups({ sessions, activeRunIds, workspace: "/repo", labels }).find((group) => group.key === "attention");
+    const sidebar = buildThreadGroups({ sessions, activeRunIds, workspace: "/repo", labels }).find((group) => group.key === "attention");
     const needsYou = rowsIn(labels.attentionThreads).map((row) => row.getAttribute("title"));
     expect(new Set(needsYou)).toEqual(new Set(sidebar?.sessions.map((thread) => thread.title)));
     expect(within(section(labels.attentionThreads)).getByRole("heading").textContent).toBe(`${labels.attentionThreads}3`);

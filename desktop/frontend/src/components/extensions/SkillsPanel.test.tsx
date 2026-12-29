@@ -178,7 +178,8 @@ describe("SkillsPanel", () => {
     expect(within(linked).getByText(".agents")).toBeInTheDocument();
     expect(within(linked).getByText("Link")).toBeInTheDocument();
     expect(within(linked).getByText("Read-only")).toBeInTheDocument();
-    expect(within(linked).getByText("Global")).toBeInTheDocument();
+    // The list is one scope's, so no row repeats it.
+    expect(within(linked).queryByText("Global")).not.toBeInTheDocument();
     expect(within(linked).queryByTitle(/shared-skills/)).not.toBeInTheDocument();
 
     const owned = screen.getByRole("button", { name: /Go Runtime/ });
@@ -206,7 +207,9 @@ describe("SkillsPanel", () => {
 
     const shadowed = await screen.findByRole("button", { name: /Go Runtime \(Claude\)/ });
     expect(shadowed).toHaveTextContent("Shadowed by global:lumencortex");
-    // The winner (same id) is selected first and its body loaded.
+    // The winner (same id) is opened first and its body loaded.
+    const winner = screen.getByRole("button", { name: /^Go Runtime\b(?! \(Claude\))/ });
+    await userEvent.setup().click(winner);
     await screen.findByLabelText("SKILL.md content");
 
     const before = mocks.skillContent.mock.calls.length;
@@ -215,8 +218,9 @@ describe("SkillsPanel", () => {
     expect(shadowed).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: /^Go Runtime\b(?! \(Claude\))/ })).not.toHaveAttribute("aria-current");
     expect(await screen.findByRole("alert")).toHaveTextContent("A higher-priority source wins.");
-    expect(screen.queryByLabelText("SKILL.md content")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Enabled" })).not.toBeInTheDocument();
+    // The winner's row folds shut with its body.
+    await waitFor(() => expect(screen.queryByLabelText("SKILL.md content")).not.toBeInTheDocument());
+    expect(screen.queryByRole("switch", { name: "Go Runtime (Claude)" })).not.toBeInTheDocument();
     expect(mocks.skillContent.mock.calls.length).toBe(before);
   });
 
@@ -248,7 +252,7 @@ describe("SkillsPanel", () => {
     expect(editor).toHaveAttribute("readonly");
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Enabled" }));
+    await userEvent.setup().click(screen.getByRole("switch", { name: "Company deploy" }));
 
     await waitFor(() => {
       expect(mocks.setSkillEnabled).toHaveBeenCalledWith("global", "company-deploy", false);
@@ -312,6 +316,8 @@ describe("SkillsPanel", () => {
     await showScope("Effective");
 
     expect(await screen.findByText("Overrides global")).toBeInTheDocument();
+    // Both scopes are in this list, so each row names its own.
+    expect(within(screen.getByRole("button", { name: /Desktop UI/ })).getByText("Project")).toBeInTheDocument();
     expect(screen.queryByText("Go Runtime (Claude)")).not.toBeInTheDocument();
     const summary = document.querySelector(".skill-summary");
     expect(summary).toHaveTextContent("3 enabled skills reach runs");

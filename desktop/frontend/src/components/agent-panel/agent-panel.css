@@ -24,8 +24,7 @@
 .agent-panel .new-thread-mark { width: 28px; height: 28px; margin-bottom: 12px; }
 .agent-panel .new-thread-center h2 { font-size: var(--text-lg); }
 .agent-panel .new-thread-sub { margin: 6px auto 20px; }
-.agent-panel .new-thread-center > .composer { margin-top: auto; }
-.agent-panel .new-thread > .config-warnings { width: calc(100% - 20px); margin-top: 10px; }
+.agent-panel .new-thread-compose { margin-top: auto; }
 
 .agent-panel-recent { display: grid; gap: var(--sp-1); width: 100%; margin: 0 0 var(--sp-4); }
 .agent-panel-recent h3 {

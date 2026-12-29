@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { HubView } from "../../lib/hub-types";
-import { checkTally, currentTool, usageFromEvents, usageFromHub, type CheckTally, type CurrentTool, type RunUsage } from "../../lib/thread-signals";
+import { checkTally, currentTool, runTimes, usageFromEvents, usageFromHub, type CheckTally, type CurrentTool, type RunTimes, type RunUsage } from "../../lib/thread-signals";
 import type { ChecksInfo, RuntimeEvent } from "../../types";
 import { changesChecks } from "../inspector/useChecks";
 
@@ -18,6 +18,8 @@ export type ThreadSignals = {
   tool?: CurrentTool;
   checks?: CheckTally;
   usage?: RunUsage;
+  /** Since when the run works, or how long the last one took. */
+  times: RunTimes;
 };
 
 export function useThreadSignals(sessionId: string, running: boolean, events: readonly RuntimeEvent[]): ThreadSignals {
@@ -46,10 +48,10 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
     // Only on a new thread: the event effect below moves the mark afterwards.
   }, [sessionId]);
 
-  // A run that ended has its final spend and may have changed its checks.
+  // A run that ended has its final spend and may have changed its checks; one that began has its start.
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running) setReads((count) => count + 1);
+    if (wasRunning.current !== running) setReads((count) => count + 1);
     wasRunning.current = running;
   }, [running]);
 
@@ -63,9 +65,19 @@ export function useThreadSignals(sessionId: string, running: boolean, events: re
     if (refresh) setReads((count) => count + 1);
   }, [events, sessionId]);
 
+  // The Hub knows since when a run works that began before this window listened.
+  const times = useMemo(() => {
+    const seen = runTimes(events, sessionId);
+    if (!running || (seen.startedAt !== undefined && seen.ms === undefined)) return seen;
+    const since = Date.parse(hub?.agents.find((agent) => agent.sessionId === sessionId)?.startedAt ?? "");
+    // Go's zero time stands for an agent that does not run.
+    return since > 0 ? { startedAt: since } : {};
+  }, [events, sessionId, running, hub]);
+
   return useMemo(() => ({
+    times,
     tool: running ? currentTool(events, sessionId) : undefined,
     checks: checkTally(checks),
     usage: usageFromEvents(events, sessionId) ?? usageFromHub(hub, sessionId),
-  }), [running, events, sessionId, checks, hub]);
+  }), [times, running, events, sessionId, checks, hub]);
 }

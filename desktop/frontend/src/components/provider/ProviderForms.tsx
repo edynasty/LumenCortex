@@ -3,6 +3,8 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { ProviderPackage, ReasoningEffortChoices } from "../../types";
 import { ServiceTierField } from "./ServiceTierField";
 import { cacheChoices, tierChoices } from "./catalog-draft";
+import { Fold } from "../primitives/Fold";
+import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
 import { DraftBar, draftBarLabels } from "../settings/DraftBar";
@@ -76,6 +78,7 @@ export function ProviderForm({
   t,
   draft,
   onChange,
+  brief,
   labels,
   dirty,
   saving,
@@ -88,6 +91,8 @@ export function ProviderForm({
   t: (typeof providerCopy)[ProviderLocale];
   draft: ProviderDraft;
   onChange: (draft: ProviderDraft) => void;
+  /** A new provider: what it needs to work, with the rest behind one button. */
+  brief: boolean;
 }) {
   const formRef = useReveal(reveal);
   const protocol = {
@@ -108,6 +113,7 @@ export function ProviderForm({
   // the form, so it keeps the last valid name and no key ever reaches it (DESIGN §7.3). It is refused.
   const [rawKey, setRawKey] = useState<string | null>(null);
   const envInvalid = rawKey !== null;
+  const [more, setMore] = useState(!brief || Boolean(draft.endpoint || draft.serviceTier || draft.promptCache));
   return (
     <div ref={formRef} className="provider-form">
       <div className="form-grid">
@@ -135,18 +141,9 @@ export function ProviderForm({
           />
           <span className="field-help">{protocol.hint}</span>
         </div>
-        <ServiceTierField labels={labels} pkg={draft.package} value={draft.serviceTier} disabled={saving}
-          onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
-        <PromptCacheField t={t} labels={labels} pkg={draft.package} value={draft.promptCache} disabled={saving}
-          onChange={(promptCache) => onChange({ ...draft, promptCache })} />
         <label className="field span-2">
           <span className="field-label">{t.baseUrl}</span>
           <input className="input mono" value={draft.baseURL} onChange={(event) => onChange({ ...draft, baseURL: event.target.value })} placeholder={protocol.baseURL} />
-        </label>
-        <label className="field span-2">
-          <span className="field-label">{t.endpoint}</span>
-          <input className="input mono" value={draft.endpoint} onChange={(event) => onChange({ ...draft, endpoint: event.target.value })} placeholder={protocol.endpoint} />
-          {protocol.endpointHint && <span className="field-help">{protocol.endpointHint}</span>}
         </label>
         <label className="field span-2">
           <span className="field-label">{t.apiKey}</span>
@@ -173,6 +170,24 @@ export function ProviderForm({
           )}
         </label>
       </div>
+      {brief && (
+        <button type="button" className="fold-toggle" aria-expanded={more} onClick={() => setMore((value) => !value)}>
+          <Icon name="expand" size={13} />{t.moreOptions}
+        </button>
+      )}
+      <Fold open={more}>
+        <div className="form-grid">
+          <label className="field span-2">
+            <span className="field-label">{t.endpoint}</span>
+            <input className="input mono" value={draft.endpoint} onChange={(event) => onChange({ ...draft, endpoint: event.target.value })} placeholder={protocol.endpoint} />
+            {protocol.endpointHint && <span className="field-help">{protocol.endpointHint}</span>}
+          </label>
+          <ServiceTierField labels={labels} pkg={draft.package} value={draft.serviceTier} disabled={saving}
+            onChange={(serviceTier) => onChange({ ...draft, serviceTier })} />
+          <PromptCacheField t={t} labels={labels} pkg={draft.package} value={draft.promptCache} disabled={saving}
+            onChange={(promptCache) => onChange({ ...draft, promptCache })} />
+        </div>
+      </Fold>
       <DraftBar
         labels={draftBarLabels(labels)}
         dirty={dirty}

@@ -88,6 +88,30 @@
       "retireSlice": "DESK-W3-SubWP3"
     },
     {
+      "binding": "ApproveListedGate",
+      "classification": "MIGRATED_HOST",
+      "domain": "permissions",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ApproveWorkflowGate",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StartIntent",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "hostclient.Dial",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "workflow.approveGate, then execution.startIntent when no human gate is left, through hostclient on the listed project's own attachment; bound to the workflow/action/revision/run of the summary project:state was made of, so a gate nobody was shown is refused before any Host call; an approval that stands is never sent again when the start after it fails",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DESK projects list"
+    },
+    {
       "binding": "ApproveWorkflowGate",
       "classification": "MIGRATED_HOST",
       "domain": "permissions",
@@ -179,6 +203,16 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
       "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "ConfigureIsland",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "the native island's settings and words, and the policy and limits a run goes on with after ApproveListedGate; window state, never sent to Core by itself",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
     },
     {
       "binding": "ConfirmSessionMembership",
@@ -1762,6 +1796,34 @@
       "retireSlice": "DESK-W3-SubWP1 (done)"
     },
     {
+      "binding": "ListProjects",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).ActiveRuns",
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).DescribeWorkspace",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).ListSessionRows",
+        "(*hostclient.Client).MessageViews",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WorkflowSummary",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "hostclient.Dial",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "workspace.open / workspace.release, workspace.describe, session.rows.list (first page), workspace.activeRuns and session.messageViews through hostclient: the projects the window lists beside the open one (at most 12), each on its own attachment, read again every 2 s while a run is active and every 20 s otherwise, forwarded as project:state when they change; a project that is no longer named is released; it changes nothing of the open project",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.11",
+      "retireSlice": "DESK projects list"
+    },
+    {
       "binding": "ListSessions",
       "classification": "MIGRATED_HOST",
       "domain": "session",
@@ -1854,6 +1916,16 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
       "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "NoProjectDir",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "the app-owned folder of conversations that belong to no project; a local path, not Core's",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
     },
     {
       "binding": "OpenWorkspace",
@@ -3027,6 +3099,16 @@
       "retireSlice": "DESK-W3-SubWP3"
     },
     {
+      "binding": "ShowThread",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "which thread the window shows, so a run that ends elsewhere is marked unseen; window state, never sent to Core",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
       "binding": "StartAgent",
       "classification": "MIGRATED_HOST",
       "domain": "execution",
@@ -3160,6 +3242,29 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "StopListedSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).PreviewStopSubtree",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).StopSubtree",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "hostclient.Dial",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "sessions.previewStopSubtree / sessions.stopSubtree through hostclient on the listed project's own attachment, as CancelSubtree does in the open project; one user click, one command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.1)",
+      "retireSlice": "DESK projects list"
     },
     {
       "binding": "StopMCP",
@@ -3375,6 +3480,29 @@
       "retireSlice": "DESK-W3-SubWP2"
     },
     {
+      "binding": "UpdateListedSession",
+      "classification": "MIGRATED_HOST",
+      "domain": "session",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).CommandReceipt",
+        "(*hostclient.Client).GetSessionRow",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).PatchPresentation",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WorkspaceOpen",
+        "(*hostclient.Client).WorkspaceRelease",
+        "hostclient.Dial",
+        "hostclient.WithCommand",
+        "hostclient.WorkspaceScope"
+      ],
+      "reason": "session.presentation.patch through hostclient on the listed project's own attachment, as UpdateSessionUI does in the open project; one user click, one command",
+      "embeddedOnly": false,
+      "targetPhase": "HP-P1C (v1.2)",
+      "retireSlice": "DESK projects list"
+    },
+    {
       "binding": "UpdateSessionUI",
       "classification": "MIGRATED_HOST",
       "domain": "session",
@@ -3406,6 +3534,22 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P5)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "WatchReplies",
+      "classification": "MIGRATED_HOST",
+      "domain": "events",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).WatchReply",
+        "(*hostclient.ReplyWatch).Close",
+        "(*hostclient.ReplyWatch).Next"
+      ],
+      "reason": "session.reply.watch through hostclient: the window names the threads whose live answer it shows (at most 8) and each stream is forwarded as session:reply; display only, never stored; a dropped thread, a workspace switch or shutdown stops its stream; a read stream, it sends no command",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.11",
+      "retireSlice": "DESK live replies"
     },
     {
       "binding": "WatchSessionEvents",

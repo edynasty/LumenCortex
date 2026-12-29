@@ -19,10 +19,10 @@ func TestHostToolPreambleHasAnExplicitSizeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := session.Message{Role: msg.Role, JSON: body}
-	if m := projectHostRow(row, MaxHostMessageText); m.Kind != HostMessageToolCall || m.ContentState != HostContentOmitted || m.Omitted != "size" || m.TextBytes != len(content) || m.Text != "" {
+	if m := projectHostRow(row, MaxHostMessageText, true); m.Kind != HostMessageToolCall || m.ContentState != HostContentOmitted || m.Omitted != "size" || m.TextBytes != len(content) || m.Text != "" {
 		t.Fatalf("oversized preamble: kind=%q state=%q reason=%q bytes=%d text=%d", m.Kind, m.ContentState, m.Omitted, m.TextBytes, len(m.Text))
 	}
-	if m := projectHostRow(row, len(content)); m.ContentState != HostContentVisible || m.Text != content || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "c" {
+	if m := projectHostRow(row, len(content), true); m.ContentState != HostContentVisible || m.Text != content || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "c" {
 		t.Fatal("preamble at the byte limit lost its text or call")
 	}
 
@@ -47,7 +47,7 @@ func TestDisplayHistoryIsOptInBoundedAndFenced(t *testing.T) {
 	h := newTestSession(t, e, "inspect files")
 	ctx := t.Context()
 	const detail = "display-"
-	long := detail + strings.Repeat("z", MaxHostMessageText)
+	long := detail + strings.Repeat("z", MaxHostDisplayThought)
 	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if n == 1 {
 			req.OnDelta(protocol.StreamDelta{Thought: detail + "tool"})

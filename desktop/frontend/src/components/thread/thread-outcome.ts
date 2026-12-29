@@ -17,7 +17,7 @@
  *          reply and never stands in for this run's.
  */
 import type { Message, Session } from "../../types";
-import { messagePayload } from "./thread-entries";
+import { messagePayload } from "./work-log";
 
 export type ThreadOutcomeView =
   | { kind: "none" }

@@ -1,4 +1,4 @@
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { sessionRuntime } from "../lib/session-runtime";
 import { sessionUI } from "../lib/session-ui";
@@ -11,7 +11,7 @@ export type TabViewLabels = Pick<AppCopy, "newTask" | "tabUnavailable" | "settin
 
 type Input = {
   tabs: Tab[];
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   sessions: Session[];
   selectedSessionId: string;
   running: boolean;
@@ -51,7 +51,7 @@ type SessionTab = Pick<TabView, "title" | "icon" | "closable" | "running" | "att
  */
 function sessionTab(
   sessionId: string,
-  entries: SidebarGroup["sessions"],
+  entries: ThreadGroup["sessions"],
   sessions: Session[],
   workspace: string,
   labels: TabViewLabels,
@@ -90,7 +90,7 @@ export const chatSessionId = (tabId: string) => (tabId.startsWith(CHAT_PREFIX) ?
 
 type ChatInput = {
   chat: ChatState;
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
   workspace: string;

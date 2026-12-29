@@ -23,7 +23,7 @@ export function scopeLocation(scope: SettingScope, labels: AppCopy, where: Scope
 /** Where a setting is kept, as an icon and a word; the tooltip names the place. */
 export function ScopeTag({ scope, labels, where }: { scope: SettingScope; labels: AppCopy; where: ScopeWhere }) {
   return (
-    <span className="badge scope-tag" title={scopeLocation(scope, labels, where)}>
+    <span className="badge" title={scopeLocation(scope, labels, where)}>
       <Icon name={ICON[scope]} size={12} />
       {scopeLabel(scope, labels)}
     </span>

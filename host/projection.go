@@ -64,10 +64,17 @@ func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if before == 0 {
 		before = -1
 	}
-	page, err := h.engine.HostMessagePage(ctx, req.Scope.SessionID, runtime.HostMessageQuery{
+	query := runtime.HostMessageQuery{
 		Before: before, Limit: hostapi.ClampLimit(req.Limit, 50), IncludeDisplayThoughts: h.cc.HostAPIMinor >= 9,
 		MaxContentBytes: hostapi.MaxProjectionTextBytes, MaxPageBytes: hostapi.MaxProjectionPageBytes,
-	})
+	}
+	if h.cc.HostAPIMinor >= 11 {
+		query.MaxContentBytes = hostapi.MaxProjectionTextBytesV111
+		// Reading message views grants no arguments and no results. The answer is written under the grant
+		// generation of this call, so a detail grant revoked meanwhile refuses it.
+		query.IncludeCallDetails = h.cc.Gate.Permitted(hostapi.CapEventsDetail)
+	}
+	page, err := h.engine.HostMessagePage(ctx, req.Scope.SessionID, query)
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +84,7 @@ func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	}
 	for _, m := range page.Messages {
 		v := hostapi.MessageViewEntry{Seq: m.Seq, Kind: m.Kind, Origin: m.Origin, ContentState: m.ContentState, ContentType: m.ContentType, Text: m.Text, TextBytes: m.TextBytes, RowBytes: m.RowBytes, ToolCallID: m.ToolCallID, ToolName: m.ToolName, ToolOutputBytes: m.ToolOutputBytes, Omitted: m.Omitted}
+		v.ToolOutcome, v.ToolExitCode, v.ToolDurationMS = m.ToolOutcome, m.ToolExitCode, m.ToolDurationMS
 		v.DisplayThought = m.DisplayThought
 		for _, c := range m.ToolCalls {
 			v.ToolCalls = append(v.ToolCalls, hostapi.MessageToolCallView(c))
@@ -88,6 +96,11 @@ func handleMessageViews(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 			v.TaskResult = &hostapi.MessageTaskResultView{TaskID: m.TaskResult.TaskID, SessionID: m.TaskResult.SessionID, Status: m.TaskResult.Status, Withdrawn: m.TaskResult.Withdrawn, ErrorKind: m.TaskResult.ErrorKind, NotificationID: m.TaskResult.NotificationID}
 		}
 		out.Messages = append(out.Messages, v)
+	}
+	if n := len(out.Messages); n > 0 && encodedSize(out.Messages[n-1]) > hostapi.MaxProjectionPageBytes-256 {
+		// Escaping can grow one text past a whole page. The row is named then, never skipped.
+		v := &out.Messages[n-1]
+		*v = hostapi.MessageViewEntry{Seq: v.Seq, Kind: v.Kind, Origin: v.Origin, ContentState: hostapi.ContentOmitted, Omitted: "size", TextBytes: v.TextBytes, RowBytes: v.RowBytes}
 	}
 	out.Messages = newestWithin(out.Messages, hostapi.MaxProjectionPageBytes-128)
 	out.HasMore = out.HasMore || len(out.Messages) != len(page.Messages)

@@ -67,7 +67,8 @@ function setup(error: string, workbenchState = initialState(), shellActions?: Sh
     onClearError,
     onOpenWorkspace,
     onInspectorTabChange: vi.fn(),
-    onInspectorOpenChange: vi.fn(),
+    auxiliary: { view: "inspector", open: false },
+    onAuxiliaryChange: vi.fn(),
   }));
   return { result, onSetRoute, onOpenWorkspace, onPickWorkspace, onClearError, shell, onPaletteOpenChange, onSettingsChange, ide, debug, panel, onNewTask, onNewPanelConversation, onAskAgent, onFocusComposer, onPickModel };
 }

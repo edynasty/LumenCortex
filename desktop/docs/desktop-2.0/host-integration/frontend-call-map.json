@@ -49,6 +49,13 @@
       ]
     },
     {
+      "method": "ApproveListedGate",
+      "domain": "permissions",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": []
+    },
+    {
       "method": "ApproveWorkflowGate",
       "domain": "permissions",
       "target": "host",
@@ -102,6 +109,15 @@
       "coreTypes": 1,
       "callers": [
         "components/timeline/useAgentHub.ts"
+      ]
+    },
+    {
+      "method": "ConfigureIsland",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": 3,
+      "callers": [
+        "app/hooks/useIsland.ts"
       ]
     },
     {
@@ -640,7 +656,8 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
-        "components/provider/ProviderCredentialSection.tsx"
+        "components/provider/ProviderCredentialSection.tsx",
+        "components/provider/useCredentialStates.ts"
       ]
     },
     {
@@ -744,7 +761,6 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
-        "App.tsx",
         "app/hooks/useAgentActions.ts",
         "app/hooks/useSessionMaintenanceActions.ts",
         "app/hooks/useWorkspaceController.ts",
@@ -1005,6 +1021,15 @@
       ]
     },
     {
+      "method": "ListProjects",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useProjects.ts"
+      ]
+    },
+    {
       "method": "ListSessions",
       "domain": "session",
       "target": "host",
@@ -1054,6 +1079,15 @@
       "coreTypes": 2,
       "callers": [
         "components/notebook/useExecutionNotebook.ts"
+      ]
+    },
+    {
+      "method": "NoProjectDir",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useProjects.ts"
       ]
     },
     {
@@ -1390,7 +1424,8 @@
       "coreTypes": 0,
       "callers": [
         "components/ide/checkout-endpoint.ts",
-        "components/inspector/FilesPanel.tsx"
+        "components/inspector/FilesPanel.tsx",
+        "components/sidebar/useProjectMenu.tsx"
       ]
     },
     {
@@ -1589,6 +1624,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
+        "components/changes/useChanges.ts",
         "components/ide/checkout-endpoint.ts"
       ]
     },
@@ -1692,6 +1728,15 @@
       ]
     },
     {
+      "method": "ShowThread",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useProjects.ts"
+      ]
+    },
+    {
       "method": "StartAgent",
       "domain": "execution",
       "target": "host",
@@ -1762,6 +1807,15 @@
       "coreTypes": 0,
       "callers": [
         "app/hooks/useLSPController.ts"
+      ]
+    },
+    {
+      "method": "StopListedSession",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useProjects.ts"
       ]
     },
     {
@@ -1886,6 +1940,15 @@
       ]
     },
     {
+      "method": "UpdateListedSession",
+      "domain": "session",
+      "target": "host",
+      "coreTypes": 1,
+      "callers": [
+        "app/hooks/useProjects.ts"
+      ]
+    },
+    {
       "method": "UpdateSessionUI",
       "domain": "session",
       "target": "host",
@@ -1902,6 +1965,15 @@
       "coreTypes": 1,
       "callers": [
         "components/timeline/AgentDebug.tsx"
+      ]
+    },
+    {
+      "method": "WatchReplies",
+      "domain": "events",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useLiveReply.ts"
       ]
     },
     {
@@ -1957,6 +2029,7 @@
       "target": "host",
       "callers": [
         "app/hooks/useRuntimeEvents.ts",
+        "components/changes/useChanges.ts",
         "components/ide/IdeStatusBar.tsx",
         "components/ide/code/useWorkspaceFile.ts",
         "components/ide/debug/useDebugConsole.ts",
@@ -1967,10 +2040,35 @@
       ]
     },
     {
+      "event": "session:reply",
+      "domain": "events",
+      "target": "host",
+      "callers": [
+        "app/hooks/useLiveReply.ts"
+      ]
+    },
+    {
+      "event": "project:state",
+      "domain": "workspace",
+      "target": "host",
+      "callers": [
+        "app/hooks/useProjects.ts"
+      ]
+    },
+    {
+      "event": "island:open",
+      "domain": "desktop",
+      "target": "desktop",
+      "callers": [
+        "app/hooks/useIsland.ts"
+      ]
+    },
+    {
       "event": "terminal:output",
       "domain": "execution",
       "target": "host",
       "callers": [
+        "components/terminal/ManagedTerminalView.tsx",
         "components/terminal/TerminalView.tsx"
       ]
     },
@@ -1979,6 +2077,7 @@
       "domain": "execution",
       "target": "host",
       "callers": [
+        "components/terminal/ManagedTerminalView.tsx",
         "components/terminal/TerminalView.tsx"
       ]
     },

@@ -11,8 +11,8 @@ import (
 // during a live resize and in overscroll. The frontend sets it to the resolved theme's ground once
 // it runs (lib/theme.ts); these are the same --bg-window values for the first frame.
 var (
-	windowGroundLight = &options.RGBA{R: 0xee, G: 0xf2, B: 0xf8, A: 255}
-	windowGroundDark  = &options.RGBA{R: 0x0b, G: 0x11, B: 0x1c, A: 255}
+	windowGroundLight = &options.RGBA{R: 0xf3, G: 0xf3, B: 0xf2, A: 255}
+	windowGroundDark  = &options.RGBA{R: 0x11, G: 0x12, B: 0x14, A: 255}
 )
 
 // initialWindowGround picks the launch background from the system appearance, which is what the

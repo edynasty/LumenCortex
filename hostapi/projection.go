@@ -22,6 +22,11 @@ const (
 	// MaxProjectionTextBytes bounds the visible text of one typed message entry. A larger text is
 	// returned with its ContentState omitted and its size, never truncated in place.
 	MaxProjectionTextBytes = 16 << 10
+	// MaxProjectionTextBytesV111 is that bound for a client that negotiated Host API 1.11: a long answer
+	// is shown, not named.
+	MaxProjectionTextBytesV111 = 64 << 10
+	// MaxToolTargetBytes bounds MessageToolCallView.Target.
+	MaxToolTargetBytes = 240
 	// MaxTaskSummaryBytes bounds one task objective, note text or brief in task.view, and one runtime
 	// notice summary in a message entry.
 	MaxTaskSummaryBytes = 2 << 10
@@ -50,6 +55,14 @@ const (
 	ContentWithheld    = "withheld"
 	ContentOmitted     = "omitted"
 	ContentUnavailable = "unavailable"
+)
+
+// ToolOutcome is how a tool result ended, as its own result says. A client treats any other value as unknown.
+const (
+	ToolOutcomeOK     = "ok"
+	ToolOutcomeFailed = "failed"
+	// ToolOutcomeBackground is a command that went on as a job: its exit is a later row's.
+	ToolOutcomeBackground = "background"
 )
 
 // Recovery and runtime-authored rows are never user input: their kind is runtime_notice whatever their
@@ -99,19 +112,28 @@ type MessageViewEntry struct {
 	// ToolOutputBytes reports a tool result's stored output size; its text is not part of this
 	// projection (a detail read is a separate grant).
 	ToolOutputBytes int `json:"toolOutputBytes,omitempty"`
-	// ToolArgsBytes reports an assistant tool call's stored argument size; arguments are not part of
-	// this projection (a detail read is a separate grant).
+	// ToolOutcome, ToolExitCode and ToolDurationMS (1.11) say how a tool result ended without its text.
+	// They are present only for a client that also holds CapEventsDetail, which reads the result itself.
+	ToolOutcome    string `json:"toolOutcome,omitempty"`
+	ToolExitCode   *int   `json:"toolExitCode,omitempty"`
+	ToolDurationMS int64  `json:"toolDurationMs,omitempty"`
+
 	Notice     *MessageNoticeView     `json:"notice,omitempty"`
 	TaskResult *MessageTaskResultView `json:"taskResult,omitempty"`
 	Omitted    string                 `json:"omitted,omitempty"`
 }
 
-// MessageToolCallView is the public identity of one tool call: id and name only, never arguments.
+// MessageToolCallView is the public identity of one tool call: id and name, never its arguments.
 type MessageToolCallView struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	// ArgsBytes is the stored argument size, omitted from this projection.
 	ArgsBytes int `json:"argsBytes,omitempty"`
+	// Target (1.11) is what the call acts on: the path, command, query or goal its arguments name, on one
+	// line, masked and at most MaxToolTargetBytes. MoreTargets counts the other files of a batch. Both are
+	// present only for a client that also holds CapEventsDetail, which reads the arguments themselves.
+	Target      string `json:"target,omitempty"`
+	MoreTargets int    `json:"moreTargets,omitempty"`
 }
 
 // MessageNoticeView is the typed marker of a runtime notice row.

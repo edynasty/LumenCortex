@@ -24,6 +24,7 @@ export type CommandId =
   | "workbench.navigate.forward"
   | "workbench.view.toggleSidebar"
   | "workbench.view.toggleAuxiliary"
+  | "workbench.view.toggleChanges"
   | "workbench.view.togglePanel"
   | "workbench.view.toggleTerminal"
   | "workbench.view.toggleDebugConsole"
@@ -82,6 +83,7 @@ export const DEFAULT_KEYBINDINGS: readonly (Keybinding & { command: CommandId })
   { key: "mod+i", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable" },
   // VS Code's "Toggle Secondary Side Bar": the right-hand column, the IDE's Agent panel.
   { key: "alt+mod+b", command: "workbench.view.toggleAuxiliary", when: "inspectorAvailable", inTerminal: true },
+  { key: "mod+d", command: "workbench.view.toggleChanges", when: "changesAvailable" },
   { key: "mod+j", command: "workbench.view.togglePanel", when: "hasProject", native: true, inTerminal: true },
   // VS Code's Toggle Terminal and Toggle Debug Console (module-4-debug DESIGN §3.12): each closes the
   // panel when its view is the one showing, else shows it. ⌘J keeps the panel on its last view.

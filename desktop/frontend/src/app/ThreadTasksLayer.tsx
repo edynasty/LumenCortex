@@ -78,6 +78,11 @@ export function ThreadTasksLayer({
       return presentError(labels, String(err));
     }
   }, [session.id, labels]);
+  // Stable while its words are, so that typing in the composer does not draw the transcript again.
+  const renderRuntimeRow = useCallback((message: Message) => {
+    const result = taskResultOf(message);
+    return result && <TaskResultNotice key={`${message.seq}-task-result`} seq={message.seq} result={result} labels={labels} onOpen={onOpenSession} />;
+  }, [labels, onOpenSession]);
   const results = useMemo(() => latestTaskResults(messages), [messages]);
 
   const info = thread.info;
@@ -126,19 +131,7 @@ export function ThreadTasksLayer({
             onChange={(value) => onDelegationChange(session.id, value)}
           />
         ),
-        renderRuntimeRow: (message) => {
-          const result = taskResultOf(message);
-          if (!result) return null;
-          return (
-            <TaskResultNotice
-              key={`${message.seq}-task-result`}
-              seq={message.seq}
-              result={result}
-              labels={labels}
-              onOpen={onOpenSession}
-            />
-          );
-        },
+        renderRuntimeRow,
         onRemember: remember,
       })}
     </>

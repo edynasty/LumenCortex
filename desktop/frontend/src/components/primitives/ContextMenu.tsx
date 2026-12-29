@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
+import { MENU_ITEM, MenuList } from "./MenuList";
 import { useLightDismiss } from "./useLightDismiss";
+import { usePresence } from "./usePresence";
 import type { IconName } from "./icons";
 
 export type ContextMenuItem =
@@ -25,26 +27,26 @@ type Props = {
   className?: string;
 };
 
-const ENABLED_ITEM = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
-
 /**
- * A menu at a point in the viewport (a right-click, or a key on an element). It closes at once when
- * dismissed (Escape, Tab, a press outside, the focus leaving it), and focus goes back to whatever had it
- * when the menu opened, unless it was sent somewhere else.
+ * A menu at a point in the viewport (a right-click, or a key on an element). It is dismissed by Escape,
+ * Tab, a press outside or the focus leaving it, and focus goes back to whatever had it when the menu
+ * opened, unless it was sent somewhere else.
  */
 export function ContextMenu({ open, at, label, items, onClose, className }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ left: number; top: number } | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const { present, layer } = usePresence(open);
+  // The owner lets go of what the menu was about when it closes; the menu leaves saying what it said.
+  const last = useRef({ at, label, items });
+  if (open) last.current = { at, label, items };
+  const shown = last.current;
 
   // At the point, flipped left or up when it would overflow the window, then kept inside it.
   useLayoutEffect(() => {
     const menu = menuRef.current;
-    if (!open || !menu) {
-      setPlaced(null);
-      return;
-    }
+    if (!open || !menu) return;
     const { offsetWidth: width, offsetHeight: height } = menu;
     const left = at.x + width > window.innerWidth ? (at.endX ?? at.x) - width : at.x;
     const top = at.y + height > window.innerHeight ? (at.endY ?? at.y) - height : at.y;
@@ -63,11 +65,12 @@ export function ContextMenu({ open, at, label, items, onClose, className }: Prop
   useEffect(() => {
     if (!open) return;
     const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menuRef.current?.querySelector<HTMLElement>(ENABLED_ITEM)?.focus();
+    const menu = menuRef.current;
+    menu?.querySelector<HTMLElement>(MENU_ITEM)?.focus();
     return () => {
       // Back to the opener, unless the focus went somewhere on purpose (F6, a shortcut, the chosen action).
       const now = document.activeElement;
-      const lost = now === null || now === document.body || Boolean(menuRef.current?.contains(now));
+      const lost = now === null || now === document.body || Boolean(menu?.contains(now));
       if (lost && returnTo?.isConnected) returnTo.focus();
     };
   }, [open]);
@@ -85,71 +88,51 @@ export function ContextMenu({ open, at, label, items, onClose, className }: Prop
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [open]);
 
-  if (!open) return null;
+  if (!present) return null;
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const nodes = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(ENABLED_ITEM) ?? []);
-    if (nodes.length === 0) return;
-    const index = nodes.indexOf(document.activeElement as HTMLElement);
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        nodes[(index + 1) % nodes.length].focus();
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        nodes[index <= 0 ? nodes.length - 1 : index - 1].focus();
-        break;
-      case "Home":
-        event.preventDefault();
-        nodes[0].focus();
-        break;
-      case "End":
-        event.preventDefault();
-        nodes[nodes.length - 1].focus();
-        break;
-      case "Enter":
-      case " ":
-        // The item's own click runs it and closes the menu; preventing the key keeps the native click from doubling it.
-        event.preventDefault();
-        if (index >= 0) nodes[index].click();
-        break;
-    }
+    if (event.key !== "Enter" && event.key !== " ") return;
+    // The item's own click runs it and closes the menu; preventing the key keeps the native click from doubling it.
+    event.preventDefault();
+    (document.activeElement as HTMLElement).closest<HTMLElement>(MENU_ITEM)?.click();
   }
 
   return createPortal(
     <div
+      {...layer}
       ref={menuRef}
       role="menu"
-      aria-label={label}
-      className={`popover menu is-fixed-menu${className ? ` ${className}` : ""}`}
-      style={{ left: placed?.left ?? at.x, top: placed?.top ?? at.y }}
+      aria-label={shown.label}
+      className={`popover is-fixed-menu${className ? ` ${className}` : ""}`}
+      style={{ left: placed?.left ?? shown.at.x, top: placed?.top ?? shown.at.y }}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => {
         if (event.key === " ") event.preventDefault();
       }}
     >
-      {items.map((item, index) => item.kind === "separator" ? (
-        <div key={`sep-${index}`} role="separator" className="menu-sep" />
-      ) : (
-        <button
-          key={item.id}
-          type="button"
-          role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
-          aria-checked={item.checked}
-          disabled={item.disabled}
-          className={`menu-item ${item.danger ? "is-danger" : ""}`}
-          onClick={() => {
-            item.run();
-            closeRef.current();
-          }}
-        >
-          {item.icon && <Icon name={item.icon} size={14} />}
-          <span className="menu-item-body"><span>{item.label}</span>{item.detail && <span className="menu-item-sub">{item.detail}</span>}</span>
-          {item.keys && <kbd className="kbd">{item.keys}</kbd>}
-          {item.checked && <Icon name="checkmark" size={14} className="menu-item-check" />}
-        </button>
-      ))}
+      <MenuList>
+        {shown.items.map((item, index) => item.kind === "separator" ? (
+          <div key={`sep-${index}`} role="separator" className="menu-sep" />
+        ) : (
+          <button
+            key={item.id}
+            type="button"
+            role={item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio"}
+            aria-checked={item.checked}
+            disabled={item.disabled}
+            className={`menu-item ${item.danger ? "is-danger" : ""}`}
+            onClick={() => {
+              item.run();
+              closeRef.current();
+            }}
+          >
+            {item.icon && <Icon name={item.icon} size={14} />}
+            <span className="menu-item-body"><span>{item.label}</span>{item.detail && <span className="menu-item-sub">{item.detail}</span>}</span>
+            {item.keys && <kbd className="kbd">{item.keys}</kbd>}
+            {item.checked && <Icon name="checkmark" size={14} className="menu-item-check" />}
+          </button>
+        ))}
+      </MenuList>
     </div>,
     document.body
   );

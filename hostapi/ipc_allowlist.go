@@ -199,6 +199,7 @@ var ipcAllowlist = map[string]IPCMethodSpec{
 	MethodEventsHistory:         {MethodEventsHistory, ExposureIPC, MutationNone, false, "scoped cursor-bound history"},
 	MethodSubscribeEventsScoped: {MethodSubscribeEventsScoped, ExposureIPC, MutationNone, false, "scoped NDJSON live stream"},
 	MethodEventsDetail:          {MethodEventsDetail, ExposureIPC, MutationNone, false, "bounded sanitized event detail"},
+	MethodWatchReply:            {MethodWatchReply, ExposureIPC, MutationNone, false, "live reply stream; display only, never stored"},
 	MethodApproveCurrentChecks:  {MethodApproveCurrentChecks, ExposureIPC, MutationDurableReceipt, true, "CAS check approval + atomic receipt"},
 	MethodSessionChecks:         {MethodSessionChecks, ExposureIPC, MutationNone, false, "bounded session checks view"},
 	MethodAcceptCheckResult:     {MethodAcceptCheckResult, ExposureIPC, MutationDurableReceipt, true, "CAS check acceptance + atomic receipt"},

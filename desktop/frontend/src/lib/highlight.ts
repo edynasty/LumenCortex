@@ -118,6 +118,64 @@ export function peekHighlight(code: string, language: string): HighlightedLines 
   return cache.get(key(code, language));
 }
 
+/** One slice's tokens in both themes, and the grammar's state after its last line. */
+function tokenize(made: HighlighterCore, language: string, code: string, grammarState: GrammarState | undefined) {
+  const themed: ThemedTokenWithVariants[][] = made.codeToTokensWithThemes(code, {
+    lang: language,
+    themes: { light: LIGHT, dark: DARK },
+    tokenizeMaxLineLength: MAX_LINE_LENGTH,
+    colorReplacements: CONTRAST_REPLACEMENTS,
+    grammarState,
+  });
+  const fg = foregrounds!;
+  const lines: HighlightedLines = themed.map((line) => line.map((token) => {
+    const light = token.variants.light?.color?.toLowerCase();
+    const dark = token.variants.dark?.color?.toLowerCase();
+    const style = token.variants.dark?.fontStyle ?? 0;
+    return {
+      content: token.content,
+      light: light && light !== fg.light ? light : undefined,
+      dark: dark && dark !== fg.dark ? dark : undefined,
+      italic: (style & 1) !== 0 || undefined,
+      bold: (style & 2) !== 0 || undefined,
+    };
+  }));
+  return { lines, state: made.getLastGrammarState(themed) };
+}
+
+export type ProgressiveHighlight = {
+  /** The lines tokenized so far, from the first one on. */
+  lines: HighlightedLines;
+  /** Tokenizes on until `line` (an index) is done, slice by slice, and stops early once nobody `wants` it. */
+  upTo: (line: number, wanted?: () => boolean) => Promise<void>;
+};
+
+/**
+ * A document tokenized from its top only as far as someone has looked (a long file in a diff). Calls may
+ * overlap: each slice is tokenized once.
+ */
+export function progressiveHighlight(source: readonly string[], language: string): ProgressiveHighlight {
+  const lines: HighlightedLines = [];
+  let state: GrammarState | undefined;
+  let slice: Promise<void> | undefined;
+  const next = async () => {
+    const made = await withLanguage(language);
+    if (lines.length > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    const done = tokenize(made, language, source.slice(lines.length, lines.length + SLICE_LINES).join("\n"), state);
+    state = done.state;
+    lines.push(...done.lines);
+  };
+  return {
+    lines,
+    upTo: async (line, wanted) => {
+      while (lines.length <= line && lines.length < source.length && (!wanted || wanted())) {
+        slice ??= next().finally(() => { slice = undefined; });
+        await slice;
+      }
+    },
+  };
+}
+
 /**
  * The code's lines in tokens of both themes, or `undefined` when it is shown plain (an unknown language,
  * code past the limits, or a grammar that failed to load or run).
@@ -128,35 +186,9 @@ export async function highlight(code: string, language: string): Promise<Highlig
   const hit = cache.get(id);
   if (hit) return hit;
   try {
-    const made = await withLanguage(language);
-    const source = code.split("\n");
-    const themed: ThemedTokenWithVariants[][] = [];
-    let state: GrammarState | undefined;
-    for (let start = 0; start < source.length; start += SLICE_LINES) {
-      if (start > 0) await new Promise((resolve) => setTimeout(resolve, 0));
-      const slice = made.codeToTokensWithThemes(source.slice(start, start + SLICE_LINES).join("\n"), {
-        lang: language,
-        themes: { light: LIGHT, dark: DARK },
-        tokenizeMaxLineLength: MAX_LINE_LENGTH,
-        colorReplacements: CONTRAST_REPLACEMENTS,
-        grammarState: state,
-      });
-      state = made.getLastGrammarState(slice);
-      themed.push(...slice);
-    }
-    const fg = foregrounds!;
-    const lines: HighlightedLines = themed.map((line) => line.map((token) => {
-      const light = token.variants.light?.color?.toLowerCase();
-      const dark = token.variants.dark?.color?.toLowerCase();
-      const style = token.variants.dark?.fontStyle ?? 0;
-      return {
-        content: token.content,
-        light: light && light !== fg.light ? light : undefined,
-        dark: dark && dark !== fg.dark ? dark : undefined,
-        italic: (style & 1) !== 0 || undefined,
-        bold: (style & 2) !== 0 || undefined,
-      };
-    }));
+    const document = progressiveHighlight(code.split("\n"), language);
+    await document.upTo(Infinity);
+    const { lines } = document;
     if (code.length <= CACHE_CHARS) {
       cache.set(id, lines);
       if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value as string);

@@ -20,16 +20,8 @@ export function diffSelectionIn(root: Element): EditorSelection | null {
     const line = Number(element.dataset.newLine);
     if (startLine && line !== startLine + lines.length) break;
     if (!startLine) startLine = line;
-    lines.push(lineText(element));
+    lines.push(element.querySelector(".diff-text")?.textContent ?? "");
   }
   if (!startLine) return null;
   return { path: view.dataset.diffQuote ?? "", revision: "", startLine, endLine: startLine + lines.length - 1, text: lines.join("\n") };
-}
-
-/** A rendered line's code without the unified view's +/space prefix. */
-function lineText(element: HTMLElement): string {
-  const code = element.querySelector("code");
-  if (!code) return "";
-  const prefix = code.querySelector(".diff-prefix")?.textContent ?? "";
-  return (code.textContent ?? "").slice(prefix.length);
 }

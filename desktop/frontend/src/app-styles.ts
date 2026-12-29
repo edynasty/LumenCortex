@@ -4,6 +4,8 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/overlays.css";
 import "./components/primitives/primitives.css";
+import "./components/primitives/motion.css";
+import "./components/settings/settings.css";
 import "./styles/toast.css";
 import "./components/runtime/runtime-identity.css";
 import "./components/thread/thread.css";

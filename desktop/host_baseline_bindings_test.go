@@ -109,7 +109,7 @@ func bindingClassification() map[string]bindingClass {
 			"ConfigureHub", "GetHubView", "ControlHub", "SendWorkerMessage", "GetWorkerMessages"),
 		classes("events", targetHost,
 			"ResumeRuntimeEvents", "GetEventsHistory",
-			"GetRuntimeEventDetails", "StartHubEvents", "StopHubEvents", "WatchSessionEvents"),
+			"GetRuntimeEventDetails", "StartHubEvents", "StopHubEvents", "WatchSessionEvents", "WatchReplies"),
 		classes("tools", targetHost,
 			"StartMCP", "StopMCP", "GetMCPStatuses", "GetMCPTools", "RefreshMCPTools",
 			"GetSkills", "GetSkillContent", "SaveSkill", "DeleteSkill", "SetSkillEnabled"),
@@ -131,9 +131,14 @@ func bindingClassification() map[string]bindingClass {
 		classes("plugins", targetHost,
 			"Plugins", "SetPluginEnabled", "ImportSources", "ListImportSessions", "PreviewImport", "ImportSession",
 			"PluginDeclarativeCatalog", "PluginDeclarativeData", "PluginDeclarativeAction"),
+		// The projects the window lists beside the open one, each on its own attachment.
+		classes("workspace", targetHost, "ListProjects"),
+		classes("session", targetHost, "UpdateListedSession"),
+		classes("execution", targetHost, "StopListedSession"),
+		classes("permissions", targetHost, "ApproveListedGate"),
 		classes("desktop", targetDesktop,
 			"HideWindow", "SetMenuLocale", "TitleBarDoubleClick", "GetBuildInfo", "MissingDirectories",
-			"PickNotebookFile", "PickNotebookExportPath"),
+			"PickNotebookFile", "PickNotebookExportPath", "NoProjectDir", "ShowThread", "ConfigureIsland"),
 	} {
 		for name, class := range group {
 			all[name] = class
@@ -188,6 +193,13 @@ var emittedEvents = []struct {
 	// The window's watched-session stream (WatchSessionEvents, DT-08): runtime events read through the
 	// daemon's events.subscribe, forwarded one by one.
 	{runtimeEventName, reflect.TypeOf(runtimeEvent{}), bindingClass{"events", targetHost}},
+	// The live replies of the threads the window shows (WatchReplies): session.reply.watch, forwarded
+	// item by item and never stored.
+	{replyEventName, reflect.TypeOf(backend.ReplyNotice{}), bindingClass{"events", targetHost}},
+	// The threads and runs of each listed project (ListProjects), whenever they changed.
+	{projectEventName, reflect.TypeOf(backend.ProjectState{}), bindingClass{"workspace", targetHost}},
+	// A thread the user opened from the native island (app_island.go).
+	{islandEventName, reflect.TypeOf(IslandTarget{}), bindingClass{"desktop", targetDesktop}},
 	{terminalOutputEvent, reflect.TypeOf(TerminalOutput{}), bindingClass{"execution", targetHost}},
 	{terminalExitEvent, reflect.TypeOf(TerminalExit{}), bindingClass{"execution", targetHost}},
 	{menuCommandEvent, reflect.TypeOf(""), bindingClass{"desktop", targetDesktop}},
@@ -503,10 +515,11 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 // name). A new pushed event, or an existing one sent from a new place, must be added here and to
 // emittedEvents (and so to the baseline) on purpose.
 var emitSites = map[string][]string{
-	"app.go":                   {"via emitTerminal", "via emitHubEvent", "hubEventName"},
+	"app.go":                   {"via emitTerminal", "via emitHubEvent", "hubEventName", "replyEventName", "projectEventName"},
 	"app_agents_hub.go":        {"via emitHubEvent"},
 	"app_context_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by app_terminal.go
 	"app_events.go":            {"runtimeEventName"},
+	"app_island.go":            {"islandEventName"},
 	"menu.go":                  {"menuCommandEvent"},
 	// The daemon session's managed terminals (DESK-W3 PTY) reuse the same two events: output, gap and
 	// exit of a terminal.output stream, then its own exit.

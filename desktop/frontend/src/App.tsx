@@ -11,17 +11,20 @@ import { useStorageHealth } from "./app/hooks/useStorageHealth";
 import { eventsOf, useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
-import { useProjectSwitch } from "./app/hooks/useProjectSwitch";
+import { useProjects, type Arrival } from "./app/hooks/useProjects";
 import { useComposerDrafts } from "./app/hooks/useComposerDraft";
 import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRoute";
-import { useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
+import { currentWorkspaceGeneration, useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
+import type { Auxiliary } from "./app/inspector-specs";
+import type { WorkspaceRoute } from "./app/workspace-route";
 import { modelOptions } from "./app/model-selection";
 import { useComposerPreferences } from "./app/hooks/useComposerPreferences";
 import { createDebugConversation } from "./app/hooks/debug-conversation";
-import { buildSidebarGroups } from "./app/presentation-model";
+import { buildThreadGroups } from "./app/presentation-model";
 import { bridge } from "./lib/bridge";
 import { copy, initialLocale, type Locale } from "./lib/i18n/app-copy";
 import { sessionUI } from "./lib/session-ui";
+import type { ListedThread } from "./lib/projects";
 import { useThemePreference } from "./lib/theme";
 import { useLayoutPreference } from "./lib/layout-preference";
 import type { RuntimeEvent } from "./types";
@@ -51,34 +54,18 @@ export default function App() {
     recentProjects, missingProjects, removeRecentProject,
     config, configError, refreshConfig, refreshAfterRestart,
     trustWorkspace, trusting, opening,
-    pickWorkspace: pickWorkspaceState,
-    openWorkspace: openWorkspaceState,
+    pickWorkspace,
+    openWorkspace,
   } = useWorkspaceController({ setError, activationWarning: t.schedulerActivationUnknown });
   useContextGraphOwner(state.workspace, state.workspaceGeneration); // DT07-AUDIT-F01: graphs belong to one owner
-  const projectSwitch = useProjectSwitch({
-    workspace: state.workspace,
-    activeRuns: state.activeRuns.length,
-    countActiveRuns: () => bridge.state().then((current) => current.activeRuns.length),
-    pick: pickWorkspaceState,
-    open: openWorkspaceState,
-    onSwitched: () => {
-      conversation.resetComposer();
-      panel.resetComposer();
-      clearEvents();
-      setInspectorOpen(false);
-      setSidebarDrawerOpen(false);
-      setWorktreeCleanupTarget(null);
-      // An Undo belongs to the project whose sessions it changed.
-      setNotice(null);
-    },
-  });
-  const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions });
+  const arrival = useRef<Arrival | null>(null);
+  const { route, setRoute, selectedSessionId: selected, workbenchState } = useWorkbenchRoute({ workspace: state.workspace, sessions: state.sessions, arrival });
   const chat = workbenchState.ide.chat;
 
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsState>({ open: false, pane: "general", mounted: false });
   const [paletteOpen, setPaletteOpen] = useState(false); // command palette
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [auxiliary, setAuxiliary] = useState<Auxiliary>({ view: "inspector", open: false });
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("task");
   const [worktreeCleanupTarget, setWorktreeCleanupTarget] = useState<WorktreeCleanupTarget | null>(null);
 
@@ -123,10 +110,7 @@ export default function App() {
     busy,
     setBusy,
     onCreated: (sessionId) => setRoute({ kind: "thread", sessionId }),
-    onReviewSent: (sessionId) => {
-      setRoute({ kind: "thread", sessionId });
-      setInspectorOpen(false);
-    },
+    onReviewSent: (sessionId) => setRoute({ kind: "thread", sessionId }),
   });
   // The IDE Agent panel's conversation: the one in front among its tabs, or a new one.
   const panel = useConversation({
@@ -143,27 +127,13 @@ export default function App() {
   const ompImport = useOmpImportSheet({ workspace: state.workspace, setWorkspaceState: setState, setError, resetSessionRuntime: conversation.resetData, setRoute });
 
   const {
-    command: lspCommand,
-    setCommand: setLSPCommand,
-    args: lspArgs,
-    setArgs: setLSPArgs,
-    language: lspLanguage,
-    setLanguage: setLSPLanguage,
-    status: lspStatus,
-    diagnosticPath: lspDiagnosticPath,
-    setDiagnosticPath: setLSPDiagnosticPath,
+    command: lspCommand, setCommand: setLSPCommand, args: lspArgs, setArgs: setLSPArgs,
+    language: lspLanguage, setLanguage: setLSPLanguage, status: lspStatus,
+    diagnosticPath: lspDiagnosticPath, setDiagnosticPath: setLSPDiagnosticPath,
     diagnostics: lspDiagnostics, diagnosticsState: lspDiagnosticsState,
-    refreshStatus: refreshLSPStatus,
-    start: startLSP,
-    stop: stopLSP,
+    refreshStatus: refreshLSPStatus, start: startLSP, stop: stopLSP,
     refreshDiagnostics: refreshLSPDiagnostics,
-  } = useLSPController({
-    workspace: state.workspace,
-    selectedSessionId: selected,
-    busy,
-    setBusy,
-    setError,
-  });
+  } = useLSPController({ workspace: state.workspace, selectedSessionId: selected, busy, setBusy, setError });
 
   // Both conversations hear every event; each keeps what is about its own thread. So does the inspector's subject.
   const agentsEvent = conversation.handleRuntimeEvent;
@@ -199,7 +169,7 @@ export default function App() {
   const panelEvents = useMemo(() => eventsOf(events, chat.active), [events, chat.active]);
   const subjectEvents = useMemo(() => eventsOf(events, subject.sessionId), [events, subject.sessionId]);
   const configuredModels = useMemo(() => modelOptions(config), [config]);
-  const sessionGroups = useMemo(() => buildSidebarGroups({
+  const sessionGroups = useMemo(() => buildThreadGroups({
     sessions: state.sessions,
     activeRunIds,
     workspace: state.workspace,
@@ -208,34 +178,45 @@ export default function App() {
   }), [activeRunIds, state.sessions, state.workspace, t]);
 
   const {
-    runShell,
-    completeWorktreeCleanup,
-    updateSessionUI,
-    updateSessionsUI,
-    reconcileWorkspaceState,
+    runShell, completeWorktreeCleanup, updateSessionUI, updateSessionsUI, reconcileWorkspaceState,
   } = useSessionMaintenanceActions({
-    workspace: state.workspace,
-    workspaceGeneration: state.workspaceGeneration,
-    selectedSessionId: selected,
-    busy,
-    command,
-    setWorkspaceState: setState,
-    closeSessionTabs,
-    setBusy,
-    setError,
-    setWorktreeCleanupTarget,
-    refreshCurrent: conversation.refresh,
-    resetSessionRuntime: conversation.resetData,
+    workspace: state.workspace, workspaceGeneration: state.workspaceGeneration, selectedSessionId: selected,
+    busy, command, setWorkspaceState: setState, closeSessionTabs, setBusy, setError,
+    setWorktreeCleanupTarget, refreshCurrent: conversation.refresh, resetSessionRuntime: conversation.resetData,
   });
 
   const targets = useComposerTargets({ workspace: state.workspace, labels: t, addPanelQuote: panel.addQuote, onNotice: setNotice });
 
+  const projects = useProjects({
+    state, activeRunIds, recent: recentProjects, missing: missingProjects, arrival, setRoute, openWorkspace, pickWorkspace, updateSessionUI, setError,
+    front: workbenchState.mode === "ide" ? (chat.open ? chat.active : "") : selected,
+    onLeave: () => {
+      conversation.resetComposer();
+      panel.resetComposer();
+      clearEvents();
+      setSidebarDrawerOpen(false);
+      setWorktreeCleanupTarget(null);
+      // An Undo belongs to the project whose sessions it changed.
+      setNotice(null);
+    },
+  });
+
   function newTask() {
     conversation.resetComposer();
     setRoute({ kind: "new-task" });
-    setInspectorOpen(false);
     setSidebarDrawerOpen(false);
     targets.focusComposerSoon();
+  }
+
+  async function goTo(path: string, next: WorkspaceRoute) {
+    if (next.kind === "new-task" && path === state.workspace) return newTask();
+    if (await projects.go(path, next) && next.kind === "new-task") targets.focusComposerSoon();
+  }
+
+  // The confirmation reads the thread's worktree through its project, which is opened for it.
+  async function deleteThread({ path, session: { id: sessionId } }: ListedThread) {
+    if (path !== state.workspace && !await projects.go(path, { kind: "thread", sessionId })) return;
+    setWorktreeCleanupTarget({ mode: "delete", sessionId, workspace: path, workspaceGen: currentWorkspaceGeneration(setState) });
   }
 
   function newPanelConversation() {
@@ -265,7 +246,8 @@ export default function App() {
       pressure={pressure}
       layout={layout}
       sidebarDrawerOpen={sidebarDrawerOpen}
-      inspectorOpen={inspectorOpen}
+      projects={projects}
+      auxiliary={auxiliary}
       inspectorTab={inspectorTab}
       settings={settings}
       paletteOpen={paletteOpen}
@@ -300,7 +282,7 @@ export default function App() {
       onSidebarDrawerOpenChange={setSidebarDrawerOpen}
       onSettingsChange={setSettings}
       onPaletteOpenChange={setPaletteOpen}
-      onInspectorOpenChange={setInspectorOpen}
+      onAuxiliaryChange={setAuxiliary}
       onInspectorTabChange={setInspectorTab}
       onWorktreeCleanupTargetChange={setWorktreeCleanupTarget}
       onWorktreeCleanupCompleted={(deletedSessionIds, completedWorkspace) => void completeWorktreeCleanup(deletedSessionIds, completedWorkspace)}
@@ -309,10 +291,11 @@ export default function App() {
       onAskAgent={targets.askAgent}
       onFocusComposer={targets.focusComposer}
       onPickModel={targets.pickModel}
-      onPickWorkspace={projectSwitch.pickWorkspace}
-      onOpenWorkspace={projectSwitch.openWorkspace}
+      onPickWorkspace={() => void projects.pick()}
+      onOpenWorkspace={(path) => void projects.open(path)}
+      onGo={(path, next) => void goTo(path, next)}
+      onDeleteThread={(thread) => void deleteThread(thread)}
       onCreateDebugConversation={() => createDebugConversation(t.rdDebugGoal, setState)}
-      projectSwitch={projectSwitch.confirm}
       onRenameSession={(sessionId, title) => void updateSessionUI(sessionId, { title })}
       onPinSession={(sessionId, pinned) => void updateSessionUI(sessionId, { pinned })}
       onArchiveSession={(sessionId, archived) => void updateSessionUI(sessionId, { archived })}
@@ -337,7 +320,7 @@ export default function App() {
       onStopLSP={() => void stopLSP()}
       onOpenSubagent={(sessionId) => {
         setRoute({ kind: "thread", sessionId });
-        setInspectorOpen(true);
+        setAuxiliary({ view: "inspector", open: true });
         setInspectorTab("run");
       }}
       onRunShell={runShell}

@@ -680,6 +680,60 @@ export type WorkspaceState = {
   schedulerActivationUnknown?: boolean;
 };
 
+/** One project of the window's list as Desktop last read it (backend.ProjectState). */
+export type ProjectState = {
+  /** The project as the window named it; `state.workspace` is Core's canonical path. */
+  path: string;
+  state: WorkspaceState;
+  /** The step each active run is on, by session. A run that is writing text has none. */
+  doing?: Record<string, RunStep>;
+  /** The approval each stopped thread waits for, by session. */
+  gates?: Record<string, PendingGate>;
+  /** Threads whose run ended while the window did not show them. */
+  unseen?: string[];
+  /** Why the project could not be read; `state` then holds nothing. */
+  error?: string;
+};
+
+/** The last tool call a run started: the tool and what it acts on, as Core masks it. */
+export type RunStep = { tool: string; target?: string };
+
+/** The first approval a thread waits for, and how many more wait behind it (backend.PendingGate). */
+export type PendingGate = { id: string; title: string; more?: number };
+
+/** An approval that stands; `startError` says why the run did not go on after it (backend.GateApproval). */
+export type GateApproval = { started: boolean; startError?: string };
+
+/** The native island's settings and words (IslandConfig in island.go). */
+export type IslandConfig = {
+  enabled: boolean;
+  display: "front" | "main" | "pointer";
+  labels: Record<
+    | "running" | "waiting" | "needs" | "done" | "failed" | "stopped" | "writing" | "approve" | "approving" | "view" | "approveFailed"
+    | "continueFailed" | "noProject" | "runningCount" | "waitingCount" | "endedCount" | "more" | "now" | "minutes" | "hours",
+    string
+  >;
+  verbs: Record<string, string>;
+  causes: Record<string, string>;
+  run: AgentConfig;
+};
+
+/** A change of a live answer (backend.ReplyNotice). */
+export type ReplyNotice = {
+  sessionId: string;
+  kind: "open" | "append" | "reset" | "stored" | "closed";
+  /** Names the answer: a retry and the next step are new ones. */
+  attempt?: number;
+  text?: string;
+  thought?: string;
+  /** The live copy reached its bound; the stored row has the rest. */
+  truncated?: boolean;
+  /** The tool call the model is writing and how much of its arguments arrived. */
+  tool?: string;
+  toolBytes?: number;
+  seq?: number;
+};
+
 export type RuntimeEvent = {
   /** Runtime owner stamped before the Desktop event enters the Wails queue. */
   workspaceGeneration?: number;

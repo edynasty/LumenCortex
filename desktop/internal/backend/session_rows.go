@@ -195,6 +195,10 @@ func (r *Runtime) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 	if err != nil {
 		return SessionPresentationResult{}, err
 	}
+	return h.updateSessionUI(ctx, sessionID, patch)
+}
+
+func (h *hostAdapter) updateSessionUI(ctx context.Context, sessionID string, patch SessionUIPatch) (SessionPresentationResult, error) {
 	if patch.Delegation != nil {
 		return SessionPresentationResult{}, hostapi.NewError(hostapi.CodeNotSupported, "the thread's delegation is granted with each run; Core has no stored-delegation write")
 	}

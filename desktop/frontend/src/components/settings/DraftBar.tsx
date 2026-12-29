@@ -1,18 +1,20 @@
 /*
- * The save bar every settings editor ends with (docs/desktop-2.0/module-1-shell/DESIGN.md §7.4): the
- * draft's state on the left (unsaved, invalid with the reason, saving, saved with when it applies) and
- * its actions on the right. It sticks to the bottom of the scroll area while the editor runs past it. A
- * pending switch to another target replaces the row with the question.
+ * The save bar of every settings editor (docs/desktop-2.0/module-1-shell/DESIGN.md §7.4): the draft's
+ * state on the left (unsaved, invalid with the reason, saving, saved with when it applies) and its
+ * actions on the right. It is there only while there is something to say, and floats at the bottom of the
+ * scroll area while the editor runs past it; a form that closes with its bar always shows it. A pending
+ * switch to another target replaces the row with the question.
  */
 import { useEffect, useRef, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { usePresence } from "../primitives/usePresence";
 import type { PendingSwitch } from "./draft-store";
 import "./draft-bar.css";
 
 export type DraftBarLabels = Pick<AppCopy,
-  | "draftUnsaved" | "draftSaving" | "draftSaved" | "draftDiscard" | "draftRestoreDefaults"
+  | "draftUnsaved" | "draftSaving" | "draftSaved" | "draftDiscard"
   | "draftSwitchPrompt" | "draftDiscardAndSwitch" | "draftKeepEditing" | "save" | "cancel"
 >;
 
@@ -23,7 +25,6 @@ export function draftBarLabels(labels: AppCopy): DraftBarLabels {
     draftSaving: labels.draftSaving,
     draftSaved: labels.draftSaved,
     draftDiscard: labels.draftDiscard,
-    draftRestoreDefaults: labels.draftRestoreDefaults,
     draftSwitchPrompt: labels.draftSwitchPrompt,
     draftDiscardAndSwitch: labels.draftDiscardAndSwitch,
     draftKeepEditing: labels.draftKeepEditing,
@@ -48,13 +49,11 @@ type Props = {
   /** Resolves true when Core took the change. */
   onSave: () => Promise<boolean>;
   onDiscard: () => void;
-  onRestoreDefaults?: () => void;
-  restoreDisabled?: boolean;
   pending?: PendingSwitch | null;
 };
 
 export function DraftBar({
-  labels, dirty, saving, invalid, effect, closes, onSave, onDiscard, onRestoreDefaults, restoreDisabled, pending,
+  labels, dirty, saving, invalid, effect, closes, onSave, onDiscard, pending,
 }: Props) {
   const [savedNote, setSavedNote] = useState<string | null>(null);
   useEffect(() => {
@@ -66,6 +65,8 @@ export function DraftBar({
   useEffect(() => {
     if (dirty) setSavedNote(null);
   }, [dirty]);
+
+  const { present, state } = usePresence(closes || dirty || saving || savedNote !== null);
 
   // The question may come from a click far from this bar (a list row, the scope switch): it is brought
   // into view and takes the focus on the safe answer; once answered, the focus goes back to what asked.
@@ -103,9 +104,10 @@ export function DraftBar({
     );
   }
 
+  if (!present) return null;
   const problem = dirty && !saving ? invalid : undefined;
   return (
-    <div className={`draft-bar${dirty ? " is-dirty" : ""}`}>
+    <div className={`draft-bar${dirty ? " is-dirty" : ""}${closes ? " is-footer" : ""}`} data-state={state}>
       <span className="draft-bar-status" role="status">
         {saving ? (
           <span key="saving" className="draft-bar-text">{labels.draftSaving}</span>
@@ -127,17 +129,16 @@ export function DraftBar({
         ) : null}
       </span>
       <span className="draft-bar-actions">
-        {onRestoreDefaults && (
-          <Button size="sm" variant="ghost" disabled={saving || restoreDisabled} onClick={onRestoreDefaults}>
-            {labels.draftRestoreDefaults}
-          </Button>
+        {(closes || dirty || saving) && (
+          <>
+            <Button size="sm" variant="ghost" disabled={saving || (!closes && !dirty)} onClick={onDiscard}>
+              {closes ? labels.cancel : labels.draftDiscard}
+            </Button>
+            <Button size="sm" variant="primary" disabled={saving || !dirty || Boolean(invalid)} onClick={() => void save()}>
+              {labels.save}
+            </Button>
+          </>
         )}
-        <Button size="sm" variant="ghost" disabled={saving || (!closes && !dirty)} onClick={onDiscard}>
-          {closes ? labels.cancel : labels.draftDiscard}
-        </Button>
-        <Button size="sm" variant="primary" disabled={saving || !dirty || Boolean(invalid)} onClick={() => void save()}>
-          {labels.save}
-        </Button>
       </span>
     </div>
   );

@@ -7,7 +7,7 @@ import type { Message, Session } from "../../types";
 import { threadOutcome } from "./thread-outcome";
 import { ThreadOutcome } from "./ThreadOutcome";
 
-const labels = threadWorkspaceLabels(copy.en, "");
+const labels = threadWorkspaceLabels(copy.en);
 const REPLY = "Done.\n\n```go\nfunc a() {}\n```\n\n```ts\nconst b = 1;\n```";
 
 const user = (seq: number, content: string): Message => ({ sessionId: "s", seq, role: "user", json: { content } });

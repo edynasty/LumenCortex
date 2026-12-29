@@ -78,14 +78,14 @@ describe("frontend architecture", () => {
   });
 
   // Motion (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md §2, §5; acceptance AC-M-01). Every duration is one
-  // of the five tokens and every curve one of the three, named: a transition that leaves the curve out
-  // gets the browser's `ease`, a fourth curve nobody chose. Entrances ease out and exits ease in. Layout
+  // of the duration tokens and every curve one of the four, named: a transition that leaves the curve out
+  // gets the browser's `ease`, a curve nobody chose. Entrances ease out and exits ease in. Layout
   // properties transition only where the spec lists them, because each frame of one lays the page out.
   // The same rules hold for the longhands `transition-property`, `transition-delay` and `animation-name`:
   // they are what the shorthand expands to, so a size transition or a sixth time value could hide there.
   const motionProblems = (file: string, text: string) => {
-    const DURATIONS = /^var\(--dur-(instant|fast|base|panel|page)\)$/;
-    const EASINGS = /^var\(--ease-(standard|out|in)\)$/;
+    const DURATIONS = /^var\(--dur-(instant|fast|base|panel|page|glide|reveal)\)$/;
+    const EASINGS = /^var\(--ease-(standard|out|in|spring)\)$/;
     const INSTANT = /^(0m?s|1ms)$/;
     const TIME = /^(var\(--dur-[\w-]+\)|-?[\d.]+m?s)$/;
     const CURVE = /^(var\(--ease-[\w-]+\)|linear|ease(-in|-out|-in-out)?|step-(start|end)|cubic-bezier\(.*\)|steps\(.*\))$/;
@@ -93,9 +93,10 @@ describe("frontend architecture", () => {
     const OWN_TIMING: Record<string, string> = {
       "lumen-turn": "1.2s linear: the running ring is a loop, not a transition (LC-D10)",
       "settings-located": "1.2s ease-in: the located setting holds, then fades (module-1-shell DESIGN §7.9)",
+      "breathe": "1.6s: live text breathes while a run works; a loop, not a transition (LC-D22)",
     };
-    const ENTER = new Set(["fade-in", "rise-in", "pop-in", "pop-in-up", "sheet-in", "toast-in", "drawer-start", "drawer-end", "inspectorEnter", "draft-bar-in", "mode-pulse-arrive"]);
-    const EXIT = new Set(["fade-out", "sheet-out", "toast-out", "drawer-start-out", "drawer-end-out"]);
+    const ENTER = new Set(["fade-in", "rise-in", "pop-in", "pop-in-up", "sheet-in", "toast-in", "drawer-start", "drawer-end", "inspectorEnter", "draft-bar-in", "mode-pulse-arrive", "text-in", "mark-in"]);
+    const EXIT = new Set(["fade-out", "sheet-out", "toast-out", "drawer-start-out", "drawer-end-out", "pop-out"]);
     const LAYOUT = /^(all|width|height|(min|max)-(width|height)|top|right|bottom|left|inset|margin(-[a-z-]+)?|padding(-[a-z-]+)?|flex(-basis)?|gap|grid-template-[a-z]+)$/;
     // [file, selector, property]: the size transitions the spec allows (§5).
     const LAYOUT_ALLOWED = [
@@ -103,6 +104,13 @@ describe("frontend architecture", () => {
       ["workbench/tabs/tabs.css", ".tabstrip-list.is-unlocking", "width"],
       ["workbench/tabs/tabs.css", ".tabstrip-list.is-unlocking .tab", "width"],
       ["components/inspector/inspector.css", ".memory-meter span", "width"],
+      // The fold moves what is below it; the marks are out of the flow and contain their own layout.
+      ["components/primitives/motion.css", ".fold", "grid-template-rows"],
+      ["components/primitives/motion.css", ".glide-fill", "width"],
+      ["components/primitives/motion.css", ".glide-fill", "height"],
+      ["components/primitives/motion.css", ".glide-mark", "width"],
+      ["components/primitives/motion.css", ".glide-mark", "height"],
+      ["components/primitives/motion.css", ".segmented-thumb", "width"],
     ];
     const splitTop = (value: string, separator: RegExp) => {
       const parts: string[] = [];

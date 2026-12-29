@@ -3,7 +3,7 @@ import { bridge } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
 import type { CredentialStatus, ProviderCatalogScope } from "../../types";
 import { Button } from "../primitives/Button";
-import { Icon } from "../primitives/Icon";
+import { InfoTip } from "../settings/SettingRow";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 
 /** Matches a value that names an environment variable rather than a literal key. */
@@ -144,19 +144,6 @@ export function ProviderCredentialSection({
   const draftKey = edited ? value.trim() : "";
   const unsavedReference = looksLikePlaceholder && draftKey !== "" && draftKey !== envRefText;
 
-  const testButton = (
-    <Button
-      variant="secondary"
-      size="sm"
-      icon={<Icon name="retry" size={13} />}
-      disabled={testing || busy !== null || unsavedReference}
-      title={unsavedReference ? t.testAfterSave : undefined}
-      onClick={() => onTestConnection(looksLikePlaceholder ? "" : draftKey)}
-    >
-      {t.testConnection}
-    </Button>
-  );
-
   function onInputChange(next: string) {
     setKeyInput(next);
     setEdited(true);
@@ -164,11 +151,12 @@ export function ProviderCredentialSection({
 
   return (
     <section className="provider-credential" aria-label={t.apiKeySection}>
-      <div className="provider-credential-head">
+      <header>
         <h5 className="subhead">{t.apiKeySection}</h5>
+        <InfoTip label={t.aboutKey}>{t.storedHint}</InfoTip>
         <p className="provider-credential-status" aria-live="polite">{statusText}</p>
-      </div>
-      <div className="provider-credential-body">
+      </header>
+      <div className="provider-credential-line">
         <input
           className="input mono"
           type={inputType}
@@ -181,36 +169,32 @@ export function ProviderCredentialSection({
           aria-label={t.apiKeySection}
           disabled={busy !== null}
         />
-        <div className="provider-credential-actions">
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy !== null || value.trim() === ""}
-            onClick={() => void saveKey()}
-          >
-            {hasStoredRef ? t.replaceKey : t.save}
-          </Button>
-          {hasStoredRef && !confirmingRemove && (
-            <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => setConfirmingRemove(true)}>
-              {t.removeKey}
-            </Button>
-          )}
-          {hasStoredRef && confirmingRemove && (
-            <>
-              <span className="provider-credential-confirm">{t.confirmRemoveKey}</span>
-              <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void removeKey()}>
-                {t.confirmRemoveKeyAction}
-              </Button>
-              <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => setConfirmingRemove(false)}>
-                {t.cancel}
-              </Button>
-            </>
-          )}
-          {testButton}
-        </div>
-        {actionError && <p className="provider-credential-error" role="alert">{actionError}</p>}
-        <p className="provider-credential-hint">{t.storedHint}</p>
+        <Button
+          variant="secondary"
+          disabled={testing || busy !== null || unsavedReference}
+          title={unsavedReference ? t.testAfterSave : undefined}
+          onClick={() => onTestConnection(looksLikePlaceholder ? "" : draftKey)}
+        >
+          {t.testConnection}
+        </Button>
+        <Button variant={draftKey ? "primary" : "secondary"} disabled={busy !== null || value.trim() === ""} onClick={() => void saveKey()}>
+          {hasStoredRef ? t.replaceKey : t.save}
+        </Button>
       </div>
+      {actionError && <p className="field-help is-error" role="alert">{actionError}</p>}
+      {hasStoredRef && (
+        <div className="provider-credential-remove">
+          {confirmingRemove ? (
+            <>
+              <span>{t.confirmRemoveKey}</span>
+              <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => setConfirmingRemove(false)}>{t.cancel}</Button>
+              <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void removeKey()}>{t.confirmRemoveKeyAction}</Button>
+            </>
+          ) : (
+            <button type="button" className="link-btn" disabled={busy !== null} onClick={() => setConfirmingRemove(true)}>{t.removeKey}</button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

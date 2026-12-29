@@ -219,7 +219,7 @@ describe("PluginsPane", () => {
     renderPane();
 
     const badge = await screen.findByText(labels.pluginsStateUnknown);
-    expect(badge.className.trim()).toBe("badge");
+    expect(badge.className.trim()).toBe("setting-state");
     expect(document.body.textContent).not.toContain("quarantined");
     expectNoLeak();
   });

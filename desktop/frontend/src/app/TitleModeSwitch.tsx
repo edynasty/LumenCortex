@@ -4,7 +4,7 @@
  * (module-2-agents DESIGN §5). A badge belongs to the mode not in front, so any switch closes the inbox.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { AppCopy } from "../lib/i18n/app-copy";
 import { keysFor } from "../workbench/commands/default-keybindings";
 import { chordLabel } from "../workbench/commands/keymap";
@@ -24,7 +24,7 @@ type Props = {
   compact: boolean;
   labels: AppCopy;
   /** The sidebar's "Needs you" group: the Agents workspace's waiting threads. */
-  attention?: SidebarGroup;
+  attention?: ThreadGroup;
   /** The inbox, rendered while it is open (it portals itself out of the title row). */
   renderInbox?: (inbox: InboxRequest) => ReactNode;
 };

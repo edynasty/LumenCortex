@@ -82,10 +82,9 @@ describe("MessageItem display thoughts", () => {
     const onRemember = vi.fn().mockResolvedValue("");
     const message = { ...row("assistant", { content: "the answer" }), displayThought: "[detail](https://example.org)" };
     render(<MessageItem labels={labels} message={message} onRemember={onRemember} />);
-    const detail = screen.getByText(message.displayThought);
-    expect(detail.closest("details")).not.toHaveAttribute("open");
-    await user.click(screen.getByText(t.messageThought));
-    expect(detail).toBeVisible();
+    expect(screen.queryByText(message.displayThought)).toBeNull();
+    await user.click(screen.getByRole("button", { name: t.messageThought }));
+    expect(screen.getByText(message.displayThought)).toBeVisible();
     expect(screen.queryByRole("link")).toBeNull();
     await user.click(screen.getByRole("button", { name: t.copy }));
     expect(await navigator.clipboard.readText()).toBe("the answer");
@@ -94,12 +93,12 @@ describe("MessageItem display thoughts", () => {
     expect(onRemember).toHaveBeenCalledWith("the answer");
   });
 
-  it("shows tool-only thinking without answer actions and hides it on withdrawal", () => {
+  it("shows tool-only thinking without answer actions and hides it on withdrawal", async () => {
     const message = { ...row("assistant", { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "read_file" } }] }), displayThought: "checking files" };
     const { rerender } = render(<MessageItem labels={labels} message={message} onRemember={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: t.messageThought }));
     expect(screen.getByText(message.displayThought)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByText("(empty message)")).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
     rerender(<MessageItem labels={labels} message={{ ...message, withheld: true }} />);
     expect(screen.queryByText(message.displayThought)).toBeNull();
     expect(screen.getByRole("note")).toHaveTextContent(t.messageWithheld);
@@ -153,7 +152,7 @@ describe("MessageItem runtime rows", () => {
       />,
     );
     expect(container.querySelector(".notice-line")).not.toBeNull();
-    expect(container.querySelector(".work-group")).toBeNull();
+    expect(container.querySelector(".work-log")).toBeNull();
     expect(screen.getByText(t.originToolInterrupted)).toBeTruthy();
     expect(screen.getByText(t.originToolInterruptedBody)).toBeTruthy();
   });
@@ -195,9 +194,9 @@ describe("MessageItem runtime rows", () => {
     expect(container.querySelector(".notice-line")).toBeNull();
   });
 
-  it("folds a plain tool call into a work group", () => {
+  it("shows a tool row whose call is not known as one line of a work log", () => {
     const { container } = render(<MessageItem labels={labels} message={row("tool", { role: "tool", name: "search_text", content: JSON.stringify({ path: "internal/backend/provider_config.go", ok: true }) })} />);
-    expect(container.querySelector(".work-group")).not.toBeNull();
+    expect(screen.getByText("internal/backend/provider_config.go")).toBeInTheDocument();
     expect(container.querySelector(".notice-line")).toBeNull();
   });
 
@@ -241,7 +240,7 @@ describe("MessageItem rows the Host did not carry", () => {
 describe("groupEntries with a row the Host did not carry", () => {
   it("keeps a withheld tool out of work groups and hides any residual identity, output and thoughts", () => {
     const hidden = { ...row("tool", { name: "private-tool", content: "private output" }), withheld: true, displayThought: "private thought" };
-    expect(groupEntries([hidden], true, new Map()).map((entry) => entry.kind)).toEqual(["message"]);
+    expect(groupEntries([hidden], true).map((entry) => entry.kind)).toEqual(["message"]);
     const { container } = render(<MessageItem labels={labels} message={hidden} onRemember={vi.fn()} />);
     expect(container.textContent).toBe(t.messageWithheld);
     expect(screen.queryByRole("button")).toBeNull();
@@ -250,7 +249,7 @@ describe("groupEntries with a row the Host did not carry", () => {
   it("keeps a too-large tool row out of the work group so it is not drawn as an empty call", () => {
     const call = row("tool", { role: "tool", name: "read_file", content: "{}" });
     const big: Message = { sessionId: "s", seq: 9, role: "tool", json: null, contentOmitted: true, contentBytes: 2 << 20 };
-    const entries = groupEntries([call, big], false, new Map());
+    const entries = groupEntries([call, big], false);
     expect(entries.map((entry) => entry.kind)).toEqual(["work", "message"]);
   });
 });

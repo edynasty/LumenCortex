@@ -15,7 +15,7 @@ import { draftStore, sameDraft, useDraft, useDraftEditors, type PendingSwitch } 
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { cacheChoices, candidates, catalogText, parseCatalog, renameRoleModels, tierChoices, withRole } from "./catalog-draft";
 import { useProviderRuntimeActions, type ProviderNotice } from "./useProviderRuntimeActions";
-import type { ProviderPreset } from "./provider-presets";
+import { providerPresets, type ProviderPreset } from "./provider-presets";
 import {
   cloneCatalog,
   displayPackage,
@@ -317,7 +317,7 @@ export type ProviderSettingsController = {
   saving: boolean;
   providers: [string, ProviderCatalog["providers"][string]][];
   packageFor: (providerId: string) => ProviderPackage;
-  /** The provider shown; the list's first one when none was picked. */
+  /** The provider last picked or edited. */
   selectedProvider: string | null;
   selectProvider: (providerId: string) => void;
   editingProvider: ProviderEditing;
@@ -360,7 +360,8 @@ export type ProviderSettingsController = {
   pendingIn: ProviderFormEditor | null;
   /** The form the user last opened (Edit, Add), and a count that grows with every opening. */
   reveal: { form: ProviderFormEditor; seq: number } | null;
-  startAddProvider: (preset?: ProviderPreset) => void;
+  /** Opens the form of a new provider: with its unsaved edits, or filled from a preset, or blank (null). */
+  startAddProvider: (preset?: ProviderPreset | null) => void;
   startEditProvider: (providerId: string) => void;
   commitProvider: () => Promise<boolean>;
   removeProvider: (providerId: string) => Promise<void>;
@@ -554,14 +555,17 @@ export function useProviderSettingsController(options: Options): ProviderSetting
     });
   }
 
-  // "Add provider" reopens a new provider's unsaved form; a preset replaces it, so that asks first.
-  function startAddProvider(preset?: ProviderPreset) {
+  // "Add provider" reopens a new provider's unsaved form. A preset or a blank form replaces it, so that
+  // asks first, unless all it holds is a preset nobody has touched.
+  function startAddProvider(preset?: ProviderPreset | null) {
     const target = providerTarget(scope, "new");
-    guard([{ editor: "provider", keep: preset ? undefined : target }, { editor: "model" }], () => {
+    const untouched = providerPresets.some((each) => sameDraft(presetDraft(each), provider.value));
+    guard([{ editor: "provider", keep: preset === undefined || untouched ? target : undefined }, { editor: "model" }], () => {
       setEditingProvider("new");
       setEditingModel(null);
       opened("provider");
       if (preset) draftStore.set(workspace, "provider", { target, value: presetDraft(preset), revision });
+      else if (preset === null) draftStore.clear(workspace, "provider");
     });
   }
 
@@ -831,6 +835,6 @@ export function useProviderSettingsController(options: Options): ProviderSetting
     testConnection,
     discoverModels,
     reloadCatalog: () => source.reload(scope),
-    saveAdvanced: saveAdvanced,
+    saveAdvanced,
   };
 }

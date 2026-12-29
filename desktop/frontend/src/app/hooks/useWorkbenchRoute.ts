@@ -6,14 +6,20 @@ import type { Session } from "../../types";
 import { knownRef, retiredPageTarget, routeTarget, tabRoute } from "../route-tabs";
 import { knownIdeRef } from "../../workbench/ide/resources";
 import { routeSessionId, type WorkspaceRoute } from "../workspace-route";
+import type { Arrival } from "./useProjects";
 
-type Input = { workspace: string; sessions: Session[] };
+type Input = {
+  workspace: string;
+  sessions: Session[];
+  /** Where the user asked to go in a project that was not open yet; taken once the project's tabs are there. */
+  arrival?: { current: Arrival | null };
+};
 
 /**
  * The main pane's route, derived from the active tab of the workbench. Setting a route opens or
  * focuses the tab that shows it; the tabs of each project are saved and restored with it.
  */
-export function useWorkbenchRoute({ workspace, sessions }: Input): {
+export function useWorkbenchRoute({ workspace, sessions, arrival }: Input): {
   route: WorkspaceRoute;
   setRoute: Dispatch<SetStateAction<WorkspaceRoute>>;
   selectedSessionId: string;
@@ -58,6 +64,12 @@ export function useWorkbenchRoute({ workspace, sessions }: Input): {
     workbench.dispatch({ type: "chatDrop", match: (sessionId) => !sessionIds.has(sessionId) });
     // The IDE's editors by the same rule: a saved editor the IDE cannot show is dropped.
     workbench.dispatch({ type: "ideDrop", match: (ref) => !knownIdeRef(ref) });
+    if (arrival?.current?.path === workspace) {
+      const { route: asked } = arrival.current;
+      arrival.current = null;
+      workbench.dispatch({ type: "setMode", mode: "agents" });
+      setRoute(asked);
+    }
   }, [workspace]);
 
   return { route, setRoute, selectedSessionId: routeSessionId(route), workbenchState };

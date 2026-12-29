@@ -8,13 +8,17 @@
 import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { useProjectOpens } from "../../lib/debug-discovery";
-import type { AppCopy } from "../../lib/i18n/app-copy";
+import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import type { ProgramDebugHost } from "../../lib/program-debug-types";
 import { Button } from "../primitives/Button";
+import { Icon } from "../primitives/Icon";
 import { ScopeTag, type ScopeWhere } from "./ScopeTag";
-import "./debug-pane.css";
+import { settingsCopy } from "./settings-copy";
+import { InfoTip, SettingRow, SettingSection, SettingSwitch } from "./SettingRow";
 
-export function DebugPane({ labels, where, onReopenProject, onError }: {
+export function DebugPane({ locale, labels, where, onReopenProject, onError }: {
+  locale: Locale;
   labels: AppCopy;
   where: ScopeWhere;
   /** Opens the project again (the project switch asks first when Agents are running); none without one. */
@@ -63,59 +67,44 @@ export function DebugPane({ labels, where, onReopenProject, onError }: {
 
   return (
     <div className="pane">
-      <section className="pane-section" data-setting="debug.discover">
-        <h4>{labels.settingsDebugFindTitle}<ScopeTag scope="local" labels={labels} where={where} /></h4>
-        <div className="setting-row">
-          <span className="debug-setting-text">
-            <span id="settings-debug-discover">{labels.settingsDebugDiscover}</span>
-            <small>{environment ? labels.settingsDebugEnvironment : labels.settingsDebugDiscoverHint}</small>
-          </span>
-          <button
-            type="button"
-            className="switch"
-            role="switch"
-            aria-checked={discover}
-            aria-labelledby="settings-debug-discover"
-            disabled={environment || saving || host === null}
-            onClick={() => void toggle()}
-          >
-            <span />
-          </button>
-        </div>
-        {pending ? (
-          <div className="debug-pane-pending" role="status">
+      <SettingSection title={labels.settingsDebugFindTitle} anchor="debug.discover" scope={<ScopeTag scope="local" labels={labels} where={where} />}
+        note={pending ? undefined : labels.effectNextOpen}>
+        <SettingRow
+          title={labels.settingsDebugDiscover}
+          titleId="settings-debug-discover"
+          hint={environment ? labels.settingsDebugEnvironment : labels.settingsDebugDiscoverHint}
+        >
+          <SettingSwitch checked={discover} labelledBy="settings-debug-discover" disabled={environment || saving || host === null} onChange={() => void toggle()} />
+        </SettingRow>
+        {pending && (
+          <div className="setting-callout" role="status">
+            <Icon name="stale" size={14} />
             <span>{labels.rdReopenBody}</span>
             {onReopenProject ? <Button size="sm" onClick={onReopenProject}>{labels.rdReopen}</Button> : null}
           </div>
-        ) : (
-          <p className="pane-hint">{labels.effectNextOpen}</p>
         )}
-      </section>
-      <section className="pane-section" data-setting="debug.adapters" aria-labelledby="settings-debug-adapters">
-        <h4 id="settings-debug-adapters">{labels.settingsDebugAdapters}</h4>
+      </SettingSection>
+      <SettingSection
+        title={labels.settingsDebugAdapters}
+        anchor="debug.adapters"
+        info={<InfoTip label={fill(settingsCopy[locale].moreAbout, { title: labels.settingsDebugAdapters })}>{labels.settingsDebugPathNote}</InfoTip>}
+      >
         {!where.workspace ? (
-          <p className="pane-hint">{labels.settingsNoProject}</p>
+          <p className="setting-empty">{labels.settingsNoProject}</p>
         ) : host === null ? (
-          <p className="pane-hint">{labels.rdReading}</p>
+          <p className="setting-empty setting-waiting">{labels.rdReading}</p>
         ) : !host.source ? (
-          <p className="pane-hint">{labels.settingsDebugNone}</p>
-        ) : (
-          <ul className="debug-adapters" role="list">
-            {host.adapters.map((adapter) => (
-              <li key={adapter.id} className="debug-adapter">
-                <span className="debug-adapter-name">{adapter.id}</span>
-                <span className="debug-adapter-language">{adapter.language}</span>
-                <span className={`badge ${adapter.available ? "tone-ok" : "tone-warn"}`}>
-                  {adapter.available ? [labels.settingsDebugAvailable, adapter.version].filter(Boolean).join(" ") : labels.rdAdapterUnavailable}
-                </span>
-                {!adapter.available && adapter.reason ? <p className="debug-adapter-reason">{adapter.reason}</p> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {host?.discoveryFailed ? <p className="pane-hint" role="status">{labels.settingsDebugDiscoveryFailed}</p> : null}
-        <p className="pane-hint">{labels.settingsDebugPathNote}</p>
-      </section>
+          <p className="setting-empty">{labels.settingsDebugNone}</p>
+        ) : host.adapters.map((adapter) => (
+          <SettingRow key={adapter.id} title={<><span className="mono">{adapter.id}</span> <span className="setting-quiet">{adapter.language}</span></>}
+            hint={!adapter.available ? adapter.reason : undefined}>
+            <span className={`setting-state ${adapter.available ? "is-ok" : "is-warn"}`}>
+              {adapter.available ? [labels.settingsDebugAvailable, adapter.version].filter(Boolean).join(" ") : labels.rdAdapterUnavailable}
+            </span>
+          </SettingRow>
+        ))}
+        {host?.discoveryFailed ? <p className="setting-empty" role="status">{labels.settingsDebugDiscoveryFailed}</p> : null}
+      </SettingSection>
     </div>
   );
 }

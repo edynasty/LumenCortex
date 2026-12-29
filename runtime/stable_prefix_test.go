@@ -397,7 +397,7 @@ func TestStateUpdateRowsStayInTheirThread(t *testing.T) {
 		t.Errorf("maintenance reads the update row: %s", raw)
 	}
 	body, _ := json.Marshal(delta)
-	if m := projectHostRow(session.Message{Seq: 1, Role: "user", JSON: body}, 1<<20); m.Notice != nil || m.ContentState != HostContentOmitted {
+	if m := projectHostRow(session.Message{Seq: 1, Role: "user", JSON: body}, 1<<20, true); m.Notice != nil || m.ContentState != HostContentOmitted {
 		t.Errorf("a host sees a notice: %+v", m)
 	}
 }

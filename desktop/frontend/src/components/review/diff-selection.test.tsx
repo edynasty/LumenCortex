@@ -1,8 +1,9 @@
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseUnifiedDiff, splitDiffRows } from "./diff";
+import { copy } from "../../lib/i18n/app-copy";
+import { FileDiff } from "../changes/FileDiff";
+import { splitPatch } from "../changes/patch";
 import { diffSelectionIn } from "./diff-selection";
-import { ReviewDiffViewer } from "./ReviewDiffViewer";
 
 const DIFF = [
   "diff --git a/a.go b/a.go",
@@ -16,15 +17,8 @@ const DIFF = [
   "+eleven",
 ].join("\n");
 
-function view(mode: "unified" | "split", quotePath?: string) {
-  const lines = parseUnifiedDiff(DIFF);
-  return render(
-    <ReviewDiffViewer
-      loading={false} binary={false} selectedPath="a.go" contentKey="k" mode={mode}
-      lines={lines} rows={splitDiffRows(lines)} language="go"
-      loadingLabel="" binaryLabel="" loadMoreLabel="" quotePath={quotePath}
-    />,
-  );
+function view(mode: "unified" | "split", quotable = false) {
+  return render(<FileDiff path="a.go" patch={splitPatch(DIFF)[0]} mode={mode} labels={copy.en} quotable={quotable} />);
 }
 
 /** Selects from the start of the first element holding `from` to the end of the last holding `to`. */
@@ -44,19 +38,19 @@ afterEach(() => window.getSelection()?.removeAllRanges());
 
 describe("diffSelectionIn (CP-F09)", () => {
   it("quotes the new side's whole lines and claims no revision", () => {
-    const { container } = view("unified", "a.go");
+    const { container } = view("unified", true);
     select(container, "one", "three");
     expect(diffSelectionIn(container)).toEqual({ path: "a.go", revision: "", startLine: 1, endLine: 3, text: "one\nTWO\nthree" });
   });
 
   it("stops at the gap between hunks, so the line numbers name the text", () => {
-    const { container } = view("unified", "a.go");
+    const { container } = view("unified", true);
     select(container, "TWO", "eleven");
     expect(diffSelectionIn(container)).toMatchObject({ startLine: 2, endLine: 3, text: "TWO\nthree" });
   });
 
   it("quotes nothing from deleted lines alone, nor from a diff that is not the file on disk", () => {
-    const { container, unmount } = view("unified", "a.go");
+    const { container, unmount } = view("unified", true);
     select(container, "two", "two");
     expect(diffSelectionIn(container)).toBeNull();
     unmount();
@@ -66,7 +60,7 @@ describe("diffSelectionIn (CP-F09)", () => {
   });
 
   it("reads the right column in the split layout", () => {
-    const { container } = view("split", "a.go");
+    const { container } = view("split", true);
     select(container, "TWO", "three");
     expect(diffSelectionIn(container)).toMatchObject({ startLine: 2, endLine: 3, text: "TWO\nthree" });
   });

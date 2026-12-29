@@ -18,7 +18,7 @@ import { useListCursor } from "../primitives/useListCursor";
 import { searchSettings, type SettingEntry } from "../settings/settings-registry";
 import { paneIcon, paneTitle } from "../settings/SettingsNav";
 import { useSettingsSearch } from "../settings/SettingsSearch";
-import type { SidebarGroup } from "../sidebar/Sidebar";
+import type { ThreadGroup } from "../../lib/thread-groups";
 
 /** At most this many threads, and settings, in a mixed search; the commands are all listed (DESIGN §8.2). */
 const SECTION_MAX = 8;
@@ -46,7 +46,7 @@ type Props = {
   entry: PaletteEntry;
   labels: AppCopy;
   locale: Locale;
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   actions: PaletteAction[];
   /** Files of recently used editors, most recent first; null without a project (no file search). */
   recentFiles: string[] | null;

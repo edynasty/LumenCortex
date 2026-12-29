@@ -3,18 +3,19 @@
  * the settings registry, so this pane never keeps its own copy of a shortcut; each row is the anchor
  * Settings search reveals.
  */
+import { Fragment } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { shortcutAnchor, type ShortcutGroup } from "./settings-registry";
+import { SettingSection } from "./SettingRow";
 
 export function ShortcutsPane({ labels, groups, separator }: { labels: AppCopy; groups: ShortcutGroup[]; separator: string }) {
   return (
-    <div className="shortcuts-pane">
-      <p className="pane-intro">{labels.settingsShortcutsIntro}</p>
+    <div className="pane">
+      <p className="setting-note">{labels.settingsShortcutsIntro}</p>
       {groups.filter((group) => group.rows.length > 0).map((group) => (
-        <section key={group.key} className="shortcuts-group">
-          <h4>{group.title}</h4>
+        <SettingSection key={group.key} title={group.title}>
           <table className="shortcuts-table">
-            <thead>
+            <thead className="sr-only">
               <tr>
                 <th scope="col">{labels.shortcutsCommand}</th>
                 <th scope="col">{labels.shortcutsKeys}</th>
@@ -24,12 +25,16 @@ export function ShortcutsPane({ labels, groups, separator }: { labels: AppCopy; 
               {group.rows.map((row) => (
                 <tr key={row.id} data-setting={shortcutAnchor(row.id)}>
                   <td>{row.title}</td>
-                  <td><kbd>{row.keys.join(separator)}</kbd></td>
+                  <td>
+                    {row.keys.map((keys, at) => (
+                      <Fragment key={keys}>{at > 0 && <span className="shortcuts-or">{separator}</span>}<kbd>{keys}</kbd></Fragment>
+                    ))}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </section>
+        </SettingSection>
       ))}
     </div>
   );

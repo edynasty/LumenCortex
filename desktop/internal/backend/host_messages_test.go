@@ -78,7 +78,8 @@ func TestPageMessageToolPreambleIsSeparateFromCalls(t *testing.T) {
 }
 
 // WorkGroup.test.tsx renders this same wire fixture. The daemon test checks the complete
-// pair, not a hand-picked subset of fields: no output, arguments or other detail may leak.
+// pair, not a hand-picked subset of fields: beyond what the call acts on and how it ended,
+// no output, arguments or other detail may leak.
 func assertProjectedToolTurn(t *testing.T, r *Runtime, sessionID string) {
 	t.Helper()
 	page, err := r.MessagePage(t.Context(), sessionID, -1, 100)
@@ -117,7 +118,7 @@ func assertProjectedToolTurn(t *testing.T, r *Runtime, sessionID string) {
 // shape; a text over the projection's bound arrives as its size without content; paging continues from
 // the oldest row; an unknown session is NOT_FOUND.
 func TestHostMessagePageIsCoresTranscript(t *testing.T) {
-	huge := strings.Repeat("a", hostapi.MaxProjectionTextBytes+1024)
+	huge := strings.Repeat("a", hostapi.MaxProjectionTextBytesV111+1024)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		replyText(w, huge)
 	}))
@@ -149,7 +150,7 @@ func TestHostMessagePageIsCoresTranscript(t *testing.T) {
 		}
 		if row.ContentOmitted {
 			omitted++
-			if string(row.JSON) != "null" || row.ContentBytes <= hostapi.MaxProjectionTextBytes {
+			if string(row.JSON) != "null" || row.ContentBytes <= hostapi.MaxProjectionTextBytesV111 {
 				t.Fatalf("omitted row %d: %d content bytes, size %d", i, len(row.JSON), row.ContentBytes)
 			}
 			continue

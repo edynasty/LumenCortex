@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -590,5 +592,193 @@ func TestR5AppRefusesDiscardForLocalSession(t *testing.T) {
 	}
 	if _, err := app.GetSession(session.ID); err != nil {
 		t.Fatalf("refused discard changed the session: %v", err)
+	}
+}
+
+// projectRecorder keeps the newest project:state of each project and how many arrived.
+type projectRecorder struct {
+	mu   sync.Mutex
+	last map[string]backend.ProjectState
+	n    map[string]int
+}
+
+func recordProjects(app *App) *projectRecorder {
+	r := &projectRecorder{last: map[string]backend.ProjectState{}, n: map[string]int{}}
+	app.emitProject = func(_ context.Context, state backend.ProjectState) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.last[state.Path] = state
+		r.n[state.Path]++
+	}
+	return r
+}
+
+func (r *projectRecorder) of(path string) (backend.ProjectState, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last[path], r.n[path]
+}
+
+// A run that goes on in another project is seen from the open one: it is listed while it runs, its
+// thread is unseen once it ended, and showing the thread settles that.
+func TestListProjectsFollowsRunsOfAProjectThatIsNotOpen(t *testing.T) {
+	provider := newScriptedProvider(t, "done")
+	provider.hold.Store(true)
+	baselineHome(t, provider.catalog())
+	first, second := canonicalTempDir(t), canonicalTempDir(t)
+	app := baselineApp(t, first)
+	projects := recordProjects(app)
+	session, err := app.CreateSession("work in the first project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartAgent(session.ID, backend.AgentConfig{Policy: "read-only", MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.OpenWorkspace(second); err != nil {
+		t.Fatal(err)
+	}
+	generation := app.backend.Generation()
+	missing := filepath.Join(second, "gone")
+	if err := app.ListProjects([]string{second, first, missing}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "every listed project", func() bool {
+		_, a := projects.of(first)
+		_, b := projects.of(second)
+		_, c := projects.of(missing)
+		return a > 0 && b > 0 && c > 0
+	})
+	left, _ := projects.of(first)
+	if left.State.Workspace != first || len(left.State.Sessions) != 1 || left.State.Sessions[0].ID != session.ID || len(left.State.ActiveRuns) != 1 || left.Error != "" || len(left.Unseen) != 0 {
+		t.Fatalf("the project left behind: %+v", left)
+	}
+	if open, _ := projects.of(second); open.State.Workspace != second || open.Error != "" {
+		t.Fatalf("the open project: %+v", open)
+	}
+	if gone, _ := projects.of(missing); gone.Error == "" || gone.State.Sessions == nil {
+		t.Fatalf("a folder that is gone: %+v", gone)
+	}
+
+	provider.releaseAll()
+	waitFor(t, "the end of the run", func() bool {
+		left, _ := projects.of(first)
+		return len(left.State.ActiveRuns) == 0 && slices.Equal(left.Unseen, []string{session.ID})
+	})
+	if app.backend.Generation() != generation {
+		t.Fatal("listing a project replaced the open one")
+	}
+	app.ShowThread(session.ID)
+	if left, _ := projects.of(first); len(left.Unseen) != 0 {
+		t.Fatalf("a thread the user looks at stayed unseen: %v", left.Unseen)
+	}
+
+	// Acting on a thread there opens nothing, and the list has the change without being asked again.
+	title, archived := "renamed from the list", true
+	if _, err := app.UpdateListedSession(first, session.ID, backend.SessionUIPatch{Title: &title, Archived: &archived}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the renamed thread", func() bool {
+		left, _ := projects.of(first)
+		return len(left.State.Sessions) == 1 && left.State.Sessions[0].Title == title && left.State.Sessions[0].Archived
+	})
+	if app.backend.Generation() != generation {
+		t.Fatal("changing a listed project's thread replaced the open project")
+	}
+	if _, err := app.UpdateListedSession(filepath.Join(first, "unlisted"), session.ID, backend.SessionUIPatch{Title: &title}); !errors.Is(err, errProjectNotListed) {
+		t.Fatalf("a project that is not listed: %v", err)
+	}
+
+	if err := app.ListProjects(make([]string, maxListedProjects+1)); err == nil {
+		t.Fatal("an unbounded list was accepted")
+	}
+	// A project that is not named any more is let go at once; the next list starts it afresh.
+	attached := func(path string) int {
+		status, err := app.GetDaemonStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range status.Workspaces {
+			if w.Workspace.Path == path {
+				return w.Attachments
+			}
+		}
+		return 0
+	}
+	if err := app.ListProjects([]string{second}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first project to be let go", func() bool { return attached(first) == 0 })
+	_, before := projects.of(first)
+	if err := app.ListProjects([]string{first}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first project to be listed again", func() bool { _, n := projects.of(first); return n > before })
+	if n := attached(first); n != 1 {
+		t.Fatalf("%d attachments of the project listed again", n)
+	}
+	app.shutdown(context.Background())
+	app.projects.followers.Wait()
+	if err := app.ListProjects([]string{first}); err != errAppClosing {
+		t.Fatalf("a closed window listed a project: %v", err)
+	}
+}
+
+func TestStopListedSessionStopsARunOfAProjectThatIsNotOpen(t *testing.T) {
+	provider := newScriptedProvider(t, "done")
+	provider.hold.Store(true)
+	t.Cleanup(provider.releaseAll)
+	baselineHome(t, provider.catalog())
+	first, second := canonicalTempDir(t), canonicalTempDir(t)
+	app := baselineApp(t, first)
+	projects := recordProjects(app)
+	session, err := app.CreateSession("work in the first project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartAgent(session.ID, backend.AgentConfig{Policy: "read-only", MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.OpenWorkspace(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ListProjects([]string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the run", func() bool { left, _ := projects.of(first); return len(left.State.ActiveRuns) == 1 })
+	outcome, err := app.StopListedSession(first, session.ID)
+	if err != nil || !slices.Equal(outcome.Requested, []string{session.ID}) {
+		t.Fatalf("StopListedSession = %+v, %v", outcome, err)
+	}
+	waitFor(t, "the stopped run to end", func() bool { left, _ := projects.of(first); return len(left.State.ActiveRuns) == 0 })
+}
+
+func TestSettleMarksOnlyThreadsNobodyLooksAt(t *testing.T) {
+	row := func(id, parent string, archived bool) backend.Session {
+		return backend.Session{ID: id, ParentSessionID: parent, Archived: archived}
+	}
+	rows := []backend.Session{row("a", "", false), row("b", "", false), row("child", "a", false), row("old", "", true)}
+	run := func(ids ...string) (out []backend.ActiveRun) {
+		for _, id := range ids {
+			out = append(out, backend.ActiveRun{SessionID: id})
+		}
+		return out
+	}
+	var l listedProject
+	for _, step := range []struct {
+		active []string
+		shown  string
+		unseen []string
+	}{
+		{[]string{"a", "b", "child", "old", "unlisted"}, "", nil},
+		{nil, "b", []string{"a"}}, // b is on screen; a child, an archived and an unlisted row are no threads to look at
+		{nil, "", []string{"a"}},
+		{[]string{"a"}, "", nil}, // it runs again
+		{nil, "", []string{"a"}},
+	} {
+		l.settle(backend.WorkspaceState{Sessions: rows, ActiveRuns: run(step.active...)}, step.shown)
+		if !slices.Equal(l.unseen, step.unseen) {
+			t.Fatalf("after %v with %q shown: %v, want %v", step.active, step.shown, l.unseen, step.unseen)
+		}
 	}
 }

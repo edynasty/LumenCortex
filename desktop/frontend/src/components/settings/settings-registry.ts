@@ -8,6 +8,7 @@ import { copy, type AppCopy, type Locale } from "../../lib/i18n/app-copy";
 import { normalizeQuery } from "../../lib/search-text";
 import { DEFAULT_KEYBINDINGS, keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
+import { settingsCopy, type SettingsCopy } from "./settings-copy";
 import type { SettingsPane } from "./SettingsView";
 
 /** Where a value is kept: this Mac's app data, the global configuration shared with the CLI, or the project. */
@@ -24,7 +25,7 @@ type Definition = {
   pane: SettingsPane;
   /** The item's `data-setting` value on its pane; none when the entry is the whole pane. */
   anchor?: string;
-  title: TitleKey;
+  title: TitleKey | { own: keyof SettingsCopy };
   /** Words it is found by besides its title, in both languages whatever the interface language. */
   keywords: readonly string[];
   scopes: readonly SettingScope[];
@@ -47,6 +48,10 @@ const DEFINITIONS: readonly Definition[] = [
   {
     id: "general.language", pane: "general", anchor: "general.language", title: "languageLabel", scopes: ["local"], effect: "now",
     keywords: ["language", "locale", "chinese", "english", "语言", "中文", "英文", "界面语言"],
+  },
+  {
+    id: "general.island", pane: "general", anchor: "general.island", title: { own: "island" }, scopes: ["local"], effect: "now",
+    keywords: ["dynamic island", "notch", "notification", "display", "screen", "menu bar", "灵动岛", "刘海", "通知", "提醒", "显示器", "屏幕"],
   },
   {
     id: "general.defaultModel", pane: "general", anchor: "general.defaultModel", title: "settingsDefaultModel", scopes: ["global", "project"], effect: "nextRun",
@@ -106,6 +111,10 @@ const DEFINITIONS: readonly Definition[] = [
     id: "about", pane: "about", title: "settingsAbout", scopes: [],
     keywords: ["version", "build", "about", "commit", "core", "database", "icon", "版本", "构建", "关于", "数据库", "图标"],
   },
+  {
+    id: "about.daemon", pane: "about", anchor: "about.daemon", title: "daemonTitle", scopes: [],
+    keywords: ["daemon", "service", "background", "quiesce", "stop", "后台", "服务", "停止", "暂停"],
+  },
 ];
 
 /** The scope a pane shows beside its title; panes with their own scope switch, or mixed scopes, show none. */
@@ -116,6 +125,9 @@ export const PANE_SCOPE: Partial<Record<SettingsPane, SettingScope>> = {
 };
 
 const LOCALES = Object.keys(copy) as Locale[];
+
+const titleIn = (title: Definition["title"], locale: Locale) =>
+  typeof title === "string" ? copy[locale][title] : settingsCopy[locale][title.own];
 
 const CATEGORY_ORDER: { key: CommandCategory; label: TitleKey }[] = [
   { key: "tabs", label: "shortcutsTabs" },
@@ -147,11 +159,11 @@ export const shortcutAnchor = (id: CommandId) => `shortcut.${id}`;
 /** Every searchable item, in the order the panes show them: the registry, then one row per shortcut. */
 export function settingsEntries(locale: Locale): SettingEntry[] {
   const labels = copy[locale];
-  const titles = (title: (labels: AppCopy) => string) => [...new Set(LOCALES.map((each) => normalizeQuery(title(copy[each]))))];
+  const titles = (title: (locale: Locale) => string) => [...new Set(LOCALES.map((each) => normalizeQuery(title(each))))];
   const registered = DEFINITIONS.map((definition): SettingEntry => ({
     ...definition,
-    title: labels[definition.title],
-    titles: titles((each) => each[definition.title]),
+    title: titleIn(definition.title, locale),
+    titles: titles((each) => titleIn(definition.title, each)),
     keywords: definition.keywords.map(normalizeQuery),
   }));
   const shortcuts = shortcutGroups(labels).flatMap((group) => group.rows).map((row): SettingEntry => ({
@@ -159,7 +171,7 @@ export function settingsEntries(locale: Locale): SettingEntry[] {
     pane: "shortcuts",
     anchor: shortcutAnchor(row.id),
     title: row.title,
-    titles: titles((each) => commandTitle(row.id, each)),
+    titles: titles((each) => commandTitle(row.id, copy[each])),
     keywords: row.keys.map(normalizeQuery),
     scopes: [],
   }));

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { PluginContribution, PluginDeclarativePage } from "../../types";
+import { SettingSection } from "../settings/SettingRow";
 import "./plugin-contributions.css";
 
 const button = "btn btn-sm btn-secondary";
@@ -37,17 +38,18 @@ export function PluginContributions({ labels }: { labels: AppCopy }) {
   const item = catalog.find((row) => contributionKey(row) === selected);
   if (!catalog.length && !error) return null;
   return (
-    <section className="plugin-contributions" aria-label={labels.pluginsContributions}>
-      <h3>{labels.pluginsContributions}</h3>
-      {error && <p className="plugin-error" role="alert">{error}</p>}
-      {catalog.length > 0 && (
+    <SettingSection
+      title={labels.pluginsContributions}
+      actions={catalog.length > 0 && (
         <select className="plugin-contribution-select" aria-label={labels.pluginsContributions} value={item ? selected : ""} onChange={(event) => setSelected(event.target.value)}>
           <option value="">{labels.pluginsContributionSelect}</option>
           {catalog.map((row) => <option key={contributionKey(row)} value={contributionKey(row)}>{row.pluginId} · {row.contributionId}</option>)}
         </select>
       )}
-      {item && <Contribution key={selected} item={item} labels={labels} />}
-    </section>
+    >
+      {error && <p className="setting-empty plugin-error" role="alert">{error}</p>}
+      {item ? <Contribution key={selected} item={item} labels={labels} /> : !error && <p className="setting-empty">{labels.pluginsContributionSelect}</p>}
+    </SettingSection>
   );
 }
 
@@ -114,7 +116,7 @@ function Contribution({ labels, item }: { labels: AppCopy; item: PluginContribut
 
   if (!item.available || item.contributionApiVersion !== 1 || item.requiredContributionVersion !== 1 ||
       !["table", "key_value", "status_list"].includes(item.renderer)) {
-    return <p className="pane-hint">{labels.pluginsContributionUnavailable}</p>;
+    return <p className="setting-empty">{labels.pluginsContributionUnavailable}</p>;
   }
 
   const cursor = page?.nextCursor;
@@ -130,7 +132,7 @@ function Contribution({ labels, item }: { labels: AppCopy; item: PluginContribut
       {applied && <p role="status">{labels.pluginsContributionActionDone}</p>}
       <div className="plugin-contribution-page" aria-busy={loading || writing}>
         {page && (page.rows.length ? <ContributionRows renderer={item.renderer} rows={page.rows} /> : <p>{labels.pluginsContributionEmpty}</p>)}
-        {page?.omitted && <p className="pane-hint">{labels.pluginsContributionOmitted}</p>}
+        {page?.omitted && <p className="setting-quiet">{labels.pluginsContributionOmitted}</p>}
       </div>
       {(cursor || loading) && <div className="plugin-contribution-actions">
         {cursor && <button type="button" className={button} disabled={loading || writing} onClick={() => void read(dataAction, cursor)}>{labels.pluginsContributionMore}</button>}

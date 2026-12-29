@@ -35,6 +35,10 @@ func (r *Runtime) CancelSubtree(ctx context.Context, sessionID string) (StopOutc
 	if err != nil {
 		return StopOutcome{}, err
 	}
+	return h.cancelSubtree(ctx, sessionID)
+}
+
+func (h *hostAdapter) cancelSubtree(ctx context.Context, sessionID string) (StopOutcome, error) {
 	if err := h.supported(hostapi.CapStopSubtree); err != nil {
 		return StopOutcome{}, err
 	}

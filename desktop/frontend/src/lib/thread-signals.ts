@@ -76,3 +76,19 @@ export function shortCount(value: number): string {
   const scaled = (value / (millions ? 1_000_000 : 1000)).toFixed(1).replace(/\.0$/, "");
   return `${scaled}${millions ? "M" : "k"}`;
 }
+
+/** When the session's newest run began, and how long it took once it is over, by the window's events. */
+export type RunTimes = { startedAt?: number; ms?: number };
+
+export function runTimes(events: readonly RuntimeEvent[], sessionId: string): RunTimes {
+  let startedAt: number | undefined;
+  let ms: number | undefined;
+  for (const event of events) {
+    if (event.sessionId !== sessionId) continue;
+    const at = Date.parse(event.at);
+    if (Number.isNaN(at)) continue;
+    if (event.type === "run.started") { startedAt = at; ms = undefined; }
+    else if (event.type === "run.stopped" && startedAt !== undefined) ms = at - startedAt;
+  }
+  return { startedAt, ms };
+}

@@ -1,4 +1,4 @@
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import { listedAtTop, needsYouRank } from "../components/sessions/sessions-model";
 import { sessionRuntime } from "../lib/session-runtime";
 import { attentionTone as phaseTone, phaseFolder, sessionPhase, type SessionPhase } from "../lib/session-phase";
@@ -28,7 +28,7 @@ type SidebarLabels = SessionStatusLabels & {
   sessionsInParent: (title: string) => string;
 };
 
-type SidebarGroupsInput = {
+type ThreadGroupsInput = {
   sessions: Session[];
   activeRunIds: Set<string>;
   workspace: string;
@@ -59,17 +59,17 @@ const updated = (session: Session) => Date.parse(session.updatedAt) || 0;
 const byNeedsYou = (a: { rank: number; session: Session }, b: { rank: number; session: Session }) =>
   a.rank - b.rank || updated(b.session) - updated(a.session);
 
-export function buildSidebarGroups({
+export function buildThreadGroups({
   sessions,
   activeRunIds,
   workspace,
   labels,
-}: SidebarGroupsInput): SidebarGroup[] {
-  const runningThreads: SidebarGroup["sessions"] = [];
-  const attentionThreads: (SidebarGroup["sessions"][number] & { rank: number })[] = [];
-  const pinnedThreads: SidebarGroup["sessions"] = [];
-  const recentThreads: SidebarGroup["sessions"] = [];
-  const archivedThreads: SidebarGroup["sessions"] = [];
+}: ThreadGroupsInput): ThreadGroup[] {
+  const runningThreads: ThreadGroup["sessions"] = [];
+  const attentionThreads: (ThreadGroup["sessions"][number] & { rank: number })[] = [];
+  const pinnedThreads: ThreadGroup["sessions"] = [];
+  const recentThreads: ThreadGroup["sessions"] = [];
+  const archivedThreads: ThreadGroup["sessions"] = [];
 
   const titles = new Map(sessions.map((session) => [session.id, sessionUI(session).title]));
   for (const session of sessions) {
@@ -118,11 +118,9 @@ export function buildSidebarGroups({
   ].filter((group) => group.sessions.length > 0);
 }
 
-// threadWorkspaceLabels maps the app copy onto the thread view's labels; noModels is the picker's
-// placeholder, which depends on the configuration.
-export function threadWorkspaceLabels(labels: AppCopy, noModels: string): ComponentProps<typeof ThreadWorkspace>["labels"] {
+// threadWorkspaceLabels maps the app copy onto the thread view's labels.
+export function threadWorkspaceLabels(labels: AppCopy): ComponentProps<typeof ThreadWorkspace>["labels"] {
   return {
-    newTask: labels.newTask,
     running: labels.running,
     noMessages: labels.noMessages,
     finalAnswer: labels.finalAnswer,
@@ -133,10 +131,8 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     outcomeCopyFinal: labels.outcomeCopyFinal,
     outcomeOpenChanges: labels.outcomeOpenChanges,
     outcomeOpenInIde: labels.outcomeOpenInIde,
-    start: labels.start,
     roleUser: labels.messageRoleUser,
     roleAssistant: labels.messageRoleAssistant,
-    roleTool: labels.messageRoleTool,
     roleSystem: labels.messageRoleSystem,
     approvalTitle: labels.approvalTitle,
     gateApprove: labels.gateApprove,
@@ -144,12 +140,6 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     loadEarlier: labels.loadEarlier,
     backToLatest: labels.backToLatest,
     historyWindow: labels.historyWindow,
-    localRuntime: labels.localRuntime,
-    runtimeUnknown: labels.runtimeUnknown,
-    worktreeRuntime: labels.worktreeRuntime,
-    plan: labels.plan,
-    planRunning: labels.planRunning,
-    planWaiting: labels.planWaiting,
     planSubagents: labels.planSubagents,
     planSubagentsOpen: labels.planSubagentsOpen,
     planSubagentUnnamed: labels.planSubagentUnnamed,
@@ -166,8 +156,6 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     retryCurrentSettingsHint: labels.retryCurrentSettingsHint,
     childRestartHint: labels.childRestartHint,
     failureTitle: labels.error,
-    workTitle: labels.workTitle,
-    workCalls: labels.workCalls,
     showOutput: labels.showOutput,
     hideOutput: labels.hideOutput,
     runningElsewhereNotice: labels.runningElsewhereNotice,
@@ -186,18 +174,8 @@ export function threadWorkspaceLabels(labels: AppCopy, noModels: string): Compon
     originImportedNotice: labels.originImportedNotice,
     originImportedMarker: labels.originImportedMarker,
     originRuntimeRecord: labels.originRuntimeRecord,
-    signalChecks: labels.signalChecks,
-    signalChecksHint: labels.signalChecksHint,
-    signalUsage: labels.signalUsage,
-    signalUsageHint: labels.signalUsageHint,
-    signalUsageEstimated: labels.signalUsageEstimated,
-    signalNow: labels.signalNow,
-    signalStep: labels.signalStep,
     signalGate: labels.signalGate,
-    signalGateAction: labels.signalGateAction,
-    signalFailedAction: labels.signalFailedAction,
     signalInterrupted: labels.signalInterrupted,
-    signalInterruptedAction: labels.signalInterruptedAction,
     signalUnknown: labels.signalUnknown,
     signalUnknownHint: labels.signalUnknownHint,
     ctxExperienceCounterexample: labels.ctxExperienceCounterexample,

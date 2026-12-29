@@ -143,7 +143,8 @@ func TestContinueAgentAfterCancelledToolLeavesPairedTranscript(t *testing.T) {
 		}
 		t.Fatalf("roles = %v, want %s", roles, want)
 	}
-	if len(got[1].ToolCalls) != 1 || got[1].ToolCalls[0].ID != "sleep-1" || got[1].Content != "" || strings.Contains(string(rows[1].JSON), "echo ready") {
+	// The row names the command it ran on one masked line; the arguments themselves stay in Core.
+	if len(got[1].ToolCalls) != 1 || got[1].ToolCalls[0].ID != "sleep-1" || got[1].Content != "" || strings.Contains(string(rows[1].JSON), "arguments") {
 		t.Fatalf("assistant row lost its call or exposed arguments: %s", rows[1].JSON)
 	}
 	if rows[2].ContentOmitted || got[2].ToolCallID != "sleep-1" || got[2].Origin != "tool_interrupted" || got[2].Content != "" {

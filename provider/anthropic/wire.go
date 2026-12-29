@@ -893,6 +893,11 @@ func (b *streamBuilder) apply(event streamEvent) error {
 	if event.Usage != nil {
 		b.usage.update(*event.Usage)
 	}
+	if b.onDelta != nil && (event.Type == "content_block_start" || event.Type == "content_block_delta") {
+		if block := b.blocks[event.Index]; block != nil && block.kind == "tool_use" {
+			b.onDelta(protocol.StreamDelta{Tool: block.name, ToolBytes: block.input.Len()})
+		}
+	}
 	if b.onDelta != nil && event.Index == b.nextBlock {
 		// A later block may arrive first. Never expose it ahead of a missing or
 		// still-growing predecessor, even if the transport interleaves deltas.

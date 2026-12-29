@@ -12,6 +12,7 @@ import { normalizeQuery } from "../lib/search-text";
 import type { ThemePreference } from "../lib/theme";
 import type { Session } from "../types";
 import type { InspectorTab } from "../components/inspector/inspector-types";
+import type { Auxiliary } from "./inspector-specs";
 import { installNativeMenu, menuCommandId } from "../lib/native-menu";
 import { bridge, onMenuCommand } from "../lib/bridge";
 import { useExecutionEnabled } from "../lib/execution-capability";
@@ -78,8 +79,10 @@ type Input = {
   error: string;
   onClearError: () => void;
   onOpenWorkspace: (path: string) => void;
+  /** The Agents right-hand column. */
+  auxiliary: Auxiliary;
+  onAuxiliaryChange: (auxiliary: Auxiliary) => void;
   onInspectorTabChange: (tab: InspectorTab) => void;
-  onInspectorOpenChange: (open: boolean) => void;
 };
 
 const LOCALES = Object.keys(copy) as Locale[];
@@ -253,6 +256,9 @@ export function useWorkspaceCommands(input: Input) {
       ...(shell.inspectorAvailable
         ? [action("toggle-auxiliary", "panel", (l) => l.cmdToggleInspector, () => execute("workbench.view.toggleAuxiliary"), hint("workbench.view.toggleAuxiliary"))]
         : []),
+      ...(!inIde && current && showsConversation(route, executionEnabled)
+        ? [action("toggle-changes", "changes", (l) => l.cmdToggleChanges, () => execute("workbench.view.toggleChanges"), hint("workbench.view.toggleChanges"))]
+        : []),
       ...(workspace
         ? [
           action("toggle-panel", "shell", (l) => l.cmdTogglePanel, () => execute("workbench.view.togglePanel"), hint("workbench.view.togglePanel")),
@@ -288,7 +294,7 @@ export function useWorkspaceCommands(input: Input) {
           input.onSetRoute(current ? { kind: "thread", sessionId: current.id, view: "conversation" } : { kind: "new-task" });
         }
         input.onInspectorTabChange("run");
-        input.onInspectorOpenChange(true);
+        input.onAuxiliaryChange({ view: "inspector", open: true });
       } else if (workspace) {
         input.onOpenWorkspace(workspace);
       } else {
@@ -310,6 +316,9 @@ export function useWorkspaceCommands(input: Input) {
         return true;
     }
   };
+
+  // A thread's changes stand beside its conversation only; its other views have the whole pane.
+  const changesAvailable = () => workbench.getState().mode === "agents" && Boolean(current) && showsConversation(route, executionEnabled);
 
   const execute = (command: CommandId): boolean => {
     const state = workbench.getState();
@@ -449,8 +458,16 @@ export function useWorkspaceCommands(input: Input) {
         return true;
       case "workbench.view.toggleAuxiliary":
         if (!shell?.inspectorAvailable) return false;
-        shell.toggleInspector();
+        // Over the changes it brings the inspector; the column itself stays.
+        if (state.mode === "agents" && input.auxiliary.view !== "inspector") input.onAuxiliaryChange({ view: "inspector", open: true });
+        else shell.toggleInspector();
         return true;
+      case "workbench.view.toggleChanges": {
+        if (!changesAvailable()) return false;
+        const { view, open } = input.auxiliary;
+        input.onAuxiliaryChange({ view: "changes", open: view !== "changes" || !open });
+        return true;
+      }
       case "workbench.view.togglePanel":
         if (!shell) return false;
         shell.toggleBottom();
@@ -510,6 +527,7 @@ export function useWorkspaceCommands(input: Input) {
   useKeybindings({
     context: () => ({
       ...keyContext(Boolean(workspace), Boolean(input.shell.current?.inspectorAvailable)),
+      changesAvailable: changesAvailable(),
       settingsVisible: settingsVisible(),
       sessionsVisible: sessionsVisible(),
       ideFront: workbench.getState().mode === "ide",

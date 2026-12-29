@@ -1,34 +1,38 @@
-import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
-import { useContext, useEffect, useRef } from "react";
-import { HarnessTurn, LiveHarnessContext } from "./LiveHarness";
+import { useContext, useMemo, useRef, type ComponentProps, type FormEvent, type ReactNode, type Ref } from "react";
 import { harnessName, isExternal, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
-import type { ComponentProps, FormEvent, ReactNode, Ref } from "react";
+import { useAnswerOutline } from "../../app/hooks/useLiveReply";
+import { sessionPhase } from "../../lib/session-phase";
 import { isChildSession } from "../../lib/session-ui";
 import type { AgentEffort, AgentPolicy, Message, RuntimeEvent, Session, SessionRuntimeView, SubagentNode, WorkflowSummary } from "../../types";
 import type { ComposerAgent, ComposerCopy } from "../composer/Composer";
 import type { PickerOption } from "../composer/ComposerPickers";
 import type { QuoteChips } from "../composer/SelectionQuotes";
-import type { SettingsPane } from "../settings/SettingsView";
 import { EmptyState } from "../primitives/EmptyState";
-import { LoadingState } from "../primitives/LoadingState";
 import { Icon } from "../primitives/Icon";
+import type { SettingsPane } from "../settings/SettingsView";
 import { ApprovalCard } from "./ApprovalCard";
-import { MessageItem } from "./MessageItem";
+import { CodeBlockLabelsContext, type CodeBlockLabels } from "./CodeBlock";
 import { useSettledThrough } from "./drawn-messages";
+import { JumpToLatest } from "./JumpToLatest";
+import { HarnessTurn, LiveHarnessContext } from "./LiveHarness";
 import type { RememberNote } from "./RememberAction";
+import { RunLine, type RunLineLabels } from "./RunLine";
+import { groupEntries, turnItems } from "./thread-entries";
+import { ThreadComposer } from "./ThreadComposer";
 import { ThreadIntro, type ThreadResolution } from "./ThreadIntro";
 import { ThreadOutcome } from "./ThreadOutcome";
-import { ThreadProgress } from "./ThreadProgress";
-import { nowText, SignalChips, ThreadAttention, useContextWhisper, useJumpToAction, type SignalLabels } from "./ThreadSignals";
+import { UnknownStatus, useContextWhisper, WhisperChip, type SignalLabels } from "./ThreadSignals";
+import { Transcript } from "./Transcript";
+import { useThreadFollow } from "./useThreadFollow";
 import { useThreadSignals } from "./useThreadSignals";
-import { ThreadComposer } from "./ThreadComposer";
-import { WorkGroup } from "./WorkGroup";
-import { groupEntries } from "./thread-entries";
+import { changedFiles, type WorkCall } from "./work-log";
 
 type Props = {
   session: Session;
   runtime: SessionRuntimeView;
   messages: Message[];
+  /** Core has answered with the thread's rows; until then an empty thread is not said to be empty. */
+  loaded: boolean;
   hasOlderMessages: boolean;
   historicalMessages: boolean;
   loadingOlderMessages: boolean;
@@ -54,7 +58,10 @@ type Props = {
   /** ⌘L's editor selection excerpts (DT-D12); only the IDE's Agent panel has any. */
   quotes?: QuoteChips;
   contextPaths: string[];
+  /** One line above the composer, about what it would send. */
   notice?: ReactNode;
+  /** One line at the end of the thread, about its current run. */
+  runNotice?: ReactNode;
   resolution?: ThreadResolution;
   // The execution task cards (C3) and the delegation control in the composer.
   tasks?: ReactNode;
@@ -65,7 +72,7 @@ type Props = {
   goal: string;
   busy: boolean;
   workflowSummary?: WorkflowSummary | null;
-  /** The thread's active subagents, for the progress card's quick jump (INN-05). */
+  /** The thread's active subagents, for the live line's quick jump (INN-05). */
   subagents: readonly SubagentNode[];
   onOpenSubagent?: (sessionId: string) => void;
   onOpenChecks?: () => void; // absent where no Inspector shows this thread's checks
@@ -76,19 +83,12 @@ type Props = {
   onOpenChanges?: () => void;
   onOpenInIde?: () => void;
   textareaRef: Ref<HTMLTextAreaElement>;
-  labels: SignalLabels & ComponentProps<typeof MessageItem>["labels"] & {
-    newTask: string; running: string;
-    noMessages: string; finalAnswer: string;
+  labels: SignalLabels & RunLineLabels & ComponentProps<typeof Transcript>["labels"] & ComponentProps<typeof ThreadOutcome>["labels"] & {
+    noMessages: string;
     /** Code blocks in the transcript: copy and fold (CP-F11). */
     code: CodeBlockLabels;
-    outcomeDone: string; outcomeChecks: string; outcomeCopyFinal: string; outcomeOpenChanges: string; outcomeOpenInIde: string;
-    start: string;
     approvalTitle: string; gateApprove: string; gateApproveContinue: string;
     loadEarlier: string; backToLatest: string; historyWindow: string;
-    localRuntime: string; worktreeRuntime: string; runtimeUnknown: string;
-    plan: string;
-    planRunning: string; planWaiting: string; planSubagents: string; planSubagentsOpen: string; planSubagentUnnamed: string;
-    retry: string; retryCurrentSettingsHint?: string; failureTitle: string; childRestartHint: string;
     runningElsewhereNotice: string;
   };
   // The composer's own copy (app copy + the config-dependent picker placeholder).
@@ -107,6 +107,7 @@ export function ThreadWorkspace({
   session,
   runtime,
   messages,
+  loaded,
   hasOlderMessages,
   historicalMessages,
   loadingOlderMessages,
@@ -133,6 +134,7 @@ export function ThreadWorkspace({
   quotes,
   contextPaths,
   notice,
+  runNotice,
   resolution,
   tasks,
   delegationControl,
@@ -159,130 +161,88 @@ export function ThreadWorkspace({
   onRetry,
   onSubmit,
 }: Props) {
-  const threadViewRef = useRef<HTMLDivElement | null>(null);
-  const live = useContext(LiveHarnessContext);
-  const answerCommitted = useLiveAnswerCommitted(live?.runId, messages.at(-1));
+  const scroller = useRef<HTMLDivElement>(null);
+  const ledger = useRef<HTMLDivElement>(null);
   const external = isExternal(session);
-  const stickToBottom = useRef(true);
+  const harness = useContext(LiveHarnessContext);
+  const answerCommitted = useLiveAnswerCommitted(harness?.runId, messages.at(-1));
+  const follow = useThreadFollow({ scroller, content: ledger, ready: loaded, firstSeq: messages[0]?.seq, historical: historicalMessages });
 
-  useEffect(() => {
-    const element = threadViewRef.current;
-    if (!element || historicalMessages || !stickToBottom.current) return;
-    const frame = window.requestAnimationFrame(() => {
-      element.scrollTop = element.scrollHeight;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [historicalMessages, messages.length, running, live]);
-
-  // Rows the layer presents itself (task_result) are rendered by their own components.
-  const overrides = new Map<Message, ReactNode>();
-  for (const message of messages) {
-    if (renderRuntimeRow) {
-      const row = renderRuntimeRow(message);
-      if (row) overrides.set(message, row);
-    }
-  }
-  const entries = groupEntries(messages, running, overrides);
-  // What this window already showed of the thread is history and stays still (drawn-messages.ts).
+  const entries = useMemo(() => groupEntries(messages, running, (message) => Boolean(renderRuntimeRow?.(message))), [messages, running, renderRuntimeRow]);
   const settledThrough = useSettledThrough(session.id, messages.at(-1)?.seq);
   const signals = useThreadSignals(external ? "" : session.id, running, events);
   const { whisper, openContext } = useContextWhisper(external ? "" : session.id, running, onOpenContext);
-  const action = useJumpToAction(); // the attention line points at the approval card or failure block below
+
+  // The call the run is in is the live line; the log has it once it is done.
+  const log = entries.at(-1);
+  const current = running && log?.kind === "work" ? log.items.findLast((item): item is WorkCall => item.kind === "call" && item.state === "running") : undefined;
+  const writing = useAnswerOutline(session.id).findLast((answer) => answer.seq === undefined);
+  const phase = sessionPhase(session.status, running);
+  const humanGate = workflowSummary?.pendingGates?.some((gate) => gate.type === "human");
+  const step = workflowSummary && !workflowSummary.terminal ? workflowSummary.currentTitle || workflowSummary.currentAction : undefined;
+  const harnessTurn = external && harness && !historicalMessages && !answerCommitted ? harness : undefined;
 
   return (
     <CodeBlockLabelsContext.Provider value={labels.code}>
     <div className="thread-view">
-      <div
-        className="ledger-scroll"
-        ref={threadViewRef}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-        }}
-      >
-        <div className="ledger">
-          <ThreadIntro
-            session={session}
-            runtime={runtime}
-            running={running}
-            statusLabel={statusLabel}
-            statusDetail={statusDetail}
-            resolution={resolution}
-            signals={external ? <span>{harnessName(session.harness!)}</span> : <SignalChips checks={signals.checks} usage={signals.usage} whisper={whisper} labels={labels} onOpenChecks={onOpenChecks} onOpenContext={openContext} />}
-            labels={labels}
-          />
+      <div className="ledger-scroll" ref={scroller}>
+        <div className="ledger" ref={ledger}>
+          <ThreadIntro session={session} resolution={resolution}>
+            {external && <span>{harnessName(session.harness!)}</span>}
+            {whisper && <WhisperChip whisper={whisper} labels={labels} onOpen={openContext} />}
+          </ThreadIntro>
 
-          <ThreadAttention session={session} running={running} statusLabel={statusLabel} statusDetail={statusDetail} labels={labels} approvalShown={Boolean(workflowSummary)} onJump={external ? undefined : action.jump} />
-          {notice}
-
-          {runningElsewhere && <p className="notice-line tone-info" role="status"><Icon name="local" size={14} />{labels.runningElsewhereNotice}</p>}
-
-          {!external && <ThreadProgress
-            running={running}
-            status={session.status}
-            workflow={workflowSummary}
-            subagents={subagents}
-            onOpenSubagent={onOpenSubagent}
-            now={signals.tool && nowText(signals.tool, labels)}
-            labels={{
-              plan: labels.plan,
-              running: labels.planRunning,
-              waiting: labels.planWaiting,
-              subagents: labels.planSubagents,
-              subagentsOpen: labels.planSubagentsOpen,
-              subagentUnnamed: labels.planSubagentUnnamed,
-            }}
-          />}
+          {(hasOlderMessages || historicalMessages) && (
+            <div className="thread-history-controls">
+              {historicalMessages && <span>{labels.historyWindow}</span>}
+              {hasOlderMessages && (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={loadingOlderMessages} onClick={onLoadOlderMessages}>
+                  {labels.loadEarlier}
+                </button>
+              )}
+              {historicalMessages && (
+                <button type="button" className="btn btn-ghost btn-sm" disabled={loadingOlderMessages} onClick={onJumpToLatest}>
+                  {labels.backToLatest}
+                </button>
+              )}
+            </div>
+          )}
 
           <section className="message-list">
-            {(hasOlderMessages || historicalMessages) && (
-              <div className="thread-history-controls">
-                {historicalMessages && <span>{labels.historyWindow}</span>}
-                <div>
-                  {hasOlderMessages && (
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={loadingOlderMessages} onClick={onLoadOlderMessages}>
-                      {labels.loadEarlier}
-                    </button>
-                  )}
-                  {historicalMessages && (
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={loadingOlderMessages} onClick={onJumpToLatest}>
-                      {labels.backToLatest}
-                    </button>
-                  )}
-                </div>
-              </div>
+            <Transcript
+              sessionId={session.id}
+              messages={messages}
+              entries={entries}
+              current={current}
+              settledThrough={settledThrough}
+              historical={historicalMessages}
+              renderRow={renderRuntimeRow}
+              onRemember={onRemember}
+              labels={labels}
+            />
+            {harnessTurn && <HarnessTurn view={harnessTurn} labels={composerLabels} />}
+            {running && !historicalMessages && (
+              <RunLine
+                sessionId={session.id}
+                attempt={writing?.attempt}
+                call={current ?? (signals.tool && !writing ? { tool: signals.tool.name, target: "", moreTargets: 0 } : undefined)}
+                step={step}
+                startedAt={signals.times.startedAt}
+                usage={signals.usage}
+                subagents={subagents}
+                onOpenSubagent={onOpenSubagent}
+                speaking={Boolean(harnessTurn?.text || harnessTurn?.thought || harnessTurn?.activities?.length)}
+                labels={labels}
+              />
             )}
-
-            {entries.map((entry) =>
-              entry.kind === "work" ? (
-                <WorkGroup
-                  key={`work-${entry.messages[0].seq}`}
-                  messages={entry.messages} commands={entry.commands} live={entry.live}
-                  settled={entry.messages[0].seq <= settledThrough} labels={labels}
-                />
-              ) : (
-                overrides.get(entry.message) ?? (
-                  <MessageItem
-                    key={`${entry.message.seq}-${entry.message.role}`}
-                    message={entry.message} settled={entry.message.seq <= settledThrough}
-                    labels={labels} onRemember={onRemember}
-                  />
-                )
-              ),
-            )}
-
-            {external && live && !historicalMessages && !answerCommitted && <HarnessTurn view={live} labels={composerLabels} />}
-            {!messages.length && !live && (
-              running
-                ? <LoadingState compact tone="accent" label={labels.running} />
-                : <EmptyState compact title={labels.noMessages} />
-            )}
+            {loaded && !messages.length && !running && <EmptyState compact title={labels.noMessages} />}
           </section>
 
+          {runNotice}
+          {runningElsewhere && <p className="notice-line" role="status"><Icon name="local" size={14} />{labels.runningElsewhereNotice}</p>}
+          {phase === "unknown" && <UnknownStatus status={session.status} labels={labels} />}
           {tasks}
-
-          <div ref={action.ref} className="thread-actions">
-          {workflowSummary && session.status === "waiting_gate" && (
+          {phase === "gate" && (workflowSummary && humanGate ? (
             <ApprovalCard
               summary={workflowSummary}
               busy={busy}
@@ -290,8 +250,7 @@ export function ThreadWorkspace({
               titleLabel={labels.approvalTitle}
               onApprove={onApproveGate}
             />
-          )}
-
+          ) : <p className="notice-line tone-warn" role="status"><Icon name="gate" size={14} />{labels.signalGate}</p>)}
           <ThreadOutcome
             session={session}
             messages={messages}
@@ -301,13 +260,15 @@ export function ThreadWorkspace({
             settled={resolution?.tone === "done"}
             failureHeadline={statusDetail || statusLabel}
             checks={external ? undefined : signals.checks}
+            ms={signals.times.ms}
+            usage={signals.usage}
+            files={changedFiles(turnItems(entries))}
             labels={labels}
             onRetry={onRetry}
             onOpenChecks={onOpenChecks}
             onOpenChanges={onOpenChanges}
             onOpenInIde={onOpenInIde}
           />
-          </div>
         </div>
       </div>
 
@@ -338,7 +299,10 @@ export function ThreadWorkspace({
         onPickContextFiles={onPickContextFiles}
         onPickContextFolder={onPickContextFolder}
         onRemoveContextPath={onRemoveContextPath}
-        quotes={quotes} readOnlyHint={isChildSession(session) ? labels.childRestartHint : undefined}
+        quotes={quotes}
+        notice={notice}
+        overlay={<JumpToLatest open={Boolean(follow.away) || historicalMessages} fresh={follow.away !== false && follow.away.fresh} onJump={historicalMessages ? onJumpToLatest : follow.jump} />}
+        readOnlyHint={isChildSession(session) ? labels.childRestartHint : undefined}
         onCancel={onCancel} onSubmit={onSubmit}
       />
     </div>

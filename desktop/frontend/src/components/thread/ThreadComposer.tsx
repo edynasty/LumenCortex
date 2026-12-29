@@ -41,6 +41,10 @@ type Props = {
   quotes?: QuoteChips;
   /** When set (e.g. child sessions, SR-09), replaces interactive follow-up input with a read-only notice while keeping Stop. */
   readOnlyHint?: string;
+  /** One line above the card, about what it would send. */
+  notice?: ReactNode;
+  /** Floats over the transcript's last lines (the way back to its end). */
+  overlay?: ReactNode;
   onCancel: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
@@ -77,12 +81,15 @@ export function ThreadComposer({
   onRemoveContextPath,
   quotes,
   readOnlyHint,
+  notice,
+  overlay,
   onCancel,
   onSubmit,
 }: Props) {
   if (readOnlyHint) {
     return (
       <div className="composer-dock">
+        {overlay}
         <div className="composer composer-thread composer-readonly">
           <EnvironmentStrip
             variant="thread"
@@ -91,7 +98,7 @@ export function ThreadComposer({
             projectPath={projectPath}
             runtime={runtime}
           />
-          <div className="composer-readonly-bar" role="status">
+          <div className="composer-card composer-readonly-bar" role="status">
             <p className="thread-outcome-hint">{readOnlyHint}</p>
             {running && (
               <Button size="sm" variant="secondary" icon={<Icon name="stop" size={13} />} disabled={busy} onClick={onCancel}>
@@ -105,6 +112,8 @@ export function ThreadComposer({
   }
   return (
     <div className="composer-dock">
+      {overlay}
+      {notice}
       <Composer
         variant="thread"
         copy={copy}

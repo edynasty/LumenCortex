@@ -6,14 +6,13 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { languageFromPath } from "../../lib/code-language";
 import { Button } from "../primitives/Button";
 import { Dialog } from "../primitives/Dialog";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { PathLabel } from "../primitives/PathLabel";
-import { diffStats, parseUnifiedDiff, splitDiffRows } from "../review/diff";
-import { ReviewDiffViewer, DiffCount, useSplitDiffAvailable } from "../review/ReviewDiffViewer";
+import { DiffCount } from "../changes/DiffCount";
+import { FileDiff, useFilePatch, useSplitDiffAvailable } from "../changes/FileDiff";
 import { statusLabel, useReviewState, type DiffScope, type GitEndpoint } from "../review/useReviewState";
 import "../review/review.css";
 
@@ -33,11 +32,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
   const splitDiffAvailable = useSplitDiffAvailable();
   const [revertTarget, setRevertTarget] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
-  const lines = useMemo(() => parseUnifiedDiff(review.diff.content), [review.diff.content]);
-  const rows = useMemo(() => splitDiffRows(lines), [lines]);
-  const stats = useMemo(() => diffStats(lines), [lines]);
-  const language = useMemo(() => languageFromPath(review.selectedPath), [review.selectedPath]);
-  const binaryDiff = /(^|\n)(Binary files .* differ|GIT binary patch)(\n|$)/.test(review.diff.content);
+  const patch = useFilePatch(review.diff.content);
   const selectedStatus = review.selectedFile
     ? statusLabel(review.selectedFile.index, review.selectedFile.worktree)
     : "";
@@ -84,7 +79,7 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
       <div className="changes-toolbar">
         <span className="changes-summary">
           <span className="changes-summary-text">{labels.scmFilesChanged(review.status.files.length)}</span>
-          <DiffCount added={stats.additions} removed={stats.deletions} />
+          <DiffCount added={patch?.added ?? 0} removed={patch?.removed ?? 0} />
         </span>
         <span className="toolbar-spacer" />
         <SegmentedControl<DiffScope>
@@ -163,21 +158,9 @@ export function ScmChangesView({ endpoint, revision, sessionId, labels }: Props)
           <header className="diff-file-head">
             <span className={`file-status st-${selectedStatus}`}>{selectedStatus}</span>
             <PathLabel path={review.selectedPath} />
-            <DiffCount added={stats.additions} removed={stats.deletions} />
+            <DiffCount added={patch?.added ?? 0} removed={patch?.removed ?? 0} />
           </header>
-          <ReviewDiffViewer
-            loading={review.loading}
-            binary={binaryDiff}
-            selectedPath={review.selectedPath}
-            contentKey={`${review.selectedPath}:${review.scope}:${review.diff.bytes}:${review.revision}`}
-            mode={mode}
-            lines={lines}
-            rows={rows}
-            language={language}
-            loadingLabel={labels.loading}
-            binaryLabel={labels.binaryDiff}
-            loadMoreLabel={labels.loadMoreDiff}
-          />
+          <FileDiff path={review.selectedPath} patch={patch} mode={mode} labels={labels} loading={review.loading} />
         </div>
       </div>
 

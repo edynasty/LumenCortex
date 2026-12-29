@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -445,4 +448,217 @@ func pickerWorkspace(t *testing.T, file string) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// replyRecorder keeps what the App forwards as session:reply.
+type replyRecorder struct {
+	mu  sync.Mutex
+	got []backend.ReplyNotice
+}
+
+func recordReplies(app *App) *replyRecorder {
+	r := &replyRecorder{}
+	app.emitReply = func(_ context.Context, notice backend.ReplyNotice) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.got = append(r.got, notice)
+	}
+	return r
+}
+
+func (r *replyRecorder) of(sessionID string) []backend.ReplyNotice {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []backend.ReplyNotice
+	for _, notice := range r.got {
+		if notice.SessionID == sessionID {
+			out = append(out, notice)
+		}
+	}
+	return out
+}
+
+func (r *replyRecorder) kinds(sessionID string) []string {
+	var out []string
+	for _, notice := range r.of(sessionID) {
+		out = append(out, notice.Kind)
+	}
+	return out
+}
+
+func (r *replyRecorder) text(sessionID string) string {
+	var out strings.Builder
+	for _, notice := range r.of(sessionID) {
+		out.WriteString(notice.Text)
+	}
+	return out.String()
+}
+
+func followedReplies(app *App) []string {
+	app.replies.mu.Lock()
+	defer app.replies.mu.Unlock()
+	var out []string
+	for id := range app.replies.open {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The page reads an answer while the model still writes it, and the last notice names the row the
+// thread then shows. Leaving the project ends the stream.
+func TestWatchRepliesShowsAnAnswerBeforeItIsStored(t *testing.T) {
+	release := make(chan struct{})
+	var once sync.Once
+	finish := func() { once.Do(func() { close(release) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"The first half\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-req.Context().Done():
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\" and the rest.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(finish)
+	baselineHome(t, fmt.Sprintf(`{"model": "test/a", "title": {"enabled": false}, "providers": {"test": {"settings": {"baseURL": %q}, "models": {"a": {"modelID": "a", "limit": {"context": 65536, "output": 8192}}}}}}`, server.URL+"/v1"))
+	app := baselineApp(t, canonicalTempDir(t))
+	replies := recordReplies(app)
+	session, err := app.CreateSession("say something long")
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := app.backend.Generation()
+	if err := app.WatchReplies(generation, []string{session.ID}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stream to open", func() bool { return slices.Contains(replies.kinds(session.ID), "open") })
+	if _, err := app.StartAgent(session.ID, backend.AgentConfig{Policy: "read-only", MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first half on session:reply", func() bool { return replies.text(session.ID) == "The first half" })
+	if text := assistantText(t, app, session.ID); text != "" || !activeRun(t, app, session.ID) {
+		t.Fatalf("the answer was already stored when the page read it: %q", text)
+	}
+	// Naming the same thread again keeps its stream, so nothing is sent twice.
+	if err := app.WatchReplies(generation, []string{session.ID}); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	waitFor(t, "the end of the answer", func() bool { return slices.Contains(replies.kinds(session.ID), "stored") })
+	got := replies.of(session.ID)
+	last := got[len(got)-1]
+	page, err := app.MessagePage(session.ID, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := page.Messages[len(page.Messages)-1]
+	if last.Kind != "stored" || row.Role != "assistant" || row.Seq != last.Seq || !strings.Contains(string(row.JSON), "The first half and the rest.") {
+		t.Fatalf("the live answer ended with %+v, the thread with %+v", last, row)
+	}
+	if n := strings.Count(strings.Join(replies.kinds(session.ID), " "), "open"); n != 1 || !strings.HasPrefix("The first half and the rest.", replies.text(session.ID)) {
+		t.Fatalf("%d streams delivered %q", n, replies.text(session.ID))
+	}
+
+	if _, err := app.OpenWorkspace(canonicalTempDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	if left := followedReplies(app); len(left) != 0 {
+		t.Fatalf("still following %v of the departed project", left)
+	}
+}
+
+// Nothing of a project the window has left reaches the page: not a notice that arrives before its
+// streams are stopped, and not a call the page made before it knew.
+func TestWatchRepliesNeverMixesProjects(t *testing.T) {
+	provider := newScriptedProvider(t, "ok")
+	baselineHome(t, provider.catalog())
+	app := baselineApp(t, canonicalTempDir(t))
+	replies := recordReplies(app)
+	left := app.backend.Generation()
+	old, err := app.CreateSession("a thread of the first project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WatchReplies(left, []string{old.ID}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first project's stream", func() bool { return len(replies.kinds(old.ID)) == 1 })
+	app.afterBackendOpenHook = func(string) {
+		// The workspace is the next one and its streams are not stopped yet: this one ends by itself.
+		app.replies.mu.Lock()
+		stream := app.replies.open[old.ID]
+		app.replies.mu.Unlock()
+		stream.cancel()
+		waitFor(t, "the stream to end", func() bool { return len(followedReplies(app)) == 0 })
+	}
+	if _, err := app.OpenWorkspace(canonicalTempDir(t)); err != nil {
+		t.Fatal(err)
+	}
+	next, err := app.CreateSession("a thread of the second project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WatchReplies(app.backend.Generation(), []string{next.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WatchReplies(left, []string{old.ID}); err != backend.ErrWorkspaceChanged {
+		t.Fatalf("a late call from the first project: %v", err)
+	}
+	if got := followedReplies(app); !slices.Equal(got, []string{next.ID}) {
+		t.Fatalf("following %v, want the second project's thread", got)
+	}
+	if kinds := replies.kinds(old.ID); !slices.Equal(kinds, []string{"open"}) {
+		t.Fatalf("the thread left behind was sent %v", kinds)
+	}
+}
+
+// Each call names the whole set: a dropped thread stops without a word, one the daemon refuses says it
+// is closed, and the others are not touched.
+func TestWatchRepliesFollowsExactlyTheNamedThreads(t *testing.T) {
+	provider := newScriptedProvider(t, "ok")
+	baselineHome(t, provider.catalog())
+	app := baselineApp(t, canonicalTempDir(t))
+	replies := recordReplies(app)
+	var ids []string
+	for i := range 3 {
+		session, err := app.CreateSession(fmt.Sprintf("thread %d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, session.ID)
+	}
+	generation := app.backend.Generation()
+	if err := app.WatchReplies(generation, append([]string{"ses_missing", ""}, ids[:2]...)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the refusal and both streams", func() bool {
+		return slices.Equal(replies.kinds("ses_missing"), []string{"closed"}) && len(replies.kinds(ids[0])) == 1 && len(replies.kinds(ids[1])) == 1
+	})
+	if err := app.WatchReplies(generation, ids[1:]); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the third stream", func() bool { return len(replies.kinds(ids[2])) == 1 })
+	want := slices.Sorted(slices.Values(ids[1:]))
+	if got := followedReplies(app); !slices.Equal(got, want) {
+		t.Fatalf("following %v, want %v", got, want)
+	}
+	if err := app.WatchReplies(generation, make([]string, maxReplyWatches+1)); err == nil {
+		t.Fatal("more live replies than the bound were accepted")
+	}
+	if err := app.WatchReplies(generation, nil); err != nil || len(followedReplies(app)) != 0 {
+		t.Fatalf("an empty set still follows %v (%v)", followedReplies(app), err)
+	}
+	for _, id := range ids {
+		if kinds := replies.kinds(id); !slices.Equal(kinds, []string{"open"}) {
+			t.Errorf("thread %s was sent %v", id, kinds)
+		}
+	}
+	app.shutdown(context.Background())
+	if err := app.WatchReplies(generation, ids[:1]); err != errAppClosing {
+		t.Fatalf("a closed window opened a stream: %v", err)
+	}
 }

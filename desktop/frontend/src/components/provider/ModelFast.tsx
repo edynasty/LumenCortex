@@ -1,6 +1,7 @@
 import { copy } from "../../lib/i18n/app-copy";
 import type { ConfigState } from "../../types";
 import { ScopeTag } from "../settings/ScopeTag";
+import { SettingRow, SettingSwitch } from "../settings/SettingRow";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { useDefaultModelFast, type ModelFastState } from "./useProviderSettingsController";
 import "./provider-settings.css";
@@ -12,7 +13,8 @@ export function ModelFast({ locale, state }: { locale: ProviderLocale; state?: M
   const current = !tier || tier === "none" ? t.fastStandard : tier === "priority" ? t.fastLabel : tier;
   return (
     <span className="model-fast" title={blocked ?? t.fastHint}>
-      <span className="model-fast-tier">{current}</span>
+      {t.fast}
+      {current !== t.fastStandard && current !== t.fastLabel && <span className="setting-quiet">{current}</span>}
       <button
         className="switch"
         type="button"
@@ -25,7 +27,6 @@ export function ModelFast({ locale, state }: { locale: ProviderLocale; state?: M
       >
         <span />
       </button>
-      {t.fast}
     </span>
   );
 }
@@ -42,16 +43,19 @@ export function DefaultModelFast(props: {
   const { locale, workspace, config } = props;
   const t = providerCopy[locale];
   return (
-    <div className="setting-row default-model-fast" data-setting="general.fast">
-      <div className="default-model-fast-info">
-        <div>
-          <span>{t.fastLabel}</span>
-          <ScopeTag scope={state.scope === "global" ? "global" : "project"} labels={copy[locale]} where={{ workspace, globalPath: config.globalPath }} />
-          {config.model !== state.ref && <span className="mono">{state.ref}</span>}
-        </div>
-        <small>{state.blocked ?? t.fastHint}</small>
-      </div>
-      <ModelFast locale={locale} state={state} />
-    </div>
+    <SettingRow
+      anchor="general.fast"
+      title={t.fastLabel}
+      hint={<>{state.blocked ?? t.fastHint}{config.model !== state.ref && <> <span className="mono">{state.ref}</span></>}</>}
+    >
+      <ScopeTag scope={state.scope === "global" ? "global" : "project"} labels={copy[locale]} where={{ workspace, globalPath: config.globalPath }} />
+      <SettingSwitch
+        checked={state.tier === "priority"}
+        label={`${t.fast} · ${state.ref}`}
+        title={state.blocked ?? t.fastHint}
+        disabled={Boolean(state.blocked) || state.saving}
+        onChange={() => void state.toggle()}
+      />
+    </SettingRow>
   );
 }

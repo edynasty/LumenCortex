@@ -29,7 +29,7 @@ type Props = Omit<ComponentProps<typeof WorkspaceInspector>, "tab" | "models" | 
   /** Whether the thread in front is running (its conversation knows best). */
   frontRunning: boolean;
   onInspectorTabChange: (tab: InspectorTab) => void;
-  onInspectorOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onRunShell: (event: FormEvent<HTMLFormElement>, sessionId: string) => void;
   onSetRoute: (route: WorkspaceRoute) => void;
 };
@@ -85,7 +85,7 @@ export function AgentsInspector(props: Props) {
       trusting={props.trusting}
       labels={labels}
       onTabChange={props.onInspectorTabChange}
-      onClose={() => props.onInspectorOpenChange(false)}
+      onClose={props.onClose}
       onModelChange={props.onModelChange}
       onOpenProviders={props.onOpenProviders}
       onPolicyChange={props.onPolicyChange}

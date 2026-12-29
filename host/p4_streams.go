@@ -245,7 +245,7 @@ func (s *p4TerminalStream) Recv(ctx context.Context) (json.RawMessage, error) {
 	}
 }
 
-// HoldDelivery implements the daemon p4Delivery seam: the actual guarded write (not just
+// HoldDelivery implements the daemon guardedDelivery seam: the actual guarded write (not just
 // enqueueing) revalidates the generation, the full admission (attachment, session fencing,
 // trust, incarnation) and is refused for a stream that has already ended.
 func (s *p4TerminalStream) HoldDelivery(ctx context.Context) (func(), error) {

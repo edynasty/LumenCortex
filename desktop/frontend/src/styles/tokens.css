@@ -1,13 +1,17 @@
 /*
- * Lumen Glass design tokens — the single source of truth for LumenCortex Desktop.
+ * Design tokens: the single source of truth for LumenCortex Desktop.
  *
  * Every colour, radius, size, shadow and duration used by a component comes from here.
  * Theme switches on `html[data-theme]` (set from the user's preference by lib/theme.ts), never
  * on `prefers-color-scheme` directly, so the in-app appearance setting is authoritative.
  *
+ * Colour: the surfaces are neutral, charcoal in the dark and paper in the light, so that the one accent
+ * always means something: what is running, what is focused, what the main action is. Selection is
+ * neutral. --ok, --warn and --bad say a state and are never decoration.
+ *
  * Material hierarchy (back to front):
  *   window ground  → chrome (toolbar, rail, sidebar sit directly on it, no fill of their own)
- *   content        → the main pane and inspector: one quiet glass sheet each
+ *   content        → the main pane and inspector: one opaque sheet each
  *   card           → blocks inside content (tasks, gates, notes)
  *   float          → popovers, menus, sheets, the composer
  */
@@ -87,15 +91,20 @@
   --reading-w: 760px;
 
   /* —— Motion —— */
-  /* docs/motion-design.md section 2; nothing in the product transitions longer than --dur-page. */
+  /* docs/motion-design.md section 2. */
   --dur-instant: 80ms;   /* press, toggle */
-  --dur-fast: 120ms;     /* hover, focus, state colour */
-  --dur-base: 160ms;     /* row selection, popover, dialog, toast, content reveal */
-  --dur-panel: 200ms;    /* sidebar, inspector, drawer */
-  --dur-page: 220ms;     /* major workspace content */
+  --dur-fast: 120ms;     /* hover, focus, state colour, every exit */
+  --dur-base: 180ms;     /* popover, dialog, toast, content reveal */
+  --dur-panel: 260ms;    /* sidebar, inspector, drawer, a fold opening */
+  --dur-page: 240ms;     /* major workspace content */
+  --dur-glide: 320ms;    /* one thing that moves to another place: the highlight, a tab's fill, a row */
+  --dur-reveal: 420ms;   /* text an answer has just written */
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* A spring (stiffness 560, damping 40), for what travels: it is most of the way there after a third of
+     its time and lands without a bounce. */
+  --ease-spring: linear(0, 0.007 1.5%, 0.026 3%, 0.054 4.5%, 0.102 6.5%, 0.191 9.5%, 0.512 19.5%, 0.61 23%, 0.684 26%, 0.749 29%, 0.812 32.5%, 0.863 36%, 0.903 39.5%, 0.938 43.5%, 0.966 48%, 0.986 53%, 0.998 58.5%, 1.007 72%, 1);
 
   /* —— Layers: window-level stacking only. Local order inside one component (1-6) stays a literal. —— */
   --z-scrim: 20;
@@ -114,163 +123,162 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Ground: deep navy with a soft light source upper-centre, as in the approved board. */
-  --bg-window: #0b111c;
-  --bg-ground:
-    radial-gradient(1200px 520px at 38% -10%, rgba(54, 118, 232, 0.20), transparent 70%),
-    radial-gradient(900px 600px at 100% 110%, rgba(36, 86, 190, 0.10), transparent 70%),
-    linear-gradient(180deg, #0d1422 0%, #0a0f19 100%);
+  --bg-window: #111214;
+  --bg-ground: #111214;
 
-  --surface-content: rgba(22, 31, 48, 0.72);
-  --surface-content-solid: #141c2b;
-  --surface-card: rgba(255, 255, 255, 0.035);
+  --surface-content: #191a1d;
+  --surface-content-solid: #191a1d;
+  --surface-card: rgba(255, 255, 255, 0.032);
   --surface-card-hover: rgba(255, 255, 255, 0.055);
-  --surface-float: rgba(28, 38, 58, 0.88);
-  --surface-float-solid: #1a2437;   /* drawer and toast: they sit over a scrim or live seconds, so no blur */
+  --surface-float: rgba(36, 37, 41, 0.90);
+  --surface-float-solid: #242529;   /* drawer and toast: they sit over a scrim or live seconds, so no blur */
   --surface-sunken: rgba(0, 0, 0, 0.22);
-  --surface-control: rgba(255, 255, 255, 0.06);
+  --surface-control: rgba(255, 255, 255, 0.065);
   --surface-control-hover: rgba(255, 255, 255, 0.10);
-  --surface-code: rgba(0, 0, 0, 0.26);
-  --surface-scrim: rgba(4, 8, 16, 0.52);
+  --surface-code: #141518;
+  --surface-scrim: rgba(0, 0, 0, 0.46);
+  /* The composer and the user's own words: one step above the sheet they sit on. */
+  --surface-raised: #222326;
 
-  --state-hover: rgba(148, 186, 255, 0.07);
-  --state-pressed: rgba(148, 186, 255, 0.12);
-  --state-selected: rgba(84, 150, 255, 0.16);
-  --state-selected-strong: rgba(84, 150, 255, 0.24);
+  --state-hover: rgba(255, 255, 255, 0.05);
+  --state-pressed: rgba(255, 255, 255, 0.08);
+  --state-selected: rgba(255, 255, 255, 0.085);
+  --state-selected-strong: rgba(91, 157, 255, 0.30);   /* selected text */
 
-  --fg: #e9eef7;
-  --fg-2: #b6c0d1;
-  --fg-3: #98a4b9;   /* lightest readable text: >= 4.5:1 on content, card hover, control, selected, float */
-  --fg-4: #6f7b94;   /* non-text only (icons, separators, dots, strike lines): >= 3:1 */
+  --fg: #ededf0;
+  --fg-2: #bdbec5;
+  --fg-3: #9a9ca5;   /* lightest readable text: >= 4.5:1 on content, card hover, control, selected, float */
+  --fg-4: #787a83;   /* non-text only (icons, separators, dots, strike lines): >= 3:1 */
   --fg-on-accent: #ffffff;
+  /* The send button: the strongest neutral there is, so the accent stays free to mean "live". */
+  --fill-strong: #ededf0;
+  --fg-on-strong: #17181a;
 
-  --line: rgba(160, 190, 240, 0.09);
-  --line-strong: rgba(160, 190, 240, 0.16);
-  --edge-highlight: rgba(255, 255, 255, 0.06);
-  --focus-ring: rgba(102, 168, 255, 0.70);
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --edge-highlight: rgba(255, 255, 255, 0.05);
+  --focus-ring: rgba(107, 168, 255, 0.72);
 
-  --accent: #4d97ff;
-  --accent-hover: #67a7ff;
-  --accent-pressed: #3d84ec;
-  --accent-fg: #8cbcff;
-  --accent-soft: rgba(77, 151, 255, 0.14);
+  --accent: #5b9dff;
+  --accent-hover: #3b79e6;
+  --accent-pressed: #2a63cb;
+  --accent-fg: #8ab8ff;
+  --accent-soft: rgba(91, 157, 255, 0.13);
   /* Where a dragged item will land: a 2px line. */
   --drop-indicator: var(--accent);
-  --accent-line: rgba(102, 168, 255, 0.36);
-  --accent-gradient: linear-gradient(180deg, #3172de 0%, #2563cc 100%);
+  --accent-line: rgba(107, 168, 255, 0.38);
+  --accent-fill: #2f6fe0;
 
-  --ok: #4fd1a1;
-  --ok-soft: rgba(79, 209, 161, 0.13);
-  --ok-line: rgba(79, 209, 161, 0.32);
-  --warn: #f2bd5c;
+  --ok: #5fd3a4;
+  --ok-soft: rgba(95, 211, 164, 0.12);
+  --ok-line: rgba(95, 211, 164, 0.30);
+  --warn: #efb95a;
   --on-warn: #1d1300;   /* label on a solid --warn fill (rail count) */
-  --warn-soft: rgba(242, 189, 92, 0.13);
-  --warn-line: rgba(242, 189, 92, 0.32);
-  --bad: #ff7a7a;
-  --bad-soft: rgba(255, 122, 122, 0.13);
-  --bad-line: rgba(255, 122, 122, 0.32);
+  --warn-soft: rgba(239, 185, 90, 0.12);
+  --warn-line: rgba(239, 185, 90, 0.30);
+  --bad: #ff8078;
+  --bad-soft: rgba(255, 128, 120, 0.12);
+  --bad-line: rgba(255, 128, 120, 0.30);
   --info: var(--accent-fg);
 
-  --diff-add-bg: rgba(79, 209, 161, 0.09);
-  --diff-add-mark: rgba(79, 209, 161, 0.22);
-  --diff-del-bg: rgba(255, 122, 122, 0.09);
-  --diff-del-mark: rgba(255, 122, 122, 0.22);
+  --diff-add-bg: rgba(72, 200, 140, 0.11);
+  --diff-add-mark: rgba(72, 200, 140, 0.28);
+  --diff-del-bg: rgba(255, 110, 102, 0.11);
+  --diff-del-mark: rgba(255, 110, 102, 0.28);
 
   /* Graph / series palette (Context, Git log lanes). */
-  --c1: #5aa2ff;
-  --c2: #4fd1a1;
+  --c1: #5b9dff;
+  --c2: #5fd3a4;
   --c3: #b493ff;
-  --c4: #f2bd5c;
+  --c4: #efb95a;
   --c5: #5fd0e6;
   --c6: #ff8fb1;
 
-
-  /* Elevation: soft and low-contrast; no coloured glow. */
-  --shadow-control: 0 0.5px 0 rgba(255, 255, 255, 0.05) inset, 0 1px 2px rgba(0, 0, 0, 0.24);
-  --shadow-pane: 0 0 0 0.5px rgba(160, 190, 240, 0.10), 0 1px 2px rgba(0, 0, 0, 0.20), 0 8px 24px -12px rgba(0, 0, 0, 0.45);
-  --shadow-card: 0 0 0 0.5px rgba(160, 190, 240, 0.09);
-  --shadow-float: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 10px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.25);
-  --shadow-composer: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 6px 20px -10px rgba(0, 0, 0, 0.50);
-  --shadow-sheet: 0 0 0 0.5px rgba(170, 200, 255, 0.14), 0 24px 64px -16px rgba(0, 0, 0, 0.65);
+  /* Elevation: a hairline and a soft neutral shadow; no coloured glow. */
+  --shadow-control: 0 0.5px 0 rgba(255, 255, 255, 0.06) inset, 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-pane: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.20);
+  --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+  --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-composer: 0 0 0 0.5px rgba(255, 255, 255, 0.11), 0 8px 24px -12px rgba(0, 0, 0, 0.50);
+  --shadow-sheet: 0 0 0 0.5px rgba(255, 255, 255, 0.13), 0 24px 64px -16px rgba(0, 0, 0, 0.65);
 }
 
 /* ================================ Light ================================ */
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg-window: #eef2f8;
-  --bg-ground:
-    radial-gradient(1200px 520px at 38% -10%, rgba(96, 156, 255, 0.16), transparent 70%),
-    radial-gradient(900px 600px at 100% 110%, rgba(120, 160, 230, 0.10), transparent 70%),
-    linear-gradient(180deg, #f2f5fa 0%, #e9eef6 100%);
+  --bg-window: #f3f3f2;
+  --bg-ground: #f3f3f2;
 
-  --surface-content: rgba(255, 255, 255, 0.80);
+  --surface-content: #ffffff;
   --surface-content-solid: #ffffff;
-  --surface-card: rgba(246, 249, 253, 0.85);
-  --surface-card-hover: rgba(240, 245, 252, 0.95);
-  --surface-float: rgba(255, 255, 255, 0.92);
+  --surface-card: rgba(20, 20, 24, 0.022);
+  --surface-card-hover: rgba(20, 20, 24, 0.045);
+  --surface-float: rgba(255, 255, 255, 0.93);
   --surface-float-solid: #ffffff;
-  --surface-sunken: rgba(20, 40, 80, 0.045);
-  --surface-control: rgba(20, 40, 80, 0.05);
-  --surface-control-hover: rgba(20, 40, 80, 0.08);
-  --surface-code: rgba(20, 40, 80, 0.045);
-  --surface-scrim: rgba(30, 40, 60, 0.22);
+  --surface-sunken: rgba(20, 20, 24, 0.045);
+  --surface-control: rgba(20, 20, 24, 0.05);
+  --surface-control-hover: rgba(20, 20, 24, 0.085);
+  --surface-code: #f7f7f6;
+  --surface-scrim: rgba(24, 24, 28, 0.20);
+  --surface-raised: #f4f4f3;
 
-  --state-hover: rgba(30, 80, 170, 0.055);
-  --state-pressed: rgba(30, 80, 170, 0.09);
-  --state-selected: rgba(36, 110, 230, 0.11);
-  --state-selected-strong: rgba(36, 110, 230, 0.17);
+  --state-hover: rgba(20, 20, 24, 0.045);
+  --state-pressed: rgba(20, 20, 24, 0.075);
+  --state-selected: rgba(20, 20, 24, 0.075);
+  --state-selected-strong: rgba(31, 107, 230, 0.18);
 
-  --fg: #17202e;
-  --fg-2: #3f4b5e;
-  --fg-3: #505b72;   /* >= 4.5:1 also on the bare ground under the radial light (sidebar selected row, search field) */
-  --fg-4: #7a8597;
+  --fg: #1b1b1f;
+  --fg-2: #45454c;
+  --fg-3: #5f5f68;   /* >= 4.5:1 also on a selected row on the bare ground */
+  --fg-4: #7e7e87;
   --fg-on-accent: #ffffff;
+  --fill-strong: #1f1f23;
+  --fg-on-strong: #ffffff;
 
-  --line: rgba(30, 50, 90, 0.09);
-  --line-strong: rgba(30, 50, 90, 0.15);
+  --line: rgba(20, 20, 24, 0.085);
+  --line-strong: rgba(20, 20, 24, 0.15);
   --edge-highlight: rgba(255, 255, 255, 0.9);
-  --focus-ring: rgba(36, 110, 230, 0.55);
+  --focus-ring: rgba(31, 107, 230, 0.55);
 
-  --accent: #2370e6;
-  --accent-hover: #1a63d4;
-  --accent-pressed: #1556bb;
-  --accent-fg: #1857c0;
-  --accent-soft: rgba(35, 112, 230, 0.10);
+  --accent: #1f6be6;
+  --accent-hover: #1a5fd0;
+  --accent-pressed: #1553b8;
+  --accent-fg: #1459c7;
+  --accent-soft: rgba(31, 107, 230, 0.09);
   --drop-indicator: var(--accent);
-  --accent-line: rgba(35, 112, 230, 0.30);
-  --accent-gradient: linear-gradient(180deg, #2f6fd9 0%, #1d5fd0 100%);
+  --accent-line: rgba(31, 107, 230, 0.32);
+  --accent-fill: #1f6be6;
 
-  --ok: #0a7050;
+  --ok: #0b7252;
   --ok-soft: rgba(17, 148, 106, 0.10);
   --ok-line: rgba(17, 148, 106, 0.30);
-  --warn: #8a4f00;
+  --warn: #8a5200;
   --on-warn: #ffffff;
   --warn-soft: rgba(214, 140, 20, 0.12);
   --warn-line: rgba(178, 107, 0, 0.30);
-  --bad: #b02a2a;
-  --bad-soft: rgba(210, 60, 60, 0.09);
-  --bad-line: rgba(210, 60, 60, 0.28);
+  --bad: #b3261e;
+  --bad-soft: rgba(210, 60, 50, 0.085);
+  --bad-line: rgba(210, 60, 50, 0.28);
 
-  --diff-add-bg: rgba(17, 148, 106, 0.08);
-  --diff-add-mark: rgba(17, 148, 106, 0.20);
-  --diff-del-bg: rgba(210, 60, 60, 0.07);
-  --diff-del-mark: rgba(210, 60, 60, 0.18);
+  --diff-add-bg: rgba(17, 148, 90, 0.10);
+  --diff-add-mark: rgba(17, 148, 90, 0.24);
+  --diff-del-bg: rgba(214, 58, 48, 0.08);
+  --diff-del-mark: rgba(214, 58, 48, 0.21);
 
-  --c1: #2370e6;
+  --c1: #1f6be6;
   --c2: #11946a;
   --c3: #7c4fe0;
   --c4: #c27a00;
   --c5: #0f8fb0;
   --c6: #d1477a;
 
-
-  --shadow-control: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 1px 2px rgba(20, 40, 80, 0.06);
-  --shadow-pane: 0 0 0 0.5px rgba(20, 40, 80, 0.08), 0 1px 2px rgba(20, 40, 80, 0.04), 0 8px 24px -14px rgba(20, 40, 80, 0.18);
-  --shadow-card: 0 0 0 0.5px rgba(20, 40, 80, 0.08);
-  --shadow-float: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 10px 30px -10px rgba(20, 40, 80, 0.22), 0 2px 6px rgba(20, 40, 80, 0.06);
-  --shadow-composer: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 6px 18px -10px rgba(20, 40, 80, 0.20);
-  --shadow-sheet: 0 0 0 0.5px rgba(20, 40, 80, 0.10), 0 24px 60px -18px rgba(20, 40, 80, 0.30);
+  --shadow-control: 0 0 0 0.5px rgba(20, 20, 24, 0.12), 0 1px 2px rgba(20, 20, 24, 0.07);
+  --shadow-pane: 0 0 0 0.5px rgba(20, 20, 24, 0.10), 0 1px 3px rgba(20, 20, 24, 0.04);
+  --shadow-card: 0 0 0 0.5px rgba(20, 20, 24, 0.10);
+  --shadow-float: 0 0 0 0.5px rgba(20, 20, 24, 0.12), 0 12px 32px -10px rgba(20, 20, 24, 0.22), 0 2px 6px rgba(20, 20, 24, 0.06);
+  --shadow-composer: 0 0 0 0.5px rgba(20, 20, 24, 0.13), 0 8px 24px -14px rgba(20, 20, 24, 0.20);
+  --shadow-sheet: 0 0 0 0.5px rgba(20, 20, 24, 0.12), 0 24px 60px -18px rgba(20, 20, 24, 0.30);
 }
 
 /* Reduce motion: every state change lands at once. Transitions are cut to 0s, not 1ms: the catch-all
@@ -280,7 +288,7 @@
    hidden when focus() runs, leaving the keyboard on <body>. Delays (the token durations, 1ms) still
    order a hide after its fade. */
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-instant: 1ms; --dur-fast: 1ms; --dur-base: 1ms; --dur-panel: 1ms; --dur-page: 1ms; }
+  :root { --dur-instant: 1ms; --dur-fast: 1ms; --dur-base: 1ms; --dur-panel: 1ms; --dur-page: 1ms; --dur-glide: 1ms; --dur-reveal: 1ms; }
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 

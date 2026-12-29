@@ -12,7 +12,7 @@ import type { Message, Session } from "../../types";
 import { MessageItem } from "./MessageItem";
 import { ThreadOutcome } from "./ThreadOutcome";
 
-const labels = threadWorkspaceLabels(copy.en, "");
+const labels = threadWorkspaceLabels(copy.en);
 const FIRST = "First run answer ALPHA-7.\n\n```go\nfunc alpha() {}\n```";
 const SECOND = "Second run answer BRAVO-9.";
 

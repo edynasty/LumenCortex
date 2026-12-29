@@ -214,13 +214,15 @@ func handleQueryEvents(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	return out, nil
 }
 
-// openStream dispatches stream methods: events.subscribe (1.0) and events.subscribeScoped (1.1).
+// openStream dispatches the stream methods of the catalog.
 func (h *callEnv) openStream(ctx context.Context, method string, request json.RawMessage) (hostapi.Stream, error) {
 	switch method {
 	case hostapi.MethodSubscribeEvents:
 		return h.openEventStream(ctx, method, request, false)
 	case hostapi.MethodSubscribeEventsScoped:
 		return h.openEventStream(ctx, method, request, true)
+	case hostapi.MethodWatchReply:
+		return h.openReplyStream(ctx, request)
 	case hostapi.MethodTerminalOutput:
 		return h.openP4TerminalStream(ctx, request)
 	case hostapi.MethodLSPWatch:

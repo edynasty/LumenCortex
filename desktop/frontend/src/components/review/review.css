@@ -1,4 +1,4 @@
-/* Changes (review) view: file list + diff, shared by a thread's Changes tab and Source Control. */
+/* Source Control's file list and diff, and the delivery checklist of a thread's Changes page. */
 
 .changes-view { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
 .changes-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0 16px; flex: none; border-bottom: 1px solid var(--line); }
@@ -6,9 +6,6 @@
 .changes-summary { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--text-xs); color: var(--fg-2); font-weight: var(--weight-medium); white-space: nowrap; overflow: hidden; }
 .changes-summary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .changes-summary .diff-count { flex: none; }
-.review-toolbar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-/* A destructive toolbar action is quiet until pointed at; its dialog still asks first. */
-.review-toolbar-actions .is-destructive:hover:not(:disabled), .review-toolbar-actions .is-destructive:focus-visible { background: var(--bad-soft); color: var(--bad); }
 .is-compact .changes-toolbar { padding: 0 10px; gap: 6px; }
 .is-compact .changes-summary .diff-count { display: none; }
 
@@ -115,79 +112,14 @@
   .delivery-note, .delivery-details { padding-left: 24px; }
 }
 
-/* Diff: file head + table-shaped rows. Numbers gutter marks add/delete rows. */
+/* One file beside the list: its head, then its diff (changes/FileDiff.tsx). */
 .diff-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .diff-file-head { display: flex; align-items: center; gap: 10px; min-width: 0; height: 38px; padding: 0 16px; flex: none; border-bottom: 1px solid var(--line); }
 .diff-file-head .path { flex: 1; min-width: 0; }
 .diff-file-head .diff-count { flex: none; }
 .is-compact .diff-file-head { padding: 0 10px; }
 
-.review-diff { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.diff-scroll { flex: 1; min-height: 0; overflow: auto; }
-/* One column as wide as the longest line (and at least the pane), so every row shares one background
-   width and the scroller, not an ellipsis, carries long lines. */
-.review-unified, .review-split { display: grid; grid-template-columns: minmax(max-content, 1fr); align-content: start; }
-.review-unified { padding: 4px 0 40px; tab-size: 4; }
-.review-split { padding-bottom: 40px; }
-
-.diff-line {
-  min-height: 20px; display: grid; grid-template-columns: 46px 46px minmax(0, 1fr); align-items: start;
-  font-family: var(--font-mono); font-size: var(--mono-size); line-height: 20px; table-layout: fixed;
-}
-.diff-num { padding: 0 8px; text-align: right; color: var(--fg-3); user-select: none; vertical-align: top; font-variant-numeric: tabular-nums; }
-.diff-line code { padding: 0 12px; white-space: pre; color: var(--fg); }
-.diff-line.k-add { background: var(--diff-add-bg); }
-.diff-line.k-add .diff-num:last-of-type { background: var(--diff-add-mark); color: var(--fg-3); }
-.diff-line.k-delete { background: var(--diff-del-bg); }
-.diff-line.k-delete .diff-num:first-of-type { background: var(--diff-del-mark); color: var(--fg-3); }
-.diff-line.k-meta { background: var(--accent-soft); color: var(--accent-fg); font-size: var(--text-2xs); }
-.diff-line.k-meta code { padding: 5px 12px; }
-
-.split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-.split-cell {
-  min-height: 20px; display: grid; grid-template-columns: 46px minmax(0, 1fr);
-  font-family: var(--font-mono); font-size: var(--mono-size); line-height: 20px;
-  border-right: 1px solid var(--line);
-}
-.split-row .split-cell:last-child { border-right: none; }
-.split-cell code { padding: 0 12px; white-space: pre; color: var(--fg); }
-.split-cell.k-add { background: var(--diff-add-bg); }
-.split-cell.k-add .diff-num { background: var(--diff-add-mark); color: var(--fg-3); }
-.split-cell.k-delete { background: var(--diff-del-bg); }
-.split-cell.k-delete .diff-num { background: var(--diff-del-mark); color: var(--fg-3); }
-.split-cell.k-meta { background: var(--accent-soft); color: var(--accent-fg); font-size: var(--text-2xs); }
-
-/* A changed word inside a single-line edit (wordChanges): the side's mark colour, no layout shift. */
-.diff-word { padding: 0; border-radius: 2px; color: inherit; }
-.k-add .diff-word { background: var(--diff-add-mark); }
-.k-delete .diff-word { background: var(--diff-del-mark); }
-/* A line number that starts a review note (INN-04): the number itself, a ring on hover and focus. */
-.diff-num-btn {
-  display: inline; padding: 0; border: none; border-radius: var(--r-xs); background: transparent;
-  color: inherit; font: inherit; cursor: pointer;
-}
-.diff-num-btn:hover { color: var(--accent-fg); text-decoration: underline; }
-.diff-num-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.diff-prefix { display: inline-block; width: 10px; color: var(--fg-3); user-select: none; }
-
-.review-diff-more {
-  position: sticky; left: 0; bottom: 0; z-index: 1;
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 8px 12px; border-top: 1px solid var(--line); background: var(--surface-content-solid); flex: none;
-}
-.review-diff-progress { color: var(--fg-3); font-family: var(--font-mono); font-size: var(--text-2xs); }
-
-/* Instruction to the agent + commit footer. */
-.review-feedback { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding: 9px 16px; border-top: 1px solid var(--line); flex: none; }
-.review-feedback-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; color: var(--fg-3); font-size: var(--text-2xs); }
-.review-feedback textarea {
-  min-width: 0; resize: vertical; max-height: 140px; padding: 7px 9px;
-  border: none; border-radius: var(--r-inset); box-shadow: inset 0 0 0 1px var(--line-strong);
-  background: var(--surface-control); outline: 0; color: var(--fg);
-  font-size: var(--text-xs); line-height: 1.5;
-}
-.review-feedback textarea:focus { box-shadow: inset 0 0 0 1px var(--accent-line); }
-
+/* Commit footer. */
 .review-footer { display: flex; gap: 7px; align-items: center; padding: 9px 16px; border-top: 1px solid var(--line); flex: none; }
 .review-footer input {
   min-width: 0; flex: 1; height: var(--ctl-field); padding: 0 9px;
@@ -196,9 +128,7 @@
 }
 .review-footer input:focus { box-shadow: inset 0 0 0 1px var(--accent-line); }
 
-.is-compact .review-feedback, .is-compact .review-footer { padding: 8px 10px; }
-.is-compact .review-feedback { grid-template-columns: 1fr; }
-.is-compact .review-footer { flex-wrap: wrap; }
+.is-compact .review-footer { flex-wrap: wrap; padding: 8px 10px; }
 .is-compact .review-footer input { flex-basis: 100%; }
 
 .runtime-identity .runtime-path { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }

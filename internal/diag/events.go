@@ -48,7 +48,34 @@ func RuntimeEventPayload(kind string, raw []byte) json.RawMessage {
 }
 
 var fieldAssignment = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_-]*)["']?\s*[:=]`)
-var credentialFlag = regexp.MustCompile(`(?i)--[a-z0-9_-]*(?:token|api[-_]?key|password|passwd|passphrase|secret|credential|authorization|cookie)(?:[=\s]|$)`)
+var credentialFlag = regexp.MustCompile(`(?i)--(?:[a-z0-9_-]*(?:token|api[-_]?key|password|passwd|passphrase|secret|credential|authorization|cookie)|(?:[a-z0-9_-]*-)?pass)(?:[=\s]|$)`)
+
+// credentialOptions are the options that hand a well-known program a credential without naming it, such
+// as curl -u user:password and mysql -psecret. "…" stands for the rest of the same command, quoted
+// arguments and continued lines included.
+var credentialOptions = func() []credentialOption {
+	const rest = `(?:[^\n;|&"'\\]|[;|&]+[^\s;|&"'\\]|\\(?s:.)|"(?:[^"\\]|\\(?s:.))*"|'[^']*')*`
+	var out []credentialOption
+	for _, option := range [][2]string{
+		// The letters before u, U and b are curl's options without an argument: -XPUT holds no U.
+		{"curl", `\bcurl\b…\s-(?:[#0-9aBfgGiIjJkLlMnNOpqRSsvVZ]*[uUb]|-(?:proxy-)?user\b)`},
+		{"mysql", `\bmysql[a-z]*\b…\s-p\S`},
+		{"mariadb", `\bmariadb[a-z-]*\b…\s-p\S`},
+		{"mongo", `\bmongo[a-z]*\b…\s-p`},
+		{"redis-cli", `\bredis-cli\b…\s-a\b`},
+		{"login", `\blogin\b…\s-p`}, // docker login -p, and the tools that copied it
+		{"sshpass", `\bsshpass\s+-p`},
+		{"openssl", `\bopenssl\b…\s(?:pass:|-[kK]\s)`},
+	} {
+		out = append(out, credentialOption{option[0], regexp.MustCompile(strings.ReplaceAll(option[1], "…", rest))})
+	}
+	return out
+}()
+
+type credentialOption struct {
+	program string // must occur in a text before the pattern is worth running
+	pattern *regexp.Regexp
+}
 
 // MaskEventText also handles inline headers, shell assignments and credential
 // fields in pasted JSON. A value may contain spaces, quotes or newlines: never
@@ -56,6 +83,11 @@ var credentialFlag = regexp.MustCompile(`(?i)--[a-z0-9_-]*(?:token|api[-_]?key|p
 func MaskEventText(s string) string {
 	if strings.Contains(s, "--") && credentialFlag.MatchString(s) {
 		return Redacted
+	}
+	for _, option := range credentialOptions {
+		if strings.Contains(s, option.program) && option.pattern.MatchString(s) {
+			return Redacted
+		}
 	}
 	if strings.ContainsAny(s, ":=") {
 		for rest := s; rest != ""; {

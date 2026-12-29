@@ -1,8 +1,8 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
-import type { RuntimeEvent, Session } from "../../types";
-import { SignalChips, ThreadAttention } from "./ThreadSignals";
+import type { RuntimeEvent } from "../../types";
+import { UnknownStatus, WhisperChip } from "./ThreadSignals";
 
 const bridge = vi.hoisted(() => ({
   sessionChecks: vi.fn(),
@@ -14,82 +14,29 @@ vi.mock("../../lib/bridge", () => ({ bridge }));
 import { useThreadSignals } from "./useThreadSignals";
 
 const labels = copy.en;
-const session = (status: string, cause?: Session["cause"]): Session => ({ id: "s1", status, goal: "g", createdAt: "", updatedAt: "", runtime: { kind: "local" }, ...(cause ? { cause } : {}) });
-
-describe("SignalChips", () => {
-  it("shows only what Core reported, never a money amount or a context percentage", () => {
-    const { container, rerender } = render(<SignalChips labels={labels} />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<SignalChips labels={labels} checks={{ satisfied: 2, required: 3 }} usage={{ requests: 4, tokens: 18_200, estimatedTokens: 0 }} />);
-    expect(screen.getByText("Checks 2/3")).toBeInTheDocument();
-    expect(screen.getByText("4 requests · 18.2k tokens")).toBeInTheDocument();
-    expect(container.textContent).not.toMatch(/[$%]/);
-  });
-
-  it("opens the checks page from the chip when the Inspector can show it", () => {
-    const open = vi.fn();
-    render(<SignalChips labels={labels} checks={{ satisfied: 3, required: 3 }} onOpenChecks={open} />);
-    fireEvent.click(screen.getByRole("button", { name: /3 of 3/ }));
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe("context whisper (CP-F08)", () => {
   it("names the most pressing kind with its count and opens that item on the Context page", () => {
     const open = vi.fn();
-    render(<SignalChips labels={labels} whisper={{ kind: "counterexample", count: 2, nodeId: "experience:b", total: 3 }} onOpenContext={open} />);
+    render(<WhisperChip labels={labels} whisper={{ kind: "counterexample", count: 2, nodeId: "experience:b", total: 3 }} onOpen={open} />);
     const chip = screen.getByRole("button", { name: new RegExp(labels.ctxExperienceCounterexample) });
     expect(chip).toHaveTextContent(`${labels.ctxExperienceCounterexample} · 2`);
-    expect(chip).toHaveClass("is-warn");
     fireEvent.click(chip);
     expect(open).toHaveBeenCalledWith("experience:b");
   });
 
-  it("is quiet text, not a control, for a condition check where no Inspector shows the thread", () => {
-    render(<SignalChips labels={labels} whisper={{ kind: "condition", count: 1, nodeId: "experience:a", total: 1 }} />);
+  it("is quiet text, not a control, where no Inspector shows the thread", () => {
+    render(<WhisperChip labels={labels} whisper={{ kind: "condition", count: 1, nodeId: "experience:a", total: 1 }} />);
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText(labels.ctxExperienceConditionCheck).closest(".signal-chip")).toHaveClass("is-quiet");
+    expect(screen.getByText(labels.ctxExperienceConditionCheck)).toBeInTheDocument();
   });
 });
 
-describe("ThreadAttention", () => {
-  it("says nothing for a thread that does not need you", () => {
-    for (const status of ["completed", "created", "running"]) {
-      const { container, unmount } = render(<ThreadAttention session={session(status)} running={false} statusLabel="x" statusDetail="" labels={labels} approvalShown={false} />);
-      expect(container).toBeEmptyDOMElement();
-      unmount();
-    }
-  });
-
-  it("gives a gate one button that only takes you to the approval", () => {
-    const jump = vi.fn();
-    render(<ThreadAttention session={session("waiting_gate")} running={false} statusLabel="Waiting" statusDetail="" labels={labels} approvalShown onJump={jump} />);
-    expect(screen.getByRole("status")).toHaveTextContent(labels.signalGate);
-    fireEvent.click(screen.getByRole("button", { name: labels.signalGateAction }));
-    expect(jump).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-  });
-
-  it("offers no jump to an approval card Core gave no summary for", () => {
-    render(<ThreadAttention session={session("waiting_gate")} running={false} statusLabel="Waiting" statusDetail="" labels={labels} approvalShown={false} onJump={() => {}} />);
-    expect(screen.getByRole("status")).toHaveTextContent(labels.signalGate);
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
-  // The Host row names the cause by its kind only and carries no error text (DT04-CR-01): the line says
-  // the kind, as the caller labels it, and nothing that would have to be invented.
-  it("shows Core's reason for a failure by its kind", () => {
-    render(<ThreadAttention session={session("failed", { kind: "provider" })} running={false} statusLabel="Failed" statusDetail="Provider" labels={labels} approvalShown={false} onJump={() => {}} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Provider");
-    expect(screen.getByRole("status")).not.toHaveTextContent("·");
-  });
-
-  it("marks an unknown status read-only and offers no action (HB-UNK-01)", () => {
-    render(<ThreadAttention session={session("paused_v2")} running={false} statusLabel="paused_v2" statusDetail="" labels={labels} approvalShown onJump={() => {}} />);
-    expect(screen.getByRole("status")).toHaveTextContent(labels.signalUnknown);
-    expect(screen.getByRole("status")).toHaveAttribute("title", expect.stringContaining("paused_v2"));
-    expect(screen.queryByRole("button")).toBeNull();
-  });
+it("marks an unknown status read-only and offers no action (HB-UNK-01)", () => {
+  render(<UnknownStatus status="paused_v2" labels={labels} />);
+  expect(screen.getByRole("status")).toHaveTextContent(labels.signalUnknown);
+  expect(screen.getByRole("status")).toHaveAttribute("title", expect.stringContaining("paused_v2"));
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 describe("useThreadSignals", () => {
@@ -115,7 +62,12 @@ describe("useThreadSignals", () => {
     expect(result.current.usage?.requests).toBe(4);
     expect(bridge.hubView).toHaveBeenCalledTimes(1);
 
-    await act(async () => rerender({ running: false, events: live }));
+    const over: RuntimeEvent[] = [
+      { seq: 1, at: "2026-09-22T01:00:00Z", type: "run.started", sessionId: "s1" }, ...live,
+      { seq: 3, at: "2026-09-22T01:00:48Z", type: "run.stopped", sessionId: "s1" },
+    ];
+    await act(async () => rerender({ running: false, events: over }));
+    expect(result.current.times.ms).toBe(48_000);
     expect(result.current.tool).toBeUndefined();
     await waitFor(() => expect(bridge.hubView).toHaveBeenCalledTimes(2));
     expect(bridge.sessionChecks).toHaveBeenCalledTimes(2);
@@ -143,6 +95,6 @@ describe("useThreadSignals", () => {
     const { result } = renderHook(() => useThreadSignals("s1", false, []));
     await waitFor(() => expect(bridge.hubView).toHaveBeenCalled());
     await act(async () => undefined);
-    expect(result.current).toEqual({ tool: undefined, checks: undefined, usage: undefined });
+    expect(result.current).toEqual({ tool: undefined, checks: undefined, usage: undefined, times: {} });
   });
 });

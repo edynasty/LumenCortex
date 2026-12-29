@@ -44,6 +44,10 @@ func (r *Runtime) WorkflowSummary(ctx context.Context, sessionID string) (*Workf
 	if err != nil {
 		return nil, err
 	}
+	return h.workflowSummary(ctx, sessionID)
+}
+
+func (h *hostAdapter) workflowSummary(ctx context.Context, sessionID string) (*WorkflowSummary, error) {
 	if err := h.supported(hostapi.CapWorkflowRead); err != nil {
 		return nil, err
 	}
@@ -66,6 +70,10 @@ func (r *Runtime) ApproveWorkflowGate(ctx context.Context, sessionID, gateID str
 	if err != nil {
 		return nil, err
 	}
+	return h.approveWorkflowGate(ctx, sessionID, gateID, shown)
+}
+
+func (h *hostAdapter) approveWorkflowGate(ctx context.Context, sessionID, gateID string, shown WorkflowSummary) (*WorkflowSummary, error) {
 	if err := h.supported(hostapi.CapWorkflowApprove); err != nil {
 		return nil, err
 	}

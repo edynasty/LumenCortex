@@ -17,7 +17,7 @@ describe("SR-08: honest retry semantics and current-settings disclosure", () => 
   it("discloses in ThreadOutcome that continuing uses current settings and requires explicit click", async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();
-    const labels = threadWorkspaceLabels(copy.en, "");
+    const labels = threadWorkspaceLabels(copy.en);
     const failedThread: Session = {
       id: "s-root",
       createdAt: "",

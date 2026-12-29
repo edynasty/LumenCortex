@@ -1,23 +1,29 @@
 /*
- * The two right-hand columns of the workspace (AppShell's InspectorSpec): the Agents inspector and the
- * IDE's Agent panel, each with its own width range, docking width and names.
+ * The right-hand columns of the workspaces (AppShell's InspectorSpec), each with its own width range,
+ * docking width and names: in Agents the inspector or the thread's changes, in the IDE the Agent panel.
  */
 import { useMemo } from "react";
 import { AGENT_PANEL_DOCK_MIN, INSPECTOR_DOCK_MIN } from "../components/app-shell/AppShell";
 import type { InspectorSpec } from "../components/app-shell/inspector-column";
 import { IDE_MAIN_MIN } from "../components/app-shell/pane-widths";
-import type { AppCopy } from "../lib/i18n/app-copy";
-import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH } from "../lib/layout-preference";
+import { shellCopy } from "../components/app-shell/shell-copy";
+import type { AppCopy, Locale } from "../lib/i18n/app-copy";
+import { AGENT_PANEL_WIDTH, CHANGES_WIDTH, INSPECTOR_WIDTH } from "../lib/layout-preference";
 
-type SpecLabels = Pick<AppCopy, "agentPanel" | "resizeAgentPanel" | "inspector" | "resizeInspector">;
+/** The Agents right-hand column: what it shows, and whether it is there. */
+export type Auxiliary = { view: "inspector" | "changes"; open: boolean };
 
-export type InspectorSpecs = { agentPanel: InspectorSpec; agentsInspector: InspectorSpec };
+type SpecLabels = Pick<AppCopy, "agentPanel" | "resizeAgentPanel" | "inspector" | "resizeInspector" | "changesView">;
 
-export function useInspectorSpecs(labels: SpecLabels): InspectorSpecs {
+export type InspectorSpecs = { agentPanel: InspectorSpec; inspector: InspectorSpec; changes: InspectorSpec };
+
+export function useInspectorSpecs(labels: SpecLabels, locale: Locale): InspectorSpecs {
   return useMemo(() => ({
     // The panel's open state is remembered per project (`ide.chat.open`); in a window too narrow to dock
     // it, it opens as a drawer only when asked for (InspectorSpec.remembered).
     agentPanel: { bounds: AGENT_PANEL_WIDTH, dockMin: AGENT_PANEL_DOCK_MIN, mainMin: IDE_MAIN_MIN, label: labels.agentPanel, resizeLabel: labels.resizeAgentPanel, remembered: true },
-    agentsInspector: { bounds: INSPECTOR_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.inspector, resizeLabel: labels.resizeInspector },
-  }), [labels]);
+    // One docking width for both: going from one to the other never closes the column.
+    inspector: { bounds: INSPECTOR_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.inspector, resizeLabel: labels.resizeInspector },
+    changes: { bounds: CHANGES_WIDTH, dockMin: INSPECTOR_DOCK_MIN, label: labels.changesView, resizeLabel: shellCopy[locale].resizeChanges },
+  }), [labels, locale]);
 }

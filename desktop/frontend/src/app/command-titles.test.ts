@@ -10,7 +10,7 @@ const ALL_COMMANDS: CommandId[] = [
   "workbench.tab.previous", "workbench.tab.goTo.1", "workbench.tab.goTo.2", "workbench.tab.goTo.3",
   "workbench.tab.goTo.4", "workbench.tab.goTo.5", "workbench.tab.goTo.6", "workbench.tab.goTo.7",
   "workbench.tab.goTo.8", "workbench.tab.goToLast", "workbench.navigate.back", "workbench.navigate.forward",
-  "workbench.view.toggleSidebar", "workbench.view.toggleAuxiliary", "workbench.view.togglePanel",
+  "workbench.view.toggleSidebar", "workbench.view.toggleAuxiliary", "workbench.view.toggleChanges", "workbench.view.togglePanel",
   "workbench.view.toggleTerminal", "workbench.view.toggleDebugConsole",
   "workbench.view.resetLayout", "workbench.view.focusNextRegion", "workbench.view.focusPreviousRegion",
   "workbench.tab.closeOthers", "workbench.tab.closeToRight", "workbench.tab.closeAll", "workbench.tab.pin", "workbench.tab.unpin",

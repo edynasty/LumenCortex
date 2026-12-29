@@ -1,3 +1,4 @@
+import type { Locale } from "../../lib/i18n/app-copy";
 import type { SessionRuntimeView } from "../../types";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import { skillLabels } from "../settings/extensions-labels";
@@ -21,6 +22,7 @@ type Props = {
   trusting: boolean;
   onTrust: () => void;
   onConfigChanged?: () => void;
+  locale: Locale;
   labels: ExtensionsLabels;
   onError: (message: string) => void;
 };
@@ -34,6 +36,7 @@ export function ExtensionsWorkspace({
   trusting,
   onTrust,
   onConfigChanged,
+  locale,
   labels,
   onError,
 }: Props) {
@@ -41,11 +44,6 @@ export function ExtensionsWorkspace({
 
   return (
     <section className="pane">
-      {workspace && <p className="extensions-runtime">
-        <span>{labels.currentRuntime}</span>
-        <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} />
-      </p>}
-
       {tab === "mcp" ? (
         <MCPWorkspacePanel
           workspace={workspace}
@@ -64,6 +62,7 @@ export function ExtensionsWorkspace({
         />
       ) : (
         <ToolPermissionsPanel
+          locale={locale}
           workspace={workspace}
           mcpTools={mcp.tools}
           onConfigChanged={onConfigChanged}
@@ -81,12 +80,17 @@ export function ExtensionsWorkspace({
             other: labels.permissionsOther,
             enabled: labels.enabled,
             disabled: labels.disabled,
-            empty: labels.permissionsEmpty,
             legacyChanged: labels.permissionsLegacyChanged,
             draftBar: labels.draftBar,
             effect: labels.effectNextRun,
           }}
         />
+      )}
+      {workspace && (
+        <p className="extensions-runtime">
+          <span>{labels.currentRuntime}</span>
+          <RuntimeIdentity runtime={runtime} localLabel={labels.localRuntime} worktreeLabel={labels.worktreeRuntime} unknownLabel={labels.runtimeUnknown} />
+        </p>
       )}
     </section>
   );

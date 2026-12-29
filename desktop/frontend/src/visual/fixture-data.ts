@@ -1,4 +1,5 @@
 import { AGENT_LIMITS, builtinAgents } from "../app/agent-catalog";
+import { threadFile, threadGitDiff, threadGitStatus } from "./diff-fixture";
 import type { AppAPI } from "../lib/bridge";
 import type { HubAgent, HubView } from "../lib/hub-types";
 import type {
@@ -375,26 +376,6 @@ export const providerCatalog: ProviderCatalog = {
     },
   },
 };
-
-const reviewDiff = [
-  "diff --git a/frontend/src/components/provider/ProviderSettingsPanel.tsx b/frontend/src/components/provider/ProviderSettingsPanel.tsx",
-  "index 201af11..312bc44 100644",
-  "--- a/frontend/src/components/provider/ProviderSettingsPanel.tsx",
-  "+++ b/frontend/src/components/provider/ProviderSettingsPanel.tsx",
-  "@@ -18,7 +18,13 @@ export function ProviderSettingsPanel({",
-  "   const t = providerCopy[locale];",
-  "-  const controller = useProviderSettingsController(options);",
-  "+  const controller = useProviderSettingsController({",
-  "+    locale,",
-  "+    workspace,",
-  "+    selectedModelRef,",
-  "+    onSelectedModelRef,",
-  "+  });",
-  `+  const longLine = "${"0123456789".repeat(30)}";`,
-  " ",
-  "   return (",
-  "     <div className=\"provider-settings\">",
-].join("\n");
 
 const visualMCPConfig = {
   id: "filesystem",
@@ -1012,7 +993,7 @@ export function visualAppStub() {
     ListDir: async (path: string) => visualDirListing(path),
     SessionListDir: async (_sessionId: string, path: string) => visualDirListing(path),
     ReadWorkspaceFile: async (path: string) => visualReadFile(path),
-    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => visualReadFile(path),
+    SessionReadWorkspaceFile: async (_sessionId: string, path: string) => threadFile(path) ?? visualReadFile(path),
     RevealInFinder: async () => undefined,
     SessionRevealInFinder: async () => undefined,
     // The harness has no pty: a started terminal stays blank and a closed one is simply gone.
@@ -1021,21 +1002,9 @@ export function visualAppStub() {
     TerminalWrite: async () => undefined,
     TerminalResize: async () => undefined,
     TerminalClose: async () => undefined,
-    SessionGitStatus: async () => ({
-      files: [
-        { path: "frontend/src/components/provider/ProviderSettingsPanel.tsx", index: " ", worktree: "M" },
-        { path: "frontend/src/components/provider/provider-settings.css", index: " ", worktree: "M" },
-        { path: "frontend/src/components/provider/ProviderSettingsPanel.test.tsx", index: "A", worktree: " " },
-      ],
-    }),
+    SessionGitStatus: async () => ({ files: threadGitStatus() }),
     WorktreeConflicts: async () => ({ conflicts: [], incomplete: false }),
-    SessionGitDiff: async (_sessionId, path, staged) => ({
-      path,
-      content: reviewDiff,
-      bytes: reviewDiff.length,
-      truncated: false,
-      staged,
-    }),
+    SessionGitDiff: async (_sessionId, path, staged) => threadGitDiff(path, staged),
     SessionGitStage: async () => ({ output: "Staged", truncated: false }),
     SessionGitUnstage: async () => ({ output: "Unstaged", truncated: false }),
     SessionGitRevert: async () => ({ output: "Reverted", truncated: false }),

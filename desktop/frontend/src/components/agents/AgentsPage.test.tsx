@@ -1,5 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -75,6 +75,7 @@ function renderPage(
   const agentsController = controller(agents, overrides);
   render(
     <AgentsPage
+      locale="en"
       labels={t}
       agents={agentsController}
       defaultModel={defaultModel}
@@ -96,6 +97,9 @@ function renderPage(
   return agentsController;
 }
 
+/** Several agents: every row starts folded, and a click opens one. */
+const openAgent = (user: UserEvent, name: string) => user.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+
 describe("AgentsPage", () => {
   beforeEach(() => {
     draftStore.reset();
@@ -105,6 +109,7 @@ describe("AgentsPage", () => {
   it("edits an agent's YAML role and service tier without copying the effective candidate list", async () => {
     const user = userEvent.setup();
     const controller = renderPage(builtins, { globalPath: "/cfg/lumencortex.yaml", roles: ["audit"] });
+    await openAgent(user, t.agentAskName);
     expect(screen.getByRole("textbox", { name: new RegExp(t.agentsInstructions) })).toBeDisabled();
     expect(screen.queryByRole("button", { name: t.agentsNew })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: t.modelRole }));
@@ -199,7 +204,7 @@ describe("AgentsPage", () => {
     mocks.saveAgent.mockRejectedValueOnce(new Error("config file changed since it was read: /home/lumencortex.json"));
     function Page() {
       const agents = useAgentCatalog({ workspace: "/repo/demo" });
-      return <AgentsPage labels={t} agents={agents} models={models} defaultModel="openai/gpt-5.6" recentModelRefs={[]}
+      return <AgentsPage locale="en" labels={t} agents={agents} models={models} defaultModel="openai/gpt-5.6" recentModelRefs={[]}
         effortOptions={[]} onOpenProviders={vi.fn()} onError={vi.fn()} staleMessage={providerCopy.en.advancedStale}
         prompt={{ workspace: "/repo/demo", sessionId: "", trusted: false, trusting: false, onTrust: vi.fn() }} />;
     }
@@ -210,9 +215,9 @@ describe("AgentsPage", () => {
     expect(mocks.saveAgent).toHaveBeenCalledWith("sha256:g", expect.objectContaining({ instructions: `${reviewer.instructions} local` }));
     view.unmount();
     render(<Page />);
-    const draft = await screen.findByDisplayValue(`${reviewer.instructions} local`);
-    await waitFor(() => expect(draft).toBeEnabled());
-    await user.type(draft, " again");
+    // The stand-in catalog shown while Core is read also has a "reviewer": the field is asked for again.
+    await waitFor(() => expect(screen.getByDisplayValue(`${reviewer.instructions} local`)).toBeEnabled());
+    await user.type(screen.getByDisplayValue(`${reviewer.instructions} local`), " again");
     expect(screen.getByRole("status")).toHaveTextContent(providerCopy.en.advancedStale);
     for (const name of [t.save, t.agentsDelete, t.agentsDuplicate]) expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(mocks.saveAgent).toHaveBeenCalledTimes(1);
@@ -227,6 +232,7 @@ describe("AgentsPage", () => {
   it("does not reset a built-in from a restored draft on a different file with the same digest", async () => {
     const user = userEvent.setup();
     renderPage(builtins, { globalPath: "/old/lumencortex.yaml" });
+    await openAgent(user, t.agentAskName);
     await user.click(screen.getByRole("switch", { name: t.agentEnabled }));
     cleanup();
     const current = renderPage(builtins, { globalPath: "/new/lumencortex.yaml" });
@@ -247,10 +253,10 @@ describe("AgentsPage", () => {
     const controller = renderPage([...builtins, specialist], { globalPath: "/cfg/lumencortex.yaml" });
     await user.click(screen.getByRole("button", { name: /Security Reviewer.*Disabled/ }));
     mocks.effectivePrompt.mockClear();
-    await user.click(screen.getByRole("tab", { name: t.agentsTabPrompt }));
+    await user.click(screen.getByRole("radio", { name: t.agentsTabPrompt }));
     expect(screen.getByText(t.agentPromptDisabled)).toBeInTheDocument();
     expect(mocks.effectivePrompt).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("tab", { name: t.agentsTabSettings }));
+    await user.click(screen.getByRole("radio", { name: t.agentsTabSettings }));
     const toggle = screen.getByRole("switch", { name: t.agentEnabled });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     await user.click(toggle);
@@ -283,13 +289,12 @@ describe("AgentsPage", () => {
 
   it("keeps legacy custom copies distinct from built-ins", () => {
     renderPage([...builtins, reviewer]);
-    const list = screen.getByRole("list", { name: t.agentsSelectHint });
-    expect(within(list).getByText(t.agentAskName)).toBeInTheDocument();
-    expect(within(list).getByText(t.agentAgentName)).toBeInTheDocument();
-    expect(within(list).getByText(t.agentExploreName)).toBeInTheDocument();
-    expect(within(list).getByText(t.agentWorkerName)).toBeInTheDocument();
-    expect(within(list).getByText("Code reviewer")).toBeInTheDocument();
-    expect(within(list).getAllByText(t.agentsBuiltin)).toHaveLength(4);
+    const compiledIn = within(screen.getByRole("list", { name: t.agentsBuiltin }));
+    for (const name of [t.agentAskName, t.agentAgentName, t.agentExploreName, t.agentWorkerName]) {
+      expect(compiledIn.getByText(name)).toBeInTheDocument();
+    }
+    expect(compiledIn.queryByText("Code reviewer")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: t.agentsCustom })).getByText("Code reviewer")).toBeInTheDocument();
   });
 
   it("shows a built-in's fixed fields read-only and cannot delete it", async () => {
@@ -421,6 +426,19 @@ describe("AgentsPage", () => {
     expect(within(editor).getByText(t.draftUnsaved)).toBeInTheDocument();
   });
 
+  it("closes a new agent that is given up and leaves the list folded", async () => {
+    const user = userEvent.setup();
+    const agentsController = renderPage([...builtins, reviewer]);
+    await user.click(screen.getByRole("button", { name: t.agentsNew }));
+    const editor = screen.getByRole("region", { name: t.agentsNew });
+    await user.type(within(editor).getByLabelText(t.agentsName), "Draft");
+    await user.click(within(editor).getByRole("button", { name: t.cancel }));
+    expect(screen.queryByRole("region", { name: t.agentsNew })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: new RegExp(t.agentsInstructions) })).toBeNull();
+    expect(draftStore.editors("/repo/demo")).toEqual([]);
+    expect(agentsController.save).not.toHaveBeenCalled();
+  });
+
   it("marks a workspace definition read-only", async () => {
     const user = userEvent.setup();
     const local = entry({ id: "local-helper", name: "Local helper", source: "workspace", editable: false });
@@ -541,8 +559,9 @@ describe("AgentsPage", () => {
     renderPage([...builtins, reviewer]);
 
     // The settings form is the editor's first view.
+    await openAgent(user, t.agentAskName);
     expect(screen.getByRole("textbox", { name: new RegExp(t.agentsInstructions) })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: t.agentsTabPrompt }));
+    await user.click(screen.getByRole("radio", { name: t.agentsTabPrompt }));
 
     expect(await screen.findByText(t.promptTrusted)).toBeInTheDocument();
     expect(screen.getByText(t.promptKindBuiltin)).toBeInTheDocument();

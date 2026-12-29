@@ -1,6 +1,6 @@
 import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
-import type { AgentConfig, HarnessSetting, HarnessView } from "../types";
+import type { ProjectState, AgentConfig, HarnessSetting, HarnessView } from "../types";
 import type { ExecutionNotebook, GitStatus, Message, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
@@ -32,6 +32,8 @@ import {
   visualToolTranscript,
   workspace,
 } from "./fixture-data";
+import { liveReplies, liveTranscript } from "./live-fixture";
+import { noProjectDir, otherProjects, otherTranscript } from "./projects-fixture";
 import { taskSession, taskThreadMessages, visualTaskList, visualTaskTree } from "./task-fixture";
 
 // The visual QA harness's Core: the real App renders over these answers (visual.html only; the
@@ -273,14 +275,52 @@ function handoff(sessionId: string): WorktreeHandoffPlan {
   };
 }
 
+// The project the window has open, and the threads of the ones it left.
+let openPath = workspace;
+let generation = 1;
+const shelf: Record<string, Session[]> = {};
+
+function threadsOf(path: string): Session[] {
+  return path === openPath ? sessions : shelf[path] ?? otherProjects[path]?.sessions ?? [];
+}
+
+function openProject(path: string) {
+  if (path === openPath) return;
+  shelf[openPath] = sessions;
+  sessions = threadsOf(path);
+  openPath = path;
+  generation += 1;
+  for (const row of sessions) transcripts[row.id] ??= otherTranscript(row);
+}
+
+function activeRunsOf(rows: Session[]): WorkspaceState["activeRuns"] {
+  return rows
+    .filter((row) => row.status === "running" && (row.id === session.id || row.harness || row.id in (otherProjects[openPath]?.doing ?? {}) || !(rows === sessions)))
+    .map((row) => ({ sessionId: row.id, runId: row.id === session.id ? "run-demo" : `run-${row.id}`, sessionEpoch: "1" }));
+}
+
 function state(open: boolean): WorkspaceState {
   if (!open) return { workspace: "", sessions: [], activeRuns: [] };
-  const activeRuns = sessions.some((item) => item.id === session.id) ? [{ sessionId: session.id, runId: "run-demo", sessionEpoch: "1" }] : [];
-  for (const row of sessions) {
-    if (row.harness && row.status === "running") activeRuns.push({ sessionId: row.id, runId: `run-${row.id}`, sessionEpoch: "1" });
-  }
-  return { workspace, sessions, activeRuns };
+  return { workspace: openPath, workspaceGeneration: generation, sessions, activeRuns: activeRunsOf(sessions) };
 }
+
+const seen = new Set<string>();
+/** One listed project as Desktop's Go side sends it: `project:state`. */
+function sendProject(path: string) {
+  const rows = threadsOf(path);
+  const fixture = otherProjects[path];
+  const gone = path.includes("/Archive/");
+  const project: ProjectState = {
+    path,
+    state: gone ? { workspace: "", sessions: [], activeRuns: [] } : { workspace: path, sessions: rows, activeRuns: activeRunsOf(rows) },
+    doing: path === workspace ? { [session.id]: { tool: "shell", target: "go test ./internal/backend/..." } } : fixture?.doing,
+    gates: Object.fromEntries(rows.filter((row) => row.status === "waiting_gate").map((row) => [row.id, { id: "gate-1", title: "Approve the plan" }])),
+    unseen: fixture?.unseen?.filter((id) => !seen.has(id)),
+    error: gone ? "no such file or directory" : undefined,
+  };
+  (window as unknown as { __lcxEmit?: (name: string, payload: unknown) => void }).__lcxEmit?.("project:state", project);
+}
+let listed: string[] = [];
 
 function find(sessionId: string): Session {
   const found = sessions.find((item) => item.id === sessionId);
@@ -299,8 +339,16 @@ function replace(next: Session): Session {
 }
 
 /** `withSessions: false` opens the project with no sessions yet (a new project's home page). */
-export function visualApp(projectOpen: boolean, withSessions = true, scenario = ""): AppAPI {
+export function visualApp(projectOpen: boolean, withSessions = true, scenario = "", writing = false): AppAPI {
   let open = projectOpen;
+  if (writing) transcripts[session.id] = liveTranscript(session.id);
+  const live = writing ? liveReplies({
+    sessionId: session.id,
+    emit: (name, payload) => (window as unknown as { __lcxEmit?: (name: string, payload: unknown) => void }).__lcxEmit?.(name, payload),
+    generation: () => generation,
+    store: (row) => { transcripts[session.id] = [...transcripts[session.id], row]; },
+    finish: (final) => { replace({ ...find(session.id), status: "completed", final }); },
+  }) : undefined;
   const views = new Map<string, HarnessView>();
   function catalog(harness: string, changes: HarnessSetting[]): HarnessView {
     const state = changes.find((item) => item.id === "model")?.value ?? "demo/fast";
@@ -356,6 +404,7 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     StartHubEvents: async () => 0,
     StopHubEvents: async () => undefined,
     WatchSessionEvents: async () => undefined,
+    WatchReplies: async (_generation, ids) => live?.(ids),
     ConfigureHub: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     SendWorkerMessage: async () => { throw new Error("Visual fixture has no Hub runtime"); },
     GetWorkerMessages: async () => ({ messages: [], hasMore: false }),
@@ -452,8 +501,40 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
       open = true;
       const w = window as unknown as { __lcxOpenWorkspaceCalls?: number };
       w.__lcxOpenWorkspaceCalls = (w.__lcxOpenWorkspaceCalls ?? 0) + 1;
+      openProject(path);
       return state(open);
     },
+    NoProjectDir: async () => noProjectDir,
+    ListProjects: async (paths) => {
+      listed = paths;
+      window.setTimeout(() => listed.forEach(sendProject), 30);
+    },
+    ShowThread: async (id) => {
+      seen.add(id);
+      listed.forEach(sendProject);
+    },
+    UpdateListedSession: async (path, id, patch) => {
+      const rows = threadsOf(path).map((row) => (row.id === id ? { ...row, ...patch } : row));
+      if (path === openPath) sessions = rows;
+      else shelf[path] = rows;
+      sendProject(path);
+      return { sessionId: id, written: true, session: rows.find((row) => row.id === id) };
+    },
+    StopListedSession: async (path, id) => {
+      const rows = threadsOf(path).map((row) => (row.id === id ? { ...row, status: "interrupted" } : row));
+      if (path === openPath) sessions = rows;
+      else shelf[path] = rows;
+      sendProject(path);
+      return { requested: [id], elsewhere: [], changed: [], unknown: [], truncated: false };
+    },
+    ApproveListedGate: async (path, id) => {
+      const rows = threadsOf(path).map((row) => (row.id === id ? { ...row, status: "running" } : row));
+      if (path === openPath) sessions = rows;
+      else shelf[path] = rows;
+      sendProject(path);
+      return { started: true };
+    },
+    ConfigureIsland: async () => undefined,
     GetState: async () => state(open),
     ListWorktreeVault: async () => ({ items: [], usage: { entries: 0, bytes: 0, maxEntries: 0, maxBytes: 0 } }),
     InspectWorktreeVault: async () => { throw new Error("NOT_FOUND: no vault entry"); },

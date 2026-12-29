@@ -35,7 +35,7 @@ func (e *Engine) HostTaskContextWP8(ctx context.Context, sessionID string, q Hos
 		return HostTaskContextWP8{}, err
 	}
 	maxText := q.MaxTextBytes
-	if maxText <= 0 || maxText > MaxHostMessageText {
+	if maxText <= 0 || maxText > MaxHostTaskText {
 		maxText = 4096
 	}
 	view := HostTaskContextWP8{HostTaskView: HostTaskView{SessionID: sessionID}}

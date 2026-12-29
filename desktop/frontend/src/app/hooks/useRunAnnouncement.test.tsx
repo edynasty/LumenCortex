@@ -1,14 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SidebarGroup } from "../../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../../lib/thread-groups";
 import { useRunAnnouncement } from "./useRunAnnouncement";
 
-function groups(...threads: Array<[string, string, boolean]>): SidebarGroup[] {
+function groups(...threads: Array<[string, string, boolean]>): ThreadGroup[] {
   return [{
     key: "recent", label: "Recent",
     sessions: threads.map(([id, status, active]) => ({
       session: { id, status }, title: "Same title", active, statusLabel: active ? "Running" : "Turn ended",
-    })) as unknown as SidebarGroup["sessions"],
+    })) as unknown as ThreadGroup["sessions"],
   }];
 }
 

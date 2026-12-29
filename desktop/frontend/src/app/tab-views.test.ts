@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import { copy } from "../lib/i18n/app-copy";
 import type { Session } from "../types";
 import { initialState, reduce } from "../workbench/store/reducer";
@@ -16,7 +16,7 @@ function tab(id: string, kind: string, key: string, pinned = false): Tab {
   return { id, ref: { kind, key }, pinned, history: [{}], cursor: 0 };
 }
 
-const entry = (s: Session, extra: Partial<SidebarGroup["sessions"][number]> = {}) => ({
+const entry = (s: Session, extra: Partial<ThreadGroup["sessions"][number]> = {}) => ({
   session: s,
   runtime: { kind: "local" as const, path: "/repo" },
   title: `title ${s.id}`,
@@ -35,7 +35,7 @@ describe("tabViews", () => {
 
   it("takes title, state and status for a thread from the sidebar groups", () => {
     const s = session("s1");
-    const groups: SidebarGroup[] = [{
+    const groups: ThreadGroup[] = [{
       key: "running",
       label: "Running",
       sessions: [entry(s, { active: true, attentionTone: "warning", statusLabel: "Running" })],
@@ -46,7 +46,7 @@ describe("tabViews", () => {
 
   it("uses the worktree icon for a worktree thread", () => {
     const s = session("s1");
-    const groups: SidebarGroup[] = [{ key: "recent", label: "Recent", sessions: [entry(s, { runtime: { kind: "worktree", path: "/wt" } })] }];
+    const groups: ThreadGroup[] = [{ key: "recent", label: "Recent", sessions: [entry(s, { runtime: { kind: "worktree", path: "/wt" } })] }];
     const [view] = tabViews({ tabs: [tab("t2", "session", "s1")], groups, sessions: [s], selectedSessionId: "", running: false, workspace: "/repo", labels });
     expect(view.icon).toBe("worktree");
   });

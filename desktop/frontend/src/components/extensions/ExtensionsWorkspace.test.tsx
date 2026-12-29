@@ -176,6 +176,7 @@ function renderWorkspace(
       trusted={options?.trusted ?? true}
       trusting={false}
       onTrust={options?.onTrust ?? (() => undefined)}
+      locale="en"
       labels={labels}
       onError={options?.onError ?? (() => undefined)}
     />

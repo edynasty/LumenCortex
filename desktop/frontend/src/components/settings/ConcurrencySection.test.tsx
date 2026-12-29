@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
@@ -59,11 +59,12 @@ describe("ConcurrencySection", () => {
     mocks.saveConcurrency.mockResolvedValue(config(64, 32));
     render(section(config(16, 8), onConfigChanged));
 
-    const save = screen.getByRole("button", { name: labels.save });
-    expect(save).toBeDisabled();
+    // Nothing changed yet: there is no save bar.
+    expect(screen.queryByRole("button", { name: labels.save })).toBeNull();
     const agents = screen.getByRole("spinbutton", { name: labels.settingsMaxAgents });
     await user.clear(agents);
     await user.type(agents, "65");
+    const save = screen.getByRole("button", { name: labels.save });
     // Out of range: the bar says why and Save stays off until the field is clamped.
     expect(save).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("64");
@@ -97,7 +98,7 @@ describe("ConcurrencySection", () => {
 
     // The reloaded configuration carries the saved value: nothing is unsaved any more.
     again.rerender(section(config(6, 3)));
-    expect(screen.getByRole("status")).not.toHaveTextContent(labels.draftUnsaved);
+    expect(screen.queryByText(labels.draftUnsaved)).toBeNull();
     expect(draftStore.editors(WORKSPACE)).toEqual([]);
   });
 
@@ -117,8 +118,8 @@ describe("ConcurrencySection", () => {
   it("offers the defaults only when the limits differ from them, and Discard drops the edit", async () => {
     const user = userEvent.setup();
     const { rerender } = render(section(config(16, 8)));
-    expect(screen.getByRole("button", { name: labels.draftRestoreDefaults })).toBeDisabled();
-    expect(screen.getByRole("button", { name: labels.draftDiscard })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: labels.draftRestoreDefaults })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.draftDiscard })).toBeNull();
 
     rerender(section(config(8, 6)));
     await user.click(screen.getByRole("button", { name: labels.draftRestoreDefaults }));
@@ -128,7 +129,7 @@ describe("ConcurrencySection", () => {
 
     await user.click(screen.getByRole("button", { name: labels.draftDiscard }));
     expect(screen.getByRole("spinbutton", { name: labels.settingsMaxAgents })).toHaveValue(8);
-    expect(screen.getByRole("button", { name: labels.save })).toBeDisabled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: labels.save })).toBeNull());
   });
 
   it("reloads after a conflicting save and reports the error", async () => {

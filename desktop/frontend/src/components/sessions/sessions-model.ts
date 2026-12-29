@@ -81,7 +81,7 @@ export function sessionEntries(sessions: readonly Session[], activeRunIds: Reado
  * Whether a session is listed in a folder of its own (DESIGN §2–§3.1). Filing comes first: archiving is
  * the user's arrangement, not a status, so an archived session (a child included) is listed, in the
  * archive. Any other child lives under its parent, except one that needs you, which would otherwise be
- * in no list at all. The sidebar's groups (buildSidebarGroups), and through them the Focus Pulse, list
+ * in no list at all. The sidebar's groups (buildThreadGroups), and through them the Focus Pulse, list
  * by this same rule.
  */
 export function listedAtTop(parentId: string | undefined, folder: PhaseFolder, archived: boolean): boolean {

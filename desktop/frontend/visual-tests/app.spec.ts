@@ -340,31 +340,25 @@ test.describe("window shell", () => {
     await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   });
 
-  test("a 300-column diff line is readable by scrolling, in unified and split views", async ({ page }) => {
+  test("a 300-column diff line is whole when wrapped, and readable by scrolling when not, in unified and split views", async ({ page }) => {
     await open(page, "", 1440);
     await openThread(page, "Provider settings refactor");
     await page.getByRole("radio", { name: "Changes" }).click();
-    const long = page.locator(".diff-line code", { hasText: "longLine" });
+    await page.getByRole("option", { name: /ProviderSettingsPanel\.tsx/ }).click();
+    const file = page.locator(".diff-file[data-path$='ProviderSettingsPanel.tsx']");
+    const long = file.locator(".diff-lines code", { hasText: "longLine" });
     await expect(long).toBeVisible();
-    const probe = () => page.evaluate(() => {
-      const code = [...document.querySelectorAll<HTMLElement>(".diff-line code, .split-cell code")].find((el) => el.textContent?.includes("longLine"))!;
-      const scroller = code.closest<HTMLElement>(".diff-scroll")!;
-      const style = getComputedStyle(code);
-      return {
-        // The line is whole (no ellipsis clipping) and the scroller scrolls to reach its end.
-        clipped: style.textOverflow === "ellipsis" && code.scrollWidth > code.clientWidth,
-        scrolls: scroller.scrollWidth > scroller.clientWidth,
-        codeFits: code.scrollWidth <= code.clientWidth + 1,
-      };
-    });
-    const unified = await probe();
-    expect(unified).toEqual({ clipped: false, scrolls: true, codeFits: true });
-    await page.evaluate(() => { const s = document.querySelector<HTMLElement>(".diff-scroll")!; s.scrollLeft = s.scrollWidth; });
-    await expect(long).toContainText("0123456789\";");
-    expect(await long.evaluate((el) => { const r = el.getBoundingClientRect(); const s = el.closest(".diff-scroll")!.getBoundingClientRect(); return r.right <= s.right + 1; })).toBe(true);
-
-    await page.getByRole("radio", { name: /Split/ }).click();
-    expect(await probe()).toEqual({ clipped: false, scrolls: true, codeFits: true });
+    // The line's text ends inside its cell.
+    const endShows = () => long.evaluate((code) => code.querySelector(".diff-text")!.getBoundingClientRect().right <= code.getBoundingClientRect().right + 1);
+    for (const layout of ["Unified", "Split"]) {
+      await page.getByRole("radio", { name: layout }).click();
+      expect(await endShows()).toBe(true);
+      await page.getByRole("button", { name: "Wrap lines" }).click();
+      expect(await endShows()).toBe(false);
+      await file.locator(".diff-sideways").evaluate((scroller) => { scroller.scrollLeft = scroller.scrollWidth; });
+      await expect.poll(endShows).toBe(true);
+      await page.getByRole("button", { name: "Wrap lines" }).click();
+    }
   });
 
   test("Increase Contrast makes content and float surfaces solid in both themes", async ({ page }) => {
@@ -1216,30 +1210,28 @@ test.describe("Core-backed interactions", () => {
     await expect(page.getByRole("button", { name: /^Model:/ })).toBeFocused();
   });
 
-  // CP-F04: at 1440×900 the folded checklist leaves the diff most of the view; Revert is a quiet button.
+  // CP-F04: at 1440×900 the folded checklist leaves the diff most of the view.
   test("the Changes view folds its checklist to one line and gives the diff the room", async ({ page }) => {
     await open(page, "", 1440);
     await openThread(page, "Provider settings refactor");
     await page.getByRole("radio", { name: "Changes" }).click();
-    await expect(page.locator(".diff-view")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Revert" })).toHaveClass(/btn-ghost/);
-    await expect(page.locator(".changes-toolbar .runtime-path")).toHaveCount(0);
+    await expect(page.locator(".diff-row").first()).toBeVisible();
     const height = (selector: string) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().height);
-    const unfolded = await height(".diff-scroll");
+    const unfolded = await height(".changes-scroll");
     await page.getByRole("button", { name: "Collapse delivery checklist" }).click();
     expect(await height(".delivery")).toBeLessThanOrEqual(40);
-    const folded = await height(".diff-scroll");
+    const folded = await height(".changes-scroll");
     expect(folded).toBeGreaterThan(unfolded);
     expect(folded).toBeGreaterThanOrEqual(520);
     await page.getByRole("button", { name: "Expand delivery checklist" }).click();
   });
 
-  test("split diff is unavailable at the 820px compact breakpoint", async ({ page }) => {
+  test("the split layout waits for room for both columns", async ({ page }) => {
     await open(page, "", 820);
     await openThread(page, "Provider settings refactor");
     await page.getByRole("radio", { name: "Changes" }).click();
-    await expect(page.locator(".diff-view")).toBeVisible();
-    await expect(page.getByRole("radio", { name: "Split" })).toHaveCount(0);
+    await expect(page.locator(".diff-row").first()).toBeVisible();
+    await expect(page.getByRole("radio", { name: /^Split/ })).toBeDisabled();
   });
 
   test("picking a worktree from the compact drawer closes it and shows that worktree", async ({ page }) => {

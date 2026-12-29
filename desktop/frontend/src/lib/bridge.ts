@@ -113,7 +113,11 @@ import type {
   WorktreeConflictReport,
   WorktreeHandoffPlan,
   WorktreeInspection,
-  DeleteSessionOutcome
+  DeleteSessionOutcome,
+  ProjectState,
+  GateApproval,
+  IslandConfig,
+  ReplyNotice,
 } from "../types";
 
 import { HostEventsHistoryError } from "./host-events-history-error";
@@ -128,6 +132,7 @@ export type AppAPI = {
   StartHubEvents(sessionId: string, after: string): Promise<number>;
   StopHubEvents(): Promise<void>;
   WatchSessionEvents(sessionId: string): Promise<void>;
+  WatchReplies(generation: number, sessionIds: string[]): Promise<void>;
   SendWorkerMessage(root: string, recipient: string, id: string, body: string): Promise<WorkerMessage>;
   GetWorkerMessages(root: string, after: string): Promise<WorkerMessagePage>;
   ResumeRuntimeEvents(query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage & { refusal?: HostEventsHistoryRefusal }>;
@@ -166,6 +171,13 @@ export type AppAPI = {
   GetEditDiff(path: string, beforeRev: string, afterRev: string): Promise<string>;
   PickWorkspace(): Promise<WorkspaceState>;
   OpenWorkspace(path: string): Promise<WorkspaceState>;
+  NoProjectDir(): Promise<string>;
+  ListProjects(paths: string[]): Promise<void>;
+  ShowThread(sessionId: string): Promise<void>;
+  UpdateListedSession(path: string, sessionId: string, patch: SessionUIPatch): Promise<SessionPresentationResult>;
+  StopListedSession(path: string, sessionId: string): Promise<StopOutcome>;
+  ApproveListedGate(path: string, sessionId: string, gateId: string): Promise<GateApproval>;
+  ConfigureIsland(config: IslandConfig): Promise<void>;
   MissingDirectories(paths: string[]): Promise<string[]>;
   GetState(): Promise<WorkspaceState>;
   GetHealth(): Promise<Health | null>;
@@ -368,6 +380,8 @@ export const bridge = {
   stopHubEvents: () => api().StopHubEvents(),
   /** Replaces the window's watched-session stream ("" stops it); its events arrive on `onRuntimeEvent`. */
   watchSessionEvents: (sessionId: string) => api().WatchSessionEvents(sessionId),
+  /** The threads of the open project whose live answer the window shows (at most 8); their notices arrive on `onReply`. */
+  watchReplies: (generation: number, sessionIds: string[]) => api().WatchReplies(generation, sessionIds),
   sendWorkerMessage: (root: string, recipient: string, id: string, body: string) => api().SendWorkerMessage(root, recipient, id, body),
   workerMessages: (root: string, after = "") => api().GetWorkerMessages(root, after),
   resumeRuntimeEvents: async (query: RuntimeEventSearchQuery): Promise<RuntimeEventSearchPage> => {
@@ -436,6 +450,18 @@ export const bridge = {
     noteProjectOpened();
     return state;
   },
+  /** The folder of conversations that belong to no project; Desktop owns it and creates it on first use. */
+  noProjectDir: () => api().NoProjectDir(),
+  /** The projects the window lists (at most 12), read again now; each arrives on `onProjectState`. */
+  listProjects: (paths: string[]) => api().ListProjects(paths),
+  /** The thread in front of the user, "" in the background: a run that ends elsewhere is marked unseen. */
+  showThread: (sessionId: string) => api().ShowThread(sessionId),
+  /** A thread's title, pin or archive state in a listed project, open or not. The list arrives again after it. */
+  updateListedSession: (path: string, sessionId: string, patch: SessionUIPatch) => api().UpdateListedSession(path, sessionId, patch),
+  stopListedSession: (path: string, sessionId: string) => api().StopListedSession(path, sessionId),
+  /** Approves `gates[sessionId]` of a listed project's state and lets the run go on; rejects when nothing was approved. */
+  approveListedGate: (path: string, sessionId: string, gateId: string) => api().ApproveListedGate(path, sessionId, gateId),
+  configureIsland: (config: IslandConfig) => api().ConfigureIsland(config),
   /** The recent-project paths that are no longer a directory on this Mac. */
   missingDirectories: (paths: string[]) => api().MissingDirectories(paths),
   listSessions: (limit = 100, pageToken = "") => api().ListSessions(limit, pageToken),
@@ -677,6 +703,25 @@ export function onRuntimeEvent(callback: (event: RuntimeEvent) => void): () => v
  */
 export function onHubEvent(callback: (notice: HubEventNotice) => void): () => void {
   return subscribe("hub:event", callback);
+}
+
+/**
+ * A change of the answer a watched thread's run is writing. Display only: it is never stored or sent
+ * back. "stored" says the answer is transcript row `seq` now, "reset" that it was withdrawn, "closed"
+ * that the stream ended.
+ */
+export function onReply(callback: (notice: ReplyNotice) => void): () => void {
+  return subscribe("session:reply", callback);
+}
+
+/** The threads and runs of a listed project, whenever they changed. */
+export function onProjectState(callback: (state: ProjectState) => void): () => void {
+  return subscribe("project:state", callback);
+}
+
+/** A thread the user opened from the native island; the window is in front by then. */
+export function onIslandOpen(callback: (target: { path: string; sessionId: string }) => void): () => void {
+  return subscribe("island:open", callback);
 }
 
 /**

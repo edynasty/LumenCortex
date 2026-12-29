@@ -8,15 +8,15 @@ describe("usePresence", () => {
 
   it("stays present for the exit and then unmounts", () => {
     const { result, rerender } = renderHook(({ open }) => usePresence(open), { initialProps: { open: true } });
-    expect(result.current).toEqual({ present: true, state: "open" });
+    expect(result.current).toMatchObject({ present: true, state: "open" });
 
     rerender({ open: false });
-    expect(result.current).toEqual({ present: true, state: "closed" });
+    expect(result.current).toMatchObject({ present: true, state: "closed", layer: { "aria-hidden": true, inert: "" } });
 
     act(() => { vi.advanceTimersByTime(119); });
     expect(result.current.present).toBe(true);
     act(() => { vi.advanceTimersByTime(2); });
-    expect(result.current).toEqual({ present: false, state: "closed" });
+    expect(result.current).toMatchObject({ present: false, state: "closed" });
   });
 
   it("reopening during the exit cancels the unmount", () => {
@@ -25,7 +25,7 @@ describe("usePresence", () => {
     act(() => { vi.advanceTimersByTime(60); });
     rerender({ open: true });
     act(() => { vi.advanceTimersByTime(500); });
-    expect(result.current).toEqual({ present: true, state: "open" });
+    expect(result.current).toMatchObject({ present: true, state: "open" });
   });
 
   it("takes the exit length from --dur-fast, so reduced motion unmounts at once", () => {

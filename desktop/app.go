@@ -49,10 +49,22 @@ type App struct {
 	// watch is the window's watched-session stream (app_session_events.go).
 	watch sessionWatch
 
-	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one watched-session event. They
-	// are fields because Wails' EventsEmit needs the lifecycle context, which a test does not have.
+	// replies are the live replies of the threads the window shows (app_events.go).
+	replies replyWatches
+
+	// projects are the projects the window lists (app_sessions.go).
+	projects projectList
+
+	// island is what the top of the screen shows of them while the window is not in front (app_island.go).
+	island island
+
+	// emitHubEvent delivers one Hub notice to the page, emitRuntimeEvent one watched-session event,
+	// emitReply one live-reply notice and emitProject one listed project. They are fields because Wails'
+	// EventsEmit needs the lifecycle context, which a test does not have.
 	emitHubEvent     func(ctx context.Context, notice backend.HubEventNotice)
 	emitRuntimeEvent func(ctx context.Context, event runtimeEvent)
+	emitReply        func(ctx context.Context, notice backend.ReplyNotice)
+	emitProject      func(ctx context.Context, state backend.ProjectState)
 
 	// The native file pickers behind PickContextFiles and PickContextDirectory. They are fields because
 	// the dialogs need the lifecycle context and a user; a test replaces them to switch the workspace
@@ -74,10 +86,17 @@ func NewApp() *App {
 	app := &App{backend: backend.New()}
 	app.life, app.stopLife = context.WithCancel(context.Background())
 	app.terminals = newTerminalManager(app.emitTerminal)
+	app.startIsland()
 	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
 		wailsruntime.EventsEmit(ctx, hubEventName, notice)
 	}
 	app.emitRuntimeEvent = emitRuntimeEventToPage
+	app.emitReply = func(ctx context.Context, notice backend.ReplyNotice) {
+		wailsruntime.EventsEmit(ctx, replyEventName, notice)
+	}
+	app.emitProject = func(ctx context.Context, state backend.ProjectState) {
+		wailsruntime.EventsEmit(ctx, projectEventName, state)
+	}
 	app.openFilesDialog = wailsruntime.OpenMultipleFilesDialog
 	app.openDirectoryDialog = wailsruntime.OpenDirectoryDialog
 	return app
@@ -106,8 +125,11 @@ func (a *App) shutdown(context.Context) {
 	a.closed = true
 	a.closedMu.Unlock()
 	a.stopLife()
+	a.island.stop()
 	a.stopHubStreamForShutdown()
 	a.stopSessionWatchForShutdown()
+	a.stopRepliesForShutdown()
+	a.stopProjectsForShutdown()
 	if a.terminals != nil {
 		a.terminals.CloseAll()
 	}
@@ -151,6 +173,7 @@ func (a *App) retirePreviousObservers(previous uint64) {
 	}
 	a.stopHubStreamBefore(generation)
 	a.stopSessionWatchBefore(generation)
+	a.stopRepliesBefore(generation)
 	if a.terminals != nil {
 		a.terminals.CloseOwnedBefore(generation)
 	}

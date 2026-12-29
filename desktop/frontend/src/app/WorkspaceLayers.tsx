@@ -5,15 +5,13 @@
  * render tree.
  */
 import type { PaletteAction } from "../components/app-shell/CommandPalette";
-import { ProjectSwitchDialog } from "./ProjectSwitchDialog";
-import type { ProjectSwitchConfirm } from "./hooks/useProjectSwitch";
 import { CommandPalette } from "../components/app-shell/CommandPalette";
 import { requestSettingsReveal } from "../components/settings/settings-reveal-request";
 import { OmpImportDialog } from "../components/omp/OmpImportDialog";
 import type { AgentCatalogController } from "./hooks/useAgentCatalog";
 import type { PluginCatalogController } from "../components/plugins/usePluginCatalog";
 import { SettingsSheet, type SettingsPane } from "../components/settings/SettingsSheet";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { WorktreeCleanupTarget } from "../components/worktree/WorktreeCleanupDialog";
 import { presentError } from "../lib/error-presentation";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
@@ -39,7 +37,6 @@ type Props = {
   route: WorkspaceRoute;
   /** Which workspace is in front and the IDE's editors: Settings is an IDE editor there (RC-KEEP-02). */
   workbenchState: WorkbenchState;
-  projectSwitch: ProjectSwitchConfirm;
   settings: SettingsState;
   paletteOpen: boolean;
   paletteActions: PaletteAction[];
@@ -51,7 +48,7 @@ type Props = {
     onOpen: (path: string) => void;
     onClose: () => void;
   };
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   error: string;
   notice: AppNotice | null;
   recovery?: { label: string; run: () => void };
@@ -206,7 +203,6 @@ export function WorkspaceLayers(props: Props) {
           }}
         />
       )}
-      <ProjectSwitchDialog confirm={props.projectSwitch} labels={labels} />
       <WorkspaceOverlays
         workspace={props.workspace}
         workspaceGeneration={props.workspaceGeneration}

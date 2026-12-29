@@ -1,19 +1,17 @@
 /*
  * The project window: the Agents and IDE workspaces in one shell (docs/desktop-2.0/module-1-shell/
- * DESIGN.md §6). The furniture stays put (the rail column, the sidebar frame, the main sheet, the
- * right-hand column, the bottom panel); a mode switch swaps what is in it. Both workspaces' sidebar
- * bodies and main content are stacked (ModeStack), so the one behind keeps its scroll, typed text and
- * running work. The rail, the title row and the layout (sidebar, right column, panel) belong to the
- * workspace in front: the right column is the inspector in Agents and the Agent panel in the IDE
- * (module-3-ide/DESIGN.md §3). The terminal is one per window and each workspace remembers whether its
+ * DESIGN.md §6). The furniture stays put (the sidebar frame, the main sheet, the right-hand column, the
+ * bottom panel); a mode switch swaps what is in it. Both workspaces' sidebars and main content are
+ * stacked (ModeStack), so the one behind keeps its scroll, typed text and running work. The title row and
+ * the layout (sidebar, right column, panel) belong to the workspace in front: Agents has the projects'
+ * sidebar and, on the right, the inspector or a thread's changes; the IDE has its activity bar and side bar
+ * and, on the right, the Agent panel (module-3-ide/DESIGN.md §3). The terminal is one per window and each workspace remembers whether its
  * panel is open; the IDE's panel also holds the Debug Console (WorkspacePanel).
  */
 import { useMemo, useState, type MutableRefObject, type ReactNode } from "react";
-import { sessionRuntime } from "../lib/session-runtime";
 import { checkoutName } from "../components/ide/checkout-endpoint";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { AppShell } from "../components/app-shell/AppShell";
-import { Rail } from "../components/app-shell/Rail";
 import { TitleNav, WorkspaceTopbar } from "../components/app-shell/WorkspaceTopbar";
 import { PageBar } from "../components/app-shell/PageBar";
 import { ActivityBar } from "../components/ide/ActivityBar";
@@ -25,11 +23,13 @@ import type { IdeDebug } from "../components/ide/debug/useIdeDebug";
 import type { TerminalTrust } from "../components/terminal/types";
 import { IdeStatusBar } from "../components/ide/IdeStatusBar";
 import { IdeTopbar } from "../components/ide/IdeTopbar";
-import { Sidebar, type SidebarGroup } from "../components/sidebar/Sidebar";
-import { ThreadsSidebar } from "../components/sidebar/ThreadsSidebar";
+import { Sidebar } from "../components/sidebar/Sidebar";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
-import type { LayoutPreference } from "../lib/layout-preference";
-import { useInspectorSpecs } from "./inspector-specs";
+import { defaultLayoutPreference, paneBounds, type LayoutPreference } from "../lib/layout-preference";
+import type { ListedThread } from "../lib/projects";
+import type { ThreadGroup } from "../lib/thread-groups";
+import type { Projects } from "./hooks/useProjects";
+import { useInspectorSpecs, type Auxiliary } from "./inspector-specs";
 import type { PluginInfo, Session, SessionRuntimeView } from "../types";
 import type { IdeController } from "./hooks/useIdeController";
 import { checkoutSegmentProps } from "./hooks/useTether";
@@ -49,8 +49,6 @@ import { bounded } from "../components/primitives/ContributionBoundary";
 
 export type WorkspaceChromeProps = {
   children: ReactNode;
-  /** The Source Control / Context sidebar bodies; the Threads body is built here. */
-  pageSidebar?: ReactNode;
   /** Window-level layers (settings sheet, palette, dialogs) rendered inside the window container. */
   overlays: ReactNode;
   route: WorkspaceRoute;
@@ -61,9 +59,8 @@ export type WorkspaceChromeProps = {
   labels: AppCopy;
   workspace: string;
   workspaceGeneration?: number;
-  groups: SidebarGroup[];
-  recentProjects: string[];
-  missingProjects: string[];
+  groups: ThreadGroup[];
+  projects: Projects;
   onRemoveRecentProject: (path: string) => void;
   selectedSessionId: string;
   shell: MutableRefObject<ShellActions | null>;
@@ -78,13 +75,15 @@ export type WorkspaceChromeProps = {
   debugLinks: DebugLinks;
   /** The project's runs in progress, for Run and Debug's Agents part (module-4-debug DESIGN §3.13). */
   debugAgents: DebugAgentRuns;
-  /** Core's plugins, for the rail's pinned entries. */
+  /** Core's plugins, for the sidebar's pinned entries. */
   plugins: PluginInfo[];
   layout: LayoutPreference;
   sidebarDrawerOpen: boolean;
-  inspectorOpen: boolean;
+  auxiliary: Auxiliary;
   /** The Agents workspace's inspector (AgentsInspector); shown on the thread and new-task pages. */
   inspector: ReactNode;
+  /** What the thread in front changed, beside its conversation. */
+  changes: ReactNode;
   /** The IDE workspace's Agent panel (AgentPanel): its right-hand column. */
   agentPanel: ReactNode;
   settingsOpen: boolean;
@@ -94,17 +93,14 @@ export type WorkspaceChromeProps = {
   onNavigate: (page: WorkspacePage) => void;
   onLayoutChange: (layout: LayoutPreference) => void;
   onSidebarDrawerOpenChange: (open: boolean) => void;
-  onInspectorOpenChange: (open: boolean) => void;
+  onAuxiliaryChange: (auxiliary: Auxiliary) => void;
   onOpenSettings: () => void;
   onOpenPalette: () => void;
   onNewTask: () => void;
   onOpenImport: (sourceId: string) => void;
   onPickWorkspace: () => void;
-  onOpenWorkspace: (path: string) => void;
-  onRenameSession: (sessionId: string, title: string) => void;
-  onPinSession: (sessionId: string, pinned: boolean) => void;
-  onArchiveSession: (sessionId: string, archived: boolean) => void;
-  onDeleteSession: (sessionId: string) => void;
+  onGo: (path: string, route: WorkspaceRoute) => void;
+  onDeleteThread: (thread: ListedThread) => void;
   onCleanupWorktree: () => void;
   onCancelAgent: () => void;
   onStartAgent: () => void;
@@ -121,13 +117,9 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const threadRoute = route.kind === "thread";
   const pageBarProps = { runtime: props.runtime, running: props.running, busy: props.busy, labels, onSetRoute: props.onSetRoute, onCleanupWorktree: props.onCleanupWorktree, onCancelAgent: props.onCancelAgent, onStartAgent: props.onStartAgent, workspaceGeneration: props.workspaceGeneration };
   const tab = activeTab(workbenchState.agents);
-  const page = routePage(route);
   // The inspector's toggle and ⌘I exist on its pages only: the new task and a session's conversation.
   const agentsInspectorPage = carriesInspector(route, useExecutionEnabled(props.workspaceGeneration));
-  const inspectorAvailable = agents && agentsInspectorPage;
   const attentionGroup = props.groups.find((group) => group.key === "attention");
-  const worktrees = props.sessions.filter((session) => sessionRuntime(session, props.workspace).kind === "worktree").length;
-  const closeDrawer = () => props.onSidebarDrawerOpenChange(false);
   const announcement = useRunAnnouncement(props.groups);
   useModeFocus(mode);
   const chat = workbenchState.ide.chat;
@@ -139,7 +131,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
     () => ({ key: ide.checkout.key, name: checkoutName(ide.checkout, labels), path: ide.checkout.key ? "" : props.workspace }),
     [ide.checkout, labels, props.workspace],
   );
-  const { agentPanel: agentPanelSpec, agentsInspector: agentsInspectorSpec } = useInspectorSpecs(labels);
+  const specs = useInspectorSpecs(labels, props.locale);
   // Closing the docked panel while it holds the keyboard hands it to the editor, as VS Code does.
   const setAgentPanelOpen = (open: boolean) => {
     const inside = !open && document.activeElement?.closest(".agent-panel") != null;
@@ -151,33 +143,6 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
   const [ideSeen, setIdeSeen] = useState(mode === "ide");
   if (mode === "ide" && !ideSeen) setIdeSeen(true);
 
-  const agentsRail = (
-    <Rail
-      page={page}
-      settingsOpen={props.settingsOpen}
-      attention={attentionGroup?.sessions.length ?? 0}
-      worktrees={worktrees}
-      plugins={props.plugins}
-      labels={labels}
-      onNavigate={(next) => {
-        // The current page's own button folds the sidebar, as the rail's second click does in most apps.
-        if (next === page && !props.settingsOpen) {
-          props.shell.current?.toggleSidebar();
-          return;
-        }
-        closeDrawer();
-        props.onNavigate(next);
-      }}
-      onOpenSettings={() => {
-        closeDrawer();
-        props.onOpenSettings();
-      }}
-      onOpenImport={(sourceId) => {
-        closeDrawer();
-        props.onOpenImport(sourceId);
-      }}
-    />
-  );
   // VS Code's activity bar: the current view's own button folds the side bar.
   const ideRail = (sidebarOpen: boolean) => (
     <ActivityBar
@@ -190,40 +155,42 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
     />
   );
 
+  // Going somewhere from the sidebar closes the drawer it is in, in a narrow window.
+  const leave = <A extends unknown[]>(go: (...args: A) => void) => (...args: A) => {
+    props.onSidebarDrawerOpenChange(false);
+    go(...args);
+  };
   const agentsSidebar = (
     <Sidebar
-      label={page === "threads" ? labels.threadsPage : page === "scm" ? labels.sourceControl : labels.contextPage}
+      projects={props.projects}
       workspace={props.workspace}
-      recentProjects={props.recentProjects}
-      missingProjects={props.missingProjects}
-      onRemoveRecentProject={props.onRemoveRecentProject}
+      selectedSessionId={props.selectedSessionId}
+      page={routePage(route)}
+      composing={route.kind === "new-task"}
+      settingsOpen={props.settingsOpen}
+      plugins={props.plugins}
+      locale={props.locale}
       labels={labels}
-      onPickWorkspace={props.onPickWorkspace}
-      onOpenWorkspace={props.onOpenWorkspace}
-    >
-      {page === "threads" ? (
-        <ThreadsSidebar
-          groups={props.groups}
-          selectedSessionId={route.kind === "thread" ? props.selectedSessionId : ""}
-          composing={route.kind === "new-task"}
-          locale={props.locale}
-          labels={labels}
-          onNewTask={() => {
-            closeDrawer();
-            props.onNewTask();
-          }}
-          onSelectSession={(sessionId) => {
-            closeDrawer();
-            props.onSetRoute({ kind: "thread", sessionId });
-          }}
-          onRenameSession={props.onRenameSession}
-          onPinSession={props.onPinSession}
-          onArchiveSession={props.onArchiveSession}
-          onDeleteSession={props.onDeleteSession}
-        />
-      ) : props.pageSidebar}
-    </Sidebar>
+      onGo={leave(props.onGo)}
+      onNewTask={leave(props.onNewTask)}
+      onNavigate={leave(props.onNavigate)}
+      onOpenImport={leave(props.onOpenImport)}
+      onOpenSettings={leave(props.onOpenSettings)}
+      onPickProject={leave(props.onPickWorkspace)}
+      onRemoveProject={props.onRemoveRecentProject}
+      onDelete={leave(props.onDeleteThread)}
+    />
   );
+  // The right-hand column in Agents: the inspector, or the changes, which stand beside a conversation only.
+  const { view: auxiliaryView, open: auxiliaryOpen } = props.auxiliary;
+  const changesAvailable = Boolean(current) && threadRoute && agentsInspectorPage;
+  const showsChanges = auxiliaryView === "changes";
+  const auxiliary = showsChanges ? (changesAvailable ? props.changes : undefined) : agentsInspectorPage ? props.inspector : undefined;
+  const auxiliarySpec = showsChanges ? specs.changes : specs.inspector;
+  const agentsLayout = showsChanges ? { ...props.layout, inspectorWidth: props.layout.changesWidth } : props.layout;
+  const setAgentsLayout = (next: LayoutPreference) => props.onLayoutChange(showsChanges
+    ? { ...next, changesWidth: next.inspectorWidth, inspectorWidth: props.layout.inspectorWidth } : next);
+  const toggleAuxiliary = (view: Auxiliary["view"]) => props.onAuxiliaryChange({ view, open: view !== auxiliaryView || !auxiliaryOpen });
 
   return (
     <AppShell
@@ -258,11 +225,13 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       ))}</div> : undefined}
       announcement={announcement}
       labels={labels}
-      layout={agents ? props.layout : ide.layout}
-      onLayoutChange={agents ? props.onLayoutChange : ide.setLayout}
+      layout={agents ? agentsLayout : ide.layout}
+      onLayoutChange={agents ? setAgentsLayout : ide.setLayout}
+      onLayoutReset={() => (agents ? props.onLayoutChange : ide.setLayout)(defaultLayoutPreference(mode))}
       layoutScope={mode}
+      sidebarBounds={paneBounds(mode).sidebar}
       sidebarRevealRequest={ide.revealRequest}
-      rail={agents ? agentsRail : ideRail}
+      rail={agents ? undefined : ideRail}
       sidebar={(sidebarOpen) => (
         <ModeStack
           mode={mode}
@@ -272,15 +241,15 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
           )) : null}
         />
       )}
-      inspector={agents ? (inspectorAvailable ? props.inspector : undefined) : agentPanel}
-      inspectorSpec={agents ? agentsInspectorSpec : agentPanelSpec}
-      inspectorOpen={agents ? props.inspectorOpen : chat.open}
-      onInspectorOpenChange={agents ? props.onInspectorOpenChange : setAgentPanelOpen}
+      inspector={agents ? auxiliary : agentPanel}
+      inspectorSpec={agents ? auxiliarySpec : specs.agentPanel}
+      inspectorOpen={agents ? auxiliaryOpen : chat.open}
+      onInspectorOpenChange={agents ? (open) => props.onAuxiliaryChange({ view: auxiliaryView, open }) : setAgentPanelOpen}
       // The other workspace's column stays mounted behind (InspectorFrame): a switch back remounts and
       // re-reads nothing. The IDE's only once it has been in front.
       keptInspector={agents
-        ? (ideSeen ? { mode: "ide", node: agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: agentPanelSpec } : undefined)
-        : { mode: "agents", node: props.inspector, open: agentsInspectorPage && props.inspectorOpen, width: props.layout.inspectorWidth, spec: agentsInspectorSpec }}
+        ? (ideSeen ? { mode: "ide", node: agentPanel, open: chat.open, width: ide.layout.inspectorWidth, spec: specs.agentPanel } : undefined)
+        : { mode: "agents", node: auxiliary, open: Boolean(auxiliary) && auxiliaryOpen, width: agentsLayout.inspectorWidth, spec: auxiliarySpec }}
       bottom={props.panel.mounted ? bounded(labels.panelViews, [props.workspace, mode], labels, (
         <WorkspacePanel
           mode={mode}
@@ -316,12 +285,15 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
             />
           )}
           tabs={tabs}
-          inspectorAvailable={inspectorAvailable}
-          inspectorOpen={props.inspectorOpen}
+          changesAvailable={changesAvailable}
+          changesOpen={showsChanges && auxiliaryOpen}
+          inspectorAvailable={agentsInspectorPage}
+          inspectorOpen={!showsChanges && auxiliaryOpen}
           terminalOpen={props.panel.open}
           labels={labels}
           onOpenPalette={props.onOpenPalette}
-          onToggleInspector={() => props.onInspectorOpenChange(!props.inspectorOpen)}
+          onToggleChanges={() => toggleAuxiliary("changes")}
+          onToggleInspector={() => toggleAuxiliary("inspector")}
           onToggleTerminal={props.panel.toggleTerminal}
         />
       ) : (

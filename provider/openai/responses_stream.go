@@ -197,6 +197,9 @@ func (b *responsesBuilder) apply(event responsesEvent) error {
 			slot.argsDone = true
 		} else {
 			slot.args.WriteString(delta)
+			if b.send != nil {
+				b.send(protocol.StreamDelta{Tool: slot.item.Name, ToolBytes: slot.args.Len()})
+			}
 		}
 	case "response.output_text.delta", "response.output_text.done":
 		if !responsesField(&slot.item.Type, "message") {

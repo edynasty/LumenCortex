@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { useMark } from "./useMark";
 
 type Option<T extends string> = { value: T; label: ReactNode; title?: string; disabled?: boolean };
 
@@ -12,13 +13,18 @@ type Props<T extends string> = {
 };
 
 export function SegmentedControl<T extends string>({ value, options, ariaLabel, size = "md", className = "", onChange }: Props<T>) {
+  const box = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
+  useMark(box, thumb, "button.is-on");
   return (
-    <div className={`segmented segmented-${size} ${className}`.trim()} role="radiogroup" aria-label={ariaLabel}>
+    <div ref={box} className={`segmented segmented-${size} ${className}`.trim()} role="radiogroup" aria-label={ariaLabel}>
+      <span ref={thumb} className="segmented-thumb" aria-hidden="true" />
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
+          data-mark-key={option.value}
           aria-checked={value === option.value}
           aria-label={option.title}
           title={option.title}

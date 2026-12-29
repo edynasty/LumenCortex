@@ -623,7 +623,7 @@ func (l *Loop) complete(ctx context.Context, sessionID string, stream attemptStr
 			}
 			b.WriteString(text)
 		}
-		active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought, LiveOnly: d.LiveOnly})
+		active.emit(protocol.StreamDelta{Text: d.Text, Thought: d.Thought, LiveOnly: d.LiveOnly, Tool: d.Tool, ToolBytes: d.ToolBytes})
 	}
 	response, err = m.Client.Complete(ctx, req)
 	if err != nil && hasImages(req.Messages) {

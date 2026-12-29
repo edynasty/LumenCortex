@@ -32,13 +32,17 @@ const (
 // Bounds of the host projections. A caller may request less per item or page; these are the maxima.
 const (
 	MaxHostProjectionItems = 200
-	MaxHostMessageText     = 16 << 10
+	MaxHostMessageText     = 64 << 10
+	MaxHostDisplayThought  = 16 << 10
+	MaxHostTaskText        = 16 << 10
 	MaxHostProjectionPage  = 512 << 10
 	MaxHostTaskNotices     = 200
 	MaxHostTaskStateBytes  = 4 << 20
 	MaxHostTaskResultFinal = 16 << 10
 	// maxHostProjectionOverhead is the room one projected entry may take besides its stored content.
 	maxHostProjectionOverhead = 160
+	// maxHostIdentityBytes bounds the rows of one page read only for the calls they name.
+	maxHostIdentityBytes = 4 << 20
 )
 
 // HostMessageQuery bounds one typed transcript page. Before is the exclusive seq cursor (negative:
@@ -51,6 +55,9 @@ type HostMessageQuery struct {
 	MaxPageBytes    int
 	// Only clients with a separate display slot may request public thought text.
 	IncludeDisplayThoughts bool
+	// IncludeCallDetails adds what each call acts on and how it ended (host_tool_calls.go), and names the
+	// calls of a row whose arguments or output pass MaxContentBytes. Only for callers that may read them.
+	IncludeCallDetails bool
 }
 
 // HostMessage is one typed, bounded projection of a stored row.
@@ -68,16 +75,22 @@ type HostMessage struct {
 	ToolCallID      string
 	ToolName        string
 	ToolOutputBytes int
+	ToolOutcome     string
+	ToolExitCode    *int
+	ToolDurationMS  int64
 	Notice          *HostNoticeMarker
 	TaskResult      *HostTaskResultMarker
 	Omitted         string
 }
 
-// HostToolCall is a tool call's public identity: id and name, never arguments.
+// HostToolCall is a tool call's public identity: id and name, never arguments. Target and MoreTargets are
+// set only with IncludeCallDetails.
 type HostToolCall struct {
-	ID        string
-	Name      string
-	ArgsBytes int
+	ID          string
+	Name        string
+	ArgsBytes   int
+	Target      string
+	MoreTargets int
 }
 
 // HostNoticeMarker is the typed marker of a runtime notice row.
@@ -153,10 +166,17 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 	}
 	refs = refs[:keep]
 	seqs := make([]int64, 0, len(refs))
+	identity := int64(maxHostIdentityBytes)
 	for _, ref := range refs {
-		if int64(maxContent) >= ref.Bytes {
-			seqs = append(seqs, ref.Seq)
+		if ref.Bytes > int64(maxContent) {
+			// What fills such a row is an argument or an output, which no entry carries: it costs the page
+			// nothing more, and without it a large edit would be a nameless gap.
+			if !q.IncludeCallDetails || ref.Role == "user" || ref.Bytes > identity {
+				continue
+			}
+			identity -= ref.Bytes
 		}
+		seqs = append(seqs, ref.Seq)
 	}
 	rows, err := e.store.HostMessageRows(ctx, sessionID, seqs)
 	if err != nil {
@@ -190,7 +210,7 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 			_, withheld = slices.BinarySearch(projection.Withheld, ref.Seq)
 		}
 		if loaded {
-			entry = projectHostRow(row, maxContent)
+			entry = projectHostRow(row, maxContent, q.IncludeCallDetails)
 		} else {
 			entry = HostMessage{Seq: ref.Seq, RowBytes: int(ref.Bytes), ContentState: HostContentOmitted, Omitted: "size", Kind: kindOfRole(ref.Role)}
 		}
@@ -202,12 +222,15 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 			entry = HostMessage{Seq: ref.Seq, Kind: entry.Kind, Origin: entry.Origin, RowBytes: entry.RowBytes,
 				ContentState: HostContentWithheld}
 		} else if entry.ContentState == HostContentVisible && (entry.Kind == HostMessageAssistant || entry.Kind == HostMessageToolCall) {
-			if thought := thoughts[ref.Seq]; len(thought) <= maxContent {
+			if thought := thoughts[ref.Seq]; len(thought) <= min(maxContent, MaxHostDisplayThought) {
 				entry.DisplayThought = thought
 			}
 		}
 		if len(thoughts) > 0 {
-			remaining -= maxHostProjectionOverhead + len(row.JSON) + len(entry.DisplayThought)
+			remaining -= maxHostProjectionOverhead + len(entry.DisplayThought)
+			if len(row.JSON) <= maxContent {
+				remaining -= len(row.JSON)
+			}
 			if remaining < 0 {
 				if len(page.Messages) > 0 {
 					hasMore = true
@@ -275,7 +298,7 @@ type storedMessage struct {
 	Origin string `json:"origin"`
 }
 
-func projectHostRow(row session.Message, maxText int) HostMessage {
+func projectHostRow(row session.Message, maxText int, details bool) HostMessage {
 	var m storedMessage
 	if err := json.Unmarshal(row.JSON, &m); err != nil {
 		return HostMessage{Seq: row.Seq, Kind: HostMessageUnknown, ContentState: HostContentUnavailable, Omitted: "invalid_row", RowBytes: len(row.JSON)}
@@ -331,6 +354,9 @@ func projectHostRow(row session.Message, maxText int) HostMessage {
 	case m.Role == "tool":
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageToolResult, HostContentOmitted, "detail_required"
 		entry.ToolCallID, entry.ToolName, entry.ToolOutputBytes = m.ToolCallID, m.Name, len(m.Content)
+		if details {
+			entry.ToolOutcome, entry.ToolExitCode, entry.ToolDurationMS = toolOutcome(m.Origin, m.Content)
+		}
 	case m.Origin != "":
 		// Any other runtime-authored row is a notice, never user input. Its raw text is not public.
 		entry.Kind, entry.ContentState, entry.Omitted = HostMessageRuntimeNotice, HostContentOmitted, "not_public_text"
@@ -352,7 +378,11 @@ func projectHostRow(row session.Message, maxText int) HostMessage {
 		if entry.Kind == HostMessageToolCall {
 			entry.ToolCalls = make([]HostToolCall, 0, len(m.ToolCalls))
 			for _, call := range m.ToolCalls {
-				entry.ToolCalls = append(entry.ToolCalls, HostToolCall{ID: call.ID, Name: call.Name, ArgsBytes: len(call.Arguments)})
+				view := HostToolCall{ID: call.ID, Name: call.Name, ArgsBytes: len(call.Arguments)}
+				if details {
+					view.Target, view.MoreTargets = toolTarget(call.Arguments)
+				}
+				entry.ToolCalls = append(entry.ToolCalls, view)
 			}
 		}
 	default:
@@ -440,7 +470,7 @@ func (e *Engine) HostTaskView(ctx context.Context, sessionID string, q HostTaskV
 		return HostTaskView{}, err
 	}
 	maxText := q.MaxTextBytes
-	if maxText <= 0 || maxText > MaxHostMessageText {
+	if maxText <= 0 || maxText > MaxHostTaskText {
 		maxText = 4096
 	}
 	view := HostTaskView{SessionID: sessionID}

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Icon } from "../primitives/Icon";
 import { PathLabel } from "../primitives/PathLabel";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
+import { Fold } from "../primitives/Fold";
+import { useLingering } from "./useLingering";
 
 type Labels = {
   context: string;
@@ -82,18 +84,20 @@ export function ContextAttachments({ paths, labels, onRemove }: {
   labels: Pick<Labels, "context" | "remove">;
   onRemove: (path: string) => void;
 }) {
-  if (!paths.length) return null;
+  const chips = useLingering(paths, (path) => path);
   return (
-    <div className="composer-context" aria-label={labels.context}>
-      {paths.map((path) => (
-        <span className="context-chip" key={path} title={path}>
-          <Icon name="file" size={12} />
-          <PathLabel path={path} />
-          <button type="button" aria-label={`${labels.remove}: ${path}`} onClick={() => onRemove(path)}>
-            <Icon name="close" size={12} />
-          </button>
-        </span>
-      ))}
-    </div>
+    <Fold open={paths.length > 0}>
+      <div className="composer-context" aria-label={labels.context}>
+        {chips.map(({ item: path, leaving }) => (
+          <span className="context-chip" key={path} title={path} data-state={leaving ? "closed" : "open"} aria-hidden={leaving || undefined}>
+            <Icon name="file" size={12} />
+            <PathLabel path={path} />
+            <button type="button" disabled={leaving} aria-label={`${labels.remove}: ${path}`} onClick={() => onRemove(path)}>
+              <Icon name="close" size={12} />
+            </button>
+          </span>
+        ))}
+      </div>
+    </Fold>
   );
 }

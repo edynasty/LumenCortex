@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SidebarGroup } from "../../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../../lib/thread-groups";
 import { runAnnouncement, runSnapshot, type RunSnapshot } from "../../lib/run-announcement";
 
 const CLEAR_AFTER_MS = 4000;
@@ -10,7 +10,7 @@ const CLEAR_AFTER_MS = 4000;
  * text changes, so every other occurrence carries an invisible zero-width space. The clear timer
  * restarts per occurrence.
  */
-export function useRunAnnouncement(groups: SidebarGroup[]): string {
+export function useRunAnnouncement(groups: ThreadGroup[]): string {
   const [spoken, setSpoken] = useState({ seq: 0, text: "" });
   const previous = useRef<RunSnapshot | undefined>(undefined);
 

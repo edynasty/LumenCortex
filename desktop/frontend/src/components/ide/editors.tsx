@@ -9,8 +9,8 @@ import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 import { SegmentedControl } from "../primitives/SegmentedControl";
-import { diffStats, parseUnifiedDiff, splitDiffRows } from "../review/diff";
-import { DiffCount, ReviewDiffViewer, useSplitDiffAvailable } from "../review/ReviewDiffViewer";
+import { DiffCount } from "../changes/DiffCount";
+import { FileDiff, useFilePatch, useSplitDiffAvailable } from "../changes/FileDiff";
 import type { DiffScope } from "../review/useReviewState";
 import type { CheckoutEndpoint } from "./checkout-endpoint";
 import { CodeView, type CodeDebug } from "./code/CodeView";
@@ -18,7 +18,6 @@ import { useWorkspaceFile, type FileState } from "./code/useWorkspaceFile";
 import { copyText } from "../../lib/clipboard";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { formatByteSize } from "../../lib/omp-import";
-import { languageFromPath } from "../../lib/code-language";
 import type { GitDiff } from "../../types";
 import type { Change } from "../../workbench/ide/git-status";
 import "../review/review.css";
@@ -213,13 +212,7 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
   }, [key, path, scope, revision, endpoint]);
 
   const content = diff?.content ?? "";
-  const lines = useMemo(() => parseUnifiedDiff(content), [content]);
-  const rows = useMemo(() => splitDiffRows(lines), [lines]);
-  const stats = useMemo(() => diffStats(lines), [lines]);
-  const language = useMemo(() => languageFromPath(path), [path]);
-  // The viewer resets how much it shows only when the diff itself changes, not on every status read.
-  const contentHash = useMemo(() => hashText(content), [content]);
-  const binary = /(^|\n)(Binary files .* differ|GIT binary patch)(\n|$)/.test(content);
+  const patch = useFilePatch(content);
   const shown = splitAvailable ? mode : "unified";
   const untracked = change?.tone === "untracked";
 
@@ -228,7 +221,7 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
       <div className="ide-editor-head">
         <Breadcrumbs path={path} />
         <span className="ide-editor-scope">{scope === "staged" ? labels.staged : labels.worktree}</span>
-        {diff && content ? <DiffCount added={stats.additions} removed={stats.deletions} /> : null}
+        {patch ? <DiffCount added={patch.added} removed={patch.removed} /> : null}
         <span className="ide-editor-actions">
           {splitAvailable ? (
             <SegmentedControl
@@ -268,32 +261,9 @@ export function DiffEditor({ workspace, endpoint, path, scope, revision, change,
       ) : (
         <>
           {diff?.truncated ? <p className="ide-view-note">{labels.diffTruncated}</p> : null}
-          <ReviewDiffViewer
-            loading={diff === null}
-            binary={binary}
-            selectedPath={path}
-            contentKey={`${path}:${scope}:${contentHash}`}
-            mode={shown}
-            lines={lines}
-            rows={rows}
-            language={language}
-            loadingLabel={labels.loading}
-            binaryLabel={labels.binaryDiff}
-            loadMoreLabel={labels.loadMoreDiff}
-            quotePath={scope === "staged" ? undefined : path}
-          />
+          <FileDiff path={path} patch={patch} mode={shown} labels={labels} loading={diff === null} quotable={scope !== "staged"} />
         </>
       )}
     </div>
   );
-}
-
-/** FNV-1a over UTF-16 code units: a cheap identity for a diff's text. */
-function hashText(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `${text.length}:${(hash >>> 0).toString(36)}`;
 }

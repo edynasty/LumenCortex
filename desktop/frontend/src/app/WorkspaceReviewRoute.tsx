@@ -11,7 +11,7 @@ type Props = {
   running: boolean;
   labels: AppCopy;
   onSendInstruction: (path: string, instruction: string) => Promise<ReviewInstructionOutcome>;
-  onOpenInIde?: (path: string) => void;
+  onOpenInIde?: (path: string, line?: number) => void;
 };
 
 export function WorkspaceReviewRoute({

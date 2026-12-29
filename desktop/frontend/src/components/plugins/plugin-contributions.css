@@ -1,41 +1,15 @@
-.plugin-contributions {
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-
-.plugin-contributions h3 {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-}
-
-.plugin-contribution-select {
-  justify-self: start;
-  max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-control);
-  color: var(--fg);
-  font: inherit;
-}
-
-.plugin-contribution-content { display: grid; gap: 8px; min-width: 0; }
-.plugin-contribution-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.plugin-contribution-page { overflow: auto; overflow-wrap: anywhere; }
+/* What the running plugins offer to show: plain tables and lists of Core's text, in the settings card. */
+.plugin-contribution-select { justify-self: start; max-width: 100%; height: var(--ctl-sm); padding: 0 var(--sp-2); border: none; border-radius: var(--r-sm); background: var(--surface-control); color: var(--fg); font: inherit; font-size: var(--text-xs); }
+.plugin-contribution-content { display: grid; gap: var(--sp-3); min-width: 0; padding-block: var(--sp-3); font-size: var(--text-xs); }
+.plugin-contribution-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.plugin-contribution-page { overflow: auto; overflow-wrap: anywhere; line-height: 1.55; }
 .plugin-contribution-page:empty { display: none; }
-.plugin-contribution-page table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.plugin-contribution-page th, .plugin-contribution-page td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  text-align: start;
-  vertical-align: top;
-}
+.plugin-contribution-page table { width: 100%; border-collapse: collapse; }
+.plugin-contribution-page th, .plugin-contribution-page td { padding: 6px var(--sp-2) 6px 0; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+.plugin-contribution-page th { color: var(--fg-3); font-weight: var(--weight-medium); }
 .plugin-contribution-page dl { margin: 0; }
-.plugin-contribution-page dd { margin: 0 0 8px; }
-.plugin-contribution-page dt { font-weight: var(--weight-semibold); }
-.plugin-contribution-page ul { margin: 0; padding-inline-start: 18px; }
-.plugin-contribution-page li + li { margin-top: 6px; }
+.plugin-contribution-page dt { color: var(--fg-3); }
+.plugin-contribution-page dd { margin: 0 0 var(--sp-2); }
+.plugin-contribution-page ul { margin: 0; padding: 0; list-style: none; }
+.plugin-contribution-page li + li { margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.plugin-contribution-page strong { font-weight: var(--weight-medium); }

@@ -3,10 +3,11 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { bridge } from "../../lib/bridge";
 import type { AgentEntry, EffectivePrompt, PromptLayer } from "../../types";
-import { agentName } from "../../app/agent-catalog";
 import { groupTools, layerKindLabel, layerScopeLabel, policyLabel, reasonLabel } from "../../app/effective-prompt";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { IconButton } from "../primitives/IconButton";
+import { SettingRow } from "../settings/SettingRow";
 
 export type EffectivePromptPanelProps = {
   labels: AppCopy;
@@ -79,97 +80,75 @@ export function EffectivePromptPanel({
 
   return (
     <div className="agents-prompt">
-      <p className="agents-note">{labels.promptIntro}</p>
+      <div className="agents-editor-head">
+        <p className="agents-note">{labels.promptIntro}</p>
+        <IconButton size="sm" icon={<Icon name="retry" size={13} />} label={labels.promptRefresh} disabled={loading} onClick={() => setReloads((count) => count + 1)} />
+      </div>
 
-      <div className="agents-prompt-head">
-        <div className="agents-prompt-meta">
-          <code className="mono agents-prompt-path" title={workspace}>{workspace}</code>
-          <span className={trusted ? "tag" : "tag is-warn"}>{trusted ? labels.promptTrusted : labels.promptUntrusted}</span>
-        </div>
-        <div className="agents-prompt-actions">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={loading}
-            aria-label={labels.promptRefresh}
-            title={labels.promptRefresh}
-            onClick={() => setReloads((count) => count + 1)}
-          >
-            <Icon name="retry" size={13} />
-          </Button>
+      <div className="setting-rows">
+        <SettingRow
+          title={trusted ? labels.promptTrusted : labels.promptUntrusted}
+          hint={trusted ? <code className="mono">{workspace}</code> : labels.promptUntrustedHint}
+        >
           {!trusted && (
             <Button size="sm" variant="secondary" disabled={trusting} onClick={onTrust}>
               {trusting ? labels.configTrusting : labels.configTrustWorkspace}
             </Button>
           )}
-        </div>
+        </SettingRow>
+        {result && <SettingRow title={labels.promptPolicy}><span className="setting-value">{policyLabel(result.policy, labels)}</span></SettingRow>}
       </div>
 
-      {!trusted && <p className="agents-note agents-locked">{labels.promptUntrustedHint}</p>}
       {dirty && <p className="agents-note">{labels.promptDirtyNote}</p>}
-
       {error && (
         <p className="agents-error" role="alert">
           <Icon name="failed" size={13} />
           <span>{labels.promptLoadFailed}{error}</span>
         </p>
       )}
-      {loading && !result && <p className="agents-note">{labels.promptLoading}</p>}
+      {loading && !result && <p className="setting-waiting">{labels.promptLoading}</p>}
 
       {result && (
         <>
-          <p className="agents-prompt-summary">
-            <span>{labels.promptAgent} · <strong>{agentName(agent, labels)}</strong></span>
-            <span>{labels.promptPolicy} · <strong>{policyLabel(result.policy, labels)}</strong></span>
-          </p>
-
           {result.warnings?.length ? (
             <section className="agents-prompt-warnings" aria-label={labels.promptWarnings}>
-              <strong>{labels.promptWarnings}</strong>
+              <h5 className="subhead">{labels.promptWarnings}</h5>
               <ul>
                 {result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
               </ul>
             </section>
           ) : null}
 
-          <h5 className="subhead">{labels.promptLayers}</h5>
-          {result.layers.length === 0 ? (
-            <p className="agents-note">{labels.promptEmpty}</p>
-          ) : (
-            <ul className="agents-prompt-layers" aria-label={labels.promptLayers}>
-              {result.layers.map((layer, index) => (
-                <PromptLayerRow key={`${layer.kind}-${index}`} layer={layer} labels={labels} />
-              ))}
-            </ul>
-          )}
+          <section>
+            <h5 className="subhead">{labels.promptLayers}</h5>
+            {result.layers.length === 0 ? <p className="agents-note">{labels.promptEmpty}</p> : (
+              <ul className="agents-prompt-list" aria-label={labels.promptLayers}>
+                {result.layers.map((layer, index) => (
+                  <PromptLayerRow key={`${layer.kind}-${index}`} layer={layer} labels={labels} />
+                ))}
+              </ul>
+            )}
+          </section>
 
-          <h5 className="subhead">{labels.promptTools}</h5>
-          <div className="agents-prompt-tool-groups">
-            {groupTools(result.tools, labels).map((group) => (
-              <section className="agents-prompt-tool-group" key={group.source} aria-label={group.label}>
-                <div className="agents-prompt-tool-head">
-                  <strong>{group.label}</strong>
-                  <span className="agents-note">{group.tools.length}</span>
-                </div>
-                <ul>
-                  {group.tools.map((tool) => (
-                    <li className="agents-prompt-tool" key={tool.name}>
-                      <code className="mono">{tool.name}</code>
-                      <span className="tag">{tool.permission}</span>
-                      <span className={tool.included ? "tag" : "tag is-off"}>
+          {groupTools(result.tools, labels).map((group) => (
+            <section key={group.source} aria-label={group.label}>
+              <h5 className="subhead">{labels.promptTools} · {group.label}<span className="setting-count">{group.tools.length}</span></h5>
+              <ul className="agents-prompt-list">
+                {group.tools.map((tool) => (
+                  <li className="agents-prompt-row" key={tool.name}>
+                    <code className="mono agents-prompt-name">{tool.name}</code>
+                    <span className="agents-note">{tool.permission}</span>
+                    <span className="agents-prompt-end">
+                      {!tool.included && tool.reason && <span className="agents-note">{reasonLabel(tool.reason, labels)}</span>}
+                      <span className={`setting-state${tool.included ? " is-ok" : ""}`}>
                         {tool.included ? labels.promptToolsIncluded : labels.promptToolsExcluded}
                       </span>
-                      {!tool.included && tool.reason ? (
-                        <span className="agents-note agents-prompt-reason">
-                          {labels.promptReason} · {reasonLabel(tool.reason, labels)}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </>
       )}
     </div>
@@ -181,27 +160,22 @@ function PromptLayerRow({ layer, labels }: { layer: PromptLayer; labels: AppCopy
   return (
     <li>
       <details className={`agents-prompt-layer${layer.included ? "" : " is-excluded"}`}>
-        <summary>
-          <span className="agents-prompt-layer-kind">{layerKindLabel(layer.kind, labels)}</span>
-          <span className={layer.included ? "tag" : "tag is-off"}>
-            {layer.included ? labels.promptIncluded : labels.promptNotLoaded}
-          </span>
-          {layer.source ? (
-            <code className="mono agents-prompt-layer-source" title={layer.source}>{layer.source}</code>
-          ) : null}
+        <summary className="agents-prompt-row">
+          <Icon name="expand" size={12} className="agents-prompt-caret" />
+          <span className="agents-prompt-name">{layerKindLabel(layer.kind, labels)}</span>
           {layer.scope ? <span className="agents-note">{layerScopeLabel(layer.scope, labels)}</span> : null}
-          <span className="agents-note">{fill(labels.promptBytes, { bytes: layer.bytes })}</span>
+          {layer.source ? <code className="mono agents-prompt-source" title={layer.source}>{layer.source}</code> : null}
+          <span className="agents-prompt-end">
+            <span className="agents-note">{fill(labels.promptBytes, { bytes: layer.bytes })}</span>
+            <span className={`setting-state${layer.included ? " is-ok" : ""}`}>
+              {layer.included ? labels.promptIncluded : labels.promptNotLoaded}
+            </span>
+          </span>
         </summary>
         <div className="agents-prompt-layer-body">
-          {!layer.included && layer.reason ? (
-            <p className="agents-note">
-              {labels.promptReason} · {reasonLabel(layer.reason, labels)}
-            </p>
-          ) : null}
+          {!layer.included && layer.reason ? <p className="agents-note">{labels.promptReason} · {reasonLabel(layer.reason, labels)}</p> : null}
           {layer.truncated ? <p className="agents-note">{labels.promptTruncated}</p> : null}
-          {layer.warning ? (
-            <p className="agents-note">{labels.promptWarning} · {layer.warning}</p>
-          ) : null}
+          {layer.warning ? <p className="agents-note">{labels.promptWarning} · {layer.warning}</p> : null}
           {layer.included && layer.text ? <pre className="agents-prompt-text">{layer.text}</pre> : null}
         </div>
       </details>

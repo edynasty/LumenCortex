@@ -65,6 +65,7 @@ export const COMMAND_META = {
 
   "workbench.view.toggleSidebar": { category: "view", title: (l) => l.cmdToggleSidebar },
   "workbench.view.toggleAuxiliary": { category: "view", title: (l) => l.cmdToggleInspector },
+  "workbench.view.toggleChanges": { category: "view", title: (l) => l.cmdToggleChanges },
   "workbench.view.togglePanel": { category: "view", title: (l) => l.cmdTogglePanel },
   "workbench.view.toggleTerminal": { category: "view", title: (l) => l.cmdToggleTerminal },
   "workbench.view.toggleDebugConsole": { category: "view", title: (l) => l.cmdToggleDebugConsole },

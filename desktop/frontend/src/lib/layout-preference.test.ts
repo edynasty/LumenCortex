@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { AGENT_PANEL_WIDTH, INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
+import { AGENT_PANEL_WIDTH, CHANGES_WIDTH, INSPECTOR_WIDTH, PROJECTS_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, initialLayoutPreference, useLayoutPreference } from "./layout-preference";
 
 describe("layout preference", () => {
   beforeEach(() => localStorage.clear());
@@ -8,10 +8,12 @@ describe("layout preference", () => {
   it("defaults to an expanded sidebar at the initial widths", () => {
     expect(initialLayoutPreference()).toEqual({
       sidebarCollapsed: false,
-      sidebarWidth: SIDEBAR_WIDTH.initial,
+      sidebarWidth: PROJECTS_WIDTH.initial,
       inspectorWidth: INSPECTOR_WIDTH.initial,
+      changesWidth: CHANGES_WIDTH.initial,
       terminalHeight: TERMINAL_HEIGHT.initial,
     });
+    expect(initialLayoutPreference("ide").sidebarWidth).toBe(SIDEBAR_WIDTH.initial);
   });
 
   it("keeps a collapse choice saved under the pre-Lumen-Glass key", () => {
@@ -20,20 +22,21 @@ describe("layout preference", () => {
   });
 
   it("clamps stored widths and ignores corrupt values", () => {
-    localStorage.setItem("lcx-layout", JSON.stringify({ sidebarWidth: 9999, inspectorWidth: "wide", terminalHeight: 20 }));
+    localStorage.setItem("lcx-layout", JSON.stringify({ sidebarWidth: 9999, inspectorWidth: "wide", changesWidth: 100, terminalHeight: 20 }));
     expect(initialLayoutPreference()).toMatchObject({
-      sidebarWidth: SIDEBAR_WIDTH.max,
+      sidebarWidth: PROJECTS_WIDTH.max,
       inspectorWidth: INSPECTOR_WIDTH.initial,
+      changesWidth: CHANGES_WIDTH.min,
       terminalHeight: TERMINAL_HEIGHT.min,
     });
     localStorage.setItem("lcx-layout", "{not json");
-    expect(initialLayoutPreference().sidebarWidth).toBe(SIDEBAR_WIDTH.initial);
+    expect(initialLayoutPreference().sidebarWidth).toBe(PROJECTS_WIDTH.initial);
   });
 
   it("persists changes and restores them on the next launch", () => {
     const { result } = renderHook(() => useLayoutPreference());
-    act(() => result.current[1]({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 }));
-    expect(initialLayoutPreference()).toEqual({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, terminalHeight: 320 });
+    act(() => result.current[1]({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, changesWidth: 620, terminalHeight: 320 }));
+    expect(initialLayoutPreference()).toEqual({ sidebarCollapsed: true, sidebarWidth: 300, inspectorWidth: 360, changesWidth: 620, terminalHeight: 320 });
     expect(localStorage.getItem("lcx-sidebar-collapsed")).toBeNull();
   });
 

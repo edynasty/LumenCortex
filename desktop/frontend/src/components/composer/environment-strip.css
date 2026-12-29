@@ -1,14 +1,11 @@
 /*
- * Environment strip: the slim row attached above the composer card. It carries the read-only
- * project label and the execution target; on the new-task screen its gear opens the environment
- * popover (Local/Worktree, fixed base branch). Same width and radius as the card beneath it.
+ * The environment: a calm tray attached above the composer's card, a little narrower than it. It says in
+ * which project and checkout the conversation runs; for a new conversation its gear opens the choice.
  */
 .composer-env {
-  display: flex; align-items: center; gap: var(--sp-2); min-width: 0;
-  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
-  border-bottom: 1px solid var(--line);
-  border-radius: var(--r-xl) var(--r-xl) 0 0;
-  background: var(--surface-control);
+  display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 32px; margin: 0 var(--sp-3);
+  padding: 2px var(--sp-1) 2px var(--sp-3); border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--surface-card); box-shadow: inset 0 0 0 0.5px var(--line);
   color: var(--fg-3); font-size: var(--text-xs); cursor: default;
 }
 .env-left { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 auto; min-width: 0; }
@@ -16,13 +13,14 @@
 .env-project { max-width: 55%; color: var(--fg-2); font-weight: var(--weight-medium); }
 .env-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .env-target { flex: none; color: var(--fg-3); }
-.env-target.is-worktree { color: var(--accent-fg); }
+.env-target.is-worktree { color: var(--fg-2); }
 .env-runtime { min-width: 0; color: var(--fg-3); }
-.env-runtime .runtime-identity { white-space: nowrap; }
+/* Where it runs is a fact here, not a live state: no accent. */
+.env-runtime .runtime-identity, .env-runtime .runtime-identity.worktree { color: var(--fg-3); white-space: nowrap; }
 .env-runtime .runtime-identity code { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .env-open-project {
   display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-sm); padding: 0 var(--sp-1);
-  border: none; border-radius: var(--r-sm); background: transparent; color: var(--accent-fg);
+  border: none; border-radius: var(--r-sm); background: transparent; color: var(--fg);
   font-size: var(--text-xs); font-weight: var(--weight-medium); white-space: nowrap;
 }
 .env-open-project:hover { background: var(--state-hover); }

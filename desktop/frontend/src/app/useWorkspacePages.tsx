@@ -31,19 +31,29 @@ export type WorkspacePagesInput = {
   onUpdateSessions: UpdateSessions;
   onNotice: (notice: AppNotice | null) => void;
   onWorktreeCleanupTargetChange: (target: WorktreeCleanupTarget | null) => void;
-  onSidebarDrawerOpenChange: (open: boolean) => void;
 };
 
 type Pages = {
-  sidebar?: ReactNode;
   content?: ReactNode;
   /** Sessions the delete dialog removed: All Sessions drops them from the pages it read. */
   onSessionsDeleted: (sessionIds: readonly string[], targetWorkspace?: string) => void;
 };
 
+/** A page with a list of its own beside what is chosen in it; the window's sidebar stays the projects'. */
+function pageSplit({ sidebar, content }: { sidebar: ReactNode; content: ReactNode }): ReactNode {
+  return (
+    <div className="page-frame">
+      <div className="page-split">
+        <div className="page-list">{sidebar}</div>
+        <div className="page-body">{content}</div>
+      </div>
+    </div>
+  );
+}
+
 /**
- * The rail's non-thread pages. Each page hook stays mounted (and idle while its page is hidden)
- * so its selection survives page switches; only the current page's sidebar and body are shown.
+ * The pages beside the conversations. Each page hook stays mounted (and idle while its page is hidden)
+ * so its selection survives page switches; only the current page is shown.
  */
 export function useWorkspacePages(input: WorkspacePagesInput): Pages {
   const { route, workspace, sessions, labels, locale, onError } = input;
@@ -69,15 +79,8 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     agents: input.catalog.agents,
     labels,
     locale,
-    // Picking a folder or a session navigates, like picking a thread: the compact drawer gets out of the way.
-    onSetRoute: (next) => {
-      input.onSidebarDrawerOpenChange(false);
-      input.onSetRoute(next);
-    },
-    onOpenThread: (sessionId) => {
-      input.onSidebarDrawerOpenChange(false);
-      openThread(sessionId);
-    },
+    onSetRoute: input.onSetRoute,
+    onOpenThread: openThread,
     onNewTask: input.onNewTask,
     onRename: input.onRenameSession,
     onPin: input.onPinSession,
@@ -94,18 +97,14 @@ export function useWorkspacePages(input: WorkspacePagesInput): Pages {
     checkout: route.kind === "scm" ? route.checkout : "main",
     labels,
     locale,
-    // Picking a checkout navigates, like picking a thread: the compact drawer gets out of the way.
-    onSelectCheckout: (checkout) => {
-      input.onSidebarDrawerOpenChange(false);
-      input.onSetRoute({ kind: "scm", checkout });
-    },
+    onSelectCheckout: (checkout) => input.onSetRoute({ kind: "scm", checkout }),
     onOpenThread: openThread,
     onCleanupWorktree: (target) => input.onWorktreeCleanupTargetChange({ ...target, workspace: target.workspace ?? workspace, workspaceGen: target.workspaceGen ?? input.workspaceGeneration }),
   });
 
   const onSessionsDeleted = allSessions.forget;
-  if (route.kind === "context") return { ...context, onSessionsDeleted };
-  if (route.kind === "scm") return { ...sourceControl, onSessionsDeleted };
-  if (route.kind === "sessions") return { sidebar: allSessions.sidebar, content: allSessions.content, onSessionsDeleted };
+  if (route.kind === "context") return { content: pageSplit(context), onSessionsDeleted };
+  if (route.kind === "scm") return { content: pageSplit(sourceControl), onSessionsDeleted };
+  if (route.kind === "sessions") return { content: pageSplit(allSessions), onSessionsDeleted };
   return { onSessionsDeleted };
 }

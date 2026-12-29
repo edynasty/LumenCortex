@@ -1,10 +1,16 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { bridge } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { HarnessPermission, HarnessView } from "../../types";
 import { HarnessContext, harnessName } from "../../app/hooks/useHarness";
 import { Dialog } from "../primitives/Dialog";
+import { useLiveReplyText } from "../../app/hooks/useLiveReplyText";
+import { Fold } from "../primitives/Fold";
 import { Icon } from "../primitives/Icon";
+import { Markdown } from "./Markdown";
+import { Thought } from "./Thought";
+import { LogMark } from "./WorkLog";
+import type { CallState } from "./work-log";
 
 export const LiveHarnessContext = createContext<HarnessView | undefined>(undefined);
 
@@ -152,30 +158,64 @@ export function LiveHarness({ sessionId, runId, labels, reconcile, children }: P
   );
 }
 
-/** No synthetic Message, native tool status, verification or clipboard action for provisional output. */
+type Activity = NonNullable<HarnessView["activities"]>[number];
+
+const ACTIVITY_STATE: Record<string, CallState> = { in_progress: "running", completed: "ok", failed: "failed" };
+
+/**
+ * What an external app does and writes now, drawn like the runtime's own turn. It is provisional: no
+ * Message, verification or clipboard action is made from it.
+ */
 export function HarnessTurn({ view, labels }: { view: HarnessView; labels: AppCopy }) {
+  const text = view.text ?? "";
+  // What was written when the thread was opened is there at once; once Core's 128 KiB tail slides
+  // (or redaction rewrites an earlier prefix), skip prefix-only pacing and draw the latest tail directly.
+  const [caughtUp] = useState(text.length);
+  const [stream, setStream] = useState(() => ({ runId: view.runId, text, sliding: text.startsWith("…") }));
+  const sameRun = stream.runId === view.runId;
+  const sliding = (sameRun && stream.sliding) || text.startsWith("…") || (sameRun && !text.startsWith(stream.text));
+  if (!sameRun || text !== stream.text || sliding !== stream.sliding) {
+    setStream({ runId: view.runId, text, sliding });
+  }
+  const shown = useLiveReplyText(text, sliding, caughtUp);
+  const activities = view.activities ?? [];
   return (
-    <div className="msg-assistant is-settled harness-turn" aria-label={harnessName(view.harness)}>
-      {view.thought && <details className="msg-thought"><summary>{labels.messageThought}</summary><div>{view.thought}</div></details>}
-      {Boolean(view.activities?.length) && <section aria-label={labels.harnessActivity} className="harness-activity">
-        {view.activities?.map((item, index) => {
-          const plan = item.kind === "plan";
-          const diff = item.kind === "diff";
-          const status = item.status === "in_progress" ? labels.running : item.status === "pending" ? labels.harnessPending
-            : item.status === "completed" ? labels.harnessDone : item.status === "failed" ? labels.failed : item.status;
-          return (
-            <details key={`${item.id}:${index}`} open={plan}>
-              <summary>
-                <Icon name={plan ? "plan" : diff ? "changes" : "shell"} size={14} />
-                {plan ? labels.plan : diff ? labels.harnessDiff : labels.harnessTool}{item.title && <> · <bdi>{item.title}</bdi></>}
-                {status && <small>{status}</small>}
-              </summary>
-              {item.text && <pre>{item.text}</pre>}
-            </details>
-          );
-        })}
-      </section>}
-      {view.text && <div className="harness-text" dir="auto">{view.text}</div>}
+    <div className="harness-turn" aria-label={harnessName(view.harness)} role="group">
+      {view.thought && (
+        <Thought id={`${view.harness}/${view.runId}`} text={view.thought} live={!view.text && !activities.length} label={labels.messageThought} />
+      )}
+      {activities.length > 0 && (
+        <section aria-label={labels.harnessActivity} className="work-log is-live">
+          {activities.map((item, index) => <ActivityLine key={`${item.id}:${index}`} item={item} labels={labels} />)}
+        </section>
+      )}
+      {view.text && <div className="msg-text" dir="auto"><Markdown text={shown} writing /></div>}
     </div>
+  );
+}
+
+function ActivityLine({ item, labels }: { item: Activity; labels: AppCopy }) {
+  const plan = item.kind === "plan";
+  const [open, setOpen] = useState(plan);
+  const detailId = useId();
+  const state = ACTIVITY_STATE[item.status ?? ""] ?? "none";
+  const status = item.status === "pending" ? labels.harnessPending : item.status === "failed" ? labels.failed
+    : state === "none" ? item.status : "";
+  const line = (
+    <>
+      <LogMark key={state} state={state} icon={state !== "none" ? undefined : plan ? "plan" : item.kind === "diff" ? "changes" : "shell"} />
+      <span className={`log-verb${state === "running" ? " is-live-text" : ""}`}>{plan ? labels.plan : item.kind === "diff" ? labels.harnessDiff : labels.harnessTool}</span>
+      {item.title && <bdi className="log-target" title={item.title}>{item.title}</bdi>}
+      {status && <span className={`log-facts${state === "failed" ? " is-bad" : ""}`}>{status}</span>}
+    </>
+  );
+  if (!item.text) return <div className="log-line">{line}</div>;
+  return (
+    <>
+      <button type="button" className="log-line" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen(!open)}>
+        {line}<Icon name="expand" size={12} className="log-caret" />
+      </button>
+      <Fold open={open} id={detailId}><div className="log-details"><pre tabIndex={0}>{item.text}</pre></div></Fold>
+    </>
   );
 }

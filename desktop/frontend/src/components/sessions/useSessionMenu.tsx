@@ -24,12 +24,16 @@ export type SessionMenuActions = {
   onArchive: (sessionId: string, archived: boolean) => void;
   /** Starts the delete confirmation (and the worktree cleanup it may offer). */
   onDelete: (sessionId: string) => void;
+  /** Stops its run, where the list is the only place to do it. */
+  onStop?: (sessionId: string) => void;
 };
 
 type At = { x: number; y: number };
 
 export function sessionMenuItems(target: SessionMenuTarget, labels: AppCopy, actions: SessionMenuActions, rename: () => void): ContextMenuItem[] {
+  const { onStop } = actions;
   return [
+    ...(onStop && target.active ? [{ id: "stop", label: labels.stop, icon: "stop" as const, run: () => onStop(target.id) }, { kind: "separator" as const }] : []),
     { id: "rename", label: labels.renameThread, icon: "edit", run: rename },
     { id: "pin", label: target.pinned ? labels.unpinThread : labels.pinThread, icon: "pin", run: () => actions.onPin(target.id, !target.pinned) },
     {

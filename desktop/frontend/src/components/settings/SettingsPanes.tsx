@@ -10,13 +10,16 @@ import { AppIcon, BrandMark } from "../brand/A1Mark";
 import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
-import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DefaultModelFast } from "../provider/ModelFast";
 import { IconButton } from "../primitives/IconButton";
+import { AppearanceSection } from "./AppearanceSection";
 import { DaemonSection } from "./DaemonSection";
 import { DraftBar, draftBarLabels } from "./DraftBar";
 import { useDraft } from "./draft-store";
+import { IslandSection } from "./IslandSection";
 import { ScopeTag } from "./ScopeTag";
+import { settingsCopy } from "./settings-copy";
+import { SettingRow, SettingSection } from "./SettingRow";
 
 export function GeneralPane({ locale, labels, workspace, themePreference, config, configFailed, onLocaleChange, onThemePreferenceChange, onOpenModels, onConfigChanged, onError }: {
   configFailed?: boolean;
@@ -32,51 +35,22 @@ export function GeneralPane({ locale, labels, workspace, themePreference, config
   onConfigChanged: () => void;
   onError: (message: string) => void;
 }) {
-  const themeOption = (value: ThemePreference, icon: "system" | "light" | "dark", label: string) => ({
-    value,
-    title: label,
-    label: <><Icon name={icon} size={14} />{label}</>,
-  });
   const where = { globalPath: config.globalPath, workspace };
   return (
-    <div className="pane general-pane">
-      <section className="pane-section">
-        <h4><Icon name="system" size={16} />{labels.appearance}<ScopeTag scope="local" labels={labels} where={where} /></h4>
-        <div className="setting-row" data-setting="general.theme">
-          <span>{labels.theme}</span>
-          <SegmentedControl
-            ariaLabel={labels.theme}
-            value={themePreference}
-            onChange={onThemePreferenceChange}
-            options={[
-              themeOption("system", "system", labels.appearanceSystem),
-              themeOption("light", "light", labels.appearanceLight),
-              themeOption("dark", "dark", labels.appearanceDark),
-            ]}
-          />
-        </div>
-        <div className="setting-row" data-setting="general.language">
-          <span>{labels.languageLabel}</span>
-          <SegmentedControl
-            ariaLabel={labels.languageLabel}
-            value={locale}
-            onChange={onLocaleChange}
-            options={[{ value: "zh-CN", label: "简体中文" }, { value: "en", label: "English" }]}
-          />
-        </div>
-      </section>
-      {!configFailed && <section className="pane-section">
-        <h4><Icon name="model" size={16} />{labels.settingsDefaults}</h4>
-        {/* Set where the model is configured (Models & providers), globally or for the project. */}
-        <div className="setting-row" data-setting="general.defaultModel">
-          <span>{labels.settingsDefaultModel}</span>
-          <span className="setting-value">
-            <span className="mono" title={config.model}>{config.model || labels.settingsNoDefaultModel}</span>
+    <div className="pane">
+      <AppearanceSection locale={locale} labels={labels} where={where} themePreference={themePreference}
+        onLocaleChange={onLocaleChange} onThemePreferenceChange={onThemePreferenceChange} />
+      <IslandSection locale={locale} labels={labels} where={where} />
+      {!configFailed && (
+        <SettingSection title={labels.settingsDefaults}>
+          {/* Set where the model is configured (Models & providers), globally or for the project. */}
+          <SettingRow title={labels.settingsDefaultModel} hint={settingsCopy[locale].opensModels} anchor="general.defaultModel">
+            <span className="setting-value mono" title={config.model}>{config.model || labels.settingsNoDefaultModel}</span>
             <IconButton icon={<Icon name="expand" size={15} />} label={labels.settingsModels} onClick={onOpenModels} />
-          </span>
-        </div>
-        <DefaultModelFast locale={locale} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
-      </section>}
+          </SettingRow>
+          <DefaultModelFast locale={locale} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
+        </SettingSection>
+      )}
       <ConcurrencySection labels={labels} workspace={workspace} config={config} onConfigChanged={onConfigChanged} onError={onError} />
     </div>
   );
@@ -151,11 +125,7 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
     return { ...current, [key]: String(Math.min(state.max[key], Math.max(1, n + delta))) };
   });
   const row = (key: keyof AgentConcurrency, hint: string) => (
-    <div className="setting-row">
-      <span className="setting-list-main">
-        <span>{label(key)}</span>
-        <span className="pane-hint">{fill(hint, { value: state.default[key] })}</span>
-      </span>
+    <SettingRow title={label(key)} hint={fill(hint, { value: state.default[key] })}>
       <div className="number-stepper">
         <IconButton icon={<Icon name="minus" size={14} />} label={fill(labels.stepDown, { field: label(key) })}
           disabled={saving || Number(texts[key]) <= 1} onClick={() => step(key, -1)} />
@@ -175,18 +145,21 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
         <IconButton icon={<Icon name="plus" size={14} />} label={fill(labels.stepUp, { field: label(key) })}
           disabled={saving || Number(texts[key]) >= state.max[key]} onClick={() => step(key, 1)} />
       </div>
-    </div>
+    </SettingRow>
   );
 
   return (
-    <section className="pane-section" aria-labelledby="settings-concurrency" data-setting="general.concurrency">
-      <h4 id="settings-concurrency">
-        <Icon name="agents" size={16} />{labels.settingsConcurrency}
-        <ScopeTag scope="global" labels={labels} where={{ globalPath: config.globalPath, workspace }} />
-      </h4>
+    <SettingSection
+      title={labels.settingsConcurrency}
+      anchor="general.concurrency"
+      scope={<ScopeTag scope="global" labels={labels} where={{ globalPath: config.globalPath, workspace }} />}
+      actions={!sameTexts(texts, defaults) && (
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => draft.set(defaults)}>{labels.draftRestoreDefaults}</Button>
+      )}
+      note={labels.settingsConcurrencyNote}
+    >
       {row("maxAgents", labels.settingsMaxAgentsHint)}
       {row("maxChildrenPerParent", labels.settingsMaxChildrenHint)}
-      <p className="pane-hint">{labels.settingsConcurrencyNote}</p>
       <DraftBar
         labels={draftBarLabels(labels)}
         dirty={draft.dirty}
@@ -195,10 +168,8 @@ export function ConcurrencySection({ labels, workspace, config, onConfigChanged,
         effect={labels.effectNextRun}
         onSave={save}
         onDiscard={draft.discard}
-        onRestoreDefaults={() => draft.set(defaults)}
-        restoreDisabled={sameTexts(texts, defaults)}
       />
-    </section>
+    </SettingSection>
   );
 }
 
@@ -209,32 +180,28 @@ export function WorkspacePane({ labels, workspace, config, trusting, onTrust }: 
   trusting: boolean;
   onTrust: () => void;
 }) {
-  if (!workspace) return <p className="pane-intro">{labels.settingsNoProject}</p>;
+  if (!workspace) return <p className="setting-note">{labels.settingsNoProject}</p>;
   return (
     <div className="pane">
-      <div className={`trust-card ${config.trusted ? "is-trusted" : ""}`}>
-        <Icon name={config.trusted ? "verified" : "lock"} size={18} />
-        <div>
-          <strong>{config.trusted ? labels.settingsTrusted : labels.settingsUntrusted}</strong>
-          <p>{config.trusted ? labels.settingsTrustedBody : labels.settingsUntrustedBody}</p>
-          <p className="mono muted">{config.workspacePath || workspace}</p>
+      <SettingSection note={labels.configTrustHint}>
+        <SettingRow
+          icon={<Icon name={config.trusted ? "verified" : "lock"} size={15} />}
+          className={config.trusted ? "is-ok" : "is-warn"}
+          title={config.trusted ? labels.settingsTrusted : labels.settingsUntrusted}
+          hint={config.trusted ? labels.settingsTrustedBody : labels.settingsUntrustedBody}
+        >
           {!config.trusted && (
-            <div className="editor-actions">
-              <Button size="sm" variant="primary" disabled={trusting} onClick={onTrust}>
-                {trusting ? labels.configTrusting : labels.configTrustWorkspace}
-              </Button>
-            </div>
+            <Button size="sm" variant="primary" disabled={trusting} onClick={onTrust}>
+              {trusting ? labels.configTrusting : labels.configTrustWorkspace}
+            </Button>
           )}
-          <p className="muted">{labels.configTrustHint}</p>
-        </div>
-      </div>
-      <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} onTrust={onTrust} />
-      {config.globalPath && (
-        <section className="pane-section">
-          <h4>{labels.settingsGlobalConfig}</h4>
-          <p className="mono muted">{config.globalPath}</p>
-        </section>
-      )}
+        </SettingRow>
+        <SettingRow title={labels.aboutWorkspace} className="is-path"><span className="setting-value mono">{config.workspacePath || workspace}</span></SettingRow>
+        {config.globalPath && (
+          <SettingRow title={labels.settingsGlobalConfig} className="is-path"><span className="setting-value mono">{config.globalPath}</span></SettingRow>
+        )}
+      </SettingSection>
+      <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} onTrust={config.trusted ? onTrust : undefined} />
     </div>
   );
 }
@@ -261,39 +228,34 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
     }
   };
   return (
-    <div className="pane about-pane">
+    <div className="pane">
       <section className="about-hero">
-        <AppIcon size={96} />
+        <AppIcon size={72} />
         <div>
           <h4>LumenCortex</h4>
-          <p className="muted">{labels.tagline}</p>
+          <p>{labels.tagline}</p>
         </div>
       </section>
-      <section className="pane-section">
-        {rows.map((row) => (
-          <div key={row.key} className="setting-row">
-            <span>{row.label}</span>
-            <span className="mono muted">{row.value}</span>
-          </div>
-        ))}
-        <div className="setting-row"><span>{labels.aboutWorkspace}</span><span className="mono muted">{workspace || "—"}</span></div>
-        <div className="setting-row"><span>{labels.aboutDatabase}</span><span className="mono muted">{databaseLabel(labels, workspace, health?.database)}</span></div>
-      </section>
-      <DaemonSection labels={labels} />
-      <div className="editor-actions">
-        <Button size="sm" variant="ghost" icon={<Icon name="copy" size={13} />} onClick={() => void copy()}>
-          {copied ? labels.aboutCopiedVersion : labels.aboutCopyVersion}
-        </Button>
-      </div>
-      <section className="pane-section">
-        <h4>{labels.aboutIdentity}</h4>
-        <p className="pane-intro">{labels.aboutIdentityNote}</p>
+      <SettingSection
+        title={settingsCopy[locale].versionTitle}
+        actions={
+          <Button size="sm" variant="ghost" icon={<Icon name={copied ? "checkmark" : "copy"} size={13} />} onClick={() => void copy()}>
+            {copied ? labels.aboutCopiedVersion : labels.aboutCopyVersion}
+          </Button>
+        }
+      >
+        {rows.map((row) => <SettingRow key={row.key} title={row.label} className="is-path"><span className="setting-value mono">{row.value}</span></SettingRow>)}
+        <SettingRow title={labels.aboutWorkspace} className="is-path"><span className="setting-value mono">{workspace || "—"}</span></SettingRow>
+        <SettingRow title={labels.aboutDatabase} className="is-path"><span className="setting-value mono">{databaseLabel(labels, workspace, health?.database)}</span></SettingRow>
+      </SettingSection>
+      <div className="pane" data-setting="about.daemon"><DaemonSection labels={labels} /></div>
+      <SettingSection title={labels.aboutIdentity} note={labels.aboutIdentityNote}>
         <div className="icon-specimens">
-          <figure><AppIcon size={128} /><figcaption>128</figcaption></figure>
+          <figure><AppIcon size={96} /><figcaption>96</figcaption></figure>
           <figure className="small"><AppIcon size={64} /><AppIcon size={32} /><AppIcon size={16} /><figcaption>64 · 32 · 16</figcaption></figure>
           <figure className="small mark"><BrandMark size={48} variant="glass" /><BrandMark size={20} /><figcaption>glass · flat</figcaption></figure>
         </div>
-      </section>
+      </SettingSection>
     </div>
   );
 }

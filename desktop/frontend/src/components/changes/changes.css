@@ -1,0 +1,200 @@
+/*
+ * What a thread changed: one scroll of files, each under a header that stays, with full-width soft grounds
+ * for added and removed lines. The rows (.diff-lines) are also the diff of Source Control and of the IDE.
+ */
+
+.changes { position: relative; display: flex; flex-direction: column; flex: 1; width: 100%; min-width: 0; min-height: 0; color: var(--fg); }
+
+/* —— Toolbar —— */
+.changes-bar { display: flex; align-items: center; gap: var(--sp-2); flex: none; min-width: 0; height: 40px; padding: 0 var(--sp-2) 0 var(--sp-3); border-bottom: 1px solid var(--line); }
+.changes-bar-files { overflow: hidden; color: var(--fg); font-size: var(--text-sm); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.changes-bar-quiet { overflow: hidden; color: var(--fg-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.changes-bar-running { display: inline-flex; align-items: center; gap: 6px; min-width: 14px; overflow: hidden; color: var(--fg-2); font-size: var(--text-xs); white-space: nowrap; }
+.changes-bar-running > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.changes-bar-space { flex: 1; }
+.changes-bar-group { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+
+/* —— Notices —— */
+.changes-alert { display: flex; align-items: center; gap: var(--sp-2); flex: none; min-height: 32px; padding: 3px var(--sp-2) 3px var(--sp-3); border-bottom: 1px solid var(--line); color: var(--fg-2); font-size: var(--text-xs); }
+.changes-alert > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.changes-alert.is-bad { background: var(--bad-soft); color: var(--bad); }
+.changes-revert-path { margin: 0; overflow-wrap: anywhere; color: var(--fg-2); }
+
+/* —— File list and scroll —— */
+.changes-main { position: relative; display: flex; flex: 1; min-height: 0; }
+.changes-scroll { flex: 1; min-width: 0; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; }
+/* Over the rows and the headers, which would cover a ring of the scroller's own. */
+.changes-main > .changes-scroll:focus-visible { outline: none; }
+.changes-main:has(> .changes-scroll:focus-visible)::after { content: ""; position: absolute; inset: 0; z-index: 3; box-shadow: inset 0 0 0 1.5px var(--focus-ring); pointer-events: none; }
+.diff-list { flex: none; width: 232px; overflow: hidden auto; padding: 6px; border-right: 1px solid var(--line); overscroll-behavior: contain; animation: fade-in var(--dur-base) var(--ease-out); }
+/* Without room beside the diff the list lies over it. */
+.changes-main.is-over .diff-list { position: absolute; inset: 0 auto 0 0; z-index: 4; width: min(272px, 82%); background: var(--surface-float-solid); box-shadow: var(--shadow-float); }
+.diff-list-filter { display: flex; align-items: center; gap: 6px; height: var(--ctl-sm); margin-bottom: 4px; padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--surface-control); color: var(--fg-3); }
+.diff-list-filter:focus-within { box-shadow: inset 0 0 0 1px var(--accent-line); }
+.diff-list-filter input { flex: 1; min-width: 0; padding: 0; border: none; outline: none; background: none; color: var(--fg); font-size: var(--text-xs); }
+.diff-list-filter input::placeholder { color: var(--fg-3); }
+.diff-list-none { margin: var(--sp-3) var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); }
+.diff-list [role="listbox"] { border-radius: var(--r-md); outline: none; }
+.diff-list [role="listbox"]:focus-visible .diff-list-file.is-current { box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
+.diff-list-folder { margin: 0; padding: var(--sp-2) var(--sp-2) 3px; overflow: hidden; color: var(--fg-3); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.diff-list-folder bdi { direction: ltr; unicode-bidi: isolate; }
+.diff-list-file { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--sp-2) 0 6px; border-radius: var(--r-md); color: var(--fg); font-size: var(--text-xs); cursor: default; }
+.diff-list-file.is-viewed { color: var(--fg-3); }
+.diff-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-list-file .diff-count { gap: 4px; font-size: var(--text-3xs); }
+.diff-list-viewed { flex: none; color: var(--fg-4); }
+
+/* —— A file —— */
+.diff-file { border-bottom: 1px solid var(--line); }
+.diff-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 var(--sp-2) 0 6px; background: var(--surface-content-solid); }
+/* The line that parts the header from the code under it; a folded file has none. */
+.diff-head:has(> [aria-expanded="true"])::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--line); }
+.diff-head:hover { background: linear-gradient(var(--state-hover), var(--state-hover)) var(--surface-content-solid); }
+.diff-head-fold { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--r-xs); background: none; color: var(--fg-3); }
+.diff-head-fold svg { transition: transform var(--dur-base) var(--ease-standard); }
+.diff-head-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.diff-head .path { flex: 0 1 auto; }
+.diff-head-old { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--fg-3); font-family: var(--font-mono); font-size: var(--mono-size); text-overflow: ellipsis; white-space: nowrap; }
+.diff-head .file-status.st-R { color: var(--fg-2); }
+.diff-list .file-status.st-R { color: var(--fg-2); }
+/* A change that came while the view was open and has not been looked at. */
+.diff-head-fresh { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: mark-in var(--dur-base) var(--ease-out); }
+.diff-head-end { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; padding-left: var(--sp-1); }
+.diff-head-end > .diff-count { margin-right: 4px; }
+.diff-head-end .icon-btn { width: 24px; height: 24px; }
+/* The file's own buttons wait for the pointer or the focus; the menu beside them always has them. */
+.diff-head-tools { display: inline-flex; gap: 2px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.diff-head:hover .diff-head-tools, .diff-head:focus-within .diff-head-tools { opacity: 1; }
+.diff-viewed { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 4px; border-radius: var(--r-sm); color: var(--fg-3); font-size: var(--text-2xs); cursor: default; }
+.diff-viewed:hover { color: var(--fg); }
+.diff-viewed input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.diff-viewed input + span { display: grid; place-items: center; width: 14px; height: 14px; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px var(--fg-4); color: transparent; }
+.diff-viewed input:checked + span { background: var(--fill-strong); box-shadow: none; color: var(--fg-on-strong); }
+.diff-viewed input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.is-panel .diff-viewed-word { display: none; }
+/* Many files at once, or a header that must not move: the fold lands without travelling. */
+.fold.is-still { transition: none; }
+
+/* —— Rows —— */
+.diff-lines { position: relative; padding: 4px 0 6px; font-family: var(--font-mono); font-size: var(--mono-size); line-height: 20px; tab-size: 4; --gutter: calc(var(--digits) * 6.7px + 18px); }
+.diff-row { position: relative; display: flex; min-height: 20px; }
+.diff-row.is-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.diff-cell { position: relative; display: flex; min-width: 0; }
+.diff-cell[data-side="new"] { box-shadow: inset 1px 0 0 var(--line); }
+.diff-cell.is-none { background: var(--surface-card); }
+.diff-num { position: relative; flex: none; width: var(--gutter); padding-right: 10px; color: var(--fg-3); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; text-align: right; user-select: none; -webkit-user-select: none; }
+/* One number while the panel is narrow: the new side's, and the old one's for a removed line. */
+.diff-row > .diff-num.is-old { display: none; }
+.diff-row.is-del > .diff-num.is-old { display: block; }
+.diff-row.is-del > .diff-num.is-new { display: none; }
+.has-both-numbers .diff-row.diff-row > .diff-num.diff-num { display: block; }
+.has-both-numbers .diff-row > .diff-num.is-old { width: calc(var(--gutter) - 4px); }
+.diff-lines code { position: relative; flex: 1; min-width: 0; padding-right: var(--sp-2); border-left: 18px solid transparent; overflow: hidden; color: var(--fg); font-size: inherit; white-space: pre; }
+.diff-text { display: inline-block; transform: translateX(var(--shift, 0)); }
+.is-wrapped code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.is-wrapped .diff-text { display: inline; transform: none; }
+.is-add > code, .is-add > .diff-num { background: var(--diff-add-bg); }
+.is-del > code, .is-del > .diff-num { background: var(--diff-del-bg); }
+.is-add > .diff-num { color: var(--ok); }
+.is-del > .diff-num { color: var(--bad); }
+/* The sign hangs from the number: the code clips at its own edge when lines move sideways. */
+.diff-num::before { position: absolute; left: calc(100% + 4px); z-index: 1; font-size: var(--mono-size); }
+.is-add > .diff-num:not(.is-old)::before { content: "+"; }
+.is-del > .diff-num:not(.is-new)::before { content: "−"; }
+.has-both-numbers .diff-row.is-del > .diff-num.is-old::before { content: none; }
+.has-both-numbers .diff-row.is-del > .diff-num.is-new::before { content: "−"; }
+.diff-word { border-radius: 2px; background: none; color: inherit; }
+.is-add .diff-word { background: var(--diff-add-mark); }
+.is-del .diff-word { background: var(--diff-del-mark); }
+/* The grounds take contrast from the syntax colours; leaning on the text colour gives it back (>= 4.5:1). */
+.diff-lines :is(.is-add, .is-del) { --lean: 25%; }
+.diff-lines .diff-word { --lean: 70%; }
+:root .diff-lines :is(.is-add, .is-del) .hl.has-color { color: color-mix(in srgb, var(--fg) var(--lean), var(--hl-dark, var(--fg))); }
+:root[data-theme="light"] .diff-lines :is(.is-add, .is-del) .hl.has-color { color: color-mix(in srgb, var(--fg) var(--lean), var(--hl-light, var(--fg))); }
+/* What the text cannot show of its line: no line break at the end, the other line ending, a cut. */
+.diff-text[data-note]::after { content: attr(data-note); margin-left: var(--sp-3); color: var(--fg-3); font-family: var(--font-ui); font-size: var(--text-2xs); }
+/* A selection in the split layout stays in the column it began in. */
+.diff-lines[data-selecting="old"] .diff-cell[data-side="new"], .diff-lines[data-selecting="new"] .diff-cell[data-side="old"] { user-select: none; -webkit-user-select: none; }
+
+/* The change the keyboard stands on, and lines picked for a comment. */
+.diff-row.is-picked::before, .diff-cell.is-picked::before { content: ""; position: absolute; inset: 0 auto 0 0; z-index: 1; width: 2px; background: var(--accent); }
+.is-picked > .diff-num { color: var(--fg); }
+.diff-row.is-picked:not(.is-add, .is-del) > :is(code, .diff-num), .diff-cell.is-picked:not(.is-add, .is-del) > :is(code, .diff-num) { background: var(--accent-soft); }
+
+/* The gutter offers a comment: a plus over the line number. */
+.can-comment .diff-num { cursor: pointer; }
+.can-comment .diff-row:not(.is-split):hover > .diff-num.is-new::after, .can-comment .diff-row.is-del:hover > .diff-num.is-old::after, .can-comment .diff-cell:hover > .diff-num::after {
+  content: "+"; position: absolute; top: 2px; right: 0; width: 16px; height: 16px; border-radius: var(--r-xs); background: var(--accent-fill); color: var(--fg-on-accent);
+  font-size: var(--text-sm); line-height: 15px; text-align: center;
+}
+.has-both-numbers.changes-scroll .diff-row.is-del:hover > .diff-num.is-new::after { content: none; }
+
+/* —— Folded stretches —— */
+.diff-gap { display: flex; align-items: center; height: 28px; padding-right: var(--sp-2); color: var(--fg-3); font-family: var(--font-ui); font-size: var(--text-2xs); }
+.diff-gap button { border: none; border-radius: var(--r-xs); background: none; color: inherit; font: inherit; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
+.diff-gap button:hover { background: var(--state-hover); color: var(--fg); }
+.diff-gap-steps { display: flex; flex: none; justify-content: flex-end; width: calc(var(--gutter) + 10px); }
+.has-both-numbers .diff-gap-steps { width: calc(var(--gutter) * 2 + 6px); }
+.has-both-numbers .diff-lines:has(.is-split) .diff-gap-steps { width: calc(var(--gutter) + 10px); }
+.diff-gap-step { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; }
+.diff-gap-all { flex: none; height: 20px; padding: 0 var(--sp-2); line-height: 20px; }
+.diff-gap-section { min-width: 0; margin-left: 4px; overflow: hidden; font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.diff-refusal { margin: 0; padding: 6px var(--sp-3) 0; color: var(--fg-2); font-size: var(--text-xs); }
+
+/* —— Sideways —— one scroller for all lines, at the bottom of the view while the file is read. */
+.diff-sideways { position: sticky; bottom: 0; z-index: 1; overflow: auto hidden; margin-bottom: -6px; }
+.diff-sideways > span { display: block; width: calc(var(--columns) * 1ch + var(--gutter) + 40px); height: 1px; }
+.has-both-numbers .diff-sideways > span { width: calc(var(--columns) * 1ch + var(--gutter) * 2 + 40px); }
+.diff-lines:has(.is-split) .diff-sideways > span { width: calc(50% + var(--columns) * 1ch + var(--gutter) + 40px); }
+
+/* —— Comments —— */
+.diff-under { display: flex; flex-direction: column; gap: 6px; padding: 6px var(--sp-3) 8px var(--gutter, var(--sp-3)); font-family: var(--font-ui); }
+.diff-comment { max-width: 640px; border-radius: var(--r-md); background: var(--surface-raised); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: 1.5; animation: rise-in var(--dur-base) var(--ease-out); }
+.diff-comment header { display: flex; align-items: center; gap: var(--sp-2); height: 28px; padding: 2px 4px 0 var(--sp-3); color: var(--fg-3); font-size: var(--text-2xs); }
+.diff-comment-gone { color: var(--warn); font-size: var(--text-2xs); }
+.diff-comment-actions { display: inline-flex; gap: 2px; margin-left: auto; }
+.diff-comment-actions .icon-btn { width: 24px; height: 24px; }
+.diff-comment p { margin: 0; padding: 0 var(--sp-3) 9px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.diff-comment.is-draft { box-shadow: 0 0 0 1px var(--accent-line); }
+.diff-comment textarea { display: block; width: 100%; padding: 9px var(--sp-3) 4px; border: none; outline: none; resize: none; background: none; color: var(--fg); font: inherit; }
+.diff-comment textarea::placeholder, .review-bar textarea::placeholder, .commit-row input::placeholder { color: var(--fg-3); }
+.diff-comment footer { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px var(--sp-3); }
+.diff-comment-where { flex: 1; min-width: 0; overflow: hidden; color: var(--fg-3); font-size: var(--text-2xs); text-overflow: ellipsis; white-space: nowrap; }
+.diff-key { font-family: var(--font-ui); font-size: var(--text-2xs); opacity: .8; }
+
+/* —— What is sent, and the commit —— */
+.review-bar { flex: none; border-top: 1px solid var(--line); animation: fade-in var(--dur-base) var(--ease-out); }
+.review-bar-row { display: flex; align-items: flex-end; gap: var(--sp-2); padding: 7px var(--sp-2) 7px var(--sp-3); }
+.review-bar-count { display: inline-flex; align-items: center; gap: 4px; flex: none; height: var(--ctl-sm); padding: 0 8px 0 4px; border: none; border-radius: var(--r-sm); background: var(--state-selected); color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-medium); white-space: nowrap; }
+.review-bar-count svg { color: var(--fg-3); transform: rotate(-90deg); transition: transform var(--dur-base) var(--ease-standard); }
+.review-bar-count[aria-expanded="true"] svg { transform: rotate(90deg); }
+.review-bar textarea { flex: 1; min-width: 0; padding: 4px 0; border: none; outline: none; resize: none; background: none; color: var(--fg); font-family: inherit; font-size: var(--text-sm); line-height: 18px; }
+.review-bar-notice { margin: 0; padding: 0 var(--sp-3) 8px; color: var(--bad); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.review-bar-list { max-height: 208px; margin: 0; padding: 6px 6px 0; overflow-y: auto; list-style: none; }
+.review-bar-list li { display: flex; align-items: center; gap: 4px; border-radius: var(--r-sm); }
+.review-bar-list li:hover { background: var(--state-hover); }
+.review-bar-list li > button:first-child { display: flex; align-items: baseline; gap: var(--sp-2); flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: none; border-radius: var(--r-sm); background: none; color: var(--fg); font-size: var(--text-xs); line-height: 28px; text-align: left; }
+.review-bar-where { flex: none; max-width: 50%; overflow: hidden; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+.review-bar-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit-row { display: flex; align-items: center; gap: var(--sp-2); flex: none; padding: 7px var(--sp-2) 7px var(--sp-3); border-top: 1px solid var(--line); }
+.commit-row > svg { flex: none; color: var(--fg-4); }
+.commit-row input { flex: 1; min-width: 0; height: var(--ctl-sm); padding: 0; border: none; outline: none; background: none; color: var(--fg); font-size: var(--text-sm); }
+/* These fields have no frame of their own: the row they stand in shows the focus. */
+.review-bar-row:has(textarea:focus), .commit-row:has(input:focus) { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* —— Without rows —— */
+.diff-note { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: var(--sp-3) var(--sp-3) var(--sp-4) 32px; color: var(--fg-2); font-size: var(--text-sm); }
+.diff-note p { margin: 0; overflow-wrap: anywhere; }
+.diff-note-body { color: var(--fg-3); font-size: var(--text-xs); }
+.diff-skeleton { display: flex; flex-direction: column; gap: 10px; padding: var(--sp-3) var(--sp-3) var(--sp-4) 56px; }
+.diff-skeleton > span { height: 8px; border-radius: var(--r-xs); background: var(--surface-control); }
+.diff-skeleton > .is-head { height: 10px; margin: 0 0 4px -44px; }
+.changes-blank { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: min(100%, 420px); padding: var(--sp-8) var(--sp-6); color: var(--fg-3); font-size: var(--text-sm); text-align: center; }
+.changes-blank svg { margin-bottom: 4px; color: var(--fg-4); }
+.changes-blank strong { color: var(--fg); font-weight: var(--weight-medium); }
+.changes-blank p { max-width: 320px; margin: 0; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 1.5; }
+.changes-blank .btn { margin-top: 6px; }
+
+/* —— One file in a view with its own header (Source Control, the IDE) —— */
+.file-diff { overscroll-behavior: contain; flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; outline: none; }
+.file-diff:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }

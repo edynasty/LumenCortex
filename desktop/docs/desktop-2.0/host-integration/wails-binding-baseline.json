@@ -104,6 +104,21 @@
       ]
     },
     {
+      "method": "ApproveListedGate",
+      "params": [
+        "string",
+        "string",
+        "string"
+      ],
+      "results": [
+        "desktop/backend.GateApproval",
+        "error"
+      ],
+      "domain": "permissions",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "ApproveWorkflowGate",
       "params": [
         "string",
@@ -185,6 +200,22 @@
       "target": "host",
       "coreTypes": [
         "core/hostapi.HubTaskSpec"
+      ]
+    },
+    {
+      "method": "ConfigureIsland",
+      "params": [
+        "desktop/main.IslandConfig"
+      ],
+      "results": [
+        "error"
+      ],
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": [
+        "core/hostapi.HarnessSetting",
+        "core/internal/agent.DebugBreakpoint",
+        "core/internal/agent.DebugOptions"
       ]
     },
     {
@@ -1716,6 +1747,18 @@
       "coreTypes": []
     },
     {
+      "method": "ListProjects",
+      "params": [
+        "[]string"
+      ],
+      "results": [
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "ListSessions",
       "params": [
         "int",
@@ -1811,6 +1854,17 @@
         "core/internal/ipynb.Document",
         "core/runtime.ExecutionNotebook"
       ]
+    },
+    {
+      "method": "NoProjectDir",
+      "params": [],
+      "results": [
+        "string",
+        "error"
+      ],
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": []
     },
     {
       "method": "OpenWorkspace",
@@ -2987,6 +3041,16 @@
       ]
     },
     {
+      "method": "ShowThread",
+      "params": [
+        "string"
+      ],
+      "results": [],
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": []
+    },
+    {
       "method": "StartAgent",
       "params": [
         "string",
@@ -3102,6 +3166,20 @@
         "error"
       ],
       "domain": "workspace",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
+      "method": "StopListedSession",
+      "params": [
+        "string",
+        "string"
+      ],
+      "results": [
+        "desktop/backend.StopOutcome",
+        "error"
+      ],
+      "domain": "execution",
       "target": "host",
       "coreTypes": []
     },
@@ -3301,6 +3379,23 @@
       ]
     },
     {
+      "method": "UpdateListedSession",
+      "params": [
+        "string",
+        "string",
+        "core/runtime.SessionUIPatch"
+      ],
+      "results": [
+        "desktop/backend.SessionPresentationResult",
+        "error"
+      ],
+      "domain": "session",
+      "target": "host",
+      "coreTypes": [
+        "core/runtime.SessionUIPatch"
+      ]
+    },
+    {
       "method": "UpdateSessionUI",
       "params": [
         "string",
@@ -3332,6 +3427,19 @@
       "coreTypes": [
         "core/internal/agent.DebugBreakpoint"
       ]
+    },
+    {
+      "method": "WatchReplies",
+      "params": [
+        "uint64",
+        "[]string"
+      ],
+      "results": [
+        "error"
+      ],
+      "domain": "events",
+      "target": "host",
+      "coreTypes": []
     },
     {
       "method": "WatchSessionEvents",
@@ -3402,6 +3510,27 @@
       "payload": "desktop/main.runtimeEvent",
       "domain": "events",
       "target": "host",
+      "coreTypes": []
+    },
+    {
+      "event": "session:reply",
+      "payload": "desktop/backend.ReplyNotice",
+      "domain": "events",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
+      "event": "project:state",
+      "payload": "desktop/backend.ProjectState",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
+      "event": "island:open",
+      "payload": "desktop/main.IslandTarget",
+      "domain": "desktop",
+      "target": "desktop",
       "coreTypes": []
     },
     {
@@ -5937,6 +6066,13 @@
         "size int64 ,omitempty"
       ]
     },
+    "desktop/backend.GateApproval": {
+      "kind": "struct",
+      "fields": [
+        "started bool",
+        "startError string ,omitempty"
+      ]
+    },
     "desktop/backend.GitStatus": {
       "kind": "struct",
       "fields": [
@@ -6175,6 +6311,14 @@
         "contentBytes int ,omitempty"
       ]
     },
+    "desktop/backend.PendingGate": {
+      "kind": "struct",
+      "fields": [
+        "id string",
+        "title string",
+        "more int ,omitempty"
+      ]
+    },
     "desktop/backend.PluginCatalog": {
       "kind": "struct",
       "fields": [
@@ -6343,6 +6487,17 @@
         "targetOutcome string ,omitempty"
       ]
     },
+    "desktop/backend.ProjectState": {
+      "kind": "struct",
+      "fields": [
+        "path string",
+        "state desktop/backend.WorkspaceState",
+        "doing map[string]desktop/backend.RunStep ,omitempty",
+        "gates map[string]desktop/backend.PendingGate ,omitempty",
+        "unseen []string ,omitempty",
+        "error string ,omitempty"
+      ]
+    },
     "desktop/backend.ProviderCatalog": {
       "kind": "struct",
       "fields": [
@@ -6417,6 +6572,27 @@
       "fields": [
         "sessionId string",
         "leaseId string"
+      ]
+    },
+    "desktop/backend.ReplyNotice": {
+      "kind": "struct",
+      "fields": [
+        "sessionId string",
+        "kind string",
+        "attempt int64 ,omitempty",
+        "text string ,omitempty",
+        "thought string ,omitempty",
+        "truncated bool ,omitempty",
+        "tool string ,omitempty",
+        "toolBytes int64 ,omitempty",
+        "seq int64 ,omitempty"
+      ]
+    },
+    "desktop/backend.RunStep": {
+      "kind": "struct",
+      "fields": [
+        "tool string",
+        "target string ,omitempty"
       ]
     },
     "desktop/backend.RuntimeEventDetails": {
@@ -6810,6 +6986,49 @@
       "fields": [
         "(embedded) desktop/backend.HostEventsPage",
         "refusal *desktop/main.HostEventsHistoryRefusal ,omitempty"
+      ]
+    },
+    "desktop/main.IslandConfig": {
+      "kind": "struct",
+      "fields": [
+        "enabled bool",
+        "display string",
+        "labels desktop/main.IslandLabels",
+        "verbs map[string]string",
+        "causes map[string]string",
+        "run desktop/backend.AgentConfig"
+      ]
+    },
+    "desktop/main.IslandLabels": {
+      "kind": "struct",
+      "fields": [
+        "running string",
+        "waiting string",
+        "needs string",
+        "done string",
+        "failed string",
+        "stopped string",
+        "writing string",
+        "approve string",
+        "approving string",
+        "view string",
+        "approveFailed string",
+        "continueFailed string",
+        "noProject string",
+        "runningCount string",
+        "waitingCount string",
+        "endedCount string",
+        "more string",
+        "now string",
+        "minutes string",
+        "hours string"
+      ]
+    },
+    "desktop/main.IslandTarget": {
+      "kind": "struct",
+      "fields": [
+        "path string",
+        "sessionId string"
       ]
     },
     "desktop/main.RecoveryAuthorizeCommandResult": {

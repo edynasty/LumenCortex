@@ -95,7 +95,6 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
   const blocked = skillBlocked(selected);
   /** A skill Core writes: LumenCortex's own root, not a link. Everything else is read-only. */
   const editable = Boolean(selected && !selected.readOnly && !blocked);
-  const canToggle = Boolean(selected && !blocked);
   /** How many skills a run of this workspace actually receives (trusted project roots only). */
   const reachable = useMemo(() => {
     if (trusted) return effective.filter((skill) => skill.enabled && !skillBlocked(skill)).length;
@@ -235,11 +234,11 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
     }
   }
 
-  async function toggleEnabled() {
-    if (!selected || !canToggle || busy) return;
+  async function toggleEnabled(skill: Skill) {
+    if (skillBlocked(skill) || busy) return;
     setBusy(true);
     try {
-      await bridge.setSkillEnabled(selected.scope, selected.id, !selected.enabled);
+      await bridge.setSkillEnabled(skill.scope, skill.id, !skill.enabled);
       await refresh();
     } catch (err) {
       onError(String(err));
@@ -249,8 +248,8 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
   }
 
   return {
-    effective,
     skills,
+    listed,
     view,
     setView,
     selectedKey,
@@ -270,7 +269,6 @@ export function useSkillsController({ workspace, trusted, onError }: Options) {
     copyOpen,
     setCopyOpen,
     editable,
-    canToggle,
     reachable,
     beginNew,
     save,

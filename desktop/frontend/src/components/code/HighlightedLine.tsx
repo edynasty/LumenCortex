@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { HighlightToken } from "../../lib/highlight";
 
 type Piece = { content: string; token?: HighlightToken };
@@ -12,28 +12,38 @@ function render(piece: Piece, key: number): ReactNode {
 }
 
 /**
- * One line: Shiki's tokens in both themes, or the plain text while there are none. `mark`, a [start, end)
- * range of the text, is wrapped in one <mark> across the tokens it cuts (a diff's changed words).
+ * One line: Shiki's tokens in both themes, or the plain text while there are none. `marks`, [start, end)
+ * ranges of the text in order, are each wrapped in one <mark> across the tokens they cut (a diff's
+ * changed words).
  */
-export function HighlightedLine({ text, tokens, mark }: { text: string; tokens?: HighlightToken[]; mark?: readonly [number, number] }) {
+export function HighlightedLine({ text, tokens, marks }: { text: string; tokens?: HighlightToken[]; marks?: readonly (readonly [number, number])[] }) {
   const pieces: Piece[] = tokens ? tokens.map((token) => ({ content: token.content, token })) : [{ content: text }];
-  if (!mark || mark[1] <= mark[0]) return <>{pieces.map(render)}</>;
-  const [start, end] = mark;
-  const parts: [Piece[], Piece[], Piece[]] = [[], [], []];
-  let at = 0;
-  for (const piece of pieces) {
-    const from = at;
-    at += piece.content.length;
-    const cuts = [from, Math.min(Math.max(start, from), at), Math.min(Math.max(end, from), at), at];
-    for (let part = 0; part < 3; part++) {
-      if (cuts[part + 1] > cuts[part]) parts[part].push({ ...piece, content: piece.content.slice(cuts[part] - from, cuts[part + 1] - from) });
+  if (!marks || marks.length === 0) return <>{pieces.map(render)}</>;
+  const out: ReactNode[] = [];
+  // Where the walk stands: in the text, in the pieces and inside the piece.
+  let position = 0;
+  let next = 0;
+  let rest = 0;
+  /** The pieces up to `end`, cut there. */
+  const until = (end: number): ReactNode[] => {
+    const taken: ReactNode[] = [];
+    for (let at = position; at < end && next < pieces.length;) {
+      const piece = pieces[next];
+      const content = piece.content.slice(rest, rest + end - at);
+      taken.push(render({ ...piece, content }, taken.length));
+      at += content.length;
+      rest += content.length;
+      if (rest >= piece.content.length) {
+        next += 1;
+        rest = 0;
+      }
     }
-  }
-  return (
-    <>
-      {parts[0].map(render)}
-      <mark className="diff-word">{parts[1].map(render)}</mark>
-      {parts[2].map(render)}
-    </>
-  );
+    position = end;
+    return taken;
+  };
+  marks.forEach(([start, end], index) => {
+    out.push(<Fragment key={`t${index}`}>{until(start)}</Fragment>);
+    out.push(<mark key={`m${index}`} className="diff-word">{until(end)}</mark>);
+  });
+  return <>{out}{until(Infinity)}</>;
 }

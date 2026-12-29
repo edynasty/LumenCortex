@@ -1,101 +1,70 @@
 /*
- * Contextual sidebar frame. The project it scopes sits on top and the page's own list fills the
- * middle (threads, Source Control, Context). The global rail owns navigation, so the sidebar
- * never repeats it or reserves space for low-value runtime telemetry.
+ * The Agents workspace's sidebar, the same on every page: the ways in on top, then the projects with
+ * their threads (ProjectTree), Settings at the bottom. The pages keep their own lists to themselves.
  */
-import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import type { WorkspacePage } from "../../app/workspace-route";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { pluginIcon, railPlugins } from "../../lib/plugins";
+import { useHiddenPluginIds } from "../../lib/rail-plugins";
+import type { PluginInfo } from "../../types";
+import { keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
+import { chordLabel } from "../../workbench/commands/keymap";
+import { AGENTS_PAGES } from "../../workbench/contributions/views";
+import { GlideList } from "../primitives/GlideList";
 import { Icon } from "../primitives/Icon";
-import { basename, ProjectMenu } from "./ProjectMenu";
-import type { Session, SessionRuntimeView } from "../../types";
+import type { IconName } from "../primitives/icons";
+import { ProjectTree, type ProjectTreeProps } from "./ProjectTree";
 
-export type SidebarThread = {
-  session: Session;
-  runtime: SessionRuntimeView;
-  title: string;
-  active: boolean;
-  pinned: boolean;
-  archived: boolean;
-  attentionTone?: "warning" | "danger";
-  statusLabel: string;
-  /** "In <parent>" for a child session listed because it needs you. */
-  parent?: string;
+type Props = Omit<ProjectTreeProps, "front"> & {
+  selectedSessionId: string;
+  /** The page in front; "threads" is a conversation, a new one when `composing`. */
+  page: WorkspacePage;
+  composing: boolean;
+  settingsOpen: boolean;
+  plugins: PluginInfo[];
+  onNewTask: () => void;
+  onNavigate: (page: WorkspacePage) => void;
+  onOpenImport: (sourceId: string) => void;
+  onOpenSettings: () => void;
 };
 
-export type SidebarGroup = {
-  key: string;
-  label: string;
-  sessions: SidebarThread[];
+const keys = (command: CommandId) => {
+  const chord = keysFor(command)[0];
+  return chord ? chordLabel(chord) : undefined;
 };
 
-type SwitcherProps = {
-  workspace: string;
-  recentProjects: string[];
-  /** Recent projects whose directory is gone; greyed in the menu and removable. */
-  missingProjects?: string[];
-  onRemoveRecentProject?: (path: string) => void;
-  labels: AppCopy;
-  onPickWorkspace: () => void;
-  onOpenWorkspace: (path: string) => void;
-};
-
-function ProjectSwitcher({ workspace, recentProjects, missingProjects = [], onRemoveRecentProject, labels, onPickWorkspace, onOpenWorkspace }: SwitcherProps) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const name = workspace ? basename(workspace) : labels.openProject;
-
-  // Arrow keys open the menu like a native one; Enter/Space keep the click path.
-  const onTriggerKeyDown = (event: ReactKeyboardEvent) => {
-    if (open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
-    event.preventDefault();
-    setOpen(true);
-  };
-
+export function Sidebar({ page, composing, settingsOpen, plugins, selectedSessionId, onNewTask, onNavigate, onOpenImport, onOpenSettings, ...tree }: Props) {
+  const { labels, projects: { opening } } = tree;
+  const pinned = railPlugins(plugins, useHiddenPluginIds(), labels);
+  // While a project opens, the mark is already on what was chosen in it.
+  const shown = settingsOpen ? undefined : opening ? (opening.route.kind === "new-task" ? "new" : undefined) : page === "threads" ? (composing ? "new" : undefined) : page;
   return (
-    <div className="project-switcher">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="project-button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={workspace}
-        onClick={() => setOpen(!open)}
-        onKeyDown={onTriggerKeyDown}
-      >
-        <span className="project-avatar" aria-hidden>{name.slice(0, 1).toUpperCase()}</span>
-        <span className="project-text">
-          <span className="project-name">{name}</span>
-          {workspace && <span className="project-branch"><span>{workspace}</span></span>}
-        </span>
-        <Icon name="collapse" size={14} className="project-chevron" />
-      </button>
-      <ProjectMenu
-        open={open}
-        triggerRef={triggerRef}
-        onClose={() => setOpen(false)}
-        workspace={workspace}
-        recentProjects={recentProjects}
-        missingProjects={missingProjects}
-        onRemoveProject={onRemoveRecentProject}
-        labels={labels}
-        onPickWorkspace={onPickWorkspace}
-        onOpenWorkspace={onOpenWorkspace}
-      />
-    </div>
+    <aside className="sidebar" aria-label={labels.sidebar}>
+      <GlideList className="side-nav" role="navigation" aria-label={labels.mainNav} row=".side-row" current=".side-row.is-current">
+        <Entry id="new" icon="newThread" label={labels.newTask} keys={keys("session.new")} current={shown === "new"} onClick={onNewTask} />
+        {AGENTS_PAGES.filter((entry) => entry.id !== "threads").map((entry) => (
+          <Entry key={entry.id} id={entry.id} icon={entry.icon} label={entry.title(labels)} current={shown === entry.id} onClick={() => onNavigate(entry.id)} />
+        ))}
+        {pinned.map((entry) => (
+          <Entry key={entry.plugin.manifest.id} id={entry.plugin.manifest.id} icon={pluginIcon(entry.plugin.manifest.icon)} label={entry.title} current={false} onClick={() => onOpenImport(entry.sourceId)} />
+        ))}
+      </GlideList>
+      <nav className="side-scroll" aria-label={labels.threadsPage}>
+        <ProjectTree {...tree} front={page === "threads" && !composing && !settingsOpen ? selectedSessionId : ""} />
+      </nav>
+      <GlideList className="side-foot" row=".side-row" current=".side-row.is-current">
+        <Entry id="settings" icon="settings" label={labels.settings} keys={keys("app.settings")} current={settingsOpen} onClick={onOpenSettings} />
+      </GlideList>
+    </aside>
   );
 }
 
-type Props = SwitcherProps & {
-  label: string;
-  children: ReactNode;
-};
-
-export function Sidebar({ label, children, ...switcher }: Props) {
+function Entry({ id, icon, label, keys: chord, current, onClick }: { id: string; icon: IconName; label: string; keys?: string; current: boolean; onClick: () => void }) {
   return (
-    <aside className="sidebar" aria-label={label}>
-      <ProjectSwitcher {...switcher} />
-      <div className="sidebar-body">{children}</div>
-    </aside>
+    <button type="button" className={`side-row is-entry ${current ? "is-current" : ""}`} data-page={id} aria-current={current ? "page" : undefined} onClick={onClick}>
+      <span className="side-lead"><Icon name={icon} size={16} /></span>
+      <span className="side-title">{label}</span>
+      {chord && <kbd className="side-key" aria-hidden="true">{chord}</kbd>}
+    </button>
   );
 }

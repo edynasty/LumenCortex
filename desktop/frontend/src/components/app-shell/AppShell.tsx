@@ -1,14 +1,14 @@
 /*
  * Application window. The title row spans the window (the native traffic lights sit in its lead, see
- * titlebar_darwin.go); below it the global rail, the contextual sidebar, the main column and the
- * right-hand column (the Agents inspector, the IDE's Agent panel) sit side by side. The bottom panel
- * (the terminal) is under the main pane only; the right-hand column runs the full height.
+ * titlebar_darwin.go); below it the rail (the IDE's activity bar), the sidebar, the main column and the
+ * right-hand column (the Agents inspector or changes, the IDE's Agent panel) sit side by side. The bottom
+ * panel (the terminal) is under the main pane only; the right-hand column runs the full height.
  *
  *   ┌ title row: (traffic lights) [sidebar] [mode] [lead: back/forward] │ tabs   ⟨drag⟩  [actions] ┐
  *   │ rail │ sidebar (resizable)                                          │ main pane    │ right     │
  *   │      │                                                              │ bottom panel │ column    │
  *
- * While the sidebar is docked the lead is as wide as rail + sidebar, so the tabs start over the main
+ * While the sidebar is docked the lead is as wide as what stands under it, so the tabs start over the main
  * pane. Collapse is an animated width change of registered custom properties (shell.css), so the
  * lead, the sidebar slot and the panes move together and nothing remounts.
  * Below its spec's dock width the right-hand column is a drawer (inspector-column.ts), below
@@ -17,7 +17,7 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { useSidebarColumn } from "./sidebar-column";
 import type { AppCopy } from "../../lib/i18n/app-copy";
-import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, defaultLayoutPreference, type LayoutPreference } from "../../lib/layout-preference";
+import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference, type PaneBounds } from "../../lib/layout-preference";
 import { Drawer } from "../primitives/Drawer";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -28,7 +28,7 @@ import { paneWidths } from "./pane-widths";
 import { useWindowWidth } from "./useWindowWidth";
 import "./shell.css";
 
-export const INSPECTOR_DOCK_MIN = 1240;
+export const INSPECTOR_DOCK_MIN = 1120;
 /** The IDE's Agent panel docks in narrower windows than the inspector: it is how the IDE talks to agents. */
 export const AGENT_PANEL_DOCK_MIN = 1024;
 export const SIDEBAR_DOCK_MIN = 880;
@@ -62,10 +62,13 @@ type Props = {
    * their new widths at once: a workspace switch is not a resize (docs/desktop-2.0/LC_DESKTOP_MOTION_SPEC.md §3.2).
    */
   layoutScope?: string;
-  /** The activity rail; a function gets whether the sidebar is showing (its views mark themselves only then). */
-  rail: ReactNode | ((sidebarOpen: boolean) => ReactNode);
+  /** The panes back to their default sizes, whatever the workspace's are. */
+  onLayoutReset: () => void;
+  /** The IDE's activity bar; a function gets whether the sidebar is showing (its views mark themselves only then). */
+  rail?: ReactNode | ((sidebarOpen: boolean) => ReactNode);
   /** The sidebar's content; a function gets whether the sidebar is showing. */
   sidebar: ReactNode | ((sidebarOpen: boolean) => ReactNode);
+  sidebarBounds?: PaneBounds;
   /**
    * Bumped to show a hidden sidebar (unfold the docked one, or open the drawer). Handled after the
    * render it arrives with, so it acts on the layout of the workspace that asked.
@@ -91,8 +94,8 @@ type Props = {
   resizeBottomLabel: string;
   /**
    * The workspace switch, right after the sidebar toggle (DESIGN_DECISIONS.md RC-CHG-03). The lead holds
-   * window-scope controls only, so with the sidebar docked it fits over the rail and even the narrowest
-   * sidebar, and the workspace's own row (`toolbar`) starts at the main pane's edge. New thread is the
+   * window-scope controls only, so with the sidebar docked it fits over even the narrowest sidebar, and
+   * the workspace's own row (`toolbar`) starts at the main pane's edge. New thread is the
    * "+" after the tabs at every width, not a lead button too (LC-D11).
    */
   modeSwitch?: (size: ShellSize) => ReactNode;
@@ -122,8 +125,10 @@ export function AppShell({
   layout,
   onLayoutChange,
   layoutScope = "",
+  onLayoutReset,
   rail,
   sidebar,
+  sidebarBounds = SIDEBAR_WIDTH,
   sidebarRevealRequest = 0,
   inspector,
   inspectorSpec,
@@ -179,7 +184,7 @@ export function AppShell({
   const sidebarInline = sidebarDocks && sidebarOpen;
   const inspectorInline = column.inline;
 
-  const { sidebarMax, sidebarW, inspectorMax, inspectorW, kept } = paneWidths({ width, compact, layout, spec, sidebarInline, inspectorInline, kept: keptInspector });
+  const { sidebarMax, sidebarW, inspectorMax, inspectorW, kept } = paneWidths({ width, compact, rail: rail != null, layout, sidebar: sidebarBounds, spec, sidebarInline, inspectorInline, kept: keptInspector });
 
   useEffect(() => {
     if (!actionsRef) return;
@@ -189,7 +194,7 @@ export function AppShell({
       revealInspector: () => column.setShowing(true),
       hideInspector: () => column.setShowing(false),
       toggleBottom: () => onBottomOpenChange(!bottomOpen),
-      resetLayout: () => onLayoutChange(defaultLayoutPreference(spec.bounds)),
+      resetLayout: onLayoutReset,
       inspectorAvailable: Boolean(inspector),
     };
   });
@@ -207,6 +212,7 @@ export function AppShell({
 
   const classes = [
     "lc-window",
+    rail != null ? "has-rail" : "no-rail",
     sidebarInline ? "has-sidebar" : "no-sidebar",
     inspectorInline ? "has-inspector" : "",
     compact ? "is-compact" : "",
@@ -242,9 +248,9 @@ export function AppShell({
               <ResizeHandle
                 side="end"
                 width={sidebarW}
-                min={SIDEBAR_WIDTH.min}
+                min={sidebarBounds.min}
                 max={sidebarMax}
-                initial={SIDEBAR_WIDTH.initial}
+                initial={sidebarBounds.initial}
                 label={labels.resizeSidebar}
                 onResize={(sidebarWidth) => onLayoutChange({ ...layout, sidebarWidth })}
                 onCollapse={() => setSidebarOpen(false)}

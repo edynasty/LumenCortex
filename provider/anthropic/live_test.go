@@ -72,7 +72,7 @@ func TestAnthropicLiveSSEOrderedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []protocol.StreamDelta{{Thought: "思"}, {Thought: "考"}, {Text: "先"}, {Text: "说"}, {Text: "later"}, {Text: "."}, {Text: "!"}}
+	want := []protocol.StreamDelta{{Thought: "思"}, {Thought: "考"}, {Text: "先"}, {Text: "说"}, {Text: "later"}, {Text: "."}, {Tool: "read"}, {Tool: "read", ToolBytes: 2}, {Text: "!"}}
 	if !slices.Equal(got, want) || out.Message.Content != "先说later.!" || len(out.Message.ToolCalls) != 1 || string(out.Message.ToolCalls[0].Arguments) != "{}" {
 		t.Fatalf("deltas=%+v response=%+v", got, out.Message)
 	}

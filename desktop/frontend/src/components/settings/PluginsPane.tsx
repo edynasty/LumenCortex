@@ -1,5 +1,5 @@
 /*
- * Settings → Plugins (ADR-0012; module-1-shell DESIGN §7.6): Core's in-process extensions, one row
+ * Settings → Plugins (ADR-0012; module-1-shell DESIGN §7.6): Core's in-process extensions, one card
  * each — enablement, lifecycle state, the entry Desktop derives from the plugin's capabilities, whether
  * that entry rides in the activity bar, the manifest's details and the failure record. Enablement is
  * global and Core applies it to the open Engine at once, so a disabled import source leaves the import
@@ -15,11 +15,10 @@ import {
 import { setPluginRailVisible, useHiddenPluginIds } from "../../lib/rail-plugins";
 import { formatRelative } from "../../lib/relative-time";
 import type { PluginInfo, PluginRuntimeStatus } from "../../types";
-import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
-import { LoadingState } from "../primitives/LoadingState";
 import type { PluginCatalogController } from "../plugins/usePluginCatalog";
 import { PluginContributions } from "../plugins/PluginContributions";
+import { SettingRow, SettingSection, SettingSwitch } from "./SettingRow";
 import "./plugins.css";
 
 type PaneProps = {
@@ -44,11 +43,16 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
     return () => window.clearTimeout(check);
   }, [runtime, reload, busyId]);
 
-  if (state === "loading" || state === "idle") return <LoadingState label={labels.pluginsLoading} />;
+  if (state === "loading" || state === "idle") return <p className="setting-waiting" role="status">{labels.pluginsLoading}</p>;
   if (state === "error") {
-    return <EmptyState icon={<Icon name="failed" size={18} />} title={labels.pluginsError} body={error} />;
+    return (
+      <div className="config-notice" role="alert">
+        <Icon name="failed" size={15} />
+        <div><strong>{labels.pluginsError}</strong>{error && <p>{error}</p>}</div>
+      </div>
+    );
   }
-  const empty = <EmptyState icon={<Icon name="plugin" size={18} />} title={labels.pluginsEmpty} />;
+  const empty = <SettingSection><p className="setting-empty">{labels.pluginsEmpty}</p></SettingSection>;
   if (!catalog) return empty;
   // An empty catalog still carries the enablement alert and location (NEON-SUBWP3-N01).
   if (catalog.plugins.length === 0 && !stateAlert && !location && !runtime) return empty;
@@ -57,24 +61,28 @@ export function PluginsPane({ labels, locale, controller, onOpenImport }: PanePr
 
   return (
     <section className="pane" aria-label={labels.settingsPlugins}>
-      <p className="pane-intro">{labels.pluginsLede}</p>
       {toggleError && <p className="plugin-error" role="alert">{toggleError}</p>}
       {stateAlert && <p className="plugin-error" role="alert">{stateAlert}</p>}
-      {catalog.plugins.length === 0 ? empty : <ul className="plugin-list">
-        {catalog.plugins.map((plugin) => (
-          <PluginRow
-            key={plugin.manifest.id}
-            plugin={plugin}
-            runtime={observed?.get(plugin.manifest.id)}
-            labels={labels}
-            locale={locale}
-            controller={controller}
-            shown={!hidden.has(plugin.manifest.id)}
-            onOpenImport={onOpenImport}
-          />
-        ))}
-      </ul>}
-      {location && <p className="pane-hint">{labels.pluginsStatePath}: {location}</p>}
+      {catalog.plugins.length === 0 ? empty : (
+        <ul className="plugin-list">
+          {catalog.plugins.map((plugin) => (
+            <PluginRow
+              key={plugin.manifest.id}
+              plugin={plugin}
+              runtime={observed?.get(plugin.manifest.id)}
+              labels={labels}
+              locale={locale}
+              controller={controller}
+              shown={!hidden.has(plugin.manifest.id)}
+              onOpenImport={onOpenImport}
+            />
+          ))}
+        </ul>
+      )}
+      <div className="plugin-notes">
+        <p className="setting-note">{labels.pluginsLede}</p>
+        {location && <p className="setting-note">{labels.pluginsStatePath}: {location}</p>}
+      </div>
       {runtime && <PluginContributions key={contributionGeneration} labels={labels} />}
     </section>
   );
@@ -98,37 +106,48 @@ function PluginRow({ plugin, runtime, labels, locale, controller, shown, onOpenI
   const lifecycle = runtime?.state === "draining" ? labels.pluginsRuntimeDraining
     : runtime?.state === "failed" ? labels.pluginsRuntimeFault : pluginStateLabel(observed, labels);
   const canUseImport = runtime ? runtime.state === "running" && plugin.enabled : plugin.enabled;
+  const details = [
+    { key: "api", label: labels.pluginsAPIVersion, value: String(manifest.apiVersion) },
+    { key: "capabilities", label: labels.pluginsCapabilities, value: manifest.capabilities.join(", ") || labels.pluginsNoCapabilities },
+    ...(plugin.importSource ? [{ key: "source", label: labels.pluginsImportSource, value: plugin.importSource.id }] : []),
+  ];
   return (
-    <li className={`plugin-row ${observed.state === "failed" ? "is-failed" : ""}`} aria-labelledby={nameId}>
+    <li className="setting-card" aria-labelledby={nameId}>
       <div className="plugin-head">
-        <span className="plugin-glyph" aria-hidden><Icon name={pluginIcon(manifest.icon)} size={16} /></span>
-        <span className="plugin-heading">
-          <span className="plugin-title">
-            <strong id={nameId}>{manifest.name}</strong>
+        <span className="setting-tile" aria-hidden="true"><Icon name={pluginIcon(manifest.icon)} size={16} /></span>
+        <div className="expand-text">
+          <span className="expand-title">
+            <strong id={nameId} className="expand-name">{manifest.name}</strong>
             {plugin.builtin && <span className="badge">{labels.pluginsBuiltin}</span>}
-            <span className={`badge ${pluginStateTone(observed)}`}>{lifecycle}</span>
-            {runtime && runtime.state !== "draining" && runtime.state !== "failed" && (
-              <span className="badge">{converged ? labels.pluginsRuntimeConverged : labels.pluginsRuntimePending}</span>
-            )}
           </span>
-          <span className="mono plugin-id">{manifest.id} · v{manifest.version}</span>
-        </span>
-        <button
-          type="button"
-          className="switch"
-          role="switch"
-          aria-checked={plugin.enabled}
-          aria-label={manifest.name}
+          <span className="expand-meta mono">{manifest.id} · v{manifest.version}</span>
+        </div>
+        {runtime && runtime.state !== "draining" && runtime.state !== "failed" && (
+          <span className="setting-quiet plugin-sync">{converged ? labels.pluginsRuntimeConverged : labels.pluginsRuntimePending}</span>
+        )}
+        <span className={`setting-state ${pluginStateTone(observed).replace("tone-", "is-")}`}>{lifecycle}</span>
+        <SettingSwitch
+          checked={plugin.enabled}
+          label={manifest.name}
           title={plugin.enabled ? labels.pluginsDisable : labels.pluginsEnable}
           disabled={runtime ? Boolean(controller.busyId) : controller.busyId === manifest.id}
-          onClick={() => void controller.toggle(plugin)}
-        >
-          <span />
-        </button>
+          onChange={() => void controller.toggle(plugin)}
+        />
+        {manifest.description && <p className="plugin-description">{manifest.description}</p>}
       </div>
-      {manifest.description && <p className="plugin-description">{manifest.description}</p>}
+      {(failure || failures > 0) && (
+        <div className="setting-messages">
+          {failure && <p className="plugin-error" role="alert">{failure}</p>}
+          {failures > 0 && (
+            <p className="setting-quiet">
+              {fill(labels.pluginsFailures, { count: failures })}
+              {plugin.lastFailureAt && ` · ${fill(labels.pluginsLastFailure, { time: formatRelative(plugin.lastFailureAt, Date.now(), locale) })}`}
+            </p>
+          )}
+        </div>
+      )}
       {entry && (
-        <div className="plugin-entry-block">
+        <>
           <button
             type="button"
             className="plugin-entry"
@@ -137,60 +156,21 @@ function PluginRow({ plugin, runtime, labels, locale, controller, shown, onOpenI
             disabled={!canUseImport}
             onClick={() => onOpenImport(entry.sourceId)}
           >
-            <span className="plugin-entry-icon"><Icon name={pluginIcon(manifest.icon)} size={15} /></span>
-            <span className="plugin-entry-text">
-              <span className="plugin-entry-title">{entry.title}</span>
-              <span id={`${ids}-hint`} className="plugin-entry-hint">{canUseImport ? entry.hint : labels.pluginEntryDisabled}</span>
+            <span className="setting-row-text">
+              <span className="setting-row-title">{entry.title}</span>
+              <span id={`${ids}-hint`} className="setting-row-hint">{canUseImport ? entry.hint : labels.pluginEntryDisabled}</span>
             </span>
-            <Icon name="expand" size={14} className="plugin-entry-chevron" />
+            <Icon name="expand" size={14} className="expand-caret" />
           </button>
-          <div className="plugin-setting">
-            <span className="plugin-setting-text">
-              <span id={`${ids}-rail`}>{labels.pluginRailShow}</span>
-              <span className="plugin-setting-hint">{labels.pluginRailShowHint}</span>
-            </span>
-            <button
-              type="button"
-              className="switch"
-              role="switch"
-              aria-checked={shown}
-              // Each plugin has this switch: the plugin's name tells them apart.
-              aria-labelledby={`${ids}-rail ${nameId}`}
-              disabled={!plugin.enabled}
-              onClick={() => setPluginRailVisible(manifest.id, !shown)}
-            >
-              <span />
-            </button>
-          </div>
-        </div>
+          <SettingRow title={labels.pluginRailShow} titleId={`${ids}-rail`} hint={labels.pluginRailShowHint}>
+            {/* Each plugin has this switch: the plugin's name tells them apart. */}
+            <SettingSwitch checked={shown} labelledBy={`${ids}-rail ${nameId}`} disabled={!plugin.enabled} onChange={(next) => setPluginRailVisible(manifest.id, next)} />
+          </SettingRow>
+        </>
       )}
       <dl className="plugin-meta">
-        <div>
-          <dt>{labels.pluginsAPIVersion}</dt>
-          <dd className="mono">{manifest.apiVersion}</dd>
-        </div>
-        <div>
-          <dt>{labels.pluginsCapabilities}</dt>
-          <dd className="mono">{manifest.capabilities.length > 0 ? manifest.capabilities.join(", ") : labels.pluginsNoCapabilities}</dd>
-        </div>
-        {plugin.importSource && (
-          <div>
-            <dt>{labels.pluginsImportSource}</dt>
-            <dd className="mono">{plugin.importSource.id}</dd>
-          </div>
-        )}
+        {details.map((detail) => <div key={detail.key}><dt>{detail.label}</dt><dd className="mono">{detail.value}</dd></div>)}
       </dl>
-      {(failure || failures > 0) && (
-        <div className="plugin-failure">
-          {failure && <p className="plugin-error" role="alert">{failure}</p>}
-          {failures > 0 && (
-            <p className="plugin-failure-count">
-              {fill(labels.pluginsFailures, { count: failures })}
-              {plugin.lastFailureAt && ` · ${fill(labels.pluginsLastFailure, { time: formatRelative(plugin.lastFailureAt, Date.now(), locale) })}`}
-            </p>
-          )}
-        </div>
-      )}
     </li>
   );
 }

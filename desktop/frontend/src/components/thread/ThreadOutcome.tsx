@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useContext, type ReactNode } from "react";
 import { isExternal } from "../../app/hooks/useHarness";
 import { isChildSession } from "../../lib/session-ui";
-import { copyText } from "../../lib/clipboard";
 import { fill } from "../../lib/i18n/fill";
-import type { CheckTally } from "../../lib/thread-signals";
+import { shortCount, type CheckTally, type RunUsage } from "../../lib/thread-signals";
 import type { Message, Session } from "../../types";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
+import { CopyAction } from "./CopyAction";
 import { Markdown } from "./Markdown";
+import { ThreadCopyContext } from "./thread-copy";
 import { threadOutcome } from "./thread-outcome";
 
 type Labels = {
   failureTitle: string;
+  signalInterrupted: string;
   retry: string;
   /** Honest disclosure that continuing in conversation uses current settings (SR-08). */
   retryCurrentSettingsHint?: string;
@@ -27,13 +29,7 @@ type Labels = {
   outcomeOpenInIde: string;
 };
 
-/**
- * How the run ended, at the foot of the transcript: a failure block with Core's cause and Retry, a
- * Retry action after an interruption, and the final answer (CP-F01, INN-06): a one-line delivery tail
- * when that answer is a reply already on screen, the answer itself only when it is not
- * (thread-outcome.ts). Settled once the Task State resolution is done.
- */
-export function ThreadOutcome({ session, messages, historical = false, running, busy, settled, failureHeadline, checks, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: {
+type Props = {
   session: Session;
   /** The transcript on screen, to tell whether the final answer is already in it. */
   messages: readonly Message[];
@@ -42,8 +38,13 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   running: boolean;
   busy: boolean;
   settled: boolean;
+  /** The kind of the failure's cause, or the status word where Core gives none. */
   failureHeadline: string;
   checks?: CheckTally;
+  /** What the turn took and changed, each only when it is known. */
+  ms?: number;
+  usage?: RunUsage;
+  files?: number;
   labels: Labels;
   onRetry: () => void;
   onOpenChecks?: () => void;
@@ -51,50 +52,57 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
   onOpenChanges?: () => void;
   /** The IDE on this thread's checkout. */
   onOpenInIde?: () => void;
-}) {
-  const [finalCopied, setFinalCopied] = useState(false);
-  const failed = !running && session.status === "failed";
-  const interrupted = !running && session.status === "interrupted";
-  // A child's run needs its parent's launch authority: Core refuses a plain Retry, so none is offered.
-  const child = isChildSession(session);
-  const retryAction = (variant: "primary" | "secondary") => isExternal(session) ? null : child
-    ? <p className="thread-outcome-hint">{labels.childRestartHint}</p>
-    : (
-      <>
-        <Button variant={variant} icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>
-          {labels.retry}
-        </Button>
-        {labels.retryCurrentSettingsHint && <p className="thread-outcome-hint">{labels.retryCurrentSettingsHint}</p>}
-      </>
-    );
-  const outcome = threadOutcome(session, messages, running, historical);
+};
 
-  const copyFinal = async (text: string) => {
-    if (await copyText(text)) {
-      setFinalCopied(true);
-      window.setTimeout(() => setFinalCopied(false), 1200);
-    }
-  };
-  const copyButton = (text: string, label: string) => (
-    <button type="button" className="thread-inline-action" aria-label={finalCopied ? labels.copied : label} onClick={() => void copyFinal(text)}>
-      <Icon name={finalCopied ? "checkmark" : "copy"} size={12} />
-      {finalCopied ? labels.copied : label}
-    </button>
-  );
+/**
+ * How the run ended, where its live line was: the finished turn's quiet footer, or one block for a failure
+ * or an interruption with its cause and Retry. The final answer is printed only when it is not a reply
+ * already on screen (thread-outcome.ts, CP-F01).
+ */
+export function ThreadOutcome({ session, messages, historical = false, running, busy, settled, failureHeadline, checks, ms, usage, files = 0, labels, onRetry, onOpenChecks, onOpenChanges, onOpenInIde }: Props) {
+  const words = useContext(ThreadCopyContext);
+  if (running) return null;
+  if (session.status === "failed" || session.status === "interrupted") {
+    const failed = session.status === "failed";
+    // A child's run needs its parent's launch authority: Core refuses a plain Retry, so none is offered.
+    const child = isChildSession(session);
+    const retry = !child && !isExternal(session);
+    const hint = child ? labels.childRestartHint : retry ? labels.retryCurrentSettingsHint : undefined;
+    return (
+      <section className={`block end-block ${failed ? "failure-block" : "interrupted-block"}`} aria-live="polite">
+        <Icon name={failed ? "failed" : "interrupted"} size={16} className="block-icon" />
+        <div className="end-block-body">
+          <h3>{failed ? failureHeadline || labels.failureTitle : labels.signalInterrupted}</h3>
+          {hint && <p>{hint}</p>}
+        </div>
+        {retry && (
+          <Button variant={failed ? "primary" : "secondary"} icon={<Icon name="retry" size={13} />} disabled={busy} onClick={onRetry}>{labels.retry}</Button>
+        )}
+      </section>
+    );
+  }
+  const outcome = threadOutcome(session, messages, running, historical);
+  if (outcome.kind === "none") return null;
+
+  const facts = [
+    ms !== undefined && ms >= 1000 ? words.time(ms) : "",
+    usage && usage.tokens > 0 ? words.tokens(shortCount(usage.tokens)) : "",
+  ].filter(Boolean);
   const checksText = checks && fill(labels.outcomeChecks, { ...checks });
   const checksTone = checks && (checks.satisfied === checks.required ? "is-ok" : "is-open");
-  const deliveryActions = (
+  const actions: ReactNode = (
     <>
+      {facts.map((fact) => <span key={fact} className="delivery-fact">{fact}</span>)}
+      {onOpenChanges && (
+        <button type="button" className="thread-inline-action" onClick={onOpenChanges}>
+          <Icon name="changes" size={12} />{labels.outcomeOpenChanges}{files > 0 && ` · ${words.files(files)}`}
+        </button>
+      )}
       {checks && (onOpenChecks ? (
         <button type="button" className={`thread-inline-action outcome-checks ${checksTone}`} onClick={onOpenChecks}>
           <Icon name="checkRun" size={12} />{checksText}
         </button>
-      ) : <span className={`outcome-checks ${checksTone}`}><Icon name="checkRun" size={12} />{checksText}</span>)}
-      {onOpenChanges && (
-        <button type="button" className="thread-inline-action" onClick={onOpenChanges}>
-          <Icon name="changes" size={12} />{labels.outcomeOpenChanges}
-        </button>
-      )}
+      ) : <span className={`delivery-fact outcome-checks ${checksTone}`}><Icon name="checkRun" size={12} />{checksText}</span>)}
       {onOpenInIde && (
         <button type="button" className="thread-inline-action" onClick={onOpenInIde}>
           <Icon name="modeIde" size={12} />{labels.outcomeOpenInIde}
@@ -102,47 +110,26 @@ export function ThreadOutcome({ session, messages, historical = false, running, 
       )}
     </>
   );
-
+  if (outcome.kind === "tail") {
+    return (
+      <div className={`delivery-tail${settled ? " is-settled" : ""}`} role="group" aria-label={labels.outcomeDone}>
+        <span className="log-mark" title={labels.outcomeDone}><Icon name="done" size={14} /></span>
+        {actions}
+        <span className="toolbar-spacer" />
+        <CopyAction text={outcome.copy} labels={{ copy: labels.outcomeCopyFinal, copied: labels.copied }} />
+      </div>
+    );
+  }
   return (
-    <>
-      {failed && (
-        <section className="block failure-block" aria-live="polite">
-          <header className="block-head">
-            <Icon name="failed" size={16} className="block-icon" />
-            <span className="block-kicker">{labels.failureTitle}</span>
-            <h3>{failureHeadline}</h3>
-          </header>
-          <footer className="block-actions">{retryAction("primary")}</footer>
-        </section>
-      )}
-
-      {interrupted && (
-        <div className="ledger-action">{retryAction("secondary")}</div>
-      )}
-
-      {outcome.kind === "tail" && (
-        <div className={`delivery-tail${settled ? " is-settled" : ""}`} role="group" aria-label={labels.outcomeDone}>
-          <span className="delivery-tail-state"><Icon name="done" size={14} />{labels.outcomeDone}</span>
-          {deliveryActions}
-          <span className="toolbar-spacer" />
-          {copyButton(outcome.copy, labels.outcomeCopyFinal)}
-        </div>
-      )}
-
-      {outcome.kind === "block" && (
-        <section className={`block result-block${settled ? " is-settled" : ""}`}>
-          <header className="block-head">
-            <Icon name="done" size={16} className="block-icon" />
-            <h3>{labels.finalAnswer}</h3>
-            <span className="toolbar-spacer" />
-            {copyButton(outcome.text, labels.copy)}
-          </header>
-          <div className="block-body">
-            <Markdown text={outcome.text} />
-          </div>
-          {(checks || onOpenChanges || onOpenInIde) && <footer className="delivery-tail is-inline">{deliveryActions}</footer>}
-        </section>
-      )}
-    </>
+    <section className={`block result-block${settled ? " is-settled" : ""}`}>
+      <header className="block-head">
+        <Icon name="done" size={16} className="block-icon" />
+        <h3>{labels.finalAnswer}</h3>
+        <span className="toolbar-spacer" />
+        <CopyAction text={outcome.text} labels={{ copy: labels.outcomeCopyFinal, copied: labels.copied }} />
+      </header>
+      <div className="block-body"><Markdown text={outcome.text} /></div>
+      <footer className="delivery-tail is-inline">{actions}</footer>
+    </section>
   );
 }

@@ -18,7 +18,7 @@ import type { SettingsViewProps } from "./SettingsView";
 
 export function SettingsPaneBody(props: SettingsViewProps) {
   const { pane, labels, workspace } = props;
-  const noProject = <p className="pane-intro">{labels.settingsNoProject}</p>;
+  const noProject = <p className="setting-note">{labels.settingsNoProject}</p>;
   switch (pane) {
     case "general":
       return (
@@ -60,6 +60,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
         <ExtensionsWorkspace
           key={workspace}
           tab={pane}
+          locale={props.locale}
           workspace={workspace}
           sessionId={props.sessionId}
           runtime={props.runtime}
@@ -78,6 +79,7 @@ export function SettingsPaneBody(props: SettingsViewProps) {
     case "debug":
       return (
         <DebugPane
+          locale={props.locale}
           labels={labels}
           where={{ globalPath: props.config.globalPath, workspace }}
           onReopenProject={props.onReopenProject}
@@ -108,6 +110,7 @@ function AgentsPane(props: SettingsViewProps) {
   const [recent] = useState(readRecentModels);
   return (
     <AgentsPage
+      locale={props.locale}
       labels={labels}
       agents={props.agents}
       defaultModel={config.model}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { clipNote, maxNoteBytes, noteBytes } from "../../lib/note-text";
@@ -13,11 +13,11 @@ export type RememberLabels = Pick<
 // on success, else the error to show.
 export type RememberNote = (text: string) => Promise<string>;
 
-export function RememberButton({ saved, labels, onOpen }: { saved: boolean; labels: RememberLabels; onOpen: () => void }) {
+function RememberButton({ saved, labels, onOpen }: { saved: boolean; labels: RememberLabels; onOpen: () => void }) {
   const label = saved ? labels.remembered : labels.rememberTitle;
   return (
     <button type="button" className="msg-action" aria-label={label} title={label} onClick={onOpen}>
-      <Icon name={saved ? "checkmark" : "note"} size={12} />
+      <span className="mark-swap" key={saved ? "done" : "note"}><Icon name={saved ? "checkmark" : "note"} size={13} /></span>
     </button>
   );
 }
@@ -32,7 +32,7 @@ type EditorProps = {
 
 // RememberEditor is seeded with the message cut to Core's note bound, so the user keeps the part
 // worth remembering before saving it.
-export function RememberEditor({ text, labels, onRemember, onClose }: EditorProps) {
+function RememberEditor({ text, labels, onRemember, onClose }: EditorProps) {
   const [seed] = useState(() => clipNote(text));
   const [draft, setDraft] = useState(seed.text);
   const [busy, setBusy] = useState(false);
@@ -70,4 +70,29 @@ export function RememberEditor({ text, labels, onRemember, onClose }: EditorProp
       </div>
     </div>
   );
+}
+
+/** "Remember" for one message: its button, and the editor it opens. Nothing where the text is empty. */
+export function useRemember(text: string, onRemember: RememberNote | undefined, labels: RememberLabels): { button: ReactNode; editor: ReactNode } {
+  const [noting, setNoting] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!onRemember || !text.trim()) return { button: null, editor: null };
+  return {
+    button: <RememberButton saved={saved} labels={labels} onOpen={() => setNoting(true)} />,
+    editor: noting && (
+      <RememberEditor
+        text={text}
+        labels={labels}
+        onRemember={onRemember}
+        onClose={(stored) => {
+          setNoting(false);
+          if (!stored) return;
+          setSaved(true);
+          timer.current = window.setTimeout(() => setSaved(false), 1600);
+        }}
+      />
+    ),
+  };
 }

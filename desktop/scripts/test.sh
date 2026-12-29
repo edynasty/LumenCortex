@@ -23,6 +23,9 @@ done
 (($#)) || set -- ./internal/backend .
 
 cd "$root"
+# The tests replace HOME: without this each run downloads every module again, read-only, into $dir.
+GOMODCACHE=$(go env GOMODCACHE)
+export GOMODCACHE
 dir=$(mktemp -d /tmp/lcx-dev-XXXXXX)
 cleanup() {
   trap '' INT TERM HUP

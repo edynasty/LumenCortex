@@ -1040,6 +1040,12 @@ func (c *Client) readStream(
 				}
 			}
 			output.consume(builder.content.String(), false)
+			for _, choice := range event.Choices {
+				if n := len(choice.Delta.ToolCalls); n != 0 {
+					call := builder.toolCalls[choice.Delta.ToolCalls[n-1].Index]
+					output.send(protocol.StreamDelta{Tool: call.name.String(), ToolBytes: call.arguments.Len()})
+				}
+			}
 		}
 		if builder.finished && !graceActive {
 			graceActive = true

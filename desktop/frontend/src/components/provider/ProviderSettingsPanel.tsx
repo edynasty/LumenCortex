@@ -1,18 +1,21 @@
 import { Dialog } from "../primitives/Dialog";
 import { copy } from "../../lib/i18n/app-copy";
-import type { ConfigState } from "../../types";
+import type { ConfigState, ModelInfo } from "../../types";
 import { ConfigWarnings } from "../config/ConfigWarnings";
 import { Button } from "../primitives/Button";
+import { Fold } from "../primitives/Fold";
 import { Icon } from "../primitives/Icon";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DraftBar, draftBarLabels } from "../settings/DraftBar";
+import { Held } from "../settings/Held";
 import { ProviderCatalogList } from "./ProviderCatalogList";
 import { RoleEditor } from "./RoleEditor";
 import { catalogText } from "./catalog-draft";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
-import { providerPresets } from "./provider-presets";
 import { useProviderSettingsController } from "./useProviderSettingsController";
 import "./provider-settings.css";
+
+const NO_MODELS: readonly ModelInfo[] = [];
 
 type Props = {
   locale: ProviderLocale;
@@ -56,10 +59,9 @@ export function ProviderSettingsPanel({
     discardAdvanced,
     deleteTarget,
     setDeleteTarget,
-    startAddProvider,
     removeProvider,
     removeModel,
-    saveAdvanced: saveAdvanced,
+    saveAdvanced,
   } = controller;
   const labels = copy[locale];
 
@@ -75,55 +77,39 @@ export function ProviderSettingsPanel({
             { value: "workspace", label: t.project, title: t.project, disabled: !workspace },
           ]}
         />
-        <span className="pane-hint">
-          {scope === "global" ? t.globalHint : t.projectHint}
-          {controller.path && <> · <span className="mono provider-path">{controller.path}</span></>}
-        </span>
+        <span className="pane-hint" title={controller.path || undefined}>{scope === "global" ? t.globalHint : t.projectHint}</span>
       </div>
 
-      <ConfigWarnings labels={copy[locale]} warnings={config.warnings} trusting={trusting} onTrust={onTrust} />
-
-      <div className="provider-presets" aria-label={t.presets}>
-        <span>{t.presets}</span>
-        {providerPresets.map((preset) => (
-          <button key={preset.id} type="button" className="chip" disabled={loading || saving} onClick={() => startAddProvider(preset)}>
-            <span className="chip-label">{preset.name}</span>
-          </button>
-        ))}
-        <button type="button" className="chip" disabled={loading || saving} onClick={() => startAddProvider()}>
-          <span className="chip-label">{t.custom}</span>
-        </button>
-      </div>
+      <ConfigWarnings labels={labels} warnings={config.warnings} trusting={trusting} onTrust={onTrust} />
 
       {controller.loadFailed ? (
         <div className="provider-action-notice is-error" role="alert">
           {t.loadFailed} <Button size="sm" variant="ghost" onClick={controller.retry}>{labels.retry}</Button>
         </div>
-      ) : loading ? (
-        <p className="pane-intro">{t.loading}</p>
       ) : (
-        <>
+        <Held ready={!loading} waiting={t.loading}>
           <ProviderCatalogList
             locale={locale}
-            labels={copy[locale]}
+            labels={labels}
             effectiveModel={config.model}
+            known={config.models ?? NO_MODELS}
             controller={controller}
           />
 
-          <div className="provider-advanced">
+          <div className="setting-card provider-advanced">
             <button
               type="button"
               className="provider-advanced-toggle"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((value) => !value)}
             >
-              <Icon name={advancedOpen ? "collapse" : "expand"} size={14} />
-              {t.advanced} · {controller.yaml ? "YAML" : "JSON"}
+              <span>{t.advanced} · {controller.yaml ? "YAML" : "JSON"}</span>
               {/* Folded with unsaved edits: the mark stays on the toggle. */}
               {!advancedOpen && advancedDirty && <span className="draft-mark" role="img" aria-label={labels.draftUnsaved} title={labels.draftUnsaved} />}
+              <Icon name="expand" size={14} />
             </button>
 
-            {advancedOpen && (
+            <Fold open={advancedOpen}>
               <div className="provider-advanced-body">
                 {controller.advancedCatalog && (
                   <RoleEditor
@@ -137,6 +123,7 @@ export function ProviderSettingsPanel({
                   />
                 )}
                 <p>{t.advancedHint}</p>
+                {controller.path && <p className="mono provider-path">{controller.path}</p>}
                 <textarea
                   aria-label={t.advanced}
                   aria-invalid={!controller.advancedCatalog}
@@ -145,7 +132,7 @@ export function ProviderSettingsPanel({
                   onChange={(event) => setAdvancedText(event.target.value)}
                   spellCheck={false}
                 />
-                <p className="pane-hint">{t.inherited}</p>
+                <p>{t.inherited}</p>
                 <DraftBar
                   labels={draftBarLabels(labels)}
                   dirty={advancedDirty}
@@ -157,9 +144,9 @@ export function ProviderSettingsPanel({
                   pending={controller.pendingIn === "advanced" ? controller.pending : null}
                 />
               </div>
-            )}
+            </Fold>
           </div>
-        </>
+        </Held>
       )}
 
       <Dialog

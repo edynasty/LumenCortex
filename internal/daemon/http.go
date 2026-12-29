@@ -826,11 +826,10 @@ func (s *IPCServer) handleStream(w http.ResponseWriter, r *http.Request, client 
 		writeHostError(w, hostapi.NewError(hostapi.CodePermissionDenied, "authorization changed"))
 		return
 	}
-	// P4 streams deliver through their own guarded seam: the stream itself revalidates the exact
-	// grant generation, conjunction and live attachment across the ACTUAL write, and output gaps
-	// are exact PTY byte ranges — never the generic event overflow frame.
-	if holder, ok := stream.(p4Delivery); ok && hostapi.IsV16Method(m.Name) {
-		s.serveP4Stream(w, streamCtx, stream, holder, tc, flusher0(w), m)
+	// A guarded stream revalidates its own admission across the ACTUAL write and keeps its reader's
+	// place itself, so it needs neither the queue nor the generic event overflow frame.
+	if holder, ok := stream.(guardedDelivery); ok {
+		s.serveGuardedStream(w, streamCtx, stream, holder, tc, flusher0(w), minor)
 		return
 	}
 
@@ -1015,7 +1014,8 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
 			continue
 		}
-		if (minor < 10 && name == hostapi.CapExternalHarness) || (minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
+		if (minor < 11 && hostapi.IsV111AddedCapability(name)) || (minor < 10 && name == hostapi.CapExternalHarness) ||
+			(minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
 			(minor < 6 && hostapi.IsV16AddedCapability(name)) ||
 			(minor < 2 && name == hostapi.CapStartRefusals) {
@@ -1383,9 +1383,9 @@ func (q *boundedStreamQueue) Close() {
 	q.mu.Unlock()
 }
 
-// p4Delivery is the optional guarded-delivery seam implemented by Host API 1.6 streams: the held
-// generation covers the actual header/frame write, not just enqueueing.
-type p4Delivery interface {
+// guardedDelivery is the optional guarded-delivery seam implemented by the Host API 1.6 streams and
+// session.reply.watch: the held generation covers the actual header/frame write, not just enqueueing.
+type guardedDelivery interface {
 	HoldDelivery(ctx context.Context) (func(), error)
 }
 
@@ -1394,11 +1394,11 @@ func flusher0(w http.ResponseWriter) http.Flusher {
 	return f
 }
 
-// serveP4Stream is the direct bounded one-item pull writer for terminal.output and lsp.watch:
+// serveGuardedStream is the direct bounded one-item pull writer of the guarded streams:
 // no generic event queue, no synthetic overflow frame. A slow reader simply backs pressure into
 // the pull, bounded by the write deadline; revocation/attachment release ends the stream without
 // further frames.
-func (s *IPCServer) serveP4Stream(w http.ResponseWriter, streamCtx context.Context, stream hostapi.Stream, holder p4Delivery, tc *TrackedConn, flusher http.Flusher, m hostapi.Method) {
+func (s *IPCServer) serveGuardedStream(w http.ResponseWriter, streamCtx context.Context, stream hostapi.Stream, holder guardedDelivery, tc *TrackedConn, flusher http.Flusher, minor int) {
 	unlockHead, err := holder.HoldDelivery(streamCtx)
 	if err != nil {
 		writeHostError(w, err)
@@ -1442,7 +1442,7 @@ func (s *IPCServer) serveP4Stream(w http.ResponseWriter, streamCtx context.Conte
 	for {
 		item, recvErr := stream.Recv(streamCtx)
 		if recvErr != nil {
-			he, isHost := hostapi.AsError(host.ProjectError(6, recvErr))
+			he, isHost := hostapi.AsError(host.ProjectError(minor, recvErr))
 			if !isHost {
 				he = hostapi.NewError(hostapi.CodeUnavailable, "stream ended; re-read state")
 			}

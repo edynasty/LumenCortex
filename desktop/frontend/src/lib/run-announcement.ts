@@ -1,4 +1,4 @@
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "./thread-groups";
 
 /** One thread's announceable state: "active" while this process runs it, else the durable status. */
 export type RunSnapshot = Map<string, { state: string; title: string; label: string }>;
@@ -7,7 +7,7 @@ export type RunSnapshot = Map<string, { state: string; title: string; label: str
 // (created, running elsewhere, unknown) are not events the user needs spoken.
 const announced = new Set(["active", "waiting_gate", "completed", "failed", "interrupted"]);
 
-export function runSnapshot(groups: SidebarGroup[]): RunSnapshot {
+export function runSnapshot(groups: ThreadGroup[]): RunSnapshot {
   const snapshot: RunSnapshot = new Map();
   for (const group of groups) {
     for (const thread of group.sessions) {

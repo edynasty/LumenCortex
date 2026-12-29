@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "./thread-groups";
 import { runAnnouncement, runSnapshot } from "./run-announcement";
 
-function groups(...threads: Array<[string, string, boolean]>): SidebarGroup[] {
+function groups(...threads: Array<[string, string, boolean]>): ThreadGroup[] {
   return [{
     key: "recent", label: "Recent",
     sessions: threads.map(([id, status, active]) => ({
@@ -10,7 +10,7 @@ function groups(...threads: Array<[string, string, boolean]>): SidebarGroup[] {
       title: `Thread ${id}`,
       active,
       statusLabel: active ? "Running" : status === "waiting_gate" ? "Waiting for approval" : status === "completed" ? "Turn ended" : status,
-    })) as unknown as SidebarGroup["sessions"],
+    })) as unknown as ThreadGroup["sessions"],
   }];
 }
 const snap = (...threads: Array<[string, string, boolean]>) => runSnapshot(groups(...threads));

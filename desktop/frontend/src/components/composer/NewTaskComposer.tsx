@@ -102,13 +102,14 @@ export function NewTaskComposer({
 
   return (
     <div className="new-thread">
-      {notice}
       <div className={`new-thread-center ${sections ? "has-sections" : ""}`}>
         <BrandMark size={34} className="new-thread-mark" />
         <h2>{heading}</h2>
         <p className="new-thread-sub">{subtitle}</p>
         {shortcuts}
 
+        <div className="new-thread-compose">
+        {notice}
         <Composer
           variant="new"
           copy={copy}
@@ -150,6 +151,7 @@ export function NewTaskComposer({
           }
           sendTitle={workspace ? undefined : copy.openProject}
         />
+        </div>
         {sections}
       </div>
     </div>

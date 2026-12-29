@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import type { Locale } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
+import { normalizeQuery } from "../../lib/search-text";
 import type { MCPAgentTool, ToolPermissions } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { DraftBar, type DraftBarLabels } from "../settings/DraftBar";
 import { draftStore, useDraft, useSwitchGuard } from "../settings/draft-store";
 import { SegmentedControl } from "../primitives/SegmentedControl";
+import { settingsCopy } from "../settings/settings-copy";
+import { SettingRow, SettingSection, SettingSwitch } from "../settings/SettingRow";
+import { toolCopy, type CoreTool } from "./tool-copy";
 
 type Labels = {
   title: string;
@@ -19,7 +25,6 @@ type Labels = {
   other: string;
   enabled: string;
   disabled: string;
-  empty: string;
   /** Shown while Core reports the retired Desktop file changed after its import. */
   legacyChanged: string;
   draftBar: DraftBarLabels;
@@ -28,6 +33,7 @@ type Labels = {
 };
 
 type Props = {
+  locale: Locale;
   workspace: string;
   mcpTools: MCPAgentTool[];
   onConfigChanged?: () => void;
@@ -41,35 +47,11 @@ type ToolEntry = {
   category: "built-in" | "language" | "subagents" | "mcp" | "other";
 };
 
-const builtIns: ToolEntry[] = [
-  ["search_text", "Search repository text", "built-in"],
-  ["find_files", "Find repository files", "built-in"],
-  ["git_status", "Read Git status", "built-in"],
-  ["git_diff", "Read Git diff", "built-in"],
-  ["read_file", "Read workspace files", "built-in"],
-  ["list_dir", "List workspace directories", "built-in"],
-  ["write_file", "Create or replace files", "built-in"],
-  ["replace_in_file", "Replace exact text in files", "built-in"],
-  ["apply_patch", "Apply atomic file patches", "built-in"],
-  // The command tool's model-visible name since ADR-0019; Core stores a policy naming "shell" as "bash".
-  ["bash", "Run shell commands", "built-in"],
-].map(([name, description, category]) => ({ name, description, category: category as ToolEntry["category"] }));
-
-const languageTools: ToolEntry[] = [
-  ["lsp_hover", "Language hover/type information"],
-  ["lsp_definition", "Find definitions"],
-  ["lsp_references", "Find references"],
-  ["lsp_document_symbols", "Document symbols"],
-  ["lsp_workspace_symbols", "Workspace symbols"],
-  ["lsp_diagnostics", "Language diagnostics"],
-  ["lsp_rename", "Preview symbol rename edits"],
-].map(([name, description]) => ({ name, description, category: "language" as const }));
-
-const subagentTools: ToolEntry[] = [
-  ["spawn_subagent", "Spawn a bounded read-only child agent"],
-  ["list_subagents", "List child agents"],
-  ["wait_subagent", "Wait for a child agent result"],
-].map(([name, description]) => ({ name, description, category: "subagents" as const }));
+const CORE_TOOLS: [ToolEntry["category"], CoreTool[]][] = [
+  ["built-in", ["search_text", "find_files", "git_status", "git_diff", "read_file", "list_dir", "write_file", "replace_in_file", "apply_patch", "bash"]],
+  ["language", ["lsp_hover", "lsp_definition", "lsp_references", "lsp_document_symbols", "lsp_workspace_symbols", "lsp_diagnostics", "lsp_rename"]],
+  ["subagents", ["spawn_subagent", "list_subagents", "wait_subagent"]],
+];
 
 const NO_PERMISSIONS: ToolPermissions = { disabled: [], revision: 0 };
 
@@ -99,7 +81,7 @@ export function rebasePermissions(draft: PermissionsDraft, current: ToolPermissi
  * Show inherited denials in the project without copying them into its policy. A project can add
  * restrictions, never lift global ones. Changing scope is guarded just like changing an MCP target.
  */
-export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChanged, onError }: Props) {
+export function ToolPermissionsPanel({ locale, workspace, mcpTools, labels, onConfigChanged, onError }: Props) {
   const [policy, setPolicy] = useState<ToolPermissions>(NO_PERMISSIONS);
   const [loaded, setLoaded] = useState<string | null>(null);
   const [scope, setScope] = useState<"global" | "project">(() =>
@@ -115,6 +97,7 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChan
   const permissions = draft.value;
   const [busy, setBusy] = useState(false);
   const [reloads, setReloads] = useState(0);
+  const [filter, setFilter] = useState("");
 
   // A kept draft edited over an older policy is replayed over the one just read, so the next save sends
   // the person's changes with the current token instead of the old list with it.
@@ -145,7 +128,9 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChan
 
   const entries = useMemo(() => {
     const map = new Map<string, ToolEntry>();
-    for (const entry of [...builtIns, ...languageTools, ...subagentTools]) map.set(entry.name, entry);
+    for (const [category, names] of CORE_TOOLS) {
+      for (const name of names) map.set(name, { name, description: toolCopy[locale][name], category });
+    }
     for (const tool of mcpTools) {
       map.set(tool.name, {
         name: tool.name,
@@ -155,13 +140,13 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChan
     }
     for (const name of [...permissions.disabled, ...inherited]) {
       if (!map.has(name)) {
-        map.set(name, { name, description: name, category: "other" });
+        map.set(name, { name, description: "", category: "other" });
       }
     }
     return Array.from(map.values()).sort((a, b) =>
       a.category === b.category ? a.name.localeCompare(b.name) : a.category.localeCompare(b.category)
     );
-  }, [mcpTools, permissions.disabled, inherited]);
+  }, [locale, mcpTools, permissions.disabled, inherited]);
 
   const disabled = useMemo(() => new Set(permissions.disabled), [permissions.disabled]);
 
@@ -207,6 +192,11 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChan
     ["other", labels.other],
   ];
 
+  const own = settingsCopy[locale];
+  const query = normalizeQuery(filter);
+  const shown = query ? entries.filter((entry) => normalizeQuery(`${entry.name} ${entry.description}`).includes(query)) : entries;
+  const isOff = (name: string) => inherited.has(name) || disabled.has(name);
+
   return (
     <>
       <div className="pane-toolbar">
@@ -219,52 +209,52 @@ export function ToolPermissionsPanel({ workspace, mcpTools, labels, onConfigChan
             { value: "project", label: labels.project, disabled: busy || !workspace || policy.scope === "global" },
           ]}
         />
-        <p className="pane-hint">{global ? labels.globalDescription : labels.description}</p>
+        <label className="search-field">
+          <Icon name="search" size={13} />
+          <input
+            type="text"
+            aria-label={own.toolsSearch}
+            placeholder={own.toolsSearch}
+            autoComplete="off"
+            spellCheck={false}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !filter || event.nativeEvent.isComposing) return;
+              event.stopPropagation();
+              setFilter("");
+            }}
+          />
+        </label>
       </div>
-      {saved.legacyChanged && <p className="pane-intro" role="alert">{labels.legacyChanged}</p>}
+      <p className="setting-note">{global ? labels.globalDescription : labels.description}</p>
+      {saved.legacyChanged && <p className="setting-note" role="alert">{labels.legacyChanged}</p>}
 
-      {!entries.length ? (
-        <div className="empty-state">
-          <Icon name="permission" size={22} />
-          <h3>{labels.empty}</h3>
-        </div>
-      ) : (
-        categories.map(([category, title]) => {
-          const items = entries.filter((entry) => entry.category === category);
-          if (!items.length) return null;
-          return (
-            <section className="pane-section" key={category}>
-              <h4>{title} <span className="muted">· {items.length}</span></h4>
-              <ul className="setting-list">
-                {items.map((entry) => {
-                  const locked = inherited.has(entry.name);
-                  const isDisabled = locked || disabled.has(entry.name);
-                  return (
-                    <li key={entry.name} className="setting-list-row">
-                      <span className="mono extensions-tool-name">{entry.name}</span>
-                      <span className="extensions-tool-desc">{entry.description}</span>
-                      <span className="toolbar-spacer" />
-                      {locked && <span className="muted" title={labels.globalDescription}>{labels.global}</span>}
-                      <button
-                        disabled={!ready || busy || locked}
-                        type="button"
-                        className="switch"
-                        role="switch"
-                        aria-checked={!isDisabled}
-                        aria-label={entry.name}
-                        title={isDisabled ? labels.disabled : labels.enabled}
-                        onClick={() => toggle(entry.name)}
-                      >
-                        <span />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          );
-        })
-      )}
+      {shown.length === 0 && <p className="setting-note" role="status">{own.toolsNone}</p>}
+      {categories.map(([category, title]) => {
+        const items = shown.filter((entry) => entry.category === category);
+        if (!items.length) return null;
+        const off = items.filter((entry) => isOff(entry.name)).length;
+        return (
+          <SettingSection key={category} title={title} count={items.length} actions={off > 0 && <span className="setting-quiet">{fill(own.overrides, { count: off })}</span>}>
+            {items.map((entry) => {
+              const locked = inherited.has(entry.name);
+              return (
+                <SettingRow key={entry.name} className="is-line" title={<span className="mono">{entry.name}</span>} hint={entry.description}>
+                  {locked && <span className="setting-quiet" title={labels.globalDescription}>{labels.global}</span>}
+                  <SettingSwitch
+                    checked={!isOff(entry.name)}
+                    label={entry.name}
+                    title={isOff(entry.name) ? labels.disabled : labels.enabled}
+                    disabled={!ready || busy || locked}
+                    onChange={() => toggle(entry.name)}
+                  />
+                </SettingRow>
+              );
+            })}
+          </SettingSection>
+        );
+      })}
       <DraftBar
         labels={labels.draftBar}
         dirty={draft.dirty}

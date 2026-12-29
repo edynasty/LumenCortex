@@ -7,7 +7,9 @@ import {
   type QuoteTarget,
 } from "../../app/hooks/useEditorSelectionQuotes";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { Fold } from "../primitives/Fold";
 import { Icon } from "../primitives/Icon";
+import { useLingering } from "./useLingering";
 
 export type QuoteChips = {
   items: readonly EditorSelectionQuote[];
@@ -35,16 +37,16 @@ type Labels = Pick<AppCopy,
 export function SelectionQuotes({ quotes, labels }: { quotes: QuoteChips; labels: Labels }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const previewId = useId();
-  if (!quotes.items.length) return null;
+  const chips = useLingering(quotes.items, (quote) => quote.id);
   const open = quotes.items.find((quote) => quote.id === openId);
   const pending = quotes.items.filter((quote) => {
     const status = quotes.status(quote);
     return status === "mismatch" || status === "foreign";
   }).length;
   return (
-    <div className="composer-quote-area">
+    <Fold open={quotes.items.length > 0} className="composer-quote-area">
       <div className="composer-context composer-quotes" role="list" aria-label={labels.quotes}>
-        {quotes.items.map((quote) => {
+        {chips.map(({ item: quote, leaving }) => {
           const lines = quoteLines(quote);
           const name = `${quote.path}:${lines}`;
           const status = quotes.status(quote);
@@ -54,11 +56,14 @@ export function SelectionQuotes({ quotes, labels }: { quotes: QuoteChips; labels
               className={`context-chip is-quote is-${status}`}
               role="listitem"
               key={quote.id}
+              data-state={leaving ? "closed" : "open"}
+              aria-hidden={leaving || undefined}
               title={labels.quoteChipTitle(quote.path, lines, quote.checkoutLabel, shortRevision(quote.revision))}
             >
               <button
                 type="button"
                 className="quote-chip-open"
+                disabled={leaving}
                 aria-label={labels.quotePreview(name)}
                 aria-expanded={shown}
                 aria-controls={shown ? previewId : undefined}
@@ -67,7 +72,7 @@ export function SelectionQuotes({ quotes, labels }: { quotes: QuoteChips; labels
                 <Icon name={status === "mismatch" || status === "foreign" ? "stale" : "quote"} size={12} />
                 <span>{name}</span>
               </button>
-              <button type="button" aria-label={`${labels.quoteRemove}: ${name}`} onClick={() => quotes.onRemove(quote.id)}>
+              <button type="button" disabled={leaving} aria-label={`${labels.quoteRemove}: ${name}`} onClick={() => quotes.onRemove(quote.id)}>
                 <Icon name="close" size={12} />
               </button>
             </span>
@@ -76,7 +81,7 @@ export function SelectionQuotes({ quotes, labels }: { quotes: QuoteChips; labels
       </div>
       {pending > 0 && !open ? <p className="composer-quote-pending" role="status">{labels.quotePending(pending)}</p> : null}
       {open ? <QuotePreview id={previewId} quote={open} quotes={quotes} labels={labels} onClose={() => setOpenId(null)} /> : null}
-    </div>
+    </Fold>
   );
 }
 

@@ -1,52 +1,77 @@
-/* Threads sidebar additions to the shell's sidebar rules (app-shell/shell.css). */
-/* A row is a block, so every row spans the list whatever its title's length and the selection fills it;
-   the wrapper positions the row's "…" button. */
-.thread-row-wrap { position: relative; display: block; }
-.thread-row-wrap .thread-row { width: 100%; }
-/* The row menu appears on hover/focus and replaces the time, so the title never loses width. */
-.thread-row-menu { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--surface-content-solid); box-shadow: var(--shadow-control); }
-.thread-row-wrap:hover .thread-row-menu,
-.thread-row-wrap:focus-within .thread-row-menu,
-.thread-row-wrap.is-menu-open .thread-row-menu { opacity: 1; }
-.thread-row-wrap:hover .thread-row-time,
-.thread-row-wrap:focus-within .thread-row-time,
-.thread-row-wrap.is-menu-open .thread-row-time { visibility: hidden; }
-/* The menu's subject keeps the hover tint (the focus is in the menu); a selected row keeps its own. */
-.thread-row-wrap.is-menu-open .thread-row:not(.is-selected) { background: var(--state-hover); }
-.group-attention .section-label { color: var(--warn); }
+/*
+ * The Agents workspace's sidebar (Sidebar.tsx): entries, projects and threads as one kind of row. The
+ * rows have no ground of their own: a highlight glides under the pointer and another one marks the
+ * current row (GlideList).
+ */
+.sidebar { --side-lead: 16px; display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.side-nav, .side-foot { flex: none; padding: 2px var(--sp-2); }
+.side-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2) 0 var(--sp-3); scrollbar-width: none;
+  /* Rows fade under the entries and the footer instead of being cut by a line. */
+  mask-image: linear-gradient(transparent, #000 var(--sp-2), #000 calc(100% - var(--sp-5)), transparent);
+}
+.side-scroll::-webkit-scrollbar { display: none; }
+.side-list { padding: 0 var(--sp-2); }
+.side-group + .side-group { margin-top: var(--sp-4); }
 
-/* — Project switcher menu: portaled to the body (ProjectMenu), so the sidebar cannot clip it.
-     Width follows content (never the trigger); names wrap, paths middle-ellipsize with the
-     full text in the item's hover tooltip. — */
-.project-menu-popover {
-  position: fixed; z-index: var(--z-popover); display: flex; flex-direction: column; gap: 1px;
-  width: max-content; min-width: 280px; max-width: min(480px, calc(100vw - 16px));
-  max-height: min(440px, calc(100vh - 16px)); overflow-y: auto;
-  padding: 6px; background: var(--surface-float); border-radius: var(--r-float); box-shadow: var(--shadow-float);
-  backdrop-filter: blur(var(--blur-float)) saturate(140%); -webkit-backdrop-filter: blur(var(--blur-float)) saturate(140%);
-  animation: pop-in var(--dur-base) var(--ease-out);
+.side-row {
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; min-height: 30px; padding: 5px var(--sp-2);
+  border: none; border-radius: var(--r-md); background: none; color: var(--fg-2); text-align: left; line-height: 20px;
+  -webkit-user-select: none; user-select: none; transition: color var(--dur-fast) var(--ease-standard);
 }
-.project-menu-row { display: flex; align-items: stretch; gap: 2px; flex: none; }
-.project-menu-row .menu-item { flex: 1; min-width: 0; }
-.project-menu-popover .project-menu-row .menu-item-body .project-menu-name {
-  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+.side-row:hover, .side-row.is-current, .side-row.is-unseen { color: var(--fg); }
+.side-row.is-current, .side-row.is-unseen { font-weight: var(--weight-medium); }
+.side-row:focus-visible, .side-action:focus-visible { outline-offset: -2px; }
+.side-lead { display: grid; place-items: center; flex: none; width: var(--side-lead); color: var(--fg-3); transition: color var(--dur-fast) var(--ease-standard); }
+.side-row:hover .side-lead, .side-row.is-current .side-lead { color: var(--fg); }
+.side-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-note { margin-left: 6px; color: var(--fg-3); font-size: var(--text-2xs); font-weight: 400; }
+.side-key { flex: none; color: var(--fg-3); font-family: var(--font-ui); font-size: var(--text-2xs); opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.side-row:hover .side-key, .side-row:focus-visible .side-key { opacity: 1; }
+
+/* —— Section heads —— */
+.side-head { display: flex; align-items: center; gap: 2px; min-height: 26px; padding: 0 6px 0 var(--sp-2); }
+.side-head h3 { flex: 1; min-width: 0; color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-medium); }
+.side-action {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: none; border-radius: var(--r-inset);
+  background: none; color: var(--fg-3); transition: color var(--dur-fast) var(--ease-standard);
 }
-.project-menu-action {
-  flex: none; display: grid; place-items: center; width: 30px; min-height: 30px; margin: 1px 0;
-  border: none; border-radius: var(--r-md); background: transparent; color: var(--fg-3);
+.side-action:hover, .side-action[aria-pressed="true"], .side-action[aria-expanded="true"] { color: var(--fg); }
+.side-filter { margin: 2px 0 6px; animation: fade-in var(--dur-fast) var(--ease-out); }
+
+/* —— Projects —— */
+.side-project { position: relative; }
+.side-project + .side-project { margin-top: 2px; }
+.side-row.is-project { color: var(--fg); font-weight: var(--weight-medium); }
+.side-row.is-missing, .side-row.is-missing .side-lead { color: var(--fg-3); font-weight: 400; }
+/* Where a dragged project lands. */
+.side-project[data-drop]::after { content: ""; position: absolute; left: var(--sp-2); right: var(--sp-2); height: 2px; border-radius: 1px; background: var(--drop-indicator); pointer-events: none; }
+.side-project[data-drop="before"]::after { top: -2px; }
+.side-project[data-drop="after"]::after { bottom: -2px; }
+/* A thread's title stands under its project's name. */
+.side-threads .side-row { padding-left: calc(var(--side-lead) + 2 * var(--sp-2)); }
+
+/* —— Threads —— */
+.side-wrap { position: relative; }
+.side-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.side-doing {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); font-size: var(--text-2xs); font-weight: 400; line-height: 15px;
+  animation: text-in var(--dur-base) var(--ease-out);
 }
-.project-menu-action:hover, .project-menu-action:focus-visible { background: var(--state-hover); color: var(--fg); }
-.project-menu-action.is-copied { color: var(--accent-fg); }
-/* Remove (×) shows on the row's hover or keyboard focus, like IntelliJ's recent list; a missing
-   entry keeps it visible, since removing it is the only thing left to do. Only :focus-visible
-   counts: after a mouse removal the menu moves focus to the row that takes the removed row's
-   place, and a plain :focus-within there would leave that row's × showing with no hover. */
-.project-menu-remove { opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
-.project-menu-row:hover .project-menu-remove, .project-menu-row:has(:focus-visible) .project-menu-remove,
-.project-menu-row.is-missing .project-menu-remove { opacity: 1; }
-/* A recent entry whose folder is gone: greyed and inert; the path stays readable for reference. */
-.project-menu-row.is-missing .menu-item { color: var(--fg-4); cursor: default; }
-.project-menu-row.is-missing .menu-item:hover { background: transparent; }
-.project-menu-row.is-missing .menu-item svg, .project-menu-row.is-missing .project-menu-name { color: var(--fg-4); }
-.project-menu-missing { color: var(--warn); }
-@media (prefers-reduced-motion: reduce) { .project-menu-remove { transition: none; } }
+.side-doing.is-gate { color: var(--warn); }
+.side-tail { display: grid; place-items: center end; flex: none; min-width: 14px; font-weight: 400; }
+.side-row.is-thread .side-tail { align-self: flex-start; height: 20px; }
+.side-age { color: var(--fg-3); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side-dot { width: 7px; height: 7px; margin-right: 3px; border-radius: 50%; background: var(--accent); animation: mark-in var(--dur-base) var(--ease-out); }
+/* A run the user stopped, or that another window has, is said without alarm. */
+.side-tail .status-glyph.is-interrupted { color: var(--fg-3); }
+.side-row.is-quiet { color: var(--fg-3); }
+.side-row.is-quiet:hover { color: var(--fg-2); }
+.side-empty { padding: var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); }
+
+/* A row's actions take the place of what its end says, while the pointer or the keyboard is on the row. */
+.side-actions { position: absolute; top: 4px; right: 5px; display: flex; gap: 1px; opacity: 0; pointer-events: none; }
+.side-wrap:is(:hover, :focus-within, .is-held) > .side-actions { opacity: 1; pointer-events: auto; }
+.side-wrap:is(:hover, :focus-within, .is-held) .side-tail { visibility: hidden; }
+.side-wrap:is(:hover, :focus-within, .is-held) .is-project { padding-right: 56px; }
+@media (hover: none) { .side-wrap > .side-actions { opacity: 1; pointer-events: auto; } .side-wrap .side-tail { visibility: hidden; } }

@@ -145,6 +145,7 @@ type Engine struct {
 	resources                 *resource.Manager
 	repo                      *repository.Service
 	events                    *eventBus
+	replies                   liveReplies
 	plugins                   *PluginRegistry
 	hooks                     *hookDispatcher
 	// lifecycleHooks are separate from plugin hooks and never grant authority.

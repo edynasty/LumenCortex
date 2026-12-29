@@ -97,6 +97,42 @@ function StatefulSheet(props: Partial<ComponentProps<typeof SettingsSheet>>) {
 const searchField = () => screen.getByRole("combobox", { name: copy.en.settingsSearch });
 const paneHeading = () => screen.getByRole("heading", { level: 3 });
 
+describe("Settings keyboard", () => {
+  beforeEach(() => {
+    draftStore.reset();
+  });
+
+  it("moves the pane and the focus with the arrow keys, and stops at the ends", async () => {
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="shortcuts" />);
+    const nav = within(screen.getByRole("navigation", { name: copy.en.settings }));
+    await user.click(nav.getByRole("button", { name: copy.en.settingsShortcuts }));
+    await user.keyboard("{ArrowDown}");
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsModels);
+    expect(nav.getByRole("button", { name: copy.en.settingsModels })).toHaveFocus();
+    await user.keyboard("{Home}{ArrowUp}");
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsGeneral);
+    await user.keyboard("{End}{ArrowDown}");
+    expect(paneHeading()).toHaveTextContent(copy.en.settingsAbout);
+    expect(nav.getByRole("button", { name: copy.en.settingsAbout })).toHaveFocus();
+  });
+
+  it("goes to the search on /, but leaves the character to a field that takes text", async () => {
+    // jsdom lays nothing out, and a view without a box does not take the key.
+    const boxes = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+    const user = userEvent.setup();
+    render(<StatefulSheet pane="models" />);
+    const field = screen.getByRole("textbox", { name: "Provider draft" });
+    await user.type(field, "a/b");
+    expect(field).toHaveValue("a/b");
+    await user.click(screen.getByRole("button", { name: copy.en.settingsModels }));
+    await user.keyboard("/");
+    expect(searchField()).toHaveFocus();
+    expect(searchField()).toHaveValue("");
+    boxes.mockRestore();
+  });
+});
+
 // module-1-shell DESIGN §7.7.
 describe("Settings search", () => {
   beforeEach(() => {

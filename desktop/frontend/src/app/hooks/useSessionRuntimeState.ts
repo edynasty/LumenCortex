@@ -62,10 +62,20 @@ function emptyCheckpointsSlice(): OwnedSlice<SessionCheckpoint[]> {
   return { owner: null, status: "idle", value: NO_CHECKPOINTS, seq: 0 };
 }
 
+/** Every read decodes the rows anew; one that says the same keeps its object, so it is not drawn again. */
+function keepRows(current: readonly Message[], incoming: Message[]): Message[] {
+  if (!current.length) return incoming;
+  const known = new Map(current.map((message) => [message.seq, message]));
+  return incoming.map((message) => {
+    const before = known.get(message.seq);
+    return before && JSON.stringify(before) === JSON.stringify(message) ? before : message;
+  });
+}
+
 function mergeMessages(current: Message[], incoming: Message[]): Message[] {
   const bySeq = new Map<number, Message>();
   for (const message of current) bySeq.set(message.seq, message);
-  for (const message of incoming) bySeq.set(message.seq, message);
+  for (const message of keepRows(current, incoming)) bySeq.set(message.seq, message);
   return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
@@ -133,7 +143,8 @@ export function useSessionRuntimeState({
       if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
       setMessagesSlice((prev) => {
         if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-        return { owner: reqOwner, status: "ready", value: next, seq };
+        const messages = ownerMatches(prev.owner, reqOwner) ? keepRows(prev.value.messages, next.messages) : next.messages;
+        return { owner: reqOwner, status: "ready", value: { ...next, messages }, seq };
       });
     },
     [],
@@ -368,6 +379,29 @@ export function useSessionRuntimeState({
     }
   }, [commitMessages, selectedSessionId, setError]);
 
+  const mergeNewest = useCallback((reqOwner: ThreadDomainOwner, seq: number, incoming: Message[]) => {
+    setMessagesSlice((prev) => {
+      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
+      const base = ownerMatches(prev.owner, reqOwner) && prev.status === "ready" ? prev.value.messages : NO_MESSAGES;
+      return {
+        owner: reqOwner,
+        status: "ready",
+        value: { messages: mergeMessages(base, incoming).slice(-MAX_LOADED_MESSAGES), atLatest: true },
+        seq,
+      };
+    });
+  }, []);
+
+  /** An answer became a row: only the rows are read. A read that fails is made up for by the run's next event. */
+  const loadNewest = useCallback(() => {
+    const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
+    if (!reqOwner.sessionId || !currentAtLatest) return;
+    const seq = ++opSeqRef.current;
+    bridge.messagePage(reqOwner.sessionId, -1, MESSAGE_PAGE_SIZE).then((page) => {
+      if (mountedRef.current && ownerMatches(activeOwnerRef.current, reqOwner)) mergeNewest(reqOwner, seq, page.messages);
+    }, () => undefined);
+  }, [currentAtLatest, mergeNewest]);
+
   const handleRuntimeEvent = useCallback((event: RuntimeEvent) => {
     const reqOwner: ThreadDomainOwner = { ...activeOwnerRef.current };
     if (!reqOwner.sessionId || event.sessionId !== reqOwner.sessionId) return;
@@ -406,24 +440,14 @@ export function useSessionRuntimeState({
       ]).then(([pageRes, summaryRes]) => {
         if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
         if (pageRes.status === "fulfilled" && pageRes.value) {
-          const incoming = pageRes.value.messages;
-          setMessagesSlice((prev) => {
-            if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-            const base = ownerMatches(prev.owner, reqOwner) && prev.status === "ready" ? prev.value.messages : NO_MESSAGES;
-            return {
-              owner: reqOwner,
-              status: "ready",
-              value: { messages: mergeMessages(base, incoming).slice(-MAX_LOADED_MESSAGES), atLatest: true },
-              seq,
-            };
-          });
+          mergeNewest(reqOwner, seq, pageRes.value.messages);
         }
         if (summaryRes.status === "fulfilled") {
           commitWorkflow(reqOwner, seq, summaryRes.value);
         }
       });
     }
-  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents]);
+  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents, mergeNewest]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
@@ -446,6 +470,7 @@ export function useSessionRuntimeState({
     refreshCurrent,
     loadOlder,
     jumpToLatest,
+    loadNewest,
     handleRuntimeEvent,
     reset,
     replaceWorkflowSummary,

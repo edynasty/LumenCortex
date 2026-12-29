@@ -9,7 +9,7 @@ import { focusEditorGroup } from "../components/ide/EditorArea";
 import type { ContextMenuItem } from "../components/primitives/ContextMenu";
 import { LumenIndicator } from "../components/primitives/LumenIndicator";
 import type { SettingsPane } from "../components/settings/SettingsView";
-import type { SidebarGroup } from "../components/sidebar/Sidebar";
+import type { ThreadGroup } from "../lib/thread-groups";
 import type { AppCopy, Locale } from "../lib/i18n/app-copy";
 import { formatRelative } from "../lib/relative-time";
 import type { AgentPolicy, ConfigState, Delegation, RuntimeEvent, Session } from "../types";
@@ -29,7 +29,7 @@ const RECENT_MENU = 12;
 type Props = {
   chat: ChatState;
   conversation: Conversation;
-  groups: SidebarGroup[];
+  groups: ThreadGroup[];
   sessions: Session[];
   activeRunIds: ReadonlySet<string>;
   workspace: string;
