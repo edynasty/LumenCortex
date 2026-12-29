@@ -500,8 +500,7 @@ func (l *Loop) admitCallbackExecution(ctx context.Context, sessionID, runID, req
 		}
 	case tierWorkspace:
 		if l.Snapshots != nil {
-			x.ws = l.Snapshots.SnapshotWorkspace(sctx)
-			x.preOK, preRef = x.ws.OK && x.ws.Complete, x.ws.Ref()
+			preRef = x.preWorkspace(sctx, l.Snapshots, callID, args)
 		}
 	}
 	cancel()

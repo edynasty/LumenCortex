@@ -109,6 +109,65 @@ func TestWorkspaceSnapshotChanges(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSnapshotHeadIdentity(t *testing.T) {
+	s, root := blobWorkspace(t)
+	ctx := t.Context()
+	check := func(before, after WorkspaceSnapshot) {
+		t.Helper()
+		paths, complete := ChangedPaths(before, after)
+		if !before.OK || !after.OK || before.Head != after.Head || before.Ref() == after.Ref() || before.Unchanged(after) || complete || len(paths) != 0 {
+			t.Fatalf("same-oid HEAD transition: before=%+v after=%+v paths=%v complete=%t", before, after, paths, complete)
+		}
+	}
+	unborn := s.SnapshotWorkspace(ctx)
+	gitIn(t, root, "symbolic-ref", "HEAD", "refs/heads/snapshot-unborn")
+	other := s.SnapshotWorkspace(ctx)
+	check(unborn, other)
+	if state, ok := s.WorkspaceState(ctx); !ok || state != other.Ref() || other.Head != "" {
+		t.Fatalf("named unborn branch was not observed: %q %t %+v", state, ok, other)
+	}
+	gitIn(t, root, "commit", "-q", "--allow-empty", "-m", "first")
+	branch := s.SnapshotWorkspace(ctx)
+	gitIn(t, root, "checkout", "-qb", "snapshot-next")
+	next := s.SnapshotWorkspace(ctx)
+	check(branch, next)
+	gitIn(t, root, "checkout", "-q", "--detach")
+	check(next, s.SnapshotWorkspace(ctx))
+}
+
+func TestWorkspaceSnapshotLinkedCheckoutAndScope(t *testing.T) {
+	main, root := blobWorkspace(t)
+	write(t, filepath.Join(root, "sub", "file"), "base\n")
+	gitIn(t, root, "add", ".")
+	gitIn(t, root, "commit", "-qm", "base")
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitIn(t, root, "worktree", "add", "-q", "--detach", linked)
+	s, err := New(filepath.Join(linked, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	t.Setenv("GIT_DIR", filepath.Join(root, ".git"))
+	t.Setenv("GIT_WORK_TREE", root)
+	pre := s.SnapshotWorkspace(ctx)
+	if !pre.OK || !pre.Complete || !pre.MatchesWorkspace(s) || pre.MatchesWorkspace(main) || pre.Head != main.SnapshotWorkspace(ctx).Head {
+		t.Fatalf("linked workspace selected the wrong checkout: %+v", pre)
+	}
+	write(t, filepath.Join(root, "sub", "file"), "other checkout\n")
+	write(t, filepath.Join(linked, "sibling"), "outside workspace\n")
+	if !pre.Unchanged(s.SnapshotWorkspace(ctx)) {
+		t.Fatal("an unrelated path changed the linked subdirectory snapshot")
+	}
+	write(t, filepath.Join(linked, "sub", "file"), "new value\n")
+	post := s.SnapshotWorkspace(ctx)
+	if paths, complete := ChangedPaths(pre, post); !complete || fmt.Sprint(paths) != "[file]" {
+		t.Fatalf("linked subdir change: paths=%v complete=%v", paths, complete)
+	}
+	if paths, complete := ChangedPaths(main.SnapshotWorkspace(ctx), post); complete || len(paths) != 0 {
+		t.Fatalf("foreign checkout produced edges %v complete=%v", paths, complete)
+	}
+}
+
 // Outside a git work tree there is no workspace snapshot, and no change list.
 func TestWorkspaceSnapshotOutsideGit(t *testing.T) {
 	root := t.TempDir()

@@ -249,7 +249,7 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 	r.loadExecsBySeq = bySeq
 	defer func() { r.loadExecsBySeq = nil }()
 
-	rowsSinceTrim := 0
+	var tail loadedTail
 	var pending map[string]bool
 	next := r.ts.WindowStartSeq
 	if err := store.Transcript(ctx, sessionID, r.ts.WindowStartSeq, func(seq int64, m protocol.Message) error {
@@ -314,12 +314,8 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 			}
 			r.appendRow(seq, m)
 		}
-		rowsSinceTrim++
-		if maxContext > 0 && rowsSinceTrim >= batch && !r.hasOpenTranscriptToolGroup() {
-			rowsSinceTrim = 0
-			if _, err := r.groups(maxContext); err != nil {
-				return err
-			}
+		if maxContext > 0 && len(r.transcript)-tail.priced >= batch && !r.hasOpenTranscriptToolGroup() {
+			return tail.extend(r, maxContext)
 		}
 		return nil
 	}); err != nil {
@@ -328,13 +324,59 @@ func (r *run) loadBatch(ctx context.Context, store Store, sessionID string, with
 	if len(folds) != 0 {
 		return window.ErrUnpaired
 	}
-	if maxContext > 0 && !r.hasOpenTranscriptToolGroup() {
-		if _, err := r.groups(maxContext); err != nil {
+	if maxContext > 0 && tail.priced < len(r.transcript) && !r.hasOpenTranscriptToolGroup() {
+		if err := tail.extend(r, maxContext); err != nil {
 			return err
 		}
 	}
 	r.populateMutations(r.transcript, summaries)
 	r.populateHistoryMutations(summaries)
+	return nil
+}
+
+// priced is always a complete-group boundary. Physical continuity is checked
+// by the streaming cursor, including rows inside folded intervals. Only new
+// groups need pairing and pricing; the retained prefix is immutable during load.
+type loadedTail struct {
+	priced, tokens int
+}
+
+func (t *loadedTail) extend(r *run, maxContext int) error {
+	fresh := r.transcript[t.priced:]
+	if r.ts.ShakeBeforeSeq > 0 {
+		if projected, changed := window.Shake(fresh, r.ts.ShakeBeforeSeq); changed {
+			copy(fresh, projected)
+		}
+	}
+	groups, err := window.Groups(fresh)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
+		t.tokens += groupPermanentTokens(group)
+	}
+	// As in groups, keep the first non-fitting group: it is the barrier
+	// reported by Build and may become affordable after a projection change.
+	rows := 0
+	for t.tokens > maxContext {
+		n := 1
+		if m := &r.transcript[rows].Msg; m.Role == "assistant" {
+			n += len(m.ToolCalls)
+		}
+		oldest := r.transcript[rows : rows+n]
+		cost := groupPermanentTokens(oldest)
+		if t.tokens-cost <= maxContext {
+			break
+		}
+		t.tokens -= cost
+		r.locators.collect(oldest)
+		r.trimmed++
+		rows += n
+	}
+	if rows != 0 {
+		r.discardRows(rows)
+	}
+	t.priced = len(r.transcript)
 	return nil
 }
 
@@ -998,11 +1040,15 @@ func withoutToolImages(transcript []window.Entry) []window.Entry {
 // retired, as behind the current block.
 func groupPermanentTokens(g []window.Entry) int {
 	cost := 0
-	for _, e := range retireDeltas(g) {
+	for i := range g {
+		g[i].CacheText()
+		e := g[i]
 		if e.Msg.Role == "tool" {
 			e.Msg.Images = nil
+		} else if session.IsContextDelta(e.Msg) {
+			e.SetContent(session.RetiredContextDelta)
 		}
-		cost += window.Estimate(e.Msg)
+		cost += e.MessageTokens()
 	}
 	return cost
 }
@@ -1043,13 +1089,13 @@ func (r *run) groups(maxContext int) ([][]window.Entry, error) {
 	}
 	r.discardRows(rows)
 	r.trimmed += keep
-	return window.Groups(r.transcript)
+	return groups[keep:], nil
 }
 
 func (r *run) discardRows(rows int) {
-	n := copy(r.transcript, r.transcript[rows:])
-	clear(r.transcript[n:])
-	r.transcript = r.transcript[:n]
+	clear(r.transcript[:rows])
+	r.transcript = r.transcript[rows:]
+	n := len(r.transcript)
 	for seq := range r.turn {
 		if n == 0 || seq < r.transcript[0].Seq {
 			delete(r.turn, seq)

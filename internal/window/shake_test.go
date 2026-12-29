@@ -18,7 +18,15 @@ func TestShakePreservesReceiptsAndPairing(t *testing.T) {
 		{Seq: 3, Msg: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "c"}}}},
 		{Seq: 4, Msg: protocol.Message{Role: "tool", ToolCallID: "c", Content: body}},
 	}
+	for i := range rows {
+		rows[i].CacheText()
+	}
 	got, changed := Shake(rows, 3)
+	for _, e := range got {
+		if e.MessageTokens() != Estimate(e.Msg) {
+			t.Fatalf("stale cached receipt at seq %d", e.Seq)
+		}
+	}
 	if _, err := Groups(got); err != nil || !changed || GroupTokens(got) >= GroupTokens(rows) {
 		t.Fatalf("invalid reduction: %v; changed=%v", err, changed)
 	}

@@ -76,6 +76,80 @@ func plainGitConfig(dir string) bool {
 	return ok && !indirectGitConfig.Match(raw)
 }
 
+// Porcelain paths are relative to the worktree, not the directory Git ran in.
+// Bind both status and hash-object to the nearest physical checkout. Never
+// skip a broken marker to select a parent repository instead.
+func (s *Service) snapshotCheckout() (gitRepoInfo, error) {
+	root, err := filepath.EvalSymlinks(s.workspace)
+	if err != nil {
+		return gitRepoInfo{}, err
+	}
+	if info, err := os.Stat(root); err != nil || !os.SameFile(info, s.workspaceInfo) {
+		return gitRepoInfo{}, ErrGitDiffPairForbiddenPath
+	}
+	for top := root; ; top = filepath.Dir(top) {
+		marker := filepath.Join(top, ".git")
+		info, err := os.Lstat(marker)
+		if errors.Is(err, os.ErrNotExist) {
+			if top == filepath.Dir(top) {
+				return gitRepoInfo{}, nil
+			}
+			continue
+		}
+		if err != nil {
+			return gitRepoInfo{}, err
+		}
+		repo := gitRepoInfo{topLevel: top, gitDir: marker}
+		if top != root {
+			rel, err := filepath.Rel(top, root)
+			if err != nil || !filepath.IsLocal(rel) {
+				return gitRepoInfo{}, ErrGitDiffPairForbiddenPath
+			}
+			repo.prefix = filepath.ToSlash(rel) + "/"
+		}
+		if info.Mode().IsRegular() {
+			raw, ok := readGitMetadata(marker, 8<<10)
+			gitDir, found := strings.CutPrefix(strings.TrimRight(string(raw), "\r\n"), "gitdir: ")
+			if !ok || !found || gitDir == "" {
+				return gitRepoInfo{}, ErrNotGitRepository
+			}
+			if !filepath.IsAbs(gitDir) {
+				gitDir = filepath.Join(top, gitDir)
+			}
+			repo.gitDir = gitDir
+		}
+		if !repo.ownsGitDir() {
+			return gitRepoInfo{}, ErrGitDiffPairForbiddenPath
+		}
+		return repo, nil
+	}
+}
+
+func (s *Service) runSnapshotRead(ctx context.Context, repo gitRepoInfo, maxBytes int, args ...string) ([]byte, bool, error) {
+	if repo.gitDir == "" {
+		// hash-object also works outside a repository.
+		return s.runWorktreeRead(ctx, nil, maxBytes, args...)
+	}
+	git, env := snapshotGit(), sanitizedGitEnv()
+	env = append(env, "GIT_DIR="+repo.gitDir, "GIT_WORK_TREE="+repo.topLevel)
+	if repo.gitDir == filepath.Join(repo.topLevel, ".git") {
+		if plainGitConfig(repo.topLevel) {
+			return runBoundedExactEnv(ctx, s.workspace, maxBytes, env, git, args...)
+		}
+	} else if raw, ok := readGitMetadata(filepath.Join(repo.gitDir, "commondir"), 64); ok && string(raw) == "../..\n" {
+		// Standard linked worktree. Only skip the filter probe when we can
+		// pin the exact common directory whose config was checked. Custom
+		// layouts, includes and worktree config still use Git's own parser.
+		real, err := filepath.EvalSymlinks(repo.gitDir)
+		common := filepath.Dir(filepath.Dir(real))
+		if err == nil && filepath.Base(common) == ".git" && plainGitConfig(filepath.Dir(common)) {
+			env = append(env, "GIT_COMMON_DIR="+common)
+			return runBoundedExactEnv(ctx, s.workspace, maxBytes, env, git, args...)
+		}
+	}
+	return s.runFilteredRead(ctx, git, env, maxBytes, args...)
+}
+
 // Even status and hash-object can execute external clean/process filters.
 // Probe keys only, with includes and the exact same checkout and environment
 // as the read. Override each executable key at command scope; never copy its
@@ -93,6 +167,10 @@ func (s *Service) runWorktreeRead(ctx context.Context, repo *gitRepoInfo, maxByt
 		env = append(env, "GIT_DIR="+filepath.Join(s.workspace, ".git"), "GIT_WORK_TREE="+s.workspace)
 		return runBoundedExactEnv(ctx, s.workspace, maxBytes, env, git, args...)
 	}
+	return s.runFilteredRead(ctx, git, env, maxBytes, args...)
+}
+
+func (s *Service) runFilteredRead(ctx context.Context, git string, env []string, maxBytes int, args ...string) ([]byte, bool, error) {
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	raw, cut, err := runBoundedExactEnv(probe, s.workspace, 64<<10, env, git, "config", "--includes", "--name-only", "--null", "--list")
 	cancel()

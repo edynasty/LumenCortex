@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -197,5 +199,74 @@ func TestRunGroupsTrimKeepsEveryWindow(t *testing.T) {
 	}
 	if trimmedTrials < 50 {
 		t.Fatalf("only %d of 200 trials trimmed anything", trimmedTrials)
+	}
+}
+
+func TestIncrementalRecoveryMatchesUncachedProjection(t *testing.T) {
+	const id = "mixed-tail"
+	rows := oldRows(125)
+	for i := range 48 {
+		a, b := fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i)
+		rows = append(rows,
+			protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(a, "bash", `{}`), call(b, "read_file", `{}`)}},
+			protocol.Message{Role: "tool", ToolCallID: b, Name: "read_file", Content: strings.Repeat("long report ", 450)},
+			protocol.Message{Role: "tool", ToolCallID: a, Name: "bash", Content: `{"exitCode":0}`})
+	}
+	store := &steerTestStore{memoryStore: &memoryStore{messages: rows}}
+	for i, text := range []string{strings.Repeat("no writes ", 80), "continue"} {
+		store.enqueueSteer(id, text)
+		if _, err := store.PersistSteer(t.Context(), store.steers[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	floor := int64(len(rows))
+	mark := session.ContextMark{Kind: "fold", Revision: 4, From: 254, Through: 262, Anchor: "Report reviewed; tests passed."}
+	state := protocol.Message{Role: "user", Content: "Handoff: inspect the report"}
+	var raw []window.Entry
+	for seq, msg := range store.messages {
+		raw = append(raw, window.Entry{Seq: int64(seq), Msg: msg})
+	}
+	full, err := window.ApplyFolds(raw, []window.Fold{projectedFold(mark, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, shake := range []int64{0, 266} {
+		uncached, _ := window.Shake(full, shake)
+		for _, batch := range []int{1, 2, 128, 1024} {
+			for _, size := range []int{400, 2500, 8192, 120000} {
+				var r run
+				r.marks.Folds = []session.ContextMark{mark}
+				r.ts.ShakeBeforeSeq = shake
+				if err := r.loadBatch(t.Context(), store, id, nil, size, batch); err != nil || r.pendingSteer-1 != floor {
+					t.Fatalf("batch=%d size=%d floor=%d err=%v", batch, size, r.pendingSteer-1, err)
+				}
+				for _, available := range []int{1, 400, size / 2, size} {
+					budget := window.Budget{Context: available + window.Estimate(state)}
+					input := window.Input{State: state, Transcript: uncached, Hold: &window.Hold{Start: -1, Floor: floor}}
+					want, werr := window.Build(input, budget)
+					input.Transcript = r.transcript
+					got, gerr := window.Build(input, budget)
+					got.Dropped += r.trimmed
+					// Hold alone is soft. The send boundary must turn an unfit
+					// steer suffix into an explicit overflow, including on retries.
+					cand, model := epochModel(120000)
+					r.transcriptCap = map[config.ModelRef]int{cand.Ref: available}
+					proposal, _, sendErr := projectCandidateForSend(&r, cand, model, Options{}, canonicalStepInput{State: state}, r.transcript, noRepair, -1, -1, false)
+					if werr != nil || want.FirstSeq > floor {
+						if !errors.Is(sendErr, window.ErrOverflow) {
+							t.Fatalf("unfit steer: batch=%d budget=%d, err=%v", batch, available, sendErr)
+						}
+					} else if sendErr != nil || proposal.Window.FirstSeq > floor {
+						t.Fatalf("lost steer: batch=%d budget=%d first=%d err=%v", batch, available, proposal.Window.FirstSeq, sendErr)
+					}
+					if errors.Is(werr, window.ErrOverflow) && errors.Is(gerr, window.ErrOverflow) {
+						continue
+					}
+					if werr != nil || gerr != nil || !reflect.DeepEqual(got, want) {
+						t.Fatalf("shake=%d batch=%d size=%d available=%d window=%d/%d tokens=%d/%d errors=%v/%v", shake, batch, size, available, got.FirstSeq, want.FirstSeq, got.Tokens, want.Tokens, gerr, werr)
+					}
+				}
+			}
+		}
 	}
 }

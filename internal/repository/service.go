@@ -120,33 +120,22 @@ func (s *Service) GitStatus(ctx context.Context) (GitStatus, error) {
 // metadata digest outside Git, even when Git is not installed. If either observation is unknown,
 // callers must assume a change. Neither token is proof of file contents.
 func (s *Service) WorkspaceState(ctx context.Context) (token string, ok bool) {
-	// Optional locks and replacement-object interpretation are disabled via sanitizedGitEnv so
-	// rev-parse and status keep their direct subcommand argv shape while ignoring refs/replace.
+	snap := s.SnapshotWorkspace(ctx)
+	if snap.OK && snap.Complete {
+		return snap.Ref(), true
+	}
+	if snap.gitDir != nil || ctx.Err() != nil {
+		return "", false
+	}
+	// A failed checkout lookup is not proof of a plain directory. Require
+	// Git's discovery error (or a missing binary) and the tree walk's checks.
 	env := append(sanitizedGitEnv(), "LC_ALL=C")
-	git := snapshotGit()
-	head, truncated, err := runBoundedExactEnv(ctx, s.workspace, 256, env, git,
+	head, _, err := runBoundedExactEnv(ctx, s.workspace, 256, env, snapshotGit(),
 		"rev-parse", "--verify", "-q", "HEAD")
 	if err != nil && len(head) == 0 && (gitReportedNoRepository(err) || gitMissing(err)) {
 		return s.workspaceTreeState(ctx, workspaceTreeEntries, workspaceTreeTimeout)
 	}
-	head = bytes.TrimSpace(head)
-	if err != nil || truncated || !isValidGitOID(string(head)) {
-		return "", false
-	}
-	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty")
-	if err != nil || truncated {
-		return "", false
-	}
-	var b strings.Builder
-	b.Write(head)
-	b.WriteByte(0)
-	b.Write(raw)
-	for _, f := range parseStatus(raw) {
-		if info, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(f.Path))); err == nil {
-			fmt.Fprintf(&b, "\x00%s\x00%d\x00%d", f.Path, info.Size(), info.ModTime().UnixNano())
-		}
-	}
-	return b.String(), true
+	return "", false
 }
 
 func parseStatus(raw []byte) []GitFileStatus {

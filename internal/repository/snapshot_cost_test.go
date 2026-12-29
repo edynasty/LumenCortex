@@ -210,12 +210,19 @@ func TestWorkspaceSnapshotWithoutHeadIsUnavailable(t *testing.T) {
 		t.Fatalf("real git: %+v", snap)
 	}
 	dir := t.TempDir()
-	stub := "#!/bin/sh\nprintf '? new.txt\\000'\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if snap := s.SnapshotWorkspace(context.Background()); snap.OK || snap.Ref() != "" {
-		t.Fatalf("status without a branch.oid header: %+v, want no snapshot", snap)
+	for _, status := range []string{
+		`? new.txt\000`,
+		`# branch.oid (initial)\000`,
+		`# branch.oid broken\000# branch.head main\000`,
+		`# branch.oid (initial)\000# branch.head main\000? incomplete`,
+	} {
+		stub := "#!/bin/sh\nprintf '" + status + "'\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if snap := s.SnapshotWorkspace(t.Context()); snap.OK || snap.Ref() != "" || snap.Unchanged(snap) {
+			t.Fatalf("status %q: %+v, want no snapshot", status, snap)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -118,6 +119,9 @@ type WorkspaceSnapshot struct {
 	Complete bool
 	// Head is the commit HEAD names, "" in a repository without a commit.
 	Head    string
+	branch  string // branch.head, including detached and unborn identities
+	root    os.FileInfo
+	gitDir  os.FileInfo // the worktree's own metadata directory, not the common one
 	entries map[string]string
 	digest  string
 }
@@ -130,31 +134,54 @@ func (w WorkspaceSnapshot) Dirty() bool {
 
 // SnapshotWorkspace reads HEAD and the listed paths in one bounded status invocation.
 func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
-	raw, truncated, err := s.runWorktreeRead(ctx, nil, MaxStatusBytes,
-		"status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty")
+	if ctx.Err() != nil {
+		return WorkspaceSnapshot{}
+	}
+	repo, err := s.snapshotCheckout()
+	if err != nil || repo.gitDir == "" {
+		return WorkspaceSnapshot{}
+	}
+	gitDir, err := os.Stat(repo.gitDir)
 	if err != nil {
 		return WorkspaceSnapshot{}
 	}
-	head, entries, ok := parseStatusV2(raw)
+	snap := WorkspaceSnapshot{root: s.workspaceInfo, gitDir: gitDir}
+	raw, truncated, err := s.runSnapshotRead(ctx, repo, MaxStatusBytes,
+		"status", "--porcelain=v2", "-z", "--branch", "--no-ahead-behind", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
+	if err != nil {
+		return snap
+	}
+	if truncated {
+		// Never turn a cut path into a different file's provenance edge.
+		raw = raw[:bytes.LastIndexByte(raw, 0)+1]
+	}
+	head, branch, entries, ok := parseStatusV2(raw)
 	if !ok {
-		// No `# branch.oid` header: HEAD is unknown, and a snapshot without HEAD cannot see a commit.
-		return WorkspaceSnapshot{}
+		return snap
 	}
-	snap := WorkspaceSnapshot{OK: true, Complete: !truncated, Head: head, entries: map[string]string{}}
+	snap.Head, snap.branch, snap.Complete = head, branch, !truncated
+	snap.entries = make(map[string]string, len(entries))
 	for _, f := range entries {
-		token := f.Index + f.Worktree + " " + BlobAbsent
-		if info, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(f.Path))); err == nil {
-			token = fmt.Sprintf("%s%s %d %d", f.Index, f.Worktree, info.Size(), info.ModTime().UnixNano())
+		rel, ok := repo.checkoutRel(f.path)
+		if !ok || !filepath.IsLocal(rel) || ctx.Err() != nil {
+			return WorkspaceSnapshot{}
 		}
-		snap.entries[f.Path] = token
+		token := f.status + " " + BlobAbsent
+		if info, err := os.Lstat(filepath.Join(s.workspace, filepath.FromSlash(rel))); err == nil {
+			token = fmt.Sprintf("%s %d %d", f.status, info.Size(), info.ModTime().UnixNano())
+		} else if !errors.Is(err, os.ErrNotExist) {
+			snap.Complete = false
+		}
+		snap.entries[rel] = token
 	}
+	snap.OK = true
 	paths := make([]string, 0, len(snap.entries))
 	for p := range snap.entries {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%t\n", snap.Head, snap.Complete)
+	fmt.Fprintf(h, "%s\n%s\n%t\n", snap.Head, snap.branch, snap.Complete)
 	for _, p := range paths {
 		fmt.Fprintf(h, "%s\x00%s\n", p, snap.entries[p])
 	}
@@ -162,50 +189,67 @@ func (s *Service) SnapshotWorkspace(ctx context.Context) WorkspaceSnapshot {
 	return snap
 }
 
-// parseStatusV2 reads `git status --porcelain=v2 -z --branch` output: HEAD from `# branch.oid` (""
-// for an unborn branch) and one entry per listed path with v1-style status letters (' ' for v2's
-// '.'). A rename or copy lists both its new path and its source path, so a `git mv` is seen at both
-// ends. ok is false without a `# branch.oid` header. A last entry cut by the output bound is read as
-// far as it goes; the caller marks such a snapshot incomplete.
-func parseStatusV2(raw []byte) (head string, files []GitFileStatus, ok bool) {
-	parts := strings.Split(string(raw), "\x00")
-	add := func(xy, path string) {
-		if len(xy) != 2 || path == "" {
-			return
-		}
-		x, y := strings.ReplaceAll(xy[:1], ".", " "), strings.ReplaceAll(xy[1:], ".", " ")
-		files = append(files, GitFileStatus{Path: filepath.ToSlash(path), Index: x, Worktree: y})
+// Retain the status metadata (including staged blob ids) but never file
+// contents. A rename or copy contributes both paths to the observation.
+type snapshotEntry struct{ path, status string }
+
+func parseStatusV2(raw []byte) (head, branch string, files []snapshotEntry, ok bool) {
+	if len(raw) == 0 || raw[len(raw)-1] != 0 {
+		return "", "", nil, false
 	}
-	for i := 0; i < len(parts); i++ {
-		item := parts[i]
+	for rest := string(raw); rest != ""; {
+		var item string
+		item, rest, _ = strings.Cut(rest, "\x00")
 		switch {
 		case strings.HasPrefix(item, "# branch.oid "):
 			oid := strings.TrimPrefix(item, "# branch.oid ")
-			if oid == "(initial)" {
-				oid = ""
+			if ok || oid != "(initial)" && !isValidGitOID(oid) {
+				return "", "", nil, false
 			}
-			head, ok = oid, true
-		case strings.HasPrefix(item, "1 "):
-			if f := strings.SplitN(item, " ", 9); len(f) == 9 {
-				add(f[1], f[8])
+			if oid != "(initial)" {
+				head = oid
 			}
-		case strings.HasPrefix(item, "2 "):
-			if f := strings.SplitN(item, " ", 10); len(f) == 10 {
-				add(f[1], f[9])
-				if i+1 < len(parts) {
-					i++
-					add(f[1], parts[i])
-				}
+			ok = true
+		case strings.HasPrefix(item, "# branch.head "):
+			if branch != "" {
+				return "", "", nil, false
 			}
-		case strings.HasPrefix(item, "u "):
-			if f := strings.SplitN(item, " ", 11); len(f) == 11 {
-				add(f[1], f[10])
-			}
+			branch = strings.TrimPrefix(item, "# branch.head ")
+		case strings.HasPrefix(item, "# "):
+			// Other headers, e.g. upstream, are not part of HEAD identity.
 		case strings.HasPrefix(item, "? "):
-			add("??", item[2:])
+			files = append(files, snapshotEntry{item[2:], "?"})
+		default:
+			fields := 0
+			switch {
+			case strings.HasPrefix(item, "1 "):
+				fields = 8
+			case strings.HasPrefix(item, "2 "):
+				fields = 9
+			case strings.HasPrefix(item, "u "):
+				fields = 10
+			default:
+				return "", "", nil, false
+			}
+			path := item
+			for range fields {
+				_, path, _ = strings.Cut(path, " ")
+			}
+			if path == "" {
+				return "", "", nil, false
+			}
+			status := item[:len(item)-len(path)-1]
+			files = append(files, snapshotEntry{path, status})
+			if item[0] == '2' {
+				path, rest, _ = strings.Cut(rest, "\x00")
+				if path == "" {
+					return "", "", nil, false
+				}
+				files = append(files, snapshotEntry{path, status})
+			}
 		}
 	}
-	return head, files, ok
+	return head, branch, files, ok && branch != "" && branch != "(unknown)"
 }
 
 // Ref names the snapshot: HEAD and a digest of the listed paths with their tokens. It is "" for a
@@ -221,13 +265,32 @@ func (w WorkspaceSnapshot) Ref() string {
 	return "ws:" + head + ":sha256:" + w.digest
 }
 
+// MatchesWorkspace permits reuse across separate services for the same physical
+// directory, not across siblings, linked worktrees or a replaced workspace.
+func (w WorkspaceSnapshot) MatchesWorkspace(s *Service) bool {
+	if !os.SameFile(w.root, s.workspaceInfo) {
+		return false
+	}
+	info, err := os.Stat(s.workspace)
+	return err == nil && os.SameFile(w.root, info)
+}
+
+func (w WorkspaceSnapshot) sameCheckout(other WorkspaceSnapshot) bool {
+	return os.SameFile(w.root, other.root) && os.SameFile(w.gitDir, other.gitDir)
+}
+
+// Unchanged requires two complete observations of the same checkout.
+func (w WorkspaceSnapshot) Unchanged(other WorkspaceSnapshot) bool {
+	return w.OK && other.OK && w.Complete && other.Complete && w.sameCheckout(other) && w.digest == other.digest
+}
+
 // ChangedPaths returns the paths whose status, size or modification time differs between pre and post,
 // sorted, and whether that list is the whole change the two snapshots can show: both read whole and HEAD
 // unchanged. A moved HEAD means commits were made or checked out in between, and the paths they touched
 // are not listed. Neither snapshot OK returns nothing and false. Another writer in the same work tree
 // in between (a host command, an editor, another session) is attributed too.
 func ChangedPaths(pre, post WorkspaceSnapshot) ([]string, bool) {
-	if !pre.OK || !post.OK {
+	if !pre.OK || !post.OK || !pre.sameCheckout(post) {
 		return nil, false
 	}
 	var changed []string
@@ -242,5 +305,5 @@ func ChangedPaths(pre, post WorkspaceSnapshot) ([]string, bool) {
 		}
 	}
 	sort.Strings(changed)
-	return changed, pre.Complete && post.Complete && pre.Head == post.Head
+	return changed, pre.Complete && post.Complete && pre.Head == post.Head && pre.branch == post.branch
 }

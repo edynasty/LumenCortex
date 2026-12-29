@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -27,9 +28,7 @@ import (
 //	read_file:  none
 //	note_write: none
 //
-// What shell already cost before T1 (42ee234, internal/toolset/shell.go): WorkspaceState before and
-// after the command, a `rev-parse --verify -q HEAD` and a `status --porcelain=v1` each. It is pinned
-// as legacy so neither a hidden T1 call nor a change to the old one passes unseen.
+// The legacy bucket must stay empty: Shell uses the very same pair as the execution record.
 
 // gitArgvLog puts a logging git wrapper first on PATH and returns a reader of the argv lines so far.
 func gitArgvLog(t *testing.T) func() []string {
@@ -118,8 +117,10 @@ func TestToolGitProcessCost(t *testing.T) {
 	}{
 		{"write_file of a new file", tcall("w", "write_file", `{"path":"a.txt","content":"alpha\n"}`), gitCost{hashObject: 1}},
 		{"write_file of an existing file", tcall("w", "write_file", `{"path":"seed.txt","content":"seed two\n"}`), gitCost{hashObject: 2}},
-		{"shell that changes a file", tcall("s", "bash", `{"command":"printf 'x' >> log.txt"}`), gitCost{status: 2, hashObject: 1, legacyShell: 4}},
-		{"shell that changes nothing", tcall("s", "bash", `{"command":"true"}`), gitCost{status: 2, legacyShell: 4}},
+		{"shell that changes a file", tcall("s", "bash", `{"command":"printf 'x' >> log.txt"}`), gitCost{status: 2, hashObject: 1}},
+		{"shell that changes nothing", tcall("s", "bash", `{"command":"true"}`), gitCost{status: 2}},
+		{"shell that fails after writing", tcall("s", "bash", `{"command":"mkdir -p sub && cd sub && printf y > failed.txt; exit 3"}`), gitCost{status: 2, hashObject: 1}},
+		{"shell that removes a file", tcall("s", "bash", `{"command":"rm sub/failed.txt"}`), gitCost{status: 2}},
 		{"read_file", tcall("r", "read_file", `{"path":"seed.txt"}`), gitCost{}},
 		{"note_write", tcall("n", "note_write", `{"text":"the seed file holds one line"}`), gitCost{}},
 	} {
@@ -131,6 +132,67 @@ func TestToolGitProcessCost(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "log.txt")); err != nil {
 		t.Fatalf("shell did not run: %v", err)
+	}
+}
+
+func TestStandaloneShellGitProcessCost(t *testing.T) {
+	root := t.TempDir()
+	gitInit(t, root)
+	set, err := toolset.New(toolset.Options{Workspace: root, Policy: toolset.PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := gitArgvLog(t)
+	for _, command := range []string{"true", "printf a > note"} {
+		before := len(calls())
+		result, err := set.Execute(t.Context(), protocol.ToolBash, map[string]any{"command": command}, nil)
+		lines := calls()[before:]
+		if err != nil || !result.OK || result.MutatesWorkspace != (command != "true") || classifyGit(lines) != (gitCost{status: 2}) {
+			t.Fatalf("%q: result=%+v err=%v git=%q", command, result, err, lines)
+		}
+	}
+}
+
+// A workspace opened below the top level still hashes workspace-relative
+// paths. No-op, failed write and retry must each have a fresh observation.
+func TestShellGitCostAndProvenanceInSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	gitInit(t, root)
+	workspace := filepath.Join(root, "sub")
+	if err := os.MkdirAll(filepath.Join(workspace, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engine := openEngineAt(t, workspace)
+	calls := gitArgvLog(t)
+	start := func(name string, steps ...protocol.ProviderResponse) (string, gitCost) {
+		t.Helper()
+		handle := newTestSession(t, engine, name)
+		before := len(calls())
+		result, err := engine.runAgentWith(t.Context(), handle.ID, &stepProvider{steps: steps}, AgentOptions{Policy: "full", MaxSteps: 4})
+		if err != nil || result.Status != "completed" {
+			t.Fatalf("%s: run=%+v err=%v", name, result, err)
+		}
+		return handle.ID, classifyGit(calls()[before:])
+	}
+	start("warm-up")
+	_, baseline := start("baseline")
+	id, got := start("change child",
+		toolCalls(tc("fail", "bash", `{"command":"cd child && printf a > note; exit 1"}`)),
+		toolCalls(tc("retry", "bash", `{"command":"cd child && printf b >> note"}`)),
+		toolCalls(tc("read", "bash", `{"command":"cd child && cat note"}`)))
+	got.other -= baseline.other
+	if got != (gitCost{status: 6, hashObject: 2}) {
+		t.Fatalf("subdir: git cost %+v, calls=%q", got, calls())
+	}
+	rows, edges := readProvenance(t, engine, id)
+	if len(rows) != 3 || rows[0].Outcome != "failed" || rows[1].Outcome != "completed" || rows[2].Outcome != "completed" ||
+		rows[0].Pre.String == rows[0].Post.String || rows[0].Post.String != rows[1].Pre.String || rows[1].Pre.String == rows[1].Post.String ||
+		rows[1].Post.String != rows[2].Pre.String || rows[2].Pre.String != rows[2].Post.String {
+		t.Fatalf("unexpected snapshot chain: %+v", rows)
+	}
+	if len(edges) != 2 || edges[0].Lineage != 1 || edges[1].Lineage != 1 || edges[0].Target == edges[1].Target ||
+		!strings.HasPrefix(edges[0].Target, "child/note@") || edges[1].Target != "child/note@"+gitBlob(t, workspace, "child/note") {
+		t.Fatalf("subdir edges=%+v", edges)
 	}
 }
 

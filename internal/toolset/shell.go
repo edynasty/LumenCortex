@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/jobs"
 	"github.com/edynasty/LumenCortex/internal/outputs"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -82,6 +84,43 @@ const maxShellTimeoutSeconds = config.MaxShellTimeoutSeconds
 // The foreground interval is part of the lifetime, not an extension of it.
 const maxShellYieldSeconds = 300
 
+// ShellSnapshots belongs to one admitted foreground execution. Only the
+// matching invocation may use it, even if its context is reused for a retry.
+type ShellSnapshots struct {
+	CallID, Command string
+	Before          repository.WorkspaceSnapshot
+	After           func(context.Context) repository.WorkspaceSnapshot
+	claimed         atomic.Bool
+}
+
+type shellSnapshotsKey struct{}
+
+// WithShellSnapshots also shadows an enclosing invocation on nested dispatch.
+func WithShellSnapshots(ctx context.Context, snapshots *ShellSnapshots) context.Context {
+	if snapshots == nil && ctx.Value(shellSnapshotsKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, shellSnapshotsKey{}, snapshots)
+}
+
+func (s *Set) watchShellWorkspace(ctx context.Context, command string) func(context.Context) bool {
+	shared, _ := ctx.Value(shellSnapshotsKey{}).(*ShellSnapshots)
+	if shared != nil && shared.CallID != "" && shared.CallID == protocol.ToolCallID(ctx) && shared.Command == command &&
+		shared.Before.MatchesWorkspace(s.repository) && shared.claimed.CompareAndSwap(false, true) {
+		return func(ctx context.Context) bool {
+			return !shared.Before.Unchanged(shared.After(ctx))
+		}
+	}
+	before, known := s.repository.WorkspaceState(ctx)
+	return func(ctx context.Context) bool {
+		if !known {
+			return true
+		}
+		after, ok := s.repository.WorkspaceState(ctx)
+		return !ok || after != before
+	}
+}
+
 func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	command, _ := args["command"].(string)
 	if command == "" {
@@ -130,7 +169,7 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 	}
 	// A command changed the workspace only if its state differs afterwards. When the state cannot be read
 	// either time, the command counts as a change.
-	before, known := s.repository.WorkspaceState(ctx)
+	workspaceChanged := s.watchShellWorkspace(ctx, command)
 	var stream func(shell.StreamEvent)
 	if onOutput != nil {
 		stream = func(chunk shell.StreamEvent) {
@@ -241,15 +280,10 @@ func (s *Set) runShell(ctx context.Context, args map[string]any, onOutput func(p
 		out["error"] = reason + " while the command was running; its process group was terminated (SIGTERM, then SIGKILL). The output is partial."
 	}
 	content := encode()
-	changed := true
-	if known {
-		after, ok := s.repository.WorkspaceState(ctx)
-		changed = !ok || after != before
-	}
 	return protocol.ToolResult{
 		OK:               result.ExitCode == 0 && !result.Cancelled && !result.TimedOut,
 		Interrupted:      result.TimedOut || result.Cancelled,
 		Content:          content,
-		MutatesWorkspace: changed,
+		MutatesWorkspace: workspaceChanged(ctx),
 	}, nil
 }

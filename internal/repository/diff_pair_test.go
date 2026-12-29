@@ -1581,6 +1581,10 @@ func TestGitDiffPairWP7ReplacementObjectIntegrity(t *testing.T) {
 		origCommit := runGitTest(t, dir, "rev-parse", "HEAD")
 		origTree := runGitTest(t, dir, "rev-parse", "HEAD^{tree}")
 		origBlob := runGitTest(t, dir, "rev-parse", "HEAD:app.txt")
+		originalState, known := svc.WorkspaceState(ctx)
+		if !known || !strings.HasPrefix(originalState, "ws:"+origCommit+":sha256:") {
+			t.Fatalf("original workspace state: %q, known=%t", originalState, known)
+		}
 
 		forgedFile := filepath.Join(dir, ".tmp-forged")
 		if err := os.WriteFile(forgedFile, []byte("FORGED-MODE-SECRET\n"), 0o644); err != nil {
@@ -1623,7 +1627,7 @@ func TestGitDiffPairWP7ReplacementObjectIntegrity(t *testing.T) {
 			t.Fatalf("SnapshotWorkspace mismatch: %+v", ws)
 		}
 		wsState, wsOK := svc.WorkspaceState(ctx)
-		if !wsOK || wsState != origCommit+"\x00" {
+		if !wsOK || wsState != originalState {
 			t.Fatalf("WorkspaceState saw spurious replacement diff: ok=%v token=%q", wsOK, wsState)
 		}
 		changed, err := svc.GitChangedFilesBetween(ctx, c1, origCommit)

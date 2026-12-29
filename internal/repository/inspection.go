@@ -388,7 +388,7 @@ func (s *Service) captureWorkspace(ctx context.Context, executionID, preRef stri
 	if err != nil {
 		return inspectionWitness{}, err
 	}
-	if st.head != ws.Head {
+	if st.head != ws.Head || st.branch != "refs/heads/"+ws.branch || !ws.MatchesWorkspace(s) {
 		return inspectionWitness{}, refuse("head_mismatch")
 	}
 	return workspaceWitness(executionID, preRef, id, st), nil

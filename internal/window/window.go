@@ -23,8 +23,35 @@ type Entry struct {
 	Through      int64 // inclusive end of a fold, zero on a raw row
 	FoldRevision int64 // positive for a live fold, zero for a withdrawn fold or raw row
 	Msg          protocol.Message
+	textCost     int
 	EchoTokens   int
 	shaken       bool // in-memory only: never treat projected metadata as a new receipt
+}
+
+// CacheText prices an immutable transcript row once. Attachments and Echo are
+// live projections, not part of the cached JSON. New anchors start unpriced.
+func (e *Entry) CacheText() {
+	if e.textCost == 0 {
+		m := e.Msg
+		m.Images = nil
+		e.textCost = Estimate(m)
+	}
+}
+
+// SetContent invalidates only the projected copy, never its source receipt.
+func (e *Entry) SetContent(text string) {
+	e.Msg.Content, e.textCost = text, 0
+}
+
+// MessageTokens does not mutate the input during speculative window builds.
+func (e Entry) MessageTokens() int {
+	if e.textCost == 0 {
+		return Estimate(e.Msg)
+	}
+	if len(e.Msg.Images) != 0 {
+		return e.textCost + attachmentTokens(e.Msg)
+	}
+	return e.textCost
 }
 
 // Last returns the last physical sequence represented by this entry.
@@ -182,7 +209,7 @@ func Fixed(in Input) int {
 func GroupTokens(g []Entry) int {
 	cost := 0
 	for _, e := range g {
-		cost += Estimate(e.Msg) + e.EchoTokens
+		cost += e.MessageTokens() + e.EchoTokens
 	}
 	return cost
 }

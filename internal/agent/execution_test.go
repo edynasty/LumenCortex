@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -350,6 +352,83 @@ func TestUnavailablePreStateStillRunsAndIsIncomplete(t *testing.T) {
 	x := store.executions[0]
 	if !x.admission.PreUnavailable || x.admission.PreRef != "" || x.post.Coverage != session.CoverageUnavailable || len(store.edges) != 0 {
 		t.Fatalf("admission=%+v post=%+v edges=%v", x.admission, x.post, store.edges)
+	}
+}
+
+type shellSnapshotSource struct {
+	*repository.Service
+	reads  int
+	failAt int
+}
+
+func (s *shellSnapshotSource) SnapshotWorkspace(ctx context.Context) repository.WorkspaceSnapshot {
+	s.reads++
+	if s.reads == s.failAt {
+		return repository.WorkspaceSnapshot{}
+	}
+	return s.Service.SnapshotWorkspace(ctx)
+}
+
+func TestShellExecutionSharesPostSnapshot(t *testing.T) {
+	root := t.TempDir()
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %s %v", out, err)
+	}
+	repo, err := repository.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, command                   string
+		nested, failPost, deny, changed bool
+		coverage                        session.Coverage
+	}{
+		{"unborn read", "true", false, false, false, false, session.CoverageComplete},
+		{"nested HEAD change", "git symbolic-ref HEAD refs/heads/new-branch", true, false, false, true, session.CoveragePartial},
+		{"unavailable post", "true", false, true, false, true, session.CoverageUnavailable},
+		{"approval denied", "exit 3", false, false, true, false, session.CoverageComplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &shellSnapshotSource{Service: repo}
+			if tc.failPost {
+				source.failAt = 2
+			}
+			l := Loop{Store: &admissionRecorder{}, Snapshots: source}
+			opts := toolset.Options{Workspace: root, Policy: toolset.PolicyFull}
+			if tc.deny {
+				opts.Policy = toolset.PolicyWorkspace
+				opts.ApproveExec = func(context.Context, string, map[string]any) bool { return false }
+			}
+			set, err := toolset.New(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := protocol.ToolCall{ID: "shell", Name: protocol.ToolBash}
+			args := map[string]any{"command": tc.command}
+			ctx := protocol.WithToolCallID(t.Context(), call.ID)
+			var x *execution
+			var cause *ExitCause
+			if tc.nested {
+				ctx = toolset.WithoutExecApproval(ctx)
+				x, cause = l.admitCallbackExecution(ctx, "session", "run", "req", call.ID, "outer", call.Name, args, tierWorkspace)
+			} else {
+				x, cause = l.admitExecution(ctx, "session", Options{RunID: "run"}, "req", call, args, tierWorkspace)
+			}
+			if cause != nil || !x.preOK {
+				t.Fatalf("admission: cause=%+v execution=%+v", cause, x)
+			}
+			result, err := set.Execute(x.bindContext(ctx), call.Name, args, nil)
+			if err != nil || result.Denied != tc.deny || result.OK == tc.deny || result.MutatesWorkspace != tc.changed {
+				t.Fatalf("shell: result=%+v err=%v", result, err)
+			}
+			if tc.deny && source.reads != 1 || !tc.deny && source.reads != 2 {
+				t.Fatalf("before settlement: %d reads", source.reads)
+			}
+			post, edges := l.postExecution(ctx, x, result, err, "req", true)
+			if source.reads != 2 || post.Coverage != tc.coverage || len(edges) != 0 || (post.PostRef == "") != tc.failPost || (post.PostRef != x.preRef) != tc.changed {
+				t.Fatalf("post=%+v edges=%+v snapshot reads=%d", post, edges, source.reads)
+			}
+		})
 	}
 }
 

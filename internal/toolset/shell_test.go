@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -80,6 +81,9 @@ func TestShellReportsOnlyActualWorkspaceChanges(t *testing.T) {
 		changed bool
 	}{
 		{"git status && git log --oneline && cat a.txt", false},
+		{"git checkout -qb alternate", true}, // same commit, new symbolic HEAD
+		{"git checkout -q --detach", true},
+		{"git checkout -q alternate", true},
 		{"echo b >> a.txt", true},
 		{"git diff", false},
 		{"echo c >> a.txt", true}, // a.txt was already dirty
@@ -94,6 +98,42 @@ func TestShellReportsOnlyActualWorkspaceChanges(t *testing.T) {
 			t.Errorf("%q: changed=%v, want %v", c.command, got, c.changed)
 		}
 	}
+}
+
+func TestShellSnapshotsAreScopedToOneInvocation(t *testing.T) {
+	root := gitRepo(t)
+	set, err := New(Options{Workspace: root, Policy: PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const command = "test -f marker || printf x > marker"
+	calls := 0
+	binding := &ShellSnapshots{CallID: "top", Command: command, Before: set.repository.SnapshotWorkspace(t.Context()),
+		After: func(ctx context.Context) repository.WorkspaceSnapshot {
+			calls++
+			return set.repository.SnapshotWorkspace(ctx)
+		}}
+	ctx := WithShellSnapshots(protocol.WithToolCallID(t.Context(), "top"), binding)
+	run := func(ctx context.Context, set *Set, cmd string, changed bool, wantCalls int) {
+		t.Helper()
+		got, err := set.Execute(ctx, protocol.ToolBash, map[string]any{"command": cmd}, nil)
+		if err != nil || !got.OK || got.MutatesWorkspace != changed || calls != wantCalls {
+			t.Fatalf("%q: result=%+v err=%v shared reads=%d, want changed=%t reads=%d", cmd, got, err, calls, changed, wantCalls)
+		}
+	}
+	other, err := New(Options{Workspace: gitRepo(t), Policy: PolicyFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(ctx, other, command, true, 0)
+	run(ctx, set, "true", false, 0)
+	run(protocol.WithToolCallID(ctx, "nested"), set, command, true, 0)
+	run(WithShellSnapshots(ctx, nil), set, command, false, 0)
+	if err := os.Remove(filepath.Join(root, "marker")); err != nil {
+		t.Fatal(err)
+	}
+	run(ctx, set, command, true, 1)
+	run(ctx, set, command, false, 1)
 }
 
 func TestShellPlainTreeAndPrivateState(t *testing.T) {

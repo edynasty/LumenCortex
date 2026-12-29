@@ -369,7 +369,7 @@ func visitHandoffRows(ctx context.Context, store Store, id string, shakeBefore i
 					if (stored.Content == "") != (row.Msg.Content == "") {
 						return done
 					}
-					row.Msg.Content = stored.Content
+					row.SetContent(stored.Content)
 				}
 				writeRow(row)
 			}

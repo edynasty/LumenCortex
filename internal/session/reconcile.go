@@ -24,7 +24,8 @@ const (
 )
 
 // Reconcile repairs the crash and cancel residue of a session. The caller holds
-// the session's run lock. In one BEGIN IMMEDIATE transaction it:
+// the session's run lock. A clean tail needs only a read snapshot. Otherwise,
+// after rechecking the run and transcript tip in one write transaction, it:
 //
 //   - closes a tail gap: the newest assistant row with tool calls, followed only
 //     by tool rows, gets a runtime tool row (origin tool_interrupted) for every
@@ -41,133 +42,210 @@ const (
 // that row would be an orphan. It is left alone.
 //
 // It returns the number of tool rows appended.
-func (s *Store) Reconcile(ctx context.Context, sessionID string) (inserted int, err error) {
-	conn, err := s.db.Conn(ctx)
+func (s *Store) Reconcile(ctx context.Context, sessionID string) (int, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, err
 	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+	defer tx.Rollback()
+	plan, err := readReconcilePlan(ctx, tx, sessionID)
+	if err != nil {
 		return 0, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+	if plan.head.status != "running" && len(plan.results) == 0 {
+		needed, err := s.needsProvenanceRepair(ctx, tx, sessionID)
+		if err != nil || !needed {
+			return 0, err
 		}
-	}()
-
-	inserted, err = s.reconcileIn(ctx, conn, sessionID)
-	if err != nil {
+	}
+	// Release the snapshot before asking for the writer, even with a one-connection pool.
+	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return 0, err
-	}
-	committed = true
-	return inserted, nil
+	return s.commitReconcile(ctx, sessionID, plan)
 }
 
-// reconcileIn is the body of Reconcile, run inside the caller's open write transaction.
-func (s *Store) reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (inserted int, err error) {
-	var status string
-	if err := conn.QueryRowContext(ctx, `SELECT status FROM sessions WHERE id = ?`, sessionID).Scan(&status); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrNotFound
-		}
-		return 0, err
-	}
+type reconcileHead struct {
+	createdAt, status, runID string
+	epoch, seq               int64
+}
 
-	rows, err := conn.QueryContext(ctx, `SELECT seq, role, json FROM session_messages WHERE session_id = ? ORDER BY seq`, sessionID)
+type reconcilePlan struct {
+	head    reconcileHead
+	results []string // encoded interrupted results, in the assistant's call order
+}
+
+func readReconcileHead(ctx context.Context, q rowQuerier, sessionID string) (reconcileHead, error) {
+	var h reconcileHead
+	err := q.QueryRowContext(ctx, `SELECT created_at, status, current_run_id, run_epoch,
+		COALESCE((SELECT MAX(seq) FROM session_messages WHERE session_id = s.id), -1)
+		FROM sessions s WHERE id = ?`, sessionID).Scan(&h.createdAt, &h.status, &h.runID, &h.epoch, &h.seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, ErrNotFound
+	}
+	return h, err
+}
+
+const reconcileBatchSize = 32
+
+// Walk only the contiguous tool suffix and its first non-tool predecessor. The
+// role column is authoritative, including on legacy rows with no role in JSON.
+// Never fetch display thoughts, message bodies or tool output into recovery.
+func readReconcilePlan(ctx context.Context, q interface {
+	rowQuerier
+	rowsQuerier
+}, sessionID string) (reconcilePlan, error) {
+	head, err := readReconcileHead(ctx, q, sessionID)
+	plan := reconcilePlan{head: head}
 	if err != nil {
-		return 0, err
+		return plan, err
 	}
-	type row struct {
-		seq  int64
-		role string // the role column, which is authoritative for rows whose JSON omits it
-		msg  protocol.Message
-	}
-	var messages []row
-	for rows.Next() {
-		var r row
-		var raw string
-		if err := rows.Scan(&r.seq, &r.role, &raw); err != nil {
-			rows.Close()
-			return 0, err
+	answered := make(map[string]bool)
+	for through := head.seq; through >= 0; {
+		rows, err := q.QueryContext(ctx, `SELECT seq, role, CASE role
+			WHEN 'tool' THEN json -> '$.tool_call_id'
+			WHEN 'assistant' THEN json -> '$.tool_calls' END
+			FROM session_messages WHERE session_id = ? AND seq <= ? ORDER BY seq DESC LIMIT ?`,
+			sessionID, through, reconcileBatchSize)
+		if err != nil {
+			return plan, err
 		}
-		if err := json.Unmarshal([]byte(raw), &r.msg); err != nil {
-			rows.Close()
-			return 0, err
+		n := 0
+		for rows.Next() {
+			var seq int64
+			var role string
+			var raw []byte
+			if err := rows.Scan(&seq, &role, &raw); err != nil {
+				rows.Close()
+				return plan, err
+			}
+			if role != "tool" {
+				if err := rows.Close(); err != nil {
+					return plan, err
+				}
+				if role == "assistant" && raw != nil {
+					plan.results, err = interruptedResults(raw, answered)
+				}
+				return plan, err
+			}
+			var id string
+			if raw != nil {
+				if err := json.Unmarshal(raw, &id); err != nil {
+					rows.Close()
+					return plan, err
+				}
+			}
+			answered[id] = true
+			through = seq - 1
+			n++
 		}
-		messages = append(messages, r)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-
-	last := -1
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].role == "assistant" && len(messages[i].msg.ToolCalls) > 0 {
-			last = i
+		if err := rows.Err(); err != nil {
+			return plan, err
+		}
+		if n < reconcileBatchSize {
 			break
 		}
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if last >= 0 {
-		answered := map[string]bool{}
-		tail := true
-		for _, r := range messages[last+1:] {
-			if r.role != "tool" {
-				tail = false
-				break
-			}
-			answered[r.msg.ToolCallID] = true
+	return plan, nil
+}
+
+func interruptedResults(raw []byte, answered map[string]bool) ([]string, error) {
+	var calls []struct{ ID, Name string }
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil, err
+	}
+	var results []string
+	for _, call := range calls {
+		if answered[call.ID] {
+			continue
 		}
-		if tail {
-			next := messages[len(messages)-1].seq + 1
-			for _, call := range messages[last].msg.ToolCalls {
-				if answered[call.ID] {
-					continue
-				}
-				body, err := json.Marshal(protocol.Message{
-					Role: "tool", ToolCallID: call.ID, Name: call.Name,
-					Content: InterruptedToolResult, Origin: protocol.OriginToolInterrupted,
-				})
-				if err != nil {
-					return 0, err
-				}
-				if _, err := conn.ExecContext(ctx,
-					`INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, ?, 'tool', ?)`,
-					sessionID, next, string(body)); err != nil {
-					return 0, err
-				}
-				next++
-				inserted++
-			}
+		body, err := json.Marshal(protocol.Message{
+			Role: "tool", ToolCallID: call.ID, Name: call.Name,
+			Content: InterruptedToolResult, Origin: protocol.OriginToolInterrupted,
+		})
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, string(body))
+	}
+	return results, nil
+}
+
+// An admitted title can outlive its run. Recheck its lock in reconcileProvenance
+// if another repair is needed or the admission looked abandoned in the snapshot.
+func (s *Store) needsProvenanceRepair(ctx context.Context, q rowQuerier, sessionID string) (bool, error) {
+	var pending, title bool
+	err := q.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM request_envelopes WHERE session_id = ?1 AND state = 'admitted' AND purpose <> ?2)
+		OR EXISTS(SELECT 1 FROM derived_origins INDEXED BY idx_execution_unsettled
+			WHERE session_id = ?1 AND kind = 'execution' AND outcome = 'admitted')
+		OR EXISTS(SELECT 1 FROM task_state_inbox WHERE session_id = ?1 AND `+residualFailedNoticeAck+`),
+		EXISTS(SELECT 1 FROM request_envelopes WHERE session_id = ?1 AND state = 'admitted' AND purpose = ?2)`,
+		sessionID, PurposeTitle).Scan(&pending, &title)
+	if err != nil || pending || !title {
+		return pending, err
+	}
+	live, err := runlock.ExclusiveHeld(s.titleLockDir(), sessionID)
+	return !live, err
+}
+
+func (s *Store) commitReconcile(ctx context.Context, sessionID string, plan reconcilePlan) (int, error) {
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		head, err := readReconcileHead(ctx, conn, sessionID)
+		if err != nil {
+			return err
+		}
+		// Never re-plan against a successor under the old caller's authority.
+		if head != plan.head {
+			return ErrRunSuperseded
+		}
+		return s.applyReconcile(ctx, conn, sessionID, plan)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(plan.results), nil
+}
+
+// Open and native child reconciliation already hold the writer while checking jobs.
+func (s *Store) reconcileIn(ctx context.Context, conn *sql.Conn, sessionID string) (int, error) {
+	plan, err := readReconcilePlan(ctx, conn, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.applyReconcile(ctx, conn, sessionID, plan); err != nil {
+		return 0, err
+	}
+	return len(plan.results), nil
+}
+
+func (s *Store) applyReconcile(ctx context.Context, conn *sql.Conn, sessionID string, plan reconcilePlan) error {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for i, body := range plan.results {
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO session_messages(session_id, seq, role, json) VALUES(?, ?, 'tool', ?)`,
+			sessionID, plan.head.seq+1+int64(i), body); err != nil {
+			return err
 		}
 	}
 	if err := s.reconcileProvenance(ctx, conn, sessionID, now); err != nil {
-		return 0, err
+		return err
 	}
-	if status == "running" {
+	if plan.head.status == "running" {
 		cause, err := json.Marshal(map[string]any{"kind": KindStaleRunRecovered, "message": staleRunMessage, "at": now})
 		if err != nil {
-			return 0, err
+			return err
 		}
-		if _, err := conn.ExecContext(ctx,
+		_, err = conn.ExecContext(ctx,
 			`UPDATE sessions SET status = 'interrupted', error_json = ?, updated_at = ? WHERE id = ?`,
-			string(cause), now, sessionID); err != nil {
-			return 0, err
-		}
-	} else if inserted > 0 {
-		if _, err := conn.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, now, sessionID); err != nil {
-			return 0, err
-		}
+			string(cause), now, sessionID)
+		return err
 	}
-	return inserted, nil
+	if len(plan.results) > 0 {
+		_, err := conn.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, now, sessionID)
+		return err
+	}
+	return nil
 }
 
 // ReconcileOnOpen settles an abandoned running session when an Engine opens. A native child with an unresolved job is
@@ -440,7 +518,7 @@ func (s *Store) reconcileProvenance(ctx context.Context, conn *sql.Conn, session
 		return err
 	}
 	if _, err := conn.ExecContext(ctx,
-		`UPDATE derived_origins SET outcome = 'outcome_unknown', lineage_complete = 0, updated_at = ?
+		`UPDATE derived_origins INDEXED BY idx_execution_unsettled SET outcome = 'outcome_unknown', lineage_complete = 0, updated_at = ?
 		 WHERE session_id = ? AND kind = 'execution' AND outcome = 'admitted'`, at, sessionID); err != nil {
 		return err
 	}

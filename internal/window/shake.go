@@ -35,7 +35,7 @@ func ShakeRange(rows []Entry, from, before int64) ([]Entry, bool) {
 		if !changed {
 			out, changed = slices.Clone(rows), true
 		}
-		out[i].Msg.Content = text
+		out[i].SetContent(text)
 		out[i].shaken = true
 	}
 	return out, changed

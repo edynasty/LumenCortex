@@ -220,7 +220,7 @@ func (l *Loop) closeProbe(ctx context.Context, id string, opts Options, r *run, 
 	// MCP pixels are run-local: the public SQLite row alone cannot detect them.
 	for _, e := range r.transcript {
 		if e.Seq >= from && e.Seq <= through && len(e.Msg.Images) != 0 {
-			rows[e.Seq-from].Msg.Content = window.WithheldContent
+			rows[e.Seq-from].SetContent(window.WithheldContent)
 		}
 	}
 	// ListAnsweredExecutions is ordered by answered_seq then admission.

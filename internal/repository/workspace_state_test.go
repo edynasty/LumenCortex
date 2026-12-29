@@ -187,8 +187,9 @@ func TestWorkspaceStateFailsClosed(t *testing.T) {
 		t.Setenv("PATH", bin)
 		unknown(t, s, t.Context())
 	})
-	t.Run("unborn", func(t *testing.T) {
-		repo, _ := blobWorkspace(t)
+	t.Run("broken HEAD", func(t *testing.T) {
+		repo, root := blobWorkspace(t)
+		write(t, filepath.Join(root, ".git", "HEAD"), "invalid\n")
 		unknown(t, repo, t.Context())
 	})
 	t.Run("status failure", func(t *testing.T) {

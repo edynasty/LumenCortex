@@ -21,6 +21,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/editing"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -667,6 +668,7 @@ type execution struct {
 	targets        []string
 	files          repository.FilesSnapshot
 	ws             repository.WorkspaceSnapshot
+	shell          *shellObservation
 	preRef         string
 	preUnavailable bool
 	// preOK: the pre-state was read whole and its ref was recorded.
@@ -676,7 +678,44 @@ type execution struct {
 	snapshot time.Duration
 }
 
+// Shell needs the post-state before returning its mutation flag. Settlement
+// consumes exactly that observation, including an unavailable result, or takes
+// it itself if dispatch returned early (denial, spawn error, promotion).
+type shellObservation struct {
+	binding toolset.ShellSnapshots
+	once    sync.Once
+	post    repository.WorkspaceSnapshot
+	elapsed time.Duration
+}
+
+func (x *execution) preWorkspace(ctx context.Context, snapshots Snapshots, callID string, args map[string]any) string {
+	x.ws = snapshots.SnapshotWorkspace(ctx)
+	x.preOK = x.ws.OK && x.ws.Complete
+	if x.toolName == protocol.ToolBash && args["mode"] != "background" {
+		b := &shellObservation{}
+		b.binding.CallID, b.binding.Before = callID, x.ws
+		b.binding.Command, _ = args["command"].(string)
+		b.binding.After = func(ctx context.Context) repository.WorkspaceSnapshot {
+			b.once.Do(func() {
+				started := time.Now()
+				sctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+				defer cancel()
+				b.post = snapshots.SnapshotWorkspace(sctx)
+				b.elapsed = time.Since(started)
+			})
+			return b.post
+		}
+		x.shell = b
+	}
+	return x.ws.Ref()
+}
+
 func (x *execution) bindContext(ctx context.Context) context.Context {
+	var binding *toolset.ShellSnapshots
+	if x != nil && x.shell != nil {
+		binding = &x.shell.binding
+	}
+	ctx = toolset.WithShellSnapshots(ctx, binding)
 	if x == nil || x.recorder == nil {
 		// Isolate non-admitted nested calls from any outer recorder on ctx.
 		return editing.WithCommitRecorder(ctx, func(editing.CommitReceipt) {})
@@ -756,8 +795,7 @@ func (l *Loop) admitExecution(ctx context.Context, sessionID string, opts Option
 		}
 	case tierWorkspace:
 		if l.Snapshots != nil {
-			x.ws = l.Snapshots.SnapshotWorkspace(sctx)
-			x.preOK, preRef = x.ws.OK && x.ws.Complete, x.ws.Ref()
+			preRef = x.preWorkspace(sctx, l.Snapshots, call.ID, args)
 			if x.preOK && l.InspectionSnapshots != nil && !strings.HasPrefix(call.Name, "mcp__") {
 				inspection = l.InspectionSnapshots.CaptureInspection(sctx, id, preRef, repository.FilesSnapshot{}, x.ws)
 			}
@@ -816,9 +854,17 @@ func (l *Loop) postExecution(ctx context.Context, x *execution, result protocol.
 // from the original tool result. An incomplete extraction (unreadable result, or more sources than
 // one commit stores) fails closed to OutcomeUnknown rather than claiming a complete observation.
 func (l *Loop) postExecutionWithResultLineage(ctx context.Context, x *execution, result protocol.ToolResult, toolErr error, requestID string, lineage, resultLineageComplete bool) (*session.ExecutionResult, []session.DerivedEdge) {
+	// The status read and any edge hashing share a single post-phase budget,
+	// even when Shell already paid for the read before returning.
+	remaining := snapshotTimeout
+	if x.shell != nil {
+		x.shell.binding.After(ctx)
+		x.snapshot += x.shell.elapsed
+		remaining -= x.shell.elapsed
+	}
 	started := time.Now()
 	defer func() { x.snapshot += time.Since(started) }()
-	sctx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	sctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
 	post := &session.ExecutionResult{ExecutionID: x.id, Coverage: session.CoverageComplete}
 	var changed []repository.FileState
@@ -1136,7 +1182,12 @@ func (l *Loop) postWorkspace(ctx context.Context, x *execution) ([]repository.Fi
 	if l.Snapshots == nil {
 		return nil, "", session.CoverageUnavailable
 	}
-	after := l.Snapshots.SnapshotWorkspace(ctx)
+	var after repository.WorkspaceSnapshot
+	if x.shell != nil {
+		after = x.shell.post
+	} else {
+		after = l.Snapshots.SnapshotWorkspace(ctx)
+	}
 	if !x.ws.OK || !after.OK {
 		return nil, after.Ref(), session.CoverageUnavailable
 	}

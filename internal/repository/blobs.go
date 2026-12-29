@@ -33,17 +33,21 @@ func (s *Service) FileBlobs(ctx context.Context, paths []string) (map[string]str
 	if len(files) == 0 {
 		return out, nil
 	}
-	if ids, ok := s.hashObjects(ctx, files); ok {
+	repo, err := s.snapshotCheckout()
+	if err != nil {
+		return out, ctx.Err()
+	}
+	if ids, ok := s.hashObjects(ctx, repo, files); ok {
 		for i, p := range files {
 			out[p] = ids[i]
 		}
 		return out, nil
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	for _, p := range files {
-		if ids, ok := s.hashObjects(ctx, []string{p}); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if ids, ok := s.hashObjects(ctx, repo, []string{p}); ok {
 			out[p] = ids[0]
 		}
 	}
@@ -59,9 +63,9 @@ func (s *Service) hashable(realWorkspace, p string) bool {
 	return ok && info.Size() <= MaxBlobFileBytes
 }
 
-func (s *Service) hashObjects(ctx context.Context, files []string) ([]string, bool) {
+func (s *Service) hashObjects(ctx context.Context, repo gitRepoInfo, files []string) ([]string, bool) {
 	args := append([]string{"hash-object", "--"}, files...)
-	raw, _, err := s.runWorktreeRead(ctx, nil, 128*len(files)+256, args...)
+	raw, _, err := s.runSnapshotRead(ctx, repo, 128*len(files)+256, args...)
 	if err != nil {
 		return nil, false
 	}

@@ -124,7 +124,7 @@ func retireDeltas(transcript []window.Entry) []window.Entry {
 		if &out[0] == &transcript[0] {
 			out = slices.Clone(transcript)
 		}
-		out[i].Msg.Content = session.RetiredContextDelta
+		out[i].SetContent(session.RetiredContextDelta)
 	}
 	return out
 }
