@@ -109,12 +109,25 @@ if ! "$wails" build -platform "darwin/$arch" "${build_args[@]}" 2>&1 | tee "$bui
   exit 1
 fi
 sed -E $'s/\x1B\\[[0-9;]*[[:alpha:]]//g' "$build_log" > "$clean_log"
-if [[ "$skip_frontend" -eq 0 ]] && ! grep -Eq 'Compiling frontend:[[:space:]]*Done\.' "$clean_log"; then
+phase_done() {
+  awk -v phase="$1:" '
+    index($0, phase) {
+      rest = substr($0, index($0, phase) + length(phase))
+      if (rest ~ /^[[:space:]]*Done\.[[:space:]]*$/) { ok = 1; exit }
+      in_phase = 1
+      next
+    }
+    in_phase && /^[[:space:]]*Done\.[[:space:]]*$/ { ok = 1; exit }
+    in_phase && /^[[:space:]]*• / { in_phase = 0 }
+    END { exit !ok }
+  ' "$clean_log"
+}
+if [[ "$skip_frontend" -eq 0 ]] && ! phase_done 'Compiling frontend'; then
   echo "Wails did not confirm frontend compilation; refusing to validate a possibly stale app bundle." >&2
   exit 1
 fi
 for phase in 'Compiling application' 'Packaging application' 'Self-signing application'; do
-  if ! grep -E "${phase}:[[:space:]]*Done\." "$clean_log" >/dev/null; then
+  if ! phase_done "$phase"; then
     echo "Wails did not confirm '${phase}' succeeded; refusing to validate a possibly stale app bundle." >&2
     exit 1
   fi

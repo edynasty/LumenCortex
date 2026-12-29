@@ -164,16 +164,18 @@ static CALayer *ringLayer(void) {
 	ring.bounds = CGRectMake(0, 0, kMark, kMark);
 	CGPathRef circle = CGPathCreateWithEllipseInRect(CGRectMake(middle - radius, middle - radius, 2 * radius, 2 * radius), NULL);
 	[ring addSublayer:strokeLayer(circle, [accent() colorWithAlphaComponent:0.2], width)];
-	CAGradientLayer *tail = [CAGradientLayer layer];
-	tail.type = kCAGradientLayerConic;
-	tail.frame = ring.bounds;
-	tail.startPoint = CGPointMake(0.5, 0.5);
-	tail.endPoint = CGPointMake(0.5, 0);
-	NSColor *clear = [accent() colorWithAlphaComponent:0];
-	tail.colors = @[(id)[clear CGColor], (id)[clear CGColor], (id)[[accent() colorWithAlphaComponent:0.4] CGColor], (id)[accent() CGColor]];
-	tail.locations = @[@0, @(1.0 / 6), @(7.0 / 12), @1];
-	tail.mask = strokeLayer(circle, [NSColor blackColor], width);
-	[ring addSublayer:tail];
+	if (@available(macOS 10.14, *)) {
+		CAGradientLayer *tail = [CAGradientLayer layer];
+		tail.type = kCAGradientLayerConic;
+		tail.frame = ring.bounds;
+		tail.startPoint = CGPointMake(0.5, 0.5);
+		tail.endPoint = CGPointMake(0.5, 0);
+		NSColor *clear = [accent() colorWithAlphaComponent:0];
+		tail.colors = @[(id)[clear CGColor], (id)[clear CGColor], (id)[[accent() colorWithAlphaComponent:0.4] CGColor], (id)[accent() CGColor]];
+		tail.locations = @[@0, @(1.0 / 6), @(7.0 / 12), @1];
+		tail.mask = strokeLayer(circle, [NSColor blackColor], width);
+		[ring addSublayer:tail];
+	}
 	CGPathRelease(circle);
 	CALayer *head = [CALayer layer];
 	head.bounds = CGRectMake(0, 0, width, width);
