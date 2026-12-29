@@ -53,8 +53,9 @@ func (p *harnessPeer) matches(launch acpclient.Launch, remoteID, checkout string
 		time.Since(p.idleSince) < harnessIdleTimeout && reflect.DeepEqual(p.launch, launch) && p.Alive()
 }
 
-func (p *harnessPeer) close() error {
-	return errors.Join(p.Close(), p.lease.Release())
+func (p *harnessPeer) close() (err error) {
+	defer func() { err = errors.Join(err, p.lease.Release()) }()
+	return p.Close()
 }
 
 // The owner holds the session run lock for this entire exchange. Lend only
@@ -113,16 +114,20 @@ func (e *Engine) detachHarnessLocked(id string) *harnessPeer {
 	return p
 }
 
-func (e *Engine) retireHarness(id string, p *harnessPeer) error {
-	err := p.close()
-	e.runsMu.Lock()
-	if err != nil {
-		e.harnesses.cleanupErr = errors.Join(e.harnesses.cleanupErr, err)
-	}
-	close(e.harnesses.closing[id])
-	delete(e.harnesses.closing, id)
-	e.runsMu.Unlock()
-	return err
+func (e *Engine) retireHarness(id string, p *harnessPeer) (err error) {
+	// Publish completion only after both process close and lease release have
+	// unwound. Neither operation may run under runsMu.
+	defer func() {
+		e.runsMu.Lock()
+		defer e.runsMu.Unlock()
+		if err != nil {
+			e.harnesses.cleanupErr = errors.Join(e.harnesses.cleanupErr, err)
+		}
+		done := e.harnesses.closing[id]
+		delete(e.harnesses.closing, id)
+		close(done)
+	}()
+	return p.close()
 }
 
 func (e *Engine) ownerCheckoutLease(ctx context.Context, id, path string) (*ownerCheckoutLease, error) {
