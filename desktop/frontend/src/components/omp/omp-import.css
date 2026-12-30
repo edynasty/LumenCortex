@@ -14,15 +14,19 @@
 }
 .omp-import-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
 .omp-import-titles { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.omp-import-titles .dialog-lede { margin: 0; max-width: 68ch; }
+.omp-import-titles .dialog-lede { margin: 0; max-width: 86ch; font-size: var(--text-xs); }
+.omp-destination { display: flex; align-items: center; gap: var(--sp-1); color: var(--fg-3); font-size: var(--text-xs); white-space: nowrap; }
+.omp-destination svg { flex: none; }
+.omp-destination bdi { min-width: 0; color: var(--fg); text-overflow: ellipsis; overflow: hidden; }
 
 .omp-import-controls { display: flex; align-items: center; gap: var(--sp-3); flex: none; }
 .omp-import-controls .search-field { flex: 1; min-width: 0; }
 .omp-import-source { flex: none; width: 180px; }
+.omp-import-controls .desktop-select-list { max-height: min(320px, 42vh); }
 
 .omp-import-body {
   display: grid;
-  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.1fr);
   gap: var(--sp-3);
   flex: 1;
   min-height: 0;
@@ -42,13 +46,24 @@
 .omp-list {
   overflow-y: auto;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
+  min-width: 0;
+  overscroll-behavior: contain;
   padding: var(--sp-1);
   border-radius: var(--r-lg);
   background: var(--surface-sunken);
 }
+.omp-list > :is(.desktop-loading-state, .desktop-empty-state):only-child { min-height: 100%; }
+.omp-list-summary, .omp-scope-title, .omp-source-group h4 { padding: var(--sp-1) var(--sp-2); font-size: var(--text-2xs); }
+.omp-list-summary { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.omp-scope-title { margin-top: var(--sp-2); border-top: 1px solid var(--line); color: var(--fg); font-weight: var(--weight-medium); }
+.omp-source-group + .omp-source-group { margin-top: var(--sp-2); }
+.omp-source-group h4 {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); overflow-wrap: anywhere;
+  color: var(--fg-2); font-size: var(--text-xs); font-weight: var(--weight-semibold);
+}
+.omp-source-group h4 span:last-child { font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); color: var(--fg-3); }
+.omp-source-error { display: grid; justify-items: start; gap: var(--sp-1); padding: var(--sp-2); overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--fg-2); }
+.omp-source-error strong { color: var(--bad); }
 .omp-row {
   display: flex;
   flex-direction: column;
@@ -61,10 +76,13 @@
   color: var(--fg);
   text-align: left;
   min-width: 0;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
-.omp-row:hover { background: var(--state-hover); }
-.omp-row.is-selected { background: var(--state-selected); }
-.omp-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.omp-row:focus-visible, .omp-preview:focus-visible { outline-offset: -2px; }
+.omp-row:hover:enabled { background: var(--state-hover); transition-duration: 0ms; }
+.omp-row:active:enabled { background: var(--state-pressed); }
+.omp-row.is-selected, .omp-row.is-selected:hover { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+.omp-row-main { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; }
 .omp-row-title { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
 .omp-row-title strong {
   font-size: var(--text-sm);
@@ -102,7 +120,9 @@
 }
 .omp-badge.is-warn { background: var(--bad-soft); color: var(--bad); }
 .omp-list-note { padding: var(--sp-2); font-size: var(--text-2xs); color: var(--fg-3); line-height: var(--leading-read); }
-.omp-list-state, .omp-preview-state {
+.omp-preview-state {
+  overflow: auto;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -115,6 +135,9 @@
 /* —— Preview —— */
 .omp-preview {
   overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  animation: fade-in var(--dur-fast) var(--ease-out);
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -124,6 +147,7 @@
   background: var(--surface-sunken);
 }
 .omp-preview-head { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.omp-preview-source { color: var(--accent); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .omp-preview-head h3 { font-size: var(--text-md); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .omp-preview-path { font-size: var(--text-2xs); color: var(--fg-3); overflow-wrap: anywhere; }
 .omp-preview-imported {
@@ -153,7 +177,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 96px;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 .omp-counts { display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -202,10 +226,12 @@
   line-height: var(--leading-read);
   color: var(--fg-3);
 }
-.omp-import-actions { align-items: flex-end; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+.omp-import-actions { align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
 .omp-import-buttons { display: flex; gap: var(--sp-2); flex: none; margin-left: auto; }
 .omp-import-error {
   margin: 0;
+  max-height: 5em;
+  overflow: auto;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-md);
   background: var(--bad-soft);
@@ -217,8 +243,15 @@
 
 @media (max-width: 820px) {
   .modal-layer:has(.omp-import-sheet) { padding: var(--sp-2); }
-  .omp-import-sheet { width: 100%; height: 100%; padding: var(--sp-4); }
-  .omp-import-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, 0.8fr) minmax(0, 1.2fr); }
-  .omp-import-controls { flex-wrap: wrap; }
-  .omp-import-controls .search-field { flex-basis: 100%; }
+  .omp-import-sheet { width: 100%; height: 100%; padding: var(--sp-4); gap: var(--sp-2); overflow-y: auto; }
+  .omp-import-body:not(.is-empty) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(110px, 0.85fr) minmax(120px, 1.15fr); }
+  .omp-import-body { min-height: 246px; gap: var(--sp-2); }
+  .omp-import-controls { flex-wrap: wrap; gap: var(--sp-2); }
+  .omp-import-controls:has(.omp-import-source) .search-field { flex-basis: 100%; order: -1; }
+  .omp-import-controls .segmented { margin-inline-start: auto; }
+  .omp-import-actions { gap: var(--sp-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .omp-row { transition: none; }
+  .omp-preview { animation: none; }
 }

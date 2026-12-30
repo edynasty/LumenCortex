@@ -33,7 +33,7 @@ type Props = CardProps & { columns: BoardColumn[] };
  * column that has one.
  */
 function moveCardFocus(event: KeyboardEvent<HTMLElement>) {
-  if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".sessions-card");
   if (!card || !event.currentTarget.contains(card)) return;
   const columns = [...event.currentTarget.querySelectorAll<HTMLElement>(".sessions-col")]
@@ -41,8 +41,22 @@ function moveCardFocus(event: KeyboardEvent<HTMLElement>) {
   const col = columns.findIndex((cards) => cards.includes(card));
   const row = columns[col].indexOf(card);
   event.preventDefault();
+  const cards = columns[col];
+  if (event.key === "Home" || event.key === "End") {
+    cards[event.key === "Home" ? 0 : cards.length - 1].focus();
+    return;
+  }
+  if (columns.length === 1) {
+    // A single filtered lane tiles its cards, unlike a lane of the full board.
+    const firstTop = cards[0].getBoundingClientRect().top;
+    const nextLine = cards.findIndex((item) => item.getBoundingClientRect().top > firstTop);
+    const stride = nextLine < 0 ? cards.length : nextLine;
+    const step = event.key === "ArrowDown" ? stride : event.key === "ArrowUp" ? -stride : event.key === "ArrowRight" ? 1 : -1;
+    cards[row + step]?.focus();
+    return;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    columns[col][Math.max(0, Math.min(columns[col].length - 1, row + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+    cards[row + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
     return;
   }
   const step = event.key === "ArrowRight" ? 1 : -1;
@@ -61,6 +75,7 @@ function Card({ row, labels, menuId, onOpen, onMenu }: CardProps & { row: Sessio
         type="button"
         className="sessions-card"
         data-phase={row.phase}
+        title={row.title}
         aria-label={[row.title, row.status, row.situation, row.parent].filter(Boolean).join(" · ")}
         aria-keyshortcuts="Shift+F10"
         onClick={() => onOpen(row)}
@@ -68,21 +83,22 @@ function Card({ row, labels, menuId, onOpen, onMenu }: CardProps & { row: Sessio
       >
         <span className="sessions-card-top">
           <PhaseMark phase={row.phase} />
-          <span className={`sessions-status ${row.hint}`}>{row.status}</span>
-          <span className="sessions-card-time">{row.time}</span>
+          <span className={`sessions-status ${row.hint}`} title={row.status}>{row.status}</span>
+          <span className="sessions-card-time" title={row.time}>{row.time}</span>
         </span>
         <span className="sessions-card-title">{row.title}</span>
-        {(row.parent || row.situation) && <span className="sessions-card-situation">{row.parent || row.situation}</span>}
+        {(row.parent || row.situation) && <span className="sessions-card-situation" title={row.parent || row.situation}>{row.parent || row.situation}</span>}
         <span className="sessions-card-meta">
-          {[row.agent, row.model].filter(Boolean).map((text) => <span key={text}>{text}</span>)}
-          <span className="sessions-card-runtime">
+          {row.agent && <span title={row.agent}>{row.agent}</span>}
+          {row.model && <span className="sessions-card-model" title={row.model}>{row.model}</span>}
+          <span className="sessions-card-runtime" title={row.runtime.label}>
             <Icon name={row.runtime.kind === "unknown" ? "unknown" : row.runtime.kind} size={11} />
             <span>{row.runtime.label}</span>
           </span>
           {row.children && <span className="sessions-children"><Icon name="subagent" size={11} />{row.children}</span>}
         </span>
       </button>
-      {/* Over the card's time, out of the Tab order: on the keyboard the card's ⇧F10 opens the same menu. */}
+      {/* The header reserves this space; ⇧F10 opens the same menu. */}
       <button
         type="button"
         tabIndex={-1}
@@ -106,8 +122,9 @@ function Column({ column, ...card }: CardProps & { column: BoardColumn }) {
   const [shown, setShown] = useState(BOARD_PAGE);
   const rest = column.rows.length - shown;
   return (
-    <section className={`sessions-col is-${column.folder}`} aria-label={`${column.title} (${column.rows.length})`}>
+    <section className={`sessions-col is-${column.folder}`} data-folder={column.folder} aria-label={`${column.title} (${column.rows.length})`}>
       <h3 className="sessions-col-head">
+        <span className="sessions-dot" aria-hidden="true" />
         <span>{column.title}</span>
         <span className="section-count">{column.rows.length}</span>
       </h3>

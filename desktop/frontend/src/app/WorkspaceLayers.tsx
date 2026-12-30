@@ -220,6 +220,10 @@ export function WorkspaceLayers(props: Props) {
       />
       <OmpImportDialog
         open={props.ompImport.open}
+        workspace={props.workspace}
+        workspaceGeneration={props.workspaceGeneration}
+        plugins={props.plugins.catalog?.plugins ?? []}
+        pluginsLoading={props.plugins.state === "loading"}
         labels={labels}
         locale={props.locale}
         initialSourceId={props.ompImport.sourceId}

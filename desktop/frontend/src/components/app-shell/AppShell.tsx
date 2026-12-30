@@ -15,6 +15,7 @@
  * SIDEBAR_DOCK_MIN the sidebar too, and below COMPACT_MAX the rail moves into the sidebar drawer.
  */
 import { useEffect, useLayoutEffect, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { pressFeedback, usePageMotion, usePanelExpansion } from "./useShellPresentation";
 import { useSidebarColumn } from "./sidebar-column";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { INSPECTOR_WIDTH, SIDEBAR_WIDTH, TERMINAL_HEIGHT, type LayoutPreference, type PaneBounds } from "../../lib/layout-preference";
@@ -48,6 +49,7 @@ export type ShellActions = {
   revealInspector(): void;
   hideInspector(): void;
   toggleBottom(): void;
+  restoreMain?: () => void;
   /** The workspace's pane geometry back to its defaults; what is shown and open stays (DESIGN §8.4). */
   resetLayout(): void;
   inspectorAvailable: boolean;
@@ -83,10 +85,7 @@ type Props = {
   onInspectorOpenChange: (open: boolean) => void;
   sidebarDrawerOpen: boolean;
   onSidebarDrawerOpenChange: (open: boolean) => void;
-  /**
-   * The bottom panel (the terminal), full width under the main pane and the inspector. Null until it
-   * is first opened, then kept mounted while hidden so a running shell survives; Control+` toggles it.
-   */
+  /** The terminal stays mounted under the main pane after its first opening. */
   bottom?: ReactNode;
   bottomOpen: boolean;
   onBottomOpenChange: (open: boolean) => void;
@@ -114,6 +113,7 @@ type Props = {
   pageBar?: (size: ShellSize) => ReactNode;
   /** Id of the tab the page belongs to; names the tab panel. Without one the content is not a tab panel. */
   panelLabelledBy?: string;
+  pageKey: string;
   /** The settings host is the visible page; the route content stays mounted, hidden. */
   overlayPage?: boolean;
   /** Set on every render so the keymap can drive the shell; cleared on unmount. */
@@ -151,6 +151,7 @@ export function AppShell({
   tabs,
   pageBar,
   panelLabelledBy,
+  pageKey,
   actionsRef,
   overlayPage = false,
 }: Props) {
@@ -183,6 +184,8 @@ export function AppShell({
   const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
   const sidebarInline = sidebarDocks && sidebarOpen;
   const inspectorInline = column.inline;
+  const panel = usePanelExpansion(`${pageKey}:${spec.label}`, inspectorInline, bottomOpen);
+  usePageMotion(ref, pageKey);
 
   const { sidebarMax, sidebarW, inspectorMax, inspectorW, kept } = paneWidths({ width, compact, rail: rail != null, layout, sidebar: sidebarBounds, spec, sidebarInline, inspectorInline, kept: keptInspector });
 
@@ -194,7 +197,8 @@ export function AppShell({
       revealInspector: () => column.setShowing(true),
       hideInspector: () => column.setShowing(false),
       toggleBottom: () => onBottomOpenChange(!bottomOpen),
-      resetLayout: onLayoutReset,
+      restoreMain: panel.expanded ? panel.restore : undefined,
+      resetLayout: () => { panel.restore(); onLayoutReset(); },
       inspectorAvailable: Boolean(inspector),
     };
   });
@@ -215,6 +219,7 @@ export function AppShell({
     rail != null ? "has-rail" : "no-rail",
     sidebarInline ? "has-sidebar" : "no-sidebar",
     inspectorInline ? "has-inspector" : "",
+    panel.expanded ? "is-panel-expanded" : "",
     compact ? "is-compact" : "",
     resizing ? "is-resizing" : "",
     resizingRow ? "is-resizing-row" : "",
@@ -224,7 +229,7 @@ export function AppShell({
   const sidebarNode = typeof sidebar === "function" ? sidebar(sidebarOpen) : sidebar;
 
   return (
-    <div ref={ref} className={classes} style={style}>
+    <div ref={ref} className={classes} style={style} onClickCapture={pressFeedback}>
       <header className="toolbar drag-region" data-region="titlebar">
         <div className="toolbar-lead">
           <IconButton
@@ -237,6 +242,8 @@ export function AppShell({
           {modeSwitch?.(size)}
         </div>
         {toolbar(size, tabs, column.showing)}
+        {inspectorInline && <IconButton className="expand-panel" active={panel.expanded} onClick={panel.toggle}
+          icon={<Icon name={panel.expanded ? "restorePane" : "maximizePane"} />} label={panel.expanded ? labels.panelRestore : labels.panelExpand} />}
       </header>
 
       <div className="window-body">
@@ -261,7 +268,7 @@ export function AppShell({
         )}
 
         <div className="work-area">
-          <div className="work-main">
+          <div className="work-main" {...(panel.expanded ? { inert: "", "aria-hidden": true } : {})}>
             <main className="sheet main-pane" data-region="main">
               {pageBar?.(size)}
               <div className="main-content" id="workbench-panel" role={panelLabelledBy ? "tabpanel" : undefined} aria-labelledby={panelLabelledBy}>
@@ -289,7 +296,7 @@ export function AppShell({
           </div>
 
           <div className="inspector-slot" data-region="auxiliary" aria-hidden={!inspectorInline}>
-            {inspectorInline && (
+            {inspectorInline && !panel.expanded && (
               <ResizeHandle
                 side="start"
                 width={inspectorW}
@@ -306,9 +313,7 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Below the dock width the sidebar lives in a drawer that keeps it mounted once shown, so its
-            views keep their state across closing and reopening. Crossing the dock width moves it
-            between the drawer and the docked slot (a remount); it is never in both at once. */}
+        {/* The sidebar moves to a kept drawer below dock width, never rendered in both. */}
         {!sidebarDocks && (
           <Drawer
             open={sidebarOpen}

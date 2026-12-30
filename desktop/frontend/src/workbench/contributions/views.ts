@@ -15,7 +15,7 @@ import type { CommandId } from "../commands/default-keybindings";
 import type { IdeView } from "../store/types";
 
 /** The pages of the Agents workspace, in the rail's order. */
-export type AgentsPage = "threads" | "sessions" | "context" | "scm";
+export type AgentsPage = "threads" | "sessions" | "context" | "scm" | "muse";
 
 export type ViewLabels = Pick<AppCopy, "threadsPage" | "allSessions" | "contextPage" | "sourceControl" | "ideExplorer" | "ideSearch" | "ideDebug">;
 
@@ -35,6 +35,7 @@ export const AGENTS_PAGES: readonly ViewContribution<AgentsPage>[] = [
   { id: "sessions", icon: "sessions", title: (labels) => labels.allSessions },
   { id: "context", icon: "context", title: (labels) => labels.contextPage },
   { id: "scm", icon: "worktree", title: (labels) => labels.sourceControl },
+  { id: "muse", icon: "subagent", title: () => "Muse" },
 ];
 
 export const IDE_VIEWS: readonly IdeViewContribution[] = [

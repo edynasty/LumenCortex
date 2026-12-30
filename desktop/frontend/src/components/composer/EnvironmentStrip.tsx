@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
+import { HarnessContext, harnessName } from "../../app/hooks/useHarness";
 import type { Place } from "../../lib/projects";
 import type { RuntimeKind, SessionRuntimeView } from "../../types";
 import { Icon } from "../primitives/Icon";
 import { RuntimeIdentity } from "../runtime/RuntimeIdentity";
 import type { ComposerCopy } from "./Composer";
-import { HarnessPicker } from "./HarnessControls";
+import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { MenuPicker } from "./MenuPicker";
 import "./environment-strip.css";
 
@@ -34,24 +35,12 @@ export function EnvironmentStrip(props: Props) {
   const { copy, place } = props;
   return (
     <div className="composer-env" role="group" aria-label={copy.environment}>
-      {(props.variant === "new" && props.project) || (
-        <span className="env-project" title={place.path}>
+      {props.variant === "thread" ? <ThreadLocation {...props} /> : <>
+        {props.project || <span className="env-project" title={place.path}>
           <Icon name={place.loose ? "discussion" : "project"} size={14} />
           <span className="env-project-name">{place.name}</span>
-        </span>
-      )}
-      {place.loose && (props.variant === "new" || props.runtime.kind === "local") ? null : props.variant === "thread" ? (
-        <span className="env-runtime" title={copy.runtimeFixed}>
-          <RuntimeIdentity
-            runtime={props.runtime}
-            localLabel={copy.localRuntime}
-            worktreeLabel={copy.worktreeRuntime}
-            unknownLabel={copy.runtimeUnknown}
-            compact
-          />
-        </span>
-      ) : (
-        <MenuPicker
+        </span>}
+        {!place.loose && <MenuPicker
           ariaLabel={copy.executionTarget}
           value={props.runtime}
           placeholder={copy.localRuntime}
@@ -62,9 +51,33 @@ export function EnvironmentStrip(props: Props) {
             { value: "worktree", label: copy.newWorktree, description: copy.newWorktreeDescription, icon: "worktree" },
           ]}
           onChange={(next) => props.onRuntimeChange(next as RuntimeKind)}
-        />
-      )}
-      <HarnessPicker copy={copy} disabled={props.variant === "new" && Boolean(props.disabled)} />
+        />}
+      </>}
     </div>
   );
+}
+
+function ThreadLocation({ copy, place, runtime }: Extract<Props, { variant: "thread" }>) {
+  const [open, setOpen] = useState(false);
+  const control = useContext(HarnessContext);
+  return <span className="popover-anchor thread-location">
+    <button className="location-trigger" type="button" aria-label={`${copy.threadLocation}: ${place.name}`} title={place.path}
+      aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="env-project">
+        <Icon name={place.loose ? "discussion" : "project"} size={14} />
+        <span className="env-project-name">{place.name}</span>
+      </span>
+      {(!place.loose || runtime.kind !== "local") && <span className="env-runtime" title={copy.runtimeFixed}>
+        <RuntimeIdentity runtime={runtime} localLabel={copy.localRuntime} worktreeLabel={copy.worktreeRuntime} unknownLabel={copy.runtimeUnknown} compact />
+      </span>}
+      <Icon name="collapse" size={12} />
+    </button>
+    <AnchoredPopover open={open} onClose={() => setOpen(false)} placement="above-start" label={copy.threadLocation} className="location-detail">
+      <strong>{copy.threadLocation}</strong>
+      <code dir="ltr">{place.path}</code>
+      {runtime.kind !== "unknown" && runtime.path !== place.path && <code dir="ltr">{runtime.path}</code>}
+      <span>{copy.runtimeFixed}</span>
+      {control && <span><Icon name="lock" size={12} /> <bdi>{harnessName(control.id, control.registry)}</bdi> · {copy.harnessPinned}</span>}
+    </AnchoredPopover>
+  </span>;
 }

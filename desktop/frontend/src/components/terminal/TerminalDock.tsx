@@ -3,8 +3,7 @@ import { bridge, type ManagedTerminal } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
 import { useWorkbenchState } from "../../workbench/store/store";
 import TerminalPanel from "../inspector/TerminalPanel";
-import { Icon } from "../primitives/Icon";
-import { IconButton } from "../primitives/IconButton";
+import { TerminalHead } from "./TerminalTools";
 import type { ExistingTerminal } from "./useTerminalInstances";
 
 type Props = Omit<ComponentProps<typeof TerminalPanel>, "managed">;
@@ -41,12 +40,9 @@ function WorkspaceTerminals(props: Props) {
   if (inventory && "existing" in inventory) return <TerminalPanel {...props} managed={inventory.existing} />;
   return (
     <div className="terminal-pane">
-      <header className="terminal-head">
-        {props.title ?? <h4>{labels.terminal}</h4>}
+      <TerminalHead title={props.title} labels={labels} onClose={props.onClose}>
         {inventory ? <button className="tp-btn" type="button" onClick={() => { setInventory(undefined); setRevision(revision + 1); }}>{labels.retry}</button> : null}
-        <span className="toolbar-spacer" />
-        <IconButton size="sm" label={labels.closePanel} icon={<Icon name="close" size={14} />} onClick={props.onClose} />
-      </header>
+      </TerminalHead>
       {inventory ? <p className="tp-pane-error" role="alert">{fill(labels.terminalListFailed, { reason: inventory.error })}</p>
         : <p className="tp-pane-muted files-note" role="status">{labels.terminalLoadingTerminals}</p>}
     </div>

@@ -3,28 +3,89 @@ import { HarnessContext, harnessName, harnessOptionKind, type HarnessControls } 
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
 import { HarnessTerminalContext, loginCommand } from "../terminal/harness-login";
-import { ModelPicker, type ModelPickerHandle } from "./ComposerPickers";
+import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
+import type { ComposerCopy } from "./Composer";
 import { MenuPicker } from "./MenuPicker";
 import "./harness.css";
 
-export function HarnessPicker({ copy, disabled }: { copy: AppCopy; disabled: boolean }) {
+function primaryModel(control: HarnessControls) {
+  return control.options.find((option) => harnessOptionKind(option.id, option.category) === "model");
+}
+
+/** Direct executor selection remains available for peers without a model list or needing setup. */
+function ProviderChoices({ copy, control, close }: { copy: AppCopy; control: HarnessControls & { busy: boolean }; close: () => void }) {
+  if (control.pinned) return <div className="provider-fixed">
+    <Icon name="lock" size={12} /><bdi>{harnessName(control.id, control.registry)}</bdi><span>{copy.harnessPinned}</span>
+  </div>;
+  return <div className="model-routes" role="group" aria-label={copy.modelRoute}>
+    {control.canInteract && <button type="button" aria-label={copy.harnessRefreshModels} title={copy.harnessRefreshModels}
+      disabled={control.busy || control.directory.refreshing === "all"} onClick={() => control.refreshCatalog("all")}>
+      <Icon name="refresh" size={14} />
+    </button>}
+    {["lcx", ...control.registry.map(({ id }) => id)].map((id) => (
+      <button key={id} type="button" aria-pressed={id === control.id} disabled={control.busy}
+        title={id === "lcx" ? copy.harnessNative : `${id} · ${copy.harnessExternal}`}
+        onClick={() => { close(); if (control.id !== id) control.select(id); }}>
+        <Icon name={id === "lcx" ? "agents" : "shell"} size={13} /><bdi>{harnessName(id, control.registry)}</bdi>
+      </button>
+    ))}
+    {control.registryFailed && <button type="button" onClick={() => { close(); control.reloadRegistry(); }}>
+      <Icon name="refresh" size={13} />{copy.harnessRegistryUnavailable}
+    </button>}
+    {control.canInteract && (control.directory.refreshing || control.directory.failed) &&
+      <span role="status">{control.directory.refreshing ? copy.harnessLoadingModels : copy.harnessCatalogFailed}</span>}
+  </div>;
+}
+
+export function RoutedModel({ copy, pickerRef, models, value, recent, pending, disabled, onChange, onSettings }: {
+  copy: ComposerCopy; pickerRef: Ref<ModelPickerHandle>; models: PickerOption[]; value: string; recent: string[];
+  pending?: boolean; disabled: boolean; onChange: (value: string) => void; onSettings: () => void;
+}) {
   const control = useContext(HarnessContext);
-  if (!control) return null;
-  if (control.pinned) {
-    const name = harnessName(control.id, control.registry);
-    return <span className="harness-pin" title={`${name} · ${copy.harnessPinned}`}>
-      <Icon name="lock" size={12} /><bdi>{name}</bdi>
-    </span>;
-  }
-  return <span className="harness-picker">
-    <MenuPicker ariaLabel={copy.harnessLabel} value={control.id} placeholder={control.id} disabled={disabled}
-      placement="below-end" onChange={control.select}
-      footer={control.registryFailed ? { label: copy.harnessRegistryUnavailable, onSelect: control.reloadRegistry } : undefined}
-      options={[
-        { value: "lcx", label: harnessName("lcx"), description: copy.harnessNative, icon: "agents" },
-        ...control.registry.map(({ id, label }) => ({ value: id, label: label || id, description: `${id} · ${copy.harnessExternal}`, icon: "shell" as const })),
-      ]} />
-  </span>;
+  const peer = control?.external ? control : null;
+  const model = peer && primaryModel(peer);
+  const fixedPeer = peer?.pinned ? peer.id : undefined;
+  const entries = control?.directory.entries;
+  const name = peer ? entries?.find((entry) => entry.harness === peer.id)?.label || harnessName(peer.id, peer.registry) : undefined;
+  const choices = useMemo(() => {
+    if (fixedPeer) {
+      const source = { harness: fixedPeer, selector: model?.id ?? "" };
+      return (model?.options ?? []).map(({ value, name }) => ({ value, label: name || value, source, disabled: !peer?.ready }));
+    }
+    if (!entries?.length || !control?.canInteract) return models;
+    const rows: PickerOption[] = [];
+    for (const { harness, label, status, configOptions } of entries) {
+      if (status !== "ready") continue;
+      const model = configOptions?.find((option) => harnessOptionKind(option.id, option.category) === "model");
+      if (!model?.options?.length) continue;
+      const source = { harness, selector: model.id };
+      const group = label.toLowerCase() === harness ? label : `${label} · ${harness}`;
+      for (const { name, value } of model.options) rows.push({ value, label: name || value, group, source });
+    }
+    if (!rows.length) return models;
+    const native = models.map((item) => ({ ...item, group: item.group ? `LumenCortex · ${item.group}` : "LumenCortex" }));
+    return [...native, ...rows];
+  }, [models, entries, control?.canInteract, fixedPeer, model?.id, model?.options, peer?.ready]);
+  return <ModelPicker ref={pickerRef} ariaLabel={copy.modelSelect}
+    peer={peer ? { harness: peer.id, selector: model?.id, label: name || peer.id } : undefined}
+    route={control ? (close) => <ProviderChoices control={control} copy={copy} close={close} /> : undefined}
+    onOpen={() => control?.refreshCatalog("stale")}
+    value={peer ? model?.currentValue ?? "" : value} options={choices}
+    placeholder={model?.currentValue || name || copy.noModels} searchLabel={copy.modelSearch}
+    emptyLabel={peer && !choices.length ? peer.status === "checking" ? copy.harnessChecking : copy.harnessDiscover : copy.noModelMatches}
+    recentLabel={copy.recentModels} recentRefs={fixedPeer ? noRecent : recent}
+    pagination={{ previous: copy.harnessPrevious, next: copy.harnessNext }}
+    pendingLabel={!peer && pending ? copy.modelPending : undefined} disabled={disabled}
+    onChange={(next, source) => {
+      if (source) {
+        if (fixedPeer) peer?.change(source.selector, next);
+        else control?.selectModel(source.harness, source.selector, next);
+      } else {
+        if (peer) peer.select("lcx");
+        onChange(next);
+      }
+    }}
+    footer={fixedPeer ? undefined : { label: copy.providerSettings, onSelect: onSettings }} />;
 }
 
 export function HarnessStatus({ copy }: { copy: AppCopy }) {
@@ -56,16 +117,17 @@ export function HarnessStatus({ copy }: { copy: AppCopy }) {
 }
 
 const noRecent: string[] = [];
-type OptionProps = { control: HarnessControls; copy: AppCopy; modelRef: Ref<ModelPickerHandle>; busy: boolean };
+type OptionProps = { control: HarnessControls; copy: AppCopy; busy: boolean };
 
 /** The peer owns the choices and IDs, including normalized booleans and legacy mode/model IDs. */
 export function HarnessOptions(props: OptionProps) {
+  const primary = primaryModel(props.control);
   return <div className="harness-options">
-    {props.control.options.map((option) => <Option key={option.id} {...props} option={option} />)}
+    {props.control.options.map((option) => option === primary ? null : <Option key={option.id} {...props} option={option} />)}
   </div>;
 }
 
-function Option({ option, control, copy, modelRef, busy }: OptionProps & { option: HarnessControls["options"][number] }) {
+function Option({ option, control, copy, busy }: OptionProps & { option: HarnessControls["options"][number] }) {
   const kind = harnessOptionKind(option.id, option.category);
   const model = kind === "model";
   const mode = kind === "mode";
@@ -81,7 +143,7 @@ function Option({ option, control, copy, modelRef, busy }: OptionProps & { optio
     disabled: busy || !control.ready || !choices.length, onChange: (value: string) => control.change(option.id, value),
   };
   return searchable ? (
-    <ModelPicker {...common} ref={model ? modelRef : undefined} searchLabel={model ? copy.modelSearch : copy.harnessSearch}
+    <ModelPicker {...common} searchLabel={model ? copy.modelSearch : copy.harnessSearch}
       pagination={{ previous: copy.harnessPrevious, next: copy.harnessNext }}
       emptyLabel={model ? copy.noModelMatches : copy.noMatches} recentRefs={noRecent} recentLabel={copy.recentModels} />
   ) : <MenuPicker {...common} collapsible placement="above-end" />;

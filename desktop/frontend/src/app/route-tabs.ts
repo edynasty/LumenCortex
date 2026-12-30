@@ -4,7 +4,7 @@ import type { SettingsPane } from "../components/settings/SettingsSheet";
 import { SESSIONS_FOLDERS } from "../components/sessions/sessions-model";
 import { THREAD_VIEWS, threadRoute, type ThreadView, type WorkspaceRoute } from "./workspace-route";
 
-const PAGE_KEYS = ["sessions", "scm", "context"];
+const PAGE_KEYS = ["sessions", "scm", "context", "muse"];
 const PANES: SettingsPane[] = ["general", "models", "agents", "permissions", "mcp", "skills", "plugins", "debug", "workspace", "shortcuts", "about"];
 
 /**
@@ -37,8 +37,9 @@ export function routeTarget(route: WorkspaceRoute): { ref: ResourceRef; position
       return { ref: { kind: "page", key: "sessions" }, position: { view: route.layout, anchor: route.folder } };
     case "scm":
       return { ref: { kind: "page", key: "scm" }, position: { view: route.checkout } };
+    case "muse":
     case "context":
-      return { ref: { kind: "page", key: "context" }, position: {} };
+      return { ref: { kind: "page", key: route.kind }, position: {} };
     case "settings":
       return { ref: { kind: "settings", key: "" }, position: { view: route.pane } };
   }
@@ -54,11 +55,11 @@ export function tabRoute(tab: Tab): WorkspaceRoute {
     return threadRoute(ref.key, (THREAD_VIEWS as readonly string[]).includes(view ?? "") ? (view as ThreadView) : "conversation");
   }
   if (ref.kind === "settings") return { kind: "settings", pane: settingsPaneOf(currentPosition(tab).view) };
-  // knownRef leaves the three pages.
+  if (ref.key === "muse") return { kind: "muse" };
   if (ref.key === "sessions") {
     const { view, anchor } = currentPosition(tab);
     const folder = SESSIONS_FOLDERS.find((item) => item === anchor) ?? "all";
-    return { kind: "sessions", folder, layout: view === "board" ? "board" : "list" };
+    return { kind: "sessions", folder, layout: view === "board" || view === "map" ? view : "list" };
   }
   return ref.key === "scm" ? { kind: "scm", checkout: currentPosition(tab).view || "main" } : { kind: "context" };
 }

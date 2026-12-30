@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { FitAddon } from "@xterm/addon-fit";
-import type { Terminal } from "@xterm/xterm";
 import { bridge, onTerminalExit, onTerminalOutput } from "../../lib/bridge";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -18,8 +17,6 @@ export type TerminalViewProps = {
   focus: TerminalFocus;
   focusGuard?: TerminalFocusGuard;
   trust: TerminalTrust;
-  /** There are tabs to label this view (more than one terminal). */
-  tabbed: boolean;
   onUpdate: (key: number, patch: TerminalUpdate) => void;
   labels: AppCopy;
 };
@@ -32,12 +29,11 @@ export function TerminalView(props: TerminalViewProps) {
 // Go side). "New terminal" restarts it in place (`instance.restart`); unmounting it - closing its tab,
 // or a workspace switch dropping its generation - closes its shell, and a shell that only starts after
 // that is closed as soon as Core answers.
-function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, trust, tabbed, onUpdate, labels }: TerminalViewProps) {
-  const { key } = instance;
+function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, trust, onUpdate, labels }: TerminalViewProps) {
+  const { key, view: terminalRef } = instance;
   const launchLogin = useRef(instance.login);
   if (!trust.trusted) launchLogin.current = undefined;
   const hostRef = useRef<HTMLDivElement>(null);
-  const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef("");
   // Typed while the shell is starting: sent once it exists, as VS Code queues pre-launch input. null when
@@ -67,7 +63,7 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tr
     void bridge.terminalResize(id, terminal.cols, terminal.rows).catch(() => {
       if (sentSizeRef.current === size) sentSizeRef.current = "";
     });
-  }, []);
+  }, [terminalRef]);
 
   // One xterm for the view's life: a hidden tab keeps its scrollback.
   useEffect(() => {
@@ -87,7 +83,7 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tr
       terminalRef.current = null;
       fitRef.current = null;
     };
-  }, []);
+  }, [terminalRef]);
 
   // Output and exit notices are app-wide events; only this shell's are written.
   useEffect(() => {
@@ -108,7 +104,7 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tr
       stopOutput();
       stopExit();
     };
-  }, [key]);
+  }, [key, terminalRef]);
 
   // Start the shell, and restart it when "New terminal" asks; hiding never restarts it.
   useEffect(() => {
@@ -153,7 +149,7 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tr
     return () => {
       cancelled = true;
     };
-  }, [key, instance.restart, fit]);
+  }, [key, instance.restart, fit, terminalRef]);
 
   // Unmounting closes the shell: a closed tab, a dropped generation, the app window closing.
   useEffect(
@@ -181,15 +177,15 @@ function EmbeddedTerminalView({ instance, active, visible, focus, focusGuard, tr
   // A focus request names a tab; a workspace switch that only reveals the panel makes none.
   useEffect(() => {
     if (focus.tick > 0 && focus.key === key && latestRef.current.visible && mayTakeFocus(focus, focusGuard, hostRef.current)) terminalRef.current?.focus();
-  }, [focus, key, focusGuard]);
+  }, [focus, key, focusGuard, terminalRef]);
 
   const { status } = instance;
   return (
     <div
       className="terminal-instance"
       id={`terminal-view-${key}`}
-      role={tabbed ? "tabpanel" : undefined}
-      aria-labelledby={tabbed ? `terminal-tab-${key}` : undefined}
+      role="tabpanel"
+      aria-labelledby={`terminal-tab-${key}`}
       hidden={!active}
     >
       {status === "starting" ? <p className="tp-pane-muted files-note">{labels.terminalStarting}</p> : null}

@@ -20,11 +20,13 @@ export type PaneBounds = { min: number; max: number; initial: number };
 export const SIDEBAR_WIDTH: PaneBounds = { min: 216, max: 380, initial: 264 };
 /** The Agents sidebar stands at the window's edge: its narrowest is as wide as the title row's controls over it. */
 export const PROJECTS_WIDTH: PaneBounds = { min: 264, max: 420, initial: 288 };
-export const INSPECTOR_WIDTH: PaneBounds = { min: 280, max: 440, initial: 320 };
+// The usable window, not an arbitrary tool width, sets the drag limit (paneWidths).
+const MAX_RIGHT = 7680;
+export const INSPECTOR_WIDTH: PaneBounds = { min: 280, max: MAX_RIGHT, initial: 320 };
 /** A thread's changes beside its conversation. */
-export const CHANGES_WIDTH: PaneBounds = { min: 380, max: 1100, initial: 560 };
+export const CHANGES_WIDTH: PaneBounds = { min: 380, max: MAX_RIGHT, initial: 560 };
 /** The IDE's Agent panel: wide enough for a conversation (docs/desktop-2.0/module-3-ide/DESIGN.md §3.1). */
-export const AGENT_PANEL_WIDTH: PaneBounds = { min: 320, max: 720, initial: 420 };
+export const AGENT_PANEL_WIDTH: PaneBounds = { min: 320, max: MAX_RIGHT, initial: 420 };
 export const TERMINAL_HEIGHT: PaneBounds = { min: 140, max: 640, initial: 280 };
 
 /** The bounds of a workspace's sidebar and of its right-hand column. */

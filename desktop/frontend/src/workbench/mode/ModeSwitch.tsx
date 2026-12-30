@@ -92,27 +92,19 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
   const waitingPulse = waitingMode ? pulse[waitingMode] ?? null : null;
   const badgeKey = waitingPulse ? `${waitingMode}:${waitingPulse.total}:${waitingPulse.top}` : "";
 
-  // The thumb sits under the checked segment. Measured, not computed: segment widths follow the
-  // labels, the locale, the font and the badge. It slides only after the first placement. The badge
-  // button is laid over the badge the same way, as tall as the switch and on its centre line like every
-  // title-row control: from the badge to the segment's end on a wide switch, 20 wide around the corner
-  // badge of an icon-only one.
+  // The two grid cells and the thumb stay equal. Only the independent inbox target
+  // follows the badge; its appearance must not resize or push either segment.
   useLayoutEffect(() => {
     const group = groupRef.current;
     const wrap = wrapRef.current;
-    if (!group || !wrap) return;
+    if (!group || !wrap || !waitingMode) return;
     const place = () => {
-      const checked = group.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]');
-      if (!checked) return;
-      group.style.setProperty("--thumb-x", `${checked.offsetLeft}px`);
-      group.style.setProperty("--thumb-w", `${checked.offsetWidth}px`);
       const badge = group.querySelector<HTMLElement>(".mode-pulse");
       const segment = badge?.parentElement;
       if (!badge || !segment) return;
       const x = group.offsetLeft + segment.offsetLeft + badge.offsetLeft;
-      const hit = compact
-        ? { left: x + badge.offsetWidth / 2 - 10, top: group.offsetTop, width: 20, height: group.offsetHeight }
-        : { left: x - 4, top: group.offsetTop, width: segment.offsetLeft + segment.offsetWidth - (x - group.offsetLeft) + 4, height: group.offsetHeight };
+      const width = Math.max(20, badge.offsetWidth + 4);
+      const hit = { left: x + (badge.offsetWidth - width) / 2, top: group.offsetTop, width, height: group.offsetHeight };
       for (const [key, value] of Object.entries(hit)) wrap.style.setProperty(`--badge-${key}`, `${value}px`);
     };
     place();
@@ -121,7 +113,7 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
     observer.observe(group);
     group.querySelectorAll('[role="radio"], .mode-pulse').forEach((element) => observer.observe(element));
     return () => observer.disconnect();
-  }, [mode, compact, badgeKey]);
+  }, [waitingMode, compact, badgeKey]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => setReady(true));
     return () => cancelAnimationFrame(frame);
@@ -147,6 +139,7 @@ export function ModeSwitch({ mode, compact = false, labels, shortcuts = {}, keys
         ref={groupRef}
         className={`mode-switch no-drag${compact ? " is-compact" : ""}${ready ? " is-ready" : ""}`}
         role="radiogroup"
+        data-active={mode}
         aria-label={labels.group}
       >
         <span className="mode-switch-thumb" aria-hidden="true" />

@@ -25,6 +25,7 @@ export type WorkspaceRoute =
   // Source Control: the project checkout ("main") or one session's worktree.
   | { kind: "scm"; checkout: "main" | string }
   | { kind: "context" }
+  | { kind: "muse" }
   // Settings as a tab: one settings view, showing the given pane.
   | { kind: "settings"; pane: SettingsPane };
 
@@ -71,6 +72,7 @@ export function routePage(route: WorkspaceRoute): WorkspacePage {
   if (route.kind === "sessions") return "sessions";
   if (route.kind === "scm") return "scm";
   if (route.kind === "context") return "context";
+  if (route.kind === "muse") return "muse";
   // Settings keeps the thread list in the sidebar; its own navigation lives inside the tab.
   return "threads";
 }

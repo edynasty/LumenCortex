@@ -23,6 +23,7 @@ export type WorkspacePagesInput = {
   locale: Locale;
   onSetRoute: (route: WorkspaceRoute) => void;
   onNewTask: () => void;
+  onPickWorkspace: () => void;
   onError: (message: string) => void;
   onRenameSession: (sessionId: string, title: string) => void;
   onPinSession: (sessionId: string, pinned: boolean) => void;
@@ -88,6 +89,7 @@ export function useWorkspacePages(input: WorkspacePagesInput, { harnesses, onOpe
   });
 
   const sourceControl = useSourceControlPage({
+    onOpenFolder: input.onPickWorkspace,
     enabled: route.kind === "scm",
     workspace,
     sessions,

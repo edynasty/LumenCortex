@@ -1,0 +1,87 @@
+/* The page size, not the window size: the shell may have a docked sidebar. */
+.git-log {
+  display: grid; grid-template-columns: clamp(164px, 19%, 252px) minmax(0, 1fr) clamp(222px, 24%, 352px);
+  grid-template-rows: minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0;
+}
+.git-log:not(:has(.git-log-detail)) .git-log-center { grid-column-end: -1; grid-column-start: 2; }
+.git-log-branches, .git-log-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.git-log-branches { border-right: 1px solid var(--line); }
+.git-log-branches > .page-search { margin: var(--sp-2); flex: none; }
+.git-log-refs, .git-log-scroll, .git-log-detail { min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.git-log-refs { flex: 1; padding: 0 var(--sp-2) var(--sp-3); }
+.git-log-refs .section-label { margin: var(--sp-3) 0 var(--sp-1); }
+.git-log-refs button {
+  display: flex; align-items: center; gap: var(--sp-2); background: none; border: none; border-radius: var(--r-sm);
+  color: var(--fg-2); font-size: var(--text-xs); padding: 0 var(--sp-2); width: 100%; min-height: var(--ctl-title); text-align: left;
+}
+.git-log-refs button > svg { flex: none; color: var(--fg-3); }
+.git-log-current { display: flex; flex: none; margin-left: auto; color: var(--accent-fg); }
+.git-log-refs button:hover, .git-log-row:hover { background-color: var(--state-hover); }
+.git-log-refs button[aria-pressed=true], .git-log-row[aria-selected=true] { background-color: var(--accent-soft); color: var(--fg); }
+.git-log-refs button[aria-pressed=true] > svg, .git-log-row[aria-selected=true] > code { color: var(--accent-fg); }
+.git-log-refs button > span:first-of-type, .git-log-subject > span, .git-log-author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.git-log-center { container: log / inline-size; }
+.git-log-tools { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); border-bottom: 1px solid var(--line); }
+.git-log-tools .desktop-popover { display: none; max-width: 38%; }
+.git-log-tools .desktop-select-list { max-height: min(320px, 100cqh - 148px); }
+.git-log-tools .git-log-picker { font-size: var(--text-xs); }
+.git-log-tools .desktop-select-trigger-copy em { display: none; }
+.git-log-tools .page-search { flex: 1; }
+.git-log .page-search-clear { width: var(--sp-6); height: var(--sp-6); }
+.git-log-count, .git-log-limited { color: var(--fg-3); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
+.git-log-limited { border-top: 1px solid var(--line); margin: 0; padding: var(--sp-2) var(--sp-3); }
+.git-log-scroll { flex: 1; }
+.git-log-list { position: relative; }
+.git-log-graph { position: absolute; left: var(--sp-2); top: 0; width: var(--graph-width); height: 100%; pointer-events: none; fill: none; stroke-width: 1.65; }
+.git-log-row {
+  display: grid; width: 100%; height: var(--sp-8); padding: 0 var(--sp-2); align-items: center; column-gap: var(--sp-2);
+  grid-template-columns: var(--graph-width) minmax(0, 1fr) 7.5ch minmax(60px, 16%) max-content;
+  background: none; color: var(--fg-2); text-align: left; font-size: var(--text-xs); border: none; white-space: nowrap;
+}
+.git-log-row:focus-visible, .git-log-detail:focus-visible { outline-offset: -2px; }
+.git-log-lane { position: relative; }
+.git-log-lane > span {
+  position: absolute; width: var(--sp-2); height: var(--sp-2); border: 2px solid currentColor; border-radius: var(--r-pill);
+  transform: translate(-50%, -50%); background-color: currentColor; box-shadow: 0 0 0 1px var(--surface-content-solid);
+}
+.git-log-lane > .is-merge { background-color: var(--surface-content-solid); }
+.git-log-subject { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--fg); }
+.git-log-tip { max-width: 38%; flex: none; padding: 1px var(--sp-1); border-radius: var(--r-xs); background: var(--state-selected); color: var(--accent-fg); font-size: var(--text-2xs); }
+.git-log-row > code, .git-log-row time { font-size: var(--text-2xs); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.git-log-author { font-size: var(--text-2xs); }
+
+.git-log-detail { border-left: 1px solid var(--line); font-size: var(--text-xs); color: var(--fg-2); }
+.git-log-detail header { display: grid; gap: var(--sp-2); padding: var(--sp-3); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; line-height: 1.5; }
+.git-log-detail h3 { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--fg); margin: 0; }
+.git-log-detail header code { color: var(--fg-3); user-select: text; }
+.git-log-detail header p { margin: 0; white-space: pre-wrap; user-select: text; }
+.git-log-parents { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.git-log-detail h4 { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3); color: var(--fg); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.git-log-detail ul { list-style: none; padding: 0 var(--sp-3) var(--sp-3); margin: 0; }
+.git-log-detail li { display: flex; align-items: baseline; gap: var(--sp-2); padding-block: var(--sp-1); line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.git-log-detail li span { white-space: pre-wrap; }
+.git-log-detail li svg { flex: none; align-self: flex-start; margin-top: 2px; color: var(--fg-3); }
+.git-log-detail li code { flex: none; color: var(--accent-fg); font-weight: var(--weight-semibold); }
+.git-log-detail [data-status=A] { color: var(--ok); }
+.git-log-detail [data-status=D] { color: var(--bad); }
+.git-log-detail [data-status=T] { color: var(--warn); }
+
+/* Keep every field, but move metadata under the subject as the center column shrinks. */
+@container log (max-width: 539px) {
+  .git-log-row { height: 46px; grid-template-columns: var(--graph-width) max-content minmax(0, 1fr) max-content; grid-template-rows: 1fr 1fr; }
+  .git-log-lane { grid-row: 1 / -1; }
+  .git-log-subject { grid-column: 2 / -1; align-self: end; }
+  .git-log-row > :is(code, .git-log-author, time) { align-self: start; }
+}
+@container page (max-width: 859px) {
+  .git-log { grid-template-columns: minmax(0, 1fr) 32%; }
+  .git-log-branches { display: none; }
+  .git-log-tools .desktop-popover { display: block; }
+  .git-log:not(:has(.git-log-detail)) .git-log-center { grid-column-start: 1; }
+}
+@container page (max-width: 659px) {
+  .git-log { grid-template-columns: minmax(0, 1fr); }
+  .git-log:has(.git-log-detail) { grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  .git-log-detail { border-left: none; border-top: 1px solid var(--line-strong); }
+}

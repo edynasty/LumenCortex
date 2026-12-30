@@ -181,6 +181,49 @@ describe("ModelPicker keyboard flow", () => {
     expect(focused).toEqual([["", null], ["", null]]);
   });
 
+  it("keeps an identical peer ref out of Recent and follows its keyboard row through a refresh", async () => {
+    const onChange = vi.fn();
+    const source = { harness: "custom-agent", selector: "deployment" };
+    const peer = { ...base, group: "Review", source };
+    const props = {
+      ariaLabel: t.modelSelect, value: base.value, placeholder: t.noModels, searchLabel: t.modelSearch,
+      emptyLabel: t.noModelMatches, recentLabel: t.recentModels, recentRefs: [base.value], onChange,
+      peer: { ...source, label: "Review" },
+    };
+    const view = render(<ModelPicker {...props} options={[peer, base]} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Model: Coder" }));
+    const rows = screen.getAllByRole("option");
+    expect(rows.map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    const search = screen.getByRole("textbox", { name: t.modelSearch });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    view.rerender(<ModelPicker {...props} options={[chat, peer, base]} />);
+    expect(search).toHaveAttribute("aria-activedescendant", screen.getByRole("option", { selected: true }).id);
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(base.value, source);
+  });
+
+  it("does not select a replacement row when the highlighted model disappears", async () => {
+    const onChange = vi.fn();
+    const props = {
+      ariaLabel: t.modelSelect, value: "", placeholder: t.noModels, searchLabel: t.modelSearch, emptyLabel: t.noModelMatches,
+      recentLabel: t.recentModels, recentRefs: [], onChange,
+    };
+    const view = render(<ModelPicker {...props} options={[chat, base]} />);
+    await userEvent.setup().click(screen.getByRole("button"));
+    const search = screen.getByRole("textbox", { name: t.modelSearch });
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    view.rerender(<ModelPicker {...props} options={[base]} />);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(base.value);
+  });
+
   it("shows an empty state when nothing matches", async () => {
     const user = userEvent.setup();
     render(<ModelPicker

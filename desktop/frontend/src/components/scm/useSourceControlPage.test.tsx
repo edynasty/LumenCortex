@@ -1,13 +1,18 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Session } from "../../types";
+import type { GitCommitDetail, GitHistory, Session } from "../../types";
+import { gitCommitDetail, gitHistory } from "../../visual/git-history";
+import { commitGraph } from "./commit-graph";
+import { scmCopy } from "./scm-copy";
 import { copy, type AppCopy } from "../../lib/i18n/app-copy";
 import { changesCopy } from "../changes/changes-copy";
 import { useSourceControlPage } from "./useSourceControlPage";
 
 const mocks = vi.hoisted(() => ({
   gitStatus: vi.fn(),
+  gitHistory: vi.fn(),
+  gitCommitDetail: vi.fn(),
   gitDiff: vi.fn(),
   inspectSessionWorktree: vi.fn(),
   sessionRuntime: vi.fn(),
@@ -82,6 +87,8 @@ const plan = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.gitStatus.mockResolvedValue({ files: mainFiles });
+  mocks.gitHistory.mockImplementation(gitHistory);
+  mocks.gitCommitDetail.mockImplementation(gitCommitDetail);
   mocks.gitDiff.mockResolvedValue({ path: "docs/architecture.md", content: "@@ -1 +1 @@\n-old\n+new", bytes: 30, truncated: false, staged: false });
   mocks.inspectSessionWorktree.mockResolvedValue(inspection);
   mocks.sessionRuntime.mockResolvedValue(worktreeRuntime);
@@ -94,6 +101,9 @@ beforeEach(() => {
 });
 
 type HostProps = {
+  workspace?: string;
+  labels?: AppCopy;
+  onOpenFolder?: () => void;
   enabled?: boolean;
   checkout?: "main" | string;
   activeRunIds?: ReadonlySet<string>;
@@ -102,10 +112,11 @@ type HostProps = {
 
 const NO_RUNS: ReadonlySet<string> = new Set();
 
-function Host({ enabled = true, checkout = "main", activeRunIds = NO_RUNS, onSelectCheckout = vi.fn() }: HostProps) {
+function Host({ enabled = true, checkout = "main", activeRunIds = NO_RUNS, onSelectCheckout = vi.fn(), workspace = "/demo/Projects/LumenCortex", labels = copy["zh-CN"], onOpenFolder }: HostProps) {
   return useSourceControlPage({
     enabled,
-    workspace: "/demo/Projects/LumenCortex",
+    workspace,
+    onOpenFolder,
     sessions,
     activeRunIds,
     checkout,
@@ -116,7 +127,7 @@ function Host({ enabled = true, checkout = "main", activeRunIds = NO_RUNS, onSel
   });
 }
 
-const row = (name: RegExp) => within(screen.getByRole("navigation", { name: labels.sourceControl })).getByRole("button", { name });
+const row = (name: RegExp, local: AppCopy = labels) => within(screen.getByRole("navigation", { name: local.sourceControl })).getByRole("button", { name });
 
 describe("useSourceControlPage", () => {
   it("does not present an empty partial status as clean", async () => {
@@ -149,12 +160,38 @@ describe("useSourceControlPage", () => {
     await waitFor(() => expect(screen.queryByText(labels.scmWorktreeReadError)).not.toBeInTheDocument());
   });
 
-  it("says that the project's Git status cannot be read, and counts nothing", async () => {
-    mocks.gitStatus.mockRejectedValue(new Error("not a git repository"));
-    render(<Host />);
+  it.each([
+    [labels, "not a git repository"],
+    [copy.en, "Error: NOT_SUPPORTED: the operation or capability is not supported by this server"],
+  ] as const)("shows one localized folder action on unavailable Git ($1)", async (local, error) => {
+    mocks.gitStatus.mockRejectedValue(new Error(error));
+    mocks.worktreeConflicts.mockRejectedValue(new Error(error));
+    const open = vi.fn();
+    render(<Host labels={local} onOpenFolder={open} />);
+    const t = scmCopy(local);
+    expect(await screen.findByText(t.unavailable)).toBeInTheDocument();
+    expect(screen.getByText(t.unavailableHint)).toBeInTheDocument();
+    expect(screen.queryByText(local.worktreeConflictsIncomplete)).toBeNull();
+    expect(screen.queryByText(local.scmCheckoutReadError)).toBeNull();
+    expect(screen.queryByText(/NOT_SUPPORTED|not a git repository/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: local.retry })).toBeNull();
+    expect(within(row(/LumenCortex/, local)).queryByRole("img")).toBeNull();
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: t.openFolder }));
+    expect(open).toHaveBeenCalledOnce();
+  });
 
-    expect(await screen.findByText(labels.scmCheckoutReadError)).toBeInTheDocument();
-    expect(within(row(/LumenCortex/)).queryByRole("img")).toBeNull();
+  it("retries the failing status read, without presenting a second failure or stale results", async () => {
+    mocks.gitStatus.mockRejectedValueOnce(new Error("transport busy"));
+    render(<Host />);
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent(labels.scmCheckoutReadError);
+    expect(screen.queryByText(/transport busy/)).toBeNull();
+    await userEvent.click(within(error).getByRole("button", { name: labels.retry }));
+    await waitFor(() => expect(row(/LumenCortex/)).toHaveTextContent("2"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
   });
 
   it("selects a worktree row through onSelectCheckout", async () => {
@@ -246,5 +283,104 @@ describe("useSourceControlPage", () => {
     expect(await screen.findByText(labels.scmRunningNote)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: labels.handoffApply })).toBeDisabled();
     expect(screen.queryByRole("textbox", { name: labels.commitPlaceholder })).toBeNull();
+  });
+});
+
+const t = scmCopy(labels);
+const openLog = () => userEvent.click(screen.getByRole("radio", { name: t.log }));
+const details = () => within(screen.getByRole("region", { name: t.detail }));
+
+describe("Git Log", () => {
+  it("keeps an unsent commit message through the log and isolates it from another checkout", async () => {
+    const { rerender } = render(<Host />);
+    const message = () => screen.findByRole("textbox", { name: labels.commitPlaceholder });
+    await userEvent.type(await message(), "Review main changes");
+    await openLog();
+    await screen.findByText("frontend/src/components/sidebar/ProjectTree.tsx");
+    await userEvent.click(screen.getByRole("radio", { name: t.review }));
+    expect(await message()).toHaveValue("Review main changes");
+    rerender(<Host checkout="s-wt" />);
+    expect(await message()).toHaveValue("");
+    rerender(<Host />);
+    expect(await message()).toHaveValue("Review main changes");
+  });
+
+  it("keeps the first parent on its lane, fans out merges and joins only the identified ancestors", async () => {
+    const { commits } = await gitHistory("", "", 200);
+    const { nodes, edges } = commitGraph(commits);
+    expect(nodes[1]).toEqual(nodes[0]);
+    expect(nodes[2].lane).not.toBe(nodes[1].lane);
+    expect(nodes[2].color).not.toBe(nodes[1].color);
+    expect(edges.filter((edge) => edge.parent === 6).map((edge) => edge.child)).toEqual([1, 5]);
+    expect(edges.filter((edge) => edge.child === commits.length - 1)).toEqual([]);
+    const cut = commitGraph(commits.slice(0, 2));
+    expect(cut.edges.map((edge) => edge.parent)).toEqual([1, -1, -1]);
+  });
+
+  it("selects a remote ref without checking out a branch, and ignores the previous ref’s late reply", async () => {
+    const slow = Promise.withResolvers<GitHistory>();
+    render(<Host />);
+    await openLog();
+    await screen.findByText("frontend/src/components/sidebar/ProjectTree.tsx");
+    mocks.gitHistory.mockReturnValueOnce(slow.promise);
+    await userEvent.click(screen.getByRole("button", { name: "feature/navigation" }));
+    expect(mocks.gitHistory).toHaveBeenLastCalledWith("", "refs/heads/feature/navigation", 200);
+    expect(screen.queryByRole("region", { name: t.detail })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "origin/terminal" }));
+    expect(mocks.gitHistory).toHaveBeenLastCalledWith("", "refs/remotes/origin/terminal", 200);
+    await act(async () => slow.resolve(await gitHistory("", "refs/heads/feature/navigation", 200)));
+    expect(await details().findByText("frontend/src/components/terminal/TerminalTools.tsx")).toBeInTheDocument();
+    expect(screen.queryByText("Align project tree actions")).toBeNull();
+  });
+
+  it("preserves selection through search, ignores stale details and resets filters with the checkout", async () => {
+    const slow = Promise.withResolvers<GitCommitDetail>();
+    mocks.gitCommitDetail.mockReturnValueOnce(slow.promise);
+    const { rerender } = render(<Host />);
+    await openLog();
+    const first = await screen.findByRole("option", { name: /Merge workspace navigation/ });
+    first.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option", { selected: true })).toHaveAccessibleName(/Document the project layout/);
+    await act(async () => slow.resolve(await gitCommitDetail("", mocks.gitCommitDetail.mock.calls[0][1])));
+    expect(await details().findByText("docs/architecture.md")).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: t.filterCommits });
+    await userEvent.type(search, "missing name");
+    expect(screen.getByText(t.noResults)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: t.detail })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(await details().findByText("docs/architecture.md")).toBeInTheDocument();
+    await userEvent.type(search, "257cb19");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    rerender(<Host checkout="s-wt" />);
+    expect(screen.getByRole("searchbox", { name: t.filterCommits })).toHaveValue("");
+    expect(await screen.findByText("frontend/src/components/provider/ProviderSettingsPanel.tsx")).toBeInTheDocument();
+    expect(mocks.gitHistory).toHaveBeenLastCalledWith("s-wt", "", 200);
+    expect(mocks.gitCommitDetail).toHaveBeenLastCalledWith("s-wt", expect.stringMatching(/^98ab42f/));
+    await act(async () => rerender(<Host workspace="/another" />));
+    expect(screen.queryByText("frontend/src/components/provider/ProviderSettingsPanel.tsx")).toBeNull();
+  });
+
+  it("does not present an inaccessible repository as an empty history", async () => {
+    mocks.gitHistory.mockRejectedValueOnce("WORKSPACE_UNTRUSTED: private path");
+    render(<Host />);
+    await openLog();
+    expect(await screen.findByText(t.denied)).toBeInTheDocument();
+    expect(screen.queryByText(t.noCommits)).toBeNull();
+    expect(screen.queryByText(/private path/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: labels.retry }));
+    expect(await screen.findByText("frontend/src/components/sidebar/ProjectTree.tsx")).toBeInTheDocument();
+  });
+
+  it("retries just the selected detail after a read failure and labels partial results", async () => {
+    mocks.gitHistory.mockResolvedValueOnce(await gitHistory("", "", 2));
+    mocks.gitCommitDetail.mockRejectedValueOnce(new Error("transport busy"));
+    render(<Host />);
+    await openLog();
+    expect(await screen.findByText(t.partialLog)).toBeInTheDocument();
+    expect(details().getByRole("alert")).toHaveTextContent(t.readDetailError);
+    await userEvent.click(details().getByRole("button", { name: labels.retry }));
+    expect(await details().findByText("frontend/src/components/sidebar/ProjectTree.tsx")).toBeInTheDocument();
+    expect(mocks.gitHistory).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,9 +1,31 @@
 import type { AppCopy } from "./i18n/app-copy";
-import type { ImportPreview, ImportSessionSummary, ImportWarning } from "../types";
+import type { ImportPreview, ImportSessionSummary, ImportSource, ImportWarning } from "../types";
 
 // The import dialog's list bound. Core defaults to 100 and caps at 500; the dialog asks for the
 // default and tells the user to narrow a full list with the search.
 export const IMPORT_LIST_LIMIT = 100;
+
+export type ImportGroup = { source: ImportSource; sessions: ImportSessionSummary[]; error?: string };
+export type ImportSelection = { source: ImportSource; session: ImportSessionSummary };
+
+// The host owns path matching and redaction. Never try to recover a project from an opaque id.
+export function importSections(groups: ImportGroup[], all: boolean) {
+  const here: ImportGroup[] = [];
+  const elsewhere: ImportGroup[] = [];
+  for (const group of groups) {
+    if (!group.sessions.length) continue;
+    if (!all) {
+      here.push(group);
+      continue;
+    }
+    const local: ImportSessionSummary[] = [];
+    const other: ImportSessionSummary[] = [];
+    for (const session of group.sessions) (session.workspaceMatch ? local : other).push(session);
+    if (local.length) here.push({ source: group.source, sessions: local });
+    if (other.length) elsewhere.push({ source: group.source, sessions: other });
+  }
+  return { here, elsewhere };
+}
 
 // A source session may have no title slot; its id is then the only stable name.
 export function ompSessionTitle(session: ImportSessionSummary): string {
@@ -47,21 +69,22 @@ export function formatByteSize(bytes: number): string {
 
 export type ImportStatRow = { key: string; label: string; value: number };
 
-// The counts the preview shows. The omissions are shown even at zero: "0 thinking blocks left out"
-// is the statement that nothing hidden was dropped, not an absent row. Rare findings (off-branch
-// records, malformed records, subagents beyond the bound) appear only when they happened.
+// The daemon's redacted view only reports message/tool totals and child sessions. Its default
+// zeroes for unreported fields are not evidence that no hidden history was omitted.
 export function ompStatRows(preview: ImportPreview, labels: AppCopy): ImportStatRow[] {
   const stats = preview.stats;
   const rows: ImportStatRow[] = [
     { key: "messages", label: labels.ompImportMessages, value: stats.userMessages + stats.assistantMessages },
     { key: "toolCalls", label: labels.ompImportToolCalls, value: stats.toolCalls },
     { key: "subagents", label: labels.ompImportSubagentCount, value: preview.children?.length ?? 0 },
+  ];
+  if (!preview.redacted) rows.push(
     { key: "compactions", label: labels.ompImportCompactions, value: stats.compactions },
     { key: "images", label: labels.ompImportImages, value: stats.images },
     { key: "thinking", label: labels.ompImportThinking, value: stats.thinkingBlocks },
     { key: "hidden", label: labels.ompImportHidden, value: stats.hiddenMessages },
     { key: "interrupted", label: labels.ompImportInterrupted, value: stats.interruptedCalls },
-  ];
+  );
   if (preview.offBranch > 0) rows.push({ key: "offBranch", label: labels.ompImportOffBranch, value: preview.offBranch });
   if (preview.malformed > 0) rows.push({ key: "malformed", label: labels.ompImportMalformed, value: preview.malformed });
   if ((preview.childrenSkipped ?? 0) > 0) {

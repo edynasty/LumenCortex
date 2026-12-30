@@ -24,6 +24,12 @@
   --main-end: calc(var(--inspector-current) + var(--pane-gap));
 }
 .lc-window.has-inspector { --main-end: calc(var(--inspector-current) + 2 * var(--pane-gap)); }
+.lc-window.is-panel-expanded { --main-end: var(--pane-gap); }
+.toolbar .expand-panel { margin-right: var(--pane-gap); }
+.is-panel-expanded .work-area { position: relative; }
+.is-panel-expanded .work-main { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.is-panel-expanded .work-area > .inspector-slot, .is-panel-expanded .inspector-frame { width: 100%; margin-left: 0; }
+.is-panel-expanded .inspector-frame { animation: fade-in var(--dur-base) var(--ease-out); }
 .lc-window.is-compact, .lc-window.is-welcome { --main-start: 0px; --main-end: 0px; }
 .lc-window.is-resizing { transition: none; cursor: col-resize; user-select: none; }
 .lc-window.is-resizing * { cursor: col-resize !important; }
@@ -207,6 +213,14 @@
 .main-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .main-content > .route-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .main-content > .route-content[hidden] { display: none; }
+/* Press fades the outgoing view; alternating arrival names restart without remounting the page. */
+@keyframes page-arrive { from { opacity: .12; } }
+@media (prefers-reduced-motion: no-preference) {
+  .main-content { transition: opacity var(--dur-instant) var(--ease-standard); }
+  .lc-window:has(.side-row:active, .toolbar [role="tab"]:active, .toolbar-nav button:active, .page-bar button:active, .ide-tabs [role="tab"]:active) .main-content { opacity: .66; }
+  .main-content[data-arrival="a"] { animation: page-arrive var(--dur-page) var(--ease-out); }
+  .main-content[data-arrival="b"] { animation: fade-in var(--dur-page) var(--ease-out); }
+}
 .no-sidebar .main-pane { margin-left: 0; }
 
 .inspector-slot { position: relative; flex: none; width: var(--inspector-current); overflow: hidden; display: flex; justify-content: flex-end; }

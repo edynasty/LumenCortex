@@ -82,7 +82,7 @@ test("the terminal opens under the editors and grows there: the panel keeps its 
   expect(Math.round((await box(".main-pane"))!.height)).toBe(Math.round(editors.height - (taller.height - dock.height)));
 });
 
-test("a switch leaves the panel's conversation as it was: no Core reads, the same tabs, the draft", async ({ page }) => {
+test("a switch leaves the panel's conversation as it was: only visibility subscriptions, the same tabs, the draft", async ({ page }) => {
   await open(page);
   await toIde(page);
   await openInPanel(page, "Provider settings refactor");
@@ -105,7 +105,10 @@ test("a switch leaves the panel's conversation as it was: no Core reads, the sam
   }
   await page.waitForTimeout(300);
   // A remounted conversation would read its task state, messages and workflow again.
-  expect(await calls(page), "Core calls made by switching back and forth").toEqual([]);
+  const switches = await calls(page);
+  expect(switches.sort(), "only one visibility and stream update per switch").toEqual([
+    ...Array(6).fill("ShowThread"), ...Array(6).fill("WatchReplies"),
+  ]);
   await expect(composer).toHaveValue("draft typed in the panel");
   await expect(panelTabs(page).filter({ hasText: "Provider settings refactor" })).toHaveAttribute("aria-selected", "true");
 });

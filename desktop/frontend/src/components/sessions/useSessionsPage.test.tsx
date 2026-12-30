@@ -6,6 +6,7 @@ import type { WorkspaceRoute } from "../../app/workspace-route";
 import { copy } from "../../lib/i18n/app-copy";
 import type { AgentEntry, Session } from "../../types";
 import { focusSessionsSearch } from "./SessionsPageBar";
+import { sessionViewCopy } from "./session-view-copy";
 import { useSessionsPage } from "./useSessionsPage";
 import type { UpdateSessions } from "./useSessionsBatch";
 import { NoticeToast, type AppNotice } from "../../app/NoticeToast";
@@ -113,6 +114,86 @@ describe("All Sessions page", () => {
     expect(within(column(labels.attentionThreads, 1)).getByRole("button", { name: /Goal gate/ })).toBeInTheDocument();
     expect(within(column(labels.runningThreads, 0)).getByText(labels.sessionsColumnEmpty)).toBeInTheDocument();
     expect(within(column(labels.sessionsFolderCompleted, 1)).getByRole("button", { name: /Goal done/ })).toBeInTheDocument();
+  });
+
+  it("switches layouts from the keyboard, keeping the folder, search and the board card's menu", async () => {
+    const live = [session("alpha", 3), session("other", 2), session("alpha run", 1, { status: "running" })];
+    mocks.listSessions.mockResolvedValue(onePage(live));
+    const user = userEvent.setup();
+    render(<Harness live={live} />);
+    await user.click(folder(labels.sessionsFolderCompleted));
+    const search = screen.getByRole("textbox", { name: labels.sessionsSearch });
+    await user.type(search, "alpha");
+    screen.getByRole("radio", { name: labels.sessionsList }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: labels.sessionsBoard })).toBeChecked();
+    const lane = screen.getByRole("region", { name: `${labels.sessionsFolderCompleted} (1)` });
+    const card = within(lane).getByRole("button", { name: /Goal alpha/ });
+    card.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(menuItems().map((item) => item.textContent)).toContain(labels.renameThread);
+    await user.keyboard("{Escape}");
+    expect(card).toHaveFocus();
+    screen.getByRole("radio", { name: labels.sessionsBoard }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: sessionViewCopy.en.map })).toBeChecked();
+    expect(screen.getByRole("button", { name: /Goal alpha/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Goal alpha run/ })).toBeNull();
+    await user.keyboard("{ArrowRight}");
+    expect(titles()).toEqual(["Goal alpha"]);
+    expect(search).toHaveValue("alpha");
+    expect(mocks.listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a matching child's actual ancestry and status, supports folds, menus and opening from the map", async () => {
+    const live = [
+      session("child", 6, { parentSessionId: "parser", title: "Decode bytes", status: "paused_v2" }),
+      session("other", 5, { parentSessionId: "parser" }),
+      session("archive", 4, { parentSessionId: "parser", archived: true, title: "Decode archive" }),
+      session("parser", 3, { parentSessionId: "root" }), session("root", 2),
+      session("detached", 1, { parentSessionId: "missing", title: "Decode orphan" }),
+    ];
+    mocks.listSessions.mockResolvedValue(onePage(live));
+    const onOpenThread = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness live={live} initial={{ kind: "sessions", folder: "all", layout: "map" }} onOpenThread={onOpenThread} />);
+    const child = () => screen.queryByRole("button", { name: /^Decode bytes.*paused_v2/ });
+    await user.click(screen.getByRole("button", { name: sessionViewCopy.en.children("Goal parser", 2) }));
+    expect(child()).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: labels.sessionsSearch }), "decode");
+    await waitFor(() => expect(child()).toBeInTheDocument());
+    expect(screen.queryByText("Goal other")).toBeNull();
+    expect(screen.queryByText("Decode archive")).toBeNull();
+    expect(screen.queryByText("Decode orphan")).toBeNull();
+    expect(screen.getByText(labels.sessionsCount(1))).toBeInTheDocument();
+    const map = screen.getByRole("group", { name: sessionViewCopy.en.map });
+    const branch = within(map).getByRole("button", { name: new RegExp(`^${labels.sessionsFolderCompleted}`) });
+    await user.click(branch);
+    expect(child()).toBeNull();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(screen.getByRole("button", { name: /^Goal root/ })).toHaveFocus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(child()).toHaveFocus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(menuItems().map((item) => item.textContent)).toContain(labels.pinThread);
+    await user.keyboard("{Escape}{Enter}");
+    expect(onOpenThread).toHaveBeenCalledWith("child");
+  });
+
+  it("pages a long topic branch, focuses the newly revealed session and lets the user reset zoom", async () => {
+    const live = Array.from({ length: 8 }, (_, index) => session(`feature ${index}`, 10 - index));
+    mocks.listSessions.mockResolvedValue(onePage(live));
+    const user = userEvent.setup();
+    render(<Harness live={live} initial={{ kind: "sessions", folder: "all", layout: "map" }} />);
+    const more = await screen.findByRole("button", { name: labels.sessionsShowMore(2) });
+    expect(screen.queryByText("Goal feature 6")).toBeNull();
+    await user.click(more);
+    expect(screen.getByRole("button", { name: /^Goal feature 6/ })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: sessionViewCopy.en.zoomIn }));
+    const reset = screen.getByRole("button", { name: sessionViewCopy.en.actualSize });
+    expect(reset).toHaveTextContent("125%");
+    await user.click(reset);
+    expect(reset).toHaveTextContent("100%");
   });
 
   it("shows the unknown folder and column only while a session is in a status this build does not know (HB-UNK-01)", async () => {

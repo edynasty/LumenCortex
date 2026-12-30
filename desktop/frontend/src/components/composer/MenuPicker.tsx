@@ -95,7 +95,7 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
         <Icon name="collapse" size={12} className="chip-caret" />
       </button>
       <AnchoredPopover open={open} onClose={() => setOpen(false)} placement={placement} label={ariaLabel} className="option-menu">
-        <GlideList row=".menu-item" className="menu" role="menu" aria-label={ariaLabel} onKeyDown={onMenuKeyDown}>
+        <GlideList row=".menu-item" current='[aria-checked="true"]' className="menu" role="menu" aria-label={ariaLabel} onKeyDown={onMenuKeyDown}>
           {options.map((option, index) => (
             <Fragment key={option.value}>
               {option.apart && index > 0 && <div role="separator" className="menu-sep" />}
@@ -103,6 +103,7 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
                 type="button"
                 role="menuitemradio"
                 aria-checked={option.value === value}
+                data-mark-key={option.value}
                 title={option.title}
                 className="menu-item"
                 onClick={() => {
@@ -115,7 +116,7 @@ export function MenuPicker({ ariaLabel, value, options, placeholder, disabled, d
                   <span>{option.label}</span>
                   {option.description && <span className="menu-item-sub">{option.description}</span>}
                 </span>
-                {option.value === value && <Icon name="checkmark" size={14} className="menu-check" />}
+                <span className="option-check" aria-hidden="true">{option.value === value && <Icon name="checkmark" size={14} className="menu-check" />}</span>
               </button>
             </Fragment>
           ))}

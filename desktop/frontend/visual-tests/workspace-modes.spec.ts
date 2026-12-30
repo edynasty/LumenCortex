@@ -26,6 +26,21 @@ async function toIde(page: Page) {
 const editorTabs = (page: Page) => page.getByRole("tablist", { name: "Open editors" });
 const explorer = (page: Page) => page.getByRole("tree", { name: "Explorer" });
 
+test("the moving thumb lands on the selected segment after rapid switching and compact resize", async ({ page }) => {
+  await open(page, 1440, { motion: true });
+  for (const width of [1440, 560, 1180]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const name of ["IDE", "Agents", "IDE"] as const) await segment(page, name).click();
+    await expect.poll(async () => page.locator(".mode-switch").evaluate((group) => {
+      const buttons = Array.from(group.querySelectorAll(".mode-seg"), (button) => button.getBoundingClientRect());
+      const active = group.querySelector('[aria-checked="true"]')!.getBoundingClientRect();
+      const thumb = group.querySelector(".mode-switch-thumb")!.getBoundingClientRect();
+      return Math.max(Math.abs(buttons[0].width - buttons[1].width), Math.abs(active.left - thumb.left), Math.abs(active.right - thumb.right));
+    })).toBeLessThan(1);
+    await segment(page, "Agents").click();
+  }
+});
+
 test("a switch keeps the Agents composer's draft and focus, and the one terminal, in both workspaces", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Control+Backquote");
@@ -170,6 +185,7 @@ test("each workspace keeps its own sidebar: folding the IDE's side bar leaves th
 
 test("a switch gives the sidebar the other workspace's width at once instead of animating it", async ({ page }) => {
   await open(page, 1440, { motion: true });
+  const agentsWidth = (await page.locator(".sidebar-slot").boundingBox())!.width;
   await toIde(page);
   const handle = page.getByRole("separator", { name: "Resize sidebar" });
   await handle.focus();
@@ -184,7 +200,7 @@ test("a switch gives the sidebar the other workspace's width at once instead of 
   expect(await slotWidth()).toBe(360);
 
   await segment(page, "Agents").click();
-  expect(await slotWidth(), "the Agents width in the first frame after the switch").toBe(264);
+  expect(await slotWidth(), "the Agents width in the first frame after the switch").toBe(agentsWidth);
   await segment(page, "IDE").click();
   expect(await slotWidth(), "the IDE width in the first frame after the switch").toBe(360);
 });
@@ -384,7 +400,8 @@ test("the IDE follows a worktree session, can be pinned to the project checkout,
   await expect(terminalHead).toContainText("lumencortex/demo");
   await expect(terminalHead.getByText("≠ IDE")).toBeVisible();
 
-  await terminalHead.getByRole("button", { name: "New terminal" }).click();
+  await terminalHead.getByRole("button", { name: "Terminal actions" }).click();
+  await page.getByRole("menuitem", { name: "Restart terminal" }).click();
   await expect(terminalHead).toContainText("Project checkout");
   await expect(terminalHead).not.toContainText("≠ IDE");
   // The new shell takes the keyboard.

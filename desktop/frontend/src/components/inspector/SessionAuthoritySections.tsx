@@ -60,7 +60,13 @@ const TOKENS = new Intl.NumberFormat();
 const PERCENT = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const SEGMENTS = ["system", "state", "tools", "history"] as const;
 
-function ContextWindow({ window: view, labels }: { window: SessionContextWindow; labels: AppCopy }) {
+export function windowOccupancy(view: SessionContextWindow) {
+  if (view.sampleStatus === "no_answer" || view.used.quality === "unknown" || view.used.tokens == null ||
+      view.usableLimit.quality === "unknown" || !view.usableLimit.tokens) return;
+  return view.occupancy;
+}
+
+export function ContextWindow({ window: view, labels }: { window: SessionContextWindow; labels: AppCopy }) {
   if (view.sampleStatus === "no_answer") return <p className="tp-pane-muted">{labels.ctxWindowNoAnswer}</p>;
 
   const used = view.used.quality === "unknown" ? null : view.used.tokens;
@@ -71,7 +77,7 @@ function ContextWindow({ window: view, labels }: { window: SessionContextWindow;
     return source;
   });
   // Never derive an occupancy when the Host withheld it, including after a context reset.
-  const occupancy = used !== null && limit !== null && limit > 0 ? view.occupancy : undefined;
+  const occupancy = windowOccupancy(view);
   const quality = view.used.quality;
   return (
     <>
@@ -101,12 +107,16 @@ function ContextWindow({ window: view, labels }: { window: SessionContextWindow;
   );
 }
 
-export function ContextWindowSection(props: Props) {
+export function useContextWindow(props: Props) {
   // The step ledger is committed before checkpoint.saved, not when llm.complete is emitted.
   const revision = props.events.findLast((event) => event.sessionId === props.sessionId && (
     event.type === "checkpoint.saved" || event.type === "run.stopped" || event.type === "context.reset"
   ))?.seq;
-  const observation = useSessionObservation(props, bridge.sessionContextWindow, revision);
+  return useSessionObservation(props, bridge.sessionContextWindow, revision);
+}
+
+export function ContextWindowSection(props: Props) {
+  const observation = useContextWindow(props);
   if (!props.sessionId) return null;
   return (
     <ObservationSection title={props.labels.ctxWindowTitle} labels={props.labels} observation={observation}>

@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import type { Terminal } from "@xterm/xterm";
 import { HarnessTerminalContext, type LoginRequest } from "./harness-login";
 import { bridge } from "../../lib/bridge";
 import type { StartTerminal, TerminalCheckout } from "./types";
@@ -14,6 +15,8 @@ export type TerminalInstance = {
   key: number;
   /** The smallest number no other open tab has when it was added: its label, stable while it lives. */
   ordinal: number;
+  /** Local display commands target this tab's xterm, never its pty or another tab. */
+  view: { current: Terminal | null };
   /** Where its shell started; a shell never changes directory. */
   checkout: TerminalCheckout;
   start: StartTerminal;
@@ -79,7 +82,7 @@ function createInstance(instances: TerminalInstance[], target: Target, managedGe
   let ordinal = 1;
   while (instances.some((instance) => instance.ordinal === ordinal)) ordinal += 1;
   lastKey += 1;
-  return { key: lastKey, ordinal, ...target, managedGeneration, restart: 0, status: "starting", exitCode: 0, error: "" };
+  return { key: lastKey, ordinal, view: { current: null }, ...target, managedGeneration, restart: 0, status: "starting", exitCode: 0, error: "" };
 }
 
 /** A workspace's terminals: one shell once a workspace is open; the focus request is carried over, so a
@@ -140,13 +143,13 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
 
   /** Drops a tab (its view closes the shell); closing the shown one shows its neighbour, the next one or
    *  else the one before, and the shown tab takes the keyboard. */
-  const remove = useCallback((key: number) => {
+  const remove = useCallback((key: number, takeKeyboard = true) => {
     setState((current) => {
       const index = current.instances.findIndex((instance) => instance.key === key);
       if (index < 0) return current;
       const instances = current.instances.filter((instance) => instance.key !== key);
       const active = current.active === key ? (instances[Math.min(index, instances.length - 1)]?.key ?? 0) : current.active;
-      return { ...current, instances, active, focus: { key: active, tick: current.focus.tick + 1 } };
+      return { ...current, instances, active, focus: takeKeyboard ? { key: active, tick: current.focus.tick + 1 } : current.focus };
     });
   }, []);
 
@@ -184,7 +187,11 @@ export function useTerminalInstances(owner: TerminalOwner, target: Target) {
     }
     if (closing.current.has(key)) return;
     closing.current.add(key);
-    void bridge.terminalClose(instance.managedId).then(() => remove(key), (reason: unknown) => {
+    void bridge.terminalClose(instance.managedId).then(() => {
+      // A slow close may finish after the user has started typing in another control.
+      const active = document.activeElement;
+      remove(key, active === document.body || Boolean(active?.closest(".terminal-pane")));
+    }, (reason: unknown) => {
       update(key, { error: String(reason) });
     }).finally(() => closing.current.delete(key));
   };

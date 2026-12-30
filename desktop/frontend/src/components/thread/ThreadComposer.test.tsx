@@ -134,13 +134,16 @@ describe("ThreadComposer", () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the runtime identity read-only in the strip above the input", () => {
+  it("opens the runtime identity in the strip above the input without submitting or allowing edits", async () => {
     renderComposer({ runtime: { kind: "worktree", path: "/wt", branch: "lumencortex/task" } });
     const chip = screen.getByTitle(t.runtimeFixed);
     expect(chip).toBeInTheDocument();
     expect(chip.closest(".composer-env")).not.toBeNull();
     expect(chip.closest(".composer-bar")).toBeNull();
-    expect(chip.closest("button")).toBeNull();
+    await userEvent.click(chip);
+    const details = screen.getByRole("dialog", { name: t.threadLocation });
+    expect(details).toHaveTextContent("/wt");
+    expect(within(details).queryByRole("textbox")).toBeNull();
   });
 
   it("offers the conversation agents and selects by id without touching the model", async () => {

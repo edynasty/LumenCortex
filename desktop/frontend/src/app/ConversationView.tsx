@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, type ReactNode, type Ref } from "react";
 import { NewTaskComposer } from "../components/composer/NewTaskComposer";
+import { ComposerStatus } from "../components/composer/ContextMeter";
 import type { ComposerCopy } from "../components/composer/Composer";
 import type { SettingsPane } from "../components/settings/SettingsView";
 import { ConfigNotice } from "../components/thread/ConfigNotice";
@@ -83,7 +84,11 @@ export function ConversationView(props: Props) {
     sessionId: followed, generation: c.workspaceGeneration, running: c.running,
     loadedThrough: atLatest ? c.messages.at(-1)?.seq ?? -1 : undefined, loadRows: c.loadNewest,
   });
-  const body = <ThreadCopyContext.Provider value={threadCopy(props.labels)}><ConversationBody {...props} /></ThreadCopyContext.Provider>;
+  const body = (
+    <ComposerStatus.Provider value={{ sessionId: c.session ? c.sessionId : "", events: props.events, configKey: props.config.globalDigest, fast: c.fast }}>
+      <ThreadCopyContext.Provider value={threadCopy(props.labels)}><ConversationBody {...props} /></ThreadCopyContext.Provider>
+    </ComposerStatus.Provider>
+  );
   return (
     <HarnessContext.Provider value={{ ...c.harness, onTrust: () => props.onOpenSettings("workspace"), busy: c.busy }}>
       {liveRun
@@ -123,7 +128,7 @@ function ConversationBody({
 }: Props) {
   const modelPlaceholder: string = pickerPlaceholder(c.modelRef, c.pickerModels, labels);
   const threadLabels = useMemo(() => threadWorkspaceLabels(labels), [labels]);
-  const composerModels = composerModelOptions(c.pickerModels, labels);
+  const composerModels = useMemo(() => composerModelOptions(c.pickerModels, labels), [c.pickerModels, labels]);
   const activeSubagents = useMemo(() => c.subagents.filter((node) => node.active), [c.subagents]);
   const current = c.session;
   // A chosen model the session is not pinned to yet is sent on the next turn; mark it pending.

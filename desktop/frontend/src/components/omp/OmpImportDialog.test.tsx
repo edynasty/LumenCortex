@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
-import type { ImportPreview, ImportSessionSummary, ImportSource } from "../../types";
+import type { ImportPreview, ImportSessionSummary, ImportSource, PluginInfo } from "../../types";
 import { OmpImportDialog } from "./OmpImportDialog";
 
 const mocks = vi.hoisted(() => ({
@@ -58,17 +58,8 @@ function preview(patch: Partial<ImportPreview> = {}): ImportPreview {
 }
 
 function renderDialog(onImported = vi.fn(), onClose = vi.fn(), onOpenPlugins = vi.fn(), initialSourceId?: string) {
-  render(
-    <OmpImportDialog
-      open
-      labels={labels}
-      locale="en"
-      initialSourceId={initialSourceId}
-      onClose={onClose}
-      onImported={onImported}
-      onOpenPlugins={onOpenPlugins}
-    />,
-  );
+  render(<OmpImportDialog open labels={labels} locale="en" initialSourceId={initialSourceId}
+    onClose={onClose} onImported={onImported} onOpenPlugins={onOpenPlugins} />);
   return { onImported, onClose, onOpenPlugins };
 }
 
@@ -167,7 +158,7 @@ describe("OmpImportDialog", () => {
     const user = userEvent.setup();
     const other: ImportSource = { id: "other", name: "Other", converter: 1 };
     mocks.importSources.mockResolvedValue([omp, other]);
-    mocks.importSessions.mockResolvedValue([{ ...session, source: "other" }]);
+    mocks.importSessions.mockImplementation(async (source) => [{ ...session, source, title: `${source} thread` }]);
     renderDialog();
 
     const picker = await screen.findByRole("button", { name: labels.importSource });
@@ -176,6 +167,8 @@ describe("OmpImportDialog", () => {
     await user.click(picker);
     await user.click(screen.getByRole("option", { name: "Other" }));
     await waitFor(() => expect(mocks.importSessions).toHaveBeenLastCalledWith("other", { all: false, query: "", limit: 100 }));
+    expect(await screen.findByRole("button", { name: /other thread/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /omp thread/ })).toBeNull();
   });
 
   it("opens on the source its plugin entry named", async () => {
@@ -189,37 +182,30 @@ describe("OmpImportDialog", () => {
     expect(mocks.importSessions).not.toHaveBeenCalledWith("omp", expect.anything());
   });
 
-  it("keeps the single-source title and shows no selector", async () => {
+  it("uses the generic title even for one source and shows no redundant selector", async () => {
     mocks.importSessions.mockResolvedValue([]);
     renderDialog();
 
-    expect(await screen.findByRole("dialog", { name: labels.ompImportTitle })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: labels.importTitle })).toBeInTheDocument();
+    expect(await screen.findByText(labels.ompImportEmpty)).toBeVisible();
     expect(screen.queryByRole("button", { name: labels.importSource })).not.toBeInTheDocument();
   });
 
   it("renders Host-redacted list and preview without bogus timestamps or sizes", async () => {
     const redactedSession: ImportSessionSummary = {
-      source: "omp",
-      path: "opaque-rev.opaque-proof",
-      id: "opaque-rev.opaque-proof",
-      title: "Redacted session",
-      cwd: "",
-      createdAt: "0001-01-01T00:00:00Z",
-      updatedAt: "0001-01-01T00:00:00Z",
-      size: 0,
-      children: 1,
-      workspaceMatch: true,
-      redacted: true,
+      ...session, path: "opaque-rev.opaque-proof", id: "opaque-rev.opaque-proof", title: "Redacted session",
+      cwd: "", createdAt: "0001-01-01T00:00:00Z", updatedAt: "0001-01-01T00:00:00Z", size: 0, children: 1, redacted: true,
     };
     mocks.importSources.mockResolvedValue([{ id: "omp", name: "OMP", converter: 1 }]);
     mocks.importSessions.mockResolvedValue([redactedSession]);
-    mocks.previewImport.mockResolvedValue(preview({ source: redactedSession, goal: "", firstUser: "", lastAssistant: "", model: "", redacted: true }));
+    mocks.previewImport.mockResolvedValue(preview({ source: { ...redactedSession, title: undefined }, goal: "", firstUser: "", lastAssistant: "", model: "", redacted: true }));
     renderDialog();
     const row = await screen.findByRole("button", { name: /Redacted session/ });
     expect(row).not.toHaveTextContent("0 B");
     await userEvent.click(row);
     await waitFor(() => expect(screen.getByRole("region", { name: labels.ompImportPreview })).toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Redacted session" })).toBeInTheDocument();
+    expect(screen.queryByText(labels.ompImportThinking)).toBeNull();
   });
 
   it("clears the previous preview when switching selection so a stale preview cannot be submitted", async () => {
@@ -236,5 +222,145 @@ describe("OmpImportDialog", () => {
     expect(action).toBeDisabled();
     resolveSecond(preview({ source: second }));
     await waitFor(() => expect(action).toBeEnabled());
+  });
+
+  it("detects sessions across sources, puts this project first and isolates equal handles", async () => {
+    const user = userEvent.setup();
+    const sources = [omp, { ...omp, id: "claude", name: "Claude Code" }, { ...omp, id: "codex", name: "Codex" }];
+    const other = { ...session, workspaceMatch: false, title: "Other project" };
+    const local = { ...session, source: "claude", title: "Local project" };
+    mocks.importSources.mockResolvedValue(sources);
+    mocks.importSessions.mockImplementation(async (id, opts) => id === "claude" ? [local] : id === "omp" && opts.all ? [other] : []);
+    const old = Promise.withResolvers<ImportPreview>();
+    mocks.previewImport.mockImplementation((id) => id === "claude" ? old.promise : Promise.resolve(preview({ source: other, goal: "Second preview" })));
+    mocks.importSession.mockResolvedValue({ sessionId: "native" });
+    const { onImported } = renderDialog();
+    await screen.findByRole("button", { name: /Local project/ });
+    expect(mocks.importSessions).toHaveBeenCalledTimes(3);
+    await user.click(screen.getByRole("radio", { name: labels.ompImportAllWorkspaces }));
+    const list = screen.getByRole("navigation", { name: labels.importTitle });
+    await within(list).findByText("Other project");
+    const rows = within(list).getAllByRole("button");
+    expect(rows[0]).toHaveTextContent("Local project");
+    expect(rows[1]).toHaveTextContent("Other project");
+    expect(within(list).queryByText("Codex")).toBeNull();
+    await user.click(rows[0]);
+    expect(mocks.previewImport).toHaveBeenLastCalledWith("claude", session.path);
+    await user.click(rows[1]);
+    expect(mocks.previewImport).toHaveBeenLastCalledWith("omp", session.path);
+    await act(async () => old.resolve(preview({ source: local })));
+    expect(screen.getByRole("heading", { name: "Second preview" })).toBeVisible();
+    expect(rows[0]).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: labels.ompImportAction }));
+    expect(mocks.importSession).toHaveBeenCalledExactlyOnceWith("omp", session.path);
+    expect(onImported).toHaveBeenCalledWith("native");
+  });
+
+  it("only scans eligible built-ins on intentional open; a project change discards queued work", async () => {
+    const ids = ["omp", "agy", "vscode", "codex", "claude", "opencode", "external", "disabled", "hidden"];
+    const plugins: PluginInfo[] = ids.map((id) => ({
+      manifest: { id: `${id}-import`, name: id, apiVersion: 1, capabilities: ["session-import"], version: "1" },
+      enabled: id !== "disabled", builtin: id !== "external", state: "running", failures: 0,
+      importSource: { id, name: id, converter: 1 },
+    }));
+    mocks.importSources.mockResolvedValue(plugins.map((p) => p.importSource));
+    const slow = Promise.withResolvers<ImportSessionSummary[]>();
+    mocks.importSessions.mockReturnValue(slow.promise);
+    const props = { labels, locale: "en" as const, onImported: vi.fn(), onClose: vi.fn(), plugins, workspace: "/project" };
+    localStorage.setItem("lcx-rail-plugins", JSON.stringify(["hidden-import"]));
+    try {
+      const { rerender } = render(<OmpImportDialog {...props} open={false} />);
+      expect(mocks.importSources).not.toHaveBeenCalled();
+      rerender(<OmpImportDialog {...props} open />);
+      await waitFor(() => expect(mocks.importSessions).toHaveBeenCalledTimes(3));
+      rerender(<OmpImportDialog {...props} open workspaceGeneration={2} />);
+      expect(props.onClose).toHaveBeenCalled();
+      await act(async () => slow.resolve([session]));
+      expect(mocks.importSessions).toHaveBeenCalledTimes(3);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      rerender(<OmpImportDialog {...props} open={false} />);
+      mocks.importSessions.mockClear().mockResolvedValue([]);
+      rerender(<OmpImportDialog {...props} open />);
+      await screen.findByText(labels.ompImportEmpty);
+      expect(mocks.importSessions.mock.calls.map(([id]) => id)).toEqual(ids.slice(0, 6));
+    } finally { localStorage.removeItem("lcx-rail-plugins"); }
+  });
+
+  it("drops a late list after search and invalidates a preview before the next search returns", async () => {
+    const user = userEvent.setup();
+    const old = Promise.withResolvers<ImportSessionSummary[]>();
+    mocks.importSessions.mockReturnValueOnce(old.promise).mockResolvedValue([{ ...session, title: "New result" }]);
+    mocks.previewImport.mockResolvedValue(preview());
+    renderDialog();
+    await waitFor(() => expect(mocks.importSessions).toHaveBeenCalledTimes(1));
+    const field = screen.getByRole("textbox");
+    await user.type(field, "new");
+    await user.click(await screen.findByRole("button", { name: /New result/ }));
+    await act(async () => old.resolve([session]));
+    expect(screen.getByRole("button", { name: /New result/ })).toBeVisible();
+    const action = screen.getByRole("button", { name: labels.ompImportAction });
+    expect(action).toBeEnabled();
+    await user.type(field, "er");
+    expect(action).toBeDisabled();
+    expect(screen.queryByRole("region", { name: labels.ompImportPreview })).toBeNull();
+  });
+
+  it.each(["preview", "commit"])("reloads a stale %s handle and requires selecting the new revision", async (phase) => {
+    const changed = { ...session, title: "Revised session", path: "new-handle" };
+    mocks.importSessions.mockResolvedValueOnce([session]).mockResolvedValue([changed]);
+    if (phase === "preview") mocks.previewImport.mockRejectedValueOnce(new Error("NOT_FOUND: stale selection"));
+    else mocks.importSession.mockRejectedValueOnce("PRECONDITION_FAILED: changed");
+    mocks.previewImport.mockResolvedValue(preview());
+    renderDialog();
+    await userEvent.click(await screen.findByRole("button", { name: /Fix the parser bug/ }));
+    const submit = screen.getByRole("button", { name: labels.ompImportAction });
+    if (phase === "commit") await userEvent.click(submit);
+    const row = await screen.findByRole("button", { name: /Revised session/ });
+    expect(submit).toBeDisabled();
+    expect(mocks.previewImport).toHaveBeenCalledTimes(1);
+    expect(mocks.importSession).toHaveBeenCalledTimes(phase === "commit" ? 1 : 0);
+    await userEvent.click(row);
+    expect(mocks.previewImport).toHaveBeenLastCalledWith("omp", "new-handle");
+    expect(submit).toBeEnabled();
+  });
+
+  it("rechecks an uncertain write before offering Open without another commit", async () => {
+    const imported = { sessionId: "written", sourceChanged: false, importedAt: "2026-10-02T00:00:00Z" };
+    mocks.previewImport.mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ source: { ...session, imported } }));
+    mocks.importSession.mockRejectedValue("Receipt unavailable");
+    const { onImported } = renderDialog();
+    await userEvent.click(await screen.findByRole("button", { name: /Fix the parser bug/ }));
+    await userEvent.click(screen.getByRole("button", { name: labels.ompImportAction }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Receipt unavailable");
+    await userEvent.click(await screen.findByRole("button", { name: labels.ompImportOpen }));
+    expect(mocks.importSession).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenCalledWith("written");
+  });
+
+  it("does not navigate after the owner leaves during a pending write", async () => {
+    const pending = Promise.withResolvers<{ sessionId: string }>();
+    mocks.previewImport.mockResolvedValue(preview());
+    mocks.importSession.mockReturnValue(pending.promise);
+    const props = { labels, locale: "en" as const, onClose: vi.fn(), onImported: vi.fn() };
+    const { unmount } = render(<OmpImportDialog {...props} open />);
+    await userEvent.click(await screen.findByRole("button", { name: /Fix the parser bug/ }));
+    await userEvent.dblClick(screen.getByRole("button", { name: labels.ompImportAction }));
+    expect(mocks.importSession).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => pending.resolve({ sessionId: "old-owner" }));
+    expect(props.onImported).not.toHaveBeenCalled();
+  });
+
+  it("preserves healthy sources on a partial failure and never falls back from a missing named source", async () => {
+    mocks.importSources.mockResolvedValue([omp, { ...omp, id: "agy", name: "Antigravity" }]);
+    mocks.importSessions.mockImplementation(async (id) => { if (id === "agy") throw new Error("Unreadable"); return [session]; });
+    const props = { labels, locale: "en" as const, onClose: vi.fn(), onImported: vi.fn() };
+    const { rerender } = render(<OmpImportDialog {...props} open />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Antigravity.*Unreadable/);
+    expect(screen.getByRole("button", { name: /Fix the parser bug/ })).toBeVisible();
+    mocks.importSessions.mockClear();
+    rerender(<OmpImportDialog {...props} open initialSourceId="gone" />);
+    expect(await screen.findByText(labels.importSourcesEmpty)).toBeVisible();
+    expect(mocks.importSessions).not.toHaveBeenCalled();
   });
 });

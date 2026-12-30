@@ -19,13 +19,12 @@ function rememberOffset(id: string, offset: string) {
   if (offsets.size > 128) offsets.delete(offsets.keys().next().value!);
 }
 
-export function ManagedTerminalView({ instance, active, visible, focus, focusGuard, trust, tabbed, onUpdate, labels }: TerminalViewProps) {
-  const { key, managedGeneration, status } = instance;
+export function ManagedTerminalView({ instance, active, visible, focus, focusGuard, trust, onUpdate, labels }: TerminalViewProps) {
+  const { key, managedGeneration, status, view } = instance;
   const hostRef = useRef<HTMLDivElement>(null);
   const latest = useRef({ instance, active, visible, onUpdate });
   latest.current = { instance, active, visible, onUpdate };
   const fitRef = useRef<(() => void) | null>(null);
-  const focusRef = useRef<(() => void) | null>(null);
   const reconnectRef = useRef<(() => Promise<void>) | null>(null);
   const startAgainRef = useRef<(() => void) | null>(null);
   const [gap, setGap] = useState(false);
@@ -84,7 +83,7 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       }
     };
     fitRef.current = fit;
-    focusRef.current = () => terminal.focus();
+    view.current = terminal;
     const send = (data: string | LoginRequest) => {
       // xterm gives the input in order. Do not race Wails promises for input sequence, coalesce
       // distinct keystrokes, or send the same input again if a response goes missing.
@@ -213,11 +212,11 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
       typing.dispose();
       dispose();
       fitRef.current = null;
-      focusRef.current = null;
+      view.current = null;
       reconnectRef.current = null;
       startAgainRef.current = null;
     };
-  }, [key, managedGeneration]);
+  }, [key, managedGeneration, view]);
 
   const shown = visible && active;
   useEffect(() => {
@@ -231,8 +230,8 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
   }, [shown]);
 
   useEffect(() => {
-    if (focus.tick > 0 && focus.key === key && latest.current.visible && mayTakeFocus(focus, focusGuard, hostRef.current)) focusRef.current?.();
-  }, [focus, key, focusGuard]);
+    if (focus.tick > 0 && focus.key === key && latest.current.visible && mayTakeFocus(focus, focusGuard, hostRef.current)) view.current?.focus();
+  }, [focus, key, focusGuard, view]);
 
   const reconnect = () => {
     setDisconnected("");
@@ -253,11 +252,11 @@ export function ManagedTerminalView({ instance, active, visible, focus, focusGua
   };
   // The notice's button is gone by now; the keyboard goes to the terminal unless the person moved it.
   useEffect(() => {
-    if (resumedHere > 0 && (document.activeElement ?? document.body) === document.body) focusRef.current?.();
-  }, [resumedHere]);
+    if (resumedHere > 0 && (document.activeElement ?? document.body) === document.body) view.current?.focus();
+  }, [resumedHere, view]);
   return (
-    <div className="terminal-instance" id={`terminal-view-${key}`} role={tabbed ? "tabpanel" : undefined}
-      aria-labelledby={tabbed ? `terminal-tab-${key}` : undefined} hidden={!active}>
+    <div className="terminal-instance" id={`terminal-view-${key}`} role="tabpanel"
+      aria-labelledby={`terminal-tab-${key}`} hidden={!active}>
       {status === "starting" ? <p className="tp-pane-muted files-note">{labels.terminalStarting}</p> : null}
       {status === "exited" ? <p className="tp-pane-muted files-note">{fill(labels.terminalExited, { code: instance.exitCode })}</p> : null}
       {gap ? <p className="tp-pane-muted files-note" role="status">{labels.terminalOutputOmitted}</p> : null}

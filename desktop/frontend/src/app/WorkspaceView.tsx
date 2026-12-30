@@ -27,6 +27,7 @@ import { workbench } from "../workbench/store/store";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import type { InspectorTab } from "../components/inspector/inspector-types";
 import { WorkspaceWelcome } from "./WorkspaceWelcome";
+import { MuseView } from "../components/muse/MuseView";
 import { PulseInbox } from "../components/sessions/PulseInbox";
 import { useNeedsYou } from "./hooks/useNeedsYou";
 import { HomeSections, useHomeSections } from "../components/home/HomeSections";
@@ -149,8 +150,16 @@ export function WorkspaceView(props: Props) {
   );
 
   if (!workspace) {
+    if (route.kind === "muse") return (
+      <div className="lc-window is-welcome">
+        <header className="toolbar drag-region"><div className="toolbar-lead" /></header>
+        <MuseView onBack={() => props.onSetRoute({ kind: "new-task" })} />
+        {overlays}
+      </div>
+    );
     return (
       <WorkspaceWelcome
+        onMuse={() => navigate("muse")}
         labels={labels}
         recentProjects={props.recentProjects.filter((path) => path !== projects.loosePath)}
         missingProjects={props.missingProjects}
@@ -189,6 +198,7 @@ export function WorkspaceView(props: Props) {
       onRemoveRecentProject={props.onRemoveRecentProject}
       selectedSessionId={props.selectedSessionId}
       plugins={plugins.catalog?.plugins ?? []}
+      pluginsLoading={plugins.state === "loading"}
       layout={props.layout}
       sidebarDrawerOpen={props.sidebarDrawerOpen}
       auxiliary={props.auxiliary}
@@ -267,7 +277,12 @@ export function WorkspaceView(props: Props) {
       onOpenSettings={() => openSettings()}
       onOpenPalette={() => props.onPaletteOpenChange(true)}
       onNewTask={props.onNewTask}
-      onOpenImport={(sourceId) => props.ompImport.openFor(sourceId)}
+      onOpenImport={async (sourceId, path = workspace) => {
+        if (path !== workspace || projects.opening) {
+          if (!await projects.go(path, { kind: "new-task" })) return;
+        }
+        props.ompImport.openFor(sourceId, path);
+      }}
       onPickWorkspace={props.onPickWorkspace}
       onGo={props.onGo}
       onDeleteThread={props.onDeleteThread}
@@ -276,7 +291,7 @@ export function WorkspaceView(props: Props) {
       onStartAgent={() => void c.start()}
     >
       <WorkspaceRouteContent
-        pageContent={page.content}
+        pageContent={route.kind === "muse" ? <MuseView /> : page.content}
         homeSections={home && (
           <HomeSections
             model={home}

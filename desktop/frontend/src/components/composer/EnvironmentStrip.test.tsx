@@ -25,10 +25,14 @@ describe("EnvironmentStrip", () => {
     expect(onRuntimeChange).toHaveBeenCalledWith("worktree");
   });
 
-  it("shows what a thread was given and offers no choice", () => {
+  it("opens the fixed checkout details without offering to switch runtime", async () => {
     render(<EnvironmentStrip variant="thread" copy={labels} place={place} runtime={{ kind: "worktree", path: "/wt/task", branch: "lumencortex/task" }} />);
     expect(screen.getByTitle(t.runtimeFixed)).toHaveTextContent("lumencortex/task");
-    expect(screen.queryByRole("button")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: `${t.threadLocation}: ${place.name}` }));
+    const details = screen.getByRole("dialog", { name: t.threadLocation });
+    expect(details).toHaveTextContent(place.path);
+    expect(details).toHaveTextContent("/wt/task");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("tells no checkout where there is no project", () => {

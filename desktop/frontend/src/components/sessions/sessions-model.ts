@@ -14,7 +14,7 @@ import type { Session } from "../../types";
  * this build does not know (HB-UNK-01); its row and board column show only while it holds any.
  */
 export type SessionsFolder = "all" | PhaseFolder | "archived";
-export type SessionsLayout = "list" | "board";
+export type SessionsLayout = "list" | "board" | "map";
 export type SessionsSort = "updated" | "created" | "title";
 
 export const SESSIONS_FOLDERS: readonly SessionsFolder[] = ["all", "attention", "running", "created", "completed", "unknown", "archived"];

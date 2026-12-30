@@ -1,11 +1,22 @@
-.harness-picker, .harness-pin {
-  display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0;
-  font-size: var(--text-xs); color: var(--fg-2); white-space: nowrap;
+.model-routes, .provider-fixed {
+  display: flex; align-items: center; flex: none; gap: var(--sp-1); padding: var(--sp-2);
+  color: var(--fg-3); font-size: var(--text-xs); border-bottom: 1px solid var(--line);
 }
-.harness-picker { flex: none; max-width: 45%; }
-.harness-picker .popover-anchor { min-width: 0; max-width: 100%; }
-.harness-pin bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.harness-pin { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.model-routes { flex-wrap: wrap; max-height: 84px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.model-routes button {
+  flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--ctl-sm);
+  max-width: 92%; background: transparent; color: var(--fg-2); border: 0; border-radius: var(--r-sm);
+  padding: var(--sp-1) var(--sp-2); font: inherit; white-space: nowrap;
+}
+.model-routes button:hover:not(:disabled) { background: var(--state-hover); }
+.model-routes [role="status"] { padding-inline: var(--sp-2); overflow-wrap: anywhere; }
+.model-group .menu-label { overflow-wrap: anywhere; }
+.model-routes button[aria-pressed="true"] { background: var(--state-selected); color: var(--accent-fg); }
+.model-routes bdi, .model-peer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-peer { max-width: 36%; color: var(--fg-3); font-size: var(--text-2xs); }
+.provider-fixed { padding-inline: var(--sp-3); overflow-wrap: anywhere; }
+.provider-fixed bdi { color: var(--fg); font-weight: var(--weight-medium); }
+.provider-fixed > svg { flex: none; }
 .harness-status {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2);
   padding: var(--sp-1) var(--sp-3) 0; cursor: default; overflow-wrap: anywhere;
@@ -19,13 +30,13 @@
   display: flex; align-items: center; flex-wrap: wrap; flex: 1; justify-content: flex-end;
   gap: var(--sp-1); min-width: 0;
 }
-.harness-options .chip, .harness-picker .chip { max-width: 100%; }
+.harness-options .chip { max-width: 100%; }
 .harness-options .popover-anchor { max-width: min(100%, 14em); }
 .composer .harness-options .option-menu { max-height: min(40vh, 20em, var(--popover-room, 100vh)); }
 .is-new .harness-options .model-popover { max-height: min(38vh, 24em, var(--popover-room, 100vh)); }
-.harness-options .menu-item-body > span:first-child, .harness-picker .menu-item-body > span,
+.harness-options .menu-item-body > span:first-child,
 .harness-options .model-row-name, .harness-options .model-row-ref { white-space: normal; overflow-wrap: anywhere; }
-.harness-options .model-pages {
+.model-pages {
   display: flex; align-items: center; justify-content: space-between; padding: var(--sp-1) var(--sp-2);
   border-top: 1px solid var(--line); color: var(--fg-2); font-size: var(--text-xs);
 }
@@ -35,8 +46,6 @@
 }
 @container composer (max-width: 380px) {
   .harness-options .chip.is-collapsible .chip-label { position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0); }
-  .harness-picker .chip { padding-inline: var(--sp-1); }
-  .composer-env:has(.harness-picker, .harness-pin) { flex-wrap: wrap; }
 }
 .dialog:has(.harness-request) .dialog-title { overflow-wrap: anywhere; }
 .harness-request {

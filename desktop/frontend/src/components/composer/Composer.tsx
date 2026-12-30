@@ -11,13 +11,14 @@ import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import type { AgentEffort, AgentPolicy } from "../../types";
 import { agentDescription, agentName, POLICY_ORDER, underCeiling, type ComposerAgent } from "../../app/agent-catalog";
-import { AUTO_EFFORT, EFFORT_LABEL_KEY } from "../../app/model-selection";
+import { ContextMeter } from "./ContextMeter";
+import { EffortControl, FastSwitch } from "./EffortControl";
 import { ContextAttachments, ContextAttachTrigger } from "./ContextAttachments";
 import { SelectionQuotes, type QuoteChips } from "./SelectionQuotes";
-import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
+import type { ModelPickerHandle, PickerOption } from "./ComposerPickers";
 import { MenuPicker } from "./MenuPicker";
 import { HarnessContext } from "../../app/hooks/useHarness";
-import { HarnessOptions, HarnessStatus } from "./HarnessControls";
+import { HarnessOptions, HarnessStatus, RoutedModel } from "./HarnessControls";
 import { Icon } from "../primitives/Icon";
 import type { SettingsPane } from "../settings/SettingsView";
 import "./composer.css";
@@ -88,16 +89,6 @@ const policyIcon: Record<AgentPolicy, "readOnly" | "permission" | "permissionFul
   "read-only": "readOnly",
   workspace: "permission",
   full: "permissionFull",
-};
-const effortIconByLevel: Record<AgentEffort, "idle" | "effort" | "plan" | "workflow" | "checkRun" | "autoEffort"> = {
-  none: "idle",
-  minimal: "effort",
-  low: "effort",
-  medium: "plan",
-  high: "workflow",
-  xhigh: "checkRun",
-  max: "checkRun",
-  auto: "autoEffort",
 };
 
 // The shared composer surface: one raised card with an environment tray attached above it, an auto-growing textarea, attachment chips, and
@@ -177,26 +168,6 @@ export function Composer({
     event.currentTarget.form?.requestSubmit();
   };
 
-  // Without supported levels the picker offers nothing: the chip shows the not-configurable
-  // placeholder and stays disabled, so no effort is ever claimed or sent. Auto is a request value,
-  // not a level, so it sits ahead of the model's own levels and only when the model has any.
-  const effortChoices: PickerOption[] = effortOptions.length
-    ? [
-        { value: "", label: copy.effortDefault },
-        {
-          value: AUTO_EFFORT,
-          label: copy.effortAuto,
-          description: copy.effortAutoDescription,
-          icon: effortIconByLevel.auto,
-        },
-        ...effortOptions.map((level) => ({
-          value: level,
-          label: copy[EFFORT_LABEL_KEY[level as AgentEffort]],
-          icon: effortIconByLevel[level as AgentEffort],
-        })),
-      ]
-    : [];
-
   // The selected agent's ceiling caps the permission chip to what Core will actually run (ADR-0009).
   const selectedAgent = agent.agents.find((entry) => entry.id === agent.selectedId);
   const noAgent = !harness?.external && (!agent.selectedId || selectedAgent?.disabled);
@@ -242,7 +213,7 @@ export function Composer({
             onPickFolder={onPickContextFolder}
           />
         )}
-        {harness?.external ? <HarnessOptions control={harness} copy={copy} modelRef={modelPickerRef} busy={busy} /> : <>
+        {harness?.external ? <HarnessOptions control={harness} copy={copy} busy={busy} /> : <>
         <span className={`composer-policy ${policyCap.effective === "full" ? "is-full" : ""}`}>
           <MenuPicker
             ariaLabel={copy.policy}
@@ -276,34 +247,14 @@ export function Composer({
           footer={{ label: copy.manageAgents, onSelect: () => onOpenSettings("agents") }}
         />
         {delegationControl}
+        </>}
         <span className="composer-spacer" />
-        <span className="composer-hint"><span className="composer-hint-text">{copy.composerHint}</span></span>
-        <ModelPicker
-          ref={modelPickerRef}
-          ariaLabel={copy.modelSelect}
-          value={modelRef}
-          options={models}
-          placeholder={copy.noModels}
-          searchLabel={copy.modelSearch}
-          emptyLabel={copy.noModelMatches}
-          recentLabel={copy.recentModels}
-          recentRefs={recentModelRefs}
-          pendingLabel={modelPending ? copy.modelPending : undefined}
-          disabled={busy}
-          onChange={onModelChange}
-          footer={{ label: copy.providerSettings, onSelect: () => onOpenSettings("models") }}
-        />
-        <MenuPicker
-          ariaLabel={copy.effortLabel}
-          collapsible
-          placement="above-end"
-          value={effort ?? ""}
-          placeholder={copy.effortNotConfigurable}
-          disabled={busy || !effortOptions.length}
-          disabledReason={effortOptions.length ? undefined : copy.effortNotConfigurable}
-          options={effortChoices}
-          onChange={(next) => onEffortChange(next === "" ? undefined : (next as AgentEffort))}
-        />
+        <RoutedModel copy={copy} pickerRef={modelPickerRef} models={models} value={modelRef} recent={recentModelRefs}
+          pending={modelPending} disabled={busy} onChange={onModelChange} onSettings={() => onOpenSettings("models")} />
+        {!harness?.external && <>
+          <EffortControl copy={copy} value={effort} options={effortOptions} disabled={busy} onChange={onEffortChange} />
+          <FastSwitch copy={copy} disabled={busy} fixed={!effortOptions.length} />
+          <ContextMeter labels={copy} />
         </>}
         <SendButton
           running={Boolean(running)}

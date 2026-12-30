@@ -190,9 +190,14 @@ code, .mono, kbd, pre { font-family: var(--font-mono); }
 .menu-check { color: var(--accent-fg); flex: none; }
 .menu-sep { height: 1px; margin: 5px 6px; background: var(--line); flex: none; }
 .option-menu { width: 300px; }
-.option-menu .menu-item { align-items: flex-start; }
-.option-menu .menu-item > svg:first-child { margin-top: 2px; }
-.option-menu .menu-item-sub { white-space: normal; line-height: 1.45; }
+.option-menu .menu-item { align-items: flex-start; padding: var(--sp-2) 10px; line-height: var(--leading-ui); }
+.option-menu .menu-item > svg:first-child { margin-top: 1px; }
+.option-menu .option-check { display: grid; place-items: center; flex: none; width: 16px; height: 17px; }
+.option-menu .menu-item[aria-checked="true"] :is(.menu-item-body > span:first-child, .menu-check),
+.option-menu .menu-item[aria-checked="true"] > svg { color: var(--accent-fg); }
+.option-menu .menu-item-body { gap: 3px; }
+.option-menu .menu-item-body > span:first-child { font-weight: var(--weight-medium); }
+.option-menu .menu-item-sub { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 .popover-empty { padding: 16px 8px; color: var(--fg-3); text-align: center; font-size: var(--text-xs); }
 
 /* ————————————————————————— Paths, counts, tags, badges ————————————————————————— */

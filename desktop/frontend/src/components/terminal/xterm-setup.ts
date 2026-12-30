@@ -7,11 +7,11 @@ function readTheme() {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    background: token("--bg-window", "#0b111c"),
+    background: token("--surface-code", "#141518"),
     foreground: token("--fg", "#e9eef7"),
     cursor: token("--accent", "#4d97ff"),
-    cursorAccent: token("--bg-window", "#0b111c"),
-    selectionBackground: token("--accent-soft", "rgba(77, 151, 255, 0.25)"),
+    cursorAccent: token("--surface-code", "#141518"),
+    selectionBackground: token("--state-selected-strong", "rgba(77, 151, 255, 0.25)"),
     selectionForeground: token("--fg", "#e9eef7"),
   };
 }
@@ -28,11 +28,14 @@ export function decodeBase64(value: string): Uint8Array {
 
 /** An xterm opened in `host` with its fit addon, following the app theme until `dispose`. */
 export function openXterm(host: HTMLElement) {
+  const style = getComputedStyle(document.documentElement);
   const terminal = new Terminal({
-    cursorBlink: true,
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace",
-    fontSize: 12,
-    lineHeight: 1.2,
+    cursorStyle: "bar",
+    cursorWidth: 2,
+    fontFamily: style.getPropertyValue("--font-mono").trim() || "monospace",
+    fontSize: parseFloat(style.getPropertyValue("--mono-size")) || 12,
+    lineHeight: 1.35,
+    minimumContrastRatio: 4.5,
     scrollback: 5000,
     theme: readTheme(),
   });

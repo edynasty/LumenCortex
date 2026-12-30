@@ -1,13 +1,18 @@
-import { useDeferredValue, useState } from "react";
+import { useEffect, useState } from "react";
 import { useOmpImport } from "../../app/hooks/useOmpImport";
 import type { AppCopy, Locale } from "../../lib/i18n/app-copy";
+import { railPlugins } from "../../lib/plugins";
+import { useHiddenPluginIds } from "../../lib/rail-plugins";
+import type { PluginInfo } from "../../types";
 import { Button } from "../primitives/Button";
 import { EmptyState } from "../primitives/EmptyState";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
+import { LoadingState } from "../primitives/LoadingState";
 import { Modal } from "../primitives/Modal";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { DesktopSelect } from "../primitives/Select";
+import { importCopy } from "./import-copy";
 import { OmpImportPreviewPane } from "./OmpImportPreviewPane";
 import { OmpSessionList } from "./OmpSessionList";
 import "./omp-import.css";
@@ -16,150 +21,151 @@ type Props = {
   open: boolean;
   labels: AppCopy;
   locale: Locale;
-  /** The source the opening entry named; the dialog preselects it when Core runs it. */
+  workspace?: string;
+  workspaceGeneration?: number;
+  plugins?: PluginInfo[];
+  pluginsLoading?: boolean;
+  /** Empty for the combined rail entry. Settings and external plugins name their own source. */
   initialSourceId?: string;
   onClose: () => void;
-  // Called with the native session to open: the imported root, or the session an earlier import
-  // wrote when the button says Open. The caller closes the dialog, refreshes the list and selects it.
   onImported: (sessionId: string) => void;
-  // Opens Settings → Plugins, where a disabled import plugin is enabled again. Without it the empty
-  // state still names the path.
   onOpenPlugins?: () => void;
 };
 
 type Scope = "workspace" | "all";
 
-// Import sessions of another agent runtime (ADR-0012): list the chosen source's sessions of this
-// workspace (or all), preview one and import its visible history as native sessions. Core decides
-// everything the dialog shows; the dialog only chooses a source and a session and asks for the
-// import. A disabled import plugin leaves no source, so the dialog says where to enable it.
-export function OmpImportDialog({ open, labels, locale, initialSourceId, onClose, onImported, onOpenPlugins }: Props) {
+// A closed sheet owns neither history nor an outstanding scan. A change of workspace must not
+// turn an old user gesture into permission to look through a new project's sessions.
+export function OmpImportDialog(props: Props) {
+  return props.open ? <OpenImportDialog {...props} /> : null;
+}
+
+function OpenImportDialog(props: Props) {
+  const { workspace, workspaceGeneration, plugins, pluginsLoading, labels, initialSourceId, onClose } = props;
+  const hidden = useHiddenPluginIds();
+  const [owner] = useState({ workspace, workspaceGeneration });
+  const changed = workspace !== owner.workspace || workspaceGeneration !== owner.workspaceGeneration;
+  useEffect(() => { if (changed) onClose(); }, [changed, onClose]);
+  if (changed) return null;
+  if (pluginsLoading) return (
+    <Modal label={labels.importTitle} onClose={onClose} className="omp-import-sheet">
+      <LoadingState label={labels.pluginsLoading} />
+      <Button variant="secondary" onClick={onClose}>{labels.cancel}</Button>
+    </Modal>
+  );
+  // Visibility is a rail preference, not a prohibition on explicitly opening a hidden plugin
+  // through Settings. Third-party entries are opt-in, never scanned beside the built-ins.
+  const eligible = plugins && railPlugins(plugins, initialSourceId ? new Set() : hidden, labels)
+    .filter(({ plugin, sourceId }) => sourceId === initialSourceId || (plugin.builtin && !hidden.has(plugin.manifest.id)))
+    .map(({ sourceId }) => sourceId);
+  return <ImportSheet key={JSON.stringify([initialSourceId, eligible])} {...props} eligible={eligible} />;
+}
+
+function ImportSheet({ labels, locale, workspace, initialSourceId, eligible, onClose, onImported, onOpenPlugins }: Props & { eligible?: string[] }) {
+  const words = importCopy[locale];
   const [scope, setScope] = useState<Scope>("workspace");
   const [search, setSearch] = useState("");
-  const query = useDeferredValue(search.trim());
-  const omp = useOmpImport({ open, all: scope === "all", query, initialSourceId });
-  const alreadyImported = Boolean(omp.preview?.source.imported);
-  const multipleSources = omp.sources.length > 1;
-  const noSources = omp.sourcesState === "ready" && omp.sources.length === 0;
-  const sourcesFailed = omp.sourcesState === "error";
-  const title = multipleSources ? labels.importTitle : labels.ompImportTitle;
-  const lede = multipleSources ? labels.importLede : labels.ompImportLede;
+  // The key above owns the source set. Parent renders must not trigger another scan.
+  const [ids] = useState(eligible);
+  const all = scope === "all";
+  const data = useOmpImport({ all, query: search.trim(), initialSourceId, eligible: ids });
+  const { sources, sourcesError, importing, groups, selection, preview } = data;
+  const unavailable = !!sourcesError || sources?.length === 0;
+  const close = () => { if (!importing) onClose(); };
+  const changeScope = (value: Scope) => {
+    if (scope === value) return;
+    data.select(null);
+    setScope(value);
+  };
+  const options = (sources ?? []).map(({ id, name }) => {
+    const group = !data.sourceId && !data.loading && groups.find((row) => row.source.id === id);
+    return {
+      value: id, label: name,
+      group: !group ? undefined : group.error ? words.unavailable : group.sessions.length ? words.found : words.noMatches,
+    };
+  });
+  const order = [words.found, words.noMatches, words.unavailable];
+  options.sort((a, b) => order.indexOf(a.group ?? "") - order.indexOf(b.group ?? ""));
 
   async function submit() {
-    const sessionId = await omp.runImport();
+    const sessionId = await data.runImport();
     if (sessionId) onImported(sessionId);
   }
 
   return (
-    <Modal label={title} onClose={onClose} className="omp-import-sheet" hidden={!open}>
+    <Modal label={labels.importTitle} onClose={close} className="omp-import-sheet">
       <header className="omp-import-head">
         <div className="omp-import-titles">
-          <h2 className="dialog-title">{title}</h2>
-          <p className="dialog-lede">{lede}</p>
+          <h2 className="dialog-title">{labels.importTitle}</h2>
+          <p className="dialog-lede">{labels.importLede}</p>
+          {workspace && (
+            <p className="omp-destination">
+              <Icon name="folder" size={14} />{words.destination}
+              <bdi className="path" title={workspace}>{workspace}</bdi>
+            </p>
+          )}
         </div>
-        <IconButton icon={<Icon name="close" size={14} />} label={labels.close} size="sm" onClick={onClose} />
+        <IconButton icon={<Icon name="close" size={14} />} label={labels.close} size="sm" disabled={importing} onClick={close} />
       </header>
-
-      {(noSources || sourcesFailed) ? (
+      {unavailable ? (
         <div className="omp-import-body is-empty">
-          {noSources ? (
-            <EmptyState
-              icon={<Icon name="plugin" size={18} />}
-              title={labels.importSourcesEmpty}
-              body={labels.importSourcesEmptyHint}
-              action={onOpenPlugins && (
-                <Button variant="secondary" size="sm" onClick={onOpenPlugins}>{labels.importOpenPlugins}</Button>
-              )}
-            />
+          {sourcesError ? (
+            <EmptyState icon={<Icon name="failed" size={18} />} title={labels.importSourcesError} body={sourcesError}
+              action={<Button variant="secondary" size="sm" onClick={data.retrySources}>{labels.retry}</Button>} />
           ) : (
-            <EmptyState
-              icon={<Icon name="failed" size={18} />}
-              title={labels.importSourcesError}
-              body={omp.sourcesError}
-            />
+            <EmptyState icon={<Icon name="plugin" size={18} />} title={labels.importSourcesEmpty} body={labels.importSourcesEmptyHint}
+              action={onOpenPlugins && <Button variant="secondary" size="sm" onClick={onOpenPlugins}>{labels.importOpenPlugins}</Button>} />
           )}
         </div>
       ) : (
         <>
           <div className="omp-import-controls">
-            {multipleSources && (
+            {options.length > 1 && (
               <DesktopSelect
-                ariaLabel={labels.importSource}
-                value={omp.sourceId}
-                placeholder={labels.importSource}
-                options={omp.sourceOptions}
-                onChange={omp.setSourceId}
-                popoverPlacement="bottom"
-                className="omp-import-source"
+                ariaLabel={labels.importSource} value={data.sourceId} placeholder={labels.importSource} disabled={importing}
+                options={[{ value: "", label: words.allSources }, ...options]}
+                onChange={data.chooseSource} popoverPlacement="bottom" className="omp-import-source"
               />
             )}
             <label className="search-field">
               <Icon name="search" size={13} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={labels.ompImportSearch}
-                aria-label={labels.ompImportSearch}
-              />
+              <input data-autofocus value={search} disabled={importing} placeholder={labels.ompImportSearch} aria-label={labels.ompImportSearch}
+                onChange={(event) => { data.select(null); setSearch(event.target.value); }} />
             </label>
             <SegmentedControl<Scope>
-              value={scope}
-              ariaLabel={labels.ompImportScope}
-              size="sm"
+              value={scope} ariaLabel={labels.ompImportScope} size="sm"
               options={[
-                { value: "workspace", label: labels.ompImportThisWorkspace },
-                { value: "all", label: labels.ompImportAllWorkspaces },
+                { value: "workspace", label: labels.ompImportThisWorkspace, disabled: importing },
+                { value: "all", label: labels.ompImportAllWorkspaces, disabled: importing },
               ]}
-              onChange={setScope}
+              onChange={changeScope}
             />
           </div>
-
           <div className="omp-import-body">
             <OmpSessionList
-              sessions={omp.sessions}
-              state={omp.listState}
-              error={omp.listError}
-              selected={omp.selected}
-              labels={labels}
-              locale={locale}
-              onSelect={omp.select}
+              groups={groups} loading={data.loading} total={data.sourceId ? 1 : sources?.length ?? 0} all={all}
+              selected={selection} labels={labels} locale={locale} disabled={importing} query={search.trim()}
+              onSelect={data.select} onRetry={data.retryList} onShowAll={() => changeScope("all")}
             />
             <OmpImportPreviewPane
-              preview={omp.preview}
-              state={omp.previewState}
-              error={omp.previewError}
-              labels={labels}
+              preview={preview} state={data.previewState} error={data.previewError} labels={labels}
+              sourceName={selection?.source.name} onRetry={() => selection && data.select({ ...selection })}
             />
           </div>
-
-          {omp.importError && <p className="omp-import-error" role="alert">{omp.importError}</p>}
-
-          <footer className="dialog-actions omp-import-actions">
-            <p className="omp-safety">{labels.ompImportSafety}</p>
-            <div className="omp-import-buttons">
-              <Button variant="secondary" onClick={onClose}>{labels.cancel}</Button>
-              <Button
-                variant="primary"
-                disabled={!omp.preview || omp.previewState !== "ready" || omp.importing}
-                onClick={submit}
-              >
-                {omp.importing
-                  ? labels.ompImportImporting
-                  : alreadyImported
-                    ? labels.ompImportOpen
-                    : labels.ompImportAction}
-              </Button>
-            </div>
-          </footer>
+          {data.importError && <p className="omp-import-error" role="alert">{data.importError}</p>}
         </>
       )}
-      {(noSources || sourcesFailed) && (
-        <footer className="dialog-actions omp-import-actions">
-          <div className="omp-import-buttons">
-            <Button variant="secondary" onClick={onClose}>{labels.cancel}</Button>
-          </div>
-        </footer>
-      )}
+      <footer className="dialog-actions omp-import-actions">
+        {!unavailable && <p className="omp-safety">{labels.ompImportSafety}</p>}
+        <div className="omp-import-buttons">
+          <Button variant="secondary" disabled={importing} onClick={close}>{labels.cancel}</Button>
+          {!unavailable && (
+            <Button variant="primary" disabled={!preview || importing} onClick={submit}>
+              {importing ? labels.ompImportImporting : preview?.source.imported?.sessionId ? labels.ompImportOpen : labels.ompImportAction}
+            </Button>
+          )}
+        </div>
+      </footer>
     </Modal>
   );
 }

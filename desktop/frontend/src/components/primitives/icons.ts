@@ -5,6 +5,9 @@
  */
 import {
   Archive,
+  Maximize2,
+  Minimize2,
+  Zap,
   ArrowDown,
   ArrowDownToDot,
   ArrowLeft,
@@ -133,6 +136,9 @@ export const Icons = {
   // navigation & chrome
   sidebar: PanelLeft,
   panel: PanelRight,
+  maximizePane: Maximize2,
+  restorePane: Minimize2,
+  fast: Zap,
   // the two workspaces (ModeSwitch) and the IDE's activity bar views
   modeAgents: BotMessageSquare,
   modeIde: CodeXml,

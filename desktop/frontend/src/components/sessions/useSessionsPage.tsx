@@ -19,6 +19,9 @@ import { Icon } from "../primitives/Icon";
 import { SessionsBoard, type BoardColumn } from "./SessionsBoard";
 import { folderTitle, SessionsFolders } from "./SessionsFolders";
 import { SessionsList } from "./SessionsList";
+import { SessionsMap } from "./SessionsMap";
+import { allTopics } from "./session-map";
+import { sessionViewCopy } from "./session-view-copy";
 import { SessionsBatchBar } from "./SessionsBatchBar";
 import { SessionsPageBar } from "./SessionsPageBar";
 import { boardColumns, folderCounts, sessionEntries, visibleEntries, type SessionsFolder, type SessionsLayout, type SessionsSort } from "./sessions-model";
@@ -77,10 +80,12 @@ export function useSessionsPage(input: Input): SessionsPage {
   const now = useNow(30_000);
   const entries = useMemo(() => sessionEntries(all.sessions, input.activeRunIds), [all.sessions, input.activeRunIds]);
   const counts = useMemo(() => folderCounts(entries), [entries]);
-  const visible = useMemo(
-    () => (enabled ? visibleEntries(entries, folder, deferredQuery, sort, locale) : []),
-    [enabled, entries, folder, deferredQuery, sort, locale],
-  );
+  const { entries: visible, count } = useMemo(() => {
+    if (!enabled) return { entries: [], count: 0 };
+    if (layout === "map" && folder === "all") return allTopics(entries, deferredQuery, sort, locale);
+    const filtered = visibleEntries(entries, folder, deferredQuery, sort, locale);
+    return { entries: filtered, count: filtered.length };
+  }, [enabled, entries, folder, layout, deferredQuery, sort, locale]);
   const rows = useMemo(() => {
     const titles = new Map(entries.map((entry) => [entry.session.id, entry.title]));
     const agents = new Map(input.agents.map((agent) => [agent.id, agentName(agent, labels)]));
@@ -122,7 +127,7 @@ export function useSessionsPage(input: Input): SessionsPage {
       ? all.stale ? labels.sessionsStale : labels.sessionsPartial
       : all.capped
         ? labels.sessionsCapped(SESSIONS_MAX)
-        : labels.sessionsCount(rows.length);
+        : labels.sessionsCount(count);
 
   let body: ReactNode;
   if (loading && entries.length === 0) {
@@ -139,7 +144,7 @@ export function useSessionsPage(input: Input): SessionsPage {
     // A failed read with nothing merged in: the banner above carries the reason and Retry; there is no
     // query or folder to clear, so neither empty state applies (DESIGN §3.7).
     body = null;
-  } else if (rows.length === 0 && (layout === "list" || deferredQuery.trim())) {
+  } else if (rows.length === 0 && (layout !== "board" || deferredQuery.trim())) {
     // The board keeps its columns for an empty folder (each says "None"); a search with no match does not.
     body = (
       <EmptyState
@@ -149,6 +154,11 @@ export function useSessionsPage(input: Input): SessionsPage {
           ? <Button size="sm" onClick={clearQuery}>{labels.clearFilter}</Button>
           : folder !== "all" && <Button size="sm" onClick={() => go({ folder: "all" })}>{labels.sessionsViewAll}</Button>}
       />
+    );
+  } else if (layout === "map") {
+    body = (
+      <SessionsMap key={`${workspace}\0${folder}\0${deferredQuery}`} rows={rows} folder={folder} locale={locale}
+        labels={labels} menuId={menu.openId} onOpen={open} onMenu={openMenu} />
     );
   } else if (layout === "board") {
     const columns: BoardColumn[] = boardColumns(folder).map((column) => ({
@@ -170,6 +180,7 @@ export function useSessionsPage(input: Input): SessionsPage {
           text={text}
           sort={sort}
           layout={layout}
+          mapLabel={sessionViewCopy[locale].map}
           summary={summary}
           // The folder in front counts them; a search and a read that is not whole have more to say.
           quiet={loading || (all.status === "ready" && !all.capped && !query.trim())}
@@ -182,7 +193,7 @@ export function useSessionsPage(input: Input): SessionsPage {
           onLayout={(next) => go({ layout: next })}
         />
         {all.status === "error" && <RegionBanner alert text={labels.sessionsLoadError} retry={{ label: labels.retry, run: all.reload }} />}
-        {/* Keyed by layout: switching List and Board fades the new view in (DESIGN §9). */}
+        {/* Changing layout fades the new view in without remounting the search field. */}
         <div key={layout} className={`sessions-body is-${layout}`}>{body}</div>
         <SessionsBatchBar batch={batch} labels={labels} />
         {menu.node}

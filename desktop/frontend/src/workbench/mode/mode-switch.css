@@ -6,27 +6,25 @@
  */
 .mode-switch-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
 .mode-switch {
-  --thumb-x: 0px;
-  --thumb-w: 0px;
-  position: relative; display: inline-flex; align-items: center; flex: none;
+  position: relative; display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; flex: none;
+  width: 166px;
   height: var(--ctl-title); padding: 2px; border-radius: var(--r-md);
   background: var(--surface-sunken); box-shadow: inset 0 0 0 0.5px var(--line);
 }
 .mode-switch-thumb {
-  position: absolute; top: 2px; left: 0; width: var(--thumb-w); height: calc(var(--ctl-title) - 4px);
-  transform: translateX(var(--thumb-x)); border-radius: var(--r-sm); pointer-events: none;
+  position: absolute; inset: 2px auto 2px 2px; width: calc(50% - 2px);
+  transform: translateX(0); border-radius: var(--r-sm); pointer-events: none;
   background: var(--surface-content-solid);
   box-shadow: inset 0 0 0 0.5px var(--line-strong), var(--shadow-control);
 }
 /* Slides between segments once placed; no slide from the left edge on first paint. Interruptible: a
    second switch mid-slide retargets from wherever the thumb is. */
-.mode-switch.is-ready .mode-switch-thumb {
-  transition: transform var(--dur-base) var(--ease-standard), width var(--dur-base) var(--ease-standard);
-}
+.mode-switch[data-active="ide"] .mode-switch-thumb { transform: translateX(100%); }
+.mode-switch.is-ready .mode-switch-thumb { transition: transform var(--dur-base) var(--ease-out); }
 
 .mode-seg {
   position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px;
-  height: calc(var(--ctl-title) - 4px); padding: 0 10px 0 8px; border: none; border-radius: var(--r-sm);
+  height: calc(var(--ctl-title) - 4px); padding: 0 var(--sp-1); justify-content: center; border: none; border-radius: var(--r-sm);
   background: transparent; color: var(--fg-3); font-size: var(--text-sm); white-space: nowrap; cursor: default;
   transition: color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
 }
@@ -36,12 +34,16 @@
 .mode-seg:focus-visible { outline-offset: 0; }
 .mode-seg-label { line-height: 1; }
 
-.mode-switch.is-compact .mode-seg { width: calc(var(--ctl-title) - 2px); padding: 0; justify-content: center; }
+.mode-switch.is-compact { width: calc(2 * var(--ctl-title) + 4px); }
+.mode-switch.is-compact .mode-seg { padding: 0; }
+.mode-switch:not(.is-compact) .mode-seg:has(.mode-pulse) { justify-content: space-evenly; gap: 2px; }
+.mode-switch:not(.is-compact) .mode-seg:has(.mode-pulse) > svg { display: none; }
+.mode-switch:not(.is-compact) .mode-seg:has(.mode-pulse) .mode-seg-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* Focus Pulse on the other mode's segment: count + the most urgent item's shape, a soft fill of its
    semantic colour. Static; it marks an arrival once (is-fresh) and never repeats. */
 .mode-pulse {
-  display: inline-flex; align-items: center; gap: 2px; height: 16px; margin-right: -4px; padding: 0 5px 0 4px;
+  display: inline-flex; flex: none; align-items: center; gap: 2px; height: 16px; padding: 0 4px;
   border-radius: var(--r-pill); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums; line-height: 1;
 }

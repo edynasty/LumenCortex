@@ -15,9 +15,10 @@ type Props = {
   onPickWorkspace: () => void;
   onOpenWorkspace: (path: string) => void;
   onNoProject?: () => void;
+  onMuse: () => void;
 };
 
-export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, onPickWorkspace, onOpenWorkspace, onNoProject }: Props) {
+export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecentProject, busy, onPickWorkspace, onOpenWorkspace, onNoProject, onMuse }: Props) {
   return (
     <div className="welcome">
       <div className="welcome-card">
@@ -29,6 +30,7 @@ export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecen
             {labels.openProjectEllipsis}
           </Button>
           <Button variant="secondary" disabled={busy || !onNoProject} onClick={onNoProject}>{labels.welcomeNoProject}</Button>
+          <Button icon={<Icon name="subagent" size={15} />} disabled={busy} onClick={onMuse}>Muse</Button>
         </div>
         {recentProjects.length > 0 && (
           <div className="welcome-recent">

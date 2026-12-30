@@ -38,7 +38,7 @@ export function ThreadRow({ thread, current, project, statusLabel, menuLabel, me
       <button
         type="button"
         className={`side-row is-thread ${current ? "is-current" : ""} ${unseen ? "is-unseen" : ""}`}
-        data-mark-key={session.id}
+        data-mark-key={`${thread.path}/${session.id}`}
         aria-current={current ? "page" : undefined}
         aria-label={[title, project, said, note, engine].filter(Boolean).join(" · ")}
         aria-keyshortcuts="Shift+F10"

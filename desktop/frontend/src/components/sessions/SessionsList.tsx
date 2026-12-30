@@ -1,4 +1,4 @@
-/* All Sessions as a list (module-2-agents DESIGN §3.4, §3.8): one 36px row per session, whole row opens it; a checkbox before each. */
+/* All Sessions as a list (module-2-agents DESIGN §3.4, §3.8). The header and rows share one scrollport. */
 import type { KeyboardEvent } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { Icon } from "../primitives/Icon";
@@ -38,10 +38,9 @@ export function moveRowFocus(event: KeyboardEvent<HTMLElement>, selector: string
 export function SessionsList({ rows, sort, labels, menuId, batch, onOpen, onMenu, onSort }: Props) {
   // Newest first is descending; titles run A to Z.
   const sorted = (column: SessionsSort) => (sort === column ? <Icon name={column === "title" ? "moveUp" : "moveDown"} size={11} /> : null);
-  // Title and Last activity sort the list when clicked, like a Finder column; the page bar's sort
-  // control (which also has Created) is the keyboard's and the screen reader's way to the same state.
+  // The column buttons and page bar (which also offers Created) share a single sort state.
   const header = (column: SessionsSort, label: string, className: string) => (
-    <button type="button" tabIndex={-1} className={`${className} sessions-head-sort ${sort === column ? "is-sorted" : ""}`} onClick={() => onSort(column)}>
+    <button type="button" aria-pressed={sort === column} className={`${className} sessions-head-sort ${sort === column ? "is-sorted" : ""}`} onClick={() => onSort(column)}>
       {label}{sorted(column)}
     </button>
   );
@@ -66,11 +65,10 @@ export function SessionsList({ rows, sort, labels, menuId, batch, onOpen, onMenu
   // body, where ⌘A is the Edit menu's Select All and Esc does nothing (DESIGN §3.8). -1: never a Tab stop.
   return (
     <div className={`sessions-list ${batch.count > 0 ? "is-selecting" : ""}`} tabIndex={-1} onKeyDown={onKeyDown}>
-      <div className="sessions-head" aria-hidden="true">
-        {/* The mouse's way in to multi-select; the keyboard's is ⌘A, the screen reader's each row's box (DESIGN §3.8). */}
-        <span className="sessions-cell-check">
-          <SelectionBox state={batch.state} label={labels.sessionsSelectAll} tabIndex={-1} onChange={batch.toggleAll} />
-        </span>
+      <div className="sessions-head">
+        <label className="sessions-cell-check">
+          <SelectionBox state={batch.state} label={labels.sessionsSelectAll} onChange={batch.toggleAll} />
+        </label>
         <span className="sessions-cell-status">{labels.sessionsColStatus}</span>
         {header("title", labels.sessionsColTitle, "sessions-cell-title")}
         <span className="sessions-cell-agent">{labels.sessionsColAgent}</span>
@@ -92,28 +90,33 @@ export function SessionsList({ rows, sort, labels, menuId, batch, onOpen, onMenu
               onClick={(event) => {
                 // ⇧ adds the range from the anchor, ⌘ flips the row (Finder, Mail); a plain click opens.
                 if (event.shiftKey) batch.range(row.id);
-                else if (event.metaKey) batch.toggle(row.id);
+                else if (event.metaKey || event.ctrlKey) batch.toggle(row.id);
                 else onOpen(row);
               }}
               {...menuTriggers((at) => onMenu(row, at))}
             >
-              <span className="sessions-cell-status">
+              <span className="sessions-cell-status" title={row.status}>
                 <PhaseMark phase={row.phase} />
                 <span className={`sessions-status ${row.hint}`}>{row.status}</span>
               </span>
               <span className="sessions-cell-title">
-                <span className="sessions-title">{row.title}</span>
-                {row.parent && <span className="sessions-parent">{row.parent}</span>}
-                {row.situation && <span className="sessions-situation">{row.situation}</span>}
+                <span className="sessions-title-copy">
+                  <span className="sessions-title">{row.title}</span>
+                  {(row.parent || row.situation) && (
+                    <span className="sessions-situation" title={[row.parent, row.situation].filter(Boolean).join(" · ")}>
+                      {row.parent}{row.parent && row.situation && " · "}{row.situation}
+                    </span>
+                  )}
+                </span>
                 {row.children && <span className="sessions-children"><Icon name="subagent" size={11} />{row.children}</span>}
               </span>
-              <span className="sessions-cell-agent">{row.agent}</span>
-              <span className="sessions-cell-model mono">{row.model}</span>
-              <span className="sessions-cell-runtime">
+              <span className="sessions-cell-agent" title={row.agent}>{row.agent}</span>
+              <span className="sessions-cell-model mono" title={row.model}>{row.model}</span>
+              <span className="sessions-cell-runtime" title={row.runtime.label}>
                 <Icon name={row.runtime.kind === "unknown" ? "unknown" : row.runtime.kind} size={11} />
                 <span>{row.runtime.label}</span>
               </span>
-              <span className="sessions-cell-time">{row.time}</span>
+              <span className="sessions-cell-time" title={row.time}>{row.time}</span>
             </button>
             {/* A sibling of the row, not inside it: controls do not nest. Its cell is the row's first 32px. */}
             <label className="sessions-cell-check sessions-row-check">

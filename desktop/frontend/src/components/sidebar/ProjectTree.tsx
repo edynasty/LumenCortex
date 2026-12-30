@@ -30,11 +30,12 @@ export type ProjectTreeProps = {
   onGo: (path: string, route: WorkspaceRoute) => void;
   onPickProject: () => void;
   onRemoveProject: (path: string) => void;
+  onImportProject?: (path: string) => void;
   /** Starts the delete confirmation, in the thread's project. */
   onDelete: (thread: ListedThread) => void;
 };
 
-export function ProjectTree({ projects, workspace, front, locale, labels, onGo, onPickProject, onRemoveProject, onDelete }: ProjectTreeProps) {
+export function ProjectTree({ projects, workspace, front, locale, labels, onGo, onPickProject, onRemoveProject, onImportProject, onDelete }: ProjectTreeProps) {
   const copy = sidebarCopy[locale];
   const now = useNow(30_000);
   const [filtering, setFiltering] = useState(false);
@@ -45,10 +46,16 @@ export function ProjectTree({ projects, workspace, front, locale, labels, onGo, 
   // What the user chose is marked at once, also while its project is still being opened.
   const { opening, loose } = projects;
   const current = opening ? (opening.route.kind === "thread" ? opening.route.sessionId : "") : front;
+  const currentPath = opening?.path ?? workspace;
 
   const nodes = [...projects.projects, ...(loose ? [loose] : [])];
-  const all = nodes.flatMap((node) => [...node.pinned, ...node.threads]);
-  const find = (id: string) => all.find((thread) => thread.session.id === id);
+  // The same source session can be imported in two projects. A menu action must address the
+  // listed copy, not whichever project happens to come first or be in front after a switch.
+  const find = (key: string) => {
+    const [path, id] = key.split("\0");
+    const node = nodes.find((project) => project.path === path);
+    return node?.pinned.find((thread) => thread.session.id === id) ?? node?.threads.find((thread) => thread.session.id === id);
+  };
   const names = new Map(nodes.map((node) => [node.path, node.loose ? copy.loose : node.name]));
   const menu = useSessionMenu(labels, {
     onRename: (id, title) => { const thread = find(id); if (thread) projects.patch(thread, { title }); },
@@ -57,25 +64,26 @@ export function ProjectTree({ projects, workspace, front, locale, labels, onGo, 
     onDelete: (id) => { const thread = find(id); if (thread) onDelete(thread); },
     onStop: (id) => { const thread = find(id); if (thread) projects.stop(thread); },
   });
-  const projectMenu = useProjectMenu({ copy, order: projects.order, onOrder: projects.setOrder, onGo, onRemove: onRemoveProject });
+  const projectMenu = useProjectMenu({ copy, projects: projects.projects, order: projects.order, onOrder: projects.setOrder, onGo, onRemove: onRemoveProject, onImport: onImportProject });
 
-  const row = (thread: ListedThread, project?: string) => (
-    <ThreadRow
-      key={thread.session.id}
+  const row = (thread: ListedThread, project?: string) => {
+    const key = `${thread.path}\0${thread.session.id}`;
+    return <ThreadRow
+      key={key}
       thread={thread}
       project={project}
-      current={thread.session.id === current}
+      current={thread.path === currentPath && thread.session.id === current}
       statusLabel={phaseLabel(labels, thread.phase, thread.session.status)}
       menuLabel={labels.threadMenu}
-      menuOpen={menu.openId === thread.session.id}
+      menuOpen={menu.openId === key}
       now={now}
       locale={locale}
       onOpen={() => onGo(thread.path, { kind: "thread", sessionId: thread.session.id })}
       onMenu={(at) => menu.open({
-        id: thread.session.id, title: thread.title, pinned: thread.pinned, archived: false, active: thread.phase === "running",
+        id: key, title: thread.title, pinned: thread.pinned, archived: false, active: thread.phase === "running",
       }, at)}
-    />
-  );
+    />;
+  };
   const filtered = (node: ListedProject): ListedProject => (query
     ? { ...node, threads: [...node.pinned, ...node.threads].filter((thread) => matchesThread(thread, query)), pinned: [] } : node);
   const listed = projects.projects.map(filtered).filter((node) => !query || node.threads.length > 0);
@@ -112,13 +120,13 @@ export function ProjectTree({ projects, workspace, front, locale, labels, onGo, 
               project={project}
               unfolded={query !== "" || unfolded(project.path, projects.order.indexOf(project.path))}
               all={query !== ""}
-              current={find(current)?.path === project.path && !find(current)?.pinned ? current : ""}
+              current={project.path === currentPath && project.threads.some((thread) => thread.session.id === current) ? current : ""}
               locale={locale}
               row={(thread) => row(thread)}
               onFold={(open) => setUnfolded(project.path, open)}
               onNew={() => onGo(project.path, { kind: "new-task" })}
               onRetry={projects.reload}
-              onMenu={(at) => projectMenu.open(project, at)}
+              onMenu={(at) => projectMenu.open(project.path, at)}
               menuOpen={projectMenu.openPath === project.path}
               onDrop={(path, after) => {
                 const { order } = projects;

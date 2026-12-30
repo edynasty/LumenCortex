@@ -2,16 +2,17 @@
  * The project's own checkout in Source Control: its changes, and the graph of the worktrees that forked
  * from it with the commits still waiting to be applied.
  */
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { ChangesPanel } from "../changes/ChangesPanel";
-import { projectChangesSource } from "../changes/useChanges";
+import type { CheckoutSource } from "../changes/useChanges";
 import { SegmentedControl } from "../primitives/SegmentedControl";
 import { ScmBranchGraph, type ScmGraphWorktree } from "./ScmBranchGraph";
 import { folderName } from "./ScmCheckouts";
 import { ScmHead } from "./ScmHead";
 
 type Props = {
+  source: CheckoutSource;
   workspace: string;
   worktrees: ScmGraphWorktree[];
   baseBranch: string;
@@ -25,9 +26,8 @@ type Props = {
   onOpenInIde?: (path: string, line?: number) => void;
 };
 
-export function ScmCheckoutView({ workspace, worktrees, baseBranch, baseHead, running, labels, onSelectCheckout, onChanged, onOpenInIde }: Props) {
+export function ScmCheckoutView({ source, workspace, worktrees, baseBranch, baseHead, running, labels, onSelectCheckout, onChanged, onOpenInIde }: Props) {
   const [tab, setTab] = useState<"changes" | "graph">("changes");
-  const source = useMemo(() => projectChangesSource(workspace), [workspace]);
   return (
     <>
       <ScmHead icon="local" name={baseBranch || folderName(workspace)} detail={<span className="mono" title={workspace}>{workspace}</span>}>

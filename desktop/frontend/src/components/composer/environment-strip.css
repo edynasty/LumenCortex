@@ -16,7 +16,23 @@
 /* Where it runs is a fact here, not a live state: no accent. */
 .env-runtime .runtime-identity, .env-runtime .runtime-identity.worktree { color: var(--fg-3); white-space: nowrap; }
 .env-runtime .runtime-identity code { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.composer-env .harness-picker, .composer-env .harness-pin { margin-left: auto; }
+.composer:not(.is-new) .composer-env { background: none; box-shadow: none; padding: 0; margin-inline: var(--sp-1); }
+.thread-location { min-width: 0; max-width: 100%; }
+.location-trigger {
+  display: inline-flex; min-width: 0; max-width: 100%; align-items: center; padding: 0 var(--sp-1) 0 0;
+  border: 0; border-radius: var(--r-sm); color: var(--fg-3); background: transparent; font: inherit;
+}
+.location-trigger:hover, .location-trigger[aria-expanded="true"] { background: var(--state-hover); color: var(--fg); }
+.location-trigger > svg { flex: none; }
+.location-trigger .env-runtime { padding-inline: 0 var(--sp-1); overflow: hidden; }
+.location-trigger .runtime-identity { min-width: 0; }
+.location-detail {
+  display: grid; gap: var(--sp-2); width: 320px; overflow: auto; padding: var(--sp-3); white-space: normal;
+  color: var(--fg-2); font-size: var(--text-xs); line-height: var(--leading-read); overflow-wrap: anywhere;
+}
+.location-detail strong { color: var(--fg); }
+.location-detail code { font-size: var(--text-xs); user-select: text; }
+.location-detail span { color: var(--fg-3); }
 .composer .composer-env .popover { max-height: min(42vh, 380px, var(--popover-room, 100vh)); }
 .composer-env .chip { min-width: 0; }
 .composer-env .chip-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -1,10 +1,12 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import { TerminalTabs } from "../terminal/TerminalTabs";
 import { TerminalView } from "../terminal/TerminalView";
 import type { StartTerminal, TerminalCheckout, TerminalTrust } from "../terminal/types";
-import { MAX_TERMINALS, useTerminalInstances, type ExistingTerminal, type TerminalFocusGuard } from "../terminal/useTerminalInstances";
+import { MAX_TERMINALS, mayTakeFocus, useTerminalInstances, type ExistingTerminal, type TerminalFocusGuard } from "../terminal/useTerminalInstances";
+import { TerminalActions, TerminalChooser, TerminalHead, TerminalTools } from "../terminal/TerminalTools";
+import { terminalCopy } from "../terminal/terminal-copy";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
 
@@ -40,76 +42,71 @@ type Props = {
   labels: AppCopy;
 };
 
-// TerminalPanel holds the workspace's terminals (DT-03g): up to MAX_TERMINALS shells, one per tab, the
-// first started with the panel. "+" adds a shell in the IDE's checkout; "New terminal" restarts the
-// shown one there. Closing (collapsing) the panel keeps every shell; closing a tab ends its shell; a
-// shell can only be ended by its tab while there are others, so the panel always has one.
+// Closing the panel keeps every shell; closing a tab ends only that shell, including the last one.
 export default function TerminalPanel({ workspace, workspaceGeneration, workspaceOpen, managed, checkout, start, trust, visible, focusRequest, focusGuard, onClose, title, labels }: Props) {
   const terminals = useTerminalInstances({ workspace, generation: workspaceGeneration, open: workspaceOpen, managed }, { checkout, start });
   const { focusActive } = terminals;
+  const addId = useId();
+  const shown = terminals.instances.find((instance) => instance.key === terminals.active);
 
   useEffect(() => {
     if (focusRequest > 0) focusActive(true);
   }, [focusRequest, focusActive]);
 
-  if (!workspaceOpen) {
-    return <p className="tp-pane-muted files-note">{labels.terminalNoWorkspace}</p>;
-  }
+  useEffect(() => {
+    if (shown || !visible || !workspaceOpen) return;
+    const add = document.getElementById(addId);
+    const focus = terminals.focus;
+    if (document.activeElement === document.body || (focus.guarded && mayTakeFocus(focus, focusGuard, add?.closest(".terminal-pane") ?? null))) {
+      add?.focus();
+    }
+  }, [shown, visible, workspaceOpen, addId, terminals.focus, focusGuard]);
 
-  const shown = terminals.instances.find((instance) => instance.key === terminals.active);
-  const tabbed = terminals.instances.length > (managed ? 0 : 1);
   const full = terminals.instances.length >= MAX_TERMINALS;
-  const startedIn = shown?.checkout ?? null;
-  const drifted = startedIn !== null && startedIn.key !== checkout.key;
+  const displayable = shown && shown.status !== "failed";
   return (
-    <div className="terminal-pane">
-      <header className="terminal-head">
-        {title ?? <h4>{labels.terminal}</h4>}
-        {tabbed ? (
-          <TerminalTabs instances={terminals.instances} active={terminals.active} onSelect={terminals.select} onClose={terminals.close} labels={labels} />
-        ) : null}
-        {startedIn ? (
-          <span className="terminal-checkout" title={startedIn.path}>
-            <Icon name={startedIn.key === "" ? "local" : "worktree"} size={12} />
-            <span className="terminal-checkout-name">{startedIn.name}</span>
-            {drifted ? (
-              <span className="terminal-drift" title={fill(labels.terminalNotIdeHint, { checkout: checkout.name })}>
-                {labels.terminalNotIde}
-              </span>
-            ) : null}
+    <div className="terminal-pane" onKeyDownCapture={(event) => {
+      // xterm consumes Tab and most function keys. Leave normal shell bindings alone.
+      if (event.altKey && event.key === "F10" && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        document.getElementById(shown ? `terminal-tab-${shown.key}` : addId)?.focus();
+      }
+    }}>
+      <TerminalHead title={title} labels={labels} onClose={onClose}
+        actions={visible && shown && (!managed || displayable) ? (
+          <TerminalActions key={shown.key} shown={shown} labels={labels} restart={terminals.restart} checkout={checkout.name} />
+        ) : null}>
+        {shown && <TerminalTabs instances={terminals.instances} active={terminals.active} onSelect={terminals.select} onClose={terminals.close} labels={labels} />}
+        {workspaceOpen && (
+          <IconButton id={addId} size="sm"
+            label={full ? fill(labels.terminalAddLimit, { max: MAX_TERMINALS }) : labels.terminalAdd}
+            icon={<Icon name="plus" size={16} />} disabled={full} onClick={terminals.add} />
+        )}
+        {visible && shown && <TerminalChooser key={shown.key} instances={terminals.instances} shown={shown} onSelect={terminals.select} labels={labels} />}
+        {shown && shown.checkout.key !== checkout.key && (
+          <span className="terminal-drift" title={fill(labels.terminalNotIdeHint, { checkout: checkout.name })}>
+            {labels.terminalNotIde}
           </span>
-        ) : null}
-        <span className="toolbar-spacer" />
-        <IconButton
-          size="sm"
-          label={full ? fill(labels.terminalAddLimit, { max: MAX_TERMINALS }) : labels.terminalAdd}
-          icon={<Icon name="plus" size={13} />}
-          disabled={full}
-          onClick={terminals.add}
-        />
-        {!managed ? <IconButton
-          size="sm"
-          label={labels.terminalNew}
-          icon={<Icon name="refresh" size={13} />}
-          // A new shell is for typing into: it takes the keyboard, as VS Code's "Create New Terminal" does.
-          onClick={terminals.restart}
-        /> : null}
-        <IconButton size="sm" label={title ? `${labels.closePanel} ⌘J` : `${labels.terminalClose} ⌃\``} icon={<Icon name="close" size={14} />} onClick={onClose} />
-      </header>
-      {terminals.instances.map((instance) => (
-        <TerminalView
-          key={instance.key}
-          instance={instance}
-          active={instance.key === terminals.active}
-          visible={visible}
-          focus={terminals.focus}
-          focusGuard={focusGuard}
-          trust={trust}
-          tabbed={tabbed}
-          onUpdate={terminals.update}
-          labels={labels}
-        />
-      ))}
+        )}
+      </TerminalHead>
+      <div className="terminal-body">
+        {displayable && <TerminalTools shown={shown} labels={labels} />}
+        {!shown && <p role="status" className="tp-pane-muted files-note">{workspaceOpen ? terminalCopy(labels).empty : labels.terminalNoWorkspace}</p>}
+        {terminals.instances.map((instance) => (
+          <TerminalView
+            key={instance.key}
+            instance={instance}
+            active={instance.key === terminals.active}
+            visible={visible}
+            focus={terminals.focus}
+            focusGuard={focusGuard}
+            trust={trust}
+            onUpdate={terminals.update}
+            labels={labels}
+          />
+        ))}
+      </div>
     </div>
   );
 }

@@ -16,6 +16,10 @@ type SidebarCopy = {
   newLoose: string;
   projectMenu: (project: string) => string;
   sessionsOf: string;
+  importHere: string;
+  importPosition: string;
+  pinToFooter: string;
+  returnToNav: string;
   reveal: string;
   copyPath: string;
   moveUp: string;
@@ -50,6 +54,10 @@ export const sidebarCopy: Record<Locale, SidebarCopy> = {
     newLoose: "新建无项目对话",
     projectMenu: (project) => `${project} 的更多操作`,
     sessionsOf: "查看全部会话",
+    importHere: "导入会话到此项目…",
+    importPosition: "拖动调整位置，或按 Shift+F10 打开位置菜单",
+    pinToFooter: "固定到底部",
+    returnToNav: "移回导航栏",
     reveal: "在访达中显示",
     copyPath: "复制路径",
     moveUp: "上移",
@@ -81,6 +89,10 @@ export const sidebarCopy: Record<Locale, SidebarCopy> = {
     newLoose: "New thread with no project",
     projectMenu: (project) => `More actions for ${project}`,
     sessionsOf: "Show all sessions",
+    importHere: "Import sessions into this project…",
+    importPosition: "Drag to move, or press Shift+F10 for placement options",
+    pinToFooter: "Pin to bottom",
+    returnToNav: "Move back to navigation",
     reveal: "Reveal in Finder",
     copyPath: "Copy path",
     moveUp: "Move up",

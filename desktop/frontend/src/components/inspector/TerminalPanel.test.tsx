@@ -82,7 +82,8 @@ describe("TerminalPanel", () => {
     terminals[0].type("old");
     const focusedBefore = terminals[0].focused;
 
-    act(() => screen.getByRole("button", { name: copy.en.terminalNew }).click());
+    act(() => screen.getByRole("button", { name: "Terminal actions" }).click());
+    act(() => screen.getByRole("menuitem", { name: /^Restart terminal/ }).click());
     expect(start).toHaveBeenCalledTimes(2);
     expect(terminals[0].focused).toBe(focusedBefore + 1);
     terminals[0].type("new");

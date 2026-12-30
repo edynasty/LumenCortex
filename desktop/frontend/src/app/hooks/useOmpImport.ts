@@ -1,201 +1,160 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
-import { IMPORT_LIST_LIMIT } from "../../lib/omp-import";
-import type { ImportPreview, ImportSessionSummary, ImportSource } from "../../types";
+import { IMPORT_LIST_LIMIT, type ImportGroup, type ImportSelection } from "../../lib/omp-import";
+import type { ImportPreview, ImportSource } from "../../types";
 
-// The import dialog's data: the running import sources, the bounded list of the chosen source, the
-// selected session's preview and the one import. Core answers every call; nothing here is cached
-// across openings, because another process may have imported a session or written a new one in the
-// meantime.
 export type OmpLoadState = "idle" | "loading" | "ready" | "error";
 
+// Stale handles identify a specific revision. Neither preview nor commit can reuse one.
+function staleHandle(error: unknown) {
+  return /^(?:Error: )?(?:PRECONDITION_FAILED|NOT_FOUND|CURSOR_EXPIRED):/.test(String(error));
+}
+
 type Options = {
-  open: boolean;
   all: boolean;
   query: string;
-  /** The source the opening entry named; absent opens on Core's first source. */
   initialSourceId?: string;
+  eligible?: readonly string[];
 };
 
-export function useOmpImport({ open, all, query, initialSourceId = "" }: Options) {
-  const [sources, setSources] = useState<ImportSource[]>([]);
-  const [sourcesState, setSourcesState] = useState<OmpLoadState>("idle");
+// A dialog owns exactly one opening in one workspace. Never retain source handles across openings.
+// The plugin catalog controls eligibility; ImportSources confirms what is actually running now.
+export function useOmpImport({ all, query, initialSourceId = "", eligible }: Options) {
+  const [sources, setSources] = useState<ImportSource[] | null>(null);
   const [sourcesError, setSourcesError] = useState("");
-  const [sourceId, setSourceId] = useState("");
-  const [sessions, setSessions] = useState<ImportSessionSummary[]>([]);
-  const [listStatus, setListStatus] = useState<OmpLoadState>("idle");
-  const [listError, setListError] = useState("");
-  const [selected, setSelected] = useState("");
+  const [sourceId, setSourceId] = useState(initialSourceId);
+  const [reload, setReload] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [selection, setSelection] = useState<ImportSelection | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [previewState, setPreviewState] = useState<OmpLoadState>("idle");
   const [previewError, setPreviewError] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
-  // Only the newest read is applied: typing in the search must not let an older answer replace a
-  // newer list, and a slow preview must not land on another selection.
-  const sourcesRequest = useRef(0);
-  const listRequest = useRef(0);
-  const previewRequest = useRef(0);
-  // Tracks which (sourceId, selected) pair the current preview belongs to so a stale preview
-  // from a previous source/selection can never be submitted.
-  const previewTarget = useRef<{ sourceId: string; selected: string } | null>(null);
+  const alive = useRef(false);
+  const submitting = useRef(false);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
-  // Every opening starts clean; the sources and the list are read again below. An entry that named
-  // its source keeps it, so a second import plugin's button never opens on the first plugin's list.
   useEffect(() => {
-    if (!open) return;
-    setSourceId(initialSourceId);
-    setSessions([]);
-    setListStatus("idle");
-    setListError("");
-    setSelected("");
-    previewTarget.current = null;
-    setPreview(null);
-    setPreviewState("idle");
-    setPreviewError("");
-    setImporting(false);
-    setImportError("");
-  }, [open]);
-
-  // The sources come from Core's plugin catalog: a disabled or failed import plugin has none, and
-  // the dialog then shows why instead of an empty list.
-  useEffect(() => {
-    if (!open) return;
-    const request = ++sourcesRequest.current;
-    setSourcesState("loading");
+    let current = true;
     setSourcesError("");
-    bridge.importSources().then(
-      (rows) => {
-        if (request !== sourcesRequest.current) return;
-        setSources(rows);
-        setSourcesState("ready");
-        setSourceId((current) => (current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? "")));
-      },
-      (err) => {
-        if (request !== sourcesRequest.current) return;
-        setSources([]);
-        setSourcesState("error");
-        setSourcesError(String(err));
-      },
-    );
-  }, [open]);
+    // Allow an immediately discarded mount to settle before starting a host read.
+    queueMicrotask(() => {
+      if (!current) return;
+      bridge.importSources().then((rows) => {
+        if (!current) return;
+        const available = eligible ? rows.filter(({ id }) => eligible.includes(id)) : rows;
+        // A named plugin disappearing must never start another plugin's read on its behalf.
+        setSources(initialSourceId && !available.some(({ id }) => id === initialSourceId) ? [] : available);
+      }, (error) => { if (current) setSourcesError(String(error)); });
+    });
+    return () => { current = false; };
+  }, [initialSourceId, eligible, reload]);
+
+  const request = useMemo(() => ({
+    sources: sourceId ? sources?.filter(({ id }) => id === sourceId) : sources,
+    all, query, retry,
+  }), [sources, sourceId, all, query, retry]);
+  const [result, setResult] = useState<{ request: typeof request; groups: ImportGroup[] } | null>(null);
+  const groups = result?.request === request ? result.groups : [];
+  const loading = !sources || groups.length < (request.sources?.length ?? 0);
 
   useEffect(() => {
-    if (!open) return;
-    // An entry names its source before Core's list arrives: wait until Core confirms the source runs.
-    if (!sourceId || sourcesState !== "ready") {
-      setSessions([]);
-      setListStatus("idle");
-      setListError("");
-      setSelected("");
-      return;
+    const pending = request.sources;
+    if (!pending?.length) return;
+    let current = true;
+    let next = 0;
+    const completed = new Map<string, ImportGroup>();
+    async function scan() {
+      // A few slow roots must not block results from the others, nor start unbounded I/O.
+      while (current && pending && next < pending.length) {
+        const source = pending[next++];
+        let group: ImportGroup;
+        try {
+          const sessions = await bridge.importSessions(source.id, { all: request.all, query: request.query, limit: IMPORT_LIST_LIMIT });
+          group = { source, sessions };
+        } catch (error) {
+          group = { source, sessions: [], error: String(error) };
+        }
+        if (!current) return;
+        completed.set(source.id, group);
+        setResult({ request, groups: pending.flatMap(({ id }) => completed.get(id) ?? []) });
+      }
     }
-    const request = ++listRequest.current;
-    setListStatus("loading");
-    setListError("");
-    bridge.importSessions(sourceId, { all, query, limit: IMPORT_LIST_LIMIT }).then(
-      (rows) => {
-        if (request !== listRequest.current) return;
-        setSessions(rows);
-        setListStatus("ready");
-        // A selection filtered out of the new list has no preview to keep showing.
-        setSelected((current) => (current && rows.some((row) => row.path === current) ? current : ""));
-      },
-      (err) => {
-        if (request !== listRequest.current) return;
-        setSessions([]);
-        setListStatus("error");
-        setListError(String(err));
-      },
-    );
-  }, [open, sourceId, sourcesState, all, query]);
+    const start = () => {
+      for (let i = 0; i < Math.min(3, pending.length); i++) void scan();
+    };
+    // Invalidate the old list immediately, but coalesce keystrokes before touching source files.
+    const timer = request.query ? window.setTimeout(start, 180) : undefined;
+    if (timer === undefined) start();
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [request]);
 
-  useEffect(() => {
-    if (!open) return;
-    if (!sourceId || !selected) {
-      previewTarget.current = null;
-      setPreview(null);
-      setPreviewState("idle");
-      setPreviewError("");
-      return;
-    }
-    const request = ++previewRequest.current;
-    previewTarget.current = null;
+  // A change in scope, source, search or retry invalidates selection and preview together. In
+  // particular, opaque handles can be identical across two plugins and are never used alone.
+  function select(next: ImportSelection | null) {
+    setSelection(next);
     setPreview(null);
-    setPreviewState("loading");
     setPreviewError("");
     setImportError("");
-    bridge.previewImport(sourceId, selected).then(
-      (value) => {
-        if (request !== previewRequest.current) return;
-        previewTarget.current = { sourceId, selected };
-        setPreview(value);
-        setPreviewState("ready");
-      },
-      (err) => {
-        if (request !== previewRequest.current) return;
-        previewTarget.current = null;
-        setPreview(null);
-        setPreviewState("error");
-        setPreviewError(String(err));
-      },
-    );
-  }, [open, sourceId, selected]);
+  }
+  function refreshChangedSource(error: unknown) {
+    select(null);
+    setImportError(String(error));
+    setRetry((n) => n + 1);
+  }
+  useEffect(() => {
+    if (!selection) return;
+    let current = true;
+    const { source, session } = selection;
+    bridge.previewImport(source.id, session.path).then((value) => {
+      if (!current) return;
+      // A redacted preview can omit the title that Core supplied in the list. Keep that display
+      // name rather than showing an opaque entry handle as the title.
+      setPreview(value.source.title || !session.title ? value : { ...value, source: { ...value.source, title: session.title } });
+    }, (error) => {
+      if (!current) return;
+      if (staleHandle(error)) refreshChangedSource(error);
+      else setPreviewError(String(error));
+    });
+    return () => { current = false; };
+  }, [selection]);
 
-  const select = useCallback((path: string) => setSelected(path), []);
-
-  // Import returns the native session to open: the imported root, or the one an earlier import
-  // wrote. An already imported session is not written again, so its button opens it directly.
-  const runImport = useCallback(async (): Promise<string | null> => {
-    if (!sourceId || !selected || !preview || previewState !== "ready" || importing) return null;
-    const target = previewTarget.current;
-    if (!target || target.sourceId !== sourceId || target.selected !== selected) return null;
+  async function runImport() {
+    if (!selection || !preview || submitting.current || !alive.current) return null;
     const existing = preview.source.imported?.sessionId;
     if (existing) return existing;
+    submitting.current = true;
     setImporting(true);
     setImportError("");
     try {
-      const result = await bridge.importSession(sourceId, selected);
-      return result.sessionId;
-    } catch (err) {
-      setImportError(String(err));
+      const result = await bridge.importSession(selection.source.id, selection.session.path);
+      return alive.current ? result.sessionId : null;
+    } catch (error) {
+      // A commit consumes the preview proof even on failure. Refresh before another explicit
+      // attempt so a lost receipt can resolve to Open instead of replaying the write.
+      if (alive.current) {
+        if (staleHandle(error)) refreshChangedSource(error);
+        else {
+          select({ ...selection });
+          setImportError(String(error));
+        }
+      }
       return null;
     } finally {
-      setImporting(false);
+      submitting.current = false;
+      if (alive.current) setImporting(false);
     }
-  }, [sourceId, selected, preview, previewState, importing]);
+  }
 
-  // The selector's options: one source is not a choice, so the dialog only offers one when Core
-  // runs more than one import plugin.
-  const sourceOptions = useMemo(
-    () => sources.map((source) => ({ value: source.id, label: source.name })),
-    [sources],
-  );
-
-  // Until a source is confirmed the list has nothing to show: while the sources are still being
-  // read it is loading, not empty, so the dialog never claims "no session found" before it asked.
-  const listState: OmpLoadState =
-    sourcesState === "loading" ? "loading"
-      : sourcesState === "ready" && sourceId ? listStatus
-        : "idle";
-
+  const previewState: OmpLoadState = !selection ? "idle" : previewError ? "error" : preview ? "ready" : "loading";
   return {
-    sources,
-    sourcesState,
-    sourcesError,
-    sourceOptions,
-    sourceId,
-    setSourceId,
-    sessions,
-    listState,
-    listError,
-    selected,
-    preview,
-    previewState,
-    previewError,
-    importing,
-    importError,
-    select,
-    runImport,
+    sources, sourcesError, sourceId, groups, loading, selection, preview, previewState, previewError,
+    importing, importError, runImport, select,
+    chooseSource(id: string) { select(null); setSourceId(id); },
+    retrySources() { setSources(null); setSourcesError(""); setReload((n) => n + 1); },
+    retryList() { select(null); setRetry((n) => n + 1); },
   };
 }

@@ -5,6 +5,20 @@
  */
 .sidebar { --side-lead: 16px; display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .side-nav, .side-foot { flex: none; padding: 2px var(--sp-2); }
+.side-nav { max-height: 50%; overflow-y: auto; scrollbar-width: none; }
+.side-foot { display: flex; align-items: center; gap: var(--sp-1); }
+.side-foot .side-settings { flex: none; justify-content: center; width: calc(var(--side-lead) + 2 * var(--sp-2)); }
+.side-foot[data-pin] { box-shadow: inset 0 2px var(--drop-indicator); background: var(--accent-soft); }
+.side-import { flex: 1; min-width: 0; }
+.side-import .side-row { padding-right: calc(var(--sp-2) + 24px); }
+.side-import .side-row:enabled { cursor: grab; -webkit-user-drag: element; }
+.side-import .side-row:enabled:active { cursor: grabbing; }
+.side-nav .side-row[data-drop] { position: relative; }
+.side-nav .side-row[data-drop]::after {
+  content: ""; position: absolute; inset-inline: var(--sp-2); height: 2px; border-radius: var(--r-xs); background: var(--drop-indicator); pointer-events: none;
+}
+.side-nav .side-row[data-drop="before"]::after { top: 0; }
+.side-nav .side-row[data-drop="after"]::after { bottom: 0; }
 .side-scroll {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2) 0 var(--sp-3); scrollbar-width: none;
   /* Rows fade under the entries and the footer instead of being cut by a line. */
@@ -23,7 +37,12 @@
 .side-row.is-current, .side-row.is-unseen { font-weight: var(--weight-medium); }
 .side-row:focus-visible, .side-action:focus-visible { outline-offset: -2px; }
 .side-lead { display: grid; place-items: center; flex: none; width: var(--side-lead); color: var(--fg-3); transition: color var(--dur-fast) var(--ease-standard); }
-.side-row:hover .side-lead, .side-row.is-current .side-lead { color: var(--fg); }
+.side-row:hover .side-lead { color: var(--fg); }
+.side-row.is-current .side-lead, .side-settings.is-current { color: var(--accent); }
+.sidebar .glide-mark { background: var(--accent-soft); }
+.sidebar .glide-mark:not([data-snap]) { transition-duration: var(--dur-base); transition-timing-function: var(--ease-out); }
+.side-row:active:enabled, .side-action:active:enabled { background: var(--state-pressed); }
+.side-row:disabled { color: var(--fg-3); }
 .side-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-note { margin-left: 6px; color: var(--fg-3); font-size: var(--text-2xs); font-weight: 400; }
 .side-key { flex: none; color: var(--fg-3); font-family: var(--font-ui); font-size: var(--text-2xs); opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
@@ -33,7 +52,7 @@
 .side-head { display: flex; align-items: center; gap: 2px; min-height: 26px; padding: 0 6px 0 var(--sp-2); }
 .side-head h3 { flex: 1; min-width: 0; color: var(--fg-3); font-size: var(--text-2xs); font-weight: var(--weight-medium); }
 .side-action {
-  display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: none; border-radius: var(--r-inset);
+  display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: none; border-radius: var(--r-inset);
   background: none; color: var(--fg-3); transition: color var(--dur-fast) var(--ease-standard);
 }
 .side-action:hover, .side-action[aria-pressed="true"], .side-action[aria-expanded="true"] { color: var(--fg); }
@@ -48,8 +67,9 @@
 .side-project[data-drop]::after { content: ""; position: absolute; left: var(--sp-2); right: var(--sp-2); height: 2px; border-radius: 1px; background: var(--drop-indicator); pointer-events: none; }
 .side-project[data-drop="before"]::after { top: -2px; }
 .side-project[data-drop="after"]::after { bottom: -2px; }
-/* A thread's title stands under its project's name. */
-.side-threads .side-row { padding-left: calc(var(--side-lead) + 2 * var(--sp-2)); }
+/* One text column for navigation, projects and threads, including pinned and loose threads. */
+.side-threads .side-row, .side-row.is-thread { padding-left: calc(var(--side-lead) + 2 * var(--sp-2)); }
+.side-row.is-project .side-tail { min-width: 46px; }
 
 /* —— Threads —— */
 .side-wrap { position: relative; }
@@ -70,8 +90,11 @@
 .side-empty { padding: var(--sp-2); color: var(--fg-3); font-size: var(--text-xs); }
 
 /* A row's actions take the place of what its end says, while the pointer or the keyboard is on the row. */
-.side-actions { position: absolute; top: 4px; right: 5px; display: flex; gap: 1px; opacity: 0; pointer-events: none; }
-.side-wrap:is(:hover, :focus-within, .is-held) > .side-actions { opacity: 1; pointer-events: auto; }
+.side-actions { position: absolute; top: 3px; right: var(--sp-1); display: flex; gap: 1px; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+.side-wrap:is(:hover, :focus-within, .is-held) > .side-actions { opacity: 1; pointer-events: auto; transition-duration: 0ms; }
 .side-wrap:is(:hover, :focus-within, .is-held) .side-tail { visibility: hidden; }
-.side-wrap:is(:hover, :focus-within, .is-held) .is-project { padding-right: 56px; }
+.side-row.is-thread .side-tail { min-width: 20px; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .glide-mark:not([data-snap]), .sidebar .glide-fill, .sidebar .side-actions { transition: none; }
+}
 @media (hover: none) { .side-wrap > .side-actions { opacity: 1; pointer-events: auto; } .side-wrap .side-tail { visibility: hidden; } }

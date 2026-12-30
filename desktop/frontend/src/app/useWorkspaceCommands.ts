@@ -1,4 +1,5 @@
 import { createElement, useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { flushSync } from "react-dom";
 import type { PaletteAction } from "../components/app-shell/CommandPalette";
 import type { ShellActions } from "../components/app-shell/AppShell";
 import { Icon } from "../components/primitives/Icon";
@@ -213,6 +214,7 @@ export function useWorkspaceCommands(input: Input) {
   const paletteActions: PaletteAction[] = [
     ...(workspace ? [action("new", "newThread", (l) => l.newTask, () => execute("session.new"), hint("session.new"))] : []),
     action("open-project", "projectOpen", (l) => l.openProjectEllipsis, input.onPickWorkspace),
+    pageAction("muse"),
     ...(workspace ? [
       inIde
         ? action("mode-agents", "modeAgents", (l) => l.modeAgentsView, () => execute("workbench.mode.agents"), hint("workbench.mode.agents"))
@@ -372,13 +374,13 @@ export function useWorkspaceCommands(input: Input) {
         }
         return true;
       case "agent.ask":
-        if (!hasProject) return false;
-        if (state.mode === "ide") shell?.revealInspector();
-        return input.onAskAgent();
       case "composer.focus":
       case "composer.pickModel":
         if (!hasProject) return false;
         if (state.mode === "ide") shell?.revealInspector();
+        // An expanded inspector leaves the Agents composer mounted but inert. Reveal it before focus().
+        else if (shell?.restoreMain) flushSync(shell.restoreMain);
+        if (command === "agent.ask") return input.onAskAgent();
         return command === "composer.focus" ? input.onFocusComposer() : input.onPickModel();
       case "workbench.mode.agents":
       case "workbench.mode.ide":

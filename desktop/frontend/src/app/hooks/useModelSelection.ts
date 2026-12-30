@@ -39,7 +39,8 @@ export function useModelSelection({ config, session, sessionId, preferred, agent
   const modelRef = displayedModel(explicit, sessionId, session, config.model, baseline);
 
   const selectModel = useCallback(
-    (ref: string) => setExplicit(chooseModel(ref, sessionId, session, config.model, baseline)),
+    // Crossing back from a peer names the chosen LCX model, even if it is also today's default.
+    (ref: string, fromPeer = false) => setExplicit(fromPeer ? { scope: sessionId, ref } : chooseModel(ref, sessionId, session, config.model, baseline)),
     [baseline.agentFirst, baseline.switched, config.model, session, sessionId],
   );
   const reset = useCallback(() => setExplicit(noExplicitModel), []);

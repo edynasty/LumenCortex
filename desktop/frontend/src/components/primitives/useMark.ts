@@ -11,10 +11,19 @@ export function placeMark(box: HTMLElement, mark: HTMLElement, target: Element |
     return false;
   }
   const from = box.getBoundingClientRect();
+  // A menu may still be scaling in. Place its highlight in local layout pixels,
+  // not the temporarily smaller coordinates returned by getBoundingClientRect.
+  const direct = target instanceof HTMLElement && target.offsetParent === box;
+  const x = direct ? target.offsetLeft : to.left - from.left - box.clientLeft + box.scrollLeft;
+  const y = direct ? target.offsetTop : to.top - from.top - box.clientTop + box.scrollTop;
+  const transform = `translate(${x}px, ${y}px)`;
+  const width = `${direct ? target.offsetWidth : to.width}px`;
+  const height = `${direct ? target.offsetHeight : to.height}px`;
+  if (mark.style.opacity === "1" && mark.style.transform === transform && mark.style.width === width && mark.style.height === height) return true;
   if (!travel) mark.dataset.snap = "";
-  mark.style.transform = `translate(${to.left - from.left - box.clientLeft + box.scrollLeft}px, ${to.top - from.top - box.clientTop + box.scrollTop}px)`;
-  mark.style.width = `${to.width}px`;
-  mark.style.height = `${to.height}px`;
+  mark.style.transform = transform;
+  mark.style.width = width;
+  mark.style.height = height;
   mark.style.opacity = "1";
   if (!travel) {
     void mark.offsetWidth; // the jump is laid out before its transition comes back

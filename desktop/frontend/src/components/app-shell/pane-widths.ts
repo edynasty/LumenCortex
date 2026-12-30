@@ -45,7 +45,8 @@ export function paneWidths({ width, compact, rail, layout, sidebar, spec, sideba
   const inspectorReserved = inspectorInline ? PANE_GAP + layout.inspectorWidth : 0;
   const sidebarMax = Math.max(sidebar.min, Math.min(sidebar.max, panes - inspectorReserved - mainMin));
   const sidebarW = Math.min(layout.sidebarWidth, sidebarMax);
-  const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, panes - PANE_GAP - (sidebarInline ? sidebarW : 0) - mainMin));
+  // Dragging the right splitter can borrow the sidebar's spare room. Its saved width stays intact.
+  const inspectorMax = Math.max(spec.bounds.min, Math.min(spec.bounds.max, panes - PANE_GAP - (sidebarInline ? sidebar.min : 0) - mainMin));
   const inspectorW = Math.min(layout.inspectorWidth, inspectorMax);
   const keptDocks = kept?.open && width >= kept.spec.dockMin;
   const keptMax = kept ? width - RAIL_W - inset - PANE_GAP - (kept.spec.mainMin ?? MAIN_MIN) : 0;

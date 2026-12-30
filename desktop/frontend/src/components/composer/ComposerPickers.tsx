@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
 } from "react";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Icon } from "../primitives/Icon";
@@ -20,6 +21,8 @@ export type PickerOption = {
   label: string;
   description?: string;
   group?: string;
+  /** Raw peer identity, never encoded in a model ref or persisted as an LCX recent. */
+  source?: { harness: string; selector: string };
   badge?: string;
   badgeTone?: "default" | "warning";
   icon?: IconName;
@@ -33,7 +36,7 @@ export function filterPickerOptions(options: PickerOption[], query: string): Pic
   const q = query.trim().toLowerCase();
   if (!q) return options;
   return options.filter((option) =>
-    `${option.label} ${option.value} ${option.group ?? ""} ${option.description ?? ""}`.toLowerCase().includes(q),
+    `${option.label} ${option.value} ${option.group ?? ""} ${option.description ?? ""} ${option.source?.harness ?? ""}`.toLowerCase().includes(q),
   );
 }
 
@@ -58,7 +61,7 @@ export function pickerGroups(
   recentLabel: string,
 ): PickerGroup[] {
   const recent = recentRefs
-    .map((ref) => filtered.find((option) => option.value === ref))
+    .map((ref) => filtered.find((option) => !option.source && option.value === ref))
     .filter((option): option is PickerOption => Boolean(option));
   const groups: PickerGroup[] = recent.length
     ? [{ key: "recent", label: recentLabel, options: recent }]
@@ -80,14 +83,21 @@ type PickerProps = {
   value: string;
   options: PickerOption[];
   disabled?: boolean;
-  onChange: (value: string) => void;
+  onChange: (value: string, source?: PickerOption["source"]) => void;
 };
 
 /** One row per group with a stable DOM id for aria-activedescendant and keyboard navigation. */
-function pickerEntries(groups: PickerGroup[], listId: string): { id: string; option: PickerOption }[] {
-  return groups.flatMap((group, groupIndex) =>
-    group.options.map((option, optionIndex) => ({ id: `${listId}-${groupIndex}-${optionIndex}`, option })),
-  );
+function pickerEntries(groups: PickerGroup[], listId: string) {
+  const entries: { id: string; option: PickerOption; key: string }[] = [];
+  const groupStarts = groups.map((group, groupIndex) => {
+    const start = entries.length;
+    group.options.forEach((option, optionIndex) => entries.push({
+      id: `${listId}-${groupIndex}-${optionIndex}`, option,
+      key: JSON.stringify([group.key === "recent", option.source?.harness, option.source?.selector, option.value]),
+    }));
+    return start;
+  });
+  return { entries, groupStarts };
 }
 
 export type ModelPickerHandle = { open: () => void };
@@ -108,6 +118,9 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   recentRefs: string[];
   pagination?: { previous: string; next: string };
   pendingLabel?: string;
+  route?: (close: () => void) => ReactNode;
+  peer?: { harness: string; selector?: string; label: string };
+  onOpen?: () => void;
   /** Optional footer row (e.g. "Manage providers"); rendered inside the popover. */
   footer?: { label: string; onSelect: () => void };
 }>(function ModelPicker(
@@ -122,6 +135,9 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     recentRefs,
     pagination,
     pendingLabel,
+    route,
+    peer,
+    onOpen,
     disabled,
     onChange,
     footer,
@@ -131,13 +147,14 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  // Position among enabled rows; only readers translate it to a flat entry index.
-  const [activeIndex, setActiveIndex] = useState(-1);
+  // A refresh can insert rows above the keyboard cursor. Never move it to another executor.
+  const [activeKey, setActiveKey] = useState<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  const selected = options.find((option) => option.value === value);
+  const selected = options.find((option) => option.value === value && option.source?.harness === peer?.harness &&
+    option.source?.selector === peer?.selector);
   const filtered = useMemo(() => filterPickerOptions(options, query), [options, query]);
   // Keep the DOM and keyboard index bounded, but search the whole catalog, not just this page.
   const pages = pagination ? Math.ceil(filtered.length / PAGE_SIZE) : 1;
@@ -147,23 +164,15 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     const rows = pages > 1 ? filtered.slice(start, start + PAGE_SIZE) : filtered;
     return pickerGroups(rows, recentRefs, recentLabel);
   }, [filtered, recentRefs, recentLabel, currentPage, pages]);
-  const entries = useMemo(() => pickerEntries(groups, listId), [groups, listId]);
-  // Index of each group's first row in `entries`. A Recent row and its provider row share one
-  // option object, so a row's index comes from its position, never from looking the option up.
-  const groupStarts = useMemo(() => {
-    let start = 0;
-    return groups.map((group) => {
-      const first = start;
-      start += group.options.length;
-      return first;
-    });
-  }, [groups]);
+  // A Recent row and its provider row share an option, but never a keyboard position.
+  const { entries, groupStarts } = useMemo(() => pickerEntries(groups, listId), [groups, listId]);
   // Keyboard navigation skips disabled rows; they stay visible with their reason.
   const enabledIndexes = useMemo(
     () => entries.map((entry, index) => (entry.option.disabled ? -1 : index)).filter((index) => index >= 0),
     [entries],
   );
 
+  const activeIndex = activeKey ? enabledIndexes.findIndex((index) => entries[index].key === activeKey) : -1;
   // The active row stays visible while arrows walk the list.
   useEffect(() => {
     const index = enabledIndexes[activeIndex];
@@ -176,9 +185,10 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     if (disabled) return;
     setQuery("");
     setPage(0);
-    setActiveIndex(-1);
+    setActiveKey(undefined);
     setOpen(true);
-  }, [disabled]);
+    onOpen?.();
+  }, [disabled, onOpen]);
   useImperativeHandle(ref, () => ({ open: openPicker }), [openPicker]);
 
   // Escape and selection return to the chip. Tab or a press on another control keeps its new target.
@@ -191,15 +201,16 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     };
   }, [open]);
 
-
-  const select = (next: string) => {
+  const select = (option: PickerOption) => {
+    if (disabled || option.disabled) return;
     setOpen(false);
-    onChange(next);
+    if (option.source) onChange(option.value, option.source);
+    else onChange(option.value);
   };
 
   const movePage = (delta: number) => {
     setPage(currentPage + delta);
-    setActiveIndex(-1);
+    setActiveKey(undefined);
     document.getElementById(listId)?.scrollTo?.(0, 0);
     searchRef.current?.focus();
   };
@@ -207,31 +218,32 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   const moveActive = (delta: number) => {
     if (!enabledIndexes.length) return;
     const count = enabledIndexes.length;
-    setActiveIndex((current) => current < 0 || current >= count ? 0 : (current + delta + count) % count);
+    const next = activeIndex < 0 ? 0 : (activeIndex + delta + count) % count;
+    setActiveKey(entries[enabledIndexes[next]].key);
   };
 
   const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       // From the input (no active row) ArrowDown lands on the first enabled row.
       moveActive(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "Home") {
       event.preventDefault();
-      if (enabledIndexes.length) setActiveIndex(0);
+      if (enabledIndexes.length) setActiveKey(entries[enabledIndexes[0]].key);
     } else if (event.key === "End") {
       event.preventDefault();
-      if (enabledIndexes.length) setActiveIndex(enabledIndexes.length - 1);
+      if (enabledIndexes.length) setActiveKey(entries[enabledIndexes[enabledIndexes.length - 1]].key);
     } else if (event.key === "Enter") {
       event.preventDefault();
       // Enter with no row walked to yet picks the first enabled match.
-      const index = activeIndex < 0 ? enabledIndexes[0] : enabledIndexes[activeIndex];
-      const entry = index !== undefined ? entries[index] : undefined;
-      if (entry) select(entry.option.value);
+      const index = activeKey ? enabledIndexes[activeIndex] : enabledIndexes[0];
+      if (index !== undefined) select(entries[index].option);
     }
   };
 
   return (
-    <span className="popover-anchor">
+    <span className="popover-anchor model-anchor">
       <button
         ref={triggerRef}
         type="button"
@@ -241,14 +253,17 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${ariaLabel}: ${selected?.label ?? placeholder}`}
-        title={selected?.value ?? value}
+        aria-description={peer?.label}
+        title={peer ? `${peer.label} · ${value}` : value}
       >
-        <Icon name="model" size={14} />
+        <Icon name={peer ? "shell" : "model"} size={14} />
+        {peer && selected && <bdi className="model-peer">{peer.label}</bdi>}
         <span className="chip-label">{selected?.label ?? placeholder}</span>
         {pendingLabel && <span className="tag is-pending">{pendingLabel}</span>}
         <Icon name="collapse" size={12} className="chip-caret" />
       </button>
       <AnchoredPopover open={open} onClose={() => setOpen(false)} placement="above-end" label={ariaLabel} className="model-popover">
+        {open && route?.(() => setOpen(false))}
         <div className="search-field model-search">
           <Icon name="search" size={14} />
           <input
@@ -257,7 +272,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
             onChange={(event) => {
               setQuery(event.target.value);
               setPage(0);
-              setActiveIndex(-1);
+              setActiveKey(undefined);
             }}
             onKeyDown={onSearchKeyDown}
             placeholder={searchLabel}
@@ -270,35 +285,37 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         <div className="model-list" role="listbox" aria-label={ariaLabel} id={listId}>
           {groups.length === 0 && <p className="popover-empty">{emptyLabel}</p>}
           {groups.map((group, groupIndex) => (
-            <div key={group.key} className="model-group">
+            <div key={group.key} className="model-group" role={group.label ? "group" : undefined} aria-label={group.label}>
               {group.label && <div className="menu-label">{group.label}</div>}
               {group.options.map((option, optionIndex) => {
                 const index = groupStarts[groupIndex] + optionIndex;
                 const isActive = enabledIndexes[activeIndex] === index;
                 return (
                   <button
-                    key={`${group.key}-${option.value}`}
+                    key={entries[index].key}
                     id={entries[index]?.id}
                     type="button"
                     role="option"
-                    aria-selected={option.value === value}
+                    aria-selected={option === selected}
                     aria-disabled={option.disabled || undefined}
-                    className={`model-row ${option.value === value ? "is-selected" : ""} ${isActive ? "is-active" : ""}`}
-                    disabled={option.disabled}
-                    title={option.disabled ? option.disabledReason : undefined}
-                    onClick={() => select(option.value)}
+                    className={`model-row ${option === selected ? "is-selected" : ""} ${isActive ? "is-active" : ""}`}
+                    disabled={disabled || option.disabled}
+                    title={option.disabled ? option.disabledReason : option.value}
+                    onClick={() => select(option)}
                   >
                     <span className="model-row-main">
                       <span className="model-row-name">
                         {option.label}
                         {option.badge && <span className={`tag ${option.badgeTone === "warning" ? "is-warn" : ""}`}>{option.badge}</span>}
                       </span>
-                      <span className="model-row-ref mono">{option.description || option.value}</span>
+                      {(option.description || option.value) !== option.label && option.value !== "auto" && (
+                        <span className="model-row-ref mono">{option.description || option.value}</span>
+                      )}
                       {option.disabled && option.disabledReason && (
                         <span className="model-row-reason">{option.disabledReason}</span>
                       )}
                     </span>
-                    {option.value === value && <Icon name="checkmark" size={14} className="menu-check" />}
+                    {option === selected && <Icon name="checkmark" size={14} className="menu-check" />}
                   </button>
                 );
               })}

@@ -10,6 +10,7 @@ import type { TerminalOutput } from "../../lib/bridge";
 // addon sets from `size` (so a refit after a resize has something new to tell Core).
 type FakeTerminal = { type: (data: string) => void; focused: number; disposed: boolean; host: HTMLElement | null; data: Uint8Array[] };
 const terminals = vi.hoisted(() => [] as FakeTerminal[]);
+const commands = vi.hoisted(() => vi.fn<(terminal: FakeTerminal, action: string) => void>());
 // Runs when a view opens its xterm: between the panel's mount and the focus it then carries out.
 const opened = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
 const size = vi.hoisted(() => ({ cols: 80, rows: 24 }));
@@ -31,6 +32,10 @@ vi.mock("@xterm/xterm", () => ({
       opened.hook?.();
     }
     reset() {}
+    scrollToTop() { commands(this.fake, "top"); }
+    scrollToBottom() { commands(this.fake, "bottom"); }
+    clear() { commands(this.fake, "clear"); }
+    selectAll() { commands(this.fake, "select"); }
     write(data: Uint8Array | string, callback?: () => void) {
       if (typeof data !== "string") this.fake.data.push(data);
       callback?.();
@@ -158,6 +163,7 @@ describe("TerminalPanel with several terminals", () => {
       return this.closest("[hidden]") ? 0 : 240;
     });
     terminals.length = 0;
+    commands.mockClear();
     mocks.output.length = 0;
     mocks.exit.length = 0;
     size.cols = 80;
@@ -460,8 +466,8 @@ describe("TerminalPanel with several terminals", () => {
     const start = counter();
     render(panel(start));
     await act(async () => undefined);
-    // One shell needs no tabs (VS Code hides them for a single terminal).
-    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1)]);
+    expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
 
     await add(2);
     expect(start).toHaveBeenCalledTimes(3);
@@ -537,15 +543,83 @@ describe("TerminalPanel with several terminals", () => {
     expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
     expect(terminals[2].focused).toBe(focused + 1);
 
-    // The last tab closed leaves one shell: no tabs, and the next one added takes the free number.
+    // The remaining tab stays visible and the next one added takes the free number.
     await act(async () => screen.getByRole("button", { name: fill(labels.terminalTabClose, { name: tabName(3) }) }).click());
     expect(mocks.terminalClose).toHaveBeenLastCalledWith("term-3");
-    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1)]);
     expect(terminals[0].focused).toBe(1);
     await add();
     expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1), tabName(2)]);
   });
 
+  it("gives keyboard users a route from xterm to the tab and from the last closed tab back to Add", async () => {
+    const start = counter();
+    render(panel(start));
+    await act(async () => undefined);
+    fireEvent.keyDown(hosts()[0], { key: "F10", altKey: true });
+    expect(tabs()[0]).toHaveFocus();
+    fireEvent.keyDown(tabs()[0], { key: "Delete" });
+    expect(mocks.terminalClose).toHaveBeenCalledExactlyOnceWith("term-1");
+    expect(addButton()).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("No open terminals");
+    expect(screen.queryByRole("button", { name: "Terminal actions" })).toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+    await add();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(tabs()[0]).toHaveTextContent(tabName(1));
+    expect(terminals[1].focused).toBe(1);
+  });
+
+  it.each([true, false])("targets just the active display without writing or replacing shells (managed: %s)", async (managed) => {
+    mocks.list.mockResolvedValue(managed ? [] : undefined);
+    const start = counter();
+    render(<TerminalDock {...panel(start, "/repo", 10).props} />);
+    await act(async () => undefined);
+    await add();
+    fireEvent.click(screen.getByRole("button", { name: "Scroll to top" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scroll to bottom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch terminal" }));
+    expect(screen.getByRole("menuitemradio", { checked: true })).toHaveTextContent(tabName(2));
+    fireEvent.click(screen.getByRole("menuitemradio", { checked: false }));
+    expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Clear terminal scrollback" }));
+    fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
+    if (managed) expect(screen.queryByRole("menuitem", { name: /^Restart terminal/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Select all terminal output" }));
+    expect(commands.mock.calls).toEqual([
+      [terminals[1], "top"], [terminals[1], "bottom"], [terminals[0], "clear"], [terminals[0], "select"],
+    ]);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(mocks.terminalClose).not.toHaveBeenCalled();
+    expect(mocks.terminalWrite).not.toHaveBeenCalled();
+  });
+
+  it("does not take the keyboard from a composer when a managed close completes late", async () => {
+    const closing = Promise.withResolvers<void>();
+    mocks.list.mockResolvedValue([{ id: "managed-slow", cwdKind: "workspace" }]);
+    mocks.terminalClose.mockReturnValueOnce(closing.promise);
+    render(<><textarea aria-label="Draft" /><TerminalDock {...panel(counter(), "/repo", 3).props} /></>);
+    await act(async () => undefined);
+    tabs()[0].focus();
+    fireEvent.keyDown(tabs()[0], { key: "Delete" });
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    draft.focus();
+    await act(async () => closing.resolve());
+    expect(screen.getByRole("status")).toHaveTextContent("No open terminals");
+    expect(draft).toHaveFocus();
+  });
+
+  it("keeps the tab and shows the refusal when its managed shell cannot be closed", async () => {
+    mocks.list.mockResolvedValue([{ id: "managed-busy", cwdKind: "workspace" }]);
+    mocks.terminalClose.mockRejectedValueOnce(new Error("Could not stop shell"));
+    render(<TerminalDock {...panel(counter(), "/repo", 3).props} />);
+    await act(async () => undefined);
+    await act(async () => fireEvent.keyDown(tabs()[0], { key: "Delete" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not stop shell");
+    expect(terminals[0].disposed).toBe(false);
+    expect(tabs()[0]).toHaveAttribute("aria-selected", "true");
+    expect(mocks.terminalClose).toHaveBeenCalledExactlyOnceWith("managed-busy");
+  });
   it("a shell that exits marks only its own tab", async () => {
     render(panel(counter()));
     await act(async () => undefined);
@@ -580,7 +654,7 @@ describe("TerminalPanel with several terminals", () => {
     await act(async () => undefined);
     expect(terminals.slice(0, 3).map((terminal) => terminal.disposed)).toEqual([true, true, true]);
     expect(start).toHaveBeenCalledTimes(4);
-    expect(screen.queryByRole("tablist", { name: labels.terminalTabs })).toBeNull();
+    expect(tabs().map((tab) => tab.textContent)).toEqual([tabName(1)]);
     expect(hosts()).toHaveLength(1);
 
     mocks.terminalClose.mockClear();

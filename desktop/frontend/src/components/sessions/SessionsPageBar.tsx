@@ -1,6 +1,5 @@
 /*
- * All Sessions' page bar (module-2-agents DESIGN §3.1): the folders, then search, sort and the List | Board
- * switch, on a second line where the page is too narrow for one. The bar works while the sessions load.
+ * The layout switch stays on the right as the folder strip, search and sort share the available width.
  */
 import { useRef, type ReactNode } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
@@ -27,6 +26,7 @@ type Props = {
   text: string;
   sort: SessionsSort;
   layout: SessionsLayout;
+  mapLabel: string;
   /** The count or state line: "12 sessions", "Showing the latest 5000". */
   summary: string;
   /** The page shows as much without the words: they are there for a screen reader. */
@@ -38,14 +38,29 @@ type Props = {
   onLayout: (layout: SessionsLayout) => void;
 };
 
-export function SessionsPageBar({ folders, text, sort, layout, summary, quiet, labels, onText, onSort, onLayout }: Props) {
+export function SessionsPageBar({ folders, text, sort, layout, mapLabel, summary, quiet, labels, onText, onSort, onLayout }: Props) {
   const composing = useRef(false);
   const chord = keysFor("sessions.search")[0];
   return (
     <div className="page-tools">
-      {folders}
-      <div className="page-tools-end">
-        <span className={quiet ? "sr-only" : "sessions-summary"} role="status">{summary}</span>
+      <div className="sessions-filters">
+        {folders}
+        <span className={quiet ? "sr-only" : "sessions-summary"} role="status" title={summary}>{summary}</span>
+      </div>
+      <div className="page-tools-end" onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const target = event.target as HTMLElement;
+        if (!target.matches('.sessions-layout [role="radio"]')) return;
+        const choices = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.sessions-layout [role="radio"]')];
+        const index = choices.indexOf(target as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1
+          : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index + choices.length - 1) % choices.length
+          : event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % choices.length : -1;
+        if (next < 0) return;
+        event.preventDefault();
+        choices[next].focus();
+        choices[next].click();
+      }}>
         <label className="search-field page-search" role="search">
           <Icon name="search" size={13} />
           <input
@@ -77,6 +92,7 @@ export function SessionsPageBar({ folders, text, sort, layout, summary, quiet, l
         </label>
         <DesktopSelect
           className="sessions-sort"
+          popoverPlacement="bottom"
           ariaLabel={labels.sessionsSort}
           value={sort}
           placeholder={labels.sessionsSort}
@@ -88,6 +104,7 @@ export function SessionsPageBar({ folders, text, sort, layout, summary, quiet, l
           ]}
         />
         <SegmentedControl
+          className="sessions-layout"
           size="sm"
           ariaLabel={labels.sessionsLayout}
           value={layout}
@@ -95,6 +112,7 @@ export function SessionsPageBar({ folders, text, sort, layout, summary, quiet, l
           options={[
             { value: "list", title: labels.sessionsList, label: <><Icon name="list" size={13} /><span>{labels.sessionsList}</span></> },
             { value: "board", title: labels.sessionsBoard, label: <><Icon name="board" size={13} /><span>{labels.sessionsBoard}</span></> },
+            { value: "map", title: mapLabel, label: <><Icon name="graph" size={13} /><span>{mapLabel}</span></> },
           ]}
         />
       </div>

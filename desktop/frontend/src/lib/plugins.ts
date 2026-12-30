@@ -84,10 +84,10 @@ export function primaryEntry(plugin: PluginInfo, labels: AppCopy): PluginEntry |
   return { plugin, title: labels.pluginEntryImport, hint: labels.pluginEntryImportHint, sourceId: plugin.importSource?.id ?? "" };
 }
 
-/** The rail's plugin buttons: enabled, with a primary entry, and not hidden by the user. */
+/** Only running entries with a real source can be invoked. An empty id opens the aggregate. */
 export function railPlugins(plugins: PluginInfo[], hidden: ReadonlySet<string>, labels: AppCopy): PluginEntry[] {
   return plugins
-    .filter((plugin) => plugin.enabled && !hidden.has(plugin.manifest.id))
+    .filter((plugin) => plugin.enabled && plugin.state === "running" && plugin.importSource?.id && !hidden.has(plugin.manifest.id))
     .map((plugin) => primaryEntry(plugin, labels))
     .filter((entry): entry is PluginEntry => entry !== null);
 }

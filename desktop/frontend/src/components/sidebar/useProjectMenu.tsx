@@ -9,14 +9,17 @@ import type { sidebarCopy } from "./sidebar-copy";
 
 type Input = {
   copy: (typeof sidebarCopy)["en"];
+  projects: readonly ListedProject[];
   order: readonly string[];
   onOrder: (order: string[]) => void;
   onGo: (path: string, route: WorkspaceRoute) => void;
   onRemove: (path: string) => void;
+  onImport?: (path: string) => void;
 };
 
-export function useProjectMenu({ copy, order, onOrder, onGo, onRemove }: Input) {
-  const [menu, setMenu] = useState<{ project: ListedProject; at: { x: number; y: number } } | null>(null);
+export function useProjectMenu({ copy, projects, order, onOrder, onGo, onRemove, onImport }: Input) {
+  const [menu, setMenu] = useState<{ path: string; at: { x: number; y: number } } | null>(null);
+  const project = menu && projects.find((row) => row.path === menu.path);
 
   const items = ({ path, name, open, missing }: ListedProject): ContextMenuItem[] => {
     const index = order.indexOf(path);
@@ -29,6 +32,7 @@ export function useProjectMenu({ copy, order, onOrder, onGo, onRemove }: Input) 
       ...(missing ? [] : [
         { id: "new", label: copy.newIn(name), icon: "newThread" as const, run: () => onGo(path, { kind: "new-task" }) },
         { id: "sessions", label: copy.sessionsOf, icon: "sessions" as const, run: () => onGo(path, { kind: "sessions", folder: "all", layout: "list" }) },
+        ...(onImport ? [{ id: "import", label: copy.importHere, icon: "import" as const, run: () => onImport(path) }] : []),
         // Core shows folders of the open project only.
         ...(open ? [{ id: "reveal", label: copy.reveal, icon: "reveal" as const, run: () => void bridge.revealInFinder("").catch(() => undefined) }] : []),
       ]),
@@ -42,14 +46,14 @@ export function useProjectMenu({ copy, order, onOrder, onGo, onRemove }: Input) 
   };
 
   return {
-    openPath: menu?.project.path ?? "",
-    open: (project: ListedProject, at: { x: number; y: number }) => setMenu({ project, at }),
+    openPath: project?.path ?? "",
+    open: (path: string, at: { x: number; y: number }) => setMenu({ path, at }),
     node: (
       <ContextMenu
-        open={menu !== null}
+        open={Boolean(project)}
         at={menu?.at ?? { x: 0, y: 0 }}
-        label={menu ? copy.projectMenu(menu.project.name) : ""}
-        items={menu ? items(menu.project) : []}
+        label={project ? copy.projectMenu(project.name) : ""}
+        items={project ? items(project) : []}
         onClose={() => setMenu(null)}
       />
     ),

@@ -15,7 +15,7 @@ const params = new URLSearchParams(window.location.search);
 // flag a test that reloads to verify tab persistence opens with.
 const keepTabs = params.get("tabs") === "keep";
 const kept = Object.keys(localStorage)
-  .filter((key) => key === "lcx-rail-plugins" || (keepTabs && key.startsWith("lcx-workbench:")))
+  .filter((key) => key === "lcx-rail-plugins" || key === "lcx-sidebar-import-placement" || key === "lcx-effort-style" || (keepTabs && key.startsWith("lcx-workbench:")))
   .map((key) => [key, localStorage.getItem(key)!] as const);
 localStorage.clear();
 for (const [key, value] of kept) localStorage.setItem(key, value);

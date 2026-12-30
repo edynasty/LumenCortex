@@ -1,0 +1,36 @@
+const states: Record<string, string> = {
+  ready: "就绪", disabled: "已停用", enabled: "已启用", active: "有效", revoked: "已撤销", draft: "草稿",
+  prepared: "待授权", authorized: "已授权", consumed: "已使用", template: "已授权模板", staged: "等待交接",
+  waiting_dispatch: "等待派活结果", waiting_event: "等待事件", awaiting_card: "等待答复", pending: "待处理",
+  running: "运行中", admitting: "准入中", reconciling: "核对中", cancelling: "正在取消", cancelled: "已取消",
+  queued: "已排队", completed: "已完成", succeeded: "成功", failed: "失败", blocked: "已阻断", expired: "已过期",
+  approved_disabled: "已批准，未启用", rejected: "已拒绝", answered: "已答复", proposed: "待评审", paused: "已暂停",
+  budget_exhausted: "预算耗尽", closed: "未打开", unknown: "未知", frozen: "未核对，已冻结", measured: "已计量",
+  applied: "已应用", observed: "已观察", outcome_unknown: "结果未知", continuous: "持续执行", watch: "事件监听",
+  not_probed: "未探测", authorization_required: "需要独立授权", order_required: "需要工单", setup_required: "需配置",
+  once: "单次", interval: "按间隔", runtime_event: "运行事件", ready_only: "仅已打开的工作区", managed: "允许受管冷启动",
+};
+const failures: Record<string, string> = {
+  PERMISSION_DENIED: "当前客户端的权限不足，请核对授权。", CONNECTION_CHANGED: "连接或授权已变化，请刷新后核对。",
+  INVALID_ARGUMENT: "请检查输入、期限和版本。", NOT_SUPPORTED: "当前服务不支持此操作。", NOT_FOUND: "记录不存在或已不可见。",
+  PRECONDITION_FAILED: "状态或版本已变化，请按最新记录重新核对。", CONFLICT: "其他窗口已更新记录，请核对后再操作。",
+  STALE_EPOCH: "执行身份已变化，原操作未生效。", IDEMPOTENCY_CONFLICT: "此命令标识已用于不同的请求。",
+};
+export const museCopy = {
+  tabs: { bot: "助手", goals: "目标", cards: "待办", routines: "例行任务", dispatch: "派活" },
+  inspectFirst: "原命令已结算但副作用未知。请检查目标状态，不要重发。", cardRef: "待办 ID", dispatchRef: "派活 ID", session: "控制会话", allowance: "可用额度未知，请先核对副作用。", recent: "最近执行", noHistory: "暂无执行记录", reviewDigest: "配置摘要", executionScope: "实际范围符合约定", thresholds: "变更未超限", badge: "待答复", acknowledged: "已记录放弃，未释放未核对的额度。",
+  back: "返回欢迎页", refresh: "刷新", global: "全局工作台", connection: "连接本机服务", client: "客户端", access: "查看权限",
+  offline: "未连接本机服务。请检查服务和客户端身份后重试。", loading: "正在读取…", empty: "暂无记录", first: "回到首页", next: "下一页",
+  unauthorized: "尚未授予 Muse 访问权限", authHelp: "由所有者通过 lcx daemon client grants 管理。先核对已有权限，再保留原授权并按需添加。连接本身不会修改授权。",
+  missing: "缺少权限或服务能力：", receipt: "命令核对：", reconcile: "核对原命令", uncertain: "命令结果尚未确认，请核对原命令，不要再次提交。",
+  liveLost: "实时授权结果未确认，请查看当前执行，不要重发。", committed: "服务已接收操作，执行结果以最新记录为准。",
+  failure: (code = "") => failures[code] ?? `操作未完成：${code || "连接中断"}`, state: (value?: string) => value ? states[value] ?? value : "—",
+  bot: "助手", create: "创建助手", botId: "助手 ID", displayName: "显示名称", enable: "启用", disable: "停用", stopBot: "停用助手会停止正在进行的工作。确认停用？",
+  newBot: "新建助手", noBot: "创建第一个助手，启用后即可绑定工作区。", talk: "手动对话", send: "发送", turnHint: "手动对话不获得派活权限。", cancel: "取消", reply: "答复", turnId: "对话轮次 ID", lookup: "查看",
+  memory: "长期记忆", stable: "仅记录稳定偏好，不填写密钥、临时任务或工单。", save: "保存", conflict: "记忆已有新版本。草稿已保留，请对比后再保存。", useRemote: "使用最新内容", compare: "与最新版本合并后继续编辑",
+  bindings: "绑定的工作区", bind: "绑定", bindingHint: "绑定不会授予执行权限。只有已打开且可信的项目可以绑定。", remove: "撤销绑定", removeConfirm: "撤销绑定将停止关联执行。确定撤销？", workspace: "工作区", noBinding: "不绑定工作区", target: "目标工作区", source: "事件来源 Session ID", event: "事件类型",
+  goal: "目标", createGoal: "创建目标草稿", mode: "运行方式", objective: "任务内容", required: "结果 JSON 必填键（逗号分隔）", final: "最终答案 SHA-256（sha256:…）", acceptance: "验收条件", enableContinuous: "开启会话持续模式", disableContinuous: "关闭会话持续模式", authorize: "授权执行", resume: "恢复", pause: "暂停", decisions: "执行与决策", attempt: "当前尝试", history: "历史", effects: "副作用核对", inspect: "检查副作用", abandon: "放弃未确认结果", applied: "确认已生效", notApplied: "确认未生效", effectWarning: "仅按已核实的副作用处理，不能据此重放。确认记录？",
+  budget: "预算", attempts: "尝试次数", requests: "模型请求", tools: "工具调用", wall: "执行时间（毫秒）", deadline: "截止时间", increase: "提高预算", spent: "已用", held: "预留", frozen: "冻结", limit: "上限", remaining: "剩余", verify: "验证", delivery: "交付", result: "结果", revision: "版本", reason: "原因", expired: "已过期", yes: "是", no: "否", until: "有效至", approvalWarning: "确认后将按当前范围、预算和验收条件执行。继续？",
+  cards: "待处理决策", decisionHint: "答复只记录本次选择，不授予执行权限。", confirm: "确认", reject: "拒绝", decision: "决定", continuation: "后续处理", action: "关联动作", proposals: "待评审提案", routines: "已评审任务", approve: "批准但不启用", revoke: "撤销授权", approveHint: "批准不等于启用。只有单独启用后才会运行，派活仍需要独立工单。", scope: "执行范围", trigger: "触发条件", discovery: "主动发现", interval: "间隔（秒）", perScan: "每次扫描上限", grant: "授权", quota: "单次额度", window: "周期额度", revokeHint: "撤销会终止当前执行，并阻止后续启动。确定撤销？",
+  orders: "工单", dispatches: "执行记录", newOrder: "准备工单", prepare: "冻结为待授权工单", approveOrder: "授权这份工单", dispatch: "派活一次", harness: "执行器", model: "模型标识", modeId: "模式标识", activation: "打开方式", paths: "允许变更的相对路径（每行一项，空白为只读）", files: "变更文件数", bytes: "变更字节数", patch: "补丁字节数", fallback: "我接受外部执行只按时间与变更量约束，模型请求和工具次数不可计量。", probe: "探测 OMP", registered: "已注册", probed: "已探测", confirmed: "设置已确认", available: "准入", actual: "实际执行", submitted: "已提交", steer: "发送已审核指令", instruction: "补充指令", stage: "提交指令供审核", stop: "请求取消", cancelling: "取消不会撤销已发生的副作用。确认取消？", stopReason: "停止原因", exit: "退出码", cleanup: "清理已确认", forced: "强制退出", metering: "计量", evidence: "验收证据", unknown: "未知", live: "实时权限请求", liveHint: "仅对当前进程的这一次请求有效，不会存为待办。", allow: "仅允许一次", deny: "仅拒绝一次", checkout: "隔离检出", noSteer: "此执行器不支持追加指令。", noMerge: "派活使用独立检出，不自动合并。", stateLabel: "状态", over: "已截止", change: "变更", availableAt: "探测时间", id: "标识", control: "控制版本", order: "工单", digest: "摘要", full: "详情", close: "关闭", choose: "请选择", started: "开始时间", countdown: "剩余秒数", records: "记录", readOnly: "只读", frozenHint: "存在未核对的副作用，暂不可用。",
+};

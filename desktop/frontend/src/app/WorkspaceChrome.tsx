@@ -42,7 +42,7 @@ import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ModeStack } from "../workbench/mode/ModeStack";
 import { TitleModeSwitch, type InboxRequest } from "./TitleModeSwitch";
 import { useModeFocus } from "../workbench/mode/useModeFocus";
-import { activeTab, canGoBack, canGoForward } from "../workbench/store/reducer";
+import { activeTab, canGoBack, canGoForward, currentPosition } from "../workbench/store/reducer";
 import { workbench } from "../workbench/store/store";
 import type { WorkbenchState } from "../workbench/store/types";
 import { bounded } from "../components/primitives/ContributionBoundary";
@@ -79,6 +79,7 @@ export type WorkspaceChromeProps = {
   debugAgents: DebugAgentRuns;
   /** Core's plugins, for the sidebar's pinned entries. */
   plugins: PluginInfo[];
+  pluginsLoading: boolean;
   layout: LayoutPreference;
   sidebarDrawerOpen: boolean;
   auxiliary: Auxiliary;
@@ -99,7 +100,7 @@ export type WorkspaceChromeProps = {
   onOpenSettings: () => void;
   onOpenPalette: () => void;
   onNewTask: () => void;
-  onOpenImport: (sourceId: string) => void;
+  onOpenImport: (sourceId: string, projectPath?: string) => void;
   onPickWorkspace: () => void;
   onGo: (path: string, route: WorkspaceRoute) => void;
   onDeleteThread: (thread: ListedThread) => void;
@@ -171,6 +172,7 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
       composing={route.kind === "new-task"}
       settingsOpen={props.settingsOpen}
       plugins={props.plugins}
+      pluginsLoading={props.pluginsLoading}
       locale={props.locale}
       labels={labels}
       onGo={leave(props.onGo)}
@@ -213,6 +215,8 @@ export function WorkspaceChrome(props: WorkspaceChromeProps) {
         <PageBar {...pageBarProps} route={route} size={size} current={current} parent={props.parent} />
       ) : null}
       panelLabelledBy={agents ? `tab-${workbenchState.agents.activeTabId}` : undefined}
+      pageKey={`${props.workspaceGeneration}:${agents ? `tab-${tab.id}:${tab.ref.key}:${currentPosition(tab).view}`
+        : `editor-${workbenchState.ide.groups.find((group) => group.id === workbenchState.ide.activeGroupId)?.activeEditorId}`}`}
       overlayPage={agents && props.workspace !== "" && route.kind === "settings"}
       overlays={props.overlays}
       statusBar={ideSeen ? <div className="ide-status-slot" hidden={agents}>{bounded(labels.ideStatusBar, [props.workspace], labels, (

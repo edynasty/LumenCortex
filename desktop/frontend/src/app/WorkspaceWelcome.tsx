@@ -12,6 +12,7 @@ type Props = {
   onOpenWorkspace: (path: string) => void;
   /** A conversation without a project; absent until its folder is known. */
   onNoProject?: () => void;
+  onMuse: () => void;
   overlays: ReactNode;
 };
 
@@ -29,6 +30,7 @@ export function WorkspaceWelcome(props: Props) {
         onPickWorkspace={props.onPickWorkspace}
         onOpenWorkspace={props.onOpenWorkspace}
         onNoProject={props.onNoProject}
+        onMuse={props.onMuse}
       />
       {props.overlays}
     </div>

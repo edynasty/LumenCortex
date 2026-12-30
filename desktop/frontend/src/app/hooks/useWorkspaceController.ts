@@ -371,7 +371,7 @@ export type OmpImportSheet = {
   sourceId: string;
   setOpen: (open: boolean) => void;
   /** Opens on one plugin's import source (empty when Core reports none). */
-  openFor: (sourceId: string) => void;
+  openFor: (sourceId: string, path?: string) => void;
   openSession: (sessionId: string) => Promise<void>;
 };
 
@@ -380,19 +380,19 @@ export type OmpImportSheet = {
 // imported root is selected; the native thread view then shows it. A project switch closes the
 // sheet, because its list belongs to the previous workspace.
 export function useOmpImportSheet({ workspace, setWorkspaceState, setError, resetSessionRuntime, setRoute }: OmpImportSheetOptions): OmpImportSheet {
-  const [open, setOpen] = useState(false);
-  const [sourceId, setSourceId] = useState("");
-  const lastWorkspace = useRef(workspace);
+  const [sheet, setSheet] = useState<{ path: string; source: string }>();
+  const open = sheet?.path === workspace;
+  const sourceId = sheet?.source ?? "";
+  // A cross-project action can arrive in the same render as the new owner.
+  // Never render source handles in a different workspace, even for one frame.
   useEffect(() => {
-    if (lastWorkspace.current === workspace) return;
-    lastWorkspace.current = workspace;
-    setOpen(false);
+    setSheet((current) => current?.path === workspace ? current : undefined);
   }, [workspace]);
-
-  const openFor = useCallback((source: string) => {
-    setSourceId(source);
-    setOpen(true);
-  }, []);
+  const openFor = useCallback((source: string, path = workspace) => setSheet({ path, source }), [workspace]);
+  const setOpen = useCallback((visible: boolean) => {
+    if (visible) openFor("");
+    else setSheet(undefined);
+  }, [openFor]);
 
   const openSession = useCallback(async (sessionId: string) => {
     setOpen(false);

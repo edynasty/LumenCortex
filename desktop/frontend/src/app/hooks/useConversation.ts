@@ -66,7 +66,8 @@ export function useConversation(options: Options) {
   const busy = options.busy || workspaceOpening;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
-  const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening, config.globalDigest);
+  const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening,
+    `${config.globalDigest}\0${config.workspaceDigest ?? ""}`);
   const activeRunId = running ? options.activeRuns?.find((run) => run.sessionId === sessionId)?.runId : undefined;
   const resolvedRuntime = useResolvedRuntime(session);
   const runtime = useMemo<SessionRuntimeView>(
@@ -96,7 +97,21 @@ export function useConversation(options: Options) {
   const { agent, modelRef, selectModel, resetModelChoice, agentModelRef } = useComposerAgents({
     catalog, config, session, sessionId, preferred: options.preferredModel,
   });
-  const models = useComposerModelControls({ config, session, labels, selectModel, modelRef, onModelChosen: options.rememberModel });
+  const selectNative = useCallback((ref: string) => selectModel(ref, harness.external && !harness.pinned),
+    [selectModel, harness.external, harness.pinned]);
+  const models = useComposerModelControls({ config, session, labels, selectModel: selectNative, modelRef, onModelChosen: options.rememberModel });
+  // The choice can change the price of this request. Never carry it into another
+  // composer, model, workspace or conversation, nor send it to an ACP peer.
+  const model = config.models.find((item) => item.ref === modelRef);
+  const target = useMemo(() => ({}), [workspaceGeneration, workspace, sessionId, agent.agentId, agent.selected?.digest,
+    modelRef, model?.modelID, model?.supportsFast, config.globalDigest, config.workspaceDigest, harness.id]);
+  const [tier, setTier] = useState<{ target: object; value: "priority" | "none" }>();
+  const supportsFast = !harness.external && model?.supportsFast === true;
+  const serviceTier = supportsFast && tier?.target === target ? tier.value : undefined;
+  const fast = supportsFast ? {
+    enabled: (serviceTier ?? (agent.selected?.serviceTier || model.serviceTier)) === "priority",
+    toggle: (enabled: boolean) => setTier({ target, value: enabled ? "priority" : "none" }),
+  } : undefined;
 
   const harnessBlocked = harness.ready ? undefined : harness.status === "untrusted" ? labels.harnessTrust
     : harness.status === "resume_unsupported" ? labels.harnessResumeUnsupported : labels.harnessUnavailable;
@@ -125,8 +140,8 @@ export function useConversation(options: Options) {
     harnessStartHint: labels.harnessStartHint,
     onHarnessSubmitted: harness.external ? harness.submitted : undefined,
     getAgentConfig: () => harness.external ? { harness: harness.id, harnessSettings: harness.settings }
-      : buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
-      session ? sessionUI(session).delegation : "none", agent.composerAgent.locked ? undefined : agent.agentId, models.effectiveEffort),
+      : { ...buildAgentConfig(agentModelRef(), options.policy, options.maxSteps,
+        session ? sessionUI(session).delegation : "none", agent.composerAgent.locked ? undefined : agent.agentId, models.effectiveEffort), serviceTier },
     setWorkspaceState,
     onCreated: options.onCreated,
     onReviewSent: options.onReviewSent,
@@ -155,6 +170,7 @@ export function useConversation(options: Options) {
   const resetComposer = useCallback(() => {
     resetHarness();
     resetModelChoice();
+    setTier(undefined);
     resetData();
     clearAttachments();
     setRuntimeKind("local");
@@ -193,6 +209,7 @@ export function useConversation(options: Options) {
     /** The composer's agent chip; `selectedAgent` caps the Run pane like it caps the turn (ADR-0009). */
     agent: agent.composerAgent,
     selectedAgent: agent.selected,
+    fast,
     modelRef,
     pickerModels: models.pickerModels,
     recentModelRefs: models.recentModelRefs,

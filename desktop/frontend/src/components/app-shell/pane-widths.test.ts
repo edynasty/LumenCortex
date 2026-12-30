@@ -39,6 +39,16 @@ describe("paneWidths", () => {
     }
   });
 
+  it("allows the right splitter to borrow the sidebar's spare width without reducing the main pane below its minimum", () => {
+    for (const [spec, side, min] of [[agents, PROJECTS_WIDTH, MAIN_MIN], [ide, SIDEBAR_WIDTH, IDE_MAIN_MIN]] as const) {
+      const { inspectorMax } = mainWidth(1920, spec, side.max, spec.bounds.initial);
+      const result = mainWidth(1920, spec, side.max, inspectorMax);
+      expect(result.sidebarW).toBe(side.min);
+      expect(result.main).toBe(min);
+      expect(result.inspectorW).toBeGreaterThan(1100);
+    }
+  });
+
   it("gives the saved widths back unchanged once the window has room for them", () => {
     expect(mainWidth(1920, agents, 300, 400)).toMatchObject({ sidebarW: 300, inspectorW: 400 });
     expect(mainWidth(1920, ide, 300, 600)).toMatchObject({ sidebarW: 300, inspectorW: 600 });

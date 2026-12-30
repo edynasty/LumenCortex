@@ -1061,6 +1061,79 @@ test.describe("Core-backed interactions", () => {
     expect(sent?.policy).toBeTruthy();
   });
 
+  test("Fast follows the effort presentation and sends the selected tier; the meter reports the live window", async ({ page }) => {
+    await open(page, "", 1180);
+    await openThread(page, "Improve review diff rendering");
+    const meter = page.getByRole("button", { name: "50% of the usable window occupied" });
+    const details = page.getByRole("dialog", { name: /context window/ });
+    await meter.hover();
+    await expect(details).toContainText("50%");
+    await details.hover();
+    await expect(details).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    const bar = page.locator(".composer-bar");
+    const chip = bar.getByRole("button", { name: /^Effort:/ });
+    const fast = bar.getByRole("switch", { name: "Fast mode" });
+    await expect(fast).not.toBeChecked();
+    await fast.click();
+    await chip.click();
+    await page.getByRole("menuitem", { name: /Slider/ }).click();
+    await expect(fast).toHaveCount(0);
+    await chip.click();
+    const slider = bar.getByRole("slider", { name: "Effort" });
+    await slider.press("End");
+    await expect(slider).toHaveAttribute("aria-valuetext", "High");
+    await expect(bar.getByRole("dialog").getByRole("switch")).toBeChecked();
+    await bar.getByRole("button", { name: /Dropdown/ }).click();
+    await expect(fast).toBeChecked();
+    await expect(chip).toHaveAccessibleName("Effort: High");
+    const sent = page.waitForEvent("console", (message) => message.text().startsWith("effort-tier:"));
+    await page.evaluate(() => {
+      const app = window.go!.main!.App!;
+      const original = app.ContinueAgent.bind(app);
+      app.ContinueAgent = (id, message, config) => {
+        console.log(`effort-tier:${config.effort}:${config.serviceTier}`);
+        return original(id, message, config);
+      };
+    });
+    await page.getByRole("textbox", { name: FOLLOW_UP }).fill("Review the diff");
+    await page.getByRole("button", { name: "Resume" }).click();
+    expect((await sent).text()).toBe("effort-tier:high:priority");
+  });
+
+  test("a wide right panel expands and restores the user's exact split and draft", async ({ page }) => {
+    await open(page, "", 1568);
+    await openThread(page, "Provider settings refactor");
+    const input = page.getByRole("textbox", { name: FOLLOW_UP });
+    await input.fill("Keep this draft");
+    await page.keyboard.press("ControlOrMeta+i");
+    const pane = page.locator(".inspector-slot");
+    const splitter = pane.getByRole("separator").first();
+    const point = (await splitter.boundingBox())!;
+    await page.mouse.move(point.x + point.width - 2, point.y + 50);
+    await page.mouse.down();
+    await page.mouse.move(point.x - 360, point.y + 50, { steps: 8 });
+    await page.mouse.up();
+    const wide = (await pane.boundingBox())!.width;
+    expect(wide).toBeGreaterThan(640);
+    await page.getByRole("button", { name: "Expand right panel" }).click();
+    expect((await pane.boundingBox())!.width).toBeGreaterThan(1200);
+    await expect(input).toBeHidden();
+    await page.getByRole("button", { name: "Restore right panel" }).click();
+    expect((await pane.boundingBox())!.width).toBe(wide);
+    await expect(input).toHaveValue("Keep this draft");
+    await page.getByRole("button", { name: "Expand right panel" }).click();
+    await page.keyboard.press("ControlOrMeta+/");
+    await expect(input).toBeFocused();
+    await page.getByRole("button", { name: "Expand right panel" }).click();
+    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await expect(page.getByRole("textbox", { name: "Search models" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await splitter.press("End");
+    expect((await page.locator(".work-main").boundingBox())!.width).toBeGreaterThanOrEqual(460);
+  });
+
   test("the effort picker offers Auto and only the selected model's levels, and disables when fixed", async ({ page }) => {
     await open(page, "", 1180);
     // GPT-5.6 has efforts; the effort chip opens a menu with Default + Auto + its levels.
@@ -1109,13 +1182,13 @@ test.describe("Core-backed interactions", () => {
       };
     });
 
-    // Auto is the first selectable row after Default, with its heuristic note.
+    // Auto is a concise choice, not a paragraph about how the runtime decides.
     const chip = page.getByRole("button", { name: /^Effort:/ });
     await chip.click();
     const menu = page.getByRole("menu", { name: "Effort" });
     await expect(menu.getByRole("menuitemradio")).toHaveCount(5);
     const auto = menu.getByRole("menuitemradio", { name: /^Auto/ });
-    await expect(auto).toContainText("heuristic rules unless effort.auto.model");
+    await expect(auto).toHaveText("Auto");
     await page.keyboard.press("Escape");
 
     // Keyboard: opening focuses the checked row (Default), ArrowDown walks to Auto, Enter picks.
@@ -1219,22 +1292,50 @@ test.describe("Core-backed interactions", () => {
     await expect(page.locator(".composer-env .runtime-identity")).toBeVisible();
     await expect(page.locator(".composer-env .runtime-identity")).toContainText("Worktree");
     await expect(page.locator(".composer-env .runtime-identity")).toContainText("lumencortex/demo");
-    await expect(strip.getByRole("button")).toHaveCount(0);
+    await strip.locator(".location-trigger").click();
+    await expect(strip.getByRole("dialog")).toContainText("LumenCortex");
+    await expect(strip.getByRole("button", { name: /^Run in:/ })).toHaveCount(0);
   });
 
   test("the external executor's model menu stays usable near the top of a scrolling home page", async ({ page }) => {
     await open(page, "harness=live", 820);
     await page.setViewportSize({ width: 820, height: 510 });
-    await page.getByRole("button", { name: /^Executor:/ }).click();
-    await page.getByRole("menuitemradio", { name: /^OMP/ }).click();
-    const chip = page.locator(".harness-options .model-chip");
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await page.getByRole("button", { name: /^OMP/ }).click();
+    const chip = page.locator(".composer-bar > .model-anchor .model-chip");
     await expect(chip).toBeEnabled();
     await chip.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await chip.click();
-    const model = page.getByRole("option", { name: /demo\/long-context/ });
+    await page.getByRole("textbox", { name: "Search models" }).fill("long-context");
+    const model = page.getByRole("listbox").getByRole("group", { name: "OMP" }).getByRole("option", { name: /demo\/long-context/ });
     await expect(model).toBeInViewport();
     await model.click();
     await expect(chip).toContainText("demo/long-context");
+  });
+
+  test("a draft can pick a cached peer model, switch peers and return to LCX without changing its prompt", async ({ page }) => {
+    await open(page, "harness=live", 560);
+    const input = page.locator(".composer textarea");
+    await input.fill("Review the diff");
+    const chip = page.locator(".composer-bar > .model-anchor .model-chip");
+    const search = page.getByRole("textbox", { name: "Search models" });
+    await chip.click();
+    await expect(page.getByRole("button", { name: "Refresh all external models" })).toBeEnabled();
+    await search.fill("omp");
+    await search.press("Enter");
+    await expect(chip).toContainText("OMP");
+    await chip.click();
+    await search.fill("agy");
+    await search.press("Enter");
+    await expect(chip).toContainText("Antigravity");
+    await chip.click();
+    await search.fill("gpt-5.6-mini");
+    await search.press("Enter");
+    await expect(chip).toHaveAccessibleName("Model: GPT-5.6 Mini");
+    await expect(input).toHaveValue("Review the diff");
+    const calls = await page.evaluate(() => (window as Window & { __lcxCalls?: string[] }).__lcxCalls ?? []);
+    expect(calls).toContain("HarnessCatalog");
+    expect(calls).not.toContain("DiscoverHarness");
   });
 
   test("the composer shortcuts focus the input and open the model picker", async ({ page }) => {
@@ -1480,13 +1581,13 @@ test.describe("OMP session import", () => {
     await sheet.getByRole("button", { name: "Open", exact: true }).click();
     await expect(sheet).toBeHidden();
     await expect(page.locator('[role="tab"][aria-selected="true"]')).toContainText("Migration notes");
-    await expect(page.locator(".notice-line").filter({ hasText: "OMP notice" })).toBeVisible();
+    await expect(page.locator(".notice-line").filter({ hasText: "Source notice" })).toContainText("[OMP async-result]");
     await expect(page.locator(".notice-line").filter({ hasText: "History imported from another runtime" })).toBeVisible();
 
     await nav(page).getByRole("button", { name: "Import sessions" }).click();
     await sheet.getByRole("button", { name: /Fix the parser bug/ }).click();
     await expect(sheet.getByText("Fix the parser bug in src/parse.go.")).toBeVisible();
-    await expect(sheet.locator(".omp-safety")).toContainText("Hidden reasoning is not imported");
+    await expect(sheet.locator(".omp-safety")).toContainText("Hidden reasoning is excluded");
     await expect(sheet.locator(".omp-counts")).toContainText("Thinking blocks left out");
     await sheet.getByRole("button", { name: "Import", exact: true }).click();
 

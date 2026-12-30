@@ -3,13 +3,13 @@
  * be done here is what the runtime allows: apply them, open the thread that works in it, remove it. A
  * borrowed worktree and one an agent works in are read-only.
  */
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { copyText } from "../../lib/clipboard";
 import { presentError } from "../../lib/error-presentation";
 import type { WorktreeInspection } from "../../types";
 import { ChangesPanel } from "../changes/ChangesPanel";
-import { sessionChangesSource } from "../changes/useChanges";
+import type { CheckoutSource } from "../changes/useChanges";
 import { ContextMenu } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -24,6 +24,7 @@ import { ScmHead } from "./ScmHead";
 import { ScmConflicts, ScmNote } from "./ScmNote";
 
 type Props = {
+  source: CheckoutSource;
   worktree: ScmWorktree;
   /** Core's report on the worktree; absent until it is read, or when it could not be. */
   inspection?: WorktreeInspection;
@@ -55,7 +56,7 @@ function CommitList({ commits, labels }: { commits: readonly string[]; labels: A
   );
 }
 
-export function ScmWorktreeView({ worktree, inspection, conflicts, labels, onOpenThread, onCleanupWorktree, onChanged, onOpenInIde }: Props) {
+export function ScmWorktreeView({ source, worktree, inspection, conflicts, labels, onOpenThread, onCleanupWorktree, onChanged, onOpenInIde }: Props) {
   const { session, runtime, title, phase } = worktree;
   const [tab, setTab] = useState<"changes" | "commits">("changes");
   const [menu, setMenu] = useState<{ x: number; y: number; endX: number; endY: number } | null>(null);
@@ -64,7 +65,6 @@ export function ScmWorktreeView({ worktree, inspection, conflicts, labels, onOpe
   const borrowed = inspection?.role === "borrower";
   const commits = inspection?.unappliedCommits ?? [];
   const path = inspection?.path || runtime.path;
-  const source = useMemo(() => sessionChangesSource(session.id), [session.id]);
 
   const changed = () => {
     setRevision((value) => value + 1);

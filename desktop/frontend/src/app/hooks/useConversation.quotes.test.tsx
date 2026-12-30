@@ -49,7 +49,7 @@ function quote(line: number, overrides: Partial<EditorSelectionQuote> = {}): Edi
   return { ...merged, id: [merged.workspace, merged.checkoutKey, merged.path, merged.revision, line, line].join("\n") };
 }
 
-function render(initial: { sessionId: string; workspace?: string; sessionList?: Session[]; noProject?: boolean }) {
+function render(initial: { sessionId: string; workspace?: string; sessionList?: Session[]; noProject?: boolean; modelID?: string; revision?: string }) {
   return renderHook((props: typeof initial) => {
     const drafts = useComposerDrafts();
     const quotes = useComposerQuotes();
@@ -60,7 +60,7 @@ function render(initial: { sessionId: string; workspace?: string; sessionList?: 
       noProject: props.noProject,
       sessions: props.sessionList ?? sessions,
       activeRunIds: new Set(),
-      config: { models: [] } as never,
+      config: { models: props.modelID ? [{ ref: "", modelID: props.modelID, supportsFast: true }] : [], globalDigest: props.revision } as never,
       catalog: {} as never,
       drafts,
       quoteStore: quotes,
@@ -87,6 +87,18 @@ beforeEach(() => {
   vi.spyOn(bridge, "inspectSessionWorktree").mockResolvedValue({
     sessionId: "w", runtimeKind: "worktree", role: "owner", checkoutIdentity: WORKTREE, branch: "feat/x", exists: true, registered: true, branchExists: true,
   });
+});
+
+it("does not transfer Fast billing consent to a different upstream or configuration under the same alias", () => {
+  const { result, rerender } = render({ sessionId: "a", modelID: "first", revision: "v1" });
+  const config = () => (sent.options.at(-1)!.getAgentConfig as () => { serviceTier?: string })();
+  act(() => result.current.fast!.toggle(true));
+  expect(config().serviceTier).toBe("priority");
+  rerender({ sessionId: "a", modelID: "second", revision: "v1" });
+  expect(config().serviceTier).toBeUndefined();
+  act(() => result.current.fast!.toggle(true));
+  rerender({ sessionId: "a", modelID: "second", revision: "v2" });
+  expect(config().serviceTier).toBeUndefined();
 });
 
 describe("useConversation quotes (CP-F03)", () => {
