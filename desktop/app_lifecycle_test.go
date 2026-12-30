@@ -21,6 +21,20 @@ import (
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
+func TestUpdateBindingsRejectUnverifiedInstall(t *testing.T) {
+	app := newTestApp(t)
+	defer app.shutdown(t.Context())
+	before := app.GetUpdateState()
+	if before.Phase != "idle" || before.CurrentVersion != appVersion {
+		t.Fatalf("unexpected update state: %+v", before)
+	}
+	for _, action := range []string{"download", "install", "confirm", "https://untrusted.invalid/update.zip"} {
+		if _, err := app.UpdateAction(action); err == nil || app.GetUpdateState() != before {
+			t.Fatalf("accepted %q without a verified release", action)
+		}
+	}
+}
+
 // These tests drive the Wails-bound App methods, not the backend beneath them: the binding chooses the
 // context a call runs under, and a context the binding cancels on return must not end work Core is meant
 // to keep running (DFR-01, DFR-02). They use the real Engine, a scripted provider (no model request leaves

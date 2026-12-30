@@ -39,6 +39,7 @@ const subscriptions = {
   onManagedTerminalOutput: "event:terminal:output",
   onManagedTerminalExit: "event:terminal:exit",
   onMenuCommand: "event:menu:command",
+  onDesktopUpdate: "event:desktop:update",
 };
 
 function walk(dir) {

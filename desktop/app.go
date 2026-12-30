@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/update"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -14,6 +15,7 @@ var errAppClosing = errors.New("application is shutting down")
 type App struct {
 	ctx     context.Context
 	backend *backend.Runtime
+	updates *update.Manager
 	// life ends at shutdown (stopLife): a binding that waits on the daemon for as long as the work runs
 	// (a kernel cell) returns then; the work itself is the daemon's (LIFE-02).
 	life     context.Context
@@ -85,6 +87,9 @@ func NewApp() *App {
 	backend.HostClientVersion = appVersion
 	app := &App{backend: backend.New()}
 	app.life, app.stopLife = context.WithCancel(context.Background())
+	app.updates = update.New(appVersion, updatePublicKey, updateDaemon{app}, func(state update.State) {
+		wailsruntime.EventsEmit(app.ctx, updateEventName, state)
+	}, func() { wailsruntime.Quit(app.ctx) })
 	app.terminals = newTerminalManager(app.emitTerminal)
 	app.startIsland()
 	app.emitHubEvent = func(ctx context.Context, notice backend.HubEventNotice) {
@@ -105,6 +110,7 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	ensureCompactTitlebar()
+	a.updates.Start()
 	a.startUIProbe(ctx)
 }
 
@@ -119,6 +125,8 @@ func (a *App) isClosed() bool {
 // while runs, terminals and servers the daemon admitted keep going (LIFE-01/02, HP-02 A). Nothing asks
 // first; Settings → About is where the daemon is explicitly paused or stopped.
 func (a *App) shutdown(context.Context) {
+	// Let an interrupted update release its daemon fence before closing the attachment.
+	a.updates.Close()
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	a.closedMu.Lock()

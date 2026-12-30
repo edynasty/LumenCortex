@@ -10,6 +10,7 @@ import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } fr
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { AppNotice } from "../NoticeToast";
 import { sessionRuntime } from "../../lib/session-runtime";
+import { useUpdateBlocksRuns } from "../../lib/desktop-update";
 import { useResolvedRuntime } from "./useResolvedRuntime";
 import { sessionUI } from "../../lib/session-ui";
 import type { AgentPolicy, ConfigState, RuntimeKind, Session, SessionRuntimeView, WorkspaceState } from "../../types";
@@ -63,9 +64,11 @@ type Options = {
 
 export function useConversation(options: Options) {
   const { sessionId, workspace, workspaceGeneration = 0, workspaceOpening = false, sessions, config, catalog, labels, setBusy, setWorkspaceState, setError } = options;
-  const busy = options.busy || workspaceOpening;
   const session = useMemo(() => (sessionId ? sessions.find((item) => item.id === sessionId) : undefined), [sessionId, sessions]);
   const running = sessionId ? options.activeRunIds.has(sessionId) : false;
+  const updating = useUpdateBlocksRuns();
+  // Keep Stop available while the updater waits for active work to finish.
+  const busy = options.busy || workspaceOpening || (updating && !running);
   const harness = useHarness(workspace, workspaceGeneration, sessionId, session, running, config.trusted, workspaceOpening,
     `${config.globalDigest}\0${config.workspaceDigest ?? ""}`);
   const activeRunId = running ? options.activeRuns?.find((run) => run.sessionId === sessionId)?.runId : undefined;

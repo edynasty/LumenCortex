@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { TaskNotice } from "../../app/hooks/useThreadTasks";
 import { findNode, runningNodes, taskPhase, tasksInOrder, verification, type TaskPhase, type Verification } from "../../lib/execution-tasks";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { useUpdateBlocksRuns } from "../../lib/desktop-update";
 import { fill } from "../../lib/i18n/fill";
 import { sessionPhase } from "../../lib/session-phase";
 import type { SubagentNode, TaskResult, ThreadTask } from "../../types";
@@ -147,6 +148,7 @@ function TaskCard({
   onStop: (sessionId: string) => void;
   onOpen: (sessionId: string) => void;
 }) {
+  const updating = useUpdateBlocksRuns();
   const phase = taskPhase(task, node);
   const childId = task.sessionId;
   // A delivered result describes the run it was delivered for; it is shown only while the child
@@ -201,7 +203,7 @@ function TaskCard({
             variant="primary"
             size="sm"
             icon={<Icon name="task" size={12} />}
-            disabled={starting || parentBusy}
+            disabled={starting || parentBusy || updating}
             onClick={() => onStart(task.id)}
           >
             {labels.taskStart}

@@ -80,6 +80,14 @@ candidates. The verifier checks the companion identifier on every slice and comp
 and `+dirty` suffixes describe the build, not the product version. Update this companion by
 replacing the complete Desktop app, never by updating a binary inside the signed bundle.
 
+## Software Update
+
+Settings → About → Software Update checks for a newer stable `desktop/vX.Y.Z` release. Desktop also checks quietly 30 seconds after launch, at most once every six hours. Downloads are opt-in. If the app is on a disk image or in a protected directory, move it to a writable Applications folder first. Installation pauses new work, waits for active tasks after confirmation, and never force-stops a daemon. Close active terminals or debug sessions if the background service declines to stop.
+
+To enable installation, build the **receiving app** with `LCX_UPDATE_PUBLIC_KEY` set to the standard base64 encoding of a trusted 32-byte Ed25519 public key. For `scripts/release-candidate.sh --mode release`, set that variable and `LCX_UPDATE_KEY_FILE` pointing to the matching PKCS#8 PEM private key outside the checkout. The signing tool reads the key from stdin. Keep the key off the distribution server and out of build logs. Do not publish it. The `manifest.json` asset carries `update` (the exact UTF-8 JSON string covering version, platform, ZIP URL, size, SHA-256 and notes) and `updateSignature` (base64 Ed25519 signature of those bytes). This does not replace Apple code signing or notarization. Builds without a pin and releases without a valid signature cannot perform an automatic install; the manual DMG path remains available.
+
+Desktop atomically exchanges the two complete bundles after quit. The helper keeps the previous app until the new window acknowledges startup. If launch fails it restores and reopens the old app. If a filesystem error also prevents restoration, preserve `.lcx-update-*/LumenCortex Desktop.app` beside the installation for manual recovery.
+
 ## 1. Local development build
 
 ```bash

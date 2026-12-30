@@ -85,7 +85,12 @@ done
 build_args=("$@")
 if [[ "$has_ldflags" -eq 0 ]]; then
   built_at="${LCX_APP_BUILT_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-  build_args=(-ldflags "-X main.appVersion=$version -X main.appCommit=$commit -X main.appBuiltAt=$built_at" "$@")
+  key="${LCX_UPDATE_PUBLIC_KEY:-}"
+  if [[ -n "$key" && ! "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    echo 'LCX_UPDATE_PUBLIC_KEY must contain a base64-encoded 32-byte Ed25519 public key' >&2
+    exit 2
+  fi
+  build_args=(-trimpath -ldflags "-s -w -X main.appVersion=$version -X main.appCommit=$commit -X main.appBuiltAt=$built_at -X main.updatePublicKey=$key" "$@")
 fi
 if [[ "$set_clean" -eq 1 ]]; then
   build_args=(-clean "${build_args[@]}")

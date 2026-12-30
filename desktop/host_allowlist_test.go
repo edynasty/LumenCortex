@@ -19,6 +19,9 @@ package main
 // each by hand at 255cba5 and round-2 remediation; DT-08 removed the Embedded seams (providerHook,
 // debugRebuildHook, attachWorktreeHook, credentialStore) with the Embedded session.
 //
+// The update worker's callbacks only emit Desktop state, quit Wails, hand off a verified bundle,
+// and call updateDaemon for the pinned, non-forcing UDS drain. No in-process Core operations.
+//
 // Core rules (coreRules below) are the other exception: a few functions of Core's config package that
 // Desktop runs in its own process as shared rule code (the schema's names and limits, reference
 // parsing, the built-in agent table, the reasoning tables). They own no Core state, never reach the

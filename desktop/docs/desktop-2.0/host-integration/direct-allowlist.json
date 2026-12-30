@@ -1447,6 +1447,16 @@
       "retireSlice": "DT-04c (done)"
     },
     {
+      "binding": "GetUpdateState",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "Desktop's signed update state, independent of the open workspace",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
+    },
+    {
       "binding": "GetVerification",
       "classification": "MIGRATED_HOST",
       "domain": "task",
@@ -3536,6 +3546,16 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P2 (Host API 1.3)",
       "retireSlice": "DESK-W3-SubWP1 (done)"
+    },
+    {
+      "binding": "UpdateAction",
+      "classification": "DESKTOP_ONLY",
+      "domain": "desktop",
+      "coreCalls": [],
+      "reason": "Desktop update queue; the install worker consults the managed daemon exclusively over UDS",
+      "embeddedOnly": false,
+      "targetPhase": "none",
+      "retireSlice": "stays in Desktop"
     },
     {
       "binding": "UpdateExecutionCell",

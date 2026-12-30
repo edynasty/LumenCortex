@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/update"
 )
 
 var updateHostBaseline = flag.Bool("update-host-baseline", false, "rewrite the Wails binding baseline from the current build")
@@ -138,6 +139,7 @@ func bindingClassification() map[string]bindingClass {
 		classes("execution", targetHost, "StopListedSession"),
 		classes("permissions", targetHost, "ApproveListedGate"),
 		classes("desktop", targetDesktop,
+			"GetUpdateState", "UpdateAction",
 			"HideWindow", "SetMenuLocale", "TitleBarDoubleClick", "GetBuildInfo", "MissingDirectories",
 			"PickNotebookFile", "PickNotebookExportPath", "NoProjectDir", "ShowThread", "ConfigureIsland"),
 	} {
@@ -204,6 +206,7 @@ var emittedEvents = []struct {
 	{terminalOutputEvent, reflect.TypeOf(TerminalOutput{}), bindingClass{"execution", targetHost}},
 	{terminalExitEvent, reflect.TypeOf(TerminalExit{}), bindingClass{"execution", targetHost}},
 	{menuCommandEvent, reflect.TypeOf(""), bindingClass{"desktop", targetDesktop}},
+	{updateEventName, reflect.TypeOf(update.State{}), bindingClass{"desktop", targetDesktop}},
 }
 
 const (
@@ -516,7 +519,7 @@ func baselineDiff(frozen, current bindingBaseline) []string {
 // name). A new pushed event, or an existing one sent from a new place, must be added here and to
 // emittedEvents (and so to the baseline) on purpose.
 var emitSites = map[string][]string{
-	"app.go":                   {"via emitTerminal", "via emitHubEvent", "hubEventName", "replyEventName", "projectEventName"},
+	"app.go":                   {"updateEventName", "via emitTerminal", "via emitHubEvent", "hubEventName", "replyEventName", "projectEventName"},
 	"app_agents_hub.go":        {"via emitHubEvent"},
 	"app_context_inspector.go": {"event"}, // emitTerminal itself: the terminal manager's sink, fed only by app_terminal.go
 	"app_events.go":            {"runtimeEventName"},

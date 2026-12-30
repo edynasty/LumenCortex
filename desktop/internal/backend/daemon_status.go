@@ -109,6 +109,14 @@ func (r *Runtime) DrainDaemon(ctx context.Context, action string, confirm bool, 
 	if !hostapi.ValidP4ID(commandID) {
 		return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "an explicit commandId is required")
 	}
+	if r.daemon.updating.Load() {
+		return DaemonDrainOutcome{}, updateInProgress()
+	}
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	if r.daemon.updating.Load() {
+		return DaemonDrainOutcome{}, updateInProgress()
+	}
 	if action == "restart" {
 		if confirm {
 			return DaemonDrainOutcome{}, hostapi.NewError(hostapi.CodeInvalidArgument, "restart cannot force a stop")
@@ -195,8 +203,6 @@ func (d *daemonConn) recoverSchema(ctx context.Context, c *hostclient.Client, re
 }
 
 func (r *Runtime) restartDaemon(ctx context.Context, commandID string) (DaemonDrainOutcome, error) {
-	r.lifecycle.Lock()
-	defer r.lifecycle.Unlock()
 	d := r.daemon
 	d.mu.Lock()
 	if d.control == nil || !d.managed || d.restartBlocked != "busy" {
@@ -260,6 +266,66 @@ func daemonBusy(health hostapi.DaemonHealthView, workspaces []hostapi.ManagedWor
 	return false
 }
 
+// A pinned peer cannot transparently redial the socket path after a successor takes over.
+type drainPeer struct {
+	*hostclient.Client
+	transport *hostclient.IPCTransport
+	health    hostapi.DaemonHealthView
+}
+
+func (d *daemonConn) discovery(ctx context.Context) (daemonDiscovery, error) {
+	var live daemonDiscovery
+	raw, err := d.cli(ctx, []string{"daemon", "status"})
+	if err != nil {
+		return live, err
+	}
+	if err := json.Unmarshal(raw, &live); err != nil {
+		return live, err
+	}
+	return live, nil
+}
+
+func (d *daemonConn) verifyDiscovery(live daemonDiscovery) error {
+	if !d.managed || !d.verified || !live.VerifiedDefault || live.Endpoint != d.endpoint {
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "cannot verify the original default daemon")
+	}
+	if live.Companion != d.companion {
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "the bundled companion changed; reopen Desktop before restarting")
+	}
+	return nil
+}
+
+func pinDrainPeer(ctx context.Context, endpoint daemonEndpoint, token, version string) (*drainPeer, error) {
+	var used atomic.Bool
+	tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{Token: token, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if used.Swap(true) {
+			return nil, net.ErrClosed
+		}
+		var dial net.Dialer
+		return dial.DialContext(ctx, "unix", endpoint.SocketPath)
+	}})
+	if err != nil {
+		return nil, err
+	}
+	c, err := hostclient.Dial(ctx, tr, hostClientName, HostClientVersion, hostapi.CapDaemonAdmin, hostapi.CapDaemonDetach)
+	if err != nil {
+		tr.Close()
+		return nil, err
+	}
+	health, err := c.DaemonHealth(ctx)
+	if err != nil {
+		tr.Close()
+		return nil, err
+	}
+	if c.Handshake().ServerInstanceID != endpoint.ServerInstanceID || health.ServerInstanceID != endpoint.ServerInstanceID ||
+		!health.StartedAt.Equal(endpoint.StartedAt) || health.ProductVersion != c.Handshake().ProductVersion ||
+		(version != "" && health.ProductVersion != version) {
+		tr.Close()
+		return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "daemon changed before restart")
+	}
+	return &drainPeer{Client: c, transport: tr, health: health}, nil
+}
+
 // restartLocked is serialized with ensure and authentication. Only a clean receipt authorizes
 // replacement: neither a timeout nor a disconnected socket proves that teardown completed.
 func (d *daemonConn) restartLocked(ctx context.Context, commandID string) (DaemonDrainOutcome, error) {
@@ -268,45 +334,19 @@ func (d *daemonConn) restartLocked(ctx context.Context, commandID string) (Daemo
 	var out DaemonDrainOutcome
 	retry := d.restartBlocked == "busy"
 	d.restartBlocked = "unverified"
-	raw, err := d.cli(ctx, []string{"daemon", "status"})
+	live, err := d.discovery(ctx)
 	if err != nil {
 		return out, err
 	}
-	var live daemonDiscovery
-	if !d.managed || !d.verified || json.Unmarshal(raw, &live) != nil || !live.VerifiedDefault || live.Endpoint != d.endpoint {
-		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "cannot verify the original default daemon")
+	if err := d.verifyDiscovery(live); err != nil {
+		return out, err
 	}
-	// The user may have replaced the .app while waiting for work to finish. Never retire
-	// a verified daemon on behalf of a different (potentially older) executable.
-	if live.Companion != d.companion {
-		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "the bundled companion changed; reopen Desktop before restarting")
-	}
-	// HTTP transports can transparently redial the socket path after another daemon takes over.
-	// Pin handshake, inventory and stop to one connection; never send a drain to a successor.
-	var used atomic.Bool
-	tr, err := hostclient.NewIPCTransport(hostclient.IPCConfig{Token: d.record.Token, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		if used.Swap(true) {
-			return nil, net.ErrClosed
-		}
-		var dial net.Dialer
-		return dial.DialContext(ctx, "unix", live.Endpoint.SocketPath)
-	}})
+	peer, err := pinDrainPeer(ctx, d.endpoint, d.record.Token, d.control.Handshake().ProductVersion)
 	if err != nil {
 		return out, err
 	}
-	defer tr.Close()
-	c, err := hostclient.Dial(ctx, tr, hostClientName, HostClientVersion, hostapi.CapDaemonAdmin, hostapi.CapDaemonDetach)
-	if err != nil {
-		return out, err
-	}
-	health, err := c.DaemonHealth(ctx)
-	if err != nil {
-		return out, err
-	}
-	if c.Handshake().ServerInstanceID != d.endpoint.ServerInstanceID || health.ServerInstanceID != d.endpoint.ServerInstanceID ||
-		!health.StartedAt.Equal(d.endpoint.StartedAt) || health.ProductVersion != d.control.Handshake().ProductVersion {
-		return out, hostapi.NewError(hostapi.CodePreconditionFailed, "daemon changed before restart")
-	}
+	defer peer.transport.Close()
+	c, health := peer.Client, peer.health
 	list, err := c.WorkspaceList(ctx)
 	if err != nil {
 		return out, err

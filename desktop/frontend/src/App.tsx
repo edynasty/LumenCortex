@@ -185,7 +185,7 @@ export default function App() {
     runShell, completeWorktreeCleanup, updateSessionUI, updateSessionsUI, reconcileWorkspaceState,
   } = useSessionMaintenanceActions({
     workspace: state.workspace, workspaceGeneration: state.workspaceGeneration, selectedSessionId: selected,
-    busy, command, setWorkspaceState: setState, closeSessionTabs, setBusy, setError,
+    busy: conversation.busy, command, setWorkspaceState: setState, closeSessionTabs, setBusy, setError,
     setWorktreeCleanupTarget, refreshCurrent: conversation.refresh, resetSessionRuntime: conversation.resetData,
   });
 
@@ -286,7 +286,7 @@ export default function App() {
       lspDiagnosticPath={lspDiagnosticPath}
       lspDiagnostics={lspDiagnostics}
       lspDiagnosticsState={lspDiagnosticsState}
-      busy={busy || opening || directory === null}
+      busy={conversation.busy}
       worktreeCleanupTarget={worktreeCleanupTarget}
       error={error}
       notice={notice}

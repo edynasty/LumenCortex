@@ -341,7 +341,7 @@ function replace(next: Session): Session {
 }
 
 /** `withSessions: false` opens the project with no sessions yet (a new project's home page). */
-export function visualApp(projectOpen: boolean, withSessions = true, scenario = "", writing = false): AppAPI {
+export function visualApp(projectOpen: boolean, withSessions = true, scenario = "", writing = false): Omit<AppAPI, "GetUpdateState" | "UpdateAction"> {
   let open = projectOpen;
   if (writing) transcripts[session.id] = liveTranscript(session.id);
   const live = writing ? liveReplies({

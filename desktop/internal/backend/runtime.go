@@ -45,9 +45,9 @@ type Runtime struct {
 	// root, terminals) stays on the project that was opened even when that spelling was an alias that later
 	// points elsewhere (HB-D12, HBS08-NEON-F02).
 	workspace string
-	// lifecycle serializes OpenWorkspace and Close, so two opens cannot both decide they replace the
-	// same project. It is never held by a run or a Host call.
-	lifecycle sync.Mutex
+	// lifecycle serializes workspace switches, Close and daemon replacement. A run never holds it.
+	lifecycle       sync.Mutex
+	updateWorkspace string // guarded by lifecycle; reattach if the installer cannot launch
 	// generation counts the workspace attachments this Runtime installed; an open that kept the attached
 	// project does not change it (Generation).
 	generation uint64
@@ -234,6 +234,9 @@ func sameDirectory(a, b string) bool {
 // read fails only the candidate is released, and the project that was open stays open. The previous
 // attachment is then released only: what the daemon admitted for it keeps running (LIFE-01/02).
 func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceState, error) {
+	if r.daemon.updating.Load() {
+		return WorkspaceState{}, updateInProgress()
+	}
 	if path == "" {
 		return WorkspaceState{}, errors.New("workspace path is required")
 	}
@@ -265,6 +268,7 @@ func (r *Runtime) OpenWorkspace(ctx context.Context, path string) (WorkspaceStat
 func (r *Runtime) Close() error {
 	r.lifecycle.Lock()
 	defer r.lifecycle.Unlock()
+	r.updateWorkspace = ""
 	r.closeDaemonSession()
 	return nil
 }

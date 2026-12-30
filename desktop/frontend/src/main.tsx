@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/app-shell/ErrorBoundary";
+import { DesktopUpdateProvider } from "./components/settings/SoftwareUpdate";
 import { isNativeMacWindow } from "./lib/bridge";
 import { installTitleBarDoubleClick } from "./lib/titlebar";
 import "./app-styles";
@@ -14,7 +15,7 @@ if (isNativeMacWindow()) {
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <App />
+      <DesktopUpdateProvider><App /></DesktopUpdateProvider>
     </ErrorBoundary>
   </React.StrictMode>
 );

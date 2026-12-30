@@ -1,4 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { UpdateRecoveryContext } from "../../lib/desktop-update";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspaceController } from "./useWorkspaceController";
 import type { ConfigState } from "../../types";
@@ -209,6 +211,20 @@ describe("useWorkspaceController", () => {
     mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo", workspaceGeneration: 3 });
     await act(() => result.current.refreshAfterRestart());
     expect(result.current.state.workspaceGeneration).toBe(3);
+  });
+
+  it.each(["/repo", ""])("adopts the recovered workspace %j when installation fails after a clean stop", async (workspace) => {
+    let recovery = 0;
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(UpdateRecoveryContext.Provider, { value: recovery }, children);
+    mocks.state.mockResolvedValue({ ...emptyState, workspace: "/repo", workspaceGeneration: 1 });
+    mocks.configState.mockResolvedValue(configFor("/repo", "alpha/main"));
+    const { result, rerender } = renderHook(() => useWorkspaceController({ setError: vi.fn() }), { wrapper });
+    await waitFor(() => expect(result.current.state.workspaceGeneration).toBe(1));
+    mocks.state.mockResolvedValue({ ...emptyState, workspace, workspaceGeneration: 3 });
+    recovery = 8;
+    rerender();
+    await waitFor(() => expect(result.current.state).toMatchObject({ workspace, workspaceGeneration: 3 }));
+    expect(mocks.openWorkspace).not.toHaveBeenCalled();
   });
 
   it.each(["open", "pick"])("keeps the reattached generation when %s fails on a future schema", async (kind) => {

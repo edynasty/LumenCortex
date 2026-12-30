@@ -32,6 +32,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SettingsView } from "../components/settings/SettingsView";
 import { useSettingsNotice } from "../components/settings/DaemonSection";
+import { UpdateBanner } from "../components/settings/SoftwareUpdate";
 
 type Props = {
   route: WorkspaceRoute;
@@ -122,6 +123,10 @@ export function WorkspaceLayers(props: Props) {
   return (
     <>
       {!settingsVisible && notice && <div className="window-config-notice">{notice}</div>}
+      <UpdateBanner labels={labels} hidden={settingsVisible} onOpen={() => {
+        props.onOpenSettings("about");
+        requestSettingsReveal("about.update");
+      }} />
       {opened && props.workspace && createPortal(
         <SettingsView
           key={props.workspace}

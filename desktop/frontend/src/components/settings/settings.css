@@ -211,6 +211,26 @@
 .shortcuts-table kbd { padding: 2px 7px; border-radius: var(--r-xs); background: var(--surface-control); font-family: var(--font-ui); font-size: var(--text-xs); color: var(--fg-2); }
 .shortcuts-or { color: var(--fg-3); font-size: var(--text-xs); }
 
+/* The update strip stays below the workspace, clear of the native window controls. */
+.update-banner {
+  display: flex; flex: none; align-items: center; gap: var(--sp-2); order: 1;
+  padding: var(--sp-1) var(--sp-3); background: var(--surface-content-solid); border-top: 1px solid var(--line);
+  font-size: var(--text-xs); color: var(--fg-2);
+}
+.update-banner > svg { flex: none; color: var(--accent-fg); }
+.update-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.update-row, .update-confirm, .update-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.update-row, .update-progress, .update-notes { padding-block: var(--sp-3); }
+.update-row .btn { white-space: normal; height: auto; min-height: var(--ctl-sm); }
+.update-status { display: flex; flex: 1 1 14em; flex-direction: column; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.update-status > span:empty { display: none; }
+.update-status > span:not(:first-child), .update-progress, .update-notes { color: var(--fg-2); font-size: var(--text-xs); line-height: 1.5; }
+.update-status > span.is-bad { color: var(--bad); }
+.update-progress { font-variant-numeric: tabular-nums; }
+.update-progress progress { flex: 1 1 9em; min-width: 0; height: var(--sp-2); accent-color: var(--accent); }
+.update-notes h5 { font-size: inherit; font-weight: var(--weight-medium); }
+.update-notes p { max-height: 10em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--sp-1); user-select: text; -webkit-user-select: text; }
+
 /* —— About —— */
 .about-hero { display: flex; align-items: center; gap: var(--sp-4); padding-inline: var(--setting-inset); }
 .about-hero h4 { font-size: var(--text-lg); font-weight: var(--weight-semibold); }

@@ -1385,6 +1385,16 @@
       "coreTypes": []
     },
     {
+      "method": "GetUpdateState",
+      "params": [],
+      "results": [
+        "desktop/update.State"
+      ],
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": []
+    },
+    {
       "method": "GetVerification",
       "params": [
         "string"
@@ -3454,6 +3464,19 @@
       ]
     },
     {
+      "method": "UpdateAction",
+      "params": [
+        "string"
+      ],
+      "results": [
+        "desktop/update.State",
+        "error"
+      ],
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": []
+    },
+    {
       "method": "UpdateExecutionCell",
       "params": [
         "string",
@@ -3645,6 +3668,13 @@
     {
       "event": "menu:command",
       "payload": "string",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": []
+    },
+    {
+      "event": "desktop:update",
+      "payload": "desktop/update.State",
       "domain": "desktop",
       "target": "desktop",
       "coreTypes": []
@@ -7314,6 +7344,23 @@
         "taskId string ,omitempty",
         "phase string ,omitempty",
         "data encoding/json.RawMessage ,omitempty"
+      ]
+    },
+    "desktop/update.State": {
+      "kind": "struct",
+      "fields": [
+        "revision uint64",
+        "phase string",
+        "currentVersion string",
+        "version string ,omitempty",
+        "notes string ,omitempty",
+        "downloaded int64 ,omitempty",
+        "total int64 ,omitempty",
+        "active int ,omitempty",
+        "needsConfirmation bool ,omitempty",
+        "refreshWorkspace bool ,omitempty",
+        "checked bool ,omitempty",
+        "error string ,omitempty"
       ]
     },
     "encoding/json.RawMessage": {

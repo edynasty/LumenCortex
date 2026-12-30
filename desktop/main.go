@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"os"
 	"runtime"
 
+	"github.com/edynasty/LumenCortex/desktop/internal/appswap"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -17,6 +19,9 @@ import (
 var assets embed.FS
 
 func main() {
+	if handled, code := appswap.Handle(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// --version and --self-check are answered before Wails starts: they must work on a machine
 	// without a window server and must not create a window.
 	if handled, code := handleDiagnosticArgs(os.Args[1:], os.Stdout, os.Stderr); handled {
@@ -37,6 +42,7 @@ func main() {
 		MinHeight:        540,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        app.startup,
+		OnDomReady:       func(context.Context) { appswap.Acknowledge() },
 		OnShutdown:       app.shutdown,
 		Bind:             []interface{}{app},
 		BackgroundColour: initialWindowGround(),

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { UpdateRecoveryContext } from "../../lib/desktop-update";
 import { flushSync } from "react-dom";
 import { bridge } from "../../lib/bridge";
 import type { WorkspaceRoute } from "../workspace-route";
@@ -188,6 +189,13 @@ export function useWorkspaceController({ setError, activationWarning }: Options)
     if (sameOwner(owner, current.current) && (next.workspace === owner.workspace || !next.workspace) &&
         (next.workspaceGeneration ?? 0) > (owner.workspaceGeneration ?? 0)) install(next, seq, true);
   }, [install]);
+  const updateRecovery = useContext(UpdateRecoveryContext);
+  const reconciled = useRef(0);
+  useEffect(() => {
+    if (updateRecovery <= reconciled.current) return;
+    reconciled.current = updateRecovery;
+    void refreshAfterRestart().catch((error) => setError(String(error)));
+  }, [updateRecovery, refreshAfterRestart, setError]);
   const [opening, setOpening] = useState(false);
   const [trusting, setTrusting] = useState(false);
 

@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
+import { useUpdateBlocksRuns } from "../../lib/desktop-update";
 import { activeResources, type DaemonDrainAction, type DaemonDrainOutcome, type DaemonManagedWorkspace, type DaemonStatus } from "../../lib/daemon-types";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
@@ -46,6 +47,7 @@ export function useSettingsNotice({ labels, config, configError, error, workspac
   onClearError: () => void;
 }) {
   const [upgrade, setUpgrade] = useState<DaemonStatus>();
+  const updating = useUpdateBlocksRuns();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const schemaError = /SCHEMA_TOO_NEW|database schema is newer/.test(error);
@@ -106,7 +108,7 @@ export function useSettingsNotice({ labels, config, configError, error, workspac
         {detail && <p>{detail === configError ? `${labels.errConfigRead} ${detail.replace(/^Error:\s*/, "")}` : detail}</p>}
       </div>
       {canRestart
-        ? <Button size="sm" disabled={busy} onClick={() => void restart()}>{labels.daemonRestart}</Button>
+        ? <Button size="sm" disabled={busy || updating} onClick={() => void restart()}>{labels.daemonRestart}</Button>
         : <Button size="sm" onClick={onConfigChanged}>{labels.retry}</Button>}
     </div>
   );
@@ -114,6 +116,7 @@ export function useSettingsNotice({ labels, config, configError, error, workspac
 
 export function DaemonSection({ labels }: { labels: AppCopy }) {
   const [status, setStatus] = useState<DaemonStatus | null>(null);
+  const updating = useUpdateBlocksRuns();
   const [outcome, setOutcome] = useState<DaemonDrainOutcome | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -202,14 +205,14 @@ export function DaemonSection({ labels }: { labels: AppCopy }) {
         )}
       </SettingSection>
       {/* What ends or holds work stands apart from what only reports. */}
-      <div className="setting-danger">
+      {!updating && <div className="setting-danger">
         {state === "quiescing"
           ? <Button size="sm" disabled={busy} onClick={() => void drain("cancel_quiesce", false)}>{labels.daemonResume}</Button>
           : <Button size="sm" disabled={busy || !health || state === "stopping"} onClick={() => void drain("quiesce", false)}>{labels.daemonQuiesce}</Button>}
         {stopUnconfirmed
           ? <Button size="sm" variant="danger" disabled={busy} onClick={() => void drain("stop", true)}>{labels.daemonStopConfirm}</Button>
           : <Button size="sm" className="is-danger" disabled={busy || !health || state === "stopping"} onClick={() => void drain("stop", false)}>{labels.daemonStop}</Button>}
-      </div>
+      </div>}
     </>
   );
 }

@@ -112,6 +112,10 @@ const DEFINITIONS: readonly Definition[] = [
     keywords: ["version", "build", "about", "commit", "core", "database", "icon", "版本", "构建", "关于", "数据库", "图标"],
   },
   {
+    id: "about.update", pane: "about", anchor: "about.update", title: "updateTitle", scopes: [],
+    keywords: ["update", "upgrade", "download", "release notes", "更新", "升级", "下载", "版本说明"],
+  },
+  {
     id: "about.daemon", pane: "about", anchor: "about.daemon", title: "daemonTitle", scopes: [],
     keywords: ["daemon", "service", "background", "quiesce", "stop", "后台", "服务", "停止", "暂停"],
   },

@@ -46,7 +46,7 @@ function inspect(kind: string, reference: number): ProgramDebugView {
 }
 
 /** Replaces the plain fixture's debugger answers with a paused session's. */
-export function pausedDebugging(app: AppAPI): void {
+export function pausedDebugging(app: Pick<AppAPI, "GetProgramDebugHost" | "GetProgramDebugState" | "InspectProgramDebug" | "EvaluateProgramDebug">): void {
   app.GetProgramDebugHost = async () => ({
     environment: false, discover: true, source: "setting",
     adapters: [

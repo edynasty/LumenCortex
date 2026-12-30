@@ -51,6 +51,8 @@ import type {
   PluginCatalog,
   AgentConcurrency,
   BuildInfo,
+  UpdateAction,
+  UpdateState,
   ConfigState,
   CredentialStatus,
   EffectivePrompt,
@@ -323,6 +325,8 @@ export type AppAPI = {
   PluginDeclarativeData(target: PluginContributionTarget, cursor: string): Promise<PluginDeclarativePage>;
   PluginDeclarativeAction(target: PluginContributionTarget, params: Record<string, string>): Promise<PluginDeclarativeActionResult>;
   GetBuildInfo(): Promise<BuildInfo>;
+  GetUpdateState(): Promise<UpdateState>;
+  UpdateAction(action: UpdateAction): Promise<UpdateState>;
   SaveAgent(globalDigest: string, agent: AgentEntry): Promise<AgentCatalog>;
   DeleteAgent(globalDigest: string, id: string): Promise<AgentCatalog>;
   ExecutionNotebooks(sessionId: string): Promise<ExecutionNotebookInfo[]>;
@@ -618,6 +622,8 @@ export const bridge = {
   pluginDeclarativeAction: (target: PluginContributionTarget, params: Record<string, string>) => api().PluginDeclarativeAction(target, params),
   /** The versions compiled into this binary; no workspace needed. */
   buildInfo: () => api().GetBuildInfo(),
+  updateState: () => api().GetUpdateState(),
+  updateAction: (action: UpdateAction) => api().UpdateAction(action),
   saveAgent: (globalDigest: string, agent: AgentEntry) => api().SaveAgent(globalDigest, agent),
   deleteAgent: (globalDigest: string, id: string) => api().DeleteAgent(globalDigest, id),
   subagentTree: (parentSessionId: string) => api().GetSubagentTree(parentSessionId),
@@ -683,6 +689,15 @@ export const bridge = {
     api().AttachManagedTerminal(id, observer, offset, generation),
   detachManagedTerminal: (id: string, observer: string) => api().DetachManagedTerminal(id, observer),
 };
+
+export function hasDesktopUpdater(): boolean {
+  const app = window.go?.main?.App;
+  return typeof app?.GetUpdateState === "function" && typeof app.UpdateAction === "function" && typeof window.runtime?.EventsOn === "function";
+}
+
+export function onDesktopUpdate(callback: (state: UpdateState) => void): () => void {
+  return subscribe("desktop:update", callback);
+}
 
 /** The native window's background, shown wherever the webview has not painted (launch, live resize). */
 export function setWindowBackground(r: number, g: number, b: number): void {

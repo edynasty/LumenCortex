@@ -189,6 +189,24 @@ export type SessionUsage = Usage & {
   reportedTotals?: number;
 };
 
+export type UpdateAction = "check" | "download" | "cancel" | "install" | "confirm";
+
+/** A full Desktop snapshot, shared by the initial read, command receipts and desktop:update. */
+export type UpdateState = {
+  revision: number;
+  phase: "idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "draining" | "applying" | "error";
+  currentVersion: string;
+  version?: string;
+  notes?: string;
+  downloaded?: number;
+  total?: number;
+  active?: number;
+  needsConfirmation?: boolean;
+  refreshWorkspace?: boolean;
+  checked?: boolean;
+  error?: string;
+};
+
 // BuildInfo is what GetBuildInfo reports: the versions compiled into this binary (version.go).
 // The app version is the Desktop release (wails.json), not Core's runtime version.
 export type BuildInfo = {

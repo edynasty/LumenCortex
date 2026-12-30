@@ -809,6 +809,15 @@
       ]
     },
     {
+      "method": "GetUpdateState",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": 0,
+      "callers": [
+        "lib/desktop-update.ts"
+      ]
+    },
+    {
       "method": "GetVerification",
       "domain": "task",
       "target": "host",
@@ -1990,6 +1999,15 @@
       ]
     },
     {
+      "method": "UpdateAction",
+      "domain": "desktop",
+      "target": "desktop",
+      "coreTypes": 0,
+      "callers": [
+        "lib/desktop-update.ts"
+      ]
+    },
+    {
       "method": "UpdateExecutionCell",
       "domain": "execution",
       "target": "host",
@@ -2146,6 +2164,14 @@
       "target": "desktop",
       "callers": [
         "app/useWorkspaceCommands.ts"
+      ]
+    },
+    {
+      "event": "desktop:update",
+      "domain": "desktop",
+      "target": "desktop",
+      "callers": [
+        "lib/desktop-update.ts"
       ]
     }
   ]

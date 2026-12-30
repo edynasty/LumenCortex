@@ -232,7 +232,9 @@ func (p *Project) UpdateSessionUI(ctx context.Context, sessionID string, patch S
 
 // CancelSubtree stops one of the project's threads, as Runtime.CancelSubtree does in the open project.
 func (p *Project) CancelSubtree(ctx context.Context, sessionID string) (StopOutcome, error) {
-	if err := p.attach(ctx, true); err != nil {
+	// Only a live daemon can own the run. Quiesce permits attaching to an existing
+	// workspace and stopping its runs, never ensuring a replacement daemon.
+	if err := p.attach(ctx, false); err != nil {
 		return StopOutcome{}, err
 	}
 	return p.host.cancelSubtree(ctx, sessionID)

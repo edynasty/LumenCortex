@@ -245,7 +245,8 @@ if [[ "$skip_check" -eq 0 ]]; then
 fi
 
 mkdir -p "$out_root/.staging"
-staging="$(mktemp -d "$out_root/.staging/$out_name.XXXXXX")"
+# The signing tool runs from the extracted source tree, not this checkout.
+staging="$(mktemp -d "$PWD/$out_root/.staging/$out_name.XXXXXX")"
 log="$staging/build.log"
 exec > >(tee -a "$log") 2>&1
 on_error() {
@@ -335,7 +336,7 @@ lcx_step "Build"
 (
   cd "$src"
   LCX_BUILD_ARCH="$arch" LCX_APP_VERSION="$version" LCX_APP_COMMIT="$commit" \
-    scripts/build-macos.sh -clean -trimpath
+    scripts/build-macos.sh -clean
 )
 app="$src/build/local/LumenCortex Desktop.app"
 [[ -d "$app" ]] || lcx_die "build produced no app bundle: $app"
@@ -724,6 +725,10 @@ PY
 
 (cd "$staging" && shasum -a 256 -c SHA256SUMS)
 if [[ "$mode" == release ]]; then
+  if [[ -n "${LCX_UPDATE_PUBLIC_KEY:-}" || -n "${LCX_UPDATE_KEY_FILE:-}" ]]; then
+    [[ -n "${LCX_UPDATE_PUBLIC_KEY:-}" && -f "${LCX_UPDATE_KEY_FILE:-}" ]] || lcx_die "update signing requires both the public key and a private key file"
+    CGO_ENABLED=0 go -C "$src" run -mod=readonly ./cmd/sign-update "$staging" < "$LCX_UPDATE_KEY_FILE"
+  fi
   if [[ "$signing" == ad-hoc ]]; then
     (cd "$staging" && /usr/bin/python3 -I -B "$src/scripts/release-signing.py" publish-adhoc "$version" "$commit")
   else

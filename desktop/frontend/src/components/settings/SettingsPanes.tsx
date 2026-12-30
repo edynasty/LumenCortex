@@ -14,6 +14,7 @@ import { DefaultModelFast } from "../provider/ModelFast";
 import { IconButton } from "../primitives/IconButton";
 import { AppearanceSection } from "./AppearanceSection";
 import { DaemonSection } from "./DaemonSection";
+import { SoftwareUpdate } from "./SoftwareUpdate";
 import { DraftBar, draftBarLabels } from "./DraftBar";
 import { useDraft } from "./draft-store";
 import { IslandSection } from "./IslandSection";
@@ -236,6 +237,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
           <p>{labels.tagline}</p>
         </div>
       </section>
+      <SoftwareUpdate labels={labels} />
       <SettingSection
         title={settingsCopy[locale].versionTitle}
         actions={

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -73,6 +74,8 @@ type daemonBuild struct {
 }
 
 type daemonDiscovery struct {
+	Running         *bool          `json:"running,omitempty"` // status only; absence is not proof of a stopped daemon
+	RuntimeDir      string         `json:"runtimeDir,omitempty"`
 	Endpoint        daemonEndpoint `json:"endpoint"`
 	Companion       daemonBuild    `json:"companion"`
 	Started         bool           `json:"started"`
@@ -87,10 +90,12 @@ type daemonClientRecord struct {
 // daemonConn is the process's one connection to the local daemon. It is independent of the open
 // workspace, so configuration and credentials work on the Welcome screen.
 type daemonConn struct {
-	bin     string
-	flags   []string
-	file    string
-	managed bool // only the bundled companion on the unmodified default profile
+	bin        string
+	flags      []string
+	file       string
+	managed    bool         // only the bundled companion on the unmodified default profile
+	updating   atomic.Bool  // also observed by already-issued workspace transports
+	submitting atomic.Int64 // dispatches not necessarily visible in Core's inventory yet
 
 	mu        sync.Mutex
 	transport *hostclient.IPCTransport
@@ -204,6 +209,9 @@ func (d *daemonConn) client(ctx context.Context) (*hostclient.Client, daemonEndp
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.updating.Load() {
+		return nil, daemonEndpoint{}, updateInProgress()
+	}
 	if d.control != nil {
 		if health, err := d.control.DaemonHealth(ctx); err == nil && health.ServerInstanceID == d.endpoint.ServerInstanceID {
 			return d.control, d.endpoint, nil
@@ -403,6 +411,7 @@ func (d *daemonConn) close() {
 // the attached workspace, so Workspace() and Session() scope every request to it. Everything else
 // passes through, receipts included; the blocking execution commands go over exec (NEON-W3S2-01).
 type workspaceTransport struct {
+	conn  *daemonConn
 	inner *hostclient.IPCTransport
 	exec  *hostclient.IPCTransport
 	view  hostapi.WorkspaceView
@@ -427,7 +436,30 @@ func (w workspaceTransport) route(method string) *hostclient.IPCTransport {
 	return w.inner
 }
 
+// Already attached clients bypass daemonConn.client. Fence new work here too, including
+// on custom endpoints where Desktop has no authority to quiesce the daemon itself.
+// Leave inspection, replies, interrupts and cleanup available to existing turns.
+func startsWork(method string) bool {
+	switch method {
+	case hostapi.MethodCreateSession, hostapi.MethodSessionCreateWithContext, hostapi.MethodStartExecution,
+		hostapi.MethodStartIntent, hostapi.MethodDebugAgentStart, hostapi.MethodRecoveryChildRecover,
+		hostapi.MethodTaskProposedStart, hostapi.MethodHubControl, hostapi.MethodProbeHarness,
+		hostapi.MethodTerminalStart, hostapi.MethodLSPStart, hostapi.MethodDebugDAPStart, hostapi.MethodMCPLiveStart,
+		hostapi.MethodEvalKernelCreate, hostapi.MethodEvalKernelRestart, hostapi.MethodSessionImportCommit,
+		hostapi.MethodPluginsDeclarativeAction:
+		return true
+	}
+	return longExecutionMethod(method)
+}
+
 func (w workspaceTransport) Call(ctx context.Context, method string, request json.RawMessage) (json.RawMessage, error) {
+	if w.conn != nil && startsWork(method) {
+		w.conn.submitting.Add(1)
+		defer w.conn.submitting.Add(-1)
+		if w.conn.updating.Load() {
+			return nil, updateInProgress()
+		}
+	}
 	out, err := w.route(method).Call(ctx, method, request)
 	if err != nil || method != hostapi.MethodHandshake {
 		return out, err
@@ -445,6 +477,13 @@ func (w workspaceTransport) Call(ctx context.Context, method string, request jso
 }
 
 func (w workspaceTransport) CallWithReceipt(ctx context.Context, method string, request json.RawMessage) (json.RawMessage, *hostapi.CommandReceipt, error) {
+	if w.conn != nil && startsWork(method) {
+		w.conn.submitting.Add(1)
+		defer w.conn.submitting.Add(-1)
+		if w.conn.updating.Load() {
+			return nil, nil, updateInProgress()
+		}
+	}
 	return w.route(method).CallWithReceipt(ctx, method, request)
 }
 
@@ -484,7 +523,7 @@ func openDaemonHostAdapter(ctx context.Context, d *daemonConn, view hostapi.Work
 	if t == nil || execT == nil {
 		return nil, hostapi.NewError(hostapi.CodeUnavailable, "the daemon connection closed")
 	}
-	client, err := hostclient.Dial(ctx, workspaceTransport{inner: t, exec: execT, view: view}, hostClientName, HostClientVersion)
+	client, err := hostclient.Dial(ctx, workspaceTransport{inner: t, exec: execT, view: view, conn: d}, hostClientName, HostClientVersion)
 	if err != nil {
 		return nil, err
 	}

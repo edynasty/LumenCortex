@@ -216,7 +216,7 @@ lcx_build_companion() {
     if ! CGO_ENABLED=1 GOOS=darwin GOARCH="$goarch" MACOSX_DEPLOYMENT_TARGET="$min" \
         CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$min" \
         CGO_LDFLAGS="${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$min" \
-        go -C "$build_dir" build -mod=readonly -trimpath -o "$dir/lcx-$goarch" "$pkg"; then
+        go -C "$build_dir" build -mod=readonly -trimpath -ldflags="-s -w" -o "$dir/lcx-$goarch" "$pkg"; then
       printf 'companion: go build %s (GOARCH=%s) failed\n' "$pkg" "$goarch" >&2
       rm -rf "$dir"
       return 1

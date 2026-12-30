@@ -4,8 +4,39 @@ import (
 	"context"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/update"
 	"github.com/edynasty/LumenCortex/hostapi"
 )
+
+const updateEventName = "desktop:update"
+
+// Optional build-time pin; no release is trusted when the pin is absent.
+var updatePublicKey string
+
+func (a *App) GetUpdateState() update.State { return a.updates.State() }
+
+func (a *App) UpdateAction(action string) (update.State, error) {
+	return a.updates.Action(action)
+}
+
+// These callbacks stay on the install worker, never on a Wails binding thread.
+type updateDaemon struct{ app *App }
+
+func (d updateDaemon) UpdateActivity(ctx context.Context) (int, error) {
+	return d.app.backend.UpdateActivity(ctx)
+}
+
+func (d updateDaemon) DrainForUpdate(ctx context.Context, progress func(int)) error {
+	return d.app.backend.DrainForUpdate(ctx, progress)
+}
+
+func (d updateDaemon) ResumeAfterUpdateFailure() {
+	a := d.app
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	defer a.retirePreviousObservers(a.backend.Generation())
+	a.backend.ResumeAfterUpdateFailure()
+}
 
 func (a *App) ListWorktreeVault(generation uint64) (hostapi.QuarantineVaultView, error) {
 	return a.backend.ListWorktreeVault(context.Background(), generation)

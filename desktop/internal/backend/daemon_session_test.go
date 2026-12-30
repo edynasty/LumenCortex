@@ -4,8 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	_ "github.com/mattn/go-sqlite3"
@@ -300,6 +306,15 @@ func TestDaemonBundledUpgradePreservesTerminalUntilIdle(t *testing.T) {
 	if res, err := f.r.DrainDaemon(ctx, "restart", false, "still-busy"); err != nil || !res.Unconfirmed || res.State != hostapi.DaemonStateReady {
 		t.Fatalf("busy retry: %+v, %v", res, err)
 	}
+	// A terminal is not a turn in the wire inventory. Only Core's non-forcing
+	// stop can decide it prevents installation. The observer below must survive.
+	if err := f.r.DrainForUpdate(ctx, nil); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("installer ignored the live terminal: %v", err)
+	}
+	st, err = f.r.DaemonStatus(ctx)
+	if err != nil || st.Health == nil || st.Health.State != hostapi.DaemonStateReady || st.Health.ServerInstanceID != old {
+		t.Fatalf("refused install left the daemon stopped or quiesced: %+v, %v", st, err)
+	}
 	f.open(t)
 	live, err := f.r.ObserveManagedTerminal(ctx, f.r.Generation(), term.ID, "0")
 	if err != nil {
@@ -315,6 +330,276 @@ func TestDaemonBundledUpgradePreservesTerminalUntilIdle(t *testing.T) {
 	st, err = f.r.DaemonStatus(ctx)
 	if err != nil || st.RestartRequired || st.Health == nil || st.Health.ServerInstanceID == old || len(st.Workspaces) != 1 || st.Workspaces[0].Attachments != 1 {
 		t.Fatalf("project did not reattach to replacement: %+v, %v", st, err)
+	}
+}
+
+func TestDaemonUpdateCountsDetachedWork(t *testing.T) {
+	workspaces := []hostapi.ManagedWorkspaceView{
+		{Inventory: hostapi.HostResourceInventoryView{ActiveRunSessions: []string{"a", "b"}, ActiveJobs: 2}},
+		{Inventory: hostapi.HostResourceInventoryView{AdmittingJobs: 1, RunningPlugins: 1}},
+	}
+	if got := turnCount(workspaces); got != 5 {
+		t.Fatalf("active and admitting work across both workspaces = %d", got)
+	}
+}
+
+func TestDaemonUpdateWithoutResidentDoesNotEnsure(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.r.daemon.managed = true
+	ctx := t.Context()
+	if n, err := f.r.UpdateActivity(ctx); n != 0 || err != nil {
+		t.Fatalf("activity without resident: %d, %v", n, err)
+	}
+	if err := f.r.DrainForUpdate(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.r.daemon.client(ctx); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("background client ensured the daemon during installation: %v", err)
+	}
+	f.r.ResumeAfterUpdateFailure()
+	if _, err := os.Lstat(filepath.Join(f.root, "run", "daemon.sock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("update started an unused daemon: %v", err)
+	}
+}
+
+func TestDaemonUpdateAfterExplicitStop(t *testing.T) {
+	f := newDaemonFixture(t)
+	f.reconnectBundled(t, false)
+	f.open(t)
+	ctx := t.Context()
+	d := f.r.daemon
+	socket := d.endpoint.SocketPath
+	// A missing rendezvous lock is not a stop if our control client still answers.
+	run := d.run
+	d.run = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[1] == "status" {
+			running := false
+			return json.Marshal(daemonDiscovery{Running: &running, RuntimeDir: filepath.Dir(socket)})
+		}
+		return run(ctx, args...)
+	}
+	if err := f.r.DrainForUpdate(ctx, nil); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("ignored a live resident hidden from discovery: %v", err)
+	}
+	d.run = run
+	stop, err := f.r.DrainDaemon(ctx, hostapi.DrainActionStop, false, "settings-stop-before-update")
+	if err != nil || stop.Unconfirmed || stop.State != hostapi.DaemonStateStopping {
+		t.Fatalf("Settings stop: %+v, %v", stop, err)
+	}
+	if n, err := f.r.UpdateActivity(ctx); n != 0 || err != nil {
+		t.Fatalf("activity after Settings stop: %d, %v", n, err)
+	}
+	if err := f.r.DrainForUpdate(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.r.ResumeAfterUpdateFailure()
+	if _, err := f.r.Project(f.ws).CancelSubtree(ctx, "ended"); !isHostCode(err, hostapi.CodeUnavailable) {
+		t.Fatalf("late cancellation after stop: %v", err)
+	}
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restarted the explicitly stopped daemon: %v", err)
+	}
+}
+
+func (f *daemonFixture) blockUpdateProvider(t *testing.T) (<-chan struct{}, func()) {
+	t.Helper()
+	entered, finish := make(chan struct{}, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(finish) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-finish:
+			replyText(w, "finished before update")
+		case <-req.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(release)
+	writeTestCatalog(t, filepath.Join(f.root, "config", "lumencortex", "lumencortex.json"), server.URL+"/v1", "test/a")
+	return entered, release
+}
+
+func TestDaemonUpdateStopsListedTurn(t *testing.T) {
+	f := newDaemonFixture(t)
+	entered, _ := f.blockUpdateProvider(t)
+	f.reconnectBundled(t, false)
+	f.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	s, err := f.r.CreateSession(ctx, "stop from the sidebar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.StartAgent(ctx, s.ID, AgentConfig{Policy: "read-only"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-entered:
+	}
+	if _, err := f.r.OpenWorkspace(ctx, f.folder(t, "foreground")); err != nil {
+		t.Fatal(err)
+	}
+	project := f.r.Project(f.ws)
+	defer project.Release()
+	// The provider stays blocked: only a successful sidebar stop can finish the drain.
+	var requested bool
+	err = f.r.DrainForUpdate(ctx, func(active int) {
+		if active == 0 || requested {
+			return
+		}
+		if _, err := f.r.CreateSession(ctx, "blocked"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+			t.Fatalf("admitted new work while quiescing: %v", err)
+		}
+		out, err := project.CancelSubtree(ctx, s.ID)
+		if err != nil || !containsString(out.Requested, s.ID) {
+			t.Fatalf("listed project stop: %+v, %v", out, err)
+		}
+		requested = true
+	})
+	if err != nil || !requested {
+		t.Fatalf("drain with sidebar stop: requested=%t, %v", requested, err)
+	}
+}
+
+func TestDaemonUpdateWaitsForTurnAndResumes(t *testing.T) {
+	f := newDaemonFixture(t)
+	entered, release := f.blockUpdateProvider(t)
+	old := f.reconnectBundled(t, false)
+	before := f.open(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	s, err := f.r.CreateSession(ctx, "wait for reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := AgentConfig{Policy: "read-only"}
+	if _, err := f.r.StartAgent(ctx, s.ID, cfg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal("turn never reached the test provider")
+	case <-entered:
+	}
+	c := f.control(t)
+	if n, err := f.r.UpdateActivity(ctx); err != nil || n != 1 {
+		t.Fatalf("active turns = %d, %v", n, err)
+	}
+	if health, err := c.DaemonHealth(ctx); err != nil || health.State != hostapi.DaemonStateReady {
+		t.Fatalf("activity probe changed daemon: %+v, %v", health, err)
+	}
+	begin := func(ctx context.Context) <-chan error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- f.r.DrainForUpdate(ctx, nil) }()
+		for {
+			if health, err := c.DaemonHealth(ctx); err == nil && health.State == hostapi.DaemonStateQuiescing {
+				return done
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("drain ended with a turn still running: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	first, abort := context.WithCancel(ctx)
+	defer abort()
+	done := begin(first)
+	if _, err := f.r.ContinueAgent(ctx, s.ID, "new input", cfg); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("continuation not fenced: %v", err)
+	}
+	if _, err := f.r.DrainDaemon(ctx, hostapi.DrainActionCancelQuiesce, false, "competing-drain"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("competing drain not fenced: %v", err)
+	}
+	abort()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel drain: %v", err)
+	}
+	if health, err := c.DaemonHealth(ctx); err != nil || health.State != hostapi.DaemonStateReady || health.ServerInstanceID != old {
+		t.Fatalf("cancel did not restore the original daemon: %+v, %v", health, err)
+	}
+	if _, err := f.r.CreateSession(ctx, "admissions resumed"); err != nil {
+		t.Fatal(err)
+	}
+	socket := f.r.daemon.endpoint.SocketPath
+	done = begin(ctx)
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.r.daemon.client(ctx); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("ensure was not fenced after stop: %v", err)
+	}
+	if _, err := f.r.OpenWorkspace(ctx, f.ws); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("workspace reopened during installation: %v", err)
+	}
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("daemon socket still present after drain: %v", err)
+	}
+	f.r.ResumeAfterUpdateFailure()
+	state, err := f.r.State(ctx)
+	if err != nil || state.Workspace != before.Workspace || state.WorkspaceGeneration <= before.WorkspaceGeneration || f.control(t).Handshake().ServerInstanceID == old {
+		t.Fatalf("workspace did not reattach after failed handoff: %+v, %v", state, err)
+	}
+	for _, row := range state.Sessions {
+		if row.ID == s.ID && row.Status == "completed" {
+			return
+		}
+	}
+	t.Fatalf("drain lost or interrupted the completed turn: %+v", state.Sessions)
+}
+
+func TestDaemonUpdateNeverStopsExternalOrUnverifiedPeer(t *testing.T) {
+	f := newDaemonFixture(t)
+	ctx := t.Context()
+	f.open(t)
+	c := f.control(t)
+	if err := f.r.DrainForUpdate(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.r.CreateSession(ctx, "blocked"); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("local admission was not fenced for external peer: %v", err)
+	}
+	if health, err := c.DaemonHealth(ctx); err != nil || health.State != hostapi.DaemonStateReady {
+		t.Fatalf("external daemon was changed: %+v, %v", health, err)
+	}
+	f.r.ResumeAfterUpdateFailure()
+	if _, err := f.r.CreateSession(ctx, "resumed"); err != nil {
+		t.Fatal(err)
+	}
+	old := f.reconnectBundled(t, false)
+	f.open(t)
+	d := f.r.daemon
+	if _, err := f.r.DrainDaemon(ctx, hostapi.DrainActionQuiesce, false, "other-owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.DrainForUpdate(ctx, nil); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("took over another drain: %v", err)
+	}
+	if health, err := f.control(t).DaemonHealth(ctx); err != nil || health.State != hostapi.DaemonStateQuiescing {
+		t.Fatalf("resumed another owner's quiesce: %+v, %v", health, err)
+	}
+	if _, err := f.r.DrainDaemon(ctx, hostapi.DrainActionCancelQuiesce, false, "other-resume"); err != nil {
+		t.Fatal(err)
+	}
+	d.verified = false
+	if err := f.r.DrainForUpdate(ctx, nil); !isHostCode(err, hostapi.CodePreconditionFailed) {
+		t.Fatalf("retired an unverified peer: %v", err)
+	}
+	d.verified, d.restartBlocked = true, "unconfirmed"
+	if err := f.r.DrainForUpdate(ctx, nil); !isHostCode(err, hostapi.CodeOutcomeUnknown) {
+		t.Fatalf("replayed a stop with unknown outcome: %v", err)
+	}
+	if health, err := f.control(t).DaemonHealth(ctx); err != nil || health.ServerInstanceID != old || health.State != hostapi.DaemonStateReady {
+		t.Fatalf("original peer did not survive: %+v, %v", health, err)
 	}
 }
 

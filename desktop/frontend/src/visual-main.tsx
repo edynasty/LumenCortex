@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { DesktopUpdateProvider } from "./components/settings/SoftwareUpdate";
+import type { UpdateState } from "./types";
 import { applyThemePreference, initialThemePreference } from "./lib/theme";
 import { visualApp } from "./visual/app-stub";
 import { pausedDebugging } from "./visual/debug-fixture";
-import { visualEvents } from "./visual/fixture-data";
+import { visualBuildInfo, visualEvents } from "./visual/fixture-data";
 import "./app-styles";
 
 // Visual QA entry: the production App over the in-memory Core in visual/app-stub.ts.
@@ -32,6 +34,21 @@ localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project")
 // ?harness=live|permission|large|legacy|missing|auth_required|setup_required|untrusted|protocol_error: pick an executor in a new thread.
 // ?live=1: the running thread writes an answer (visual/live-fixture.ts).
 const app = visualApp(params.get("project") !== "none", params.get("sessions") !== "none", params.get("harness") ?? "", params.get("live") === "1");
+// Read-only layout fixtures: no network, installer or daemon actions in the visual harness.
+const update = params.get("update");
+if (update === "available" || update === "downloading" || update === "ready" || update === "error") {
+  const snapshot: UpdateState = {
+    revision: 1, currentVersion: visualBuildInfo.appVersion, version: "0.2.0", phase: update,
+    notes: "Improved session recovery and image handling.",
+    ...(update === "downloading" ? { downloaded: 36 << 20, total: 80 << 20 } : {}),
+    ...(update === "ready" ? { needsConfirmation: true, active: 2 } : {}),
+    ...(update === "error" ? { error: "permission" } : {}),
+  };
+  Object.assign(app, {
+    GetUpdateState: async () => snapshot,
+    UpdateAction: async () => { throw new Error("unsupported"); },
+  });
+}
 // ?menu=native pretends the macOS menu bar is installed: the webview's own ⌘K ⌘, ⌘N ⌘B stand down.
 if (params.get("menu") === "native") app.SetMenuLocale = async () => true;
 // ?debug=paused: a project opened with debugger discovery and a program paused at a breakpoint
@@ -84,6 +101,6 @@ applyThemePreference(initialThemePreference());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <DesktopUpdateProvider><App /></DesktopUpdateProvider>
   </React.StrictMode>
 );
