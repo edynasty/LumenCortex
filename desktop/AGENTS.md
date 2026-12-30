@@ -38,17 +38,18 @@ Fold new code into the matching domain file. **Strictly forbid** ticket- or roun
 ```bash
 # Repository root: intermediate slices and review fixes
 export GOWORK=off CGO_ENABLED=1 GOFLAGS=
-scripts/test.sh --affected
-desktop/scripts/test.sh  # optional --race and Desktop-relative packages (default: ./internal/backend .)
+scripts/test.sh --affected --runtime-run='^Test(RelevantDomain)'  # or --direct / --no-runtime
+desktop/scripts/test.sh --affected  # skips when no Desktop Go/contract or ./cmd/lcx prod dependency changed
 (cd desktop && go vet ./...)
 
-# desktop/frontend/
-npx tsc --noEmit && npx vitest run
+# desktop/frontend/ (run only when desktop/frontend/ or Wails RPC bindings changed)
+npx tsc --noEmit && npx vitest run --changed  # full `npx vitest run` at frontend sign-off
 ```
 
-- Never overlap a background gate with another gate or raw Go checks. Use `--wait-lock` to queue for the shared checkout lock.
-- The Desktop runner builds `./cmd/lcx` once per run, exports `LCX_WAVE0_DAEMON` for every test package and removes the binary on exit.
-- At sign-off run `desktop/scripts/test.sh --race` for backend changes; for shared runtime changes also run fresh Core `scripts/test.sh` and `scripts/test.sh --race` once on the final tree.
+- Never overlap a background gate with another gate or raw Go checks; subagents must run only narrow single-package `go test` selectors and never invoke repo-wide test scripts. Use `--wait-lock` to queue for the shared checkout lock. When another session owns unrelated dirty files in the main checkout, run sign-off gates in a clean `wt/<task-slug>` worktree.
+- `desktop/scripts/test.sh [--race] [--jobs=N] [--run=REGEXP] [--affected [base-ref]] [package ...]` builds `./cmd/lcx` once, exports `LCX_WAVE0_DAEMON` and removes the binary on exit. Desktop-relative packages default to `./internal/backend .`. A positive `--jobs=N` overrides the normal CPU limit (up to 4) or race limit (up to 4, capped by RAM on macOS).
+- `--affected` combines staged, unstaged and untracked paths with optional `base...HEAD`. Desktop Go, daemon production dependencies, embedded inputs, schemas, Host baselines, `bridge.ts`, `types.ts`, `src/lib/*.json` and the native menu trigger the gate even in mixed diffs. Ordinary frontend edits or documentation alone skip it; selection errors fail, never skip.
+- At sign-off run a single `desktop/scripts/test.sh --race --affected [base-ref]` pass (or `desktop/scripts/test.sh --race` when Desktop Go changed); `-race` already runs all functional assertions, so do not run plain + `--race` back-to-back. For Core runtime changes follow the bounded `--runtime-run` vs unbounded sign-off matrix in [../AGENTS.md](../AGENTS.md).
 - Frozen client acceptance tests in `internal/hostipc` require running `scripts/wave0/freeze-ipc.sh` first (see `desktop-ci.yml`).
 - Run `scripts/build-macos.sh` for packaging changes; verify UI changes against a live rendered interface.
 - The CI frontend job also runs `npm audit --audit-level=high`; run it locally whenever dependencies change.

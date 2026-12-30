@@ -742,6 +742,7 @@ func prepareReview(req verify.ReviewRequest, resolved config.ResolvedModel) (rev
 }
 
 func (p *reviewPayload) segment(final string, keep int) {
+	p.Final = ""
 	p.FinalSegments = p.FinalSegments[:0]
 	p.Scope = verify.ReviewScope{Coverage: verify.CoverageFull}
 	if len(final) > verify.ReviewSegmentBytes {
@@ -753,10 +754,11 @@ func (p *reviewPayload) segment(final string, keep int) {
 	head, tail := len(final), len(final)
 	if keep < len(final) {
 		head, tail = keep/2, len(final)-(keep-keep/2)
-		for !utf8.RuneStart(final[head]) {
+		// Round both retained slices inward. Either may become empty.
+		for head > 0 && !utf8.RuneStart(final[head]) {
 			head--
 		}
-		for !utf8.RuneStart(final[tail]) {
+		for tail < len(final) && !utf8.RuneStart(final[tail]) {
 			tail++
 		}
 		p.Scope = verify.ReviewScope{Coverage: verify.CoveragePartial, Uncovered: []verify.ByteRange{{From: head, To: tail}}}

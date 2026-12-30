@@ -99,6 +99,55 @@ func checkReviewSegments(t *testing.T, input reviewPayload, final string) {
 	}
 }
 
+func TestReviewSegmentRoundsUTF8Inward(t *testing.T) {
+	// Reuse a payload as prepareReview does when a candidate exceeds its budget.
+	var p reviewPayload
+	check := func(final string, keep int) {
+		t.Helper()
+		p.segment(final, keep)
+		if p.Scope.Coverage != verify.CoveragePartial || len(p.Scope.Uncovered) != 1 {
+			t.Fatalf("len=%d keep=%d: scope=%+v", len(final), keep, p.Scope)
+		}
+		gap := p.Scope.Uncovered[0]
+		// The input is valid; these slices can only be invalid at the cuts.
+		prefix := strings.ToValidUTF8(final[:keep/2], "")
+		suffix := strings.ToValidUTF8(final[len(final)-(keep-keep/2):], "")
+		if gap.From != len(prefix) || gap.To != len(final)-len(suffix) || gap.From >= gap.To || gap.To <= keep/2 {
+			t.Fatalf("len=%d keep=%d: gap=%+v, want [%d,%d)", len(final), keep, gap, len(prefix), len(final)-len(suffix))
+		}
+		kept := len(p.Final)
+		for _, s := range p.FinalSegments {
+			kept += len(s.Text)
+		}
+		if kept > keep || kept != len(prefix)+len(suffix) {
+			t.Fatalf("len=%d keep=%d: retained=%d gap=%+v", len(final), keep, kept, gap)
+		}
+		if suffix == "" {
+			if p.Final != prefix || len(p.FinalSegments) != 0 {
+				t.Fatalf("keep=%d: expected only prefix %q, got %q + %v", keep, prefix, p.Final, p.FinalSegments)
+			}
+			return
+		}
+		checkReviewSegments(t, p, final)
+	}
+	for _, glyph := range []string{"界", "\U0001F642"} {
+		for _, keep := range []int{maxReviewFinalBytes, 17, 8} {
+			for extra := 1; extra <= 3; extra++ {
+				for left := 1; left < len(glyph); left++ {
+					start := keep/2 - left
+					final := strings.Repeat("a", start) + glyph + strings.Repeat("b", keep+extra-start-len(glyph))
+					check(final, keep)
+				}
+			}
+		}
+		// The suffix starts inside the last rune. It must shrink to empty,
+		// including when the next retry also drops the entire prefix.
+		check("x"+glyph, 2)
+		check(glyph, 1)
+		check(glyph, 0)
+	}
+}
+
 func TestProviderReviewerPartialScopeCannotPass(t *testing.T) {
 	engine := openTestEngine(t)
 	id := newParentSession(t, engine, completingProvider("unused"))
@@ -107,6 +156,7 @@ func TestProviderReviewerPartialScopeCannotPass(t *testing.T) {
 		req  verify.ReviewRequest
 		gap  bool
 	}{
+		{"one byte over", verify.ReviewRequest{Final: strings.Repeat("a", maxReviewFinalBytes/2-1) + "界" + strings.Repeat("b", maxReviewFinalBytes/2-1)}, true},
 		{"hard bound", verify.ReviewRequest{Final: strings.Repeat("中", 50000) + "critical tail"}, true},
 		{"escaped JSON bound", verify.ReviewRequest{Final: strings.Repeat("<", 60000) + "critical tail"}, true},
 		{"partial evidence", verify.ReviewRequest{Final: "done", Facts: verify.RunEvidence{Partial: true}}, false},
