@@ -66,12 +66,17 @@ func openBotRuntime(t *testing.T, h *bot.Home, p protocol.Provider) (*Engine, *R
 
 func claimManualTurn(t *testing.T, e *Engine, n int, lease time.Duration) session.BotTurn {
 	t.Helper()
+	return claimManualTurnForChat(t, e, n, lease, "")
+}
+
+func claimManualTurnForChat(t *testing.T, e *Engine, n int, lease time.Duration, chatID string) session.BotTurn {
+	t.Helper()
 	a, err := e.BotStore().BotAuthority(t.Context(), "muse")
 	if err != nil {
 		t.Fatal(err)
 	}
 	turn, err := e.BotStore().ClaimBotTurn(t.Context(), session.BotTurn{
-		ID: fmt.Sprintf("turn-%d", n), BotID: a.BotID, AuthorityRevision: a.Revision,
+		ID: fmt.Sprintf("turn-%d", n), BotID: a.BotID, AuthorityRevision: a.Revision, ChatID: chatID,
 		OperationID: fmt.Sprintf("%064x", n), IntentDigest: fmt.Sprintf("hmac-sha256:%064x", n),
 		LeaseUntil: time.Now().Add(lease),
 	})
@@ -266,6 +271,142 @@ func TestBotHomePrivateNativeTurn(t *testing.T) {
 	}
 	if err := e.Close(); err != nil || p.n != 5 {
 		t.Fatalf("detached model calls: %d total, close: %v", p.n, err)
+	}
+}
+
+func TestBotChatNativeContextAndDeletion(t *testing.T) {
+	ctx, h := t.Context(), newBotHome(t)
+	useGlobalConfig(t, strings.Replace(boundCatalog("test/b0"), "{", `{"execution":{"budget":{"maxModelRequests":1,"maxToolCalls":1}},`, 1))
+	entered := make(chan struct{})
+	var affinity string
+	p := &exitProvider{fn: func(ctx context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		var text strings.Builder
+		for _, m := range req.Messages {
+			text.WriteString(m.Content)
+		}
+		body := text.String()
+		for _, denied := range []string{"PRIVATE-THOUGHT", "PRIVATE-ECHO", "PRIVATE-TITLE", "REFUSED-INPUT"} {
+			if strings.Contains(body, denied) {
+				t.Errorf("model received %q", denied)
+			}
+		}
+		for _, echo := range req.Echo {
+			if !echo.IsZero() {
+				t.Error("echo crossed the Run boundary")
+			}
+		}
+		switch n {
+		case 1:
+			affinity = req.CacheAffinity
+			if affinity == "" || !strings.Contains(body, "SIDE-QUESTION") {
+				t.Error("missing first input or cache affinity")
+			}
+			if req.OnDelta != nil {
+				req.OnDelta(protocol.StreamDelta{Thought: "PRIVATE-THOUGHT"})
+			}
+			response := finalResponse("SIDE-ANSWER")
+			response.Echo = protocol.NewEcho("private", []byte("PRIVATE-ECHO"), 1)
+			return response, nil
+		case 2, 3:
+			if req.CacheAffinity != affinity || !strings.Contains(body, "SIDE-QUESTION") || !strings.Contains(body, "SIDE-ANSWER") {
+				t.Error("lost native chat context or affinity")
+			}
+			if n == 2 {
+				close(entered)
+				<-ctx.Done()
+				return protocol.ProviderResponse{}, ctx.Err()
+			}
+			if strings.Count(body, "FRESH-INPUT") != 1 {
+				t.Error("cancelled request replayed instead of fresh user input")
+			}
+			return finalResponse("SIDE-FRESH"), nil
+		case 4:
+			if req.CacheAffinity == affinity || strings.Contains(body, "SIDE-") || !strings.Contains(body, "MAIN-QUESTION") {
+				t.Error("cross-chat transcript or cache identity")
+			}
+			return finalResponse("MAIN-ANSWER"), nil
+		default:
+			return protocol.ProviderResponse{}, errors.New("unexpected request")
+		}
+	}}
+	e, supervisor := openBotRuntime(t, h, p)
+	store := e.BotStore()
+	a, err := store.BotAuthority(ctx, h.Profile.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := store.CreateBotChat(ctx, session.BotChat{ID: "side", BotID: a.BotID, AuthorityRevision: a.Revision, Title: "PRIVATE-TITLE"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := store.CreateBotChat(ctx, session.BotChat{ID: "main", BotID: a.BotID, AuthorityRevision: a.Revision, Title: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan HostRunSettlement, 1)
+	settled := func(end HostRunSettlement) { done <- end }
+	denied := claimManualTurnForChat(t, e, 10, 5*time.Minute, side.ID)
+	deny := func(context.Context, func() error) error { return session.ErrBotAuthority }
+	if _, _, err := supervisor.StartBotChatTurn(ctx, denied, side, "REFUSED-INPUT", deny, settled); !errors.Is(err, session.ErrBotAuthority) {
+		t.Fatal("admitted despite denial", err)
+	}
+	if err := store.SettleBotTurn(ctx, denied.ID, denied.Fence, "admission_failed"); err != nil {
+		t.Fatal(err)
+	}
+	for i, input := range []string{"SIDE-QUESTION", "SIDE-CANCEL", "FRESH-INPUT", "MAIN-QUESTION"} {
+		chat, epoch := side, int64(i+1)
+		if i == 3 {
+			chat, epoch = main, 1
+		}
+		turn := claimManualTurnForChat(t, e, i+1, 5*time.Minute, chat.ID)
+		id, start, err := supervisor.StartBotChatTurn(ctx, turn, chat, input, allowManualTurn, settled)
+		if err != nil || id != chat.SessionID || start.Epoch != epoch {
+			t.Fatalf("turn %d admission %q %+v: %v", i, id, start, err)
+		}
+		want := "completed"
+		if i == 1 {
+			awaitBot(t, entered)
+			if _, ok := supervisor.CancelRun(id, start.RunID); !ok {
+				t.Fatal("cancel refused")
+			}
+			want = "cancelled"
+		}
+		end := awaitBot(t, done)
+		if err := store.SettleBotTurn(ctx, turn.ID, turn.Fence, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := store.BotTurn(ctx, turn.ID); err != nil || got.State != want || got.SessionID != chat.SessionID || got.Epoch != epoch || got.RunID != start.RunID {
+			t.Fatalf("settlement %+v, receipt %+v: %v", end, got, err)
+		}
+		if i == 1 {
+			if err := e.Close(); err != nil {
+				t.Fatal(err)
+			}
+			e, supervisor = openBotRuntime(t, h, p)
+			store = e.BotStore()
+		}
+	}
+	if thoughts, err := store.DisplayThoughts(ctx, side.SessionID, 0, 100); err != nil || len(thoughts) != 0 {
+		t.Fatal("chat retained thoughts", err)
+	}
+	archived, err := store.SetBotChatArchived(ctx, side, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckBotChatDelete(ctx, archived); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DeleteSession(ctx, side.SessionID, WorktreeCleanup{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BotChat(ctx, side.BotID, side.AuthorityRevision, side.ID); !errors.Is(err, session.ErrNotFound) {
+		t.Fatal("chat survived Session deletion", err)
+	}
+	if _, err := store.Get(ctx, side.SessionID); !errors.Is(err, session.ErrNotFound) {
+		t.Fatal("native session survived deletion", err)
+	}
+	if row, err := store.Get(ctx, main.SessionID); err != nil || row.Final == nil || *row.Final != "MAIN-ANSWER" {
+		t.Fatal("deletion touched main", err)
 	}
 }
 

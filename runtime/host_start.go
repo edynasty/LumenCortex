@@ -32,6 +32,7 @@ type hostRunStart struct {
 	settled        func(HostRunSettlement)
 	durableReceipt *session.HostCommandReceipt
 	botTurn        *session.BotTurn
+	botChat        *session.BotChat
 	goal           *goalRunStart
 	admission      HostRunAdmission
 }

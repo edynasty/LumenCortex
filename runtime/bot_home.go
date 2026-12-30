@@ -89,6 +89,23 @@ func (e *Engine) botOptions(ctx context.Context, binding *hostRunStart, input st
 // body-free draft exists before BeginRun commits the input and Turn fence.
 // Transport cancellation after that point does not own the execution.
 func (s *RunSupervisor) StartBotTurn(ctx context.Context, t session.BotTurn, input string, guard func(context.Context, func() error) error, settled func(HostRunSettlement)) (string, HostRunAdmission, error) {
+	if t.ChatID != "" {
+		return "", HostRunAdmission{}, session.ErrBotConflict
+	}
+	return s.startManualTurn(ctx, t, nil, input, guard, settled)
+}
+
+// StartBotChatTurn reuses only the Session pinned to this explicit claim.
+// Refusal must not discard that Session, even before its very first Run.
+func (s *RunSupervisor) StartBotChatTurn(ctx context.Context, t session.BotTurn, chat session.BotChat, input string, guard func(context.Context, func() error) error, settled func(HostRunSettlement)) (string, HostRunAdmission, error) {
+	if chat.ID == "" || t.ChatID != chat.ID || chat.SessionID == "" || t.BotID != chat.BotID ||
+		t.AuthorityRevision != chat.AuthorityRevision || t.BindingID != chat.BindingID || chat.Archived {
+		return "", HostRunAdmission{}, session.ErrBotConflict
+	}
+	return s.startManualTurn(ctx, t, &chat, input, guard, settled)
+}
+
+func (s *RunSupervisor) startManualTurn(ctx context.Context, t session.BotTurn, chat *session.BotChat, input string, guard func(context.Context, func() error) error, settled func(HostRunSettlement)) (string, HostRunAdmission, error) {
 	e := s.engine
 	if e.botHome == nil || t.BotID != e.botHome.Profile.ID || t.State != "pending" || t.SessionID != "" || guard == nil || settled == nil {
 		return "", HostRunAdmission{}, session.ErrBotAuthority
@@ -102,18 +119,27 @@ func (s *RunSupervisor) StartBotTurn(ctx context.Context, t session.BotTurn, inp
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	id, err := newSessionID()
-	if err != nil {
-		return "", HostRunAdmission{}, err
+	var id string
+	if chat != nil {
+		id = chat.SessionID
+	} else {
+		var err error
+		id, err = newSessionID()
+		if err != nil {
+			return "", HostRunAdmission{}, err
+		}
+		if err := e.store.Create(ctx, session.Session{ID: id, Status: "created", Goal: "Private conversation"}); err != nil {
+			return "", HostRunAdmission{}, err
+		}
 	}
-	if err := e.store.Create(ctx, session.Session{ID: id, Status: "created", Goal: "Private conversation"}); err != nil {
-		return "", HostRunAdmission{}, err
-	}
-	binding := &hostRunStart{guard: guard, settled: settled, botTurn: &t}
+	binding := &hostRunStart{guard: guard, settled: settled, botTurn: &t, botChat: chat}
 	opts := e.botOptions(ctx, binding, input, deadline)
 	var capacity runCapacity
 	defer capacity.release()
 	if _, _, err := s.start(ctx, id, opts, &capacity, nil); err != nil {
+		if chat != nil {
+			return "", HostRunAdmission{}, err
+		}
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
 		_, discardErr := e.DiscardUnstartedSession(cleanup, id, WorktreeCleanup{})
@@ -143,7 +169,7 @@ func (e *Engine) botPrompt(ctx context.Context, allow []string) (assembledPrompt
 	}
 	var catalog skills.PromptResult
 	if slices.Contains(allow, "read_skill") {
-		catalog, err = skills.BotPrompt(ctx, h.SkillsDir)
+		catalog, err = skills.BotPrompt(ctx, h)
 		if err != nil {
 			return assembledPrompt{}, err
 		}

@@ -1096,6 +1096,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		start.CommitGuard = opts.hostStart.commit
 		start.HostReceipt = opts.hostStart.durableReceipt
 		start.BotTurn = opts.hostStart.botTurn
+		start.BotChat = opts.hostStart.botChat
 		if start.BotTurn != nil {
 			start.BotRequestLimit, start.BotToolLimit = budget.MaxModelRequests, budget.MaxToolCalls
 			start.BotDeadline = loopOpts.Deadline
