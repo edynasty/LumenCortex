@@ -43,8 +43,32 @@ type museOperation struct {
 
 func museDecode[T any](raw json.RawMessage) (T, error) {
 	var v T
-	if len(raw) == 0 || len(raw) > 128<<10 || raw[0] != '{' {
+	if len(raw) == 0 || len(raw) > hostapi.MaxRequestBytes || raw[0] != '{' {
 		return v, hostapi.NewError(hostapi.CodeInvalidArgument, "")
+	}
+	// Do not turn omitted/null values into an owner's explicit clear,
+	// create or restore when the SDK re-encodes the typed request.
+	var fields []string
+	switch any(v).(type) {
+	case hostapi.BotMemoryUpdateRequest:
+		fields = []string{"content"}
+	case hostapi.BotSkillPutRequest:
+		fields = []string{"content", "expectedDigest"}
+	case hostapi.BotChatArchiveRequest:
+		fields = []string{"archived"}
+	case hostapi.NotificationChannelPutRequest:
+		fields = []string{"expectedRevision"}
+	}
+	if fields != nil {
+		var p map[string]json.RawMessage
+		if json.Unmarshal(raw, &p) != nil {
+			return v, hostapi.NewError(hostapi.CodeInvalidArgument, "")
+		}
+		for _, field := range fields {
+			if len(p[field]) == 0 || bytes.Equal(p[field], []byte("null")) {
+				return v, hostapi.NewError(hostapi.CodeInvalidArgument, "")
+			}
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -75,71 +99,90 @@ func museWrite[P, R any](method string, call func(*hostclient.Client, context.Co
 }
 
 var museOperations = map[string]museOperation{
-	"BotList":                  museRead(hostapi.MethodBotList, (*hostclient.Client).BotList),
-	"BotGet":                   museRead(hostapi.MethodBotGet, (*hostclient.Client).BotGet),
-	"BotCreate":                museWrite(hostapi.MethodBotCreate, (*hostclient.Client).BotCreate),
-	"BotSetEnabled":            museWrite(hostapi.MethodBotSetEnabled, (*hostclient.Client).BotSetEnabled),
-	"BotTurnStart":             museWrite(hostapi.MethodBotTurnStart, (*hostclient.Client).BotTurnStart),
-	"BotTurnGet":               museRead(hostapi.MethodBotTurnGet, (*hostclient.Client).BotTurnGet),
-	"BotTurnCancel":            museWrite(hostapi.MethodBotTurnCancel, (*hostclient.Client).BotTurnCancel),
-	"BotMemoryGet":             museRead(hostapi.MethodBotMemoryGet, (*hostclient.Client).BotMemoryGet),
-	"BotMemoryUpdate":          museWrite(hostapi.MethodBotMemoryUpdate, (*hostclient.Client).BotMemoryUpdate),
-	"BotBindingList":           museRead(hostapi.MethodBotBindingList, (*hostclient.Client).BotBindingList),
-	"BotBindingPut":            museWrite(hostapi.MethodBotBindingPut, (*hostclient.Client).BotBindingPut),
-	"BotBindingRevoke":         museWrite(hostapi.MethodBotBindingRevoke, (*hostclient.Client).BotBindingRevoke),
-	"GoalCreate":               museWrite(hostapi.MethodGoalCreate, (*hostclient.Client).GoalCreate),
-	"GoalAuthorize":            museWrite(hostapi.MethodGoalAuthorize, (*hostclient.Client).GoalAuthorize),
-	"GoalPause":                museWrite(hostapi.MethodGoalPause, (*hostclient.Client).GoalPause),
-	"GoalResume":               museWrite(hostapi.MethodGoalResume, (*hostclient.Client).GoalResume),
-	"GoalCancel":               museWrite(hostapi.MethodGoalCancel, (*hostclient.Client).GoalCancel),
-	"GoalGet":                  museRead(hostapi.MethodGoalGet, (*hostclient.Client).GoalGet),
-	"GoalList":                 museRead(hostapi.MethodGoalList, (*hostclient.Client).GoalList),
-	"GoalAttempts":             museRead(hostapi.MethodGoalAttempts, (*hostclient.Client).GoalAttempts),
-	"GoalEvidence":             museRead(hostapi.MethodGoalEvidence, (*hostclient.Client).GoalEvidence),
-	"GoalDecisions":            museRead(hostapi.MethodGoalDecisions, (*hostclient.Client).GoalDecisions),
-	"GoalBudgetGet":            museRead(hostapi.MethodGoalBudgetGet, (*hostclient.Client).GoalBudgetGet),
-	"GoalBudgetUpdate":         museWrite(hostapi.MethodGoalBudgetUpdate, (*hostclient.Client).GoalBudgetUpdate),
-	"GoalEffects":              museRead(hostapi.MethodGoalEffects, (*hostclient.Client).GoalEffects),
-	"GoalEffectInspect":        museWrite(hostapi.MethodGoalEffectInspect, (*hostclient.Client).GoalEffectInspect),
-	"GoalEffectResolve":        museWrite(hostapi.MethodGoalEffectResolve, (*hostclient.Client).GoalEffectResolve),
-	"SessionContinuousGet":     museRead(hostapi.MethodSessionContinuousGet, (*hostclient.Client).SessionContinuousGet),
-	"SessionContinuousSet":     museWrite(hostapi.MethodSessionContinuousSet, (*hostclient.Client).SessionContinuousSet),
-	"CardList":                 museRead(hostapi.MethodCardList, (*hostclient.Client).CardList),
-	"CardGet":                  museRead(hostapi.MethodCardGet, (*hostclient.Client).CardGet),
-	"CardAnswer":               museWrite(hostapi.MethodCardAnswer, (*hostclient.Client).CardAnswer),
-	"CardCancel":               museWrite(hostapi.MethodCardCancel, (*hostclient.Client).CardCancel),
-	"CardDecision":             museRead(hostapi.MethodCardDecision, (*hostclient.Client).CardDecision),
-	"RoutineProposals":         museRead(hostapi.MethodRoutineProposals, (*hostclient.Client).RoutineProposals),
-	"RoutineProposal":          museRead(hostapi.MethodRoutineProposal, (*hostclient.Client).RoutineProposal),
-	"RoutineApprove":           museWrite(hostapi.MethodRoutineApprove, (*hostclient.Client).RoutineApprove),
-	"RoutineReject":            museWrite(hostapi.MethodRoutineReject, (*hostclient.Client).RoutineReject),
-	"RoutineList":              museRead(hostapi.MethodRoutineList, (*hostclient.Client).RoutineList),
-	"RoutineGet":               museRead(hostapi.MethodRoutineGet, (*hostclient.Client).RoutineGet),
-	"RoutineEnable":            museWrite(hostapi.MethodRoutineEnable, (*hostclient.Client).RoutineEnable),
-	"RoutinePause":             museWrite(hostapi.MethodRoutinePause, (*hostclient.Client).RoutinePause),
-	"RoutineDisable":           museWrite(hostapi.MethodRoutineDisable, (*hostclient.Client).RoutineDisable),
-	"RoutineRevoke":            museWrite(hostapi.MethodRoutineRevoke, (*hostclient.Client).RoutineRevoke),
-	"RoutineHistory":           museRead(hostapi.MethodRoutineHistory, (*hostclient.Client).RoutineHistory),
-	"BotWorkspaceList":         museRead(hostapi.MethodBotWorkspaceList, (*hostclient.Client).BotWorkspaceList),
-	"DispatchHarnesses":        museRead(hostapi.MethodDispatchHarnesses, (*hostclient.Client).DispatchHarnesses),
-	"DispatchGet":              museRead(hostapi.MethodDispatchGet, (*hostclient.Client).DispatchGet),
-	"DispatchList":             museRead(hostapi.MethodDispatchList, (*hostclient.Client).DispatchList),
-	"DispatchWorkOrder":        museRead(hostapi.MethodDispatchWorkOrder, (*hostclient.Client).DispatchWorkOrder),
-	"DispatchEvidence":         museRead(hostapi.MethodDispatchEvidence, (*hostclient.Client).DispatchEvidence),
-	"DispatchEffects":          museRead(hostapi.MethodDispatchEffects, (*hostclient.Client).DispatchEffects),
-	"DispatchHistory":          museRead(hostapi.MethodDispatchHistory, (*hostclient.Client).DispatchHistory),
-	"DispatchPrepareOrder":     museWrite(hostapi.MethodDispatchPrepareOrder, (*hostclient.Client).DispatchPrepareOrder),
-	"DispatchAuthorize":        museWrite(hostapi.MethodDispatchAuthorize, (*hostclient.Client).DispatchAuthorize),
-	"DispatchRevoke":           museWrite(hostapi.MethodDispatchRevoke, (*hostclient.Client).DispatchRevoke),
-	"DispatchInstruction":      museWrite(hostapi.MethodDispatchInstruction, (*hostclient.Client).DispatchInstruction),
-	"DispatchProbe":            museWrite(hostapi.MethodDispatchProbe, (*hostclient.Client).DispatchProbe),
-	"DispatchStart":            museWrite(hostapi.MethodDispatchStart, (*hostclient.Client).DispatchStart),
-	"DispatchSteer":            museWrite(hostapi.MethodDispatchSteer, (*hostclient.Client).DispatchSteer),
-	"DispatchCancel":           museWrite(hostapi.MethodDispatchCancel, (*hostclient.Client).DispatchCancel),
-	"DispatchEffectResolve":    museWrite(hostapi.MethodDispatchEffectResolve, (*hostclient.Client).DispatchEffectResolve),
-	"DispatchAnswerPermission": museRead(hostapi.MethodDispatchAnswerPermission, (*hostclient.Client).DispatchAnswerPermission),
-	"Workspaces":               museRead(hostapi.MethodWorkspaceList, museWorkspaces),
-	"Receipt":                  museRead(hostapi.MethodCommandReceipt, museReceipt),
+	"BotSoulGet":                 museRead(hostapi.MethodBotSoulGet, (*hostclient.Client).BotSoulGet),
+	"BotSoulUpdate":              museWrite(hostapi.MethodBotSoulUpdate, (*hostclient.Client).BotSoulUpdate),
+	"BotSkillList":               museRead(hostapi.MethodBotSkillList, (*hostclient.Client).BotSkillList),
+	"BotSkillGet":                museRead(hostapi.MethodBotSkillGet, (*hostclient.Client).BotSkillGet),
+	"BotSkillPut":                museWrite(hostapi.MethodBotSkillPut, (*hostclient.Client).BotSkillPut),
+	"BotSkillDelete":             museWrite(hostapi.MethodBotSkillDelete, (*hostclient.Client).BotSkillDelete),
+	"BotChatList":                museRead(hostapi.MethodBotChatList, (*hostclient.Client).BotChatList),
+	"BotChatCreate":              museWrite(hostapi.MethodBotChatCreate, (*hostclient.Client).BotChatCreate),
+	"BotChatArchive":             museWrite(hostapi.MethodBotChatArchive, (*hostclient.Client).BotChatArchive),
+	"BotChatDelete":              museWrite(hostapi.MethodBotChatDelete, (*hostclient.Client).BotChatDelete),
+	"BotChatSend":                museWrite(hostapi.MethodBotChatSend, (*hostclient.Client).BotChatSend),
+	"BotChatHistory":             museRead(hostapi.MethodBotChatHistory, (*hostclient.Client).BotChatHistory),
+	"NotificationList":           museRead(hostapi.MethodNotificationList, (*hostclient.Client).NotificationList),
+	"NotificationGet":            museRead(hostapi.MethodNotificationGet, (*hostclient.Client).NotificationGet),
+	"NotificationRetry":          museWrite(hostapi.MethodNotificationRetry, (*hostclient.Client).NotificationRetry),
+	"NotificationChannels":       museRead(hostapi.MethodNotificationChannels, (*hostclient.Client).NotificationChannels),
+	"NotificationChannelPut":     museWrite(hostapi.MethodNotificationChannelPut, (*hostclient.Client).NotificationChannelPut),
+	"NotificationChannelDisable": museWrite(hostapi.MethodNotificationChannelDisable, (*hostclient.Client).NotificationChannelDisable),
+	"NotificationChannelTest":    museWrite(hostapi.MethodNotificationChannelTest, (*hostclient.Client).NotificationChannelTest),
+	"BotList":                    museRead(hostapi.MethodBotList, (*hostclient.Client).BotList),
+	"BotGet":                     museRead(hostapi.MethodBotGet, (*hostclient.Client).BotGet),
+	"BotCreate":                  museWrite(hostapi.MethodBotCreate, (*hostclient.Client).BotCreate),
+	"BotSetEnabled":              museWrite(hostapi.MethodBotSetEnabled, (*hostclient.Client).BotSetEnabled),
+	"BotTurnStart":               museWrite(hostapi.MethodBotTurnStart, (*hostclient.Client).BotTurnStart),
+	"BotTurnGet":                 museRead(hostapi.MethodBotTurnGet, (*hostclient.Client).BotTurnGet),
+	"BotTurnCancel":              museWrite(hostapi.MethodBotTurnCancel, (*hostclient.Client).BotTurnCancel),
+	"BotMemoryGet":               museRead(hostapi.MethodBotMemoryGet, (*hostclient.Client).BotMemoryGet),
+	"BotMemoryUpdate":            museWrite(hostapi.MethodBotMemoryUpdate, (*hostclient.Client).BotMemoryUpdate),
+	"BotBindingList":             museRead(hostapi.MethodBotBindingList, (*hostclient.Client).BotBindingList),
+	"BotBindingPut":              museWrite(hostapi.MethodBotBindingPut, (*hostclient.Client).BotBindingPut),
+	"BotBindingRevoke":           museWrite(hostapi.MethodBotBindingRevoke, (*hostclient.Client).BotBindingRevoke),
+	"GoalCreate":                 museWrite(hostapi.MethodGoalCreate, (*hostclient.Client).GoalCreate),
+	"GoalAuthorize":              museWrite(hostapi.MethodGoalAuthorize, (*hostclient.Client).GoalAuthorize),
+	"GoalPause":                  museWrite(hostapi.MethodGoalPause, (*hostclient.Client).GoalPause),
+	"GoalResume":                 museWrite(hostapi.MethodGoalResume, (*hostclient.Client).GoalResume),
+	"GoalCancel":                 museWrite(hostapi.MethodGoalCancel, (*hostclient.Client).GoalCancel),
+	"GoalGet":                    museRead(hostapi.MethodGoalGet, (*hostclient.Client).GoalGet),
+	"GoalList":                   museRead(hostapi.MethodGoalList, (*hostclient.Client).GoalList),
+	"GoalAttempts":               museRead(hostapi.MethodGoalAttempts, (*hostclient.Client).GoalAttempts),
+	"GoalEvidence":               museRead(hostapi.MethodGoalEvidence, (*hostclient.Client).GoalEvidence),
+	"GoalDecisions":              museRead(hostapi.MethodGoalDecisions, (*hostclient.Client).GoalDecisions),
+	"GoalBudgetGet":              museRead(hostapi.MethodGoalBudgetGet, (*hostclient.Client).GoalBudgetGet),
+	"GoalBudgetUpdate":           museWrite(hostapi.MethodGoalBudgetUpdate, (*hostclient.Client).GoalBudgetUpdate),
+	"GoalEffects":                museRead(hostapi.MethodGoalEffects, (*hostclient.Client).GoalEffects),
+	"GoalEffectInspect":          museWrite(hostapi.MethodGoalEffectInspect, (*hostclient.Client).GoalEffectInspect),
+	"GoalEffectResolve":          museWrite(hostapi.MethodGoalEffectResolve, (*hostclient.Client).GoalEffectResolve),
+	"SessionContinuousGet":       museRead(hostapi.MethodSessionContinuousGet, (*hostclient.Client).SessionContinuousGet),
+	"SessionContinuousSet":       museWrite(hostapi.MethodSessionContinuousSet, (*hostclient.Client).SessionContinuousSet),
+	"CardList":                   museRead(hostapi.MethodCardList, (*hostclient.Client).CardList),
+	"CardGet":                    museRead(hostapi.MethodCardGet, (*hostclient.Client).CardGet),
+	"CardAnswer":                 museWrite(hostapi.MethodCardAnswer, (*hostclient.Client).CardAnswer),
+	"CardCancel":                 museWrite(hostapi.MethodCardCancel, (*hostclient.Client).CardCancel),
+	"CardDecision":               museRead(hostapi.MethodCardDecision, (*hostclient.Client).CardDecision),
+	"RoutineProposals":           museRead(hostapi.MethodRoutineProposals, (*hostclient.Client).RoutineProposals),
+	"RoutineProposal":            museRead(hostapi.MethodRoutineProposal, (*hostclient.Client).RoutineProposal),
+	"RoutineApprove":             museWrite(hostapi.MethodRoutineApprove, (*hostclient.Client).RoutineApprove),
+	"RoutineReject":              museWrite(hostapi.MethodRoutineReject, (*hostclient.Client).RoutineReject),
+	"RoutineList":                museRead(hostapi.MethodRoutineList, (*hostclient.Client).RoutineList),
+	"RoutineGet":                 museRead(hostapi.MethodRoutineGet, (*hostclient.Client).RoutineGet),
+	"RoutineEnable":              museWrite(hostapi.MethodRoutineEnable, (*hostclient.Client).RoutineEnable),
+	"RoutinePause":               museWrite(hostapi.MethodRoutinePause, (*hostclient.Client).RoutinePause),
+	"RoutineDisable":             museWrite(hostapi.MethodRoutineDisable, (*hostclient.Client).RoutineDisable),
+	"RoutineRevoke":              museWrite(hostapi.MethodRoutineRevoke, (*hostclient.Client).RoutineRevoke),
+	"RoutineHistory":             museRead(hostapi.MethodRoutineHistory, (*hostclient.Client).RoutineHistory),
+	"BotWorkspaceList":           museRead(hostapi.MethodBotWorkspaceList, (*hostclient.Client).BotWorkspaceList),
+	"DispatchHarnesses":          museRead(hostapi.MethodDispatchHarnesses, (*hostclient.Client).DispatchHarnesses),
+	"DispatchGet":                museRead(hostapi.MethodDispatchGet, (*hostclient.Client).DispatchGet),
+	"DispatchList":               museRead(hostapi.MethodDispatchList, (*hostclient.Client).DispatchList),
+	"DispatchWorkOrder":          museRead(hostapi.MethodDispatchWorkOrder, (*hostclient.Client).DispatchWorkOrder),
+	"DispatchEvidence":           museRead(hostapi.MethodDispatchEvidence, (*hostclient.Client).DispatchEvidence),
+	"DispatchEffects":            museRead(hostapi.MethodDispatchEffects, (*hostclient.Client).DispatchEffects),
+	"DispatchHistory":            museRead(hostapi.MethodDispatchHistory, (*hostclient.Client).DispatchHistory),
+	"DispatchPrepareOrder":       museWrite(hostapi.MethodDispatchPrepareOrder, (*hostclient.Client).DispatchPrepareOrder),
+	"DispatchAuthorize":          museWrite(hostapi.MethodDispatchAuthorize, (*hostclient.Client).DispatchAuthorize),
+	"DispatchRevoke":             museWrite(hostapi.MethodDispatchRevoke, (*hostclient.Client).DispatchRevoke),
+	"DispatchInstruction":        museWrite(hostapi.MethodDispatchInstruction, (*hostclient.Client).DispatchInstruction),
+	"DispatchProbe":              museWrite(hostapi.MethodDispatchProbe, (*hostclient.Client).DispatchProbe),
+	"DispatchStart":              museWrite(hostapi.MethodDispatchStart, (*hostclient.Client).DispatchStart),
+	"DispatchSteer":              museWrite(hostapi.MethodDispatchSteer, (*hostclient.Client).DispatchSteer),
+	"DispatchCancel":             museWrite(hostapi.MethodDispatchCancel, (*hostclient.Client).DispatchCancel),
+	"DispatchEffectResolve":      museWrite(hostapi.MethodDispatchEffectResolve, (*hostclient.Client).DispatchEffectResolve),
+	"DispatchAnswerPermission":   museRead(hostapi.MethodDispatchAnswerPermission, (*hostclient.Client).DispatchAnswerPermission),
+	"Workspaces":                 museRead(hostapi.MethodWorkspaceList, museWorkspaces),
+	"Receipt":                    museRead(hostapi.MethodCommandReceipt, museReceipt),
 }
 
 type museWorkspace struct {
@@ -193,6 +236,7 @@ func museMissing(c *hostclient.Client, op museOperation) []string {
 	caps := []string{m.Capability}
 	caps = append(caps, hostapi.DispatchRequired(m.Name)...)
 	caps = append(caps, hostapi.SentinelRequired(m.Name)...)
+	caps = append(caps, hostapi.BotChatRequired(m.Name)...)
 	switch m.Name {
 	case hostapi.MethodBotTurnStart, hostapi.MethodBotTurnGet:
 		caps = append(caps, hostapi.CapBotMemoryRead)

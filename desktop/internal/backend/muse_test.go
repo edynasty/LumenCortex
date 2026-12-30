@@ -66,6 +66,31 @@ func TestMuseGlobalAccessAndReceipts(t *testing.T) {
 	if r := call(b.Generation, "BotList", "", `{"workspaceId":"x"}`); r.Code != string(hostapi.CodeInvalidArgument) {
 		t.Fatal("attachment injected", r.Code)
 	}
+	if len(b.Missing["BotChatSend"]) == 0 || len(b.Missing["BotSoulGet"]) == 0 || len(b.Missing["NotificationChannelTest"]) == 0 {
+		t.Fatal("implicit private capabilities")
+	}
+	grant(hostapi.CapBotInspect, hostapi.CapBotManage, hostapi.CapBotMemoryRead, hostapi.CapBotMemoryWrite, hostapi.CapBotInteract, hostapi.CapNotificationRead)
+	current, err := f.r.MuseAccess(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"BotSkillList", "BotSoulGet", "BotChatHistory", "NotificationList"} {
+		if len(current.Missing[op]) != 0 {
+			t.Fatalf("missing %s", op)
+		}
+	}
+	for _, body := range []string{`{"botId":"global","name":"item","content":"abc"}`, `{"botId":"global","name":"item","content":null,"expectedDigest":""}`} {
+		if r := call(current.Generation, "BotSkillPut", "invalid", body); r.Code != "INVALID_ARGUMENT" {
+			t.Fatal("implicit CAS", r.Code)
+		}
+	}
+	if r := call(current.Generation, "BotSkillPut", "new-skill", `{"botId":"global","name":"item","content":"Summarize files","expectedDigest":""}`); r.Code != "" {
+		t.Fatal("create skill", r.Code)
+	}
+	var skill hostapi.BotSkillView
+	if r := call(current.Generation, "BotSkillGet", "", `{"botId":"global","name":"item"}`); r.Code != "" || json.Unmarshal(r.Data, &skill) != nil || skill.Content != "Summarize files" || skill.Digest == "" {
+		t.Fatal("read private skill", r.Code)
+	}
 	grant()
 	if r := call(b.Generation, "BotList", "", "{}"); r.Code != "CONNECTION_CHANGED" || r.Data != nil {
 		t.Fatal("revoked client received private state", r.Code)

@@ -6,13 +6,16 @@ package main
 // test type-checks the real sources and compares, so a binding counted as migrated cannot keep an
 // Engine call in a helper, and a new direct call cannot appear unregistered.
 //
-// What the walk does not see (HBS08-NEON-F06): a call through a function-typed field or variable
+// The walk counts named functions used as values, including method expressions and generic
+// instantiations. A reference to a package variable conservatively reaches its whole initializer:
+// even a binding that only inspects an operation table is charged for all its callbacks.
+//
+// What the walk does not see (HBS08-NEON-F06): a call through a dynamically assigned field or variable
 // (startIntentHook, presentationWriteHook, rowReadHook, worktreeCreateStageHook, deleteDispatchHook,
 // daemonImportCommitHook, finderOpenHook, afterBackendOpenHook, afterHubSubscribeHook, eventKnown,
 // emitHubEvent, emitRuntimeEvent, stopHubEvents, openFilesDialog, openDirectoryDialog, and the island's
 // start, open and approve, which are the native panel, the window and ApproveListedGate), through an
-// interface method or of a generic function instantiated with several type arguments
-// (*ast.IndexListExpr) is not followed to its target. Such a seam must not call Core outside the Host
+// interface method is not followed to its target. Such a seam must not call Core outside the Host
 // contract on the production path: today each is nil in production (test hooks), a Desktop-only
 // predicate, a Wails event emitter or dialog, or the stop of a Desktop-owned stream goroutine. A new one
 // needs the same review, recorded here, because this test cannot catch it. The HB-S08 review audited
@@ -165,7 +168,7 @@ func loadDesktopPackages(t *testing.T) (*token.FileSet, map[string]*ast.Package,
 			pkg.Files[name] = f
 			list = append(list, f)
 		}
-		info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+		info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
 		conf := types.Config{Importer: imp, FakeImportC: true}
 		if _, err := conf.Check(path, fset, list, info); err != nil {
 			t.Fatalf("type-check %s: %v", path, err)
@@ -180,60 +183,58 @@ func coreFuncName(fn *types.Func) string {
 	return strings.ReplaceAll(fn.FullName(), coreModule+"/", "")
 }
 
-// callGraph maps each Desktop function (by full name) to the functions it calls statically, and
-// lists the exported methods of *App.
-func callGraph(t *testing.T) (map[string][]*types.Func, []string) {
-	_, files, infos := loadDesktopPackages(t)
-	graph := map[string][]*types.Func{}
+type hostEdges struct {
+	calls        []*types.Func
+	initializers []string
+}
+
+// Walk identifiers, not just CallExpr.Fun: an operation factory may take a method
+// expression as an argument and invoke it later inside a returned closure.
+func hostReferences(info *types.Info, root ast.Node) hostEdges {
+	var edges hostEdges
+	for n := range ast.Preorder(root) {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch obj := info.Uses[id].(type) {
+		case *types.Func:
+			edges.calls = append(edges.calls, obj.Origin())
+		case *types.Var:
+			if pkg := obj.Pkg(); pkg != nil && obj.Parent() == pkg.Scope() {
+				edges.initializers = append(edges.initializers, pkg.Path()+"."+obj.Name())
+			}
+		}
+	}
+	return edges
+}
+
+// callGraph keys functions and package variables by qualified name so that a
+// reference imported from export data resolves to the corresponding source body.
+func callGraph(files map[string]*ast.Package, infos map[string]*types.Info) (map[string]hostEdges, []string) {
+	graph := map[string]hostEdges{}
 	var bindings []string
 	for path, pkg := range files {
 		info := infos[path]
+		// InitOrder pairs each package-level ValueSpec name with its initializer,
+		// including grouped declarations and multi-result factory calls.
+		for _, init := range info.InitOrder {
+			edges := hostReferences(info, init.Rhs)
+			for _, v := range init.Lhs {
+				graph[path+"."+v.Name()] = edges
+			}
+		}
 		for _, f := range pkg.Files {
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || fd.Body == nil {
 					continue
 				}
-				var name string
-				if fd.Recv != nil {
-					recv := types.ExprString(fd.Recv.List[0].Type)
-					if star := strings.TrimPrefix(recv, "*"); star != recv {
-						name = "(*" + path + "." + star + ")." + fd.Name.Name
-					} else {
-						name = "(" + path + "." + recv + ")." + fd.Name.Name
-					}
-					if path == desktopModule && recv == "*App" && fd.Name.IsExported() {
-						bindings = append(bindings, fd.Name.Name)
-					}
-				} else {
-					name = path + "." + fd.Name.Name
+				fn := info.Defs[fd.Name].(*types.Func)
+				graph[fn.FullName()] = hostReferences(info, fd.Body)
+				if path == desktopModule && fd.Recv != nil && types.ExprString(fd.Recv.List[0].Type) == "*App" && fd.Name.IsExported() {
+					bindings = append(bindings, fd.Name.Name)
 				}
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					var id *ast.Ident
-					switch fun := ast.Unparen(call.Fun).(type) {
-					case *ast.Ident:
-						id = fun
-					case *ast.SelectorExpr:
-						id = fun.Sel
-					case *ast.IndexExpr:
-						if sel, ok := fun.X.(*ast.SelectorExpr); ok {
-							id = sel.Sel
-						} else if ident, ok := fun.X.(*ast.Ident); ok {
-							id = ident
-						}
-					}
-					if id == nil {
-						return true
-					}
-					if fn, ok := info.Uses[id].(*types.Func); ok {
-						graph[name] = append(graph[name], fn.Origin())
-					}
-					return true
-				})
 			}
 		}
 	}
@@ -243,7 +244,7 @@ func callGraph(t *testing.T) (map[string][]*types.Func, []string) {
 
 // reach collects, from root, the Core calls outside the contract, the hostclient calls and the Core
 // rules.
-func reach(graph map[string][]*types.Func, root string) (core, hostCalls, rules []string) {
+func reach(graph map[string]hostEdges, root string) (core, hostCalls, rules []string) {
 	seen := map[string]bool{}
 	coreSet, hostSet, ruleSet := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var walk func(string)
@@ -252,7 +253,11 @@ func reach(graph map[string][]*types.Func, root string) (core, hostCalls, rules 
 			return
 		}
 		seen[name] = true
-		for _, fn := range graph[name] {
+		edges := graph[name]
+		for _, initializer := range edges.initializers {
+			walk(initializer)
+		}
+		for _, fn := range edges.calls {
 			pkg := ""
 			if fn.Pkg() != nil {
 				pkg = fn.Pkg().Path()
@@ -287,12 +292,78 @@ func reach(graph map[string][]*types.Func, root string) (core, hostCalls, rules 
 	return core, hostCalls, rules
 }
 
+type hostFixtureImporter struct{ runtime *types.Package }
+
+func (i hostFixtureImporter) Import(path string) (*types.Package, error) {
+	if path != i.runtime.Path() {
+		return nil, os.ErrNotExist
+	}
+	return i.runtime, nil
+}
+
+func TestHostCallGraphOperationTable(t *testing.T) {
+	fset := token.NewFileSet()
+	parse := func(name, src string) *ast.File {
+		t.Helper()
+		file, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	// Only type-check the forbidden calls. No Core runtime is imported or executed.
+	runtimeFile := parse("runtime.go", `package runtime
+		type Engine struct{}
+		func (*Engine) Run() {}
+		func FactoryOnly() {}
+		func Hidden() {}
+		func Unrelated() {}`)
+	var conf types.Config
+	runtimePkg, err := conf.Check(coreModule+"/runtime", fset, []*ast.File{runtimeFile}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := parse("app.go", `package main
+		import "`+coreModule+`/runtime"
+		type App struct{}
+		type operation struct { invoke func(*runtime.Engine) }
+		func wrap[A, B any](call func(*runtime.Engine)) operation {
+			return operation{invoke: func(e *runtime.Engine) { runtime.FactoryOnly(); call(e) }}
+		}
+		var operations, unused = map[string]operation{
+			"direct": {invoke: func(*runtime.Engine) { runtime.Hidden() }},
+			"method": wrap[int, string]((*runtime.Engine).Run),
+		}, runtime.Unrelated
+		func (*App) MuseCall(key string, e *runtime.Engine) { operations[key].invoke(e) }`)
+	conf.Importer = hostFixtureImporter{runtimePkg}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+	if _, err := conf.Check(desktopModule, fset, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	pkg := &ast.Package{Files: map[string]*ast.File{"app.go": file}}
+	graph, _ := callGraph(map[string]*ast.Package{desktopModule: pkg}, map[string]*types.Info{desktopModule: info})
+	core, _, _ := reach(graph, "(*"+desktopModule+".App).MuseCall")
+	if strings.Join(core, ",") != "(*runtime.Engine).Run,runtime.FactoryOnly,runtime.Hidden" {
+		t.Fatalf("reachable direct Core calls through the operation table: %v", core)
+	}
+}
+
 func TestHostDirectAllowlist(t *testing.T) {
-	graph, bindings := callGraph(t)
+	_, files, infos := loadDesktopPackages(t)
+	graph, bindings := callGraph(files, infos)
 	computed := map[string]allowlistEntry{}
 	for _, b := range bindings {
 		core, hostCalls, rules := reach(graph, "(*"+desktopModule+".App)."+b)
 		computed[b] = allowlistEntry{Binding: b, CoreCalls: core, HostCalls: hostCalls, RuleCalls: rules}
+	}
+	muse := computed["MuseCall"]
+	if len(muse.CoreCalls) != 0 {
+		t.Errorf("MuseCall: operation table bypasses the Host: %v", muse.CoreCalls)
+	}
+	for _, method := range []string{"BotSoulGet", "BotChatSend", "NotificationChannelTest", "CommandReceipt", "WorkspaceList"} {
+		if !contains(muse.HostCalls, "(*hostclient.Client)."+method) {
+			t.Errorf("MuseCall: operation table no longer reaches hostclient.Client.%s", method)
+		}
 	}
 
 	raw, err := os.ReadFile(hostAllowlistPath)
