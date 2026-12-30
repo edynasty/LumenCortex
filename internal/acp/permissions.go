@@ -2,6 +2,7 @@ package acp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -100,6 +101,10 @@ func (c *connection) permission(ctx context.Context, id string, call map[string]
 			{"kind": "reject_once", "optionId": "reject-once", "name": "Reject"},
 		},
 	})
+	return permissionSelection(ctx, raw)
+}
+
+func permissionSelection(ctx context.Context, raw json.RawMessage) string {
 	var response struct {
 		Outcome struct {
 			Outcome string `json:"outcome"`
@@ -110,6 +115,31 @@ func (c *connection) permission(ctx context.Context, id string, call map[string]
 		return response.Outcome.ID
 	}
 	return ""
+}
+
+// Forward exactly this peer's offered options. Its opaque IDs are scoped to
+// the outstanding RPC; no native command or MCP approval is consulted or set.
+func (s *server) harnessApproval(b *binding, e *lcx.Engine) func(context.Context, lcx.HarnessPermission) string {
+	allowed := func(ctx context.Context) bool {
+		return ctx.Err() == nil && e.HostSessionAccess(ctx, b.id) == nil && harnessEnabled(b)
+	}
+	return func(ctx context.Context, p lcx.HarnessPermission) string {
+		if !allowed(ctx) {
+			return ""
+		}
+		call := map[string]any{"toolCallId": cmp.Or(p.ToolCallID, p.ID), "kind": "other", "title": p.Title, "status": "pending"}
+		raw := s.request(ctx, "session/request_permission", map[string]any{"sessionId": b.id, "toolCall": call, "options": p.Options})
+		choice := permissionSelection(ctx, raw)
+		if choice == "" || !allowed(ctx) {
+			return ""
+		}
+		for _, option := range p.Options {
+			if option.OptionID == choice {
+				return choice
+			}
+		}
+		return ""
+	}
 }
 
 // Never start a client command on a probe, echo its credentials, or persist

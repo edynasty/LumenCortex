@@ -63,7 +63,7 @@ func (s *server) list(ctx context.Context, id json.RawMessage, p params) *rpcErr
 		for _, path := range slices.Sorted(maps.Keys(s.workspaces)) {
 			w := s.workspaces[path]
 			w.mu.Lock()
-			if w.engine != nil {
+			if w.visible {
 				paths = append(paths, path)
 			}
 			w.mu.Unlock()

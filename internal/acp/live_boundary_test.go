@@ -107,7 +107,7 @@ func TestDebugAlwaysHonorsExplicitOffAcrossModeChange(t *testing.T) {
 func TestLiveProducerCanCancelWhileAwaitingAck(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	f := &liveFeed{updates: make(chan protocol.StreamDelta), ack: make(chan struct{}), cancelled: ctx.Done()}
+	f := &liveFeed{updates: make(chan liveUpdate), ack: make(chan struct{}), cancelled: ctx.Done()}
 	done := make(chan struct{})
 	go func() { defer close(done); f.send(protocol.StreamDelta{Text: "live"}) }()
 	<-f.updates

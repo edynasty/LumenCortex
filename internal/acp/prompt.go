@@ -8,7 +8,9 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/mcp"
+	"github.com/edynasty/LumenCortex/protocol"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -26,6 +28,9 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	// A control frame has its own reply, never a turn or cancel handle. Keep
 	// the dispatch order even while the current run waits on a provider.
 	if cmd == "space" {
+		if b.selection.external.id != "" {
+			return invalid("Native session commands are unavailable for an external agent")
+		}
 		if problem := s.spaceCommand(parent, b, arg); problem != nil {
 			return problem
 		}
@@ -35,7 +40,11 @@ func (s *server) prompt(parent context.Context, id json.RawMessage, b *binding, 
 	if b.busy() {
 		return busy
 	}
-	if b.selection.model == "" && !localCommand(cmd) {
+	if b.selection.external.id != "" {
+		if cmd != "" {
+			return invalid("Native session commands are unavailable for an external agent")
+		}
+	} else if b.selection.model == "" && !localCommand(cmd) {
 		return configurationError
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -59,8 +68,11 @@ func (s *server) finishTurn(parent, ctx context.Context, b *binding, id json.Raw
 	if ctx.Err() != nil {
 		response.StopReason, problem = "cancelled", nil
 	}
-	s.reply(id, response, problem)
 	t := b.active
+	if t.pendingCatalog && b.selection.pinned != "lcx" {
+		s.refreshPicker(parent, b, workspacePickers(b.ws.cwd))
+	}
+	s.reply(id, response, problem)
 	b.active = nil
 	close(t.done)
 	if !b.detached && t.pendingTitle != nil {
@@ -87,6 +99,9 @@ func localCommand(cmd string) bool {
 }
 
 func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, arg string, replied <-chan struct{}) (promptResponse, *rpcError) {
+	if b.selection.external.id != "" {
+		return s.runHarness(ctx, b, input)
+	}
 	var response promptResponse
 	if localCommand(cmd) {
 		response.StopReason = "end_turn"
@@ -140,29 +155,12 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		input.text = b.expandSkill(original)
 	}
 	if b.draft != nil {
-		opts := *b.draft
-		opts.Goal, opts.Input, opts.Images = cmp.Or(title(original), "Image attachment"), input.text, input.images
+		goal := cmp.Or(title(original), "Image attachment")
 		if review {
-			opts.Goal = "Review uncommitted changes"
+			goal = "Review uncommitted changes"
 		}
-		if _, err := e.NewSession(ctx, opts); err != nil {
-			return response, failed("Cannot create session")
-		}
-		// Publish the transition only after the draft preference is queued so
-		// a concurrent /space can never be overwritten by the older choice.
-		b.mu.Lock()
-		b.draft = nil
-		var spaceErr error
-		if b.draftSpace != 0 {
-			// The session now exists. Cancelling the model turn must not lose
-			// an independently acknowledged draft setting.
-			_, spaceErr = e.SetContextSpace(context.WithoutCancel(ctx), b.id, b.draftSpace)
-			b.draftSpace = 0
-		}
-		b.mu.Unlock()
-		s.watchLeaseHints(e, b)
-		if spaceErr != nil {
-			return response, failed("Cannot queue the draft context limit")
+		if problem := s.commitDraft(ctx, e, b, goal, input); problem != nil {
+			return response, problem
 		}
 		input = promptInput{} // NewSession already committed the first user row.
 	}
@@ -170,11 +168,10 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 		return response, failed("Cannot apply debug grant")
 	}
 	subagents := config.Enabled(eff.Features.Subagents, true)
-	feed := newLiveFeed(ctx, eff.Features)
 	opts := lcx.AgentOptions{
 		Interactive: true, Input: input.text, Images: input.images, Policy: c.mode,
 		ModelRef: c.model, ManualModel: c.manual, Effort: c.override, ServiceTier: c.tierOverride,
-		Subagents: &subagents, OnDelta: feed.send,
+		Subagents:     &subagents,
 		TitleFromGoal: true,
 		OnTitle: func(titleCtx context.Context) {
 			// Never race the prompt's own summary or send to a replacement binding.
@@ -202,13 +199,63 @@ func (s *server) run(ctx context.Context, b *binding, input promptInput, cmd, ar
 			opts.Cognition = lcx.CognitionEnabled
 		}
 	}
+	return s.runObserved(ctx, e, b, opts, eff.Features)
+}
+
+// The storage commit, not a successful model response, pins the executor.
+// A cancelled or failed first turn must never become a movable draft again.
+func (s *server) commitDraft(ctx context.Context, e *lcx.Engine, b *binding, goal string, input promptInput) *rpcError {
+	opts := *b.draft
+	opts.Goal, opts.Input, opts.Images = goal, input.text, input.images
+	opts.Harness = b.selection.external.id
+	if _, err := e.NewSession(ctx, opts); err != nil {
+		return failed("Cannot create session")
+	}
+	b.selection.pinned = cmp.Or(opts.Harness, "lcx")
+	hadPeers := len(b.selection.peers) != 0
+	b.selection.replacePeers(b.selection.peers)
+	// Publish the transition only after the native draft preference is queued
+	// so a concurrent /space cannot be overwritten by an older choice.
+	b.mu.Lock()
+	b.draft = nil
+	var spaceErr error
+	if opts.Harness == "" && b.draftSpace != 0 {
+		_, spaceErr = e.SetContextSpace(context.WithoutCancel(ctx), b.id, b.draftSpace)
+	}
+	b.draftSpace = 0
+	b.mu.Unlock()
+	if hadPeers {
+		s.notifyOptions(context.WithoutCancel(ctx), b)
+	}
+	if opts.Harness == "" {
+		s.watchLeaseHints(e, b)
+	}
+	if spaceErr != nil {
+		return failed("Cannot queue the draft context limit")
+	}
+	return nil
+}
+
+func (s *server) runObserved(ctx context.Context, e *lcx.Engine, b *binding, opts lcx.AgentOptions, features config.Features) (promptResponse, *rpcError) {
+	var response promptResponse
+	feed := newLiveFeed(ctx, features)
+	opts.OnDelta = feed.send
+	if opts.Harness != "" {
+		opts.OnDelta = func(d protocol.StreamDelta) {
+			d.Text, d.Thought = diag.MaskSecrets(d.Text), diag.MaskSecrets(d.Thought)
+			feed.send(d)
+		}
+		opts.OnHarnessActivity = feed.activity
+		opts.ApproveHarness = s.harnessApproval(b, e)
+	}
 	priorCost := b.meter.cost
 	result, err := e.RunAgentObserved(ctx, b.id, opts, func(readCtx context.Context, after int64, events <-chan lcx.Event) error {
 		p := newProjection(readCtx, e, b.id, b.ws.cwd, func(u map[string]any) {
 			// Keep the bounded terminal tool receipt on cancellation, but never
 			// strand a provider behind an unread stream or approval frame.
 			outCtx := ctx
-			if u["sessionUpdate"] == "tool_call_update" && u["status"] != "in_progress" {
+			terminal := u["sessionUpdate"] == "tool_call_update" && (u["status"] == "completed" || u["status"] == "failed")
+			if terminal || u["sessionUpdate"] == "agent_message_chunk" && u["_meta"] != nil {
 				outCtx = readCtx
 			}
 			s.updateContext(outCtx, b.id, u)

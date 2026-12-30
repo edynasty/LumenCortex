@@ -141,7 +141,8 @@ func Serve(parent context.Context, in io.ReadCloser, out, diagnostics io.Writer,
 		stopWriting()
 		cancel()
 	}()
-	s := server{connection: c, factory: factory, diagnostics: &diagnosticWriter{out: diagnostics}, sessions: make(map[string]*binding), workspaces: make(map[string]*workspace)}
+	s := server{connection: c, factory: factory, diagnostics: &diagnosticWriter{out: diagnostics},
+		sessions: make(map[string]*binding), workspaces: make(map[string]*workspace), catalogReady: make(chan catalogRefresh)}
 	frames := make(chan frame)
 	readErr := make(chan error, 1)
 	go func() {
@@ -167,6 +168,8 @@ func Serve(parent context.Context, in io.ReadCloser, out, diagnostics io.Writer,
 		case <-ctx.Done():
 		case f := <-frames:
 			s.handle(ctx, f)
+		case batch := <-s.catalogReady:
+			s.catalogChanged(ctx, batch)
 		}
 	}
 	closeErr := s.close()

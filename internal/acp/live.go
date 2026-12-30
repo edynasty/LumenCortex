@@ -9,12 +9,18 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/protocol"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
+
+type liveUpdate struct {
+	delta    protocol.StreamDelta
+	activity *lcx.HarnessActivity
+}
 
 // This is a private synchronous channel, never the Engine event bus. Backpressure
 // bounds memory; a failed/withdrawn observer releases its sender via stopped.
 type liveFeed struct {
-	updates      chan protocol.StreamDelta
+	updates      chan liveUpdate
 	ack, stopped chan struct{}
 	thought      bool
 	cancelled    <-chan struct{}
@@ -28,7 +34,7 @@ func newLiveFeed(ctx context.Context, features config.Features) *liveFeed {
 	case "1":
 		thought = true
 	}
-	return &liveFeed{updates: make(chan protocol.StreamDelta), ack: make(chan struct{}), stopped: make(chan struct{}), thought: thought, cancelled: ctx.Done()}
+	return &liveFeed{updates: make(chan liveUpdate), ack: make(chan struct{}), stopped: make(chan struct{}), thought: thought, cancelled: ctx.Done()}
 }
 
 func (f *liveFeed) send(d protocol.StreamDelta) {
@@ -38,12 +44,20 @@ func (f *liveFeed) send(d protocol.StreamDelta) {
 	if d.Thought == "" && d.Text == "" && !d.Committed && !d.Reset {
 		return
 	}
+	f.publish(liveUpdate{delta: d})
+}
+
+func (f *liveFeed) activity(a lcx.HarnessActivity) {
+	f.publish(liveUpdate{activity: &a})
+}
+
+func (f *liveFeed) publish(update liveUpdate) {
 	select {
 	case <-f.stopped:
 		return
 	case <-f.cancelled:
 		return
-	case f.updates <- d:
+	case f.updates <- update:
 	}
 	select {
 	case <-f.stopped:

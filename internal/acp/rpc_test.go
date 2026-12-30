@@ -111,6 +111,7 @@ func isolatedHome(t *testing.T) {
 	}
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("LCX_ACP_DEFAULT_MODE", "full")
+	t.Setenv("LCX_ACP_DEPTH", "")
 	dir, err := config.GlobalDir()
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +127,35 @@ func setConfig(t *testing.T, body string) {
 	dir, err := config.GlobalDir()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(body, `"trustedWorkspaces"`) {
+		// The resolver also searches GUI/system locations outside PATH. Pin
+		// every builtin not explicitly supplied by the test to a missing file.
+		t.Setenv("PATH", dir)
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &data); err != nil {
+			t.Fatal(err)
+		}
+		harnesses := make(map[string]config.Harness)
+		if raw := data["harnesses"]; raw != nil {
+			if err := json.Unmarshal(raw, &harnesses); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for id := range (config.Effective{}).HarnessRegistry() {
+			if _, supplied := harnesses[id]; !supplied {
+				harnesses[id] = config.Harness{Path: filepath.Join(dir, "missing-"+id)}
+			}
+		}
+		data["harnesses"], err = json.Marshal(harnesses)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = string(raw)
 	}
 	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(body), 0600); err != nil {
 		t.Fatal(err)

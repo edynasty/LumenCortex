@@ -74,7 +74,7 @@ func availableCommands(ctx context.Context, eff config.Effective) []slashCommand
 }
 
 func (s *server) setCommands(ctx context.Context, b *binding, commands []slashCommand) {
-	if slices.Equal(b.commands, commands) {
+	if b.commands != nil && slices.Equal(b.commands, commands) {
 		return
 	}
 	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands})
@@ -240,7 +240,10 @@ func (s *server) fastCommand(ctx context.Context, b *binding, arg string, out *s
 		if err := b.selection.set("service_tier", tier); err != nil {
 			return invalid(err.Error())
 		}
-		s.notifySelection(ctx, b, "service_tier")
+		if len(b.selection.peers) > 0 {
+			b.selection.replacePeers(workspacePickers(b.ws.cwd))
+		}
+		s.notifySelection(ctx, b, "service_tier", tier)
 	}
 	state := "off"
 	if b.selection.tier == "priority" {

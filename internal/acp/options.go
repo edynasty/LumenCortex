@@ -37,6 +37,9 @@ type selection struct {
 	tier         string
 	tierOverride string         // empty inherits each candidate's configured service tier
 	catalog      []catalogModel // immutable, ordered by ref
+	pinned       string         // empty until NewSession commits; "lcx" or one external executor
+	peers        []harnessPicker
+	external     harnessRoute // never interpreted as a native model or permission policy
 }
 
 // The configured effort list may exceed what the chosen wire format encodes.
@@ -126,6 +129,9 @@ func (c selection) contextSize(ref config.ModelRef) int {
 // A manual effort locks failover to candidates with the same wire semantics
 // (agent.lockedFailover). Check before NewSession commits a draft attachment.
 func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agentID string) bool {
+	if c.external.id != "" {
+		return false
+	}
 	primary, err := cfg.Resolve(c.model)
 	if err != nil || !primary.ToolCalling {
 		return false
@@ -158,6 +164,14 @@ func (c selection) acceptsImages(cfg *config.Config, eff config.Effective, agent
 // saved by a turn. Inherited defaults and automatic failover stay automatic.
 func (c *selection) restore(previous selection) {
 	c.mode = previous.mode
+	if previous.external.id != "" && (c.pinned == "" || c.pinned == previous.external.id) {
+		// Only uncommitted user choices survive a rebind. The same session's
+		// confirmed settings came from storage, not the previous picker.
+		saved := c.external.saved
+		c.external = previous.external
+		c.external.saved = saved
+		return
+	}
 	current := c.lookup(c.model)
 	if previous.manual {
 		if chosen := c.lookup(previous.model); chosen != nil {
@@ -186,6 +200,9 @@ func (c *selection) selectModel(m *catalogModel) {
 }
 
 func (c *selection) set(key, value string) error {
+	if key != "model" && c.external.id != "" {
+		return c.setHarnessOption(key, value)
+	}
 	switch key {
 	case "mode":
 		for _, m := range permissionModes {
@@ -198,8 +215,12 @@ func (c *selection) set(key, value string) error {
 	case "model":
 		m := c.lookup(config.ModelRef(value))
 		if m == nil {
-			return errors.New("model is unavailable or does not support tool calling")
+			return c.setHarnessModel(value)
 		}
+		if c.pinned != "" && c.pinned != "lcx" {
+			return errors.New("cannot change the session executor")
+		}
+		c.external = harnessRoute{}
 		c.selectModel(m)
 		c.manual = true
 	case "service_tier":
@@ -244,18 +265,40 @@ func effortLabel(e config.Effort) string {
 
 func (c selection) describe() map[string]any {
 	var modes, modeOptions []map[string]any
-	for _, mode := range permissionModes {
-		modes = append(modes, map[string]any{"id": mode.id, "name": mode.name})
-		modeOptions = append(modeOptions, map[string]any{"value": mode.id, "name": mode.name})
-	}
-	options := []map[string]any{selectOption("mode", "Mode", c.mode, modeOptions)}
-	result := map[string]any{
-		"modes":         map[string]any{"currentModeId": c.mode, "availableModes": modes},
-		"configOptions": options,
-	}
+	options := make([]map[string]any, 0, 4)
+	result := map[string]any{}
 	current := c.lookup(c.model)
-	if current == nil {
-		return result
+	selected := string(c.model)
+	modeID, modeName := c.mode, "Mode"
+	peer := c.peer(c.external.id)
+	if c.external.id == "" {
+		for _, mode := range permissionModes {
+			modes = append(modes, map[string]any{"id": mode.id, "name": mode.name})
+			modeOptions = append(modeOptions, map[string]any{"value": mode.id, "name": mode.name})
+		}
+	} else {
+		current, selected = nil, ""
+		if peer != nil {
+			if model := c.external.current(peer.model); model != "" {
+				selected = c.harnessModelID(peer.id, model)
+			}
+			if peer.mode != nil {
+				modeID, modeName = c.external.current(peer.mode), peer.mode.Name
+				if modeID == "" {
+					modeID = defaultModeID(peer.mode)
+					modes = append(modes, map[string]any{"id": modeID, "name": "Agent default"})
+					modeOptions = append(modeOptions, map[string]any{"value": modeID, "name": "Agent default"})
+				}
+				for _, choice := range peer.mode.Options {
+					modes = append(modes, map[string]any{"id": choice.Value, "name": choice.Name})
+					modeOptions = append(modeOptions, map[string]any{"value": choice.Value, "name": choice.Name})
+				}
+			}
+		}
+	}
+	if len(modes) > 0 {
+		options = append(options, selectOption("mode", modeName, modeID, modeOptions))
+		result["modes"] = map[string]any{"currentModeId": modeID, "availableModes": modes}
 	}
 
 	var models, modelOptions []map[string]any
@@ -279,11 +322,44 @@ func (c selection) describe() map[string]any {
 		models = append(models, map[string]any{"modelId": id, "name": m.name, "_meta": meta})
 		modelOptions = append(modelOptions, map[string]any{"value": id, "name": m.name, "_meta": meta})
 	}
-	addModel(current)
-	for i := range c.catalog {
-		if c.catalog[i].ref != c.model {
-			addModel(&c.catalog[i])
+	if current != nil {
+		addModel(current)
+	}
+	if c.pinned == "" || c.pinned == "lcx" {
+		for i := range c.catalog {
+			if &c.catalog[i] != current {
+				addModel(&c.catalog[i])
+			}
 		}
+	}
+	for _, h := range c.peers {
+		meta := map[string]any{"supportsImageInput": false, "supportsReasoningEffort": h.thought != nil}
+		for _, choice := range h.model.Options {
+			id := c.harnessModelID(h.id, choice.Value)
+			name := "[" + h.label + "] " + choice.Name
+			models = append(models, map[string]any{"modelId": id, "name": name, "_meta": meta})
+			modelOptions = append(modelOptions, map[string]any{"value": id, "name": name, "_meta": meta})
+			if id == selected {
+				last := len(models) - 1
+				models[0], models[last] = models[last], models[0]
+				modelOptions[0], modelOptions[last] = modelOptions[last], modelOptions[0]
+			}
+		}
+	}
+	if len(models) > 0 {
+		result["models"] = map[string]any{"currentModelId": selected, "availableModels": models}
+		options = append(options, selectOption("model", "Model", selected, modelOptions))
+	}
+	if current == nil {
+		if peer != nil && peer.thought != nil {
+			var levels []map[string]any
+			for _, choice := range peer.thought.Options {
+				levels = append(levels, map[string]any{"value": choice.Value, "name": choice.Name})
+			}
+			options = append(options, selectOption("thought_level", peer.thought.Name, c.external.current(peer.thought), levels))
+		}
+		result["configOptions"] = options
+		return result
 	}
 	effortOptions := []map[string]any{{"value": "auto", "name": "Auto"}}
 	for _, e := range current.efforts {
@@ -301,18 +377,17 @@ func (c selection) describe() map[string]any {
 		}
 		tierOptions = append(tierOptions, map[string]any{"value": tier, "name": name})
 	}
-	tierOption := selectOption("service_tier", "Service Tier", c.tier, tierOptions)
-	tierOption["category"] = "model_config"
-	tierOption["_meta"] = map[string]any{
-		"fastValue":        "priority",
-		"standardValue":    "none",
-		"supportsFastMode": slices.Contains(tiers, "priority"),
+	options = append(options, selectOption("thought_level", "Reasoning Effort", string(c.effort), effortOptions))
+	if len(tierOptions) > 0 {
+		tierOption := selectOption("service_tier", "Service Tier", c.tier, tierOptions)
+		tierOption["category"] = "model_config"
+		tierOption["_meta"] = map[string]any{
+			"fastValue":        "priority",
+			"standardValue":    "none",
+			"supportsFastMode": slices.Contains(tiers, "priority"),
+		}
+		options = append(options, tierOption)
 	}
-	result["models"] = map[string]any{"currentModelId": string(c.model), "availableModels": models}
-	result["configOptions"] = append(options,
-		selectOption("model", "Model", string(c.model), modelOptions),
-		selectOption("thought_level", "Reasoning Effort", string(c.effort), effortOptions),
-		tierOption,
-	)
+	result["configOptions"] = options
 	return result
 }

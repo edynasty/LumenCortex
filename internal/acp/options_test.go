@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
+	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
 func pickerFixture() config.Effective {
@@ -111,6 +112,32 @@ func TestSelectionChangesRetainOnlySupportedEffort(t *testing.T) {
 	}
 }
 
+func TestSelectionOmitsUnavailableServiceTier(t *testing.T) {
+	eff := pickerFixture()
+	eff.Catalog[2].Package = "unknown-protocol"
+	c, err := newSelection(eff, "workspace", "p/z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"p/z", "p/a", "p/z"} {
+		if err := c.set("model", model); err != nil {
+			t.Fatal(err)
+		}
+		var tier, effort bool
+		for _, o := range c.describe()["configOptions"].([]map[string]any) {
+			switch o["id"] {
+			case "service_tier":
+				tier = true
+			case "thought_level":
+				effort = true
+			}
+		}
+		if tier != (model == "p/a") || !effort {
+			t.Fatalf("%s: invalid picker after model switch: %v", model, c.describe())
+		}
+	}
+}
+
 func TestSelectionTierFollowsProtocolAndExplicitModelOnly(t *testing.T) {
 	eff := pickerFixture()
 	eff.Catalog[2].ServiceTier = "scale"
@@ -180,10 +207,9 @@ func TestSelectionTierMetadataNormalizesUnsupportedProtocol(t *testing.T) {
 	if !reflect.DeepEqual(modelMeta["serviceTiers"], []string{}) || modelMeta["defaultServiceTier"] != "none" || modelMeta["supportsFastMode"] != false {
 		t.Fatalf("unexpected unsupported-protocol model tier metadata: %v", modelMeta)
 	}
-	tierOpt := d["configOptions"].([]map[string]any)[3]
-	tierMeta := tierOpt["_meta"].(map[string]any)
-	if tierOpt["category"] != "model_config" || tierMeta["fastValue"] != "priority" || tierMeta["standardValue"] != "none" || tierMeta["supportsFastMode"] != false {
-		t.Fatalf("unexpected unsupported-protocol service_tier option: %v", tierOpt)
+	options := d["configOptions"].([]map[string]any)
+	if len(options) != 3 || options[0]["id"] != "mode" || options[1]["id"] != "model" || options[2]["id"] != "thought_level" {
+		t.Fatalf("unexpected controls for a protocol without service tiers: %v", options)
 	}
 	if err := c.set("service_tier", "fast"); err == nil || c.tier != "none" || c.tierOverride != "" {
 		t.Fatalf("accepted fast alias when protocol does not support priority: %+v, %v", c, err)
@@ -221,6 +247,89 @@ func TestSelectionRestoreRevalidatesOverridesAndPin(t *testing.T) {
 	fallback.restore(fresh)
 	if fallback.model != "p/b" || fallback.manual || fallback.mode != "workspace" {
 		t.Fatalf("unavailable manual route pinned an unrelated model: %+v", fallback)
+	}
+}
+
+func TestHarnessPickerIsolationAndOpaqueSelectors(t *testing.T) {
+	eff := pickerFixture()
+	eff.Catalog = append(eff.Catalog, config.ModelInfo{Ref: "acp:one/same", ModelName: "Native", ToolCalling: true})
+	c, err := newSelection(eff, "read-only", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := []lcx.HarnessOption{
+		{ID: "route", Name: "Engine", Category: "model", CurrentValue: "same", Options: []lcx.HarnessChoice{{Value: "same", Name: "Same"}, {Value: "vendor/x:y", Name: "X"}}},
+		{ID: "rules", Name: "Rules", Category: "mode", CurrentValue: "full", Options: []lcx.HarnessChoice{{Value: "full", Name: "Allow"}, {Value: "plan", Name: "Plan"}}},
+		{ID: "compute", Name: "Compute", Category: "thought_level", CurrentValue: "small", Options: []lcx.HarnessChoice{{Value: "small", Name: "Small"}, {Value: "big", Name: "Big"}}},
+	}
+	peers := harnessPickers([]lcx.HarnessCatalogEntry{
+		{Harness: "one", Label: "One", Status: "ready", ConfigOptions: options},
+		{Harness: "two", Label: "Two", Status: "ready", ConfigOptions: options},
+		{Harness: "offline", Label: "Not Ready", Status: "missing", ConfigOptions: options},
+	})
+	c.replacePeers(peers)
+	d := c.describe()
+	models := d["models"].(map[string]any)["availableModels"].([]map[string]any)
+	choices := d["configOptions"].([]map[string]any)[1]["options"].([]map[string]any)
+	seen := make(map[string]bool)
+	var collision string
+	for i, model := range models {
+		id := model["modelId"].(string)
+		if seen[id] || choices[i]["value"] != id || choices[i]["name"] != model["name"] {
+			t.Fatalf("ambiguous model route: %v", model)
+		}
+		seen[id] = true
+		if model["name"] == "[One] Same" {
+			collision = id
+		}
+		if strings.HasPrefix(model["name"].(string), "[") && model["_meta"].(map[string]any)["supportsImageInput"] != false {
+			t.Fatal("external agent advertised image input")
+		}
+	}
+	if collision == "" || collision == "acp:one/same" || !seen["acp:one/vendor/x:y"] || !seen["acp:two/same"] || seen["acp:offline/same"] {
+		t.Fatalf("bad namespace or availability: %v", seen)
+	}
+	change := func(key, value string) {
+		t.Helper()
+		if err := c.set(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("service_tier", "priority")
+	change("thought_level", "high")
+	change("model", collision)
+	if c.acceptsImages(nil, eff, "") || c.set("service_tier", "priority") == nil || c.set("mode", "workspace") == nil {
+		t.Fatal("external route inherited LCX controls")
+	}
+	if got, ok := c.harnessSettings(); !ok || !reflect.DeepEqual(got, []lcx.HarnessSetting{{ID: "route", Value: "same"}}) {
+		t.Fatalf("adopted another session's mode or effort: %v", got)
+	}
+	if c.describe()["modes"].(map[string]any)["currentModeId"] == "full" {
+		t.Fatal("cached full-access mode presented as a new grant")
+	}
+	change("mode", "plan")
+	change("thought_level", "big")
+	change("model", "acp:one/vendor/x:y")
+	if got, ok := c.harnessSettings(); !ok || !reflect.DeepEqual(got, []lcx.HarnessSetting{{ID: "route", Value: "vendor/x:y"}, {ID: "rules", Value: "plan"}}) {
+		t.Fatalf("lost restriction or retained model-specific effort: %v", got)
+	}
+	change("model", "acp:two/same")
+	if got, ok := c.harnessSettings(); !ok || len(got) != 1 || got[0].ID != "route" {
+		t.Fatalf("leaked an unrelated agent's settings: %v", got)
+	}
+	change("model", "acp:one/same")
+	if c.external.id != "" || c.mode != "read-only" || c.override != "" || c.tierOverride != "" {
+		t.Fatalf("elevated native policy or retained stale overrides: %v", c.describe())
+	}
+	change("model", "acp:one/vendor/x:y")
+	c.pinned = "one"
+	c.replacePeers(peers)
+	if c.set("model", "acp:two/same") == nil || c.set("model", "p/a") == nil {
+		t.Fatal("changed an already committed executor")
+	}
+	c.replacePeers(nil)
+	if _, ok := c.harnessSettings(); ok || c.describe()["models"] != nil {
+		t.Fatal("revoked catalog fell back to native settings")
 	}
 }
 

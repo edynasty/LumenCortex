@@ -31,20 +31,28 @@ func (w *diagnosticWriter) Write(p []byte) (int, error) {
 
 type server struct {
 	*connection
-	factory     lcx.ProviderFactory
-	diagnostics io.Writer
-	initialized bool
-	sessions    map[string]*binding
-	workspaces  map[string]*workspace
+	factory      lcx.ProviderFactory
+	diagnostics  io.Writer
+	initialized  bool
+	sessions     map[string]*binding
+	workspaces   map[string]*workspace
+	catalogReady chan catalogRefresh // only the dispatcher touches the bindings
+	warmers      sync.WaitGroup
 }
 
 type workspace struct {
-	cwd    string
-	mu     sync.Mutex
-	engine *lcx.Engine
+	cwd      string
+	mu       sync.Mutex
+	engine   *lcx.Engine
+	visible  bool               // a catalog-only Engine must not widen an unfiltered session/list
+	stopWarm context.CancelFunc // dispatcher-owned
 }
 
 func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx.Engine, *rpcError) {
+	return w.openEngine(ctx, factory, true)
+}
+
+func (w *workspace) openEngine(ctx context.Context, factory lcx.ProviderFactory, visible bool) (*lcx.Engine, *rpcError) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.engine == nil {
@@ -56,6 +64,7 @@ func (w *workspace) open(ctx context.Context, factory lcx.ProviderFactory) (*lcx
 		}
 		w.engine = e
 	}
+	w.visible = w.visible || visible
 	return w.engine, nil
 }
 
@@ -76,6 +85,12 @@ func (s *server) workspace(path string) (*workspace, *rpcError) {
 }
 
 func (s *server) close() error {
+	for _, w := range s.workspaces {
+		if w.stopWarm != nil {
+			w.stopWarm()
+		}
+	}
+	s.warmers.Wait()
 	for _, b := range s.sessions {
 		b.stop(true)
 		b.detach()
@@ -114,9 +129,10 @@ type binding struct {
 }
 
 type turn struct {
-	cancel       context.CancelFunc
-	done         chan struct{}
-	pendingTitle *lcx.Engine // invalidation only; guarded by binding.mu
+	cancel         context.CancelFunc
+	done           chan struct{}
+	pendingTitle   *lcx.Engine // invalidation only; guarded by binding.mu
+	pendingCatalog bool        // refresh only after the prompt releases its picker
 }
 
 func (b *binding) stop(join bool) {
@@ -245,16 +261,21 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 		case "session/set_mode":
 			key, value = "mode", p.Mode
 		}
-		if err := b.selection.set(key, value); err != nil {
-			return invalid(err.Error())
+		// Never re-authorize a cached external route after trust, config or
+		// binary identity changed. Pinned LCX sessions need no external I/O.
+		if problem := s.setOption(ctx, b, key, value); problem != nil {
+			return problem
 		}
-		if key == "mode" && value != "full" {
+		if b.selection.external.id != "" {
+			b.approved, b.execAlways = nil, false
+		}
+		if b.selection.external.id != "" || key == "mode" && value != "full" {
 			b.clearDebugRequest()
 			if err := b.revokeDebug(ctx); err != nil {
 				return failed("Cannot release debugger")
 			}
 		}
-		options := s.notifySelection(ctx, b, key)
+		options := s.notifySelection(ctx, b, key, value)
 		result := map[string]any{}
 		if f.Method == "session/set_config_option" {
 			result["configOptions"] = options
@@ -266,16 +287,25 @@ func (s *server) dispatch(ctx context.Context, f frame) *rpcError {
 
 // Both slash commands and ACP pickers must replace the client's entire set of
 // options and refresh its context gauge before acknowledging a route change.
-func (s *server) notifySelection(ctx context.Context, b *binding, key string) any {
-	options := b.selection.describe()["configOptions"]
+func (s *server) notifySelection(ctx context.Context, b *binding, key, value string) any {
 	if key == "mode" {
-		s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": b.selection.mode})
+		s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": value})
 	}
+	options := s.notifyOptions(ctx, b)
+	if b.selection.external.id != "" {
+		s.setCommands(ctx, b, []slashCommand{})
+	} else {
+		if key == "model" {
+			s.updateWindow(ctx, b)
+		}
+		s.commandConfig(ctx, b)
+	}
+	return options
+}
+
+func (s *server) notifyOptions(ctx context.Context, b *binding) any {
+	options := b.selection.describe()["configOptions"]
 	s.updateContext(ctx, b.id, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
-	if key == "model" {
-		s.updateWindow(ctx, b)
-	}
-	s.commandConfig(ctx, b)
 	return options
 }
 
@@ -298,6 +328,7 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		fmt.Fprintln(s.diagnostics, "lcx: warning:", warning.Message)
 	}
 	var pinned config.ModelRef
+	var executor string
 	var agentID string
 	var e *lcx.Engine
 	var prev *binding
@@ -342,18 +373,35 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 			return failed("Cannot read session usage")
 		}
 		b.meter.resume(info.Usage, prev)
+		executor = cmp.Or(info.Harness, "lcx")
 	}
 	b.selection, err = newSelection(effective, cmp.Or(os.Getenv("LCX_ACP_DEFAULT_MODE"), "full"), pinned, agentID)
 	if err != nil {
 		return failed("Invalid LCX_ACP_DEFAULT_MODE; expected full, workspace or read-only")
 	}
 	b.trusted = effective.Trusted
+	b.selection.pinned = executor
+	var catalog []lcx.HarnessCatalogEntry
+	if executor != "lcx" && effective.ExposesHarnesses() {
+		catalog = lcx.CachedHarnessCatalog(effective)
+		b.selection.replacePeers(harnessPickers(catalog))
+	}
+	if executor != "" && executor != "lcx" {
+		if !exposesHarness(effective, executor) {
+			return harnessUnavailable
+		}
+		state, err := e.HarnessState(ctx, b.id)
+		if err != nil || state.Harness != executor {
+			return harnessUnavailable
+		}
+		b.selection.external = harnessRoute{id: executor, saved: state.Settings}
+	}
 	if prev != nil {
 		// Transfer choices, never the previous catalog or execution and MCP
 		// approvals. A server name is not proof of an unchanged definition.
 		b.selection.restore(prev.selection)
 		b.debug, b.debugGranted = prev.debug, prev.debugGranted
-		if !lcx.ConfiguredDebugGrant(effective, true).Enabled {
+		if b.selection.external.id != "" || !lcx.ConfiguredDebugGrant(effective, true).Enabled {
 			b.clearDebugRequest()
 		}
 	}
@@ -377,9 +425,16 @@ func (s *server) bind(ctx context.Context, f frame, p params) *rpcError {
 		result["sessionId"] = b.id
 	}
 	s.reply(f.ID, result, nil)
-	s.setCommands(ctx, b, availableCommands(ctx, effective))
-	if e != nil {
-		s.watchLeaseHints(e, b)
+	if b.selection.external.id != "" {
+		s.setCommands(ctx, b, []slashCommand{})
+	} else {
+		s.setCommands(ctx, b, availableCommands(ctx, effective))
+		if e != nil {
+			s.watchLeaseHints(e, b)
+		}
+	}
+	if lcx.HarnessCatalogNeedsRefresh(catalog) {
+		s.warmCatalog(ctx, w)
 	}
 	return nil
 }

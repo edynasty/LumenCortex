@@ -25,11 +25,12 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 		Model  config.ModelRef `json:"modelRef"`
 		Tokens int64           `json:"windowTokens"`
 	}
-	var live <-chan protocol.StreamDelta
+	var live <-chan liveUpdate
 	if p.feed != nil {
 		live = p.feed.updates
 	}
-	var pending protocol.StreamDelta
+	var pending liveUpdate
+	var tools harnessTools
 	var waiting bool
 	for {
 		if p.denied != nil {
@@ -43,10 +44,12 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 			select {
 			case event, ok = <-events:
 			default:
-				if err := p.delta(ctx, pending); err != nil {
+				if pending.activity != nil {
+					tools.project(*pending.activity, p.emit)
+				} else if err := p.delta(ctx, pending.delta); err != nil {
 					return err
 				}
-				pending, waiting = protocol.StreamDelta{}, false
+				pending, waiting = liveUpdate{}, false
 				select {
 				case p.feed.ack <- struct{}{}:
 				case <-p.feed.cancelled:
@@ -122,6 +125,13 @@ func (p *projection) stream(ctx context.Context, events <-chan lcx.Event, b *bin
 	// because the bounded event queue overflowed or the payload was withheld.
 	if err := p.advance(ctx, nil); err != nil {
 		return err
+	}
+	if b.selection.external.id != "" && p.live.id != "" {
+		// Cancellation can stop the synchronous callback before its reset.
+		p.resetMessage()
+	}
+	for id := range tools {
+		p.emit(toolUpdate(id, "failed", ""))
 	}
 	for id, call := range p.calls {
 		if call.started {
