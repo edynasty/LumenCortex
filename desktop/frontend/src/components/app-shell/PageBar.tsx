@@ -114,6 +114,13 @@ export function PageBar({ route, size, current, parent, runtime, running, busy, 
             onCleanup={onCleanupWorktree}
           />
         )}
+        {!isChildSession(current) && (
+          <button type="button" className="toolbar-crumb no-drag" title={labels.toMuseGoal} aria-label={labels.toMuseGoal}
+            onClick={() => onSetRoute({ kind: "muse", initialObjective: current.goal })}>
+            <Icon name="subagent" size={14} />
+            {!narrow && <span>{labels.toMuseGoal}</span>}
+          </button>
+        )}
       </div>
       <div className="page-bar-actions no-drag">
         {running && view !== "conversation" && (

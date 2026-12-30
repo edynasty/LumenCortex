@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { activeTab, currentPosition, findTab } from "../../workbench/store/reducer";
 import { useWorkbenchState, workbench } from "../../workbench/store/store";
 import type { ResourceRef, WorkbenchState } from "../../workbench/store/types";
@@ -29,13 +29,25 @@ export function useWorkbenchRoute({ workspace, sessions, arrival }: Input): {
   const active = activeTab(workbenchState.agents);
   const { kind, key } = active.ref;
   const { view, anchor } = currentPosition(active);
-  // The memo keys are the only fields tabRoute reads, so the route object changes only when it does.
-  const route = useMemo(() => tabRoute(active), [kind, key, view, anchor]);
+  // Only the Muse page goes into history. Drop the handoff on consumption or any earlier
+  // departure, including keyboard tab switches that don't call setRoute.
+  const [handoff, setHandoff] = useState<{ workspace: string; objective: string }>();
+  const route = useMemo(() => {
+    const page = tabRoute(active);
+    if (page.kind !== "muse" || handoff?.workspace !== workspace) return page;
+    return { ...page, initialObjective: handoff.objective,
+      onObjectiveConsumed: () => setHandoff(current => current === handoff ? undefined : current) };
+  }, [kind, key, view, anchor, handoff, workspace]);
+  useLayoutEffect(() => {
+    if (handoff && (route.kind !== "muse" || handoff.workspace !== workspace)) setHandoff(undefined);
+  }, [handoff, route.kind, workspace]);
 
   const setRoute = useCallback<Dispatch<SetStateAction<WorkspaceRoute>>>((next) => {
     const state = workbench.getState().agents;
     const resolved = typeof next === "function" ? next(tabRoute(activeTab(state))) : next;
     const { ref, position } = routeTarget(resolved);
+    setHandoff(resolved.kind === "muse" && resolved.initialObjective !== undefined
+      ? { workspace: workbench.project(), objective: resolved.initialObjective } : undefined);
     // A thread that already has a tab is focused as it was left (Changes stays Changes), unless the
     // route names the view to show.
     const existing = findTab(state, ref);

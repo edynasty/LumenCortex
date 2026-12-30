@@ -291,7 +291,7 @@ export function WorkspaceView(props: Props) {
       onStartAgent={() => void c.start()}
     >
       <WorkspaceRouteContent
-        pageContent={route.kind === "muse" ? <MuseView /> : page.content}
+        pageContent={route.kind === "muse" ? <MuseView initialObjective={route.initialObjective} onObjectiveConsumed={route.onObjectiveConsumed} /> : page.content}
         homeSections={home && (
           <HomeSections
             model={home}

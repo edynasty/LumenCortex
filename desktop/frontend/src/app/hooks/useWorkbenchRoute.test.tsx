@@ -40,6 +40,41 @@ describe("useWorkbenchRoute", () => {
     expect(result.current.workbenchState.agents.tabs).toHaveLength(2);
   });
 
+  it("keeps the Muse objective for one visit only, never in the workbench or a restored tab", () => {
+    const { result, rerender } = setup({ workspace: "/a", sessions: [session("s1")] });
+    const handoff = { kind: "muse", initialObjective: "private draft" } as const;
+    act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));
+    const thread = result.current.workbenchState.agents.activeTabId;
+    act(() => result.current.setRoute(handoff));
+    expect(result.current.route).toEqual({ ...handoff, onObjectiveConsumed: expect.any(Function) });
+    const muse = result.current.workbenchState.agents.activeTabId;
+    workbench.flush();
+    expect(JSON.stringify(result.current.workbenchState)).not.toContain(handoff.initialObjective);
+    expect(localStorage.getItem(storageKey("/a"))).not.toContain(handoff.initialObjective);
+    act(() => workbench.dispatch({ type: "activate", tabId: thread }));
+    act(() => workbench.dispatch({ type: "activate", tabId: muse }));
+    expect(result.current.route).toEqual({ kind: "muse" });
+    act(() => result.current.setRoute(handoff));
+    rerender({ workspace: "/b", sessions: [] });
+    rerender({ workspace: "/a", sessions: [session("s1")] });
+    expect(result.current.route).toEqual({ kind: "muse" });
+  });
+
+  it("erases the consumed Muse handoff without leaving its tab or clearing a newer handoff", () => {
+    const { result } = setup({ workspace: "/a", sessions: [] });
+    const handoff = { kind: "muse", initialObjective: "private draft" } as const;
+    act(() => result.current.setRoute(handoff));
+    const tab = result.current.workbenchState.agents.activeTabId;
+    const route = result.current.route;
+    if (route.kind !== "muse" || !route.onObjectiveConsumed) throw new Error("expected a Muse handoff");
+    act(route.onObjectiveConsumed);
+    expect(result.current.route).toEqual({ kind: "muse" });
+    expect(result.current.workbenchState.agents.activeTabId).toBe(tab);
+    act(() => result.current.setRoute(handoff));
+    act(route.onObjectiveConsumed);
+    expect(result.current.route).toMatchObject(handoff);
+  });
+
   it("pushes history when the active thread switches between its views", () => {
     const { result } = setup({ workspace: "/a", sessions: [session("s1")] });
     act(() => result.current.setRoute({ kind: "thread", sessionId: "s1" }));

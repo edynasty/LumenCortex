@@ -17,7 +17,7 @@ const failures: Record<string, string> = {
   STALE_EPOCH: "执行身份已变化，原操作未生效。", IDEMPOTENCY_CONFLICT: "此命令标识已用于不同的请求。",
 };
 export const museCopy = {
-  tabs: { bot: "助手", goals: "目标", cards: "待办", routines: "例行任务", dispatch: "派活" },
+  tabs: { bot: "助手", goals: "目标", cards: "待办", routines: "例行任务", dispatch: "派活", notifications: "通知" },
   inspectFirst: "原命令已结算但副作用未知。请检查目标状态，不要重发。", cardRef: "待办 ID", dispatchRef: "派活 ID", session: "控制会话", allowance: "可用额度未知，请先核对副作用。", recent: "最近执行", noHistory: "暂无执行记录", reviewDigest: "配置摘要", executionScope: "实际范围符合约定", thresholds: "变更未超限", badge: "待答复", acknowledged: "已记录放弃，未释放未核对的额度。",
   back: "返回欢迎页", refresh: "刷新", global: "全局工作台", connection: "连接本机服务", client: "客户端", access: "查看权限",
   offline: "未连接本机服务。请检查服务和客户端身份后重试。", loading: "正在读取…", empty: "暂无记录", first: "回到首页", next: "下一页",
@@ -26,7 +26,13 @@ export const museCopy = {
   liveLost: "实时授权结果未确认，请查看当前执行，不要重发。", committed: "服务已接收操作，执行结果以最新记录为准。",
   failure: (code = "") => failures[code] ?? `操作未完成：${code || "连接中断"}`, state: (value?: string) => value ? states[value] ?? value : "—",
   bot: "助手", create: "创建助手", botId: "助手 ID", displayName: "显示名称", enable: "启用", disable: "停用", stopBot: "停用助手会停止正在进行的工作。确认停用？",
-  newBot: "新建助手", noBot: "创建第一个助手，启用后即可绑定工作区。", talk: "手动对话", send: "发送", turnHint: "手动对话不获得派活权限。", cancel: "取消", reply: "答复", turnId: "对话轮次 ID", lookup: "查看",
+  newBot: "新建助手", noBot: "创建第一个助手，启用后即可绑定工作区。", talk: "对话", send: "发送", cancel: "取消", turnId: "对话轮次 ID",
+  main: "主对话", side: "新建侧聊", topic: "侧聊主题", archive: "归档", archived: "已归档", restore: "恢复侧聊", purge: "删除侧聊",
+  bindingLost: "工作区绑定已失效", bindingLostHint: "工作区绑定已失效，无法查看消息、发送或恢复侧聊。仍可归档并删除。",
+  purgeHint: "永久删除这段侧聊，并清理关联的派生数据？其他对话不会删除。", threadHint: "对话保存在此助手的私有空间。绑定工作区不会授予执行权限。",
+  idle: "空闲", executing: "执行中", decisionPending: "等待卡片确认", dispatchPending: "等待工作区派活", statusUnknown: "状态待核对", step: (n: number) => `第 ${n} 步`,
+  you: "你", cardLink: "查看卡片", routineLink: "查看例行任务契约", goalLink: "转为持续任务", older: "更早消息", latest: "最新消息", omitted: "此条消息过长，未显示正文。",
+  compose: "给助手发消息", chatSize: "消息不能超过 8 KiB。", topicSize: "主题不能超过 160 字节。", backToList: "返回列表",
   memory: "长期记忆", stable: "仅记录稳定偏好，不填写密钥、临时任务或工单。", save: "保存", conflict: "记忆已有新版本。草稿已保留，请对比后再保存。", useRemote: "使用最新内容", compare: "与最新版本合并后继续编辑",
   bindings: "绑定的工作区", bind: "绑定", bindingHint: "绑定不会授予执行权限。只有已打开且可信的项目可以绑定。", remove: "撤销绑定", removeConfirm: "撤销绑定将停止关联执行。确定撤销？", workspace: "工作区", noBinding: "不绑定工作区", target: "目标工作区", source: "事件来源 Session ID", event: "事件类型",
   goal: "目标", createGoal: "创建目标草稿", mode: "运行方式", objective: "任务内容", required: "结果 JSON 必填键（逗号分隔）", final: "最终答案 SHA-256（sha256:…）", acceptance: "验收条件", enableContinuous: "开启会话持续模式", disableContinuous: "关闭会话持续模式", authorize: "授权执行", resume: "恢复", pause: "暂停", decisions: "执行与决策", attempt: "当前尝试", history: "历史", effects: "副作用核对", inspect: "检查副作用", abandon: "放弃未确认结果", applied: "确认已生效", notApplied: "确认未生效", effectWarning: "仅按已核实的副作用处理，不能据此重放。确认记录？",

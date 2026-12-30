@@ -25,7 +25,8 @@ export type WorkspaceRoute =
   // Source Control: the project checkout ("main") or one session's worktree.
   | { kind: "scm"; checkout: "main" | string }
   | { kind: "context" }
-  | { kind: "muse" }
+  // The first Muse connection takes this handoff. Neither the text nor its acknowledgement belongs in tab history.
+  | { kind: "muse"; initialObjective?: string; onObjectiveConsumed?: () => void }
   // Settings as a tab: one settings view, showing the given pane.
   | { kind: "settings"; pane: SettingsPane };
 

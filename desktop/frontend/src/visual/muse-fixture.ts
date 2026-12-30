@@ -17,11 +17,23 @@ export function museFixture(): Pick<AppAPI, "GetMuseAccess" | "MuseCall"> {
     spec: { title: "选择报告范围", message: "本次检查需要包含哪些项目？", kind: "choice", options: [{ id: "selected", label: "仅已选项目" }, { id: "all", label: "全部已绑定项目" }], expiresInSeconds: 3600 } };
   const routine: RoutineView = { botId: bot.botId, id: "daily-review", state: "proposed", digest: "test-proposal", revision: 1, sessionId: "session",
     spec: { title: "每日检查", objective: "汇总当天需要复核的变更。", trigger: { kind: "interval", intervalSeconds: 86400 }, mode: "watch", limits, acceptance, discovery: false, requestedTools: [] } };
+  const blockedChat = { chatId: "side_archived", title: "上次复盘", bindingId: "old", bindingState: "blocked", revision: 2, archived: false };
   return {
-    GetMuseAccess: async () => ({ generation: "visual", namespace: "preview", version: "1.18", clientId: "desktop-preview", missing: new URLSearchParams(location.search).has("muse") ? {} : { BotList: ["bot.inspect.v1"] } }),
+    GetMuseAccess: async () => ({ generation: "visual", namespace: "preview", version: "1.20", clientId: "desktop-preview", missing: new URLSearchParams(location.search).has("muse") ? {} : { BotList: ["bot.inspect.v1"] } }),
     MuseCall: async request => {
       switch (request.operation) {
         case "BotList": return { data: { bots: [bot] } };
+        case "BotChatList": return { data: { chats: [{ chatId: "main", title: "Main", revision: 1, archived: false }, blockedChat] } };
+        case "BotChatHistory": return request.body.chatId === blockedChat.chatId ? { data: { chat: blockedChat, messages: [] } } : { data: { chat: { chatId: "main", title: "Main", revision: 1, archived: false, state: "awaiting_card" }, messages: [
+          { seq: 1, role: "user", text: "整理一份发布前的检查报告。" },
+          { seq: 2, role: "assistant", text: "先确认检查范围，再汇总需要复核的文件。", tool: "show_card", cardId: card.id },
+        ] } };
+        case "BotSoulGet": return { data: { digest: "test-soul", content: "用简短的中文说明需要复核的变更。" } };
+        case "BotSkillList": return { data: { skills: [] } };
+        case "CardGet": return { data: card };
+        case "RoutineGet": return { data: routine };
+        case "NotificationChannels": return { data: { channels: [{ id: "local", kind: "system", state: "enabled", revision: 1 }] } };
+        case "NotificationList": return { data: { deliveries: [{ id: "summary", kind: "system", channelId: "local", eventId: "weekly", state: "failed", revision: 1, attempts: 1, dueMs: deadlineMs }] } };
         case "BotBindingList": return { data: { bindings: [{ botId: bot.botId, bindingId: "backend", workspaceId: "api", state: "active" }] } };
         case "Workspaces": return { data: [{ id: "api", name: "API", state: "ready", trusted: true }] };
         case "BotMemoryGet": return { data: { revision: 1, digest: "test-memory", content: "偏好中文报告。" } };

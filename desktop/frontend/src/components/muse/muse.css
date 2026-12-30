@@ -42,6 +42,16 @@
 .muse-count { background: var(--warn-soft); color: var(--warn); }
 .muse-body, .muse-section, .muse-stack { display: flex; flex-direction: column; gap: var(--sp-3); align-items: stretch; min-width: 0; }
 .muse-body { padding-top: var(--sp-4); }
+.muse-thread {
+  display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); min-height: 0;
+  max-height: min(42vh, 32rem); overflow: auto; border-inline-start: 2px solid var(--line);
+}
+.muse-thread:focus-visible { outline: 2px solid var(--focus-ring); }
+.muse-message { min-width: 0; max-width: 92%; }
+.muse-message > strong { font-size: var(--text-xs); color: var(--fg-3); }
+.muse-message[data-owner=user] { align-self: flex-end; background: var(--surface-control); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); }
+.muse-message > p { color: var(--fg); }
+.muse-message .muse-state { display: inline-flex; align-items: center; gap: var(--sp-1); font-family: var(--font-mono); }
 .muse-section { padding-block: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); }
 .muse-section:last-child { border-bottom: none; }
 .muse-section > button, .muse-stack > button { align-self: start; }

@@ -5,10 +5,10 @@ import { Button } from "../primitives/Button";
 import { ActionButton, Deadline, Facts, Field, Pages, Result } from "./controls";
 import { museCopy as t } from "./copy";
 
-export function DispatchPanel({ botId }: { botId: string }) {
+export function DispatchPanel({ botId, initialDispatchId }: { botId: string; initialDispatchId?: string }) {
   const [tab, change] = useState<"dispatches" | "orders" | "newOrder">("dispatches");
   const [cursor, move] = useState("");
-  const [selected, select] = useState("");
+  const [selected, select] = useState(initialDispatchId ?? "");
   const jobs = useMuseQuery("DispatchList", tab === "dispatches" && !selected ? { botId, cursor, limit: 15 } : null, 5000);
   const orders = useMuseQuery("DispatchWorkOrder", tab === "orders" ? { botId, cursor: selected ? undefined : cursor, orderId: selected || undefined, limit: 10 } : null);
   function show(next: typeof tab, id = "") { change(next); move(""); select(id); }

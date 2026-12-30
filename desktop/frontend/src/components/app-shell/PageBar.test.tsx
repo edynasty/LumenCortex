@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { Session } from "../../types";
@@ -8,7 +8,7 @@ vi.mock("../../lib/bridge", () => ({ bridge: { evalConfig: vi.fn(() => Promise.r
 
 const labels = copy.en;
 const session = (overrides: Partial<Session>): Session => ({ id: "s", createdAt: "", updatedAt: "", goal: "g", status: "interrupted", ...overrides });
-const bar = (current: Session, parent?: Session, view: "conversation" | "changes" = "conversation") => (
+const bar = (current: Session, parent?: Session, view: "conversation" | "changes" = "conversation", onSetRoute = vi.fn()) => (
   <PageBar
     route={{ kind: "thread", sessionId: current.id, view }}
     size={{ compact: false, narrow: false }}
@@ -18,12 +18,21 @@ const bar = (current: Session, parent?: Session, view: "conversation" | "changes
     running={current.status === "running"}
     busy={false}
     labels={labels}
-    onSetRoute={vi.fn()}
+    onSetRoute={onSetRoute}
     onCleanupWorktree={vi.fn()}
     onCancelAgent={vi.fn()}
     onStartAgent={vi.fn()}
   />
 );
+
+it("hands off only the selected thread's editable goal, not the answer or session context", () => {
+  const open = vi.fn();
+  const view = render(bar(session({ goal: "Refine the project plan", final: "private answer", title: "private title" }), undefined, "conversation", open));
+  fireEvent.click(screen.getByRole("button", { name: labels.toMuseGoal }));
+  expect(open).toHaveBeenCalledWith({ kind: "muse", initialObjective: "Refine the project plan" });
+  view.rerender(bar(session({ kind: "child" })));
+  expect(screen.queryByRole("button", { name: labels.toMuseGoal })).toBeNull();
+});
 
 it("leaves Stop and the fixed environment to the composer only while it is visible", () => {
   const current = session({ status: "running" });

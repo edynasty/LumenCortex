@@ -1,74 +1,127 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useMuse, useMuseQuery } from "../../app/hooks/useMuse";
-import type { GoalView } from "../../lib/muse-types";
+import type { CardListView, CardView, DispatchListView, DispatchView, GoalResult, GoalView } from "../../lib/muse-types";
 import { Button } from "../primitives/Button";
-import { ActionButton, Facts, Field, LimitFields, limitsFrom, Pages, Result } from "./controls";
+import { ActionButton, Contract, Facts, LimitFields, limitsFrom, Pages, Result } from "./controls";
+import { GoalForm } from "./GoalForm";
 import { museCopy as t } from "./copy";
 
-export function GoalPanel({ botId }: { botId: string }) {
+const copy = {
+  review: "第 2 步 · 核对并授权", start: "开启持续模式并授权执行", later: "仅保留草稿",
+  warning: "确认后会先开启此目标的控制会话，再单独授权执行。即使关闭窗口，助手也可继续工作。预算不限制实际账单，绑定工作区不授予派活权限。",
+  watch: "仅在收到匹配的新事件后运行，等待不会顺延截止时间。",
+  changed: "目标或版本已变化，已停止授权流程。请查看最新记录后手动操作。",
+  stopped: "授权流程未确认完成。请先核对命令回执和目标状态，不要重复提交。",
+  details: "查看目标", card: "查看待办", dispatch: "查看派活",
+};
+
+type Links = { onCard?: (id: string) => void; onDispatch?: (id: string) => void };
+
+export function GoalPanel({ botId, initialObjective, initialGoalId, ...links }: Links & {
+  botId: string; initialObjective?: string; initialGoalId?: string;
+}) {
   const [after, move] = useState("");
-  const [chosen, select] = useState("");
-  const [creating, create] = useState(false);
-  const list = useMuseQuery("GoalList", { botId, after, limit: 20 }, 8000);
+  const [chosen, select] = useState(initialGoalId ?? "");
+  const m = useMuse();
+  const [objective, create] = useState(() => m.pending ? undefined : initialObjective);
+  const [draft, review] = useState<GoalResult>();
+  const creating = objective !== undefined;
+  const list = useMuseQuery("GoalList", creating || draft ? null : { botId, after, limit: 20 }, 8000);
   const id = chosen || list.data?.goals[0]?.goalId;
   const goal = useMuseQuery("GoalGet", id && !creating ? { botId, goalId: id } : null, 6000);
-  const m = useMuse();
+  const missing = m.missing("GoalCreate");
+  const current = goal.data;
+  const invalid = current && (current.goalId !== id || current.botId !== botId || !Number.isSafeInteger(current.revision) || current.revision <= 0);
   return <>
-    <div className="muse-actions">
-      {!!list.data?.goals.length && <select aria-label={t.goal} value={id} onChange={e => { select(e.target.value); create(false); }}>
+    {!draft && <div className="muse-actions">
+      {!creating && !!list.data?.goals.length && <select aria-label={t.goal} value={id} disabled={m.busy} onChange={e => select(e.target.value)}>
         {id && !list.data.goals.some(g => g.goalId === id) && <option value={id}>{id}</option>}
         {list.data.goals.map(g => <option key={g.goalId} value={g.goalId}>{t.state(g.state)} · {g.goalId}</option>)}
       </select>}
-      <Pages after={after} next={list.data?.next} move={cursor => { move(cursor); select(""); create(false); }} />
-      <Button disabled={!!m.missing("GoalCreate")} onClick={() => create(!creating)}>{creating ? t.close : t.createGoal}</Button>
-    </div>
-    <Result query={list} empty={!creating && !id} />
-    {creating ? <GoalForm botId={botId} done={value => { select(value); create(false); }} /> : <>
-      <Result query={goal} />{goal.data && <GoalDetail key={goal.data.goalId} goal={goal.data} />}
+      {!creating && <Pages after={after} next={list.data?.next} move={cursor => { move(cursor); select(""); }} />}
+      <Button disabled={m.busy || (!creating && (!!missing || !!m.pending))} title={!creating && missing ? t.missing + missing : undefined}
+        onClick={() => create(creating ? undefined : "")}>{creating ? t.close : t.createGoal}</Button>
+    </div>}
+    {!creating && <Result query={list} empty={!id} />}
+    {creating ? <GoalForm botId={botId} initialObjective={objective} done={result => {
+      if (!result) move("");
+      select(result?.goalId ?? ""); review(result); create(undefined);
+    }} /> : <>
+      <Result query={goal} />
+      {current && (invalid
+        ? <p role="alert" className="muse-error">{copy.changed}</p>
+        : draft ? <GoalReview goal={current} draft={draft} close={() => review(undefined)} />
+        : <GoalDetail key={current.goalId} goal={current} {...links} />)}
+      {draft && (!current || invalid) &&
+        <Button disabled={m.busy} onClick={() => review(undefined)}>{t.close}</Button>}
     </>}
   </>;
 }
 
-function GoalForm({ botId, done }: { botId: string; done: (id: string) => void }) {
+function GoalReview({ goal, draft, close }: { goal: GoalView; draft: GoalResult; close: () => void }) {
   const m = useMuse();
-  const [mode, setMode] = useState("continuous");
-  const bindings = useMuseQuery("BotBindingList", { botId });
-  return <form className="muse-section" onSubmit={async e => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const keys = String(data.get("keys")).split(/[,，]/).map(s => s.trim()).filter(Boolean);
-    const result = await m.act("GoalCreate", { botId, mode, objective: String(data.get("objective")), bindingId: String(data.get("binding")) || undefined,
-      source: mode === "watch" ? String(data.get("source")) : undefined, eventType: mode === "watch" ? String(data.get("event")) : undefined,
-      acceptance: { requiredKeys: keys, finalSha256: String(data.get("hash")).trim() || undefined, verification: data.has("verify"), delivery: data.has("delivery") }, limits: limitsFrom(data) });
-    if (result) done(result.goalId);
-  }}>
-    <h2>{t.createGoal}</h2>
-    <div className="muse-grid">
-      <Field title={t.mode}><select value={mode} onChange={e => setMode(e.target.value)}><option value="continuous">{t.state("continuous")}</option><option value="watch">{t.state("watch")}</option></select></Field>
-      <Field title={t.workspace}><select name="binding"><option value="">{t.noBinding}</option>
-        {bindings.data?.bindings.filter(b => b.state === "active").map(b => <option key={b.bindingId} value={b.bindingId}>{b.workspaceId}</option>)}
-      </select></Field>
-      {mode === "watch" && <><Field title={t.source}><input name="source" required /></Field><Field title={t.event}><input name="event" required /></Field></>}
+  const [error, setError] = useState("");
+  const missing = m.missing("SessionContinuousSet") || m.missing("GoalAuthorize");
+  const changed = goal.revision !== draft.revision || goal.state !== "draft" || goal.enabled;
+  const latest = useRef<GoalView | null>(goal);
+  useLayoutEffect(() => {
+    latest.current = goal;
+    return () => { latest.current = null; };
+  }, [goal]);
+  const expired = goal.budget.limits.deadlineMs <= Date.now();
+  const blocked = m.busy || !!m.pending || changed || expired || !!missing || !!error;
+  const start = async () => {
+    if (blocked) return;
+    if (goal.budget.limits.deadlineMs <= Date.now()) return setError(t.over);
+    const { botId, goalId, revision } = draft;
+    const policy = await m.act("SessionContinuousSet", { botId, goalId, revision, enabled: true });
+    // Only this explicit click may continue the chain. A later read or receipt is never a trigger.
+    if (!latest.current) return;
+    if (!policy) return setError(copy.stopped);
+    if (policy.botId !== botId || policy.goalId !== goalId || policy.state !== "draft" || !Number.isSafeInteger(policy.revision) ||
+        policy.revision <= revision || latest.current.state !== "draft" ||
+        (latest.current.revision !== revision && latest.current.revision !== policy.revision) ||
+        goal.budget.limits.deadlineMs <= Date.now()) return setError(copy.changed);
+    const result = await m.act("GoalAuthorize", { botId, goalId, revision: policy.revision });
+    if (!latest.current) return;
+    if (!result || result.botId !== botId || result.goalId !== goalId || !Number.isSafeInteger(result.revision) || result.revision <= policy.revision) {
+      setError(copy.stopped);
+      return;
+    }
+    close();
+  };
+  const problem = error || (changed ? copy.changed : expired ? t.over : missing ? t.missing + missing : "");
+  return <section className="muse-section">
+    <h2>{copy.review}</h2>
+    <p>{goal.objective}</p>
+    <Facts rows={[[t.bot, goal.botId], [t.goal, goal.goalId], [t.revision, goal.revision], [t.mode, t.state(goal.mode)],
+      [t.workspace, goal.bindingId || t.noBinding], [t.source, goal.source], [t.event, goal.eventType]]} />
+    <Contract acceptance={goal.acceptance} limits={goal.budget.limits} />
+    <p>{copy.warning}</p>
+    {goal.mode === "watch" && <p>{copy.watch}</p>}
+    {!m.busy && problem && <p role="alert" className="muse-error">{problem}</p>}
+    <div className="muse-actions">
+      <Button variant="primary" disabled={blocked} onClick={start}>{copy.start}</Button>
+      <Button disabled={m.busy} onClick={close}>{changed || error ? copy.details : copy.later}</Button>
     </div>
-    <Field title={t.objective}><textarea name="objective" rows={3} required /></Field>
-    <Field title={t.required}><input name="keys" defaultValue="result" /></Field>
-    <Field title={t.final}><input name="hash" pattern="sha256:[a-f0-9]{64}" /></Field>
-    <div className="muse-actions"><label><input name="verify" type="checkbox" /> {t.verify}</label><label><input name="delivery" type="checkbox" /> {t.delivery}</label></div>
-    <LimitFields /><Button type="submit" variant="primary" disabled={m.busy || !!m.pending}>{t.createGoal}</Button>
-  </form>;
+  </section>;
 }
 
-function GoalDetail({ goal: g }: { goal: GoalView }) {
+function GoalDetail({ goal: g, onCard, onDispatch }: { goal: GoalView } & Links) {
   const m = useMuse();
   const [after, move] = useState(0);
   const ref = { botId: g.botId, goalId: g.goalId };
   const control = { ...ref, revision: g.revision };
   const decisions = useMuseQuery("GoalDecisions", { ...ref, after, limit: 15 });
   const effects = useMuseQuery("GoalEffects", g.state === "blocked" ? ref : null);
-  const dispatches = useMuseQuery("DispatchList", g.state === "waiting_dispatch" ? { botId: g.botId, limit: 50 } : null, 6000);
-  const cards = useMuseQuery("CardList", g.state === "awaiting_card" ? { botId: g.botId, limit: 50 } : null, 6000);
-  const waiting = dispatches.data?.items.find(j => j.goalId === g.goalId && !j.resultId && j.state !== "cancelled");
-  const card = cards.data?.cards.find(c => c.goalId === g.goalId && c.state === "pending");
+  const isWaiting = useCallback((j: DispatchView) => j.goalId === g.goalId && !j.resultId && j.state !== "cancelled", [g.goalId]);
+  const isPending = useCallback((c: CardView) => c.goalId === g.goalId && c.state === "pending", [g.goalId]);
+  const nextDispatch = useCallback((p: DispatchListView) => p.nextCursor && !p.items.some(isWaiting) ? { cursor: p.nextCursor } : undefined, [isWaiting]);
+  const nextCard = useCallback((p: CardListView) => p.next && !p.cards.some(isPending) ? { after: p.next } : undefined, [isPending]);
+  const dispatches = useMuseQuery("DispatchList", g.state === "waiting_dispatch" ? { botId: g.botId, limit: 50 } : null, 6000, nextDispatch);
+  const cards = useMuseQuery("CardList", g.state === "awaiting_card" ? { botId: g.botId, limit: 50 } : null, 6000, nextCard);
+  const waiting = dispatches.data?.items.find(isWaiting);
+  const card = cards.data?.cards.find(isPending);
   const terminal = ["completed", "cancelled", "failed"].includes(g.state);
   const b = g.budget;
   const rows: [string, number, number, number, number][] = [
@@ -82,6 +135,8 @@ function GoalDetail({ goal: g }: { goal: GoalView }) {
       <p>{g.objective}</p>
       <Facts rows={[[t.session, g.controlSessionId], [t.state("continuous"), g.enabled], [t.dispatchRef, waiting?.dispatchId], [t.cardRef, card?.id]]} />
       <Result query={dispatches} /><Result query={cards} />
+      {waiting && onDispatch && <Button size="sm" onClick={() => onDispatch(waiting.dispatchId)}>{copy.dispatch}</Button>}
+      {card && onCard && <Button size="sm" onClick={() => onCard(card.id)}>{copy.card}</Button>}
       <Facts rows={[[t.reason, g.reason], [t.revision, g.revision], [t.workspace, g.bindingId], [t.source, g.source], [t.event, g.eventType], [t.attempt, g.activeAttempt], [t.result, g.final],
         [t.required, g.acceptance.requiredKeys?.join(", ")], [t.final, g.acceptance.finalSha256], [t.verify, !!g.acceptance.verification], [t.delivery, !!g.acceptance.delivery], [t.digest, g.specDigest]]} />
       {!terminal && <div className="muse-actions">

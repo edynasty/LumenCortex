@@ -1,23 +1,40 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, RefreshCw, ShieldCheck } from "lucide-react";
 import { MuseContext, useMuse, useMuseConnection, useMuseController, useMuseQuery } from "../../app/hooks/useMuse";
 import type { MuseAccess } from "../../lib/muse-types";
 import { Button } from "../primitives/Button";
 import { BotPanel, CreateBot } from "./BotPanel";
+import { useChat } from "./ChatPanel";
 import { GoalPanel } from "./GoalPanel";
 import { SentinelInbox, RoutinePanel } from "./SentinelInbox";
 import { DispatchPanel } from "./DispatchPanel";
+import { NotificationsPanel } from "./NotificationsPanel";
 import { Result } from "./controls";
 import { museCopy as t } from "./copy";
 import "./muse.css";
 
 type Tab = keyof typeof t.tabs;
+type Destination = { tab: Tab; id?: string; objective?: string };
 
-export function MuseView({ onBack }: { onBack?: () => void }) {
+export function MuseView({ onBack, initialObjective, onObjectiveConsumed }: {
+  onBack?: () => void; initialObjective?: string; onObjectiveConsumed?: () => void;
+}) {
   const { access, offline, connect } = useMuseConnection();
+  // A new handoff may arrive on the already active tab. Only the first connected
+  // inventory can take its text; reconnecting can reopen the tab, not the draft.
+  const [entry, setEntry] = useState<Destination>({ tab: "bot" });
+  useLayoutEffect(() => {
+    if (initialObjective !== undefined) setEntry({ tab: "goals", objective: initialObjective });
+    else setEntry(current => current.objective === undefined ? current : { tab: "goals" });
+  }, [initialObjective]);
+  useLayoutEffect(() => {
+    if (!access || entry.objective === undefined || entry.objective !== initialObjective) return;
+    setEntry({ tab: "goals" });
+    onObjectiveConsumed?.();
+  }, [access, entry, initialObjective, onObjectiveConsumed]);
   return <section className="muse-surface" aria-label="Muse">
     {onBack && <div className="muse-back"><Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={onBack}>{t.back}</Button></div>}
-    {access ? <Connected key={access.generation} access={access} connect={connect} /> : (
+    {access ? <Connected key={access.generation} access={access} connect={connect} entry={entry} /> : (
       <div className="muse-empty"><Bot size={30} /><h1>Muse</h1><p role="status">{offline ? t.offline : t.connection}</p>
         {offline && <Button onClick={connect} icon={<RefreshCw size={15} />}>{t.refresh}</Button>}
       </div>
@@ -25,18 +42,23 @@ export function MuseView({ onBack }: { onBack?: () => void }) {
   </section>;
 }
 
-function Connected({ access, connect }: { access: MuseAccess; connect: () => Promise<void> }) {
+function Connected({ access, connect, entry }: { access: MuseAccess; connect: () => Promise<void>; entry: Destination }) {
   const controller = useMuseController(access, connect);
-  const { error, notice, pending, reconcile, busy } = controller;
-  const grants = [...new Set(Object.values(access.missing).flat())];
+  return <MuseContext.Provider value={controller}><Inventory entry={entry} /></MuseContext.Provider>;
+}
+
+function Header({ status }: { status?: string }) {
+  const { access, busy, pending, reconcile, error, notice, changed, reload } = useMuse();
   const [permissions, showPermissions] = useState(false);
   const blocked = !!access.missing.BotList;
-  return <MuseContext.Provider value={controller}>
+  const grants = [...new Set(Object.values(access.missing).flat())];
+  return <>
     <header className="muse-header">
-      <Bot size={23} /><h1>Muse</h1><span>{t.global}</span>
+      <Bot size={23} /><h1>Muse</h1>
+      {status ? <div role="status" className="muse-state">{status}</div> : <span>{t.global}</span>}
       <div className="muse-actions">
         <Button variant="ghost" size="sm" icon={<ShieldCheck size={15} />} aria-expanded={permissions} onClick={() => showPermissions(!permissions)}>{t.access}</Button>
-        <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => { void connect(); controller.reload(); }}>{t.refresh}</Button>
+        <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => { changed(); reload(); }}>{t.refresh}</Button>
       </div>
     </header>
     {(permissions || blocked) && <div className="muse-access">
@@ -48,41 +70,68 @@ function Connected({ access, connect }: { access: MuseAccess; connect: () => Pro
       {pending && !busy && <div className="muse-actions"><span>{t.uncertain}</span><code>{pending.namespace} / {pending.id}</code><Button size="sm" onClick={reconcile}>{t.reconcile}</Button></div>}
       {error && (!pending || error !== t.uncertain) ? <span role="alert" className="muse-error">{error}</span> : !pending && <span>{notice}</span>}
     </div>}
-    {!blocked && <Inventory />}
-  </MuseContext.Provider>;
+  </>;
 }
 
-function Inventory() {
+function Inventory({ entry }: { entry: Destination }) {
   const m = useMuse();
   const bots = useMuseQuery("BotList", {}, 15000);
   const [selected, select] = useState("");
   const [creating, create] = useState(false);
-  const [tab, setTab] = useState<Tab>("bot");
+  const [route, go] = useState<Destination>(() => m.pending ? { tab: "goals" } : entry);
+  const [handoff, advance] = useState(0);
+  const lastEntry = useRef(entry);
+  useLayoutEffect(() => {
+    // The mount already took its entry. Change the form key once per later
+    // handoff, never for an effect replay or a receipt state change.
+    if (entry === lastEntry.current) return;
+    lastEntry.current = entry;
+    if (entry.objective === undefined) return;
+    create(false);
+    go(m.pending ? { tab: "goals" } : entry);
+    advance(n => n + 1);
+  }, [entry, m.pending]);
   const all = bots.data?.bots ?? [];
   const bot = all.find(b => b.botId === selected) ?? all[0];
-  const active = bot?.enabled && bot.state === "ready" ? tab : "bot";
-  const cards = useMuseQuery("CardList", bot?.enabled && bot.state === "ready" ? { botId: bot.botId, limit: 20 } : null, 10000);
+  const ready = bot?.enabled && bot.state === "ready" ? bot.botId : "";
+  const active = ready ? route.tab : "bot";
+  useLayoutEffect(() => {
+    // GoalPanel now owns the draft. A bot refresh or remount must not seed it again.
+    if (active === "goals" && !creating && route.objective !== undefined) go({ tab: "goals" });
+  }, [active, creating, route.objective]);
+  const chat = useChat(ready);
+  const cards = useMuseQuery("CardList", ready ? { botId: ready, limit: 50 } : null, 5000);
+  const goals = useMuseQuery("GoalList", ready ? { botId: ready, limit: 50 } : null, 6000);
   const pending = cards.data?.cards.filter(c => c.state === "pending" && c.expiresMs > Date.now()).length ?? 0;
-  if (!bots.data) return <Result query={bots} />;
+  const waiting = goals.data?.goals.find(g => g.state === "waiting_dispatch");
+  const running = goals.data?.goals.find(g => g.state === "running");
+  const partial = !goals.data || goals.data.next || !cards.data || cards.data.next || chat.incomplete || !chat.history.data;
+  const status = chat.activity || (pending ? t.decisionPending : waiting ? t.dispatchPending : running ? `${t.executing} · ${running.goalId}` : partial ? t.statusUnknown : t.idle);
+  const choose = (id: string) => { select(id); create(false); go({ tab: "bot" }); chat.reset(); };
+  const onCard = (id: string) => go({ tab: "cards", id });
+  if (!bots.data) return <><Header />{!m.missing("BotList") && <Result query={bots} />}</>;
   return <>
+    <Header status={ready && !creating ? status : undefined} />
     <div className="muse-nav">
-      {bot && <select aria-label={t.bot} value={bot.botId} disabled={m.busy} onChange={e => { select(e.target.value); create(false); setTab("bot"); }}>
+      {bot && <select aria-label={t.bot} value={bot.botId} disabled={m.busy} onChange={e => choose(e.target.value)}>
         {all.map(b => <option key={b.botId} value={b.botId}>{b.displayName} · {b.botId}</option>)}
       </select>}
       {bot && <nav aria-label={t.global}>{(Object.keys(t.tabs) as Tab[]).map(key => (
-        <Button size="sm" variant="ghost" key={key} aria-current={!creating && active === key ? "page" : undefined} disabled={m.busy || (key !== "bot" && bot.state !== "ready")} onClick={() => { setTab(key); create(false); }}>
+        <Button size="sm" variant="ghost" key={key} aria-current={!creating && active === key ? "page" : undefined} disabled={m.busy || (key !== "bot" && !ready)} onClick={() => { go({ tab: key }); create(false); }}>
           {t.tabs[key]}{key === "cards" && pending > 0 && <span className="muse-count">{pending}{cards.data?.next && "+"}</span>}
         </Button>
       ))}</nav>}
       {bot && <Button size="sm" disabled={m.busy || !!m.missing("BotCreate")} onClick={() => create(true)}>{t.newBot}</Button>}
     </div>
     <div className="muse-body" key={bot?.botId}>
-      {creating || !bot ? <CreateBot empty={!bot} done={id => { select(id); setTab("bot"); create(false); }} />
-        : active === "bot" ? <BotPanel bot={bot} />
-        : active === "goals" ? <GoalPanel botId={bot.botId} />
-        : active === "cards" ? <SentinelInbox botId={bot.botId} />
-        : active === "routines" ? <RoutinePanel botId={bot.botId} />
-        : <DispatchPanel botId={bot.botId} />}
+      {creating || !bot ? <CreateBot empty={!bot} done={choose} />
+        : active === "bot" ? <BotPanel bot={bot} chat={chat} onCard={onCard} onRoutine={id => go({ tab: "routines", id })}
+          onGoal={objective => go({ tab: "goals", objective })} waiting={waiting?.goalId} onWaiting={id => go({ tab: "goals", id })} />
+        : active === "goals" ? <GoalPanel key={route.id ?? handoff} botId={bot.botId} initialObjective={route.objective} initialGoalId={route.id} onCard={onCard} onDispatch={id => go({ tab: "dispatch", id })} />
+        : active === "cards" ? <SentinelInbox key={route.id} botId={bot.botId} initialCardId={route.id} />
+        : active === "routines" ? <RoutinePanel key={route.id} botId={bot.botId} initialRoutineId={route.id} />
+        : active === "notifications" ? <NotificationsPanel botId={bot.botId} />
+        : <DispatchPanel key={route.id} botId={bot.botId} initialDispatchId={route.id} />}
     </div>
   </>;
 }

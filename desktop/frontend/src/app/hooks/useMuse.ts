@@ -130,13 +130,15 @@ export function useMuse() {
 }
 
 type ReadOp = Exclude<Query, "DispatchAnswerPermission">;
+export type MuseQuery<T> = { data?: T; error?: string; loading: boolean; refreshing: boolean };
 // The request key includes principal generation, record and page. Never render
 // data from a previous key while waiting for the effect's cleanup to run.
-export function useMuseQuery<K extends ReadOp>(operation: K, body: Input<K> | null, poll = 0) {
+export function useMuseQuery<K extends ReadOp>(operation: K, body: Input<K> | null, poll = 0,
+  follow?: (page: Output<K>) => { after: string } | { cursor: string } | undefined): MuseQuery<Output<K>> {
   const { access, revision, changed, missing } = useMuse();
   const blocked = missing(operation);
   const key = body && !blocked ? JSON.stringify({ generation: access.generation, operation, body }) : "";
-  const [state, set] = useState<{ key: string; data?: Output<K>; error?: string }>({ key: "" });
+  const [state, set] = useState<{ key: string; revision?: number; data?: Output<K>; error?: string }>({ key: "" });
   useEffect(() => {
     if (!key) { set({ key }); return; }
     let active = true;
@@ -144,22 +146,45 @@ export function useMuseQuery<K extends ReadOp>(operation: K, body: Input<K> | nu
     let last: string | undefined;
     const load = async () => {
       try {
-        const r = await bridge.museCall(JSON.parse(key) as MuseRequest);
+        // A linked decision may not be on the first page. Start each refresh
+        // from the beginning, following only a cursor, never a new principal
+        // or operation. Discard intermediate pages and stop on unmount.
+        const request = JSON.parse(key) as MuseRequest;
+        let r = await bridge.museCall(request);
+        if (follow) {
+          const seen = new Set<string>();
+          while (active && !r.code) {
+            const next = follow(r.data as Output<K>);
+            if (!next) break;
+            const cursor = "after" in next ? next.after : next.cursor;
+            if (seen.has(cursor)) { r = { code: "INVALID_ARGUMENT" }; break; }
+            seen.add(cursor);
+            r = await bridge.museCall({ ...request, body: { ...request.body, ...next } } as MuseRequest);
+          }
+        }
         if (!active) return;
         if (r.code) {
-          set({ key, error: t.failure(r.code) });
+          last = undefined;
+          set({ key, revision, error: t.failure(r.code) });
           if (r.code === "CONNECTION_CHANGED" || r.code === "PERMISSION_DENIED") changed();
+          if (poll && ["UNAVAILABLE", "INTERNAL", "CONNECTION_CHANGED"].includes(r.code)) timer = window.setTimeout(load, Math.max(5000, poll));
           return;
         }
         const serialized = poll ? JSON.stringify(r.data) : undefined;
-        if (!poll || serialized !== last) set({ key, data: r.data as Output<K> });
+        if (!poll || serialized !== last) set({ key, revision, data: r.data as Output<K> });
         last = serialized;
         if (poll) timer = window.setTimeout(load, document.hasFocus() ? poll : Math.max(poll, 30000));
-      } catch { if (active) { set({ key, error: t.offline }); changed(); } }
+      } catch {
+        if (!active) return;
+        last = undefined;
+        set({ key, revision, error: t.offline }); changed();
+        if (poll) timer = window.setTimeout(load, Math.max(5000, poll));
+      }
     };
     void load();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [key, revision, changed, poll]);
+  }, [key, revision, changed, poll, follow]);
   const current = key && state.key === key ? state : undefined;
-  return { data: current?.data, error: body && blocked ? t.missing + blocked : current?.error, loading: !!key && !current };
+  return { data: current?.data, error: body && blocked ? t.missing + blocked : current?.error, loading: !!key && !current,
+    refreshing: !!key && !!current && current.revision !== revision };
 }

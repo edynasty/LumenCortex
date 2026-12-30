@@ -5,13 +5,17 @@ import { Button } from "../primitives/Button";
 import { ActionButton, Contract, Facts, Pages, Result } from "./controls";
 import { museCopy as t } from "./copy";
 
-export function SentinelInbox({ botId }: { botId: string }) {
+export function SentinelInbox({ botId, initialCardId }: { botId: string; initialCardId?: string }) {
   const [after, move] = useState("");
-  const page = useMuseQuery("CardList", { botId, after, limit: 12 }, 5000);
+  const [cardId, focus] = useState(initialCardId);
+  const page = useMuseQuery("CardList", cardId ? null : { botId, after, limit: 12 }, 5000);
+  const target = useMuseQuery("CardGet", cardId ? { botId, cardId } : null, 5000);
+  const cards = cardId ? (target.data ? [target.data] : []) : page.data?.cards;
   return <>
     <div><h2>{t.cards}</h2><p className="muse-note">{t.decisionHint}</p></div>
-    <Result query={page} empty={!page.data?.cards.length} />
-    {page.data?.cards.map(c => {
+    {cardId && <Button size="sm" onClick={() => focus(undefined)}>{t.backToList}</Button>}
+    <Result query={cardId ? target : page} empty={!cards?.length} />
+    {cards?.map(c => {
       const spec = c.spec;
       const ref = { botId, cardId: c.id, expectedRevision: c.revision, expectedDecisionDigest: c.digest };
       const expired = c.state === "pending" && Date.now() >= c.expiresMs;
@@ -30,10 +34,17 @@ export function SentinelInbox({ botId }: { botId: string }) {
   </>;
 }
 
-export function RoutinePanel({ botId }: { botId: string }) {
+export function RoutinePanel({ botId, initialRoutineId }: { botId: string; initialRoutineId?: string }) {
   const [proposals, set] = useState(true);
   const [after, move] = useState("");
-  const list = useMuseQuery(proposals ? "RoutineProposals" : "RoutineList", { botId, after, limit: 12 }, 10000);
+  const [routineId, focus] = useState(initialRoutineId);
+  const target = useMuseQuery("RoutineGet", routineId ? { botId, routineId } : null, 10000);
+  const list = useMuseQuery(proposals ? "RoutineProposals" : "RoutineList", routineId ? null : { botId, after, limit: 12 }, 10000);
+  if (routineId) return <>
+    <Button size="sm" onClick={() => { set(target.data?.state === "proposed"); focus(undefined); }}>{t.backToList}</Button>
+    <Result query={target} />
+    {target.data && <Routine r={target.data} approved={() => { set(false); focus(undefined); }} />}
+  </>;
   return <>
     <div className="muse-actions">{[true, false].map(v => <Button key={String(v)} aria-pressed={v === proposals} onClick={() => { move(""); set(v); }}>{v ? t.proposals : t.routines}</Button>)}</div>
     <p className="muse-note">{t.approveHint}</p>

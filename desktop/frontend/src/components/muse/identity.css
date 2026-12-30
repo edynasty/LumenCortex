@@ -1,0 +1,17 @@
+.muse-identity-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19em), 1fr));
+  gap: var(--sp-3);
+}
+.muse-identity-compare pre {
+  min-width: 0;
+  max-height: 20em;
+  overflow: auto;
+  padding: var(--sp-2);
+  background: var(--surface-card);
+  border-radius: var(--r-md);
+}
+.muse-identity-compare code {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
