@@ -65,11 +65,11 @@ Set `providers.<id>.settings.promptCache` once or override it with `models.<key>
 
 | Package | Default on main requests | Other policies |
 |---|---|---|
-| `anthropic-messages` | `X-Claude-Code-Session-Id` and `X-Session-ID`; `5m` ephemeral markers on the last tool, last system block and last blocks of the two most recent user messages (including tool results) | `1h` adds the premium TTL; `off` |
+| `anthropic-messages` | `X-Claude-Code-Session-Id` and `X-Session-ID`; `5m` ephemeral markers on the last fixed tool (before a replaceable MCP page), last system block and last blocks of the two most recent user messages (including tool results) | `1h` adds the premium TTL; `off` |
 | `openai-compatible` | `X-Session-ID` and `session_id`; no new JSON fields | `5m` opts into `prompt_cache_key`; `24h` also requests `prompt_cache_retention: "24h"`; `off` |
 | `openai-responses` | Same headers and `prompt_cache_key` | `5m` means standard in-memory retention, `24h` requests extended retention; `off` |
 
-Configured headers win regardless of case. The upstream decides eligibility, actual retention and hit rate. A hard USD budget without **both** cache tariffs disables automatic caching. Independent verification requests opt out. A specific HTTP 400 rejection of a sent cache parameter allows a newly admitted request in the same step. Rejecting just the extended OpenAI retention preserves the standard key. Rejecting the key or Anthropic markers disables automatic caching on that route for the run. Unrelated failures do not trigger this adaptation. Requests do not follow redirects; configure the final destination.
+Configured headers win regardless of case. The upstream decides eligibility, actual retention and hit rate. A hard USD budget without **both** cache tariffs disables automatic caching and affinity. Independent verification requests opt out. A specific HTTP 400 rejection of a sent cache parameter allows a newly admitted request in the same step. Rejecting only extended retention keeps the standard OpenAI key or the default `5m` Anthropic markers. Rejecting the key or markers removes the cache fields from the body but keeps the same opaque routing headers on that route for the run. Unrelated failures do not trigger this adaptation. Requests do not follow redirects; configure the final destination.
 
 ## OpenAI Responses
 

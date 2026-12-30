@@ -4,6 +4,22 @@ Host 是运行 LumenCortex 的宿主程序。它负责提供模型、工具、�
 
 Core 不应假定模型可以直接访问宿主资源；所有外部能力都必须通过 Host 明确提供的接口。
 
+## 受管 Goal 控制（仅 daemon，Host 1.16）
+
+用启用 Bot 的签发者执行 `lcx goal help`。`create` 保存含验收与上限的草稿，`authorize` 才启动。`status`、`attempts`、`decisions`、`evidence`、`budget`、`effects` 用 `goal.inspect.v1` 查当前事实。暂停、恢复、取消、调整会话开关、增加预算、核对副作用均使用最新 Goal 修订。开启或加额不会启动。管理需 `goal.manage.v1`，授权和恢复还需 `goal.authorize.v1`、交互和 Memory 读取权。断连重试须复用命名空间、命令 ID 与参数；结果未知时先核对，不换 ID 重发。全局回执不含提示和回答。旧客户端不新增授权。
+
+## Sentinel（仅 daemon，Host 1.17）
+
+以启用 Bot 的签发者使用 `lcx card help`、`lcx routine help`、`lcx notification help`。旧客户端不增加权限。回答前查验卡片内容、动作、修订与摘要；`decision` 返回消费状态和直接会话续跑的 `continuationTurnId`。先看 `routine proposal` 再 `approve`，复核新修订后另行 `enable`。实质变化需要新提议。回执、执行、验收、投递是不同事实。断线重试须复用命名空间、命令 ID 和原参数。
+
+渠道默认关闭。`system` 使用本机 macOS 或 Linux 通知服务。`webhook` 仅用公开 HTTPS 地址和非敏感简短路径，禁止凭证、查询参数、片段、跳转和代理。`--secret-env` 仅填符合 `LCX_NOTIFY_[A-Z][A-Z0-9_]{0,63}` 的 daemon 环境变量名，值至少 32 字节，命令行不传密钥。签名 JSON POST 仅含 `schemaVersion`（1）、`eventId`、`deliveryId`、`type`、`occurredAt`、`expiresAt`。核验 `LumenCortex-Signature`：`v1=` 加 HMAC-SHA256 小写十六进制，签名输入为 `v1\n` + `LumenCortex-Timestamp`（Unix 秒）+ `\n` + `LumenCortex-Delivery-Id` + `\n` + 原始正文。校验时效并按 `Idempotency-Key`（投递 ID）去重。2xx 只表示渠道接受，响应不能批准任何动作。
+
+## 跨工作区控制（仅 daemon，Host 1.18）
+
+`lcx dispatch --help` 列出 18 项操作，`--request -` 从标准输入读取一个 JSON 对象。`workspaces` 只列可见绑定，不授予执行；`harnesses` 不启动进程，`probe` 可启动 OMP，只确认本次探测的模型和模式。`prepare` 冻结工单，`authorize` 按原版本和摘要授权，`start` 使用原绑定及工单引用。`ready_only` 要求工作区已打开；`managed` 允许按原身份私下激活。指定 `harness` 必须与授权的 `lcx` 或 `omp` 一致。原生插话先用 `instruction` 提交，再以引用 `steer`。`cancel` 不是清理完成的证据，`resolve` 不能重放或授权执行。
+
+Desktop 的全局 Muse 通过认证控制连接上的 `GetMuseAccess` 和 `MuseCall` 工作，无须先打开项目。默认授权不含私有管理；连接或有效能力改变时原视图失效。持久命令响应丢失时只按原命名空间及命令 ID 核对，不重发实时权限。OMP 授权绑定一次性权限 ID、Run、epoch 与 Fence，不是持久化卡片。
+
 ## Host 负责什么
 
 - 提供模型请求和响应。

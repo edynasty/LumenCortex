@@ -14,7 +14,8 @@ macOS arm64 上的 `~/.bun/bin/omp acp`（19.8.15）、`~/.local/bin/agy acp`（
 `输入框 → Wails → backend → UDS → host/hostapi → Engine/RunSupervisor → stdio ACP 子进程`。Core 是 LCX 历史、命令回执、运行准入、Worktree 租约和事件游标的唯一权威。Desktop 负责交互展示（DT-08：0 coreCalls）。外部引擎管理自己的模型、工具、策略和上下文，不是 Provider。`internal/acp` 是反方向的服务端且依赖 runtime；复用 NDJSON、原始 ID、帧限制和单写者原则，不复用其分发器或会话所有权。
 
 - Host 1.10 引入外部执行能力，1.12 增加注册表、开放 ID、已确认设置与会话内审批选项。旧 minor 不得操作不识别的引擎或批准未展示的选项。既有 schema 冻结。`lcx` 表示原生执行，含没有来源标识的历史行。创建后不可换引擎。列出引擎不启动程序。受信任的全局 `harnesses.<id>` 可覆盖 `omp`、`agy`、`opencode` 或以绝对路径注册程序，指定参数数组、名称、字面登录命令及环境变量白名单。不执行对端返回的登录命令。
-- SQLite 格式 37 在不可变引擎、远端 ID、首轮附件路径之外增加 `harness_settings_json`。无法无损表示时拒绝降级。只持久化已确认的 ID/值，不存目录、审批决定和凭证。按运行代次缓存有界视图，不建立第二套历史。受信任的已绑定会话可直接追问或发送 Changes 评审，不预拉进程；只在选择无缓存引擎或主动刷新时探测。探测不发送提示词。
+- SQLite 格式 37 在不可变引擎、远端 ID、首轮附件路径之外增加 `harness_settings_json`。无法无损表示时拒绝降级。只持久化已确认的 ID/值，目录与审批决定不进入会话历史。受信任的已绑定会话可直接追问，无需先探测。
+- Host 1.19 增加独立的选择器缓存。`lcx models` 列出原生模型与可信工作区的本地外部目录，`lcx models --probe` 主动刷新，不发送提示词。草稿可以切换执行器，创建会话后锁定。ACP 客户端看到的外部模型 ID 是 `acp:<harness>/<model>`，不支持图片。仅在可信工作区默认开启；全局或项目配置 `acp.exposeHarnesses: false` 可关闭 `lcx acp` 的外部发现和选用。打开选择器或绑定 ACP 草稿时，未缓存或过期的目录可在后台刷新（每个工作区最多并发四路）。探测成功不代表已授权或可推理。
 - 工作区 Engine 在运行锁内将子进程独占交给会话。绑定、前后运行代次、启动配置和检出目录身份均匹配才复用。每工作区至多保留四个空闲进程，优先回收最旧项，空闲五分钟过期。审批回调不跨轮。关闭工作区、daemon 停机或撤回信任时取消活动运行并清空驻留池。隐藏窗口、刷新 WebView、重启 Desktop 不控制 daemon 子进程。独立 CLI 命令结束时关闭自己的 Engine。
 - 驻留失效后优先 `session/resume`，否则 `session/load`，均不支持时明确提示另开会话。不静默新建、不重试结果未知的请求、不把重放写回历史。用显式改动覆盖已确认值，先应用模型、处理变化的推理档位，最后恢复模式，**发送提示词前**核对最终目录，防止 OMP 在加载时把只读 `plan` 静默重置为可写 `default`。无法恢复则中止。优先使用 `configOptions`（含 JSON 布尔值）；只为缺失维度补齐 `modes`/`models`，分别路由到 `session/set_mode`、`session/set_model`。
 - `已创建 → 已准入/运行中 → 完成 | 失败 | 中断`。只有 `end_turn` 成功，包括纯工具回合。令牌或请求步数上限为 `output_limit`，拒答单独归类，取消归为中断。拒绝本次选 `reject_once`，引擎可继续调整；关闭审批返回 cancelled 并取消整轮。`allow_always`/`reject_always` 交给当前对端，LCX 不重放。答复绑定会话、运行与待决请求。从本轮工具增量补齐摘要，明确标识脱敏与截断。

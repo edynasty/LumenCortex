@@ -2,6 +2,24 @@
 
 This document describes conceptual and persistent state.
 
+## Managed Goals (Home database)
+
+`goals` binds a private control Session, immutable acceptance and authority revision. A Continuous goal reuses one Episode and Session. A Watch commits a cursor and deduplicated inbox together; each event gets an isolated Episode. The session switch never grants execution. `goal_attempts` contains the single unfinished reservation and a monotonic fence. Native Run evidence, effect inspections and the campaign ledger determine a durable decision, not a client acknowledgement. A missing or uncertain effect blocks replay. Owner resolution records an observation, not a retry. See [managed limits](agent-runtime.md#managed-goal-limits-current-go-runtime).
+
+## Pending decisions and Routines (Home database)
+
+For windowed or Episode-capped Routines, `routine_usage` links each attempt to its grant, Episode and original UTC window. Reopening a Home, re-enabling a grant or rolling over to another window never overwrites the lifetime campaign or releases unresolved consumption.
+
+A card is staged with its tool result. Only a settled, clean wait publishes it. A direct Turn stores `awaiting_card`; Goals project this state from `paused` plus reason `awaiting_card`. A decision and its optional single continuation commit together. A resumed direct Turn takes a new fence and epoch within the original Session, not a fresh allowance. Privacy withdrawal removes the display and choice. An immutable Routine proposal is distinct from its grant and activation; a grant pins the exact source, scope, acceptance and lifetime limits. Independent notification deliveries refer to one event and channel revision. An uncertain send never repeats the business transition.
+
+## Dispatch ledgers (0046–0047)
+
+0046 keeps work orders, execution grants, unique dispatches, waits, instructions, receipts, events, outbox and reservations in Home. 0047 keys Target tickets by Home incarnation and dispatch ID, recording the effect boundary before execution and result publication. Recovery inspects the original identity only; even cancellation before Start leaves a tombstone. Retrying an ACK after Home settlement cannot double charge. Downgrade guards preserve populated replay barriers.
+
+For each dimension, `dispatchCapacity` admits one more attempt only if $S_a<L_a$ and $Q_d\le L_d-S_d$ for requests, tools and active milliseconds (spent $S$, approved limit $L$, work-order maximum $Q$). Repeat for applicable Routine episode/window quotas; a new episode must fit the window count. The unique handoff is rechecked after Home settlement; conditional and held reservations are never both charged. `Store.ClaimDispatch` sets $D=\min(D_{goal},D_{order},D_{authority},start+Q_{ms})$ in Unix milliseconds (omit an absent authority expiry). `settleDispatchBudget` adds observed use $E_d$ once; if use or cleanup is uncertain, freeze $U_d=\max(0,Q_d-E_d)$ and block further admission, even when the arithmetic balance is zero. An unused admission with no effects spends no attempt. OMP requires explicit external fallback: zero request/tool limits are not measurements or an upstream cost cap.
+
+`CaptureDispatchBaseline` and `MeasureDispatchChanges` compare HEAD, index and disk (including ignored paths). For each distinct changed path $p\in P$, $s_p$ is the maximum old plus new image size over changed layers (absent = 0). File count $|P|$, change bytes $\sum s_p$ and framed patch bytes $\sum (17+|p|_{bytes}+s_p)$ must each fit their limit. The frame has two 64-bit lengths and a NUL-terminated path; this is not textual diff size. Every path must match an approved path or descendant. A changed HEAD, incomplete witness or exceeded limit cannot pass. Post-run accounting is not sandboxing.
+
 ## State domains
 
 LumenCortex deliberately separates:

@@ -16,11 +16,11 @@ Core 支持官方 Provider 和 OpenAI 兼容接口。具体 Provider、模型名
 
 | 协议 | 主请求默认行为 | 其他可选策略 |
 |---|---|---|
-| `anthropic-messages` | `X-Claude-Code-Session-Id` 和 `X-Session-ID`；`5m` 在工具末尾、系统末尾及最近两条 user（含工具结果）末尾标记 ephemeral | `1h` 请求一小时缓存，可能额外计费；`off` |
+| `anthropic-messages` | `X-Claude-Code-Session-Id` 和 `X-Session-ID`；`5m` 在固定工具末尾（可替换的 MCP 页之前）、系统末尾及最近两条 user（含工具结果）末尾标记 ephemeral | `1h` 请求一小时缓存，可能额外计费；`off` |
 | `openai-compatible` | `X-Session-ID` 和 `session_id`，不增加请求体字段 | `5m` 发送 `prompt_cache_key`；`24h` 额外发送 `prompt_cache_retention: "24h"`；`off` |
 | `openai-responses` | 同上两种请求头，默认发送 `prompt_cache_key` | `5m` 表示标准内存保留，`24h` 请求延长保留；`off` |
 
-实际时长、命中和计费取决于上游。设有硬性美元预算但缓存读写价格不全时，不启用自动缓存。独立验证请求也不启用。上游 HTTP 400 明确拒绝已发送的缓存参数时，当前步骤重新申请一次请求额度。仅拒绝 OpenAI 延长保留时保留标准键；拒绝缓存键或 Anthropic 标记则本次运行的该路由停用自动缓存。无关错误不触发降级。请直接配置最终地址，模型请求不跟随重定向。
+实际时长、命中和计费取决于上游。设有硬性美元预算但缓存读写价格不全时，自动缓存和会话亲和均关闭。独立验证请求也不启用。上游 HTTP 400 明确拒绝已发送的缓存参数时，当前步骤重新申请一次请求额度。仅拒绝延长保留时，保留 OpenAI 标准键或 Anthropic 默认 `5m` 标记；拒绝缓存键或标记时，本次运行在该路由移除请求体中的缓存字段，仍沿用原来的匿名会话亲和头。无关错误不触发降级。请直接配置最终地址，模型请求不跟随重定向。
 
 ### 原生 OpenAI Responses
 

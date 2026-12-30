@@ -6,6 +6,22 @@ A report is an observation, not an authority token. Every enabled cell admission
 
 `AssertEvalBoundary` is an owner/session-authorized host API. No arbitrary PID query or DAP target is accepted. Non-Linux platforms return UNKNOWN rather than claiming equivalent controls. Explicit local development without this production gate preserves the existing contained Eval path; that path is not independent-UID isolation.
 
+## Managed Goal control (daemon only, Host 1.16)
+
+Use `lcx goal help` with the enabled Bot issuer. `create` saves a draft with acceptance and finite limits; `authorize` starts it. `status`, `attempts`, `decisions`, `evidence`, `budget` and `effects` read current facts with `goal.inspect.v1`. Use the latest Goal revision for `pause`, `resume`, `cancel`, `continuous set`, budget increases and effect reconciliation. Enabling a session or raising a limit does not start it. Management needs `goal.manage.v1`; authorization and resume also require `goal.authorize.v1`, interaction and Memory read. Reuse the original namespace, command ID and arguments after disconnect. An unknown outcome calls for inspection, not a new command. Receipts contain no prompt or answer. Existing clients obtain no new grants.
+
+## Sentinel (daemon only, Host 1.17)
+
+Use `lcx card help`, `lcx routine help` and `lcx notification help` as the enabled Bot issuer. Existing clients gain no permissions. Read the current display, action, revision and digest before answering; `decision` shows consumption and `continuationTurnId` for a resumed direct Turn. Inspect `routine proposal` before `approve`, then review the new revision before `enable`. A material change requires a new proposal. Acknowledgement, execution, acceptance and delivery are separate facts. Preserve command namespace, ID and exact parameters on retry.
+
+Channels are opt-in. `system` uses the local macOS or Linux notification service. For `webhook`, use a public HTTPS endpoint with a simple non-secret route, no credentials, query string, fragment, redirect or proxy. `--secret-env` names a daemon environment variable matching `LCX_NOTIFY_[A-Z][A-Z0-9_]{0,63}` with at least 32 bytes; never pass the secret. The signed JSON POST contains only `schemaVersion` (1), `eventId`, `deliveryId`, `type`, `occurredAt` and `expiresAt`. Verify `LumenCortex-Signature` as `v1=` plus lower-case hex HMAC-SHA256 over `v1\n` + `LumenCortex-Timestamp` (Unix seconds) + `\n` + `LumenCortex-Delivery-Id` + `\n` + raw body. Check time and deduplicate `Idempotency-Key` (delivery ID). A 2xx means endpoint acceptance, not a human decision. Never approve anything via a webhook response.
+
+## Cross-workspace control (daemon only, Host 1.18)
+
+`lcx dispatch --help` lists 18 operations. Use `--request -` with a single JSON object. `workspaces` lists scoped bindings, not grants. `harnesses` does not launch processes. `probe` may start OMP and confirms the selected model and mode only for that probe. `prepare` freezes a work order, `authorize` binds its revision and digest, and `start` uses that exact binding and work-order reference. `ready_only` requires an already open workspace; `managed` permits private activation of the existing identity. An explicit `harness` must match `lcx` or `omp` as granted. `instruction` submits text for native `steer` by reference. `cancel` is a request, not cleanup evidence. `resolve` cannot replay effects or grant execution.
+
+Desktop's global Muse page uses `GetMuseAccess` and `MuseCall` over the authenticated control connection, including when no project is open. Default grants exclude private management. Changing connection or effective capabilities invalidates the previous view. On a lost durable response, reconcile the original namespace and command ID; never resend a permission callback. A live OMP decision is scoped to one permission ID, Run, epoch and fence and is not a Sentinel card.
+
 ## Harbor 0.25.0
 
 The installed `BaseEnvironment` and `DockerEnvironment` have no versioned host assertion. `UnifiedExecutionMixin` requires `boundary_schema_version=1`, a trusted `assert_boundary(binding)` method and a fully validated report before setup and before each Eval-enabled executable invocation. It also enables Core's fresh Cell gate. An old method returning None, arbitrary truthy value, container-side `exec` result or config flag is not sufficient. Eval OFF leaves canonical setup/run unchanged. No compatible Harbor host provider is claimed or installed by this change; Eval ON refuses on actual Harbor 0.25.0.

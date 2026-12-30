@@ -44,6 +44,7 @@ Use [0000-template.md](0000-template.md) as the starting point.
 - [0026 — Host Platform and the Stable Host Contract v1](0026-host-platform-and-stable-host-contract.md) (HP-P0/HP-P1 authorized; implementation reviewed separately)
 - [0027 — AnchorFold + Light context architecture](0027-anchorfold-light-context-architecture.md) (Accepted; Slices 1–3 Implemented / Validated; MoveLight opt-in)
 - [0028 — External ACP harnesses are Core run executors](0028-external-acp-harnesses.md)
+- [0029 — Managed Bot Homes, durable Goals and continuous execution](0029-managed-bots-and-continuous-goals.md) (contract; implementation validated per slice)
 
 - [0001 — Go runtime migration](0001-go-runtime-migration.md)
 - [0002 — Bounded-memory runtime invariants](0002-bounded-memory-runtime.md)

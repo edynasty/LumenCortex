@@ -2,6 +2,36 @@
 
 Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文、请求模型、执行工具、保存结果、处理取消和恢复。
 
+## 受管 Goal 上限
+
+受管 `read_skill` 保留原有的步骤与 Token 检查。`fitSkillResource` 限制序列化 JSON 为 $B=16384-256=16128$ 字节，为 Loop 截止信息预留 256 字节。超限资源从至多 $B$ 个 UTF-8 字节开始，将保留长度减半并回退到字符边界，直至转义后的 JSON 能容纳；标记截断，元数据本身放不下则拒绝。这是字节限制，不是上游 BPE 用量。进度、预算只追加到 Episode 会话尾部，不写进系统和工具前缀。缓存身份仅限会话；撤权、来源撤回、必要的上下文裁剪优先。
+
+`Store.ClaimGoal` 按维度计算 $A=L-S-R-U$（批准、已结算、活动预留、不确定额，后三项互斥）。预留 1 次尝试、可用请求与 8 的较小值、可用工具与 8 的较小值、可用活动毫秒与 120000 的较小值；活动时长再受绝对截止减开始时间（UTC Unix 毫秒）约束。工具为零表示禁止，其他维度耗尽不启动。原生上限可更严。不向子执行、判断模型或派活复制额度。`settleCampaign` 按准入 Run、工具准入及唯一 Envelope 结算，确认未发送释放，未知冻结。开始 $s$、可证明结束 $e$、预留 $Q$ 时消耗 $\max(0,\min(e-s,Q))$ 毫秒，丢失活动区间则冻结 $Q$；等待不顺延截止。本档不提供 Token 和货币硬限制；上游输入加输出只包含一次输入缓存 Token，不以本地估算或目录价替代未知 Usage 和账单。
+
+`goalEvidence` 将当前验收结果投影为位集 $W$。`finishGoal` 用 $W\setminus H\ne\emptyset$ 判断新增证据，更新 Episode 高水位 $H\gets H\cup W$。新增证据清零停滞计数，否则每次有效但未通过的尝试加 1，等待不变，达到 3 次阻塞。历史高水位不能代替当次验收。见 [ADR-0029](adr/0029-managed-bots-and-continuous-goals.zh-CN.md)。
+
+## Sentinel 上限
+
+已批准的发现型 Watch 可在 `runtime_event` 上指定 `intervalSeconds`、起点 `at`，每个时槽只查指定来源和事件类型的一页。`maxItemsPerScan` 为 1–32，默认 32。空页或全为重复项时不调用分析模型。拒绝无法约束的 MCP 或 Shell 扫描。批准前查验 `limits`、`episodeLimits` 与 `window`；未指定窗口时只有固定终身额度，**不自动续额**。
+
+显式批准 `window` 后，`routineWindowBounds` 按 UTC 自然日、周（周一起）或月分窗。`clampRoutineQuota` 各维度取终身剩余、可选窗口及 Episode 剩余与原生单次上限的最小值，`maxEpisodes` 限制每窗准入的不同 Episode 数。`settleCampaign` 按领取时所属窗口记实际增量，跨零点完成也不挪账。例如终身还剩 12 个请求、当日 2 个、本 Episode 5 个，则本次至多 2 个。窗口耗尽等到下一边界，不复活终身额度或 Episode 已耗尽、已熔断、撤销或副作用不明的任务。
+
+仅受管私有 Run 可请求决定。`show_card` 必须在完整回复中单独调用，支持确认和 2–8 项单选。只允许 `action:continue`、`action:pause`、`action:reject`，不授权工具或回调。`stageCard` 取请求 TTL（60–604800 秒，默认 86400 秒）、原截止和授权到期中的最早值。`publishCard` 在剩余不足一秒、同会话已发布 8 张或无新证据已发布 2 张时不再发布。例如仅改标题第三次提问会阻塞为 `repeated_decision_request`。
+
+`turnRemainder` 从原始额度（请求、工具各不超过 8）扣除同一直接会话已回答请求及已启动工具回执。当前配置只能进一步收紧。原有 2 请求、1 工具的 Turn 经一次提问后仅剩 1 请求、0 工具，等待不延长原两分钟截止。Goal 保留 Episode、绝对截止、累计账本和停滞计数。`BeginRun` 同事务消费决定并追加一次运行时通知。回答和中断均不能代替验收。
+
+批准 Routine 后为 `approved_disabled`。一个授权至多生成一个 Campaign。无人值守工具仅可显式批准 `show_card`，空列表即无工具。主动找活限定指定来源和类型的运行时事件，按 Task 或 Run 去重。`advanceRoutineTimer` 使用 60–31536000 秒的 UTC 实时间隔。到期时间 $d$、间隔 $p$ 与当前时间 $t\ge d$ 均以毫秒计，只取 $s=d+\lfloor(t-d)/p\rfloor p$，下一次为 $s+p$。例如每分钟一次，错过 12:01 和 12:02，12:03:15 只接纳 12:03。
+
+每个 Home 至多 16 个渠道。单次发送上限 10 秒，租约 30 秒。`notify.NextRetry` 等待 $\max(\text{Retry-After},b+U[0,b/10))$，基准依次为 10 秒、1 分、5 分、30 分、2 小时。例如首次 Retry-After 30 秒优先。最多自动 6 次，含人工重试合计 7 次；到期不重试（默认 24 小时，待决定项取更早截止；测试 10 分钟）。过期 7 天后可清理历史。外发不保证仅一次，接收端按投递 ID 去重。见 [ADR-0029](adr/0029-managed-bots-and-continuous-goals.zh-CN.md)。
+
+## 跨工作区派活上限
+
+`WorkspaceSpecs` 的顺序和 Schema 不随目标清单变化。`workspaceList` 每页 1–50 项，默认 20，满足 $\sum (|item|_{bytes}+1) \le 16384-512$ 时才追加完整 JSON 条目，预留游标空间。`WorkspaceReceipt` 最终列表最多 16384 字节，操作 JSON 最多 2048 字节；`sentinelReceipt` 同时要求 `window.Estimate(content) <= share`，单位是本地估计量而非上游 BPE Token。超限在提交动作前拒绝。`appendDispatchNotices` 在 4096 字节尾部内最多附加八条工单引用，不改系统指令或工具 Schema。
+
+`dispatchCapacity` 仅在 $S_a<L_a$ 且各维度 $Q_d\le L_d-S_d$ 时准入下一次尝试。$S$ 为已结算量，$L$ 为批准上限，$Q$ 为工单最大值，$a$ 表示尝试次数，$d$ 为逻辑请求次数、工具次数、活跃毫秒。Routine 的单次和窗口额度分别检查，新 Episode 还须符合窗口次数上限。Home 结算后复核唯一交接，条件预留和正式持有不重复扣减。`Store.ClaimDispatch` 取 Unix 毫秒截止 $D=\min(D_{goal},D_{order},D_{authority},start+Q_{ms})$，无授权截止时省去该项。`settleDispatchBudget` 只加一次实测量 $E_d$；用量或清理不明时冻结 $U_d=\max(0,Q_d-E_d)$，即使差额为零也阻止新准入。无副作用的未执行准入不消耗尝试。OMP 必须显式同意外部降级，两个次数上限为零不代表实际用量为零，也不限制上游计费。
+
+`CaptureDispatchBaseline` / `MeasureDispatchChanges` 对比 HEAD、索引和磁盘（含忽略文件）。变化路径去重为 $P$，每个 $p$ 取发生变化的各层中旧、新镜像大小之和的最大值 $s_p$（缺失按零）。文件数 $|P|$、变更字节 $\sum s_p$、带帧补丁字节 $\sum (17+|p|_{bytes}+s_p)$ 分别不得超过上限。帧含两个 64 位长度和以 NUL 结尾的路径，不是文本 diff 大小。各路径必须命中批准路径或其子路径。HEAD 改变、证据不完整或超限均不能通过。事后计量并非沙箱。
+
 ## stdio ACP 服务
 
 把外部 Agent 命令设为 `lcx acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 64 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx --version` 和 `lcx -v` 单行显示产品版本及可用的 Git 信息。`lcx version --json` 返回完整提交号、提交时间、工作树修改标志、Go 工具链、平台和可执行文件路径。ACP 和这些版本探测都不会把启动目录当作工作区。
@@ -28,6 +58,8 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 切模型时同步刷新模型、推理档位与上下文容量；手动锁定的推理档位也会限制可用的图片路由。真实回合通过 `session_info_update` 更新可见标题和最后活动时间，本地命令不创建空会话。认证失败、限流、上游暂不可用、配置和窗口超限各有明确提示，不转述网关错误正文。
 
 [缓存策略](go-provider.zh-CN.md#提示词缓存与会话亲和)跟随当前路由。降级重发独立登记请求，不额外消耗 Agent 步。亲和键跨回合稳定，不包含原始会话 ID，显式请求头可覆盖。进度条表示当前窗口，`session/prompt.usage` 表示本回合，已知的目录成本为累计值。即便不同路由使用同一个上游模型名也不跨模型回传推理；仅插入运行时通知不会结束当前工具回合。
+
+当窗口裁掉必要的笔记回执或状态更新，且使用当前 Task State 的答复成功入库后，当前状态成为新基线。之后的笔记和编辑通过回执或更新行追加，不再反复改写开头。即使窗口重新扩大，针对旧基线的更新也不会重新生效。预览、请求被拒或保存失败均不切换基线。
 
 ### 上下文维护、标题与存储
 
@@ -308,7 +340,7 @@ $$G_k=\max\left(0,\sum_{j=1}^k E(t_j)-\sum_{p\in P} E(p)\right),\qquad k^*=\max\
 
 `read_file` 可能只返回较短的 UTF-8 预览（`truncated: true`）；锚点页放不下就报错，不登记未展示的行。`search_text`、`find_files` 和 `list_dir` 只保留完整条目。可减少文件数、缩小路径或行号范围继续读取。前台命令也可能缩短输出，有 `middle` 句柄时可用 `read_output` 回读。`job_wait`、`job_status`、`job_output`、`task_inspect`、`list_subagents` 和 `wait_subagent` 可缩短输出或详情，保留核心状态与身份；必要回执可能超过份额。预算不会拆分或改写已落库的组；切换模型或必需前缀增大后，不保证同一步仍能装下。
 
-Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回执，不依赖转录中的裁剪视图，也不会重复读取或确认消费。
+搜索、Job 和子会话的工作流判定、后置钩子与血缘检查使用原始回执，不依赖转录中的裁剪视图，也不会重复读取或确认消费。如果按路径分组能缩短 `search_text` 的转录，`lines` 中就用 `行号:字节列号|正文` 标记命中行，`行号|正文` 标记上下文，重叠行只出现一次。直接调用工具仍逐条返回匹配结果。
 
 - `read_file` 保留 `path` 和可选的 `anchors`、`start_line`、`end_line`。也可只传 `files`，包含 1～8 个同样的对象。存在逐路径调用前守卫时只提供单读。整批参数校验后才打开文件。`results` 按原顺序返回从 0 开始的 `index`、`ok` 和文件视图或错误。源读取总量上限 4 MiB，编码后 JSON 上限 128 KiB（Eval 回调 64 KiB）。普通预览按 UTF-8 字符边界截断并标明 `truncated`，超过编辑上限的文件不给 `rev`。放不下的锚点页不会登记，需缩小行范围。单个普通读取仍以 128 KiB 文本为上限。
   是否为二进制只看读取内容中有无 NUL 字节，不看扩展名。4 MiB 以内检查整个文件，更大的文件只检查普通预览的前 128 KiB。遇到含 NUL 的块立即停止读取，返回错误，不返回正文也不登记编辑快照。结果预算不足时，单读错误可缩短过长的路径。批量读取时仅该项报错，按实际读取字节扣除源配额。检查二进制资产的元数据请用脚本或命令行。无 NUL 时，普通预览仍用替换字符显示无效 UTF-8 字节，锚点读取则要求有效的 UTF-8。
