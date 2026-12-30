@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 19
+	APIMinor = 20
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -81,6 +81,9 @@ const SchemaV118ID = "lc.hostapi.v1.18"
 
 // SchemaV119ID adds a workspace-scoped external harness catalog; IPC framing remains 1.0.
 const SchemaV119ID = "lc.hostapi.v1.19"
+
+// SchemaV120ID adds private Bot identity, skills and chats; IPC framing remains 1.0.
+const SchemaV120ID = "lc.hostapi.v1.20"
 
 // Transport kinds a handshake reports.
 const (

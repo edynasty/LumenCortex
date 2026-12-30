@@ -25,6 +25,11 @@ const botUsage = `usage: lcx bot <command> [flags]
   turn BOT TURN | cancel BOT TURN
   memory get BOT
   memory update BOT --file PATH --expect-digest DIGEST
+  soul get BOT
+  soul update BOT --file PATH --expect-digest DIGEST
+  skill list BOT | skill get BOT NAME
+  skill put BOT NAME --file PATH (--create | --expect-digest DIGEST)
+  skill delete BOT NAME --expect-digest DIGEST
   binding list BOT | binding add BOT --workspace WORKSPACE_ID
   binding revoke BOT BINDING_ID
 
@@ -33,14 +38,21 @@ ask and turn require both bot.interact.v1 and bot.memory.read.v1.
 Profile flags: --profile, --runtime-dir, --state-dir. New mutations print
 --command-namespace NS --command-id ID to stderr before submission. Reuse
 both flags for a retry, even after reconnecting. Never retry an uncertain
-operation with a new identity. Memory accepts up to 8 KiB of UTF-8
-Fact: or Preference: lines; an empty file clears it.`
+operation with a new identity.
+
+Document reads require bot.memory.read.v1; writes require bot.memory.write.v1.
+Use the digest returned by get (or skill list); --create only adds a new skill.
+Files must be UTF-8: up to 8 KiB for soul or memory, 128 KiB for skills.
+Memory accepts Fact: or Preference: lines; an empty file clears it.`
 
 var botMethods = map[string]string{
 	"create": hostapi.MethodBotCreate, "list": hostapi.MethodBotList, "status": hostapi.MethodBotGet,
 	"enable": hostapi.MethodBotSetEnabled, "disable": hostapi.MethodBotSetEnabled,
 	"ask": hostapi.MethodBotTurnStart, "turn": hostapi.MethodBotTurnGet, "cancel": hostapi.MethodBotTurnCancel,
 	"memory get": hostapi.MethodBotMemoryGet, "memory update": hostapi.MethodBotMemoryUpdate,
+	"soul get": hostapi.MethodBotSoulGet, "soul update": hostapi.MethodBotSoulUpdate,
+	"skill list": hostapi.MethodBotSkillList, "skill get": hostapi.MethodBotSkillGet,
+	"skill put": hostapi.MethodBotSkillPut, "skill delete": hostapi.MethodBotSkillDelete,
 	"binding list": hostapi.MethodBotBindingList, "binding add": hostapi.MethodBotBindingPut,
 	"binding revoke": hostapi.MethodBotBindingRevoke,
 }
@@ -96,7 +108,7 @@ func parseBotCommand(args []string) (*botInvocation, error) {
 		return nil, usage
 	}
 	action, args := args[0], args[1:]
-	if (action == "memory" || action == "binding") && len(args) > 0 {
+	if (action == "memory" || action == "soul" || action == "skill" || action == "binding") && len(args) > 0 {
 		action, args = action+" "+args[0], args[1:]
 	}
 	method, ok := hostapi.LookupMethod(botMethods[action])
@@ -106,14 +118,20 @@ func parseBotCommand(args []string) (*botInvocation, error) {
 	fs := flag.NewFlagSet("bot "+action, flag.ContinueOnError)
 	b := &botInvocation{enabled: action == "enable"}
 	b.bind(fs, method)
+	var create bool
 	switch method.Name {
 	case hostapi.MethodBotCreate:
 		fs.StringVar(&b.name, "name", "", "display name")
 	case hostapi.MethodBotTurnStart:
 		fs.StringVar(&b.bindingID, "binding", "", "binding ID")
-	case hostapi.MethodBotMemoryUpdate:
-		fs.StringVar(&b.file, "file", "", "memory document")
-		fs.StringVar(&b.digest, "expect-digest", "", "current memory digest")
+	case hostapi.MethodBotMemoryUpdate, hostapi.MethodBotSoulUpdate, hostapi.MethodBotSkillPut, hostapi.MethodBotSkillDelete:
+		if method.Name != hostapi.MethodBotSkillDelete {
+			fs.StringVar(&b.file, "file", "", "document path")
+		}
+		if method.Name == hostapi.MethodBotSkillPut {
+			fs.BoolVar(&create, "create", false, "create a new skill only")
+		}
+		fs.StringVar(&b.digest, "expect-digest", "", "current document digest")
 	case hostapi.MethodBotBindingPut:
 		fs.StringVar(&b.workspaceID, "workspace", "", "managed workspace ID")
 	}
@@ -125,6 +143,13 @@ func parseBotCommand(args []string) (*botInvocation, error) {
 	if method.Name != hostapi.MethodBotList {
 		b.botID = fs.Arg(0)
 		if !hostapi.ValidP4ID(b.botID) || fs.Parse(fs.Args()[1:]) != nil {
+			return nil, usage
+		}
+	}
+	switch method.Name {
+	case hostapi.MethodBotSkillGet, hostapi.MethodBotSkillPut, hostapi.MethodBotSkillDelete:
+		b.name = fs.Arg(0)
+		if !hostapi.ValidBotSkillName(b.name) || fs.Parse(fs.Args()[1:]) != nil {
 			return nil, usage
 		}
 	}
@@ -155,6 +180,15 @@ func parseBotCommand(args []string) (*botInvocation, error) {
 		}
 	case hostapi.MethodBotMemoryUpdate:
 		if b.file == "" || strings.TrimSpace(b.digest) == "" {
+			return nil, usage
+		}
+	case hostapi.MethodBotSoulUpdate, hostapi.MethodBotSkillPut, hostapi.MethodBotSkillDelete:
+		if method.Name != hostapi.MethodBotSkillDelete && b.file == "" {
+			return nil, usage
+		}
+		// Only --create may send the explicit empty digest. Home returns raw
+		// lowercase SHA-256 hex, without the prefix used by the P4 validator.
+		if create && b.digest != "" || !create && !hostapi.ValidP4Digest("sha256:"+b.digest) {
 			return nil, usage
 		}
 	case hostapi.MethodBotBindingPut:
@@ -260,12 +294,30 @@ func (b *botInvocation) invoke(ctx context.Context, c *hostclient.Client) (any, 
 		return botResult(c.BotTurnCancel(ctx, ref, hostapi.BotTurnCancelRequest{BotID: b.botID, TurnID: b.turnID}))
 	case hostapi.MethodBotMemoryGet:
 		return c.BotMemoryGet(ctx, hostapi.BotMemoryGetRequest{BotID: b.botID})
-	case hostapi.MethodBotMemoryUpdate:
-		content, err := readBotMemoryFile(b.file)
+	case hostapi.MethodBotSoulGet:
+		return c.BotSoulGet(ctx, hostapi.BotMemoryGetRequest{BotID: b.botID})
+	case hostapi.MethodBotMemoryUpdate, hostapi.MethodBotSoulUpdate:
+		content, err := readBotDocumentFile(b.file, hostapi.MaxBotMemoryBytes)
 		if err != nil {
 			return nil, err
 		}
-		return botResult(c.BotMemoryUpdate(ctx, ref, hostapi.BotMemoryUpdateRequest{BotID: b.botID, ExpectedDigest: b.digest, Content: content}))
+		req := hostapi.BotMemoryUpdateRequest{BotID: b.botID, ExpectedDigest: b.digest, Content: content}
+		if b.method.Name == hostapi.MethodBotSoulUpdate {
+			return botResult(c.BotSoulUpdate(ctx, ref, req))
+		}
+		return botResult(c.BotMemoryUpdate(ctx, ref, req))
+	case hostapi.MethodBotSkillList:
+		return c.BotSkillList(ctx, hostapi.BotGetRequest{BotID: b.botID})
+	case hostapi.MethodBotSkillGet:
+		return c.BotSkillGet(ctx, hostapi.BotSkillGetRequest{BotID: b.botID, Name: b.name})
+	case hostapi.MethodBotSkillPut:
+		content, err := readBotDocumentFile(b.file, hostapi.MaxBotSkillBytes)
+		if err != nil {
+			return nil, err
+		}
+		return botResult(c.BotSkillPut(ctx, ref, hostapi.BotSkillPutRequest{BotID: b.botID, Name: b.name, ExpectedDigest: b.digest, Content: content}))
+	case hostapi.MethodBotSkillDelete:
+		return botResult(c.BotSkillDelete(ctx, ref, hostapi.BotSkillDeleteRequest{BotID: b.botID, Name: b.name, ExpectedDigest: b.digest}))
 	case hostapi.MethodBotBindingList:
 		return c.BotBindingList(ctx, hostapi.BotBindingListRequest{BotID: b.botID})
 	case hostapi.MethodBotBindingPut:
@@ -277,16 +329,15 @@ func (b *botInvocation) invoke(ctx context.Context, c *hostclient.Client) (any, 
 	}
 }
 
-func readBotMemoryFile(path string) (string, error) {
-	const limit = hostapi.MaxBotMemoryBytes
+func readBotDocumentFile(path string, limit int) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", errors.New("cannot open bot memory file")
+		return "", errors.New("cannot open bot document file")
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil || len(data) > limit || !utf8.Valid(data) {
-		return "", errors.New("bot memory file must be readable UTF-8 of at most 8 KiB")
+		return "", fmt.Errorf("bot document file must be readable UTF-8 of at most %d KiB", limit>>10)
 	}
 	return string(data), nil
 }

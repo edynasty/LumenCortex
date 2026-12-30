@@ -13,8 +13,8 @@ import (
 func (d *Daemon) recoverGlobalReceipts(ctx context.Context) error {
 	g := d.globalReceipts
 	rows, err := g.db.QueryContext(ctx, `SELECT namespace, command_id, principal_id, intent_digest, method
-		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%')`, GlobalControlWorkspace,
-		hostapi.MethodBotTurnStart, hostapi.MethodCardAnswer, hostapi.MethodCardCancel, hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject,
+		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%')`, GlobalControlWorkspace,
+		hostapi.MethodBotTurnStart, hostapi.MethodBotChatSend, hostapi.MethodCardAnswer, hostapi.MethodCardCancel, hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject,
 		hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke, hostapi.MethodNotificationChannelTest)
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func (b *managedBot) recoverCommand(ctx context.Context, rec session.HostCommand
 		return nil
 	}
 	switch rec.Method {
-	case hostapi.MethodBotTurnStart:
+	case hostapi.MethodBotTurnStart, hostapi.MethodBotChatSend:
 		t, err := s.BotTurnByOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()))
 		if err == nil && t.AuthorityRevision == b.authority.Revision && t.IntentDigest == rec.IntentDigest && t.RunID != "" && t.SessionID != "" && t.Epoch > 0 {
 			return hostapi.BotTurnResult{TurnID: t.ID, State: "admitted"}

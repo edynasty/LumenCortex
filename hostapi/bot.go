@@ -39,11 +39,13 @@ var v115Catalog = []Method{
 	{MethodBotBindingRevoke, KindCommand, CapBotBindingManage, "BotBindingRevokeRequest", "BotBindingView", false, "1.15"},
 }
 
-// IsBotMethod includes all daemon-global Home operations, including Goals and Sentinel.
+// IsBotMethod includes all daemon-global Home operations.
 func IsBotMethod(name string) bool {
-	for _, m := range v115Catalog {
-		if m.Name == name {
-			return true
+	for _, methods := range [][]Method{v115Catalog, v120Catalog} {
+		for _, m := range methods {
+			if m.Name == name {
+				return true
+			}
 		}
 	}
 	return IsGoalMethod(name) || IsSentinelMethod(name) || IsDispatchMethod(name)

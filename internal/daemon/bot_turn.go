@@ -26,13 +26,13 @@ func newBotID() string {
 }
 
 type activeBotTurn struct {
-	id, binding, sessionID, runID string
-	goalID, routineID             string
-	stopped, admitted             atomic.Bool
-	scopeGeneration               atomic.Int64
-	ref                           *engineReference
-	done                          chan struct{}
-	err                           error // published by closing done
+	id, binding, sessionID, runID  string
+	goalID, routineID, watchSource string
+	stopped, admitted              atomic.Bool
+	scopeGeneration                atomic.Int64
+	ref                            *engineReference
+	done                           chan struct{}
+	err                            error // published by closing done
 }
 
 func (r *activeBotTurn) stop() {
@@ -115,7 +115,7 @@ func (b *managedBot) guardTurn(client *AuthenticatedClient, gen uint64, required
 	}
 }
 
-func (b *managedBot) startTurn(ctx context.Context, client *AuthenticatedClient, p *hostapi.BotTurnStartRequest, effect *GlobalEffect, required []string) (hostapi.BotTurnResult, error) {
+func (b *managedBot) startTurn(ctx context.Context, client *AuthenticatedClient, input, bindingID string, chat *session.BotChat, effect *GlobalEffect, required []string) (hostapi.BotTurnResult, error) {
 	var result hostapi.BotTurnResult
 	pool := b.manager.daemon.workspaces
 	if err := pool.beginBotWork(); err != nil {
@@ -142,9 +142,20 @@ func (b *managedBot) startTurn(ctx context.Context, client *AuthenticatedClient,
 	if err != nil {
 		return result, err
 	}
+	// A read never creates a Home session. Materialize the main conversation
+	// only for the first authorized send, under the captured grant.
+	if chat != nil && chat.SessionID == "" {
+		*chat, err = b.engine.BotStore().CreateBotChat(ctx, *chat)
+	}
 	unlock()
-	t := session.BotTurn{ID: newBotID(), BotID: b.id, BindingID: p.BindingID, AuthorityRevision: b.authority.Revision,
+	if err != nil {
+		return result, err
+	}
+	t := session.BotTurn{ID: newBotID(), BotID: b.id, BindingID: bindingID, AuthorityRevision: b.authority.Revision,
 		OperationID: session.NativeCommandID(effect.base, b.home.Profile.DBIncarnation), IntentDigest: effect.base.IntentDigest, LeaseUntil: time.Now().Add(botTurnLease)}
+	if chat != nil {
+		t.ChatID = chat.ID
+	}
 	var target session.BotBinding
 	if t.BindingID != "" {
 		target, err = b.binding(ctx, client, t.BindingID)
@@ -198,12 +209,19 @@ func (b *managedBot) startTurn(ctx context.Context, client *AuthenticatedClient,
 		return store.SettleBotTurn(finish, claimed.ID, claimed.Fence, reason)
 	}
 	engine := b.engine
-	sid, admission, err := b.supervisor.StartBotTurn(withSentinel(ctx, client), claimed, p.Input, guard, func(runtime.HostRunSettlement) {
+	settled := func(runtime.HostRunSettlement) {
 		run.err = settle("")
 		release()
 		close(run.done)
 		engine.WakeGoals()
-	})
+	}
+	var sid string
+	var admission runtime.HostRunAdmission
+	if chat != nil {
+		sid, admission, err = b.supervisor.StartBotChatTurn(withSentinel(ctx, client), claimed, *chat, input, guard, settled)
+	} else {
+		sid, admission, err = b.supervisor.StartBotTurn(withSentinel(ctx, client), claimed, input, guard, settled)
+	}
 	if err != nil {
 		reason := "admission_failed"
 		if errors.Is(err, context.Canceled) {

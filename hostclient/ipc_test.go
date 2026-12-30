@@ -97,6 +97,12 @@ func TestBotIPCRequiresExplicitCommandAndUsesNegotiatedEnvelope(t *testing.T) {
 	if _, err := tr.Call(ctx, hostapi.MethodSessionContinuousGet, nil); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
 		t.Fatalf("1.15 transport accepted a Goal policy query: %v", err)
 	}
+	if _, err := tr.Call(ctx, hostapi.MethodBotChatHistory, nil); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("1.15 transport accepted chat history despite negotiating only the existing grants: %v", err)
+	}
+	if _, err := tr.Call(hostclient.WithCommand(ctx, ref), hostapi.MethodBotSkillPut, nil); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+		t.Fatalf("1.15 transport accepted a private skill write: %v", err)
+	}
 	for _, invalid := range []context.Context{ctx, hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandID: "chosen"}), hostclient.WithCommand(ctx, hostapi.IPCCommandMeta{CommandNamespace: "ns"})} {
 		if _, err := tr.Call(invalid, hostapi.MethodBotTurnStart, json.RawMessage(`{"commandId":"chosen","commandNamespace":"ns"}`)); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
 			t.Fatalf("transport synthesized identity: %v", err)

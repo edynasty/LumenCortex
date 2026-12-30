@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/edynasty/LumenCortex/host"
@@ -128,6 +130,24 @@ func (m *botManager) execute(ctx context.Context, c *AuthenticatedClient, method
 		id = r.BotID
 	case *hostapi.BotMemoryUpdateRequest:
 		id = r.BotID
+	case *hostapi.BotSkillGetRequest:
+		id = r.BotID
+	case *hostapi.BotSkillPutRequest:
+		id = r.BotID
+	case *hostapi.BotSkillDeleteRequest:
+		id = r.BotID
+	case *hostapi.BotChatListRequest:
+		id = r.BotID
+	case *hostapi.BotChatHistoryRequest:
+		id = r.BotID
+	case *hostapi.BotChatCreateRequest:
+		id = r.BotID
+	case *hostapi.BotChatArchiveRequest:
+		id = r.BotID
+	case *hostapi.BotChatDeleteRequest:
+		id = r.BotID
+	case *hostapi.BotChatSendRequest:
+		id = r.BotID
 	case *hostapi.BotBindingListRequest:
 		id = r.BotID
 	case *hostapi.BotBindingPutRequest:
@@ -182,15 +202,33 @@ func (m *botManager) execute(ctx context.Context, c *AuthenticatedClient, method
 		b.reconcile(check, "", false)
 		cancel()
 	}
-	if method.Kind == hostapi.KindCommand && method.Name != hostapi.MethodBotTurnStart {
-		release, err := c.Gate.HoldGeneration(ctx, method.Capability, ctx.Value(botGenerationKey{}).(uint64), required...)
+	if method.Kind == hostapi.KindCommand && method.Name != hostapi.MethodBotTurnStart && method.Name != hostapi.MethodBotChatSend {
+		release, err := c.Gate.HoldGeneration(ctx, method.Capability, ctx.Value(botGenerationKey{}).(uint64), slices.Concat(required, botRequired(method.Name))...)
 		if err != nil {
 			return nil, err
 		}
 		defer release()
 	}
+	if b.home == nil && (method.Capability == hostapi.CapBotMemoryRead || method.Capability == hostapi.CapBotMemoryWrite) {
+		return nil, bot.ErrInvalid
+	}
+	document := bot.Memory
+	if method.Name == hostapi.MethodBotSoulGet || method.Name == hostapi.MethodBotSoulUpdate {
+		document = bot.Soul
+	}
 	switch r := p.(type) {
 	case *hostapi.BotGetRequest:
+		if method.Name == hostapi.MethodBotSkillList {
+			items, err := b.home.ListSkills()
+			if err != nil {
+				return nil, err
+			}
+			out := hostapi.BotSkillListView{Skills: make([]hostapi.BotSkillInfo, len(items))}
+			for i, v := range items {
+				out.Skills[i] = hostapi.BotSkillInfo{Name: v.Name, Digest: v.Digest}
+			}
+			return out, nil
+		}
 		return b.view(), nil
 	case *hostapi.BotSetEnabledRequest:
 		if r.Enabled {
@@ -200,17 +238,29 @@ func (m *botManager) execute(ctx context.Context, c *AuthenticatedClient, method
 		}
 		return b.view(), err
 	case *hostapi.BotMemoryGetRequest:
-		if b.home == nil {
-			return nil, bot.ErrInvalid
-		}
-		doc, err := b.home.ReadDocument(bot.Memory)
+		doc, err := b.home.ReadDocument(document)
 		return hostapi.BotMemoryView{Content: doc.Content, Digest: doc.Digest, Revision: doc.Revision}, err
 	case *hostapi.BotMemoryUpdateRequest:
-		if b.home == nil {
-			return nil, bot.ErrInvalid
-		}
-		doc, err := b.home.WriteDocument(bot.Memory, r.ExpectedDigest, r.Content)
+		doc, err := b.home.WriteDocument(document, r.ExpectedDigest, r.Content)
 		return hostapi.BotMemoryUpdateResult{Digest: doc.Digest, Revision: doc.Revision}, err
+	case *hostapi.BotSkillGetRequest:
+		doc, err := b.home.ReadSkill(r.Name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, session.ErrNotFound
+		}
+		return hostapi.BotSkillView{Name: r.Name, Content: doc.Content, Digest: doc.Digest}, err
+	case *hostapi.BotSkillPutRequest:
+		doc, err := b.home.PutSkill(r.Name, r.ExpectedDigest, r.Content)
+		if r.ExpectedDigest != "" && errors.Is(err, fs.ErrNotExist) {
+			return nil, bot.ErrConflict
+		}
+		return hostapi.BotSkillResult{Digest: doc.Digest}, err
+	case *hostapi.BotSkillDeleteRequest:
+		err := b.home.DeleteSkill(r.Name, r.ExpectedDigest)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, bot.ErrConflict
+		}
+		return hostapi.BotSkillResult{Digest: r.ExpectedDigest}, err
 	}
 	if b.engine == nil {
 		return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "bot is not enabled")
@@ -262,9 +312,9 @@ func (m *botManager) execute(ctx context.Context, c *AuthenticatedClient, method
 		v, err := b.putBinding(ctx, c, r.WorkspaceID)
 		return botBindingView(v), err
 	case *hostapi.BotTurnStartRequest:
-		return b.startTurn(ctx, c, r, effect, required)
+		return b.startTurn(ctx, c, r.Input, r.BindingID, nil, effect, required)
 	}
-	return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+	return b.chatOperation(ctx, c, p, effect, required)
 }
 
 func botBindingView(v session.BotBinding) hostapi.BotBindingView {

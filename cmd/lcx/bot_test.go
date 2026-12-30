@@ -20,6 +20,7 @@ import (
 )
 
 func TestBotCLIArgumentsAndFailClosed(t *testing.T) {
+	digest := strings.Repeat("ab", 32)
 	for _, tc := range []struct{ args, method string }{
 		{"create --name Muse muse", hostapi.MethodBotCreate},
 		{"status muse", hostapi.MethodBotGet},
@@ -30,6 +31,13 @@ func TestBotCLIArgumentsAndFailClosed(t *testing.T) {
 		{"cancel muse turn-1", hostapi.MethodBotTurnCancel},
 		{"memory get muse", hostapi.MethodBotMemoryGet},
 		{"memory update muse --file notes --expect-digest digest", hostapi.MethodBotMemoryUpdate},
+		{"soul get muse", hostapi.MethodBotSoulGet},
+		{"soul update muse --file style --expect-digest " + digest, hostapi.MethodBotSoulUpdate},
+		{"skill list muse", hostapi.MethodBotSkillList},
+		{"skill get muse review.v1", hostapi.MethodBotSkillGet},
+		{"skill put --profile test muse review.v1 --file guide --create", hostapi.MethodBotSkillPut},
+		{"skill put muse review.v1 --file guide --expect-digest " + digest, hostapi.MethodBotSkillPut},
+		{"skill delete muse review.v1 --expect-digest " + digest, hostapi.MethodBotSkillDelete},
 		{"binding list muse", hostapi.MethodBotBindingList},
 		{"binding add --workspace ws muse", hostapi.MethodBotBindingPut},
 		{"binding revoke muse bind-1", hostapi.MethodBotBindingRevoke},
@@ -58,6 +66,14 @@ func TestBotCLIArgumentsAndFailClosed(t *testing.T) {
 		"ask muse --command-id op-1 hi", "ask muse --command-namespace ns hi", "enable muse --command-namespace=/tmp --command-id op-1",
 		"turn muse", "cancel muse", "memory update muse --file notes", "memory update --expect-digest digest muse",
 		"memory update muse --content secret", "binding add muse", "binding add muse --workspace /tmp/path", "binding revoke muse",
+		"soul get muse --file secret", "soul update muse --file secret", "soul update muse --expect-digest " + digest,
+		"soul update muse --file secret --create", "soul update muse --file secret --expect-digest sha256:" + digest,
+		"skill list muse extra", "skill get muse", "skill get muse ../secret", "skill get muse review --command-id id",
+		"skill put muse review --file secret", "skill put muse review --create", "skill put muse review --file secret --expect-digest=",
+		"skill put muse review --file secret --create --expect-digest " + digest,
+		"skill put muse review --file secret --create --command-id op-1", "skill put muse review --file secret --create --expect-digest=",
+		"skill delete muse review", "skill delete muse review --create", "skill delete muse review --expect-digest " + strings.ToUpper(digest),
+		"skill delete muse review --file secret --expect-digest " + digest,
 	} {
 		if _, err := parseBotCommand(strings.Fields(args)); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("accepted invalid args or exposed their content: %s", args)
@@ -75,13 +91,34 @@ func TestBotCLIMemoryFileIsExactAndBounded(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := readBotMemoryFile(path)
+		got, err := readBotDocumentFile(path, hostapi.MaxBotMemoryBytes)
 		if content == "\xff" || len(content) > hostapi.MaxBotMemoryBytes {
 			if err == nil || got != "" || strings.Contains(err.Error(), path) {
 				t.Fatal("invalid document was converted, truncated or exposed")
 			}
 		} else if err != nil || got != content {
 			t.Fatal("memory clear or trailing newline did not survive the CLI")
+		}
+	}
+}
+
+func TestBotCLIDocumentErrorsArePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private-path")
+	if _, err := readBotDocumentFile(path, hostapi.MaxBotSkillBytes); err == nil || strings.Contains(err.Error(), "private-") {
+		t.Fatal("missing file was accepted or its path exposed")
+	}
+	full := "private-body" + strings.Repeat("x", hostapi.MaxBotSkillBytes-len("private-body"))
+	for _, body := range []string{full, full + "x", "private-body\xff"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readBotDocumentFile(path, hostapi.MaxBotSkillBytes)
+		if body == full {
+			if err != nil || got != body {
+				t.Fatal("skill at the byte limit was rejected or truncated")
+			}
+		} else if err == nil || got != "" || strings.Contains(err.Error(), "private-") {
+			t.Fatal("invalid skill was accepted or exposed")
 		}
 	}
 }
@@ -143,6 +180,98 @@ func newBotCLIDaemon(t *testing.T) (*daemon.Daemon, *cliBotProvider, func([]stri
 		return client.ClientID
 	}
 	return d, p, register
+}
+
+func TestBotCLIDocumentsRoundTrip(t *testing.T) {
+	_, _, register := newBotCLIDaemon(t)
+	register([]string{hostapi.CapBotManage, hostapi.CapBotMemoryRead, hostapi.CapBotMemoryWrite})
+	path := filepath.Join(t.TempDir(), "private-path")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, refs bytes.Buffer
+	call := func(args ...string) error {
+		t.Helper()
+		out.Reset()
+		refs.Reset()
+		err := runBotCommand(t.Context(), append(args, "--profile", "bot-cli"), &out, &refs)
+		if err != nil {
+			message := err.Error() + refs.String()
+			if out.Len() != 0 || strings.Contains(message, "private-") || strings.Contains(message, os.Getenv("LCX_DAEMON_TOKEN")) {
+				t.Fatal("failed command exposed private data")
+			}
+		}
+		return err
+	}
+	read := func(result any, args ...string) {
+		t.Helper()
+		if err := call(args...); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Bytes(), result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := call("create", "muse"); err != nil {
+		t.Fatal(err)
+	}
+	var before, after hostapi.BotMemoryView
+	read(&before, "soul", "get", "muse")
+	write(strings.Repeat("x", hostapi.MaxBotMemoryBytes+1))
+	if err := call("soul", "update", "muse", "--file", path, "--expect-digest", before.Digest); err == nil || !strings.Contains(err.Error(), "8 KiB") {
+		t.Fatal("oversize soul was not refused locally")
+	}
+	const soul = "# Muse\nBe brief and kind.\n"
+	write(soul)
+	var saved hostapi.BotMemoryUpdateResult
+	read(&saved, "soul", "update", "muse", "--file", path, "--expect-digest", before.Digest)
+	read(&after, "soul", "get", "muse")
+	if after.Content != soul || after.Digest != saved.Digest || after.Revision != before.Revision+1 || saved.Revision != after.Revision {
+		t.Fatal("soul content or revision did not round-trip")
+	}
+	write("private-body")
+	if err := call("soul", "update", "muse", "--file", path, "--expect-digest", before.Digest); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatal("stale soul update was not rejected")
+	}
+	const name = "review.v1"
+	put := []string{"skill", "put", "muse", name, "--file", path, "--create"}
+	var created, replay, changed, deleted hostapi.BotSkillResult
+	read(&created, put...)
+	ref := strings.Fields(refs.String())
+	if len(ref) != 4 || strings.Contains(out.String(), "private-body") {
+		t.Fatal("skill create lost its identity or exposed the document in its receipt")
+	}
+	read(&replay, append(put, ref...)...)
+	if replay != created || refs.Len() != 0 {
+		t.Fatal("retry did not reuse the skill command identity")
+	}
+	revised := "# Revised guide\n" + strings.Repeat("Keep examples short.\n", 500)
+	write(revised)
+	if err := call(append(put, ref...)...); hostapi.CodeOf(err) != hostapi.CodeIdempotencyConflict {
+		t.Fatal("a retry accepted different skill content")
+	}
+	read(&changed, "skill", "put", "muse", name, "--file", path, "--expect-digest", created.Digest)
+	if err := call("skill", "delete", "muse", name, "--expect-digest", created.Digest); hostapi.CodeOf(err) != hostapi.CodePreconditionFailed {
+		t.Fatal("stale delete was not rejected")
+	}
+	var list hostapi.BotSkillListView
+	read(&list, "skill", "list", "muse")
+	if len(list.Skills) != 1 || list.Skills[0].Name != name || list.Skills[0].Digest != changed.Digest {
+		t.Fatal("skill inventory did not reflect the replacement")
+	}
+	var skill hostapi.BotSkillView
+	read(&skill, "skill", "get", "muse", name)
+	if skill.Name != name || skill.Digest != changed.Digest || skill.Content != revised {
+		t.Fatal("skill content or digest did not round-trip")
+	}
+	read(&deleted, "skill", "delete", "muse", name, "--expect-digest", skill.Digest)
+	read(&list, "skill", "list", "muse")
+	if deleted != changed || len(list.Skills) != 0 {
+		t.Fatal("skill delete did not remove the selected version")
+	}
 }
 
 func TestBotCLIUsesVerifiedDaemonAndDurableIdentity(t *testing.T) {

@@ -55,7 +55,7 @@ func TestHandshakeReportsSupportAvailabilityAndPermissionSeparately(t *testing.T
 }
 
 func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
-	h := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapSessionsRead, hostapi.CapGoalInspect, hostapi.CapGoalManage, hostapi.CapGoalAuthorize, hostapi.CapCardAnswer, hostapi.CapRoutineApprove, hostapi.CapNotificationTest}})
+	h := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapSessionsRead, hostapi.CapGoalInspect, hostapi.CapGoalManage, hostapi.CapGoalAuthorize, hostapi.CapCardAnswer, hostapi.CapRoutineApprove, hostapi.CapNotificationTest, hostapi.CapBotMemoryRead, hostapi.CapBotMemoryWrite, hostapi.CapBotInteract}})
 	ctx := context.Background()
 	cases := []struct {
 		name string
@@ -65,6 +65,7 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 		{"newer major", hostapi.HandshakeRequest{HostAPI: "2.0"}, hostapi.CodeVersionIncompatible},
 		{"malformed version", hostapi.HandshakeRequest{HostAPI: "one"}, hostapi.CodeInvalidArgument},
 		{"required unsupported", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapDaemonDetach}}, hostapi.CodeNotSupported},
+		{"private chat even with explicit grant", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead}}, hostapi.CodeNotSupported},
 		{"goal even with explicit grant", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapGoalManage}}, hostapi.CodeNotSupported},
 		{"sentinel even with explicit grant", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapCardAnswer}}, hostapi.CodeNotSupported},
 		{"required unknown", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{"future.capability.v9"}}, hostapi.CodeNotSupported},
@@ -78,7 +79,7 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 		}
 	}
 	for _, method := range hostapi.Catalog() {
-		if !hostapi.IsGoalMethod(method.Name) && !hostapi.IsSentinelMethod(method.Name) {
+		if !hostapi.IsBotMethod(method.Name) {
 			continue
 		}
 		if status := h.client.Capability(method.Capability); status.Supported || status.Available || status.Permitted {

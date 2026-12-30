@@ -13,6 +13,9 @@ import (
 // Never disclose Home-sourced model text through a read-only capability that
 // does not also entitle the holder to the private conversation and Memory.
 func botRequired(method string) []string {
+	if caps := hostapi.BotChatRequired(method); caps != nil {
+		return caps
+	}
 	if hostapi.IsDispatchMethod(method) {
 		return hostapi.DispatchRequired(method)
 	}

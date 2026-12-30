@@ -164,6 +164,9 @@ func (d *goalSource) DispatchDue(ctx context.Context, at time.Time) error {
 		return err
 	}
 	run := &activeBotTurn{id: a.ID, goalID: g.ID, routineID: routine.ID, binding: g.BindingID, sessionID: a.SessionID, ref: ref, done: make(chan struct{})}
+	if g.Mode == "watch" && g.BindingID == "" {
+		run.watchSource = g.Source
+	}
 	run.scopeGeneration.Store(target.ScopeGeneration)
 	required := []string{hostapi.CapBotMemoryRead, hostapi.CapGoalManage, hostapi.CapGoalAuthorize}
 	if g.Mode == "watch" && ref != nil {

@@ -3,7 +3,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -19,7 +21,10 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/bot"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
+	"github.com/edynasty/LumenCortex/internal/migrate"
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/pluginapi"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -90,6 +95,314 @@ func waitBotSettlement(t *testing.T, b *managedBot) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Turn was not settled")
+	}
+}
+
+func TestBotPersonalIPCVersionCASAndReceipts(t *testing.T) {
+	f := newBotFixture(t, func(*Config) {})
+	get := hostapi.BotMemoryGetRequest{BotID: "muse"}
+	if _, he, _ := callDaemonRPCRawVersion(t, f.cli, f.token, "1.19", hostapi.MethodBotSoulGet, get, nil); he == nil || he.Code != hostapi.CodeNotSupported {
+		t.Fatalf("1.19 exposed 1.20 method: %v", he)
+	}
+	old := botRPC[hostapi.BotMemoryView](t, f, hostapi.MethodBotSoulGet, get, "")
+	write := hostapi.BotMemoryUpdateRequest{BotID: "muse", Content: "Prefer careful explanations", ExpectedDigest: old.Digest}
+	saved := botRPC[hostapi.BotMemoryUpdateResult](t, f, hostapi.MethodBotSoulUpdate, write, "personality")
+	if got := botRPC[hostapi.BotMemoryView](t, f, hostapi.MethodBotSoulGet, get, ""); got.Content != write.Content || got.Digest != saved.Digest || saved.Digest == old.Digest {
+		t.Fatal("SOUL update lost")
+	}
+	if _, he, _ := callDaemonRPC[hostapi.BotMemoryUpdateResult](t, f.cli, f.token, hostapi.MethodBotSoulUpdate, write, f.meta("stale-soul")); he == nil || he.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("stale SOUL: %v", he)
+	}
+	put := hostapi.BotSkillPutRequest{BotID: "muse", Name: "report", Content: "Describe only confirmed changes"}
+	created := botRPC[hostapi.BotSkillResult](t, f, hostapi.MethodBotSkillPut, put, "put")
+	if again := botRPC[hostapi.BotSkillResult](t, f, hostapi.MethodBotSkillPut, put, "put"); again != created || created.Digest == "" {
+		t.Fatal("replay changed skill")
+	}
+	list := func() []hostapi.BotSkillInfo {
+		return botRPC[hostapi.BotSkillListView](t, f, hostapi.MethodBotSkillList, hostapi.BotGetRequest{BotID: "muse"}, "").Skills
+	}
+	if got := list(); len(got) != 1 || got[0].Name != "report" || got[0].Digest != created.Digest {
+		t.Fatal(got)
+	}
+	if got := botRPC[hostapi.BotSkillView](t, f, hostapi.MethodBotSkillGet, hostapi.BotSkillGetRequest{BotID: "muse", Name: "report"}, ""); got.Content != put.Content || got.Digest != created.Digest {
+		t.Fatal("wrong skill")
+	}
+	put.ExpectedDigest, put.Content = created.Digest, "Review complete changes"
+	if _, he, _ := callDaemonRPC[hostapi.BotSkillResult](t, f.cli, f.token, hostapi.MethodBotSkillPut, put, f.meta("put")); he == nil || he.Code != hostapi.CodeIdempotencyConflict {
+		t.Fatal("reused identity allowed different input", he)
+	}
+	next := botRPC[hostapi.BotSkillResult](t, f, hostapi.MethodBotSkillPut, put, "revise")
+	del := hostapi.BotSkillDeleteRequest{BotID: "muse", Name: "report", ExpectedDigest: created.Digest}
+	if _, he, _ := callDaemonRPC[hostapi.BotSkillResult](t, f.cli, f.token, hostapi.MethodBotSkillDelete, del, f.meta("stale-skill")); he == nil || he.Code != hostapi.CodePreconditionFailed {
+		t.Fatalf("stale delete: %v", he)
+	}
+	del.ExpectedDigest = next.Digest
+	botRPC[hostapi.BotSkillResult](t, f, hostapi.MethodBotSkillDelete, del, "remove")
+	if len(list()) != 0 {
+		t.Fatal("deleted skill still present")
+	}
+	put.ExpectedDigest = next.Digest
+	for method, request := range map[string]any{hostapi.MethodBotSkillDelete: del, hostapi.MethodBotSkillPut: put} {
+		// The other editor removed the expected digest before this command.
+		// Replaying the same ID must see the same definite refusal, not an
+		// uncertain outcome which would block all further Desktop commands.
+		for range 2 {
+			_, he, _ := callDaemonRPC[hostapi.BotSkillResult](t, f.cli, f.token, method, request, f.meta("gone-"+method))
+			if he == nil || he.Code != hostapi.CodePreconditionFailed {
+				t.Fatalf("concurrent removal %s: %v", method, he)
+			}
+		}
+	}
+	for id, private := range map[string]string{"personality": write.Content, "revise": put.Content} {
+		rec, err := f.d.globalReceipts.Get(t.Context(), f.ns, id, "owner")
+		if err != nil || strings.Contains(rec.ResultJSON, private) {
+			t.Fatalf("private receipt: %v", err)
+		}
+	}
+}
+
+func TestBotChatDeleteFencesManualWatchGoalAndDispatches(t *testing.T) {
+	for _, phase := range []string{"waiting_event", "paused", "ready", "waiting_dispatch", "running"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			p := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+			defer close(p.release)
+			f, b, spec := goalHome(t, p)
+			s := b.engine.BotStore()
+			side := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatCreate, hostapi.BotChatCreateRequest{BotID: b.id, Title: "Watch source"}, "side")
+			spec.Mode, spec.Source, spec.EventType, spec.Incarnation = "watch", side.ChatID, "run.stopped", s.DBIncarnation()
+			df := prepareDispatchFixture(t, f, b, spec, dispatchRepo(t, f.base), "ready_only")
+			df.authorize(t)
+			control := hostapi.GoalControlRequest{BotID: b.id, GoalID: df.goal.ID, Revision: df.goal.Revision}
+			r := botRPC[hostapi.GoalResult](t, f, hostapi.MethodGoalAuthorize, control, "authorize")
+			if r.State != "waiting_event" {
+				t.Fatalf("zero-turn chat not admitted: %+v", r)
+			}
+			var dispatchID string
+			wantEvents := 0
+			switch phase {
+			case "paused":
+				control.Revision = r.Revision
+				botRPC[hostapi.GoalResult](t, f, hostapi.MethodGoalPause, control, "pause")
+			case "ready", "waiting_dispatch", "running":
+				// Drive the real cursor while holding the scheduler gate. One
+				// event is assigned and the other stays in the pending inbox.
+				wantEvents = 2
+				func() {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					for _, id := range []string{"source-one", "source-two"} {
+						if _, err := s.AppendRuntimeEvent(ctx, pluginapi.Event{SessionID: spec.Source, Type: spec.EventType, ID: id}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					at := time.Now()
+					if phase == "ready" {
+						at = at.Add(time.Minute) // not yet due for a claim
+					}
+					d := goalSource{bot: b, engine: b.engine}
+					if err := d.pollWatches(ctx, at); err != nil {
+						t.Fatal(err)
+					}
+					if phase == "waiting_dispatch" {
+						receipt, err := s.DispatchCommand(ctx, dispatch.Command{Action: "start", Actor: "owner", OperationID: "start", IntentDigest: "hmac-" + config.Digest([]byte(df.order.OrderID)),
+							BotID: b.id, AuthorityRevision: spec.AuthorityRevision, BindingID: df.start.BindingID, OrderID: df.order.OrderID, Revision: df.order.Revision})
+						if err != nil {
+							t.Fatal(err)
+						}
+						dispatchID = receipt.DispatchID
+					}
+				}()
+				if phase != "ready" {
+					b.engine.WakeGoals()
+					select {
+					case <-p.started:
+					case <-time.After(6 * time.Second):
+						t.Fatal("no live request to cancel")
+					}
+				}
+			}
+			if g, err := s.Goal(ctx, df.goal.ID); err != nil || g.State != phase {
+				t.Fatal("wrong precondition", g, err)
+			}
+			archived := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatArchive, hostapi.BotChatArchiveRequest{BotID: b.id, ChatID: side.ChatID, Archived: true, ExpectedRevision: side.Revision}, "archive")
+			botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatDelete, hostapi.BotChatDeleteRequest{BotID: b.id, ChatID: side.ChatID, ExpectedRevision: archived.Revision}, "delete")
+			if phase == "running" {
+				waitBotSettlement(t, b)
+			}
+			g, err := s.Goal(ctx, df.goal.ID)
+			if err != nil || g.State != "blocked" || g.Reason != "session_fenced" || g.Desired != "paused" || g.ActiveAttempt != "" {
+				t.Fatal("source deletion left an executable watch", g, err)
+			}
+			if o, err := s.DispatchOrder(ctx, df.order.OrderID); err != nil || o.State != "revoked" {
+				t.Fatal("execution grant survived", o.State, err)
+			}
+			if dispatchID != "" {
+				if j := df.wait(t, dispatchID); j.State == "succeeded" || !j.Evidence.CleanupConfirmed {
+					t.Fatal("target did not cancel and release", j.State, j.Reason)
+				}
+			}
+			db, err := sql.Open("sqlite3", migrate.SQLiteFileURI(s.Path())+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var total, cancelled int
+			if err := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE state='cancelled') FROM goal_events WHERE goal_id=?`, g.ID).Scan(&total, &cancelled); err != nil || total != wantEvents || cancelled != total {
+				t.Fatalf("cancelled %d of %d, want %d: %v", cancelled, total, wantEvents, err)
+			}
+			control.Revision = g.Revision
+			if _, he, _ := callDaemonRPC[hostapi.GoalResult](t, f.cli, f.token, hostapi.MethodGoalResume, control, f.meta("resume")); he == nil || he.Code != hostapi.CodeNotFound {
+				t.Fatal("fenced watch visible for resume", he)
+			}
+		})
+	}
+}
+
+func TestBotChatDeleteAllowedAfterBindingRevoked(t *testing.T) {
+	p := &goalProvider{replies: []string{"private response"}}
+	df := dispatchHome(t, p, "ready_only")
+	f, b := df.botFixture, df.bot
+	side := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatCreate, hostapi.BotChatCreateRequest{BotID: b.id, Title: "Private project", BindingID: df.start.BindingID}, "side")
+	send := hostapi.BotChatSendRequest{BotID: b.id, ChatID: side.ChatID, Input: "private-bound-marker-6e515b"}
+	botRPC[hostapi.BotTurnResult](t, f, hostapi.MethodBotChatSend, send, "send")
+	waitBotSettlement(t, b)
+	history := hostapi.BotChatHistoryRequest{BotID: b.id, ChatID: side.ChatID}
+	if h := botRPC[hostapi.BotChatHistoryView](t, f, hostapi.MethodBotChatHistory, history, ""); h.Chat.BindingState != "active" || len(h.Messages) != 2 || h.Messages[0].Text != send.Input {
+		t.Fatal("bound chat was not populated")
+	}
+	botRPC[hostapi.BotBindingView](t, f, hostapi.MethodBotBindingRevoke, hostapi.BotBindingRevokeRequest{BotID: b.id, BindingID: df.start.BindingID}, "revoke")
+	list := func(limit int) hostapi.BotChatListView {
+		return botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, hostapi.BotChatListRequest{BotID: b.id, Limit: limit}, "")
+	}
+	scope := func(id string) {
+		t.Helper()
+		if err := f.d.clients.SetWorkspaceScopes("owner", []string{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := hostapi.BotChatArchiveRequest{BotID: b.id, ChatID: side.ChatID, Archived: true, ExpectedRevision: side.Revision}
+	scope("ws_other")
+	if page := list(1); len(page.Chats) != 1 || page.Chats[0].ChatID != "main" || page.Next != "" {
+		t.Fatal("out-of-scope chat or cursor leaked", page)
+	}
+	if _, he, _ := callDaemonRPC[hostapi.BotChatHistoryView](t, f.cli, f.token, hostapi.MethodBotChatHistory, history, nil); he == nil || he.Code != hostapi.CodeNotFound {
+		t.Fatal("out-of-scope history visible", he)
+	}
+	if _, he, _ := callDaemonRPC[hostapi.BotChatResult](t, f.cli, f.token, hostapi.MethodBotChatArchive, archive, f.meta("hidden")); he == nil || he.Code != hostapi.CodeNotFound {
+		t.Fatal("out-of-scope archive allowed", he)
+	}
+	for _, id := range []string{"*", df.workspace} {
+		scope(id)
+		if page := list(10); len(page.Chats) != 2 || page.Chats[1].ChatID != side.ChatID || page.Chats[1].BindingState != "blocked" {
+			t.Fatal("blocked chat unavailable for cleanup", page)
+		}
+	}
+	if h := botRPC[hostapi.BotChatHistoryView](t, f, hostapi.MethodBotChatHistory, history, ""); h.Chat.BindingState != "blocked" || len(h.Messages) != 0 {
+		t.Fatal("revoked binding disclosed history")
+	}
+	if _, he, _ := callDaemonRPC[hostapi.BotTurnResult](t, f.cli, f.token, hostapi.MethodBotChatSend, send, f.meta("again")); he == nil {
+		t.Fatal("revoked binding admitted input")
+	}
+	a := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatArchive, archive, "archive")
+	archive.Archived, archive.ExpectedRevision = false, a.Revision
+	if _, he, _ := callDaemonRPC[hostapi.BotChatResult](t, f.cli, f.token, hostapi.MethodBotChatArchive, archive, f.meta("restore")); he == nil || len(p.calls()) != 1 {
+		t.Fatal("revoked binding revived")
+	}
+	del := hostapi.BotChatDeleteRequest{BotID: b.id, ChatID: side.ChatID, ExpectedRevision: a.Revision}
+	scope("ws_other")
+	if _, he, _ := callDaemonRPC[hostapi.BotChatResult](t, f.cli, f.token, hostapi.MethodBotChatDelete, del, f.meta("hidden-delete")); he == nil || he.Code != hostapi.CodeNotFound {
+		t.Fatal("out-of-scope deletion allowed", he)
+	}
+	scope("*")
+	botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatDelete, del, "delete")
+	if page := list(10); len(page.Chats) != 1 || page.Chats[0].ChatID != "main" {
+		t.Fatal("purge left stale metadata", page)
+	}
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(b.engine.BotStore().Path() + suffix)
+		if suffix == "-wal" && os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || bytes.Contains(data, []byte(send.Input)) {
+			t.Fatalf("private input not erased from Home %q: %v", suffix, err)
+		}
+	}
+}
+
+func TestBotChatIPCContinuationRestartAndIsolation(t *testing.T) {
+	p := &sentinelProvider{tool: "show_card", args: `{"kind":"confirm","title":"Use concise replies?"}`, resumed: make(chan struct{})}
+	f, b, restart := sentinelHome(t, p)
+	list := func(after string) hostapi.BotChatListView {
+		return botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, hostapi.BotChatListRequest{BotID: b.id, After: after, Limit: 1}, "")
+	}
+	history := func(id string) hostapi.BotChatHistoryView {
+		return botRPC[hostapi.BotChatHistoryView](t, f, hostapi.MethodBotChatHistory, hostapi.BotChatHistoryRequest{BotID: b.id, ChatID: id}, "")
+	}
+	if v := list(""); len(v.Chats) != 1 || v.Chats[0].ChatID != "main" || len(history("main").Messages) != 0 {
+		t.Fatal(v)
+	}
+	send := hostapi.BotChatSendRequest{BotID: b.id, ChatID: "main", Input: "first private input"}
+	loseSentinelReceipt(t, f, hostapi.MethodBotChatSend, send)
+	waitBotSettlement(t, b)
+	card := pendingCard(t, f)
+	b = restart()
+	original := botRPC[hostapi.BotTurnResult](t, f, hostapi.MethodBotChatSend, send, "gap")
+	h := history("main")
+	if h.Chat.TurnID != original.TurnID || h.Chat.State != "awaiting_card" || len(p.calls()) != 1 || len(h.Messages) != 2 || h.Messages[0].Text != send.Input || h.Messages[1].Tool != "show_card" || h.Messages[1].CardID != card.ID || strings.Contains(h.Messages[1].Text, card.Spec.Title) {
+		t.Fatalf("wrong chat after restart: %+v", h)
+	}
+	answer := hostapi.CardAnswerRequest{BotID: b.id, CardID: card.ID, ChoiceID: "confirm", ExpectedRevision: card.Revision, ExpectedDecisionDigest: card.Digest}
+	botRPC[hostapi.SentinelResult](t, f, hostapi.MethodCardAnswer, answer, "answer")
+	select {
+	case <-p.resumed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("answer did not resume")
+	}
+	waitBotSettlement(t, b)
+	send.Input = "respond to my previous message"
+	next := botRPC[hostapi.BotTurnResult](t, f, hostapi.MethodBotChatSend, send, "second")
+	waitBotSettlement(t, b)
+	h = history("main")
+	if h.Chat.TurnID != next.TurnID || h.Chat.State != "completed" || len(p.calls()) != 3 || len(h.Messages) != 5 || h.Messages[3].Text != send.Input || h.Messages[0].Text != "first private input" {
+		t.Fatalf("lost chat context: %+v", h)
+	}
+	if !slices.ContainsFunc(p.calls()[2].Messages, func(m protocol.Message) bool { return m.Content == "first private input" }) {
+		t.Fatal("model did not receive prior chat context")
+	}
+	last := botRPC[hostapi.BotChatHistoryView](t, f, hostapi.MethodBotChatHistory, hostapi.BotChatHistoryRequest{BotID: b.id, ChatID: "main", Limit: 1}, "")
+	prior := botRPC[hostapi.BotChatHistoryView](t, f, hostapi.MethodBotChatHistory, hostapi.BotChatHistoryRequest{BotID: b.id, ChatID: "main", Before: last.Next, Limit: 1}, "")
+	if last.Next == 0 || len(prior.Messages) != 1 || prior.Messages[0].Text != send.Input {
+		t.Fatalf("exclusive page: %+v %+v", last, prior)
+	}
+	side := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatCreate, hostapi.BotChatCreateRequest{BotID: b.id, Title: "Side research"}, "create-side")
+	if page := list(list("").Next); len(page.Chats) != 1 || page.Chats[0].ChatID != side.ChatID {
+		t.Fatal(page)
+	}
+	send.ChatID, send.Input = side.ChatID, "isolated conversation"
+	botRPC[hostapi.BotTurnResult](t, f, hostapi.MethodBotChatSend, send, "other")
+	waitBotSettlement(t, b)
+	if v := history(side.ChatID); len(v.Messages) != 2 || v.Messages[0].Text != send.Input {
+		t.Fatal("side mixed history", v)
+	}
+	del := hostapi.BotChatDeleteRequest{BotID: b.id, ChatID: side.ChatID, ExpectedRevision: side.Revision}
+	if _, he, _ := callDaemonRPC[hostapi.BotChatResult](t, f.cli, f.token, hostapi.MethodBotChatDelete, del, f.meta("early")); he == nil {
+		t.Fatal("deleted non-archived chat")
+	}
+	archived := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatArchive, hostapi.BotChatArchiveRequest{BotID: b.id, ChatID: side.ChatID, Archived: true, ExpectedRevision: side.Revision}, "archive")
+	if _, he, _ := callDaemonRPC[hostapi.BotTurnResult](t, f.cli, f.token, hostapi.MethodBotChatSend, send, f.meta("archived")); he == nil || len(p.calls()) != 4 {
+		t.Fatal("archived chat admitted input")
+	}
+	if _, he, _ := callDaemonRPC[hostapi.BotChatResult](t, f.cli, f.token, hostapi.MethodBotChatDelete, del, f.meta("stale-delete")); he == nil {
+		t.Fatal("deleted chat with stale revision")
+	}
+	del.ExpectedRevision = archived.Revision
+	botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatDelete, del, "delete")
+	if _, he, _ := callDaemonRPC[hostapi.BotChatHistoryView](t, f.cli, f.token, hostapi.MethodBotChatHistory, hostapi.BotChatHistoryRequest{BotID: b.id, ChatID: side.ChatID}, nil); he == nil {
+		t.Fatal("deleted history exposed")
+	}
+	if list("").Next != "" || !slices.Equal(history("main").Messages, h.Messages) {
+		t.Fatal("side purge affected main or left stale title")
 	}
 }
 

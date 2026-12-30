@@ -3,6 +3,7 @@ package hostclient
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
@@ -51,6 +52,137 @@ func TestBotSDKRequiresNegotiationGrantsAndExplicitIdentity(t *testing.T) {
 	tr.receipt = &hostapi.CommandReceipt{CommandNamespace: ref.CommandNamespace, CommandID: "different-id", Durability: hostapi.ReceiptDurabilityDurable, Phase: hostapi.PhaseSettled, Outcome: hostapi.OutcomeSucceeded}
 	if out, _, err := c.BotTurnStart(ctx, ref, start); hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown || out.TurnID != "" || len(tr.calls) != 1 {
 		t.Fatalf("mismatched receipt became admission or retried: %+v %v %v", out, err, tr.calls)
+	}
+}
+
+func TestBotPersonalSDKVersionAndMinimumGrants(t *testing.T) {
+	ctx := t.Context()
+	ref := hostapi.IPCCommandMeta{CommandNamespace: "issued", CommandID: "op"}
+	read, write := []string{hostapi.CapBotMemoryRead}, []string{hostapi.CapBotMemoryWrite}
+	chat := []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead}
+	deleteChat := []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead, hostapi.CapBotManage}
+	digest := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		method string
+		grants []string
+		call   func(*Client) error
+	}{
+		{hostapi.MethodBotSoulGet, read, func(c *Client) error {
+			_, err := c.BotSoulGet(ctx, hostapi.BotMemoryGetRequest{BotID: "muse"})
+			return err
+		}},
+		{hostapi.MethodBotSoulUpdate, write, func(c *Client) error {
+			_, _, err := c.BotSoulUpdate(ctx, ref, hostapi.BotMemoryUpdateRequest{BotID: "muse", Content: "Be concise", ExpectedDigest: digest})
+			return err
+		}},
+		{hostapi.MethodBotSkillList, read, func(c *Client) error {
+			_, err := c.BotSkillList(ctx, hostapi.BotGetRequest{BotID: "muse"})
+			return err
+		}},
+		{hostapi.MethodBotSkillGet, read, func(c *Client) error {
+			_, err := c.BotSkillGet(ctx, hostapi.BotSkillGetRequest{BotID: "muse", Name: "review"})
+			return err
+		}},
+		{hostapi.MethodBotSkillPut, write, func(c *Client) error {
+			_, _, err := c.BotSkillPut(ctx, ref, hostapi.BotSkillPutRequest{BotID: "muse", Name: "review", Content: "# Review"})
+			return err
+		}},
+		{hostapi.MethodBotSkillDelete, write, func(c *Client) error {
+			_, _, err := c.BotSkillDelete(ctx, ref, hostapi.BotSkillDeleteRequest{BotID: "muse", Name: "review", ExpectedDigest: digest})
+			return err
+		}},
+		{hostapi.MethodBotChatList, chat, func(c *Client) error {
+			_, err := c.BotChatList(ctx, hostapi.BotChatListRequest{BotID: "muse"})
+			return err
+		}},
+		{hostapi.MethodBotChatCreate, chat, func(c *Client) error {
+			_, _, err := c.BotChatCreate(ctx, ref, hostapi.BotChatCreateRequest{BotID: "muse", Title: "Review"})
+			return err
+		}},
+		{hostapi.MethodBotChatArchive, chat, func(c *Client) error {
+			_, _, err := c.BotChatArchive(ctx, ref, hostapi.BotChatArchiveRequest{BotID: "muse", ChatID: "side", ExpectedRevision: 2, Archived: false})
+			return err
+		}},
+		{hostapi.MethodBotChatDelete, deleteChat, func(c *Client) error {
+			_, _, err := c.BotChatDelete(ctx, ref, hostapi.BotChatDeleteRequest{BotID: "muse", ChatID: "side", ExpectedRevision: 3})
+			return err
+		}},
+		{hostapi.MethodBotChatSend, chat, func(c *Client) error {
+			_, _, err := c.BotChatSend(ctx, ref, hostapi.BotChatSendRequest{BotID: "muse", ChatID: "main", Input: "Review"})
+			return err
+		}},
+		{hostapi.MethodBotChatHistory, chat, func(c *Client) error {
+			_, err := c.BotChatHistory(ctx, hostapi.BotChatHistoryRequest{BotID: "muse", ChatID: "main"})
+			return err
+		}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			tr := &p3cSDKTransport{result: json.RawMessage(`{}`), receipt: &hostapi.CommandReceipt{
+				CommandNamespace: ref.CommandNamespace, CommandID: ref.CommandID, Durability: hostapi.ReceiptDurabilityDurable,
+				Phase: hostapi.PhaseSettled, Outcome: hostapi.OutcomeSucceeded,
+			}}
+			for _, env := range []struct{ version, transport string }{{"1.19", hostapi.TransportDaemon}, {"1.20", hostapi.TransportEmbedded}} {
+				c := p3cSDKClient(tr, env.version, env.transport, tc.grants...)
+				if err := tc.call(c); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+					t.Fatalf("unsupported environment %+v: %v", env, err)
+				}
+			}
+			c := p3cSDKClient(tr, "1.20", hostapi.TransportDaemon, tc.grants...)
+			for i, name := range tc.grants {
+				c.handshake.Capabilities[i].Permitted = false
+				if err := tc.call(c); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+					t.Fatalf("operation without %s: %v", name, err)
+				}
+				c.handshake.Capabilities[i].Permitted = true
+			}
+			if len(tr.calls) != 0 {
+				t.Fatalf("unauthorized requests reached transport: %v", tr.calls)
+			}
+			if err := tc.call(c); err != nil || len(tr.calls) != 1 || tr.calls[0] != tc.method {
+				t.Fatalf("minimum grants: %v %v", tr.calls, err)
+			}
+			spec, _ := hostapi.LookupIPCMethod(tc.method)
+			if (tr.commandMeta.CommandID == ref.CommandID && tr.commandMeta.CommandNamespace == ref.CommandNamespace) != spec.RequiresCommandID {
+				t.Fatalf("wrong command identity: %+v", tr.commandMeta)
+			}
+		})
+	}
+}
+
+func TestBotPersonalSDKPreservesCASAndReconcilesChat(t *testing.T) {
+	ctx := t.Context()
+	ref := hostapi.IPCCommandMeta{CommandNamespace: "issued", CommandID: "create-skill"}
+	digest := strings.Repeat("b", 64)
+	tr := &p3cSDKTransport{result: json.RawMessage(`{"digest":"` + digest + `"}`), receipt: &hostapi.CommandReceipt{
+		CommandNamespace: ref.CommandNamespace, CommandID: ref.CommandID, Durability: hostapi.ReceiptDurabilityDurable,
+		Phase: hostapi.PhaseSettled, Outcome: hostapi.OutcomeSucceeded,
+	}}
+	c := p3cSDKClient(tr, "1.20", hostapi.TransportDaemon, hostapi.CapBotMemoryRead, hostapi.CapBotMemoryWrite, hostapi.CapBotInteract)
+	put := hostapi.BotSkillPutRequest{BotID: "muse", Name: "review", Content: "\xff"}
+	if _, _, err := c.BotSkillPut(ctx, ref, put); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument || len(tr.calls) != 0 {
+		t.Fatalf("invalid UTF-8 silently replaced: %v", err)
+	}
+	put.Content = ""
+	out, receipt, err := c.BotSkillPut(ctx, ref, put)
+	if err != nil || receipt == nil || out.Digest != digest || string(tr.raw) != `{"botId":"muse","name":"review","expectedDigest":"","content":""}` {
+		t.Fatalf("explicit creation or empty document lost: %+v %v", out, err)
+	}
+	ref.CommandID = "send"
+	tr.result = json.RawMessage(`{"turnId":"turn-1","state":"running"}`)
+	send := hostapi.BotChatSendRequest{BotID: "muse", ChatID: "side", Input: "Review"}
+	turn, receipt, err := c.BotChatSend(ctx, ref, send)
+	if hostapi.CodeOf(err) != hostapi.CodeOutcomeUnknown || turn.TurnID != "" || receipt != nil || len(tr.calls) != 2 {
+		t.Fatalf("mismatched receipt admitted or retried chat: %+v %v", turn, err)
+	}
+	page := hostapi.BotChatHistoryRequest{BotID: "muse", ChatID: "side", Before: 9, Limit: 1}
+	if _, err := c.BotChatHistory(WithCommand(ctx, ref), page); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument || len(tr.calls) != 2 {
+		t.Fatalf("history accepted command identity: %v", err)
+	}
+	tr.result = json.RawMessage(`{"chat":{"chatId":"side","title":"Review","archived":false,"revision":3,"turnId":"turn-1","state":"running"},"messages":[{"seq":8,"role":"tool","tool":"show_card","cardId":"c1"}],"next":8,"step":2,"tool":"show_card"}`)
+	view, err := c.BotChatHistory(ctx, page)
+	var sent hostapi.BotChatHistoryRequest
+	if err != nil || json.Unmarshal(tr.raw, &sent) != nil || sent != page || view.Next != 8 || view.Chat.TurnID != "turn-1" || view.Step != 2 || view.Tool != "show_card" || len(view.Messages) != 1 || view.Messages[0].CardID != "c1" {
+		t.Fatalf("history lost chat, cursor or reconciliation data: %+v %v", view, err)
 	}
 }
 
