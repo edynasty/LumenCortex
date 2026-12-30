@@ -471,7 +471,13 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 		return protocol.ProviderResponse{}, err
 	}
 	cacheEnabled := !req.DisablePromptCache && !c.cacheOff
-	marked := cacheEnabled && markCache(&wireReq, c.cacheTTL)
+	ttl := c.cacheTTL
+	if ttl == "1h" && req.OmitCacheRetention {
+		ttl = "5m"
+	}
+	if !cacheEnabled || req.CacheAffinityOnly || !markCache(&wireReq, ttl) {
+		ttl = ""
+	}
 	body, err := json.Marshal(wireReq)
 	if err != nil {
 		return protocol.ProviderResponse{}, &badRequestError{err: err, preSend: true}
@@ -563,7 +569,7 @@ func (c *Client) completeOnce(ctx context.Context, req protocol.ProviderRequest)
 	defer resp.Body.Close()
 	touch()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return protocol.ProviderResponse{}, c.readHTTPError(resp, &wireReq, marked)
+		return protocol.ProviderResponse{}, c.readHTTPError(resp, &wireReq, ttl)
 	}
 	if err := c.validateContentType(resp); err != nil {
 		return protocol.ProviderResponse{}, timeoutOr(err)
@@ -820,14 +826,21 @@ func (c *Client) drainAfterTerminal(
 // readHTTPError reads the API's {type:"error",error:{type,message}} body. No credential the client
 // sent reaches the error: every occurrence of one in the status or the body is redacted before the
 // error is built.
-func (c *Client) readHTTPError(resp *http.Response, req *messagesRequest, marked bool) error {
+func (c *Client) readHTTPError(resp *http.Response, req *messagesRequest, sentTTL string) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	// Classify before redaction: a short credential can also occur in an error code.
 	var rejection protocol.Reason
 	if resp.StatusCode == http.StatusBadRequest {
-		if marked && req.sentCacheField(rejectedCacheField(raw), c.cacheTTL) {
-			rejection = protocol.ReasonCacheUnsupported
-		} else if req.Speed == "fast" {
+		if sentTTL != "" {
+			field := rejectedCacheField(raw)
+			if req.sentCacheField(field, sentTTL) {
+				rejection = protocol.ReasonCacheUnsupported
+				if field == "ttl" || strings.HasSuffix(field, ".ttl") {
+					rejection = protocol.ReasonRetentionUnsupported
+				}
+			}
+		}
+		if rejection == "" && req.Speed == "fast" {
 			rejection = wireerror.Sent{FastMode: true}.Rejected(raw)
 		}
 	}

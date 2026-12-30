@@ -28,6 +28,7 @@ func TestCacheAdaptationIsAdmittedAndRememberedPerRoute(t *testing.T) {
 		{"native key", config.PackageOpenAIResponses, "", `{"error":{"code":"unknown_parameter","param":"prompt_cache_key"}}`, false},
 		{"native retention", config.PackageOpenAIResponses, "24h", `{"detail":[{"loc":["body","prompt_cache_retention"],"type":"extra_forbidden"}]}`, true},
 		{"messages", config.PackageAnthropicMessages, "1h", `{"type":"error","error":{"type":"invalid_request_error","message":"cache_control is not supported"}}`, false},
+		{"messages retention", config.PackageAnthropicMessages, "1h", `{"type":"error","error":{"type":"invalid_request_error","message":"cache_control.ttl: Input should be '5m'"}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var count atomic.Int32
@@ -50,8 +51,9 @@ func TestCacheAdaptationIsAdmittedAndRememberedPerRoute(t *testing.T) {
 					t.Error("Chat affinity headers diverged on cache adaptation")
 				}
 				if tc.pkg == config.PackageAnthropicMessages {
-					if bytes.Contains(raw, []byte(`"cache_control"`)) != (n == 1) {
-						t.Error("cache_control fallback did not stick")
+					if bytes.Contains(raw, []byte(`"cache_control"`)) != (n == 1 || tc.retentionOnly) ||
+						bytes.Contains(raw, []byte(`"ttl":"1h"`)) != (n == 1) || r.Header.Get("X-Claude-Code-Session-Id") != sticky {
+						t.Error("wrong Messages retention, breakpoint or routing after rejection")
 					}
 				} else {
 					if got := body["prompt_cache_key"]; n == 1 || tc.retentionOnly {
@@ -108,7 +110,7 @@ func TestCacheAdaptationIsAdmittedAndRememberedPerRoute(t *testing.T) {
 			first := <-keys
 			for range 2 {
 				next := <-keys
-				if first == "" || next != "" && !tc.retentionOnly || tc.retentionOnly && next != first {
+				if first == "" || next != first {
 					t.Error("incorrect affinity after refusal")
 				}
 			}
@@ -119,6 +121,53 @@ func TestCacheAdaptationIsAdmittedAndRememberedPerRoute(t *testing.T) {
 				if shape == nil || shape.DisableCache == tc.retentionOnly || tc.retentionOnly && shape.CacheTTL != "5m" {
 					t.Error("ledger lost adapted cache policy")
 				}
+			}
+		})
+	}
+}
+
+// A gateway may reject only the TTL first, then reject the marker itself.
+// Every downgrade has to consume a real admission, never an adapter retry.
+func TestCacheDowngradesInOrderWithinBudget(t *testing.T) {
+	for _, limit := range []int{2, 3} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			var sends atomic.Int32
+			var affinity atomic.Value
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := sends.Add(1)
+				key := r.Header.Get("X-Session-ID")
+				if n == 1 {
+					affinity.Store(key)
+				}
+				body, _ := io.ReadAll(r.Body)
+				if key == "" || key != affinity.Load() || bytes.Contains(body, []byte(`"cache_control"`)) != (n <= 2) ||
+					bytes.Contains(body, []byte(`"ttl":"1h"`)) != (n == 1) {
+					t.Errorf("unexpected routing or markers on attempt %d", n)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if n <= 2 {
+					field := "cache_control"
+					if n == 1 {
+						field += ".ttl"
+					}
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprintf(w, `{"error":{"type":"invalid_request_error","message":"Unknown field","param":%q}}`, field)
+					return
+				}
+				fmt.Fprint(w, `{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`)
+			}))
+			defer srv.Close()
+			client, err := provider.FromModel(config.ResolvedModel{ModelID: "m", BaseURL: srv.URL, Package: config.PackageAnthropicMessages, PromptCache: "1h", Output: 1000}, provider.Options{DisableStreaming: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := newState("downgrade")
+			m := testModel(testRef, client)
+			m.CacheTTL, m.ProviderPkg = "1h", config.PackageAnthropicMessages
+			l := Loop{Models: map[config.ModelRef]Model{testRef: m}, Store: store, Tools: &tierTools{}}
+			result, err := l.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 1, Budget: config.Budget{MaxModelRequests: limit}})
+			if int(sends.Load()) != limit || len(store.requests) != limit || (err == nil) != (limit == 3) || (result.Final == "done") != (limit == 3) {
+				t.Fatalf("sends=%d admissions=%d status=%s err=%v", sends.Load(), len(store.requests), result.Status, err)
 			}
 		})
 	}

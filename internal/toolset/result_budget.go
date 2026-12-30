@@ -56,13 +56,17 @@ func WithTranscriptBudget(ctx context.Context, tokens int, preview **string) con
 	return context.WithValue(ctx, resultBudgetKey{}, callBudget{protocol.ToolCallID(ctx), max(0, tokens), preview})
 }
 
-func resultBudget(ctx context.Context) int {
+func budgetForCall(ctx context.Context) callBudget {
 	// Eval and Experience callbacks inherit the context but have their own IDs.
 	// Their inputs are not transcript rows; the worker's own limits apply.
 	if b, ok := ctx.Value(resultBudgetKey{}).(callBudget); ok && b.owner == protocol.ToolCallID(ctx) {
-		return b.tokens
+		return b
 	}
-	return math.MaxInt
+	return callBudget{tokens: math.MaxInt}
+}
+
+func resultBudget(ctx context.Context) int {
+	return budgetForCall(ctx).tokens
 }
 
 // Content is itself a string in protocol.Message. Count the outer escaping too

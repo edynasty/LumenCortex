@@ -27,6 +27,9 @@ const (
 	crossingWindow = 5 * time.Second
 )
 
+// DeadlineReportBytes reserves the escaped deadline member added after tool execution.
+const DeadlineReportBytes = 256
+
 // jobWaitTool is the job tool whose time is waiting, not tool work.
 const jobWaitTool = "job_wait"
 

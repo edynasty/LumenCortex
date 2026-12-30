@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -17,6 +19,46 @@ const (
 	// MaxSkillCatalogResponseBytes bounds the marshaled JSON byte length of SkillCatalogPage (16 KiB).
 	MaxSkillCatalogResponseBytes = 16 << 10
 )
+
+type skillResultLimitKey struct{}
+
+// WithSkillResultLimit requests a bounded JSON view of a private skill or
+// catalog. Other readers retain their normal full-resource-or-error contract.
+func WithSkillResultLimit(ctx context.Context, maxBytes int) context.Context {
+	return context.WithValue(ctx, skillResultLimitKey{}, max(0, min(maxBytes, MaxSkillCatalogResponseBytes)))
+}
+
+// SkillCatalogLimit lets the snapshot paginate before encoding the response.
+func SkillCatalogLimit(ctx context.Context) int {
+	if limit, ok := ctx.Value(skillResultLimitKey{}).(int); ok {
+		return limit
+	}
+	return MaxSkillCatalogResponseBytes
+}
+
+// fitSkillResource keeps a UTF-8 prefix of the original snapshot, not a cut
+// through serialized JSON. Both the encoded bytes and the step's token share
+// must fit. Stop if even the metadata alone cannot be returned.
+func fitSkillResource(file skills.Resource, limit, tokens int) (protocol.ToolResult, error) {
+	for n := min(len(file.Content), limit); ; n = len(file.Content) / 2 {
+		if n < len(file.Content) {
+			for n > 0 && !utf8.RuneStart(file.Content[n]) {
+				n--
+			}
+			file.Content, file.Truncated = file.Content[:n], true
+		}
+		body, err := jsonResult(file)
+		if err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if len(body.Content) <= limit && fitsResult(body.Content, tokens) {
+			return body, nil
+		}
+		if len(file.Content) == 0 {
+			return protocol.ToolResult{}, errResultBudget
+		}
+	}
+}
 
 // SkillCatalogEntry is one skill summary returned by read_skill in catalog mode.
 type SkillCatalogEntry struct {
@@ -110,6 +152,13 @@ func (s *Set) readSkill(ctx context.Context, args map[string]any, _ func(protoco
 		if err != nil {
 			return protocol.ToolResult{}, err
 		}
+		if limit, bounded := ctx.Value(skillResultLimitKey{}).(int); bounded {
+			file, ok := result.(skills.Resource)
+			if !ok {
+				return protocol.ToolResult{}, errResultBudget
+			}
+			return fitSkillResource(file, limit, resultBudget(ctx))
+		}
 		body, err := jsonResult(result)
 		if err == nil && !fitsResult(body.Content, resultBudget(ctx)) {
 			return protocol.ToolResult{}, errors.New("skill exceeds the step result budget; request it alone or use a larger context")
@@ -144,7 +193,11 @@ func (s *Set) readSkill(ctx context.Context, args map[string]any, _ func(protoco
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	return jsonResult(page)
+	body, err := jsonResult(page)
+	if limit, bounded := ctx.Value(skillResultLimitKey{}).(int); bounded && err == nil && (len(body.Content) > limit || !fitsResult(body.Content, resultBudget(ctx))) {
+		return protocol.ToolResult{}, errResultBudget
+	}
+	return body, err
 }
 
 func parseNonNegativeIntArg(v any) (int, error) {

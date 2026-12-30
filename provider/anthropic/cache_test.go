@@ -135,6 +135,32 @@ func TestStage2CachePolicyMarksOnlyEligibleWireBlocks(t *testing.T) {
 	}
 }
 
+func TestCacheBreakpointPrecedesReplaceableToolPage(t *testing.T) {
+	var fixed []byte
+	for _, page := range [][]string{nil, {"lookup", "fetch"}, {"export"}, nil} {
+		req := protocol.ProviderRequest{
+			Messages: []protocol.Message{{Role: "system", Content: "policy"}, {Role: "user", Content: "question"},
+				{Role: "assistant", Content: "ok"}, {Role: "user", Content: "next"}},
+			Tools: []protocol.ToolSpec{{Name: "read"}, {Name: "select"}},
+		}
+		if len(page) != 0 {
+			req.CacheToolPrefix = len(req.Tools)
+		}
+		for _, name := range page {
+			req.Tools = append(req.Tools, protocol.ToolSpec{Name: name})
+		}
+		wire, err := requestFromProtocol("m", req, false, 0, "")
+		if err != nil || !markCache(&wire, "1h") || len(wire.Tools) != len(req.Tools) || cacheMarkerCount(&wire) != 4 {
+			t.Fatalf("invalid page %v: %v", page, err)
+		}
+		prefix, err := json.Marshal(wire.Tools[:2])
+		if err != nil || fixed != nil && !bytes.Equal(prefix, fixed) || !wire.sentCacheField("tools.1.cache_control.ttl", "1h") || wire.sentCacheField("tools.2.cache_control", "1h") {
+			t.Fatalf("tool cache boundary drifted on page %v", page)
+		}
+		fixed = prefix
+	}
+}
+
 func TestStage2CachePolicySingleSystemString(t *testing.T) {
 	wire := messagesRequest{
 		System:   mustJSON("one system string"),

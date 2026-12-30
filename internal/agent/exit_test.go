@@ -627,7 +627,7 @@ func TestPanicTerminalEventFollowsFinish(t *testing.T) {
 // valid JSON, gets the same tool error and is never executed. Arguments are stored so
 // that a JSON string always holds the model's raw text: text that is not valid JSON and
 // text that is itself a JSON string are both kept as a JSON string holding the text, and
-// other JSON is kept as is. Adapters rely on this to send the text back.
+// other JSON uses the durable encoding without changing object order or numbers.
 func TestInvalidToolArgumentsAreKeptAsStringAndAnsweredWithToolError(t *testing.T) {
 	const rejected = `{"error":"invalid tool arguments: the arguments were not a JSON object; send one valid JSON object"}`
 	cases := []struct {
@@ -635,6 +635,8 @@ func TestInvalidToolArgumentsAreKeptAsStringAndAnsweredWithToolError(t *testing.
 		executes          bool
 	}{
 		{"valid object", `{"command":"x"}`, `{"command":"x"}`, true},
+		{"formatted object", ` { "z": 1.20e+03, "command": "a && b > c", "a": 9007199254740993 } `, `{"z":1.20e+03,"command":"a \u0026\u0026 b \u003e c","a":9007199254740993}`, true},
+		{"absent arguments", ``, `{}`, true},
 		{"empty object", `{}`, `{}`, true},
 		{"truncated object", `{"command":`, `"{\"command\":"`, false},
 		{"plain text", `rm -rf /tmp/x`, `"rm -rf /tmp/x"`, false},
@@ -642,7 +644,7 @@ func TestInvalidToolArgumentsAreKeptAsStringAndAnsweredWithToolError(t *testing.
 		{"JSON string holding an object", `"{\"command\":\"x\"}"`, `"\"{\\\"command\\\":\\\"x\\\"}\""`, false},
 		{"empty JSON string (arguments missing after an unproven finish)", `""`, `"\"\""`, false},
 		{"null", `null`, `null`, false},
-		{"null with whitespace", ` null `, ` null `, false},
+		{"null with whitespace", ` null `, `null`, false},
 		{"true", `true`, `true`, false},
 		{"false", `false`, `false`, false},
 		{"positive number", `42`, `42`, false},

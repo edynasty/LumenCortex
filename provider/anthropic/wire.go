@@ -58,17 +58,18 @@ const echoThinking = "anthropic-thinking"
 const defaultAnthropicVersion = "2023-06-01"
 
 type messagesRequest struct {
-	Model        string          `json:"model"`
-	MaxTokens    int             `json:"max_tokens"`
-	System       json.RawMessage `json:"system,omitempty"`
-	Messages     []wireMessage   `json:"messages"`
-	Tools        []wireTool      `json:"tools,omitempty"`
-	ToolChoice   json.RawMessage `json:"tool_choice,omitempty"`
-	Temperature  *float64        `json:"temperature,omitempty"`
-	Thinking     *thinkingConfig `json:"thinking,omitempty"`
-	OutputConfig *outputConfig   `json:"output_config,omitempty"`
-	Speed        string          `json:"speed,omitempty"`
-	Stream       bool            `json:"stream,omitempty"`
+	Model           string          `json:"model"`
+	MaxTokens       int             `json:"max_tokens"`
+	System          json.RawMessage `json:"system,omitempty"`
+	Messages        []wireMessage   `json:"messages"`
+	Tools           []wireTool      `json:"tools,omitempty"`
+	ToolChoice      json.RawMessage `json:"tool_choice,omitempty"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	Thinking        *thinkingConfig `json:"thinking,omitempty"`
+	OutputConfig    *outputConfig   `json:"output_config,omitempty"`
+	Speed           string          `json:"speed,omitempty"`
+	Stream          bool            `json:"stream,omitempty"`
+	cacheToolPrefix int
 }
 
 type wireMessage struct {
@@ -223,9 +224,10 @@ func requestFromProtocol(model string, req protocol.ProviderRequest, stream bool
 		maxTokens = config.DefaultOutput
 	}
 	out := messagesRequest{
-		Model:     model,
-		MaxTokens: maxTokens,
-		Messages:  messages,
+		Model:           model,
+		MaxTokens:       maxTokens,
+		Messages:        messages,
+		cacheToolPrefix: req.CacheToolPrefix,
 	}
 	if req.ServiceTier == "priority" {
 		out.Speed = "fast"

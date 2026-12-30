@@ -23,6 +23,101 @@ func epochModel(size int) (Candidate, Model) {
 	return Candidate{Ref: epochRef, Context: size, Output: 1000, ToolCalling: true}, Model{Ref: epochRef, Context: size, Output: 1000, ToolCalling: true}
 }
 
+type epochTestStore struct{ *memoryStore }
+
+func (s epochTestStore) ContextBaseline(ctx context.Context, id string) (taskstate.State, error) {
+	return s.TaskState(ctx, id)
+}
+
+// Once the window loses the first note receipt, the new head must survive
+// both another note and a host edit. Test the messages the provider sees,
+// including a prefix-bound Echo, not just the reported cache policy.
+func TestAnsweredWindowCutRestartsStableState(t *testing.T) {
+	store := epochTestStore{newState("cache-window")}
+	const initial = "initial checkpoint"
+	const next = "later checkpoint"
+	brief := "change the acceptance criterion"
+	var cut int
+	var base []protocol.Message
+	var head string
+	p := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			return toolStep(call("a", toolNoteWrite, `{"text":"initial checkpoint"}`)), nil
+		}
+		if cut == 0 {
+			head = taskBlock(req)
+			if !strings.Contains(head, initial) {
+				return toolStep(call(fmt.Sprint(n), "read_file", `{"path":"f"}`)), nil
+			}
+			if slices.ContainsFunc(req.Messages, func(m protocol.Message) bool { return m.ToolCallID == "a" }) {
+				t.Fatal("expected a cut past the first receipt")
+			}
+			cut, base = n, req.Messages
+			answer := toolStep(call("b", toolNoteWrite, `{"text":"later checkpoint"}`))
+			answer.Echo = protocol.NewEcho("opaque", []byte("bound"), 8).BoundToPrefix()
+			return answer, nil
+		}
+		if len(req.Messages) <= len(base) || !reflect.DeepEqual(req.Messages[:len(base)], base) {
+			t.Fatalf("step %d rewrote the post-cut head or history", n)
+		}
+		if !slices.ContainsFunc(req.Echo, func(e protocol.Echo) bool { return string(e.Data()) == "bound" }) {
+			t.Fatal("lost the echo of the unchanged post-cut prefix")
+		}
+		if n == cut+1 {
+			if !slices.ContainsFunc(req.Messages[len(base):], func(m protocol.Message) bool {
+				return m.ToolCallID == "b" && strings.Contains(m.Content, next)
+			}) {
+				t.Fatal("new note was not visible in the appended receipt")
+			}
+			base = req.Messages
+			store.queue(taskstate.Edit{Brief: &brief})
+			return toolStep(call("c", "read_file", `{"path":"f"}`)), nil
+		}
+		update := session.ContextDelta(head, taskstate.Render(store.state.Goal, store.ts, nil), 0)
+		if !strings.Contains(update.Content, brief) || !slices.ContainsFunc(req.Messages[len(base):], func(m protocol.Message) bool {
+			return session.IsContextDelta(m) && m.Content == update.Content
+		}) {
+			t.Fatal("host update was not expressed relative to the post-cut state")
+		}
+		return answerOf("done"), nil
+	}}
+	m := testModel(testRef, p)
+	m.Context, m.Output, m.ProviderPkg = 24000, 2048, config.PackageOpenAIResponses
+	loop := Loop{Models: map[config.ModelRef]Model{testRef: m}, Tools: &sizedTools{sizes: []int{2000}}, Store: store}
+	result, err := loop.Run(t.Context(), store.state.ID, Options{Session: testRef, MaxSteps: 24})
+	if err != nil || cut == 0 || p.n != cut+2 || result.Final != "done" {
+		t.Fatalf("cut=%d requests=%d status=%s err=%v", cut, p.n, result.Status, err)
+	}
+	t.Logf("cut on request %d, %d prior messages retained across the host edit", cut, len(base))
+}
+
+// A later larger route may bring back rows omitted by the first one. They
+// now amend an obsolete head and must be retired even when visible again.
+func TestCutRetiresDeltasBeforeWindowExpands(t *testing.T) {
+	base := taskstate.RenderedBlock{Text: "Goal: original"}
+	current := taskstate.RenderedBlock{Text: "Goal: current", ItemRefs: []string{"ts:brief"}}
+	row := session.ContextDelta(base.Text, current.Text, 2)
+	r := &run{epoch: &runContextEpoch{number: 2, baseline: base, latestText: current.Text, deltaSeq: 1}}
+	r.appendRow(0, protocol.Message{Role: "user", Content: "goal"})
+	r.appendRow(1, row)
+	r.appendRow(2, protocol.Message{Role: "user", Content: "continue"})
+	r.advanceEpoch(window.Result{FirstSeq: 1}, current)
+	if !session.IsContextDelta(r.transcript[1].Msg) {
+		t.Fatal("retired an update still needed beside its head")
+	}
+	r.advanceEpoch(window.Result{FirstSeq: 2}, current)
+	cand, m := epochModel(32000)
+	block, err := (&Loop{}).epochInput(t.Context(), "test", "current", r, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, _, err := projectCandidate(r, cand, m, Options{}, canonicalStepInput{State: protocol.Message{Role: "user", Content: block.Text}, StateRefs: block.ItemRefs}, r.transcript, noRepair, -1)
+	if err != nil || proj.Window.FirstSeq != 0 || !slices.Equal(proj.StateRefs, current.ItemRefs) ||
+		proj.Window.Messages[len(proj.System)].Content != current.Text || slices.ContainsFunc(proj.Window.Messages, session.IsContextDelta) {
+		t.Fatalf("expanded window reused an old update: %v", err)
+	}
+}
+
 // The current block is smaller than the original one, so an update the first window lost can fit beside
 // it. It amends the original block and must not follow the current one.
 func TestCurrentBlockIsNeverAmended(t *testing.T) {

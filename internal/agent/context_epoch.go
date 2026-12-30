@@ -38,12 +38,30 @@ func (l *Loop) openContextEpoch(ctx context.Context, id, goal string, r *run, op
 	if err != nil {
 		return err
 	}
-	block := taskstate.RenderBlock(goal, ts, wf)
-	r.epoch = &runContextEpoch{baseline: block, latestText: block.Text, shown: noteIDs(ts.Notes), deltaSeq: -1, number: opts.RecoveryOwner.Epoch}
+	r.epoch = &runContextEpoch{number: opts.RecoveryOwner.Epoch}
+	r.epoch.reset(taskstate.RenderBlock(goal, ts, wf), ts.Notes)
 	return nil
 }
 
-// epochInput keeps the Task State message of a run byte-identical while its window holds what changed
+func (e *runContextEpoch) reset(block taskstate.RenderedBlock, notes []taskstate.Note) {
+	*e = runContextEpoch{number: e.number, baseline: block, latestText: block.Text, shown: noteIDs(notes), deltaSeq: -1}
+}
+
+// A cut past the required receipt/update forced projectEpoch to send the current
+// state. Hold that head, not the obsolete one, for subsequent writes. Only an
+// accepted answer can do this; candidate previews and rejected retries cannot.
+func (r *run) advanceEpoch(answered window.Result, current taskstate.RenderedBlock) {
+	e := r.epoch
+	if e == nil || e.deltaSeq < 0 || answered.FirstSeq <= e.deltaSeq {
+		return
+	}
+	// An expanded window must not apply old edits to their replacement. The
+	// store keeps the original rows; only the live projection changes.
+	r.transcript = retireDeltas(r.transcript)
+	e.reset(current, r.ts.Notes)
+}
+
+// epochInput keeps the Task State message of a window byte-identical while it holds what changed
 // since: the results of the run's own note_write calls, and an update row appended for anything else.
 // Rechecking the same input is a no-op.
 func (l *Loop) epochInput(ctx context.Context, id, goal string, r *run, current taskstate.RenderedBlock) (taskstate.RenderedBlock, error) {

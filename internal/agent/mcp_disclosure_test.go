@@ -230,7 +230,16 @@ func TestMCPDisclosureReplacementAndFailover(t *testing.T) {
 	}
 	a, b := tools.entries[0].Spec.Name, tools.entries[1].Spec.Name
 	store := envStore("replacement")
+	var fixed []byte
 	primary := &funcProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			fixed, _ = json.Marshal(req.Tools)
+		} else {
+			prefix, err := json.Marshal(req.Tools[:len(req.Tools)-1])
+			if err != nil || !slices.Equal(prefix, fixed) || req.CacheToolPrefix != len(req.Tools)-1 {
+				t.Fatalf("page change rewrote the fixed schema prefix: %v", specNames(req.Tools))
+			}
+		}
 		switch n {
 		case 1:
 			return toolStep(call("first", toolSelectMCP, `{"query":"op_00"}`)), nil

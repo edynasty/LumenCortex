@@ -66,10 +66,12 @@ type attempt struct {
 	Response   protocol.ProviderResponse
 	Model      Model
 	Mode       ProjectionMode
-	sentTools  []protocol.ToolSpec // actual presentation, used only to price a page replacement
+	sentTools  []protocol.ToolSpec // actual presentation, including any model-specific omissions
 	Elapsed    time.Duration
 	AnsweredAt time.Time // Before synchronous events, accounting and prefix bookkeeping.
 	Window     window.Result
+	// Unadorned state after the last inbox rebuild, never a repair or handoff supplement.
+	currentState taskstate.RenderedBlock
 	// Display only. Keep this out of Response and all subsequent model input.
 	displayThought string
 	// RequestID is the admitted envelope of the request that was answered, and Lineage whether the
@@ -93,25 +95,30 @@ type attempt struct {
 	view      runView
 }
 
+func extendedRetention(ttl string) bool {
+	return ttl == "1h" || ttl == "24h"
+}
+
 // canonicalStepInput holds the immutable step-level canonical prefix and filtered tools before
 // candidate-specific projection (ADR-0024 §4.2).
 type canonicalStepInput struct {
-	preferred     config.ModelRef
-	SystemPrompt  string
-	Layers        []SystemLayer
-	Instructions  string
-	State         protocol.Message
-	StateRefs     []string
-	retiredSteers []protocol.Message
-	IncludedTools []StepTool
-	epochSeq      int64 // first row the state needs beside it + 1; zero when the state alone is current
-	pinEpoch      bool  // last resort after current-state overflow; not an elastic repair floor
-	receiptNotes  bool  // notes the run wrote reach the model as note_write results, not in State
-	current       taskstate.RenderedBlock
-	relaxed       bool // take every row that fits (floor relaxation or pricing an unheld retry)
-	omitView      bool // retry the physical projection alone, including its own echo bindings
-	omitLight     bool // retry without Light, preserving validity and its priority
-	needsImage    bool // an unanswered image must survive every candidate projection
+	preferred       config.ModelRef
+	SystemPrompt    string
+	Layers          []SystemLayer
+	Instructions    string
+	State           protocol.Message
+	StateRefs       []string
+	retiredSteers   []protocol.Message
+	IncludedTools   []StepTool
+	cacheToolPrefix int
+	epochSeq        int64 // first row the state needs beside it + 1; zero when the state alone is current
+	pinEpoch        bool  // last resort after current-state overflow; not an elastic repair floor
+	receiptNotes    bool  // notes the run wrote reach the model as note_write results, not in State
+	current         taskstate.RenderedBlock
+	relaxed         bool // take every row that fits (floor relaxation or pricing an unheld retry)
+	omitView        bool // retry the physical projection alone, including its own echo bindings
+	omitLight       bool // retry without Light, preserving validity and its priority
+	needsImage      bool // an unanswered image must survive every candidate projection
 }
 
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
@@ -1564,12 +1571,15 @@ candidateLoop:
 				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
 				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo, ServiceTier: m.ServiceTier,
 			}
-			req.DisablePromptCache = m.CacheTTL == "off" || r.cacheUnsupported[cand.Ref] ||
-				(opts.Budget.CostLimitUSD > 0 &&
-					(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
+			req.DisablePromptCache = m.CacheTTL == "off" || (opts.Budget.CostLimitUSD > 0 &&
+				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
 			if !req.DisablePromptCache {
 				req.CacheAffinity = r.affinity
-				req.OmitCacheRetention = m.CacheTTL == "24h" && r.retentionUnsupported[cand.Ref]
+				req.CacheAffinityOnly = r.cacheUnsupported[cand.Ref]
+				if !req.CacheAffinityOnly {
+					req.CacheToolPrefix = canonical.cacheToolPrefix
+					req.OmitCacheRetention = extendedRetention(m.CacheTTL) && r.retentionUnsupported[cand.Ref]
+				}
 			}
 			receipt = session.RequestEffort{Requested: plan.def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
 			switch {
@@ -1817,6 +1827,7 @@ candidateLoop:
 				base = newWindowBase(cand.Ref, proj.Tools, proj.System)
 			}
 			return attempt{Base: base, Prefix: prefix, StaleEcho: proj.StaleEcho, Response: response, Model: m, Mode: proj.Mode, Elapsed: elapsed, AnsweredAt: answeredAt, Window: built, RequestID: requestID, Lineage: lineage, Projection: projection,
+				currentState:   canonical.current,
 				displayThought: stream.displayText(),
 				sentTools:      proj.Tools,
 				unscaledInput:  cand.Context - proj.Budget.Output - proj.GuardTokens, gateSlack: proj.EffectiveGateSlack,
@@ -1848,9 +1859,9 @@ candidateLoop:
 		}
 		class := Classify(ctx, err)
 		tierRefused := class == protocol.ClassBadRequest && hasProviderErr && !preSendRefused && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonServiceTierUnsupported && req.ServiceTier != ""
-		cache400 := class == protocol.ClassBadRequest && !req.DisablePromptCache && hasProviderErr && providerErr.Status == 400
+		cache400 := class == protocol.ClassBadRequest && !preSendRefused && !req.DisablePromptCache && !req.CacheAffinityOnly && hasProviderErr && providerErr.Status == 400
 		cacheRefused := cache400 && providerErr.Reason == protocol.ReasonCacheUnsupported
-		retentionRefused := cache400 && providerErr.Reason == protocol.ReasonRetentionUnsupported && m.CacheTTL == "24h" && !req.OmitCacheRetention
+		retentionRefused := cache400 && providerErr.Reason == protocol.ReasonRetentionUnsupported && extendedRetention(m.CacheTTL) && !req.OmitCacheRetention
 		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))

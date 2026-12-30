@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
@@ -128,7 +129,7 @@ type run struct {
 	mutated bool
 	// spend is what the run used against opts.Budget (ADR-0019 §6).
 	spend *Spend
-	// cacheUnsupported is this run's per-model opt-out after a marked request is rejected.
+	// A rejected body field does not disqualify session routing headers.
 	cacheUnsupported map[config.ModelRef]bool
 	// Some gateways accept standard keys but reject extended retention.
 	retentionUnsupported map[config.ModelRef]bool
@@ -459,6 +460,20 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		for i, st := range includedTools {
 			specs[i] = st.Spec
 		}
+		// Only the provider view moves: keep the fixed schema prefix intact when
+		// select_mcp swaps pages. Admission and direct offers stay name-sorted.
+		cacheToolPrefix := 0
+		if len(selectedMCP) != 0 && len(deferredMCP) != 0 {
+			sort.SliceStable(includedTools, func(i, j int) bool {
+				return !strings.HasPrefix(includedTools[i].Spec.Name, "mcp__") && strings.HasPrefix(includedTools[j].Spec.Name, "mcp__")
+			})
+			// Use the page that survived this step's policy check, not the
+			// previously selected names: tools may have been revoked.
+			cacheToolPrefix = len(includedTools)
+			for cacheToolPrefix > 0 && strings.HasPrefix(includedTools[cacheToolPrefix-1].Spec.Name, "mcp__") {
+				cacheToolPrefix--
+			}
+		}
 		activeWorkUnit, _ := r.units.EnsureActive()
 		r.ts.SetUnits(r.units)
 		if _, err := r.deriveRepairContext(ctx, l.Store, sessionID); err != nil {
@@ -474,15 +489,16 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindTranscriptUnpaired, Err: err})
 		}
 		canonical := canonicalStepInput{
-			preferred:     served,
-			SystemPrompt:  opts.SystemPrompt,
-			Layers:        opts.SystemLayers,
-			Instructions:  opts.Instructions,
-			State:         protocol.Message{Role: "user", Content: renderedState.Text},
-			StateRefs:     renderedState.ItemRefs,
-			retiredSteers: r.retiredSteers,
-			IncludedTools: includedTools,
-			needsImage:    r.pendingImage > 0,
+			preferred:       served,
+			SystemPrompt:    opts.SystemPrompt,
+			Layers:          opts.SystemLayers,
+			Instructions:    opts.Instructions,
+			State:           protocol.Message{Role: "user", Content: renderedState.Text},
+			StateRefs:       renderedState.ItemRefs,
+			retiredSteers:   r.retiredSteers,
+			IncludedTools:   includedTools,
+			cacheToolPrefix: cacheToolPrefix,
+			needsImage:      r.pendingImage > 0,
 		}
 		if r.epoch != nil && r.epoch.deltaSeq >= 0 {
 			canonical.epochSeq = r.epoch.deltaSeq + 1
@@ -576,6 +592,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		r.appendAssistant(seq, assistant, answered.Model.Ref, response.Echo)
 		r.bindEcho(seq, answered.Prefix, answered.Window.FirstSeq, answered.StaleEcho)
 		r.holdWindow(answered.Base, answered.Window)
+		r.advanceEpoch(answered.Window, answered.currentState)
 		r.prior = answeredHistory{model: answered.Model.Ref, first: answered.Window.FirstSeq, last: answered.Window.LastSeq, before: answered.localShake}
 		r.view = answered.view
 		if err := l.debugBoundary(ctx, DebugBoundary{Event: "AfterModelCall", Step: step}); err != nil {
@@ -814,7 +831,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			share := remaining / (len(calls) - i)
 			if clock.set() {
-				share -= window.ReserveTokensForBytes(256) // escaped deadlineReport + field
+				share -= window.ReserveTokensForBytes(DeadlineReportBytes)
 			}
 			if err := ctx.Err(); err != nil {
 				return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
@@ -1577,22 +1594,33 @@ func (l *Loop) panicExit(ctx context.Context, started bool, state SessionState, 
 // preserveToolArguments stores arguments that are not valid JSON, or are a JSON
 // string, as a JSON string holding the raw text, so the assistant row can be stored
 // and a stored JSON string always means "the model's raw text": adapters send that
-// text back unchanged. Other JSON is kept as is. It copies the slice before changing it.
+// text back unchanged. For other JSON, use the same RawMessage encoding as the
+// durable assistant row. Adapters replay arguments as text: a space or HTML
+// escape changing on resume would invalidate everything after the first call.
 func preserveToolArguments(calls []protocol.ToolCall) []protocol.ToolCall {
 	var out []protocol.ToolCall
 	for i, call := range calls {
-		trimmed := bytes.TrimLeft(call.Arguments, " \t\r\n")
-		if len(call.Arguments) == 0 || (json.Valid(call.Arguments) && trimmed[0] != '"') {
-			continue
-		}
-		quoted, err := json.Marshal(string(call.Arguments))
-		if err != nil {
-			continue
+		var stored json.RawMessage
+		if len(call.Arguments) == 0 {
+			// The parser and wire treat an absent argument list as an empty
+			// object, whereas encoding a nil RawMessage would store null.
+			stored = json.RawMessage(`{}`)
+		} else {
+			// Encode once at admission, not on every replay of growing history.
+			// A map round trip would reorder keys and lose number literals.
+			encoded, err := json.Marshal(call.Arguments)
+			if err != nil || encoded[0] == '"' {
+				stored, _ = json.Marshal(string(call.Arguments))
+			} else if bytes.Equal(encoded, call.Arguments) {
+				continue
+			} else {
+				stored = encoded
+			}
 		}
 		if out == nil {
 			out = append([]protocol.ToolCall(nil), calls...)
 		}
-		out[i].Arguments = quoted
+		out[i].Arguments = stored
 	}
 	if out == nil {
 		return calls

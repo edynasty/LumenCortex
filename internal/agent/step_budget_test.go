@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -68,8 +69,17 @@ func runLookupStep(t *testing.T, dir string, capacity int, calls ...protocol.Too
 	if len(rows) != len(calls) {
 		t.Fatalf("got %d tool rows for %d calls", len(rows), len(calls))
 	}
+	var liveCalls []protocol.ToolCall
+	for _, m := range p.seen[1].Messages {
+		if len(m.ToolCalls) != 0 {
+			liveCalls = m.ToolCalls
+		}
+	}
 	i := 0
 	if err := store.Transcript(ctx, sid, 0, func(_ int64, row protocol.Message) error {
+		if len(row.ToolCalls) != 0 && !reflect.DeepEqual(row.ToolCalls, liveCalls) {
+			t.Fatal("assistant tool call text changed across SQLite replay")
+		}
 		if row.Role == "tool" {
 			if i >= len(rows) || row.ToolCallID != calls[i].ID || row.Content != rows[i].Content || !strings.Contains(row.Content, `"deadline":`) {
 				t.Fatalf("missing or rewritten result at index %d", i)
@@ -262,6 +272,28 @@ func TestStepBudgetRetainsEarlierExchange(t *testing.T) {
 	}
 }
 
+func TestStepBudgetSearchTranscript(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("before\n中a & b\na & b|\n\na & b\nafter\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows := runLookupStep(t, dir, 48000, call("hits", "search_text", ` { "query": "a & b", "context": 2 } `))
+	var result struct {
+		Matches []struct {
+			Path  string
+			Lines []string
+		}
+		Truncated bool
+		Engine    string
+	}
+	if err := json.Unmarshal([]byte(rows[0].Content), &result); err != nil || result.Truncated || result.Engine != "go" || len(result.Matches) != 1 || result.Matches[0].Path != "file" {
+		t.Fatalf("missing search metadata: %s (%v)", rows[0].Content, err)
+	}
+	if got := strings.Join(result.Matches[0].Lines, "\n"); got != "1|before\n2:4|中a & b\n3:1|a & b|\n4|\n5:1|a & b\n6|after" {
+		t.Fatalf("lost a hit or repeated overlapping context: %q", got)
+	}
+}
+
 func TestStepBudgetLargeWindow(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"9", "a", "&"} {
@@ -284,10 +316,7 @@ func TestStepBudgetLargeWindow(t *testing.T) {
 			}
 			for _, row := range runLookupStep(t, dir, 272000, calls...) {
 				var result struct {
-					Matches []struct {
-						Text string
-						Line int
-					}
+					Matches   []struct{ Lines []string }
 					Content   string
 					Truncated bool
 				}
@@ -298,8 +327,14 @@ func TestStepBudgetLargeWindow(t *testing.T) {
 					if !strings.HasPrefix(result.Content, "&&") {
 						t.Fatal("lost escaped preview")
 					}
-				} else if len(result.Matches) == 0 || len(result.Matches) >= 8 || len(result.Matches[0].Text) != 63<<10 || result.Matches[0].Line != 1 {
-					t.Fatalf("wanted complete leading matches: %.160s", row.Content)
+				} else if len(result.Matches) != 1 || len(result.Matches[0].Lines) == 0 || len(result.Matches[0].Lines) >= 8 {
+					t.Fatalf("wanted a prefix of one file: %.160s", row.Content)
+				} else {
+					for j, line := range result.Matches[0].Lines {
+						if line != fmt.Sprintf("%d:1|", j+1)+strings.Repeat(key, 63<<10) {
+							t.Fatalf("incomplete leading match %d: %.160s", j+1, line)
+						}
+					}
 				}
 			}
 		})

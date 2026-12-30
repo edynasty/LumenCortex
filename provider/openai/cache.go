@@ -16,7 +16,7 @@ type cacheFields struct {
 }
 
 func (c *Client) cacheFields(req protocol.ProviderRequest) cacheFields {
-	if req.DisablePromptCache || req.CacheAffinity == "" || c.promptCache == "off" || !c.responses && c.promptCache == "" {
+	if req.DisablePromptCache || req.CacheAffinityOnly || req.CacheAffinity == "" || c.promptCache == "off" || !c.responses && c.promptCache == "" {
 		return cacheFields{}
 	}
 	key := req.CacheAffinity

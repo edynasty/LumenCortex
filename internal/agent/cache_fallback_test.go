@@ -45,8 +45,9 @@ func TestStage2CacheFallbackRetriesSameCandidateWithFreshAdmission(t *testing.T)
 	if err != nil || result.Status != StatusCompleted || len(seen) != 2 {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, len(seen))
 	}
-	if seen[0].DisablePromptCache || !seen[1].DisablePromptCache {
-		t.Fatalf("fallback opt-out flags=%v/%v", seen[0].DisablePromptCache, seen[1].DisablePromptCache)
+	if seen[0].CacheAffinityOnly || !seen[1].CacheAffinityOnly || seen[1].DisablePromptCache ||
+		seen[0].CacheAffinity == "" || seen[1].CacheAffinity != seen[0].CacheAffinity {
+		t.Fatal("body-field rejection did not preserve session routing")
 	}
 	if store.admissions != 2 || len(store.requests) != 2 ||
 		store.requests[0].RequestID == store.requests[1].RequestID ||
@@ -97,7 +98,7 @@ func TestStage2CacheFallbackStopsAfterRetryAndForOrdinaryBadRequest(t *testing.T
 			Budget:   config.Budget{MaxModelRequests: 3},
 		}, &config.Cost{Input: 1, Output: 1})
 		if err == nil || len(seen) != 2 || store.admissions != 2 ||
-			seen[0].DisablePromptCache || !seen[1].DisablePromptCache {
+			seen[0].CacheAffinityOnly || !seen[1].CacheAffinityOnly {
 			t.Fatalf("requests=%+v admissions=%d err=%v", seen, store.admissions, err)
 		}
 	})

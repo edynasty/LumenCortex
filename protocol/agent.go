@@ -158,19 +158,23 @@ type StreamDelta struct {
 }
 
 type ProviderRequest struct {
-	OnDelta            func(StreamDelta) `json:"-"`
-	Messages           []Message         `json:"messages"`
-	Tools              []ToolSpec        `json:"tools,omitempty"`
-	ToolChoice         string            `json:"toolChoice,omitempty"`
-	Temperature        *float64          `json:"temperature,omitempty"`
-	MaxTokens          int               `json:"maxTokens,omitempty"`
-	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
-	ServiceTier        string            `json:"-"`
-	DisablePromptCache bool              `json:"-"`
-	// CacheAffinity is an opaque session digest, never the session ID. A
-	// retention refusal can leave standard cache keys and affinity usable.
+	OnDelta         func(StreamDelta) `json:"-"`
+	Messages        []Message         `json:"messages"`
+	Tools           []ToolSpec        `json:"tools,omitempty"`
+	ToolChoice      string            `json:"toolChoice,omitempty"`
+	Temperature     *float64          `json:"temperature,omitempty"`
+	MaxTokens       int               `json:"maxTokens,omitempty"`
+	ReasoningEffort string            `json:"reasoningEffort,omitempty"`
+	ServiceTier     string            `json:"-"`
+	// DisablePromptCache forbids both automatic routing headers and cache fields.
+	DisablePromptCache bool `json:"-"`
+	// CacheAffinity is an opaque session digest, never the session ID.
 	CacheAffinity      string `json:"-"`
-	OmitCacheRetention bool   `json:"-"`
+	CacheAffinityOnly  bool   `json:"-"` // Keep routing headers but omit rejected body fields.
+	OmitCacheRetention bool   `json:"-"` // Keep standard caching without the extended TTL.
+	// CacheToolPrefix counts stable leading tools before a replaceable page.
+	// Zero means the whole list. This hint never changes tool availability.
+	CacheToolPrefix int `json:"-"`
 	// Echo is aligned with Messages: Echo[i], when not zero, goes back with Messages[i]. It is nil or
 	// as long as Messages. Only the loop fills it, and only for the current turn's assistant
 	// messages produced by the model the request goes to (design §4.6).

@@ -121,7 +121,12 @@ func TestCacheRejectionMatchesOnlyTheSentMarker(t *testing.T) {
 			}}
 			_, err = c.Complete(t.Context(), req)
 			pe := providerError(t, err)
-			if pe.Class != protocol.ClassBadRequest || (pe.Reason == protocol.ReasonCacheUnsupported) != tc.retry {
+			want := protocol.ReasonCacheUnsupported
+			if tc.field == "ttl" || strings.HasSuffix(tc.field, ".ttl") {
+				want = protocol.ReasonRetentionUnsupported
+			}
+			if pe.Class != protocol.ClassBadRequest || tc.retry && pe.Reason != want ||
+				!tc.retry && (pe.Reason == protocol.ReasonCacheUnsupported || pe.Reason == protocol.ReasonRetentionUnsupported) {
 				t.Fatalf("class=%v reason=%v, cache rejection wanted=%t", pe.Class, pe.Reason, tc.retry)
 			}
 		})

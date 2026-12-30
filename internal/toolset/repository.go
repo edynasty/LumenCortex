@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/edynasty/LumenCortex/evalapi"
 	"github.com/edynasty/LumenCortex/internal/repository"
@@ -100,11 +101,59 @@ func (s *Set) searchText(ctx context.Context, args map[string]any, _ func(protoc
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	return lookupRows(ctx, len(result.Matches), func(n int) []byte {
+	out, err := lookupRows(ctx, len(result.Matches), func(n int) []byte {
 		result.Truncated = result.Truncated || n < len(result.Matches)
 		result.Matches = result.Matches[:n]
 		return textJSON(result)
 	})
+	// Only compress the retained rows, never re-run the search or admit extra
+	// evidence. Hooks, workflows and nested tools consume the native result.
+	budget := budgetForCall(ctx)
+	if err == nil && budget.preview != nil && len(result.Matches) > 0 && evalapi.CallDepth(ctx) == 0 {
+		view := searchTranscript(result)
+		if len(view) < len(out.Content) && fitsResult(view, budget.tokens) {
+			*budget.preview = &view
+		}
+	}
+	return out, err
+}
+
+// Search emits one match per line in file order. Keep paths as JSON data,
+// and distinguish hits (line:byteColumn|text) from context (line|text).
+func searchTranscript(result repository.ToolSearchResult) string {
+	type file struct {
+		Path  string   `json:"path"`
+		Lines []string `json:"lines"`
+	}
+	var files []file
+	last := 0
+	for i, m := range result.Matches {
+		if i == 0 || m.Path != result.Matches[i-1].Path {
+			files = append(files, file{Path: m.Path})
+			last = 0
+		}
+		f := &files[len(files)-1]
+		for j, text := range m.Before {
+			if n := m.Line - len(m.Before) + j; n > last {
+				f.Lines = append(f.Lines, strconv.Itoa(n)+"|"+text)
+			}
+		}
+		f.Lines = append(f.Lines, strconv.Itoa(m.Line)+":"+strconv.Itoa(m.Column)+"|"+m.Text)
+		last = m.Line
+		for _, text := range m.After {
+			// A nearby hit must keep its column, not appear first as context.
+			if i+1 < len(result.Matches) && result.Matches[i+1].Path == m.Path && result.Matches[i+1].Line == last+1 {
+				break
+			}
+			last++
+			f.Lines = append(f.Lines, strconv.Itoa(last)+"|"+text)
+		}
+	}
+	return string(textJSON(struct {
+		Matches   []file `json:"matches"`
+		Truncated bool   `json:"truncated"`
+		Engine    string `json:"engine"`
+	}{files, result.Truncated, result.Engine}))
 }
 
 func (s *Set) findFiles(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {

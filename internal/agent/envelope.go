@@ -492,7 +492,7 @@ func (l *Loop) admit(
 	}
 	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
 		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
-		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache, Folds: foldDigest(proj.Window)}
+		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache || req.CacheAffinityOnly, Folds: foldDigest(proj.Window)}
 	if shape.CacheTTL == "off" {
 		shape.CacheTTL = ""
 	} else if req.OmitCacheRetention {

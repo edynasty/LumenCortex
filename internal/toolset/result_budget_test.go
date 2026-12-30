@@ -10,8 +10,27 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/editing"
+	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/internal/window"
+	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func TestStepBudgetPrivateSkill(t *testing.T) {
+	file := skills.Resource{ID: "verse", Path: "SKILL.md", Content: strings.Repeat("好\U00020000<&\"\\\n", 4000)}
+	for _, tc := range []struct{ bytes, tokens int }{{2048, 10000}, {16000, 200}} {
+		out, err := fitSkillResource(file, tc.bytes, tc.tokens)
+		var view skills.Resource
+		if err != nil || !out.OK || len(out.Content) > tc.bytes || window.Estimate(out.Content) > tc.tokens || json.Unmarshal([]byte(out.Content), &view) != nil ||
+			view.ID != file.ID || view.Path != file.Path || !view.Truncated || view.Content == "" || !strings.HasPrefix(file.Content, view.Content) {
+			t.Fatalf("skill view at %+v: bytes=%d err=%v", tc, len(out.Content), err)
+		}
+	}
+	for _, tc := range []struct{ bytes, tokens int }{{1, 10000}, {16000, 1}} {
+		if out, err := fitSkillResource(file, tc.bytes, tc.tokens); !errors.Is(err, errResultBudget) || out.OK || out.Content != "" {
+			t.Fatalf("oversized metadata escaped limit %+v: %v", tc, err)
+		}
+	}
+}
 
 func TestStepBudgetRegistersOnlyVisibleReads(t *testing.T) {
 	root := t.TempDir()
@@ -106,6 +125,38 @@ func TestStepBudgetHighEscapePreview(t *testing.T) {
 		if !row.OK || row.Content == "" || !strings.HasPrefix(body, row.Content) || !row.Truncated || row.Rev != editing.RevOf([]byte(body)) {
 			t.Fatalf("lost a preview that fits at index %d: %+v", i, row)
 		}
+	}
+}
+
+func TestStepBudgetSearchReceiptOwnership(t *testing.T) {
+	root := t.TempDir()
+	s := newEditingSet(t, root)
+	for _, name := range []string{"a", "b"} {
+		writeTestFile(t, root, name, "first\nhit\nhit\n")
+	}
+	var preview *string
+	ctx := WithTranscriptBudget(protocol.WithToolCallID(t.Context(), "top"), 1600, &preview)
+	args := map[string]any{"query": "hit", "limit": 3}
+	out, err := s.Execute(ctx, "search_text", args, nil)
+	if err != nil || !out.OK || preview == nil || len(*preview) >= len(out.Content) || strings.Count(out.Content, `"text":"hit"`) != 3 {
+		t.Fatalf("missing native search receipt or compact transcript: %s (%v)", out.Content, err)
+	}
+	var view struct {
+		Matches []struct {
+			Path  string
+			Lines []string
+		}
+		Truncated bool
+	}
+	if err := json.Unmarshal([]byte(*preview), &view); err != nil || !view.Truncated || len(view.Matches) != 2 ||
+		view.Matches[0].Path != "a" || strings.Join(view.Matches[0].Lines, ",") != "2:1|hit,3:1|hit" ||
+		view.Matches[1].Path != "b" || strings.Join(view.Matches[1].Lines, ",") != "2:1|hit" {
+		t.Fatalf("lost file boundaries or the truncation flag: %s", *preview)
+	}
+	preview = nil
+	nested, err := s.Execute(protocol.WithToolCallID(ctx, "child"), "search_text", args, nil)
+	if err != nil || nested.Content != out.Content || preview != nil {
+		t.Fatalf("nested call overwrote its parent's preview: %s (%v)", nested.Content, err)
 	}
 }
 

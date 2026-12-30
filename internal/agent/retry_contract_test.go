@@ -33,7 +33,7 @@ func TestCacheAdaptationDoesNotSpendAvailabilityAllowance(t *testing.T) {
 		Recovery: Recovery{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, MaxRetries: 1},
 	}, &config.Cost{Input: 1, Output: 1})
 	if err != nil || result.Status != StatusCompleted || len(p.seen) != 3 || store.admissions != 3 || result.Usage.Requests != 3 ||
-		p.seen[0].DisablePromptCache || !p.seen[1].DisablePromptCache || !p.seen[2].DisablePromptCache {
+		p.seen[0].CacheAffinityOnly || !p.seen[1].CacheAffinityOnly || !p.seen[2].CacheAffinityOnly {
 		t.Fatalf("1 initial + 1 protocol adaptation + 1 availability recovery: requests=%d admissions=%d status=%s err=%v",
 			len(p.seen), store.admissions, result.Status, err)
 	}

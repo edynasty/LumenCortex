@@ -36,8 +36,13 @@ func markCache(req *messagesRequest, ttl string) bool {
 		control.TTL = ttl
 	}
 	marked := false
-	if len(req.Tools) > 0 {
-		req.Tools[len(req.Tools)-1].CacheControl = control
+	if n := len(req.Tools); n > 0 {
+		// A replaceable page follows the stable tools. Keep the breakpoint
+		// at the same position both before selection and after page changes.
+		if req.cacheToolPrefix > 0 && req.cacheToolPrefix < n {
+			n = req.cacheToolPrefix
+		}
+		req.Tools[n-1].CacheControl = control
 		marked = true
 	}
 	if system := bytes.TrimSpace(req.System); len(system) > 0 {
