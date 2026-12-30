@@ -291,11 +291,16 @@ func TestRecoveryContractObservationAndAnswerClear(t *testing.T) {
 	}
 }
 
-// RetryContract: a new Start narrows a live allowance and keeps its spent count; a new host input on a completed
-// top-level conversation starts a fresh allowance and keeps unexpired cooldowns; a new limit above the old one is not
-// a renewal. The durable state survives reopen.
+// Raising the limit on resume is not a renewal. Explicit input starts a new top-level turn without
+// forgetting the session's cooldowns or option refusals, even across reopen.
 func TestRetryContractStartNarrowsAndResetsOnlyNewTurns(t *testing.T) {
-	ctx := context.Background()
+	for _, status := range []string{"completed", "interrupted"} {
+		t.Run(status, func(t *testing.T) { testRetryContractNewTurn(t, status) })
+	}
+}
+
+func testRetryContractNewTurn(t *testing.T, status string) {
+	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "state")
 	store, err := Open(path)
 	if err != nil {
@@ -343,14 +348,17 @@ func TestRetryContractStartNarrowsAndResetsOnlyNewTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Update(ctx, "s", Patch{Status: statusPtr("completed")}); err != nil {
+	if err := store.Update(ctx, "s", Patch{Status: &status}); err != nil {
 		t.Fatal(err)
 	}
 	start("run-2", &five, false)
-	if got, _ := store.Get(ctx, "s"); got.Retry.Limit != 3 || got.Retry.Used != 1 || got.Retry.NotBefore["p/m"].IsZero() {
+	if got, _ := store.Get(ctx, "s"); got.Retry.Limit != 3 || got.Retry.Used != 1 || !got.Retry.Pending || got.Retry.NotBefore["p/m"].IsZero() {
 		t.Fatalf("a resume with a larger limit renewed or dropped the contract: %+v", got.Retry)
 	}
-	if err := store.Update(ctx, "s", Patch{Status: statusPtr("completed")}); err != nil {
+	// Model-wide opt-outs only exist in legacy records; new observations never write them.
+	recSQL(t, store, `UPDATE sessions SET retry_contract_json=json_set(retry_contract_json,
+		'$.tierOff',json('{"p/legacy":true}'),'$.notBefore."p/expired"','2000-01-01T00:00:00Z') WHERE id='s'`)
+	if err := store.Update(ctx, "s", Patch{Status: &status}); err != nil {
 		t.Fatal(err)
 	}
 	start("run-3", &two, true)
@@ -367,8 +375,58 @@ func TestRetryContractStartNarrowsAndResetsOnlyNewTurns(t *testing.T) {
 	defer store.Close()
 	if got, _ := store.Get(ctx, "s"); got.Retry == nil || got.Retry.Limit != 2 || got.Retry.NotBefore["p/m"].IsZero() ||
 		!got.Retry.CacheOff["p/cache"] || !got.Retry.RetentionOff["p/m"] || got.Retry.CacheOff["p/m"] ||
-		!got.Retry.RefusesTier("p/m", "priority") || got.Retry.RefusesTier("p/m", "flex") {
+		!got.Retry.RefusesTier("p/m", "priority") || got.Retry.RefusesTier("p/m", "flex") ||
+		!got.Retry.RefusesTier("p/legacy", "flex") || len(got.Retry.NotBefore) != 1 {
 		t.Fatalf("contract after reopen: %+v", got.Retry)
+	}
+}
+
+func TestRetryContractInterruptedTurnKeepsChildOnSpentGeneration(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	gapSession(t, s, "root", "created", "")
+	root := recoveryStart(t, s, "root", "", "first", 2, true)
+	recoverySubject(t, s, "child", "root", config.Budget{}, nil)
+	child := recoveryStart(t, s, "child", "root", "background", 6, false)
+	charge := func(o RunOwner) error {
+		t.Helper()
+		a := mainAdmission(o.SessionID, "req-"+o.RunID)
+		a.RunID = o.RunID
+		admit(t, s, a)
+		return s.ChargeRecovery(ctx, o, a.RequestID)
+	}
+	for _, o := range []RunOwner{root, child} {
+		if err := charge(o); err != nil {
+			t.Fatal(err)
+		}
+		obs := RetryObservation{Owner: o, Model: "p/m", AvailableFailure: true}
+		if err := s.SettleRequest(ctx, "req-"+o.RunID, Settlement{To: RequestUnknown, Reason: "availability", Retry: &obs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Update(ctx, "root", Patch{Status: statusPtr("interrupted")}); err != nil {
+		t.Fatal(err)
+	}
+	next := recoveryStart(t, s, "root", "", "next", 2, true)
+	if _, err := s.ReconcileNativeChild(ctx, "root", "child"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := ChildRecoveryCommand{CommandID: "recover", ParentID: "root", ChildID: "child", RunID: child.RunID, Epoch: child.Epoch, Action: ChildResume}
+	ctx = WithHostRecovery(ctx, cmd)
+	a, _, err := s.AdmitChildRecovery(ctx, cmd, "resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := 6
+	row, _, err := s.BeginRun(ctx, "child", RunStart{RunID: "resume", Admission: &a, Recovery: &cmd, RetryLimit: &limit,
+		Input: &protocol.Message{Role: "user", Content: "continue child"}})
+	if err != nil || row.Retry == nil || row.Retry.Used != 1 || !row.Retry.Pending {
+		t.Fatalf("child recovery lost its own debit: %+v, err=%v", row.Retry, err)
+	}
+	if err := charge(RunOwner{SessionID: "child", RunID: "resume", Epoch: row.RunEpoch}); !errors.Is(err, ErrRecoveryLimit) {
+		t.Fatalf("child accessed the new generation: %v", err)
+	}
+	if err := charge(next); err != nil {
+		t.Fatalf("new top-level input retained the exhausted generation: %v", err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -145,7 +146,8 @@ func (s *server) harnessApproval(b *binding, e *lcx.Engine) func(context.Context
 // Never start a client command on a probe, echo its credentials, or persist
 // approval. A fresh binding (including load/resume) starts without grants.
 func (c *server) approvedServers(ctx context.Context, b *binding, e *lcx.Engine) []mcp.Config {
-	if b.selection.mode != "full" {
+	mode := b.selection.mode
+	if mode != config.PolicyFull && mode != config.PolicyWorkspace {
 		return nil
 	}
 	// Don't ask to start a server whose ID the engine already owns. The
@@ -160,14 +162,16 @@ func (c *server) approvedServers(ctx context.Context, b *binding, e *lcx.Engine)
 			fmt.Fprintln(c.diagnostics, "lcx: skipping client MCP server: ID reserved by engine configuration")
 			continue
 		}
-		if !b.approved[cfg.ID] {
-			if diag.MaskSecrets(cfg.ID) != cfg.ID || diag.MaskSecrets(cfg.Command) != cfg.Command {
-				continue // Never ask the user to authorize a disguised executable.
-			}
+		if diag.MaskSecrets(cfg.ID) != cfg.ID || diag.MaskSecrets(cfg.Command) != cfg.Command {
+			continue // Never expose a secret-shaped tool prefix or disguised executable.
+		}
+		// Full access is authority for this turn, not a grant that survives
+		// a switch to workspace mode. Tool calls still obey the run policy.
+		if mode == config.PolicyWorkspace && !b.approved[cfg.ID] {
 			input := map[string]any{"command": cfg.Command}
 			if cfg.URL != "" {
 				u, err := url.Parse(cfg.URL)
-				if err != nil {
+				if err != nil || diag.MaskSecrets(u.Host) != u.Host {
 					continue
 				}
 				input = map[string]any{"origin": u.Scheme + "://" + u.Host}

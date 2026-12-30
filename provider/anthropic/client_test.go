@@ -330,7 +330,7 @@ func TestIdleAndRequestTimeouts(t *testing.T) {
 				t.Fatalf("class of %v", err)
 			}
 			var timeout *TimeoutError
-			if !errors.As(err, &timeout) || timeout.Kind != c.kind {
+			if !errors.As(err, &timeout) || timeout.Kind != c.kind || pe.TimeoutKind != c.kind || pe.Reason != protocol.ReasonTimeout {
 				t.Fatalf("timeout of %v", err)
 			}
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

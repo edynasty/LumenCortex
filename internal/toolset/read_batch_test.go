@@ -188,8 +188,8 @@ func TestReadFileImageLimitsAndBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = set.Execute(ctx, "read_file", file, nil)
-	if err != nil || !out.OK || len(out.Images) != 1 || len(out.Images[0].Data) != base64.StdEncoding.EncodedLen(editing.MaxFileBytes+1) {
-		t.Fatalf("single image was truncated to the text preview or edit cap: %v", err)
+	if err != nil || !out.OK || len(out.Images) != 1 || out.Images[0].MIMEType != "image/jpeg" || !strings.Contains(out.Content, `"bytes":4194305`) {
+		t.Fatalf("single image was not normalized from the complete file above the edit cap: %v", err)
 	}
 	if err := os.Truncate(path, protocol.MaxImageBytes); err != nil {
 		t.Fatal(err)
@@ -206,6 +206,75 @@ func TestReadFileImageLimitsAndBatch(t *testing.T) {
 	}
 	if out, err := set.Execute(ctx, "read_file", file, nil); err == nil || out.OK || len(out.Images) != 0 || out.Content != "" {
 		t.Fatal("image above the attachment limit escaped as text or pixels")
+	}
+}
+
+func TestReadFileBatchImagesAreAReceiptPrefix(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	for name, side := range map[string]int{"large": 1000, "small": 1} {
+		var raw bytes.Buffer
+		if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, side, side))); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, root, name, raw.String())
+	}
+	call := protocol.ToolCall{ID: "pics", Name: "read_file"}
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), call.ID), call, 2)
+	for _, tc := range []struct {
+		first, second string
+		want          int
+	}{{"large", "small", 0}, {"small", "large", 1}} {
+		args := map[string]any{"files": []map[string]any{{"path": tc.first}, {"path": tc.second}}}
+		out, err := set.Execute(WithResultBudget(ctx, 1500), call.Name, args, nil)
+		var batch struct{ Results []batchReadRow }
+		if err != nil || !out.OK || json.Unmarshal([]byte(out.Content), &batch) != nil || len(batch.Results) != 2 ||
+			batch.Results[0].Path != tc.first || batch.Results[1].Path != tc.second || strings.Count(out.Content, `"mediaType":"image/png"`) != 2 {
+			t.Fatalf("missing or reordered image receipts: %v, %s", err, out.Content)
+		}
+		if len(out.Images) != tc.want {
+			t.Fatalf("%s first: got %d attachments, want a prefix of %d", tc.first, len(out.Images), tc.want)
+		}
+		if tc.want == 1 {
+			if w, h := out.Images[0].BudgetDimensions(); w != 1 || h != 1 {
+				t.Fatalf("expected the first image, got %dx%d", w, h)
+			}
+		}
+	}
+}
+
+func TestReadFileImageChargesNormalizedPixelsAndRetainsSourceReceipt(t *testing.T) {
+	root := t.TempDir()
+	set := newEditingSet(t, root)
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 3000, 120))); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, root, "pic", raw.String())
+	file := map[string]any{"path": "pic"}
+	call := protocol.ToolCall{ID: "pic", Name: "read_file"}
+	ctx := WithToolImages(protocol.WithToolCallID(t.Context(), call.ID), call, 1)
+	for _, args := range []map[string]any{file, {"files": []any{file}}} {
+		meta, err := set.Execute(t.Context(), call.Name, args, nil)
+		if err != nil || !meta.OK || !strings.Contains(meta.Content, `"width":3000`) || !strings.Contains(meta.Content, `"mediaType":"image/png"`) {
+			t.Fatalf("source receipt: %v", err)
+		}
+		cost := window.Estimate(meta.Content) + window.Estimate(protocol.ToolImageMessage(call.Name, call.ID, nil)) + window.ImageTokens(1568, 63)
+		out, err := set.Execute(WithResultBudget(ctx, cost), call.Name, args, nil)
+		if err != nil || !out.OK || out.Content != meta.Content || len(out.Images) != 1 || out.Images[0].MIMEType != "image/jpeg" {
+			t.Fatalf("lost normalized attachment at its exact tile budget: %v", err)
+		}
+		if w, h := out.Images[0].BudgetDimensions(); w != 1568 || h != 63 {
+			t.Fatalf("wrong attachment dimensions: %dx%d", w, h)
+		}
+		out, err = set.Execute(WithResultBudget(ctx, cost-1), call.Name, args, nil)
+		if err != nil || !out.OK || out.Content != meta.Content || len(out.Images) != 0 {
+			t.Fatalf("exceeded the normalized tile budget: %v", err)
+		}
+	}
+	writeTestFile(t, root, "pic", raw.String()[:raw.Len()-16])
+	if out, err := set.Execute(ctx, call.Name, file, nil); err == nil || out.OK || len(out.Images) != 0 {
+		t.Fatal("read_file admitted an image with corrupt pixels")
 	}
 }
 

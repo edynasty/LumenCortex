@@ -117,14 +117,18 @@ func (img Image) decodedSize() int {
 	return size
 }
 
-func (img Image) validate() error {
+func (img Image) header() (int, int, error) {
 	if len(img.Data) == 0 || len(img.Data)%4 != 0 {
-		return errors.New("expected non-empty padded base64")
+		return 0, 0, errors.New("expected non-empty padded base64")
 	}
-	size := img.decodedSize()
-	if _, _, err := img.dimensions(img.Data); err != nil {
+	return img.dimensions(img.Data)
+}
+
+func (img Image) validate() error {
+	if _, _, err := img.header(); err != nil {
 		return err
 	}
+	size := img.decodedSize()
 	// Strict checks unused trailing bits. Compare the byte count too: the
 	// streaming decoder ignores CR/LF and can accept padding at a read boundary.
 	n, err := io.Copy(io.Discard, base64.NewDecoder(strictBase64, strings.NewReader(img.Data)))
@@ -147,9 +151,12 @@ func (img Image) BudgetDimensions() (width, height int) {
 	return w, h
 }
 
-// FileBudgetDimensions applies the same bounded-header fallback before encoding
-// a validated local file. Only JPEG can hide dimensions behind long metadata.
+// FileBudgetDimensions predicts the normalized canvas before decoding pixels.
+// Only a pass-through JPEG can hide dimensions behind long metadata.
 func FileBudgetDimensions(mediaType string, data []byte, w, h int) (int, int) {
+	if max(w, h) > imageTargetSide || len(data) > imageTargetBytes {
+		return scaledDimensions(w, h)
+	}
 	prefix := base64.StdEncoding.DecodedLen(budgetImagePrefix)
 	if mediaType == "image/jpeg" && len(data) > prefix {
 		if _, _, err := ImageDimensions(mediaType, bytes.NewReader(data[:prefix]), len(data)); err != nil {
@@ -209,19 +216,24 @@ func webpConfig(r io.Reader, size int) (image.Config, error) {
 	if _, err := io.ReadFull(r, b[20:20+min(chunk, 10)]); err != nil {
 		return image.Config{}, err
 	}
-	switch string(b[12:16]) {
+	if string(b[12:16]) == "VP8X" && chunk == 10 && size > len(b) && le.Uint32(b[20:24])&^0x3e == 0 {
+		return image.Config{Width: int(le.Uint32(b[24:28])&0xffffff) + 1, Height: int(le.Uint32(b[26:30])>>8) + 1}, nil
+	}
+	return webpFrameConfig(string(b[12:16]), b[20:20+min(chunk, 10)])
+}
+
+// The same compressed frame headers occur in simple WebP files and inside ANMF.
+func webpFrameConfig(kind string, b []byte) (image.Config, error) {
+	le := binary.LittleEndian
+	switch kind {
 	case "VP8 ":
-		if chunk >= 10 && b[20]&1 == 0 && string(b[23:26]) == "\x9d\x01\x2a" {
-			return image.Config{Width: int(le.Uint16(b[26:28]) & 0x3fff), Height: int(le.Uint16(b[28:30]) & 0x3fff)}, nil
+		if len(b) >= 10 && b[0]&1 == 0 && string(b[3:6]) == "\x9d\x01\x2a" {
+			return image.Config{Width: int(le.Uint16(b[6:8]) & 0x3fff), Height: int(le.Uint16(b[8:10]) & 0x3fff)}, nil
 		}
 	case "VP8L":
-		if chunk >= 5 && b[20] == 0x2f && b[24]&0xe0 == 0 {
-			bits := le.Uint32(b[21:25])
+		if len(b) >= 5 && b[0] == 0x2f && b[4]&0xe0 == 0 {
+			bits := le.Uint32(b[1:5])
 			return image.Config{Width: int(bits&0x3fff) + 1, Height: int(bits>>14&0x3fff) + 1}, nil
-		}
-	case "VP8X":
-		if chunk == 10 && size > len(b) && le.Uint32(b[20:24])&^0x3e == 0 {
-			return image.Config{Width: int(le.Uint32(b[24:28])&0xffffff) + 1, Height: int(le.Uint32(b[26:30])>>8) + 1}, nil
 		}
 	}
 	return image.Config{}, errors.New("invalid WebP frame header")

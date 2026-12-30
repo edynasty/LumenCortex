@@ -535,7 +535,7 @@ Follow the SDK workspace audit instructions.
 			return sseReply{ToolCalls: []sseToolCall{{ID: "skill", Name: "read_skill", Args: map[string]string{"id": "sdk-omp"}}}}
 		case 1, 3, 5, 7:
 			calls := []sseToolCall{{ID: fmt.Sprintf("chrome_%d", step), Name: chrome, Args: struct{}{}}}
-			if step == 1 || step == 3 {
+			if step != 5 { // Only the second session lacks the client MCP definition.
 				calls = append(calls, sseToolCall{ID: fmt.Sprintf("paseo_%d", step), Name: paseo, Args: struct{}{}})
 			}
 			return sseReply{ToolCalls: calls}
@@ -576,7 +576,7 @@ execution:
 			t.Errorf("step %d: parent model = %v, want m", req.Step, req.Body["model"])
 		}
 		names := wireToolNames(t, req.Body)
-		if !slices.Contains(names, chrome) || slices.Contains(names, paseo) != (req.Step < 5) {
+		if !slices.Contains(names, chrome) || slices.Contains(names, paseo) != (req.Step < 5 || req.Step == 7 || req.Step == 8) {
 			t.Errorf("step %d: incorrect MCP scope: %v", req.Step, names)
 		}
 	}
@@ -603,7 +603,7 @@ execution:
 	for _, step := range []int{1, 3, 5, 7} {
 		body := reqs[step+1].Body
 		if !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("chrome_%d", step)), "chrome-receipt") ||
-			(step < 5 && !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("paseo_%d", step)), "paseo-receipt")) {
+			(step != 5 && !strings.Contains(wireToolOutputByID(body, fmt.Sprintf("paseo_%d", step)), "paseo-receipt")) {
 			t.Errorf("step %d: missing or misrouted MCP tool result", step)
 		}
 	}

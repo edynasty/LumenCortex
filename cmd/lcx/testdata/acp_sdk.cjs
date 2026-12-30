@@ -296,8 +296,7 @@ async function exerciseSkillsAndMCP(child) {
     },
     async requestPermission(request) {
       permissions.push(request);
-      const kind = permissions.length === 1 ? 'allow_always' : 'reject_once';
-      const { optionId } = request.options.find(option => option.kind === kind);
+      const { optionId } = request.options.find(option => option.kind === 'reject_once');
       return { outcome: { outcome: 'selected', optionId } };
     },
   }), stream);
@@ -321,24 +320,20 @@ async function exerciseSkillsAndMCP(child) {
   const { sessionId } = await bind(() => client.newSession({ cwd, mcpServers }), schema.zNewSessionResponse);
   assert.equal(permissions.length, 0);
   await prompt(sessionId, '/sdk-omp 检查页面布局', { type: 'image', mimeType: 'image/png', data: png });
-  assert.equal(permissions.length, 1);
+  assert.equal(permissions.length, 0);
   await prompt(sessionId, 'Inspect both again.');
-  assert.equal(permissions.length, 1);
+  assert.equal(permissions.length, 0);
 
   // A second session must not inherit the approved client's catalog, even
   // though it shares the first session's workspace and Engine.
   const other = await bind(() => client.newSession({ cwd, mcpServers: [] }), schema.zNewSessionResponse);
   await prompt(other.sessionId, 'Inspect with global tools only.');
-  assert.equal(permissions.length, 1);
+  assert.equal(permissions.length, 0);
   await client.unstable_closeSession({ sessionId: other.sessionId });
 
   await bind(() => client.loadSession({ sessionId, cwd, mcpServers }), schema.zLoadSessionResponse, sessionId);
   await prompt(sessionId, 'Inspect after a fresh binding.');
-  assert.equal(permissions.length, 2);
-  for (const request of permissions) {
-    assert.equal(request.sessionId, sessionId);
-    assert.equal(request.toolCall.rawInput.origin, paseoURL);
-  }
+  assert.equal(permissions.length, 0);
   await bind(() => client.unstable_resumeSession({ sessionId, cwd, mcpServers: [] }), schema.zResumeSessionResponse, sessionId);
 
   results.clear();
@@ -369,7 +364,7 @@ async function exerciseSkillsAndMCP(child) {
   assert.equal(waited.finished, job.jobId);
   assert.equal(waited.state, 'cancelled');
   assert.match(waited.stdout.head, /sdk-lease-output/);
-  assert.equal(permissions.length, 2);
+  assert.equal(permissions.length, 0);
   await client.unstable_closeSession({ sessionId });
 }
 

@@ -36,6 +36,14 @@ func selectInspect(id string) protocol.ProviderResponse {
 	}}}
 }
 
+func (p *peer) setMode(id, mode string) {
+	p.t.Helper()
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"session/set_mode","params":{"sessionId":%q,"modeId":%q}}`, id, mode))
+	p.read("current_mode_update")
+	p.read("config_option_update")
+	p.read(`"id":2`)
+}
+
 func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	started, stopped := make(chan struct{}), make(chan struct{})
 	var globalStarts, projectStarts, clientStarts atomic.Int32
@@ -58,7 +66,9 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 			counter.Add(1)
 			result = `{"protocolVersion":"` + mcp.ProtocolLegacy + `","capabilities":{"tools":{}}}`
 		case "tools/list":
-			result = `{"tools":[{"name":"inspect","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}`
+			// Full can call the client's exec tool; workspace still has the
+			// configured read tools after declining to start the client.
+			result = fmt.Sprintf(`{"tools":[{"name":"inspect","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":%t}}]}`, site != "client")
 		case "tools/call":
 			if site == "client" {
 				close(started)
@@ -134,7 +144,7 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 		}
 	}
 	write(dir, fmt.Sprintf(`{"servers":{"configured":{"type":"http","url":%q},"quarantined":{"futureConstraint":true}}}`, srv.URL+"/global"))
-	write(filepath.Join(p.cwd, ".lumencortex"), fmt.Sprintf(`{"servers":{"repo":{"type":"http","url":%q}}}`, srv.URL+"/project"))
+	write(filepath.Join(p.cwd, ".lumencortex"), fmt.Sprintf(`{"servers":{"repo":{"type":"http","url":%q},"blocked":{"futureConstraint":true}}}`, srv.URL+"/project"))
 	// Unlike the user-owned global file, project definitions are writable by
 	// runs. ADR-0021 requires a host discovery for this exact fingerprint.
 	host, err := lcx.OpenContext(t.Context(), lcx.Options{Workspace: p.cwd, DeferScheduler: true})
@@ -145,18 +155,13 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	if err := host.Close(); err != nil || startErr != nil {
 		t.Fatalf("host discovery: start=%v close=%v", startErr, err)
 	}
-	id := p.newSession(fmt.Sprintf(`[{"name":"configured","type":"http","url":%q},`+
-		`{"name":"quarantined","type":"http","url":%q},`+
-		`{"name":"paseo","type":"http","url":%q}]`, srv.URL+"/spoof", srv.URL+"/spoof", srv.URL+"/client"))
-	permit := func(option string) {
-		f := p.read("session/request_permission")
-		if !strings.Contains(string(f.Params), "mcp-start-paseo") {
-			t.Fatal("asked for permission to replace an enabled or quarantined server")
-		}
-		p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":%q}}}`, f.ID, option))
-	}
+	id := p.newSession(fmt.Sprintf(`[{"name":"configured","type":"http","url":%[1]q},`+
+		`{"name":"quarantined","type":"http","url":%[1]q},`+
+		`{"name":"repo","type":"http","url":%[1]q},`+
+		`{"name":"blocked","type":"http","url":%[1]q},`+
+		`{"name":"paseo","type":"http","url":%[2]q}]`, srv.URL+"/spoof", srv.URL+"/client"))
+	// Full access must reach the real client without a permission round trip.
 	p.ask(id, `{"type":"text","text":"cancel client"}`)
-	permit("allow-once")
 	for {
 		f := p.read(`"session/update"`)
 		if strings.Contains(string(f.Params), `"sessionUpdate":"tool_call"`) && strings.Contains(string(f.Params), `"toolCallId":"`+guest+`"`) {
@@ -175,8 +180,13 @@ func TestClientMCPDoesNotReplaceConfiguredServers(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("HTTP request outlived cancelled turn")
 	}
+	p.setMode(id, config.PolicyWorkspace)
 	p.ask(id, `{"type":"text","text":"check both configured tools"}`)
-	permit("reject-once")
+	f := p.read("session/request_permission")
+	if !strings.Contains(string(f.Params), `"toolCallId":"mcp-start-paseo"`) {
+		t.Fatal("asked for permission to replace an enabled or quarantined server")
+	}
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"reject-once"}}}`, f.ID))
 	updates := p.finish("end_turn")
 	// One host discovery and one execution after the host closed. The global
 	// connection discovered in the cancelled turn must still be live.

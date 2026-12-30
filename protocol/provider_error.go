@@ -60,6 +60,9 @@ type ProviderError struct {
 	Class ErrorClass
 	// Reason refines Class when an adapter has a specific observed reason.
 	Reason Reason
+	// TimeoutKind distinguishes a local idle or request timer from an HTTP 408.
+	// Keep this outside Err: the loop discards upstream detail on image requests.
+	TimeoutKind string `json:"-"`
 	// Status is the HTTP status of the failed attempt, 0 when there was none (transport, stream).
 	Status int
 	// RetryAfter is the delay the provider asked for, 0 when it did not ask.

@@ -70,6 +70,21 @@ func TestMCPExtractImagesPreservesMixedContentAndSessionBinding(t *testing.T) {
 	}
 }
 
+func TestMCPImagesDeduplicateBeforeNormalization(t *testing.T) {
+	data := screenshotPNG(1600, 40)
+	result := screenshotResult(data)
+	result.Content = append(result.Content, ToolContent{Type: "text", Text: "data:image/png;base64," + data})
+	result.StructuredContent = map[string]any{"mirror": data, "blob": data, "mimeType": "image/png"}
+	images := result.ExtractImages()
+	if len(images) != 1 || images[0].MIMEType != "image/jpeg" {
+		t.Fatal("duplicated or lost a transcoded screenshot")
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || bytes.Contains(raw, []byte(data)) || bytes.Contains(raw, []byte(images[0].Data)) || bytes.Count(raw, []byte("MCP image 1:")) != 4 {
+		t.Fatal("original or normalized bytes escaped the shared redaction summary")
+	}
+}
+
 func TestMCPExtractImagesRejectsInvalidAndExcessImages(t *testing.T) {
 	bad := "not-a-valid-image!"
 	over := strings.Repeat("A", base64.StdEncoding.EncodedLen((10<<20)+3))
@@ -221,12 +236,15 @@ func TestMCPTransportLargeScreenshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, err := json.Marshal(result)
-			if err != nil || len(raw) > 256 || !bytes.Contains(raw, []byte("2048x1600")) {
+			if err != nil || len(raw) > 256 || !bytes.Contains(raw, []byte("image/jpeg 1568x1225")) {
 				t.Fatal("large screenshot not detached before serialization")
 			}
 			images := result.ExtractImages()
-			if len(images) != 1 || images[0].Data != data || images[0].MIMEType != "image/png" || len(result.ExtractImages()) != 0 {
-				t.Fatal("expected to take one intact screenshot, once")
+			if len(images) != 1 || images[0].MIMEType != "image/jpeg" || len(images[0].Data) > base64.StdEncoding.EncodedLen(500*1024) || len(result.ExtractImages()) != 0 {
+				t.Fatal("expected to take one normalized screenshot, once")
+			}
+			if w, h := images[0].BudgetDimensions(); w != 1568 || h != 1225 {
+				t.Fatalf("unexpected attachment dimensions: %dx%d", w, h)
 			}
 		})
 	}

@@ -3,7 +3,6 @@ package toolset
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +42,7 @@ func (s *Set) readFile(ctx context.Context, args map[string]any, _ func(protocol
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
-	view, err := s.readOne(ctx, req, nil)
+	view, err := s.readOne(ctx, req, nil, imageSlots(ctx, "read_file") > 0)
 	if err != nil {
 		return protocol.ToolResult{}, err
 	}
@@ -89,7 +88,7 @@ type fileView struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 
-	pixels      []byte
+	pixels      *protocol.Image
 	file        string
 	doc         *editing.Doc
 	from, shown int
@@ -103,7 +102,7 @@ func (s *Set) registerFileRead(view *fileView) {
 	}
 }
 
-func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fileView, error) {
+func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int, wantPixels bool) (*fileView, error) {
 	if remaining != nil && *remaining == 0 {
 		return nil, errBatchSourceLimit
 	}
@@ -164,7 +163,7 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 				if req.anchors {
 					return nil, errors.New("read_file: line ranges and anchors require text, not an image")
 				}
-				img, err = s.readImage(ctx, f, raw, rel, mediaType, size, remaining)
+				img, err = s.readImage(ctx, f, raw, rel, mediaType, size, remaining, wantPixels)
 				if err != nil {
 					return nil, err
 				}
@@ -244,7 +243,7 @@ func (s *Set) readOne(ctx context.Context, req readRequest, remaining *int) (*fi
 
 // The first block was already charged and sniffed on the checked descriptor.
 // A metadata-only read needs at most the header, even for a long JPEG APP chain.
-func (s *Set) readImage(ctx context.Context, f *os.File, raw []byte, rel, mediaType string, size int64, remaining *int) (*fileView, error) {
+func (s *Set) readImage(ctx context.Context, f *os.File, raw []byte, rel, mediaType string, size int64, remaining *int, wantPixels bool) (*fileView, error) {
 	if size > protocol.MaxImageBytes {
 		return nil, errors.New("read_file: image exceeds 10 MiB")
 	}
@@ -258,14 +257,13 @@ func (s *Set) readImage(ctx context.Context, f *os.File, raw []byte, rel, mediaT
 	}
 	view := &fileView{Path: rel, Bytes: size, MediaType: mediaType}
 	var r io.Reader
-	if imageSlots(ctx, "read_file") > 0 {
+	if wantPixels {
 		if int64(len(raw)) < size {
 			raw = slices.Grow(raw, int(size)-len(raw))[:size]
 		}
 		if _, err := io.ReadFull(&tail, raw[len(head):]); err != nil {
 			return nil, s.sanitizeToolError(err)
 		}
-		view.pixels = raw
 		r = bytes.NewReader(raw)
 	} else {
 		r = io.MultiReader(bytes.NewReader(head), &tail)
@@ -278,10 +276,19 @@ func (s *Set) readImage(ctx context.Context, f *os.File, raw []byte, rel, mediaT
 		return nil, err
 	}
 	view.Width, view.Height = w, h
+	// The receipt always describes the file, not its live projection. Avoid a
+	// pixel decode if even the normalized canvas alone cannot fit the grant.
+	if wantPixels && window.ImageTokens(protocol.FileBudgetDimensions(mediaType, raw, w, h)) <= resultBudget(ctx) {
+		attachment, err := protocol.NormalizeImageFile(mediaType, raw)
+		if err != nil {
+			return nil, fmt.Errorf("read_file: %w", err)
+		}
+		view.pixels = &attachment
+	}
 	return view, nil
 }
 
-// Fit complete receipts first. Only then encode the visible images, in file order.
+// Fit complete receipts first. Only then attach the visible images, in file order.
 func readAttachments(ctx context.Context, content string, views ...*fileView) []protocol.Image {
 	slots := imageSlots(ctx, "read_file")
 	tokens := resultBudget(ctx) - window.Estimate(content) - window.Estimate(protocol.ToolImageMessage("read_file", protocol.ToolCallID(ctx), nil))
@@ -290,11 +297,11 @@ func readAttachments(ctx context.Context, content string, views ...*fileView) []
 		if len(images) == slots {
 			break
 		}
-		cost := window.ImageTokens(protocol.FileBudgetDimensions(view.MediaType, view.pixels, view.Width, view.Height))
+		cost := window.ImageTokens(view.pixels.BudgetDimensions())
 		if cost > tokens {
 			break
 		}
-		images = append(images, protocol.Image{MIMEType: view.MediaType, Data: base64.StdEncoding.EncodeToString(view.pixels)})
+		images = append(images, *view.pixels)
 		tokens -= cost
 	}
 	return images

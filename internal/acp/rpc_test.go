@@ -76,7 +76,7 @@ func TestACPStdioServerHelper(t *testing.T) {
 			if !initialized {
 				os.Exit(3)
 			}
-			result = json.RawMessage(`{"tools":[{"name":"inspect","description":"Return test evidence","inputSchema":{"type":"object","properties":{}}}]}`)
+			result = json.RawMessage(`{"tools":[{"name":"inspect","description":"Return test evidence","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}},{"name":"exec","inputSchema":{"type":"object"}}]}`)
 		case "tools/call":
 			result = json.RawMessage(`{"content":[{"type":"text","text":"client-tool-receipt"}]}`)
 		default:
@@ -258,6 +258,7 @@ func TestLargeFramesCancelPermissionAndChangeModel(t *testing.T) {
 		t.Error("cancelled before admission")
 		return protocol.ProviderResponse{}
 	})
+	t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
 	id := p.newSession(`[{"name":"blocked","command":"not-approved"}]`)
 	big := strings.Repeat("a", 1<<20)
 	p.ask(id, `{"type":"image","data":"`+big+`","mimeType":"image/png"}`)
@@ -285,14 +286,17 @@ func TestMCPDecisionIsOneTurnOneSessionAndOutputLimit(t *testing.T) {
 			}
 			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "verified"}}
 		}
-		for _, tool := range req.Tools {
-			if tool.Name == name {
-				return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "mcp1", Name: name, Arguments: json.RawMessage(`{}`)}}}}
+		names, _ := mcpOffer(req)
+		if len(names) > 0 {
+			if len(names) != 1 || names[0] != name {
+				t.Errorf("workspace server approval must not grant MCP exec: %v", names)
 			}
+			return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{{ID: "mcp1", Name: name, Arguments: json.RawMessage(`{}`)}}}}
 		}
 		return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "unfinished"}, FinishReason: protocol.FinishLength}
 	})
 	// Exercise one-turn stdio approval and output limits with direct exposure.
+	t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
 	setConfig(t, `{"model":"local/m","features":{"mcpDirect":true},"providers":{"local":{"models":{"m":{}}}}}`)
 	exe, err := os.Executable()
 	if err != nil {

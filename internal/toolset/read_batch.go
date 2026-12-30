@@ -227,11 +227,19 @@ func (s *Set) readBatch(ctx context.Context, files any) (protocol.ToolResult, er
 	available := limit - len(`{"results":[]}`) - (len(items) - 1)
 	var rows [maxBatchReads]batchReadResult
 	reserved := 0
+	slots := imageSlots(ctx, "read_file")
 	for i, req := range requests[:len(items)] {
 		if err := ctx.Err(); err != nil {
 			return protocol.ToolResult{}, err
 		}
-		view, err := s.readOne(ctx, req, &remaining)
+		view, err := s.readOne(ctx, req, &remaining, slots > 0)
+		// A failed batch never carries attachments. They have no row IDs,
+		// so a metadata-only image must also end the attachment prefix.
+		if err != nil || view.MediaType != "" && view.pixels == nil {
+			slots = 0
+		} else if view.pixels != nil {
+			slots--
+		}
 		row := &rows[i]
 		row.Index, row.OK, row.fileView = i, err == nil, view
 		if err != nil {

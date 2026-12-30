@@ -337,6 +337,7 @@ func classify(ctx context.Context, err error) *protocol.ProviderError {
 		out.PreSend = bad.preSend
 	case errors.As(err, &timeout):
 		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonTimeout
+		out.TimeoutKind = timeout.Kind
 	case errors.Is(err, errStreamCut):
 		out.Class, out.Reason = protocol.ClassAvailability, protocol.ReasonStreamIncomplete
 	case errors.As(err, &malformed):

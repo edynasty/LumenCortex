@@ -150,6 +150,7 @@ func (r *CallToolResult) detach(x *imageCollector) {
 type imageCollector struct {
 	payloadBytes int
 	images       []protocol.Image
+	originals    [protocol.MaxImages]protocol.Image // deduplicate before transcoding
 	summaries    map[string]string
 }
 
@@ -174,7 +175,7 @@ func (x *imageCollector) payload(mime, data string) string {
 			mime = sniffBlob(data)
 		}
 		img := protocol.Image{MIMEType: strings.ToLower(strings.TrimSpace(mime)), Data: data}
-		for _, previous := range x.images {
+		for _, previous := range x.originals[:len(x.images)] {
 			if previous.Data == data {
 				if previous.MIMEType != img.MIMEType {
 					return "[MCP image omitted: MIME type mismatch]"
@@ -182,7 +183,10 @@ func (x *imageCollector) payload(mime, data string) string {
 				return x.summaries[data]
 			}
 		}
-		if err := protocol.ValidateImages([]protocol.Image{img}); err != nil {
+		attachment := []protocol.Image{img}
+		if len(x.images) >= protocol.MaxImages {
+			summary = fmt.Sprintf("[MCP image omitted: maximum %d images]", protocol.MaxImages)
+		} else if err := protocol.NormalizeImages(attachment); err != nil {
 			summary = fmt.Sprintf("[MCP image omitted: %s]", err)
 			// Never echo a server-supplied type on validation failure.
 			if len(data) >= maxEncodedImage {
@@ -193,13 +197,10 @@ func (x *imageCollector) payload(mime, data string) string {
 				}
 			}
 		} else {
-			w, h := img.BudgetDimensions()
-			if len(x.images) >= protocol.MaxImages {
-				summary = fmt.Sprintf("[MCP image omitted: %s %dx%d; maximum %d images]", img.MIMEType, w, h, protocol.MaxImages)
-			} else {
-				x.images = append(x.images, img)
-				summary = fmt.Sprintf("[MCP image %d: %s %dx%d; image bytes omitted from text (live vision models only)]", len(x.images), img.MIMEType, w, h)
-			}
+			x.originals[len(x.images)] = img
+			x.images = append(x.images, attachment[0])
+			w, h := attachment[0].BudgetDimensions()
+			summary = fmt.Sprintf("[MCP image %d: %s %dx%d; image bytes omitted from text (live vision models only)]", len(x.images), attachment[0].MIMEType, w, h)
 		}
 	}
 	// Bad, short image values are often unrelated ordinary identifiers.

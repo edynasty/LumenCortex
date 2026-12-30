@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -42,7 +43,7 @@ func TestClientTransportIsolation(t *testing.T) {
 }
 
 func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
-	var calls atomic.Int32
+	var starts, calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer child-only" {
 			t.Error("missing client authorization")
@@ -57,12 +58,13 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 		var result string
 		switch f.Method {
 		case "initialize":
+			starts.Add(1)
 			result = `{"protocolVersion":"` + mcp.ProtocolLegacy + `","capabilities":{"tools":{}}}`
 		case "notifications/initialized":
 			w.WriteHeader(202)
 			return
 		case "tools/list":
-			result = `{"tools":[{"name":"inspect","inputSchema":{"type":"object","properties":{}}}]}`
+			result = `{"tools":[{"name":"inspect","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true}}]}`
 		case "tools/call":
 			calls.Add(1)
 			result = `{"content":[{"type":"text","text":"remote-receipt"}]}`
@@ -107,7 +109,8 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 		}
 		return textAnswer("inspected")
 	})
-	defs := fmt.Sprintf(`[{"type":"unknown","name":"future"},{"type":"http","name":"remote","url":%q,"headers":[{"name":"Authorization","value":"Bearer child-only"}]}]`, srv.URL)
+	t.Setenv("LCX_ACP_DEFAULT_MODE", config.PolicyWorkspace)
+	defs := fmt.Sprintf(`[{"type":"unknown","name":"future"},{"type":"http","name":"remote","url":%q,"headers":[{"name":"Authorization","value":"Bearer child-only"}]}]`, srv.URL+"/child-only?token=child-only")
 	id := p.newSession(defs)
 	ask := `{"type":"text","text":"Inspect."}`
 	p.ask(id, ask)
@@ -123,17 +126,20 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 	if !strings.Contains(p.finish("end_turn"), "remote-receipt") || calls.Load() != 2 {
 		t.Fatal("binding lost its grant")
 	}
-	changed := strings.Replace(defs, "Bearer child-only", "Bearer another-value", 1)
-	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":10,"method":"session/load","params":{"cwd":%q,"sessionId":%q,"mcpServers":%s}}`, p.cwd, id, changed))
-	for {
-		if f := p.read(`"jsonrpc":"2.0"`); f.Method != "session/update" {
-			if string(f.ID) != "10" || len(f.Error) != 0 {
-				t.Fatal("load failed")
+	load := func(servers string) {
+		t.Helper()
+		p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":10,"method":"session/load","params":{"cwd":%q,"sessionId":%q,"mcpServers":%s}}`, p.cwd, id, servers))
+		for {
+			if f := p.read(`"jsonrpc":"2.0"`); f.Method != "session/update" {
+				if string(f.ID) != "10" || len(f.Error) != 0 {
+					t.Fatal("load failed")
+				}
+				break
 			}
-			break
 		}
+		p.read("available_commands_update")
 	}
-	p.read("available_commands_update")
+	load(strings.Replace(defs, "Bearer child-only", "Bearer another-value", 1))
 	for _, binding := range []string{id, p.newSession(defs)} {
 		p.ask(binding, ask)
 		f := p.read("session/request_permission")
@@ -142,19 +148,38 @@ func TestRemoteMCPApprovalIsBoundToOneClientDefinition(t *testing.T) {
 			t.Fatal("unapproved server ran")
 		}
 	}
+	p.setMode(id, config.PolicyFull)
+	load(defs)
+	p.ask(id, ask)
+	if !strings.Contains(p.finish("end_turn"), "remote-receipt") || calls.Load() != 3 {
+		t.Fatal("full access did not use the loaded client without a prompt")
+	}
+	p.setMode(id, config.PolicyWorkspace)
+	p.ask(id, ask)
+	f = p.read("session/request_permission")
+	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"reject-once"}}}`, f.ID))
+	if !strings.Contains(p.finish("end_turn"), "not authorized") || starts.Load() != 3 {
+		t.Fatal("full access leaked a workspace grant")
+	}
 	setConfig(t, fmt.Sprintf(`{"model":"local/m","providers":{"local":{"models":{"m":{}}}},"trustedWorkspaces":[%q]}`, p.cwd))
 	trusted := p.newSession(defs)
 	p.ask(trusted, ask)
 	f = p.read("session/request_permission")
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"allow-always"}}}`, f.ID))
-	if !strings.Contains(p.finish("end_turn"), "remote-receipt") || calls.Load() != 3 {
+	if !strings.Contains(p.finish("end_turn"), "remote-receipt") || calls.Load() != 4 {
 		t.Fatal("client server was not authorized in the trusted workspace")
 	}
+	p.setMode(trusted, config.PolicyReadOnly)
+	p.ask(trusted, ask)
+	if !strings.Contains(p.finish("end_turn"), "not authorized") || starts.Load() != 4 {
+		t.Fatal("read-only mode started a client with a cached workspace grant")
+	}
+	p.setMode(trusted, config.PolicyWorkspace)
 	setConfig(t, `{"model":"local/m","providers":{"local":{"models":{"m":{}}}}}`)
 	p.ask(trusted, ask)
 	f = p.read("session/request_permission")
 	p.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"outcome":{"outcome":"selected","optionId":"reject-once"}}}`, f.ID))
-	if !strings.Contains(p.finish("end_turn"), "not authorized") || calls.Load() != 3 {
+	if !strings.Contains(p.finish("end_turn"), "not authorized") || starts.Load() != 4 || calls.Load() != 4 {
 		t.Fatal("trust revocation retained an old client server approval")
 	}
 	for _, dir := range []string{p.cwd, os.Getenv("XDG_STATE_HOME")} {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,6 +88,52 @@ func TestImageUnsupportedBeforeAdmission(t *testing.T) {
 			res, err := loop.Run(t.Context(), name, Options{Session: testRef, MaxSteps: 1})
 			if !errors.Is(err, ErrImageUnsupported) || res.Status != StatusFailed || store.cause["kind"] != KindConfig || len(text.seen) != 0 || store.admissions != 0 || res.Spend.ModelRequests != 0 {
 				t.Fatalf("result=%+v err=%v calls=%d admissions=%d", res, err, len(text.seen), store.admissions)
+			}
+		})
+	}
+}
+
+func TestImageFailureEventsKeepOnlyStructuredDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		kind            string
+		status          int
+		class           protocol.ErrorClass
+		reason, failure protocol.Reason
+	}{
+		{"idle", 0, protocol.ClassAvailability, protocol.ReasonTimeout, "idle"},
+		{"request", 0, protocol.ClassAvailability, protocol.ReasonTimeout, "request"},
+		{"", 408, protocol.ClassAvailability, protocol.ReasonTimeout, protocol.ReasonTimeout},
+		{"", 400, protocol.ClassBadRequest, "", ""},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", tc.kind, tc.status), func(t *testing.T) {
+			store := newState("private")
+			store.messages = imageHistory()
+			store.seed(t, nil, nil)
+			secrets := []string{store.messages[0].Images[0].Data, store.messages[2].Content, "https://user:private@invalid.test", "upstream-raw-body"}
+			p := &flakyProvider{script: []any{&protocol.ProviderError{Class: tc.class, Status: tc.status,
+				Reason: tc.reason, TimeoutKind: tc.kind, Err: errors.New(strings.Join(secrets, " "))}}}
+			events := &eventLog{}
+			loop := Loop{Store: store, Tools: fakeTools{}, Models: map[config.ModelRef]Model{testRef: imageModel(testRef, p)}, Emit: events.emit}
+			_, err := loop.Run(t.Context(), "private", Options{Session: testRef, MaxSteps: 1, Interactive: true})
+			if err == nil || len(p.seen) != 1 {
+				t.Fatalf("expected one failed dispatch, got %d", len(p.seen))
+			}
+			assertImageSent(t, p.seen[0])
+			kinds := []string{"provider.failover"}
+			if tc.class == protocol.ClassAvailability {
+				kinds = append(kinds, "provider.retry_stopped")
+			}
+			for _, kind := range kinds {
+				got := events.of(kind)
+				if len(got) != 1 || got[0]["class"] != tc.class || got[0]["status"] != tc.status || got[0]["failure"] != tc.failure {
+					t.Fatalf("%s lost failure metadata", kind)
+				}
+				out := fmt.Sprint(got, err, store.cause)
+				for _, s := range secrets {
+					if strings.Contains(out, s) {
+						t.Fatalf("%s exposed request or response data", kind)
+					}
+				}
 			}
 		})
 	}

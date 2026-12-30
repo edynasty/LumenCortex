@@ -313,8 +313,8 @@ func TestIdleAndRequestTimeouts(t *testing.T) {
 			if pe.PreSend || hits.Load() != 1 {
 				t.Fatalf("dispatched timeout must not imply zero spend or an adapter retry: preSend=%v, attempts=%d", pe.PreSend, hits.Load())
 			}
-			if got := timeoutOf(t, err); got.Kind != c.kind {
-				t.Fatalf("timeout kind=%s, want %s", got.Kind, c.kind)
+			if got := timeoutOf(t, err); got.Kind != c.kind || pe.TimeoutKind != c.kind {
+				t.Fatalf("timeout kind=%s, structured=%s, want %s", got.Kind, pe.TimeoutKind, c.kind)
 			}
 		})
 	}

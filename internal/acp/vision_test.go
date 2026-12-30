@@ -1,8 +1,12 @@
 package acp
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -63,6 +67,27 @@ func TestImageCapabilityAndPromptHistory(t *testing.T) {
 	p.read("available_commands_update")
 	if summaries != 2 {
 		t.Fatalf("replayed %d attachments", summaries)
+	}
+}
+
+func TestPromptNormalizesImagesAndResources(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 1600, 20))); err != nil {
+		t.Fatal(err)
+	}
+	data := base64.StdEncoding.EncodeToString(raw.Bytes())
+	got, err := parsePrompt([]json.RawMessage{
+		json.RawMessage(`{"type":"image","mimeType":"image/png","data":"` + data + `"}`),
+		json.RawMessage(`{"type":"text","text":"compare"}`),
+		json.RawMessage(`{"type":"resource","resource":{"uri":"memory:img","mimeType":"image/png","blob":"` + data + `"}}`),
+	})
+	if err != nil || got.text != "compare" || len(got.images) != 2 {
+		t.Fatalf("mixed prompt: %v", err)
+	}
+	for _, img := range got.images {
+		if w, h := img.BudgetDimensions(); w != 1568 || h != 20 || img.MIMEType != "image/jpeg" {
+			t.Fatalf("prompt retained original attachment: %s %dx%d", img.MIMEType, w, h)
+		}
 	}
 }
 

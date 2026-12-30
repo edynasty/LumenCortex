@@ -352,9 +352,9 @@ func validateRetryObservation(obs RetryObservation) error {
 	return checkRetryRef(obs.Model)
 }
 
-// nextRetryContract is the contract a Start stores. A new host input on a completed top-level conversation, or a new
-// session, starts a fresh allowance; any other Start (a resume, a model switch, a child) keeps the spent allowance and
-// only narrows the limit. Expired not-before instants are dropped; unexpired ones stay, even on a fresh turn.
+// nextRetryContract starts a fresh allowance for a new session or explicit input after a completed or
+// interrupted top-level turn. A resume, model switch alone or child keeps the spent allowance and can
+// only narrow the limit. Unexpired provider cooldowns survive even a fresh turn.
 func nextRetryContract(ctx context.Context, conn *sql.Conn, current Session, admission RunAdmission, start RunStart, at time.Time) (RetryContract, error) {
 	limit := *start.RetryLimit
 	if limit < 0 {
@@ -377,7 +377,7 @@ func nextRetryContract(ctx context.Context, conn *sql.Conn, current Session, adm
 		}
 		topLevel = !child
 	}
-	freshTurn := topLevel && current.Status == "completed" && start.Input != nil
+	freshTurn := topLevel && start.Input != nil && (current.Status == "completed" || current.Status == "interrupted")
 	var next RetryContract
 	switch {
 	case current.Retry == nil && !freshTurn && executedBefore(current):

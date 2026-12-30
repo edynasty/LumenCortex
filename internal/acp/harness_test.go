@@ -289,6 +289,7 @@ func TestACPHarnessCatalogLiveRouteLockAndPermissions(t *testing.T) {
 	c.read(`"id":3`)
 	// Keep the main binding busy before its first commit. A batch completion
 	// must update the replacement binding and defer, not lose, this one.
+	c.setMode(id, "workspace")
 	c.ask(id, `{"type":"text","text":"native"}`)
 	c.read("session/request_permission")
 	c.release()

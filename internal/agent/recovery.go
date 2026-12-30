@@ -264,6 +264,9 @@ func (e *RecoveryError) Unwrap() error { return e.Last }
 func failureDetail(err error) (protocol.Reason, int) {
 	var pe *protocol.ProviderError
 	if errors.As(err, &pe) {
+		if pe.Reason == protocol.ReasonTimeout && (pe.TimeoutKind == "idle" || pe.TimeoutKind == "request") {
+			return protocol.Reason(pe.TimeoutKind), pe.Status
+		}
 		return pe.Reason, pe.Status
 	}
 	return "", 0

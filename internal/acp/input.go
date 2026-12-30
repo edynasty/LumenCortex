@@ -79,7 +79,7 @@ func parsePrompt(blocks []json.RawMessage) (promptInput, error) {
 			return promptInput{}, errors.New("unsupported prompt block: expected text, image, resource_link or resource")
 		}
 	}
-	if err := protocol.ValidateImages(images); err != nil {
+	if err := protocol.NormalizeImages(images); err != nil {
 		return promptInput{}, err
 	}
 	return promptInput{text: out.String(), images: images}, nil
