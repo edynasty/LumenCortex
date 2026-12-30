@@ -383,7 +383,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
-	harness := method == hostapi.MethodListHarnesses || method == hostapi.MethodProbeHarness || method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission
+	harness := method == hostapi.MethodListHarnesses || method == hostapi.MethodHarnessCatalog || method == hostapi.MethodProbeHarness || method == hostapi.MethodHarnessState || method == hostapi.MethodAnswerHarnessPermission
 	if hostapi.IsP4Method(method) || harness {
 		if cc.TransportKind != hostapi.TransportDaemon {
 			return hostapi.NewError(hostapi.CodeNotSupported, "this method requires local daemon host")
@@ -399,13 +399,16 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 	if err != nil {
 		return err
 	}
-	if m.Kind == hostapi.KindCommand || method == hostapi.MethodProbeHarness {
+	// Active discovery owns child processes across the RPC. A cache-only
+	// catalog read, like a registry read, remains available during quiesce.
+	catalogRefresh := method == hostapi.MethodHarnessCatalog && ctx.Value(p4PreflightKey{}).(*p4Preflight).harness.refresh != ""
+	if m.Kind == hostapi.KindCommand || method == hostapi.MethodProbeHarness || catalogRefresh {
 		if err := f.beginMutation(); err != nil {
 			return err
 		}
 		defer f.mutations.Add(-1)
 	}
-	if f.quiescing.Load() && isQuiesceBlockedMethod(m.Name) {
+	if f.quiescing.Load() && (catalogRefresh || isQuiesceBlockedMethod(m.Name)) {
 		return hostapi.NewError(hostapi.CodeServerDraining, "workspace is quiescing; new top-level work is paused")
 	}
 	grant, err := cc.Gate.Capture(m.Capability)
@@ -437,7 +440,7 @@ func (f *WorkspaceFacade) CallWithReceiptWriter(
 			return err
 		}
 	}
-	if m.Since == "1.5" {
+	if m.Since == "1.5" || IsWP8Method(m.Name) {
 		if err := env.admitP3(ctx, m, request, grant, reqCaps); err != nil {
 			return err
 		}

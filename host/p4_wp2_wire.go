@@ -84,7 +84,13 @@ func validateP4WP2(method string, raw json.RawMessage) (hostapi.Scope, string, e
 		valid = read(&r) && validRef(r.Target) && hostapi.ValidP4Dec(r.Offset)
 	case hostapi.MethodDebugAgentStart:
 		var r hostapi.DebugAgentStartRequest
-		valid = read(&r) && (r.Intent.Mode == hostapi.ModeInteractive || r.Intent.Mode == hostapi.ModeNonInteractive) &&
+		if !read(&r) {
+			return empty, "", err
+		}
+		if err := hostapi.CheckStartServiceTier("", r.Intent.ServiceTier); err != nil {
+			return empty, "", err
+		}
+		valid = (r.Intent.Mode == hostapi.ModeInteractive || r.Intent.Mode == hostapi.ModeNonInteractive) &&
 			validP4DebugBreakpoints(r.Debug.Breakpoints) && validateIntentBounds(r.Intent.DeniedToolIDs, r.Intent.Limits) == nil &&
 			(r.Intent.Input == "" || !r.Intent.ContinueFlag && strings.TrimSpace(r.Intent.Input) != "")
 	case hostapi.MethodDebugAgentSnapshot:

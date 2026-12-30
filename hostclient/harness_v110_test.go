@@ -56,6 +56,30 @@ func TestHarnessSDKRefusesDowngradeAndMissingGrants(t *testing.T) {
 	}
 }
 
+func TestStartServiceTierRefusesDowngradeBeforeDispatch(t *testing.T) {
+	tr := &p3cSDKTransport{result: json.RawMessage(`{}`)}
+	ref := hostapi.IPCCommandMeta{CommandNamespace: "ns", CommandID: "cmd"}
+	for _, tc := range []struct {
+		version, transport, tier string
+		code                     hostapi.Code
+	}{
+		{"1.12", hostapi.TransportDaemon, "none", hostapi.CodeNotSupported},
+		{"1.13", hostapi.TransportEmbedded, "priority", hostapi.CodeNotSupported},
+		{"1.13", hostapi.TransportDaemon, "fast", hostapi.CodeInvalidArgument},
+	} {
+		c := p3cSDKClient(tr, tc.version, tc.transport, hostapi.SupportedCapabilities()...)
+		_, ordinary := c.StartIntent(t.Context(), hostapi.StartIntentRequest{ServiceTier: tc.tier})
+		_, debug := c.DebugAgentStart(t.Context(), ref, hostapi.DebugAgentStartRequest{Intent: hostapi.AgentDebugStartIntent{ServiceTier: tc.tier}})
+		if hostapi.CodeOf(ordinary) != tc.code || hostapi.CodeOf(debug) != tc.code || len(tr.calls) != 0 {
+			t.Fatalf("%+v: start=%v debug=%v calls=%v", tc, ordinary, debug, tr.calls)
+		}
+	}
+	legacy := p3cSDKClient(tr, "1.12", hostapi.TransportDaemon, hostapi.SupportedCapabilities()...)
+	if _, err := legacy.StartIntent(t.Context(), hostapi.StartIntentRequest{Mode: hostapi.ModeInteractive}); err != nil || len(tr.calls) != 1 || strings.Contains(string(tr.raw), "serviceTier") {
+		t.Fatalf("inheritance broke legacy Start: %s, %v", tr.raw, err)
+	}
+}
+
 func TestHarnessSDKRegistryAndIDNegotiation(t *testing.T) {
 	ctx := t.Context()
 	scope := hostapi.Scope{WorkspaceID: "w"}
@@ -108,6 +132,53 @@ func TestHarnessSDKRegistryAndIDNegotiation(t *testing.T) {
 	list, err := c.ListHarnesses(ctx, scope)
 	if err != nil || !slices.Equal(tr.calls, []string{hostapi.MethodListHarnesses}) || string(tr.raw) != `{"scope":{"workspaceId":"w"}}` || len(list) != 1 || list[0].ID != "my-agent" || list[0].LoginCommand != "example login" {
 		t.Fatalf("passive list: %v %s %+v %v", tr.calls, tr.raw, list, err)
+	}
+}
+
+func TestHarnessCatalogSDKAdmission(t *testing.T) {
+	ctx := t.Context()
+	tr := &p3cSDKTransport{result: json.RawMessage(`{"entries":[{"harness":"peer","label":"Example","status":"ready","configOptions":[{"id":"vendor-model","category":"model","currentValue":"a","options":[{"value":"a","name":"Example A"}]}]}]}`)}
+	base := []string{hostapi.CapWorkspace, hostapi.CapDaemonDetach, hostapi.CapExternalHarness}
+	req := hostapi.HarnessCatalogRequest{Scope: hostapi.Scope{WorkspaceID: "ws"}}
+	for _, tc := range []struct{ version, transport string }{
+		{"1.18", hostapi.TransportDaemon}, {"2.19", hostapi.TransportDaemon}, {"1.19", hostapi.TransportEmbedded},
+	} {
+		c := p3cSDKClient(tr, tc.version, tc.transport, hostapi.SupportedCapabilities()...)
+		if _, err := c.HarnessCatalog(ctx, req); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+	c := p3cSDKClient(tr, "1.19", hostapi.TransportDaemon, append(base, hostapi.CapExecutionIntent)...)
+	for i, grant := range c.handshake.Capabilities {
+		c.handshake.Capabilities[i].Permitted = false
+		for _, refresh := range []string{"stale", "all", ""} {
+			if grant.Name == hostapi.CapExecutionIntent && refresh == "" {
+				continue
+			}
+			if _, err := c.HarnessCatalog(ctx, hostapi.HarnessCatalogRequest{Scope: req.Scope, Refresh: refresh}); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+				t.Errorf("refresh %q without %s: %v", refresh, grant.Name, err)
+			}
+		}
+		c.handshake.Capabilities[i].Permitted = true
+	}
+	for _, bad := range []hostapi.HarnessCatalogRequest{
+		{}, {Scope: hostapi.Scope{WorkspaceID: "a/b"}}, {Scope: hostapi.Scope{WorkspaceID: "ws", SessionID: "s"}}, {Scope: req.Scope, Refresh: " all "},
+	} {
+		if _, err := c.HarnessCatalog(ctx, bad); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+			t.Errorf("accepted invalid request %+v: %v", bad, err)
+		}
+	}
+	if _, err := c.HarnessCatalog(WithCommand(ctx, hostapi.IPCCommandMeta{CommandID: "id"}), req); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument || len(tr.calls) != 0 {
+		t.Fatalf("refused catalog dispatched: %v, %v", tr.calls, err)
+	}
+	reader := p3cSDKClient(tr, "1.19", hostapi.TransportDaemon, base...)
+	entries, err := reader.HarnessCatalog(ctx, req)
+	if err != nil || string(tr.raw) != `{"scope":{"workspaceId":"ws"}}` || len(entries) != 1 || len(entries[0].ConfigOptions) != 1 || entries[0].ConfigOptions[0].ID != "vendor-model" {
+		t.Fatalf("passive read: %s, %+v, %v", tr.raw, entries, err)
+	}
+	req.Refresh = "all"
+	if _, err := c.HarnessCatalog(ctx, req); err != nil || string(tr.raw) != `{"scope":{"workspaceId":"ws"},"refresh":"all"}` || !slices.Equal(tr.calls, []string{hostapi.MethodHarnessCatalog, hostapi.MethodHarnessCatalog}) {
+		t.Fatalf("refresh: %v, %s, %v", tr.calls, tr.raw, err)
 	}
 }
 

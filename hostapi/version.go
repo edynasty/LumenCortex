@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 12
+	APIMinor = 19
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -60,6 +60,27 @@ const SchemaV111ID = "lc.hostapi.v1.11"
 
 // SchemaV112ID identifies the registry and session settings contract; wire protocol remains 1.0.
 const SchemaV112ID = "lc.hostapi.v1.12"
+
+// SchemaV113ID adds per-turn native service tiers; IPC framing remains 1.0.
+const SchemaV113ID = "lc.hostapi.v1.13"
+
+// SchemaV114ID adds scoped Git history and commit details; IPC framing remains 1.0.
+const SchemaV114ID = "lc.hostapi.v1.14"
+
+// SchemaV115ID adds daemon-managed Bot Homes and manual turns; IPC framing remains 1.0.
+const SchemaV115ID = "lc.hostapi.v1.15"
+
+// SchemaV116ID adds daemon-managed Goals; IPC framing remains 1.0.
+const SchemaV116ID = "lc.hostapi.v1.16"
+
+// SchemaV117ID adds Sentinel decisions, Routines and notifications; IPC framing remains 1.0.
+const SchemaV117ID = "lc.hostapi.v1.17"
+
+// SchemaV118ID adds authorized workspace dispatch. IPC framing remains 1.0.
+const SchemaV118ID = "lc.hostapi.v1.18"
+
+// SchemaV119ID adds a workspace-scoped external harness catalog; IPC framing remains 1.0.
+const SchemaV119ID = "lc.hostapi.v1.19"
 
 // Transport kinds a handshake reports.
 const (

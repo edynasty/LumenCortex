@@ -61,6 +61,24 @@ func TestP3CHandshakeProjection(t *testing.T) {
 	}
 }
 
+func TestGitHistoryHandshakeProjection(t *testing.T) {
+	gate := host.NewGrantGate(hostapi.SupportedCapabilities(), nil)
+	for _, minor := range []int{13, 14} {
+		visible := false
+		for _, c := range daemonHandshakeCapabilities(gate, minor) {
+			if c.Name == hostapi.CapGitHistory {
+				visible = true
+				if !c.Usable() {
+					t.Fatalf("explicit history grant unusable: %+v", c)
+				}
+			}
+		}
+		if visible != (minor == 14) {
+			t.Fatalf("1.%d: history visible=%t", minor, visible)
+		}
+	}
+}
+
 // A decision read cannot implicitly create, repair or fence continuity.
 // Exercise the real global SQLite authority, both before and after rotation.
 func TestP3CDecisionProofIsReadOnly(t *testing.T) {

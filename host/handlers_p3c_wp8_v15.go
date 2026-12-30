@@ -45,6 +45,8 @@ var wp8Routes = map[string]wp8Route{
 	hostapi.MethodWP8FilesRevision:          {func() wp8Request { return &hostapi.WP8FilesRevisionRequest{} }, handleWP8FilesRevision},
 	hostapi.MethodWP8FilesEditDiff:          {func() wp8Request { return &hostapi.WP8FilesEditDiffRequest{} }, handleWP8FilesEditDiff},
 	hostapi.MethodWP8GitStatus:              {func() wp8Request { return &hostapi.WP8GitStatusRequest{} }, handleWP8GitStatus},
+	hostapi.MethodGitHistory:                {func() wp8Request { return &hostapi.GitHistoryRequest{} }, handleGitHistory},
+	hostapi.MethodGitCommitDetail:           {func() wp8Request { return &hostapi.GitCommitDetailRequest{} }, handleGitCommitDetail},
 	hostapi.MethodWP8GitPatch:               {func() wp8Request { return &hostapi.WP8GitPatchRequest{} }, handleWP8GitPatch},
 	hostapi.MethodWP8WorktreesInspect:       {func() wp8Request { return &hostapi.WP8WorktreesInspectRequest{} }, handleWP8WorktreesInspect},
 	hostapi.MethodWP8SkillsList:             {func() wp8Request { return &hostapi.WP8SkillsListRequest{} }, handleWP8SkillsList},
@@ -75,7 +77,7 @@ func PreflightWP8Read(ctx context.Context, minor int, gate *GrantGate, method st
 	route, ok := wp8Routes[method]
 	m, known := hostapi.LookupMethod(method)
 	if !ok || !known || !hostapi.MethodAvailableAt(m, minor) {
-		return ctx, hostapi.NewError(hostapi.CodeNotSupported, "this method requires a negotiated Host API 1.5")
+		return ctx, hostapi.NewError(hostapi.CodeNotSupported, "method unavailable at negotiated Host API version")
 	}
 	req := route.newRequest()
 	if err := decode(raw, req); err != nil {
@@ -392,6 +394,73 @@ func handleWP8FilesEditDiff(ctx context.Context, h *callEnv, _ json.RawMessage) 
 	}
 	return p3Bounded(hostapi.WP8FilesEditDiffResponse{Path: path, BeforeRev: a.BeforeRev, AfterRev: after, Patch: patch, Bytes: len(patch)}, 512<<10)
 }
+
+// A Git byte cap alone does not bound JSON escaping. Keep complete rows
+// and explicitly signal a shorter projection rather than failing the read.
+func boundedGitProjection[T any](v any, rows *[]T, truncated *bool) (any, error) {
+	for {
+		out, err := wp8BoundedProjection(v)
+		if hostapi.CodeOf(err) != hostapi.CodePayloadTooLarge || len(*rows) == 0 {
+			return out, err
+		}
+		*rows = (*rows)[:len(*rows)/2]
+		*truncated = true
+	}
+}
+
+func gitHistoryError(err error) error {
+	switch {
+	case errors.Is(err, runtime.ErrNotGitRepository):
+		return wp8FileReason("not_git_repository")
+	case errors.Is(err, runtime.ErrGitDiffPairForbiddenPath):
+		return hostapi.NewError(hostapi.CodeNotSupported, "")
+	case errors.Is(err, runtime.ErrGitRevisionUnavailable):
+		return hostapi.NewError(hostapi.CodeNotFound, "")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return wp8MapHoldError(err)
+	default:
+		// Never expose Git diagnostics, credentialed URLs or local paths.
+		return hostapi.NewError(hostapi.CodePreconditionFailed, "Git history unavailable")
+	}
+}
+
+func handleGitHistory(ctx context.Context, h *callEnv, _ json.RawMessage) (any, error) {
+	a := h.p3.request.(*hostapi.GitHistoryRequest)
+	c, err := wp8FileCheckout(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	history, err := c.GitHistory(ctx, a.Ref, a.Limit)
+	if err != nil {
+		return nil, gitHistoryError(err)
+	}
+	v := hostapi.GitHistory{Branches: make([]hostapi.GitBranch, len(history.Branches)), Commits: make([]hostapi.GitCommitSummary, len(history.Commits)), Truncated: history.Truncated}
+	for i, b := range history.Branches {
+		v.Branches[i] = hostapi.GitBranch{Name: b.Name, Hash: b.Hash, Remote: b.Remote, Current: b.Current}
+	}
+	for i, row := range history.Commits {
+		v.Commits[i] = hostapi.GitCommitSummary{Hash: row.Hash, Parents: row.Parents, Subject: v17Sanitize(row.Subject), Author: v17Sanitize(row.Author), Timestamp: row.Timestamp}
+	}
+	return boundedGitProjection(&v, &v.Commits, &v.Truncated)
+}
+
+func handleGitCommitDetail(ctx context.Context, h *callEnv, _ json.RawMessage) (any, error) {
+	a := h.p3.request.(*hostapi.GitCommitDetailRequest)
+	c, err := wp8FileCheckout(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := c.GitCommitDetail(ctx, a.Hash)
+	if err != nil {
+		return nil, gitHistoryError(err)
+	}
+	v := hostapi.GitCommitDetail{Hash: detail.Hash, Body: v17Sanitize(detail.Body), Files: make([]hostapi.GitCommitFile, len(detail.Files)), Truncated: detail.Truncated}
+	for i, file := range detail.Files {
+		v.Files[i] = hostapi.GitCommitFile{Path: file.Path, Status: file.Status}
+	}
+	return boundedGitProjection(&v, &v.Files, &v.Truncated)
+}
+
 func handleWP8GitStatus(ctx context.Context, h *callEnv, _ json.RawMessage) (any, error) {
 	a := h.p3.request.(*hostapi.WP8GitStatusRequest)
 	c, err := wp8FileCheckout(ctx, h)

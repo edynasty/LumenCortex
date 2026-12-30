@@ -90,6 +90,25 @@ func (c *Client) WP8FilesEditDiff(ctx context.Context, req hostapi.WP8FilesEditD
 	return callV15[hostapi.WP8FilesEditDiffResponse](ctx, c, hostapi.MethodWP8FilesEditDiff, req, caps...)
 }
 
+func callGitRead[T any](ctx context.Context, c *Client, method string, scope hostapi.Scope, req any) (T, error) {
+	major, minor, err := hostapi.ParseVersion(c.handshake.HostAPI)
+	m, known := hostapi.LookupMethod(method)
+	if err != nil || major != hostapi.APIMajor || !known || !hostapi.MethodAvailableAt(m, minor) {
+		var zero T
+		return zero, hostapi.NewError(hostapi.CodeNotSupported, "Git history requires Host API 1.14")
+	}
+	caps := append([]string{m.Capability}, hostapi.WP8BaseCapabilities(method, scope, "")...)
+	return callV15[T](ctx, c, method, req, caps...)
+}
+
+func (c *Client) GitHistory(ctx context.Context, req hostapi.GitHistoryRequest) (hostapi.GitHistory, error) {
+	return callGitRead[hostapi.GitHistory](ctx, c, hostapi.MethodGitHistory, req.Scope, req)
+}
+
+func (c *Client) GitCommitDetail(ctx context.Context, req hostapi.GitCommitDetailRequest) (hostapi.GitCommitDetail, error) {
+	return callGitRead[hostapi.GitCommitDetail](ctx, c, hostapi.MethodGitCommitDetail, req.Scope, req)
+}
+
 // WP8GitStatus queries git.status without creating a command or receipt.
 func (c *Client) WP8GitStatus(ctx context.Context, req hostapi.WP8GitStatusRequest) (hostapi.WP8GitStatusResponse, error) {
 	caps := []string{hostapi.CapWP8GitStatus}

@@ -7,6 +7,7 @@ import "regexp"
 const (
 	CapExternalHarness            = "execution.external-harness.v1"
 	MethodListHarnesses           = "execution.harness.list"
+	MethodHarnessCatalog          = "execution.harness.catalog"
 	MethodProbeHarness            = "execution.harness.probe"
 	MethodHarnessState            = "execution.harness.state"
 	MethodAnswerHarnessPermission = "execution.harness.answerPermission"
@@ -20,6 +21,10 @@ var v110Catalog = []Method{
 
 var v112Catalog = []Method{
 	{MethodListHarnesses, KindQuery, CapExternalHarness, "ListHarnessesRequest", "ListHarnessesResponse", true, "1.12"},
+}
+
+var v119Catalog = []Method{
+	{MethodHarnessCatalog, KindQuery, CapExternalHarness, "HarnessCatalogRequest", "HarnessCatalogResponse", true, "1.19"},
 }
 
 // HarnessDescriptor is display metadata from Core, never an agent's proposed
@@ -38,6 +43,40 @@ type ListHarnessesResponse struct {
 	Harnesses []HarnessDescriptor `json:"harnesses"`
 }
 
+// HarnessCatalogRequest defaults to a cache-only read. Both "stale" (missing
+// or expired entries) and "all" may start agents and require execution intent.
+type HarnessCatalogRequest struct {
+	Scope   Scope  `json:"scope"`
+	Refresh string `json:"refresh,omitempty"`
+}
+
+func (r HarnessCatalogRequest) Validate() error {
+	if !ValidP4ID(r.Scope.WorkspaceID) || r.Scope.SessionID != "" {
+		return NewError(CodeInvalidArgument, "workspace scope required")
+	}
+	switch r.Refresh {
+	case "", "stale", "all":
+		return nil
+	default:
+		return NewError(CodeInvalidArgument, "unknown harness catalog refresh mode")
+	}
+}
+
+// HarnessCatalogEntry contains discovery metadata only, not launch authority,
+// session state or a transcript. Only a ready entry offers selectable options.
+type HarnessCatalogEntry struct {
+	Harness       string          `json:"harness"`
+	Label         string          `json:"label"`
+	Status        string          `json:"status"`
+	Version       string          `json:"version,omitempty"`
+	UpdatedAt     string          `json:"updatedAt,omitempty"`
+	ConfigOptions []HarnessOption `json:"configOptions,omitempty"`
+}
+
+type HarnessCatalogResponse struct {
+	Entries []HarnessCatalogEntry `json:"entries"`
+}
+
 var externalHarnessID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 
 // CheckExternalHarnessID checks wire syntax and version only. The daemon
@@ -52,11 +91,11 @@ func CheckExternalHarnessID(id string, minor int) error {
 	return nil
 }
 
-// HarnessRequiredCapabilities is shared by IPC admission and the SDK. A
-// permission reply returns the same live presentation as a state read.
+// HarnessRequiredCapabilities gives the fixed grants shared by IPC admission
+// and the SDK. Catalog refreshes additionally require CapExecutionIntent.
 func HarnessRequiredCapabilities(method string, session bool) []string {
 	caps := []string{CapExternalHarness, CapWorkspace, CapDaemonDetach}
-	if method == MethodListHarnesses {
+	if method == MethodListHarnesses || method == MethodHarnessCatalog {
 		return caps
 	}
 	if session {

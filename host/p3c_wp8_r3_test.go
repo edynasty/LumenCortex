@@ -60,6 +60,48 @@ func TestWP8R301HostGitSymlinkPermissionDenied(t *testing.T) {
 	}
 }
 
+func TestGitHistoryAdmissionAndProjection(t *testing.T) {
+	ctx := t.Context()
+	h := wp8R3Harness(t, true)
+	const secret = "sk-abcdefghijklmnopqrstuvwxy"
+	runGitHostTest(t, h.workspace, "commit", "--allow-empty", "-m", "fix "+secret, "-m", "body "+h.workspace)
+	scope := h.client.Session(h.session("history").SessionID)
+	req := hostapi.GitHistoryRequest{Scope: scope, Limit: 1}
+	got, err := h.client.GitHistory(ctx, req)
+	if err != nil || len(got.Commits) != 1 || strings.Contains(got.Commits[0].Subject, secret) || !strings.HasPrefix(got.Commits[0].Subject, "fix ") {
+		t.Fatalf("history: %+v, %v", got, err)
+	}
+	detail := hostapi.GitCommitDetailRequest{Scope: scope, Hash: got.Commits[0].Hash}
+	v, err := h.client.GitCommitDetail(ctx, detail)
+	if err != nil || v.Hash != detail.Hash || v.Body != "body [local]" || v.Files == nil {
+		t.Fatalf("detail: %+v, %v", v, err)
+	}
+	for _, ref := range []string{"--all", "HEAD~1", "refs/heads/a..b", "refs/archive/private"} {
+		if _, err := h.client.GitHistory(ctx, hostapi.GitHistoryRequest{Scope: scope, Ref: ref, Limit: 2}); hostapi.CodeOf(err) != hostapi.CodeInvalidArgument {
+			t.Fatalf("ref %q: %v", ref, err)
+		}
+	}
+	for _, drop := range []string{hostapi.CapGitHistory, hostapi.CapFilesRead, hostapi.CapWP8GitStatus, hostapi.CapSessionsRead} {
+		var grants []string
+		for _, cap := range hostapi.SupportedCapabilities() {
+			if cap != drop {
+				grants = append(grants, cap)
+			}
+		}
+		h.server.SetGrants(grants)
+		if _, err := h.client.GitHistory(ctx, req); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+			t.Fatalf("history without %s: %v", drop, err)
+		}
+		if _, err := h.client.GitCommitDetail(ctx, detail); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+			t.Fatalf("detail without %s: %v", drop, err)
+		}
+	}
+	untrusted := newHarness(t, nil, harnessOptions{git: true, grants: hostapi.SupportedCapabilities()})
+	if _, err := untrusted.client.GitHistory(ctx, hostapi.GitHistoryRequest{Scope: untrusted.client.Workspace(), Limit: 2}); hostapi.CodeOf(err) != hostapi.CodeWorkspaceUntrusted {
+		t.Fatalf("untrusted history: %v", err)
+	}
+}
+
 func TestWP8R302HostNonGitNotSupported(t *testing.T) {
 	h := wp8R3Harness(t, false)
 	ctx := context.Background()

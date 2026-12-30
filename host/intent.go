@@ -23,8 +23,35 @@ func handleStartIntent(ctx context.Context, h *callEnv, raw json.RawMessage) (an
 	return startHostIntent(ctx, h, req, nil, raw)
 }
 
+// Like the other additive constraints, even an empty serviceTier member is
+// unknown to an older contract. Inspect decoded names, including escaped ones.
+func rejectLegacyServiceTier(minor int, raw json.RawMessage) error {
+	if minor >= hostapi.StartServiceTierMinor {
+		return nil
+	}
+	var fields struct {
+		ServiceTier json.RawMessage `json:"serviceTier"`
+		Intent      struct {
+			ServiceTier json.RawMessage `json:"serviceTier"`
+		} `json:"intent"`
+	}
+	if json.Unmarshal(raw, &fields) != nil || fields.ServiceTier != nil || fields.Intent.ServiceTier != nil {
+		return hostapi.NewError(hostapi.CodeNotSupported, "serviceTier requires Host API 1.13 on a local daemon")
+	}
+	return nil
+}
+
 func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentRequest, debug *runtime.AgentDebugOptions, raw json.RawMessage) (any, error) {
 	invalid := func(message string) error { return hostapi.NewError(hostapi.CodeInvalidArgument, message) }
+	if err := rejectLegacyServiceTier(h.cc.HostAPIMinor, raw); err != nil {
+		return nil, err
+	}
+	if req.ServiceTier != "" && h.cc.TransportKind != hostapi.TransportDaemon {
+		return nil, hostapi.NewError(hostapi.CodeNotSupported, "serviceTier requires a local daemon")
+	}
+	if err := hostapi.CheckStartServiceTier(req.Harness, req.ServiceTier); err != nil {
+		return nil, err
+	}
 	if req.Mode != hostapi.ModeInteractive && req.Mode != hostapi.ModeNonInteractive {
 		return nil, invalid("mode must be interactive or non_interactive")
 	}
@@ -79,6 +106,7 @@ func startHostIntent(ctx context.Context, h *callEnv, req hostapi.StartIntentReq
 	}
 	opts := runtime.AgentOptions{Input: req.Input, Agent: req.AgentID, ModelRef: config.ModelRef(req.ModelRef), Effort: config.Effort(req.Effort), Policy: string(req.Policy), Interactive: req.Mode == hostapi.ModeInteractive, Delegation: req.Delegation, ToolDenylist: req.DeniedToolIDs}
 	opts.ManualModel = req.ModelRef != ""
+	opts.ServiceTier = req.ServiceTier
 	opts.Harness, opts.HarnessSettings, opts.HarnessPaths = req.Harness, harnessSettings(req.HarnessSettings), req.HarnessPaths
 	namespace, command := req.CommandNamespace, req.CommandID
 	if h.cc.CommandMeta != nil {

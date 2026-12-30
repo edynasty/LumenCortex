@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -62,6 +63,7 @@ type Daemon struct {
 	clients        *ClientStore
 	globalReceipts *GlobalReceiptStore
 	workspaces     *WorkspaceManager
+	bots           *botManager
 	cleanup        *cleanupTracker
 	ipc            *IPCServer
 
@@ -107,7 +109,9 @@ func Start(cfg Config) (*Daemon, error) {
 		_ = inst.Close()
 		return nil, err
 	}
-	globalReceipts, err := OpenGlobalReceiptStore(context.Background(), paths.StateDir)
+	// Hold orphan reconciliation until we can join a reserved Turn to its
+	// authoritative admission. Startup still owns both exclusive locks.
+	globalReceipts, err := openGlobalReceiptStore(context.Background(), paths.StateDir, false)
 	if err != nil {
 		_ = inst.Close()
 		return nil, err
@@ -117,8 +121,15 @@ func Start(cfg Config) (*Daemon, error) {
 	if version == "" {
 		version = "dev"
 	}
+	stateRoot, err := filepath.EvalSymlinks(paths.StateDir)
+	if err != nil {
+		_ = globalReceipts.Close()
+		_ = inst.Close()
+		return nil, err
+	}
 	wsMgr := NewWorkspaceManager(WorkspaceManagerConfig{
 		debugStateDir:           paths.StateDir,
+		botRoot:                 filepath.Join(stateRoot, "bots"),
 		ProductVersion:          version,
 		ProviderFactory:         cfg.ProviderFactory,
 		CredentialResolver:      cfg.CredentialResolver,
@@ -155,12 +166,24 @@ func Start(cfg Config) (*Daemon, error) {
 		stopCh:         make(chan struct{}),
 	}
 
+	d.bots = newBotManager(d)
+	d.clients.onAuthorityChange = d.bots.refresh
+	d.bots.restore()
+	if err := d.recoverGlobalReceipts(context.Background()); err != nil {
+		d.bots.close()
+		wsMgr.StopAll(context.Background())
+		_ = globalReceipts.Close()
+		_ = inst.Close()
+		return nil, fmt.Errorf("daemon: recover global command receipts: %w", err)
+	}
 	clients.SetOnRevoke(func(clientID string) {
 		_ = d.globalReceipts.RetireActiveForPrincipal(context.Background(), clientID)
 	})
 	// Opus O05: reconcile offline/cross-process revocations on startup so no revoked or removed
 	// client retains an active namespace in global_receipts.db.
 	if _, err := d.globalReceipts.RetireActiveForRevokedOrUnknownPrincipals(context.Background(), clients.ActiveClientIDs()); err != nil {
+		d.bots.close()
+		wsMgr.StopAll(context.Background())
 		_ = globalReceipts.Close()
 		_ = inst.Close()
 		return nil, fmt.Errorf("daemon: reconcile revoked client namespaces: %w", err)
@@ -240,6 +263,12 @@ func Start(cfg Config) (*Daemon, error) {
 			hostapi.MethodSkillsSetEnabled:        d.handleGlobalSkill,
 		},
 	})
+
+	for _, method := range hostapi.Catalog() {
+		if hostapi.IsBotMethod(method.Name) {
+			d.ipc.SetDaemonHandler(method.Name, d.botHandler(method))
+		}
+	}
 
 	ln := inst.Listener
 	go func() {
@@ -565,7 +594,12 @@ func (d *Daemon) RunGlobalDurable(
 		// Opus O05: bind canonical requiredCapabilities into intentDigest so reusing the same
 		// commandId with a different requiredCapabilities set returns IDEMPOTENCY_CONFLICT.
 		if !boundGlobalMethod(method) {
-			intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(intentDigest+"\x00"+strings.Join(reqCaps, ",")))
+			bound := intentDigest + "\x00" + strings.Join(reqCaps, ",")
+			if hostapi.IsBotMethod(method) {
+				intentDigest = d.globalReceipts.SensitiveIntentDigest(method+"#reqcaps", client.ClientID, bound)
+			} else {
+				intentDigest = PlainIntentDigest(method+"#reqcaps", client.ClientID, []byte(bound))
+			}
 		}
 	}
 	ns := strings.TrimSpace(req.Command.CommandNamespace)
@@ -628,6 +662,11 @@ func (d *Daemon) RunGlobalDurable(
 					return nil, nil, hostapi.NewError(hostapi.CodeOutcomeUnknown, "")
 				}
 				return prior.Reply, &pub, nil
+			}
+			if method == hostapi.MethodBotBindingPut || method == hostapi.MethodBotBindingRevoke {
+				if err := d.bots.authorizeBindingReplay(ctx, client, existing.ResultJSON); err != nil {
+					return nil, nil, botError(err)
+				}
 			}
 			return json.RawMessage(existing.ResultJSON), &pub, nil
 		default:
@@ -763,6 +802,11 @@ func (d *Daemon) handleGlobalCommandReceipt(ctx context.Context, client *Authent
 	if err != nil {
 		return hostapi.CommandReceipt{}, d.mapGlobalReceiptError(ctx, client.ClientID, err)
 	}
+	if hostapi.IsBotMethod(rec.Method) {
+		if err := holdBotReceipt(ctx, client, rec); err != nil {
+			return hostapi.CommandReceipt{}, err
+		}
+	}
 	if boundGlobalMethod(rec.Method) {
 		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
 			return hostapi.CommandReceipt{}, err
@@ -784,12 +828,18 @@ func (d *Daemon) handleGlobalReceiptAcknowledge(ctx context.Context, client *Aut
 		return hostapi.AcknowledgeReceiptResult{}, err
 	}
 	release()
-	if rec, gerr := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID); gerr == nil && boundGlobalMethod(rec.Method) {
+	rec, gerr := d.globalReceipts.Get(ctx, req.CommandNamespace, req.CommandID, client.ClientID)
+	if gerr != nil {
+		return hostapi.AcknowledgeReceiptResult{}, host.AcknowledgeReceiptError(gerr)
+	}
+	if hostapi.IsBotMethod(rec.Method) {
+		if err := holdBotReceipt(ctx, client, rec); err != nil {
+			return hostapi.AcknowledgeReceiptResult{}, err
+		}
+	} else if boundGlobalMethod(rec.Method) {
 		if err := d.holdP4GlobalReceipt(ctx, client, rec); err != nil {
 			return hostapi.AcknowledgeReceiptResult{}, err
 		}
-	} else if gerr != nil {
-		return hostapi.AcknowledgeReceiptResult{}, host.AcknowledgeReceiptError(gerr)
 	}
 	res, err := d.globalReceipts.AcknowledgeOutcomeUnknown(ctx, req.CommandNamespace, req.CommandID, client.ClientID)
 	if err != nil {

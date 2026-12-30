@@ -47,6 +47,24 @@ func (c *Client) ListHarnesses(ctx context.Context, scope hostapi.Scope) ([]host
 	return res.Harnesses, err
 }
 
+// HarnessCatalog reads the workspace cache or explicitly refreshes it. Never
+// fall back to per-agent probes when the daemon lacks the catalog method.
+func (c *Client) HarnessCatalog(ctx context.Context, req hostapi.HarnessCatalogRequest) ([]hostapi.HarnessCatalogEntry, error) {
+	if err := c.requireHarness(ctx, hostapi.MethodHarnessCatalog, req.Scope); err != nil {
+		return nil, err
+	}
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	if req.Refresh != "" {
+		if err := c.require(hostapi.CapExecutionIntent); err != nil {
+			return nil, err
+		}
+	}
+	res, err := callAs[hostapi.HarnessCatalogResponse](ctx, c, hostapi.MethodHarnessCatalog, req)
+	return res.Entries, err
+}
+
 func (c *Client) callHarness(ctx context.Context, method string, scope hostapi.Scope, req any) (hostapi.HarnessView, error) {
 	if err := c.requireHarness(ctx, method, scope); err != nil {
 		return hostapi.HarnessView{}, err

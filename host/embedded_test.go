@@ -55,7 +55,7 @@ func TestHandshakeReportsSupportAvailabilityAndPermissionSeparately(t *testing.T
 }
 
 func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
-	h := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapSessionsRead}})
+	h := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapSessionsRead, hostapi.CapGoalInspect, hostapi.CapGoalManage, hostapi.CapGoalAuthorize, hostapi.CapCardAnswer, hostapi.CapRoutineApprove, hostapi.CapNotificationTest}})
 	ctx := context.Background()
 	cases := []struct {
 		name string
@@ -65,6 +65,8 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 		{"newer major", hostapi.HandshakeRequest{HostAPI: "2.0"}, hostapi.CodeVersionIncompatible},
 		{"malformed version", hostapi.HandshakeRequest{HostAPI: "one"}, hostapi.CodeInvalidArgument},
 		{"required unsupported", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapDaemonDetach}}, hostapi.CodeNotSupported},
+		{"goal even with explicit grant", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapGoalManage}}, hostapi.CodeNotSupported},
+		{"sentinel even with explicit grant", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapCardAnswer}}, hostapi.CodeNotSupported},
 		{"required unknown", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{"future.capability.v9"}}, hostapi.CodeNotSupported},
 		{"required ungranted", hostapi.HandshakeRequest{HostAPI: hostapi.APIVersion, RequiredCapabilities: []string{hostapi.CapExecutionStart}}, hostapi.CodePermissionDenied},
 	}
@@ -73,6 +75,17 @@ func TestHandshakeRefusesWhatTheServerCannotHonour(t *testing.T) {
 		_, err := h.server.Call(ctx, hostapi.MethodHandshake, raw)
 		if got := codeOf(t, err); got != c.want {
 			t.Fatalf("%s: got %s want %s", c.name, got, c.want)
+		}
+	}
+	for _, method := range hostapi.Catalog() {
+		if !hostapi.IsGoalMethod(method.Name) && !hostapi.IsSentinelMethod(method.Name) {
+			continue
+		}
+		if status := h.client.Capability(method.Capability); status.Supported || status.Available || status.Permitted {
+			t.Errorf("embedded advertised daemon-only capability: %+v", status)
+		}
+		if _, err := h.server.Call(ctx, method.Name, json.RawMessage(`{}`)); hostapi.CodeOf(err) != hostapi.CodeNotSupported {
+			t.Errorf("embedded did not refuse %s before body validation: %v", method.Name, err)
 		}
 	}
 	// A newer minor of the same major is accepted.
@@ -290,6 +303,8 @@ func TestScopeIsBoundToTheServedWorkspace(t *testing.T) {
 		hostapi.MethodWP8FilesRevision:             `{"scope":` + foreignWS + `,"path":"README.md"}`,
 		hostapi.MethodWP8FilesEditDiff:             `{"scope":` + foreignWS + `,"path":"README.md"}`,
 		hostapi.MethodWP8GitStatus:                 `{"scope":` + foreignWS + `}`,
+		hostapi.MethodGitHistory:                   `{"scope":` + foreignWS + `,"limit":10}`,
+		hostapi.MethodGitCommitDetail:              `{"scope":` + foreignWS + `,"hash":"` + strings.Repeat("a", 40) + `"}`,
 		hostapi.MethodWP8GitPatch:                  `{"scope":` + foreignWS + `,"staged":false}`,
 		hostapi.MethodWP8WorktreesInspect:          `{"scope":` + foreignSess + `,"kind":"runtime"}`,
 		hostapi.MethodWP8SkillsList:                `{"scope":` + foreignWS + `}`,

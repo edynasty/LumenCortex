@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -292,22 +293,36 @@ func (i *Instance) Close() error {
 // VerifyEndpointPeer binds the stop target to the kernel-authenticated peer,
 // not just the PID in a potentially stale rendezvous file.
 func VerifyEndpointPeer(paths ProfilePaths, ep EndpointInfo) error {
-	if ep.Profile != paths.Profile || ep.SocketPath != paths.SocketPath || ep.PID <= 1 || ep.PID == os.Getpid() {
+	if ep.PID == os.Getpid() {
 		return ErrPeerMismatch
 	}
-	conn, err := net.DialTimeout("unix", paths.SocketPath, time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := DialVerifiedEndpoint(ctx, paths, ep)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	return conn.Close()
+}
+
+// DialVerifiedEndpoint checks the actual socket before a client writes credentials to it.
+func DialVerifiedEndpoint(ctx context.Context, paths ProfilePaths, ep EndpointInfo) (net.Conn, error) {
+	if ep.Profile != paths.Profile || ep.SocketPath != paths.SocketPath || ep.PID <= 1 {
+		return nil, ErrPeerMismatch
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", paths.SocketPath)
+	if err != nil {
+		return nil, err
+	}
 	peer, err := verifyUnixPeerCred(conn)
+	if err == nil && peer.PID != ep.PID {
+		err = ErrPeerMismatch
+	}
 	if err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
-	if peer.PID != ep.PID {
-		return ErrPeerMismatch
-	}
-	return nil
+	return conn, nil
 }
 
 // VerifiedDefault reports whether the kernel peer and both ownership locks identify the default

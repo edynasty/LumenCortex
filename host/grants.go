@@ -70,6 +70,18 @@ func (g *GrantGate) SetGrants(grants []string) {
 	}
 	g.mu.Lock()
 	g.grants = m
+	g.advanceAndDrainLocked()
+}
+
+// Invalidate fences captured authorizations after a scope change without
+// writing a possibly stale copy of a concurrent capability replacement.
+func (g *GrantGate) Invalidate() {
+	g.mu.Lock()
+	g.advanceAndDrainLocked()
+}
+
+// Called with mu held; returns unlocked.
+func (g *GrantGate) advanceAndDrainLocked() {
 	newGen, cb := g.advanceGenerationLocked()
 	g.mu.Unlock()
 

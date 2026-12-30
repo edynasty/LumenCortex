@@ -95,6 +95,9 @@ func newP4ImportFixture(t *testing.T) *p4ImportFixture {
 		t.Fatal(err)
 	}
 	t.Setenv("PI_CODING_AGENT_DIR", base)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, ".local", "share"))
 	src := &p4ImportSource{root: filepath.Join(base, "sessions")}
 	fixture := newP4FixtureOptions(t, true, func(opts *runtime.Options) {
 		opts.Plugins = append(opts.Plugins, src)
@@ -213,6 +216,14 @@ func (f *p4ImportFixture) read(path string) []byte {
 	return raw
 }
 
+func p4ImportIDs(view hostapi.SessionImportSourcesView) string {
+	var ids []string
+	for _, source := range view.Sources {
+		ids = append(ids, source.ID)
+	}
+	return strings.Join(ids, ",")
+}
+
 func TestP4WP2SessionImportPreviewAndReceipt(t *testing.T) {
 	f := newP4ImportFixture(t)
 	root, child := f.read(f.file), f.read(f.child)
@@ -221,9 +232,11 @@ func TestP4WP2SessionImportPreviewAndReceipt(t *testing.T) {
 	f.call(f.cc(""), hostapi.MethodSessionImportSources, hostapi.SessionImportSourcesRequest{
 		Scope: f.scope(), AttachmentID: f.attachment,
 	}, &sources, "")
-	if len(sources.Sources) != 2 || sources.Sources[0].ID != "fixture" || sources.Sources[0].Name != "fixture" ||
-		!sources.Sources[0].Available || sources.Sources[0].Converter != 7 || sources.Sources[1].ID != "omp" {
-		t.Fatal("catalogue did not project the two running sources")
+	if p4ImportIDs(sources) != "agy,claude,codex,fixture,omp,opencode,vscode" {
+		t.Fatalf("unexpected running sources: %s", p4ImportIDs(sources))
+	}
+	if s := sources.Sources[3]; s.Name != "fixture" || !s.Available || s.Converter != 7 {
+		t.Fatal("catalogue did not project the fixture source")
 	}
 	entry := f.selected()
 	if entry.AlreadyImported || entry.SourceChanged || entry.Title != "" || f.src.loads.Load() != 0 {
@@ -403,7 +416,7 @@ func TestP4WP2SessionImportPagination(t *testing.T) {
 	f.call(f.cc(""), hostapi.MethodSessionImportSources, hostapi.SessionImportSourcesRequest{
 		Scope: f.scope(), AttachmentID: f.attachment,
 	}, &sources, "")
-	if len(sources.Sources) != 1 || sources.Sources[0].ID != "omp" {
+	if p4ImportIDs(sources) != "agy,claude,codex,omp,opencode,vscode" {
 		t.Fatal("disabled source still present")
 	}
 	if err := f.engine.ReconcilePluginsDesired(context.Background(), nil); err != nil {

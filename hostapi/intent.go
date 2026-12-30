@@ -32,6 +32,7 @@ type StartIntentRequest struct {
 	AgentID              string           `json:"agentId,omitempty"`
 	ModelRef             string           `json:"modelRef,omitempty"`
 	Effort               string           `json:"effort,omitempty"`
+	ServiceTier          string           `json:"serviceTier,omitempty"`
 	Mode                 string           `json:"mode"`
 	Policy               Policy           `json:"policy,omitempty"`
 	Delegation           string           `json:"delegation,omitempty"`
@@ -41,6 +42,24 @@ type StartIntentRequest struct {
 	Harness              string           `json:"harness,omitempty"`
 	HarnessSettings      []HarnessSetting `json:"harnessSettings,omitempty"`
 	HarnessPaths         []string         `json:"harnessPaths,omitempty"`
+}
+
+// StartServiceTierMinor is the first daemon contract that honors a tier on both
+// ordinary and debug starts. Omission inherits; "none" suppresses even an agent tier.
+const StartServiceTierMinor = 13
+
+// CheckStartServiceTier validates the native Fast switch, not arbitrary catalog policies.
+func CheckStartServiceTier(harness, tier string) error {
+	if tier == "" {
+		return nil
+	}
+	if harness != "" && harness != "lcx" {
+		return NewError(CodeNotSupported, "serviceTier requires native execution")
+	}
+	if tier != "none" && tier != "priority" {
+		return NewError(CodeInvalidArgument, "serviceTier must be priority or none")
+	}
+	return nil
 }
 
 // EffectiveIntent describes admission-time bounds. Actual Auto and failover effort are

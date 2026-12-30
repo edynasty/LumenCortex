@@ -39,6 +39,7 @@ type ClientRecord struct {
 	PrincipalName   string               `json:"principalName"`
 	TokenSalt       string               `json:"tokenSalt,omitempty"`
 	TokenHash       string               `json:"tokenHash,omitempty"`
+	ScopeGeneration int64                `json:"scopeGeneration,omitempty"`
 	Grants          []string             `json:"grants"`
 	WorkspaceScopes []string             `json:"workspaceScopes"`
 	IntentAuthority host.IntentAuthority `json:"intentAuthority"`
@@ -115,11 +116,12 @@ type ClientStore struct {
 	path     string
 	tracker  *ConnTracker
 
-	mu       sync.RWMutex
-	records  map[string]ClientRecord
-	gates    map[string]*host.GrantGate
-	onRevoke func(clientID string)
-	lastStat fileFingerprint
+	mu                sync.RWMutex
+	records           map[string]ClientRecord
+	gates             map[string]*host.GrantGate
+	onRevoke          func(clientID string)
+	onAuthorityChange func() // local mutations only, invoked after gate drain and file unlock
+	lastStat          fileFingerprint
 }
 
 // SetOnRevoke registers a callback invoked after a client is permanently revoked on disk
@@ -169,6 +171,13 @@ func (s *ClientStore) CloseAllGates() {
 	for _, g := range gates {
 		g.Close()
 	}
+}
+
+func (s *ClientStore) snapshotCurrent() bool {
+	fp, err := statFingerprint(s.path)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return err == nil && fp.exists && fp == s.lastStat
 }
 
 // SyncFromDisk reloads clients.json if changed on disk and applies any grant updates or revocations
@@ -239,7 +248,7 @@ func (s *ClientStore) SyncFromDisk() error {
 			if !existed || !prev.Revoked {
 				revokedIDs = append(revokedIDs, rec.ClientID)
 			}
-		} else if !existed || prev.GrantGeneration != rec.GrantGeneration || !slices.Equal(prev.Grants, rec.Grants) {
+		} else if !existed || prev.GrantGeneration != rec.GrantGeneration || prev.ScopeGeneration != rec.ScopeGeneration || !slices.Equal(prev.Grants, rec.Grants) || !slices.Equal(prev.WorkspaceScopes, rec.WorkspaceScopes) {
 			actions = append(actions, gateAction{clientID: rec.ClientID, gate: gate, grants: slices.Clone(rec.Grants)})
 		}
 	}
@@ -446,7 +455,10 @@ func (s *ClientStore) SetGrants(clientID string, grants []string) (uint64, error
 	s.mu.RUnlock()
 	if gate != nil {
 		gate.SetGrants(norm)
-		return gate.Generation(), nil
+		newGen = gate.Generation()
+	}
+	if s.onAuthorityChange != nil {
+		s.onAuthorityChange()
 	}
 	return newGen, nil
 }
@@ -479,6 +491,9 @@ func (s *ClientStore) Revoke(clientID string) error {
 	if onRevoke != nil {
 		onRevoke(clientID)
 	}
+	if s.onAuthorityChange != nil {
+		s.onAuthorityChange()
+	}
 	return nil
 }
 
@@ -488,7 +503,7 @@ func (s *ClientStore) SetWorkspaceScopes(clientID string, scopes []string) error
 	if err != nil {
 		return err
 	}
-	return s.mutateFile(func(records map[string]ClientRecord) error {
+	err = s.mutateFile(func(records map[string]ClientRecord) error {
 		rec, ok := records[clientID]
 		if !ok {
 			return ErrClientNotFound
@@ -496,11 +511,26 @@ func (s *ClientStore) SetWorkspaceScopes(clientID string, scopes []string) error
 		if rec.Revoked {
 			return ErrClientRevoked
 		}
+		if !slices.Equal(rec.WorkspaceScopes, norm) {
+			rec.ScopeGeneration++
+		}
 		rec.WorkspaceScopes = norm
 		rec.UpdatedAt = time.Now().UTC()
 		records[clientID] = rec
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// Scope changes invalidate captured gates. The persistent source grant
+	// stays intact: only bindings outside the new scope are revoked.
+	if gate := s.Gate(clientID); gate != nil {
+		gate.Invalidate()
+	}
+	if s.onAuthorityChange != nil {
+		s.onAuthorityChange()
+	}
+	return nil
 }
 
 // List returns redacted public views of all registered clients sorted by ClientID.

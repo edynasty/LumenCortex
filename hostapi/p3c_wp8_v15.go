@@ -79,6 +79,8 @@ func WP8BaseCapabilities(method string, scope Scope, operation string) []string 
 		return []string{CapFilesRead}
 	case MethodWP8FilesEditDiff:
 		return []string{CapFilesRead}
+	case MethodGitHistory, MethodGitCommitDetail:
+		return wp8AppendScopeRead([]string{CapWP8GitStatus, CapFilesRead}, scope)
 	case MethodWP8GitPatch:
 		return wp8AppendScopeRead([]string{CapFilesRead}, scope)
 	case MethodWP8WorktreesInspect:

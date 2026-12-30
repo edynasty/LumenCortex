@@ -66,6 +66,11 @@ func (d *Daemon) handleConfigGet(ctx context.Context, client *AuthenticatedClien
 		return nil, nil, hostapi.NewError(hostapi.CodeInternal, "failed to encode global configuration")
 	}
 	eff := cfg.Effective()
+	if minor < hostapi.StartServiceTierMinor || !client.Gate.Permitted(hostapi.CapExecutionIntent) {
+		for i := range eff.Catalog {
+			eff.Catalog[i].SupportsFast = false
+		}
+	}
 	// Agent launch authority belongs to the local global file. Avoid echoing
 	// environment values or executable search paths in effective settings.
 	eff.Execution.PathPrepend, eff.Execution.Env = nil, nil
@@ -149,6 +154,9 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 	if err != nil {
 		return nil, nil, mapConfigError(err)
 	}
+	if parsed.ACP != nil {
+		return nil, nil, hostapi.NewError(hostapi.CodePermissionDenied, "edit ACP exposure in the local configuration file")
+	}
 	if p.ScopeKind == hostapi.ConfigScopeWorkspace {
 		if err := rejectWorkspaceGlobalOnlyKeys(parsed); err != nil {
 			return nil, nil, err
@@ -165,7 +173,7 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		// replacement or the merged view. Save still enforces the final CAS.
 		var existing *config.Document
 		legacy := effectiveIPCMinor(ctx) < 9
-		if (legacy || p.ScopeKind == hostapi.ConfigScopeGlobal) && p.ExpectedDigest != "" {
+		if p.ExpectedDigest != "" {
 			doc, err := config.ReadDocument(targetPath)
 			if err != nil {
 				d.coordMu.Unlock()
@@ -181,6 +189,9 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 			}
 			existing = &doc
 			targetPath = doc.Path
+			// The stdio exposure policy is file-only in both scopes. Never
+			// turn an explicit opt-out back on through a full-document edit.
+			parsed.ACP = doc.File.ACP
 		}
 		if p.ScopeKind == hostapi.ConfigScopeGlobal {
 			var previous []string
@@ -252,6 +263,9 @@ func (d *Daemon) handleConfigPatch(ctx context.Context, client *AuthenticatedCli
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
 		effect.MarkCommitted()
+		if p.ScopeKind == hostapi.ConfigScopeGlobal {
+			d.bots.refreshTrust()
+		}
 		if herr := d.checkPostEffectHook(hostapi.MethodConfigPatch); herr != nil {
 			return nil, herr
 		}
@@ -317,8 +331,11 @@ func (d *Daemon) handleConfigTrustSet(ctx context.Context, client *Authenticated
 		gen := d.BumpConfigGeneration()
 		d.coordMu.Unlock()
 		effect.MarkCommitted()
-		if !p.Trusted && engine != nil {
-			engine.InvalidateHarnesses()
+		if !p.Trusted {
+			d.bots.revokeWorkspace(p.Scope.WorkspaceID)
+			if engine != nil {
+				engine.InvalidateHarnesses()
+			}
 		}
 		if herr := d.checkPostEffectHook(hostapi.MethodConfigTrustSet); herr != nil {
 			return nil, herr
@@ -974,7 +991,7 @@ func restoreRedactedHeaders(path, expectedDigest string, parsed config.File, exi
 }
 
 func redactConfigFile(f config.File, minor int) config.File {
-	f.Harnesses = nil
+	f.Harnesses, f.ACP = nil, nil
 	if f.Execution != nil && (f.Execution.Env != nil || f.Execution.PathPrepend != nil) {
 		execution := *f.Execution
 		execution.PathPrepend, execution.Env = nil, nil

@@ -246,8 +246,13 @@ func (h *callEnv) recheckP3(ctx context.Context) error {
 		return p3Stale()
 	}
 	if IsWP8Method(p.method.Name) {
-		// WP8 read-only queries never gate on workspace trust and never load config;
-		// the scope session itself is the only access basis.
+		// History discloses repository-wide metadata, unlike the original
+		// path-scoped WP8 reads. Recheck trust both at admission and delivery.
+		if p.method.Capability == hostapi.CapGitHistory {
+			if ws, err := h.workspaceView(); err != nil || !ws.Trusted {
+				return hostapi.NewError(hostapi.CodeWorkspaceUntrusted, "")
+			}
+		}
 		if id := p.scope.SessionID; id != "" {
 			check := h.engine.WP8SessionAccess
 			if p.method.Name == hostapi.MethodWP8HubView || p.method.Name == hostapi.MethodWP8HubMessages {

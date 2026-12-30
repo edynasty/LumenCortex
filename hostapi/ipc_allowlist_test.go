@@ -15,7 +15,8 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	cat := hostapi.Catalog()
 	var existingTotal, existingIPC, existingExcluded, v13Total, v13IPC, v14Total, v14IPC, v15Reads, v15Commands, v16Reads, v16Commands int
 	var wp2Reads, wp2Commands, wp2Global, wp3Reads, wp3Commands, v17Reads, v17Commands, v18Reads, v111Streams int
-	var harnessQueries, harnessDecisions int
+	var harnessQueries, harnessDecisions, botQueries, botCommands, goalQueries, goalCommands int
+	var sentinelQueries, sentinelCommands int
 	seen := map[string]bool{}
 	for _, m := range cat {
 		if seen[m.Name] {
@@ -37,7 +38,72 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 				t.Fatalf("IPC command %s must classify a non-none MutationClass and RequiresCommandID=true (P2-ENG-02): %+v", m.Name, spec)
 			}
 		}
-		if m.Since == "1.12" {
+		if m.Since == "1.19" {
+			if m.Name != hostapi.MethodHarnessCatalog || m.Capability != hostapi.CapExternalHarness || !hostapi.IsDaemonOnlyCapability(m.Capability) || m.Kind != hostapi.KindQuery || !m.Idempotent || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID || hostapi.MethodAvailableAt(m, 18) || !hostapi.MethodAvailableAt(m, 19) {
+				t.Fatalf("invalid 1.19 catalog classification: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.18" {
+			want := hostapi.MutationNone
+			if m.Name == hostapi.MethodDispatchAnswerPermission {
+				want = hostapi.MutationLivePermission
+			} else if m.Kind == hostapi.KindCommand {
+				want = hostapi.MutationGlobalControl
+			}
+			if !hostapi.IsDispatchMethod(m.Name) || !hostapi.IsBotMethod(m.Name) || !hostapi.IsDispatchCapability(m.Capability) || !hostapi.IsDaemonOnlyCapability(m.Capability) || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != want || spec.RequiresCommandID != (m.Kind == hostapi.KindCommand) || m.Idempotent != (m.Kind == hostapi.KindQuery) || hostapi.MethodAvailableAt(m, 17) || !hostapi.MethodAvailableAt(m, 18) {
+				t.Fatalf("dispatch exposure: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.17" {
+			if !hostapi.IsSentinelMethod(m.Name) || !hostapi.IsBotMethod(m.Name) || !hostapi.IsSentinelCapability(m.Capability) || !hostapi.IsBotCapability(m.Capability) || !hostapi.IsDaemonOnlyCapability(m.Capability) || spec.Exposure != hostapi.ExposureIPC || hostapi.MethodAvailableAt(m, 16) || !hostapi.MethodAvailableAt(m, 17) {
+				t.Fatalf("invalid Sentinel negotiation: %+v %+v", m, spec)
+			}
+			switch {
+			case m.Kind == hostapi.KindQuery && spec.Mutation == hostapi.MutationNone && !spec.RequiresCommandID && m.Idempotent:
+				sentinelQueries++
+			case m.Kind == hostapi.KindCommand && spec.Mutation == hostapi.MutationGlobalControl && spec.RequiresCommandID && !m.Idempotent && m.Response == "SentinelResult":
+				sentinelCommands++
+			default:
+				t.Fatalf("invalid Sentinel classification: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.16" {
+			if !hostapi.IsGoalMethod(m.Name) || !hostapi.IsBotMethod(m.Name) || !hostapi.IsGoalCapability(m.Capability) || !hostapi.IsBotCapability(m.Capability) || !hostapi.IsDaemonOnlyCapability(m.Capability) || spec.Exposure != hostapi.ExposureIPC || hostapi.MethodAvailableAt(m, 15) || !hostapi.MethodAvailableAt(m, 16) {
+				t.Fatalf("invalid goal negotiation: %+v %+v", m, spec)
+			}
+			switch {
+			case m.Kind == hostapi.KindQuery && spec.Mutation == hostapi.MutationNone && !spec.RequiresCommandID && m.Idempotent && m.Capability == hostapi.CapGoalInspect:
+				goalQueries++
+			case m.Kind == hostapi.KindCommand && spec.Mutation == hostapi.MutationGlobalControl && spec.RequiresCommandID && !m.Idempotent && m.Response == "GoalResult":
+				want := hostapi.CapGoalManage
+				switch m.Name {
+				case hostapi.MethodGoalAuthorize, hostapi.MethodGoalBudgetUpdate, hostapi.MethodGoalEffectResolve:
+					want = hostapi.CapGoalAuthorize
+				}
+				if m.Capability != want {
+					t.Fatalf("%s requires %s, got %s", m.Name, want, m.Capability)
+				}
+				goalCommands++
+			default:
+				t.Fatalf("invalid goal classification: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.15" {
+			if hostapi.IsGoalMethod(m.Name) || hostapi.IsGoalCapability(m.Capability) {
+				t.Fatalf("1.15 bot operation reclassified as a goal: %+v", m)
+			}
+			if !hostapi.IsBotMethod(m.Name) || !hostapi.IsBotCapability(m.Capability) || !hostapi.IsDaemonOnlyCapability(m.Capability) || spec.Exposure != hostapi.ExposureIPC || hostapi.MethodAvailableAt(m, 14) || !hostapi.MethodAvailableAt(m, 15) {
+				t.Fatalf("invalid bot negotiation: %+v %+v", m, spec)
+			}
+			switch {
+			case m.Kind == hostapi.KindQuery && spec.Mutation == hostapi.MutationNone && !spec.RequiresCommandID:
+				botQueries++
+			case m.Kind == hostapi.KindCommand && spec.Mutation == hostapi.MutationGlobalControl && spec.RequiresCommandID:
+				botCommands++
+			default:
+				t.Fatalf("invalid bot classification: %+v", spec)
+			}
+		} else if m.Since == "1.14" {
+			if (m.Name != hostapi.MethodGitHistory && m.Name != hostapi.MethodGitCommitDetail) || m.Capability != hostapi.CapGitHistory || m.Kind != hostapi.KindQuery || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID || hostapi.MethodAvailableAt(m, 13) || !hostapi.MethodAvailableAt(m, 14) {
+				t.Fatalf("invalid 1.14 history classification: %+v %+v", m, spec)
+			}
+		} else if m.Since == "1.12" {
 			if m.Name != hostapi.MethodListHarnesses || m.Capability != hostapi.CapExternalHarness || m.Kind != hostapi.KindQuery || spec.Exposure != hostapi.ExposureIPC || spec.Mutation != hostapi.MutationNone || spec.RequiresCommandID || hostapi.MethodAvailableAt(m, 11) || !hostapi.MethodAvailableAt(m, 12) {
 				t.Fatalf("invalid 1.12 registry classification: %+v %+v", m, spec)
 			}
@@ -154,7 +220,16 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	if harnessQueries != 2 || harnessDecisions != 1 {
 		t.Fatalf("1.10 split %d/%d, want 2 queries / 1 live decision", harnessQueries, harnessDecisions)
 	}
-	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1+1 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
+	if botQueries != 5 || botCommands != 7 {
+		t.Fatalf("bot methods %d/%d, want 5 queries and 7 global commands", botQueries, botCommands)
+	}
+	if goalQueries != 8 || goalCommands != 9 {
+		t.Fatalf("goal methods %d/%d, want 8 queries and 9 global commands", goalQueries, goalCommands)
+	}
+	if sentinelQueries != 11 || sentinelCommands != 12 {
+		t.Fatalf("Sentinel methods %d/%d, want 11 queries and 12 global commands", sentinelQueries, sentinelCommands)
+	}
+	if len(cat) != 46+19+5+32+13+33+29+29+2+3+1+1+2+12+17+23+18+1 || v111Streams != 1 || v18Reads != 2 || v15Reads != 27 || v15Commands != 5 {
 		t.Fatalf("1.5 split %d/%d total %d", v15Reads, v15Commands, len(cat))
 	}
 	if v16Reads != 5 || v16Commands != 8 {
@@ -200,6 +275,29 @@ func TestIPCAllowlistCoversEntireCatalog(t *testing.T) {
 	// Unknown method fails closed.
 	if hostapi.IPCMethodAllowed("future.unknown") {
 		t.Fatal("unknown method reported IPCMethodAllowed=true")
+	}
+}
+
+// Older clients must retain the exact pre-Goal catalog, including the order
+// and the request/result contracts of their existing Bot operations.
+func TestGoalCatalogPreservesBotWirePrefix(t *testing.T) {
+	raw, err := os.ReadFile("schema/host-api-v1.15.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frozen struct {
+		Methods []hostapi.Method `json:"methods"`
+	}
+	if err := json.Unmarshal(raw, &frozen); err != nil {
+		t.Fatal(err)
+	}
+	catalog := hostapi.Catalog()
+	n := len(frozen.Methods)
+	if n == 0 || len(catalog) <= n || !slices.Equal(frozen.Methods, catalog[:n]) || !hostapi.IsGoalMethod(catalog[n].Name) {
+		t.Fatal("goal operations must append to the frozen 1.15 method catalog")
+	}
+	if hostapi.WireProtocolVersion != "1.0" {
+		t.Fatal("goal negotiation changed the IPC wire protocol")
 	}
 }
 

@@ -74,7 +74,10 @@ func (d *Daemon) finishStop(ctx context.Context, stop *drainStop, owner *ipcRequ
 	if stop != nil {
 		dirs = d.workspaces.stateDirs()
 	}
-	unconfirmed := d.workspaces.StopAll(bg)
+	// Home supervisors own target references; join them before waiting for
+	// workspace transitions. No pool lock spans settlement or SQLite close.
+	unconfirmed := d.bots.close()
+	unconfirmed = d.workspaces.StopAll(bg) || unconfirmed
 	d.cleanup.close(bg)
 	if stop != nil {
 		for _, dir := range dirs {

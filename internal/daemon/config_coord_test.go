@@ -339,6 +339,68 @@ func TestConfigPatchNegotiatedVersion(t *testing.T) {
 	}
 }
 
+func TestNativeFastNegotiationAndAdmission(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "fast", nil)
+	_, reader := e.register(t, "reader", []string{hostapi.CapHandshake, hostapi.CapDaemonDetach, hostapi.CapConfiguration})
+	for _, tc := range []struct {
+		token, version string
+		available      bool
+	}{{token, "1.12", false}, {reader, "1.13", false}, {token, "1.13", true}} {
+		raw, he, _ := callDaemonRPCRawVersion(t, e.cli, tc.token, tc.version, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{}, nil)
+		var view struct{ Result hostapi.ConfigView }
+		var eff config.Effective
+		if he != nil || json.Unmarshal(raw, &view) != nil || json.Unmarshal(view.Result.Effective, &eff) != nil || len(eff.Catalog) != 1 || eff.Catalog[0].SupportsFast != tc.available {
+			t.Fatalf("%s: want Fast availability %v, got %+v: %v", tc.version, tc.available, eff.Catalog, he)
+		}
+	}
+	ns := e.handshake(t, token)
+	ws := e.mustOpen(t, token, ns, "open")
+	scope := hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+	s, he := e.create(t, token, scope.WorkspaceID, ns, "create")
+	if he != nil {
+		t.Fatal(he)
+	}
+	scope.SessionID = s.SessionID
+	meta := &hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: "start"}
+	req := hostapi.StartIntentRequest{CommandNamespace: ns, CommandID: meta.CommandID, Scope: scope, Mode: hostapi.ModeInteractive, ServiceTier: "priority"}
+	start := func(version string) *hostapi.Error {
+		_, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodStartIntent, req, meta)
+		return he
+	}
+	if he := start("1.12"); p2oCode(he) != hostapi.CodeNotSupported {
+		t.Fatalf("legacy Start accepted priority: %v", he)
+	}
+	debug := hostapi.DebugAgentStartRequest{Scope: scope, AttachmentID: ws.AttachmentID, Intent: hostapi.AgentDebugStartIntent{Mode: hostapi.ModeInteractive, ServiceTier: "none"}}
+	if _, he, _ := callDaemonRPCRawVersion(t, e.cli, token, "1.12", hostapi.MethodDebugAgentStart, debug, meta); p2oCode(he) != hostapi.CodeNotSupported {
+		t.Fatalf("legacy debug accepted explicit off: %v", he)
+	}
+	req.Harness = "agy"
+	if he := start("1.13"); p2oCode(he) != hostapi.CodeNotSupported {
+		t.Fatalf("external Start accepted a native tier: %v", he)
+	}
+	req.Harness, req.ServiceTier = "", "scale"
+	if he := start("1.13"); p2oCode(he) != hostapi.CodeInvalidArgument {
+		t.Fatalf("non-switch tier: %v", he)
+	}
+	cost := int64(500_000)
+	req.Limits = &hostapi.ExecutionLimits{CostLimit: &cost}
+	req.ServiceTier = "priority"
+	if he := start("1.13"); p2oCode(he) != hostapi.CodeNotSupported || e.qp.calls.Load() != 0 {
+		t.Fatalf("priority with a hard cost ceiling: %v, calls=%d", he, e.qp.calls.Load())
+	}
+	req.Limits = nil
+	meta.CommandID, req.CommandID = "accepted", "accepted"
+	if he := start("1.13"); he != nil {
+		t.Fatal(he)
+	}
+	e.settle(t, token, scope, ns, meta.CommandID)
+	req.ServiceTier = "none"
+	if he := start("1.13"); p2oCode(he) != hostapi.CodeIdempotencyConflict || e.qp.calls.Load() != 1 {
+		t.Fatalf("changed tier replay: %v, calls=%d", he, e.qp.calls.Load())
+	}
+}
+
 func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
 	e := p2oNewEnv(t, nil)
 	_, token := e.register(t, "launch-editor", nil)
@@ -387,6 +449,64 @@ func TestConfigPatchPreservesPrivateHarnessLaunchSettings(t *testing.T) {
 		exec := doc.File.Execution
 		if err != nil || launch.Path != "/local/private-executable" || len(launch.Args) != 2 || launch.Args[1] != "private-argument" || exec == nil || exec.MaxConcurrentJobs != 2 || len(exec.PathPrepend) != 1 || exec.PathPrepend[0] != "/local/private-tools" || exec.Env["LCX_FIXTURE"] != "private-value" {
 			t.Fatalf("%s: lost local settings or failed to save edit: %v", version, err)
+		}
+	}
+}
+
+func TestConfigPatchPreservesLocalACPExposure(t *testing.T) {
+	e := p2oNewEnv(t, nil)
+	_, token := e.register(t, "acp-editor", nil)
+	ns := e.handshake(t, token)
+	ws := e.mustOpen(t, token, ns, "open")
+	scope := &hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, project := filepath.Join(dir, config.FileName), filepath.Join(e.wsDir, "lumencortex.yaml")
+	for _, tc := range []struct{ kind, path, original string }{
+		{hostapi.ConfigScopeGlobal, global, `{"acp":{"exposeHarnesses":false}}`},
+		{hostapi.ConfigScopeWorkspace, project, "acp:\n  exposeHarnesses: false\n"},
+	} {
+		if tc.kind == hostapi.ConfigScopeWorkspace {
+			// Restore from the exact target, not the other scope or an
+			// untrusted project's merged effective view.
+			if err := os.WriteFile(global, []byte(`{"acp":{"exposeHarnesses":true}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, version := range []string{"1.8", "1.18", "1.19"} {
+			if err := os.WriteFile(tc.path, []byte(tc.original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			raw, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigGet, hostapi.ConfigGetRequest{Scope: scope}, nil)
+			var view struct{ Result hostapi.ConfigView }
+			if he != nil || json.Unmarshal(raw, &view) != nil || bytes.Contains(raw, []byte("exposeHarnesses")) {
+				t.Fatalf("%s %s: config.get failed or exposed local ACP policy: %v", tc.kind, version, he)
+			}
+			digest := view.Result.GlobalDigest
+			if tc.kind == hostapi.ConfigScopeWorkspace {
+				digest = view.Result.WorkspaceDigest
+			}
+			patch := func(id, document string) *hostapi.Error {
+				_, he, _ := callDaemonRPCRawVersion(t, e.cli, token, version, hostapi.MethodConfigPatch,
+					hostapi.ConfigPatchRequest{Scope: scope, ScopeKind: tc.kind, ExpectedDigest: digest, Document: json.RawMessage(document)},
+					&hostapi.IPCCommandMeta{CommandNamespace: ns, CommandID: id + tc.kind + version})
+				return he
+			}
+			if he := patch("enable", `{"acp":{"exposeHarnesses":true}}`); he == nil || he.Code != hostapi.CodePermissionDenied {
+				t.Fatalf("%s %s: ACP override accepted: %v", tc.kind, version, he)
+			}
+			if he := patch("edit", `{"features":{"notebooks":false}}`); he != nil {
+				t.Fatalf("%s %s: unrelated edit: %v", tc.kind, version, he)
+			}
+			if he := patch("stale", `{}`); he == nil || he.Code != hostapi.CodePreconditionFailed {
+				t.Fatalf("%s %s: stale revision accepted: %v", tc.kind, version, he)
+			}
+			doc, err := config.ReadDocument(tc.path)
+			if err != nil || doc.File.ACP == nil || doc.File.ACP.ExposeHarnesses == nil || *doc.File.ACP.ExposeHarnesses || doc.File.Features == nil {
+				t.Fatalf("%s %s: unrelated edit lost the opt-out: %+v, %v", tc.kind, version, doc.File.ACP, err)
+			}
 		}
 	}
 }

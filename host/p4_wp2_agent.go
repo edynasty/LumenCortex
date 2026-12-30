@@ -34,7 +34,7 @@ func handleP4DebugAgentStart(ctx context.Context, h *callEnv, raw json.RawMessag
 	}
 	intent := hostapi.StartIntentRequest{
 		Scope: req.Scope, Mode: req.Intent.Mode, Input: req.Intent.Input, ModelRef: req.Intent.Model,
-		Effort: req.Intent.Effort, Limits: req.Intent.Limits, DeniedToolIDs: req.Intent.DeniedToolIDs,
+		Effort: req.Intent.Effort, ServiceTier: req.Intent.ServiceTier, Limits: req.Intent.Limits, DeniedToolIDs: req.Intent.DeniedToolIDs,
 	}
 	opts := &runtime.AgentDebugOptions{
 		PauseOnStart: req.Debug.PauseOnStart, Breakpoints: p4AgentBreakpoints(req.Debug.Breakpoints),

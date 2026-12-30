@@ -14,7 +14,14 @@ func TestV17ExplicitDaemonGrants(t *testing.T) {
 		hostapi.CapFilesLocalTarget, hostapi.CapAgentsPromptRead, hostapi.CapHubControl,
 		hostapi.CapExecutionShell, hostapi.CapSessionsToolOutputsRead, hostapi.CapSkillsWrite,
 		hostapi.CapTaskStateEdit, hostapi.CapTaskStateRead, hostapi.CapExecutionStart,
-		hostapi.CapExternalHarness,
+		hostapi.CapExternalHarness, hostapi.CapGitHistory,
+		hostapi.CapBotInspect, hostapi.CapBotManage, hostapi.CapBotInteract,
+		hostapi.CapBotMemoryRead, hostapi.CapBotMemoryWrite, hostapi.CapBotBindingManage,
+		hostapi.CapGoalInspect, hostapi.CapGoalManage, hostapi.CapGoalAuthorize,
+		hostapi.CapCardRead, hostapi.CapCardAnswer, hostapi.CapCardManage,
+		hostapi.CapRoutineRead, hostapi.CapRoutineApprove, hostapi.CapRoutineManage, hostapi.CapRoutineRevoke,
+		hostapi.CapNotificationRead, hostapi.CapNotificationRetry, hostapi.CapNotificationManage, hostapi.CapNotificationTest,
+		hostapi.CapDispatchInspect, hostapi.CapDispatchExecute, hostapi.CapDispatchControl, hostapi.CapDispatchExternal, hostapi.CapDispatchResolve,
 	}
 	all := parseGrantsFlag("all")
 	for _, cap := range explicit {

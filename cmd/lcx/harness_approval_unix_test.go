@@ -42,41 +42,14 @@ func TestCLIExternalHarnessPastedApprovals(t *testing.T) {
 	}
 }
 
-// Make EOF happen after the CLI is actually waiting at the terminal, not
-// while the protocol reader is still delivering the callback.
-func TestHarnessCLIApprovalPeer(t *testing.T) {
-	if os.Args[len(os.Args)-1] != "approval-peer" {
-		return
-	}
-	decoder := json.NewDecoder(os.Stdin)
-	for _, reply := range []string{`{"protocolVersion":1}`, `{"sessionId":"cli"}`} {
-		var frame struct{ ID int }
-		if decoder.Decode(&frame) != nil {
-			os.Exit(2)
-		}
-		fmt.Printf("{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":%s}\n", frame.ID, reply)
-	}
-	var frame struct{ Method string }
-	if decoder.Decode(&frame) != nil || frame.Method != "session/prompt" {
-		os.Exit(3)
-	}
-	fmt.Println(`{"jsonrpc":"2.0","id":"p","method":"session/request_permission","params":{"sessionId":"cli","toolCall":{"title":"Edit file?"},"options":[{"optionId":"y","kind":"allow_once","name":"Yes"}]}}`)
-	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
-		if _, err := os.Stat("awaiting-input"); err == nil {
-			os.Exit(4)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	os.Exit(5)
-}
-
 func TestCLIExternalHarnessPeerDeathDuringApprovalIsFailure(t *testing.T) {
+	peer := cliHarnessPeer(t)
 	file, ws := isolatedCLIEnv(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeConfig(t, file, fmt.Sprintf(`{"trustedWorkspaces":[%q],"harnesses":{"agy":{"path":%q,"args":["-test.run=^TestHarnessCLIApprovalPeer$","--","approval-peer"]}}}`, ws, exe))
+	writeConfig(t, file, fmt.Sprintf(`{"trustedWorkspaces":[%q],"harnesses":{"agy":{"path":%q,"args":["approval-peer"]}}}`, ws, peer))
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)

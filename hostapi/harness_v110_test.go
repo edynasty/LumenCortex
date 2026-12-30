@@ -11,6 +11,13 @@ import (
 
 var v110DTOs = map[string]bool{}
 var v112DTOs = map[string]bool{}
+var v119DTOs = map[string]bool{}
+
+var v119WireSamples = map[string]string{
+	"HarnessCatalogRequest":  `{"scope":{"workspaceId":"ws"},"refresh":"stale"}`,
+	"HarnessCatalogEntry":    `{"harness":"sample-agent","label":"Sample Agent","status":"ready","version":"fixture","updatedAt":"2026-01-01T00:00:00Z","configOptions":[{"id":"peer-model","name":"Model","category":"model","currentValue":"m","options":[{"name":"Example","value":"m"}]}]}`,
+	"HarnessCatalogResponse": `{"entries":[{"harness":"sample-agent","label":"Sample Agent","status":"registered"},{"harness":"omp","label":"OMP","status":"missing"}]}`,
+}
 
 var v112WireSamples = map[string]string{
 	"HarnessDescriptor":     `{"id":"sample-agent","label":"Sample Agent","loginCommand":"sample-agent login"}`,
@@ -19,6 +26,10 @@ var v112WireSamples = map[string]string{
 }
 
 func init() {
+	for _, value := range []any{hostapi.HarnessCatalogRequest{}, hostapi.HarnessCatalogEntry{}, hostapi.HarnessCatalogResponse{}} {
+		register(value)
+		v119DTOs[reflect.TypeOf(value).Name()] = true
+	}
 	for _, value := range []any{hostapi.HarnessDescriptor{}, hostapi.ListHarnessesRequest{}, hostapi.ListHarnessesResponse{}} {
 		register(value)
 		v112DTOs[reflect.TypeOf(value).Name()] = true
@@ -99,6 +110,13 @@ func isV110Field(dto, name string) bool {
 
 func v110Constraints(minor int, dto, name string, p map[string]any) {
 	switch dto + "." + name {
+	case "HarnessCatalogRequest.refresh":
+		p["enum"] = []string{"", "stale", "all"}
+	case "HarnessCatalogRequest.scope":
+		p["properties"] = map[string]any{
+			"workspaceId": map[string]any{"minLength": 1, "x-max-utf8-bytes": 128},
+			"sessionId":   map[string]any{"const": ""},
+		}
 	case "ProbeHarnessRequest.harness":
 		if minor >= 12 {
 			p["pattern"] = `^[a-z][a-z0-9-]{0,63}$`

@@ -545,6 +545,7 @@ Follow the SDK workspace audit instructions.
 	})
 	// Keep the SDK's fixed request sequence and check direct MCP scope across bindings.
 	writeConfig(t, filepath.Join(configDir, "lumencortex.yaml"), fmt.Sprintf(`trustedWorkspaces: [%q]
+acp: {exposeHarnesses: false}
 features: {mcpDirect: true}
 skills:
   roots: [%q, "~/.claude/skills", %q]

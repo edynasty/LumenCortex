@@ -445,7 +445,7 @@ func (s *IPCServer) handleRPC(w http.ResponseWriter, r *http.Request, client *Au
 	}()
 
 	var ns string
-	if s.cfg.NamespaceForClient != nil && m.Capability != hostapi.CapExternalHarness && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
+	if s.cfg.NamespaceForClient != nil && !wp8 && m.Capability != hostapi.CapExternalHarness && !(m.Since == "1.5" && m.Kind == hostapi.KindQuery) &&
 		!(hostapi.IsP4Method(m.Name) && m.Kind != hostapi.KindCommand) {
 		ns = s.cfg.NamespaceForClient(client.ClientID, wsID)
 	}
@@ -571,6 +571,9 @@ func (s *IPCServer) serveDaemonHandler(
 		hold = func(ctx context.Context) (func(), error) {
 			return client.Gate.HoldGeneration(ctx, m.Capability, gen, reqCaps...)
 		}
+	}
+	if hostapi.IsBotMethod(m.Name) {
+		r = r.WithContext(context.WithValue(r.Context(), botGenerationKey{}, gen))
 	}
 	if m.Name == hostapi.MethodCommandReceipt || m.Name == hostapi.MethodAcknowledgeReceipt {
 		delivery := &p4ReceiptDelivery{client: client, capability: m.Capability, generation: gen, required: reqCaps}
@@ -1017,7 +1020,10 @@ func daemonHandshakeCapabilities(gate *host.GrantGate, minor int) []hostapi.Capa
 			out = append(out, hostapi.CapabilityStatus{Name: name, Reason: hostapi.LegacyRecoveryChildReason})
 			continue
 		}
-		if (minor < 11 && hostapi.IsV111AddedCapability(name)) || (minor < 10 && name == hostapi.CapExternalHarness) ||
+		if minor < 18 && hostapi.IsDispatchCapability(name) || minor < 17 && hostapi.IsSentinelCapability(name) || minor < 16 && hostapi.IsGoalCapability(name) || minor < 15 && hostapi.IsBotCapability(name) {
+			continue
+		}
+		if (minor < 14 && name == hostapi.CapGitHistory) || (minor < 11 && hostapi.IsV111AddedCapability(name)) || (minor < 10 && name == hostapi.CapExternalHarness) ||
 			(minor < 8 && hostapi.IsV18AddedCapability(name)) || (minor < 5 && hostapi.IsV15AddedCapability(name)) || (minor < 3 && hostapi.IsV13AddedCapability(name)) ||
 			(minor < 4 && hostapi.IsV14AddedCapability(name)) ||
 			(minor < 6 && hostapi.IsV16AddedCapability(name)) ||

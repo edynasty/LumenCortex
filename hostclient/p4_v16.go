@@ -54,7 +54,7 @@ func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hos
 
 func durableP4Command[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any) (Resp, *hostapi.CommandReceipt, error) {
 	var out Resp
-	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method) {
+	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method) || hostapi.IsBotMethod(method) {
 		if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
 			return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 		}

@@ -29,6 +29,14 @@ func TestHarnessPreflightRejectsForgedAndLegacyRequests(t *testing.T) {
 		{hostapi.MethodListHarnesses, `{"scope":{"workspaceId":"ws"}}`, meta, 12, hostapi.CodeInvalidArgument},
 		{hostapi.MethodListHarnesses, `{"scope":{"workspaceId":"ws","sessionId":"s"}}`, nil, 12, hostapi.CodeInvalidArgument},
 		{hostapi.MethodListHarnesses, `{"scope":{"workspaceId":"ws"},"path":"other"}`, nil, 12, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"},"refresh":"all"}`, nil, 18, hostapi.CodeNotSupported},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"}}`, meta, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":""}}`, nil, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws","sessionId":"s"}}`, nil, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"},"refresh":"ALL"}`, nil, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"},"refresh":null}`, nil, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"},"refresh":"","refresh":"all"}`, nil, 19, hostapi.CodeInvalidArgument},
+		{hostapi.MethodHarnessCatalog, `{"scope":{"workspaceId":"ws"},"path":"other"}`, nil, 19, hostapi.CodeInvalidArgument},
 		{hostapi.MethodProbeHarness, `{"scope":{"workspaceId":"ws"},"harness":"opencode"}`, nil, 11, hostapi.CodeNotSupported},
 		{hostapi.MethodProbeHarness, `{"scope":{"workspaceId":"ws"},"harness":"lcx"}`, nil, 12, hostapi.CodeInvalidArgument},
 		{hostapi.MethodSessionCreateWithContext, `{"scope":{"workspaceId":"ws"},"goal":"review","attachmentId":"a","harness":"custom"}`, meta, 10, hostapi.CodeNotSupported},
@@ -48,12 +56,33 @@ func TestHarnessPreflightRejectsForgedAndLegacyRequests(t *testing.T) {
 		if _, err := PreflightP4(ctx, 12, gate, hostapi.MethodListHarnesses, json.RawMessage(`{"scope":{"workspaceId":"ws"}}`), nil); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
 			t.Errorf("registry without %s: %v", missing, err)
 		}
+		if _, err := PreflightP4(ctx, 19, gate, hostapi.MethodHarnessCatalog, json.RawMessage(`{"scope":{"workspaceId":"ws"}}`), nil); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
+			t.Errorf("cache without %s: %v", missing, err)
+		}
 	}
 	for _, missing := range []string{hostapi.CapExternalHarness, hostapi.CapMessageViews, hostapi.CapExecutionIntent, hostapi.CapSessionsRead} {
 		reduced := slices.DeleteFunc(slices.Clone(grants), func(name string) bool { return name == missing })
 		gate.SetGrants(reduced)
 		if _, err := PreflightP4(ctx, 10, gate, hostapi.MethodAnswerHarnessPermission, json.RawMessage(answer), meta); hostapi.CodeOf(err) != hostapi.CodePermissionDenied {
 			t.Errorf("permission without %s: %v", missing, err)
+		}
+	}
+}
+
+func TestHarnessCatalogQuiesceOnlyBlocksDiscovery(t *testing.T) {
+	f := newP4Fixture(t, false)
+	cc := f.cc("")
+	cc.HostAPIMinor = 19
+	f.facade.SetQuiescing(true)
+	for _, refresh := range []string{"stale", "all", ""} {
+		request := hostapi.HarnessCatalogRequest{Scope: f.scope(), Refresh: refresh}
+		raw, err := f.facade.Call(t.Context(), cc, hostapi.MethodHarnessCatalog, mustJSON(t, request))
+		if refresh == "" {
+			if err != nil || string(raw) != `{"entries":[]}` {
+				t.Fatalf("untrusted passive catalog during quiesce: %s, %v", raw, err)
+			}
+		} else if hostapi.CodeOf(err) != hostapi.CodeServerDraining || f.facade.Mutating() {
+			t.Fatalf("quiesce admitted %s discovery or retained a launch: %v", refresh, err)
 		}
 	}
 }

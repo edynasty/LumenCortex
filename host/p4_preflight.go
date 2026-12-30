@@ -61,6 +61,9 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 		}
 		harness = parsed
 		fixed = hostapi.HarnessRequiredCapabilities(method, parsed.scope.SessionID != "")
+		if parsed.refresh != "" {
+			fixed = append(fixed, hostapi.CapExecutionIntent)
+		}
 	} else if hostapi.IsV17Method(method) {
 		parsed, err := decodeV17(method, raw)
 		if err != nil {
@@ -77,6 +80,11 @@ func PreflightP4(ctx context.Context, minor int, gate *GrantGate, method string,
 		scope, _, err := validateP4Wire(m, raw)
 		if err != nil {
 			return ctx, err
+		}
+		if method == hostapi.MethodDebugAgentStart {
+			if err := rejectLegacyServiceTier(minor, raw); err != nil {
+				return ctx, err
+			}
 		}
 		fixed = hostapi.V16RequiredCapabilities(method, scope.SessionID != "", scope.WorkspaceID != "")
 	}

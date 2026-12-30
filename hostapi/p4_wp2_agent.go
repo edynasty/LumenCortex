@@ -32,6 +32,7 @@ type AgentDebugStartIntent struct {
 	Input         string           `json:"input,omitempty"`
 	Model         string           `json:"model,omitempty"`
 	Effort        string           `json:"effort,omitempty"`
+	ServiceTier   string           `json:"serviceTier,omitempty"`
 	Limits        *ExecutionLimits `json:"limits,omitempty"`
 	DeniedToolIDs []string         `json:"deniedToolIds,omitempty"`
 	ContinueFlag  bool             `json:"continueFlag,omitempty"`

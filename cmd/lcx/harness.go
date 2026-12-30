@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -15,6 +16,60 @@ import (
 )
 
 const harnessUsage = "usage: lcx harness <id> [--probe] [--session ID | --worktree] [--set ID=VALUE] [--context PATH] [--] <message>"
+
+// Keep query syntax separate from `harness <id>`: even "models" is a valid
+// registry ID. The common read-only path needs no database or daemon lease.
+func runModelsCommand(ctx context.Context, workspace string, args []string) error {
+	if len(args) > 1 || len(args) == 1 && args[0] != "--probe" {
+		return errors.New("usage: lcx models [--probe]")
+	}
+	cfg, err := config.Load(workspace)
+	if err != nil {
+		return err
+	}
+	eff := cfg.Effective()
+	var catalogs []lcx.HarnessCatalogEntry
+	if len(args) > 0 && eff.Trusted {
+		e, err := lcx.OpenContext(ctx, lcx.Options{Workspace: workspace, DeferScheduler: true})
+		if err != nil {
+			return err
+		}
+		catalogs, err = e.HarnessCatalog(ctx, "all")
+		if err = errors.Join(err, e.Close()); err != nil {
+			return err
+		}
+	} else {
+		catalogs = lcx.CachedHarnessCatalog(eff)
+	}
+	type model struct {
+		Harness string `json:"harness"`
+		Label   string `json:"label"`
+		ID      string `json:"modelId"`
+		Name    string `json:"name"`
+	}
+	type source struct {
+		Harness   string `json:"harness"`
+		Label     string `json:"label"`
+		Status    string `json:"status"`
+		UpdatedAt string `json:"updatedAt,omitempty"`
+	}
+	models := make([]model, 0, len(eff.Catalog))
+	for _, m := range eff.Catalog {
+		models = append(models, model{"lcx", m.ProviderName, string(m.Ref), cmp.Or(m.ModelName, string(m.Ref))})
+	}
+	sources := make([]source, 0, len(catalogs))
+	for _, entry := range catalogs {
+		sources = append(sources, source{entry.Harness, entry.Label, entry.Status, entry.UpdatedAt})
+		for _, option := range entry.ConfigOptions {
+			if option.Category == "model" {
+				for _, choice := range option.Options {
+					models = append(models, model{entry.Harness, entry.Label, choice.Value, choice.Name})
+				}
+			}
+		}
+	}
+	return printJSON(map[string]any{"models": models, "harnesses": sources})
+}
 
 // An external executor does not inherit the native provider, tool grants,
 // cognitive maintenance, or the native CLI's default read-only policy.

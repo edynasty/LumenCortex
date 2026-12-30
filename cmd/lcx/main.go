@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/acp"
+	"github.com/edynasty/LumenCortex/internal/acpclient"
 	"github.com/edynasty/LumenCortex/internal/cognition"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
@@ -44,6 +45,9 @@ func run() error {
 		case "update":
 			return runUpdate(ctx, os.Args[2:], os.Stdout)
 		case "acp":
+			if acpclient.Nested() {
+				return errors.New("nested lcx acp is not allowed")
+			}
 			if len(os.Args) != 2 {
 				return errors.New("usage: lcx acp")
 			}
@@ -54,6 +58,14 @@ func run() error {
 			return acp.Serve(pipeCtx, os.Stdin, os.Stdout, os.Stderr, providerFactory)
 		case "recovery":
 			return runRecoveryCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		case "bot":
+			return runBotCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		case "goal":
+			return runGoalCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		case "dispatch":
+			return runDispatchCommand(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		case "card", "routine", "notification":
+			return runSentinelCommand(ctx, os.Args[1:], os.Stdout, os.Stderr)
 		}
 	}
 
@@ -80,6 +92,9 @@ func run() error {
 		return runDaemonCommand(ctx, os.Args[2:])
 	}
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "models" {
+		return runModelsCommand(ctx, workspace, args[1:])
+	}
 	if len(args) >= 2 && args[0] == "mcp" && args[1] == "catalog" {
 		return runCatalogMaintenance(ctx, args[2:])
 	}

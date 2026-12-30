@@ -117,6 +117,9 @@ func (c *Client) DebugAgentStart(ctx context.Context, ref hostapi.IPCCommandMeta
 	if err := c.requireV16(append(p4Caps(hostapi.MethodDebugAgentStart, true, true), ref.RequiredCapabilities...)...); err != nil {
 		return zero, err
 	}
+	if err := c.checkStartServiceTier("", req.Intent.ServiceTier); err != nil {
+		return zero, err
+	}
 	if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
 		return zero, hostapi.NewError(hostapi.CodeInvalidArgument, "")
 	}

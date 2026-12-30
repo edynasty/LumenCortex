@@ -34,6 +34,7 @@ const (
 // WorkspaceManagerConfig configures how the daemon opens Core Engines for canonical workspaces.
 type WorkspaceManagerConfig struct {
 	debugStateDir      string
+	botRoot            string // canonical private tree, never an attachment target
 	ProductVersion     string
 	ProviderFactory    func(config.ResolvedModel) (protocol.Provider, error)
 	CredentialResolver config.CredentialResolver
@@ -103,6 +104,7 @@ type managedWorkspace struct {
 	supervisor  *runtime.RunSupervisor
 	facade      *host.WorkspaceFacade
 	attachments map[string]managedAttachment
+	references  map[*engineReference]struct{}
 }
 
 // WorkspaceManager owns the daemon's canonical workspace pool: at most one live Engine,
@@ -120,6 +122,8 @@ type WorkspaceManager struct {
 
 	mu              sync.Mutex
 	byID            map[string]*managedWorkspace
+	residentHomes   int // shares pool capacity, never enumerated as public projects
+	botWork         int // admissions and unsettled Turns, including those without a target
 	quiescing       bool
 	stopping        bool
 	transitions     sync.WaitGroup // added under mu before publishing an opening or close
@@ -207,7 +211,7 @@ func (m *WorkspaceManager) memoryUsageBytes() uint64 {
 }
 
 func (m *WorkspaceManager) activeWorkspacesLocked() int {
-	n := 0
+	n := m.residentHomes
 	for _, entry := range m.byID {
 		switch entry.state {
 		case hostapi.WorkspaceStateOpening, hostapi.WorkspaceStateReady, hostapi.WorkspaceStateQuiescing, hostapi.WorkspaceStateStopping:
@@ -291,7 +295,7 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 		if (entry.state != hostapi.WorkspaceStateReady && !entry.idleClosing) || entry.idleChecking || entry.engine == nil {
 			continue
 		}
-		if entry.keepOpen || len(entry.attachments) > 0 || entry.idleSince.IsZero() {
+		if entry.keepOpen || entry.inUse() || entry.idleSince.IsZero() {
 			continue
 		}
 		if !entry.idleClosing && now.Sub(entry.idleSince) < m.idleTimeout {
@@ -326,7 +330,7 @@ func (m *WorkspaceManager) sweepIdle(ctx context.Context) int {
 		m.mu.Lock()
 		if m.stopping || m.byID[c.wsID] != c.entry || c.entry.idleChecking ||
 			(c.entry.state != hostapi.WorkspaceStateReady && !c.entry.idleClosing) ||
-			c.entry.keepOpen || len(c.entry.attachments) > 0 || c.entry.idleSince != c.idleSince ||
+			c.entry.keepOpen || c.entry.inUse() || c.entry.idleSince != c.idleSince ||
 			(!c.entry.idleClosing && m.now().Sub(c.entry.idleSince) < m.idleTimeout) {
 			m.mu.Unlock()
 			continue
@@ -386,7 +390,7 @@ func (m *WorkspaceManager) Open(ctx context.Context, client *AuthenticatedClient
 		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodeInvalidArgument, "workspace path does not exist or is not a directory"))
 	}
 	wsID := runtime.WorkspaceIDForCanonical(canonical)
-	if !client.WorkspaceAllowed(canonical, wsID) {
+	if overlapsBotRoot(canonical, m.cfg.botRoot) || !client.WorkspaceAllowed(canonical, wsID) {
 		return hostapi.WorkspaceOpenView{}, markPreEffect(hostapi.NewError(hostapi.CodePermissionDenied, "client is not authorized for this workspace"))
 	}
 
@@ -556,11 +560,12 @@ func (m *WorkspaceManager) openWorkspaceRuntime(ctx context.Context, canonical s
 	} else {
 		// Never allow callers to supply RepoDir: Core always resolves canonical state dir.
 		eng, err = runtime.OpenContext(ctx, runtime.Options{
-			Workspace:       canonical,
-			Debug:           debug,
-			Eval:            m.cfg.Eval,
-			ProviderFactory: m.cfg.ProviderFactory,
-			DeferScheduler:  true,
+			Workspace:        canonical,
+			ProtectedBotRoot: m.cfg.botRoot,
+			Debug:            debug,
+			Eval:             m.cfg.Eval,
+			ProviderFactory:  m.cfg.ProviderFactory,
+			DeferScheduler:   true,
 		})
 	}
 	if err != nil {
@@ -625,7 +630,7 @@ func (m *WorkspaceManager) Release(client *AuthenticatedClient, wsID, attachment
 	if att.released != nil {
 		close(att.released)
 	}
-	if len(entry.attachments) == 0 {
+	if !entry.inUse() {
 		entry.idleSince = m.now()
 	}
 	return hostapi.WorkspaceReleaseResult{
@@ -661,6 +666,10 @@ func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClien
 	if entry.state == hostapi.WorkspaceStateStopping {
 		m.mu.Unlock()
 		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+	}
+	if len(entry.references) != 0 {
+		m.mu.Unlock()
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeLeaseConflict, "workspace has active internal references")
 	}
 	// Faulted workspace with no live Engine: remove entry cleanly.
 	if entry.engine == nil {
@@ -701,6 +710,11 @@ func (m *WorkspaceManager) Close(ctx context.Context, client *AuthenticatedClien
 		m.mu.Unlock()
 		proven(eng)
 		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeServerDraining, "workspace is already stopping")
+	}
+	if len(entry.references) != 0 {
+		m.mu.Unlock()
+		proven(eng)
+		return hostapi.WorkspaceCloseResult{}, hostapi.NewError(hostapi.CodeLeaseConflict, "workspace acquired an internal reference during close")
 	}
 	entry.setQuiescing(true)
 	if !confirm && !facade.TrySealIdle() {
@@ -839,13 +853,13 @@ func (m *WorkspaceManager) SetQuiescing(quiesce bool) bool {
 // SQLite or broker I/O. Openers and unfinished closes are not empty slots.
 func (m *WorkspaceManager) canStopIdle(ctx context.Context) bool {
 	m.mu.Lock()
-	if m.stopping || !m.quiescing {
+	if m.stopping || !m.quiescing || m.botWork != 0 {
 		m.mu.Unlock()
 		return false
 	}
 	entries := make([]*managedWorkspace, 0, len(m.byID))
 	for _, e := range m.byID {
-		if e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping {
+		if len(e.references) != 0 || e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping {
 			m.mu.Unlock()
 			return false
 		}
@@ -866,14 +880,14 @@ func (m *WorkspaceManager) canStopIdle(ctx context.Context) bool {
 // attempt no Engine has been shut down and cancel_quiesce remains legal.
 func (m *WorkspaceManager) holdIdle(ctx context.Context) ([]*host.WorkspaceFacade, bool) {
 	m.mu.Lock()
-	if !m.quiescing || m.stopping {
+	if !m.quiescing || m.stopping || m.botWork != 0 {
 		m.mu.Unlock()
 		return nil, false
 	}
 	var engines []*runtime.Engine
 	var sealed []*host.WorkspaceFacade
 	for _, e := range m.byID {
-		if e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping || (e.engine != nil && !e.facade.TrySealIdle()) {
+		if len(e.references) != 0 || e.state == hostapi.WorkspaceStateOpening || e.state == hostapi.WorkspaceStateStopping || (e.engine != nil && !e.facade.TrySealIdle()) {
 			m.mu.Unlock()
 			return sealed, false
 		}
@@ -908,6 +922,9 @@ func (m *WorkspaceManager) beginStop() {
 	defer m.mu.Unlock()
 	m.stopping, m.quiescing = true, true
 	for _, e := range m.byID {
+		for ref := range e.references {
+			ref.revoke()
+		}
 		if e.facade != nil && e.state != hostapi.WorkspaceStateOpening {
 			e.setQuiescing(true)
 		}

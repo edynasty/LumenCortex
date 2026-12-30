@@ -93,8 +93,15 @@ const commandHelp = `Usage: lcx <command> [arguments]
 
   agent [--worktree] <goal>   Start an agent run; resume <session-id> continues it
   acp                         Serve Agent Client Protocol over stdio
+  models [--probe]            List native and cached external models; --probe refreshes trusted agents
   harness <id>                Run OMP, Antigravity, OpenCode or a registered ACP agent (--probe, --session, --set, --context)
   daemon                      Serve, ensure, inspect or stop the local daemon
+  bot                         Manage private bots and manual turns via the local daemon (bot --help)
+  goal                        Control bounded bot campaigns via the local daemon (goal --help)
+  dispatch                    Manage reviewed cross-workspace orders (dispatch --help)
+  card                        Review and answer private decisions (card --help)
+  routine                     Review, approve or control bot routines (routine --help)
+  notification                Inspect deliveries and manage channels (notification --help)
   sessions                    List sessions; session-new and session-delete manage them
   worktree                    Inspect and manage session worktrees
   checks                      Inspect or approve required checks

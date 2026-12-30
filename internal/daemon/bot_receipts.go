@@ -1,0 +1,98 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/session"
+)
+
+// Before generic recovery makes outcome_unknown absorbing, join reservations
+// to exact native admissions. No prompt, model call or side effect is replayed.
+func (d *Daemon) recoverGlobalReceipts(ctx context.Context) error {
+	g := d.globalReceipts
+	rows, err := g.db.QueryContext(ctx, `SELECT namespace, command_id, principal_id, intent_digest, method
+		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%')`, GlobalControlWorkspace,
+		hostapi.MethodBotTurnStart, hostapi.MethodCardAnswer, hostapi.MethodCardCancel, hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject,
+		hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke, hostapi.MethodNotificationChannelTest)
+	if err != nil {
+		return err
+	}
+	var pending []session.HostCommandReceipt
+	for rows.Next() {
+		r := session.HostCommandReceipt{WorkspaceID: GlobalControlWorkspace}
+		if err := rows.Scan(&r.Namespace, &r.CommandID, &r.PrincipalID, &r.IntentDigest, &r.Method); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, rec := range pending {
+		for _, b := range d.bots.homes {
+			result := b.recoverCommand(ctx, rec)
+			if result == nil {
+				continue
+			}
+			body, err := json.Marshal(result)
+			if err != nil {
+				return err
+			}
+			rec.Phase, rec.ResultJSON, rec.Outcome = session.HostReceiptSettled, string(body), "succeeded"
+			if err := g.Commit(ctx, rec); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return g.recoverOrphans(ctx)
+}
+
+func (b *managedBot) recoverCommand(ctx context.Context, rec session.HostCommandReceipt) any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.engine == nil || b.state != "ready" || b.authority.ClientID != rec.PrincipalID {
+		return nil
+	}
+	s := b.engine.BotStore()
+	if hostapi.IsDispatchMethod(rec.Method) {
+		r, err := s.DispatchByOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.IntentDigest)
+		if err != nil {
+			return nil
+		}
+		o, err := s.DispatchOrder(ctx, r.OrderID)
+		if err == nil && o.BotID == b.id && o.Issuer == rec.PrincipalID && o.AuthorityRevision == b.authority.Revision {
+			return dispatchResult(b.id, r)
+		}
+		return nil
+	}
+	switch rec.Method {
+	case hostapi.MethodBotTurnStart:
+		t, err := s.BotTurnByOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()))
+		if err == nil && t.AuthorityRevision == b.authority.Revision && t.IntentDigest == rec.IntentDigest && t.RunID != "" && t.SessionID != "" && t.Epoch > 0 {
+			return hostapi.BotTurnResult{TurnID: t.ID, State: "admitted"}
+		}
+	case hostapi.MethodCardAnswer, hostapi.MethodCardCancel:
+		v, err := s.CardByOperation(ctx, rec)
+		if err == nil && v.BotID == b.id && v.AuthorityRevision == b.authority.Revision {
+			return cardResult(v)
+		}
+	case hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject, hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke:
+		v, err := s.RoutineByOperation(ctx, rec)
+		if err == nil && v.BotID == b.id && v.AuthorityRevision == b.authority.Revision {
+			return routineResult(v)
+		}
+	case hostapi.MethodNotificationChannelTest:
+		v, err := s.NotificationTestByOperation(ctx, rec, b.authority.Revision)
+		if err == nil {
+			return deliveryResult(b.id, v)
+		}
+	}
+	return nil
+}

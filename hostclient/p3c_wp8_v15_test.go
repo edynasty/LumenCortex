@@ -41,6 +41,23 @@ func TestWP8SDKVersionScopeAndOrdinaryDispatch(t *testing.T) {
 	}
 }
 
+func TestGitHistorySDKNegotiation(t *testing.T) {
+	tr := &p3cSDKTransport{result: json.RawMessage(`{"branches":[],"commits":[],"truncated":false}`)}
+	c := p3cSDKClient(tr, "1.13", hostapi.TransportDaemon, hostapi.CapGitHistory, hostapi.CapWP8GitStatus, hostapi.CapFilesRead)
+	req := hostapi.GitHistoryRequest{Scope: hostapi.Scope{WorkspaceID: "ws"}, Limit: 10}
+	if _, err := c.GitHistory(t.Context(), req); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(tr.calls) != 0 {
+		t.Fatalf("legacy dispatch: %v, %v", tr.calls, err)
+	}
+	c.handshake.HostAPI = "1.14"
+	if _, err := c.GitHistory(t.Context(), req); err != nil || len(tr.calls) != 1 || tr.commandMeta.CommandID != "" {
+		t.Fatalf("workspace dispatch: %v, %v", tr.calls, err)
+	}
+	req.Scope.SessionID = "s"
+	if _, err := c.GitCommitDetail(t.Context(), hostapi.GitCommitDetailRequest{Scope: req.Scope, Hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}); hostapi.CodeOf(err) != hostapi.CodeNotSupported || len(tr.calls) != 1 {
+		t.Fatalf("missing session grant: %v, %v", tr.calls, err)
+	}
+}
+
 func TestWP8SDKAllSeventeenMethodsTable(t *testing.T) {
 	ctx := context.Background()
 	wScope := hostapi.Scope{WorkspaceID: "ws"}

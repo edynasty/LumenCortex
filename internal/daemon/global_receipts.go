@@ -105,16 +105,20 @@ func openGlobalReceiptStore(ctx context.Context, stateDir string, exclusiveStart
 		policy:  session.DefaultHostReceiptRetentionPolicy(),
 	}
 	if exclusiveStartup {
-		if _, err := g.ReconcileOrphaned(ctx); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		if _, err := g.Maintain(ctx); err != nil {
+		if err := g.recoverOrphans(ctx); err != nil {
 			_ = db.Close()
 			return nil, err
 		}
 	}
 	return g, nil
+}
+
+func (g *GlobalReceiptStore) recoverOrphans(ctx context.Context) error {
+	if _, err := g.ReconcileOrphaned(ctx); err != nil {
+		return err
+	}
+	_, err := g.Maintain(ctx)
+	return err
 }
 
 // Close closes the dedicated global_receipts.db connection.

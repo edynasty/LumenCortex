@@ -6,8 +6,22 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
+func (c *Client) checkStartServiceTier(harness, tier string) error {
+	if tier == "" {
+		return nil
+	}
+	major, minor, err := hostapi.ParseVersion(c.handshake.HostAPI)
+	if err != nil || major != hostapi.APIMajor || minor < hostapi.StartServiceTierMinor || c.handshake.Transport != hostapi.TransportDaemon {
+		return hostapi.NewError(hostapi.CodeNotSupported, "serviceTier requires Host API 1.13 on a local daemon")
+	}
+	return hostapi.CheckStartServiceTier(harness, tier)
+}
+
 func (c *Client) StartIntent(ctx context.Context, req hostapi.StartIntentRequest) (hostapi.CommandReceipt, error) {
 	if err := c.requireCapability(hostapi.CapExecutionIntent); err != nil {
+		return hostapi.CommandReceipt{}, err
+	}
+	if err := c.checkStartServiceTier(req.Harness, req.ServiceTier); err != nil {
 		return hostapi.CommandReceipt{}, err
 	}
 	if req.Harness != "" || req.HarnessSettings != nil || req.HarnessPaths != nil {

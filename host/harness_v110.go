@@ -82,6 +82,7 @@ func harnessSettings(settings []hostapi.HarnessSetting) []runtime.HarnessSetting
 
 type harnessAdmission struct {
 	scope    hostapi.Scope
+	refresh  string
 	probe    *hostapi.ProbeHarnessRequest
 	decision *hostapi.AnswerHarnessPermissionRequest
 }
@@ -98,6 +99,15 @@ func decodeHarness(minor int, method string, raw json.RawMessage, meta *hostapi.
 			return nil, p3Invalid()
 		}
 		a.scope = r.Scope
+	case hostapi.MethodHarnessCatalog:
+		var r hostapi.HarnessCatalogRequest
+		if err := decode(raw, &r); err != nil {
+			return nil, err
+		}
+		if err := r.Validate(); err != nil {
+			return nil, err
+		}
+		a.scope, a.refresh = r.Scope, r.Refresh
 	case hostapi.MethodProbeHarness:
 		var r hostapi.ProbeHarnessRequest
 		if err := decode(raw, &r); err != nil {
@@ -155,23 +165,35 @@ func handleExternalHarness(ctx context.Context, h *callEnv, _ json.RawMessage) (
 	if sid != "" && h.engine.WP8SessionAccess(ctx, sid) != nil {
 		return nil, p3Hidden()
 	}
+	if a.probe != nil || a.refresh != "" || a.decision != nil {
+		// Hold the exact grant generation across every launch and live reply.
+		// Engine bounds discovery and owns children until they have been reaped.
+		release, err := h.holdGrantGeneration(ctx, hostapi.CapExternalHarness, pf.generation, pf.required...)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	if pf.method == hostapi.MethodHarnessCatalog {
+		entries, err := h.engine.HarnessCatalog(ctx, a.refresh)
+		if err != nil {
+			return nil, err
+		}
+		out := hostapi.HarnessCatalogResponse{Entries: make([]hostapi.HarnessCatalogEntry, len(entries))}
+		for i, entry := range entries {
+			out.Entries[i] = hostapi.HarnessCatalogEntry{
+				Harness: entry.Harness, Label: entry.Label, Status: entry.Status,
+				Version: entry.Version, UpdatedAt: entry.UpdatedAt, ConfigOptions: publicHarnessOptions(entry.ConfigOptions),
+			}
+		}
+		return out, nil
+	}
 	var view runtime.HarnessView
 	var err error
 	switch {
 	case a.probe != nil:
-		// Engine bounds discovery and owns the child until it has been reaped.
-		release, e := h.holdGrantGeneration(ctx, hostapi.CapExternalHarness, pf.generation, pf.required...)
-		if e != nil {
-			return nil, e
-		}
-		defer release()
 		view, err = h.engine.ProbeHarness(ctx, sid, a.probe.Harness, harnessSettings(a.probe.Settings))
 	case a.decision != nil:
-		release, e := h.holdGrantGeneration(ctx, hostapi.CapExternalHarness, pf.generation, pf.required...)
-		if e != nil {
-			return nil, e
-		}
-		defer release()
 		r := a.decision
 		if h.cc.HostAPIMinor < 12 {
 			// The callback ID is bound to immutable options. A client cannot
@@ -234,17 +256,22 @@ func publicHarnessView(v runtime.HarnessView) hostapi.HarnessView {
 			}
 		}
 	}
-	out.ConfigOptions = make([]hostapi.HarnessOption, len(v.ConfigOptions))
-	for i, o := range v.ConfigOptions {
+	out.ConfigOptions = publicHarnessOptions(v.ConfigOptions)
+	out.Activities = make([]hostapi.HarnessActivity, len(v.Activities))
+	for i, a := range v.Activities {
+		out.Activities[i] = hostapi.HarnessActivity{ID: a.ID, Kind: a.Kind, Title: a.Title, Status: a.Status, Text: a.Text}
+	}
+	return out
+}
+
+func publicHarnessOptions(options []runtime.HarnessOption) []hostapi.HarnessOption {
+	out := make([]hostapi.HarnessOption, len(options))
+	for i, o := range options {
 		dst := hostapi.HarnessOption{ID: o.ID, Name: o.Name, Category: o.Category, CurrentValue: o.CurrentValue, Options: make([]hostapi.HarnessChoice, len(o.Options))}
 		for j, c := range o.Options {
 			dst.Options[j] = hostapi.HarnessChoice{Value: c.Value, Name: c.Name}
 		}
-		out.ConfigOptions[i] = dst
-	}
-	out.Activities = make([]hostapi.HarnessActivity, len(v.Activities))
-	for i, a := range v.Activities {
-		out.Activities[i] = hostapi.HarnessActivity{ID: a.ID, Kind: a.Kind, Title: a.Title, Status: a.Status, Text: a.Text}
+		out[i] = dst
 	}
 	return out
 }

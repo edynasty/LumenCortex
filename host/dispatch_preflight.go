@@ -1,0 +1,92 @@
+package host
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/bot"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
+)
+
+// DispatchSpec projects the complete contract. No field is read from the
+// active workspace, a previous request, or the caller's ambient configuration.
+func DispatchSpec(p hostapi.WorkOrderSpec) dispatch.Spec {
+	return dispatch.Spec{GoalID: p.GoalID, BindingID: p.BindingID, Harness: p.Harness, Objective: p.Objective, Paths: p.Paths, FinalSHA256: p.FinalSHA256, Model: p.Model, Mode: p.Mode, Activation: p.Activation, Limits: dispatch.Limits(p.Limits)}
+}
+
+func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
+	var req any
+	switch method {
+	case hostapi.MethodBotWorkspaceList, hostapi.MethodDispatchList:
+		req = &hostapi.DispatchPageRequest{Limit: 20}
+	case hostapi.MethodDispatchGet, hostapi.MethodDispatchHistory, hostapi.MethodDispatchEvidence, hostapi.MethodDispatchEffects:
+		req = &hostapi.DispatchGetRequest{}
+	case hostapi.MethodDispatchWorkOrder:
+		req = &hostapi.WorkOrderRequest{Limit: 20}
+	case hostapi.MethodDispatchHarnesses, hostapi.MethodDispatchProbe:
+		req = &hostapi.DispatchHarnessRequest{}
+	case hostapi.MethodDispatchPrepareOrder:
+		req = &hostapi.PrepareOrderRequest{}
+	case hostapi.MethodDispatchAuthorize, hostapi.MethodDispatchRevoke:
+		req = &hostapi.OrderDecisionRequest{}
+	case hostapi.MethodDispatchStart:
+		req = &hostapi.DispatchStartRequest{}
+	case hostapi.MethodDispatchInstruction:
+		req = &hostapi.DispatchInstructionRequest{}
+	case hostapi.MethodDispatchSteer:
+		req = &hostapi.DispatchSteerRequest{}
+	case hostapi.MethodDispatchCancel, hostapi.MethodDispatchEffectResolve:
+		req = &hostapi.DispatchStopRequest{}
+	case hostapi.MethodDispatchAnswerPermission:
+		req = &hostapi.DispatchPermissionRequest{}
+	default:
+		return nil, hostapi.NewError(hostapi.CodeNotSupported, "")
+	}
+	if err := decode(params, req); err != nil {
+		return nil, err
+	}
+	if !validDispatch(method, params, req) {
+		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid dispatch request")
+	}
+	return req, nil
+}
+
+func validDispatch(method string, raw json.RawMessage, req any) bool {
+	id := hostapi.ValidGoalID
+	page := func(cursor string, limit int) bool { return (cursor == "" || id(cursor)) && limit > 0 && limit <= 50 }
+	switch p := req.(type) {
+	case *hostapi.DispatchPageRequest:
+		return id(p.BotID) && page(p.Cursor, p.Limit) && (method == hostapi.MethodBotWorkspaceList || omitsSentinelFields(raw, "includeBlocked"))
+	case *hostapi.DispatchGetRequest:
+		return id(p.BotID) && id(p.DispatchID)
+	case *hostapi.WorkOrderRequest:
+		return id(p.BotID) && page(p.Cursor, p.Limit) && (p.GoalID == "" || id(p.GoalID)) && (p.OrderID == "" || id(p.OrderID) && p.GoalID == "" && p.Cursor == "")
+	case *hostapi.DispatchHarnessRequest:
+		return id(p.BotID) && id(p.BindingID) && len(p.Model) <= 256 && len(p.Mode) <= 256 && bot.SafeText(p.Model) && bot.SafeText(p.Mode) && !strings.ContainsAny(p.Model+p.Mode, "\n") && (method == hostapi.MethodDispatchProbe || omitsSentinelFields(raw, "model", "mode"))
+	case *hostapi.PrepareOrderRequest:
+		spec := DispatchSpec(p.Spec)
+		// Only the ledger checks the *current* deadline. A valid replay must
+		// still retrieve its original receipt after that instant has passed.
+		return id(p.BotID) && spec.Limits.DeadlineMS > 0 && dispatch.ValidateSpec(spec, spec.Limits.DeadlineMS-1) == nil
+	case *hostapi.OrderDecisionRequest:
+		return id(p.BotID) && id(p.OrderID) && p.ExpectedOrderRevision > 0 && hostapi.ValidP4Digest(p.ExpectedDigest)
+	case *hostapi.DispatchStartRequest:
+		return id(p.BotID) && id(p.BindingID) && id(p.WorkOrderRef) && p.ExpectedOrderRevision > 0 && (p.Harness == "" || p.Harness == dispatch.Native || p.Harness == dispatch.OMP)
+	case *hostapi.DispatchInstructionRequest:
+		return id(p.BotID) && id(p.DispatchID) && p.ExpectedControlRevision > 0 && strings.TrimSpace(p.Instruction) != "" && len(p.Instruction) <= 4096 && bot.SafeText(p.Instruction)
+	case *hostapi.DispatchSteerRequest:
+		return id(p.BotID) && id(p.DispatchID) && p.ExpectedControlRevision > 0 && id(p.InstructionRef)
+	case *hostapi.DispatchStopRequest:
+		if !id(p.BotID) || !id(p.DispatchID) || p.ExpectedControlRevision <= 0 {
+			return false
+		}
+		if method == hostapi.MethodDispatchEffectResolve {
+			return p.Reason == "abandon"
+		}
+		return p.Reason == "no_longer_needed" || p.Reason == "scope_changed" || p.Reason == "owner_request"
+	case *hostapi.DispatchPermissionRequest:
+		return id(p.BotID) && id(p.DispatchID) && id(p.PermissionID) && id(p.SessionID) && id(p.RunID) && p.Epoch > 0 && p.Fence > 0 && (p.Decision == "allow_once" || p.Decision == "reject_once")
+	}
+	return false
+}

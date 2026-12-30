@@ -313,6 +313,79 @@ func harnessWireLifecycle(t *testing.T, name string) {
 	}
 }
 
+func TestExternalHarnessCatalogWire(t *testing.T) {
+	e, root := p4WP2TrustedDaemon(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := config.GlobalDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pin every built-in too: neither discovery nor a regression in admission
+	// can reach an installed agent or a real model.
+	missing := filepath.Join(e.base, "not-installed")
+	doc := fmt.Sprintf(`{"trustedWorkspaces":[%q],"harnesses":{"omp":{"path":%q},"agy":{"path":%q},"opencode":{"path":%q},"fixture":{"label":"Fixture Agent","path":%q,"args":["-test.run=^TestHarnessWirePeer$","--","once","harness-wire-peer"]}}}`, root, missing, missing, missing, exe)
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(doc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, tok := e.register(t, "catalog", nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	c := p4WP2Dial(t, ctx, e, tok)
+	ws, err := c.WorkspaceOpen(ctx, hostapi.WorkspaceOpenRequest{Path: root, KeepOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := hostapi.Scope{WorkspaceID: ws.Workspace.WorkspaceID}
+	read := func(refresh string) hostapi.HarnessCatalogEntry {
+		t.Helper()
+		entries, err := c.HarnessCatalog(ctx, hostapi.HarnessCatalogRequest{Scope: scope, Refresh: refresh})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(entries, func(entry hostapi.HarnessCatalogEntry) bool { return entry.Harness == "fixture" })
+		if index < 0 || entries[index].Label != "Fixture Agent" || !slices.ContainsFunc(entries, func(entry hostapi.HarnessCatalogEntry) bool {
+			return entry.Harness == "omp" && entry.Status == "missing" && len(entry.ConfigOptions) == 0
+		}) {
+			t.Fatalf("catalog %q: %+v", refresh, entries)
+		}
+		return entries[index]
+	}
+	if entry := read(""); entry.Status != "registered" || entry.UpdatedAt != "" || len(entry.ConfigOptions) != 0 {
+		t.Fatalf("cache miss launched fixture: %+v", entry)
+	}
+	for _, refresh := range []string{"stale", "", "all"} {
+		entry := read(refresh)
+		if _, err := time.Parse(time.RFC3339, entry.UpdatedAt); err != nil || entry.Status != "ready" || entry.Version != "fixture" || len(entry.ConfigOptions) != 1 || entry.ConfigOptions[0].Category != "model" || len(entry.ConfigOptions[0].Options) != 2 || entry.ConfigOptions[0].Options[1].Value != "b" {
+			t.Fatalf("catalog %q: %+v, %v", refresh, entry, err)
+		}
+	}
+	if rows, err := c.ListSessionRows(ctx, hostapi.ListSessionsRequest{Scope: scope}); err != nil || len(rows.Sessions) != 0 {
+		t.Fatalf("catalog created a session: %+v, %v", rows, err)
+	}
+	// Check raw admission independently of the SDK's negotiated grant snapshot.
+	if _, err := e.d.Clients().SetGrants(id, []string{hostapi.CapExternalHarness, hostapi.CapWorkspace, hostapi.CapDaemonDetach}); err != nil {
+		t.Fatal(err)
+	}
+	req := hostapi.HarnessCatalogRequest{Scope: scope}
+	wire, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.19", hostapi.MethodHarnessCatalog, req, nil)
+	if he != nil || !bytes.Contains(wire, []byte(`"status":"ready"`)) || bytes.Contains(wire, []byte(exe)) || bytes.Contains(wire, []byte("harness-wire-peer")) || bytes.Contains(wire, []byte(`"receipt"`)) {
+		t.Fatalf("cache-only grant: %s, %v", wire, he)
+	}
+	for _, mode := range []string{"stale", "all"} {
+		req.Refresh = mode
+		for _, wsID := range []string{scope.WorkspaceID, "not-open"} {
+			req.Scope.WorkspaceID = wsID
+			_, he, _ := callDaemonRPCRawVersion(t, e.cli, tok, "1.19", hostapi.MethodHarnessCatalog, req, nil)
+			if he == nil || he.Code != hostapi.CodePermissionDenied {
+				t.Fatalf("%s discovery without execution intent on %q: %v", mode, wsID, he)
+			}
+		}
+	}
+}
+
 func TestExternalHarnessWireNegotiation(t *testing.T) {
 	e, root := p4WP2TrustedDaemon(t)
 	// Even an authorization regression must never reach an installed agent.
@@ -348,6 +421,9 @@ func TestExternalHarnessWireNegotiation(t *testing.T) {
 			t.Fatalf("%s %s: got %v, want %s", version, method, he, want)
 		}
 	}
+	refuse("1.18", hostapi.MethodHarnessCatalog, hostapi.HarnessCatalogRequest{Scope: scope}, nil, hostapi.CodeNotSupported)
+	refuse("1.19", hostapi.MethodHarnessCatalog, hostapi.HarnessCatalogRequest{Scope: scope, Refresh: "force"}, nil, hostapi.CodeInvalidArgument)
+	refuse("1.19", hostapi.MethodHarnessCatalog, hostapi.HarnessCatalogRequest{Scope: scope}, meta, hostapi.CodeInvalidArgument)
 	for _, version := range []string{"1.10", "1.11"} {
 		refuse(version, hostapi.MethodListHarnesses, hostapi.ListHarnessesRequest{Scope: scope}, nil, hostapi.CodeNotSupported)
 		newer := create
@@ -445,6 +521,11 @@ func TestExternalHarnessWireUntrustedNoEffects(t *testing.T) {
 		return d.ID == "private-agent" || d.Label == "Private label" || d.LoginCommand == "custom login"
 	}) {
 		t.Fatalf("private registry disclosed: %+v %v", entries, err)
+	}
+	for _, mode := range []string{"", "stale", "all"} {
+		if catalog, err := c.HarnessCatalog(ctx, hostapi.HarnessCatalogRequest{Scope: scope, Refresh: mode}); err != nil || catalog == nil || len(catalog) != 0 {
+			t.Fatalf("untrusted catalog %q: %+v, %v", mode, catalog, err)
+		}
 	}
 	probe, err := c.ProbeHarness(ctx, hostapi.ProbeHarnessRequest{Scope: scope, Harness: "omp"})
 	if err != nil || probe.Status != "untrusted" {
