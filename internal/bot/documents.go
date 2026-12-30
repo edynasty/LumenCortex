@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 )
 
@@ -38,7 +40,11 @@ func readPrivate(r *safefs.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if err = checkFile(f); err != nil {
+	return readPrivateFile(f, info)
+}
+
+func readPrivateFile(f *os.File, info os.FileInfo) ([]byte, error) {
+	if err := checkFile(f); err != nil {
 		return nil, err
 	}
 	b, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
@@ -140,7 +146,11 @@ func publish(root, parentID, name, expected string, data []byte) error {
 	if pin.ParentID() != parentID {
 		return ErrConflict
 	}
-	before, exists, err := pin.Read(maxDocument + 64)
+	limit := maxDocument + 64
+	if name == skillFile {
+		limit = hostapi.MaxBotSkillBytes
+	}
+	before, exists, err := pin.Read(limit)
 	if err != nil {
 		return err
 	}

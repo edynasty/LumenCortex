@@ -120,6 +120,45 @@ func watchEventForTest(t *testing.T, s *Store, g Goal) (WatchCursor, RuntimeEven
 	return w, page
 }
 
+func TestGoalWatchRevalidatesSourceBeforeResumeAndClaim(t *testing.T) {
+	for _, action := range []string{"resume", "claim"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			s, g := newTestWatch(t)
+			if action == "resume" {
+				g = controlGoal(t, s, g, "pause")
+			} else {
+				w, page := watchEventForTest(t, s, g)
+				if err := s.IngestWatchPage(ctx, w, g.Incarnation, page, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				g, err = s.Goal(ctx, g.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Simulate a previously redacted source without relying on a new
+			// source_fences insert to invalidate the watch for us.
+			if _, err := s.db.ExecContext(ctx, `UPDATE goals SET objective='' WHERE control_session_id=?`, g.Source); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if action == "resume" {
+				_, err = s.GoalControl(ctx, g.ID, g.Revision, "resume")
+			} else {
+				_, err = s.ClaimGoal(ctx, g.ID, g.Revision, "worker")
+			}
+			if !errors.Is(err, ErrBotAuthority) {
+				t.Fatalf("invalid source admitted: %v", err)
+			}
+			if after, err := s.Goal(ctx, g.ID); err != nil || after.Revision != g.Revision || after.Budget.Attempts != 0 || count(t, s, `SELECT count(*) FROM goal_attempts`) != 0 {
+				t.Fatal("failed admission changed the campaign", after, err)
+			}
+		})
+	}
+}
+
 func TestGoalWatchControlRetractionFencesEveryAdmission(t *testing.T) {
 	for _, phase := range []string{"before_assignment", "after_assignment", "after_begin"} {
 		t.Run(phase, func(t *testing.T) {

@@ -270,7 +270,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		var duplicate, managed, manual, target bool
 		err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM request_envelopes WHERE request_id=?2),
 			EXISTS(SELECT 1 FROM goals WHERE control_session_id=?1) OR EXISTS(SELECT 1 FROM goal_episodes WHERE session_id=?1),
-			EXISTS(SELECT 1 FROM bot_turns WHERE session_id=?1),
+			EXISTS(SELECT 1 FROM bot_turns WHERE session_id=?1) OR EXISTS(SELECT 1 FROM bot_chats WHERE session_id=?1),
 			EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=?1)
 			FROM sessions WHERE id=?1`, a.SessionID, a.RequestID).Scan(&duplicate, &managed, &manual, &target)
 		if errors.Is(err, sql.ErrNoRows) {

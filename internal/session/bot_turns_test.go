@@ -44,6 +44,343 @@ func startBot(t *testing.T, s *Store, claim BotTurn) RunOwner {
 	return RunOwner{SessionID: row.ID, RunID: row.CurrentRunID, Epoch: row.RunEpoch}
 }
 
+func TestBotChatAdmissionAndPrivacy(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	intent := botIntent(t, s)
+	main, err := s.CreateBotChat(ctx, BotChat{ID: "main", BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: "Muse"})
+	if err != nil || main.SessionID == "main" || main.SessionID == "" {
+		t.Fatal(main, err)
+	}
+	if _, err := s.SetBotChatArchived(ctx, main, true); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatal("archived main", err)
+	}
+	if err := s.CheckBotChatDelete(ctx, main); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatal("deleted main", err)
+	}
+	side, err := s.CreateBotChat(ctx, BotChat{ID: "side", BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: "private title"})
+	if err != nil || side.SessionID != side.ID || side.Revision != 1 {
+		t.Fatal(side, err)
+	}
+	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "main", 101, nil); err != nil || len(page) != 1 || page[0] != side {
+		t.Fatal("wrong cursor page", page, err)
+	}
+	if err := s.CheckBotChatDelete(ctx, side); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatal("deleted live side", err)
+	}
+	input := &protocol.Message{Role: "user", Content: "private input"}
+	if _, _, err := s.BeginRun(ctx, side.SessionID, RunStart{RunID: "ordinary", Input: input}); !errors.Is(err, ErrRunAdmission) {
+		t.Fatal("ordinary Run entered new chat", err)
+	}
+	if _, err := s.AdmitRequest(ctx, mainAdmission(side.SessionID, "ordinary")); !errors.Is(err, ErrRunAdmission) {
+		t.Fatal("ordinary request entered new chat", err)
+	}
+	intent.ChatID = side.ID
+	claim := claimBot(t, s, intent)
+	if _, err := s.SetBotChatArchived(ctx, side, true); !errors.Is(err, ErrBotBusy) {
+		t.Fatal("archived a pending claim", err)
+	}
+	forged := claim
+	forged.ChatID = main.ID
+	start := RunStart{RunID: "swapped", BotTurn: &forged, BotChat: &main, Input: input, BotRequestLimit: 2, BotToolLimit: 1}
+	if _, _, err := s.BeginRun(ctx, main.SessionID, start); !errors.Is(err, ErrBotConflict) || newest(t, s, main.SessionID) != -1 {
+		t.Fatal("retargeted a claim", err)
+	}
+	start.BotChat, start.BotTurn = &side, &claim
+	start.CommitGuard = func(context.Context, func() error) error { return ErrBotAuthority }
+	if _, _, err := s.BeginRun(ctx, side.SessionID, start); !errors.Is(err, ErrBotAuthority) || newest(t, s, side.SessionID) != -1 {
+		t.Fatal("retained rejected input", err)
+	}
+	if err := s.SettleBotTurn(ctx, claim.ID, claim.Fence, "admission_failed"); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := s.SetBotChatArchived(ctx, side, true)
+	if err != nil || !archived.Archived || archived.Revision != 2 {
+		t.Fatal(archived, err)
+	}
+	if _, err := s.SetBotChatArchived(ctx, side, false); !errors.Is(err, ErrBotConflict) {
+		t.Fatal("stale revision", err)
+	}
+	intent.ID, intent.OperationID = "another", "another-op"
+	if _, err := s.ClaimBotTurn(ctx, intent); !errors.Is(err, ErrBotConflict) {
+		t.Fatal("claimed archived chat", err)
+	}
+	if err := s.CheckBotChatDelete(ctx, archived); err != nil {
+		t.Fatal(err)
+	}
+	wrong := archived
+	wrong.SessionID = main.SessionID
+	if err := s.CheckBotChatDelete(ctx, wrong); !errors.Is(err, ErrBotConflict) {
+		t.Fatal("retargeted deletion", err)
+	}
+	if _, _, err := s.BeginPrivacyDeletion(ctx, []string{side.SessionID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BotChat(ctx, side.BotID, side.AuthorityRevision, side.ID); !errors.Is(err, ErrFenced) || count(t, s, `SELECT count(*) FROM bot_chats WHERE title='private title'`) != 0 {
+		t.Fatal("title visible during pending purge", err)
+	}
+	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "", 2, nil); err != nil || len(page) != 1 || page[0] != main {
+		t.Fatal("private title leaked in list", page, err)
+	}
+}
+
+func TestBotChatAuthorityAndBinding(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	intent := botIntent(t, s)
+	binding := BotBinding{ID: "binding", BotID: intent.BotID, WorkspaceID: "workspace", DBIncarnation: "db", CanonicalPath: t.TempDir(), AuthorityRevision: intent.AuthorityRevision}
+	if err := s.PutBotBinding(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.CreateBotChat(ctx, BotChat{ID: "side", BotID: intent.BotID, BindingID: binding.ID, AuthorityRevision: intent.AuthorityRevision, Title: "workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.ChatID = chat.ID
+	if _, err := s.ClaimBotTurn(ctx, intent); !errors.Is(err, ErrBotConflict) {
+		t.Fatal("ignored binding", err)
+	}
+	intent.BindingID = binding.ID
+	claim := claimBot(t, s, intent)
+	if err := s.BlockBotBinding(ctx, binding.ID, binding.AuthorityRevision, "lost"); err != nil {
+		t.Fatal(err)
+	}
+	start := RunStart{RunID: "revoked", Input: &protocol.Message{Role: "user", Content: "secret"}, BotChat: &chat, BotTurn: &claim, BotRequestLimit: 2}
+	if _, _, err := s.BeginRun(ctx, chat.SessionID, start); !errors.Is(err, ErrBotAuthority) || newest(t, s, chat.SessionID) != -1 {
+		t.Fatal("binding changed after claim", err)
+	}
+	if err := s.SettleBotTurn(ctx, claim.ID, claim.Fence, "authority_lost"); err != nil {
+		t.Fatal(err)
+	}
+	main := BotChat{ID: "main", BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: "main"}
+	old, err := s.CreateBotChat(ctx, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.EnableBot(ctx, main.BotID, "another", 2, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []int64{a.Revision, old.AuthorityRevision} {
+		if page, err := s.BotChats(ctx, main.BotID, rev, "", 2, nil); err != nil || len(page) != 0 {
+			t.Fatal("authority replacement disclosed old titles", page, err)
+		}
+	}
+	main.AuthorityRevision = a.Revision
+	if fresh, err := s.CreateBotChat(ctx, main); err != nil || fresh.SessionID == old.SessionID {
+		t.Fatal("main inherited its previous owner", fresh, err)
+	}
+}
+
+func TestBotChatContinuationBudgetAcrossRestart(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	intent := botIntent(t, s)
+	chat, err := s.CreateBotChat(ctx, BotChat{ID: "side", BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: "side"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.ChatID = chat.ID
+	for i, choice := range []string{"cancel", "short"} {
+		intent.ID, intent.OperationID = fmt.Sprintf("turn%d", i), fmt.Sprintf("op%d", i)
+		claim := claimBot(t, s, intent)
+		start := RunStart{RunID: fmt.Sprintf("run%d", i), BotTurn: &claim, BotChat: &chat, BotRequestLimit: 2, BotToolLimit: 1,
+			Input: &protocol.Message{Role: "user", Content: "choose"}}
+		row, _, err := s.BeginRun(ctx, chat.SessionID, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := RunOwner{SessionID: row.ID, RunID: row.CurrentRunID, Epoch: row.RunEpoch}
+		commit := cardToolCommit(t, WithBotTurn(ctx, claim, o), s, o, cardChoice)
+		commitCardForTest(t, s, commit)
+		finishCardRun(t, s, o)
+		if err := s.SettleBotTurn(ctx, claim.ID, claim.Fence, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetBotChatArchived(ctx, chat, true); !errors.Is(err, ErrBotBusy) {
+			t.Fatal("archived pending card", err)
+		}
+		card := mustReadCard(t, s, commit.Sentinel.ID)
+		if _, err := answerForTest(s, ctx, card, choice, "answer-"+choice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	intent.ID, intent.OperationID = "overwrite", "overwrite-op"
+	if _, err := s.ClaimBotTurn(ctx, intent); !errors.Is(err, ErrBotBusy) {
+		t.Fatal("overwrote a ready decision", err)
+	}
+	dir := filepath.Dir(s.Path())
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	next, err := db.NextDirectContinuation(ctx)
+	if err != nil || next.SessionID != chat.SessionID {
+		t.Fatal(next, err)
+	}
+	claimed, left, err := db.ClaimDirectContinuation(ctx, next, true)
+	if err != nil || left != 1 {
+		t.Fatal("incorrect chain allowance", left, err)
+	}
+	if _, err := db.SetBotChatArchived(ctx, chat, true); !errors.Is(err, ErrBotBusy) {
+		t.Fatal("archived admitting decision", err)
+	}
+	if _, _, err := db.BeginRun(ctx, chat.SessionID, RunStart{RunID: "resume", BotTurn: &claimed, BotRequestLimit: 8, BotToolLimit: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if spent, tools, left, toolLeft, err := db.BotTurnRemainder(ctx, chat.SessionID); err != nil || spent != 1 || tools != 1 || left != 1 || toolLeft != 0 {
+		t.Fatal("card or restart replenished the budget", spent, tools, left, toolLeft, err)
+	}
+}
+
+func TestBotChatSentinelCardsResetAcrossExplicitUserTurns(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	intent := botIntent(t, s)
+	chat, err := s.CreateBotChat(ctx, BotChat{ID: "main", BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: "Muse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.ChatID = chat.ID
+	begin := func(previous Card) (BotTurn, RunOwner) {
+		t.Helper()
+		var claim BotTurn
+		start := RunStart{BotRequestLimit: 4, BotToolLimit: 3}
+		if previous.ID == "" {
+			intent.ID, intent.OperationID = newGoalID("turn_"), newGoalID("op_")
+			claim = claimBot(t, s, intent)
+			start.BotChat, start.Input = &chat, &protocol.Message{Role: "user", Content: "Review"}
+		} else {
+			next, err := s.NextDirectContinuation(ctx)
+			if err != nil || next.ID == "" || next.ID != previous.ContinuationID || next.SessionID != chat.SessionID {
+				t.Fatal("wrong continuation", next, err)
+			}
+			claim, _, err = s.ClaimDirectContinuation(ctx, next, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		start.RunID, start.BotTurn = newGoalID("run_"), &claim
+		row, _, err := s.BeginRun(ctx, chat.SessionID, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claim, RunOwner{SessionID: row.ID, RunID: row.CurrentRunID, Epoch: row.RunEpoch}
+	}
+	ask := func(previous Card, choice string) Card {
+		t.Helper()
+		claim, owner := begin(previous)
+		commit := cardToolCommit(t, WithBotTurn(ctx, claim, owner), s, owner, cardConfirm)
+		commitCardForTest(t, s, commit)
+		finishCardRun(t, s, owner)
+		if err := s.SettleBotTurn(ctx, claim.ID, claim.Fence, ""); err != nil {
+			t.Fatal(err)
+		}
+		if choice == "" {
+			if got, err := s.BotTurn(ctx, claim.ID); err != nil || got.State != "blocked" || got.Reason != "repeated_decision_request" {
+				t.Fatal("third question", got, err)
+			}
+			if _, err := s.Card(ctx, commit.Sentinel.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatal("blocked question visible", err)
+			}
+			return Card{}
+		}
+		card := mustReadCard(t, s, commit.Sentinel.ID)
+		answer, err := answerForTest(s, ctx, card, choice, newGoalID("answer_"))
+		if err != nil || answer.SessionID != chat.SessionID {
+			t.Fatal(answer, err)
+		}
+		return answer
+	}
+
+	rejected := ask(Card{}, "reject")
+	if rejected.State != "rejected" || rejected.ContinuationID != "" {
+		t.Fatal(rejected)
+	}
+	// Rejection creates no continuation. Check the breaker against the
+	// persisted decision before an explicit input can replace its root.
+	checkRejectedCardLimit(t, s, rejected)
+	for range 10 {
+		answer := ask(Card{}, "confirm")
+		claim, owner := begin(answer)
+		finish(t, s, owner.SessionID, "completed")
+		if _, err := s.RecordRunOutcome(ctx, owner, "completed", verify.Report{}, "", true, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SettleBotTurn(ctx, claim.ID, claim.Fence, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := ask(Card{}, "confirm")
+	second := ask(first, "confirm")
+	ask(second, "")
+}
+
+func checkRejectedCardLimit(t *testing.T, s *Store, rejected Card) {
+	t.Helper()
+	r, err := readCard(t.Context(), s.db, `WHERE s.card_id=?`, rejected.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := r.withinCardLimit(t.Context(), s.db); err != nil || allowed {
+		t.Fatal("allowed a repeat after rejection", err)
+	}
+}
+
+func TestCardDirectMissingRoot(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	card := directCardForTest(t, s, false, 4)
+	r, err := readCard(ctx, s.db, `WHERE s.card_id=?`, card.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := r.withinCardLimit(ctx, s.db); err != nil || !allowed {
+		t.Fatal("second one-shot question denied", err)
+	}
+	recSQL(t, s, `DELETE FROM bot_turn_limits WHERE session_id=?`, card.SessionID)
+	if allowed, err := r.withinCardLimit(ctx, s.db); err != nil || allowed {
+		t.Fatal("missing root granted a fresh chain", err)
+	}
+}
+
+func TestCardGoalSessionPublicationLimit(t *testing.T) {
+	ctx := t.Context()
+	t.Run("rejection", func(t *testing.T) {
+		s, p := goalFixture(t)
+		_, id := settleCardGoal(t, s, readyGoal(t, s, p), cardConfirm)
+		answer, err := answerForTest(s, ctx, mustReadCard(t, s, id), "reject", "decline")
+		if err != nil || answer.State != "rejected" {
+			t.Fatal(answer, err)
+		}
+		checkRejectedCardLimit(t, s, answer)
+	})
+	s, p := goalFixture(t)
+	p.Limits.Attempts, p.Limits.Tools = 10, 10
+	g := readyGoal(t, s, p)
+	for i := 0; i <= 8; i++ {
+		// Advance the evidence watermark after every pair, including the
+		// eighth question, so only the Session cap can block the ninth.
+		if i > 0 && i%2 == 0 {
+			recSQL(t, s, `UPDATE goal_episodes SET high_water=? WHERE episode_id=?`, (1<<(i/2))-1, g.EpisodeID)
+		}
+		next, id := settleCardGoal(t, s, g, cardConfirm)
+		if i == 8 {
+			if next.State != "blocked" || next.Reason != "repeated_decision_request" {
+				t.Fatal("ninth Goal question", next)
+			}
+			break
+		}
+		answer, err := answerForTest(s, ctx, mustReadCard(t, s, id), "confirm", fmt.Sprintf("answer%d", i))
+		if err != nil || answer.ContinuationState != "ready" {
+			t.Fatal(answer, err)
+		}
+		g, err = s.Goal(ctx, g.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBotBindingAuthorityAndIncarnation(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	s, err := Open(dir)

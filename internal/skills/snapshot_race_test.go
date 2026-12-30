@@ -1,13 +1,89 @@
 package skills
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/internal/bot"
 )
+
+func TestBotPromptPrivateSnapshot(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Bot Home requires descriptor-relative filesystem")
+	}
+	h, err := bot.Create(t.TempDir(), "muse", "Muse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "---\ndescription: First edition\n---\nPrivate body"
+	first, err := h.PutSkill("verse", "", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h.SkillsDir, "verse"), filepath.Join(h.SkillsDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	captured, err := BotPrompt(t.Context(), h)
+	if err != nil || len(captured.Eligible) != 1 || !strings.Contains(captured.Text, "First edition") || strings.Contains(captured.Text, "Private body") {
+		t.Fatalf("private catalog leaked or lost instructions: %v", err)
+	}
+	for _, field := range []string{`description: "alpha\tbeta"`, `name: "lcx_\x74ok_example"`} {
+		body := "---\n" + field + "\n---\nPrivate body"
+		if !bot.SafeText(body) {
+			t.Fatal("fixture must require YAML decoding")
+		}
+		if _, err := h.PutSkill("verse", first.Digest, body); !errors.Is(err, bot.ErrInvalid) {
+			t.Fatalf("accepted unsafe decoded metadata: %v", err)
+		}
+	}
+	if after, err := BotPrompt(t.Context(), h); err != nil || len(after.Eligible) != 1 || after.Eligible[0].Content != text {
+		t.Fatalf("rejected skill poisoned the catalog: %v", err)
+	}
+	next, err := h.PutSkill("verse", first.Digest, "Second edition")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := BotPrompt(t.Context(), h)
+	if err != nil || len(fresh.Eligible) != 1 || fresh.Eligible[0].Content != next.Content {
+		t.Fatalf("next Run missed updated instructions: %v", err)
+	}
+	if err := h.DeleteSkill("verse", next.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if s := captured.Eligible[0]; s.ID != "verse" || s.Content != text || !s.ReadOnly || s.Root != "" || s.Path != "" || s.Source != ScopeBot {
+		t.Fatal("Run followed an edit or received file authority")
+	}
+	if after, err := BotPrompt(t.Context(), h); err != nil || len(after.Eligible) != 0 || after.Text != "" {
+		t.Fatalf("deleted skill still disclosed: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := BotPrompt(ctx, h); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled snapshot: %v", err)
+	}
+	if _, err := h.PutSkill("valid", "", "First edition"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(h.SkillsDir, "zz")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, unsafe := range []string{"lcx_tok_example", "---\ndescription: \"lcx_\\x74ok_example\"\n---\nhello", "reasoning_text: draft", strings.Repeat("x", MaxSkillBytes+1)} {
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(unsafe), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if result, err := BotPrompt(t.Context(), h); err == nil || result.Text != "" || len(result.Eligible) != 0 {
+			t.Fatal("disclosed unsafe or partial private snapshot")
+		}
+	}
+}
 
 func TestRegistryMaxSkillsRootTruncationWarningAndSnapshot(t *testing.T) {
 	globalRoot := t.TempDir()

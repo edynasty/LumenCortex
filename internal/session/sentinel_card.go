@@ -253,9 +253,26 @@ func (s *Store) CardIDs(ctx context.Context, after string, limit int) ([]string,
 	return selectStrings(ctx, s.db, `SELECT card_id FROM sentinel_cards WHERE card_id>? AND published_ms IS NOT NULL AND presentation_json IS NOT NULL ORDER BY card_id LIMIT ?`, after, limit)
 }
 
-// Called inside owner settlement, after effect and outcome inspection. A
-// changed title or a new Run is not progress. Each direct chain also reuses
-// its original Session, so it cannot reset the breaker by claiming a new Turn.
+// A Goal needs new evidence to move its breaker. Direct Turns instead share
+// the pinned root across continuations; a missing root never grants a reset.
+func (r *cardRecord) withinCardLimit(ctx context.Context, q rowQuerier) (bool, error) {
+	if r.GoalID != "" {
+		var total, since int
+		var rejected bool
+		err := q.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE high_water=?1),
+   count(*) FILTER (WHERE high_water=?1 AND state='rejected')>0 FROM sentinel_cards
+   WHERE session_id=?2 AND published_ms IS NOT NULL`, r.HighWater, r.SessionID).Scan(&total, &since, &rejected)
+		return total < 8 && since < 2 && !rejected, err
+	}
+	var allowed bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turn_limits l JOIN bot_turns root ON root.turn_id=l.root_turn_id
+ WHERE l.session_id=?1 AND root.session_id=?1 AND root.epoch<=?2
+ AND (SELECT count(*)<2 AND count(*) FILTER (WHERE state='rejected')=0 FROM sentinel_cards
+      WHERE session_id=?1 AND goal_id IS NULL AND run_epoch>=root.epoch AND published_ms IS NOT NULL))`, r.SessionID, r.Epoch).Scan(&allowed)
+	return allowed, err
+}
+
+// Called inside owner settlement, after effect and outcome inspection.
 func publishCard(ctx context.Context, c *sql.Conn, owner RunOwner, allow bool) (string, error) {
 	const stage = `WHERE s.session_id=? AND s.run_id=? AND s.run_epoch=? AND s.state='staged'`
 	r, err := readCard(ctx, c, stage, owner.SessionID, owner.RunID, owner.Epoch)
@@ -269,11 +286,7 @@ func publishCard(ctx context.Context, c *sql.Conn, owner RunOwner, allow bool) (
 	state, reason := "cancelled", ""
 	var published any
 	if allow {
-		var total, since int
-		var rejected bool
-		err = c.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE high_water=?1),
-   count(*) FILTER (WHERE high_water=?1 AND state='rejected')>0 FROM sentinel_cards
-   WHERE session_id=?2 AND published_ms IS NOT NULL`, r.HighWater, r.SessionID).Scan(&total, &since, &rejected)
+		withinLimit, err := r.withinCardLimit(ctx, c)
 		if err != nil {
 			return "", err
 		}
@@ -284,7 +297,7 @@ func publishCard(ctx context.Context, c *sql.Conn, owner RunOwner, allow bool) (
 			if ms >= r.ExpiresMS {
 				state = "expired"
 			}
-		case total >= 8 || since >= 2 || rejected:
+		case !withinLimit:
 			reason = "repeated_decision_request"
 		default:
 			state, reason, published = "pending", "awaiting_card", ms

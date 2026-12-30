@@ -81,6 +81,47 @@ func mkdirStage(parent *os.File, name, id string) error {
 	return unix.Mkdirat(fd, name, 0700)
 }
 
+func openSkillFile(d *os.File) (*os.File, string, error) {
+	fd, err := unix.Openat(int(d.Fd()), skillFile, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return nil, "", err
+	}
+	return os.NewFile(uintptr(fd), skillFile), fileID(&st), nil
+}
+
+// Unlink only the checked leaf on its pinned parent. Never recursively delete
+// a directory: it may contain independently owned supplemental resources.
+func removeSkill(parent, d *os.File, name, dirID, inode string) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || fileID(&st) != dirID {
+		return ErrConflict
+	}
+	if err := unix.Fstatat(int(d.Fd()), skillFile, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || fileID(&st) != inode || !privateFile(&st) {
+		return ErrConflict
+	}
+	if err := unix.Unlinkat(int(d.Fd()), skillFile, 0); err != nil || d.Sync() != nil {
+		return ErrUnknown
+	}
+	if err := unix.Fstatat(int(parent.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || fileID(&st) != dirID {
+		return ErrUnknown
+	}
+	if err := unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR); err != nil {
+		if errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+			return nil
+		}
+		return ErrUnknown
+	}
+	if err := parent.Sync(); err != nil {
+		return ErrUnknown
+	}
+	return nil
+}
+
 func lockHome(d *os.File, write bool) error {
 	op := unix.LOCK_SH
 	if write {

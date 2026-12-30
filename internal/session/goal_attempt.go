@@ -69,6 +69,11 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 		if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
 			return err
 		}
+		if g.Mode == "watch" && g.BindingID == "" && !isRoutineTimer(g) {
+			if err := checkWatchSource(ctx, c, g); err != nil {
+				return err
+			}
+		}
 		r, err := admittedRoutine(ctx, c, g, ms)
 		if err != nil {
 			return err

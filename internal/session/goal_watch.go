@@ -21,6 +21,7 @@ func checkWatchSource(ctx context.Context, c *sql.Conn, g Goal) error {
 	}
 	var ok bool
 	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turns WHERE session_id=?1 AND binding_id IS NULL AND authority_revision=?2)
+ OR EXISTS(SELECT 1 FROM bot_chats WHERE session_id=?1 AND binding_id IS NULL AND authority_revision=?2 AND title IS NOT NULL)
  OR EXISTS(SELECT 1 FROM goals WHERE control_session_id=?1 AND mode='continuous' AND binding_id IS NULL AND authority_revision=?2 AND objective!='')`, g.Source, g.AuthorityRevision).Scan(&ok)
 	if err != nil {
 		return err

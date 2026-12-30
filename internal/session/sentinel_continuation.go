@@ -47,6 +47,10 @@ func bindGoalDecision(ctx context.Context, c *sql.Conn, g Goal, a GoalAttempt, m
 }
 
 func readDecisionAdmission(ctx context.Context, c *sql.Conn, start RunStart, sid string, epoch int64) (*decisionAdmission, error) {
+	if start.BotChat != nil {
+		// Explicit input starts a new chain, never a decision resume.
+		return nil, nil
+	}
 	var id string
 	if start.GoalLease != nil {
 		err := c.QueryRowContext(ctx, `SELECT coalesce(resume_id,'') FROM goal_attempts WHERE attempt_id=? AND session_id=?`, start.GoalLease.ID, sid).Scan(&id)
@@ -150,7 +154,11 @@ func pinTurnLimits(ctx context.Context, c *sql.Conn, start RunStart, sid string)
 	if deadline.IsZero() || start.BotTurn.LeaseUntil.Before(deadline) {
 		deadline = start.BotTurn.LeaseUntil
 	}
-	_, err := c.ExecContext(ctx, `INSERT INTO bot_turn_limits(session_id,root_turn_id,max_requests,max_tools,deadline_ms) VALUES(?,?,?,?,?)`, sid, start.BotTurn.ID, start.BotRequestLimit, start.BotToolLimit, deadline.UnixMilli())
+	// Only BeginRun for a new explicit input can replace the current chain.
+	// Rejected input rolls this back together with its transcript and claim.
+	_, err := c.ExecContext(ctx, `INSERT INTO bot_turn_limits(session_id,root_turn_id,max_requests,max_tools,deadline_ms) VALUES(?,?,?,?,?)
+ ON CONFLICT(session_id) DO UPDATE SET root_turn_id=excluded.root_turn_id,max_requests=excluded.max_requests,
+ max_tools=excluded.max_tools,deadline_ms=excluded.deadline_ms`, sid, start.BotTurn.ID, start.BotRequestLimit, start.BotToolLimit, deadline.UnixMilli())
 	return err
 }
 
@@ -158,8 +166,9 @@ func pinTurnLimits(ctx context.Context, c *sql.Conn, start RunStart, sid string)
 // not whether there is enough budget to run again after the human answers.
 func admitTurnTool(ctx context.Context, c *sql.Conn, sid string) error {
 	var allowed bool
-	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turn_limits WHERE session_id=?1 AND deadline_ms>?2
- AND max_tools>(SELECT count(*) FROM session_messages WHERE session_id=?1 AND role='tool' AND coalesce(json_extract(json,'$.origin'),'')<>?3)
+	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turn_limits l JOIN bot_turns root ON root.turn_id=l.root_turn_id
+ WHERE l.session_id=?1 AND root.session_id=?1 AND deadline_ms>?2
+ AND max_tools>(SELECT count(*) FROM session_messages WHERE session_id=?1 AND seq>=coalesce(root.input_seq,0) AND role='tool' AND coalesce(json_extract(json,'$.origin'),'')<>?3)
  AND NOT EXISTS(SELECT 1 FROM derived_origins WHERE session_id=?1 AND kind='execution' AND outcome IN (?4,?5)))`, sid, time.Now().UnixMilli(), protocol.OriginToolNotStarted, OutcomeAdmitted, OutcomeUnknown).Scan(&allowed)
 	if err != nil {
 		return err
@@ -170,16 +179,22 @@ func admitTurnTool(ctx context.Context, c *sql.Conn, sid string) error {
 	return nil
 }
 
-// The Session belongs to exactly one manual Turn chain. A continuation gets
-// neither a new time origin nor a new allowance. Unknown sends prevent admission.
+// Count only the active root and its continuation Runs. A legacy one-shot
+// Session starts at seq zero. Neither a card nor a restart moves the root;
+// unknown sends within this chain prevent a continuation.
 func turnRemainder(ctx context.Context, q rowQuerier, sid string) (spentRequests, spentTools, remainingRequests, remainingTools int, err error) {
 	var limits, tools int
 	var unknown bool
-	err = q.QueryRowContext(ctx, `SELECT max_requests,max_tools,
- (SELECT count(*) FROM request_envelopes WHERE session_id=?1 AND state='answered'),
- (SELECT count(*) FROM session_messages WHERE session_id=?1 AND role='tool' AND coalesce(json_extract(json,'$.origin'),'')<>?2),
- EXISTS(SELECT 1 FROM request_envelopes WHERE session_id=?1 AND state IN ('admitted','unknown'))
- FROM bot_turn_limits WHERE session_id=?1`, sid, protocol.OriginToolNotStarted).Scan(&limits, &tools, &spentRequests, &spentTools, &unknown)
+	err = q.QueryRowContext(ctx, `WITH limits AS (
+ SELECT l.max_requests,l.max_tools,root.epoch,coalesce(root.input_seq,0) AS first_seq
+ FROM bot_turn_limits l JOIN bot_turns root ON root.turn_id=l.root_turn_id WHERE l.session_id=?1 AND root.session_id=?1
+ ), requests AS (
+ SELECT count(*) FILTER (WHERE r.state='answered') AS spent,count(*) FILTER (WHERE r.state IN ('admitted','unknown'))>0 AS uncertain
+ FROM limits CROSS JOIN bot_turns t JOIN request_envelopes r ON r.run_id=t.run_id AND r.session_id=t.session_id
+ WHERE t.session_id=?1 AND t.epoch>=limits.epoch
+ ) SELECT max_requests,max_tools,spent,
+ (SELECT count(*) FROM session_messages WHERE session_id=?1 AND seq>=limits.first_seq AND role='tool' AND coalesce(json_extract(json,'$.origin'),'')<>?2),
+ uncertain FROM limits, requests`, sid, protocol.OriginToolNotStarted).Scan(&limits, &tools, &spentRequests, &spentTools, &unknown)
 	if err != nil {
 		return
 	}

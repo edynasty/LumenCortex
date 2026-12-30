@@ -9,6 +9,32 @@ import (
 	"testing/fstest"
 )
 
+func TestBotChatMigrationProtectsPrivateSessions(t *testing.T) {
+	ctx, dir, plan := t.Context(), t.TempDir(), embeddedUpTo(t, 48)
+	w := open(t, dir, embeddedUpTo(t, 47))
+	mustExec(t, w.DB, `INSERT INTO bot_authority(singleton,bot_id,client_id,generation,revision,revoked) VALUES(1,'home','owner','1',1,0);
+	 INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json) VALUES('s','t','t','created','private','{}')`)
+	closeWS(t, w)
+	closeWS(t, open(t, dir, plan))
+	if _, v, err := Downgrade(ctx, dir, plan, 47); err != nil || v != 47 {
+		t.Fatalf("empty chat downgrade: %d %v", v, err)
+	}
+	w = open(t, dir, plan)
+	mustExec(t, w.DB, `INSERT INTO bot_chats(bot_id,authority_revision,chat_id,session_id,title) VALUES('home',1,'main','s','private')`)
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, plan, 47); err == nil || v != 48 {
+		t.Fatalf("lost private session: %d %v", v, err)
+	}
+	for _, trigger := range []string{"bot_chat_private", "bot_watch_source_fenced"} {
+		if ws, err := Open(ctx, hotWALCopy(t, dir, `DROP TRIGGER `+trigger), plan); !errors.Is(err, ErrSchemaMismatch) {
+			if ws != nil {
+				closeWS(t, ws)
+			}
+			t.Fatalf("opened without %s: %v", trigger, err)
+		}
+	}
+}
+
 func TestDispatchMigrationGuardsReplayBarriers(t *testing.T) {
 	ctx, plan := t.Context(), embeddedUpTo(t, 47)
 	for _, damage := range []string{"DROP INDEX idx_dispatch_worker", "DROP TRIGGER dispatch_grant_stop", "DROP TRIGGER dispatch_session_deleted", "DROP VIEW routine_campaign_usage"} {

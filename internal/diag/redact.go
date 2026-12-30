@@ -56,7 +56,7 @@ var secretKeys = map[string]bool{
 // secretSuffixes are matched against the end of a normalized key, so openai_api_key, bearer_token
 // and db_passwd are secrets too. A plain count such as total_tokens does not end in one.
 var secretSuffixes = []string{
-	"apikey", "token", "passwd", "credential", "credentials", "cookie",
+	"apikey", "token", "passwd", "pwd", "credential", "credentials", "cookie",
 }
 
 // secretWords make a normalized key secret wherever they appear in it, so secret_key,
@@ -138,6 +138,9 @@ func IsContentKey(key string) bool { return contentKeys[normalizedKey(key)] }
 
 // isSecretName is IsSecretKey on an already normalized name.
 func isSecretName(norm string) bool {
+	if norm == "oldpwd" { // POSIX previous working directory, not a password.
+		return false
+	}
 	if secretKeys[norm] {
 		return true
 	}

@@ -80,6 +80,28 @@ func TestBenignKeysAreNotSecret(t *testing.T) {
 	}
 }
 
+func TestIsSecretKeyPasswordSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		key    string
+		secret bool
+	}{
+		{"PWD", true}, {"DB_PWD", true}, {"ADMIN_PWD", true}, {"MYSQL_PWD", true},
+		{"OLDPWD", false}, {"cwd", false}, {"pwd_dir", false},
+	} {
+		if got := IsSecretKey(tc.key); got != tc.secret {
+			t.Errorf("IsSecretKey(%q) = %v, want %v", tc.key, got, tc.secret)
+		}
+		assignment := tc.key + "=example"
+		want := assignment
+		if tc.secret {
+			want = Redacted
+		}
+		if got := MaskEventText(assignment); got != want {
+			t.Errorf("MaskEventText(%q) = %q, want %q", assignment, got, want)
+		}
+	}
+}
+
 func TestSecretKeysAreRedactedInsideGroupsAndWithAttrs(t *testing.T) {
 	record := logOne(t, slog.LevelDebug, func(logger *slog.Logger) {
 		scoped := logger.With(

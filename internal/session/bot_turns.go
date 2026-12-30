@@ -12,6 +12,7 @@ import (
 // assigned together by BeginRun; neither intent nor recovery creates a Run.
 type BotTurn struct {
 	ID, BotID, BindingID, SessionID, RunID, State, Reason, OperationID, IntentDigest string
+	ChatID                                                                           string // pinned by the claim only for explicit chat input, not a continuation
 	Epoch, Fence, AuthorityRevision                                                  int64
 	LeaseUntil                                                                       time.Time
 }
@@ -19,13 +20,13 @@ type BotTurn struct {
 var botIntentDigest = regexp.MustCompile(`^hmac-sha256:[0-9a-f]{64}$`)
 
 const botTurnSelect = `SELECT turn_id,bot_id,coalesce(binding_id,''),coalesce(session_id,''),coalesce(run_id,''),
-	coalesce(epoch,0),state,reason,operation_id,intent_digest,fence,authority_revision,lease_until FROM bot_turns `
+	coalesce(epoch,0),state,reason,operation_id,intent_digest,fence,authority_revision,lease_until,coalesce(chat_id,'') FROM bot_turns `
 
 func scanBotTurn(row *sql.Row) (BotTurn, error) {
 	var t BotTurn
 	var until string
 	err := row.Scan(&t.ID, &t.BotID, &t.BindingID, &t.SessionID, &t.RunID, &t.Epoch, &t.State, &t.Reason,
-		&t.OperationID, &t.IntentDigest, &t.Fence, &t.AuthorityRevision, &until)
+		&t.OperationID, &t.IntentDigest, &t.Fence, &t.AuthorityRevision, &until, &t.ChatID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BotTurn{}, ErrNotFound
 	}
@@ -82,7 +83,7 @@ func (s *Store) BotTurnByOperation(ctx context.Context, operationID string) (Bot
 
 func (t BotTurn) sameIntent(other BotTurn) bool {
 	return t.BotID == other.BotID && t.BindingID == other.BindingID && t.AuthorityRevision == other.AuthorityRevision &&
-		t.OperationID == other.OperationID && t.IntentDigest == other.IntentDigest
+		t.OperationID == other.OperationID && t.IntentDigest == other.IntentDigest && t.ChatID == other.ChatID
 }
 
 // ClaimBotTurn reserves the Home's single runner before any preparation. Replay
@@ -124,11 +125,23 @@ func (s *Store) ClaimBotTurn(ctx context.Context, t BotTurn) (BotTurn, error) {
 		if busy {
 			return ErrBotBusy
 		}
+		if t.ChatID != "" {
+			b, err := readBotChat(ctx, conn, t.BotID, t.AuthorityRevision, t.ChatID)
+			if err != nil {
+				return err
+			}
+			if b.BindingID != t.BindingID || b.Archived {
+				return ErrBotConflict
+			}
+			if err := requireIdleChat(ctx, conn, b, ""); err != nil {
+				return err
+			}
+		}
 		t.State, t.LeaseUntil = "pending", t.LeaseUntil.UTC()
 		err = conn.QueryRowContext(ctx, `INSERT INTO bot_turns(turn_id,bot_id,binding_id,operation_id,intent_digest,
-			authority_revision,lease_until,state,created_at) VALUES(?,?,?,?,?,?,?,'pending',?) RETURNING fence`,
+			authority_revision,lease_until,state,created_at,chat_id) VALUES(?,?,?,?,?,?,?,'pending',?,?) RETURNING fence`,
 			t.ID, t.BotID, nullString(t.BindingID), t.OperationID, t.IntentDigest, t.AuthorityRevision,
-			t.LeaseUntil.Format(time.RFC3339Nano), now()).Scan(&t.Fence)
+			t.LeaseUntil.Format(time.RFC3339Nano), now(), nullString(t.ChatID)).Scan(&t.Fence)
 		claimed = t
 		return err
 	})
@@ -140,12 +153,12 @@ func (s *Store) ClaimBotTurn(ctx context.Context, t BotTurn) (BotTurn, error) {
 
 // Inside the external commit guard, with BeginRun's writer still held. Never
 // trust a caller-supplied lease deadline or allow attachment to a different Run.
-func admitBotTurn(ctx context.Context, conn *sql.Conn, claim BotTurn, row Session) error {
+func admitBotTurn(ctx context.Context, conn *sql.Conn, claim BotTurn, row Session, inputSeq *int64) error {
 	t, err := botTurn(ctx, conn, claim.ID)
 	if err != nil {
 		return err
 	}
-	if !t.sameIntent(claim) || t.State != "pending" || t.Fence != claim.Fence ||
+	if !t.sameIntent(claim) || t.State != "pending" || t.Fence != claim.Fence || (t.ChatID != "") != (inputSeq != nil) ||
 		(claim.SessionID != "" && claim.SessionID != row.ID) || (claim.RunID != "" && claim.RunID != row.CurrentRunID) ||
 		(claim.Epoch != 0 && claim.Epoch != row.RunEpoch) {
 		return ErrBotConflict
@@ -153,11 +166,11 @@ func admitBotTurn(ctx context.Context, conn *sql.Conn, claim BotTurn, row Sessio
 	if err := requireBotAuthority(ctx, conn, t.BotID, t.AuthorityRevision, t.BindingID); err != nil {
 		return err
 	}
-	if !t.LeaseUntil.After(time.Now()) {
+	if !t.LeaseUntil.After(time.Now()) || !t.LeaseUntil.Equal(claim.LeaseUntil) {
 		return ErrBotAuthority
 	}
-	return updateOne(ctx, conn, `UPDATE bot_turns SET session_id=?,run_id=?,epoch=?,state='running'
-		WHERE turn_id=? AND fence=? AND state='pending'`, []any{row.ID, row.CurrentRunID, row.RunEpoch, t.ID, t.Fence})
+	return updateOne(ctx, conn, `UPDATE bot_turns SET session_id=?,run_id=?,epoch=?,input_seq=?,state='running'
+		WHERE turn_id=? AND fence=? AND state='pending'`, []any{row.ID, row.CurrentRunID, row.RunEpoch, inputSeq, t.ID, t.Fence})
 }
 
 // SettleBotTurn is called only after Finish, or with a short failure code on

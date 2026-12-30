@@ -233,6 +233,10 @@ func (s *Store) controlGoal(ctx context.Context, id string, revision int64, acti
 				if err := s.initWatch(ctx, c, g, incarnation, cursor); err != nil {
 					return err
 				}
+			} else if action == "resume" && g.Mode == "watch" && g.BindingID == "" && !isRoutineTimer(g) {
+				if err := checkWatchSource(ctx, c, g); err != nil {
+					return err
+				}
 			}
  			if err:=waitAvailable(ctx,c,g.ID);err!=nil{return err}
  			if action == "authorize" && g.Mode == "continuous" && g.EpisodeID=="" {

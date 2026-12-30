@@ -65,6 +65,9 @@ type RunStart struct {
 	HostReceipt *HostCommandReceipt
 	// BotTurn links a claimed manual Turn to this fresh native Run at admission, never afterwards.
 	BotTurn *BotTurn
+	// BotChat pins the exact chat and revision for explicit input. A Sentinel
+	// continuation instead proves its destination with a consumed decision.
+	BotChat *BotChat
 	// Effective native ceilings are pinned on the first direct Turn. A
 	// continuation may narrow these values, never grant another full budget.
 	BotRequestLimit, BotToolLimit int
@@ -134,11 +137,12 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 
 	var harness, status string
 	var epoch int64
-	var managed, target bool
+	var managed, target, chat bool
 	if err := conn.QueryRowContext(ctx, `SELECT harness, status, run_epoch,
 		EXISTS(SELECT 1 FROM session_goal_policy WHERE session_id=?1) OR EXISTS(SELECT 1 FROM goal_episodes WHERE session_id=?1),
-		EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=?1)
-		FROM sessions WHERE id=?1`, sessionID).Scan(&harness, &status, &epoch, &managed, &target); err != nil {
+		EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=?1),
+		EXISTS(SELECT 1 FROM bot_chats WHERE session_id=?1)
+		FROM sessions WHERE id=?1`, sessionID).Scan(&harness, &status, &epoch, &managed, &target, &chat); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Session{}, nil, ErrNotFound
 		}
@@ -149,6 +153,10 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		start.Input == nil || start.Input.Role != "user" || start.Input.Origin != "" || len(start.Notices) != 0 || len(start.NoticeSources) != 0) {
 		return Session{}, nil, ErrRunAdmission
 	}
+	if chat && (start.BotTurn == nil || managed || target) || start.BotChat != nil && !chat ||
+		(start.BotChat != nil) != (start.BotTurn != nil && start.BotTurn.ChatID != "") {
+		return Session{}, nil, ErrRunAdmission
+	}
 	if start.Harness == "" {
 		start.Harness = "lcx"
 	}
@@ -156,8 +164,8 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		return Session{}, nil, ErrRunAdmission
 	}
 	checkFence := consumerFence
-	if harness != "lcx" {
-		// A peer cannot project withdrawn source material out of its own history.
+	if harness != "lcx" || chat {
+		// Neither a peer nor a private chat may reuse a withdrawn Session.
 		checkFence = sessionFence
 	}
 	if _, fenced, err := checkFence(ctx, conn, sessionID); err != nil {
@@ -236,6 +244,11 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		return Session{}, nil, err
 	}
 	var decision *decisionAdmission
+	if chat {
+		if err := checkBotChatRun(ctx, conn, sessionID, status, epoch, start); err != nil {
+			return Session{}, nil, err
+		}
+	}
 	if start.BotTurn != nil || start.GoalLease != nil {
 		decision, err = readDecisionAdmission(ctx, conn, start, sessionID, epoch)
 		if err != nil {
@@ -251,7 +264,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		}
 	}
 	if start.BotTurn != nil && (harness != "lcx" || start.RunID == "" || admission.ParentID != "" || start.Recovery != nil ||
-		epoch == 0 && (status != "created" || decision != nil) || epoch > 0 && (status != "interrupted" || decision == nil || start.Input != nil)) {
+		epoch == 0 && (status != "created" || decision != nil) || epoch > 0 && start.BotChat == nil && (status != "interrupted" || decision == nil || start.Input != nil)) {
 		return Session{}, nil, ErrRunAdmission
 	}
 	if (harness != "lcx" || start.BotTurn != nil || target) && epoch == 0 {
@@ -413,11 +426,15 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			}
 		}
 		if start.BotTurn != nil {
-			if err := admitBotTurn(ctx, conn, *start.BotTurn, row); err != nil {
+			var inputSeq *int64
+			if start.BotChat != nil {
+				inputSeq = &seqs[0]
+			}
+			if err := admitBotTurn(ctx, conn, *start.BotTurn, row, inputSeq); err != nil {
 				return err
 			}
 		}
-		if start.BotTurn != nil && epoch == 0 && start.BotRequestLimit > 0 {
+		if start.BotTurn != nil && decision == nil && start.BotRequestLimit > 0 {
 			if err := pinTurnLimits(ctx, conn, start, sessionID); err != nil {
 				return err
 			}

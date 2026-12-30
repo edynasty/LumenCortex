@@ -502,12 +502,15 @@ func TestCardWatchKeepsAssignedEpisode(t *testing.T) {
 	if _, err = answerForTest(s, ctx, r, "confirm", "watch_answer"); err != nil {
 		t.Fatal(err)
 	}
+	if count(t, s, `SELECT count(*) FROM goal_events WHERE episode_id=? AND state='assigned'`, ready.EpisodeID) != 1 {
+		t.Fatal("answer detached the watch event before source withdrawal")
+	}
 	if _, err = s.RevokeSession(ctx, g.Source, "withdrawn"); err != nil {
 		t.Fatal(err)
 	}
 	blocked, err := s.Goal(ctx, g.ID)
-	if err != nil || blocked.State != "blocked" || blocked.EpisodeID != ready.EpisodeID || count(t, s, `SELECT count(*) FROM goal_events WHERE state='assigned'`) != 1 || count(t, s, `SELECT count(*) FROM sentinel_continuations WHERE state='invalidated'`) != 1 {
-		t.Fatal("lost watch event or retained permission", blocked, err)
+	if err != nil || blocked.State != "blocked" || blocked.Reason != "session_fenced" || blocked.EpisodeID != ready.EpisodeID || count(t, s, `SELECT count(*) FROM goal_events WHERE episode_id=? AND state='cancelled'`, ready.EpisodeID) != 1 || count(t, s, `SELECT count(*) FROM sentinel_continuations WHERE state='invalidated'`) != 1 {
+		t.Fatal("source withdrawal did not cancel the assigned event and invalidate permission", blocked, err)
 	}
 	if _, err := s.Card(ctx, id); !errors.Is(err, ErrNotFound) {
 		t.Fatal("exposed retracted source", err)
