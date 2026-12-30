@@ -27,6 +27,9 @@ var ErrPathEscape = errors.New("path escapes workspace")
 type Protected struct {
 	// Trees are directories whose whole content is protected: the external state of the workspace.
 	Trees []string
+	// PrivateRoot is shared by all daemon workspaces. Only hard-link checks
+	// need to descend into it; never inventory every Bot for an ordinary read.
+	PrivateRoot string
 	// Legacy is a directory in which only the state files an earlier build keeps are protected
 	// (legacyStateGlobs); its other files, such as mcp.json and skills/, are project configuration.
 	Legacy string
@@ -46,7 +49,7 @@ var legacyStateGlobs = []string{
 // directories hold a few dozen files; more than this is refused rather than guessed at.
 const maxProtectedEntries = 4096
 
-func (p Protected) empty() bool { return len(p.Trees) == 0 && p.Legacy == "" }
+func (p Protected) empty() bool { return len(p.Trees) == 0 && p.Legacy == "" && p.PrivateRoot == "" }
 
 // testHookBeforeOpen runs between a path being validated and the file being opened, so a test can
 // swap the path as an attacker would.
@@ -190,6 +193,9 @@ func wp8Forbidden(rel string) bool {
 // no identity to compare. On one that does not, a case variant is refused needlessly, never allowed.
 func (s *Set) protectedByName(full string) bool {
 	full = strings.ToLower(full)
+	if root := s.protected.PrivateRoot; root != "" && within(strings.ToLower(root), full) {
+		return true
+	}
 	for _, tree := range s.protected.Trees {
 		if within(strings.ToLower(realOf(tree)), full) {
 			return true
@@ -216,7 +222,11 @@ func (s *Set) denyIfProtected(info os.FileInfo) error {
 	if s.protected.empty() {
 		return nil
 	}
-	entries, err := s.protected.entries()
+	var alias os.FileInfo
+	if s.protected.PrivateRoot != "" && info.Mode().IsRegular() && mayHaveLinks("", info) {
+		alias = info
+	}
+	entries, err := s.protected.entriesFor(alias)
 	if err != nil {
 		return err
 	}
@@ -251,6 +261,21 @@ func (p Protected) entries() ([]os.FileInfo, error) { return p.entriesFor(nil) }
 func (p Protected) entriesFor(alias os.FileInfo) ([]os.FileInfo, error) {
 	var out []os.FileInfo
 	remaining := maxProtectedEntries
+	if p.PrivateRoot != "" {
+		if info, err := os.Lstat(p.PrivateRoot); err == nil {
+			if !info.IsDir() {
+				return nil, ErrProtectedPath
+			}
+			out = append(out, info)
+			if alias != nil {
+				if err := checkLockLinks(p.PrivateRoot, alias, &remaining); err != nil {
+					return nil, err
+				}
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrProtectedPath
+		}
+	}
 	walk := func(root, stateDir string) error {
 		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {

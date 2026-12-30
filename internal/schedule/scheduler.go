@@ -18,6 +18,15 @@ var ErrClosed = errors.New("scheduler is closed")
 // Settlement may wait out one SQLite busy interval; it does not extend action execution.
 const settlementTimeout = 6 * time.Second
 
+// DueSource owns eligibility and admission for a private Home. NextDue returns
+// zero when only an explicit Wake can make work eligible. DispatchDue must
+// recheck authority and claim work durably; it starts work, never waits for a
+// Run to finish. Both calls run serially without the scheduler lock.
+type DueSource interface {
+	NextDue(context.Context) (time.Time, error)
+	DispatchDue(context.Context, time.Time) error
+}
+
 // Options configures a Scheduler. Only Store and Actions are required.
 type Options struct {
 	// Store is the scheduled_tasks table (session.Store).
@@ -38,9 +47,9 @@ type Options struct {
 	MinInterval time.Duration
 }
 
-// Scheduler fires the workspace's due scheduled tasks: one goroutine, one time.Timer reset to the
-// earliest due task, and a durable CAS claim per occurrence. Firings are serial in this process;
-// Actions.Active covers the case where the previous known firing is still running.
+// Scheduler runs either the workspace's scheduled tasks or a private DueSource
+// on one goroutine with at most one timer. Workspace firings use a durable CAS
+// claim per occurrence; Actions.Active checks for overlap with the last firing.
 type Scheduler struct {
 	store       Store
 	actions     Actions
@@ -53,14 +62,14 @@ type Scheduler struct {
 	mu          sync.Mutex
 	starting    bool
 	started     bool
+	sourceOnly  bool
 	closed      bool
 	startDone   chan struct{}
 	startCancel context.CancelFunc
 	cancel      context.CancelFunc
 
-	done  chan struct{}
-	kick  chan struct{}
-	timer *time.Timer
+	done chan struct{}
+	kick chan struct{}
 }
 
 // New builds a scheduler. Nothing runs until Start.
@@ -83,8 +92,6 @@ func New(opts Options) (*Scheduler, error) {
 	if minInterval <= 0 {
 		minInterval = DefaultMinEvery
 	}
-	timer := time.NewTimer(time.Hour)
-	timer.Stop()
 	return &Scheduler{
 		store:       opts.Store,
 		actions:     opts.Actions,
@@ -95,7 +102,6 @@ func New(opts Options) (*Scheduler, error) {
 		minInterval: minInterval,
 		done:        make(chan struct{}),
 		kick:        make(chan struct{}, 1),
-		timer:       timer,
 	}, nil
 }
 
@@ -106,6 +112,20 @@ func (s *Scheduler) now() time.Time { return s.clock().UTC() }
 // Start calls wait for the single in-flight start. ctx bounds startup and cancellation before the
 // loop begins; once Start succeeds, the goroutine lives until Close and ctx supplies values only.
 func (s *Scheduler) Start(ctx context.Context) error {
+	return s.start(ctx, nil)
+}
+
+// StartSource binds the scheduler exclusively to source, without reconciling,
+// reading or firing scheduled_tasks. Like Start, the first successful call owns
+// the loop until Close; duplicate calls do not replace the source.
+func (s *Scheduler) StartSource(ctx context.Context, source DueSource) error {
+	if source == nil {
+		return invalidf("a due source is required")
+	}
+	return s.start(ctx, source)
+}
+
+func (s *Scheduler) start(ctx context.Context, source DueSource) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -116,7 +136,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			return ErrClosed
 		}
 		if s.started {
+			sourceOnly := s.sourceOnly
 			s.mu.Unlock()
+			if sourceOnly != (source != nil) {
+				return invalidf("cannot change the scheduler's source after startup")
+			}
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -141,7 +165,10 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		s.startCancel = cancelRun
 		s.mu.Unlock()
 
-		err := s.applyMissed(runCtx)
+		var err error
+		if source == nil {
+			err = s.applyMissed(runCtx)
+		}
 		stopped := stopWatch()
 
 		s.mu.Lock()
@@ -169,15 +196,13 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			cancelRun()
 			return ctx.Err()
 		}
-		select {
-		case <-s.kick:
-		default:
-		}
+		s.consumeWake()
 		s.started = true
+		s.sourceOnly = source != nil
 		s.cancel = cancelRun
 		close(startDone)
 		s.mu.Unlock()
-		go s.loop(runCtx)
+		go s.loop(runCtx, source)
 		return nil
 	}
 }
@@ -225,6 +250,14 @@ func (s *Scheduler) Close() error {
 func (s *Scheduler) Wake() {
 	select {
 	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// A fresh eligibility read will include changes announced before it starts.
+func (s *Scheduler) consumeWake() {
+	select {
+	case <-s.kick:
 	default:
 	}
 }
@@ -294,31 +327,85 @@ func (s *Scheduler) markMissed(ctx context.Context, row session.ScheduledTask, t
 	return nil
 }
 
-func (s *Scheduler) loop(ctx context.Context) {
+func (s *Scheduler) loop(ctx context.Context, source DueSource) {
 	defer close(s.done)
-	for {
-		if ctx.Err() != nil {
-			return
+	var timer *time.Timer
+	for ctx.Err() == nil {
+		var delay time.Duration
+		if source != nil {
+			delay = s.sourceDelay(ctx, source)
+		} else {
+			s.tick(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			delay = s.nextDelay(ctx)
 		}
-		s.tick(ctx)
-		if ctx.Err() != nil {
-			return
+		var alarm <-chan time.Time
+		if delay > 0 {
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
+			alarm = timer.C
 		}
-		s.timer.Reset(s.nextDelay(ctx))
 		select {
 		case <-ctx.Done():
-			s.timer.Stop()
+			if timer != nil {
+				timer.Stop()
+			}
 			return
 		case <-s.kick:
-			if !s.timer.Stop() {
-				select {
-				case <-s.timer.C:
-				default:
-				}
+			if timer != nil {
+				timer.Stop()
 			}
-		case <-s.timer.C:
+		case <-alarm:
 		}
 	}
+}
+
+// sourceDelay admits at most once, then re-reads eligibility. A busy owner
+// may leave work due; back off rather than spinning. Unlike shared workspaces,
+// a Home has a single writer and needs no periodic cross-process refresh.
+func (s *Scheduler) sourceDelay(ctx context.Context, source DueSource) time.Duration {
+	for dispatched := false; ctx.Err() == nil; dispatched = true {
+		due, err := source.NextDue(ctx)
+		if ctx.Err() != nil {
+			return 0
+		}
+		if err != nil {
+			s.log.Warn("schedule: reading source due time failed", "error", err)
+			return busyRetry
+		}
+		if due.IsZero() {
+			return 0
+		}
+		now := s.now()
+		if due.After(now) {
+			return due.Sub(now)
+		}
+		if dispatched {
+			return minSleep
+		}
+		var release func()
+		if s.beginEffect != nil {
+			var admitted bool
+			release, admitted = s.beginEffect()
+			if !admitted {
+				return 0 // Quiesce rollback wakes the scheduler.
+			}
+		}
+		err = source.DispatchDue(ctx, now)
+		if release != nil {
+			release()
+		}
+		if err != nil && ctx.Err() == nil {
+			s.log.Warn("schedule: source admission failed", "error", err)
+		}
+		s.consumeWake()
+	}
+	return 0
 }
 
 // tick fires due tasks this process can dispatch, one at a time on this goroutine.

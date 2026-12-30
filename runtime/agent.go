@@ -566,6 +566,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if err != nil {
 		return nil, err
 	}
+	var goal *goalRunStart
+	if opts.hostStart != nil {
+		goal = opts.hostStart.goal
+	}
+	if goal != nil && row.RunEpoch == 0 {
+		// A refused reservation is not a first Run. Only the first committed
+		// Start receives the owner's input; continuations keep the retry contract.
+		opts.Input = goal.objective
+	}
 	binding := row.Executor
 	if binding.Harness != cmp.Or(opts.Harness, "lcx") {
 		return nil, ErrHostIntentUnsupported
@@ -645,7 +654,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 		parentAgent = parent.AgentID
 	}
-	cfg, err := config.LoadSource(e.workspace, opts.Source)
+	cfg, err := e.runConfig(opts.Source)
 	if err != nil {
 		return nil, err
 	}
@@ -768,14 +777,28 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	// instruction files (project ones only in a trusted workspace), the skills catalog and the
 	// agent's instructions (ADR-0013). Engine.EffectivePrompt reports the same layers for the same
 	// inputs. It comes before the toolset because read_skill serves exactly the skills it lists.
-	prompt := assemblePrompt(promptInput{
-		workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted,
-		base:              systemPrompt,
-		agentID:           plan.agentID,
-		agentSource:       plan.agentSource,
-		agentInstructions: plan.instructions,
-		skills:            e.skillRegistry.WithConfig(effective.Skills),
-	})
+	execution := effective.Execution
+	budget := runBudget(plan.resolved.Profile, execution.Budget, opts.Budget)
+	var prompt assembledPrompt
+	if e.botHome != nil {
+		budget, err = e.botBudget(ctx, sessionID, &opts, budget)
+		if err != nil {
+			return nil, err
+		}
+		prompt, err = e.botPrompt(ctx, opts.ToolAllowlist)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		prompt = assemblePrompt(promptInput{
+			workspace: e.workspace, globalDir: plan.globalDir, trusted: plan.trusted,
+			base:              systemPrompt,
+			agentID:           plan.agentID,
+			agentSource:       plan.agentSource,
+			agentInstructions: plan.instructions,
+			skills:            e.skillRegistry.WithConfig(effective.Skills),
+		})
+	}
 	// Pin eligible cold definitions before assembly. Another session can
 	// populate a catalog between assembly and admitted Host discovery.
 	// Re-enumerating only missing catalogs then would lose that binding.
@@ -790,7 +813,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	} else {
 		discoverMCPCatalogs(ctx, agentWorkspace, cold)
 	}
-	execution := effective.Execution
 	tools, err := e.assembleTools(ctx, toolPlan{
 		life:        life,
 		workUnits:   workUnits,
@@ -866,11 +888,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 			candidateEfforts[ref] = agent.CandidateEffort{Default: e}
 		}
 	}
-	budget := runBudget(plan.resolved.Profile, execution.Budget, opts.Budget)
 	if ceiling := opts.proposalBudgetCeiling; ceiling != nil {
 		budget = intersectProposalBudget(budget, *ceiling)
 	}
 	budget = intent.constrainBudget(plan.resolved.Profile, budget)
+	// The sender suppresses unpriced tiers under a hard ceiling. Refuse a
+	// conflicting explicit Host request rather than silently changing its intent.
+	if intent != nil && opts.ServiceTier == "priority" && budget.CostLimitUSD > 0 {
+		return nil, ErrHostIntentUnsupported
+	}
 	verificationWanted := verificationVerifierWanted(opts.Verification, reviewEnabled)
 	toolGrant := func() agent.StepToolsInput {
 		return agent.StepToolsInput{
@@ -1069,6 +1095,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if opts.hostStart != nil {
 		start.CommitGuard = opts.hostStart.commit
 		start.HostReceipt = opts.hostStart.durableReceipt
+		start.BotTurn = opts.hostStart.botTurn
+		if start.BotTurn != nil {
+			start.BotRequestLimit, start.BotToolLimit = budget.MaxModelRequests, budget.MaxToolCalls
+			start.BotDeadline = loopOpts.Deadline
+		}
+	}
+	if goal != nil {
+		start.GoalLease = &goal.lease
+		start.Notices = append(start.Notices, goal.notice)
 	}
 	start.TaskLeaseTransfer = opts.handoffLeases
 	start.Recovery = opts.recovery
@@ -1139,15 +1174,19 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	}
 	loopOpts.RecoveryState = committed.Retry
 	loopOpts.RecoveryOwner = session.RunOwner{SessionID: sessionID, RunID: start.RunID, Epoch: committed.RunEpoch}
-	noticeFrom := len(seqs) - len(start.Notices)
+	noticeEnd := len(seqs)
 	if committed.StartRecoveryNotice {
-		noticeFrom--
+		noticeEnd--
 	}
+	if committed.StartDecisionNotice {
+		noticeEnd--
+	}
+	noticeFrom := noticeEnd - len(start.Notices)
 	for i, seq := range seqs {
 		switch {
 		case i < len(results):
 			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": results[i].Origin})
-		case committed.StartRecoveryNotice && i == len(seqs)-1:
+		case i >= noticeEnd:
 			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": protocol.OriginRuntimeNotice})
 		case i >= noticeFrom:
 			e.events.publish("session.message", sessionID, map[string]any{"seq": seq, "role": "user", "origin": start.Notices[i-noticeFrom].Origin})
@@ -1197,7 +1236,15 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 	if config.Enabled(opts.MoveLight, config.Enabled(effective.Features.MoveLight, false)) {
 		light = e.moveLight
 	}
-	return &preparedRun{
+	loopStore := agentStore{store: e.store, owner: loopOpts.RecoveryOwner}
+	if e.botHome != nil {
+		// Use the daemon authority, never the transport-linked Start guard:
+		// a successful Start outlives its original request.
+		loopStore.requestGuard = opts.hostStart.guard
+		loopStore.goalLease = start.GoalLease
+		loopStore.botTurn = start.BotTurn
+	}
+	prepared = &preparedRun{
 		engine:          e,
 		title:           title,
 		sessionID:       sessionID,
@@ -1229,7 +1276,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				return ctx.Err()
 			}),
 			Health:              e.health,
-			Store:               agentStore{store: e.store, owner: loopOpts.RecoveryOwner},
+			Store:               loopStore,
 			Tools:               tools,
 			Snapshots:           snapshots,
 			InspectionSnapshots: inspection,
@@ -1274,7 +1321,16 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 				}
 			},
 		},
-	}, nil
+	}
+	if e.botHome != nil {
+		// There is no project evidence, file history, hook or check authority
+		// in a private conversation. These readers may themselves invoke Git.
+		loop := &prepared.loop
+		loop.Snapshots, loop.Evidence, loop.ObserveValidity = nil, nil, nil
+		loop.Checks, loop.Cite, loop.ReviewEvidence, loop.Hooks = nil, nil, nil, nil
+		loop.Tools = privateTools(tools, e.store, opts, start.GoalLease)
+	}
+	return prepared, nil
 }
 
 // policyAuthority states what a run under policy may do, for the default system prompt. toolset.New has
@@ -1332,7 +1388,10 @@ func rawMessagePtr(value []byte) *json.RawMessage {
 }
 
 type agentStore struct {
-	store *session.Store
+	store        *session.Store
+	requestGuard func(context.Context, func() error) error
+	goalLease    *session.GoalLease
+	botTurn      *session.BotTurn
 	// owner fences this store's writes to one Run. The zero owner matches no session, so an unbound store
 	// refuses every fenced write.
 	owner session.RunOwner
@@ -1409,7 +1468,14 @@ var (
 )
 
 func (s agentStore) AdmitExecution(ctx context.Context, a session.ExecutionAdmission) error {
-	err := s.store.AdmitExecution(ctx, a)
+	var err error
+	if a.ToolName == toolset.ToolShowCard || a.ToolName == toolset.ToolProposeRoutine || session.IsWorkspaceTool(a.ToolName) {
+		err = s.guardSentinel(ctx, a.ToolCallID, func(ctx context.Context) error {
+			return s.store.AdmitExecution(ctx, a)
+		})
+	} else {
+		err = s.store.AdmitExecution(ctx, a)
+	}
 	if err == nil && testHookAfterExecAdmit != nil {
 		testHookAfterExecAdmit()
 	}
@@ -1434,10 +1500,20 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 	if testHookBeforeToolCommit != nil {
 		testHookBeforeToolCommit()
 	}
-	seq, version, err := s.store.CommitToolResult(ctx, session.ToolCommit{
-		Owner: s.owner, Context: c.Context,
+	commit := session.ToolCommit{
+		Owner: s.owner, Context: c.Context, Sentinel: c.Sentinel,
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: write, Execution: c.Execution, Edges: c.Edges,
-	})
+	}
+	var seq, version int64
+	if c.Sentinel != nil {
+		err = s.guardSentinel(ctx, c.Message.ToolCallID, func(ctx context.Context) error {
+			var commitErr error
+			seq, version, commitErr = s.store.CommitToolResult(ctx, commit)
+			return commitErr
+		})
+	} else {
+		seq, version, err = s.store.CommitToolResult(ctx, commit)
+	}
 	if err == nil && testHookAfterToolCommit != nil {
 		testHookAfterToolCommit()
 	}
@@ -1472,7 +1548,22 @@ func (s agentStore) ListAnsweredExecutions(ctx context.Context, sessionID string
 }
 
 func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
-	env, err := s.store.AdmitRequest(ctx, a)
+	var env session.RequestEnvelope
+	var err error
+	if s.requestGuard != nil {
+		err = s.requestGuard(ctx, func() error {
+			var admissionErr error
+			if s.goalLease != nil {
+				ctx = session.WithGoalLease(ctx, *s.goalLease)
+			} else if s.botTurn != nil {
+				ctx = session.WithBotTurn(ctx, *s.botTurn, s.owner)
+			}
+			env, admissionErr = s.store.AdmitRequest(ctx, a)
+			return admissionErr
+		})
+	} else {
+		env, err = s.store.AdmitRequest(ctx, a)
+	}
 	if err == nil && testHookAfterAdmit != nil {
 		testHookAfterAdmit()
 	}

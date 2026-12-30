@@ -29,6 +29,22 @@ func TestHostReadReturnsTheFileAndItsCheckoutRelativePath(t *testing.T) {
 	}
 }
 
+func TestHostReadDoesNotExposePrivateBotState(t *testing.T) {
+	root := realDir(t)
+	bots := filepath.Join(root, "bots")
+	memory := filepath.Join(bots, "muse", "MEMORY.md")
+	put(t, memory, "private")
+	if err := os.Link(memory, filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{memory, "alias"} {
+		data, _, err := ReadHostFile(t.Context(), root, Protected{PrivateRoot: bots}, path)
+		if !errors.Is(err, ErrProtectedPath) || len(data) != 0 {
+			t.Fatalf("read through %s: data=%q err=%v", path, data, err)
+		}
+	}
+}
+
 func TestHostReadStaysInsideTheCheckout(t *testing.T) {
 	base := realDir(t)
 	ws, outside := filepath.Join(base, "ws"), filepath.Join(base, "outside")

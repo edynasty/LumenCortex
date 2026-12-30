@@ -168,6 +168,9 @@ func (s *RunSupervisor) startWithCapacity(ctx context.Context, sessionID string,
 // A synchronous caller supplies syncResult. Admission, child ownership and
 // settlement are identical; no event subscription or polling can miss the exit.
 func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentOptions, capacity *runCapacity, syncResult *AgentResult) (info SessionInfo, runID string, err error) {
+	if s.engine.botHome != nil && !opts.hostStart.privateBotRun() {
+		return SessionInfo{}, "", ErrHostIntentUnsupported
+	}
 	callerCtx := ctx
 	if err := callerCtx.Err(); err != nil {
 		return SessionInfo{}, "", err
@@ -373,7 +376,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		opts.hostStart.admission.RunID = prepared.runID
 		opts.hostStart.admission.Epoch = run.epoch
 	}
-	if tracked := s.engine.trackedRun(sessionID); tracked != nil && tracked.debug != nil {
+	if tracked := s.engine.trackedRun(sessionID); s.engine.botHome == nil && tracked != nil && tracked.debug != nil {
 		opts.recovery = nil  // A process-local Hub retry never inherits a Host recovery command.
 		opts.hostStart = nil // the retry is a direct Core operation, not the original Host command
 		s.rememberRun(sessionID, tracked.debug.Snapshot().RunID, opts)

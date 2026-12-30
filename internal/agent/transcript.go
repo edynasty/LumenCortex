@@ -1161,9 +1161,11 @@ func minPositiveSeq(a, b int64) int64 {
 	}
 }
 
-// These admitted tools do not mutate workspace files. Notebook writes are
-// session-local; they are not eligible for callback or Experience replay.
+// These admitted tools do not mutate workspace files. Notebook and Sentinel
+// writes are local to the store and ineligible for callback or Experience replay.
 var immutableNonMutatingAdmittedTools = map[string]bool{
+	toolset.ToolShowCard: true, toolset.ToolProposeRoutine: true,
+	toolset.ToolWorkspaceList: true, toolset.ToolWorkspaceDispatch: true, toolset.ToolWorkspaceSteer: true, toolset.ToolWorkspaceCancel: true,
 	toolStartTask: true, toolSpawnSubagent: true, "notebook_update": true, toolProbe: true,
 	"read_file": true, "list_dir": true, "find_files": true, "search_text": true,
 	"read_skill": true, toolSelectMCP: true, "notebook_list": true, "notebook_read": true,

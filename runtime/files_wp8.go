@@ -428,6 +428,16 @@ func (c WP8Checkout) Patch(ctx context.Context, path string, staged bool) (GitDi
 	return c.repo.WP8GitPatch(ctx, path, staged, wp8PatchGuard{runtimeDiffPairGuard{c.root, c.protected}, c})
 }
 
+var ErrGitRevisionUnavailable = repository.ErrGitRevisionUnavailable
+
+func (c WP8Checkout) GitHistory(ctx context.Context, ref string, limit int) (repository.GitHistory, error) {
+	return c.repo.WP8GitHistory(ctx, c.branch, ref, limit)
+}
+
+func (c WP8Checkout) GitCommitDetail(ctx context.Context, hash string) (repository.GitCommitDetail, error) {
+	return c.repo.WP8GitCommitDetail(ctx, c.branch, hash, wp8PatchGuard{runtimeDiffPairGuard{c.root, c.protected}, c})
+}
+
 func (e *Engine) WP8EditDiff(ctx context.Context, path, before, after string) (resolved, patch string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", err

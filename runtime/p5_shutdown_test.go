@@ -67,8 +67,8 @@ func TestP5IdleShutdownBuiltinLease(t *testing.T) {
 	e := openTestEngine(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if got := e.ResourceInventory(ctx); got.SafeToReplace() || got.RunningPlugins != 1 || !e.CanShutdownIdle(ctx) {
-		t.Fatalf("the passive importer must prevent replacement, not idle close: %+v", got)
+	if got := e.ResourceInventory(ctx); got.SafeToReplace() || got.RunningPlugins != len(e.ImportSources()) || !e.CanShutdownIdle(ctx) {
+		t.Fatalf("passive importers must prevent replacement, not idle close: %+v", got)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -100,7 +100,7 @@ func TestP5IdleShutdownPluginOwnership(t *testing.T) {
 			failure := name != "draining"
 			e, p, release := p4ImportFixture(t)
 			ctx := context.Background()
-			disabled := map[string]bool{"omp-import": true}
+			disabled := disabledBuiltins(e)
 			if err := e.ReconcilePluginsDesired(ctx, disabled); err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +281,7 @@ func TestP5IdleShutdownAgentDebug(t *testing.T) {
 func TestP5IdleShutdownPrivacyAndEffects(t *testing.T) {
 	e := openTestEngine(t)
 	ctx := context.Background()
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	owner := newTestSession(t, e, "pending cleanup")
@@ -331,7 +331,7 @@ func (b *p5InventoryBroker) Dispose(context.Context) error {
 
 func p5InstallBroker(t *testing.T, e *Engine, list func(context.Context, string) ([]evalapi.Session, error)) *p5InventoryBroker {
 	t.Helper()
-	if err := e.ReconcilePluginsDesired(context.Background(), map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(context.Background(), disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	b := &p5InventoryBroker{list: list, disposed: make(chan struct{})}
@@ -431,7 +431,7 @@ func TestP5IdleShutdownMissingJobs(t *testing.T) {
 	}
 	defer e.Close()
 	ctx := context.Background()
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	manager := e.jobs

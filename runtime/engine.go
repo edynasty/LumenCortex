@@ -20,6 +20,9 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/evalruntime"
 	"github.com/edynasty/LumenCortex/internal/agent"
+	"github.com/edynasty/LumenCortex/internal/agyimport"
+	"github.com/edynasty/LumenCortex/internal/bot"
+	"github.com/edynasty/LumenCortex/internal/chatimport"
 	"github.com/edynasty/LumenCortex/internal/configfile"
 	"github.com/edynasty/LumenCortex/internal/debugger"
 	"github.com/edynasty/LumenCortex/internal/diag"
@@ -29,6 +32,7 @@ import (
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/migrate"
 	"github.com/edynasty/LumenCortex/internal/ompsession"
+	"github.com/edynasty/LumenCortex/internal/opencodeimport"
 	"github.com/edynasty/LumenCortex/internal/outputs"
 	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/resource"
@@ -90,6 +94,8 @@ type Budget struct {
 
 type Options struct {
 	Workspace string
+	// ProtectedBotRoot excludes daemon-managed private Homes from workspace file access.
+	ProtectedBotRoot string
 	// RepoDir overrides the state directory (tests and self-checks). Leave it empty: Core decides
 	// where a workspace's state lives (ADR-0016). The binding check applies to it all the same.
 	RepoDir string
@@ -133,6 +139,7 @@ type Engine struct {
 	// earlier inventory sample. Guarded by runsMu, as are the counts above.
 	admissionRevision         uint64
 	workspace                 string
+	botHome                   *bot.Home // set only by OpenBotHome, never by workspace Options
 	repoDir                   string
 	policyDir                 toolPolicyLocation
 	state                     StateInfo
@@ -347,6 +354,21 @@ func nativeCatalogDeployment(context.Context, string, string, string, string, st
 	return nil, nil
 }
 func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve catalogDeploymentResolver) (*Engine, error) {
+	return openWorkspaceEngine(ctx, opts, resolve, "")
+}
+
+// OpenDispatchTarget opens an already bound project for one owned execution.
+// It does not start jobs, plugins, scheduler catch-up, or background recovery.
+// The daemon keeps it private until shutdown, never upgrading it in place.
+func OpenDispatchTarget(ctx context.Context, opts Options, incarnation string) (*Engine, error) {
+	if incarnation == "" {
+		return nil, errors.New("dispatch target requires a database identity")
+	}
+	return openWorkspaceEngine(ctx, Options{Workspace: opts.Workspace, ProtectedBotRoot: opts.ProtectedBotRoot,
+		ProviderFactory: opts.ProviderFactory, DeferScheduler: true}, nil, incarnation)
+}
+
+func openWorkspaceEngine(ctx context.Context, opts Options, resolve catalogDeploymentResolver, incarnation string) (*Engine, error) {
 	workspace, loc, err := locateState(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -356,12 +378,25 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	// retargeted after Open cannot move its reads, configuration or worktrees.
 	repoDir := loc.Path
 	worktreeRoot := filepath.Join(filepath.Dir(workspace), "."+filepath.Base(workspace)+".lumencortex-worktrees")
+	if incarnation != "" {
+		exists, err := databaseExists(repoDir)
+		if err != nil {
+			return nil, err
+		}
+		if !exists || workspace != opts.Workspace {
+			return nil, errors.New("dispatch target missing or moved")
+		}
+	}
 	if err := loc.prepare(); err != nil {
 		return nil, fmt.Errorf("prepare the state directory: %w", err)
 	}
 	store, err := session.OpenBound(ctx, repoDir, session.Binding{CanonicalPath: loc.Workspace, CoreVersion: GoRuntimePreviewVersion})
 	if err != nil {
 		return nil, err
+	}
+	if incarnation != "" && store.DBIncarnation() != incarnation {
+		_ = store.Close()
+		return nil, errors.New("dispatch target identity changed")
 	}
 	// Never carry policy from a store that failed its workspace binding.
 	if err := loc.policyDir.carryCustom(); err != nil {
@@ -456,38 +491,18 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		worktreeRoot = filepath.Join(filepath.Dir(gitRoot), "."+filepath.Base(gitRoot)+".lumencortex-worktrees")
 		_ = repoService.EnsureLocalExclude(context.Background(), repoDir)
 	}
-	factory := opts.ProviderFactory
-	if factory == nil {
-		factory = defaultProviderFactory
-	}
-	engine = &Engine{
-		workspace:    workspace,
-		repoDir:      repoDir,
-		policyDir:    loc.policyDir,
-		state:        loc.StateInfo,
-		protected:    loc.protected(),
-		worktreeRoot: worktreeRoot,
-		store:        store,
-		resources: resource.New(resource.Budget{
-			SoftBytes: opts.Budget.SoftBytes,
-			HardBytes: opts.Budget.HardBytes,
-			MaxAgents: cmp.Or(opts.Budget.MaxAgents, config.DefaultMaxAgents),
-		}),
-		fixedMaxAgents:  opts.Budget.MaxAgents > 0,
-		repo:            repoService,
-		events:          newEventBus(),
-		shell:           shell.New(workspace),
-		outputs:         outputs.New(filepath.Join(repoDir, "outputs"), outputs.DefaultLimits),
-		lspManagers:     make(map[string]*lsp.Manager),
-		mcpRegistry:     mcpRegistry,
-		skillRegistry:   skillRegistry,
-		health:          agent.NewHealth(nil),
-		providerFactory: factory,
-		evalOptions:     cloneEvalOptions(opts.Eval),
-		log:             discardLogger(),
-		diag:            diagLog,
-		diagErr:         diagErr,
-	}
+	engine = newEngineCore(store, loc.StateInfo, opts.Budget, opts.ProviderFactory)
+	engine.policyDir = loc.policyDir
+	engine.protected = loc.protected()
+	engine.protected.PrivateRoot = opts.ProtectedBotRoot
+	engine.worktreeRoot = worktreeRoot
+	engine.repo = repoService
+	engine.shell = shell.New(workspace)
+	engine.lspManagers = make(map[string]*lsp.Manager)
+	engine.mcpRegistry = mcpRegistry
+	engine.skillRegistry = skillRegistry
+	engine.evalOptions = cloneEvalOptions(opts.Eval)
+	engine.diag, engine.diagErr = diagLog, diagErr
 	if opts.Cognition != nil {
 		c := *opts.Cognition
 		engine.cognition = &c
@@ -507,17 +522,6 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		return nil, err
 	}
 	engine.editing = editingEngine
-	engine.events.store = store
-	engine.events.onFailure = func(sessionID string, err error) {
-		engine.log.Error("runtime event persistence failed", "session_id", sessionID, "error", err)
-		engine.runsMu.Lock()
-		for id, run := range engine.runs {
-			if evalRunOwner(id) == sessionID {
-				run.cancel()
-			}
-		}
-		engine.runsMu.Unlock()
-	}
 	if err := engine.initDebug(opts.Debug); err != nil {
 		_ = engine.Close()
 		return nil, err
@@ -525,14 +529,7 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 	engine.bridge = engine.startDiagnosticsBridge()
 	// The scheduler opens with the store and starts once the durable state is reconciled; it logs to the
 	// diagnostics log (OBS-001).
-	engine.schedules, err = schedule.New(schedule.Options{
-		Store:       store,
-		Actions:     scheduleActions{engine: engine},
-		Logger:      engine.log,
-		Notify:      engine.scheduleFired,
-		BeginEffect: engine.beginScheduleEffect,
-	})
-	if err != nil {
+	if err := engine.initScheduler(); err != nil {
 		_ = engine.Close()
 		return nil, err
 	}
@@ -552,9 +549,17 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		}
 	}
 	engine.plugins = newPluginRegistry(engine.events, engine.hooks, pluginStatePath)
-	if err := engine.plugins.Register(ompsession.Plugin{}, true); err != nil {
-		_ = engine.Close()
-		return nil, err
+	if incarnation != "" {
+		return engine, nil
+	}
+	for _, source := range []pluginapi.SessionImportSource{
+		ompsession.Plugin{}, agyimport.Plugin{}, opencodeimport.Plugin{},
+		chatimport.Claude, chatimport.Codex, chatimport.VSCode,
+	} {
+		if err := engine.plugins.Register(source, true); err != nil {
+			_ = engine.Close()
+			return nil, err
+		}
 	}
 	for _, plugin := range opts.Plugins {
 		if err := engine.plugins.Register(plugin, false); err != nil {
@@ -607,6 +612,51 @@ func openContextWithCatalogDeployment(ctx context.Context, opts Options, resolve
 		}
 	}
 	return engine, nil
+}
+
+// newEngineCore binds the native loop's lifetime, capacity, durable events and provider
+// factory. Workspace discovery, plugins and execution services are separate grants.
+func newEngineCore(store *session.Store, state StateInfo, budget Budget, factory ProviderFactory) *Engine {
+	if factory == nil {
+		factory = defaultProviderFactory
+	}
+	e := &Engine{
+		workspace: state.Workspace, repoDir: state.Path, state: state, store: store,
+		resources: resource.New(resource.Budget{
+			SoftBytes: budget.SoftBytes, HardBytes: budget.HardBytes,
+			MaxAgents: cmp.Or(budget.MaxAgents, config.DefaultMaxAgents),
+		}),
+		fixedMaxAgents:  budget.MaxAgents > 0,
+		events:          newEventBus(),
+		health:          agent.NewHealth(nil),
+		providerFactory: factory,
+		outputs:         outputs.New(filepath.Join(state.Path, "outputs"), outputs.DefaultLimits),
+		log:             discardLogger(),
+	}
+	e.events.store = store
+	e.events.onFailure = func(sessionID string, err error) {
+		e.log.Error("runtime event persistence failed", "session_id", sessionID, "error", err)
+		e.runsMu.Lock()
+		for id, run := range e.runs {
+			if evalRunOwner(id) == sessionID {
+				run.cancel()
+			}
+		}
+		e.runsMu.Unlock()
+	}
+	return e
+}
+
+func (e *Engine) initScheduler() error {
+	var err error
+	e.schedules, err = schedule.New(schedule.Options{
+		Store:       e.store,
+		Actions:     scheduleActions{engine: e},
+		Logger:      e.log,
+		Notify:      e.scheduleFired,
+		BeginEffect: e.beginScheduleEffect,
+	})
+	return err
 }
 
 // runDir is where the per-session run locks live, beside the database.
@@ -878,6 +928,9 @@ func (e *Engine) Health() Health {
 // resource manager, so a saved change takes effect at the next run start without reopening the
 // Engine. A host-fixed Budget.MaxAgents wins over the configuration.
 func (e *Engine) concurrency() (config.Concurrency, error) {
+	if e.botHome != nil {
+		return config.Concurrency{MaxAgents: e.resources.MaxAgents()}, nil
+	}
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return config.Concurrency{}, err
@@ -921,6 +974,9 @@ func newSessionID() (string, error) {
 // strings.TrimSpace is rejected. opts.Metadata is host-owned: it cannot set the
 // core-owned keys or change the separately stored executor binding.
 func (e *Engine) NewSession(ctx context.Context, opts SessionOptions) (*SessionHandle, error) {
+	if e.botHome != nil {
+		return nil, ErrHostIntentUnsupported
+	}
 	if opts.Metadata != nil {
 		raw, err := json.Marshal(opts.Metadata)
 		if err != nil {
@@ -1285,6 +1341,9 @@ func shellResult(v shell.Result) ShellResult {
 }
 
 func (s *SessionHandle) RunShell(ctx context.Context, command string) (ShellResult, error) {
+	if s.engine.botHome != nil {
+		return ShellResult{}, ErrHostIntentUnsupported
+	}
 	if command == "" {
 		return ShellResult{}, errors.New("shell command is required")
 	}

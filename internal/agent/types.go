@@ -105,6 +105,7 @@ type ToolResultCommit struct {
 	OK        *bool // storage-only outcome; not part of the model transcript
 	Change    *TaskStateChange
 	Context   *session.ContextChange
+	Sentinel  *session.SentinelStage
 	Execution *session.ExecutionResult
 	Edges     []session.DerivedEdge
 }

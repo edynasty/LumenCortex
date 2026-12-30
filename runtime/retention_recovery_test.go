@@ -2,12 +2,21 @@ package runtime
 
 import (
 	"context"
-	"github.com/edynasty/LumenCortex/protocol"
+	"fmt"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestExtendedRetentionRefusalSurvivesReopenWithoutDisablingAffinity(t *testing.T) {
-	useGlobalConfig(t, `{"model":"test/b62","providers":{"test":{"package":"openai-responses","settings":{"baseURL":"http://127.0.0.1:9/v1","promptCache":"24h"},"models":{"b62":{"modelID":"b62"}}}}}`)
+	for _, tc := range []struct{ pkg, ttl string }{{"openai-responses", "24h"}, {"anthropic-messages", "1h"}} {
+		t.Run(tc.pkg, func(t *testing.T) { retentionReopen(t, tc.pkg, tc.ttl) })
+	}
+}
+
+func retentionReopen(t *testing.T, pkg, ttl string) {
+	t.Helper()
+	useGlobalConfig(t, fmt.Sprintf(`{"model":"test/b62","providers":{"test":{"package":%q,"settings":{"baseURL":"http://127.0.0.1:9/v1","promptCache":%q},"models":{"b62":{"modelID":"b62"}}}}}`, pkg, ttl))
 	ctx, root := t.Context(), t.TempDir()
 	e := openEngineAt(t, root)
 	h, err := e.NewSession(ctx, SessionOptions{Goal: "retain session affinity"})
@@ -20,7 +29,7 @@ func TestExtendedRetentionRefusalSurvivesReopenWithoutDisablingAffinity(t *testi
 			key = req.CacheAffinity
 			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonRetentionUnsupported}
 		}
-		if n != 2 || !req.OmitCacheRetention || req.DisablePromptCache || req.CacheAffinity != key {
+		if n != 2 || !req.OmitCacheRetention || req.DisablePromptCache || req.CacheAffinityOnly || req.CacheAffinity != key {
 			t.Fatal("incorrect first downgrade")
 		}
 		return toolCallResponse("once", "list_dir", `{"path":"."}`), nil
@@ -35,7 +44,7 @@ func TestExtendedRetentionRefusalSurvivesReopenWithoutDisablingAffinity(t *testi
 	}
 	e = openEngineAt(t, root)
 	second := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		if req.DisablePromptCache || req.CacheAffinity != key || !req.OmitCacheRetention {
+		if req.DisablePromptCache || req.CacheAffinityOnly || req.CacheAffinity != key || !req.OmitCacheRetention {
 			t.Error("resume lost retention-only downgrade")
 		}
 		return finalResponse("done"), nil

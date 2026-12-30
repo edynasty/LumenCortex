@@ -534,6 +534,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			stream.reset()
 			return l.exit(ctx, state, usage, exitFor(protocol.ClassCancelled, err))
 		}
+		stage, sentinelRefusal := prepareSentinelBatch(l.Tools, answered.sentTools, &response)
 		calls := assistant.ToolCalls
 		if opts.MaxToolCallsPerStep > 0 && len(calls) > opts.MaxToolCallsPerStep {
 			calls = calls[:opts.MaxToolCallsPerStep]
@@ -542,6 +543,14 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if room := spend.toolRoom(opts.Budget); room >= 0 && len(calls) > room {
 			// The calls past the budget are not stored or run: the next step's admission ends the run.
 			calls = calls[:room]
+		}
+		if stage != nil || sentinelRefusal != "" {
+			assistant = sentinelAssistant(calls, stage)
+			calls = assistant.ToolCalls
+			answered.displayThought = ""
+			if sentinelRefusal != "" {
+				response.Echo = protocol.Echo{}
+			}
 		}
 		calls = preserveToolArguments(maskProbeCalls(calls))
 		assistant.ToolCalls = calls
@@ -823,6 +832,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				Content: "x", Origin: protocol.OriginToolNotStarted})
 		}
 		probeSeen, marksChanged := false, false
+		var pending string
 		var nextMCP []string
 		for i, call := range calls {
 			if i > 0 {
@@ -853,6 +863,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			var refusal string
 			switch {
+			case sentinelRefusal != "":
+				refusal = sentinelRefusal
 			case i == cutIndex:
 				refusal = "not executed: the reply reached the output token limit while this call was being written; send the call again"
 			case argsErr != nil:
@@ -871,7 +883,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			}
 			if refusal != "" {
 				rejected := protocol.ToolResult{OK: false, Content: clock.annotate(toolErrorContent(refusal), time.Now())}
-				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, r); err != nil {
+				if _, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, rejected, protocol.OriginToolNotStarted, nil, nil, nil, nil, nil, r); err != nil {
 					return l.exit(ctx, state, usage, *storeExit(err))
 				}
 				// A refused receipt still occupies a slot in the settled exchange.
@@ -937,7 +949,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 				// call without running it; a mutable hook may replace arguments, never policy. Each
 				// replacement is validated against the tool's schema before a later hook sees it, and
 				// safety hooks decide the final arguments.
+				originalArgs, sentinel := args, stage != nil
 				validate := func(candidate map[string]any) error {
+					if sentinel {
+						_, err := prepareSentinelPatch(call.Name, mergeArgs(originalArgs, candidate))
+						return err
+					}
 					if extension {
 						return toolset.ValidateToolArgs(methodSpec, candidate)
 					}
@@ -948,7 +965,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					return toolset.ValidateToolArgs(spec, candidate)
 				}
 				pre := l.runHook(ctx, sessionID, opts.RunID, verifyEventBeforeToolCall, HookRequest{
-					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ValidateArgs: validate,
+					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: observableArgs(stage, args), ValidateArgs: validate,
 				})
 				hookDenied := pre.Denied()
 				if !hookDenied && pre.Args != nil {
@@ -959,7 +976,14 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					// The tool validated the model's arguments before the hook ran; a replacement is
 					// validated again against the same schema, so a hook cannot authorize input the
 					// tool itself refuses.
-					if err := validate(args); err != nil {
+					if stage != nil {
+						updated, err := prepareSentinelPatch(call.Name, args)
+						if err != nil {
+							hookDenied = true
+						} else {
+							stage = updated
+						}
+					} else if err := validate(args); err != nil {
 						hookDenied = true
 						pre = verify.Outcome{Decision: verify.DecisionDeny,
 							Feedback: []string{"the hook's replacement arguments are invalid for this tool: " + err.Error()}}
@@ -979,7 +1003,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					observedCopy := base
 					observedOverride = &observedCopy
 					toolResult = base
-					toolResult.Content = appendHookFeedback(base.Content, hookFeedback(pre))
+					if stage == nil {
+						toolResult.Content = appendHookFeedback(base.Content, hookFeedback(pre))
+					}
 					notStarted = true
 				} else {
 					// A side-effect tool runs only after its admission is durable (plan T1-S4). From here
@@ -991,8 +1017,14 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 					if tier != tierNone {
 						var cause *ExitCause
+						if stage != nil {
+							call.Arguments = stage.Args // digest the exact post-guard operation
+						}
 						if x, cause = l.admitExecution(ctx, sessionID, opts, answered.RequestID, call, args, tier); cause != nil {
 							spend.ToolCalls--
+							if stage != nil {
+								l.closeSentinelFailure(ctx, sessionID, opts.RunID, wireCall, nil, cause, r)
+							}
 							return l.exit(ctx, state, usage, *cause)
 						}
 					}
@@ -1005,11 +1037,17 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					}
 					var toolErr error
 					toolStarted := time.Now()
-					l.emit("tool.start", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "args": args})
+					l.emit("tool.start", sessionID, map[string]any{"step": step, "toolCallId": call.ID, "name": call.Name, "args": observableArgs(stage, args)})
 					if err := ctx.Err(); err != nil {
-						return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
+						cause := ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err}
+						if stage != nil {
+							l.closeSentinelFailure(ctx, sessionID, opts.RunID, wireCall, x, &cause, r)
+						}
+						return l.exit(ctx, state, usage, cause)
 					}
-					if call.Name == toolSelectMCP {
+					if stage != nil {
+						toolResult = sentinelReceipt(ctx, l.Tools, stage, args, share)
+					} else if call.Name == toolSelectMCP {
 						if nextMCP != nil {
 							toolResult.Content = toolErrorContent("only one MCP page per step")
 						} else {
@@ -1157,7 +1195,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					if x != nil {
 						post, edges = l.postExecutionWithResultLineage(ctx, x, toolResult, toolErr, answered.RequestID, answered.Lineage, resultSourceComplete)
 					}
-					if l.Checks != nil && ((x != nil && call.Name != "notebook_update" && call.Name != toolProbe && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
+					if l.Checks != nil && stage == nil && ((x != nil && call.Name != "notebook_update" && call.Name != toolProbe && (x.tier != tierAdmit || !opts.RecordExperienceActions || !callbackAllowedBuiltins[call.Name])) || toolResult.MutatesWorkspace) {
 						// Local reads and session notebook writes do not change the workspace.
 						l.Checks.Mutated()
 					}
@@ -1181,9 +1219,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					toolResult.Content = appendHookFeedback(toolResult.Content, feedback)
 				}
 			}
-			postHook := l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterToolCall, HookRequest{
-				Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
-			})
+			var postHook verify.Outcome
+			if stage == nil {
+				postHook = l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterToolCall, HookRequest{
+					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolArgs: args, ToolResult: &toolResult,
+				})
+			}
 			if receiptPreview != nil {
 				toolResult.Content = *receiptPreview // observed still holds the native receipt
 			}
@@ -1200,7 +1241,8 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			var workflowTransition, workflowDenied bool
 			// Application actions were already observed and committed individually.
 			// Observing the wrapper again would apply one action to a later Workflow stage.
-			if cb == nil || !cb.application {
+			// A decision request or proposal is never Workflow evidence.
+			if stage == nil && (cb == nil || !cb.application) {
 				var wfErr error
 				workflowTransition, workflowDenied, wfErr = l.observeWorkflow(ctx, r, sessionID, opts.RunID, step, call.Name, args, observed)
 				if wfErr != nil {
@@ -1226,9 +1268,32 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if notStarted {
 				origin = protocol.OriginToolNotStarted
 			}
-			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, marks, r)
+			var effect *session.SentinelStage
+			if stage != nil && !notStarted && toolResult.OK && !workflowDenied {
+				effect = stage
+			}
+			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, marks, effect, r)
 			if err != nil {
-				return l.exit(ctx, state, usage, *storeExit(err))
+				cause := storeExit(err)
+				if effect != nil {
+					l.closeSentinelFailure(ctx, sessionID, opts.RunID, wireCall, x, cause, r)
+				}
+				return l.exit(ctx, state, usage, *cause)
+			}
+			if effect != nil {
+				switch effect.Tool {
+				case toolset.ToolShowCard:
+					pending = kindCardPending
+				case toolset.ToolWorkspaceDispatch:
+					pending = kindDispatchPending
+				}
+			}
+			if stage != nil {
+				// The result commit itself is the operation. Do not report a
+				// staged card to observers before the transaction has committed.
+				l.runHook(ctx, sessionID, opts.RunID, verifyEventAfterToolCall, HookRequest{
+					Step: step, ToolCallID: call.ID, ToolName: call.Name, ToolResult: &toolResult,
+				})
 			}
 			marksChanged = marksChanged || marks != nil
 			if l.MoveLight != nil && !notStarted && toolResult.OK && !toolResult.Denied {
@@ -1275,7 +1340,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 					"step": step, "toolCallId": call.ID, "tool": call.Name, "journal": cb.journal,
 				})
 			}
-			record.ToolCalls = append(record.ToolCalls, toolCallRecord{ID: call.ID, Name: call.Name, Args: args, OK: toolResult.OK, Denied: toolResult.Denied})
+			record.ToolCalls = append(record.ToolCalls, toolCallRecord{ID: call.ID, Name: call.Name, Args: observableArgs(stage, args), OK: toolResult.OK, Denied: toolResult.Denied})
 		}
 		if err := r.refreshGroupMutation(ctx, l.Store, sessionID, seq); err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
@@ -1305,6 +1370,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			"step":     step,
 			"nextStep": step + 1,
 		})
+		if pending != "" {
+			if err := ctx.Err(); err != nil {
+				return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
+			}
+			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: pending})
+		}
 	}
 	return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindMaxSteps, Err: fmt.Errorf("agent reached max steps: %d", opts.MaxSteps)})
 }
@@ -1412,9 +1483,9 @@ func takeToolImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr
 
 // persistOriginToolResult commits a tool row with the given origin: OriginToolNotStarted only for a call a pre-dispatch branch
 // refused, and empty for every row a tool produced, including one that reported itself denied after running.
-func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, r *run) (int64, error) {
+func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, stage *session.SentinelStage, r *run) (int64, error) {
 	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content, Origin: origin}
-	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, OK: &result.OK, Change: change, Context: marks, Execution: post, Edges: edges})
+	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, OK: &result.OK, Change: change, Context: marks, Sentinel: stage, Execution: post, Edges: edges})
 	if err != nil {
 		return 0, err
 	}
@@ -1555,6 +1626,8 @@ func (l *Loop) exit(ctx context.Context, state SessionState, usage protocol.Usag
 		l.observeExitHook(hookCtx, state.ID, runID, verifyEventOnTimeout, exitHookDetail(cause.Kind, message, time.Now()))
 	case cause.Status == StatusInterrupted && cause.Kind == KindCancelled:
 		l.observeExitHook(hookCtx, state.ID, runID, verifyEventOnCancel, exitHookDetail(cause.Kind, message, time.Now()))
+	case cause.Kind == kindCardPending || cause.Kind == kindDispatchPending:
+		// The Home decides after teardown. This is neither failure nor cancellation.
 	case cause.Status == StatusFailed || cause.Status == StatusInterrupted:
 		// Every other ending that is not a completion — max steps, an exhausted verification gate, a
 		// budget limit, an empty reply — is a failure of the run to finish its task, and its exit
@@ -1566,7 +1639,7 @@ func (l *Loop) exit(ctx context.Context, state SessionState, usage protocol.Usag
 	if cause.Status == StatusFailed {
 		event = "session.failed"
 	}
-	l.emit(event, state.ID, map[string]any{"kind": cause.Kind, "error": cause.Err.Error()})
+	l.emit(event, state.ID, map[string]any{"kind": cause.Kind, "error": message})
 	return Result{SessionID: state.ID, Status: cause.Status, ExitKind: cause.Kind, Usage: usage}, cause.Err
 }
 

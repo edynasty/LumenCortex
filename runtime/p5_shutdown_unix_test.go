@@ -31,7 +31,7 @@ func TestP5IdleShutdownHostedProcesses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	e := openEngineAt(t, p5HostedWorkspace(t))
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	if !e.ResourceInventory(ctx).SafeToReplace() || !e.CanShutdownIdle(ctx) {
@@ -297,7 +297,7 @@ func TestP5Inventory01(t *testing.T) {
 		done <- err
 	}()
 	p4PluginRecv(t, p.entered)
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true, p.id: true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e, p.id)); err != nil {
 		t.Fatal(err)
 	}
 	drain := p4CurrentDrain(t, e, p.id)

@@ -31,6 +31,8 @@ type hostRunStart struct {
 	guard          func(context.Context, func() error) error
 	settled        func(HostRunSettlement)
 	durableReceipt *session.HostCommandReceipt
+	botTurn        *session.BotTurn
+	goal           *goalRunStart
 	admission      HostRunAdmission
 }
 

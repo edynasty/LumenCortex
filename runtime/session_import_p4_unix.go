@@ -15,12 +15,12 @@ func openImportRoot(root string) (*safefs.Root, error) {
 	return safefs.Open(root)
 }
 
-func importFileIdentity(f *os.File) (importFileStamp, error) {
+func importFileIdentity(f *os.File, limit int64) (importFileStamp, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return importFileStamp{}, err
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size < 0 || st.Size > maxHostImportBytes {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size < 0 || st.Size > limit {
 		return importFileStamp{}, ErrImportSourceNotFound
 	}
 	// ctime also changes on a same-size rewrite with a restored mtime.

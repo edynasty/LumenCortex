@@ -35,6 +35,10 @@ type toolPlan struct {
 
 // toolDenylist is shared by admission, reservations and the read-only reports.
 func (e *Engine) toolDenylist(ctx context.Context, names, global []string) ([]string, error) {
+	if e.botHome != nil {
+		// There is no project policy in a Home; global denials still narrow its grant.
+		return protocol.CanonicalToolNames(global), nil
+	}
 	policy, err := e.ToolPolicy(ctx)
 	if err != nil {
 		return nil, err
@@ -97,6 +101,14 @@ func (e *Engine) previewTools(ctx context.Context, p *toolPlan) (*toolset.Set, e
 // contracts. Registration samples topology once. It never grants read access:
 // the actual controllers still check ownership, policy and fences on every pull.
 func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, error) {
+	if e.botHome != nil {
+		// Do not bind controllers, client MCP, extensions, file history or job queues.
+		// The private run binding adds only its admitted Sentinel operations.
+		return toolset.New(toolset.Options{
+			Workspace: e.workspace, SessionID: p.sessionID, Policy: toolset.PolicyReadOnly,
+			Skills: p.skills, NoRecall: true, NoWorkUnits: true, NoBashPipeProbe: true,
+		})
+	}
 	child, preview := p.parentID != "", p.runID == ""
 	if preview {
 		p.runID = "report"

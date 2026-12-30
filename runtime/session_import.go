@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/opencodeimport"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/pluginapi"
@@ -209,6 +210,17 @@ func (e *Engine) ListImportSessions(ctx context.Context, source string, opts Imp
 		summary := importSummary(source, s, match)
 		if summary.Imported, err = e.importRef(ctx, source, s.ID, s.Size, ""); err != nil {
 			return nil, err
+		}
+		if _, composite := src.source.(opencodeimport.Plugin); composite && summary.Imported != nil {
+			// The database's physical size is unrelated to the selected transcript.
+			digest, size, err := opencodeimport.Snapshot(ctx, pluginapi.ImportLoadRequest{Root: opts.Root, Path: s.Path})
+			if err != nil {
+				return nil, err
+			}
+			summary.Size = size
+			if summary.Imported, err = e.importRef(ctx, source, s.ID, size, digest); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, summary)
 		if len(out) == limit {

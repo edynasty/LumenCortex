@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -1841,4 +1843,169 @@ func TestCR18R01EditDuringAdmissionPreservesRefAndBlocksOverlap(t *testing.T) {
 	if second.LastRef != "ref-1" {
 		t.Fatalf("overlap lost active ref: %+v", second)
 	}
+}
+
+type testDueSource struct {
+	next     func() (time.Time, error)
+	dispatch func(context.Context, time.Time) error
+}
+
+func (d testDueSource) NextDue(context.Context) (time.Time, error) { return d.next() }
+func (d testDueSource) DispatchDue(ctx context.Context, now time.Time) error {
+	return d.dispatch(ctx, now)
+}
+
+func newSourceScheduler(t *testing.T) *Scheduler {
+	t.Helper()
+	// An exclusive source must never access the workspace database.
+	s, err := New(Options{Store: new(session.Store), Actions: newFakeActions()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDueSourceWakeTimerAndIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSourceScheduler(t)
+		defer s.Close()
+		var due, fired time.Time
+		var reads, admissions int
+		source := testDueSource{
+			next: func() (time.Time, error) {
+				reads++
+				return due, nil
+			},
+			dispatch: func(_ context.Context, now time.Time) error {
+				admissions++
+				fired, due = now, time.Time{}
+				return nil
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		if err := s.StartSource(ctx, source); err != nil {
+			t.Fatal(err)
+		}
+		cancel() // The request that started the scheduler no longer owns it.
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if reads != 1 || admissions != 0 {
+			t.Fatalf("idle source: reads=%d admissions=%d", reads, admissions)
+		}
+		due = time.Now().Add(8 * time.Hour)
+		s.Wake()
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+		if reads != 2 || admissions != 0 {
+			t.Fatalf("future source: reads=%d admissions=%d", reads, admissions)
+		}
+		want := time.Now().Add(2 * time.Second)
+		due = want
+		s.Wake()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if admissions != 1 || !fired.Equal(want) {
+			t.Fatalf("admissions=%d at %v, want one at %v", admissions, fired, want)
+		}
+		idleReads := reads
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if reads != idleReads || admissions != 1 {
+			t.Fatalf("stale timer after settlement: reads=%d admissions=%d", reads, admissions)
+		}
+	})
+}
+
+func TestDueSourceBackoffAndRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSourceScheduler(t)
+		defer s.Close()
+		var reads, attempts atomic.Int32
+		source := testDueSource{
+			next: func() (time.Time, error) {
+				if reads.Add(1) == 1 {
+					return time.Time{}, errors.New("read unavailable")
+				}
+				if attempts.Load() >= 2 {
+					return time.Time{}, nil
+				}
+				return time.Now(), nil
+			},
+			dispatch: func(context.Context, time.Time) error {
+				if attempts.Add(1) == 1 {
+					s.Wake() // A notification during admission must not spin on the same due row.
+					return ErrBusy
+				}
+				return nil
+			},
+		}
+		if err := s.StartSource(t.Context(), source); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(busyRetry - time.Millisecond)
+		synctest.Wait()
+		if r, a := reads.Load(), attempts.Load(); r != 1 || a != 0 {
+			t.Fatalf("spinning after read failure: reads=%d attempts=%d", r, a)
+		}
+		time.Sleep(minSleep)
+		synctest.Wait()
+		if a := attempts.Load(); a != 1 {
+			t.Fatalf("busy admission attempts=%d, want one", a)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if a := attempts.Load(); a != 2 {
+			t.Fatalf("attempts=%d, want one retry", a)
+		}
+	})
+}
+
+func TestDueSourceConcurrentStartAndClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSourceScheduler(t)
+		entered := make(chan struct{}, 16)
+		cancelled, release := make(chan struct{}), make(chan struct{})
+		source := testDueSource{
+			next: func() (time.Time, error) { return time.Now(), nil },
+			dispatch: func(ctx context.Context, _ time.Time) error {
+				entered <- struct{}{}
+				<-ctx.Done()
+				close(cancelled)
+				<-release
+				return ctx.Err()
+			},
+		}
+		var starts sync.WaitGroup
+		for range cap(entered) {
+			starts.Go(func() {
+				if err := s.StartSource(t.Context(), source); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		starts.Wait()
+		synctest.Wait()
+		if len(entered) != 1 {
+			t.Fatalf("concurrent admissions=%d, want one", len(entered))
+		}
+		if err := s.Start(t.Context()); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("switched source to legacy schedules: %v", err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- s.Close() }()
+		<-cancelled
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("Close returned before admission exited")
+		default:
+		}
+		close(release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if err := s.StartSource(t.Context(), source); !errors.Is(err, ErrClosed) {
+			t.Fatalf("restart after close: %v", err)
+		}
+	})
 }

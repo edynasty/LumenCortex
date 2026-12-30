@@ -13,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/agyimport"
+	"github.com/edynasty/LumenCortex/internal/opencodeimport"
 	"github.com/edynasty/LumenCortex/internal/safefs"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/pluginapi"
@@ -50,6 +52,7 @@ type HostImportEntry struct {
 	root, rel        string
 	generation       uint64
 	stamp            importFileStamp
+	composite        bool
 }
 
 type HostImportCatalog struct {
@@ -120,13 +123,31 @@ func importFingerprint(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func importStamp(root *safefs.Root, rel string) (importFileStamp, error) {
-	f, _, err := root.OpenRegular(rel, maxHostImportBytes)
+// Only the built-in OpenCode reader can select a record rather than a single
+// transcript file. Pin its backing inode here, not the size or timestamp of
+// unrelated sessions in the same database. Selected records are checked below.
+func importStamp(root *safefs.Root, rel string, composite bool) (importFileStamp, error) {
+	limit := int64(maxHostImportBytes)
+	if composite {
+		backing, ok := opencodeimport.BackingFile(rel)
+		if !ok {
+			return importFileStamp{}, ErrImportSourceNotFound
+		}
+		if backing != rel {
+			limit = 64 << 30
+		}
+		rel = backing
+	}
+	f, _, err := root.OpenRegular(rel, limit)
 	if err != nil {
 		return importFileStamp{}, ErrImportSourceNotFound
 	}
 	defer f.Close()
-	return importFileIdentity(f)
+	stamp, err := importFileIdentity(f, limit)
+	if composite {
+		stamp.Size, stamp.Modified, stamp.Changed = 0, 0, 0
+	}
+	return stamp, err
 }
 
 // HostImportEntries rebuilds a bounded, deterministic snapshot from API1
@@ -147,6 +168,7 @@ func (e *Engine) HostImportEntries(ctx context.Context, source string, all bool,
 		return out, err
 	}
 	defer root.Close()
+	_, composite := src.source.(opencodeimport.Plugin)
 	found, err := e.listImportSource(ctx, src, path)
 	if err != nil {
 		return out, err
@@ -188,13 +210,13 @@ func (e *Engine) HostImportEntries(ctx context.Context, source string, all bool,
 		if !include {
 			continue
 		}
-		stamp, err := importStamp(root, rel)
+		stamp, err := importStamp(root, rel, composite)
 		if err != nil {
 			out.Omitted = true
 			continue
 		}
 		entry := HostImportEntry{
-			engine: e, source: source, sourceID: s.ID, root: path, rel: rel, stamp: stamp, generation: gen,
+			engine: e, source: source, sourceID: s.ID, root: path, rel: rel, stamp: stamp, generation: gen, composite: composite,
 			Identity: importFingerprint([]string{path, rel}),
 			Revision: importFingerprint([]any{s.ID, s.Title, s.Cwd, s.Children, s.UpdatedAt.UnixNano(), stamp}),
 			Title:    s.Title, Children: s.Children, WorkspaceMatch: match,
@@ -211,7 +233,7 @@ func (e *Engine) HostImportEntries(ctx context.Context, source string, all bool,
 				out.Omitted = true
 				continue
 			}
-			entry.AlreadyImported, entry.SourceChanged = true, ref.SourceChanged
+			entry.AlreadyImported, entry.SourceChanged = true, !composite && ref.SourceChanged
 		}
 		out.Entries = append(out.Entries, entry)
 	}
@@ -229,7 +251,7 @@ func importDigest(root *safefs.Root, rel string, stamp importFileStamp) (string,
 		return "", ErrImportSourceNotFound
 	}
 	defer f.Close()
-	if before, err := importFileIdentity(f); err != nil || before != stamp {
+	if before, err := importFileIdentity(f, maxHostImportBytes); err != nil || before != stamp {
 		return "", ErrHostImportChanged
 	}
 	h := sha256.New()
@@ -237,7 +259,7 @@ func importDigest(root *safefs.Root, rel string, stamp importFileStamp) (string,
 	if err != nil || n != stamp.Size {
 		return "", ErrHostImportChanged
 	}
-	if after, err := importFileIdentity(f); err != nil || after != stamp {
+	if after, err := importFileIdentity(f, maxHostImportBytes); err != nil || after != stamp {
 		return "", ErrHostImportChanged
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -257,11 +279,11 @@ func (e *Engine) HostImportChanged(ctx context.Context, entry HostImportEntry) (
 		return false, err
 	}
 	defer root.Close()
-	digest, err := importDigest(root, entry.rel, entry.stamp)
+	digest, size, err := entry.content(ctx, root, entry.rel, entry.stamp)
 	if err != nil {
 		return false, err
 	}
-	ref, err := e.importRef(ctx, entry.source, entry.sourceID, entry.stamp.Size, digest)
+	ref, err := e.importRef(ctx, entry.source, entry.sourceID, size, digest)
 	if err != nil {
 		return false, err
 	}
@@ -274,9 +296,27 @@ func (e *Engine) HostImportChanged(ctx context.Context, entry HostImportEntry) (
 // HostImportPlan is an opaque, already converted tree. Only a commit request
 // can prepare one; preview cannot run a hook or obtain a commit object.
 type HostImportPlan struct {
-	entry HostImportEntry
-	plan  importPlan
-	files map[string]importFileStamp
+	entry   HostImportEntry
+	plan    importPlan
+	files   map[string]importFileStamp
+	records map[string]string
+}
+
+// Compare the bytes of this logical transcript, never the whole SQLite file or
+// just the metadata JSON. An opaque handle cannot name a user-supplied path.
+func (entry HostImportEntry) content(ctx context.Context, root *safefs.Root, rel string, stamp importFileStamp) (string, int64, error) {
+	if !entry.composite {
+		digest, err := importDigest(root, rel, stamp)
+		return digest, stamp.Size, err
+	}
+	digest, size, err := opencodeimport.Snapshot(ctx, pluginapi.ImportLoadRequest{Root: entry.root, Path: filepath.Join(entry.root, rel)})
+	if err != nil {
+		return "", 0, err
+	}
+	if size < 0 || size > maxHostImportBytes {
+		return "", 0, safefs.ErrLimit
+	}
+	return digest, size, nil
 }
 
 func (e *Engine) HostPreviewImport(ctx context.Context, entry HostImportEntry) (ImportPreview, error) {
@@ -317,11 +357,14 @@ func (e *Engine) planHostImport(ctx context.Context, entry HostImportEntry, expe
 		return nil, err
 	}
 	defer root.Close()
-	digest, err := importDigest(root, entry.rel, entry.stamp)
+	digest, size, err := entry.content(ctx, root, entry.rel, entry.stamp)
 	if err != nil {
 		return nil, err
 	}
-	if expected != "" && expected != digest {
+	// AGY stores child transcripts independently of their parent. The preview
+	// token covers the selected tree, while provenance keeps each file's hash.
+	tree := entry.source == agyimport.SourceID
+	if !tree && expected != "" && expected != digest {
 		return nil, ErrHostImportChanged
 	}
 	// API1's trusted converter takes a path, not a reader. Bind its *one*
@@ -331,10 +374,14 @@ func (e *Engine) planHostImport(ctx context.Context, entry HostImportEntry, expe
 		if !valid || rel != entry.rel || b.Root.SourceID != entry.sourceID {
 			return ErrImportSourceNotFound
 		}
-		if b.Root.SHA256 != digest || b.Root.Size != entry.stamp.Size {
+		if b.Root.SHA256 != digest || b.Root.Size != size {
 			return ErrHostImportChanged
 		}
-		remaining := int64(2*maxHostImportBytes) - entry.stamp.Size
+		if entry.composite {
+			p.records = map[string]string{rel: digest}
+		}
+		var children [][5]string
+		remaining := int64(2*maxHostImportBytes) - size
 		for _, child := range b.Children {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -343,22 +390,34 @@ func (e *Engine) planHostImport(ctx context.Context, entry HostImportEntry, expe
 			if !valid {
 				return ErrImportSourceNotFound
 			}
-			stamp, err := importStamp(root, rel)
+			stamp, err := importStamp(root, rel, entry.composite)
 			if err != nil {
 				return err
 			}
-			remaining -= stamp.Size
-			if remaining < 0 {
+			if child.Size < 0 || child.Size > remaining {
 				return safefs.ErrLimit
 			}
-			sha, err := importDigest(root, rel, stamp)
+			sha, n, err := entry.content(ctx, root, rel, stamp)
 			if err != nil {
 				return err
 			}
-			if child.SHA256 != sha || child.Size != stamp.Size {
+			if child.SHA256 != sha || child.Size != n {
 				return ErrHostImportChanged
 			}
+			remaining -= n
+			if tree {
+				children = append(children, [5]string{child.SourceID, child.Key, child.ParentKey, rel, sha})
+			}
+			if entry.composite {
+				p.records[rel] = sha
+			}
 			p.files[rel] = stamp
+		}
+		if tree {
+			digest = importFingerprint([]any{digest, children, b.ChildrenSkipped})
+			if expected != "" && expected != digest {
+				return ErrHostImportChanged
+			}
 		}
 		return nil
 	})
@@ -367,6 +426,9 @@ func (e *Engine) planHostImport(ctx context.Context, entry HostImportEntry, expe
 	}
 	if err := p.check(ctx); err != nil {
 		return nil, err
+	}
+	if tree {
+		p.plan.preview.SHA256 = digest
 	}
 	return p, nil
 }
@@ -387,12 +449,21 @@ func (p *HostImportPlan) check(ctx context.Context) error {
 	}
 	defer root.Close()
 	for rel, want := range p.files {
-		stamp, err := importStamp(root, rel)
+		stamp, err := importStamp(root, rel, p.entry.composite)
 		if err != nil {
 			return err
 		}
 		if stamp != want {
 			return ErrHostImportChanged
+		}
+		if digest, ok := p.records[rel]; ok {
+			current, _, err := p.entry.content(ctx, root, rel, stamp)
+			if err != nil {
+				return err
+			}
+			if current != digest {
+				return ErrHostImportChanged
+			}
 		}
 	}
 	for _, item := range p.plan.items {

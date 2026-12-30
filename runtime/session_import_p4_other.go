@@ -12,6 +12,6 @@ func openImportRoot(string) (*safefs.Root, error) {
 	return nil, ErrHostImportUnsupported
 }
 
-func importFileIdentity(*os.File) (importFileStamp, error) {
+func importFileIdentity(*os.File, int64) (importFileStamp, error) {
 	return importFileStamp{}, ErrHostImportUnsupported
 }

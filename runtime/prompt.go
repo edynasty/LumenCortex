@@ -488,6 +488,9 @@ func lastStepProjection(raw json.RawMessage) (*PromptProjection, error) {
 // the instruction files, the skill registry, the session's Task State and the projection of its
 // newest recorded step.
 func (e *Engine) EffectivePrompt(ctx context.Context, req EffectivePromptRequest) (EffectivePromptResult, error) {
+	if e.botHome != nil {
+		return EffectivePromptResult{}, ErrHostIntentUnsupported
+	}
 	cfg, err := config.Load(e.workspace)
 	if err != nil {
 		return EffectivePromptResult{}, err

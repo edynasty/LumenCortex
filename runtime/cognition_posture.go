@@ -52,6 +52,9 @@ func cognitionReadAllowed(ctx context.Context) bool {
 // admitCognitionRun runs under the session run lock, before child constraints,
 // Reconcile, checks, lifecycle hooks, provider construction or model requests.
 func (e *Engine) admitCognitionRun(ctx context.Context, id string, opts AgentOptions) (AgentOptions, error) {
+	if e.botHome != nil && !opts.hostStart.privateBotRun() {
+		return opts, ErrHostIntentUnsupported
+	}
 	purpose, err := e.store.SessionPurpose(ctx, id)
 	if err != nil {
 		return opts, err

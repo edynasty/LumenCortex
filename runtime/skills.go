@@ -59,10 +59,13 @@ func (r *skillReader) ReadSkill(_ context.Context, id, path string) (any, error)
 		out.Content = string(raw)
 		return out, nil
 	}
+	if entry.Scope == skills.ScopeBot {
+		return nil, errors.New("bot skills expose only the snapshotted SKILL.md")
+	}
 	return skills.ReadResource(entry.Skill, path)
 }
 
-func (r *skillReader) ListSkills(_ context.Context, query string, offset int) (toolset.SkillCatalogPage, error) {
+func (r *skillReader) ListSkills(ctx context.Context, query string, offset int) (toolset.SkillCatalogPage, error) {
 	if offset < 0 {
 		return toolset.SkillCatalogPage{}, errors.New("offset must not be negative")
 	}
@@ -85,6 +88,7 @@ func (r *skillReader) ListSkills(_ context.Context, query string, offset int) (t
 	if offset >= len(matched) {
 		return page, nil
 	}
+	limit := toolset.SkillCatalogLimit(ctx)
 	for k := 0; offset+k < len(matched) && k < toolset.MaxSkillCatalogPage; k++ {
 		s := matched[offset+k]
 		name := s.Name
@@ -110,7 +114,7 @@ func (r *skillReader) ListSkills(_ context.Context, query string, offset int) (t
 		if err != nil {
 			return toolset.SkillCatalogPage{}, err
 		}
-		if len(raw) <= toolset.MaxSkillCatalogResponseBytes {
+		if len(raw) <= limit {
 			page = candidate
 			continue
 		}
@@ -119,13 +123,13 @@ func (r *skillReader) ListSkills(_ context.Context, query string, offset int) (t
 		}
 		// k == 0: guarantee progress of at least 1 entry by truncating Description (then Name if needed)
 		// at UTF-8 rune boundaries while preserving ID and Scope.
-		page = fitSingleCatalogEntry(page, entry, len(matched))
+		page = fitSingleCatalogEntry(page, entry, len(matched), limit)
 		break
 	}
 	return page, nil
 }
 
-func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCatalogEntry, matchedCount int) toolset.SkillCatalogPage {
+func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCatalogEntry, matchedCount, limit int) toolset.SkillCatalogPage {
 	entry.DescriptionTruncated = true
 	makePage := func(e toolset.SkillCatalogEntry) toolset.SkillCatalogPage {
 		p := base
@@ -148,7 +152,7 @@ func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCat
 		} else {
 			trial.Description = string(descRunes[:mid])
 		}
-		if raw, err := json.Marshal(makePage(trial)); err == nil && len(raw) <= toolset.MaxSkillCatalogResponseBytes {
+		if raw, err := json.Marshal(makePage(trial)); err == nil && len(raw) <= limit {
 			found = true
 			bestDesc = trial.Description
 			lo = mid + 1
@@ -160,7 +164,7 @@ func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCat
 	if found {
 		return makePage(entry)
 	}
-	// Description alone at "" still exceeded 16 KiB (e.g. oversized Name): shrink Name on rune boundary.
+	// An empty description still exceeded the page limit: shrink Name on a rune boundary.
 	nameRunes := []rune(entry.Name)
 	lo, hi = 0, len(nameRunes)
 	bestName := ""
@@ -168,7 +172,7 @@ func fitSingleCatalogEntry(base toolset.SkillCatalogPage, entry toolset.SkillCat
 		mid := (lo + hi) / 2
 		trial := entry
 		trial.Name = string(nameRunes[:mid])
-		if raw, err := json.Marshal(makePage(trial)); err == nil && len(raw) <= toolset.MaxSkillCatalogResponseBytes {
+		if raw, err := json.Marshal(makePage(trial)); err == nil && len(raw) <= limit {
 			bestName = trial.Name
 			lo = mid + 1
 		} else {

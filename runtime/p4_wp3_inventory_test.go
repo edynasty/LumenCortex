@@ -46,7 +46,7 @@ func TestP4WP3InventoryReplacementPolicy(t *testing.T) {
 func TestP4WP3InventoryPluginDrain(t *testing.T) {
 	e, p, release := p4ImportFixture(t)
 	ctx := context.Background()
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.ResourceInventory(ctx); got.RunningPlugins != 1 || got.DisablingPlugins != 0 || got.SafeToReplace() || got.HasActiveExecutionWork() {
@@ -62,7 +62,7 @@ func TestP4WP3InventoryPluginDrain(t *testing.T) {
 	for range 2 {
 		p4PluginRecv(t, p.entered)
 	}
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true, p.id: true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e, p.id)); err != nil {
 		t.Fatal(err)
 	}
 	drain := p4CurrentDrain(t, e, p.id)
@@ -195,7 +195,7 @@ func TestP4WP3InventoryBrokerListings(t *testing.T) {
 	e := openTestEngine(t)
 	ctx := context.Background()
 	first, second := newTestSession(t, e, "owner"), newTestSession(t, e, "observer")
-	if err := e.ReconcilePluginsDesired(ctx, map[string]bool{"omp-import": true}); err != nil {
+	if err := e.ReconcilePluginsDesired(ctx, disabledBuiltins(e)); err != nil {
 		t.Fatal(err)
 	}
 	remote := &p4InventoryRemote{kernels: []evalapi.Session{

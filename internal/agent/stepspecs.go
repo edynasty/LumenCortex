@@ -157,6 +157,13 @@ func resolveStepTools(tools Tools, in StepToolsInput) []StepTool {
 	if reader >= 0 && entries[reader].Included && bashReason != "" {
 		entries[reader].Included, entries[reader].Reason = false, bashReason
 	}
+	// Only a private Bot run can supply these schemas. Their operations
+	// commit inside the loop's result transaction, never via Set.Execute.
+	if private, ok := tools.(sentinelCatalog); ok {
+		for _, spec := range private.SentinelSpecs() {
+			add(spec, "builtin", "")
+		}
+	}
 	// Work units execute inside the loop, but their schemas follow the same
 	// admission snapshot as the toolset, including in reports and replay.
 	if workUnitToolsEnabled(tools) {

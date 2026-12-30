@@ -58,7 +58,7 @@ func (e *Engine) setAgentRunner(s *RunSupervisor) {
 	e.schedMu.Lock()
 	e.agentRunner = s
 	e.schedMu.Unlock()
-	if e.schedules != nil {
+	if e.schedules != nil && e.botHome == nil {
 		e.schedules.Wake()
 	}
 }
@@ -352,7 +352,7 @@ func scheduleInfo(t schedule.Task) ScheduleInfo {
 // closed Engine returns schedule.ErrClosed. Once StartScheduler succeeds, the loop lives until Close
 // regardless of whether ctx is later cancelled.
 func (e *Engine) StartScheduler(ctx context.Context) error {
-	if e == nil || e.schedules == nil {
+	if e == nil || e.schedules == nil || e.botHome != nil {
 		return schedule.ErrClosed
 	}
 	if ctx == nil {
@@ -365,6 +365,24 @@ func (e *Engine) StartScheduler(ctx context.Context) error {
 		return schedule.ErrClosed
 	}
 	return e.schedules.Start(ctx)
+}
+
+// StartGoalScheduler activates a reconciled private Home's controller on the
+// Engine's scheduler. It never activates workspace schedules. As with
+// StartScheduler, ctx bounds startup only; Engine.Close cancels and joins it.
+func (e *Engine) StartGoalScheduler(ctx context.Context, source schedule.DueSource) error {
+	if e == nil || e.botHome == nil || e.schedules == nil {
+		return schedule.ErrClosed
+	}
+	return e.schedules.StartSource(ctx, source)
+}
+
+// WakeGoals invalidates the Home's next due time after a durable change.
+// A wake is only a request to recheck eligibility, not permission to run.
+func (e *Engine) WakeGoals() {
+	if e != nil && e.botHome != nil && e.schedules != nil {
+		e.schedules.Wake()
+	}
 }
 
 // Schedules lists every scheduled task, oldest first.

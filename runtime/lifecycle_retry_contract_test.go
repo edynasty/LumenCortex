@@ -88,14 +88,16 @@ func TestRetryContractKeepsCacheOptOutAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var key string
 	first := &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		if n == 1 && !req.DisablePromptCache {
+		if n == 1 && !req.DisablePromptCache && !req.CacheAffinityOnly {
+			key = req.CacheAffinity
 			return protocol.ProviderResponse{}, &protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonCacheUnsupported}
 		}
-		if n == 2 && req.DisablePromptCache {
+		if n == 2 && req.CacheAffinityOnly && req.CacheAffinity == key && key != "" {
 			return toolCallResponse("once", "list_dir", `{"path":"."}`), nil
 		}
-		t.Fatalf("unexpected request %d disable=%v", n, req.DisablePromptCache)
+		t.Fatalf("unexpected request %d routing only=%v", n, req.CacheAffinityOnly)
 		return protocol.ProviderResponse{}, nil
 	}}
 	opts := AgentOptions{ModelRef: bindRef(e, "b62", first), MaxSteps: 1}
@@ -108,8 +110,8 @@ func TestRetryContractKeepsCacheOptOutAcrossReopen(t *testing.T) {
 	}
 	e = openEngineAt(t, root)
 	second := &exitProvider{fn: func(_ context.Context, _ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-		if !req.DisablePromptCache {
-			t.Error("reopened run negotiated the same unsupported capability again")
+		if !req.CacheAffinityOnly || req.DisablePromptCache || req.CacheAffinity != key {
+			t.Error("reopened run lost session affinity or negotiated the unsupported field again")
 		}
 		return finalResponse("done"), nil
 	}}

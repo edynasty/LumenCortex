@@ -191,7 +191,11 @@ func New(opts Options) (*Set, error) {
 		return nil, err
 	}
 	if !opts.Protected.empty() {
-		repoService = repoService.WithWorkspaceExcludes(opts.Protected.Trees, opts.Protected.Legacy, matchesLegacy)
+		trees := opts.Protected.Trees
+		if opts.Protected.PrivateRoot != "" && within(real, opts.Protected.PrivateRoot) {
+			trees = append(trees[:len(trees):len(trees)], opts.Protected.PrivateRoot)
+		}
+		repoService = repoService.WithWorkspaceExcludes(trees, opts.Protected.Legacy, matchesLegacy)
 	}
 	shellTimeout, shellMaxTimeout := ShellTimeouts(runner.Execution, opts.Jobs != nil)
 	if opts.ShellMaxTimeout > 0 {

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -118,10 +119,31 @@ func openImportEngineWithPlugins(t *testing.T, plugins ...pluginapi.Plugin) *Eng
 	return engine
 }
 
+func importSourceIDs(e *Engine) string {
+	var ids []string
+	for _, s := range e.ImportSources() {
+		ids = append(ids, s.ID)
+	}
+	return strings.Join(ids, ",")
+}
+
+func disabledBuiltins(e *Engine, extra ...string) map[string]bool {
+	disabled := make(map[string]bool)
+	for _, p := range e.Plugins().Plugins {
+		if p.Builtin {
+			disabled[p.Manifest.ID] = true
+		}
+	}
+	for _, id := range extra {
+		disabled[id] = true
+	}
+	return disabled
+}
+
 func TestOMPImportIsIdempotentAndLeavesSourceUntouched(t *testing.T) {
 	engine := openImportEngine(t)
-	if sources := engine.ImportSources(); len(sources) != 1 || sources[0].ID != ompsession.SourceID {
-		t.Fatalf("OMP import source is not running: %+v", sources)
+	if sources := importSourceIDs(engine); sources != "agy,claude,codex,omp,opencode,vscode" {
+		t.Fatalf("running import sources: %s", sources)
 	}
 	ctx := context.Background()
 	root := copyOMPFixture(t)
@@ -233,6 +255,62 @@ func TestOMPImportIsIdempotentAndLeavesSourceUntouched(t *testing.T) {
 			t.Fatal("a re-import changed the imported transcript")
 		}
 	}
+}
+
+func TestCodexImportWorkspacePreviewAndIsolation(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("descriptor-relative import requires Linux or macOS")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", home)
+	e := openImportEngine(t)
+	ctx := t.Context()
+	root := filepath.Join(home, "sessions", "2026", "10", "01")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "rollout-fixture.jsonl")
+	cwd := filepath.Join(e.workspace, "nested-project")
+	body := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"same-id","cwd":%q,"base_instructions":{"text":"PRIVATE_IMPORT_CONTEXT"}}}
+{"type":"event_msg","payload":{"type":"user_message","message":"Review changes"}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"PRIVATE_IMPORT_CONTEXT"}]}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"Looks good"}}
+`, cwd)
+	if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := e.ListImportSessions(ctx, "codex", ImportListOptions{Query: "NESTED-project"})
+	if err != nil || len(items) != 1 || !items[0].WorkspaceMatch || items[0].Title != "Review changes" || items[0].Imported != nil {
+		t.Fatalf("workspace-filtered discovery: %+v, %v", items, err)
+	}
+	preview, err := e.PreviewImport(ctx, "codex", "", items[0].Path)
+	if err != nil || preview.SessionID != ImportedSessionID("codex", "same-id") || preview.Stats.Rows != 3 || preview.LastAssistant != "Looks good" {
+		t.Fatalf("preview: %+v, %v", preview, err)
+	}
+	if sessions, err := e.ListSessions(ctx, 1, 0); err != nil || len(sessions) != 0 {
+		t.Fatalf("preview wrote sessions: %v, %v", sessions, err)
+	}
+	for _, repeat := range []bool{false, true} {
+		result, err := e.ImportSession(ctx, "codex", "", file)
+		if err != nil || result.AlreadyImported != repeat || result.SessionID != preview.SessionID || result.SourceChanged {
+			t.Fatalf("import: %+v, %v", result, err)
+		}
+	}
+	if rows := transcriptRows(t, e, preview.SessionID); len(rows) != 3 || rows[0].Content != "Review changes" || rows[1].Content != "Looks good" || rows[2].Origin != protocol.OriginImported {
+		t.Fatalf("unexpected imported rows: %+v", rows)
+	}
+	if err := e.SetPluginEnabled(ctx, "codex-import", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PreviewImport(ctx, "codex", "", file); !errors.Is(err, ErrImportSourceNotFound) {
+		t.Fatalf("disabled source remained accessible: %v", err)
+	}
+	path := e.store.Path()
+	e.Close()
+	assertNoTextAtRest(t, path, []string{"PRIVATE_IMPORT_CONTEXT"})
 }
 
 // A fail-closed before-session-import hook refuses the import before the source is read.
@@ -378,37 +456,33 @@ func validFakeBundle() *pluginapi.ImportBundle {
 // A new source needs only a plugin: Core lists, previews, imports and dedupes it with the same
 // pipeline as OMP, and ids are scoped by source.
 func TestSecondImportSourceUsesCorePipeline(t *testing.T) {
-	source := &fakeSource{id: "codex-import", source: "codex", bundle: validFakeBundle(),
+	source := &fakeSource{id: "extra-import", source: "extra", bundle: validFakeBundle(),
 		sessions: []pluginapi.ImportSourceSession{{Path: "/src/root-1", ID: "root-1", Cwd: "/elsewhere"}}}
 	engine := openImportEngineWithPlugins(t, source)
 	ctx := context.Background()
-	ids := []string{}
-	for _, s := range engine.ImportSources() {
-		ids = append(ids, s.ID)
-	}
-	if strings.Join(ids, ",") != "codex,omp" {
+	if ids := importSourceIDs(engine); ids != "agy,claude,codex,extra,omp,opencode,vscode" {
 		t.Fatalf("sources = %v", ids)
 	}
-	listed, err := engine.ListImportSessions(ctx, "codex", ImportListOptions{All: true})
-	if err != nil || len(listed) != 1 || listed[0].Source != "codex" || listed[0].Imported != nil {
+	listed, err := engine.ListImportSessions(ctx, "extra", ImportListOptions{All: true})
+	if err != nil || len(listed) != 1 || listed[0].Source != "extra" || listed[0].Imported != nil {
 		t.Fatalf("list = %+v, %v", listed, err)
 	}
-	result, err := engine.ImportSession(ctx, "codex", "", "/src/root-1")
+	result, err := engine.ImportSession(ctx, "extra", "", "/src/root-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.SessionID != ImportedSessionID("codex", "root-1") || result.SessionID == ImportedSessionID(ompsession.SourceID, "root-1") || result.Sessions != 2 {
+	if result.SessionID != ImportedSessionID("extra", "root-1") || result.SessionID == ImportedSessionID(ompsession.SourceID, "root-1") || result.Sessions != 2 {
 		t.Fatalf("result = %+v", result)
 	}
 	rows := transcriptRows(t, engine, result.SessionID)
 	if last := rows[len(rows)-1]; last.Origin != protocol.OriginImported || len(rows) != 5 || result.Preview.Stats.Rows != 5 {
 		t.Fatalf("Core did not append its imported row: %d rows, last %+v", len(rows), rows[len(rows)-1])
 	}
-	again, err := engine.ImportSession(ctx, "codex", "", "/src/root-1")
+	again, err := engine.ImportSession(ctx, "extra", "", "/src/root-1")
 	if err != nil || !again.AlreadyImported {
 		t.Fatalf("re-import = %+v, %v", again, err)
 	}
-	if listed, _ := engine.ListImportSessions(ctx, "codex", ImportListOptions{All: true}); listed[0].Imported == nil {
+	if listed, _ := engine.ListImportSessions(ctx, "extra", ImportListOptions{All: true}); listed[0].Imported == nil {
 		t.Fatal("list does not show the import")
 	}
 	sup, err := NewRunSupervisor(engine)
@@ -480,7 +554,7 @@ func TestImportSourceFailureAndDisableAreIsolated(t *testing.T) {
 	if err := engine.SetPluginEnabled(ctx, "omp-import", false); err != nil {
 		t.Fatal(err)
 	}
-	if sources := engine.ImportSources(); len(sources) != 0 {
+	if sources := importSourceIDs(engine); sources != "agy,claude,codex,opencode,vscode" {
 		t.Fatalf("sources after disabling OMP = %+v", sources)
 	}
 	root := copyOMPFixture(t)
