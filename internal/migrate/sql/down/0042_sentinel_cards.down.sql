@@ -1,0 +1,14 @@
+CREATE TEMP TABLE sentinel_card_guard (safe INTEGER CHECK(safe=1));
+INSERT INTO sentinel_card_guard SELECT NOT EXISTS(SELECT 1 FROM sentinel_cards);
+DROP TABLE sentinel_card_guard;
+DROP TRIGGER sentinel_card_scrub;
+DROP TRIGGER sentinel_card_private;
+DROP TRIGGER sentinel_card_stop;
+DROP TRIGGER sentinel_card_binding;
+DROP TRIGGER sentinel_card_authority;
+DROP TRIGGER sentinel_card_turn;
+DROP TRIGGER sentinel_card_policy;
+DROP TRIGGER sentinel_card_goal;
+DROP TABLE sentinel_continuations;
+DROP TABLE sentinel_decisions;
+DROP TABLE sentinel_cards;

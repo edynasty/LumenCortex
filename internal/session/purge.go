@@ -72,10 +72,10 @@ var purgeTables = []string{"session_context_marks", "cognition_access", "cogniti
 	"notebook_revisions", "notebooks", "runtime_events", "runtime_event_sequences", "runtime_event_retention", "worker_messages",
 	"steer_messages", "run_pauses", "work_unit_leases", "hub_commands"}
 
-// derivedPurgeTables are the tables holding the content of a maintenance session derived from a deleted
-// session (PrivacyDeletion.Derived): its transcript (the batch input with the sources' projections, the
-// maintainer's answer and its read_thread results), steps, checkpoints, Task State and anything else a
-// run can write. The session row stays, without its final answer, so the content-free tombstones of its
+// derivedPurgeTables hold the content of a maintenance or managed execution session
+// derived from a deleted session (PrivacyDeletion.Derived): its transcript (including
+// the copied objective), steps, checkpoints and Task State. The session row stays,
+// without its final answer, so the content-free tombstones of its
 // candidates keep their maintenance session; its check results and their logs (workspace checks, not
 // session content), request envelopes and provenance edges stay. Runtime events are content too:
 // tool.start can carry arguments the maintainer copied from a private source.
@@ -132,8 +132,8 @@ func purgeWhere(table, in string) string {
 }
 
 // PrivacyDeletion is one deletion in progress: the root session the user deleted, every id it deletes
-// (the root first, then the temporary descendants deleted with it), the maintenance sessions whose
-// cognition derives from them (Derived: their content and their candidates' text are purged, their
+// (the root first, then the temporary descendants deleted with it), the maintenance and managed
+// sessions derived from them (Derived: their content and their candidates' text are purged, their
 // rows stay as content-free tombstones) and the epoch of its fences.
 type PrivacyDeletion struct {
 	Root    string   `json:"root"`
@@ -195,7 +195,7 @@ func (s *Store) BeginPrivacyDeletionWithReceipt(ctx context.Context, ids []strin
 		if rev, reached, err = revokeIn(ctx, conn, ids[0], ReasonPrivacyDelete); err != nil {
 			return err
 		}
-		derived, err := derivedMaintenance(ctx, conn, ids, reached, rev.Expanded)
+		derived, err := derivedSessions(ctx, conn, ids, reached, rev.Expanded)
 		if err != nil {
 			return err
 		}
@@ -494,7 +494,7 @@ func idList(ids []string) (string, []any) {
 	return strings.TrimSuffix(strings.Repeat("?,", len(ids)), ","), args
 }
 
-// purgeDerivedText removes, from the maintenance sessions derived from a deleted session, every text
+// purgeDerivedText removes, from the sessions derived from a deleted session, every text
 // that can carry its content: each candidate's subject, claim, assertion, rationale, cited paths and
 // status reason (the raw answer of a rejected one included), and the session's final answer and error.
 // What stays is a content-free tombstone: ids, claim type, status, source refs (ids and digests), the
@@ -519,7 +519,7 @@ func purgeDerivedText(ctx context.Context, conn *sql.Conn, derived []string) err
 }
 
 // copiedIDs are the ids whose mention marks a copy of deleted content in another session's transcript:
-// the deleted ids, the derived maintenance sessions and their candidates (a read_knowledge result names
+// the deleted ids, their derived sessions and their candidates (a read_knowledge result names
 // the candidate it returns).
 func copiedIDs(ctx context.Context, conn rowsQuerier, d PrivacyDeletion) ([]string, error) {
 	if len(d.Derived) == 0 {
@@ -540,10 +540,10 @@ func (s *Store) DeletionCopyIDs(ctx context.Context, d PrivacyDeletion) ([]strin
 	return copiedIDs(ctx, s.db, d)
 }
 
-// derivedMaintenance identifies maintenance sessions whose batch input, answers and candidates
-// may contain this source. Preview and deletion both need the actual uncapped walk: widening an
+// derivedSessions identifies maintenance batches and explicitly owned private
+// executions. Preview and deletion both need the actual uncapped walk: widening an
 // admission fence is fail-closed, but widening destruction would lose unrelated content.
-func derivedMaintenance(ctx context.Context, conn *sql.Conn, ids, reached []string, expanded bool) ([]string, error) {
+func derivedSessions(ctx context.Context, conn *sql.Conn, ids, reached []string, expanded bool) ([]string, error) {
 	if expanded {
 		var err error
 		if reached, _, err = revocationReach(ctx, conn, ids[0], 0); err != nil {
@@ -554,8 +554,16 @@ func derivedMaintenance(ctx context.Context, conn *sql.Conn, ids, reached []stri
 	if err != nil {
 		return nil, err
 	}
-	derived, err := selectStrings(ctx, conn, `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?))
-		AND json_valid(metadata_json) AND json_extract(metadata_json, '$.purpose') = ? ORDER BY id`, string(readers), PurposeMaintenance)
+	// A Routine control session derives from its proposal, and a Watch Episode
+	// derives from its control session. Do not erase another Goal merely because
+	// it read a source or happens to share the same Home, binding or event.
+	in, args := idList(ids)
+	derived, err := selectStrings(ctx, conn, `WITH RECURSIVE owned(id) AS (
+		SELECT id FROM sessions WHERE id IN (`+in+`)
+		UNION SELECT g.control_session_id FROM owned o JOIN routines r ON r.session_id=o.id JOIN goals g ON g.goal_id=r.goal_id
+		UNION SELECT e.session_id FROM owned o JOIN goals g ON g.control_session_id=o.id JOIN goal_episodes e ON e.goal_id=g.goal_id WHERE e.session_id<>o.id
+	) SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?))
+		AND (id IN owned OR (json_valid(metadata_json) AND json_extract(metadata_json, '$.purpose') = ?)) ORDER BY id`, append(args, string(readers), PurposeMaintenance)...)
 	if err != nil {
 		return nil, err
 	}
@@ -808,14 +816,18 @@ func (s *Store) DeletionPreview(ctx context.Context, ids []string) (DeletionPrev
 	if err != nil {
 		return DeletionPreview{}, err
 	}
-	derived, err := derivedMaintenance(ctx, conn, ids, reached, expanded)
+	derived, err := derivedSessions(ctx, conn, ids, reached, expanded)
 	if err != nil {
 		return DeletionPreview{}, err
 	}
+	all, allArgs := in, args
+	if len(derived) > 0 {
+		all, allArgs = idList(slices.Concat(ids, derived))
+	}
 	for _, table := range append(purgeTables, "sessions") {
 		victims, params := in, args
-		if table == "session_context_marks" && len(derived) > 0 {
-			victims, params = idList(slices.Concat(ids, derived))
+		if len(derived) > 0 && slices.Contains(derivedPurgeTables, table) {
+			victims, params = all, allArgs
 		}
 		where := purgeWhere(table, victims)
 		if table == "sessions" {

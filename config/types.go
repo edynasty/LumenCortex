@@ -145,6 +145,7 @@ type File struct {
 	ActiveSource string               `json:"activeSource,omitempty"`
 	Concurrency  *Concurrency         `json:"concurrency,omitempty"`
 	Execution    *Execution           `json:"execution,omitempty"`
+	ACP          *ACP                 `json:"acp,omitempty"`
 	Harnesses    map[string]Harness   `json:"harnesses,omitzero"`
 	// WorktreeQuarantine bounds the recoverable worktree quarantine vault (ADR-0005). Global file only.
 	WorktreeQuarantine *WorktreeQuarantine `json:"worktreeQuarantine,omitempty"`
@@ -169,6 +170,11 @@ func (f File) MarshalJSON() ([]byte, error) {
 		out.Failover = &f.Failover
 	}
 	return json.Marshal(out)
+}
+
+// ACP controls the models offered by the stdio server, not Desktop or CLI discovery.
+type ACP struct {
+	ExposeHarnesses *bool `json:"exposeHarnesses,omitempty"`
 }
 
 // Harness configures an external ACP executable in the global file only.

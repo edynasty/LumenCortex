@@ -178,6 +178,17 @@ func (s *Store) AdmitExecution(ctx context.Context, a ExecutionAdmission) error 
 		} else if fenced {
 			return ErrFenced
 		}
+		if err := admitDispatchTool(ctx, conn, a); err != nil {
+			return err
+		}
+		// Sentinel has no effect outside this store. Charge the exact campaign
+		// once, in the same transaction as its execution admission; a denied
+		// budget must leave neither an execution gap nor a spent tool.
+		if a.ToolName == "show_card" || a.ToolName == "propose_routine" || IsWorkspaceTool(a.ToolName) {
+			if err := admitSentinel(ctx, conn, a); err != nil {
+				return err
+			}
+		}
 		at := now()
 		_, err := conn.ExecContext(ctx, `INSERT INTO derived_origins(
 			session_id, run_id, kind, target_ref, source_kind, source_ref, origin_class, derived_from, lineage_complete,
@@ -251,8 +262,9 @@ type ToolCommit struct {
 	Execution *ExecutionResult
 	Edges     []DerivedEdge
 	// A successful probe changes context in the same transaction as its execution and result.
-	Owner   RunOwner
-	Context *ContextChange
+	Owner    RunOwner
+	Context  *ContextChange
+	Sentinel *SentinelStage
 }
 
 func (c ToolCommit) validate() error {
@@ -264,6 +276,18 @@ func (c ToolCommit) validate() error {
 	}
 	if c.Message.Role != "tool" {
 		return invalid("CommitToolResult stores a tool message, not %q", c.Message.Role)
+	}
+	if c.Sentinel != nil {
+		if c.Owner.SessionID != c.SessionID || c.Owner.RunID != c.RunID {
+			return ErrRunSuperseded
+		}
+		if c.Context != nil || c.Message.Name != c.Sentinel.Tool || c.Message.ToolCallID == "" ||
+			c.Message.Origin != "" || c.OK == nil || !*c.OK || c.Execution == nil || c.Execution.Outcome != OutcomeComplete {
+			return invalid("Sentinel requires the successful tool execution")
+		}
+	} else if (c.Message.Name == "show_card" || c.Message.Name == "propose_routine" || IsWorkspaceTool(c.Message.Name)) &&
+		(c.OK != nil && *c.OK || c.Execution != nil && c.Execution.Outcome == OutcomeComplete) {
+		return invalid("successful Sentinel execution requires its domain record")
 	}
 	if c.Context != nil {
 		if c.Owner.SessionID != c.SessionID || c.Owner.RunID != c.RunID {
@@ -345,10 +369,10 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		if x := c.Execution; x != nil {
 			var outcome ExecutionOutcome
 			var pre int
-			var probe bool
+			var tool string
 			err := conn.QueryRowContext(ctx,
-				`SELECT outcome, pre_unavailable, tool_name='probe' FROM derived_origins WHERE kind = 'execution' AND execution_id = ? AND session_id = ?`,
-				x.ExecutionID, c.SessionID).Scan(&outcome, &pre, &probe)
+				`SELECT outcome, pre_unavailable, tool_name FROM derived_origins WHERE kind = 'execution' AND execution_id = ? AND session_id = ?`,
+				x.ExecutionID, c.SessionID).Scan(&outcome, &pre, &tool)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrExecutionNotFound
 			}
@@ -358,14 +382,22 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 			if outcome != OutcomeAdmitted {
 				return fmt.Errorf("%w: execution %s is %s", ErrInvalidTransition, x.ExecutionID, outcome)
 			}
-			if probe && c.Message.Name != "probe" {
-				return invalid("probe execution requires a matching result")
+			if (tool == "probe" || tool == "show_card" || tool == "propose_routine" || IsWorkspaceTool(tool)) && c.Message.Name != tool {
+				return invalid("%s execution requires a matching result", tool)
 			}
 			preUnavailable = pre == 1
 		}
 		fenced, err := commitFenced(ctx, conn, c.SessionID, edges)
 		if err != nil {
 			return err
+		}
+		if c.Sentinel != nil {
+			if fenced {
+				return ErrFenced
+			}
+			if err := stageSentinel(ctx, conn, c); err != nil {
+				return err
+			}
 		}
 		var probeSeq int64
 		if c.Context != nil {

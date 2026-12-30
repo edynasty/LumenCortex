@@ -63,6 +63,29 @@ func TestServiceTierTrustInheritanceAndCatalog(t *testing.T) {
 	}
 }
 
+func TestFastAvailabilityRespectsToolSupportAndHardCostLimits(t *testing.T) {
+	const providers = `"providers":{
+		"o":{"models":{"chat":{},"text":{"toolCalling":false},"capped":{"profile":{"budget":{"costLimitUsd":1}}}}},
+		"r":{"package":"openai-responses","models":{"response":{}}},
+		"a":{"package":"anthropic-messages","models":{"message":{"serviceTier":"none"}}}}`
+	for _, execution := range []string{``, `"execution":{"budget":{"costLimitUsd":1}},`} {
+		cfg, err := loadedDoc(t, nil, `{`+execution+providers+`}`, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		models := cfg.Effective().Catalog
+		if len(models) != 5 {
+			t.Fatalf("catalog: %+v", models)
+		}
+		for _, m := range models {
+			want := execution == "" && m.Ref != "o/capped" && m.Ref != "o/text"
+			if m.SupportsFast != want {
+				t.Errorf("%s: supportsFast=%v with %s", m.Ref, m.SupportsFast, execution)
+			}
+		}
+	}
+}
+
 func TestServiceTierRejectsUnsupportedDeclarationsAndMergedProtocol(t *testing.T) {
 	for _, slot := range []string{"settings", "models.m"} {
 		p := Provider{Package: PackageAnthropicMessages, Settings: &ProviderSettings{ServiceTier: "priority"}, Models: map[string]Model{"m": {ServiceTier: "none"}}}

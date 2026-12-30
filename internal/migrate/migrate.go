@@ -321,6 +321,63 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('session_id','run_id','run_epoch','task_completed','verification_passed','delivery_succeeded','coverage','facts_json'))=8
 		AND EXISTS(SELECT 1 FROM pragma_index_list('steer_messages') WHERE name='idx_steer_unobserved' AND partial=1)
 		AND EXISTS(SELECT 1 FROM pragma_index_list('derived_origins') WHERE name='idx_execution_unsettled' AND partial=1)))
+		AND (?1 < 47 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('dispatch_tickets','dispatch_effects','dispatch_results'))=3
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='dispatch_session_deleted' AND tbl_name='sessions')
+		AND (SELECT count(*) FROM pragma_table_info('dispatch_tickets') WHERE name IN ('home','dispatch_id','digest','fence','owner','until_ms','requests','tools','run_id','run_epoch'))=10))
+		AND (?1 < 46 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('bot_work_orders','bot_execution_grants','bot_dispatches','bot_dispatch_waits','bot_dispatch_instructions','bot_dispatch_commands','bot_dispatch_events','bot_dispatch_outbox','bot_dispatch_reservations'))=9
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='routine_campaign_usage')
+		AND (SELECT count(*) FROM pragma_index_list('bot_dispatches') WHERE name IN ('idx_dispatch_live','idx_dispatch_worker') AND "unique"=1 AND partial=1)=2
+		AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dispatch_created','dispatch_transition','dispatch_grant_stop','dispatch_goal_stop','dispatch_authority_stop','dispatch_binding_stop','dispatch_private_delete'))=7))
+		AND (?1 < 45 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE type='table' AND name='routine_usage' AND strict=1)
+		AND (SELECT count(*) FROM pragma_table_info('routine_usage') WHERE name IN ('attempt_id','grant_id','episode_id','window_ms','attempts','requests','tools','active_ms','unknown_requests','unknown_ms'))=10
+		AND (SELECT count(*) FROM pragma_index_list('routine_usage') WHERE name IN ('idx_routine_usage_window','idx_routine_usage_episode'))=2))
+		AND (?1 < 41 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE name='bot_turn_limits' AND type='table' AND strict=1)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('goal_attempts') WHERE name='resume_id')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='bot_turns' AND instr(sql,'awaiting_card')>0)))
+		AND (?1 < 42 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('sentinel_cards','sentinel_decisions','sentinel_continuations'))=3
+		AND EXISTS(SELECT 1 FROM pragma_index_list('sentinel_cards') WHERE name='idx_sentinel_card_session' AND "unique"=1 AND partial=1)
+        AND EXISTS(SELECT 1 FROM pragma_index_list('sentinel_cards') WHERE name='idx_sentinel_card_goal' AND "unique"=1 AND partial=1)
+        AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('sentinel_card_goal','sentinel_card_policy','sentinel_card_turn',
+        'sentinel_card_authority','sentinel_card_binding','sentinel_card_stop','sentinel_card_private','sentinel_card_scrub'))=8
+		AND EXISTS(SELECT 1 FROM pragma_table_info('sentinel_continuations') WHERE name='decision_id')))
+		AND (?1 < 43 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+        ('routines','routine_grants','routine_commands','routine_work'))=4
+        AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('routine_origin','routine_episode_origin','routine_goal_stop',
+        'routine_stop','routine_authority','routine_binding','routine_private_delete','routine_redact_goal'))=8
+		AND EXISTS(SELECT 1 FROM pragma_index_list('routines') WHERE name='idx_routine_goal' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('routines') WHERE name='authority_revision')))
+		AND (?1 < 44 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('notification_channels','notification_events','notification_deliveries'))=3
+        AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('notification_fanout','notification_channel_changed',
+        'notification_authority_changed','notification_binding_changed','notification_private_delete','notification_card',
+        'notification_proposal','notification_routine','notification_goal'))=9
+        AND EXISTS(SELECT 1 FROM pragma_index_list('notification_deliveries') WHERE name='idx_notification_sender' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('notification_deliveries') WHERE name='idx_notification_due')))
+		AND (?1 < 40 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('goals','session_goal_policy','goal_episodes','goal_attempts','campaign_budgets','campaign_ledger',
+		 'goal_decisions','goal_triggers','goal_events','goal_effect_inspections'))=10
+		AND (SELECT count(*) FROM pragma_table_info('goals') WHERE name IN ('goal_id','bot_id','binding_id','authority_revision',
+		'control_session_id','mode','objective','acceptance','spec_digest','revision','desired','state','reason','episode_id','active_attempt','fence','due_ms','updated_ms'))=18
+		AND (SELECT count(*) FROM pragma_table_info('goal_attempts') WHERE name IN ('attempt_id','goal_id','episode_id','ordinal','owner','fence',
+		'lease_ms','policy_revision','started_ms','deadline_ms','request_limit','tool_limit','state','session_id','run_id','run_epoch','settled_ms','reason'))=18
+		AND EXISTS(SELECT 1 FROM pragma_index_list('goal_attempts') WHERE name='idx_goal_runner' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('goal_episodes') WHERE name='idx_goal_episode' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='goal_private_delete')))
+		AND (?1 < 39 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
+		('bot_authority','bot_workspace_bindings','bot_turns'))=3
+		AND (SELECT count(*) FROM pragma_table_info('bot_authority') WHERE name IN
+		('singleton','bot_id','client_id','generation','revision','expires_at','revoked','reason'))=8
+		AND (SELECT count(*) FROM pragma_table_info('bot_workspace_bindings') WHERE name IN
+		('binding_id','bot_id','workspace_id','canonical_path','db_incarnation','scope_generation','authority_revision','state','reason'))=9
+		AND (SELECT count(*) FROM pragma_table_info('bot_turns') WHERE name IN
+		('fence','turn_id','bot_id','binding_id','operation_id','intent_digest','authority_revision','lease_until',
+		 'session_id','run_id','epoch','state','reason','created_at','settled_at'))=15
+		AND EXISTS(SELECT 1 FROM pragma_index_list('bot_workspace_bindings') WHERE name='idx_bot_active_workspace' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('bot_turns') WHERE name='idx_bot_runner' AND "unique"=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('bot_turns') WHERE name='idx_bot_operation' AND "unique"=1 AND partial=0)))
 		AND (? < 23 OR ((SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('contract_version','contract_digest','contract_json')) = 3
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='session_contract_immutable')))`,
 		version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version, version).Scan(&valid)
@@ -328,7 +385,7 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

@@ -138,6 +138,7 @@ type ModelInfo struct {
 	ReasoningFormat string   `json:"reasoningFormat"`
 	Efforts         []Effort `json:"efforts,omitempty"`
 	ServiceTier     string   `json:"serviceTier,omitempty"`
+	SupportsFast    bool     `json:"supportsFast,omitempty"`
 	// APIKeyEnv names the variable; APIKeySet tells whether it is set. Never its value.
 	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
 	APIKeySet bool   `json:"apiKeySet"`
@@ -146,6 +147,8 @@ type ModelInfo struct {
 // Catalog lists every model of the merged provider catalog, sorted by reference.
 func (c *Config) Catalog() []ModelInfo {
 	var out []ModelInfo
+	// Nonstandard tiers have no guaranteed tariff under a hard dollar ceiling.
+	unpricedAllowed := c.eff.Execution.Budget == nil || c.eff.Execution.Budget.CostLimitUSD == 0
 	for _, pid := range sortedKeys(c.providers) {
 		for _, key := range sortedKeys(c.providers[pid].Models) {
 			m, err := c.Resolve(ModelRef(pid + "/" + key))
@@ -158,6 +161,8 @@ func (c *Config) Catalog() []ModelInfo {
 				Context: m.Context, Output: m.Output, ToolCalling: m.ToolCalling,
 				InputModalities: m.InputModalities, ReasoningFormat: m.ReasoningFormat, Efforts: m.Efforts,
 				ServiceTier: m.ServiceTier, APIKeyEnv: m.APIKeyEnv(), APIKeySet: m.APIKeySet(nil),
+				SupportsFast: unpricedAllowed && m.ToolCalling && ValidateServiceTier(m.Package, "priority") == nil &&
+					(m.Profile == nil || m.Profile.Budget == nil || m.Profile.Budget.CostLimitUSD == 0),
 			})
 		}
 	}

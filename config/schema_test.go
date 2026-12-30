@@ -69,6 +69,42 @@ func TestGlobalDisabledToolsAreDenyOnly(t *testing.T) {
 	}
 }
 
+func TestACPExposureRequiresTrustAndHonorsEitherOptOut(t *testing.T) {
+	_, dir := env(t)
+	ws := canon(t, t.TempDir())
+	for _, tc := range []struct {
+		global, local string
+		want          bool
+	}{
+		{`{}`, `{"acp":{"exposeHarnesses":true}}`, false},
+		{`{"trustedWorkspaces":[` + quote(ws) + `]}`, `{}`, true},
+		{`{"trustedWorkspaces":[` + quote(ws) + `]}`, `{"acp":{"exposeHarnesses":false}}`, false},
+		{`{"trustedWorkspaces":[` + quote(ws) + `],"acp":{"exposeHarnesses":false}}`, `{"acp":{"exposeHarnesses":true}}`, false},
+	} {
+		writeFile(t, filepath.Join(dir, FileName), tc.global)
+		writeFile(t, filepath.Join(ws, FileName), tc.local)
+		cfg, err := Load(ws)
+		if err != nil || cfg.Effective().ExposesHarnesses() != tc.want {
+			t.Fatalf("global=%s local=%s want exposure %t: %v", tc.global, tc.local, tc.want, err)
+		}
+		if flag := cfg.Effective().ACP.ExposeHarnesses; flag != nil {
+			*flag = true
+			if cfg.Effective().ExposesHarnesses() != tc.want {
+				t.Fatal("caller changed exposure on another snapshot")
+			}
+		}
+	}
+	if _, err := Parse([]byte(`{"acp":{"exposeHarnesses":"false"}}`)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatal("non-boolean opt-out accepted")
+	}
+	reg := Effective{Harnesses: map[string]Harness{"lcx": {}, "omp": {Path: filepath.Join(ws, "LCX.exe")}}}.HarnessRegistry()
+	for _, id := range []string{"lcx", "omp"} {
+		if _, ok := reg[id]; ok {
+			t.Fatalf("recursive registry entry %s", id)
+		}
+	}
+}
+
 func TestGlobalHarnessSettingsRemainLocal(t *testing.T) {
 	_, dir := env(t)
 	ws := canon(t, t.TempDir())

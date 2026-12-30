@@ -58,6 +58,7 @@ type Session struct {
 	RunEpoch            int64  `json:"-"`
 	CurrentRunID        string `json:"-"`
 	StartRecoveryNotice bool   `json:"-"` // result of BeginRun only, not a session field
+	StartDecisionNotice bool   `json:"-"` // one consumed Sentinel decision, never a new user turn
 	// Retry is the session's recovery contract (migration 0020). It is internal: no public JSON exposes it.
 	Retry *RetryContract `json:"-"`
 	// Executor is Core-owned. Host metadata is never evidence of executor identity.

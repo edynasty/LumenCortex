@@ -284,6 +284,17 @@
         }
       }
     },
+    "acp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exposeHarnesses": {
+          "type": "boolean",
+          "default": true,
+          "description": "Offer registered external models and refresh missing or stale catalogs in lcx acp. Trusted workspaces only. False in either global or workspace configuration disables exposure."
+        }
+      }
+    },
     "harnesses": {
       "description": "Global file only. ACP agents run as the user in trusted projects, never with a nonempty execution.budget. Built-ins: omp, agy, opencode. Custom IDs require an absolute executable path. No MCP delegation by default.",
       "type": "object",

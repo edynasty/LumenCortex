@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -62,6 +63,16 @@ type RunStart struct {
 	// HostReceipt, when non-nil, records the durable admitted Host API receipt inside the same
 	// BEGIN IMMEDIATE transaction as the Run start (P2-ENG-02).
 	HostReceipt *HostCommandReceipt
+	// BotTurn links a claimed manual Turn to this fresh native Run at admission, never afterwards.
+	BotTurn *BotTurn
+	// Effective native ceilings are pinned on the first direct Turn. A
+	// continuation may narrow these values, never grant another full budget.
+	BotRequestLimit, BotToolLimit int
+	BotDeadline                   time.Time
+	// Dispatch reserves exactly one first Run in a dedicated target session.
+	Dispatch *dispatch.Ticket
+	// Goal leases are bound to a single native Run, including continuations.
+	GoalLease *GoalLease
 	// TaskLeaseTransfer, when non-nil, atomically validates and transfers the exact live Task Leases
 	// on BeginRun's existing connection in the same BEGIN IMMEDIATE transaction as target admission.
 	TaskLeaseTransfer *TaskLeaseTransfer
@@ -123,11 +134,20 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 
 	var harness, status string
 	var epoch int64
-	if err := conn.QueryRowContext(ctx, `SELECT harness, status, run_epoch FROM sessions WHERE id = ?`, sessionID).Scan(&harness, &status, &epoch); err != nil {
+	var managed, target bool
+	if err := conn.QueryRowContext(ctx, `SELECT harness, status, run_epoch,
+		EXISTS(SELECT 1 FROM session_goal_policy WHERE session_id=?1) OR EXISTS(SELECT 1 FROM goal_episodes WHERE session_id=?1),
+		EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=?1)
+		FROM sessions WHERE id=?1`, sessionID).Scan(&harness, &status, &epoch, &managed, &target); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Session{}, nil, ErrNotFound
 		}
 		return Session{}, nil, err
+	}
+	if managed != (start.GoalLease != nil) || target != (start.Dispatch != nil) || target && (managed || start.BotTurn != nil ||
+		start.RunID == "" || status != "created" || epoch != 0 || start.Recovery != nil || start.TaskLeaseTransfer != nil || len(start.Results) != 0 ||
+		start.Input == nil || start.Input.Role != "user" || start.Input.Origin != "" || len(start.Notices) != 0 || len(start.NoticeSources) != 0) {
+		return Session{}, nil, ErrRunAdmission
 	}
 	if start.Harness == "" {
 		start.Harness = "lcx"
@@ -159,7 +179,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, ErrRunAdmission
 		}
 	}
-	if harness != "lcx" && (admission.Enabled || admission.Requested != CognitionDisabled || admission.ParentID != "") {
+	if target && admission.ParentID != "" || harness != "lcx" && (admission.Enabled || admission.Requested != CognitionDisabled || admission.ParentID != "") {
 		return Session{}, nil, ErrRunAdmission
 	}
 	if start.Recovery != nil {
@@ -215,7 +235,26 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 	).Scan(&next, &newestRole); err != nil {
 		return Session{}, nil, err
 	}
-	if harness != "lcx" && epoch == 0 {
+	var decision *decisionAdmission
+	if start.BotTurn != nil || start.GoalLease != nil {
+		decision, err = readDecisionAdmission(ctx, conn, start, sessionID, epoch)
+		if err != nil {
+			return Session{}, nil, err
+		}
+	} else if epoch > 0 {
+		var direct bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turns WHERE session_id=?)`, sessionID).Scan(&direct); err != nil {
+			return Session{}, nil, err
+		}
+		if direct {
+			return Session{}, nil, ErrRunAdmission
+		}
+	}
+	if start.BotTurn != nil && (harness != "lcx" || start.RunID == "" || admission.ParentID != "" || start.Recovery != nil ||
+		epoch == 0 && (status != "created" || decision != nil) || epoch > 0 && (status != "interrupted" || decision == nil || start.Input != nil)) {
+		return Session{}, nil, ErrRunAdmission
+	}
+	if (harness != "lcx" || start.BotTurn != nil || target) && epoch == 0 {
 		// Start consumes exactly one initial prompt: either the existing draft
 		// or (for an empty transcript) the input supplied by this transaction.
 		if start.Input == nil {
@@ -240,6 +279,15 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		rows = append(rows, protocol.Message{Role: "user", Origin: protocol.OriginResume, Content: protocol.ResumeContent})
 	}
 	rows = append(rows, start.Notices...)
+	if start.GoalLease != nil {
+		rows, err = appendDispatchNotices(ctx, conn, rows, *start.GoalLease, sessionID, start.RunID, epoch+1)
+		if err != nil {
+			return Session{}, nil, err
+		}
+	}
+	if decision != nil {
+		rows = append(rows, decision.notice())
+	}
 	var recoveryAdded bool
 	if harness == "lcx" && status == "interrupted" {
 		notice, ok, err := recoveryNotice(ctx, conn, sessionID, start.removedTools)
@@ -354,6 +402,31 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if target {
+			if err := bindDispatchTarget(ctx, conn, *start.Dispatch, row, start.Input.Content); err != nil {
+				return err
+			}
+		}
+		if start.GoalLease != nil {
+			if err := admitGoal(ctx, conn, *start.GoalLease, row, start); err != nil {
+				return err
+			}
+		}
+		if start.BotTurn != nil {
+			if err := admitBotTurn(ctx, conn, *start.BotTurn, row); err != nil {
+				return err
+			}
+		}
+		if start.BotTurn != nil && epoch == 0 && start.BotRequestLimit > 0 {
+			if err := pinTurnLimits(ctx, conn, start, sessionID); err != nil {
+				return err
+			}
+		}
+		if decision != nil {
+			if err := decision.consume(ctx, conn, row); err != nil {
+				return err
+			}
+		}
 		_, err := conn.ExecContext(context.WithoutCancel(ctx), `COMMIT`)
 		return err
 	}
@@ -370,6 +443,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		*start.TaskLeaseTransfer.Transferred = append([]TransferredTaskLease(nil), movedLeases...)
 	}
 	row.StartRecoveryNotice = recoveryAdded
+	row.StartDecisionNotice = decision != nil
 	return row, seqs, nil
 }
 

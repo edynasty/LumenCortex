@@ -1,0 +1,15 @@
+CREATE TEMP TABLE routine_guard (safe INTEGER CHECK(safe=1));
+INSERT INTO routine_guard SELECT NOT EXISTS(SELECT 1 FROM routines);
+DROP TABLE routine_guard;
+DROP TRIGGER routine_redact_goal;
+DROP TRIGGER routine_episode_origin;
+DROP TRIGGER routine_origin;
+DROP TRIGGER routine_private_delete;
+DROP TRIGGER routine_binding;
+DROP TRIGGER routine_authority;
+DROP TRIGGER routine_stop;
+DROP TRIGGER routine_goal_stop;
+DROP TABLE routine_work;
+DROP TABLE routine_commands;
+DROP TABLE routine_grants;
+DROP TABLE routines;

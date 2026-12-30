@@ -75,6 +75,13 @@ func unsafeHarnessEnv(name string) bool {
 		strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_PAT")
 }
 
+// NativeHarnessPath reserves the CLI name even for an alias in the registry.
+// Launch also checks the resolved file identity; registry reads do no I/O.
+func NativeHarnessPath(path string) bool {
+	name := filepath.Base(path)
+	return strings.EqualFold(name, "lcx") || strings.EqualFold(name, "lcx.exe")
+}
+
 func validateHarnesses(harnesses map[string]Harness) error {
 	for id, h := range harnesses {
 		if !ValidExternalHarnessID(id) || unsafeProcessValue(id) {

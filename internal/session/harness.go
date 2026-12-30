@@ -150,6 +150,9 @@ func (s *Store) BindHarness(ctx context.Context, owner RunOwner, remoteID string
 		} else if fenced {
 			return ErrFenced
 		}
+		if err := checkDispatchOwner(ctx, conn, owner.SessionID, &owner); err != nil {
+			return err
+		}
 		if bound != "" {
 			if bound != remoteID {
 				return ErrRunAdmission
@@ -203,6 +206,9 @@ func (s *Store) FinishHarness(ctx context.Context, owner RunOwner, status, kind,
 		}
 		var final, cause any
 		if status == "completed" {
+			if err := checkDispatchOwner(ctx, conn, owner.SessionID, &owner); err != nil {
+				return err
+			}
 			if _, fenced, err := sessionFence(ctx, conn, owner.SessionID); err != nil {
 				return err
 			} else if fenced {

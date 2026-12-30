@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -264,15 +265,33 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		Effort: a.Effort, LineageComplete: complete, CreatedAt: parseTime(at), UpdatedAt: parseTime(at),
 	}
 	err = s.writeTx(ctx, func(conn *sql.Conn) error {
-		if err := sessionExists(ctx, conn, a.SessionID); err != nil {
+		// Check both private control sessions and Watch execution sessions in
+		// the existing identity lookup. Losing context must not bypass a grant.
+		var duplicate, managed, manual, target bool
+		err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM request_envelopes WHERE request_id=?2),
+			EXISTS(SELECT 1 FROM goals WHERE control_session_id=?1) OR EXISTS(SELECT 1 FROM goal_episodes WHERE session_id=?1),
+			EXISTS(SELECT 1 FROM bot_turns WHERE session_id=?1),
+			EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=?1)
+			FROM sessions WHERE id=?1`, a.SessionID, a.RequestID).Scan(&duplicate, &managed, &manual, &target)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
 			return err
 		}
-		var one int
-		switch err := conn.QueryRowContext(ctx, `SELECT 1 FROM request_envelopes WHERE request_id = ?`, a.RequestID).Scan(&one); {
-		case err == nil:
+		if duplicate {
 			return fmt.Errorf("%w: request %s", ErrExists, a.RequestID)
-		case !errors.Is(err, sql.ErrNoRows):
-			return err
+		}
+		lease, leased := ctx.Value(goalLeaseKey{}).(GoalLease)
+		_, claimed := ctx.Value(botLeaseKey{}).(botLease)
+		_, dispatched := ctx.Value(dispatchTargetKey{}).(dispatch.Ticket)
+		if managed != leased || manual != claimed || target != dispatched || (manual || target) && a.Purpose != PurposeMain {
+			return ErrRunAdmission
+		}
+		if manual {
+			if err := liveBotTurn(ctx, conn, a.SessionID, a.RunID); err != nil {
+				return err
+			}
 		}
 		epoch, fenced, err := consumerFence(ctx, conn, a.SessionID)
 		if err != nil {
@@ -357,6 +376,16 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 				return err
 			}
 			prefix = string(encoded)
+		}
+		if target && !fenced {
+			if err := admitDispatchUnit(ctx, conn, a.SessionID, a.RunID, false); err != nil {
+				return err
+			}
+		}
+		if managed && !fenced {
+			if err := admitCampaignUnit(ctx, conn, lease, &a); err != nil {
+				return err
+			}
 		}
 		if _, err := conn.ExecContext(ctx, `INSERT INTO request_envelopes(
 			request_id, session_id, run_id, step, attempt, purpose, state, first_seq, last_seq, prev_user_seq, last_assistant_seq,
@@ -493,6 +522,13 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 		epoch, fenced, err := consumerFence(ctx, conn, sessionID)
 		if err != nil {
 			return err
+		}
+		if !fenced {
+			if err := checkDispatchOwner(ctx, conn, sessionID, owner); errors.Is(err, ErrFenced) {
+				fenced = true
+			} else if err != nil {
+				return err
+			}
 		}
 		if fenced {
 			if err := settle(ctx, conn, requestID, RequestUnknown, ReasonFencedAnswer, nil, epoch); err != nil {
@@ -655,6 +691,11 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 			return err
 		}
 		if st.To == RequestFailed {
+			// Only this transition proves non-transmission. Failed envelopes
+			// inserted directly by a fence never held a reservation.
+			if _, err := conn.ExecContext(ctx, `UPDATE dispatch_tickets SET requests=requests-1 WHERE session_id=? AND state IN ('running','cancelled')`, sessionID); err != nil {
+				return err
+			}
 			// Proven non-delivery: a request-only dependency must not fence this consumer
 			// or its other children later. An unknown request may have been transmitted.
 			if _, err := conn.ExecContext(ctx, `DELETE FROM derived_origins WHERE session_id=? AND

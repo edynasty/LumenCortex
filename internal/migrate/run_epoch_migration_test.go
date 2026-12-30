@@ -9,6 +9,145 @@ import (
 	"testing/fstest"
 )
 
+func TestDispatchMigrationGuardsReplayBarriers(t *testing.T) {
+	ctx, plan := t.Context(), embeddedUpTo(t, 47)
+	for _, damage := range []string{"DROP INDEX idx_dispatch_worker", "DROP TRIGGER dispatch_grant_stop", "DROP TRIGGER dispatch_session_deleted", "DROP VIEW routine_campaign_usage"} {
+		dir := t.TempDir()
+		closeWS(t, open(t, dir, plan))
+		if w, err := Open(ctx, hotWALCopy(t, dir, damage), plan); !errors.Is(err, ErrSchemaMismatch) {
+			if w != nil {
+				closeWS(t, w)
+			}
+			t.Fatalf("opened with %s: %v", damage, err)
+		}
+	}
+	dir := t.TempDir()
+	w := open(t, dir, plan)
+	mustExec(t, w.DB, "INSERT INTO dispatch_tickets(home,dispatch_id,order_id,digest,objective_digest,final_digest,grant_id,grant_revision,episode_id,workspace_id,incarnation,harness,owner,fence,until_ms,deadline_ms,request_limit,tool_limit,state) VALUES('home','d','o','digest','obj','final','grant',1,'ep','workspace','db','lcx','owner',1,2,3,1,0,'cancelled')")
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, plan, 46); err == nil || v != 47 {
+		t.Fatalf("lost tombstone: %v %v", v, err)
+	}
+}
+
+func TestDispatchHomeDowngradePreservesCommandWithoutOrder(t *testing.T) {
+	ctx, dir, plan := t.Context(), t.TempDir(), embeddedUpTo(t, 46)
+	w := open(t, dir, plan)
+	mustExec(t, w.DB, `INSERT INTO bot_dispatch_commands(operation_id,actor,action,intent_digest,receipt)
+ VALUES('op','owner','cancel','digest','{"cancelled":true}')`)
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, plan, 45); err == nil || v != 46 {
+		t.Fatalf("discarded command replay barrier: version=%d err=%v", v, err)
+	}
+	w = open(t, dir, plan)
+	var receipt string
+	if err := w.DB.QueryRow(`SELECT receipt FROM bot_dispatch_commands WHERE operation_id='op'`).Scan(&receipt); err != nil || receipt != `{"cancelled":true}` {
+		t.Fatalf("receipt after refused downgrade: %q, %v", receipt, err)
+	}
+	mustExec(t, w.DB, `DELETE FROM bot_dispatch_commands WHERE operation_id='op'`)
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, plan, 45); err != nil || v != 45 {
+		t.Fatalf("empty Home downgrade: version=%d err=%v", v, err)
+	}
+}
+
+func TestSentinelMigrationPreservesTurnsAndGuardsDecisions(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	prev, next := embeddedUpTo(t, 40), embeddedUpTo(t, 45)
+	w := open(t, dir, prev)
+	mustExec(t, w.DB, `INSERT INTO bot_authority(singleton,bot_id,client_id,generation,revision,revoked) VALUES(1,'home','issuer','1',1,0);
+ INSERT INTO bot_turns(fence,turn_id,bot_id,operation_id,intent_digest,authority_revision,lease_until,session_id,run_id,epoch,state,created_at,settled_at)
+ VALUES(42,'t','home','op','digest',1,'old','s','r',1,'completed','then','then')`)
+	closeWS(t, w)
+	w = open(t, dir, next)
+	var fence int64
+	if err := w.DB.QueryRow(`SELECT fence FROM bot_turns WHERE session_id='s' AND epoch=1 AND state='completed' AND operation_id='op'`).Scan(&fence); err != nil || fence != 42 {
+		t.Fatal(err, fence)
+	}
+	closeWS(t, w)
+	for _, damage := range []string{`DROP INDEX idx_sentinel_card_session`, `DROP TRIGGER sentinel_card_private`, `DROP INDEX idx_routine_goal`, `DROP TRIGGER routine_stop`, `DROP TRIGGER notification_fanout`, `DROP TRIGGER notification_private_delete`, `DROP INDEX idx_routine_usage_window`} {
+		// hotWALCopy applies the mutation to its input before copying it.
+		// Isolate each defect from both the next case and the downgrade.
+		source := t.TempDir()
+		closeWS(t, open(t, source, next))
+		bad := hotWALCopy(t, source, damage)
+		if ws, err := Open(ctx, bad, next); !errors.Is(err, ErrSchemaMismatch) {
+			if ws != nil {
+				closeWS(t, ws)
+			}
+			t.Fatalf("damaged %q opened: %v", damage, err)
+		}
+	}
+	if _, v, err := Downgrade(ctx, dir, next, 40); err != nil || v != 40 {
+		t.Fatal(v, err)
+	}
+	w = open(t, dir, next)
+	mustExec(t, w.DB, `INSERT INTO bot_turn_limits(session_id,root_turn_id,max_requests,max_tools,deadline_ms) VALUES('s','t',2,0,1)`)
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, next, 40); err == nil || v < 41 {
+		t.Fatalf("lost direct budget: %v %v", v, err)
+	}
+}
+
+func TestGoalMigrationRejectsMissingFenceAndLossyDowngrade(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	prev, next := embeddedUpTo(t, 39), embeddedUpTo(t, 40)
+	closeWS(t, open(t, dir, prev))
+	w := open(t, dir, next)
+	closeWS(t, w)
+	damaged := t.TempDir()
+	closeWS(t, open(t, damaged, next))
+	bad := hotWALCopy(t, damaged, `DROP INDEX idx_goal_runner`)
+	if opened, err := Open(ctx, bad, next); !errors.Is(err, ErrSchemaMismatch) {
+		if opened != nil {
+			closeWS(t, opened)
+		}
+		t.Fatalf("loss of runner fence accepted: %v", err)
+	}
+	if _, v, err := Downgrade(ctx, dir, next, 39); err != nil || v != 39 {
+		t.Fatalf("empty downgrade %d: %v", v, err)
+	}
+	w = open(t, dir, next)
+	mustExec(t, w.DB, `INSERT INTO session_goal_policy(session_id) VALUES('s')`)
+	closeWS(t, w)
+	if _, v, err := Downgrade(ctx, dir, next, 39); err == nil || v != 40 {
+		t.Fatalf("policy discarded: %d: %v", v, err)
+	}
+}
+
+func TestBotTurnMigrationGuardsHomeState(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	old, next := embeddedUpTo(t, 38), embeddedUpTo(t, 39)
+	ws := open(t, dir, old)
+	mustExec(t, ws.DB, `INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json) VALUES('s','t','t','created','workspace','{}')`)
+	closeWS(t, ws)
+	path := filepath.Join(dir, dbFile)
+	schema, before := normalizedSchema(t, path), dumpAll(t, inspect(t, path))
+	closeWS(t, open(t, dir, next))
+	if _, _, err := Downgrade(ctx, dir, next, 38); err != nil {
+		t.Fatal(err)
+	}
+	if normalizedSchema(t, path) != schema || dumpAll(t, inspect(t, path)) != before {
+		t.Fatal("empty Bot roundtrip changed the workspace")
+	}
+	ws = open(t, dir, next)
+	mustExec(t, ws.DB, `INSERT INTO bot_authority(singleton,bot_id,client_id,generation,revision,revoked) VALUES(1,'home','owner','1',1,1)`)
+	closeWS(t, ws)
+	before = dumpAll(t, inspect(t, path))
+	if _, now, err := Downgrade(ctx, dir, next, 38); err == nil || now != 39 || dumpAll(t, inspect(t, path)) != before {
+		t.Fatalf("downgrade discarded revoked Home authority: version=%d err=%v", now, err)
+	}
+	for _, damage := range []string{`DROP INDEX idx_bot_runner`, `ALTER TABLE bot_workspace_bindings DROP COLUMN scope_generation`} {
+		bad := hotWALCopy(t, dir, damage)
+		if opened, err := Open(ctx, bad, next); !errors.Is(err, ErrSchemaMismatch) {
+			if opened != nil {
+				closeWS(t, opened)
+			}
+			t.Fatalf("accepted partial Home schema after %s: %v", damage, err)
+		}
+	}
+}
+
 func TestRunOutcomeMigrationPreservesSteerExposure(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	old, next := embeddedUpTo(t, 37), embeddedUpTo(t, 38)

@@ -61,6 +61,10 @@ func (s *Store) QueueSteerMessage(ctx context.Context, sessionID, runID, command
 		if err := sessionExists(ctx, conn, sessionID); err != nil {
 			return err
 		}
+		// Managed sessions accept instructions only through an exact Home lease.
+		if err := checkDispatchOwner(ctx, conn, sessionID, nil); err != nil {
+			return err
+		}
 		var applied string
 		var appliedSeq int64
 		var created string
@@ -173,6 +177,9 @@ func (s *Store) PersistSteer(ctx context.Context, owner RunOwner, m SteerMessage
 	var seq int64
 	err = s.writeTx(ctx, func(conn *sql.Conn) error {
 		if err := requireNoticeOwner(ctx, conn, owner); err != nil {
+			return err
+		}
+		if err := checkDispatchOwner(ctx, conn, m.SessionID, &owner); err != nil {
 			return err
 		}
 		if _, fenced, err := consumerFence(ctx, conn, m.SessionID); err != nil {

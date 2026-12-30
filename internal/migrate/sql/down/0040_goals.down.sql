@@ -1,0 +1,14 @@
+CREATE TEMP TABLE goal_guard (safe INTEGER CHECK(safe=1));
+INSERT INTO goal_guard SELECT NOT EXISTS(SELECT 1 FROM goals) AND NOT EXISTS(SELECT 1 FROM session_goal_policy);
+DROP TABLE goal_guard;
+DROP TRIGGER goal_private_delete;
+DROP TABLE goal_effect_inspections;
+DROP TABLE goal_events;
+DROP TABLE goal_triggers;
+DROP TABLE goal_decisions;
+DROP TABLE campaign_ledger;
+DROP TABLE goal_attempts;
+DROP TABLE campaign_budgets;
+DROP TABLE goal_episodes;
+DROP TABLE session_goal_policy;
+DROP TABLE goals;

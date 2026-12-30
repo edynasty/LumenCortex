@@ -111,6 +111,13 @@ func (c *Config) merge(source string) error {
 		})
 	}
 	c.eff.Harnesses = g.Harnesses
+	// A project may narrow exposure, never undo a machine-wide opt-out.
+	if g.ACP != nil {
+		c.eff.ACP = *g.ACP
+	}
+	if trusted && w.ACP != nil && !Enabled(w.ACP.ExposeHarnesses, true) {
+		c.eff.ACP = *w.ACP
+	}
 	// The worktree quarantine vault lives under this machine's state: global file only.
 	if w.WorktreeQuarantine != nil {
 		c.eff.Warnings = append(c.eff.Warnings, Warning{
@@ -422,6 +429,11 @@ func cloneDocument(d Document) Document {
 	return d
 }
 
+// ExposesHarnesses is the ACP server's admission gate, including on rebind.
+func (e Effective) ExposesHarnesses() bool {
+	return e.Trusted && Enabled(e.ACP.ExposeHarnesses, true)
+}
+
 var builtinHarnesses = map[string]Harness{
 	"omp":      {Label: "OMP", LoginCommand: "omp login"},
 	"agy":      {Label: "Antigravity", LoginCommand: "agy acp --login"},
@@ -433,6 +445,11 @@ var builtinHarnesses = map[string]Harness{
 func (e Effective) HarnessRegistry() map[string]Harness {
 	out := maps.Clone(builtinHarnesses)
 	for id, spec := range e.Harnesses {
+		if !ValidExternalHarnessID(id) || NativeHarnessPath(spec.Path) {
+			// A forbidden built-in override must not fall back to PATH.
+			delete(out, id)
+			continue
+		}
 		preset := out[id]
 		spec.Label = cmp.Or(spec.Label, preset.Label, id)
 		spec.LoginCommand = cmp.Or(spec.LoginCommand, preset.LoginCommand)
@@ -467,6 +484,9 @@ func cloneFile(f File) File {
 	out.Failover = slices.Clone(f.Failover)
 	out.DisabledTools = slices.Clone(f.DisabledTools)
 	out.Harnesses = cloneHarnesses(f.Harnesses)
+	if f.ACP != nil {
+		out.ACP = &ACP{ExposeHarnesses: cloneFlag(f.ACP.ExposeHarnesses)}
+	}
 	out.Roles = cloneRoles(f.Roles)
 	if f.Compaction != nil {
 		v := f.Compaction.clone()

@@ -114,6 +114,23 @@ func (r *Root) dir(parts []string, create bool) (int, error) {
 	}
 	return fd, nil
 }
+
+// OpenDirectory returns an independent descriptor for identity checks, locking
+// and synchronization. Like OpenRegular it never follows a link in the path.
+func (r *Root) OpenDirectory(path string) (*os.File, error) {
+	parts, err := components(path, true)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	fd, err := r.dir(parts, false)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
 func (r *Root) MkdirAll(path string) error {
 	parts, err := components(path, true)
 	if err != nil {
