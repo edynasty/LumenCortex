@@ -87,10 +87,29 @@ func (p *ManagedProcess) Terminate() error {
 // Wait reaps the server, then its complete contained tree, even when a descendant
 // kept stdout or stderr open. Callers must set exec.Cmd.WaitDelay to bound pipes.
 func (p *ManagedProcess) Wait() error {
+	_, err := p.WaitOutcome()
+	return err
+}
+
+// ProcessExit is captured by the sole waiter. A signal or a failed wait is
+// not an exit code, and an exit code alone is not a containment receipt.
+type ProcessExit struct {
+	ExitCode *int
+	Reaped, CleanupConfirmed bool
+}
+
+// WaitOutcome is used instead of Wait, never after it.
+func (p *ManagedProcess) WaitOutcome() (ProcessExit, error) {
 	err := p.cmd.Wait()
 	cleanup := p.release(true)
-	if cleanup != nil {
-		return errors.Join(err, fmt.Errorf("%w: %w", ErrCleanup, cleanup))
+	state := p.cmd.ProcessState
+	out := ProcessExit{Reaped: state != nil, CleanupConfirmed: state != nil && cleanup == nil}
+	if state != nil && state.Exited() {
+		code := state.ExitCode()
+		out.ExitCode = &code
 	}
-	return err
+	if cleanup != nil {
+		err = errors.Join(err, fmt.Errorf("%w: %w", ErrCleanup, cleanup))
+	}
+	return out, err
 }

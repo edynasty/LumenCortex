@@ -97,6 +97,48 @@ func TestACPProcess(t *testing.T) {
 	next("initialize")
 	require(msg.Params.ProtocolVersion == 1 && len(msg.Params.ClientCapabilities) == 0)
 	switch scenario {
+	case "dispatch", "dispatch-lost", "dispatch-rejected", "dispatch-exit", "dispatch-drift", "dispatch-forced", "dispatch-legacy":
+		reply(`{"protocolVersion":1,"agentInfo":{"name":"omp"},"agentCapabilities":{"loadSession":true}}`)
+		next("session/new")
+		require(msg.Params.SessionID == "" && msg.Params.MCPServers != nil && len(msg.Params.MCPServers) == 0)
+		if scenario == "dispatch-legacy" {
+			reply(`{"sessionId":"bound","modes":{"currentModeId":"edit","availableModes":[{"id":"edit"}]},"models":{"currentModelId":"a","availableModels":[{"modelId":"a"},{"modelId":"b"}]}}`)
+			next("session/set_model")
+			reply(`{}`)
+		} else {
+			reply(`{"sessionId":"bound","configOptions":[` + models + `,` + modes + `]}`)
+		}
+		if dec.Decode(&msg) == io.EOF {
+			return
+		}
+		require(msg.Method == "session/prompt" && msg.Params.SessionID == "bound" && len(msg.Params.Prompt) == 1 && msg.Params.Prompt[0]["text"] == "question")
+		require(os.WriteFile("delivered", []byte("1"), 0600) == nil)
+		if scenario == "dispatch-lost" {
+			return
+		}
+		if scenario == "dispatch-drift" {
+			update("bound", `{"sessionUpdate":"current_mode_update","currentModeId":"plan"}`)
+		}
+		if scenario == "dispatch-rejected" {
+			fmt.Println(permissionRequest)
+			if dec.Decode(&msg) == nil && msg.Result.Outcome.OptionID != "" {
+				_ = os.WriteFile("selected", nil, 0600)
+			}
+			return
+		}
+		update("bound", `{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}`)
+		update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}`)
+		reply(`{"stopReason":"end_turn"}`)
+		if scenario == "dispatch-exit" {
+			os.Exit(17)
+		}
+		if scenario == "dispatch-forced" {
+			time.Sleep(20 * time.Second)
+		}
+		if dec.Decode(&msg) == nil && msg.Method == "session/prompt" {
+			_ = os.WriteFile("duplicate", nil, 0600)
+		}
+		return
 	case "stream-new", "stream-load", "stream-resume":
 		method := strings.TrimPrefix(scenario, "stream-")
 		caps := `{}`
@@ -126,6 +168,43 @@ func TestACPProcess(t *testing.T) {
 		next("session/prompt")
 		require(len(msg.Params.Prompt) == 1 && msg.Params.Prompt[0]["text"] == "question")
 		update("bound", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fresh"}}`)
+		reply(`{"stopReason":"end_turn"}`)
+		return
+	case "switch-tier", "switch-category", "switch-default", "switch-explicit", "switch-invalid", "restore-tier":
+		reply(`{"protocolVersion":1}`)
+		next("session/new")
+		id, category, initial := "service_tier", "", "flex"
+		if scenario == "switch-category" {
+			id, category, initial = "speed", "model_config", "scale"
+		} else if scenario == "switch-default" {
+			initial = "priority"
+		}
+		menu := func(model, tier string) string {
+			choices := `{"value":"none"},{"value":"priority"}`
+			if model == "a" {
+				choices += `,{"value":"flex"},{"value":"scale"}`
+			}
+			m := strings.Replace(models, `"currentValue":"a"`, `"currentValue":"`+model+`"`, 1)
+			return fmt.Sprintf(`{"sessionId":"bound","configOptions":[%s,{"type":"select","id":%q,"category":%q,"currentValue":%q,"options":[%s]},%s]}`, m, id, category, tier, choices, modes)
+		}
+		reply(menu("a", initial))
+		next("session/prompt")
+		reply(`{"stopReason":"end_turn"}`)
+		if scenario == "restore-tier" {
+			next("session/set_config_option")
+			require(msg.Params.ConfigID == id && msg.Params.Value == "priority")
+			reply(menu("a", "priority"))
+		} else {
+			next("session/set_config_option")
+			require(msg.Params.ConfigID == "model" && msg.Params.Value == "b")
+			reply(menu("b", "none"))
+			if scenario == "switch-explicit" {
+				next("session/set_config_option")
+				require(msg.Params.ConfigID == id && msg.Params.Value == "priority")
+				reply(menu("b", "priority"))
+			}
+		}
+		next("session/prompt")
 		reply(`{"stopReason":"end_turn"}`)
 		return
 	case "typed-reset-before", "typed-reset-after":
@@ -942,6 +1021,50 @@ func TestPeerErrorClassificationDoesNotExportMessages(t *testing.T) {
 		if err := rpcFailure(tc.method, json.RawMessage(tc.problem)); err != tc.want {
 			t.Fatalf("%s returned unexpected error category", tc.method)
 		}
+	}
+}
+
+func TestModelSwitchRestoresOnlyApplicableSettings(t *testing.T) {
+	for _, tc := range []struct{ scenario, id, model, explicit, want string }{
+		{"switch-tier", "service_tier", "b", "", "none"},
+		{"switch-category", "speed", "b", "", "none"},
+		{"switch-default", "service_tier", "b", "", "none"},
+		{"switch-explicit", "service_tier", "b", "priority", "priority"},
+		{"switch-invalid", "service_tier", "b", "flex", ""},
+		{"restore-tier", "service_tier", "a", "", "priority"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			s, err := Open(ctx, fakeLaunch(t, tc.scenario), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.Turn(ctx, nil, nil, question, Callbacks{}); err != nil {
+				t.Fatal(err)
+			}
+			saved := Confirmed(s.Info().ConfigOptions)
+			if tc.scenario == "restore-tier" {
+				// A prior binding used priority, but the same model re-opened on flex.
+				saved[1].Value = "priority"
+			}
+			requested := []Setting{{"model", tc.model}}
+			if tc.explicit != "" {
+				requested = append([]Setting{{tc.id, tc.explicit}}, requested...)
+			}
+			err = s.Turn(ctx, saved, requested, question, Callbacks{})
+			if tc.want == "" {
+				if !errors.Is(err, ErrSetup) {
+					t.Fatalf("explicit unsupported tier not rejected: %v", err)
+				}
+				return
+			}
+			want := []Setting{{"model", tc.model}, {tc.id, tc.want}, {"mode", "edit"}}
+			if got := Confirmed(s.Info().ConfigOptions); err != nil || !slices.Equal(got, want) {
+				t.Fatalf("second turn: got %+v, want %+v, err=%v", got, want, err)
+			}
+		})
 	}
 }
 

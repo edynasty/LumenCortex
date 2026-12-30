@@ -72,7 +72,10 @@ func (e *Engine) HarnessRegistry(ctx context.Context) ([]HarnessDescriptor, erro
 	registry := eff.HarnessRegistry()
 	out := make([]HarnessDescriptor, 0, len(registry))
 	for id, h := range registry {
-		d := HarnessDescriptor{ID: id, Label: h.Label}
+		if eff.Trusted && acpclient.NativeExecutable(h.Path) {
+			continue
+		}
+		d := HarnessDescriptor{ID: id, Label: acpclient.RegistryLabel(id, h)}
 		if eff.Trusted {
 			d.LoginCommand = h.LoginCommand
 		}
@@ -89,7 +92,7 @@ func (e *Engine) ValidateHarness(name string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := eff.HarnessRegistry()[name]; !ok {
+	if spec, ok := eff.HarnessRegistry()[name]; !ok || acpclient.Nested() || acpclient.NativeExecutable(spec.Path) {
 		return ErrUnknownHarness
 	}
 	return nil
@@ -269,9 +272,48 @@ func harnessStatus(err error) string {
 	}
 }
 
+var harnessProbeTimeout = 30 * time.Second
+
+// Dispatch and interactive probes share capacity, trust revocation, and the
+// draft key. The key is outside the runlock session ID alphabet.
+func (e *Engine) beginHarnessProbe(ctx context.Context, id, name string) (context.Context, func(), error) {
+	key := id
+	if key == "" {
+		key = ":" + name
+	}
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	if len(e.harnessProbes) >= maxHarnessProbes || e.harnessProbes[key] != nil {
+		return nil, nil, ErrAgentLimitExceeded
+	}
+	done, ok := e.beginWorkspaceEffectLocked()
+	if !ok {
+		return nil, nil, ErrRunSupervisorClosed
+	}
+	if e.harnessProbes == nil {
+		e.harnessProbes = make(map[string]context.CancelFunc)
+	}
+	probe, cancel := context.WithTimeout(ctx, harnessProbeTimeout)
+	e.harnessProbes[key] = cancel
+	e.watchHarnessesLocked()
+	e.oneShotRuns.Add(1)
+	return probe, func() {
+		cancel()
+		e.runsMu.Lock()
+		delete(e.harnessProbes, key)
+		e.runsMu.Unlock()
+		done()
+		e.oneShotRuns.Done()
+	}, nil
+}
+
 // ProbeHarness is an explicit, bounded setup operation. No draft is written
 // to LCX and a live session cannot be reconfigured behind its owner's back.
 func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []HarnessSetting) (HarnessView, error) {
+	return e.probeHarness(ctx, id, name, settings, nil)
+}
+
+func (e *Engine) probeHarness(ctx context.Context, id, name string, settings []HarnessSetting, entry *HarnessCatalogEntry) (HarnessView, error) {
 	// Bound settings are changed only by a turn that can persist BindHarness.
 	if !externalHarness(name) || id != "" && len(settings) != 0 {
 		return HarnessView{}, ErrHostIntentUnsupported
@@ -282,38 +324,11 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 		}
 		return HarnessView{Harness: name, Status: harnessStatus(err)}, nil
 	}
-	// One probe per bound session. Draft probes instead share an engine key
-	// outside the runlock session ID alphabet.
-	key := id
-	if key == "" {
-		key = ":" + name
+	probe, release, err := e.beginHarnessProbe(ctx, id, name)
+	if err != nil {
+		return HarnessView{}, err
 	}
-	e.runsMu.Lock()
-	if len(e.harnessProbes) >= 4 || e.harnessProbes[key] != nil {
-		e.runsMu.Unlock()
-		return HarnessView{}, ErrAgentLimitExceeded
-	}
-	done, ok := e.beginWorkspaceEffectLocked()
-	if !ok {
-		e.runsMu.Unlock()
-		return HarnessView{}, ErrRunSupervisorClosed
-	}
-	if e.harnessProbes == nil {
-		e.harnessProbes = make(map[string]context.CancelFunc)
-	}
-	probe, cancel := context.WithTimeout(ctx, 30*time.Second)
-	e.harnessProbes[key] = cancel
-	e.watchHarnessesLocked()
-	e.oneShotRuns.Add(1)
-	e.runsMu.Unlock()
-	defer func() {
-		cancel()
-		e.runsMu.Lock()
-		delete(e.harnessProbes, key)
-		e.runsMu.Unlock()
-		done()
-		e.oneShotRuns.Done()
-	}()
+	defer release()
 	var remoteID string
 	var saved []HarnessSetting
 	var epoch int64
@@ -347,6 +362,7 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 		return HarnessView{}, err
 	}
 	launch, err := acpclient.Resolve(e.workspace, c.root, name)
+	path := catalogPath(e.workspace, launch)
 	var info acpclient.Info
 	if err == nil && id != "" {
 		if err := e.lockHarness(probe, id); err != nil {
@@ -357,6 +373,7 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 			if p.matches(launch, remoteID, c.identity, epoch) {
 				// Keep a failed inspection sticky for the next turn. It must
 				// not be mistaken for a miss and retried on a fresh peer.
+				path = p.catalogPath
 				info, err = p.Inspect()
 			} else {
 				// Retire the old owner before loading the same remote ID.
@@ -387,11 +404,16 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 			}
 		}
 	}
-	if probe.Err() != nil {
-		return HarnessView{}, probe.Err()
+	// Caller cancellation or revocation abandons discovery. Only the peer's
+	// own deadline is a failed discovery, finalized under the live parent.
+	if ctx.Err() != nil || errors.Is(probe.Err(), context.Canceled) {
+		return HarnessView{}, cmp.Or(ctx.Err(), probe.Err())
+	}
+	if err == nil {
+		err = probe.Err()
 	}
 	if id != "" {
-		if accessErr := e.HostSessionAccess(probe, id); accessErr != nil {
+		if accessErr := e.HostSessionAccess(ctx, id); accessErr != nil {
 			return HarnessView{}, accessErr
 		}
 	}
@@ -403,13 +425,28 @@ func (e *Engine) ProbeHarness(ctx context.Context, id, name string, settings []H
 			info = acpclient.Info{}
 		}
 		e.runsMu.Lock()
-		if !e.closing && probe.Err() == nil {
+		if !e.closing && ctx.Err() == nil && !errors.Is(probe.Err(), context.Canceled) {
 			e.cacheHarnessLocked(id, epoch, info)
 		}
 		e.runsMu.Unlock()
 	}
-	if probe.Err() != nil {
-		return HarnessView{}, probe.Err()
+	if ctx.Err() != nil || errors.Is(probe.Err(), context.Canceled) {
+		return HarnessView{}, cmp.Or(ctx.Err(), probe.Err())
+	}
+	if err == nil {
+		catalog := publishHarnessCatalog(ctx, path, launch, info)
+		if entry != nil {
+			*entry = catalog
+			return HarnessView{Harness: name, Status: catalog.Status}, nil
+		}
+	} else if id == "" && len(settings) == 0 && path != "" {
+		// A failed fresh discovery invalidates old choices. A rejected setting
+		// or a resume failure says nothing about the draft catalog.
+		failed := HarnessCatalogEntry{Harness: name, Label: launch.CatalogLabel(), Status: harnessStatus(err), UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		writeCatalogEntry(ctx, path, failed)
+		if entry != nil {
+			*entry = failed
+		}
 	}
 	return HarnessView{Harness: name, Status: harnessStatus(err), Version: info.Version, ConfigOptions: cloneHarnessOptions(info.ConfigOptions), Settings: saved}, nil
 }
@@ -477,7 +514,7 @@ func (e *Engine) prepareHarness(ctx context.Context, row session.Session, bindin
 		dir:  checkout.root, checkout: checkout.identity, worktree: checkout.worktree, remoteID: binding.RemoteID,
 		saved: storedHarnessSettings(binding.Settings), settings: slices.Clone(opts.HarnessSettings), prompt: blocks,
 		streamThought: config.Enabled(eff.Features.ReasoningStream, true), persistThought: config.Enabled(eff.Reasoning.Persist, true),
-		onDelta: opts.OnDelta, approve: opts.ApproveHarness,
+		onDelta: opts.OnDelta, onActivity: opts.OnHarnessActivity, approve: opts.ApproveHarness,
 	}
 	committed, seqs, err := e.store.BeginRun(ctx, row.ID, start)
 	if err != nil {
@@ -574,6 +611,7 @@ func (r *preparedRun) callHarness(ctx context.Context) error {
 		if err := e.store.BindHarness(call, owner, info.SessionID, stored); err != nil {
 			return err
 		}
+		publishHarnessCatalog(call, t.peer.catalogPath, launch, info)
 		e.runsMu.Lock()
 		if !e.closing && call.Err() == nil {
 			e.cacheHarnessLocked(r.sessionID, owner.Epoch, info)

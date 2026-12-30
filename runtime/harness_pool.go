@@ -39,12 +39,13 @@ type harnessCatalog struct {
 
 type harnessPeer struct {
 	*acpclient.Session
-	launch    acpclient.Launch
-	checkout  string
-	epoch     int64
-	idleSince time.Time
-	lease     *runlock.Lock
-	borrowed  bool // ownerCheckoutLease lends this peer's shared checkout lock
+	launch      acpclient.Launch
+	catalogPath string // pinned to the executable that actually created this peer
+	checkout    string
+	epoch       int64
+	idleSince   time.Time
+	lease       *runlock.Lock
+	borrowed    bool // ownerCheckoutLease lends this peer's shared checkout lock
 }
 
 // A probe and a turn must agree on which parked peer owns the binding.
@@ -222,7 +223,7 @@ func (e *Engine) takeHarness(ctx context.Context, id string, epoch int64, t *har
 			return nil, err
 		}
 	}
-	p = &harnessPeer{launch: launch, checkout: t.checkout, epoch: epoch}
+	p = &harnessPeer{launch: launch, catalogPath: catalogPath(e.workspace, launch), checkout: t.checkout, epoch: epoch}
 	var err error
 	// Keep an independent shared checkout lease while parked; the normal
 	// per-run lease is released before the next request can arrive.

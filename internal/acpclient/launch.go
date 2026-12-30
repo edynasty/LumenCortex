@@ -1,6 +1,7 @@
 package acpclient
 
 import (
+	"debug/buildinfo"
 	"errors"
 	"maps"
 	"os"
@@ -17,9 +18,56 @@ import (
 
 var ErrUntrusted = errors.New("external harness requires a trusted workspace")
 
+const depthKey = "LCX_ACP_DEPTH"
+
+// Nested is checked in both directions. A wrapper may exec a different copy
+// of lcx even when the executable we resolved was not lcx itself.
+func Nested() bool {
+	return os.Getenv(depthKey) != "" && os.Getenv(depthKey) != "0"
+}
+
+// NativeExecutable also covers symlinks, hard links and renamed copies of a
+// release binary. Go's build identity survives -trimpath and stripped symbols.
+func NativeExecutable(path string) bool {
+	if path == "" {
+		return false
+	}
+	if config.NativeHarnessPath(path) {
+		return true
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	if config.NativeHarnessPath(real) {
+		return true
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if self, err := os.Executable(); err == nil && config.NativeHarnessPath(self) {
+		if current, err := os.Stat(self); err == nil && os.SameFile(info, current) {
+			return true
+		}
+	}
+	meta, err := buildinfo.ReadFile(real)
+	return err == nil && meta.Path == "github.com/edynasty/LumenCortex/cmd/lcx"
+}
+
 // Resolve is used for probes and turns alike. The engine supplies the original
 // project for trust and config, and the independently leased checkout for cwd.
 func Resolve(workspace, dir, harness string) (Launch, error) {
+	return resolve(workspace, dir, harness, true)
+}
+
+// ResolveDispatch never reads or forwards the interactive user's MCP grants.
+// There are no transferable MCP or skill grants in this contract revision.
+func ResolveDispatch(workspace, dir string) (Launch, error) {
+	return resolve(workspace, dir, "omp", false)
+}
+
+func resolve(workspace, dir, harness string, delegate bool) (Launch, error) {
 	if !config.ValidExternalHarnessID(harness) {
 		return Launch{}, ErrProtocol
 	}
@@ -31,11 +79,6 @@ func Resolve(workspace, dir, harness string) (Launch, error) {
 	if !eff.Trusted {
 		return Launch{}, ErrUntrusted
 	}
-	// An independent executor cannot enforce Core's per-request and tool
-	// budgets. Reject the configuration before even a setup probe can spawn.
-	if budget := eff.Execution.Budget; budget != nil && *budget != (config.Budget{}) {
-		return Launch{}, ErrSetup
-	}
 	if !filepath.IsAbs(dir) {
 		return Launch{}, ErrSetup
 	}
@@ -46,16 +89,39 @@ func Resolve(workspace, dir, harness string) (Launch, error) {
 	if !ok {
 		return Launch{}, ErrMissing
 	}
-	dirs, env := launchEnvironment(eff.Execution, spec.EnvPassthrough)
-	path := executablePath(harness, spec.Path, dirs)
-	if path == "" {
-		return Launch{}, ErrMissing
-	}
-	servers, err := delegatedServers(eff, spec.MCPServers)
+	launch, err := CatalogLaunch(eff, harness, spec)
 	if err != nil {
 		return Launch{}, err
 	}
-	return Launch{Harness: harness, Path: path, Args: spec.Args, Dir: dir, Env: env, MCPServers: servers, AuthMethod: spec.AuthMethod}, nil
+	launch.Dir = dir
+	if delegate {
+		launch.MCPServers, err = delegatedServers(eff, spec.MCPServers)
+		if err != nil {
+			return Launch{}, err
+		}
+	}
+	return launch, nil
+}
+
+// CatalogLaunch resolves a single entry of eff.HarnessRegistry without
+// opening MCP configuration, launching a process or acquiring any leases.
+func CatalogLaunch(eff config.Effective, harness string, spec config.Harness) (Launch, error) {
+	if !eff.Trusted {
+		return Launch{}, ErrUntrusted
+	}
+	// An independent executor cannot enforce Core's per-request and tool budgets.
+	if budget := eff.Execution.Budget; budget != nil && *budget != (config.Budget{}) {
+		return Launch{}, ErrSetup
+	}
+	if Nested() || !config.ValidExternalHarnessID(harness) {
+		return Launch{}, ErrSetup
+	}
+	dirs, env := launchEnvironment(eff.Execution, spec.EnvPassthrough)
+	path := executablePath(harness, spec.Path, dirs)
+	if path == "" || NativeExecutable(path) {
+		return Launch{}, ErrMissing
+	}
+	return Launch{Harness: harness, Path: path, Args: spec.Args, Dir: eff.Workspace, Env: env, AuthMethod: spec.AuthMethod, spec: spec}, nil
 }
 
 // Keep the agent's own login/config directories, not the daemon's providers,
@@ -124,7 +190,7 @@ func launchEnvironment(execution config.Execution, passthrough []string) (dirs, 
 	} else {
 		env[pathIndex] = path
 	}
-	return dirs, env
+	return dirs, append(env, depthKey+"=1")
 }
 
 func executablePath(harness, override string, dirs []string) string {

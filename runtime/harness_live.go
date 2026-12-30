@@ -35,6 +35,7 @@ type harnessTurn struct {
 	prompt                        []map[string]any
 	streamThought, persistThought bool
 	onDelta                       func(protocol.StreamDelta)
+	onActivity                    func(HarnessActivity)
 	approve                       func(context.Context, HarnessPermission) string
 
 	mu            sync.Mutex
@@ -163,18 +164,23 @@ func harnessTail(text string, limit int) string {
 		return text
 	}
 	start := len(text) - limit
-	for !utf8.RuneStart(text[start]) {
+	for start < len(text) && !utf8.RuneStart(text[start]) {
 		start++
 	}
 	return "…" + text[start:]
 }
 
 func (t *harnessTurn) activity(update HarnessActivity) {
+	update.Text = harnessTail(diag.MaskSecrets(update.Text), harnessActivityBytes)
+	update.Title = harnessTail(diag.MaskSecrets(update.Title), 512)
+	if t.onActivity != nil {
+		// Forward the bounded patch, not the accumulated output. Never hold
+		// the live-view lock while a slow client is draining its transport.
+		t.onActivity(update)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	items := t.view.Activities
-	update.Text = harnessTail(diag.MaskSecrets(update.Text), harnessActivityBytes)
-	update.Title = harnessTail(diag.MaskSecrets(update.Title), 512)
 	// Tool updates are patches; the first frame may be the only one with a
 	// title, while output may arrive over multiple subsequent updates.
 	for i := len(items) - 1; i >= 0; i-- {

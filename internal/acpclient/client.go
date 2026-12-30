@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/edynasty/LumenCortex/config"
 )
 
 // Peer error bodies and process diagnostics must not cross the runtime boundary.
@@ -25,6 +27,7 @@ type Launch struct {
 	Args, Env          []string
 	MCPServers         []map[string]any
 	AuthMethod         string
+	spec               config.Harness // private registry revision, never copied into a public response
 }
 
 type Setting struct {
@@ -55,9 +58,10 @@ type PermissionOption struct {
 }
 
 type Permission struct {
-	ID      string             `json:"id"`
-	Title   string             `json:"title"`
-	Options []PermissionOption `json:"options"`
+	ToolCallID string             `json:"-"` // link an upstream ACP tool patch, not the authorization nonce
+	ID         string             `json:"id"`
+	Title      string             `json:"title"`
+	Options    []PermissionOption `json:"options"`
 }
 
 type Activity struct {
@@ -87,14 +91,16 @@ type Callbacks struct {
 
 type client struct {
 	*transport
-	info     Info
-	cb       Callbacks
-	nextID   int
-	harness  string
-	caps     capabilities
-	legacy   []Option
-	stateErr error // a failed parked transition invalidates subsequent inspections and turns
-	tools    map[string]toolSummary
+	info       Info
+	cb         Callbacks
+	nextID     int
+	harness    string
+	caps       capabilities
+	legacy     []Option
+	stateErr   error // a failed parked transition invalidates subsequent inspections and turns
+	tools      map[string]toolSummary
+	dispatch   *DispatchObserver // only a one-shot, never a parked peer
+	stopReason string
 }
 
 // Session has exactly one owner at a time. It may be parked between turns,
@@ -219,6 +225,7 @@ func (s *Session) Turn(ctx context.Context, saved, settings []Setting, prompt []
 	if err := c.call(ctx, "session/prompt", map[string]any{"sessionId": c.info.SessionID, "prompt": prompt}, &result); err != nil {
 		return err
 	}
+	c.stopReason = result.StopReason
 	switch result.StopReason {
 	case "end_turn":
 		return nil

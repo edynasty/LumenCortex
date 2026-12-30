@@ -41,15 +41,20 @@ type frame struct {
 }
 
 type writeRequest struct {
-	data   []byte
-	done   chan error
-	active int64
+	data    []byte
+	done    chan error
+	active  int64
+	ctx     context.Context
+	effect  string
+	observe *DispatchObserver
 }
 
 type transport struct {
 	process    *shell.ManagedProcess
 	exited     chan struct{}
 	waitErr    error
+	exit       shell.ProcessExit
+	forced     bool
 	frames     chan frame
 	writes     chan writeRequest
 	stopWriter chan struct{}
@@ -79,15 +84,17 @@ func start(ctx context.Context, launch Launch) (*transport, error) {
 	if _, err := exec.LookPath(launch.Path); err != nil {
 		return nil, ErrMissing
 	}
-	if !filepath.IsAbs(launch.Dir) {
+	if Nested() || NativeExecutable(launch.Path) || !filepath.IsAbs(launch.Dir) {
 		return nil, ErrSetup
 	}
 	// The owner sends session/cancel before forced teardown. CommandContext
 	// must not independently kill the peer as soon as the caller cancels.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), launch.Path, launch.Args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = launch.Dir, launch.Env, stopGrace
-	if cmd.Env == nil {
-		cmd.Env = []string{} // never inherit the daemon's environment
+	// Direct transports (including sandbox wrappers) do not necessarily pass
+	// through Resolve. Override any inherited sentinel, never inherit os.Environ.
+	if len(cmd.Env) == 0 || cmd.Env[len(cmd.Env)-1] != depthKey+"=1" {
+		cmd.Env = append(cmd.Env[:len(cmd.Env):len(cmd.Env)], depthKey+"=1")
 	}
 	// Own both pipes independently of Wait. It can reap the process group
 	// immediately, even when a descendant holds stdout or a write is blocked.
@@ -122,7 +129,7 @@ func start(ctx context.Context, launch Launch) (*transport, error) {
 	go t.read(output)
 	go t.write(stdin)
 	go func() {
-		t.waitErr = process.Wait()
+		t.exit, t.waitErr = process.WaitOutcome()
 		stdin.Close()               // interrupt a write even if a detached reader kept its end
 		output.drain(t.peer.Done()) // reader EOF or explicit owner cancellation
 		close(t.exited)
@@ -131,11 +138,16 @@ func start(ctx context.Context, launch Launch) (*transport, error) {
 }
 
 func (t *transport) close() error {
+	return t.closeWithin(stopGrace)
+}
+
+func (t *transport) closeWithin(grace time.Duration) error {
 	t.disconnect()
 	close(t.stopWriter) // close stdin first; a blocked write cannot delay escalation
 	select {
 	case <-t.exited:
-	case <-time.After(stopGrace):
+	case <-time.After(grace):
+		t.forced = true
 		_ = t.process.Terminate()
 		select {
 		case <-t.exited:
@@ -603,31 +615,54 @@ func (t *transport) write(stdin *os.File) {
 		case <-t.stopWriter:
 			return
 		case req := <-t.writes:
-			if req.active == phasePrompt {
-				// A push during Ready or prompt encoding invalidates the verified
-				// snapshot. Never send user input on the strength of stale state.
-				t.stateMu.Lock()
-				pending := t.readingIdle || len(t.states) != 0
-				if !pending {
-					t.active.Store(phasePrompt)
-				}
-				t.stateMu.Unlock()
-				if pending {
-					req.done <- ErrSetup
-					continue
-				}
-			} else if req.active != 0 {
-				t.active.Store(req.active)
+			if req.observe != nil {
+				// This is the sole writer. Persist outside stateMu; a delayed
+				// callback must not suppress a revocation or a catalog push.
+				req.done <- req.observe.Issue(req.ctx, req.effect, func() error {
+					return t.writeFrame(stdin, req)
+				})
+			} else {
+				req.done <- t.writeFrame(stdin, req)
 			}
-			_, err := stdin.Write(req.data)
-			req.done <- err
 		}
 	}
+}
+
+func (t *transport) writeFrame(stdin *os.File, req writeRequest) error {
+	if err := req.ctx.Err(); err != nil {
+		return err
+	}
+	if req.observe != nil && (t.peer.Err() != nil || req.effect == EffectPermission && t.active.Load() != phasePrompt) {
+		return ErrProtocol
+	}
+	if req.active == phasePrompt {
+		// Recheck AFTER issuing was recorded. Pending state invalidates both
+		// interactive Ready and the final dispatch authorization snapshot.
+		t.stateMu.Lock()
+		pending := t.readingIdle || len(t.states) != 0
+		if !pending {
+			t.active.Store(phasePrompt)
+		}
+		t.stateMu.Unlock()
+		if pending {
+			return ErrSetup
+		}
+	} else if req.active != 0 {
+		t.active.Store(req.active)
+	}
+	if n, err := stdin.Write(req.data); err != nil || n != len(req.data) {
+		return ErrProtocol // possibly partial: never retry
+	}
+	return nil
 }
 
 // A pipe write may not support deadlines. A single writer prevents a cancel
 // from splitting an in-flight frame. Both enqueue and acknowledgement are bounded.
 func (t *transport) send(ctx context.Context, msg map[string]any) error {
+	return t.sendObserved(ctx, msg, nil, "")
+}
+
+func (t *transport) sendObserved(ctx context.Context, msg map[string]any, observe *DispatchObserver, effect string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -636,7 +671,7 @@ func (t *transport) send(ctx context.Context, msg map[string]any) error {
 	if err != nil || len(data) >= maxFrame {
 		return ErrProtocol
 	}
-	req := writeRequest{data: append(data, '\n'), done: make(chan error, 1)}
+	req := writeRequest{data: append(data, '\n'), done: make(chan error, 1), ctx: ctx, observe: observe, effect: effect}
 	// Activate only at write time: a delayed notification during prompt
 	// encoding still belongs to the preceding idle period. Callback IDs are
 	// raw JSON, not the local integer request namespace.
@@ -665,13 +700,7 @@ func (t *transport) send(ctx context.Context, msg map[string]any) error {
 	case <-peerGone:
 		return ErrProtocol
 	case err := <-req.done:
-		if err == ErrSetup {
-			return ErrSetup
-		}
-		if err != nil {
-			return ErrProtocol
-		}
-		return nil
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -681,7 +710,15 @@ func (t *transport) send(ctx context.Context, msg map[string]any) error {
 // their own ID namespace; preserve their literal ID, including large numbers.
 func (c *client) call(ctx context.Context, method string, params, dst any) error {
 	c.nextID++
-	if err := c.send(ctx, map[string]any{"id": c.nextID, "method": method, "params": params}); err != nil {
+	var observe *DispatchObserver
+	var effect string
+	switch method {
+	case "session/new":
+		observe, effect = c.dispatch, EffectSession
+	case "session/prompt":
+		observe, effect = c.dispatch, EffectPrompt
+	}
+	if err := c.sendObserved(ctx, map[string]any{"id": c.nextID, "method": method, "params": params}, observe, effect); err != nil {
 		return err
 	}
 	id := strconv.Itoa(c.nextID)

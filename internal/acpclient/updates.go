@@ -59,6 +59,9 @@ func (c *client) receive(ctx context.Context, f frame, pending *[]frame) error {
 	}
 	p, ok := c.permission(f.Params)
 	if !ok || c.cb.Permission == nil {
+		if c.dispatch != nil {
+			return ErrProtocol
+		}
 		return c.answer(ctx, f.ID, "")
 	}
 	// Keep callbacks serial on the caller. A peer may send progress, exit or
@@ -112,6 +115,15 @@ func (c *client) receive(ctx context.Context, f frame, pending *[]frame) error {
 		// must not override the user's already accepted cancellation.
 		_ = c.answer(control, f.ID, "")
 		return context.Canceled
+	}
+	if c.dispatch != nil {
+		if !slices.ContainsFunc(p.Options, func(o PermissionOption) bool {
+			return o.OptionID == chosen && (o.Kind == "allow_once" || o.Kind == "reject_once")
+		}) {
+			return ErrProtocol
+		}
+		outcome := map[string]string{"outcome": "selected", "optionId": chosen}
+		return c.sendObserved(ctx, map[string]any{"id": f.ID, "result": map[string]any{"outcome": outcome}}, c.dispatch, EffectPermission)
 	}
 	return c.answer(ctx, f.ID, chosen)
 }
@@ -214,7 +226,7 @@ func (c *client) permission(params json.RawMessage) (Permission, bool) {
 	if err != nil || more {
 		return Permission{}, false
 	}
-	p := Permission{ID: rand.Text(), Title: display(description, maxDisplayText)}
+	p := Permission{ID: rand.Text(), ToolCallID: call.ToolCallID, Title: display(description, maxDisplayText)}
 	for i, o := range options {
 		if !validID(o.OptionID) || slices.ContainsFunc(options[:i], func(other PermissionOption) bool { return o.OptionID == other.OptionID }) {
 			return Permission{}, false

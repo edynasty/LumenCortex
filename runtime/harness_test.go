@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/acpclient"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
 	"github.com/edynasty/LumenCortex/protocol"
@@ -30,7 +31,7 @@ func runHarnessPeer(scenario string) int {
 	var turns int
 	model, mode := "a", "default"
 	parked := scenario == "parked-reset" || scenario == "parked-invalid" || scenario == "parked-mismatch"
-	hasMode := parked || scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode"
+	hasMode := parked || scenario == "resume" || scenario == "load" || scenario == "refuse-plan" || scenario == "partial-mode" || scenario == "dispatch"
 	if parked {
 		model = "b"
 	}
@@ -63,6 +64,19 @@ func runHarnessPeer(scenario string) int {
 		}
 		p := frame.Params
 		out := map[string]any{"jsonrpc": "2.0", "id": frame.ID}
+		if scenario == "dispatch" {
+			f, err := os.OpenFile("calls.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+			if err != nil {
+				return 33
+			}
+			_, err = fmt.Fprintln(f, frame.Method, frame.Result.Outcome.OptionID)
+			if f.Close() != nil || err != nil {
+				return 34
+			}
+			if frame.Method == "session/prompt" && (model != "b" || mode != "plan" || loaded || len(p.Prompt) != 1 || p.Prompt[0].Text != "approved task") {
+				return 35
+			}
+		}
 		switch frame.Method {
 		case "initialize":
 			if os.Getenv("LCX_API_KEY") != "" {
@@ -79,7 +93,14 @@ func runHarnessPeer(scenario string) int {
 			if !sameDirectory(cwd, p.CWD) {
 				return 11
 			}
-			if scenario == "auth" {
+			if scenario == "held-catalog" {
+				if os.WriteFile("awaiting-catalog", nil, 0600) != nil {
+					return 36
+				}
+				_ = dec.Decode(&frame) // hold the handshake until the owner closes stdin
+				return 0
+			}
+			if scenario == "auth" || scenario == "dispatch" && pathExists("require-login") {
 				out["error"] = map[string]any{"code": -32000, "message": "private test diagnostics"}
 				break
 			}
@@ -272,9 +293,13 @@ func harnessEngine(t *testing.T, scenario string, persist bool) (*Engine, string
 	if scenario == "untrusted" {
 		trust = []string{}
 	}
+	missing := config.Harness{Path: filepath.Join(root, "not-installed")}
 	global, err := json.Marshal(map[string]any{
 		"trustedWorkspaces": trust, "reasoning": map[string]bool{"persist": persist},
-		"harnesses": map[string]any{"omp": map[string]any{"path": bin, "args": []string{"--lcx-test-acp", scenario}}},
+		"harnesses": map[string]config.Harness{
+			"omp": {Path: bin, Args: []string{"--lcx-test-acp", scenario}},
+			"agy": missing, "opencode": missing,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +312,231 @@ func harnessEngine(t *testing.T, scenario string, persist bool) (*Engine, string
 	}
 	t.Cleanup(func() { _ = e.Close() })
 	return e, root
+}
+
+func TestHarnessTailShortUTF8Limits(t *testing.T) {
+	for limit, want := range []string{"…", "…", "…", "…", "…𠀀", "a𠀀"} {
+		if got := harnessTail("a𠀀", limit); got != want {
+			t.Errorf("limit %d: got %q, want %q", limit, got, want)
+		}
+	}
+	if got := harnessTail("字b", 2); got != "…b" {
+		t.Fatalf("complete trailing rune lost: %q", got)
+	}
+}
+
+func TestExternalHarnessCatalogIsolationAndRefresh(t *testing.T) {
+	e, root := harnessEngine(t, "dispatch", true)
+	ctx := t.Context()
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Global().File
+	spec := f.Harnesses["omp"]
+	spec.EnvPassthrough = []string{"CATALOG_REGION"}
+	f.Harnesses["omp"] = spec
+	data, err := json.Marshal(f)
+	if err != nil || os.WriteFile(cfg.Global().Path, data, 0600) != nil {
+		t.Fatal("cannot pin offline executables")
+	}
+	t.Setenv("CATALOG_REGION", "private-value")
+	get := func(refresh string) HarnessCatalogEntry {
+		t.Helper()
+		rows, err := e.HarnessCatalog(ctx, refresh)
+		if err != nil || len(rows) != 3 || rows[0].Status != "missing" || rows[1].Harness != "omp" || rows[2].Status != "missing" {
+			t.Fatalf("batch=%+v err=%v", rows, err)
+		}
+		return rows[1]
+	}
+	calls := filepath.Join(root, "calls.log")
+	if cold := get(""); cold.Status != "registered" || !HarnessCatalogNeedsRefresh([]HarnessCatalogEntry{cold}) || pathExists(calls) {
+		t.Fatalf("cold catalog started discovery or omitted an available peer: %+v", cold)
+	}
+	var release []func()
+	for i := range 4 {
+		_, done, err := e.beginHarnessProbe(ctx, "", fmt.Sprintf("other-%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = append(release, done)
+	}
+	busy := get("all")
+	for _, done := range release {
+		done()
+	}
+	if busy.Status != "registered" || pathExists(calls) {
+		t.Fatal("batch bypassed the shared four-probe limit")
+	}
+	ready := get("stale")
+	if ready.Status != "ready" || len(ready.ConfigOptions) != 2 || ready.ConfigOptions[0].CurrentValue != "a" || ready.ConfigOptions[1].Category != "mode" || ready.UpdatedAt == "" {
+		t.Fatalf("probe did not publish selectors: %+v", ready)
+	}
+	if get("stale").UpdatedAt != ready.UpdatedAt || get("").UpdatedAt != ready.UpdatedAt {
+		t.Fatal("fresh snapshot re-probed")
+	}
+	launch, err := acpclient.Resolve(root, root, "omp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := catalogPath(root, launch)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{root, spec.Path, "--lcx-test-acp", "dispatch", "CATALOG_REGION", "private-value", "remote-test-1", "loginCommand"} {
+		if strings.Contains(string(b), private) {
+			t.Fatal("private launch/session data in catalog")
+		}
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0077 != 0 {
+		t.Fatal("catalog is not private")
+	}
+	ready.UpdatedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	ready.ConfigOptions[0].Options[0].Name = "/private/path"
+	b, _ = json.Marshal(ready)
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stale := get(""); stale.Status != "ready" || stale.ConfigOptions[0].Options[0].Name != "a" || !needsHarnessRefresh(stale) {
+		t.Fatalf("stale snapshot not sanitized/readable: %+v", stale)
+	}
+	if refreshed := get("stale"); needsHarnessRefresh(refreshed) || refreshed.ConfigOptions[0].Options[0].Name != "A" {
+		t.Fatal("stale refresh failed")
+	}
+	if got := get("all"); got.Status != "ready" {
+		t.Fatal(got.Status)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil || strings.Count(string(log), "initialize") != 3 || strings.Contains(string(log), "session/prompt") {
+		t.Fatalf("unexpected discovery traffic: %q %v", log, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "require-login"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if failed := get("all"); failed.Status != "auth_required" || len(failed.ConfigOptions) != 0 {
+		t.Fatalf("login failure restored stale models: %+v", failed)
+	}
+	if failed := get(""); failed.Status != "auth_required" || len(failed.ConfigOptions) != 0 || needsHarnessRefresh(failed) {
+		t.Fatalf("failed catalog did not supersede the stale snapshot: %+v", failed)
+	}
+	t.Setenv("CATALOG_REGION", "changed")
+	if get("").Status != "registered" {
+		t.Fatal("inherited a different installation profile's selectors")
+	}
+	t.Setenv("CATALOG_REGION", "private-value")
+	if err := os.WriteFile(path, []byte(`{"partial"`), 0600); err != nil || get("").Status != "registered" {
+		t.Fatal("corrupt cache was published")
+	}
+	if _, err := e.HarnessCatalog(ctx, "invalid"); !errors.Is(err, ErrHostIntentUnsupported) {
+		t.Fatal("invalid refresh mode accepted")
+	}
+	if err := os.WriteFile(cfg.Global().Path, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := e.HarnessCatalog(ctx, "all"); err != nil || len(rows) != 0 {
+		t.Fatalf("untrusted catalog: %+v %v", rows, err)
+	}
+}
+
+func TestExternalHarnessProbeTimeoutReplacesStaleCatalog(t *testing.T) {
+	e, root := harnessEngine(t, "held-catalog", true)
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, err := acpclient.Resolve(root, root, "omp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	stale := HarnessCatalogEntry{Harness: "omp", Status: "ready", UpdatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
+		ConfigOptions: []HarnessOption{{ID: "model", CurrentValue: "old", Options: []HarnessChoice{{Value: "old", Name: "Old"}}}}}
+	path := catalogPath(root, launch)
+	writeCatalogEntry(ctx, path, stale)
+	read := func() HarnessCatalogEntry {
+		t.Helper()
+		for _, row := range CachedHarnessCatalog(cfg.Effective()) {
+			if row.Harness == "omp" {
+				return row
+			}
+		}
+		t.Fatal("missing OMP registration")
+		return HarnessCatalogEntry{}
+	}
+	// Cancel only after session/new reaches the child, not at admission.
+	parent, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.ProbeHarness(parent, "", "omp", nil)
+		done <- err
+	}()
+	for !pathExists(filepath.Join(root, "awaiting-catalog")) {
+		select {
+		case err := <-done:
+			t.Fatalf("probe ended before handshake: %v", err)
+		case <-parent.Done():
+			t.Fatal(parent.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("parent cancellation: %v", err)
+	}
+	if row := read(); row.Status != "ready" || row.UpdatedAt != stale.UpdatedAt || len(row.ConfigOptions) != 1 || !needsHarnessRefresh(row) {
+		t.Fatalf("caller cancellation changed the stale snapshot: %+v", row)
+	}
+
+	previous := harnessProbeTimeout
+	harnessProbeTimeout = 350 * time.Millisecond
+	t.Cleanup(func() { harnessProbeTimeout = previous })
+	rows, err := e.HarnessCatalog(ctx, "stale")
+	if err != nil || len(rows) != 3 || rows[1].Harness != "omp" || rows[1].Status != "protocol_error" || len(rows[1].ConfigOptions) != 0 || HarnessCatalogNeedsRefresh(rows) {
+		t.Fatalf("timed-out batch: %+v, %v", rows, err)
+	}
+	failed := read()
+	if failed.Status != "protocol_error" || failed.UpdatedAt == "" || failed.UpdatedAt != rows[1].UpdatedAt || len(failed.ConfigOptions) != 0 || HarnessCatalogNeedsRefresh([]HarnessCatalogEntry{failed}) {
+		t.Fatalf("stale model revived or failure cooldown lost: %+v", failed)
+	}
+	failed.UpdatedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	if !needsHarnessRefresh(failed) {
+		t.Fatal("failed discovery did not become retryable after one minute")
+	}
+	writeCatalogEntry(ctx, path, stale)
+	if view, err := e.ProbeHarness(ctx, "", "omp", nil); err != nil || view.Status != "protocol_error" || read().Status != "protocol_error" {
+		t.Fatalf("single probe timeout: %+v, %v", view, err)
+	}
+}
+
+func TestExternalHarnessTurnUpdatesCatalogWithoutProbe(t *testing.T) {
+	e, root := harnessEngine(t, "resume", true)
+	ctx := t.Context()
+	h, err := e.NewSession(ctx, SessionOptions{Goal: "first turn", Harness: "omp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.RunAgent(ctx, h.ID, AgentOptions{Interactive: true, Harness: "omp", HarnessSettings: []HarnessSetting{{ID: "mode", Value: "plan"}, {ID: "model", Value: "b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := cfg.Effective()
+	aliases := []string{root, root + string(filepath.Separator)}
+	if folded := strings.ToUpper(root); folded != root && sameDirectory(root, folded) {
+		aliases = append(aliases, folded)
+	}
+	for _, alias := range aliases {
+		eff.Workspace = alias
+		if !slices.ContainsFunc(CachedHarnessCatalog(eff), func(row HarnessCatalogEntry) bool {
+			return row.Harness == "omp" && row.Status == "ready" && len(row.ConfigOptions) == 2 && row.ConfigOptions[0].CurrentValue == "b" && row.ConfigOptions[1].CurrentValue == "plan"
+		}) {
+			t.Fatalf("cold read through %q missed the turn's confirmed catalog", alias)
+		}
+	}
 }
 
 func TestExternalHarnessProbeBoundaries(t *testing.T) {

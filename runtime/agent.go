@@ -26,10 +26,11 @@ import (
 
 type AgentOptions struct {
 	// External runs must explicitly match the engine pinned at session creation.
-	Harness         string                                          `json:"harness,omitempty"`
-	HarnessSettings []HarnessSetting                                `json:"harnessSettings,omitempty"`
-	HarnessPaths    []string                                        `json:"harnessPaths,omitempty"`
-	ApproveHarness  func(context.Context, HarnessPermission) string `json:"-"`
+	Harness           string                                          `json:"harness,omitempty"`
+	HarnessSettings   []HarnessSetting                                `json:"harnessSettings,omitempty"`
+	HarnessPaths      []string                                        `json:"harnessPaths,omitempty"`
+	ApproveHarness    func(context.Context, HarnessPermission) string `json:"-"`
+	OnHarnessActivity func(HarnessActivity)                           `json:"-"`
 	// Source selects a configured route for this run and its children. It
 	// never rewrites the shared configuration or another session's defaults.
 	Source    string `json:"-"`

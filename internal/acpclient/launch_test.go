@@ -126,6 +126,70 @@ func TestResolveCustomHarnessRequiresGlobalRegistration(t *testing.T) {
 	}
 }
 
+func TestRecursiveHarnessCannotLaunch(t *testing.T) {
+	home, global, ws := launchFixture(t)
+	bin := filepath.Join(home, "lcx")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	launchFile(t, bin, "")
+	alias := filepath.Join(home, "other")
+	if runtime.GOOS == "windows" {
+		alias += ".exe"
+	}
+	if err := os.Symlink(bin, alias); err != nil {
+		t.Skip(err)
+	}
+	f := config.File{TrustedWorkspaces: []string{ws}, Harnesses: map[string]config.Harness{"omp": {Path: alias}}}
+	launchConfig(t, global, f)
+	if _, err := Resolve(ws, ws, "omp"); !errors.Is(err, ErrMissing) {
+		t.Fatalf("resolved alias of lcx: %v", err)
+	}
+	if _, err := ResolveDispatch(ws, ws); !errors.Is(err, ErrMissing) {
+		t.Fatalf("dispatch resolved alias: %v", err)
+	}
+	t.Setenv("LCX_ACP_DEPTH", "1")
+	if _, err := Resolve(ws, ws, "omp"); !errors.Is(err, ErrSetup) {
+		t.Fatalf("nested setup: %v", err)
+	}
+	if _, err := Open(t.Context(), fakeLaunch(t, "ok"), ""); !errors.Is(err, ErrSetup) {
+		t.Fatalf("nested transport launched: %v", err)
+	}
+}
+
+func TestHarnessSelectorsRejectEmbeddedExecutablePaths(t *testing.T) {
+	launch := Launch{Path: "/opt/agent", spec: config.Harness{Path: "/opt/alias"}}
+	version, options := launch.Selectors("1.0+/opt/agent", []Option{
+		{ID: "model", Options: []Choice{{"lab/m", "Model+/opt/alias"}, {"other+/opt/agent", "Private"}}},
+	})
+	if version != "" || len(options) != 1 || !slices.Equal(options[0].Options, []Choice{{"lab/m", "lab/m"}}) {
+		t.Fatalf("executable path leaked or public model lost: %q %+v", version, options)
+	}
+}
+
+func TestHarnessSelectorPrivacyAndIdentity(t *testing.T) {
+	l := Launch{Harness: "agent", Path: "/private/bin/tool", Args: []string{"--profile", "my-profile"}, Env: []string{"MyRegion=private-region"}, spec: config.Harness{Label: "/private/bin/tool", EnvPassthrough: []string{"MyRegion"}}}
+	if l.CatalogKey("inode1") == l.CatalogKey("inode2") || l.CatalogLabel() != "agent" {
+		t.Fatal("installation identity or label isolation lost")
+	}
+	choices := []Choice{{"lab/model:v2", "Sample"}, {"bad-label", "default: /private/bin/tool"}, {"lab/model:v2", "duplicate"}}
+	for _, v := range []string{"/private/bin/tool", `C:\\private\\tool.exe`, "--profile", "my-profile", "MyRegion", "region private-region", "PATH", "PROVIDER_API_KEY", "{env:ACCESS}", "token=private", "sk-not-a-real-key", "$HOME", "unsafe\ntext"} {
+		choices = append(choices, Choice{Value: v, Name: "private"})
+	}
+	version, options := l.Selectors("/private/bin/tool", []Option{
+		{ID: "other", Name: "Private", Options: choices},
+		{ID: "service_tier", CurrentValue: "scale", Options: []Choice{{"scale", "Scale"}}},
+		{ID: "speed", Category: "model_config", CurrentValue: "fast", Options: []Choice{{"fast", "Fast"}}},
+		{ID: "route", Category: "model", Name: "--profile", CurrentValue: "lab/model:v2", Options: choices},
+		{ID: "thinking", CurrentValue: "sk-not-a-real-key", Options: []Choice{{"high", "High"}}},
+		{ID: "mode", CurrentValue: "plan", Options: []Choice{{"plan", "Plan"}}},
+	})
+	if version != "" || len(options) != 3 || options[0].ID != "route" || options[0].Name != "model" || options[0].CurrentValue != "lab/model:v2" ||
+		!slices.Equal(options[0].Options, []Choice{{"lab/model:v2", "Sample"}, {"bad-label", "bad-label"}}) || options[1].CurrentValue != "" || options[1].Category != "thought_level" || options[2].Category != "mode" {
+		t.Fatalf("unsafe or misrouted selector: %q %+v", version, options)
+	}
+}
+
 func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 	home, global, ws := launchFixture(t)
 	t.Chdir(ws)
@@ -171,6 +235,9 @@ func TestResolveSafeSearchAndAuthEnvironment(t *testing.T) {
 	got, err := Resolve(ws, ws, "omp")
 	if err != nil || got.Path != filepath.Join(preferred, name) || !slices.Equal(got.Args, []string{"acp"}) || os.Getenv("PATH") != rawPath {
 		t.Fatalf("pathPrepend did not win without modifying the host: %v", err)
+	}
+	if !slices.Contains(got.Env, "LCX_ACP_DEPTH=1") {
+		t.Fatal("an external wrapper can recurse into lcx acp")
 	}
 	if !slices.Contains(got.Env, "HOME="+home) || !slices.Contains(got.Env, "XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME")) {
 		t.Fatal("agent lost its own login directories")

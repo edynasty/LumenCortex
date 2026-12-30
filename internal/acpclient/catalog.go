@@ -107,6 +107,8 @@ func optionKind(o Option) string {
 		return "mode"
 	case o.Category == "thought_level" || o.ID == "thinking" || o.ID == "thought_level" || o.ID == "effort":
 		return "thought_level"
+	case o.Category == "model_config" || o.ID == "service_tier":
+		return "model_config"
 	}
 	return ""
 }
@@ -220,6 +222,10 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 		if reported, err := c.applyPending(o.ID); err != nil || reported {
 			return err
 		}
+		if c.dispatch != nil {
+			// A bare legacy ACK cannot prove a dispatch's approved model or mode.
+			return ErrSetup
+		}
 		return c.current(o.ID, value)
 	}
 	var v any = value
@@ -245,9 +251,9 @@ func (c *client) set(ctx context.Context, o Option, value string) error {
 	return err
 }
 
-// An explicit choice supersedes a saved value. A model change can replace
-// the effort menu. Apply the model first and the permission mode last, then
-// verify all choices against the final catalog before admitting a prompt.
+// A model change can replace both the effort and model-specific menus, even
+// when a previously selected value still exists. Apply the model first and
+// the permission mode last, then verify choices against the final catalog.
 func (c *client) configure(ctx context.Context, saved, requested []Setting) error {
 	if len(saved) > maxOptions || len(requested) > maxOptions {
 		return ErrSetup
@@ -273,7 +279,13 @@ func (c *client) configure(ctx context.Context, saved, requested []Setting) erro
 	}
 	settings := make([]Setting, 0, len(saved)+len(requested))
 	for _, s := range saved {
-		if changedModel && kind(s.ID) == "thought_level" || slices.ContainsFunc(requested, func(new Setting) bool { return new.ID == s.ID }) {
+		if changedModel {
+			switch kind(s.ID) {
+			case "thought_level", "model_config":
+				continue
+			}
+		}
+		if slices.ContainsFunc(requested, func(new Setting) bool { return new.ID == s.ID }) {
 			continue
 		}
 		settings = append(settings, s)
