@@ -1,4 +1,5 @@
 import type { ContextGraphView, ExecutionResource } from "./context-evidence-types";
+import type { MuseAccess, MuseRequest, MuseResponse } from "./muse-types";
 import type { HubCommand, HubCommandOutcome, HubEventNotice, HubTaskSpec, HubView, WorkerMessage, WorkerMessagePage } from "./hub-types";
 import type { ProgramDebugHost, ProgramDebugState, ProgramDebugGrant, ProgramDebugSession, ProgramDebugStart, ProgramDebugControl, ProgramBreakpoint, ProgramDebugView, ProgramDebugStop, ProgramDebugStopResult, ProgramDebugBreakpointResult, ProgramDebugExceptionResult, ProgramDebugEvaluation } from "./program-debug-types";
 // DESK-W3 Program DAP
@@ -13,6 +14,7 @@ import type { PluginContributionTarget, PluginDeclarativeActionResult, PluginDec
 import type {
   AgentCatalog,
   AgentConfig,
+  HarnessCatalogEntry,
   HarnessDescriptor,
   HarnessSetting,
   HarnessView,
@@ -21,7 +23,9 @@ import type {
   DirListing,
   FileRead,
   GitActionResult,
+  GitCommitDetail,
   GitDiff,
+  GitHistory,
   GitStatus,
   LSPConfig,
   LSPDiagnosticsResult,
@@ -127,6 +131,8 @@ export type { HostEventsHistoryRefusal, HostEventsHistoryResult } from "./host-e
 export { HostEventsHistoryError, isHostEventsHistoryError, isTerminalHostEventsHistoryError } from "./host-events-history-error";
 
 export type AppAPI = {
+  GetMuseAccess(): Promise<MuseAccess>;
+  MuseCall(request: MuseRequest): Promise<MuseResponse>;
   ConfigureHub(id: string, specs: HubTaskSpec[]): Promise<void>;
   GetHubView(id: string): Promise<HubView>;
   ControlHub(command: HubCommand): Promise<HubCommandOutcome>;
@@ -202,6 +208,7 @@ export type AppAPI = {
   CreateSessionWithRuntime(goal: string, paths: string[], runtimeKind: string, base: string): Promise<Session>;
   CreateHarnessSession(goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number): Promise<Session>;
   ListHarnesses(generation: number): Promise<HarnessDescriptor[]>;
+  HarnessCatalog(refresh: "" | "stale" | "all", generation: number): Promise<HarnessCatalogEntry[]>;
   DiscoverHarness(sessionId: string, harness: string, settings: HarnessSetting[], generation: number): Promise<HarnessView>;
   HarnessState(sessionId: string): Promise<HarnessView>;
   AnswerHarnessPermission(sessionId: string, runId: string, permissionId: string, optionId: string): Promise<HarnessView>;
@@ -262,6 +269,8 @@ export type AppAPI = {
   TerminalWrite(id: string, data: string): Promise<void>;
   TerminalResize(id: string, cols: number, rows: number): Promise<void>;
   TerminalClose(id: string): Promise<void>;
+  GitHistory(sessionId: string, ref: string, limit: number): Promise<GitHistory>;
+  GitCommitDetail(sessionId: string, hash: string): Promise<GitCommitDetail>;
   GitStatus(): Promise<GitStatus>;
   SessionGitStatus(sessionId: string): Promise<GitStatus>;
   GitDiff(path: string, staged: boolean): Promise<GitDiff>;
@@ -374,6 +383,8 @@ function api(): AppAPI {
 }
 
 export const bridge = {
+  museAccess: () => api().GetMuseAccess(),
+  museCall: (request: MuseRequest) => api().MuseCall(request),
   configureHub: (id: string, specs: HubTaskSpec[]) => api().ConfigureHub(id, specs),
   hubView: (id: string) => api().GetHubView(id),
   controlHub: (command: HubCommand) => api().ControlHub(command),
@@ -488,6 +499,7 @@ export const bridge = {
   createSessionWithRuntime: (goal: string, paths: string[], runtimeKind: string, base = "HEAD") => api().CreateSessionWithRuntime(goal, paths, runtimeKind, base),
   createHarnessSession: (goal: string, paths: string[], runtimeKind: string, base: string, harness: string, generation: number) => api().CreateHarnessSession(goal, paths, runtimeKind, base, harness, generation),
   listHarnesses: (generation: number) => api().ListHarnesses(generation),
+  harnessCatalog: (refresh: "" | "stale" | "all", generation: number) => api().HarnessCatalog(refresh, generation),
   probeHarness: (sessionId: string, harness: string, settings: HarnessSetting[], generation: number) => api().DiscoverHarness(sessionId, harness, settings, generation),
   harnessState: (sessionId: string) => api().HarnessState(sessionId),
   answerHarnessPermission: (sessionId: string, runId: string, permissionId: string, optionId: string) => api().AnswerHarnessPermission(sessionId, runId, permissionId, optionId),
@@ -552,6 +564,8 @@ export const bridge = {
   terminalWrite: (id: string, data: string) => api().TerminalWrite(id, data),
   terminalResize: (id: string, cols: number, rows: number) => api().TerminalResize(id, cols, rows),
   terminalClose: (id: string) => api().TerminalClose(id),
+  gitHistory: (sessionId: string, ref: string, limit: number) => api().GitHistory(sessionId, ref, limit),
+  gitCommitDetail: (sessionId: string, hash: string) => api().GitCommitDetail(sessionId, hash),
   gitStatus: () => api().GitStatus(),
   sessionGitStatus: (sessionId: string) => api().SessionGitStatus(sessionId),
   gitDiff: (path = "", staged = false) => api().GitDiff(path, staged),

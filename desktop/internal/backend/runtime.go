@@ -53,6 +53,8 @@ type Runtime struct {
 	generation uint64
 	// host is the open workspace's daemon Host client (DT-04b, DT-08).
 	host *hostAdapter
+	// Catalog probes belong to the displayed attachment, not a durable run.
+	catalogRefreshes map[<-chan struct{}]context.CancelFunc
 	// welcomeMCP retains legacy global MCP read digests only for this control
 	// connection. It never stands in for a workspace host.
 	welcomeMCP *hostAdapter
@@ -100,6 +102,7 @@ type AgentConfig struct {
 	HarnessSettings []hostapi.HarnessSetting `json:"harnessSettings,omitempty"`
 	HarnessPaths    []string                 `json:"harnessPaths,omitempty"`
 	ModelRef        string                   `json:"modelRef,omitempty"`
+	ServiceTier     string                   `json:"serviceTier,omitempty"`
 	// Effort is one of Core's five levels, "auto" (Core classifies each turn and resolves one level
 	// before its first request), or "" for the configured default. Core validates it per model; the
 	// bridge refuses an unknown string before the run starts.

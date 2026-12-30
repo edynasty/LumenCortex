@@ -54,7 +54,6 @@
       "domain": "",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -391,7 +390,6 @@
       "domain": "agent",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -454,7 +452,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -535,7 +532,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -802,7 +798,6 @@
       "domain": "agent",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).DaemonDrain",
@@ -830,7 +825,6 @@
       "domain": "agent",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).DaemonDrain",
@@ -896,7 +890,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).DaemonDrain",
@@ -1083,7 +1076,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -1129,12 +1121,32 @@
       "retireSlice": "DESK-W3-SubWP1 (done)"
     },
     {
+      "binding": "GetMuseAccess",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).DaemonDrain",
+        "(*hostclient.Client).DaemonHealth",
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).WorkspaceList",
+        "(*hostclient.IPCTransport).Close",
+        "hostclient.Dial",
+        "hostclient.NewIPCTransport",
+        "hostclient.WithCommand"
+      ],
+      "reason": "Global authenticated daemon handshake and effective Muse permissions; never a workspace attachment.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.18",
+      "retireSlice": "Muse global control (done)"
+    },
+    {
       "binding": "GetProgramDebugHost",
       "classification": "MIGRATED_HOST",
       "domain": "debug",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).DebugDAPHost",
@@ -1171,7 +1183,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).DaemonDrain",
@@ -1199,7 +1210,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).CredentialsStatus",
@@ -1496,6 +1506,21 @@
       "retireSlice": "DESK-W3-SubWP3"
     },
     {
+      "binding": "GitCommitDetail",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitCommitDetail",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.commitDetail through hostclient: only reachable commits and authorized relative paths.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.14",
+      "retireSlice": "Git history (done)"
+    },
+    {
       "binding": "GitDiff",
       "classification": "MIGRATED_HOST",
       "domain": "workspace",
@@ -1509,6 +1534,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P3 (Host API 1.5 / WP8)",
       "retireSlice": "DESK-W1-SubWP2 (done)"
+    },
+    {
+      "binding": "GitHistory",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).GitHistory",
+        "(*hostclient.Client).Session",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "git.history through hostclient: bounded branch and graph data for the chosen checkout.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.14",
+      "retireSlice": "Git history (done)"
     },
     {
       "binding": "GitPush",
@@ -1588,6 +1628,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
       "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "HarnessCatalog",
+      "classification": "MIGRATED_HOST",
+      "domain": "execution",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).HarnessCatalog",
+        "(*hostclient.Client).Workspace"
+      ],
+      "reason": "Reads the pinned workspace's external model catalog over the daemon; refreshes require execution intent in addition to the registry grants.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.19",
+      "retireSlice": "ADR-0028 (done)"
     },
     {
       "binding": "HarnessState",
@@ -1874,7 +1929,6 @@
       "domain": "",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -1931,6 +1985,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.6 / CORE-P4-SubWP3)",
       "retireSlice": "DESK-W3-SubWP2"
+    },
+    {
+      "binding": "MuseCall",
+      "classification": "MIGRATED_HOST",
+      "domain": "task",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Capability",
+        "(*hostclient.Client).Handshake",
+        "hostclient.Dial"
+      ],
+      "reason": "Closed SDK operation table for Bot, Goal, Sentinel and dispatch; commands retain their original identity.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.18",
+      "retireSlice": "Muse global control (done)"
     },
     {
       "binding": "NoProjectDir",
@@ -2369,7 +2438,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -2571,7 +2639,6 @@
       "domain": "agent",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -2604,7 +2671,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -2633,7 +2699,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -2657,7 +2722,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -2688,7 +2752,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigPatch",
         "(*hostclient.Client).ConfigSchema",
@@ -2993,7 +3056,6 @@
       "domain": "",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).DebugDAPDiscoverySet",
@@ -3408,7 +3470,6 @@
       "domain": "configuration",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).DaemonDrain",
         "(*hostclient.Client).DaemonHealth",
         "(*hostclient.Client).Handshake",
@@ -3454,7 +3515,6 @@
       "domain": "permissions",
       "coreCalls": [],
       "hostCalls": [
-        "(*hostclient.Client).Capability",
         "(*hostclient.Client).ConfigGet",
         "(*hostclient.Client).ConfigSchema",
         "(*hostclient.Client).ConfigTrustSet",

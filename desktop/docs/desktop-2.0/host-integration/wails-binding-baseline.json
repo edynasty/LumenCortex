@@ -1112,6 +1112,17 @@
       ]
     },
     {
+      "method": "GetMuseAccess",
+      "params": [],
+      "results": [
+        "desktop/backend.MuseAccess",
+        "error"
+      ],
+      "domain": "task",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "GetProgramDebugHost",
       "params": [],
       "results": [
@@ -1435,6 +1446,23 @@
       ]
     },
     {
+      "method": "GitCommitDetail",
+      "params": [
+        "string",
+        "string"
+      ],
+      "results": [
+        "core/hostapi.GitCommitDetail",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.GitCommitDetail",
+        "core/hostapi.GitCommitFile"
+      ]
+    },
+    {
       "method": "GitDiff",
       "params": [
         "string",
@@ -1448,6 +1476,25 @@
       "target": "host",
       "coreTypes": [
         "core/internal/repository.GitDiff"
+      ]
+    },
+    {
+      "method": "GitHistory",
+      "params": [
+        "string",
+        "string",
+        "int"
+      ],
+      "results": [
+        "core/hostapi.GitHistory",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.GitBranch",
+        "core/hostapi.GitCommitSummary",
+        "core/hostapi.GitHistory"
       ]
     },
     {
@@ -1519,6 +1566,24 @@
       "target": "host",
       "coreTypes": [
         "core/internal/repository.GitActionResult"
+      ]
+    },
+    {
+      "method": "HarnessCatalog",
+      "params": [
+        "string",
+        "uint64"
+      ],
+      "results": [
+        "[]core/hostapi.HarnessCatalogEntry",
+        "error"
+      ],
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.HarnessCatalogEntry",
+        "core/hostapi.HarnessChoice",
+        "core/hostapi.HarnessOption"
       ]
     },
     {
@@ -1871,6 +1936,19 @@
         "core/internal/ipynb.Document",
         "core/runtime.ExecutionNotebook"
       ]
+    },
+    {
+      "method": "MuseCall",
+      "params": [
+        "desktop/backend.MuseRequest"
+      ],
+      "results": [
+        "desktop/backend.MuseResponse",
+        "error"
+      ],
+      "domain": "task",
+      "target": "host",
+      "coreTypes": []
     },
     {
       "method": "NoProjectDir",
@@ -3597,6 +3675,7 @@
         "reasoningFormat string",
         "efforts []core/config.Effort ,omitempty",
         "serviceTier string ,omitempty",
+        "supportsFast bool ,omitempty",
         "apiKeyEnv string ,omitempty",
         "apiKeySet bool"
       ]
@@ -3981,6 +4060,49 @@
         "expires time.Time"
       ]
     },
+    "core/hostapi.GitBranch": {
+      "kind": "struct",
+      "fields": [
+        "name string",
+        "hash string",
+        "current bool",
+        "remote bool"
+      ]
+    },
+    "core/hostapi.GitCommitDetail": {
+      "kind": "struct",
+      "fields": [
+        "hash string",
+        "body string",
+        "files []core/hostapi.GitCommitFile",
+        "truncated bool"
+      ]
+    },
+    "core/hostapi.GitCommitFile": {
+      "kind": "struct",
+      "fields": [
+        "path string",
+        "status string"
+      ]
+    },
+    "core/hostapi.GitCommitSummary": {
+      "kind": "struct",
+      "fields": [
+        "hash string",
+        "parents []string",
+        "subject string",
+        "author string",
+        "timestamp int64"
+      ]
+    },
+    "core/hostapi.GitHistory": {
+      "kind": "struct",
+      "fields": [
+        "branches []core/hostapi.GitBranch",
+        "commits []core/hostapi.GitCommitSummary",
+        "truncated bool"
+      ]
+    },
     "core/hostapi.HarnessActivity": {
       "kind": "struct",
       "fields": [
@@ -3989,6 +4111,17 @@
         "title string ,omitempty",
         "status string ,omitempty",
         "text string ,omitempty"
+      ]
+    },
+    "core/hostapi.HarnessCatalogEntry": {
+      "kind": "struct",
+      "fields": [
+        "harness string",
+        "label string",
+        "status string",
+        "version string ,omitempty",
+        "updatedAt string ,omitempty",
+        "configOptions []core/hostapi.HarnessOption ,omitempty"
       ]
     },
     "core/hostapi.HarnessChoice": {
@@ -5699,6 +5832,7 @@
         "harnessSettings []core/hostapi.HarnessSetting ,omitempty",
         "harnessPaths []string ,omitempty",
         "modelRef string ,omitempty",
+        "serviceTier string ,omitempty",
         "effort string ,omitempty",
         "policy string ,omitempty",
         "maxSteps int ,omitempty",
@@ -6322,6 +6456,33 @@
       "fields": [
         "format string ,omitempty",
         "efforts []string ,omitzero"
+      ]
+    },
+    "desktop/backend.MuseAccess": {
+      "kind": "struct",
+      "fields": [
+        "generation string",
+        "namespace string",
+        "clientId string ,omitempty",
+        "version string",
+        "missing map[string][]string"
+      ]
+    },
+    "desktop/backend.MuseRequest": {
+      "kind": "struct",
+      "fields": [
+        "generation string",
+        "operation string",
+        "commandId string ,omitempty",
+        "body encoding/json.RawMessage"
+      ]
+    },
+    "desktop/backend.MuseResponse": {
+      "kind": "struct",
+      "fields": [
+        "data encoding/json.RawMessage ,omitempty",
+        "code string ,omitempty",
+        "unconfirmed bool ,omitempty"
       ]
     },
     "desktop/backend.PageMessage": {

@@ -66,6 +66,59 @@ func setDefaultModel(t *testing.T, r *Runtime, ref string) {
 	}
 }
 
+func TestFastPerTurnThroughDaemon(t *testing.T) {
+	path := useConfigDir(t)
+	var mu sync.Mutex
+	var tiers []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		tiers = append(tiers, string(body["service_tier"]))
+		mu.Unlock()
+		replyText(w, "ok")
+	}))
+	defer server.Close()
+	writeFile(t, path, `{"model":"test/a","providers":{"test":{"settings":{"baseURL":"`+server.URL+`/v1","serviceTier":"priority"},"models":{"a":{}}}},"agents":{"agent":{"serviceTier":"flex"}}}`)
+	r := openRuntime(t, canonicalDir(t))
+	trustOpen(t, r)
+	before := readFile(t, path)
+	state, err := r.ConfigState()
+	if err != nil || len(state.Models) != 1 || !state.Models[0].SupportsFast || state.Models[0].ServiceTier != "priority" {
+		t.Fatalf("native Fast capability: %+v, %v", state.Models, err)
+	}
+	ctx := t.Context()
+	s, err := r.CreateSession(ctx, "tier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, cfg := range []AgentConfig{
+		{ServiceTier: "none"}, {}, {Harness: "lcx", ServiceTier: "priority"}, {},
+		{ServiceTier: "none", Debug: &lcx.AgentDebugOptions{}},
+	} {
+		if i == 0 {
+			_, err = r.StartAgent(ctx, s.ID, cfg)
+		} else {
+			_, err = r.ContinueAgent(ctx, s.ID, "next", cfg)
+		}
+		if err != nil {
+			t.Fatalf("turn %d: %v", i, err)
+		}
+		waitIdle(t, r, ctx)
+		waitStatus(t, r, s.ID, "completed")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"", `"flex"`, `"priority"`, `"flex"`, ""}; !reflect.DeepEqual(tiers, want) {
+		t.Fatalf("service_tier on wire: %q, want %q", tiers, want)
+	}
+	if readFile(t, path) != before {
+		t.Fatal("turn override changed global settings")
+	}
+}
+
 // The M2.4 integration contract against the pinned Core and its real OpenAI-compatible adapter:
 // the picker's choice reaches the wire as the model's upstream id and is pinned on the session; a
 // later default change does not move the session; only an explicit selection re-pins it.

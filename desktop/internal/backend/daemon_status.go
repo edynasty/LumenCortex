@@ -227,6 +227,7 @@ func (r *Runtime) detachRetiredWorkspace() string {
 		// Even a failed reattach invalidates every observer of the old instance.
 		r.generation++
 	}
+	r.cancelCatalogRefreshesLocked()
 	r.host, r.attachment, r.workspace = nil, daemonAttachment{}, ""
 	r.clearWorktreeInspections()
 	return path

@@ -89,6 +89,43 @@ func (r *Runtime) ListHarnesses(ctx context.Context, generation uint64) ([]hosta
 	})
 }
 
+// HarnessCatalog reads or refreshes the pinned workspace catalog. Retire
+// discovery on a switch without waiting for the peer or stopping any run.
+func (r *Runtime) HarnessCatalog(ctx context.Context, refresh string, generation uint64) ([]hostapi.HarnessCatalogEntry, error) {
+	return harnessCall(ctx, r, &generation, func(h *hostAdapter) ([]hostapi.HarnessCatalogEntry, error) {
+		req := hostapi.HarnessCatalogRequest{Scope: h.client.Workspace(), Refresh: refresh}
+		if refresh == "" {
+			return h.client.HarnessCatalog(ctx, req)
+		}
+		r.mu.Lock()
+		if r.host != h || r.generation != generation {
+			r.mu.Unlock()
+			return nil, ErrWorkspaceChanged
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		done := ctx.Done()
+		if r.catalogRefreshes == nil {
+			r.catalogRefreshes = make(map[<-chan struct{}]context.CancelFunc)
+		}
+		r.catalogRefreshes[done] = cancel
+		r.mu.Unlock()
+		defer func() {
+			cancel()
+			r.mu.Lock()
+			delete(r.catalogRefreshes, done)
+			r.mu.Unlock()
+		}()
+		return h.client.HarnessCatalog(ctx, req)
+	})
+}
+
+func (r *Runtime) cancelCatalogRefreshesLocked() {
+	for _, cancel := range r.catalogRefreshes {
+		cancel()
+	}
+	r.catalogRefreshes = nil
+}
+
 // ProbeHarness accepts an empty session ID for a draft. It never submits a prompt.
 func (r *Runtime) ProbeHarness(ctx context.Context, sessionID, harness string, settings []hostapi.HarnessSetting, generation uint64) (hostapi.HarnessView, error) {
 	if !externalHarness(harness) {

@@ -971,6 +971,7 @@ export type ModelInfo = {
   reasoningFormat: string;
   efforts?: string[];
   serviceTier?: string;
+  supportsFast?: boolean;
   apiKeyEnv?: string;
   apiKeySet: boolean;
 };
@@ -1027,6 +1028,14 @@ export type HarnessChoice = { value: string; name: string };
 export type HarnessOption = {
   id: string; name: string; category?: string; currentValue: string; options?: HarnessChoice[] | null;
 };
+export type HarnessCatalogEntry = {
+  harness: string;
+  label: string;
+  status: "registered" | HarnessView["status"];
+  version?: string;
+  updatedAt?: string;
+  configOptions?: HarnessOption[] | null;
+};
 export type HarnessPermissionOption = { optionId: string; name: string; kind: string };
 export type HarnessPermission = { id: string; title: string; options?: HarnessPermissionOption[] | null };
 export type HarnessActivity = { id: string; kind: string; title?: string; status?: string; text?: string };
@@ -1049,6 +1058,8 @@ export type AgentConfig = {
   harnessSettings?: HarnessSetting[];
   harnessPaths?: string[];
   modelRef?: string;
+  // Native turn only. Omit to inherit, "priority" for Fast, "none" to turn it off.
+  serviceTier?: string;
   effort?: AgentEffort;
   policy?: "read-only" | "workspace" | "full";
   maxSteps?: number;
@@ -1369,6 +1380,19 @@ export type GitFileStatus = {
   path: string;
   index: string;
   worktree: string;
+};
+
+export type GitHistory = {
+  branches: { name: string; hash: string; current: boolean; remote: boolean }[];
+  commits: { hash: string; parents: string[]; subject: string; author: string; timestamp: number }[];
+  truncated: boolean;
+};
+
+export type GitCommitDetail = {
+  hash: string;
+  body: string;
+  files: { path: string; status: string }[];
+  truncated: boolean;
 };
 
 export type GitStatus = {

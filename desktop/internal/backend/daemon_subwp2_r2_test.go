@@ -203,10 +203,9 @@ func TestDaemonLongExecutionStillStopsOnInterruptAndCancel(t *testing.T) {
 	}
 }
 
-// NEON-W3S2-02: a client registered with the 1.6 grant set on a non-default daemon instance (custom
-// runtime and state directories) is widened to Desktop's full 1.7 set when it connects, and a 1.7
-// method that needs one of the new explicit grants then answers.
-func TestDaemonGrantWideningOnACustomInstance(t *testing.T) {
+// A custom client can deliberately retain a narrower set and an explicitly
+// granted private capability. Reconnection may neither widen nor replace it.
+func TestDaemonGrantPreservationOnACustomInstance(t *testing.T) {
 	f := newDaemonFixture(t)
 	bin := os.Getenv(DaemonBinaryEnv)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -233,6 +232,7 @@ func TestDaemonGrantWideningOnACustomInstance(t *testing.T) {
 	if len(reduced) == len(desktopDaemonGrants()) {
 		t.Fatal("no 1.7 explicit grant to withhold")
 	}
+	reduced = append(reduced, hostapi.CapBotInspect)
 	const clientID = "lumencortex-desktop-v16grants"
 	out := run(append(append([]string{"daemon", "client", "register"}, f.flags...),
 		"--principal", hostPrincipal, "--client-id", clientID, "--policy", "full", "--delegation", "isolated", "--grants", strings.Join(reduced, ","))...)
@@ -250,24 +250,11 @@ func TestDaemonGrantWideningOnACustomInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.open(t)
 	c := f.control(t)
-	if missing := withheldGrants(c); len(missing) != 0 {
-		t.Fatalf("still withheld after connecting: %v", missing)
-	}
-	for _, g := range desktopDaemonGrants() {
-		if s := c.Capability(g); !s.Permitted {
-			t.Fatalf("%s not permitted: %+v", g, s)
-		}
+	if c.Capability(hostapi.CapSessionsToolOutputsRead).Permitted || !c.Capability(hostapi.CapBotInspect).Permitted || c.Capability(hostapi.CapDispatchExecute).Permitted {
+		t.Fatal("connecting replaced explicit grants")
 	}
 	if rec := f.r.daemon.loadRecord(); rec.ClientID != clientID {
-		t.Fatalf("the kept identity changed to %q: widening registered a new client", rec.ClientID)
-	}
-	session, err := f.r.CreateSession(t.Context(), "widened")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.r.SessionToolOutputs(t.Context(), session.ID, 10); err != nil {
-		t.Fatalf("session.toolOutputs (%s) after widening: %v", hostapi.CapSessionsToolOutputsRead, err)
+		t.Fatal("existing client replaced")
 	}
 }

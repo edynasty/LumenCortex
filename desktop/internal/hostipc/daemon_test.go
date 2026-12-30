@@ -555,15 +555,20 @@ func TestPinnedDaemonHost13Primitives(t *testing.T) {
 
 // Host API 1.10 adds the three external execution methods behind a daemon-only, explicitly granted
 // capability; 1.11 adds the ordinary live reply stream; 1.12 adds the opt-in registry read.
+// 1.13 adds a native Start option without changing grants; 1.14 adds two opt-in Git reads.
 func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
-	if hostapi.APIVersion != "1.12" || len(hostapi.Catalog()) != 213 {
-		t.Fatalf("Host API %s with %d methods, want 1.12 with 213", hostapi.APIVersion, len(hostapi.Catalog()))
-	}
-	v17 := 0
+	// Check the negotiated 1.14 surface, not the size of a newer server's catalog.
+	v17, available := 0, 0
 	for _, m := range hostapi.Catalog() {
 		if hostapi.IsV17Method(m.Name) {
 			v17++
 		}
+		if hostapi.MethodAvailableAt(m, 14) {
+			available++
+		}
+	}
+	if hostapi.APIMajor != 1 || hostapi.APIMinor < 14 || available != 215 {
+		t.Fatalf("Host API %s exposes %d methods at 1.14, want 215", hostapi.APIVersion, available)
 	}
 	if v17 != 29 {
 		t.Fatalf("%d 1.7 methods, want 29", v17)
@@ -574,6 +579,9 @@ func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
 	}
 	if !hostapi.IsDaemonOnlyCapability(hostapi.CapExternalHarness) || !granted[hostapi.CapExternalHarness] {
 		t.Fatal("external harness must be explicitly granted to the Desktop daemon client")
+	}
+	if !granted[hostapi.CapGitHistory] {
+		t.Fatal("Git history must be explicitly granted to the Desktop daemon client")
 	}
 	explicit, added := 0, 0
 	for _, c := range hostapi.SupportedCapabilities() {
@@ -608,7 +616,7 @@ func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
 
 // explicitCapability is any capability "--grants all" withholds.
 func explicitCapability(c string) bool {
-	return hostapi.IsV15AddedCapability(c) || hostapi.IsV16ExplicitCapability(c) || hostapi.IsV17ExplicitCapability(c) || c == hostapi.CapExternalHarness
+	return hostapi.IsBotCapability(c) || hostapi.IsV15AddedCapability(c) || hostapi.IsV16ExplicitCapability(c) || hostapi.IsV17ExplicitCapability(c) || c == hostapi.CapExternalHarness || c == hostapi.CapGitHistory
 }
 
 // The explicit principal is permitted every explicit capability (the Cognitive experience aside),
@@ -667,5 +675,13 @@ func TestPinnedDaemonHarnessAllExcludesExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = all.transport.Call(ctx, hostapi.MethodListHarnesses, params)
+	requireCode(t, err, hostapi.CodePermissionDenied)
+	catalog := hostapi.HarnessCatalogRequest{Scope: scope}
+	if entries, err := owner.Host.HarnessCatalog(ctx, catalog); err != nil || len(entries) != 0 {
+		t.Fatalf("untrusted catalog: %+v, %v", entries, err)
+	}
+	_, err = all.Host.HarnessCatalog(ctx, catalog)
+	requireCode(t, err, hostapi.CodePermissionDenied)
+	_, err = all.transport.Call(ctx, hostapi.MethodHarnessCatalog, params)
 	requireCode(t, err, hostapi.CodePermissionDenied)
 }

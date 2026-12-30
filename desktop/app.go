@@ -444,6 +444,14 @@ func (a *App) SessionFindFiles(sessionID, pattern, path string, limit int) (back
 	return a.backend.SessionFindFiles(context.Background(), sessionID, pattern, path, limit)
 }
 
+func (a *App) GitHistory(sessionID, ref string, limit int) (backend.GitHistory, error) {
+	return a.backend.GitHistory(a.life, sessionID, ref, limit)
+}
+
+func (a *App) GitCommitDetail(sessionID, hash string) (backend.GitCommitDetail, error) {
+	return a.backend.GitCommitDetail(a.life, sessionID, hash)
+}
+
 func (a *App) GitStatus() (backend.GitStatus, error) {
 	return a.backend.GitStatus(context.Background())
 }

@@ -57,6 +57,18 @@ func TestHarnessIntentKeepsNativeOptionsOutOfExternalRequests(t *testing.T) {
 	}
 }
 
+func TestFastRejectsUnsupportedStartsBeforeDispatch(t *testing.T) {
+	r := &Runtime{}
+	for _, cfg := range []AgentConfig{
+		{Harness: "agy", ServiceTier: "priority"}, {Harness: "other", ServiceTier: "none"},
+		{ServiceTier: "fast"}, {ServiceTier: " priority "}, {ServiceTier: "flex", Debug: &lcx.AgentDebugOptions{}},
+	} {
+		if _, err := r.StartAgent(t.Context(), "session", cfg); !errors.Is(err, ErrStartOptionUnsupported) {
+			t.Errorf("unsupported service tier reached workspace: %+v, %v", cfg, err)
+		}
+	}
+}
+
 func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
 	r, _ := openHostRuntime(t)
 	ctx := t.Context()
@@ -73,6 +85,11 @@ func TestHarnessStaleGenerationStopsBeforeDispatch(t *testing.T) {
 	for _, generation := range []uint64{0, displayed} {
 		if entries, err := r.ListHarnesses(ctx, generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
 			t.Fatalf("registry at generation %d: %+v, %v", generation, entries, err)
+		}
+		for _, refresh := range []string{"", "stale", "all"} {
+			if entries, err := r.HarnessCatalog(ctx, refresh, generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
+				t.Fatalf("catalog %q at generation %d: %+v, %v", refresh, generation, entries, err)
+			}
 		}
 		for _, id := range []string{"", "existing"} {
 			if view, err := r.ProbeHarness(ctx, id, "agy", nil, generation); !errors.Is(err, ErrWorkspaceChanged) || view.Status != "" {
@@ -114,6 +131,45 @@ func TestHarnessRegistryDiscardedAcrossWorkspaceSwitch(t *testing.T) {
 	}
 	if entries, err := r.ListHarnesses(ctx, generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
 		t.Fatalf("registry leaked across attachments: %+v, %v", entries, err)
+	}
+}
+
+func TestHarnessCatalogDiscardedAcrossWorkspaceSwitch(t *testing.T) {
+	r, workspace := openHostRuntime(t)
+	ctx := t.Context()
+	generation := r.Generation()
+	wantScope := r.host.client.Workspace()
+	tr := daemonWorkspaceTransport(t, r)
+	dialSubWP2Fixture(t, r, &subWP2Transport{Transport: tr, call: func(rpcCtx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+		if method == hostapi.MethodHandshake {
+			return tr.Call(rpcCtx, method, raw)
+		}
+		var req hostapi.HarnessCatalogRequest
+		if err := json.Unmarshal(raw, &req); method != hostapi.MethodHarnessCatalog || err != nil || req.Scope != wantScope || req.Refresh != "stale" {
+			t.Fatalf("unexpected catalog request %s: %+v, %v", method, req, err)
+		}
+		for _, target := range []string{canonicalDir(t), workspace} {
+			if _, err := r.OpenWorkspace(ctx, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !errors.Is(rpcCtx.Err(), context.Canceled) {
+			t.Fatal("workspace switch did not cancel in-flight discovery")
+		}
+		// Even a transport that won the race with cancellation may not
+		// publish the previous attachment's response in the new workspace.
+		return json.RawMessage(`{"entries":[{"harness":"example","label":"Private agent","status":"ready"}]}`), nil
+	}})
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := r.HarnessCatalog(cancelled, "all", generation); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled discovery: %v", err)
+	}
+	if _, err := r.HarnessCatalog(ctx, "force", generation); !isHostCode(err, hostapi.CodeInvalidArgument) {
+		t.Fatalf("invalid refresh: %v", err)
+	}
+	if entries, err := r.HarnessCatalog(ctx, "stale", generation); !errors.Is(err, ErrWorkspaceChanged) || entries != nil {
+		t.Fatalf("catalog leaked across attachments: %+v, %v", entries, err)
 	}
 }
 

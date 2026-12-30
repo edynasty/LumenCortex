@@ -38,13 +38,12 @@ const (
 	daemonStateDirEnv   = "LCX_DESKTOP_DAEMON_STATE_DIR"
 )
 
-// desktopDaemonGrants is the explicit grant list of Desktop's daemon client: every supported capability
-// that is not embedded-only, the 1.5, 1.6 and 1.7 explicit ones included ("all" leaves all of those
-// out) and the 1.8 provider probe, and the context-graph experience only with LCX_COGNITION=1.
+// Registration covers the interactive Desktop, never private Bot, Goal,
+// Sentinel or dispatch capabilities. The owner grants those separately.
 func desktopDaemonGrants() []string {
 	grants := []string{}
 	for _, c := range hostapi.SupportedCapabilities() {
-		if hostapi.IsEmbeddedOnlyCapability(c) {
+		if hostapi.IsEmbeddedOnlyCapability(c) || hostapi.IsBotCapability(c) {
 			continue
 		}
 		if c == hostapi.CapSessionContextExperience && !cognitionEnabled() {
@@ -99,6 +98,7 @@ type daemonConn struct {
 	// daemonExecutionCallTimeout; it is handshaken with transport and closed with it.
 	execTransport  *hostclient.IPCTransport
 	control        *hostclient.Client
+	controlEpoch   string // opaque, replaced on each successful dial
 	endpoint       daemonEndpoint
 	record         daemonClientRecord
 	companion      daemonBuild
@@ -245,8 +245,8 @@ func (d *daemonConn) ensureLocked(ctx context.Context) error {
 	return nil
 }
 
-// dialLocked authenticates with the kept client identity, registering one the first time (or when the
-// daemon no longer knows it) and widening its grants once when the handshake withholds any of them.
+// A handshake describes the owner's grants. It is not authorization to repair
+// a partial client by replacing its grants (including any private grants).
 func (d *daemonConn) dialLocked(ctx context.Context) error {
 	envToken := os.Getenv(daemonTokenEnv)
 	if envToken != "" {
@@ -280,22 +280,13 @@ func (d *daemonConn) dialLocked(ctx context.Context) error {
 			t.Close()
 			return hostapi.NewError(hostapi.CodeUnavailable, "daemon instance changed during connection")
 		}
-		if missing := withheldGrants(c); len(missing) > 0 {
-			t.Close()
-			if envToken != "" || attempt > 0 || d.record.ClientID == "" {
-				return hostapi.NewError(hostapi.CodePermissionDenied, "the daemon client lacks grants: "+strings.Join(missing, ","))
-			}
-			if _, err := d.cli(ctx, []string{"daemon", "client", "grants"}, "--grants", strings.Join(desktopDaemonGrants(), ","), d.record.ClientID); err != nil {
-				return err
-			}
-			continue
-		}
 		execT, err := d.dialExecution(ctx)
 		if err != nil {
 			t.Close()
 			return err
 		}
 		d.transport, d.execTransport, d.control = t, execT, c
+		d.controlEpoch = rand.Text()
 		return nil
 	}
 }
@@ -326,16 +317,6 @@ func (d *daemonConn) closeTransportsLocked() {
 	d.transport.Close()
 	d.execTransport.Close()
 	d.control, d.transport, d.execTransport = nil, nil, nil
-}
-
-func withheldGrants(c *hostclient.Client) []string {
-	var missing []string
-	for _, g := range desktopDaemonGrants() {
-		if s := c.Capability(g); s.Supported && !s.Permitted {
-			missing = append(missing, g)
-		}
-	}
-	return missing
 }
 
 func (d *daemonConn) registerLocked(ctx context.Context) error {
@@ -597,6 +578,7 @@ func (r *Runtime) openDaemonWorkspace(ctx context.Context, path string) (Workspa
 	}
 	r.mu.Lock()
 	previous := r.attachment
+	r.cancelCatalogRefreshesLocked()
 	r.host = adapter
 	r.workspace = state.Workspace
 	r.attachment = daemonAttachment{ServerInstanceID: endpoint.ServerInstanceID, WorkspaceID: opened.Workspace.WorkspaceID, AttachmentID: opened.AttachmentID, DBIncarnation: opened.DBIncarnation}
@@ -633,6 +615,7 @@ func (r *Runtime) releaseAttachment(ctx context.Context, a daemonAttachment, ins
 func (r *Runtime) closeDaemonSession() {
 	r.mu.Lock()
 	a := r.attachment
+	r.cancelCatalogRefreshesLocked()
 	r.host, r.attachment, r.workspace = nil, daemonAttachment{}, ""
 	r.clearWorktreeInspections()
 	r.mu.Unlock()

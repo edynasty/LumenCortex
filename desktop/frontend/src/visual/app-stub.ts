@@ -1,6 +1,7 @@
 import type { ContextGraphView } from "../lib/context-evidence-types";
 import type { AppAPI } from "../lib/bridge";
-import type { ProjectState, AgentConfig, HarnessSetting, HarnessView } from "../types";
+import { museFixture } from "./muse-fixture";
+import type { ProjectState, AgentConfig, HarnessCatalogEntry, HarnessSetting, HarnessView } from "../types";
 import type { ExecutionNotebook, GitStatus, Message, Session, SessionRuntime, StartOutcome, TaskStateInfo, WorkflowSummary, WorkspaceState, WorktreeHandoffPlan } from "../types";
 import {
   checkpoints,
@@ -33,6 +34,7 @@ import {
   workspace,
 } from "./fixture-data";
 import { liveReplies, liveTranscript } from "./live-fixture";
+import { gitCommitDetail, gitHistory } from "./git-history";
 import { noProjectDir, otherProjects, otherTranscript } from "./projects-fixture";
 import { taskSession, taskThreadMessages, visualTaskList, visualTaskTree } from "./task-fixture";
 
@@ -356,6 +358,15 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     const warnings = trusted ? config.warnings.filter((item) => item.code !== "untrusted_override") : config.warnings;
     return { ...config, workspace: open ? openPath : "", trusted, warnings };
   }
+  function registry() {
+    if (scenario === "legacy") throw new Error("NOT_SUPPORTED");
+    return [
+      { id: "omp", label: "OMP", loginCommand: "omp login" },
+      { id: "agy", label: "Antigravity", loginCommand: "agy acp --login" },
+      { id: "opencode", label: "OpenCode", loginCommand: "opencode auth login" },
+      ...(trusted ? [{ id: "review-agent", label: "Review Agent", loginCommand: "review-agent auth login" }] : []),
+    ];
+  }
   function selections(id: string, changes: HarnessSetting[]) {
     return [...(views.get(id)?.settings ?? []).filter((saved) => !changes.some((c) => c.id === saved.id)), ...changes];
   }
@@ -402,6 +413,7 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
   const notebookCopy = (): ExecutionNotebook => JSON.parse(JSON.stringify(notebookDoc));
   return {
     ...visualAppStub(),
+    ...museFixture(),
     // DESK-W3 Terminal: the visual fixture runs in Embedded mode.
     ListManagedTerminals: async () => null,
     MCPConfigScopeView: async () => null,
@@ -593,17 +605,21 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     CreateSession: async (goal) => createSession(goal, "local"),
     CreateSessionWithRuntime: async (goal, _paths, kind) => createSession(goal, kind),
     CreateHarnessSession: async (goal, _paths, kind, _base, harness, _generation) => replace({ ...createSession(goal, kind), modelRef: undefined, harness }),
-    ListHarnesses: async () => {
-      if (scenario === "legacy") throw new Error("NOT_SUPPORTED");
-      return [
-        { id: "omp", label: "OMP", loginCommand: "omp login" },
-        { id: "agy", label: "Antigravity", loginCommand: "agy acp --login" },
-        { id: "opencode", label: "OpenCode", loginCommand: "opencode auth login" },
-        ...(trusted ? [{ id: "review-agent", label: "Review Agent", loginCommand: "review-agent auth login" }] : []),
-      ];
+    ListHarnesses: async () => registry(),
+    HarnessCatalog: async (refresh, requested) => {
+      if (requested !== generation) throw new Error("WORKSPACE_CHANGED");
+      if (!trusted) return [];
+      return registry().map<HarnessCatalogEntry>(({ id: harness, label }) => {
+        if (!scenario || scenario === "missing" || (scenario === "large" && harness !== "omp")) return { harness, label, status: "missing" };
+        if (scenario === "auth_required" || scenario === "setup_required" || scenario === "protocol_error") return { harness, label, status: scenario };
+        if (!refresh && harness !== "omp") return { harness, label, status: "registered" };
+        const { configOptions, version } = catalog(harness, []);
+        return { harness, label, status: "ready", version, updatedAt: at(0), configOptions };
+      });
     },
     DiscoverHarness: async (id, harness, settings, _generation) => {
       if (!trusted) return { harness, status: "untrusted" };
+      if (!scenario || (scenario === "large" && harness !== "omp")) return { harness, status: "missing" };
       if (scenario === "missing" || scenario === "auth_required" || scenario === "setup_required" || scenario === "protocol_error") {
         return { harness, status: scenario };
       }
@@ -707,6 +723,8 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     SessionSearchText: async (_sessionId, query, path, limit) => visualSearchText(query, path, limit),
     SessionFindFiles: async (_sessionId, pattern, path, limit) => visualFindFiles(pattern, path, limit),
     // A fresh object per answer, as the bridge's JSON decoding gives the app.
+    GitHistory: gitHistory,
+    GitCommitDetail: gitCommitDetail,
     GitStatus: async () => ({ files: mainStatus.files }),
     GitDiff: async (path, staged) => {
       const content = `diff --git a/${path} b/${path}\n@@ -1,3 +1,3 @@\n-old line\n+new line\n context\n`;

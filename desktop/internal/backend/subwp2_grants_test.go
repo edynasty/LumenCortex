@@ -6,9 +6,8 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-// DT-08: Desktop's daemon client registers an explicit grant set (desktopDaemonGrants). Every
-// supported capability that is not embedded-only is permitted on the connection, except the
-// context-graph experience, which follows the Cognitive opt-in (off in v0.3.0).
+// Private operations are never part of the interactive registration, even
+// with the independent context-graph experience opt-in.
 func TestDaemonGrantsFollowTheCognitiveOptIn(t *testing.T) {
 	for _, tc := range []struct {
 		name, reading string
@@ -23,7 +22,7 @@ func TestDaemonGrantsFollowTheCognitiveOptIn(t *testing.T) {
 			for _, c := range hostapi.SupportedCapabilities() {
 				s := r.host.client.Capability(c)
 				permitted := s.Supported && s.Available && s.Permitted
-				want := !hostapi.IsEmbeddedOnlyCapability(c)
+				want := !hostapi.IsEmbeddedOnlyCapability(c) && !hostapi.IsBotCapability(c)
 				if c == hostapi.CapSessionContextExperience {
 					want = tc.experience
 				}

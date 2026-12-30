@@ -186,6 +186,8 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"ProviderConnectionResult": reflect.TypeOf(backend.ProviderConnectionResult{}),
 		"ProviderModelsResult":     reflect.TypeOf(backend.ProviderModelsResult{}),
 		"ProviderProbeFailure":     reflect.TypeOf(hostapi.ProviderProbeFailure{}),
+		"GitHistory":               reflect.TypeOf(backend.GitHistory{}),
+		"GitCommitDetail":          reflect.TypeOf(backend.GitCommitDetail{}),
 		// DT04-CR-04: the redacted plugin catalog the Host answers, as the page reads it.
 		"PluginCatalog":       reflect.TypeOf(backend.PluginCatalog{}),
 		"PluginInfo":          reflect.TypeOf(backend.PluginInfo{}),

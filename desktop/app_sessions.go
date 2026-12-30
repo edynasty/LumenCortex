@@ -28,6 +28,17 @@ func (a *App) ListHarnesses(generation uint64) ([]hostapi.HarnessDescriptor, err
 	return a.backend.ListHarnesses(ctx, generation)
 }
 
+func (a *App) HarnessCatalog(refresh string, generation uint64) ([]hostapi.HarnessCatalogEntry, error) {
+	deadline := a.inspectionContext
+	if refresh != "" {
+		deadline = a.controlContext
+	}
+	ctx, cancel := deadline()
+	defer cancel()
+	defer context.AfterFunc(a.life, cancel)()
+	return a.backend.HarnessCatalog(ctx, refresh, generation)
+}
+
 func (a *App) DiscoverHarness(sessionID, harness string, settings []hostapi.HarnessSetting, generation uint64) (hostapi.HarnessView, error) {
 	ctx, cancel := a.controlContext()
 	defer cancel()

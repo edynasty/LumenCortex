@@ -25,6 +25,19 @@ func (a *App) hubContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, 60*time.Second)
 }
 
+// Muse belongs to the verified global daemon, not the focused project.
+func (a *App) GetMuseAccess() (backend.MuseAccess, error) {
+	ctx, cancel := a.inspectionContext()
+	defer cancel()
+	return a.backend.MuseAccess(ctx)
+}
+
+func (a *App) MuseCall(request backend.MuseRequest) (backend.MuseResponse, error) {
+	ctx, cancel := a.hubContext()
+	defer cancel()
+	return a.backend.MuseCall(ctx, request)
+}
+
 func (a *App) ConfigureHub(id string, specs []backend.HubTaskSpec) error {
 	ctx, cancel := a.inspectionContext()
 	defer cancel()

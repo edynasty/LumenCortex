@@ -111,8 +111,14 @@ for line in sys.stdin:
 	if err != nil || !slices.Contains(entries, custom) {
 		t.Fatalf("registry: %+v, %v", entries, err)
 	}
+	cached, err := app.HarnessCatalog("", generation)
+	if err != nil || !slices.ContainsFunc(cached, func(entry hostapi.HarnessCatalogEntry) bool {
+		return entry.Harness == custom.ID && entry.Label == custom.Label && entry.Status == "registered" && len(entry.ConfigOptions) == 0
+	}) {
+		t.Fatalf("passive catalog: %+v, %v", cached, err)
+	}
 	if _, err := os.Stat(trace); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("registry must not launch the peer: %v", err)
+		t.Fatalf("registry and cache reads must not launch the peer: %v", err)
 	}
 	if rejected, err := app.CreateHarnessSession("unknown", nil, backend.RuntimeLocal, "", "unregistered", generation); err == nil || rejected.ID != "" {
 		t.Fatalf("created unregistered session: %+v, %v", rejected, err)

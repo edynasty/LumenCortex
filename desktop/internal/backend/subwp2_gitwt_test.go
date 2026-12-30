@@ -46,6 +46,25 @@ func TestHostGitWorktreeReadsAndRevokedGrants(t *testing.T) {
 		name string
 		run  func() error
 	}{
+		{"checkout histories", func() error {
+			project, err := r.GitHistory(ctx, "", "", 10)
+			if err != nil || len(project.Commits) == 0 || project.Commits[0].Hash != gitIn(t, root, "rev-parse", "HEAD") {
+				t.Fatalf("project history: %+v, %v", project, err)
+			}
+			history, err := r.GitHistory(ctx, session.ID, "", 10)
+			if err != nil || len(history.Commits) != len(project.Commits)+1 || history.Commits[1].Hash != project.Commits[0].Hash {
+				t.Fatalf("session history: %+v, %v", history, err)
+			}
+			hash := history.Commits[0].Hash
+			if _, err := r.GitCommitDetail(ctx, "", hash); hostapi.CodeOf(err) != hostapi.CodeNotFound {
+				t.Fatalf("private session commit visible in project: %v", err)
+			}
+			detail, err := r.GitCommitDetail(ctx, session.ID, hash)
+			if err == nil && (detail.Hash != hash || len(detail.Files) != 1 || detail.Files[0].Path != "feature.txt" || detail.Files[0].Status != "A") {
+				t.Fatalf("session commit: %+v", detail)
+			}
+			return err
+		}},
 		{"project status", func() error {
 			v, err := r.GitStatus(ctx)
 			if err == nil && (v.Incomplete || len(v.Files) != 1 || v.Files[0].Path != "README.md" || v.Files[0].Worktree != "M") {
@@ -109,6 +128,19 @@ func TestHostGitWorktreeReadsAndRevokedGrants(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestHostGitHistoryOrdinaryFolder(t *testing.T) {
+	useConfigDir(t)
+	r := newTestRuntime(t)
+	defer r.Close()
+	if _, err := r.OpenWorkspace(t.Context(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	trustOpen(t, r)
+	if _, err := r.GitHistory(t.Context(), "", "", 10); err == nil || err.Error() != "NOT_GIT_REPOSITORY" {
+		t.Fatalf("ordinary folder: %v", err)
 	}
 }
 

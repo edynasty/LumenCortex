@@ -90,6 +90,9 @@ func (r *Runtime) WatchAgentDebug(ctx context.Context, sessionID, runID, afterRe
 // startDebugDaemonLocked dispatches a debug start through Host API 1.6. The caller holds r.mu.RLock.
 // It deliberately does not reconcile or retry: a refusal or unknown result is the user's answer.
 func (r *Runtime) startDebugDaemonLocked(ctx context.Context, sessionID, input string, cfg AgentConfig) (StartOutcome, error) {
+	if err := hostapi.CheckStartServiceTier(cfg.Harness, cfg.ServiceTier); err != nil {
+		return StartOutcome{}, fmt.Errorf("%w: %v", ErrStartOptionUnsupported, err)
+	}
 	h, attachment, err := r.daemonHostLocked()
 	if err != nil {
 		return StartOutcome{}, err
@@ -106,7 +109,7 @@ func (r *Runtime) startDebugDaemonLocked(ctx context.Context, sessionID, input s
 	}
 	intent := hostapi.AgentDebugStartIntent{
 		Mode: hostapi.ModeInteractive, Input: input, Model: strings.TrimSpace(cfg.ModelRef),
-		Effort: strings.TrimSpace(cfg.Effort), Limits: limits,
+		Effort: strings.TrimSpace(cfg.Effort), ServiceTier: cfg.ServiceTier, Limits: limits,
 		DeniedToolIDs: mergeToolDenylists(cfg.ToolDenylist),
 	}
 	// Core's two-layer contract distinguishes the first turn from a continuation. A new

@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 	lcx "github.com/edynasty/LumenCortex/runtime"
@@ -36,6 +38,39 @@ func (r *Runtime) gitReadScope(sessionID string, sessionScoped bool) (*hostAdapt
 		return nil, hostapi.Scope{}, hostapi.NewError(hostapi.CodeInvalidArgument, "session is required")
 	}
 	return h, h.client.Session(sessionID), nil
+}
+
+type GitHistory = hostapi.GitHistory
+type GitCommitDetail = hostapi.GitCommitDetail
+
+// Wails only transports Error(), not the Host's structured details. Preserve
+// the distinction between an ordinary folder and an older/unsupported host.
+func gitHistoryError(err error) error {
+	var details struct {
+		Reason string `json:"reason"`
+	}
+	if he, ok := hostapi.AsError(err); ok && he.Code == hostapi.CodePreconditionFailed && json.Unmarshal(he.Details, &details) == nil && details.Reason == "not_git_repository" {
+		return errors.New("NOT_GIT_REPOSITORY")
+	}
+	return err
+}
+
+func (r *Runtime) GitHistory(ctx context.Context, sessionID, ref string, limit int) (GitHistory, error) {
+	h, scope, err := r.gitReadScope(sessionID, sessionID != "")
+	if err != nil {
+		return GitHistory{}, err
+	}
+	v, err := h.client.GitHistory(ctx, hostapi.GitHistoryRequest{Scope: scope, Ref: ref, Limit: limit})
+	return v, gitHistoryError(err)
+}
+
+func (r *Runtime) GitCommitDetail(ctx context.Context, sessionID, hash string) (GitCommitDetail, error) {
+	h, scope, err := r.gitReadScope(sessionID, sessionID != "")
+	if err != nil {
+		return GitCommitDetail{}, err
+	}
+	v, err := h.client.GitCommitDetail(ctx, hostapi.GitCommitDetailRequest{Scope: scope, Hash: hash})
+	return v, gitHistoryError(err)
 }
 
 func (r *Runtime) GitStatus(ctx context.Context) (GitStatus, error) {

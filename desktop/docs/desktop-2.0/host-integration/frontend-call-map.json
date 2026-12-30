@@ -507,6 +507,7 @@
       "target": "host",
       "coreTypes": 5,
       "callers": [
+        "app/hooks/useMuseAttention.ts",
         "components/settings/DaemonSection.tsx"
       ]
     },
@@ -619,6 +620,16 @@
       "coreTypes": 1,
       "callers": [
         "components/extensions/useMCPWorkspaceController.ts"
+      ]
+    },
+    {
+      "method": "GetMuseAccess",
+      "domain": "task",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useMuse.ts",
+        "app/hooks/useMuseAttention.ts"
       ]
     },
     {
@@ -831,7 +842,16 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
+      ]
+    },
+    {
+      "method": "GitCommitDetail",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": [
+        "components/scm/CommitDetail.tsx"
       ]
     },
     {
@@ -840,7 +860,16 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
+      ]
+    },
+    {
+      "method": "GitHistory",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 3,
+      "callers": [
+        "components/scm/GitLog.tsx"
       ]
     },
     {
@@ -849,7 +878,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -858,7 +887,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -867,7 +896,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -876,7 +905,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts",
+        "components/changes/git-endpoint.ts",
         "components/scm/useSourceControlPage.tsx"
       ]
     },
@@ -886,7 +915,16 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
+      ]
+    },
+    {
+      "method": "HarnessCatalog",
+      "domain": "execution",
+      "target": "host",
+      "coreTypes": 3,
+      "callers": [
+        "app/hooks/useHarness.ts"
       ]
     },
     {
@@ -1092,6 +1130,16 @@
       ]
     },
     {
+      "method": "MuseCall",
+      "domain": "task",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useMuse.ts",
+        "app/hooks/useMuseAttention.ts"
+      ]
+    },
+    {
       "method": "NoProjectDir",
       "domain": "desktop",
       "target": "desktop",
@@ -1223,6 +1271,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
+        "components/changes/useChanges.ts",
         "components/ide/checkout-endpoint.ts"
       ]
     },
@@ -1561,7 +1610,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -1570,7 +1619,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -1579,7 +1628,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -1588,7 +1637,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -1597,7 +1646,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -1606,8 +1655,8 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useDeliveryReads.ts",
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts",
+        "components/review/useDeliveryReads.ts"
       ]
     },
     {
@@ -1616,7 +1665,7 @@
       "target": "host",
       "coreTypes": 1,
       "callers": [
-        "components/review/useReviewState.ts"
+        "components/changes/git-endpoint.ts"
       ]
     },
     {
@@ -2002,7 +2051,7 @@
       "coreTypes": 2,
       "callers": [
         "components/review/useDeliveryReads.ts",
-        "components/review/useReviewState.ts"
+        "components/scm/useSourceControlPage.tsx"
       ]
     },
     {

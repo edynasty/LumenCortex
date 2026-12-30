@@ -115,6 +115,9 @@ func (r *Runtime) startAgent(ctx context.Context, sessionID, input string, cfg A
 // External agents own their runtime settings. Never apply the native defaults or claim that the
 // native model, policy, tool list, delegation or limits constrain an external agent.
 func startIntentRequest(sessionID, input string, cfg AgentConfig) (hostapi.StartIntentRequest, error) {
+	if err := hostapi.CheckStartServiceTier(cfg.Harness, cfg.ServiceTier); err != nil {
+		return hostapi.StartIntentRequest{}, fmt.Errorf("%w: %v", ErrStartOptionUnsupported, err)
+	}
 	if cfg.Harness != "" && cfg.Harness != "lcx" {
 		return harnessIntent(sessionID, input, cfg)
 	}
@@ -140,14 +143,15 @@ func startIntentRequest(sessionID, input string, cfg AgentConfig) (hostapi.Start
 		}
 	}
 	req := hostapi.StartIntentRequest{
-		CommandID:  newCommandID(),
-		Input:      input,
-		AgentID:    strings.TrimSpace(cfg.Agent),
-		ModelRef:   strings.TrimSpace(cfg.ModelRef),
-		Effort:     strings.TrimSpace(cfg.Effort),
-		Mode:       hostapi.ModeInteractive,
-		Policy:     hostapi.Policy(normalizedPolicy(cfg.Policy)),
-		Delegation: strings.TrimSpace(cfg.Delegation),
+		CommandID:   newCommandID(),
+		Input:       input,
+		AgentID:     strings.TrimSpace(cfg.Agent),
+		ModelRef:    strings.TrimSpace(cfg.ModelRef),
+		ServiceTier: cfg.ServiceTier,
+		Effort:      strings.TrimSpace(cfg.Effort),
+		Mode:        hostapi.ModeInteractive,
+		Policy:      hostapi.Policy(normalizedPolicy(cfg.Policy)),
+		Delegation:  strings.TrimSpace(cfg.Delegation),
 		// Core applies the workspace tool policy at Start, so only the run's own denylist is sent.
 		DeniedToolIDs:        mergeToolDenylists(cfg.ToolDenylist),
 		RequiredCapabilities: []string{hostapi.CapStartRefusals},

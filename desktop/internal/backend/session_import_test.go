@@ -354,8 +354,8 @@ func TestSessionImportRequiresWorkspace(t *testing.T) {
 	}
 }
 
-// The built-in OMP plugin is the catalog's one source; disabling it removes the source and refuses
-// imports, and enabling it again restores both.
+// The fixture has only an OMP history directory, but several importers are installed. Disabling
+// OMP must remove that source without changing the other importers.
 func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	workspace := canonicalDir(t)
 	useOMPFixture(t, workspace)
@@ -386,10 +386,17 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	if catalog.APIVersion < 1 || catalog.StatePath == nil || catalog.StatePath.Kind != "global_plugins_file" || !catalog.StateReadable || catalog.StateError != "" {
 		t.Fatalf("catalog = %+v", catalog)
 	}
-	if len(catalog.Plugins) != 1 {
-		t.Fatalf("plugins = %+v", catalog.Plugins)
+	ompPlugin := func(catalog PluginCatalog) PluginInfo {
+		t.Helper()
+		for _, row := range catalog.Plugins {
+			if row.Manifest.ID == ompPluginID {
+				return row
+			}
+		}
+		t.Fatal("missing OMP plugin")
+		return PluginInfo{}
 	}
-	plugin := catalog.Plugins[0]
+	plugin := ompPlugin(catalog)
 	if plugin.Manifest.ID != ompPluginID || !plugin.Builtin || !plugin.Enabled || plugin.State != string(lcx.PluginRunning) {
 		t.Fatalf("plugin = %+v", plugin)
 	}
@@ -417,8 +424,14 @@ func TestDisablingImportPluginRemovesItsSource(t *testing.T) {
 	}
 	if catalog, err := r.Plugins(ctx); err != nil {
 		t.Fatal(err)
-	} else if catalog.Plugins[0].Enabled || catalog.Plugins[0].State != string(lcx.PluginDisabled) {
-		t.Fatalf("disabled plugin = %+v", catalog.Plugins[0])
+	} else if disabled := ompPlugin(catalog); disabled.Enabled || disabled.State != string(lcx.PluginDisabled) {
+		t.Fatalf("disabled plugin = %+v", disabled)
+	} else {
+		for _, row := range catalog.Plugins {
+			if row.Manifest.ID != ompPluginID && row.ImportSource != nil && (!row.Enabled || row.State != string(lcx.PluginRunning)) {
+				t.Fatalf("disabling OMP also disabled %q", row.Manifest.ID)
+			}
+		}
 	}
 
 	if err := r.SetPluginEnabled(ctx, ompPluginID, true); err != nil {
