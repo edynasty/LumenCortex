@@ -16,9 +16,14 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 显式批准 `window` 后，`routineWindowBounds` 按 UTC 自然日、周（周一起）或月分窗。`clampRoutineQuota` 各维度取终身剩余、可选窗口及 Episode 剩余与原生单次上限的最小值，`maxEpisodes` 限制每窗准入的不同 Episode 数。`settleCampaign` 按领取时所属窗口记实际增量，跨零点完成也不挪账。例如终身还剩 12 个请求、当日 2 个、本 Episode 5 个，则本次至多 2 个。窗口耗尽等到下一边界，不复活终身额度或 Episode 已耗尽、已熔断、撤销或副作用不明的任务。
 
-仅受管私有 Run 可请求决定。`show_card` 必须在完整回复中单独调用，支持确认和 2–8 项单选。只允许 `action:continue`、`action:pause`、`action:reject`，不授权工具或回调。`stageCard` 取请求 TTL（60–604800 秒，默认 86400 秒）、原截止和授权到期中的最早值。`publishCard` 在剩余不足一秒、同会话已发布 8 张或无新证据已发布 2 张时不再发布。例如仅改标题第三次提问会阻塞为 `repeated_decision_request`。
+仅受管私有 Run 可请求决定。`show_card` 必须在完整回复中单独调用，支持确认和 2–8 项单选。只允许 `action:continue`、`action:pause`、`action:reject`，不授权工具或回调。`stageCard` 取请求 TTL（60–604800 秒，默认 86400 秒）、原截止和授权到期中的最早值。`publishCard` 在剩余不足一秒时不发布。`withinCardLimit` 只检查同一会话中此前已发布的卡片：
 
-`turnRemainder` 从原始额度（请求、工具各不超过 8）扣除同一直接会话已回答请求及已启动工具回执。当前配置只能进一步收紧。原有 2 请求、1 工具的 Turn 经一次提问后仅剩 1 请求、0 工具，等待不延长原两分钟截止。Goal 保留 Episode、绝对截止、累计账本和停滞计数。`BeginRun` 同事务消费决定并追加一次运行时通知。回答和中断均不能代替验收。
+- **Goal：**卡片总数 $N<8$，当前证据高水位 $H$ 下的卡片数 $N_H<2$，被拒绝的卡片数 $R_H=0$。新增证据不重置会话的 8 张上限。
+- **直接 Turn：**无论一次性 Turn 还是持久对话，当前链 $C$ 中的卡片数须满足 $N_C<2$，被拒绝的卡片数须满足 $R_C=0$。仅计入 `goal_id IS NULL` 且 `run_epoch >= root.epoch` 的卡片，根 Turn 由该会话的 `bot_turn_limits` 固定。缺少根 Turn 则不发布。只有上轮结算后新准入的显式用户输入才开启新链并重设直接回合上限，续跑和重启均不重置。
+
+在同一链或同一证据高水位下，第三次提问或被拒绝后再次提问，即使改了标题，也会以 `repeated_decision_request` 阻塞。同一对话中的新用户回合仍可提问。
+
+`turnRemainder` 从原始额度（请求、工具各不超过 8）扣除最近一次显式用户回合及其所有续跑已回答请求及已启动工具回执。当前配置只能进一步收紧。原有 2 请求、1 工具的 Turn 经一次提问后仅剩 1 请求、0 工具，等待不延长原两分钟截止。Goal 保留 Episode、绝对截止、累计账本和停滞计数。`BeginRun` 同事务消费决定并追加一次运行时通知。回答和中断均不能代替验收。
 
 批准 Routine 后为 `approved_disabled`。一个授权至多生成一个 Campaign。无人值守工具仅可显式批准 `show_card`，空列表即无工具。主动找活限定指定来源和类型的运行时事件，按 Task 或 Run 去重。`advanceRoutineTimer` 使用 60–31536000 秒的 UTC 实时间隔。到期时间 $d$、间隔 $p$ 与当前时间 $t\ge d$ 均以毫秒计，只取 $s=d+\lfloor(t-d)/p\rfloor p$，下一次为 $s+p$。例如每分钟一次，错过 12:01 和 12:02，12:03:15 只接纳 12:03。
 

@@ -4,6 +4,12 @@ Host 是运行 LumenCortex 的宿主程序。它负责提供模型、工具、�
 
 Core 不应假定模型可以直接访问宿主资源；所有外部能力都必须通过 Host 明确提供的接口。
 
+## 私有助手与对话（仅 daemon，Host 1.20）
+
+- `lcx bot soul get BOT` / `update BOT --file PATH --expect-digest DIGEST` 管理 `SOUL.md`（8 KiB）。`lcx bot skill list BOT`、`get BOT NAME`、`put BOT NAME --file PATH (--create | --expect-digest DIGEST)`、`delete BOT NAME --expect-digest DIGEST` 只管理 Home 内的 `skills/NAME/SKILL.md`（128 KiB）。`bot.soul.get/update` 与 `bot.skill.list/get/put/delete` 沿用 `bot.memory.read.v1` / `bot.memory.write.v1`。新建技能用显式空摘要；更新和删除必须匹配当前 SHA-256。内容是私有文本，不授予工具、脚本或工作区权限，后台不会替用户写入身份和记忆。
+- `bot.chat.list/history/create/send/archive/delete` 需要 `bot.interact.v1` 与 `bot.memory.read.v1`；删除还需 `bot.manage.v1`。主对话 `main` 首次发言时建立，不可归档或删除。侧聊在创建时固定可选绑定；先归档，再按最新版本删除，清理遵守 Session 隐私围栏。历史只提供可见对话与公开工具摘要，卡片与例行任务链接受各自的读取权限约束。
+- 保留 1.15 单轮接口。长回合断线后用原命令地址核对回执，再读对话历史；不要换命令 ID 重发。持续任务先创建草稿，复核契约后由所有者显式开启持续模式并授权。通知中心沿用 1.17，Webhook 只接收 `LCX_NOTIFY_*` 环境变量名，密钥留在 daemon。
+
 ## 受管 Goal 控制（仅 daemon，Host 1.16）
 
 用启用 Bot 的签发者执行 `lcx goal help`。`create` 保存含验收与上限的草稿，`authorize` 才启动。`status`、`attempts`、`decisions`、`evidence`、`budget`、`effects` 用 `goal.inspect.v1` 查当前事实。暂停、恢复、取消、调整会话开关、增加预算、核对副作用均使用最新 Goal 修订。开启或加额不会启动。管理需 `goal.manage.v1`，授权和恢复还需 `goal.authorize.v1`、交互和 Memory 读取权。断连重试须复用命名空间、命令 ID 与参数；结果未知时先核对，不换 ID 重发。全局回执不含提示和回答。旧客户端不新增授权。
