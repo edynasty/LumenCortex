@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,95 @@ func workerAndRoot(t *testing.T, e *Engine, p protocol.Provider) (root, worker s
 		t.Fatal(err)
 	}
 	return root, worker
+}
+
+// The child sends only after the parent's wait tool has started, then remains
+// active. The parent never calls worker_inbox, including between its two waits.
+type waitingParentProvider struct {
+	root   string
+	starts <-chan Event
+	parent []protocol.ProviderRequest
+}
+
+func (*waitingParentProvider) Model() string { return "waiting-parent" }
+
+func (p *waitingParentProvider) Complete(ctx context.Context, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+	if !hasTool(req, "spawn_subagent") {
+		if lastToolResult(req, "send") != "" {
+			<-ctx.Done()
+			return protocol.ProviderResponse{}, ctx.Err()
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return protocol.ProviderResponse{}, ctx.Err()
+			case event, ok := <-p.starts:
+				if !ok {
+					return protocol.ProviderResponse{}, context.Canceled
+				}
+				if event.CorrelationID == "wait-1" {
+					return toolCalls(tc("send", "worker_send_message", fmt.Sprintf(`{"recipient_id":%q,"body":"coordinate-now Bearer hidden-test-value"}`, p.root))), nil
+				}
+			}
+		}
+	}
+	p.parent = append(p.parent, req)
+	switch len(p.parent) {
+	case 1:
+		return toolCalls(tc("spawn", "spawn_subagent", `{"goal":"investigate"}`)), nil
+	case 2, 3:
+		var node SubagentNode
+		if err := json.Unmarshal([]byte(lastToolResult(req, "spawn")), &node); err != nil {
+			return protocol.ProviderResponse{}, err
+		}
+		seconds := 5
+		if len(p.parent) == 3 {
+			seconds = 1
+		}
+		return toolCalls(tc(fmt.Sprintf("wait-%d", len(p.parent)-1), "wait_subagent", fmt.Sprintf(`{"child_session_id":%q,"timeout_seconds":%d}`, node.SessionID, seconds))), nil
+	}
+	return protocol.ProviderResponse{Message: protocol.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
+}
+
+func TestWaitSubagentMessagePushDoesNotSpin(t *testing.T) {
+	useGlobalConfig(t, withConcurrency(8, 4))
+	e := openTestEngine(t)
+	s, err := NewRunSupervisor(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := &waitingParentProvider{}
+	p.root = newParentSession(t, e, p)
+	starts, _, stop := e.events.subscribeSessionInternal(8, p.root, "tool.start", false)
+	defer stop()
+	p.starts = starts
+	_, runID, err := s.StartRun(t.Context(), p.root, AgentOptions{Policy: "read-only", MaxSteps: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitInactive(t, s, p.root)
+	if len(p.parent) != 4 {
+		t.Fatalf("expected spawn, two waits and an answer; got %d requests", len(p.parent))
+	}
+	for i, req := range p.parent[2:] {
+		content := lastToolResult(req, fmt.Sprintf("wait-%d", i+1))
+		var w SubagentWaitResult
+		if json.Unmarshal([]byte(content), &w) != nil || !w.Node.Active || w.MessagePending != (i == 0) || w.TimedOut != (i == 1) {
+			t.Fatalf("wait %d: active=%v message=%v timeout=%v", i+1, w.Node.Active, w.MessagePending, w.TimedOut)
+		}
+		all := rendered(req.Messages)
+		if strings.Contains(content, "coordinate-now") || strings.Count(all, "coordinate-now") != 1 || strings.Contains(all, "hidden-test-value") || !strings.Contains(all, protocol.WorkerMessageHeader) {
+			t.Fatal("expected a single masked aside, not a second copy in the wait result")
+		}
+	}
+	page, err := e.WorkerMessages(t.Context(), p.root, p.root, 0, 10, false)
+	if err != nil || len(page.Messages) != 1 {
+		t.Fatalf("stored messages: %d %v", len(page.Messages), err)
+	}
+	if m := page.Messages[0]; m.Delivery != session.WorkerMessageDelivered || m.DeliveredRun != runID || m.Attempts != 1 || m.AckedAt != nil || m.ReceivedAt != nil {
+		t.Fatal("wait must neither acknowledge nor repeat the push")
+	}
 }
 
 // TestBusyWorkerReceivesMessageWithoutInbox pins HUB-A2: a message another agent sends is written into the

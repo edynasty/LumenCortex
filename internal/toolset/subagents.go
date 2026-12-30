@@ -115,7 +115,7 @@ func (s *Set) registerSubagentTools() {
 	}, s.listSubagents)
 	s.add(protocol.ToolSpec{
 		Name:        "wait_subagent",
-		Description: "Wait up to a bounded timeout for one direct child agent and return its latest durable result. Use this after spawn_subagent when the parent needs the child's findings before continuing.",
+		Description: "Wait for one direct child. A terminal node is finished. For an active node, timedOut means the wait expired; messagePending means a Hub message is due in your next step. Neither stops the child. Read the message before waiting again.",
 		Permission:  "read",
 		Parameters: obj(map[string]any{
 			"child_session_id": str(),

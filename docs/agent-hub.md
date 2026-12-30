@@ -12,6 +12,10 @@ Hub extends the existing `RunSupervisor`, Task State work-unit DAG and repositor
 
 Agent `worker_send_message` and `worker_inbox` bind sender/root to the current run and cannot choose authority. Inbox results carry source provenance. Messages never directly modify recipient Task State or grant permissions.
 
+`worker_send_message` requires `recipient_id` and `body`. Omit `message_id` to derive it from the answered request and tool call IDs. A direct caller outside the model loop must supply a stable tool call ID or an explicit message ID. Replaying a call with different content or a different recipient is a conflict. To retry in a different tool call, reuse the ID returned in the original receipt.
+
+`wait_subagent` returns the child's `node`. An inactive node is terminal. With an active node, `timedOut: true` means the wait expired; `messagePending: true` instead means this parent has pending input. Neither stops the child. The wait never reads or acknowledges the body. The next model step receives it as untrusted data through normal delivery. An unacknowledged message already delivered in this run does not interrupt another wait in the same run.
+
 ## Storage and privacy
 
 Migration 0012 stores inboxes in the existing session database. Bodies are UTF-8, secret-masked, at most 8192 bytes; IDs at most 128 bytes; at most 1000 messages per root. Retention exhaustion rejects new messages rather than silently losing unreceived data. Queries return at most 100 messages. Fenced sources return a withdrawn envelope without body; privacy purge removes all rows involving a deleted root/sender/recipient. Desktop holds only the latest 200 rows, revalidates that window on every poll and clears message content when reads fail.

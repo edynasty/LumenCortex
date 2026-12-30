@@ -3,12 +3,35 @@ package toolset
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+const ToolWorkerSendMessage = "worker_send_message"
+
+type workerRequestKey struct{}
+
+// WithWorkerMessageRequest scopes provider call IDs to their answered request:
+// a provider can reuse a call ID after the old exchange leaves the window.
+func WithWorkerMessageRequest(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, workerRequestKey{}, requestID)
+}
+
+// Match encoding/json's field-name folding, including explicit empty and null
+// IDs. Only omission permits generating an identity instead of store validation.
+func hasMessageID(args map[string]any) bool {
+	for key := range args {
+		if strings.EqualFold(key, "message_id") {
+			return true
+		}
+	}
+	return false
+}
 
 type WorkerMessenger interface {
 	Send(context.Context, string, string, string) (any, error)
@@ -19,12 +42,21 @@ func (s *Set) BindWorkerMessages(m WorkerMessenger) error {
 	if m == nil {
 		return errors.New("worker messenger required")
 	}
-	for _, name := range []string{"worker_send_message", "worker_inbox"} {
+	for _, name := range []string{ToolWorkerSendMessage, "worker_inbox"} {
 		if _, ok := s.tools[name]; ok {
 			return fmt.Errorf("duplicate tool %s", name)
 		}
 	}
-	s.add(protocol.ToolSpec{Name: "worker_send_message", Description: "Send explicit data to the parent or a sibling in this task's Hub. Does not edit its state, grant authority, or start execution. Reuse message_id only for an identical retry.", Permission: "read", Parameters: obj(map[string]any{"recipient_id": str(), "message_id": str(), "body": map[string]any{"type": "string", "maxLength": 8192}}, "recipient_id", "message_id", "body")}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+	s.add(protocol.ToolSpec{
+		Name:        ToolWorkerSendMessage,
+		Description: "Send a coordination message to a member of this Hub. A waiting parent can wake early. This grants no authority and starts no work. Omit message_id to use the tool call identity; reuse an ID only for an identical retry.",
+		Permission:  "read",
+		Parameters: obj(map[string]any{
+			"recipient_id": str(),
+			"message_id":   str(),
+			"body":         map[string]any{"type": "string", "maxLength": 8192},
+		}, "recipient_id", "body"),
+	}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 		var v struct {
 			Recipient string `json:"recipient_id"`
 			ID        string `json:"message_id"`
@@ -38,6 +70,18 @@ func (s *Set) BindWorkerMessages(m WorkerMessenger) error {
 		d.DisallowUnknownFields()
 		if err = d.Decode(&v); err != nil {
 			return protocol.ToolResult{}, err
+		}
+		if !hasMessageID(args) {
+			call := protocol.ToolCallID(ctx)
+			if strings.TrimSpace(call) == "" {
+				return protocol.ToolResult{}, errors.New("worker_send_message requires message_id when the tool call has no ID")
+			}
+			// A fixed alphabet and length for every provider. Do not expose raw
+			// IDs, or include mutable arguments that would defeat conflict detection.
+			request, _ := ctx.Value(workerRequestKey{}).(string)
+			// Stored request IDs cannot contain NUL. A direct tool caller can
+			// supply a stable call ID alone, outside any model request.
+			v.ID = fmt.Sprintf("call:%x", sha256.Sum256([]byte(request+"\x00"+call)))
 		}
 		value, err := m.Send(ctx, v.Recipient, v.ID, v.Body)
 		if err != nil {

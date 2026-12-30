@@ -590,6 +590,65 @@ func TestWaitSubagentIsBoundedByTheToolDeadlineAndCancellation(t *testing.T) {
 	}
 }
 
+func TestWaitSubagentMessagePriorities(t *testing.T) {
+	useGlobalConfig(t, withConcurrency(8, 4))
+	e := openTestEngine(t)
+	s, err := NewRunSupervisor(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	root, sibling := workerAndRoot(t, e, &multiBlockingProvider{})
+	c := subagentController{supervisor: s, parentID: root}
+	v, err := c.Spawn(ctx, "keep running", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := v.(SubagentNode).SessionID
+	wait := func(ctx context.Context, timeout time.Duration) SubagentWaitResult {
+		t.Helper()
+		v, err := c.Wait(ctx, child, timeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(SubagentWaitResult)
+	}
+	if _, err := e.SendWorkerMessage(ctx, root, child, sibling, "private", "not for the parent"); err != nil {
+		t.Fatal(err)
+	}
+	if r := wait(ctx, 40*time.Millisecond); !r.TimedOut || r.MessagePending || !r.Node.Active {
+		t.Fatal("sibling message interrupted the parent")
+	}
+	// A queued message is visible even if its event preceded subscription.
+	if _, err := e.SendWorkerMessage(ctx, root, sibling, root, "new", "question"); err != nil {
+		t.Fatal(err)
+	}
+	expired := protocol.WithToolDeadline(ctx, time.Now().Add(-time.Second))
+	if r := wait(expired, 0); !r.TimedOut || r.MessagePending || !r.Node.Active {
+		t.Fatal("message won over tool deadline")
+	}
+	cancelled, cancel := context.WithCancel(expired)
+	cancel()
+	if _, err := c.Wait(cancelled, child, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation lost to deadline or message: %v", err)
+	}
+	if r := wait(ctx, time.Second); r.TimedOut || !r.MessagePending || !r.Node.Active || !s.Active(child) {
+		t.Fatalf("queued message did not interrupt the wait: %+v", r)
+	}
+	page, err := e.WorkerMessages(ctx, root, root, 0, 10, false)
+	if err != nil || len(page.Messages) != 2 || page.Messages[1].Delivery != session.WorkerMessageQueued || page.Messages[1].ReceivedAt != nil {
+		t.Fatalf("wait consumed the message: %+v %v", page, err)
+	}
+	if !s.Cancel(child) {
+		t.Fatal("wait stopped the child")
+	}
+	waitInactive(t, s, child)
+	if r := wait(ctx, time.Second); r.MessagePending || r.TimedOut || r.Node.Active || r.Node.Status != "interrupted" {
+		t.Fatalf("pending message hid a terminal child: %+v", r)
+	}
+}
+
 func TestWaitSubagentRejectsForeignChild(t *testing.T) {
 	engine, err := Open(Options{Workspace: t.TempDir(), Budget: Budget{MaxAgents: 4}})
 	if err != nil {

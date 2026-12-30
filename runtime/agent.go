@@ -1642,22 +1642,7 @@ func (s agentStore) ReadSteerFloor(ctx context.Context, id string, start int64, 
 // (agent.WorkerMessageStore): a busy recipient reads them in its next request without calling
 // worker_inbox.
 func (s agentStore) PendingWorkerMessages(ctx context.Context, root, recipient, runID string, limit int) ([]session.WorkerMessage, error) {
-	page, err := s.store.PendingWorkerMessages(ctx, root, recipient, runID, limit)
-	if err != nil {
-		return nil, err
-	}
-	// A fenced sender's body is not readable: the row says so and the delivery still records.
-	for i := range page {
-		fenced, err := s.store.SessionFenced(ctx, page[i].SenderID)
-		if err != nil {
-			return nil, err
-		}
-		if fenced {
-			page[i].Withdrawn = true
-			page[i].Body = ""
-		}
-	}
-	return page, nil
+	return s.store.PendingWorkerMessages(ctx, root, recipient, runID, limit)
 }
 
 func (s agentStore) MarkWorkerMessagesDelivered(ctx context.Context, root, recipient, runID string, messages []session.DeliveredWorkerMessage) error {

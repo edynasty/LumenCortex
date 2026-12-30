@@ -247,6 +247,29 @@ type messageQuery interface {
 	rowsQuerier
 }
 
+// The wake hint and push delivery must agree on redelivery, including the run
+// that already consumed a message without explicitly acknowledging it.
+const pendingWorkerWhere = `session_id=? AND recipient_id=? AND (
+  delivery_state='queued'
+  OR (delivery_state='delivered' AND acked_at='' AND delivered_run<>? AND attempts < ?))`
+
+// Source withdrawal is permanent, even after a new run has projected a fence.
+const readableWorkerMessage = `NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session'
+  AND scope_ref IN (m.session_id,m.recipient_id,m.sender_id))`
+
+// HasPendingWorkerMessage checks for actionable input without reading a body,
+// recording delivery or acknowledging the inbox. A withdrawn envelope can still
+// be projected by the loop but is not a reason to interrupt a wait. Without a
+// run identity an observer can identify queued input, not a new delivery run.
+func (s *Store) HasPendingWorkerMessage(ctx context.Context, root, recipient, runID string) (bool, error) {
+	var pending bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worker_messages AS m WHERE `+pendingWorkerWhere+`
+  AND (delivery_state='queued' OR ?<>'')
+  AND `+readableWorkerMessage+`)`,
+		root, recipient, runID, MaxWorkerMessageAttempts, runID).Scan(&pending)
+	return pending, err
+}
+
 // PendingWorkerMessages returns the messages a run of recipient must still write into its request
 // window: queued ones, and unacked delivered ones that no run has redelivered yet (bounded attempts).
 // A message the run that receives it now already wrote is not returned again for that run.
@@ -258,12 +281,39 @@ func (s *Store) PendingWorkerMessages(ctx context.Context, root, recipient, runI
 		limit = 4
 	}
 	limit = min(limit, 16)
-	rows, err := s.db.QueryContext(ctx, `SELECT seq,sender_id,recipient_id,message_id,body,created_at,received_at,
-delivery_state,delivered_seq,delivered_run,delivered_at,acked_at,attempts FROM worker_messages
-WHERE session_id=? AND recipient_id=? AND (
-  delivery_state='queued'
-  OR (delivery_state='delivered' AND acked_at='' AND delivered_run<>? AND attempts < ?))
-ORDER BY seq LIMIT ?`, root, recipient, runID, MaxWorkerMessageAttempts, limit)
+	page, err := s.pendingWorkerBatch(ctx, root, recipient, runID, limit, false)
+	if err != nil || len(page) < limit {
+		return page, err
+	}
+	for _, m := range page {
+		if !m.Withdrawn {
+			return page, nil
+		}
+	}
+	// Preserve FIFO unless withdrawn envelopes would fill every slot and
+	// hide the message that interrupted the wait. Defer one envelope, not its ack.
+	live, err := s.pendingWorkerBatch(ctx, root, recipient, runID, 1, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(live) != 0 {
+		page[limit-1] = live[0]
+	}
+	return page, nil
+}
+
+func (s *Store) pendingWorkerBatch(ctx context.Context, root, recipient, runID string, limit int, readableOnly bool) ([]WorkerMessage, error) {
+	// Check the source fence in the same snapshot as the body. Never fetch
+	// a withdrawn body into the loop or confuse consumer admission with source access.
+	const fields = `SELECT seq,sender_id,recipient_id,message_id,`
+	const from = `,created_at,received_at,delivery_state,delivered_seq,delivered_run,delivered_at,acked_at,attempts
+FROM worker_messages AS m WHERE ` + pendingWorkerWhere
+	const order = ` ORDER BY seq LIMIT ?`
+	query := fields + `CASE WHEN ` + readableWorkerMessage + ` THEN body END` + from + order
+	if readableOnly {
+		query = fields + `body` + from + ` AND ` + readableWorkerMessage + order
+	}
+	rows, err := s.db.QueryContext(ctx, query, root, recipient, runID, MaxWorkerMessageAttempts, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -271,11 +321,13 @@ ORDER BY seq LIMIT ?`, root, recipient, runID, MaxWorkerMessageAttempts, limit)
 	out := []WorkerMessage{}
 	for rows.Next() {
 		m := WorkerMessage{RootID: root}
+		var body sql.NullString
 		var created, received, deliveredAt, ackedAt string
-		if err := rows.Scan(&m.Seq, &m.SenderID, &m.RecipientID, &m.ID, &m.Body, &created, &received,
+		if err := rows.Scan(&m.Seq, &m.SenderID, &m.RecipientID, &m.ID, &body, &created, &received,
 			&m.Delivery, &m.DeliveredSeq, &m.DeliveredRun, &deliveredAt, &ackedAt, &m.Attempts); err != nil {
 			return nil, err
 		}
+		m.Body, m.Withdrawn = body.String, !body.Valid
 		m.CreatedAt = parseTime(created)
 		if received != "" {
 			at := parseTime(received)

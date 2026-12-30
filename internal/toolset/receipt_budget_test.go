@@ -144,17 +144,19 @@ type receiptNode struct {
 
 type receiptChildren struct {
 	spawnRecorder
-	nodes []receiptNode
-	plan  []session.ParentRecoveryPlanEntry
+	nodes   []receiptNode
+	plan    []session.ParentRecoveryPlanEntry
+	pending bool
 }
 
 func (c *receiptChildren) List(context.Context) (any, error)                 { return c.nodes, nil }
 func (c *receiptChildren) RecoveryPlan(context.Context, string) (any, error) { return c.plan, nil }
 func (c *receiptChildren) Wait(context.Context, string, time.Duration) (any, error) {
 	return struct {
-		Node     receiptNode `json:"node"`
-		TimedOut bool        `json:"timedOut"`
-	}{c.nodes[1], true}, nil
+		Node           receiptNode `json:"node"`
+		TimedOut       bool        `json:"timedOut"`
+		MessagePending bool        `json:"messagePending,omitempty"`
+	}{c.nodes[1], !c.pending, c.pending}, nil
 }
 
 func TestStepBudgetChildReceipts(t *testing.T) {
@@ -197,6 +199,18 @@ func TestStepBudgetChildReceipts(t *testing.T) {
 		}
 		if err != nil || !res.OK || window.Estimate(res.Content) > tokens || json.Unmarshal([]byte(res.Content), &v) != nil || !v.TimedOut || v.Node.SessionID != "last" || !v.Node.Active || v.Node.Status != "running" || !v.Node.Truncated || v.Node.Goal == "" || !strings.HasPrefix(body, v.Node.Goal) {
 			t.Fatalf("invalid wait: %.160s (%v)", res.Content, err)
+		}
+	})
+	t.Run("wait_subagent_message", func(t *testing.T) {
+		controller.pending = true
+		defer func() { controller.pending = false }()
+		res, err := set.Execute(ctx, "wait_subagent", map[string]any{"child_session_id": "last"}, nil)
+		var v struct {
+			Node                     receiptNode
+			TimedOut, MessagePending bool
+		}
+		if err != nil || !res.OK || window.Estimate(res.Content) > tokens || json.Unmarshal([]byte(res.Content), &v) != nil || !v.MessagePending || v.TimedOut || !v.Node.Active || v.Node.SessionID != "last" || !v.Node.Truncated {
+			t.Fatalf("lost wait outcome or source: %.160s (%v)", res.Content, err)
 		}
 	})
 	t.Run("list_subagents", func(t *testing.T) {

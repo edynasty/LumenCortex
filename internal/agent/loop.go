@@ -1084,6 +1084,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						// The tool sees its call id (a job names the call that started it) and the time by
 						// which it must be done (ADR-0019 §2); the run's own deadline stays the hard stop.
 						toolCtx := protocol.WithToolCallID(dispatchCtx, call.ID)
+						if call.Name == toolset.ToolWorkerSendMessage {
+							toolCtx = toolset.WithWorkerMessageRequest(toolCtx, answered.RequestID)
+						}
 						toolCtx = toolset.WithTranscriptBudget(toolCtx, share, &receiptPreview)
 						if pre.Args != nil {
 							toolCtx = protocol.WithReplacedArgs(toolCtx)

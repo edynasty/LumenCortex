@@ -131,8 +131,9 @@ func subagentCompletion(status string, delivery *taskstate.DeliveryResult, verif
 type SessionCheckpoint = session.Checkpoint
 
 type SubagentWaitResult struct {
-	Node     SubagentNode `json:"node"`
-	TimedOut bool         `json:"timedOut"`
+	Node           SubagentNode `json:"node"`
+	TimedOut       bool         `json:"timedOut"`
+	MessagePending bool         `json:"messagePending,omitempty"`
 }
 
 type subagentController struct {
@@ -278,7 +279,9 @@ func (c *subagentController) List(ctx context.Context) (any, error) {
 	return c.supervisor.SubagentTree(ctx, c.parentID)
 }
 
-// Wait blocks until the child's run ends or the wait ends. The wait ends at the earliest of timeout
+// Wait observes child completion and new input for the waiting run. Only the
+// loop delivers worker content. A message never stops or acknowledges the child.
+// The wait ends at the earliest of timeout
 // (default 30 s, at most 60 s) and the run's tool deadline (ADR-0019 §2); a deadline already past is a
 // timed-out wait, never the default timeout. A timed-out wait leaves the child running. Cancelling ctx
 // ends the wait with ctx's error, even when the deadline has passed as well.
@@ -310,6 +313,20 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 
+	// Subscribe before inspecting durable state. The event is only a hint: it
+	// can be duplicated, dropped, addressed to a sibling or published by a peer
+	// Engine on another bus. Recheck periodically without polling SQL every tick.
+	root := cmp.Or(c.parentOpts.parentSessionID, c.parentID)
+	var runID string
+	if owner := c.parentOpts.ownerRun; owner != nil {
+		c.supervisor.mu.Lock()
+		runID = owner.runID
+		c.supervisor.mu.Unlock()
+	}
+	messages, _, unsubscribe := c.supervisor.engine.events.subscribeSessionInternal(1, root, "worker.message.sent", false)
+	defer unsubscribe()
+	var nextProbe time.Time
+
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -318,7 +335,15 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 		if err != nil {
 			return nil, err
 		}
-		if !active || waitCtx.Err() != nil {
+		pending := false
+		if active && waitCtx.Err() == nil && !time.Now().Before(nextProbe) {
+			pending, err = c.supervisor.engine.store.HasPendingWorkerMessage(waitCtx, root, c.parentID, runID)
+			if err != nil && waitCtx.Err() == nil {
+				return nil, err
+			}
+			nextProbe = time.Now().Add(250 * time.Millisecond)
+		}
+		if !active || pending || waitCtx.Err() != nil {
 			node, err := c.summary(ctx, childSessionID)
 			if err != nil {
 				return nil, err
@@ -329,11 +354,20 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 			if !node.Active || waitCtx.Err() != nil {
 				return SubagentWaitResult{Node: node, TimedOut: node.Active}, nil
 			}
+			if pending {
+				return SubagentWaitResult{Node: node, MessagePending: true}, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-waitCtx.Done():
+		case _, ok := <-messages:
+			if !ok {
+				messages = nil
+			} else {
+				nextProbe = time.Time{}
+			}
 		case <-ticker.C:
 		}
 	}
