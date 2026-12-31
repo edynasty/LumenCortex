@@ -609,6 +609,45 @@ func TestWaitSubagentReturnsCompletedResult(t *testing.T) {
 	}
 }
 
+// A child that finished as the wait deadline passed still carries its subtree usage: the deadline
+// ends the wait window, not the accounting read that belongs to the caller's own context.
+func TestWaitSubagentPassedDeadlineKeepsCompletedSubtreeUsage(t *testing.T) {
+	engine, err := Open(Options{Workspace: t.TempDir(), Budget: Budget{MaxAgents: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	supervisor, err := NewRunSupervisor(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer supervisor.Close()
+
+	parentID := newParentSession(t, engine, &finalProvider{})
+	controller := &subagentController{supervisor: supervisor, parentID: parentID, parentOpts: AgentOptions{}}
+	value, err := controller.Spawn(context.Background(), "finish before the deadline", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := value.(SubagentNode)
+	if waited, err := controller.Wait(context.Background(), child.SessionID, 5*time.Second); err != nil {
+		t.Fatal(err)
+	} else if result := waited.(SubagentWaitResult); result.Node.Status != "completed" || result.SubtreeUsage == nil {
+		t.Fatalf("first wait result=%#v", result)
+	}
+
+	passed := protocol.WithToolDeadline(context.Background(), time.Now().Add(-time.Second))
+	waited, err := controller.Wait(passed, child.SessionID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := waited.(SubagentWaitResult)
+	if result.TimedOut || result.Node.Active || result.Node.Status != "completed" ||
+		result.SubtreeUsage == nil || result.SubtreeUsage.Requests != 1 {
+		t.Fatalf("wait result=%#v", result)
+	}
+}
+
 func TestWaitSubagentTimeoutReturnsActiveNode(t *testing.T) {
 	engine, err := Open(Options{Workspace: t.TempDir(), Budget: Budget{MaxAgents: 4}})
 	if err != nil {

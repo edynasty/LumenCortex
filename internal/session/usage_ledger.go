@@ -20,7 +20,8 @@ func (s *Store) UsageLedger(ctx context.Context, id string) (self, descendants p
 		UNION
 		SELECT r.child_session_id FROM tree t JOIN session_relations r ON r.parent_session_id=t.id
 		WHERE r.kind IN ('subagent','execution') AND NOT EXISTS (
-			SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=r.child_session_id)
+			SELECT 1 FROM source_fences WHERE scope_kind IN ('session','privacy') AND scope_ref=r.child_session_id
+			  AND (scope_kind='session' OR state<>'cleaned'))
 	), steps AS (
 		SELECT a.session_id, count(*) n,
 			sum(coalesce(json_extract(a.json,'$.promptTokens'),0)) inp,
@@ -47,7 +48,8 @@ func (s *Store) UsageLedger(ctx context.Context, id string) (self, descendants p
 		coalesce(r.aux,0),coalesce(r.inp,0),coalesce(r.cached,0),coalesce(r.outp,0),coalesce(r.unpriced,0),
 		coalesce(a.usd,0)+coalesce(r.usd,0)
 	FROM tree t JOIN sessions s ON s.id=t.id LEFT JOIN steps a ON a.session_id=t.id LEFT JOIN requests r ON r.session_id=t.id
-	WHERE NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind='session' AND scope_ref=?1)`, id)
+	WHERE NOT EXISTS (SELECT 1 FROM source_fences WHERE scope_kind IN ('session','privacy') AND scope_ref=?1
+		AND (scope_kind='session' OR state<>'cleaned'))`, id)
 	if err != nil {
 		return self, descendants, err
 	}

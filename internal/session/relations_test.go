@@ -162,6 +162,51 @@ func TestUsageLedgerCountsSubtreeOnceAndSeparatesUnknownPrices(t *testing.T) {
 	}
 }
 
+// A privacy fence is a revocation too: a deleted session is neither a readable root nor part of an
+// ancestor's subtree, so no receipt counts it again.
+func TestUsageLedgerStopsAtPrivacyFences(t *testing.T) {
+	ctx := t.Context()
+	s := provStore(t)
+	usage := json.RawMessage(`{"requests":1,"promptTokens":10,"completionTokens":2}`)
+	for _, id := range []string{"root", "child", "private"} {
+		if err := s.Create(ctx, Session{ID: id, Status: "completed", Goal: "PRIVATE", Usage: usage}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []Relation{
+		{ParentSessionID: "root", ChildSessionID: "child"},
+		{ParentSessionID: "child", ChildSessionID: "private"},
+	} {
+		if err := s.AddRelation(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addFence(t, s, "privacy", "private")
+	want := protocol.UsageTotals{Requests: 1, InputTokens: 10, OutputTokens: 2, UnpricedTokens: 12}
+	self, below, err := s.UsageLedger(ctx, "root")
+	if err != nil || self != want || below != want {
+		t.Fatalf("self=%+v descendants=%+v err=%v", self, below, err)
+	}
+	if _, _, err := s.UsageLedger(ctx, "private"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("privacy-fenced root was readable: %v", err)
+	}
+	// A cleaned privacy record is audit history. The session fence remains
+	// authoritative until an explicit re-import supersedes it.
+	if _, err := s.db.Exec(`UPDATE source_fences SET state='cleaned' WHERE scope_kind='privacy' AND scope_ref='private'`); err != nil {
+		t.Fatal(err)
+	}
+	if own, _, err := s.UsageLedger(ctx, "private"); err != nil || own != want {
+		t.Fatalf("cleaned history blocked new usage: %+v %v", own, err)
+	}
+	if _, tree, err := s.UsageLedger(ctx, "root"); err != nil || tree.Requests != 2 || tree.InputTokens != 20 {
+		t.Fatalf("missing descendant after re-import: %+v %v", tree, err)
+	}
+	addFence(t, s, "session", "private")
+	if _, _, err := s.UsageLedger(ctx, "private"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cleaned history bypassed session fence: %v", err)
+	}
+}
+
 func TestSubagentTreeMissingRelationTarget(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {

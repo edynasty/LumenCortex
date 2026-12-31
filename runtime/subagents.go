@@ -374,8 +374,10 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 			if !node.Active || waitCtx.Err() != nil {
 				result := SubagentWaitResult{Node: node, TimedOut: node.Active}
 				if !node.Active && !node.Withdrawn {
-					// Accounting must not turn a settled child into a failed wait.
-					self, below, err := c.supervisor.engine.store.UsageLedger(waitCtx, childSessionID)
+					// Accounting must not turn a settled child into a failed wait, so read it under the
+					// caller's context: a child that finished as the wait deadline passed still has a
+					// receipt, and only the wait window itself ends at that deadline.
+					self, below, err := c.supervisor.engine.store.UsageLedger(ctx, childSessionID)
 					if err == nil {
 						result.SubtreeUsage = &protocol.UsageTotals{
 							Requests: self.Requests + below.Requests, InputTokens: self.InputTokens + below.InputTokens,

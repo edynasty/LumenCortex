@@ -166,6 +166,9 @@ func TestDeletionBlockedByAWALReaderIsNotReportedComplete(t *testing.T) {
 	if withdrawn, err := f.engine.store.SessionWithdrawn(ctx, f.child); err != nil || withdrawn {
 		t.Fatalf("re-imported session withdrawn %v %v", withdrawn, err)
 	}
+	if _, _, err := f.engine.store.UsageLedger(ctx, f.child); err != nil {
+		t.Fatalf("cleaned privacy history prevented accounting on re-import: %v", err)
+	}
 	if states := privacyStates(t, f.engine, f.child); !slices.Equal(states, []string{"cleaned"}) {
 		t.Fatalf("privacy record after the re-import: %v", states)
 	}
