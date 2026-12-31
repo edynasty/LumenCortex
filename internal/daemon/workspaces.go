@@ -137,6 +137,8 @@ type WorkspaceManager struct {
 	reaperOnce sync.Once
 }
 
+// Admission estimates Go span bytes, not current resident memory. Keep OS,
+// process-tree and SQLite observations on the separate ResourceSnapshot path.
 func defaultProcessMemoryBytes() uint64 {
 	var ms goruntime.MemStats
 	goruntime.ReadMemStats(&ms)

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/resource"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
@@ -1282,6 +1283,7 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 		m.finish(job, nil, session.JobFailed, intPtr(-1), "start: "+err.Error())
 		return
 	}
+	untrack := resource.TrackChild(cmd.cmd)
 	pid := cmd.Pid()
 	m.mu.Lock()
 	rj.cmd = cmd
@@ -1309,6 +1311,7 @@ func (m *Manager) execute(ctx context.Context, job Job) {
 	} else {
 		waitErr, monitorErr = m.waitCommand(ctx, job.ID, rj, cmd)
 	}
+	untrack()
 	m.settleProcess(job, rj, cmd, waitErr, monitorErr)
 }
 

@@ -137,13 +137,14 @@ type DiagnosticRecord struct {
 	Attrs      map[string]any `json:"attrs,omitempty"`
 }
 
-// DiagnosticStats reports the log's counters and files and the event bus's counters. Enabled is
-// false when the log could not be opened; Error then says why.
+// DiagnosticStats reports the log, event bus and advisory resource observations.
+// Enabled refers only to the log; Error says why it could not be opened.
 type DiagnosticStats struct {
-	Log     diag.Stats `json:"log"`
-	Events  EventStats `json:"events"`
-	Enabled bool       `json:"enabled"`
-	Error   string     `json:"error,omitempty"`
+	Log       diag.Stats       `json:"log"`
+	Events    EventStats       `json:"events"`
+	Resources ResourceSnapshot `json:"resources"`
+	Enabled   bool             `json:"enabled"`
+	Error     string           `json:"error,omitempty"`
 }
 
 // openDiagnostics opens <state>/logs at the configured level. A configuration that does not load
@@ -438,7 +439,11 @@ func diagnosticRecord(record diag.Record) DiagnosticRecord {
 // DiagnosticStats reports the diagnostics log and the event bus. It never fails: a log that could
 // not be opened reports Enabled false and the reason.
 func (e *Engine) DiagnosticStats() DiagnosticStats {
-	out := DiagnosticStats{Events: e.events.stats(), Enabled: e.diag != nil}
+	return e.diagnosticStats(context.Background())
+}
+
+func (e *Engine) diagnosticStats(ctx context.Context) DiagnosticStats {
+	out := DiagnosticStats{Events: e.events.stats(), Enabled: e.diag != nil, Resources: e.ResourceSnapshot(ctx)}
 	if e.diag != nil {
 		out.Log = e.diag.Stats()
 	}
@@ -517,7 +522,7 @@ func (e *Engine) diagnosticsManifest(ctx context.Context) map[string]any {
 		"os":            goruntime.GOOS,
 		"arch":          goruntime.GOARCH,
 		"createdAt":     time.Now().UTC(),
-		"stats":         e.DiagnosticStats(),
+		"stats":         e.diagnosticStats(ctx),
 		"health": map[string]any{
 			"version":      health.Version,
 			"database":     filepath.Base(health.Database),

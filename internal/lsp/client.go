@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/resource"
 )
 
 var (
@@ -44,11 +46,12 @@ func publicationCost(uri string, p Publication) int {
 }
 
 type Client struct {
-	cfg    Config
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	cancel context.CancelFunc
+	cfg     Config
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stdout  *bufio.Reader
+	cancel  context.CancelFunc
+	untrack func()
 
 	writeGate chan struct{}
 	pendingMu sync.Mutex
@@ -127,6 +130,7 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 	c := &Client{
 		cfg:          cfg,
 		cmd:          cmd,
+		untrack:      resource.TrackChild(cmd),
 		stdin:        stdin,
 		stdout:       bufio.NewReaderSize(stdoutPipe, 64<<10),
 		cancel:       cancel,
@@ -523,6 +527,9 @@ func (c *Client) close(ctx context.Context) error {
 			// Wait reports the process's own exit status, and the kill this call just caused as the
 			// command context's error: neither is a failure of the close.
 			c.closeErr = c.cmd.Wait()
+			if c.untrack != nil {
+				c.untrack()
+			}
 			var exit *exec.ExitError
 			if errors.As(c.closeErr, &exit) || errors.Is(c.closeErr, context.Canceled) {
 				c.closeErr = nil

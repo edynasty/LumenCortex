@@ -96,6 +96,7 @@ const commandHelp = `Usage: lcx <command> [arguments]
   models [--probe]            List native and cached external models; --probe refreshes trusted agents
   harness <id>                Run OMP, Antigravity, OpenCode or a registered ACP agent (--probe, --session, --set, --context)
   daemon                      Serve, ensure, inspect or stop the local daemon
+  health [--resources]        Show workspace health or this CLI process's resource snapshot
   bot                         Manage private bots and manual turns via the local daemon (bot --help)
   goal                        Control bounded bot campaigns via the local daemon (goal --help)
   dispatch                    Manage reviewed cross-workspace orders (dispatch --help)
@@ -111,5 +112,5 @@ const commandHelp = `Usage: lcx <command> [arguments]
   version [--json]            Show build details; -v or --version prints one line
   update                      Check or install a release or local build (update --help)
 
-Also: health, agents, skills, mcp, import, approve, delivery-verify, shell,
+Also: agents, skills, mcp, import, approve, delivery-verify, shell,
       eval, cognition, governor, recovery. No command prints workspace health.`

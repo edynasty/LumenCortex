@@ -139,6 +139,9 @@ func run() error {
 		defer stopEvents()
 	}
 
+	if len(args) == 2 && args[0] == "health" && args[1] == "--resources" {
+		return printJSON(engine.ResourceSnapshot(ctx))
+	}
 	if len(args) == 0 || args[0] == "health" {
 		return printJSON(engine.Health())
 	}

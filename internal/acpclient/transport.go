@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/edynasty/LumenCortex/internal/resource"
 	"github.com/edynasty/LumenCortex/internal/shell"
 )
 
@@ -128,8 +129,10 @@ func start(ctx context.Context, launch Launch) (*transport, error) {
 	output := &peerOutput{pipe: stdout}
 	go t.read(output)
 	go t.write(stdin)
+	untrack := resource.TrackChild(cmd)
 	go func() {
 		t.exit, t.waitErr = process.WaitOutcome()
+		untrack()
 		stdin.Close()               // interrupt a write even if a detached reader kept its end
 		output.drain(t.peer.Done()) // reader EOF or explicit owner cancellation
 		close(t.exited)

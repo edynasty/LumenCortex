@@ -330,6 +330,17 @@ func TestEngineDiagnosticsStatsCountsDrops(t *testing.T) {
 	if stats.Events.Published == 0 {
 		t.Fatalf("event stats = %+v", stats.Events)
 	}
+	resources := stats.Resources
+	if resources.Workspace.ReservedBytes != 0 || resources.Process.HeapInuseBytes == 0 {
+		t.Fatalf("heap and reservations were conflated: %+v", resources)
+	}
+	if db := resources.Workspace.SQLite; db.DatabaseBytes == nil || *db.DatabaseBytes == 0 || db.WALBytes == nil {
+		t.Fatalf("missing state file measurements: %+v", db)
+	}
+	encoded, err := json.Marshal(resources)
+	if err != nil || strings.Contains(string(encoded), engine.repoDir) || strings.Contains(string(encoded), engine.workspace) {
+		t.Fatalf("resource diagnostics exposed a path: %s, %v", encoded, err)
+	}
 }
 
 // Every failed request of a recovering step closes its own span: a capacity rejection retried on the same

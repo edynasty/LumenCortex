@@ -17,7 +17,9 @@ type Budget struct {
 	MaxAgents int   `json:"maxAgents"`
 }
 
-// Manager accounts the bounded in-process working memory and the running agents of one Engine.
+// Manager counts explicit Reserve calls and running agents for one Engine. The
+// default 768 MiB / 1 GiB thresholds do not measure the heap, SQLite or RSS;
+// without reservations UsedBytes stays zero regardless of resident memory.
 // The agent limit may change while agents run (SetMaxAgents): a lower limit never stops a running
 // agent, it only refuses new ones until enough have finished.
 type Manager struct {

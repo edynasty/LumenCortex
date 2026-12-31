@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/resource"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
@@ -74,10 +75,12 @@ func (m *Manager) promote(ctx context.Context, job Job, p *shell.Foreground, lim
 		m.terminate(rj, stopReason{kind: stopCancel, message: "foreground cancelled during promotion"})
 	}
 	m.emit(job.ID)
+	untrack := resource.TrackChild(cmd.cmd)
 	go func() {
 		defer m.wg.Done()
 		defer m.removeRunning(job.ID, rj)
 		waitErr, monitorErr := m.waitCommand(context.Background(), job.ID, rj, cmd)
+		untrack()
 		m.settleProcess(job, rj, cmd, waitErr, monitorErr)
 	}()
 	return job, nil
