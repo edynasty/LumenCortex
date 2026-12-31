@@ -598,17 +598,28 @@ func AuxiliaryAnswer(u protocol.Usage, price *config.Cost) (Settlement, error) {
 		Prompt     int64    `json:"promptTokens"`
 		Completion int64    `json:"completionTokens"`
 		Total      int64    `json:"totalTokens"`
+		Cached     int64    `json:"cachedTokens,omitempty"`
 		CostUSD    *float64 `json:"costUsd,omitempty"`
 	}{Prompt: u.PromptTokens, Completion: u.CompletionTokens, Total: max(u.TotalTokens, u.PromptTokens+u.CompletionTokens)}
 	// As for main requests, legacy counters without input coverage are uncertain.
 	// Only an exact catalog price is usable; estimates need no local token count.
-	if price != nil && u.InputUsage != nil {
-		if usd, exact := price.PriceUsage(u, 0, 0); exact && usd >= 0 && !math.IsInf(usd, 1) {
-			receipt.CostUSD = &usd
-		}
+	if u.InputUsage != nil {
+		receipt.Cached = u.InputUsage.Read.Tokens
+		receipt.CostUSD = ExactUsagePrice(u, price)
 	}
 	decision, err := json.Marshal(receipt)
 	return Settlement{To: RequestAnswered, Decision: decision}, err
+}
+
+// ExactUsagePrice freezes the answering route's catalog price before a later
+// configuration change. A missing price is distinct from a zero-cost response.
+func ExactUsagePrice(u protocol.Usage, price *config.Cost) *float64 {
+	if price != nil {
+		if usd, exact := price.PriceUsage(u, 0, 0); exact && usd >= 0 && !math.IsInf(usd, 1) {
+			return &usd
+		}
+	}
+	return nil
 }
 
 // AuxiliaryCost is a session-wide snapshot, independent of main usage, steps and

@@ -20,6 +20,16 @@
 - 另存的输出只属于执行命令的 Session：读取要有 `bash` 权限，并且签发句柄的工具结果仍然可见。来源被撤回后不能再读，其他 Session 的 `read_thread` 和认知维护也看不到读取的内容。删除 Session 时先删文件再删记录，其他 Session 中提到被删 Session 的副本也一并删除。
 - 诊断信息有大小和保留限制，敏感内容不能写入日志。
 
+## 按需读取用量
+
+`usage_status` 仅用于规划，不共享硬预算。`Store.UsageLedger` 分别统计自身与可达且未撤回的子代理和执行任务，每个会话只计一次。每会话的上游输入、缓存读取（已含在输入内）、输出与总 Token 分别按 $X=\max(X_{会话},\sum X_{步骤})+\sum X_{辅助}$ 计量，每条回执 $T=\max(total,input+output)$。请求次数 $N=\max(N_{会话},N_{步骤},N_{主请求+评审})+N_{辅助}$，排除已证明未发送的信封。`ExactUsagePrice` 只接纳应答时 `Cost.PriceUsage` 返回的有限非负精确目录价，$USD=\sum_{已计价} USD_i$，$unpricedTokens=T-\sum_{已计价}T_i$。`WithCurrentStepPrice` 把自身当前已接纳但未结束的步骤纳入已计价集合，不重复计入 Token。不采用本地估算、内联费用或事后重定价。`Store.ActiveChildSlots` 只计已持有的子槽锁，不按状态猜测，也不预占名额。
+
+## 只读资源观测
+
+`Engine.DiagnosticStats().Resources` 和 `WorkspaceManager.ResourceSnapshot` 按需采样，不接入准入路径或模型输入。`resource.ObserveProcess` 每个进程只读一次 Go `HeapAlloc`、`HeapInuse`、`Sys`，不能按工作区重复累计，也不能与 RSS、Darwin `phys_footprint` 相加。Linux RSS = 驻留页数 × 系统页字节数。`walkChildren` 从已登记且仍受管的 LSP、ACP、后台 Job 及其守护进程出发，对可达 PID 去重后累加 RSS。Darwin 还枚举专用进程组，Linux 沿守护进程和命令的子树遍历，不含脱离或被重新托管的成员。跨进程共享页仍可能重复计入。不支持的平台为 `unavailable`；登记变动、取消、读取不完整或超出 512 个进程为 `unknown`，不能当作零。
+
+`resource.ObserveSQLite` 分开报告库文件和 WAL 长度、页数、当前连接的缓存设置。页大小为 $p$ 字节，`cache_size` 为 $c$，则名义目标为 $cp$ 字节（$c\ge0$）或 $-1024c$ 字节（$c<0$），不是实占量；驱动不暴露 `sqlite3_db_status`。连接忙时不报告页信息。`Manager.UsedBytes` 只统计尚未释放的显式预留，默认软硬阈值为 768 MiB / 1 GiB；Daemon 准入仍按 Go `HeapInuse` 估算。观测不调整计数，不增加硬限制。详见[运行参考](../agent-runtime.zh-CN.md#资源诊断)。
+
 ## 单次运行的工具调用预算
 
 设上限 $L$ 为 `maxToolCalls`，已占用量 $U$ 为 `Spend.ToolCalls`，单位均为次，不是 Token。`Spend.toolRoom` 在 $L>0$ 时返回 $R=\max(0,L-U)$，否则返回 $-1$（不限）。每步上限裁剪后还剩 $N$ 个调用时，`Loop.Run` 在有限额时仅保存前 $\min(N,R)$ 个，不限时全部保存。超出部分不落库、不执行，发出 `tools.deferred`（原因 `budget:tool_calls`）。保存调用并不预占名额。

@@ -518,6 +518,46 @@ func TestWaitSubagentLocalStopAndPeerFallback(t *testing.T) {
 	})
 }
 
+func TestUsageStatusLiveStepAndSettledReceipt(t *testing.T) {
+	useGlobalConfig(t, `{"model":"test/a","title":{"enabled":false},"concurrency":{"maxChildrenPerParent":3},"providers":{"test":{"settings":{"baseURL":"http://localhost:9"},"models":{"a":{"cost":{"input":2,"output":4,"cacheRead":1}}}}}}`)
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "plan")
+	var first, second protocol.ProviderRequest
+	bindRef(e, "a", &exitProvider{fn: func(_ context.Context, n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
+		if n == 1 {
+			first = req
+			answer := toolCallResponse("check", "usage_status", `{}`)
+			answer.Usage = protocol.Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, InputUsage: &protocol.InputUsage{
+				Ordinary: protocol.TokenBucket{Tokens: 7, Known: 1}, Read: protocol.TokenBucket{Tokens: 3, Known: 1},
+				WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+			}}
+			return answer, nil
+		}
+		second = req
+		return finalResponse("done"), nil
+	}})
+	result, err := e.RunAgent(t.Context(), h.ID, AgentOptions{Policy: toolset.PolicyReadOnly, MaxSteps: 2, Interactive: true})
+	if err != nil || result.Status != "completed" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	var status protocol.UsageStatus
+	content := lastToolResult(second, "check")
+	want := protocol.UsageTotals{Requests: 1, InputTokens: 10, CachedTokens: 3, OutputTokens: 2, PricedUSD: 25e-6}
+	if json.Unmarshal([]byte(content), &status) != nil || status.Self != want || status.ChildSlotLimit != 3 || status.ProviderQuota != "unknown" {
+		t.Fatalf("live status=%s", content)
+	}
+	for _, m := range append(first.Messages, second.Messages...) {
+		if m.Role != "tool" && strings.Contains(m.Content, "activeChildSlots") {
+			t.Fatal("dynamic usage escaped the tool result")
+		}
+	}
+	want.Requests++
+	self, _, err := e.store.UsageLedger(t.Context(), h.ID)
+	if err != nil || self != want {
+		t.Fatalf("settled usage=%+v err=%v", self, err)
+	}
+}
+
 func TestWaitSubagentReturnsCompletedResult(t *testing.T) {
 	engine, err := Open(Options{Workspace: t.TempDir(), Budget: Budget{MaxAgents: 4}})
 	if err != nil {
@@ -547,8 +587,25 @@ func TestWaitSubagentReturnsCompletedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := waited.(SubagentWaitResult)
-	if result.TimedOut || result.Node.Status != "completed" || result.Node.Final != "subagent done" {
+	if result.TimedOut || result.Node.Status != "completed" || result.Node.Final != "subagent done" ||
+		result.SubtreeUsage == nil || result.SubtreeUsage.Requests != 1 {
 		t.Fatalf("wait result=%#v", result)
+	}
+	// A terminal receipt includes descendants, not the parent's usage.
+	if err := engine.store.Create(t.Context(), session.Session{ID: "grandchild", Status: "completed", Goal: "private",
+		Usage: json.RawMessage(`{"requests":2,"promptTokens":16,"completionTokens":4,"inputUsage":{"cacheRead":{"tokens":6}}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.store.AddRelation(t.Context(), session.Relation{ParentSessionID: child.SessionID, ChildSessionID: "grandchild", Kind: RelationExecution}); err != nil {
+		t.Fatal(err)
+	}
+	waited, err = controller.Wait(t.Context(), child.SessionID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := waited.(SubagentWaitResult).SubtreeUsage
+	if usage == nil || *usage != (protocol.UsageTotals{Requests: 3, InputTokens: 16, CachedTokens: 6, OutputTokens: 4, UnpricedTokens: 20}) {
+		t.Fatalf("subtree usage=%+v", usage)
 	}
 }
 
@@ -581,8 +638,12 @@ func TestWaitSubagentTimeoutReturnsActiveNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := waited.(SubagentWaitResult)
-	if !result.TimedOut || !result.Node.Active {
+	if !result.TimedOut || !result.Node.Active || result.SubtreeUsage != nil {
 		t.Fatalf("wait result=%#v", result)
+	}
+	status, err := engine.usageStatus(parentID, 3)(t.Context())
+	if err != nil || status.ActiveChildSlots != 1 || status.ChildSlotLimit != 3 || status.ProviderQuota != "unknown" {
+		t.Fatalf("status=%+v err=%v", status, err)
 	}
 	if !supervisor.Cancel(child.SessionID) {
 		t.Fatal("timed-out child should remain active until explicitly cancelled")

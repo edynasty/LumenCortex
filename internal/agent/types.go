@@ -404,6 +404,7 @@ type stepRecord struct {
 	TotalTokens      int64                 `json:"totalTokens,omitempty"`
 	InputUsage       *protocol.InputUsage  `json:"inputUsage,omitempty"`
 	OutputUsage      *protocol.OutputUsage `json:"outputUsage,omitempty"`
+	PricedUSD        *float64              `json:"pricedUsd,omitempty"`
 	Decisions        []Decision            `json:"decisions,omitempty"`
 	ToolCalls        []toolCallRecord      `json:"toolCalls,omitempty"`
 	Workflow         any                   `json:"workflow,omitempty"`

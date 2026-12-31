@@ -330,7 +330,15 @@ descriptions and summaries, a failed check's output tail) are reduced to their b
 never logged. Export writes a zip of the (already redacted) logs, a manifest and job/schedule summaries
 without commands or payloads.
 
+#### Read-only resource observations
+
+`Engine.DiagnosticStats().Resources` and `WorkspaceManager.ResourceSnapshot` sample on demand, never on admission or in a prompt. `resource.ObserveProcess` samples Go `HeapAlloc`, `HeapInuse` and `Sys` once per process, not once per workspace. They overlap RSS and Darwin `phys_footprint`; do not add them. On Linux RSS is resident pages × OS page size in bytes. `walkChildren` sums RSS once per distinct reachable PID from live LSP, ACP and background-job registrations, including pinned guards. Darwin also enumerates those private process groups; Linux follows the guard and command trees, not detached/reparented members. Shared pages can count in more than one PID. No platform provider means `unavailable`; churn, cancellation, incomplete reads or more than 512 processes mean `unknown`, not zero.
+
+`resource.ObserveSQLite` reports file and WAL lengths independently of page counts and the live connection's configured cache target: for page size $p$ bytes and `cache_size` $c$, the nominal target is $cp$ bytes for $c\ge0$ or $-1024c$ bytes otherwise. It is **not** measured cache use: the driver does not expose `sqlite3_db_status`. No available connection means no page sample. `Manager.UsedBytes` counts outstanding explicit reservations only (default soft/hard thresholds 768 MiB / 1 GiB); daemon admission still estimates Go `HeapInuse`. Observations neither adjust these counters nor introduce new limits. See [runtime reference](../agent-runtime.md#resource-diagnostics).
+
 ### 6. Run budget
+
+`usage_status` is an on-demand observation, not a shared budget. `Store.UsageLedger` sums each reachable, non-withdrawn subagent or execution session once, separately from the caller. Per session, for upstream input, cache reads (part of input), output and total tokens use $X=\max(X_{session},\sum X_{step})+\sum X_{aux}$, with $T=\max(total,input+output)$ per receipt. For requests use $N=\max(N_{session},N_{steps},N_{main+review})+N_{aux}$, counting every envelope except proven unsent. `ExactUsagePrice` accepts only finite, nonnegative, exact `Cost.PriceUsage` results at answer time; $USD=\sum_{priced} USD_i$ and $unpricedTokens=T-\sum_{priced}T_i$. `WithCurrentStepPrice` includes the caller's accepted but still-open step in the priced set without adding its tokens again. No local estimates, inline hints or retroactive repricing. `Store.ActiveChildSlots` counts held child locks, not durable status rows; it does not reserve capacity.
 
 `config.Budget` bounds one run: `maxToolCalls`, `maxModelRequests`, `tokenBudget`, `costWarningUsd`,
 `costLimitUsd`; the run's deadline (§2) is its runtime limit. The global file's `execution.budget` bounds

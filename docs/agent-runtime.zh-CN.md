@@ -249,7 +249,7 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 | `lsp`、`notebooks`、`workUnits` | 语言服务与工作单元默认开。已有工作流或工作单元状态仍保留对应工具。笔记本默认 `auto`，`true` 常驻原生工具，`false` 同时关闭索引。 |
 | `dap` | 默认 `off`；`on-demand`、`auto`、`always` 要求工作区受信任。[适配器命令](dap-debugger.zh-CN.md) 只读全局配置。 |
 | `subagents` | ACP 默认开，单次 `agent`/`resume` 默认关，CLI 可用 `LCX_SUBAGENTS=0` 或 `1` 覆写。在 `agents` 中配置委派角色，各子任务独立计费和计预算。 |
-| `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。 |
+| `cognition` | ACP 遵循持久化姿态，`agent`/`resume` 默认启用。开启是持久操作，`false` 不能关闭已开启的数据库。开启只允许显式读取；启动和宿主准备阶段不检索、复验或向首个请求插入知识定位信息。 |
 | `moveLight` | 关闭。显式启用后只提示同会话已移出证据的两跳指针。CLI `agent`/`resume` 可用 `LCX_MOVE_LIGHT=0` 或 `1` 覆盖。 |
 | `mcpDirect` | 默认关闭，按需选择原生 MCP 工具。`true` 直接提供全部许可的原生规格；显式允许列表始终只直出列表中获准的工具。 |
 | `bashPipeProbe` | 默认开。关闭后不再探测 Bash 末条管道被掩盖的失败。 |
@@ -324,6 +324,10 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 只有处于 `active` 或 `verifying`、依赖已完成且证据齐全的单元，才会在申请完成时运行检查。带检查的新单元不能预设为 `completed`。普通任务或工作流终态阶段还有未完成单元，但不允许调用 `work_unit_update` 时，运行在下一次模型请求（包括自动推理强度判定）前以 `failed/config` 结束，保留未完成单元。已在等待的人工审批优先。前置阶段仍可推进到允许更新的阶段，普通对话也可保留未完成单元。
 
 ### 按请求核对用量
+
+调用只读工具 `usage_status`，参数为 `{}`，可按 `self`、`descendants`、`activeChildSlots` 和 `childSlotLimit` 规划工作。不能指定会话 ID；`providerQuota: "unknown"` 表示没有供应商余额观测，不预占额度。`wait_subagent` 在终态时可返回该子任务及其后代的 `subtreeUsage`；活动中或已撤回时不返回。用量只作为工具回执，不改系统指令或 Task State。
+
+`Store.UsageLedger` 对可见会话去重。每会话的上游输入、缓存读取（已含在输入内）、输出和总 Token 分别按 $X=\max(X_{会话},\sum X_{步骤})+\sum X_{辅助}$ 计算，单条回执 $T=\max(total,input+output)$。请求次数为 $\max(N_{会话},N_{步骤},N_{主请求+评审})+N_{辅助}$，排除已证明未发送的信封。`ExactUsagePrice` 仅采纳 `Cost.PriceUsage` 的精确目录价；`pricedUsd` 是已计价回执的美元之和，`unpricedTokens` 为总量减去已计价 Token。`WithCurrentStepPrice` 补入自身当前步骤的报价，不重复计入 Token。历史步骤缺报价时不重定价，缺失用量不补估算值，因此不是账单。`Store.ActiveChildSlots` 按已持有的锁计数，包含启动前的预占。
 
 `agent_steps` 只记录被接纳的回答。用 `projection.requestId` 关联 `llm.complete`，再按会话、运行、用途、步骤和从零开始的尝试序号分组。每个请求只计一次，不能把步骤和事件相加。被丢弃的回复、辅助压缩各有独立请求；发送失败不另算一次完成。`inputUsage` 拆分输入，推理已包含在 `completionTokens` 中，不再加进 `totalTokens`。区分已知、推导、不可用及不适用缓存写入；旧行缺字段不代表实测零。用量回执只保存计数，不含推理文本。
 
@@ -417,6 +421,14 @@ Host 可以主动要求模型补齐交付。设置 `LCX_DELIVERY_STOP_HOOK=1`（
 当前没有可用工具，或本次通过依赖唯一一次独立评审时，跳过可选自审，避免改写后的答案失去评审依据。咨询性评审本身不阻止自审。
 进入交付预留时间、工具窗口有耗尽风险、剩余步数或模型请求数不足以做一次探针并回复、再用一次工具就无法进入下一轮，或预算已不足以再次接纳上一份输入时，跳过可选自审。Stop 提示 `detail.probeBudgetAvailable` 不预扣预算，真实用量、重试和修复仍可能触发上限；必需检查和宿主拒绝不受影响。
 两者共享 Stop 上限：连续驳回三次后，自审不能强制追加下一轮。
+
+## 资源诊断
+
+`lcx health --resources` 显示本次 CLI 打开的 Engine，**不是**驻留 Daemon。宿主可调用 `Engine.ResourceSnapshot(ctx)`，也可以读取 `Engine.DiagnosticStats().Resources`（导出包清单中的 `stats.resources`）。Daemon 本地的 `WorkspaceManager.ResourceSnapshot` 对进程只采样一次，分别列出就绪和静默中的 Engine。Host IPC 契约不变。观测不进入模型上下文、任务状态或准入判断。
+
+- `resource.ObserveProcess`：`heapAllocBytes` 为已分配的 Go 堆，`heapInuseBytes` 为使用中 Go span 的字节数，`sysBytes` 为 Go 运行时从系统取得的字节数。它们和当前 RSS（Linux 驻留页数 × 系统页字节数）、Darwin `physFootprintBytes` 存在重叠，不能相加，也不是工作区显式预留的 `reservedBytes`（默认软硬阈值 768 MiB / 1 GiB）。Daemon 准入仍默认使用 Go `HeapInuse`。
+- `walkChildren`：`children.rssBytes` = 可达受管 PID 去重后的 RSS 之和，不含 Core。LSP、ACP 和后台 Job 从登记跟踪到回收。Darwin 包含专用进程组成员，Linux 经 `/proc` 遍历命令和守护进程的子树，不统计已被重新托管的后代。共享页可能被多个进程计入。`available` 且为零才表示实测为零；`unavailable` 表示没有平台支持，`unknown` 表示采样不完整（含取消、登记变动或超出 512 个进程）。缺失读数用 `null`，不以估算补齐。
+- `resource.ObserveSQLite`：`databaseBytes` 和 `walBytes` 分别为库文件和 WAL 的长度；库存在但 WAL 不存在时 WAL 记零。连接忙或采样失败时 `pages` 为 `null`。`pageSizeBytes` 是每页字节数；`pageCount` 包含空闲页 `freelistCount`。设 `cacheSize` 为 $c$、页大小为 $p$，缓存名义目标为 $cp$ 字节（$c\ge0$）或 $-1024c$ 字节（$c<0$，按 KiB 计）。缓存设置不等于实占内存；驱动不暴露 `sqlite3_db_status`。不额外打开数据库连接，不执行检查点。
 
 ## 数据存储
 

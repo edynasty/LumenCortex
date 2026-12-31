@@ -7,7 +7,6 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
-	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/toolset"
@@ -30,7 +29,7 @@ type toolPlan struct {
 	spawnAgents                                   []config.AgentInfo
 	skills                                        toolset.SkillReader
 	registry, clientMCP                           *mcp.Registry
-	ev                                            *evaluator.Evaluator
+	checks                                        runChecks
 }
 
 // toolDenylist is shared by admission, reservations and the read-only reports.
@@ -152,7 +151,11 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 		opts.CurrentMCP = func() *mcp.Registry { return e.mcpRegistry }
 	}
 	if p.cognition != nil && *p.cognition && !p.maintenance {
-		opts.Knowledge = knowledgeReader{engine: e, sessionID: p.sessionID, runID: p.runID, workspace: p.workspace, ev: p.ev}
+		reader := &knowledgeReader{runChecks: p.checks, runID: p.runID, workspace: p.workspace}
+		if !preview && !child {
+			reader.remaining = revalidationBudget
+		}
+		opts.Knowledge = reader
 		opts.Cognitive = cognitiveAccess{engine: e, sessionID: p.sessionID, runID: p.runID}
 	}
 	// A timer alone cannot start an agent. A standalone CLI has no supervisor.
@@ -166,6 +169,9 @@ func (e *Engine) assembleTools(ctx context.Context, p toolPlan) (*toolset.Set, e
 	set, err := toolset.New(opts)
 	if err != nil {
 		return nil, err
+	}
+	if !p.maintenance {
+		set.BindUsageStatus(e.usageStatus(p.sessionID, eff.Concurrency.MaxChildrenPerParent))
 	}
 	life := cmp.Or(p.life, ctx)
 	// A direct RunAgent may still own an earlier child's notifications. A

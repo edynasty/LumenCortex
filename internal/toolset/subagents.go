@@ -68,6 +68,41 @@ type SubagentController interface {
 	Wait(ctx context.Context, childSessionID string, timeout time.Duration) (any, error)
 }
 
+const ToolUsageStatus = "usage_status"
+
+type currentStepPrice struct {
+	tokens int64
+	usd    float64
+}
+
+// WithCurrentStepPrice supplies only the exact quote for the already committed
+// answer. Its tokens are in the session snapshot but its step closes after tools.
+func WithCurrentStepPrice(ctx context.Context, tokens int64, usd float64) context.Context {
+	return context.WithValue(ctx, currentStepPrice{}, currentStepPrice{tokens, usd})
+}
+
+// BindUsageStatus binds a single session. Arguments can never name a sibling,
+// parent or unrelated session, including when invoked outside schema validation.
+func (s *Set) BindUsageStatus(read func(context.Context) (protocol.UsageStatus, error)) {
+	s.add(protocol.ToolSpec{
+		Name: ToolUsageStatus, Permission: "read", Parameters: obj(map[string]any{}),
+		Description: "Read self and descendant tokens, requests, catalog cost and child slots for planning; not a bill or shared budget.",
+	}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
+		if len(args) != 0 {
+			return protocol.ToolResult{}, errors.New("usage_status takes no arguments")
+		}
+		status, err := read(ctx)
+		if err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if quote, ok := ctx.Value(currentStepPrice{}).(currentStepPrice); ok {
+			status.Self.PricedUSD += quote.usd
+			status.Self.UnpricedTokens -= quote.tokens
+		}
+		return jsonResult(status)
+	})
+}
+
 // BindTaskInspector attaches the owning session's pull capability without granting a spawn capability.
 func (s *Set) BindTaskInspector(inspect func(context.Context, string) (map[string]any, error)) {
 	s.add(protocol.ToolSpec{Name: "task_inspect", Description: "Retrieve the recorded terminal child result named by a runtime notification and mark it read. Does not restart the child.", Permission: "read", Parameters: obj(map[string]any{"notification_id": str()}, "notification_id")}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {

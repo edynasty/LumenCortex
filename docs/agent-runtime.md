@@ -247,7 +247,7 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | `lsp`, `workUnits`, `notebooks` | LSP and work units default on; existing work retains workflow tools. Notebooks default to `auto`; `true` exposes direct tools, `false` also hides the index. |
 | `dap` | `off`; trusted workspaces can use `on-demand`, `auto` or `always`. [Adapter commands](dap-debugger.md) are global-only. |
 | `subagents` | On in ACP, off for one-shot `agent`/`resume`; `LCX_SUBAGENTS=0` or `1` overrides the CLI setting. Configure delegation roles in `agents`. Child budgets are separate. |
-| `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. |
+| `cognition` | ACP follows the stored posture, `agent`/`resume` enable by default. Enabling is durable. `false` cannot undo an enabled database. Enabling permits explicit reads; starting or preparing a run does not search, revalidate or insert knowledge locators into its first request. |
 | `moveLight` | Off. Opt in to same-session, evicted-only two-hop pointers. `LCX_MOVE_LIGHT=0` or `1` overrides the setting for CLI `agent`/`resume`. |
 | `mcpDirect` | Off: select native MCP tools on demand. `true` offers all permitted native schemas immediately. An explicit allowlist always offers only its permitted names directly. |
 | `bashPipeProbe` | On. When off, Bash does not probe the final pipeline for hidden failures. |
@@ -255,6 +255,10 @@ In global or trusted workspace `lumencortex.yaml`, use `features` to change defa
 | `reasoningStream` | On. `LCX_ACP_THOUGHT_STREAM=0` or `1` overrides live ACP thought delivery. `reasoning.persist` separately controls storage for display. |
 
 ### Usage by request
+
+Call the read-only `usage_status` with `{}` to plan from `self`, `descendants`, `activeChildSlots` and `childSlotLimit`. It accepts no session ID. `providerQuota: "unknown"` means there is no provider balance observation. No quota is reserved. A terminal `wait_subagent` includes `subtreeUsage` for the child and its descendants when available; an active or withdrawn node does not. These observations are tool results, not changing system instructions or Task State.
+
+`Store.UsageLedger` counts visible sessions once. Per session, for upstream input, cached reads (included in input), output and total tokens, $X=\max(X_{session},\sum X_{step})+\sum X_{aux}$, using $T=\max(total,input+output)$ per receipt. Requests are $\max(N_{session},N_{steps},N_{main+review})+N_{aux}$, excluding proven unsent envelopes. `ExactUsagePrice` records only exact `Cost.PriceUsage` catalog rates: `pricedUsd` sums priced receipts, `unpricedTokens` is total minus priced tokens. `WithCurrentStepPrice` includes the caller's current quote without recounting tokens; older steps without a price remain unpriced. Missing usage adds no estimated tokens, so this is not a bill. `Store.ActiveChildSlots` counts held locks, including reservations before launch.
 
 An `agent_steps` row describes only the accepted answer. Join `projection.requestId` to `llm.complete` by request ID; use session, run, purpose, step and zero-based attempt for grouping. Count each request once, not the step plus the event. Discarded replies and auxiliary compactions are separate requests. A failed send is not a second completion. `inputUsage` partitions input; reasoning is part of `completionTokens`, not an addition to `totalTokens`. Keep known, derived, unavailable and write-not-applicable coverage separate. Missing historical fields are not measurements of zero. These receipts contain counts, never reasoning text.
 
@@ -1022,6 +1026,14 @@ Tool-call arguments must be a JSON object to run. Text that is not valid JSON, a
 Routine Cognitive Graph writes carry transient mutation hints from `CognitiveGraph` to the Repository. The SQLite layer directly UPSERTs or deletes only hinted node/edge rows and marks only affected node IDs dirty for FTS5/symbol synchronization. Graph snapshots use structural sharing: the node/edge index maps are copied, while immutable node/edge values are shared until replacement.
 
 A 100k-node CI benchmark currently measures a single-node graph update at 129.11ms; the quality gate fails above 500ms.
+
+## Resource diagnostics
+
+`lcx health --resources` shows the local CLI Engine, **not** a resident daemon. Hosts can call `Engine.ResourceSnapshot(ctx)` or inspect `Engine.DiagnosticStats().Resources` (export manifest: `stats.resources`). The daemon's local `WorkspaceManager.ResourceSnapshot` samples the process once and lists ready/quiescing Engines separately. The Host IPC schema is unchanged. These readings are advisory and never enter model context, task state or admission decisions.
+
+- `resource.ObserveProcess`: `heapAllocBytes` is allocated Go heap, `heapInuseBytes` is bytes in used Go spans and `sysBytes` is bytes obtained by the runtime from the OS. These overlap with current process RSS (Linux resident pages × OS page bytes) and Darwin `physFootprintBytes`. Do not add them. Neither is the workspace's explicit `reservedBytes` counter (default soft/hard thresholds: 768 MiB / 1 GiB); daemon admission still uses Go `HeapInuse` by default.
+- `walkChildren`: `children.rssBytes` = sum of RSS over distinct reachable managed PIDs, excluding Core. LSP, ACP and background-job roots are tracked until reaped. Darwin includes private group members; Linux follows the command and guard trees via `/proc`, not reparented descendants. Shared pages may be counted by more than one process. `available` with 0 bytes means an observed zero; `unavailable` means no provider, `unknown` means incomplete (including cancellation, changing roots or a 512-process bound). Missing measurements are `null`, not estimates.
+- `resource.ObserveSQLite`: `databaseBytes` and `walBytes` are separate file lengths; absent WAL beside a present DB is zero. `pages` is `null` if the live connection is busy or cannot be sampled. `pageSizeBytes` is bytes per SQLite page; `pageCount` includes `freelistCount`. For `cacheSize` $c$ and page size $p$, nominal cache target = $cp$ bytes when $c\ge0$, otherwise $-1024c$ bytes (KiB convention). This setting is not actual cache memory; the driver exposes no `sqlite3_db_status` counter. No extra database connection or checkpoint is requested.
 
 ## SQLite storage
 

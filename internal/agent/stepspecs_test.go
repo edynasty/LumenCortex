@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/config"
@@ -53,6 +54,50 @@ func (c *changingCatalog) Specs(allow []string) []protocol.ToolSpec {
 		return nil
 	}
 	return []protocol.ToolSpec{{Name: "mcp__helper__lookup", Permission: "exec", Description: "Look up. Keep this sentence. (MCP server: helper)"}}
+}
+
+func TestUsageStatusCompactSchemaAndGrant(t *testing.T) {
+	set, err := toolset.New(toolset.Options{Workspace: t.TempDir(), Policy: toolset.PolicyReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	set.BindUsageStatus(func(context.Context) (protocol.UsageStatus, error) {
+		reads++
+		return protocol.UsageStatus{Self: protocol.UsageTotals{Requests: 42}, ProviderQuota: "unknown"}, nil
+	})
+	grant := StepToolsInput{Allowlist: []string{"usage_status"}}
+	offer := IncludedStepTools(set, grant)
+	if len(offer) != 1 || offer[0].Source != "builtin" {
+		t.Fatalf("read-only grant: %+v", offer)
+	}
+	spec := presentStepTools(offer, config.ProfileCompact, ModeCompact)[0]
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("compact usage_status: %d JSON bytes, %d local estimator units", len(raw), window.EstimateBytes(raw))
+	if spec.Name != "usage_status" || spec.Permission != "read" || spec.MutatesWorkspace ||
+		!strings.Contains(spec.Description, "descendant") || !strings.Contains(spec.Description, "not a bill") ||
+		toolset.ValidateToolArgs(spec, map[string]any{}) != nil || reads != 0 {
+		t.Fatalf("compact status schema or eager observation: %+v reads=%d", spec, reads)
+	}
+	foreign := map[string]any{"session_id": "foreign"}
+	if toolset.ValidateToolArgs(spec, foreign) == nil {
+		t.Fatal("schema allowed a caller-supplied session")
+	}
+	if _, err := set.Execute(t.Context(), spec.Name, foreign, nil); err == nil || reads != 0 {
+		t.Fatalf("direct dispatch allowed a foreign session: reads=%d err=%v", reads, err)
+	}
+	result, err := set.Execute(t.Context(), spec.Name, nil, nil)
+	var status protocol.UsageStatus
+	if err != nil || !result.OK || json.Unmarshal([]byte(result.Content), &status) != nil || status.Self.Requests != 42 || status.ProviderQuota != "unknown" || reads != 1 {
+		t.Fatalf("observation=%+v reads=%d err=%v", result, reads, err)
+	}
+	grant.Denylist = []string{spec.Name}
+	if got := IncludedStepTools(set, grant); len(got) != 0 {
+		t.Fatalf("denied tool offered: %+v", got)
+	}
 }
 
 func TestStepToolGrantUsesOnePolicyObservation(t *testing.T) {

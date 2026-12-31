@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestRelationsAndCheckpointsPersistAndCascade(t *testing.T) {
@@ -89,6 +92,73 @@ func TestRelationsAndCheckpointsPersistAndCascade(t *testing.T) {
 	}
 	if checkpointCount != 0 {
 		t.Fatalf("checkpoints after parent delete=%d", checkpointCount)
+	}
+}
+
+func TestUsageLedgerCountsSubtreeOnceAndSeparatesUnknownPrices(t *testing.T) {
+	ctx := t.Context()
+	s := provStore(t)
+	for _, id := range []string{"root", "child", "grandchild", "other", "withdrawn", "hidden"} {
+		v := Session{ID: id, Status: "completed", Goal: "PRIVATE"}
+		if id == "root" {
+			// One priced step, plus tokens from a metered discard not in agent_steps.
+			v.Usage = json.RawMessage(`{"requests":2,"promptTokens":16,"completionTokens":4,"totalTokens":20,"inputUsage":{"cacheRead":{"tokens":3}}}`)
+		}
+		if err := s.Create(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []Relation{
+		{ParentSessionID: "root", ChildSessionID: "child"},
+		{ParentSessionID: "child", ChildSessionID: "grandchild", Kind: "execution"},
+		{ParentSessionID: "root", ChildSessionID: "withdrawn"},
+		{ParentSessionID: "withdrawn", ChildSessionID: "hidden"},
+	} {
+		if err := s.AddRelation(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addFence(t, s, "session", "withdrawn")
+	reach(t, s, "root", "accepted", PurposeMain, RequestAnswered)
+	reach(t, s, "root", "discarded", PurposeMain, RequestUnknown)
+	reach(t, s, "root", "unsent", PurposeMain, RequestFailed)
+	reach(t, s, "root", "in-flight", PurposeMain, RequestAdmitted)
+	read := 1.0
+	price := &config.Cost{Input: 2, Output: 4, CacheRead: &read}
+	u := protocol.Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, InputUsage: &protocol.InputUsage{
+		Ordinary: protocol.TokenBucket{Tokens: 7, Known: 1}, Read: protocol.TokenBucket{Tokens: 3, Known: 1},
+		WriteNotApplicable: 1, CompleteInputs: 1, CompleteOutputs: 1,
+	}}
+	if ExactUsagePrice(u, &config.Cost{Input: 2, Output: 4}) != nil || ExactUsagePrice(u, nil) != nil {
+		t.Fatal("missing cache tariff or missing catalog returned a price")
+	}
+	for _, id := range []string{"root", "child", "other", "withdrawn", "hidden"} {
+		var usd *float64
+		if id == "root" {
+			usd = ExactUsagePrice(u, price)
+		}
+		if err := s.AppendStep(ctx, id, 1, struct {
+			protocol.Usage
+			Price *float64 `json:"pricedUsd,omitempty"`
+		}{u, usd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admit(t, s, RequestAdmission{SessionID: "grandchild", RequestID: "summary", Purpose: PurposeCompaction})
+	st, err := AuxiliaryAnswer(u, price)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleRequest(ctx, "summary", st); err != nil {
+		t.Fatal(err)
+	}
+	self, below, err := s.UsageLedger(ctx, "root")
+	if err != nil || self != (protocol.UsageTotals{Requests: 3, InputTokens: 16, CachedTokens: 3, OutputTokens: 4, PricedUSD: 25e-6, UnpricedTokens: 8}) ||
+		below != (protocol.UsageTotals{Requests: 2, InputTokens: 20, CachedTokens: 6, OutputTokens: 4, PricedUSD: 25e-6, UnpricedTokens: 12}) {
+		t.Fatalf("self=%+v descendants=%+v err=%v", self, below, err)
+	}
+	if _, _, err := s.UsageLedger(ctx, "withdrawn"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("withdrawn root was readable: %v", err)
 	}
 }
 

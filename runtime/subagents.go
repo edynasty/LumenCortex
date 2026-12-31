@@ -137,9 +137,25 @@ func subagentCompletion(status string, delivery *taskstate.DeliveryResult, verif
 type SessionCheckpoint = session.Checkpoint
 
 type SubagentWaitResult struct {
-	Node           SubagentNode `json:"node"`
-	TimedOut       bool         `json:"timedOut"`
-	MessagePending bool         `json:"messagePending,omitempty"`
+	Node           SubagentNode          `json:"node"`
+	TimedOut       bool                  `json:"timedOut"`
+	MessagePending bool                  `json:"messagePending,omitempty"`
+	SubtreeUsage   *protocol.UsageTotals `json:"subtreeUsage,omitempty"`
+}
+
+func (e *Engine) usageStatus(id string, limit int) func(context.Context) (protocol.UsageStatus, error) {
+	return func(ctx context.Context) (protocol.UsageStatus, error) {
+		self, descendants, err := e.store.UsageLedger(ctx, id)
+		if err != nil {
+			return protocol.UsageStatus{}, err
+		}
+		active, err := e.store.ActiveChildSlots(ctx, id)
+		if err != nil {
+			return protocol.UsageStatus{}, err
+		}
+		return protocol.UsageStatus{Self: self, Descendants: descendants, ActiveChildSlots: active,
+			ChildSlotLimit: limit, ProviderQuota: "unknown"}, nil
+	}
 }
 
 type subagentController struct {
@@ -356,7 +372,22 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 				return nil, err
 			}
 			if !node.Active || waitCtx.Err() != nil {
-				return SubagentWaitResult{Node: node, TimedOut: node.Active}, nil
+				result := SubagentWaitResult{Node: node, TimedOut: node.Active}
+				if !node.Active && !node.Withdrawn {
+					// Accounting must not turn a settled child into a failed wait.
+					self, below, err := c.supervisor.engine.store.UsageLedger(waitCtx, childSessionID)
+					if err == nil {
+						result.SubtreeUsage = &protocol.UsageTotals{
+							Requests: self.Requests + below.Requests, InputTokens: self.InputTokens + below.InputTokens,
+							CachedTokens: self.CachedTokens + below.CachedTokens, OutputTokens: self.OutputTokens + below.OutputTokens,
+							PricedUSD: self.PricedUSD + below.PricedUSD, UnpricedTokens: self.UnpricedTokens + below.UnpricedTokens,
+						}
+					}
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+				}
+				return result, nil
 			}
 			if pending {
 				return SubagentWaitResult{Node: node, MessagePending: true}, nil
