@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { fill } from "../../lib/i18n/fill";
 import type { CredentialStatus, ModelInfo, ProviderDefinition } from "../../types";
+import { ProviderMark } from "../brand/ServiceMark";
 import { Button } from "../primitives/Button";
 import { ContextMenu, type ContextMenuItem } from "../primitives/ContextMenu";
 import { Icon } from "../primitives/Icon";
@@ -40,11 +41,10 @@ function hostOf(address?: string): string {
 
 const LOCAL_HOST = /^(localhost|127\.|0\.0\.0\.0|\[::1\])/;
 
-/** What the last test said, else whether there is a key. A project's override may use the global key, so it has no "missing". */
+/** Only flag missing keys when the provider cannot inherit one. A test result takes precedence. */
 function providerState(t: (typeof providerCopy)[ProviderLocale], notice: ProviderNotice | undefined, key: CredentialStatus | undefined, host: string, global: boolean) {
   if (notice) return notice.ok ? { tone: "is-ok", text: t.stateConnected } : { tone: "is-bad", text: t.stateFailed };
-  if (!key) return undefined;
-  if (key.set) return { tone: "is-ok", text: t.stateReady };
+  if (!key || key.set) return undefined;
   if (key.source === "none" && (!global || LOCAL_HOST.test(host))) return undefined;
   return { tone: "is-warn", text: t.stateNoKey };
 }
@@ -141,7 +141,7 @@ export function ProviderCatalogList({ locale, labels, effectiveModel, known, con
           setFolded(open);
           if (!open) controller.selectProvider(providerId);
         }}
-        tile={(provider.name || providerId)[0].toUpperCase()}
+        tile={<ProviderMark provider={providerId} name={provider.name} host={host} size={19} fallback={(provider.name || providerId)[0].toUpperCase()} />}
         title={provider.name || providerId}
         badges={providerId === localPrimary?.split("/", 1)[0] && <span className="tag">{t.default}</span>}
         meta={[t.protocols[controller.packageFor(providerId)], models.length === 1 ? t.modelCountOne : fill(t.modelCount, { count: models.length }), host].filter(Boolean).join(" · ")}

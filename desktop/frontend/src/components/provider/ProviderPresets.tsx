@@ -1,3 +1,4 @@
+import { ProviderMark } from "../brand/ServiceMark";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 import { providerPresets, type ProviderPreset } from "./provider-presets";
 
@@ -13,7 +14,7 @@ export function ProviderPresets({ locale, selected, disabled, onPick }: {
     <div className="provider-presets" role="group" aria-label={t.presets}>
       {providerPresets.map((preset) => (
         <button key={preset.id} type="button" className="provider-preset" data-on={selected === preset.id || undefined} disabled={disabled} onClick={() => onPick(preset)}>
-          <span className="setting-tile" aria-hidden="true">{preset.name[0]}</span>
+          <span className="setting-tile" aria-hidden="true"><ProviderMark provider={preset.id} size={16} fallback={preset.name[0]} /></span>
           {preset.name}
         </button>
       ))}

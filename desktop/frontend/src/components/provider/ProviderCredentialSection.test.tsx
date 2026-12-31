@@ -122,7 +122,8 @@ describe("ProviderCredentialSection (through the panel)", () => {
     expect(await screen.findByText("Reads environment variable DEEPSEEK_API_KEY (not set)")).toHaveAttribute("aria-live", "polite");
     expect(screen.queryByRole("radiogroup", { name: "Source" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(screen.getByText("Key missing")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "API key actions" })).not.toBeInTheDocument();
   });
 
   it("saving an edited ${NAME} placeholder sends it and adopts the env status", async () => {
@@ -132,8 +133,8 @@ describe("ProviderCredentialSection (through the panel)", () => {
     );
     renderPanel();
 
-    const field = await screen.findByLabelText("API key", { selector: "input" });
-    // fireEvent.change sets the whole value at once (userEvent.type parses "{" as an escape).
+    const field = await screen.findByDisplayValue("${DEEPSEEK_API_KEY}");
+    // Edit the loaded reference, not the transient blank password field before status resolves.
     fireEvent.change(field, { target: { value: "${MY_PROVIDER_KEY}" } });
     expect(field).toHaveAttribute("type", "text");
 
@@ -185,7 +186,7 @@ describe("ProviderCredentialSection (through the panel)", () => {
     expect(mocks.saveProviderCredential).toHaveBeenCalledTimes(1);
   });
 
-  it("remove requires an inline confirm and calls RemoveProviderCredential", async () => {
+  it("keeps provider deletion separate from clearing the local key through its actions menu", async () => {
     const user = userEvent.setup();
     mocks.providerCredentialStatus.mockResolvedValue(
       status({ source: "stored", ref: "{secret:provider.global.deepseek.a1b2c3d4}", set: true }),
@@ -194,14 +195,47 @@ describe("ProviderCredentialSection (through the panel)", () => {
     renderPanel();
 
     expect(await screen.findByText("Saved locally")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(mocks.removeProviderCredential).not.toHaveBeenCalled();
-    expect(screen.getByText("Remove the API key stored on this machine?")).toBeInTheDocument();
+    expect(screen.queryByText("Key ready")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Clear saved API key")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Delete" }));
+    expect(dialog.getByText("Delete this provider and all of its models?")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
 
+    const actions = screen.getByRole("button", { name: "API key actions" });
+    await user.click(actions);
+    await user.click(screen.getByRole("menuitem", { name: "Clear saved API key" }));
+    expect(screen.getByText("Clear the locally saved API key and keep the provider and its models?")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(actions).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Confirm removal" })).not.toBeInTheDocument();
+    expect(mocks.removeProviderCredential).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}{Enter}");
     await user.click(screen.getByRole("button", { name: "Confirm removal" }));
     await waitFor(() => expect(mocks.removeProviderCredential).toHaveBeenCalledWith("global", "deepseek"));
     expect(await screen.findByText("No API key configured")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "API key actions" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /DeepSeek .*0 models/ })).toBeInTheDocument();
+    expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved key and offers a retry without leaking a failed removal's details", async () => {
+    const user = userEvent.setup();
+    mocks.providerCredentialStatus.mockResolvedValue(status({ source: "stored", set: true }));
+    mocks.removeProviderCredential.mockRejectedValueOnce(new Error(KEY)).mockResolvedValueOnce(status());
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: "API key actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Clear saved API key" }));
+    const confirm = screen.getByRole("button", { name: "Confirm removal" });
+    await user.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Removing the API key failed.");
+    expect(screen.getByText("Saved locally")).toBeInTheDocument();
+    expectKeyNowhereInDom();
+    await user.click(confirm);
+    expect(await screen.findByText("No API key configured")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("tests the connection through the shared runtime action with a visible result", async () => {

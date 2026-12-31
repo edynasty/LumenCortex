@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { composerModelOptions, pickerModelOptions } from "../../app/model-selection";
 import { copy, type AppCopy } from "../../lib/i18n/app-copy";
 import {
   filterPickerOptions,
@@ -51,6 +52,57 @@ describe("picker filtering and grouping", () => {
     const lookalike: PickerOption = { value: "x/y", label: "Y", group: "1:Demo" };
     const tricky = pickerGroups([base, chat, noTools, lookalike], [], "Recent").map((group) => group.key);
     expect(new Set(tricky).size).toBe(tricky.length);
+  });
+});
+
+describe("model identities", () => {
+  it("shows routed model artwork on the chip, Recent and catalog rows without rebranding the gateway", async () => {
+    const ref = "sub2api/gpt-alias";
+    const rows = composerModelOptions(pickerModelOptions({ model: ref, models: [{
+      ref, modelID: "combo/google/Gemini-4-neon", providerName: "Proxy", modelName: "Fast",
+      context: 128000, output: 8192, apiKeySet: true, toolCalling: true, inputModalities: ["text"], reasoningFormat: "",
+    }] }, { missingKey: t.modelMissingKey, noToolCalling: t.modelNoToolCalling }), t);
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<ModelPicker
+      ariaLabel={t.modelSelect} value={ref} options={rows} placeholder={t.noModels}
+      searchLabel={t.modelSearch} emptyLabel={t.noModelMatches} recentLabel={t.recentModels}
+      recentRefs={[ref]} onChange={onChange}
+    />);
+    const chip = screen.getByRole("button", { name: "Model: Fast" });
+    expect(chip.querySelector('[data-brand="gemini"]')).toHaveAttribute("aria-hidden", "true");
+    await user.click(chip);
+    expect(screen.getByRole("group", { name: "Proxy" }).querySelector('[data-brand="sub2api"]')).toBeInTheDocument();
+    const matches = screen.getAllByRole("option", { name: /Fast/ });
+    expect(matches).toHaveLength(2);
+    for (const match of matches) expect(match.querySelector('[data-brand="gemini"]')).toBeInTheDocument();
+    const gradients = Array.from(document.querySelectorAll("linearGradient"), (node) => node.id);
+    expect(new Set(gradients).size).toBe(gradients.length);
+    await user.click(matches[0]);
+    expect(onChange).toHaveBeenCalledWith(ref);
+  });
+
+  it("distinguishes provider and family for nested model IDs and keeps unknown options generic", async () => {
+    const routed = [
+      ["combo/openai/GPT-6.3-astra", "openai"], ["combo/claude-haiku-5-5", "claude"],
+      ["deepseek-ai/DeepSeek-R1-0528", "deepseek"], ["Qwen/Qwen3-VL-32B", "qwen"],
+      ["z-ai/glm-5.2", "zai"], ["moonshotai/kimi-k3", "kimi"],
+    ];
+    const rows = routed.map(([value, label]) => ({ value: `antseed/${value}`, label, group: "AntSeed" }));
+    const other = { value: "openai-compatible/another-gpt-wrapper", label: "Custom", group: "OpenAI Compatible" };
+    render(<ModelPicker
+      ariaLabel={t.modelSelect} value={other.value} options={[...rows, other]} placeholder={t.noModels}
+      searchLabel={t.modelSearch} emptyLabel={t.noModelMatches} recentLabel={t.recentModels}
+      recentRefs={[]} onChange={vi.fn()}
+    />);
+    const chip = screen.getByRole("button", { name: "Model: Custom" });
+    expect(chip.querySelector("[data-brand]")).toBeNull();
+    await userEvent.setup().click(chip);
+    expect(screen.getByRole("group", { name: "OpenAI Compatible" }).querySelector("[data-brand]")).toBeNull();
+    expect(screen.getByRole("group", { name: "AntSeed" }).querySelector('[data-brand="antseed"]')).toBeInTheDocument();
+    for (const [, brand] of routed) {
+      expect(screen.getByRole("option", { name: new RegExp(`^${brand} `) }).querySelector("[data-brand]")).toHaveAttribute("data-brand", brand);
+    }
   });
 });
 

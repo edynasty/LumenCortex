@@ -130,6 +130,8 @@ export function modelOptions(config: Pick<ConfigState, "models" | "model">): Con
 export type ModelPickerReasons = { missingKey: string; noToolCalling: string };
 
 export type ModelPickerOption = ConfiguredModelOption & {
+  /** Resolved upstream identity; the display label and local ref may both be aliases. */
+  modelID: string;
   // Selectable in the composer's model picker: a model without tool calling cannot run an agent
   // session, and a model whose provider key is unset cannot be reached. Both stay visible, disabled
   // with their reason.
@@ -148,6 +150,7 @@ export function pickerModelOptions(
     const missingKey = option.missingSecret;
     return {
       ...option,
+      modelID: model.modelID,
       disabled: noToolCalling || missingKey,
       disabledReason: noToolCalling ? reasons.noToolCalling : missingKey ? reasons.missingKey : undefined,
     };

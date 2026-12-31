@@ -1,6 +1,7 @@
 import { useContext, useMemo, type Ref } from "react";
 import { HarnessContext, harnessName, harnessOptionKind, type HarnessControls } from "../../app/hooks/useHarness";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { ProviderMark } from "../brand/ServiceMark";
 import { Icon } from "../primitives/Icon";
 import { HarnessTerminalContext, loginCommand } from "../terminal/harness-login";
 import { ModelPicker, type ModelPickerHandle, type PickerOption } from "./ComposerPickers";
@@ -26,7 +27,8 @@ function ProviderChoices({ copy, control, close }: { copy: AppCopy; control: Har
       <button key={id} type="button" aria-pressed={id === control.id} disabled={control.busy}
         title={id === "lcx" ? copy.harnessNative : `${id} · ${copy.harnessExternal}`}
         onClick={() => { close(); if (control.id !== id) control.select(id); }}>
-        <Icon name={id === "lcx" ? "agents" : "shell"} size={13} /><bdi>{harnessName(id, control.registry)}</bdi>
+        <ProviderMark provider={id} size={13} fallback={<Icon name={id === "lcx" ? "agents" : "shell"} size={13} />} />
+        <bdi>{harnessName(id, control.registry)}</bdi>
       </button>
     ))}
     {control.registryFailed && <button type="button" onClick={() => { close(); control.reloadRegistry(); }}>
@@ -136,8 +138,8 @@ function Option({ option, control, copy, busy }: OptionProps & { option: Harness
   const searchable = model || (option.options?.length ?? 0) > 128;
   const choices = useMemo(() => (option.options ?? []).map(({ value, name: label }) => ({
     value, label: label || value, description: searchable ? undefined : name,
-    icon: mode ? "tune" as const : thinking ? "effort" as const : "settings" as const,
-  })), [option.options, mode, thinking, searchable, name]);
+    icon: model ? undefined : mode ? "tune" as const : thinking ? "effort" as const : "settings" as const,
+  })), [option.options, model, mode, thinking, searchable, name]);
   const common = {
     ariaLabel: name, value: option.currentValue, placeholder: option.currentValue || name, options: choices,
     disabled: busy || !control.ready || !choices.length, onChange: (value: string) => control.change(option.id, value),

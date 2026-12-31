@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { ModelMark, ProviderMark } from "../brand/ServiceMark";
 import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
@@ -19,6 +20,7 @@ import "./composer.css";
 export type PickerOption = {
   value: string;
   label: string;
+  modelID?: string;
   description?: string;
   group?: string;
   /** Raw peer identity, never encoded in a model ref or persisted as an LCX recent. */
@@ -103,6 +105,12 @@ function pickerEntries(groups: PickerGroup[], listId: string) {
 export type ModelPickerHandle = { open: () => void };
 
 const PAGE_SIZE = 128;
+
+function OptionMark({ option, size }: { option: PickerOption; size: number }) {
+  // Long non-model harness settings share the searchable picker and supply their own icon.
+  if (option.icon) return <Icon name={option.icon} size={size} />;
+  return <ModelMark modelRef={option.value} modelID={option.modelID} harness={option.source?.harness} size={size} />;
+}
 
 /**
  * The model picker: a composer chip that opens a searchable, provider-grouped list. Type filters
@@ -256,7 +264,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         aria-description={peer?.label}
         title={peer ? `${peer.label} · ${value}` : value}
       >
-        <Icon name={peer ? "shell" : "model"} size={14} />
+        {selected ? <OptionMark option={selected} size={14} /> : <Icon name={peer ? "shell" : "model"} size={14} />}
         {peer && selected && <bdi className="model-peer">{peer.label}</bdi>}
         <span className="chip-label">{selected?.label ?? placeholder}</span>
         {pendingLabel && <span className="tag is-pending">{pendingLabel}</span>}
@@ -286,7 +294,15 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
           {groups.length === 0 && <p className="popover-empty">{emptyLabel}</p>}
           {groups.map((group, groupIndex) => (
             <div key={group.key} className="model-group" role={group.label ? "group" : undefined} aria-label={group.label}>
-              {group.label && <div className="menu-label">{group.label}</div>}
+              {group.label && (
+                <div className="menu-label">
+                  {group.key !== "recent" && <ProviderMark
+                    provider={group.options[0].source?.harness ?? group.options[0].value.split("/", 1)[0]}
+                    name={group.label} size={13}
+                  />}
+                  {group.label}
+                </div>
+              )}
               {group.options.map((option, optionIndex) => {
                 const index = groupStarts[groupIndex] + optionIndex;
                 const isActive = enabledIndexes[activeIndex] === index;
@@ -303,6 +319,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
                     title={option.disabled ? option.disabledReason : option.value}
                     onClick={() => select(option)}
                   >
+                    <OptionMark option={option} size={16} />
                     <span className="model-row-main">
                       <span className="model-row-name">
                         {option.label}

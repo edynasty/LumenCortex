@@ -13,7 +13,6 @@ export const providerCopy = {
     modelCount: "{count} 个模型",
     modelCountOne: "1 个模型",
     actionsOf: "{name}的操作",
-    stateReady: "密钥就绪",
     stateNoKey: "缺少密钥",
     stateConnected: "连接正常",
     stateFailed: "连接失败",
@@ -75,6 +74,9 @@ export const providerCopy = {
     setDefault: "设为默认",
     noModels: "还没有模型",
     advanced: "角色路由与高级配置",
+    newRole: "新建角色",
+    roleExists: "角色已存在，请切换到对应标签。",
+    roleCreateHint: "添加第一个模型后，新角色会出现在上方。",
     advancedHint: "仅编辑以下提供商与角色。保存时保留文件中的其他配置和已有注释。API Key 只填引用。",
     invalidDraft: "请检查配置语法、字段名、角色候选和密钥引用。必须保留 providers 对象。",
     advancedStale: "开始编辑后文件已变化，保存会覆盖那次修改。放弃后可看到最新内容。",
@@ -113,9 +115,10 @@ export const providerCopy = {
     ,keyInputPlaceholder: "sk-… 或 ${ENV_NAME}"
     ,keyMasked: "••••••••"
     ,replaceKey: "替换"
-    ,removeKey: "移除"
-    ,confirmRemoveKey: "移除保存在本机的 API Key？"
-    ,confirmRemoveKeyAction: "确认移除"
+    ,keyActions: "API Key 操作"
+    ,removeKey: "清除已保存的 API Key"
+    ,confirmRemoveKey: "仅清除本机保存的 API Key，保留提供商和模型？"
+    ,confirmRemoveKeyAction: "确认清除"
     ,storedHint: "直接输入密钥，或输入 ${ENV_NAME} 从环境变量读取。密钥保存在 LumenCortex 配置目录的本地文件中（仅当前用户可读，未加密）；配置文件只保留一个引用。"
     ,keySaveFailed: "保存 API Key 失败。"
     ,keyRemoveFailed: "移除 API Key 失败。"
@@ -139,7 +142,6 @@ export const providerCopy = {
     modelCount: "{count} models",
     modelCountOne: "1 model",
     actionsOf: "Actions for {name}",
-    stateReady: "Key ready",
     stateNoKey: "Key missing",
     stateConnected: "Connected",
     stateFailed: "Connection failed",
@@ -201,6 +203,9 @@ export const providerCopy = {
     setDefault: "Set default",
     noModels: "No models yet",
     advanced: "Role routing and advanced settings",
+    newRole: "New role",
+    roleExists: "This role already exists. Select its tab instead.",
+    roleCreateHint: "Add the first model to create a tab for this role.",
     advancedHint: "Edit only the providers and roles shown here. Saving keeps other settings and existing file comments. Use references for API keys.",
     invalidDraft: "Check the syntax, field names, role candidates and key references. Keep the providers object.",
     advancedStale: "The file changed after you began editing; saving would overwrite that change. Discard to see the current file.",
@@ -239,8 +244,9 @@ export const providerCopy = {
     ,keyInputPlaceholder: "sk-… or ${ENV_NAME}"
     ,keyMasked: "••••••••"
     ,replaceKey: "Replace"
-    ,removeKey: "Remove"
-    ,confirmRemoveKey: "Remove the API key stored on this machine?"
+    ,keyActions: "API key actions"
+    ,removeKey: "Clear saved API key"
+    ,confirmRemoveKey: "Clear the locally saved API key and keep the provider and its models?"
     ,confirmRemoveKeyAction: "Confirm removal"
     ,storedHint: "Enter the key itself, or ${ENV_NAME} to read it from an environment variable. A key is stored in a local file in the LumenCortex config folder (readable only by your user, not encrypted); the config file keeps only a reference."
     ,keySaveFailed: "Saving the API key failed."

@@ -80,6 +80,40 @@ describe("ProviderSettingsPanel", () => {
       set: false,
     });
   });
+  it("identifies named gateway routes without inferring the provider from the protocol", async () => {
+    mocks.providerCatalogScope.mockResolvedValue(fileDoc("sha256:local", {
+      local: { name: "Local Sub2API (OpenAI Chat)", package: "openai-compatible", models: {} },
+      private: { name: "Another Sub2API proxy", package: "openai-compatible", models: {} },
+    }));
+    renderPanel();
+    const route = await screen.findByRole("button", { name: /^Local Sub2API/ });
+    expect(route.querySelector('[data-brand="sub2api"]')).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Another Sub2API/ }).querySelector("[data-brand]")).toBeNull();
+  });
+
+  it("uses each preset's service mark and the resolved family for a role on a custom gateway", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:gateway", {
+      relay: {
+        name: "Team gateway", package: "openai-compatible", settings: { baseURL: "https://api.openai.com.example.org/v1" },
+        models: { quick: { modelID: "anthropic/claude-sonnet-5", name: "Quick" } },
+      },
+    });
+    file.catalog.roles = { default: "relay/quick" };
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    renderPanel();
+    const provider = await screen.findByRole("button", { name: /Team gateway/ });
+    expect(provider.querySelector(".setting-tile")).toHaveTextContent("T");
+    expect(provider.querySelector("[data-brand]")).toBeNull();
+    expect(screen.getByText("Quick").closest("li")?.querySelector('[data-brand="claude"]')).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Role routing.*JSON/ }));
+    const role = screen.getByRole("button", { name: "Model candidates 1: relay/quick" });
+    expect(role.querySelector('[data-brand="claude"]')).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    for (const [name, brand] of [["OpenAI", "openai"], ["OpenAI Responses", "openai"], ["Anthropic", "anthropic"], ["OpenRouter", "openrouter"], ["DeepSeek", "deepseek"]]) {
+      expect(screen.getByRole("button", { name }).querySelector("[data-brand]")).toHaveAttribute("data-brand", brand);
+    }
+  });
   it("edits YAML role order with per-candidate effort and saves it against the selected file", async () => {
     const user = userEvent.setup();
     const file = fileDoc("sha256:yaml", { p: { models: { a: {}, b: {} } } });
@@ -97,6 +131,73 @@ describe("ProviderSettingsPanel", () => {
     await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("global", {
       ...file, catalog: { ...file.catalog, roles: { default: ["p/b:high", "p/a:low"], audit: "p/a" } },
     }));
+  });
+
+  it("switches standard and configured role tabs by keyboard without losing edits from either view", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:roles", { p: { models: { a: {}, b: {} } } });
+    file.catalog.roles = { default: "p/a:low", audit: "p/b:high" };
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_scope, sent) => ({ ...sent, digest: "sha256:next" }));
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: /Role routing.*JSON/ }));
+    const tabs = within(screen.getByRole("tablist", { name: "Model role" }));
+    const text = screen.getByRole("textbox", { name: /Role routing/ }) as HTMLTextAreaElement;
+    const initial = tabs.getByRole("tab", { name: "@default", selected: true });
+    await user.click(initial);
+    await user.keyboard("{ArrowRight}");
+    expect(tabs.getByRole("tab", { name: "@slow", selected: true })).toHaveFocus();
+    await user.click(within(screen.getByRole("tabpanel", { name: "@slow" })).getByRole("button", { name: "Add model" }));
+    expect(JSON.parse(text.value).roles).toEqual({ ...file.catalog.roles, slow: "p/a" });
+
+    await user.click(tabs.getByRole("tab", { name: "@slow" }));
+    await user.keyboard("{End}{ArrowLeft}");
+    expect(tabs.getByRole("tab", { name: "@audit", selected: true })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Model candidates 1: p/b" })).toBeInTheDocument();
+    await user.keyboard("{Home}");
+    expect(initial).toHaveFocus();
+    const draft = JSON.parse(text.value);
+    draft.roles.editor = "p/b";
+    fireEvent.change(text, { target: { value: JSON.stringify(draft) } });
+    await user.click(tabs.getByRole("tab", { name: "@editor" }));
+    await user.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Add model" }));
+    await user.click(within(text.parentElement!).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("global", {
+      ...file, catalog: { ...file.catalog, roles: { ...file.catalog.roles, slow: "p/a", editor: ["p/b", "p/a"] } },
+    }));
+  });
+
+  it("validates new role names, creates a tab with the first candidate, and clears the last override", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("sha256:roles", { p: { models: { a: {}, b: {} } } });
+    file.catalog.roles = { audit: "p/b" };
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    renderPanel();
+    await user.click(await screen.findByRole("button", { name: /Role routing.*JSON/ }));
+    const text = screen.getByRole("textbox", { name: /Role routing/ }) as HTMLTextAreaElement;
+    await user.click(screen.getByRole("tab", { name: "New role" }));
+    const field = screen.getByRole("textbox", { name: "Custom role name" });
+    const add = within(screen.getByRole("tabpanel")).getByRole("button", { name: "Add model" });
+    expect(add).toBeDisabled();
+    for (const value of ["-bad", "bad/name", "a".repeat(65), "audit", "plan"]) {
+      fireEvent.change(field, { target: { value } });
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(add).toBeDisabled();
+    }
+    expect(screen.getByText("This role already exists. Select its tab instead.")).toBeInTheDocument();
+    const name = "review.v2_1-x";
+    fireEvent.change(field, { target: { value: name } });
+    expect(JSON.parse(text.value)).toEqual(file.catalog);
+    await user.click(add);
+    expect(screen.getByRole("tab", { name: `@${name}`, selected: true })).toHaveFocus();
+    expect(JSON.parse(text.value).roles).toEqual({ audit: "p/b", [name]: "p/a" });
+    await user.click(screen.getByRole("tab", { name: "@audit" }));
+    await user.click(screen.getByRole("tab", { name: `@${name}` }));
+    await user.click(screen.getByRole("button", { name: "Remove 1" }));
+    expect(screen.queryByRole("tab", { name: `@${name}` })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "@default", selected: true })).toHaveFocus();
+    expect(JSON.parse(text.value)).toEqual(file.catalog);
+    expect(mocks.saveProviderCatalogScope).not.toHaveBeenCalled();
   });
 
   it("rejects malformed or unsafe YAML without saving it or echoing a key into the draft store", async () => {

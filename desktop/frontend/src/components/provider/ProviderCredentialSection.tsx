@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { bridge } from "../../lib/bridge";
 import { fill } from "../../lib/i18n/fill";
 import type { CredentialStatus, ProviderCatalogScope } from "../../types";
 import { Button } from "../primitives/Button";
+import { ContextMenu } from "../primitives/ContextMenu";
+import { Icon } from "../primitives/Icon";
+import { IconButton } from "../primitives/IconButton";
 import { InfoTip } from "../settings/SettingRow";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
 
@@ -44,6 +47,8 @@ export function ProviderCredentialSection({
   const [busy, setBusy] = useState<"save" | "remove" | null>(null);
   const [actionError, setActionError] = useState("");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; endX: number; endY: number } | null>(null);
+  const actionsId = useId();
 
   // Guards a response landing after the user switched provider or scope mid-flight.
   const target = `${scope}:${providerId}`;
@@ -65,6 +70,7 @@ export function ProviderCredentialSection({
     setEdited(false);
     setActionError("");
     setConfirmingRemove(false);
+    setMenuAt(null);
     bridge.providerCredentialStatus(scope, providerId)
       .then((next) => {
         if (cancelled || targetRef.current !== target) return;
@@ -144,6 +150,11 @@ export function ProviderCredentialSection({
   const draftKey = edited ? value.trim() : "";
   const unsavedReference = looksLikePlaceholder && draftKey !== "" && draftKey !== envRefText;
 
+  function cancelRemove() {
+    setConfirmingRemove(false);
+    document.getElementById(actionsId)?.focus();
+  }
+
   function onInputChange(next: string) {
     setKeyInput(next);
     setEdited(true);
@@ -155,6 +166,30 @@ export function ProviderCredentialSection({
         <h5 className="subhead">{t.apiKeySection}</h5>
         <InfoTip label={t.aboutKey}>{t.storedHint}</InfoTip>
         <p className="provider-credential-status" aria-live="polite">{statusText}</p>
+        {hasStoredRef && (
+          <>
+            <IconButton
+              id={actionsId}
+              icon={<Icon name="more" size={14} />}
+              size="sm"
+              label={t.keyActions}
+              aria-haspopup="menu"
+              aria-expanded={menuAt !== null}
+              disabled={busy !== null}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setMenuAt({ x: box.left, y: box.bottom + 4, endX: box.right, endY: box.top - 4 });
+              }}
+            />
+            <ContextMenu
+              open={menuAt !== null}
+              at={menuAt ?? { x: 0, y: 0 }}
+              label={t.keyActions}
+              items={[{ id: "clear", label: t.removeKey, danger: true, run: () => setConfirmingRemove(true) }]}
+              onClose={() => setMenuAt(null)}
+            />
+          </>
+        )}
       </header>
       <div className="provider-credential-line">
         <input
@@ -182,17 +217,20 @@ export function ProviderCredentialSection({
         </Button>
       </div>
       {actionError && <p className="field-help is-error" role="alert">{actionError}</p>}
-      {hasStoredRef && (
-        <div className="provider-credential-remove">
-          {confirmingRemove ? (
-            <>
-              <span>{t.confirmRemoveKey}</span>
-              <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => setConfirmingRemove(false)}>{t.cancel}</Button>
-              <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void removeKey()}>{t.confirmRemoveKeyAction}</Button>
-            </>
-          ) : (
-            <button type="button" className="link-btn" disabled={busy !== null} onClick={() => setConfirmingRemove(true)}>{t.removeKey}</button>
-          )}
+      {hasStoredRef && confirmingRemove && (
+        <div
+          className="provider-credential-remove"
+          role="group"
+          aria-label={t.confirmRemoveKey}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || busy) return;
+            event.stopPropagation();
+            cancelRemove();
+          }}
+        >
+          <span>{t.confirmRemoveKey}</span>
+          <Button autoFocus variant="ghost" size="sm" disabled={busy !== null} onClick={cancelRemove}>{t.cancel}</Button>
+          <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void removeKey()}>{t.confirmRemoveKeyAction}</Button>
         </div>
       )}
     </section>

@@ -1,5 +1,6 @@
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import type { ModelInfo, ProviderModel } from "../../types";
+import { ModelMark } from "../brand/ServiceMark";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 import { IconButton } from "../primitives/IconButton";
@@ -36,6 +37,7 @@ export function ProviderModelRow({ locale, labels, modelRef, modelId, model, inf
   return (
     <li className="provider-model-row">
       <div className="provider-model-row-head">
+        <ModelMark modelRef={modelRef} modelID={model.modelID || info?.modelID} size={16} />
         <span className="provider-model-row-name" title={model.name || modelId}>{model.name || modelId}</span>
         {isDefault && <span className="tag">{t.default}</span>}
         {isEffectiveDefault && !isDefault && <span className="badge tone-accent">{t.effectiveDefault}</span>}

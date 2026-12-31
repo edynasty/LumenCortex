@@ -114,6 +114,7 @@ export function ProviderSettingsPanel({
                 {controller.advancedCatalog && (
                   <RoleEditor
                     key={scope}
+                    locale={locale}
                     catalog={controller.advancedCatalog}
                     models={config.models ?? []}
                     workspace={scope === "workspace"}
