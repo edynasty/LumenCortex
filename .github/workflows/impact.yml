@@ -41,7 +41,14 @@ jobs:
             while IFS= read -r -d '' path; do
               case "$path" in
                 docs/*.go|docs/lumencortex.schema.json) core=true desktop=true backend=true ;;
+                docs/configuration-example.md) core=true ;;
                 docs/*|bench/*|desktop/docs/*.md) ;;
+                # Frontend inputs the Go side embeds or mirrors need the backend too.
+                desktop/frontend/src/workbench/contributions/native-menu.json|\
+                  desktop/frontend/src/components/brand/a1-flat.svg|\
+                  desktop/frontend/src/lib/bridge.ts|\
+                  desktop/frontend/src/types.ts|\
+                  desktop/frontend/src/lib/*.json) desktop=true backend=true ;;
                 desktop/frontend/*) desktop=true ;;
                 desktop/*|.github/workflows/desktop-*.yml) desktop=true backend=true ;;
                 */*) core=true desktop=true backend=true ;;

@@ -29,7 +29,9 @@ env:
   GOFLAGS: ''
 
 concurrency:
-  group: desktop-ci-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
+  # Pushes key on the commit so a newer push never cancels an earlier one;
+  # pull requests still share one group per PR and cancel superseded runs.
+  group: desktop-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

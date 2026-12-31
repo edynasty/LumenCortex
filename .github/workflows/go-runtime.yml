@@ -26,7 +26,9 @@ env:
   GOFLAGS: ''
 
 concurrency:
-  group: go-runtime-${{ github.event_name == 'workflow_dispatch' && format('candidate-{0}', inputs.candidate_sha) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  # Pushes key on the commit so a newer push never cancels an earlier one;
+  # pull requests still share one group per PR and cancel superseded runs.
+  group: go-runtime-${{ github.event_name == 'workflow_dispatch' && format('candidate-{0}', inputs.candidate_sha) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
