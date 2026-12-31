@@ -15,18 +15,30 @@ import (
 
 // The mark's physical identity is not writable through a host edit or Task State snapshot.
 // The projected mark is body-free. Its bounded observable child result is accessible only via the fenced pull.
-const pendingMarks = `notification_id IS NOT NULL AND json_extract(json,'$.ackRequestId') IS NULL AND json_extract(json,'$.disposition') IS NULL AND coalesce(json_extract(json,'$.attempts'),0)<4 AND coalesce(json_extract(json,'$.lastRunId'),'')<>?`
+const unsettledMarks = ` FROM task_state_inbox INDEXED BY idx_task_notification_pending
+	WHERE session_id=?1 AND notification_id IS NOT NULL
+	AND json_extract(json,'$.ackRequestId') IS NULL AND json_extract(json,'$.disposition') IS NULL`
 
-const residualFailedNoticeAck = `notification_id IS NOT NULL AND json_extract(json,'$.ackRequestId') IS NOT NULL AND EXISTS(SELECT 1 FROM request_envelopes e WHERE e.session_id=task_state_inbox.session_id AND e.request_id=json_extract(task_state_inbox.json,'$.ackRequestId') AND e.state='failed')`
+// Exhausting delivery attempts does not settle a mark.
+const pendingMarks = unsettledMarks + `
+	AND coalesce(json_extract(json,'$.attempts'),0)<4 AND coalesce(json_extract(json,'$.lastRunId'),'')<>?2`
+
+// Match request_id's TEXT affinity and the expression index in 0049. All callers
+// bind the session at ?1, so failed IDs are collected once, not once per mark.
+const noticeAckID = `CAST(json_extract(json,'$.ackRequestId') AS TEXT)`
+const residualFailedNoticeAck = `notification_id IS NOT NULL AND ` + noticeAckID + ` IN (
+	SELECT request_id FROM request_envelopes WHERE session_id=?1 AND state='failed')`
 
 // clearNoticeAckForRequest unbinds runtime-notice ACKs stamped by a request that was certainly never sent
 // (RequestFailed). It runs inside SettleRequest's write transaction so the envelope state and notice ACK
 // commit or roll back atomically.
 func clearNoticeAckForRequest(ctx context.Context, q querier, sessionID, requestID string) error {
+	// Unlike envelope repair, a direct string binding must not match a numeric JSON ID.
 	_, err := q.ExecContext(ctx,
 		`UPDATE task_state_inbox
 		 SET json = json_remove(json, '$.ackRequestId')
-		 WHERE session_id = ? AND notification_id IS NOT NULL AND json_extract(json, '$.ackRequestId') = ?`,
+		 WHERE session_id = ?1 AND notification_id IS NOT NULL AND `+noticeAckID+` = ?2
+		 AND json_extract(json,'$.ackRequestId') = ?2`,
 		sessionID, requestID)
 	return err
 }
@@ -38,7 +50,7 @@ func clearResidualFailedNoticeAcks(ctx context.Context, q querier, sessionID str
 	_, err := q.ExecContext(ctx,
 		`UPDATE task_state_inbox
 		 SET json = json_remove(json, '$.ackRequestId')
-		 WHERE session_id = ? AND `+residualFailedNoticeAck,
+		 WHERE session_id = ?1 AND `+residualFailedNoticeAck,
 		sessionID)
 	return err
 }
@@ -63,7 +75,7 @@ type ProjectedNotice struct {
 	ID      string // empty for context deltas and other notices without a terminal mark
 }
 
-const noticeTip = `coalesce((SELECT notification_id FROM task_state_inbox WHERE session_id=? AND notification_id IS NOT NULL ORDER BY seq DESC LIMIT 1),'')`
+const noticeTip = `coalesce((SELECT notification_id FROM task_state_inbox WHERE session_id=?1 AND notification_id IS NOT NULL ORDER BY seq DESC LIMIT 1),'')`
 
 type markReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -100,9 +112,9 @@ func (s *Store) TaskNotifications(ctx context.Context, id string) ([]taskstate.T
 // notice already attempted in this run (including one trimmed from a window).
 func (s *Store) PendingRunJobNotice(ctx context.Context, owner RunOwner) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT json_extract(json,'$.sourceId') FROM task_state_inbox
-		WHERE session_id=? AND json_extract(json,'$.source')='job' AND json_extract(json,'$.sourceRunId')=?
-		AND `+pendingMarks+` ORDER BY seq LIMIT 1`, owner.SessionID, owner.RunID, owner.RunID).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT json_extract(json,'$.sourceId')`+pendingMarks+`
+		AND json_extract(json,'$.source')='job' AND json_extract(json,'$.sourceRunId')=?2
+		ORDER BY seq LIMIT 1`, owner.SessionID, owner.RunID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -123,10 +135,11 @@ func requireNoticeOwner(ctx context.Context, q rowQuerier, owner RunOwner) error
 // AppendTaskNotices runs only at the owning loop's complete step boundary, never on a worker thread.
 // One initial attempt and up to three redeliveries in different runs. A rolled back append costs no attempt.
 func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]RuntimeRow, NoticeBasis, error) {
-	const from = ` FROM task_state_inbox WHERE session_id=? AND ` + pendingMarks
+	const probe = `SELECT EXISTS(SELECT 1` + pendingMarks + `),
+		EXISTS(SELECT 1 FROM task_state_inbox WHERE session_id=?1 AND ` + residualFailedNoticeAck + `),` + noticeTip
 	basis := NoticeBasis{Epoch: owner.Epoch}
 	var pending, stale bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+from+`),EXISTS(SELECT 1 FROM task_state_inbox WHERE session_id=? AND `+residualFailedNoticeAck+`),`+noticeTip, owner.SessionID, owner.RunID, owner.SessionID, owner.SessionID).Scan(&pending, &stale, &basis.TerminalID); err != nil || (!pending && !stale) {
+	if err := s.db.QueryRowContext(ctx, probe, owner.SessionID, owner.RunID).Scan(&pending, &stale, &basis.TerminalID); err != nil || (!pending && !stale) {
 		return nil, basis, err
 	}
 	var out []RuntimeRow
@@ -146,7 +159,7 @@ func (s *Store) AppendTaskNotices(ctx context.Context, owner RunOwner) ([]Runtim
 		if err := conn.QueryRowContext(ctx, `SELECT `+noticeTip, owner.SessionID).Scan(&basis.TerminalID); err != nil {
 			return err
 		}
-		marks, err := taskMarks(ctx, conn, `SELECT notification_id,json`+from+` ORDER BY seq LIMIT 8`, owner.SessionID, owner.RunID)
+		marks, err := taskMarks(ctx, conn, `SELECT notification_id,json`+pendingMarks+` ORDER BY seq LIMIT 8`, owner.SessionID, owner.RunID)
 		if err != nil {
 			return err
 		}

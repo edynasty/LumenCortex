@@ -15,6 +15,189 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// A long-lived session with acknowledged jobs but nothing to deliver or repair.
+func BenchmarkTaskNoticeHistory(b *testing.B) {
+	ctx := b.Context()
+	s, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	_, err = s.db.Exec(`INSERT INTO sessions(id,created_at,updated_at,status,goal,metadata_json) VALUES('s','t','t','created','','{}');
+		WITH RECURSIVE data(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM data WHERE n<2048)
+		INSERT INTO task_state_inbox(session_id,created_at,notification_id,json)
+		SELECT 's','t',printf('%032x',n),json_object('source','job','sourceRunId','old','ackRequestId','req-'||n) FROM data;
+		INSERT INTO request_envelopes(session_id,request_id,purpose,state,lineage_complete,created_at,updated_at)
+		SELECT 's',json_extract(json,'$.ackRequestId'),'main','answered',1,'t','t' FROM task_state_inbox;
+		INSERT INTO request_envelopes(session_id,request_id,purpose,state,lineage_complete,created_at,updated_at,reason)
+		VALUES('s','req-failed','main','failed',1,'t','t','prefail')`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	owner := RunOwner{SessionID: "s", RunID: "new"}
+	b.Run("Append", func(b *testing.B) {
+		for b.Loop() {
+			if _, _, err := s.AppendTaskNotices(ctx, owner); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Job", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.PendingRunJobNotice(ctx, owner); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Edits", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.InboxEdits(ctx, owner.SessionID); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ClearAck", func(b *testing.B) {
+		for b.Loop() {
+			if err := clearNoticeAckForRequest(ctx, s.db, owner.SessionID, "req-failed"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestTaskNoticeSettlementAndDeliveryIndexes(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gapSession(t, s, "p", "created", "")
+	const delivery = `SELECT notification_id,json` + pendingMarks + ` ORDER BY seq LIMIT 8`
+	plan := func(name, statement string, args []any, indexes ...string) {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+statement, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var probes []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(detail, "task_state_inbox") {
+				t.Logf("%s: %s", name, detail)
+				if !strings.HasPrefix(detail, "SEARCH ") || strings.Contains(detail, "idx_task_state_inbox_session") {
+					t.Fatalf("unbounded inbox probe: %s", detail)
+				}
+				probes = append(probes, detail)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, idx := range indexes {
+			if !strings.Contains(strings.Join(probes, "\n"), idx+" (session_id=?)") {
+				t.Fatalf("%s: missing %s search in %v", name, idx, probes)
+			}
+		}
+	}
+	plan("outcomeSettled", outcomePendingSQL, []any{"p", "r", -1, PurposeTitle}, "idx_task_state_inbox_edits", "idx_task_notification_pending")
+	plan("pendingMarks", delivery, []any{"p", "r"}, "idx_task_notification_pending")
+
+	// The fourth attempt blocks a clean receipt but must not produce a fifth delivery.
+	if _, err := s.db.Exec(`INSERT INTO task_state_inbox(session_id,created_at,notification_id,json)
+		VALUES('p','t',printf('%032x',1),'{"attempts":4}')`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if marks, err := taskMarks(ctx, conn, delivery, "p", "r"); err != nil || len(marks) != 0 {
+		t.Fatalf("exhausted deliveries: %+v, %v", marks, err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		if got, err := outcomeSettled(ctx, conn, RunOwner{SessionID: "p", RunID: "r"}, -1); err != nil || got != want {
+			t.Fatalf("settled = %t, want %t: %v", got, want, err)
+		}
+	}
+	check(false)
+	if _, err := conn.ExecContext(ctx, `UPDATE task_state_inbox SET json='{"disposition":"read"}' WHERE session_id='p'`); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := conn.ExecContext(ctx, `INSERT INTO task_state_inbox(session_id,created_at,json) VALUES('p','t','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
+func TestTaskNoticeTipWithoutLegacyIndex(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gapSession(t, s, "p", "created", "")
+	if _, err := s.db.Exec(`DROP INDEX idx_task_state_inbox_session;
+		INSERT INTO task_state_inbox(session_id,created_at,notification_id,json) VALUES
+		('p','t',printf('%032x',1),'{"disposition":"read"}'),
+		('p','t',printf('%032x',2),'{"disposition":"read"}'),
+		('p','t',NULL,'{"brief":"later edit"}')`); err != nil {
+		t.Fatal(err)
+	}
+	rows, basis, err := s.AppendTaskNotices(t.Context(), RunOwner{SessionID: "p", RunID: "r"})
+	if err != nil || len(rows) != 0 || basis.TerminalID != fmt.Sprintf("%032x", 2) {
+		t.Fatalf("settled terminal tip: %q, deliveries=%d, err=%v", basis.TerminalID, len(rows), err)
+	}
+}
+
+func TestTaskNoticeAckScopeAndTypes(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gapSession(t, s, "a", "created", "")
+	gapSession(t, s, "b", "created", "")
+	_, err = s.db.Exec(`INSERT INTO request_envelopes(session_id,request_id,purpose,state,lineage_complete,created_at,updated_at,reason)
+		VALUES('a','7','main','failed',1,'t','t','prefail'),('b','8','main','failed',1,'t','t','prefail');
+		INSERT INTO task_state_inbox(session_id,created_at,notification_id,json) VALUES
+		('a','t',printf('%032x',1),'{"ackRequestId":"7"}'),
+		('a','t',printf('%032x',2),'{"ackRequestId":"7"}'),
+		('a','t',printf('%032x',3),'{"ackRequestId":7}'),
+		('a','t',printf('%032x',4),'{"ackRequestId":null}'),
+		('a','t',printf('%032x',5),'{"ackRequestId":"8"}'),
+		('a','t',NULL,'{"ackRequestId":"7"}'),
+		('b','t',printf('%032x',6),'{"ackRequestId":"7"}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		var got string
+		if err := s.db.QueryRow(`SELECT group_concat(coalesce(json_type(json,'$.ackRequestId'),'missing') ORDER BY seq) FROM task_state_inbox`).Scan(&got); err != nil || got != want {
+			t.Fatalf("ACK types in inbox order: %q, want %q: %v", got, want, err)
+		}
+	}
+	if err := clearNoticeAckForRequest(ctx, s.db, "a", "7"); err != nil {
+		t.Fatal(err)
+	}
+	check("missing,missing,integer,null,text,text,text")
+	// Only the envelope comparison applies TEXT affinity to the legacy numeric ID.
+	if err := clearResidualFailedNoticeAcks(ctx, s.db, "a"); err != nil {
+		t.Fatal(err)
+	}
+	check("missing,missing,missing,null,text,text,text")
+}
+
 func TestTaskNoticeAdmissionAdvance(t *testing.T) {
 	for _, mode := range []string{"first", "append", "deleted", "replaced", "changed_with_append"} {
 		t.Run(mode, func(t *testing.T) {

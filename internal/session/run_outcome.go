@@ -208,20 +208,21 @@ func requireOutcomeOwner(ctx context.Context, conn *sql.Conn, owner RunOwner, st
 	return nil
 }
 
-// Run ownership is necessary but not sufficient: an inbox edit, job or Steer
-// can commit without the run lock. Check these in the receipt writer itself.
-func outcomeSettled(ctx context.Context, conn *sql.Conn, owner RunOwner, version int64) (bool, error) {
-	var pending bool
-	err := conn.QueryRowContext(ctx, `SELECT
+const outcomePendingSQL = `SELECT
 		(?3>=0 AND ?3<>COALESCE((SELECT MAX(version) FROM task_states WHERE session_id=?1),0))
 		OR EXISTS(SELECT 1 FROM steer_messages WHERE session_id=?1 AND applied_at='')
 		OR EXISTS(SELECT 1 FROM steer_messages WHERE session_id=?1 AND applied_seq>=0 AND observed_seq IS NULL)
 		OR EXISTS(SELECT 1 FROM jobs WHERE session_id=?1 AND (state IN ('queued','running') OR (run_id=?2 AND state='outcome_unknown')))
 		OR EXISTS(SELECT 1 FROM request_envelopes WHERE session_id=?1 AND state='admitted' AND purpose<>?4)
 		OR EXISTS(SELECT 1 FROM derived_origins INDEXED BY idx_execution_unsettled WHERE session_id=?1 AND kind='execution' AND outcome='admitted')
-		OR EXISTS(SELECT 1 FROM task_state_inbox WHERE session_id=?1 AND (notification_id IS NULL OR
-			(json_extract(json,'$.ackRequestId') IS NULL AND json_extract(json,'$.disposition') IS NULL)))`,
-		owner.SessionID, owner.RunID, version, PurposeTitle).Scan(&pending)
+		OR EXISTS(SELECT 1 FROM task_state_inbox INDEXED BY idx_task_state_inbox_edits WHERE session_id=?1 AND notification_id IS NULL)
+		OR EXISTS(SELECT 1` + unsettledMarks + `)`
+
+// Run ownership is necessary but not sufficient: an inbox edit, job or Steer
+// can commit without the run lock. Check these in the receipt writer itself.
+func outcomeSettled(ctx context.Context, conn *sql.Conn, owner RunOwner, version int64) (bool, error) {
+	var pending bool
+	err := conn.QueryRowContext(ctx, outcomePendingSQL, owner.SessionID, owner.RunID, version, PurposeTitle).Scan(&pending)
 	return !pending, err
 }
 

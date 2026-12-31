@@ -321,6 +321,8 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('session_id','run_id','run_epoch','task_completed','verification_passed','delivery_succeeded','coverage','facts_json'))=8
 		AND EXISTS(SELECT 1 FROM pragma_index_list('steer_messages') WHERE name='idx_steer_unobserved' AND partial=1)
 		AND EXISTS(SELECT 1 FROM pragma_index_list('derived_origins') WHERE name='idx_execution_unsettled' AND partial=1)))
+		AND (?1 < 49 OR (SELECT count(*) FROM pragma_index_list('task_state_inbox') WHERE partial=1
+		AND name IN ('idx_task_notification_pending','idx_task_notification_ack','idx_task_state_inbox_edits'))=3)
 		AND (?1 < 48 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE name='bot_chats' AND type='table' AND strict=1)
 		AND (SELECT count(*) FROM pragma_table_info('bot_chats') WHERE name IN ('bot_id','authority_revision','chat_id','session_id','binding_id','title','revision','archived'))=8
 		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_chats') WHERE "table"='sessions' AND "from"='session_id' AND on_delete='CASCADE')

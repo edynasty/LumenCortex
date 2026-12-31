@@ -1,0 +1,3 @@
+DROP INDEX idx_task_state_inbox_edits;
+DROP INDEX idx_task_notification_ack;
+DROP INDEX idx_task_notification_pending;
