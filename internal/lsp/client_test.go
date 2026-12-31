@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -186,14 +189,42 @@ func TestClientRequestCancellationRemovesPendingRequest(t *testing.T) {
 	}
 }
 
+type documentSink struct{ io.Writer }
+
+func (documentSink) Close() error { return nil }
+
+func newDocumentTestClient(root string, wire io.Writer) *Client {
+	return &Client{
+		cfg:       Config{Workspace: root},
+		stdin:     documentSink{wire},
+		writeGate: make(chan struct{}, 1),
+		docGate:   make(chan struct{}, 1),
+		documents: make(map[string]documentState),
+	}
+}
+
+func BenchmarkSyncUnchangedDocument2MiB(b *testing.B) {
+	c := newDocumentTestClient("", io.Discard)
+	ctx := b.Context()
+	path := filepath.Join(b.TempDir(), "main.go")
+	raw := bytes.Repeat([]byte{'x'}, 2<<20)
+	if _, _, err := c.syncResolvedDocument(ctx, path, raw); err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(raw)))
+	for b.Loop() {
+		if _, version, err := c.syncResolvedDocument(ctx, path, raw); err != nil || version != 1 {
+			b.Fatalf("unchanged sync: version=%d err=%v", version, err)
+		}
+	}
+	// Inline map value only; excludes any referenced data and map overhead.
+	b.ReportMetric(float64(reflect.TypeFor[documentState]().Size()), "inline-B/doc")
+}
+
 func TestToolDocumentVersionAdvancesOnlyAfterSuccessfulSync(t *testing.T) {
 	root := t.TempDir()
-	wire, err := os.CreateTemp(t.TempDir(), "wire")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer wire.Close()
-	c := &Client{cfg: Config{Workspace: root}, stdin: wire, writeGate: make(chan struct{}, 1), docGate: make(chan struct{}, 1), documents: make(map[string]documentState)}
+	var wire bytes.Buffer
+	c := newDocumentTestClient(root, &wire)
 	// Valid-size document, too large once the control characters are JSON escaped.
 	oversized := strings.Repeat("\x01", MaxMessageBytes/6+1)
 	for version := 0; version <= 1; version++ {
@@ -211,10 +242,58 @@ func TestToolDocumentVersionAdvancesOnlyAfterSuccessfulSync(t *testing.T) {
 		if _, err := c.syncDocument(t.Context(), path); err != nil {
 			t.Fatal(err)
 		}
+		wire.Reset()
 		if _, got, err := c.SyncDocumentBytes(path, []byte(content)); err != nil || got != version+1 {
 			t.Fatalf("host sees version %d, want %d: %v", got, version+1, err)
 		}
+		if wire.Len() != 0 {
+			t.Fatal("host re-sent identical tool document")
+		}
 	}
+	if _, _, err := c.SyncDocumentBytes("main.go", make([]byte, MaxDocumentBytes+1)); !errors.Is(err, ErrDocumentTooLarge) {
+		t.Fatalf("oversized sync: %v", err)
+	}
+	// The host reverts to the first content; the tool then restores the equal-length disk text.
+	// Neither change may reuse a prior version and its diagnostics.
+	if _, got, err := c.SyncDocumentBytes("main.go", []byte("package v1\n")); err != nil || got != 3 {
+		t.Fatalf("host revert: version=%d err=%v", got, err)
+	}
+	if _, err := c.syncDocument(t.Context(), "main.go"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := c.DocumentVersion("main.go"); !ok || got != 4 {
+		t.Fatalf("tool restore: version=%d known=%v", got, ok)
+	}
+}
+
+func TestSyncDocumentConcurrentCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newDocumentTestClient("", io.Discard)
+		// Stall didOpen while it owns docGate. A canceled waiter must not disturb
+		// the write or leave a version behind for the next identical sync.
+		c.writeGate <- struct{}{}
+		open := func() {
+			if _, v, err := c.syncResolvedDocument(t.Context(), "/main.go", []byte("a")); err != nil || v != 1 {
+				t.Errorf("open: version=%d err=%v", v, err)
+			}
+		}
+		go open()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan error, 1)
+		go func() {
+			_, _, err := c.syncResolvedDocument(ctx, "/main.go", []byte("b"))
+			returned <- err
+		}()
+		go open()
+		synctest.Wait()
+		cancel()
+		if err := <-returned; !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued sync: %v", err)
+		}
+		<-c.writeGate
+		synctest.Wait()
+	})
 }
 
 func TestToolDocumentCancellationInterruptsBlockedSync(t *testing.T) {

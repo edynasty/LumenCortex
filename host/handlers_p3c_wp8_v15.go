@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -1659,52 +1660,74 @@ func handleWP8SkillsList(_ context.Context, h *callEnv, _ json.RawMessage) (any,
 	if err != nil {
 		return nil, hostapi.NewError(hostapi.CodeUnavailable, "")
 	}
+	out, err := h.wp8SkillPage(cat, scope, req.Cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	h.wp8SkillRevalidate(scope, cat.Cut)
+	return out, nil
+}
+
+func (h *callEnv) wp8SkillPage(cat skills.WP8Catalog, scope, cursor string, limit int) (any, error) {
 	basis := h.wp8SkillBasis(scope, cat.Cut)
 	signPosition := func(p string) string {
 		return p3Key(h.p3ScopeKey(), h.p3.method.Name, scope, basis, strconv.Itoa(limit), p)
 	}
 	start := 0
-	if req.Cursor != "" {
-		position, mac, ok := strings.Cut(req.Cursor, ".")
+	if cursor != "" {
+		position, mac, ok := strings.Cut(cursor, ".")
 		offset, e := strconv.Atoi(position)
 		if !ok || e != nil || offset < 1 || offset >= len(cat.Entries) || mac != signPosition(position) {
 			return nil, hostapi.NewError(hostapi.CodeCursorScopeMismatch, "")
 		}
 		start = offset
 	}
-	out := hostapi.WP8SkillsListResponse{Items: make([]hostapi.WP8SkillCatalogItem, 0, limit), Basis: basis}
+	count := min(limit, len(cat.Entries)-start)
+	out := hostapi.WP8SkillsListResponse{Items: make([]hostapi.WP8SkillCatalogItem, count), Basis: basis}
 	if cat.Incomplete {
 		out.IncompleteReason = "CATALOG_SOURCE_LIMIT"
 	}
-	for i := start; i < len(cat.Entries) && i-start < limit; i++ {
-		v := cat.Entries[i]
-		item := hostapi.WP8SkillCatalogItem{
+	for i := range out.Items {
+		v := &cat.Entries[start+i]
+		out.Items[i] = hostapi.WP8SkillCatalogItem{
 			ID: v.ID, Scope: v.Scope, Source: v.Source,
 			Name: v.Name, Description: v.Description, Enabled: v.Enabled, ReadOnly: v.ReadOnly, Linked: v.Linked,
 			Overridden: v.Overridden, ShadowedBy: v.ShadowedBy, Bytes: v.Bytes,
 		}
 		if v.Error != "" {
-			item.Error = "SKILL_SOURCE_UNAVAILABLE"
+			out.Items[i].Error = "SKILL_SOURCE_UNAVAILABLE"
 		}
-		// On a byte cut preserve the previous kept page, including its continuation.
+	}
+	page := func(n int) (any, error) {
 		trial := out
-		trial.Items = append(trial.Items, item)
-		trial.HasMore = i+1 < len(cat.Entries)
-		trial.Next = ""
+		trial.Items = out.Items[:n:n]
+		trial.HasMore = start+n < len(cat.Entries)
 		if trial.HasMore {
-			next := strconv.Itoa(i + 1)
+			next := strconv.Itoa(start + n)
 			trial.Next = next + "." + signPosition(next)
 		}
-		if _, e := p3Bounded(trial, 512<<10); e != nil {
-			if len(out.Items) == 0 {
-				return nil, e
-			}
-			break
-		}
-		out = trial
+		return p3Bounded(trial, 512<<10)
 	}
-	h.wp8SkillRevalidate(scope, cat.Cut)
-	return out, nil
+	best, err := page(count)
+	if err == nil || hostapi.CodeOf(err) != hostapi.CodePayloadTooLarge {
+		return best, err
+	}
+	// Prefix sizes increase even at EOF: the smallest item is 105 JSON bytes,
+	// more than the omitted next field (at most 19 digits + dot + 64 hex + framing).
+	// Keep the original error if no nonempty prefix fits.
+	for lo, hi := 0, count; lo+1 < hi; {
+		mid := (lo + hi) / 2
+		candidate, e := page(mid)
+		if e == nil {
+			best, err = candidate, nil
+			lo = mid
+		} else if hostapi.CodeOf(e) == hostapi.CodePayloadTooLarge {
+			hi = mid
+		} else {
+			return nil, e
+		}
+	}
+	return best, err
 }
 
 func handleWP8SkillsContent(_ context.Context, h *callEnv, _ json.RawMessage) (any, error) {

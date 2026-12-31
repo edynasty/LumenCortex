@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/skills"
 	"github.com/edynasty/LumenCortex/pluginapi"
 	"github.com/edynasty/LumenCortex/runtime"
 )
@@ -105,6 +107,105 @@ func TestWP8R317SafeRelativeCasefold(t *testing.T) {
 		if !wp8SafeRelative(good) {
 			t.Errorf("wp8SafeRelative(%q) rejected", good)
 		}
+	}
+}
+
+func wp8SkillPageEnv() *callEnv {
+	return &callEnv{
+		WorkspaceFacade: &WorkspaceFacade{workspaceID: "ws"},
+		cc:              &CallContext{ClientID: "client"},
+		p3:              &p3Call{method: hostapi.Method{Name: hostapi.MethodWP8SkillsList}},
+	}
+}
+
+func BenchmarkWP8SkillPage(b *testing.B) {
+	for _, tc := range []struct{ name, description string }{
+		{"200", strings.Repeat("describe this skill ", 8)},
+		{"escaped_overflow", strings.Repeat("<&>", 256)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			h := wp8SkillPageEnv()
+			cat := skills.WP8Catalog{Entries: make([]skills.WP8CatalogEntry, 200), Cut: "cut"}
+			for i := range cat.Entries {
+				id := "skill-" + strconv.Itoa(1000+i)
+				cat.Entries[i].Skill = skills.Skill{ID: id, Name: id, Scope: "project", Source: "lumencortex", Enabled: true, Description: tc.description}
+			}
+			for b.Loop() {
+				if _, err := h.wp8SkillPage(cat, "project", "", 200); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestWP8SkillPageByteBoundary(t *testing.T) {
+	h := wp8SkillPageEnv()
+	cat := skills.WP8Catalog{Cut: "cut", Incomplete: true}
+	basis := p3Key(h.p3ScopeKey(), "wp8.skill-catalog-basis.v1", "project", cat.Cut)
+	cursor := func(pos string) string {
+		return pos + "." + p3Key(h.p3ScopeKey(), hostapi.MethodWP8SkillsList, "project", basis, "10", pos)
+	}
+	read := func(after string) hostapi.WP8SkillsListResponse {
+		t.Helper()
+		v, err := h.wp8SkillPage(cat, "project", after, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(hostapi.WP8SkillsListResponse)
+	}
+	if got := read(""); got.Items == nil || len(got.Items) != 0 || got.HasMore || got.Next != "" || got.Basis != basis {
+		t.Fatalf("empty page: %+v", got)
+	}
+	cat.Entries = make([]skills.WP8CatalogEntry, 11)
+	for i := range cat.Entries {
+		cat.Entries[i].ID = strconv.Itoa(i)
+	}
+	cat.Entries[9].Error = "private source path"
+	cat.Entries[9].Description = "<&>\"\n"
+	cat.Entries[10].Description = "x"
+	first := read("")
+	if first.Next != cursor("10") || !first.HasMore || len(first.Items) != 10 || first.Basis != basis ||
+		first.IncompleteReason != "CATALOG_SOURCE_LIMIT" || first.Items[9].Error != "SKILL_SOURCE_UNAVAILABLE" {
+		t.Fatalf("limited page: %+v", first)
+	}
+	// Fill the signed page exactly, then force a byte cut at the 9 -> 10 digit change.
+	fill := func(index int, page hostapi.WP8SkillsListResponse) {
+		t.Helper()
+		wire, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cat.Entries[index].Description += strings.Repeat("x", (512<<10)-len(wire))
+	}
+	fill(9, first)
+	if got := read(""); len(got.Items) != 10 || got.Next != cursor("10") {
+		t.Fatalf("exact fit: n=%d next=%q", len(got.Items), got.Next)
+	}
+	cat.Entries[9].Description += "x"
+	cut := read("")
+	if len(cut.Items) != 9 || !cut.HasMore || cut.Next != cursor("9") || cut.Items[8].ID != "8" {
+		t.Fatalf("byte cut: n=%d next=%q", len(cut.Items), cut.Next)
+	}
+	last := read(cut.Next)
+	if len(last.Items) != 2 || last.Items[0].ID != "9" || last.Items[1].ID != "10" || last.HasMore || last.Next != "" {
+		t.Fatalf("final page: n=%d next=%q", len(last.Items), last.Next)
+	}
+	if _, err := h.wp8SkillPage(cat, "project", cut.Next, 9); hostapi.CodeOf(err) != hostapi.CodeCursorScopeMismatch {
+		t.Fatalf("changed limit: %v", err)
+	}
+	// At EOF the last item fits only without the continuation field.
+	fill(10, last)
+	if got := read(cut.Next); got.HasMore || got.Next != "" || len(got.Items) != 2 {
+		t.Fatalf("exact EOF fit: n=%d next=%q", len(got.Items), got.Next)
+	}
+	cat.Entries[10].Description += "x"
+	if got := read(cut.Next); !got.HasMore || got.Next != cursor("10") || len(got.Items) != 1 {
+		t.Fatalf("EOF byte cut: n=%d next=%q", len(got.Items), got.Next)
+	}
+	cat.Entries[9].Description = strings.Repeat("&", 90<<10)
+	if _, err := h.wp8SkillPage(cat, "project", cut.Next, 10); hostapi.CodeOf(err) != hostapi.CodePayloadTooLarge {
+		t.Fatalf("unfit first row: %v", err)
 	}
 }
 

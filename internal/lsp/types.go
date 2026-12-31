@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"log/slog"
 	"time"
@@ -191,7 +192,10 @@ type response struct {
 	err    error
 }
 
+// Keep the confirmed version for the client's lifetime without retaining source text.
+// Reusing a version could bind an old diagnostic publication to different bytes.
 type documentState struct {
 	version int
-	content string
+	size    int
+	digest  [sha256.Size]byte
 }

@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"crypto/sha256"
 	"time"
 )
 
@@ -69,9 +70,12 @@ func (c *Client) syncResolvedDocument(ctx context.Context, abs string, raw []byt
 	if len(raw) > MaxDocumentBytes {
 		return "", 0, ErrDocumentTooLarge
 	}
-	content := string(raw)
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	// Hash before taking the shared gate so other documents can sync in parallel.
+	next := documentState{size: len(raw), digest: sha256.Sum256(raw)}
 	uri = fileURI(abs)
-	languageID := c.languageID(abs)
 
 	select {
 	case c.docGate <- struct{}{}:
@@ -85,32 +89,31 @@ func (c *Client) syncResolvedDocument(ctx context.Context, abs string, raw []byt
 		return "", 0, err
 	}
 	state, opened := c.documents[abs]
-	if !opened {
-		if err := c.notify(ctx, "textDocument/didOpen", map[string]any{
-			"textDocument": map[string]any{
-				"uri":        uri,
-				"languageId": languageID,
-				"version":    1,
-				"text":       content,
-			},
-		}, false); err != nil {
-			return "", 0, err
-		}
-		c.documents[abs] = documentState{version: 1, content: content}
-		return uri, 1, nil
-	}
-	if state.content == content {
+	if opened && state.size == next.size && state.digest == next.digest {
 		return uri, state.version, nil
 	}
-	next := state.version + 1
-	if err := c.notify(ctx, "textDocument/didChange", map[string]any{
-		"textDocument":   map[string]any{"uri": uri, "version": next},
-		"contentChanges": []map[string]any{{"text": content}},
-	}, false); err != nil {
+	next.version = state.version + 1
+	content := string(raw)
+	if !opened {
+		err = c.notify(ctx, "textDocument/didOpen", map[string]any{
+			"textDocument": map[string]any{
+				"uri":        uri,
+				"languageId": c.languageID(abs),
+				"version":    next.version,
+				"text":       content,
+			},
+		}, false)
+	} else {
+		err = c.notify(ctx, "textDocument/didChange", map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": next.version},
+			"contentChanges": []map[string]any{{"text": content}},
+		}, false)
+	}
+	if err != nil {
 		return "", 0, err
 	}
-	c.documents[abs] = documentState{version: next, content: content}
-	return uri, next, nil
+	c.documents[abs] = next
+	return uri, next.version, nil
 }
 
 // DocumentVersion reports the last synchronized version of abs as the client knows it, for tests
