@@ -43,67 +43,7 @@ func handleGetSessionRow(ctx context.Context, h *callEnv, raw json.RawMessage) (
 }
 
 func handleListSessionRows(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
-	var req hostapi.ListSessionsRequest
-	if err := decode(raw, &req); err != nil {
-		return nil, err
-	}
-	if err := h.scope(req.Scope, false); err != nil {
-		return nil, err
-	}
-	beforeUpdatedAt, beforeID, err := h.parseKeysetPageToken(sessionRowsPageTag, req.PageToken)
-	if err != nil {
-		return nil, err
-	}
-	limit := hostapi.ClampLimit(req.Limit, 50)
-	items, err := h.engine.ListSessionsKeyset(ctx, beforeUpdatedAt, beforeID, limit+1)
-	if err != nil {
-		return nil, err
-	}
-	page := hostapi.SessionRowPage{Sessions: make([]hostapi.SessionRow, 0, min(len(items), limit))}
-	// Leave room for the page wrapper, separators and bounded opaque keyset token.
-	maxBudget := hostapi.MaxPageBytes - sessionPageOverheadBytes
-	remaining := maxBudget
-	for i, item := range items {
-		if i == limit {
-			prev := items[i-1]
-			page.NextPageToken, err = h.keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
-			if err != nil {
-				return nil, err
-			}
-			break
-		}
-		row := sessionRow(item.Info)
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			return nil, err
-		}
-		if len(encoded)+1 <= remaining {
-			remaining -= len(encoded) + 1
-			page.Sessions = append(page.Sessions, row)
-			continue
-		}
-		if i == 0 {
-			boundedSession, boundedEncoded, berr := omitOversizedSessionFields(row.Session, func(sv hostapi.SessionView) ([]byte, error) {
-				candidate := row
-				candidate.Session = sv
-				return json.Marshal(candidate)
-			}, maxBudget)
-			if berr != nil {
-				return nil, berr
-			}
-			row.Session = boundedSession
-			remaining -= len(boundedEncoded) + 1
-			page.Sessions = append(page.Sessions, row)
-			continue
-		}
-		prev := items[i-1]
-		page.NextPageToken, err = h.keysetPageToken(sessionRowsPageTag, prev.UpdatedAtRaw, prev.Info.ID)
-		if err != nil {
-			return nil, err
-		}
-		break
-	}
-	return page, nil
+	return listSessionPage(ctx, h, raw, sessionRowsPageTag)
 }
 
 func handlePatchPresentation(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {

@@ -404,5 +404,11 @@ func TestCustomHarnessSettingsAndFailures(t *testing.T) {
 		if _, err := s.Get(ctx, "s"); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("replayed malformed settings: %v", err)
 		}
+		if _, err := s.VisitHostSessions(ctx, "", "", 1, true, func(SessionCursorItem) (int, error) {
+			t.Fatal("projected a session with malformed settings")
+			return 0, nil
+		}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("listed malformed settings: %v", err)
+		}
 	}
 }

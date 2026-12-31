@@ -190,16 +190,11 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 	if err != nil {
 		return HostMessagePage{}, err
 	}
-	var thoughts map[int64]string
+	var slots []session.HostDisplaySlot
 	if q.IncludeDisplayThoughts && len(seqs) > 0 && projection.Isolated == "" && !projection.Open {
-		thoughts, err = e.store.DisplayThoughts(ctx, sessionID, seqs[len(seqs)-1], seqs[0])
-		if err != nil {
-			return HostMessagePage{}, err
-		}
+		slots = make([]session.HostDisplaySlot, 0, len(refs))
 	}
 	page := HostMessagePage{Withheld: projection.Isolated, Messages: make([]HostMessage, 0, len(refs))}
-	// Account for display details newest first so the cursor never skips a row.
-	remaining := maxPage
 	for _, ref := range refs {
 		row, loaded := bySeq[ref.Seq]
 		var (
@@ -221,25 +216,29 @@ func (e *Engine) HostMessagePage(ctx context.Context, sessionID string, q HostMe
 		} else if withheld {
 			entry = HostMessage{Seq: ref.Seq, Kind: entry.Kind, Origin: entry.Origin, RowBytes: entry.RowBytes,
 				ContentState: HostContentWithheld}
-		} else if entry.ContentState == HostContentVisible && (entry.Kind == HostMessageAssistant || entry.Kind == HostMessageToolCall) {
-			if thought := thoughts[ref.Seq]; len(thought) <= min(maxContent, MaxHostDisplayThought) {
-				entry.DisplayThought = thought
-			}
 		}
-		if len(thoughts) > 0 {
-			remaining -= maxHostProjectionOverhead + len(entry.DisplayThought)
+		if slots != nil {
+			size := maxHostProjectionOverhead
 			if len(row.JSON) <= maxContent {
-				remaining -= len(row.JSON)
+				size += len(row.JSON)
 			}
-			if remaining < 0 {
-				if len(page.Messages) > 0 {
-					hasMore = true
-					break
-				}
-				entry.DisplayThought = ""
-			}
+			slots = append(slots, session.HostDisplaySlot{Seq: ref.Seq, Bytes: size,
+				Eligible: entry.ContentState == HostContentVisible && (entry.Kind == HostMessageAssistant || entry.Kind == HostMessageToolCall)})
 		}
 		page.Messages = append(page.Messages, entry)
+	}
+	if len(slots) > 0 {
+		thoughts, keep, err := e.store.HostDisplayThoughts(ctx, sessionID, slots, min(maxContent, MaxHostDisplayThought), maxPage)
+		if err != nil {
+			return HostMessagePage{}, err
+		}
+		if keep < len(page.Messages) {
+			hasMore = true
+			page.Messages = page.Messages[:keep]
+		}
+		for i := range page.Messages {
+			page.Messages[i].DisplayThought = thoughts[page.Messages[i].Seq]
+		}
 	}
 	slices.Reverse(page.Messages)
 	if len(page.Messages) > 0 {

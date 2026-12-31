@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +11,84 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func BenchmarkHostMessageDisplayBudget(b *testing.B) {
+	for _, size := range []int{session.MaxDisplayThoughtBytes, MaxHostDisplayThought} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			store, err := session.Open(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer store.Close()
+			ctx := b.Context()
+			if err := store.Create(ctx, session.Session{ID: "display", Status: "completed"}); err != nil {
+				b.Fatal(err)
+			}
+			db, err := sql.Open("sqlite3", store.Path())
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(ctx, `WITH RECURSIVE numbered(seq) AS (
+				VALUES(0) UNION ALL SELECT seq+1 FROM numbered WHERE seq+1 < ?)
+				INSERT INTO session_messages(session_id,seq,role,json,reasoning_text)
+				SELECT 'display',seq,'assistant','{"role":"assistant","content":"answer"}',? FROM numbered`,
+				MaxHostProjectionItems, strings.Repeat("x", size)); err != nil {
+				b.Fatal(err)
+			}
+			e := Engine{store: store}
+			q := HostMessageQuery{Before: -1, Limit: MaxHostProjectionItems, IncludeDisplayThoughts: true}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := e.HostMessagePage(ctx, "display", q)
+				if err != nil || len(page.Messages) == 0 || page.HasMore != (size <= MaxHostDisplayThought) {
+					b.Fatalf("page: %d messages, more=%t, %v", len(page.Messages), page.HasMore, err)
+				}
+			}
+		})
+	}
+}
+
+func TestHostDisplayUTF8PageBoundary(t *testing.T) {
+	ctx := t.Context()
+	e := openTestEngine(t)
+	h := newTestSession(t, e, "display")
+	db, err := sql.Open("sqlite3", e.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const answer = `{"role":"assistant","content":"ok"}`
+	thought := strings.Repeat("界", MaxHostDisplayThought/3) + "a"
+	for i, text := range []string{thought, thought + "é", thought} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO session_messages(session_id,seq,role,json,reasoning_text)
+			VALUES(?,?,'assistant',?,?)`, h.ID, i+1, answer, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const cost = maxHostProjectionOverhead + len(answer)
+	read := func(before int64, budget int) HostMessagePage {
+		t.Helper()
+		p, err := e.HostMessagePage(ctx, h.ID, HostMessageQuery{Before: before, Limit: 3, MaxPageBytes: budget, IncludeDisplayThoughts: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := read(-1, 3*cost+2*len(thought)-1)
+	if !p.HasMore || p.NextBefore != 2 || len(p.Messages) != 2 || p.Messages[0].DisplayThought != "" ||
+		p.Messages[0].Text != "ok" || p.Messages[1].DisplayThought != thought {
+		t.Fatal("over-limit detail truncated, or first non-fitting record not deferred intact")
+	}
+	older := read(p.NextBefore, cost+len(thought))
+	if len(older.Messages) != 1 || older.Messages[0].Seq != 1 || older.Messages[0].DisplayThought != thought {
+		t.Fatal("continuation lost a complete detail at the exact UTF-8 byte limit")
+	}
+	small := read(-1, cost+len(thought)-1)
+	if len(small.Messages) != 1 || small.NextBefore != 3 || !small.HasMore || small.Messages[0].Text != "ok" || small.Messages[0].DisplayThought != "" {
+		t.Fatal("newest answer must progress without its detail if even one byte over budget")
+	}
+}
 
 func TestHostToolPreambleHasAnExplicitSizeBoundary(t *testing.T) {
 	content := strings.Repeat("a", MaxHostMessageText-2) + "界"

@@ -25,6 +25,14 @@ func TestDisplayThoughtsCommitAndProjection(t *testing.T) {
 		if err != nil || !maps.Equal(got, want) {
 			t.Fatalf("display range [%d,%d] = %v, want %v, err=%v", first, last, got, want, err)
 		}
+		var slots []HostDisplaySlot
+		for seq := last; seq >= first; seq-- {
+			slots = append(slots, HostDisplaySlot{Seq: seq, Bytes: 1, Eligible: true})
+		}
+		host, keep, err := s.HostDisplayThoughts(ctx, "s", slots, 64, 512)
+		if err != nil || keep != len(slots) || !maps.Equal(host, want) {
+			t.Fatalf("host range [%d,%d] = %v (%d slots), want %v, err=%v", first, last, host, keep, want, err)
+		}
 	}
 	for _, id := range []string{"one", "two", "three"} {
 		a := mainAdmission("s", id)

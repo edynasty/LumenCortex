@@ -367,6 +367,104 @@ LIMIT ?
 	return out, nil
 }
 
+// VisitHostSessions validates the entire visible keyset window, including the
+// lookahead, before reading any list payload. The in-memory visitor returns the
+// remaining wire budget, or a negative value if this row would not fit. The
+// result reports whether a continuation is needed. All reads share one snapshot.
+func (s *Store) VisitHostSessions(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int, details bool, visit func(SessionCursorItem) (int, error)) (bool, error) {
+	if limit <= 0 || limit > 500 || visit == nil {
+		return false, ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	query := `SELECT id, updated_at, harness, COALESCE(harness_remote_id, ''),
+		harness_paths_json, harness_settings_json, retry_contract_json
+		FROM sessions WHERE NOT EXISTS (SELECT 1 FROM source_fences
+			WHERE scope_kind = 'session' AND scope_ref = sessions.id)`
+	var args []any
+	if beforeUpdatedAtRaw != "" || beforeID != "" {
+		query += ` AND (updated_at, id) < (?, ?)`
+		args = append(args, beforeUpdatedAtRaw, beforeID)
+	}
+	rows, err := tx.QueryContext(ctx, query+` ORDER BY updated_at DESC, id DESC LIMIT ?`, append(args, limit+1)...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	type key struct{ id, updated, harness string }
+	keys := make([]key, 0, limit+1)
+	for rows.Next() {
+		var v Session
+		var updated string
+		var paths, settings []byte
+		var retry sql.NullString
+		if err := rows.Scan(&v.ID, &updated, &v.Executor.Harness, &v.Executor.RemoteID, &paths, &settings, &retry); err != nil {
+			return false, err
+		}
+		if err := v.decodeContracts(paths, settings, retry); err != nil {
+			return false, err
+		}
+		keys = append(keys, key{v.ID, updated, v.Executor.Harness})
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if len(keys) == 0 {
+		return false, nil
+	}
+	// Raw goal and final bytes are a lower bound on the encoded item. Only
+	// the first item may exceed the budget: the Host must compute its full
+	// revision and original wire size before omitting optional fields.
+	columns := `NULL, NULL, NULL`
+	if details {
+		columns = `provider, model, usage_json`
+	}
+	stmt, err := tx.PrepareContext(ctx, `SELECT created_at, status, model_ref, agent_id,
+		goal, metadata_json, final, error_json, `+columns+` FROM sessions WHERE id = ?1
+		AND (?2 < 0 OR length(CAST(goal AS BLOB)) + COALESCE(length(CAST(final AS BLOB)), 0) <= ?2)`)
+	if err != nil {
+		return false, err
+	}
+	defer stmt.Close()
+	remaining := -1
+	for i, k := range keys {
+		if i == limit || remaining == 0 {
+			return true, nil
+		}
+		var v Session
+		var created string
+		var modelRef, agent, final, provider, model sql.NullString
+		var metadata, errJSON, usage []byte
+		err := stmt.QueryRowContext(ctx, k.id, remaining).Scan(&created, &v.Status, &modelRef, &agent,
+			&v.Goal, &metadata, &final, &errJSON, &provider, &model, &usage)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil // key exists in this snapshot, so the byte check failed
+		}
+		if err != nil {
+			return false, err
+		}
+		v.ID, v.Executor.Harness = k.id, k.harness
+		v.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, k.updated)
+		v.ModelRef, v.AgentID, v.Provider, v.Model = modelRef.String, agent.String, provider.String, model.String
+		v.Metadata, v.Error, v.Usage = metadata, errJSON, usage
+		if final.Valid {
+			v.Final = &final.String
+		}
+		remaining, err = visit(SessionCursorItem{Session: v, UpdatedAtRaw: k.updated})
+		if err != nil {
+			return false, err
+		}
+		if remaining < 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // SessionMembership is evidence from the authorized Store's one read-only snapshot.
 // Revision is populated only for a proven unfenced present row; it is opaque to the Store.
 type SessionMembership struct {

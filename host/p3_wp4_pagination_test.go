@@ -3,8 +3,10 @@ package host_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,91 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
+
+func BenchmarkHostSessionListBudget(b *testing.B) {
+	h := newHarness(b, nil, harnessOptions{})
+	ctx := b.Context()
+	db, err := session.Open(h.engine.StateInfo().Path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	final := strings.Repeat("界", (128<<10)/3)
+	metadata := json.RawMessage(`{"private":"` + strings.Repeat("x", 32<<10) + `","ui":{"pinned":true}}`)
+	for i := range 201 {
+		if err := db.Create(ctx, session.Session{ID: fmt.Sprintf("s-%03d", i), UpdatedAt: time.Unix(int64(i), 0).UTC(),
+			Status: "completed", Goal: "goal", Final: &final, Metadata: metadata}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	raw, err := json.Marshal(hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: 200})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, method := range []string{hostapi.MethodListSessions, hostapi.MethodListSessionRows} {
+		b.Run(method, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := h.server.Call(ctx, method, raw)
+				if err != nil || len(page) > hostapi.MaxPageBytes || !bytes.Contains(page, []byte(`"nextPageToken"`)) {
+					b.Fatalf("%s: %d bytes, %v", method, len(page), err)
+				}
+			}
+		})
+	}
+}
+
+func TestHostSessionListsFenceAndValidateLookahead(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, nil, harnessOptions{})
+	store, err := session.Open(h.engine.StateInfo().Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for i, id := range []string{"tail", "middle", "head", "withdrawn"} {
+		if err := store.Create(ctx, session.Session{ID: id, Goal: id, Status: "completed", UpdatedAt: time.Unix(int64(i), 0).UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.RevokeSession(ctx, "withdrawn", "user_revoked"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(hostapi.ListSessionsRequest{Scope: h.client.Workspace(), Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods := []string{hostapi.MethodListSessions, hostapi.MethodListSessionRows}
+	for _, method := range methods {
+		page, err := h.server.Call(ctx, method, raw)
+		if err != nil || bytes.Contains(page, []byte("withdrawn")) || !bytes.Contains(page, []byte(`"head"`)) ||
+			!bytes.Contains(page, []byte(`"middle"`)) || !bytes.Contains(page, []byte(`"nextPageToken"`)) {
+			t.Fatalf("%s returned wrong visible prefix: %s, %v", method, page, err)
+		}
+	}
+	// Neither the row-count lookahead nor an earlier byte cutoff may hide a
+	// malformed recovery contract from the otherwise successful prefix.
+	db, err := sql.Open("sqlite3", store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `UPDATE sessions SET retry_contract_json='{"unknown":true}' WHERE id='tail'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, overflow := range []bool{false, true} {
+		if overflow {
+			if _, err := db.ExecContext(ctx, `UPDATE sessions SET goal=? WHERE id='middle'`, strings.Repeat("界", hostapi.MaxPageBytes/3+1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, method := range methods {
+			if page, err := h.server.Call(ctx, method, raw); err == nil || len(page) != 0 {
+				t.Fatalf("%s overflow=%t returned %d bytes despite corrupt lookahead: %v", method, overflow, len(page), err)
+			}
+		}
+	}
+}
 
 func TestP3WP4KeysetPaginationNoDuplicatesOrSkipsUnderConcurrentInsertsAndTies(t *testing.T) {
 	ctx := context.Background()

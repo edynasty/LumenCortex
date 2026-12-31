@@ -1310,6 +1310,18 @@ func (e *Engine) ListSessionsKeyset(ctx context.Context, beforeUpdatedAtRaw, bef
 	return out, nil
 }
 
+// VisitHostSessions streams a visible keyset page in one read snapshot. The
+// visitor must only project its argument and return the remaining encoded byte
+// budget (negative if the item did not fit). The result indicates more rows.
+func (e *Engine) VisitHostSessions(ctx context.Context, beforeUpdatedAtRaw, beforeID string, limit int, details bool, visit func(SessionCursorInfo) (int, error)) (bool, error) {
+	if visit == nil {
+		return false, session.ErrInvalid
+	}
+	return e.store.VisitHostSessions(ctx, beforeUpdatedAtRaw, beforeID, limit, details, func(item session.SessionCursorItem) (int, error) {
+		return visit(SessionCursorInfo{Info: sessionInfo(item.Session), UpdatedAtRaw: item.UpdatedAtRaw})
+	})
+}
+
 // ConfirmSessionMembership delegates to the workspace's single authorized read snapshot.
 // revision derives only the Host equality token from the projected in-memory row.
 func (e *Engine) ConfirmSessionMembership(ctx context.Context, ids []string, revision func(SessionInfo) string) ([]session.SessionMembership, error) {

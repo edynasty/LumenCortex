@@ -65,7 +65,7 @@ func TestMain(m *testing.M) {
 }
 
 type harness struct {
-	t          *testing.T
+	t          testing.TB
 	workspace  string
 	engine     *runtime.Engine
 	supervisor *runtime.RunSupervisor
@@ -83,7 +83,7 @@ type harnessOptions struct {
 
 // newHarness opens a real Engine on a temporary workspace with a hermetic home and a one-model catalog
 // whose provider is p, then serves it through the Embedded adapter and dials it with the v1 client.
-func newHarness(t *testing.T, p *scripted, o harnessOptions) *harness {
+func newHarness(t testing.TB, p *scripted, o harnessOptions) *harness {
 	t.Helper()
 	home := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(home); err == nil {

@@ -307,8 +307,7 @@ const (
 	sessionPageOverheadBytes = sessionPageTokenMaxBytes + 64
 )
 
-// Tokens bind the exact SQLite sort position to the membership scope. Both
-// lists currently have no membership filter beyond method and canonical workspace.
+// Tokens bind the last visible SQLite sort position to the method and workspace.
 func (h *callEnv) keysetPageToken(tag, updatedAtRaw, sessionID string) (string, error) {
 	if !validSessionPageKey(updatedAtRaw, sessionID) {
 		return "", hostapi.NewError(hostapi.CodePayloadTooLarge, "session position cannot fit in a bounded page token")
@@ -418,6 +417,10 @@ func omitOversizedSessionFields(v hostapi.SessionView, encode func(hostapi.Sessi
 }
 
 func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
+	return listSessionPage(ctx, h, raw, sessionListPageTag)
+}
+
+func listSessionPage(ctx context.Context, h *callEnv, raw json.RawMessage, tag string) (any, error) {
 	var req hostapi.ListSessionsRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -425,56 +428,65 @@ func handleListSessions(ctx context.Context, h *callEnv, raw json.RawMessage) (a
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	beforeUpdatedAt, beforeID, err := h.parseKeysetPageToken(sessionListPageTag, req.PageToken)
+	beforeUpdatedAt, beforeID, err := h.parseKeysetPageToken(tag, req.PageToken)
 	if err != nil {
 		return nil, err
 	}
 	limit := hostapi.ClampLimit(req.Limit, 50)
-	items, err := h.engine.ListSessionsKeyset(ctx, beforeUpdatedAt, beforeID, limit+1)
+	details := tag == sessionRowsPageTag
+	views := []hostapi.SessionView{}
+	rows := []hostapi.SessionRow{}
+	remaining := hostapi.MaxPageBytes - sessionPageOverheadBytes
+	var updated, id string
+	more, err := h.engine.VisitHostSessions(ctx, beforeUpdatedAt, beforeID, limit, details, func(item runtime.SessionCursorInfo) (int, error) {
+		var row hostapi.SessionRow
+		if details {
+			row = sessionRow(item.Info)
+		} else {
+			row.Session = sessionView(item.Info)
+		}
+		encode := func(v hostapi.SessionView) ([]byte, error) {
+			if !details {
+				return json.Marshal(v)
+			}
+			row.Session = v
+			return json.Marshal(row)
+		}
+		var encoded []byte
+		var err error
+		if len(views)+len(rows) == 0 {
+			row.Session, encoded, err = omitOversizedSessionFields(row.Session, encode, remaining)
+		} else {
+			encoded, err = encode(row.Session)
+		}
+		if err != nil {
+			return 0, err
+		}
+		remaining -= len(encoded) + 1
+		if remaining >= 0 {
+			if details {
+				rows = append(rows, row)
+			} else {
+				views = append(views, row.Session)
+			}
+			updated, id = item.UpdatedAtRaw, item.Info.ID
+		}
+		return remaining, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	page := hostapi.SessionPage{Sessions: make([]hostapi.SessionView, 0, min(len(items), limit))}
-	maxBudget := hostapi.MaxPageBytes - sessionPageOverheadBytes
-	remaining := maxBudget
-	for i, item := range items {
-		if i == limit {
-			prev := items[i-1]
-			page.NextPageToken, err = h.keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
-			if err != nil {
-				return nil, err
-			}
-			break
-		}
-		v := sessionView(item.Info)
-		encoded, err := json.Marshal(v)
+	var token string
+	if more {
+		token, err = h.keysetPageToken(tag, updated, id)
 		if err != nil {
 			return nil, err
 		}
-		if len(encoded)+1 <= remaining {
-			remaining -= len(encoded) + 1
-			page.Sessions = append(page.Sessions, v)
-			continue
-		}
-		if i == 0 {
-			bounded, boundedEncoded, berr := omitOversizedSessionFields(v, func(sv hostapi.SessionView) ([]byte, error) {
-				return json.Marshal(sv)
-			}, maxBudget)
-			if berr != nil {
-				return nil, berr
-			}
-			remaining -= len(boundedEncoded) + 1
-			page.Sessions = append(page.Sessions, bounded)
-			continue
-		}
-		prev := items[i-1]
-		page.NextPageToken, err = h.keysetPageToken(sessionListPageTag, prev.UpdatedAtRaw, prev.Info.ID)
-		if err != nil {
-			return nil, err
-		}
-		break
 	}
-	return page, nil
+	if details {
+		return hostapi.SessionRowPage{Sessions: rows, NextPageToken: token}, nil
+	}
+	return hostapi.SessionPage{Sessions: views, NextPageToken: token}, nil
 }
 
 func handleGetSession(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {

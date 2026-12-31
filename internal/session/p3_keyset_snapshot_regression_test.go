@@ -11,6 +11,47 @@ import (
 	"github.com/mattn/go-sqlite3"
 )
 
+func TestHostSessionSnapshotAndUTF8Budget(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	reader, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	writer, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	final := "界"
+	for i, id := range []string{"older", "newest"} {
+		if err := writer.Create(ctx, Session{ID: id, Goal: "é", Final: &final, Status: "completed", UpdatedAt: time.Unix(int64(i), 0)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		budget, want int
+		more, revoke bool
+	}{{4, 1, true, false}, {5, 2, false, true}, {5, 1, false, false}} {
+		seen := 0
+		more, err := reader.VisitHostSessions(ctx, "", "", 2, false, func(row SessionCursorItem) (int, error) {
+			seen++
+			if tc.revoke && row.Session.ID == "newest" {
+				if _, err := writer.RevokeSession(ctx, "older", "user_revoked"); err != nil {
+					return 0, err
+				}
+			}
+			if row.Session.Goal != "é" || row.Session.Final == nil || *row.Session.Final != final {
+				t.Fatal("partial UTF-8 fields")
+			}
+			return tc.budget, nil
+		})
+		if err != nil || seen != tc.want || more != tc.more {
+			t.Fatalf("budget=%d revoke=%t: projected=%d more=%t err=%v", tc.budget, tc.revoke, seen, more, err)
+		}
+	}
+}
+
 func TestSolP3KeysetDeliversContinuationWhenSelectedRowDisappears(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
