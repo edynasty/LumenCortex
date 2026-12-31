@@ -152,6 +152,110 @@ describe("useSessionRuntimeState", () => {
     },
   );
 
+  async function checkpointRace() {
+    const saved = [{ id: "saved" }];
+    mocks.sessionCheckpoints.mockResolvedValueOnce(saved);
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.checkpoints).toEqual(saved));
+
+    function start() {
+      const read = deferred<typeof saved>();
+      mocks.sessionCheckpoints.mockReturnValueOnce(read.promise);
+      let done: Promise<void>;
+      act(() => { done = result.current.refreshCurrent(); });
+      return {
+        reject: (error: Error) => act(async () => {
+          read.reject(error);
+          await expect(done).rejects.toBe(error);
+        }),
+        resolve: (rows: typeof saved) => act(async () => {
+          read.resolve(rows);
+          await done;
+        }),
+      };
+    }
+    return { result, saved, older: start(), newer: start() };
+  }
+
+  it("applies a late refusal even after the newer attempt timed out", async () => {
+    const { result, saved, older, newer } = await checkpointRace();
+    await newer.reject(new Error("timeout"));
+    expect(result.current.checkpoints).toEqual(saved);
+    expect(result.current.loadingCheckpoints).toBe(false);
+    const refusal = new Error("PERMISSION_DENIED: revoked");
+    await older.reject(refusal);
+    expect(result.current.checkpoints).toEqual([]);
+    expect(result.current.checkpointError).toBe(refusal);
+    expect(result.current.loadingCheckpoints).toBe(false);
+  });
+
+  it("clears on refusal without ending the newer attempt or restoring data on its failure", async () => {
+    const { result, older, newer } = await checkpointRace();
+    await older.reject(new Error("PERMISSION_DENIED: revoked"));
+    expect(result.current.checkpoints).toEqual([]);
+    expect(result.current.loadingCheckpoints).toBe(true);
+    const timeout = new Error("timeout");
+    await newer.reject(timeout);
+    expect(result.current.checkpoints).toEqual([]);
+    expect(result.current.checkpointError).toBe(timeout);
+    expect(result.current.loadingCheckpoints).toBe(false);
+  });
+
+  it("does not revive a revoked snapshot when an older success arrives last", async () => {
+    const { result, older, newer } = await checkpointRace();
+    const refusal = new Error("PERMISSION_DENIED: revoked");
+    await newer.reject(refusal);
+    await older.resolve([{ id: "stale" }]);
+    expect(result.current.checkpoints).toEqual([]);
+    expect(result.current.checkpointError).toBe(refusal);
+  });
+
+  it("keeps a newly authorized snapshot when an older refusal arrives last", async () => {
+    const { result, older, newer } = await checkpointRace();
+    const fresh = [{ id: "reauthorized" }];
+    await newer.resolve(fresh);
+    await older.reject(new Error("PERMISSION_DENIED: stale"));
+    expect(result.current.checkpoints).toEqual(fresh);
+    expect(result.current.sliceStatus.checkpoints).toBe("ready");
+    expect(result.current.checkpointError).toBeUndefined();
+  });
+
+  it("ignores an older success as soon as a newer read starts", async () => {
+    const { result, saved, older, newer } = await checkpointRace();
+    await older.resolve([{ id: "stale" }]);
+    expect(result.current.checkpoints).toEqual(saved);
+    expect(result.current.loadingCheckpoints).toBe(true);
+    await newer.reject(new Error("unavailable"));
+    expect(result.current.checkpoints).toEqual(saved);
+  });
+
+  it("honors a refusal before a slow message page and across a newer event refresh", async () => {
+    mocks.sessionCheckpoints.mockResolvedValueOnce([{ id: "private" }]);
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.checkpoints).toHaveLength(1));
+    const slow = deferred<typeof page>();
+    const read = deferred<[]>();
+    mocks.messagePage.mockReturnValueOnce(slow.promise);
+    mocks.sessionCheckpoints.mockReturnValueOnce(read.promise).mockRejectedValueOnce(new Error("timeout"));
+    let done: Promise<void>;
+    await act(async () => {
+      done = result.current.refreshCurrent();
+      result.current.handleRuntimeEvent({ seq: 1, type: "subagent.event", sessionId: "session-1", at: "2026-09-22T03:00:00Z", data: {} });
+    });
+    expect(result.current.checkpoints).toHaveLength(1);
+    const refusal = new Error("PERMISSION_DENIED: revoked");
+    await act(async () => read.reject(refusal));
+    expect(result.current.checkpoints).toEqual([]);
+    await act(async () => {
+      slow.resolve(page);
+      await expect(done).rejects.toBe(refusal);
+    });
+  });
+
   it("does not send a dirty trailing checkpoint read after unmount", async () => {
     const pending = deferred<[]>();
     const { result, unmount } = renderHook(() => useSessionRuntimeState({
@@ -213,11 +317,7 @@ describe("useSessionRuntimeState", () => {
 });
 
 function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+  return Promise.withResolvers<T>();
 }
 
 describe("useSessionRuntimeState across a thread switch", () => {

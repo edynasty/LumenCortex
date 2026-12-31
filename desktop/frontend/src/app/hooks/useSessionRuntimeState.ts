@@ -68,8 +68,18 @@ function emptySubagentsSlice(): OwnedSlice<SubagentTreeView> {
   return { owner: null, status: "idle", value: NO_SUBAGENTS, seq: 0 };
 }
 
-function emptyCheckpointsSlice(): OwnedSlice<SessionCheckpoint[]> {
-  return { owner: null, status: "idle", value: NO_CHECKPOINTS, seq: 0 };
+type CheckpointSlice = {
+  owner: ThreadDomainOwner | null;
+  attemptSeq: number;
+  authoritativeSeq: number;
+  loading: boolean;
+  status: SliceStatus;
+  error?: unknown;
+  value: SessionCheckpoint[];
+};
+
+function emptyCheckpointsSlice(): CheckpointSlice {
+  return { owner: null, attemptSeq: 0, authoritativeSeq: 0, loading: false, status: "idle", value: NO_CHECKPOINTS };
 }
 
 /** Every read decodes the rows anew; one that says the same keeps its object, so it is not drawn again. */
@@ -212,22 +222,38 @@ export function useSessionRuntimeState({
     });
   }, []);
 
-  const commitCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number, value: SessionCheckpoint[]) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
-    setCheckpointsSlice((prev) => {
-      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-      return { owner: reqOwner, status: "ready", value, seq };
-    });
-  }, []);
+  // Only the latest attempt can publish data. A transient failure says nothing
+  // about access, so it cannot supersede an outstanding refusal.
+  const readCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number, sessionId = reqOwner.sessionId) => {
+    const read = external ? Promise.resolve(NO_CHECKPOINTS) : bridge.sessionCheckpoints(sessionId, 20);
+    if (sessionId !== reqOwner.sessionId) return read;
+    setCheckpointsSlice((prev) => ({
+      ...(ownerMatches(prev.owner, reqOwner) ? prev : emptyCheckpointsSlice()),
+      owner: reqOwner, attemptSeq: seq, loading: true,
+    }));
 
-  const failCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number, reason: unknown) => {
-    if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
-    setCheckpointsSlice((prev) => {
-      if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-      const keepOwn = ownerMatches(prev.owner, reqOwner) && !checkpointReadRefused(reason);
-      return { owner: reqOwner, status: "error", value: keepOwn ? prev.value : NO_CHECKPOINTS, seq };
-    });
-  }, []);
+    const settle = (value: SessionCheckpoint[] | null, error?: unknown) => {
+      if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
+      const refused = value === null && checkpointReadRefused(error);
+      setCheckpointsSlice((prev) => {
+        if (!ownerMatches(prev.owner, reqOwner) || seq <= prev.authoritativeSeq) return prev;
+        const latest = seq === prev.attemptSeq;
+        if (!latest && !refused) return prev;
+        return {
+          ...prev,
+          authoritativeSeq: value !== null || refused ? seq : prev.authoritativeSeq,
+          loading: !latest && prev.loading,
+          status: value === null ? "error" : "ready",
+          error,
+          value: value ?? (refused ? NO_CHECKPOINTS : prev.value),
+        };
+      });
+    };
+    // Revoke immediately, even when another domain in allSettled is slow.
+    // Keep the original rejection for refreshCurrent's caller.
+    void read.then((value) => settle(value), (reason) => settle(null, reason));
+    return read;
+  }, [external]);
 
   useEffect(() => {
     // Immediately evict previous thread/workspace slices so no stale data survives across switches.
@@ -247,8 +273,8 @@ export function useSessionRuntimeState({
       bridge.messagePage(selectedSessionId, -1, MESSAGE_PAGE_SIZE),
       external ? null : bridge.workflowSummary(selectedSessionId),
       external ? NO_SUBAGENTS : bridge.subagentTree(selectedSessionId),
-      external ? NO_CHECKPOINTS : bridge.sessionCheckpoints(selectedSessionId, 20),
-    ]).then(([pageRes, summaryRes, subagentsRes, checkpointsRes]) => {
+      readCheckpoints(reqOwner, seq),
+    ]).then(([pageRes, summaryRes, subagentsRes]) => {
       if (cancelled || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
       if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
       else failMessages(reqOwner, seq);
@@ -258,9 +284,6 @@ export function useSessionRuntimeState({
 
       if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
       else failSubagents(reqOwner, seq);
-
-      if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
-      else failCheckpoints(reqOwner, seq, checkpointsRes.reason);
     });
 
     return () => {
@@ -277,8 +300,7 @@ export function useSessionRuntimeState({
     failWorkflow,
     commitSubagents,
     failSubagents,
-    commitCheckpoints,
-    failCheckpoints,
+    readCheckpoints,
   ]);
 
   const reset = useCallback(() => {
@@ -308,7 +330,7 @@ export function useSessionRuntimeState({
       bridge.messagePage(sessionId, -1, MESSAGE_PAGE_SIZE),
       external ? null : bridge.workflowSummary(sessionId),
       external ? NO_SUBAGENTS : bridge.subagentTree(sessionId),
-      external ? NO_CHECKPOINTS : bridge.sessionCheckpoints(sessionId, 20),
+      readCheckpoints(reqOwner, seq, sessionId),
     ]);
     if (targetsActiveThread && ownerMatches(activeOwnerRef.current, reqOwner)) {
       if (pageRes.status === "fulfilled") commitMessages(reqOwner, seq, { messages: pageRes.value.messages, atLatest: true });
@@ -319,9 +341,6 @@ export function useSessionRuntimeState({
 
       if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
       else failSubagents(reqOwner, seq);
-
-      if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
-      else failCheckpoints(reqOwner, seq, checkpointsRes.reason);
     }
     if (sessionRes.status === "fulfilled" && sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) {
       const session = sessionRes.value;
@@ -344,8 +363,7 @@ export function useSessionRuntimeState({
     failWorkflow,
     commitSubagents,
     failSubagents,
-    commitCheckpoints,
-    failCheckpoints,
+    readCheckpoints,
   ]);
 
   const ownMessagesReady = ownerMatches(messagesSlice.owner, activeOwner) && messagesSlice.status === "ready";
@@ -436,19 +454,12 @@ export function useSessionRuntimeState({
         domainRefreshRef.current[domain] = refresh;
         const seq = ++opSeqRef.current;
         const read = domain === "subagents"
-          ? bridge.subagentTree(reqOwner.sessionId)
-          : bridge.sessionCheckpoints(reqOwner.sessionId, 20);
-        void read.then((value) => {
-          if (ownerMatches(activeOwnerRef.current, reqOwner)) {
-            if (domain === "subagents") commitSubagents(reqOwner, seq, value as SubagentTreeView);
-            else commitCheckpoints(reqOwner, seq, value as SessionCheckpoint[]);
-          }
-        }, (reason) => {
-          if (ownerMatches(activeOwnerRef.current, reqOwner)) {
-            if (domain === "subagents") failSubagents(reqOwner, seq);
-            else failCheckpoints(reqOwner, seq, reason);
-          }
-        }).finally(() => {
+          ? bridge.subagentTree(reqOwner.sessionId).then(
+            (value) => commitSubagents(reqOwner, seq, value),
+            () => failSubagents(reqOwner, seq),
+          )
+          : readCheckpoints(reqOwner, seq);
+        const finish = () => {
           if (domainRefreshRef.current[domain] !== refresh) return;
           if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) {
             domainRefreshRef.current[domain] = undefined;
@@ -461,7 +472,8 @@ export function useSessionRuntimeState({
           } else {
             domainRefreshRef.current[domain] = undefined;
           }
-        });
+        };
+        void read.then(finish, finish);
       };
       refreshDomain("subagents");
       refreshDomain("checkpoints");
@@ -491,12 +503,11 @@ export function useSessionRuntimeState({
         }
       });
     }
-  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failCheckpoints, failSubagents, mergeNewest]);
+  }, [commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents, mergeNewest, readCheckpoints]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
-  // A failed background refresh keeps the list already read, so the owned value is shown whatever the status.
-  const currentCheckpoints = ownerMatches(checkpointsSlice.owner, activeOwner) ? checkpointsSlice.value : NO_CHECKPOINTS;
+  const currentCheckpoints = ownerMatches(checkpointsSlice.owner, activeOwner) ? checkpointsSlice : null;
 
   return {
     messages: currentMessages,
@@ -505,12 +516,14 @@ export function useSessionRuntimeState({
     workflowSummary: ownWorkflow ? workflowSlice.value : null,
     subagents: (ownSubagents ? subagentsSlice.value : NO_SUBAGENTS).nodes,
     subagentsIncomplete: ownerMatches(subagentsSlice.owner, activeOwner) && (subagentsSlice.value.incomplete || subagentsSlice.status === "error"),
-    checkpoints: currentCheckpoints,
+    checkpoints: currentCheckpoints?.value ?? NO_CHECKPOINTS,
+    loadingCheckpoints: currentCheckpoints?.loading ?? false,
+    checkpointError: currentCheckpoints?.error,
     sliceStatus: {
       messages: ownerMatches(messagesSlice.owner, activeOwner) ? messagesSlice.status : "idle",
       workflow: ownerMatches(workflowSlice.owner, activeOwner) ? workflowSlice.status : "idle",
       subagents: ownerMatches(subagentsSlice.owner, activeOwner) ? subagentsSlice.status : "idle",
-      checkpoints: ownerMatches(checkpointsSlice.owner, activeOwner) ? checkpointsSlice.status : "idle",
+      checkpoints: currentCheckpoints?.status ?? "idle",
     } as Record<"messages" | "workflow" | "subagents" | "checkpoints", SliceStatus>,
     refreshCurrent,
     loadOlder,
