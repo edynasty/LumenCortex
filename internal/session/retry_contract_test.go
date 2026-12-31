@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,18 +17,26 @@ import (
 // RetryContract: the stored form is typed and bounded. Unknown keys, negative counts and malformed model keys are
 // refused on decode, and the public session JSON carries none of it.
 func TestRetryContractStoresOnlyBoundedTypedFields(t *testing.T) {
-	c := RetryContract{Limit: 2, Used: 1, Pending: true, NotBefore: map[config.ModelRef]time.Time{"p/m": time.Unix(100, 0).UTC()}, CacheOff: map[config.ModelRef]bool{"p/m": true}}
-	applyRetryObservation(&c, RetryObservation{Model: "p/native", CacheUnsupported: true, RetentionOnly: true})
+	c := RetryContract{Limit: 2, Used: 1, Pending: true, NotBefore: map[config.ModelRef]time.Time{"p/m": time.Unix(100, 0).UTC()}}
+	applyRetryObservation(&c, RetryObservation{Model: "p/m", Refusal: OptionRefusal{Route: sha("a"), Reason: protocol.ReasonCacheUnsupported}})
+	applyRetryObservation(&c, RetryObservation{Model: "p/native", Refusal: OptionRefusal{Route: sha("b"), Reason: protocol.ReasonRetentionUnsupported, Value: "1h"}})
 	raw, err := c.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	back, err := decodeRetryContract(raw)
-	if err != nil || back.Limit != 2 || back.Used != 1 || !back.Pending || !back.CacheOff["p/m"] || !back.RetentionOff["p/native"] || back.CacheOff["p/native"] {
+	if err != nil || back.Limit != 2 || back.Used != 1 || !back.Pending || len(back.Refusals) != 2 || !slices.Equal(back.Refusals, c.Refusals) {
 		t.Fatalf("round trip %+v err=%v", back, err)
 	}
 	for _, bad := range []string{
 		`{"limit":1,"used":0,"extra":"provider text"}`,
+		`{"limit":1,"used":0} {}`,
+		`{"optionRefusals":[{"route":"https://private.invalid/","reason":"cache_parameter_unsupported"}]}`,
+		`{"optionRefusals":[{"route":"` + sha("a") + `","reason":"other"}]}`,
+		`{"optionRefusals":[{"route":"` + sha("a") + `","reason":"cache_parameter_unsupported","value":"key"}]}`,
+		`{"optionRefusals":[{"route":"` + sha("a") + `","reason":"cache_retention_unsupported","value":"5m"}]}`,
+		`{"optionRefusals":[{"route":"` + sha("a") + `","reason":"service_tier_unsupported","value":"none"}]}`,
+		`{"optionRefusals":[{"route":"` + sha("a") + `","reason":"service_tier_unsupported","value":"flex"},{"route":"` + sha("a") + `","reason":"service_tier_unsupported","value":"flex"}]}`,
 		`{"limit":-1,"used":0}`,
 		`{"limit":1,"used":-2}`,
 		`{"limit":1,"used":0,"cacheOff":{"no-slash":true}}`,
@@ -57,11 +66,8 @@ func TestRefusalHistoryCannotBlockFreshTurnSettlement(t *testing.T) {
 	defer store.Close()
 	gapSession(t, store, "s", "completed", "")
 	c := RetryContract{Limit: 2, Used: 1}
-	for i := range maxRetryContractRefs {
-		ref := config.ModelRef(fmt.Sprintf("p/m%d", i))
-		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true})
-		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true, RetentionOnly: true})
-		applyRetryObservation(&c, RetryObservation{Model: ref, TierUnsupported: "priority"})
+	for i := range maxOptionRefusals {
+		applyRetryObservation(&c, RetryObservation{Model: "p/m", Refusal: OptionRefusal{Route: config.Digest([]byte(fmt.Sprint(i))), Reason: protocol.ReasonCacheUnsupported}})
 	}
 	raw, err := c.encode()
 	if err != nil {
@@ -78,10 +84,16 @@ func TestRefusalHistoryCannotBlockFreshTurnSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := RunOwner{SessionID: "s", RunID: "turn", Epoch: 1}
-	for i, obs := range []RetryObservation{{CacheUnsupported: true, RetentionOnly: true}, {CacheUnsupported: true}, {TierUnsupported: "flex"}} {
+	options := []OptionRefusal{
+		{Route: sha("a"), Reason: protocol.ReasonRetentionUnsupported, Value: "24h"},
+		{Route: sha("a"), Reason: protocol.ReasonCacheUnsupported},
+		{Route: sha("a"), Reason: protocol.ReasonServiceTierUnsupported, Value: "flex"},
+	}
+	for i, option := range options {
 		id := fmt.Sprintf("attempt%d", i)
 		a := mainAdmission("s", id)
-		a.RunID, obs.Owner, obs.Model = owner.RunID, owner, "p/new"
+		a.RunID = owner.RunID
+		obs := RetryObservation{Owner: owner, Model: "p/new", Refusal: option}
 		admit(t, store, a)
 		if err := store.SettleRequest(ctx, id, Settlement{To: RequestUnknown, Reason: "option", Retry: &obs}); err != nil {
 			t.Fatal(err)
@@ -94,7 +106,8 @@ func TestRefusalHistoryCannotBlockFreshTurnSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := store.Get(ctx, "s")
-	if err != nil || got.Retry == nil || got.Retry.Used != 0 || got.Retry.Limit != 2 || !got.Retry.CacheOff["p/new"] || !got.Retry.RetentionOff["p/new"] || !got.Retry.RefusesTier("p/new", "flex") {
+	if err != nil || got.Retry == nil || got.Retry.Used != 0 || got.Retry.Limit != 2 || len(got.Retry.Refusals) != maxOptionRefusals ||
+		!slices.Equal(got.Retry.Refusals[:maxOptionRefusals-len(options)], c.Refusals[len(options):]) || !slices.Equal(got.Retry.Refusals[maxOptionRefusals-len(options):], options) {
 		t.Fatalf("refusals corrupted retry accounting: %v, %+v", err, got.Retry)
 	}
 }
@@ -102,36 +115,47 @@ func TestRefusalHistoryCannotBlockFreshTurnSettlement(t *testing.T) {
 func TestOversizeOptionalRefusalsPreserveMandatoryRetryState(t *testing.T) {
 	until := time.Now().UTC().Add(time.Minute)
 	c := RetryContract{Limit: 3, Used: 2, Pending: true, NotBefore: map[config.ModelRef]time.Time{"p/m": until}}
-	for i := range maxRetryContractRefs {
+	for i := range 40 {
 		ref := config.ModelRef(fmt.Sprintf("p/%d%s", i, strings.Repeat("&", 185)))
-		applyRetryObservation(&c, RetryObservation{Model: ref, CacheUnsupported: true})
+		c.NotBefore[ref] = until
+	}
+	for i := range maxOptionRefusals {
+		applyRetryObservation(&c, RetryObservation{Model: "p/m", Refusal: OptionRefusal{Route: config.Digest([]byte(fmt.Sprint(i))), Reason: protocol.ReasonCacheUnsupported}})
 	}
 	raw, err := c.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := decodeRetryContract(raw)
-	if err != nil || len(raw) > 65536 || got.Used != 2 || got.Limit != 3 || !got.Pending || !got.NotBefore["p/m"].Equal(until) {
+	if err != nil || len(raw) > 65536 || got.Used != 2 || got.Limit != 3 || !got.Pending || !got.NotBefore["p/m"].Equal(until) || len(got.NotBefore) != len(c.NotBefore) || len(got.Refusals) >= len(c.Refusals) {
 		t.Fatalf("mandatory state lost on overflow: %v", err)
 	}
 }
 
-func TestRetryContractPreservesLegacyTierOptOut(t *testing.T) {
-	c, err := decodeRetryContract(`{"limit":2,"used":1,"tierOff":{"p/old":true}}`)
-	if err != nil {
-		t.Fatal(err)
+func TestRetryContractLegacyRefusalsHaveNoRouteAuthority(t *testing.T) {
+	c, err := decodeRetryContract(`{"limit":2,"used":1,"pending":true,"notBefore":{"p/m":"2030-01-01T00:00:00Z"},
+		"cacheOff":{"p/m":true},"retentionOff":{"p/m":true},"tierOff":{"p/m":true},"tierOffByValue":{"p/m":["flex"]}}`)
+	if err != nil || len(c.Refusals) != 0 {
+		t.Fatalf("a legacy hint acquired a route: %+v err=%v", c, err)
 	}
 	for _, tier := range []string{"priority", "flex", "priority"} {
-		applyRetryObservation(c, RetryObservation{Model: "p/new", TierUnsupported: tier})
+		applyRetryObservation(c, RetryObservation{Model: "p/m", Refusal: OptionRefusal{Route: sha("a"), Reason: protocol.ReasonServiceTierUnsupported, Value: tier}})
 	}
 	raw, err := c.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
 	back, err := decodeRetryContract(raw)
-	if err != nil || back.Used != 1 || !back.RefusesTier("p/old", "priority") || !back.RefusesTier("p/old", "default") ||
-		!back.RefusesTier("p/new", "priority") || !back.RefusesTier("p/new", "flex") || back.RefusesTier("p/new", "default") || back.RefusesTier("p/other", "flex") {
+	want := []OptionRefusal{{sha("a"), protocol.ReasonServiceTierUnsupported, "priority"}, {sha("a"), protocol.ReasonServiceTierUnsupported, "flex"}}
+	if err != nil || back.Limit != 2 || back.Used != 1 || !back.Pending || back.NotBefore["p/m"].Year() != 2030 || !slices.Equal(back.Refusals, want) {
 		t.Fatalf("incorrectly scoped tier refusals: %+v err=%v", back, err)
+	}
+	var legacy strings.Builder
+	for i := range maxRetryContractRefs + 1 {
+		fmt.Fprintf(&legacy, `,"p/m%d":true`, i)
+	}
+	if _, err := decodeRetryContract(`{"tierOff":{` + legacy.String()[1:] + `}}`); err == nil {
+		t.Fatal("legacy refusals bypassed the model bound")
 	}
 }
 
@@ -257,27 +281,35 @@ func TestRecoveryContractObservationAndAnswerClear(t *testing.T) {
 	if got.Retry == nil || !got.Retry.Pending || got.Retry.Used != 0 || got.Retry.NotBefore["p/m"].IsZero() {
 		t.Fatalf("observation not recorded: %+v", got.Retry)
 	}
-	both := &RetryObservation{Owner: owner, Model: "p/m", AvailableFailure: true, CacheUnsupported: true}
+	cache := OptionRefusal{Route: sha("c"), Reason: protocol.ReasonCacheUnsupported}
+	both := &RetryObservation{Owner: owner, Model: "p/m", AvailableFailure: true, Refusal: cache}
 	a2 := mainAdmission("s", "req-2")
 	a2.RunID = "run-1"
+	a2.Prefix = &PrefixShape{Route: cache.Route, System: sha("a"), Tools: a2.ToolSpecsDigest, State: sha("b"), Mode: "full"}
+	a2.Effort = &RequestEffort{Source: "default"}
 	admit(t, store, a2)
-	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestFailed, Reason: "bad", Retry: both}); err == nil {
+	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestUnknown, Reason: "bad", Retry: both}); err == nil {
 		t.Fatal("an observation naming both an availability failure and a cache refusal was accepted")
 	}
-	cacheRefusal := &RetryObservation{Owner: owner, Model: "p/m", CacheUnsupported: true}
+	cacheRefusal := &RetryObservation{Owner: owner, Model: "p/m", Refusal: cache}
+	wrongRoute := *cacheRefusal
+	wrongRoute.Refusal.Route = sha("d")
+	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestUnknown, Reason: "cache", Retry: &wrongRoute}); err == nil {
+		t.Fatal("an observation from a different route was accepted")
+	}
 	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestFailed, Reason: "cache", Retry: cacheRefusal}); err == nil {
 		t.Fatal("a cache refusal was recorded on a failed settlement")
 	}
-	if got, _ := store.Get(ctx, "s"); got.Retry.CacheOff["p/m"] || got.Retry.Used != 0 {
+	if got, _ := store.Get(ctx, "s"); len(got.Retry.Refusals) != 0 || got.Retry.Used != 0 {
 		t.Fatalf("a refused cache observation changed the contract: %+v", got.Retry)
 	}
-	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestUnknown, Reason: "cache", Retry: &RetryObservation{Owner: owner, Model: "p/m", CacheUnsupported: true, NotBefore: time.Now().Add(time.Hour)}}); err == nil {
+	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestUnknown, Reason: "cache", Retry: &RetryObservation{Owner: owner, Model: "p/m", Refusal: cache, NotBefore: time.Now().Add(time.Hour)}}); err == nil {
 		t.Fatal("a cache refusal carried a provider not-before instant")
 	}
 	if err := store.SettleRequest(ctx, "req-2", Settlement{To: RequestUnknown, Reason: "cache", Retry: cacheRefusal}); err != nil {
 		t.Fatalf("cache observation: %v", err)
 	}
-	if got, _ := store.Get(ctx, "s"); !got.Retry.CacheOff["p/m"] || got.Retry.Used != 0 {
+	if got, _ := store.Get(ctx, "s"); !slices.Contains(got.Retry.Refusals, cache) || got.Retry.Used != 0 || !got.Retry.Pending || !got.Retry.NotBefore["p/m"].Equal(until) {
 		t.Fatalf("cache refusal spent or unrecorded: %+v", got.Retry)
 	}
 	a3 := mainAdmission("s", "req-3")
@@ -336,13 +368,16 @@ func testRetryContractNewTurn(t *testing.T, status string) {
 	if _, err := store.AppendAnswered(ctx, "s", "req-1", protocol.Message{Role: "assistant", Content: "x"}); err == nil {
 		t.Fatal("an unknown request was answered")
 	}
-	for id, obs := range map[string]RetryObservation{
-		"cache":     {Model: "p/cache", CacheUnsupported: true},
-		"retention": {Model: "p/m", CacheUnsupported: true, RetentionOnly: true},
-		"tier":      {Model: "p/m", TierUnsupported: "priority"},
-	} {
+	options := []OptionRefusal{
+		{Route: sha("a"), Reason: protocol.ReasonCacheUnsupported},
+		{Route: sha("b"), Reason: protocol.ReasonRetentionUnsupported, Value: "24h"},
+		{Route: sha("b"), Reason: protocol.ReasonServiceTierUnsupported, Value: "priority"},
+	}
+	for _, option := range options {
+		id := string(option.Reason)
+		obs := RetryObservation{Owner: owner, Model: "p/m", Refusal: option}
 		a := mainAdmission("s", id)
-		a.RunID, obs.Owner = owner.RunID, owner
+		a.RunID = owner.RunID
 		admit(t, store, a)
 		if err := store.SettleRequest(ctx, id, Settlement{To: RequestUnknown, Reason: "x", Retry: &obs}); err != nil {
 			t.Fatal(err)
@@ -374,9 +409,7 @@ func testRetryContractNewTurn(t *testing.T, status string) {
 	}
 	defer store.Close()
 	if got, _ := store.Get(ctx, "s"); got.Retry == nil || got.Retry.Limit != 2 || got.Retry.NotBefore["p/m"].IsZero() ||
-		!got.Retry.CacheOff["p/cache"] || !got.Retry.RetentionOff["p/m"] || got.Retry.CacheOff["p/m"] ||
-		!got.Retry.RefusesTier("p/m", "priority") || got.Retry.RefusesTier("p/m", "flex") ||
-		!got.Retry.RefusesTier("p/legacy", "flex") || len(got.Retry.NotBefore) != 1 {
+		!slices.Equal(got.Retry.Refusals, options) || len(got.Retry.NotBefore) != 1 {
 		t.Fatalf("contract after reopen: %+v", got.Retry)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -130,11 +129,8 @@ type run struct {
 	// spend is what the run used against opts.Budget (ADR-0019 §6).
 	spend *Spend
 	// A rejected body field does not disqualify session routing headers.
-	cacheUnsupported map[config.ModelRef]bool
-	// Some gateways accept standard keys but reject extended retention.
-	retentionUnsupported map[config.ModelRef]bool
-	tierUnsupported      map[config.ModelRef]bool
-	affinity             string
+	refusals map[session.OptionRefusal]bool
+	affinity string
 	// reviewed: the single independent review of this run already ran.
 	reviewed bool
 	// attempts are this run's repair attempts. The durable record keeps them as history, but the
@@ -314,8 +310,12 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 	}
 	if c := opts.RecoveryState; c != nil {
 		r.recoveryUsed, r.resumeRecovery = c.Used, c.Pending
-		r.cacheUnsupported = maps.Clone(c.CacheOff)
-		r.retentionUnsupported = maps.Clone(c.RetentionOff)
+		if len(c.Refusals) > 0 {
+			r.refusals = make(map[session.OptionRefusal]bool, len(c.Refusals))
+			for _, option := range c.Refusals {
+				r.refusals[option] = true
+			}
+		}
 		if c.Limit == 0 {
 			opts.Recovery = Recovery{}
 		} else {
@@ -620,6 +620,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			TotalTokens:      response.Usage.TotalTokens,
 			InputUsage:       response.Usage.InputUsage,
 			OutputUsage:      response.Usage.OutputUsage,
+			PricedUSD:        session.ExactUsagePrice(response.Usage, answered.Model.Price),
 			Decisions:        stepDecisions,
 			Window:           &windowSummary{FirstSeq: answered.Window.FirstSeq, Dropped: answered.Window.Dropped + r.trimmed, Tokens: answered.Window.Tokens},
 			Projection:       answered.Projection,
@@ -1094,6 +1095,9 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 						}
 						if until, ok := clock.callDeadline(call.Name, args, opts.Interactive); ok {
 							toolCtx = protocol.WithToolDeadline(toolCtx, until)
+						}
+						if call.Name == toolset.ToolUsageStatus && record.PricedUSD != nil {
+							toolCtx = toolset.WithCurrentStepPrice(toolCtx, record.PromptTokens+record.CompletionTokens, *record.PricedUSD)
 						}
 						if offered(toolset.ToolReadOutput) {
 							toolCtx = toolset.WithOutputReader(toolCtx)

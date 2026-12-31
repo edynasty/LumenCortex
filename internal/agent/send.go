@@ -1262,10 +1262,14 @@ candidateLoop:
 	for i := 0; ; {
 		cand := cands[i]
 		m := l.Models[cand.Ref]
+		route := m.WireRouteDigest()
+		tier := session.OptionRefusal{Route: route, Reason: protocol.ReasonServiceTierUnsupported, Value: m.ServiceTier}
+		cache := session.OptionRefusal{Route: route, Reason: protocol.ReasonCacheUnsupported}
+		retention := session.OptionRefusal{Route: route, Reason: protocol.ReasonRetentionUnsupported, Value: m.CacheTTL}
 		// Resolve the attempt on the candidate copy. Catalog prices cover only
 		// standard service. A hard ceiling suppresses unpriced options; otherwise
 		// account their tokens but never claim a standard tariff, even on failure.
-		if m.ServiceTier == "none" || r.tierUnsupported[cand.Ref] || opts.RecoveryState.RefusesTier(cand.Ref, m.ServiceTier) {
+		if m.ServiceTier == "none" || r.refusals[tier] {
 			m.ServiceTier = ""
 		}
 		if m.ServiceTier != "" && m.ServiceTier != "default" {
@@ -1613,10 +1617,10 @@ candidateLoop:
 				(m.Price == nil || m.Price.CacheRead == nil || m.Price.CacheWrite == nil))
 			if !req.DisablePromptCache {
 				req.CacheAffinity = r.affinity
-				req.CacheAffinityOnly = r.cacheUnsupported[cand.Ref]
+				req.CacheAffinityOnly = r.refusals[cache]
 				if !req.CacheAffinityOnly {
 					req.CacheToolPrefix = canonical.cacheToolPrefix
-					req.OmitCacheRetention = extendedRetention(m.CacheTTL) && r.retentionUnsupported[cand.Ref]
+					req.OmitCacheRetention = extendedRetention(m.CacheTTL) && r.refusals[retention]
 				}
 			}
 			receipt = session.RequestEffort{Requested: plan.def, Effective: sent, Source: "default", Encoding: wireEffortKey(m.Client, sent)}
@@ -1896,19 +1900,24 @@ candidateLoop:
 			l.budgetWarning(sessionID, step, opts.Budget, r.spend)
 		}
 		class := Classify(ctx, err)
-		tierRefused := class == protocol.ClassBadRequest && hasProviderErr && !preSendRefused && providerErr.Status == 400 && providerErr.Reason == protocol.ReasonServiceTierUnsupported && req.ServiceTier != ""
-		cache400 := class == protocol.ClassBadRequest && !preSendRefused && !req.DisablePromptCache && !req.CacheAffinityOnly && hasProviderErr && providerErr.Status == 400
-		cacheRefused := cache400 && providerErr.Reason == protocol.ReasonCacheUnsupported
-		retentionRefused := cache400 && providerErr.Reason == protocol.ReasonRetentionUnsupported && extendedRetention(m.CacheTTL) && !req.OmitCacheRetention
+		var refusal session.OptionRefusal
+		if class == protocol.ClassBadRequest && hasProviderErr && !preSendRefused && providerErr.Status == 400 {
+			cacheSent := !req.DisablePromptCache && !req.CacheAffinityOnly
+			switch {
+			case providerErr.Reason == tier.Reason && req.ServiceTier != "":
+				refusal = tier
+			case providerErr.Reason == cache.Reason && cacheSent:
+				refusal = cache
+			case providerErr.Reason == retention.Reason && cacheSent && extendedRetention(m.CacheTTL) && !req.OmitCacheRetention:
+				refusal = retention
+			}
+		}
 		// A proven pre-send failure never hit the network; any other error leaves delivery unknown.
 		if preSendRefused {
 			l.settleFailed(sessionID, requestID, settleReason(class))
-		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || cacheRefused || retentionRefused || tierRefused) {
+		} else if opts.RecoveryState != nil && (class == protocol.ClassAvailability || refusal.Reason != "") {
 			obs := session.RetryObservation{Owner: opts.RecoveryOwner, Model: cand.Ref,
-				AvailableFailure: class == protocol.ClassAvailability, CacheUnsupported: cacheRefused || retentionRefused, RetentionOnly: retentionRefused}
-			if tierRefused {
-				obs.TierUnsupported = req.ServiceTier
-			}
+				AvailableFailure: class == protocol.ClassAvailability, Refusal: refusal}
 			if delay := retryAfter(err); obs.AvailableFailure && delay > 0 {
 				obs.NotBefore = time.Now().UTC().Add(delay)
 			}
@@ -1926,18 +1935,15 @@ candidateLoop:
 			cause := exitFor(class, ctx.Err())
 			return attempt{}, &cause
 		}
-		if (cacheRefused || retentionRefused || tierRefused) && ctx.Err() == nil {
+		if refusal.Reason != "" && ctx.Err() == nil {
 			event := "provider.cache_fallback"
-			refusals := &r.cacheUnsupported
-			if tierRefused {
-				event, refusals = "provider.tier_fallback", &r.tierUnsupported
-			} else if retentionRefused {
-				refusals = &r.retentionUnsupported
+			if refusal.Reason == protocol.ReasonServiceTierUnsupported {
+				event = "provider.tier_fallback"
 			}
-			if *refusals == nil {
-				*refusals = make(map[config.ModelRef]bool)
+			if r.refusals == nil {
+				r.refusals = make(map[session.OptionRefusal]bool)
 			}
-			(*refusals)[cand.Ref] = true
+			r.refusals[refusal] = true
 			l.emit(event, sessionID, map[string]any{
 				"sessionId": sessionID, "runId": opts.RunID, "purpose": session.PurposeMain, "attempt": attemptIndex, "requestId": requestID, "preSend": preSendRefused,
 				"step": step, "modelRef": cand.Ref, "candidateIndex": i, "reason": providerErr.Reason,

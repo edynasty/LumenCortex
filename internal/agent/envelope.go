@@ -445,6 +445,17 @@ func newRequestID() (string, error) {
 	return "rq-" + hex.EncodeToString(b[:]), nil
 }
 
+// WireRouteDigest binds all observations to the same destination as the
+// admitted envelope. Direct Loop clients without a catalog endpoint can
+// identify only the logical route they expose.
+func (m *Model) WireRouteDigest() string {
+	if m.RouteDigest != "" {
+		return m.RouteDigest
+	}
+	identity, _ := json.Marshal([4]string{string(m.Ref), m.ProviderID, m.ModelID, m.ProviderPkg})
+	return digestOf(identity)
+}
+
 // admit writes the envelope of one candidate attempt. ModelRef chunks are validated up front (1..10)
 // so a candidate's model identity is never truncated to make room for lower-priority refs.
 func (l *Loop) admit(
@@ -484,13 +495,7 @@ func (l *Loop) admit(
 	first, last := proj.Window.FirstSeq, proj.Window.LastSeq
 	// Each system digest is fixed-width; joining in wire order preserves message boundaries.
 	system := projection.PrefixDigests[:len(proj.System)]
-	route := m.RouteDigest
-	if route == "" {
-		// Direct Loop clients have no catalog endpoint. Only attribute the logical route they expose.
-		identity, _ := json.Marshal([4]string{string(m.Ref), m.ProviderID, m.ModelID, m.ProviderPkg})
-		route = digestOf(identity)
-	}
-	shape := session.PrefixShape{Route: route, System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
+	shape := session.PrefixShape{Route: m.WireRouteDigest(), System: digestOf([]byte(strings.Join(system, ""))), CacheTTL: m.CacheTTL,
 		State: projection.PrefixDigests[len(system)], Tools: projection.ToolsDigest, Mode: string(proj.Mode),
 		FirstSeq: first, Effort: string(effort.Effective), DisableCache: req.DisablePromptCache || req.CacheAffinityOnly, Folds: foldDigest(proj.Window)}
 	if shape.CacheTTL == "off" {

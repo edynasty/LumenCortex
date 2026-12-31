@@ -135,6 +135,53 @@ func run(t *testing.T, engine *Engine, id string, opts AgentOptions) AgentResult
 	return result
 }
 
+func TestModelRouteDigestUsesWireIdentity(t *testing.T) {
+	for _, tc := range []struct{ pkg, path string }{
+		{config.PackageOpenAICompatible, "/chat/completions"},
+		{config.PackageOpenAIResponses, "/v1/responses"},
+		{config.PackageAnthropicMessages, "/v1/messages"},
+	} {
+		t.Run(tc.pkg, func(t *testing.T) {
+			m := config.ResolvedModel{Package: tc.pkg, ModelID: "vendor/model", Ref: "old/a", ProviderID: "old",
+				BaseURL: " https://user:password@UPSTREAM.invalid:443/Channel/?key=private#secret "}
+			want := modelRouteDigest(m)
+			m.Ref, m.ProviderID = "new/b", "new"
+			m.BaseURL = "https://ignored.invalid"
+			m.Endpoint = "https://upstream.invalid/Channel" + tc.path
+			m.APIKeyRef, m.Headers = "{env:OTHER}", map[string]string{"Authorization": "different"}
+			m.ServiceTier, m.PromptCache = "priority", "off"
+			if got := modelRouteDigest(m); got != want || !strings.HasPrefix(got, "sha256:") || len(got) != 71 {
+				t.Fatal("equivalent wire endpoint was keyed by alias, credentials or policy")
+			}
+			if tc.pkg == config.PackageOpenAIResponses {
+				versioned := m
+				versioned.BaseURL, versioned.Endpoint = "https://upstream.invalid/Channel/v1/", ""
+				if modelRouteDigest(versioned) != want {
+					t.Fatal("Responses version path was appended twice")
+				}
+			}
+			for _, change := range []func(*config.ResolvedModel){
+				func(other *config.ResolvedModel) { other.ModelID = "vendor/other" },
+				func(other *config.ResolvedModel) { other.Endpoint = "https://upstream.invalid/channel" + tc.path },
+				func(other *config.ResolvedModel) { other.Endpoint = "https://upstream.invalid:8443/Channel" + tc.path },
+				func(other *config.ResolvedModel) { other.Endpoint = "https://another.invalid/Channel" + tc.path },
+				func(other *config.ResolvedModel) {
+					other.Package = config.PackageOpenAICompatible
+					if tc.pkg == other.Package {
+						other.Package = config.PackageOpenAIResponses
+					}
+				},
+			} {
+				other := m
+				change(&other)
+				if modelRouteDigest(other) == want {
+					t.Fatal("different wire routes shared an identity")
+				}
+			}
+		})
+	}
+}
+
 // An older session has no model_ref. Its first Start pins the configured default; later changes of
 // the default do not move it; only an explicit ModelRef does, and failover never writes the pin.
 func TestSessionPinningAcrossConfigurationChanges(t *testing.T) {

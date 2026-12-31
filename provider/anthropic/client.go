@@ -15,7 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/diag"
+	"github.com/edynasty/LumenCortex/internal/wireroute"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider/internal/retryafter"
 	"github.com/edynasty/LumenCortex/provider/internal/sessioncache"
@@ -124,22 +126,12 @@ func New(cfg Config) (*Client, error) {
 	if strings.TrimSpace(cfg.Model) == "" {
 		return nil, errors.New("model is required")
 	}
-	endpoint := strings.TrimSpace(cfg.Endpoint)
-	if endpoint == "" {
-		base := strings.TrimSpace(cfg.BaseURL)
-		if strings.Trim(base, "/") == "" {
-			// There is no default URL: a client without a destination would otherwise send its
-			// credential and the transcript to a host the operator never named.
-			return nil, ErrNoEndpoint
-		}
-		u, err := url.Parse(base)
-		if err != nil || u.Host == "" {
-			return nil, errors.New("invalid provider baseURL: expected http or https URL")
-		}
-		endpoint = u.JoinPath("v1/messages").String()
+	endpoint, err := wireroute.Endpoint(config.PackageAnthropicMessages, cfg.BaseURL, cfg.Endpoint)
+	if err != nil {
+		return nil, err
 	}
-	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
-		return nil, errors.New("endpoint must use http or https")
+	if endpoint == "" {
+		return nil, ErrNoEndpoint
 	}
 	maxResponseBytes := cfg.MaxResponseBytes
 	if maxResponseBytes <= 0 {

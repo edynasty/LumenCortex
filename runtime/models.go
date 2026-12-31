@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/evaluator"
+	"github.com/edynasty/LumenCortex/internal/wireroute"
 	"github.com/edynasty/LumenCortex/protocol"
 	"github.com/edynasty/LumenCortex/provider"
 )
@@ -259,8 +262,24 @@ func resolveModelPlan(cfg *config.Config, req startRequest) (*modelPlan, error) 
 	return plan, nil
 }
 
+// modelRouteDigest identifies the actual wire, not the catalog alias, prices or
+// optional request settings. Resolution has already selected the normalized
+// package and the exact model ID sent by both adapters. Exclude credentials,
+// headers, userinfo, query strings and fragments even from the hash input.
 func modelRouteDigest(m config.ResolvedModel) string {
-	route, _ := json.Marshal([5]string{string(m.Ref), m.ModelID, m.Package, m.BaseURL, m.Endpoint})
+	endpoint, _ := wireroute.Endpoint(m.Package, m.BaseURL, m.Endpoint)
+	u, err := url.Parse(endpoint)
+	identity := [5]string{m.Package, m.ModelID, "logical", string(m.Ref)}
+	if err == nil && u.Host != "" {
+		host := strings.ToLower(u.Host)
+		if u.Scheme == "https" {
+			host = strings.TrimSuffix(host, ":443")
+		} else if u.Scheme == "http" {
+			host = strings.TrimSuffix(host, ":80")
+		}
+		identity = [5]string{m.Package, m.ModelID, u.Scheme, host, cmp.Or(u.EscapedPath(), "/")}
+	}
+	route, _ := json.Marshal(identity)
 	return config.Digest(route)
 }
 

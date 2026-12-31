@@ -438,7 +438,9 @@ agents:
 
 Availability failures and capacity constraints can move a turn to another candidate. A successful alternate stays preferred through that tool turn; it does not rewrite the session pin. Explicit model picks in ACP or the UI retry only that model. Legacy JSON routes (including the selected profile) are read in memory; new documents use `roles`.
 
-From most to least specific: ACP `service_tier` / `/fast`, agent, model, provider. `none` omits the option. OpenAI accepts `auto`, `default`, `flex`, `scale`, `priority` and `ultrafast`. Anthropic maps `priority` to `speed: fast` plus the Fast beta header. Hard dollar limits suppress nonstandard pricing. A specific 400 refusal retries without the option under normal admission and metering. The session remembers the rejected model/tier pair separately from cache restrictions. Standard rates are not exact pricing for a nonstandard tier. Unsupported cross-protocol overrides are omitted.
+From most to least specific: ACP `service_tier` / `/fast`, agent, model, provider. `none` omits the option. OpenAI accepts `auto`, `default`, `flex`, `scale`, `priority` and `ultrafast`. Anthropic maps `priority` to `speed: fast` plus the Fast beta header. Hard dollar limits suppress nonstandard pricing. A specific 400 refusal retries without the option under normal admission and metering. Standard rates are not exact pricing for a nonstandard tier. Unsupported cross-protocol overrides are omitted.
+
+A refusal applies to the serving route and option, not the catalog alias alone. `Model.WireRouteDigest` identifies the provider protocol, normalized destination and wire model without storing the endpoint in the retry contract. A different tier, extended retention and the cache key are independent. A route change can restore the option; it cannot clear backoff or replenish the recovery allowance. Older contracts still decode.
 
 Known families supply missing limits, input modalities and reasoning levels; explicit settings win. Unknown models reserve 16,384 output tokens in a 128,000-token context by default. These estimates do not guarantee gateway capabilities.
 

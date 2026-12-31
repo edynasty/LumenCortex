@@ -125,6 +125,41 @@ func TestAvailabilityAllowanceSpansAnsweredSteps(t *testing.T) {
 	}
 }
 
+func TestOptionRefusalsFollowWireAndValueDuringFailover(t *testing.T) {
+	const alias config.ModelRef = "test/another"
+	route := config.Digest([]byte("same route"))
+	for _, tc := range []struct {
+		name, route, tier, ttl, wantTier string
+		omitRetention                    bool
+	}{
+		{"same-wire", route, "priority", "24h", "", true},
+		{"different-tier", route, "flex", "24h", "flex", true},
+		{"different-retention", route, "priority", "1h", "", false},
+		{"different-wire", config.Digest([]byte("other route")), "priority", "24h", "priority", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &flakyProvider{script: []any{
+				&protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonServiceTierUnsupported},
+				&protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonRetentionUnsupported},
+				unavailable(protocol.ReasonServerError, 503, 0),
+			}}
+			q := &flakyProvider{script: []any{answerOf("done")}}
+			a, b := testModel(testRef, p), testModel(alias, q)
+			a.RouteDigest, a.ServiceTier, a.CacheTTL = route, "priority", "24h"
+			b.RouteDigest, b.ServiceTier, b.CacheTTL = tc.route, tc.tier, tc.ttl
+			l := Loop{Models: map[config.ModelRef]Model{testRef: a, alias: b}, Store: newState("route"), Tools: fakeTools{}}
+			res, err := l.Run(t.Context(), "route", Options{RunID: "run", Session: testRef, Failover: []config.ModelRef{alias}, MaxSteps: 1, Interactive: true})
+			if err != nil || res.Final != "done" || len(p.seen) != 3 || len(q.seen) != 1 || res.Spend.ModelRequests != 4 {
+				t.Fatalf("unexpected attempts: %d + %d status=%s err=%v", len(p.seen), len(q.seen), res.Status, err)
+			}
+			req := q.seen[0]
+			if req.ServiceTier != tc.wantTier || req.OmitCacheRetention != tc.omitRetention || req.CacheAffinityOnly || req.DisablePromptCache || req.CacheAffinity != p.seen[0].CacheAffinity {
+				t.Fatalf("tier=%q omitRetention=%t cacheOnly=%t", req.ServiceTier, req.OmitCacheRetention, req.CacheAffinityOnly)
+			}
+		})
+	}
+}
+
 func TestCacheAdaptationDoesNotSpendAvailabilityAllowance(t *testing.T) {
 	cacheErr := &protocol.ProviderError{Class: protocol.ClassBadRequest, Status: 400, Reason: protocol.ReasonCacheUnsupported}
 	p := &flakyProvider{script: []any{cacheErr, unavailable(protocol.ReasonServerError, 503, 0), answerOf("ok")}}

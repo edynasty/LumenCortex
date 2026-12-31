@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // ErrRecoveryLimit refuses a recovery charge once the session's contract has no allowance left.
@@ -22,28 +22,45 @@ var ErrRecoveryLimit = errors.New("recovery allowance is exhausted")
 // ErrRecoveryCharged refuses a second charge of the same admitted request. It never authorizes a second dispatch.
 var ErrRecoveryCharged = errors.New("recovery request was already charged")
 
-// maxRetryContractRefs bounds the model keys a contract records, so the JSON stays within its column bound.
-const maxRetryContractRefs = 64
+const (
+	maxRetryContractRefs = 64
+	// A full history can hold a cache, retention and tier refusal for each candidate.
+	maxOptionRefusals = 3 * maxRetryContractRefs
+)
+
+// OptionRefusal is one explicit refusal on a specific wire route. Reason
+// identifies the parameter. Cache markers are present or absent (never store
+// the affinity key); retention and service tier have a specific sent value.
+type OptionRefusal struct {
+	Route  string          `json:"route"`
+	Reason protocol.Reason `json:"reason"`
+	Value  string          `json:"value,omitempty"`
+}
+
+func (o OptionRefusal) valid() bool {
+	if !digestRE.MatchString(o.Route) {
+		return false
+	}
+	switch o.Reason {
+	case protocol.ReasonCacheUnsupported:
+		return o.Value == ""
+	case protocol.ReasonRetentionUnsupported:
+		return o.Value == "1h" || o.Value == "24h"
+	case protocol.ReasonServiceTierUnsupported:
+		return validRefusedTier(o.Value)
+	}
+	return false
+}
 
 // RetryContract is the session's durable recovery allowance: how many recovery requests its contract admits, how
 // many it has spent, whether a recovery is owed after an availability failure, the explicit provider not-before
 // instants per model, and explicit cache and tier refusals. It holds no provider text, request or reasoning.
 type RetryContract struct {
-	Limit        int                           `json:"limit"`
-	Used         int                           `json:"used"`
-	Pending      bool                          `json:"pending,omitempty"`
-	NotBefore    map[config.ModelRef]time.Time `json:"notBefore,omitempty"`
-	CacheOff     map[config.ModelRef]bool      `json:"cacheOff,omitempty"`
-	RetentionOff map[config.ModelRef]bool      `json:"retentionOff,omitempty"`
-	TierOff      map[config.ModelRef][]string  `json:"tierOffByValue,omitempty"`
-	// Old records lack a tier identity. Honor their model-wide opt-out without
-	// attributing it to a made-up tier. New observations never write it.
-	LegacyTierOff map[config.ModelRef]bool `json:"tierOff,omitempty"`
-}
-
-// RefusesTier reports whether this session already tried and dropped the option.
-func (c *RetryContract) RefusesTier(ref config.ModelRef, tier string) bool {
-	return c != nil && (c.LegacyTierOff[ref] || slices.Contains(c.TierOff[ref], tier))
+	Limit     int                           `json:"limit"`
+	Used      int                           `json:"used"`
+	Pending   bool                          `json:"pending,omitempty"`
+	NotBefore map[config.ModelRef]time.Time `json:"notBefore,omitempty"`
+	Refusals  []OptionRefusal               `json:"optionRefusals,omitempty"`
 }
 
 // RetryObservation is the host's bounded report of a failed main request: the owner it was sent for, the model it
@@ -53,9 +70,7 @@ type RetryObservation struct {
 	Model            config.ModelRef
 	AvailableFailure bool
 	NotBefore        time.Time
-	CacheUnsupported bool
-	TierUnsupported  string // exact rejected request option, never provider text
-	RetentionOnly    bool   // reject extended retention but keep the cache key
+	Refusal          OptionRefusal
 }
 
 // validate checks the contract's bounds: non-negative counts, and model keys that split into a bounded provider id
@@ -64,13 +79,40 @@ func (c RetryContract) validate() error {
 	if c.Limit < 0 || c.Used < 0 {
 		return invalid("retry contract limit %d and used %d must not be negative", c.Limit, c.Used)
 	}
-	if len(c.NotBefore) > maxRetryContractRefs || len(c.CacheOff) > maxRetryContractRefs || len(c.RetentionOff) > maxRetryContractRefs || len(c.TierOff)+len(c.LegacyTierOff) > maxRetryContractRefs {
+	if len(c.NotBefore) > maxRetryContractRefs {
 		return invalid("retry contract records at most %d models", maxRetryContractRefs)
 	}
 	for ref := range c.NotBefore {
 		if err := checkRetryRef(ref); err != nil {
 			return err
 		}
+	}
+	if len(c.Refusals) > maxOptionRefusals {
+		return invalid("retry contract records at most %d option refusals", maxOptionRefusals)
+	}
+	seen := make(map[OptionRefusal]bool, len(c.Refusals))
+	for _, option := range c.Refusals {
+		if !option.valid() || seen[option] {
+			return invalid("invalid or duplicate refused option")
+		}
+		seen[option] = true
+	}
+	return nil
+}
+
+// Older records could not prove which endpoint rejected an option. Validate
+// their original bounds, but never transfer those hints to a resolved route.
+type storedRetryContract struct {
+	RetryContract
+	CacheOff      map[config.ModelRef]bool     `json:"cacheOff,omitempty"`
+	RetentionOff  map[config.ModelRef]bool     `json:"retentionOff,omitempty"`
+	TierOff       map[config.ModelRef][]string `json:"tierOffByValue,omitempty"`
+	LegacyTierOff map[config.ModelRef]bool     `json:"tierOff,omitempty"`
+}
+
+func (c storedRetryContract) validate() error {
+	if len(c.CacheOff) > maxRetryContractRefs || len(c.RetentionOff) > maxRetryContractRefs || len(c.TierOff)+len(c.LegacyTierOff) > maxRetryContractRefs {
+		return invalid("retry contract records at most %d models", maxRetryContractRefs)
 	}
 	for ref, tiers := range c.TierOff {
 		if err := checkRetryRef(ref); err != nil {
@@ -89,7 +131,7 @@ func (c RetryContract) validate() error {
 			}
 		}
 	}
-	return nil
+	return c.RetryContract.validate()
 }
 
 // All current wire tiers are in the OpenAI set, including Anthropic's
@@ -116,10 +158,10 @@ func (c RetryContract) encode() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Several bounded maps of long escaped model IDs can still fill the
-	// column. Optional wire hints must never prevent charging or settlement.
-	if len(raw) > 65536 && (len(c.CacheOff)+len(c.RetentionOff)+len(c.TierOff) > 0) {
-		c.CacheOff, c.RetentionOff, c.TierOff = nil, nil, nil
+	// Long escaped cooldown keys can fill the column. Optional wire hints
+	// must never prevent charging or settlement.
+	if len(raw) > 65536 && len(c.Refusals) > 0 {
+		c.Refusals = nil
 		return c.encode()
 	}
 	if len(raw) > 65536 {
@@ -130,16 +172,22 @@ func (c RetryContract) encode() (string, error) {
 
 // decodeRetryContract reads a stored contract. Unknown keys and invalid bounds are errors, never a silent nil.
 func decodeRetryContract(raw string) (*RetryContract, error) {
-	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	if len(raw) > 65536 {
+		return nil, invalid("stored retry contract exceeds 65536 bytes")
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var c RetryContract
+	var c storedRetryContract
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("stored retry contract: %w", err)
+	}
+	if strings.TrimSpace(raw[dec.InputOffset():]) != "" {
+		return nil, invalid("stored retry contract contains trailing data")
 	}
 	if err := c.validate(); err != nil {
 		return nil, fmt.Errorf("stored retry contract: %w", err)
 	}
-	return &c, nil
+	return &c.RetryContract, nil
 }
 
 // checkAnswerOwner refuses an answer of requestID that the owner's run no longer owns: the session must name the
@@ -276,25 +324,6 @@ func (s *Store) ChargeRecovery(ctx context.Context, owner RunOwner, requestID st
 	})
 }
 
-// Optional rejections have no timestamps. Evict deterministically when full,
-// keeping the just-observed refusal; never evict a cooldown or a legacy grant.
-func makeRefusalRoom[V any](m map[config.ModelRef]V, ref config.ModelRef, capacity int) bool {
-	if _, found := m[ref]; found || len(m) < capacity {
-		return true
-	}
-	var victim config.ModelRef
-	for k := range m {
-		if victim == "" || k < victim {
-			victim = k
-		}
-	}
-	if victim == "" {
-		return false
-	}
-	delete(m, victim)
-	return true
-}
-
 // applyRetryObservation folds a host observation of a failed main request into the owner's contract. An availability
 // failure owes a recovery and may set an explicit not-before instant for the model; option refusals record only
 // the rejected option. Neither spends an allowance.
@@ -310,24 +339,12 @@ func applyRetryObservation(c *RetryContract, obs RetryObservation) {
 			}
 		}
 	}
-	if tier := obs.TierUnsupported; tier != "" && !c.RefusesTier(obs.Model, tier) {
-		if c.TierOff == nil {
-			c.TierOff = make(map[config.ModelRef][]string)
+	if !obs.AvailableFailure && !slices.Contains(c.Refusals, obs.Refusal) {
+		// Evict only the oldest optional hint, never a cooldown or charge.
+		if len(c.Refusals) == maxOptionRefusals {
+			c.Refusals = slices.Delete(c.Refusals, 0, 1)
 		}
-		if makeRefusalRoom(c.TierOff, obs.Model, maxRetryContractRefs-len(c.LegacyTierOff)) {
-			c.TierOff[obs.Model] = append(c.TierOff[obs.Model], tier)
-		}
-	}
-	if obs.CacheUnsupported {
-		refusals := &c.CacheOff
-		if obs.RetentionOnly {
-			refusals = &c.RetentionOff
-		}
-		if *refusals == nil {
-			*refusals = map[config.ModelRef]bool{}
-		}
-		makeRefusalRoom(*refusals, obs.Model, maxRetryContractRefs)
-		(*refusals)[obs.Model] = true
+		c.Refusals = append(c.Refusals, obs.Refusal)
 	}
 }
 
@@ -339,15 +356,12 @@ func validateRetryObservation(obs RetryObservation) error {
 	if err := checkID("run id", obs.Owner.RunID); err != nil {
 		return err
 	}
-	tierRefusal := obs.TierUnsupported != ""
-	if tierRefusal && !validRefusedTier(obs.TierUnsupported) {
-		return invalid("invalid refused service tier")
-	}
-	if obs.AvailableFailure == (obs.CacheUnsupported || tierRefusal) || obs.CacheUnsupported && tierRefusal || obs.RetentionOnly && !obs.CacheUnsupported {
-		return invalid("a retry observation names exactly one of an availability failure, a cache refusal or a tier refusal")
-	}
-	if !obs.AvailableFailure && !obs.NotBefore.IsZero() {
-		return invalid("a parameter refusal carries no provider not-before instant")
+	if obs.AvailableFailure {
+		if obs.Refusal != (OptionRefusal{}) {
+			return invalid("an availability failure cannot also refuse an option")
+		}
+	} else if !obs.Refusal.valid() || !obs.NotBefore.IsZero() {
+		return invalid("expected a route-bound parameter refusal without a cooldown")
 	}
 	return checkRetryRef(obs.Model)
 }
@@ -477,11 +491,16 @@ func applyRetryFor(ctx context.Context, conn *sql.Conn, requestID, sessionID, pu
 		return invalid("only a main request carries a retry observation")
 	}
 	var runID string
-	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(run_id, '') FROM request_envelopes WHERE request_id = ?`, requestID).Scan(&runID); err != nil {
+	var route sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(run_id, ''), json_extract(prefix_evidence_json, '$.shape.route')
+		FROM request_envelopes WHERE request_id = ?`, requestID).Scan(&runID, &route); err != nil {
 		return err
 	}
 	if runID != obs.Owner.RunID {
 		return ErrRunSuperseded
+	}
+	if !obs.AvailableFailure && route.Valid && obs.Refusal.Route != route.String {
+		return invalid("refused option does not match the admitted route")
 	}
 	contract, err := ownedRetryContract(ctx, conn, obs.Owner)
 	if err != nil {

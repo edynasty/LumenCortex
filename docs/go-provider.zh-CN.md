@@ -68,7 +68,9 @@ agents:
 
 角色值是 `provider/model[:effort]` 或按序候选数组，引用目录键而非上游 ID。缺少 default 时按引用名排序选首个支持工具的模型，其他缺省角色继承 default。YAML 的 `@角色` 须加引号。可用性故障或窗口不足时按候选顺序切换；成功应答的备选在本轮工具链内优先，不改会话主选。ACP 或 UI 手选具体模型后只重试该模型。已知家族补齐缺省窗口、输出、模态与推理档位；显式配置优先。未知模型缺省为 128000 上下文、16384 输出。
 
-服务档按 ACP `service_tier` / `/fast`、Agent、模型、Provider 依次取首个非空值；`none` 不发字段。OpenAI 支持 auto、default、flex、scale、priority、ultrafast；Anthropic 仅将 priority 映射为 `speed: fast` 和 Fast beta 请求头。跨协议备选忽略不支持的覆盖档。硬费用预算禁用非标准计价档。上游明确以 400 拒绝时按请求准入和计量规则剥离后重发。按模型与服务档组合记忆拒绝，与缓存限制分开记录。非标准档不按标准单价记为已知费用。
+服务档按 ACP `service_tier` / `/fast`、Agent、模型、Provider 依次取首个非空值；`none` 不发字段。OpenAI 支持 auto、default、flex、scale、priority、ultrafast；Anthropic 仅将 priority 映射为 `speed: fast` 和 Fast beta 请求头。跨协议备选忽略不支持的覆盖档。硬费用预算禁用非标准计价档。上游明确以 400 拒绝时按请求准入和计量规则剥离后重发。非标准档不按标准单价记为已知费用。
+
+拒绝记录绑定实际服务路由和参数，而非只看模型别名。`Model.WireRouteDigest` 区分提供商协议、归一化目的地址和实际上送的模型名，恢复契约不存地址原文。各服务档、延长保留和缓存键分别判断。换路由可以恢复参数，但不能清除退避或补充恢复配额。旧版契约仍可读取。
 
 ## 图片输入
 
