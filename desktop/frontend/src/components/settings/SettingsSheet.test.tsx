@@ -169,6 +169,46 @@ describe("Settings search", () => {
     expect(searchField()).toHaveValue("");
   });
 
+  it("finds a palette by its translated name and keeps the selection when the pane is remounted", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<StatefulSheet pane="shortcuts" />);
+    await user.type(searchField(), "松柏绿{Enter}");
+    const picker = within(await screen.findByRole("radiogroup", { name: "Color palette" }));
+    await user.click(picker.getByRole("radio", { name: "Jade" }));
+    expect(document.documentElement).toHaveAttribute("data-palette", "jade");
+    unmount();
+    render(<StatefulSheet pane="general" locale="zh-CN" labels={copy["zh-CN"]} />);
+    const translated = within(screen.getByRole("radiogroup", { name: "主题色" }));
+    expect(translated.getByRole("radio", { name: "松柏绿" })).toBeChecked();
+    await user.click(translated.getByRole("radio", { name: "默认蓝" }));
+    expect(document.documentElement).not.toHaveAttribute("data-palette");
+    localStorage.removeItem("lcx-palette");
+  });
+
+  it("keeps a locked custom seed when switching families, rejects malformed HEX and resets to the selected family", () => {
+    localStorage.removeItem("lcx-palette");
+    render(<StatefulSheet pane="general" />);
+    const seed = screen.getByLabelText("Seed HEX");
+    const html = document.documentElement;
+    fireEvent.change(seed, { target: { value: "#ffb61e" } });
+    expect(html.dataset.palette).toBe("custom");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Lock seed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Jade" }));
+    expect(seed).toHaveValue("#ffb61e");
+    const stored = localStorage.getItem("lcx-palette");
+    fireEvent.change(seed, { target: { value: "#xyz" } });
+    fireEvent.blur(seed);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(localStorage.getItem("lcx-palette")).toBe(stored);
+    fireEvent.click(screen.getByRole("button", { name: "Fine-tune" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset family" }));
+    expect(html.dataset.palette).toBe("jade");
+    expect(html.style.getPropertyValue("--p-day")).toBe("");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Default" }));
+    localStorage.removeItem("lcx-palette");
+  });
+
   it("neither filters nor opens while an input method is composing", () => {
     render(<StatefulSheet pane="general" />);
     fireEvent.compositionStart(searchField());

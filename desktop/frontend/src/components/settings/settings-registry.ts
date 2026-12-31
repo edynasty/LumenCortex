@@ -8,7 +8,7 @@ import { copy, type AppCopy, type Locale } from "../../lib/i18n/app-copy";
 import { normalizeQuery } from "../../lib/search-text";
 import { DEFAULT_KEYBINDINGS, keysFor, type CommandId } from "../../workbench/commands/default-keybindings";
 import { chordLabel } from "../../workbench/commands/keymap";
-import { settingsCopy, type SettingsCopy } from "./settings-copy";
+import { paletteNames, settingsCopy, type SettingsCopy } from "./settings-copy";
 import type { SettingsPane } from "./SettingsView";
 
 /** Where a value is kept: this Mac's app data, the global configuration shared with the CLI, or the project. */
@@ -44,6 +44,10 @@ const DEFINITIONS: readonly Definition[] = [
   {
     id: "general.theme", pane: "general", anchor: "general.theme", title: "theme", scopes: ["local"], effect: "now",
     keywords: ["appearance", "dark", "light", "dark mode", "system", "color", "colour", "外观", "深色", "浅色", "暗色", "跟随系统", "颜色"],
+  },
+  {
+    id: "general.palette", pane: "general", anchor: "general.palette", title: { own: "palette" }, scopes: ["local"], effect: "now",
+    keywords: ["accent", "colour", "theme color", "custom", "seed", "HEX", "harmony", "自定义", "种子色", "色相", "浸染", "配色", "强调色", "颜色", ...Object.values(paletteNames["zh-CN"]), ...Object.values(paletteNames.en)],
   },
   {
     id: "general.language", pane: "general", anchor: "general.language", title: "languageLabel", scopes: ["local"], effect: "now",

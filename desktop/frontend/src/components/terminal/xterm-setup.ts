@@ -46,7 +46,7 @@ export function openXterm(host: HTMLElement) {
   const observer = new MutationObserver(() => {
     terminal.options.theme = readTheme();
   });
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "class", "style"] });
   const dispose = () => {
     observer.disconnect();
     terminal.dispose();

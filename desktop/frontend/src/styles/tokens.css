@@ -116,6 +116,12 @@
 
   /* —— Blur —— */
   --blur-float: 28px;
+
+  --mark-light: #00d2ff;
+  --mark-mid: #1582e6;
+  --mark-deep: #293899;
+  --default-light-fill: #1f6be6;
+  --default-dark-fill: #2f6fe0;
 }
 
 /* ================================ Dark ================================ */
@@ -146,6 +152,9 @@
   --state-selected-strong: rgba(91, 157, 255, 0.30);   /* selected text */
 
   --fg: #ededf0;
+  --mark-face: #ffffff;
+  --mark-edge: #edf4ff;
+  --mark-shadow: #aabfd6;
   --fg-2: #bdbec5;
   --fg-3: #9a9ca5;   /* lightest readable text: >= 4.5:1 on content, card hover, control, selected, float */
   --fg-4: #787a83;   /* non-text only (icons, separators, dots, strike lines): >= 3:1 */
@@ -160,14 +169,15 @@
   --focus-ring: rgba(107, 168, 255, 0.72);
 
   --accent: #5b9dff;
-  --accent-hover: #3b79e6;
-  --accent-pressed: #2a63cb;
+  /* Preserve the contrast to both the surface and the label; use the rim for feedback. */
+  --accent-hover: var(--accent-fill);
+  --accent-pressed: var(--accent-fill);
   --accent-fg: #8ab8ff;
   --accent-soft: rgba(91, 157, 255, 0.13);
   /* Where a dragged item will land: a 2px line. */
   --drop-indicator: var(--accent);
   --accent-line: rgba(107, 168, 255, 0.38);
-  --accent-fill: #2f6fe0;
+  --accent-fill: var(--default-dark-fill);
 
   --ok: #5fd3a4;
   --ok-soft: rgba(95, 211, 164, 0.12);
@@ -177,6 +187,7 @@
   --warn-soft: rgba(239, 185, 90, 0.12);
   --warn-line: rgba(239, 185, 90, 0.30);
   --bad: #ff8078;
+  --fg-on-bad: #17181a;
   --bad-soft: rgba(255, 128, 120, 0.12);
   --bad-line: rgba(255, 128, 120, 0.30);
   --info: var(--accent-fg);
@@ -229,6 +240,9 @@
   --state-selected-strong: rgba(31, 107, 230, 0.18);
 
   --fg: #1b1b1f;
+  --mark-face: #0b132b;
+  --mark-edge: #192540;
+  --mark-shadow: #394966;
   --fg-2: #45454c;
   --fg-3: #5f5f68;   /* >= 4.5:1 also on a selected row on the bare ground */
   --fg-4: #7e7e87;
@@ -241,14 +255,14 @@
   --edge-highlight: rgba(255, 255, 255, 0.9);
   --focus-ring: rgba(31, 107, 230, 0.55);
 
-  --accent: #1f6be6;
+  --accent: var(--default-light-fill);
   --accent-hover: #1a5fd0;
   --accent-pressed: #1553b8;
   --accent-fg: #1459c7;
   --accent-soft: rgba(31, 107, 230, 0.09);
   --drop-indicator: var(--accent);
   --accent-line: rgba(31, 107, 230, 0.32);
-  --accent-fill: #1f6be6;
+  --accent-fill: var(--default-light-fill);
 
   --ok: #0b7252;
   --ok-soft: rgba(17, 148, 106, 0.10);
@@ -258,6 +272,7 @@
   --warn-soft: rgba(214, 140, 20, 0.12);
   --warn-line: rgba(178, 107, 0, 0.30);
   --bad: #b3261e;
+  --fg-on-bad: #ffffff;
   --bad-soft: rgba(210, 60, 50, 0.085);
   --bad-line: rgba(210, 60, 50, 0.28);
 
@@ -281,6 +296,92 @@
   --shadow-sheet: 0 0 0 0.5px rgba(20, 20, 24, 0.12), 0 24px 60px -18px rgba(20, 20, 24, 0.30);
 }
 
+/* frontend-ui-skills / Palette Lab (ui-design 6.2, color.mjs --palette=<id> --offline --json).
+   The window and the swatches share these primitives. Adjust the recipe's primary fills for 3:1
+   against all three surfaces and 4.5:1 for their ink. Keep the 700/300 steps for small text, the single
+   Desktop chrome (not a separate sidebar skin), status, diff and categorical colours independent. */
+/* Selection is also read by xterm: use #rrggbbaa (18% / 30%), not a translucent color-mix(). */
+[data-palette] { --p-on-fill: #ffffff; }
+[data-palette="default"] { --p-day: var(--default-light-fill); --p-night: var(--default-dark-fill); }
+[data-palette="graphite"] {
+  --p-day-selection: #4755622e; --p-night-selection: #74899d4d;
+  --p-day: #475562; --p-night: #627485; --p-night-mark: #74899d; --p-deep: #44515e; --p-soft: #b1c0ce;
+  --p-paper: #fcfdfd; --p-mist: #edeff1; --p-ground: #0c0d0f; --p-sheet: #161719; --p-raised: #1c1e20;
+}
+[data-palette="ocean"] {
+  --p-day-selection: #1663872e; --p-night-selection: #5facd74d;
+  --p-day: #166387; --p-night: #1b769f; --p-night-mark: #5facd7; --p-deep: #125676; --p-soft: #72c9fa;
+  --p-paper: #f6f8fa; --p-mist: #eaf0f3; --p-ground: #090e11; --p-sheet: #12181c; --p-raised: #181f24;
+}
+[data-palette="jade"] {
+  --p-day-selection: #20755e2e; --p-night-selection: #2d9b7d4d;
+  --p-day: #20755e; --p-night: #227d65; --p-night-mark: #2d9b7d; --p-deep: #175d4a; --p-soft: #44dab1;
+  --p-paper: #e9f6f1; --p-mist: #e1efea; --p-ground: #0a0f0d; --p-sheet: #121916; --p-raised: #18201d;
+}
+[data-palette="earth"] {
+  --p-day-selection: #8e67502e; --p-night-selection: #c68f6f4d;
+  --p-day: #8e6750; --p-night: #8e6750; --p-night-mark: #c68f6f; --p-deep: #654837; --p-soft: #dcb49e;
+  --p-paper: #f6f1ef; --p-mist: #f1e9e5; --p-ground: #110c09; --p-sheet: #1d1511; --p-raised: #251c17;
+}
+[data-palette="morandi"] {
+  --p-day-selection: #8c65732e; --p-night-selection: #cd809f4d;
+  --p-day: #8c6573; --p-night: #8c6574; --p-night-mark: #cd809f; --p-deep: #634651; --p-soft: #cfb6bf;
+  --p-paper: #fdfcfd; --p-mist: #f4edef; --p-ground: #130a0e; --p-sheet: #1e1418; --p-raised: #251a1f;
+}
+[data-palette="macaron"] {
+  --p-day-selection: #705cb92e; --p-night-selection: #9b93cb4d;
+  --p-day: #705cb9; --p-night: #7766bd; --p-night-mark: #9b93cb; --p-deep: #51408d; --p-soft: #bdb8df;
+  --p-paper: #f6f5fc; --p-mist: #ebeaf3; --p-ground: #14131b; --p-sheet: #1e1d26; --p-raised: #24232c;
+}
+[data-palette="pop"] {
+  --p-day-selection: #cc2b0e2e; --p-night-selection: #e478634d;
+  --p-day: #cc2b0e; --p-night: #cc2b0e; --p-night-mark: #e47863; --p-deep: #921c07; --p-soft: #fda391;
+  --p-paper: #fdfcfc; --p-mist: #f2eeed; --p-ground: #0f0c0c; --p-sheet: #1a1615; --p-raised: #211d1c;
+}
+[data-palette="aurora"] {
+  --p-day-selection: #10796c2e; --p-night-selection: #2df8de4d;
+  --p-day: #10796c; --p-night: #2df8de; --p-night-mark: #2df8de; --p-deep: #0a5d52; --p-soft: #26dac3;
+  --p-paper: #e8f6f3; --p-mist: #dfefec; --p-ground: #0a0e0d; --p-sheet: #121917; --p-raised: #18201e;
+}
+:root[data-theme="dark"][data-palette="custom"],
+:root[data-theme="dark"] [data-palette="custom"] { --p-on-fill: var(--p-night-ink); }
+:root[data-theme="dark"][data-palette="aurora"],
+:root[data-theme="dark"] [data-palette="aurora"] { --p-on-fill: #091311; }
+
+:root[data-palette][data-theme="light"] {
+  --bg-window: var(--p-paper);
+  --surface-raised: var(--p-mist);
+  --accent: var(--p-day);
+  --accent-fg: var(--p-deep);
+  --accent-fill: var(--p-day);
+  --accent-hover: color-mix(in srgb, var(--accent-fill) 92%, black);
+  --accent-pressed: color-mix(in srgb, var(--accent-fill) 84%, black);
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --state-selected-strong: var(--p-day-selection);
+}
+:root[data-palette][data-theme="dark"] {
+  --bg-window: var(--p-ground);
+  --surface-content-solid: var(--p-sheet);
+  --surface-content: var(--surface-content-solid);
+  --surface-raised: var(--p-raised);
+  --surface-float-solid: var(--p-raised);
+  --surface-float: color-mix(in srgb, var(--surface-float-solid) 90%, transparent);
+  --accent: var(--p-night-mark);
+  --accent-fg: var(--p-soft);
+  --accent-fill: var(--p-night);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --state-selected-strong: var(--p-night-selection);
+}
+:root[data-palette] {
+  --bg-ground: var(--bg-window);
+  --fg-on-accent: var(--p-on-fill);
+  --accent-line: color-mix(in srgb, var(--accent) 36%, transparent);
+  --focus-ring: var(--accent);
+  --mark-light: var(--p-soft);
+  --mark-mid: var(--accent);
+  --mark-deep: var(--p-deep);
+}
+
 /* Reduce motion: every state change lands at once. Transitions are cut to 0s, not 1ms: the catch-all
    also reaches elements with no transition of their own, whose transition-property is the initial
    `all`, so a 1ms duration would give each of them a one-frame transition on every property,
@@ -295,7 +396,7 @@
 /* macOS Accessibility > Display > Increase contrast: solid surfaces and stronger lines, nothing else. */
 @media (prefers-contrast: more) {
   /* :root[data-theme] matches the theme blocks' specificity; later in the file, so it wins. */
-  :root, :root[data-theme] {
+  :root, :root[data-theme], :root[data-theme][data-palette] {
     --surface-content: var(--surface-content-solid);
     --surface-float: var(--surface-float-solid);
     --line: var(--line-strong);

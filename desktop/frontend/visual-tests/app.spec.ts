@@ -1840,6 +1840,22 @@ test.describe("tabs", () => {
   }
 });
 
+// Opaque sRGB colours as returned by getComputedStyle. Never silently discard an alpha channel.
+function opaqueContrast(a: string, b: string) {
+  const luminance = (colour: string) => {
+    const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(colour);
+    const channels = rgb ?? /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(colour);
+    if (!channels) throw new Error(`Expected an opaque RGB colour, got ${colour}`);
+    const [r, g, b] = channels.slice(1).map((channel) => {
+      const v = Number(channel) / (rgb ? 255 : 1);
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const x = luminance(a), y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
 test.describe("tabs under increased contrast", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`the active tab is marked without colour and its text holds 4.5:1 in the ${theme} theme`, async ({ page }) => {
@@ -1848,30 +1864,19 @@ test.describe("tabs under increased contrast", () => {
       await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
       await page.waitForTimeout(150);
       const measured = await page.evaluate(() => {
-        const rgb = (value: string): [number, number, number] => {
-          const parts = value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
-          return [parts[0], parts[1], parts[2]];
-        };
-        const lum = ([r, g, b]: [number, number, number]) => {
-          const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-        };
-        const ratio = (a: [number, number, number], b: [number, number, number]) => {
-          const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
-          return (x + 0.05) / (y + 0.05);
-        };
-        const pane = rgb(getComputedStyle(document.querySelector(".main-pane")!).backgroundColor);
+        const pane = getComputedStyle(document.querySelector(".main-pane")!).backgroundColor;
         const active = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
         const inactive = document.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!;
         return {
           activeShadow: getComputedStyle(active).boxShadow,
-          activeRatio: ratio(rgb(getComputedStyle(active.querySelector(".tab-title")!).color), pane),
-          inactiveRatio: ratio(rgb(getComputedStyle(inactive.querySelector(".tab-title")!).color), pane),
+          pane,
+          active: getComputedStyle(active.querySelector(".tab-title")!).color,
+          inactive: getComputedStyle(inactive.querySelector(".tab-title")!).color,
         };
       });
       expect(measured.activeShadow, "the active tab has an outline that needs no colour").not.toBe("none");
-      expect(measured.activeRatio, "active tab text against the pane").toBeGreaterThanOrEqual(4.5);
-      expect(measured.inactiveRatio, "inactive tab text against the pane").toBeGreaterThanOrEqual(4.5);
+      expect(opaqueContrast(measured.active, measured.pane), "active tab text against the pane").toBeGreaterThanOrEqual(4.5);
+      expect(opaqueContrast(measured.inactive, measured.pane), "inactive tab text against the pane").toBeGreaterThanOrEqual(4.5);
     });
   }
 });
@@ -2061,6 +2066,117 @@ const settingsRegion = (page: Page) => page.getByRole("region", { name: "Setting
 const settingsTabs = (page: Page) => page.getByRole("tab", { name: /^(Settings|设置)/ });
 
 test.describe("settings tab", () => {
+  test("color palettes follow system mode, survive reload and restore the default", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    const region = settingsRegion(page);
+    // A local draft exposes the real primary Save button without writing any configuration.
+    await region.getByRole("spinbutton").first().fill("9");
+    await expect(region.locator(".draft-bar .btn-primary")).toBeEnabled();
+    await expect(region.getByRole("switch", { name: "Show the island" })).toBeChecked();
+    const group = region.getByRole("radiogroup", { name: "Color palette" });
+    const radio = (name: string) => group.getByRole("radio", { name, exact: true });
+    const root = page.locator("html");
+    await expect(radio("Default")).toBeChecked();
+    await radio("Default").press("ArrowRight");
+    await expect(radio("Graphite")).toBeFocused();
+    await expect(radio("Graphite")).toBeChecked();
+    const minima = new Map<string, { ratio: number; scenario: string }>();
+    function check(metric: string, scenario: string, a: string, b: string, threshold: number) {
+      const ratio = opaqueContrast(a, b);
+      if (ratio < (minima.get(metric)?.ratio ?? Infinity)) minima.set(metric, { ratio, scenario });
+      expect.soft(ratio, `${metric}: ${scenario} (${a} on ${b})`).toBeGreaterThanOrEqual(threshold);
+    }
+    for (const mode of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" });
+      await expect(root).toHaveAttribute("data-theme", mode);
+      const fills = new Set<string>();
+      for (const name of ["Default", "Graphite", "Ocean", "Jade", "Earth", "Morandi", "Macaron", "Pop", "Aurora"]) {
+        await radio(name).check();
+        const colours = await region.evaluate((settings) => {
+          const style = getComputedStyle(document.documentElement);
+          const rgb = (name: string) => {
+            const hex = style.getPropertyValue(name).trim();
+            if (!/^#[a-f0-9]{6}$/i.test(hex)) throw new Error(`Expected #rrggbb for ${name}, got ${hex}`);
+            return `rgb(${hex.slice(1).match(/../g)!.map((pair) => parseInt(pair, 16)).join(", ")})`;
+          };
+          const button = getComputedStyle(settings.querySelector(".draft-bar .btn-primary")!);
+          const toggle = getComputedStyle(settings.querySelector('[data-setting="general.island"] .switch[aria-checked="true"]')!);
+          const swatch = settings.querySelector(".palette-choice input:checked + .palette-swatch")!;
+          return {
+            fill: rgb("--accent-fill"), ink: rgb("--fg-on-accent"),
+            surfaces: ["--bg-window", "--surface-content", "--surface-raised"].map((key) => [key, rgb(key)]),
+            button: { fill: button.backgroundColor, ink: button.color },
+            toggle: toggle.backgroundColor,
+            swatch: { fill: getComputedStyle(swatch).backgroundColor, ink: getComputedStyle(swatch.querySelector("svg")!).stroke },
+          };
+        });
+        const scenario = `${name} ${mode}`;
+        expect(colours.ink).toBe(name === "Aurora" && mode === "dark" ? "rgb(9, 19, 17)" : "rgb(255, 255, 255)");
+        expect(colours.button, scenario).toEqual({ fill: colours.fill, ink: colours.ink });
+        expect(colours.swatch, scenario).toEqual(colours.button);
+        for (const [key, background] of colours.surfaces) {
+          check("checked switch", `${scenario} ${key}`, colours.toggle, background, 3);
+          check("primary button", `${scenario} ${key}`, colours.button.fill, background, 3);
+        }
+        check("button label", scenario, colours.button.ink, colours.button.fill, 4.5);
+        check("selected swatch", scenario, colours.swatch.ink, colours.swatch.fill, 4.5);
+        const save = region.locator(".draft-bar .btn-primary");
+        await save.hover();
+        for (const state of ["hover", "active"] as const) {
+          if (state === "active") await page.mouse.down();
+          const { fill, ink } = await save.evaluate((el, pseudo) => {
+            if (!el.matches(`:${pseudo}`)) throw new Error(`Save is not :${pseudo}`);
+            const style = getComputedStyle(el);
+            return { fill: style.backgroundColor, ink: style.color };
+          }, state);
+          for (const [key, background] of colours.surfaces) check(`button ${state}`, `${scenario} ${key}`, fill, background, 3);
+          check(`${state} label`, scenario, ink, fill, 4.5);
+        }
+        await page.mouse.move(2, 2); // Release outside the button; keep the draft.
+        await page.mouse.up();
+        fills.add(colours.fill);
+      }
+      expect(fills.size).toBe(9);
+      await expect(root).toHaveAttribute("data-theme", mode);
+    }
+    console.info("Palette contrast minima", Object.fromEntries(minima));
+    await region.locator(".draft-bar .btn-ghost").click();
+    await page.reload();
+    await expect(root).toHaveAttribute("data-palette", "aurora");
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(radio("Aurora")).toBeChecked();
+    await radio("Default").check();
+    await expect(root).not.toHaveAttribute("data-palette");
+  });
+
+  test("custom palette previews the locked seed and keeps tuning across a reload", async ({ page }) => {
+    await open(page, "", 1120);
+    await page.keyboard.press("ControlOrMeta+,");
+    const region = settingsRegion(page);
+    const seed = region.getByLabel("Seed HEX");
+    await seed.fill("#ffb61e");
+    await region.getByRole("checkbox", { name: "Lock seed" }).check();
+    await region.getByRole("radio", { name: "Jade", exact: true }).check();
+    await expect(seed).toHaveValue("#ffb61e");
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "custom");
+    await region.getByRole("button", { name: "Fine-tune" }).click();
+    const tint = region.getByRole("slider", { name: /Surface tint/ });
+    await tint.press("End");
+    await expect(tint).toHaveValue("35");
+    const ground = () => page.locator("html").evaluate(node => getComputedStyle(node).getPropertyValue("--p-ground"));
+    const colour = await ground();
+    await page.reload();
+    await page.locator(".lc-window").waitFor();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", "custom");
+    expect(await ground()).toEqual(colour);
+    if (!await seed.isVisible()) await page.keyboard.press("ControlOrMeta+,");
+    await expect(seed).toHaveValue("#ffb61e");
+    await page.setViewportSize({ width: 720, height: 840 });
+    const picker = region.locator(".palette-picker");
+    expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
   test("⌘, opens a Settings tab, a second press focuses it without adding one", async ({ page }) => {
     await open(page);
     await openTabThread(page, "Upgrade SQLite driver");

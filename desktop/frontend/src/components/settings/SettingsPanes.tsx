@@ -231,7 +231,7 @@ export function AboutPane({ labels, locale, health, workspace, onError }: {
   return (
     <div className="pane">
       <section className="about-hero">
-        <AppIcon size={72} />
+        <BrandMark size={64} />
         <div>
           <h4>LumenCortex</h4>
           <p>{labels.tagline}</p>

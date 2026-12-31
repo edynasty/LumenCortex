@@ -2,7 +2,7 @@
    A recent entry whose folder is gone is greyed and inert; any entry can be removed (×). */
 import type { AppCopy } from "../../lib/i18n/app-copy";
 import { basename } from "../../lib/projects";
-import { AppIcon } from "../brand/A1Mark";
+import { BrandMark } from "../brand/A1Mark";
 import { Button } from "../primitives/Button";
 import { Icon } from "../primitives/Icon";
 
@@ -22,7 +22,7 @@ export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecen
   return (
     <div className="welcome">
       <div className="welcome-card">
-        <AppIcon size={88} />
+        <BrandMark size={80} />
         <h1>LumenCortex</h1>
         <p>{labels.welcomeBody}</p>
         <div className="welcome-actions">
