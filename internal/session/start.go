@@ -456,6 +456,7 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 		return Session{}, nil, err
 	}
 	committed = true
+	s.writeSeq.Add(1)
 	if start.TaskLeaseTransfer != nil && start.TaskLeaseTransfer.Transferred != nil {
 		*start.TaskLeaseTransfer.Transferred = append([]TransferredTaskLease(nil), movedLeases...)
 	}

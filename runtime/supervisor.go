@@ -71,6 +71,9 @@ type RunSupervisor struct {
 	mu     sync.RWMutex
 	engine *Engine
 	runs   map[string]*managedRun
+	// Both guarded by mu. No store call may be made while sampling these.
+	generation uint64 // admission, handoff, cancellation, terminal and removal
+	idleStamp  string // store stamp last observed without durable running rows
 	// lastRuns holds each session's most recent run identity and options for the Hub's retry verb,
 	// bounded to maxHubRunRecords entries (oldest forgotten first).
 	lastRuns  map[string]hubRunRecord
@@ -236,6 +239,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			s.mu.Lock()
 			if s.runs[sessionID] == run {
 				delete(s.runs, sessionID)
+				s.generation++
 			}
 			s.mu.Unlock()
 		}
@@ -324,6 +328,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		run.ownerRun = nil
 	}
 	s.runs[sessionID] = run
+	s.generation++
 	s.stopping.Add(1)
 	s.mu.Unlock()
 
@@ -358,6 +363,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	s.mu.Lock()
 	run.runID = prepared.runID
 	run.epoch = prepared.loopOpts.RecoveryOwner.Epoch
+	s.generation++
 	s.mu.Unlock()
 	// The Start transaction has committed: the session is durably running. Nothing
 	// fallible may sit between here and the goroutine that owns the run, so the
@@ -429,6 +435,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 			s.mu.Lock()
 			if current, ok := s.runs[sessionID]; ok && current == run {
 				delete(s.runs, sessionID)
+				s.generation++
 			}
 			s.mu.Unlock()
 			if receipt != nil && receipt.settled != nil {
@@ -466,6 +473,7 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 		}
 		s.mu.Lock()
 		run.terminal = true
+		s.generation++
 		s.mu.Unlock()
 		if receipt != nil && (receipt.settled != nil || receipt.durableReceipt != nil) {
 			settled = receipt.captureSettlement(s.engine, sessionID, prepared.runID, run.epoch)
@@ -485,13 +493,22 @@ func (s *RunSupervisor) start(ctx context.Context, sessionID string, opts AgentO
 	return info, prepared.runID, nil
 }
 
+// requestCancelLocked records the observable transition even if execution
+// remains blocked and no durable settlement or stopped event follows yet.
+func (s *RunSupervisor) requestCancelLocked(run *managedRun) {
+	if !run.cancelRequested {
+		run.cancelRequested = true
+		s.generation++
+	}
+}
+
 // stopChildren settles owned child runs before publishing the parent's stopped state.
 func (s *RunSupervisor) stopChildren(owner *managedRun) {
 	s.mu.Lock()
 	var children []*managedRun
 	for _, run := range s.runs {
 		if run.ownerRun == owner {
-			run.cancelRequested = true
+			s.requestCancelLocked(run)
 			run.stop(agent.ErrParentRunEnded)
 			children = append(children, run)
 		}
@@ -540,7 +557,7 @@ func (s *RunSupervisor) cancelLocked(sessionID string) bool {
 	n := 0
 	for id, run := range s.runs {
 		if ids[id] {
-			run.cancelRequested = true
+			s.requestCancelLocked(run)
 			run.hostCancelled = true
 			run.stop(agent.ErrUserStopped)
 			n++
@@ -613,7 +630,7 @@ func (s *RunSupervisor) Close() {
 		if !run.cancelRequested {
 			s.engine.markRunShutdown(sessionID)
 		}
-		run.cancelRequested = true
+		s.requestCancelLocked(run)
 		run.stop(agent.ErrHostShutdown)
 	}
 	s.mu.Unlock()

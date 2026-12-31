@@ -170,6 +170,7 @@ func (s *Store) AppendEvalResult(ctx context.Context, sessionID string, row Eval
 		return 0, err
 	}
 	committed = true
+	s.writeSeq.Add(1)
 	return seq, nil
 }
 

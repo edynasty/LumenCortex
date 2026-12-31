@@ -77,6 +77,7 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	}
 	s.stopping.Add(1)
 	s.runs[id] = run
+	s.generation++
 	s.mu.Unlock()
 	ctx, done := e.trackRun(ctx, id)
 	defer func() {
@@ -84,6 +85,7 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 		_ = lock.Release()
 		s.mu.Lock()
 		delete(s.runs, id)
+		s.generation++
 		s.mu.Unlock()
 		if run.runID != "" {
 			e.events.publish("run.stopped", id, map[string]any{"runId": run.runID})
@@ -134,6 +136,7 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	}
 	s.mu.Lock()
 	run.terminal = true
+	s.generation++
 	cancelled := run.cancelRequested
 	s.mu.Unlock()
 	if ctx.Err() != nil || cancelled || !time.Now().Before(deadline) {
@@ -228,6 +231,7 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 	ev.Target, job.Target = t.Target, t.Target
 	s.mu.Lock()
 	run.runID, run.epoch = committed.CurrentRunID, committed.RunEpoch
+	s.generation++
 	s.mu.Unlock()
 	e.noteRunStarted(id, run.runID)
 	e.announceSession(ctx, id, committed.Goal)

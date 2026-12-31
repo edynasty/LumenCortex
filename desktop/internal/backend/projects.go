@@ -77,9 +77,9 @@ type Project struct {
 	lost *hostapi.IPCCommandMeta
 	// waiting are the workflows ProjectState.Gates was made of: an approval names the state it was shown in.
 	waiting map[string]*WorkflowSummary
-	// state is the last authoritative read. Idle reads use its opaque Host
-	// revision as a change gate; asked reads always bypass it.
-	state ProjectState
+	// Only complete reads on this attachment may satisfy an idle poll.
+	state         ProjectState
+	stateRevision string
 }
 
 // Project answers the project at path. It is attached by its first Read and let go by Release.
@@ -107,47 +107,65 @@ func (p *Project) Read(ctx context.Context, asked bool) (ProjectState, error) {
 	if err := p.attach(ctx, asked); err != nil {
 		return out, err
 	}
-	state, err := p.host.stateCached(ctx, projectSessionRows, p.state, asked)
+	out, err := p.readState(ctx, asked)
 	if isHostCode(err, hostapi.CodeNotFound) {
 		// Another client closed it in the daemon, and this attachment with it.
 		p.host = nil
 		if err = p.attach(ctx, asked); err == nil {
-			state, err = p.host.stateCached(ctx, projectSessionRows, p.state, asked)
+			return p.readState(ctx, asked)
 		}
 	}
+	return out, err
+}
+
+func (p *Project) readState(ctx context.Context, asked bool) (ProjectState, error) {
+	out := ProjectState{Path: p.path}
+	previous := p.stateRevision
+	p.stateRevision = ""
+	if err := p.host.supported(hostapi.CapWorkspace); err != nil {
+		return out, err
+	}
+	view, err := p.host.client.DescribeWorkspace(ctx)
+	if err != nil {
+		return out, err
+	}
+	if !asked && previous != "" && view.StateRevision == previous {
+		p.stateRevision = previous
+		return p.state, nil
+	}
+	state, err := p.host.stateFromView(ctx, projectSessionRows, view)
 	if err != nil {
 		return out, err
 	}
 	out.State = state
-	changed := projectStateChanged(p.state.State.ResourceRevision, state.ResourceRevision, asked)
-	if changed {
-		for i, run := range state.ActiveRuns {
-			if i == maxDoingRuns {
-				break
-			}
-			if step, ok := p.host.runStep(ctx, run.SessionID); ok {
-				if out.Doing == nil {
-					out.Doing = make(map[string]RunStep)
-				}
-				out.Doing[run.SessionID] = step
-			}
+	complete := true
+	for i, run := range state.ActiveRuns {
+		if i == maxDoingRuns {
+			break
 		}
-		out.Gates = p.readGates(ctx, state)
-	} else {
-		out.Doing, out.Gates = p.state.Doing, p.state.Gates
+		step, err := p.host.runStep(ctx, run.SessionID)
+		if err != nil {
+			complete = false
+		} else if step.Tool != "" {
+			if out.Doing == nil {
+				out.Doing = make(map[string]RunStep)
+			}
+			out.Doing[run.SessionID] = step
+		}
 	}
-	p.state = out
+	gates, gatesComplete := p.readGates(ctx, state)
+	out.Gates = gates
+	if complete && gatesComplete {
+		p.state, p.stateRevision = out, view.StateRevision
+	}
 	return out, nil
-}
-
-func projectStateChanged(previous, current string, asked bool) bool {
-	return asked || previous == "" || current == "" || previous != current
 }
 
 // readGates reads what the threads stopped at a gate wait for. One whose workflow cannot be read has no
 // entry: it can be opened, not approved from the list.
-func (p *Project) readGates(ctx context.Context, state WorkspaceState) map[string]PendingGate {
+func (p *Project) readGates(ctx context.Context, state WorkspaceState) (map[string]PendingGate, bool) {
 	p.waiting = nil
+	complete := true
 	var gates map[string]PendingGate
 	reads := 0
 	for _, row := range state.Sessions {
@@ -159,6 +177,7 @@ func (p *Project) readGates(ctx context.Context, state WorkspaceState) map[strin
 		}
 		summary, err := p.host.workflowSummary(ctx, row.ID)
 		if err != nil {
+			complete = false
 			continue
 		}
 		human := summary.humanGates()
@@ -171,7 +190,7 @@ func (p *Project) readGates(ctx context.Context, state WorkspaceState) map[strin
 		gates[row.ID] = PendingGate{ID: human[0].ID, Title: human[0].Title, More: len(human) - 1}
 		p.waiting[row.ID] = summary
 	}
-	return gates
+	return gates, complete
 }
 
 // humanGates are the gates only a person decides. The others are Core's to settle.
@@ -255,13 +274,13 @@ func (p *Project) CancelSubtree(ctx context.Context, sessionID string) (StopOutc
 
 // runStep reads what a run is on from its newest rows: the last tool call that has no result yet, or
 // that ended without anything after it.
-func (h *hostAdapter) runStep(ctx context.Context, sessionID string) (RunStep, bool) {
+func (h *hostAdapter) runStep(ctx context.Context, sessionID string) (RunStep, error) {
 	if h.apiMinor < 11 || h.supported(hostapi.CapMessageViews) != nil {
-		return RunStep{}, false
+		return RunStep{}, nil
 	}
 	page, err := h.client.MessageViews(ctx, hostapi.MessageViewsRequest{Scope: h.client.Session(sessionID), Limit: 8})
 	if err != nil {
-		return RunStep{}, false
+		return RunStep{}, err
 	}
 	done := make(map[string]bool)
 	for _, m := range slices.Backward(page.Messages) {
@@ -277,12 +296,12 @@ func (h *hostAdapter) runStep(ctx context.Context, sessionID string) (RunStep, b
 					break
 				}
 			}
-			return RunStep{Tool: call.Name, Target: call.Target}, true
+			return RunStep{Tool: call.Name, Target: call.Target}, nil
 		default:
-			return RunStep{}, false
+			return RunStep{}, nil
 		}
 	}
-	return RunStep{}, false
+	return RunStep{}, nil
 }
 
 // attach makes p.host the Host client of the folder p.path leads to, in the daemon that runs now.
@@ -364,6 +383,7 @@ func (p *Project) settleLost(ctx context.Context, control *hostclient.Client) (h
 }
 
 func (p *Project) hold(view hostapi.WorkspaceOpenView) {
+	p.state, p.stateRevision, p.waiting = ProjectState{}, "", nil
 	p.root = view.Workspace.Path
 	p.attachment.WorkspaceID, p.attachment.AttachmentID, p.attachment.DBIncarnation = view.Workspace.WorkspaceID, view.AttachmentID, view.DBIncarnation
 }

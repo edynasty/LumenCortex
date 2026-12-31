@@ -439,6 +439,7 @@ func (s *Store) RenewHeldTaskLeases(ctx context.Context, holder string, ttl time
 		return nil, err
 	}
 	committed = true
+	s.writeSeq.Add(1)
 	return out, nil
 }
 

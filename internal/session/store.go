@@ -13,9 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+	"weak"
 
 	"github.com/edynasty/LumenCortex/internal/diag"
 	"github.com/edynasty/LumenCortex/internal/migrate"
+	"github.com/mattn/go-sqlite3"
 )
 
 var ErrNotFound = errors.New("session not found")
@@ -34,6 +36,11 @@ type Store struct {
 	receiptPolicyMu sync.RWMutex
 	receiptPolicy   HostReceiptRetentionPolicy
 	receiptCommits  atomic.Int64
+	writeSeq        atomic.Uint64
+
+	// Accessed only while holding the workspace's sole connection lease.
+	stampConn  weak.Pointer[sqlite3.SQLiteConn]
+	stampEpoch uint64
 }
 
 type Session struct {
@@ -118,22 +125,41 @@ func (s *Store) Path() string { return s.path }
 // metadata['db_incarnation'].
 func (s *Store) DBIncarnation() string { return s.dbIncarnation }
 
-// WorkspaceRevision is a cheap change gate for read-only consumers. It is not
-// an ordering token: callers compare the opaque value and must re-read on a
-// miss. It combines SQLite's connection-visible data version with the session
-// cardinality and newest update timestamp, which also catches writes made by
-// this store's single pooled connection.
-func (s *Store) WorkspaceRevision(ctx context.Context) (string, error) {
-	var dataVersion int64
-	var count int64
-	var newest sql.NullString
-	if err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&dataVersion); err != nil {
+// ActivityStamp observes peer commits on the single pooled connection. SQLite's
+// data_version ignores our own commits. total_changes also covers standalone
+// autocommit statements (a rollback may harmlessly cause an extra refresh).
+func (s *Store) ActivityStamp(ctx context.Context) (string, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
 		return "", err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*), max(updated_at) FROM sessions`).Scan(&count, &newest); err != nil {
+	defer conn.Close()
+	// database/sql can discard a cancelled transaction's physical connection.
+	// Both counters restart on replacement. Compare weak identities (not reusable
+	// addresses) without retaining a driver connection outside Raw.
+	if err := conn.Raw(func(raw any) error {
+		id := weak.Make(raw.(*sqlite3.SQLiteConn))
+		if id != s.stampConn {
+			s.stampConn = id
+			s.stampEpoch++
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d:%d:%s", dataVersion, count, newest.String), nil
+	var version, changes int64
+	if err := conn.QueryRowContext(ctx, `SELECT data_version, total_changes() FROM pragma_data_version`).Scan(&version, &changes); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d:%d:%d:%d", s.stampEpoch, version, changes, s.writeSeq.Load()), nil
+}
+
+func (s *Store) commitWrite(tx *sql.Tx) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.writeSeq.Add(1)
+	return nil
 }
 
 // Close closes the database and releases the shared schema lock.

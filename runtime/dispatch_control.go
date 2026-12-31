@@ -131,7 +131,8 @@ func (s *RunSupervisor) CancelDispatch(ctx context.Context, job dispatch.Job) er
 		return nil
 	}
 	if r.RunID == "" && run.runID == "" || r.RunID != "" && run.admissionID == r.RunID && (run.runID == "" || run.runID == r.RunID && run.epoch == r.Epoch) {
-		run.cancelRequested, run.hostCancelled = true, true
+		s.requestCancelLocked(run)
+		run.hostCancelled = true
 		run.stop(agent.ErrUserStopped)
 	}
 	return nil

@@ -197,11 +197,9 @@ func (h *callEnv) capabilitiesAt(minor int) []hostapi.CapabilityStatus {
 	return out
 }
 
+// BeginRun rechecks trust here while holding the only SQLite connection.
+// Never sample workspace activity from this path.
 func (f *WorkspaceFacade) workspaceView() (hostapi.WorkspaceView, error) {
-	return f.workspaceViewContext(context.Background())
-}
-
-func (f *WorkspaceFacade) workspaceViewContext(ctx context.Context) (hostapi.WorkspaceView, error) {
 	// Trust is read now, as a Start does (ADR-0013); the view never claims more than Core would grant.
 	cfg, err := config.Load(f.workspacePath)
 	trusted := err == nil && cfg.Effective().Trusted
@@ -209,11 +207,7 @@ func (f *WorkspaceFacade) workspaceViewContext(ctx context.Context) (hostapi.Wor
 		WorkspaceID: f.workspaceID, Path: f.workspacePath, DisplayName: filepath.Base(f.workspacePath),
 		Trusted: trusted, StateMode: string(f.engine.StateInfo().Mode),
 	}
-	gate, err := f.engine.WorkspaceRevision(ctx)
-	if err != nil {
-		return hostapi.WorkspaceView{}, err
-	}
-	v.ResourceRevision = WorkspaceResourceRevisionWithGate(v, f.engine.StateInfo().DBIncarnation, gate)
+	v.ResourceRevision = WorkspaceResourceRevision(v, f.engine.StateInfo().DBIncarnation)
 	return v, nil
 }
 
@@ -225,7 +219,19 @@ func handleDescribeWorkspace(ctx context.Context, h *callEnv, raw json.RawMessag
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	return h.workspaceViewContext(ctx)
+	v, err := h.workspaceView()
+	if err != nil {
+		return nil, err
+	}
+	if h.cc.HostAPIMinor >= 20 && h.cc.Gate.Permitted(hostapi.CapSessionsRead) && h.cc.Gate.Permitted(hostapi.CapActiveRuns) {
+		// A busy store must not break describe or certify an unchanged snapshot.
+		if stamp, err := h.supervisor.StateRevision(ctx); err == nil && stamp != "" {
+			v.StateRevision = opaqueRevision("workspace-state", h.instanceID, v.ResourceRevision, stamp)
+		} else if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return v, nil
 }
 
 // ---- sessions ----

@@ -335,7 +335,7 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 	defer conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA secure_delete = OFF`)
 	in, args := idList(d.IDs)
 	rebuild, settle := false, false
-	err = writeTxOn(ctx, conn, func(conn *sql.Conn) error {
+	err = s.writeTxOn(ctx, conn, func(conn *sql.Conn) error {
 		var state, raw string
 		err := conn.QueryRowContext(ctx, `SELECT state, tombstone_json FROM source_fences
 			WHERE scope_kind = 'privacy' AND scope_ref = ? AND epoch = ?`, d.Root, d.Epoch).Scan(&state, &raw)
@@ -457,7 +457,7 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
 			return false, fmt.Errorf("rebuild database after a privacy deletion: %w", err)
 		}
-		err = writeTxOn(ctx, conn, func(conn *sql.Conn) error {
+		err = s.writeTxOn(ctx, conn, func(conn *sql.Conn) error {
 			_, err := conn.ExecContext(ctx, `UPDATE source_fences SET tombstone_json = json_set(json_remove(tombstone_json, '$.rebuild'), '$.settle', json('true')), updated_at = ?
 				WHERE scope_kind = 'privacy' AND scope_ref = ? AND epoch = ? AND state = 'cleanup_pending'`, now(), d.Root, d.Epoch)
 			return err
@@ -474,7 +474,7 @@ func (s *Store) PurgeStep(ctx context.Context, d PrivacyDeletion) (done bool, er
 		return false, ErrCleanupPending
 	}
 	// Written after the truncation: these pages hold the fences, not the removed content.
-	err = writeTxOn(ctx, conn, func(conn *sql.Conn) error {
+	err = s.writeTxOn(ctx, conn, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, `UPDATE source_fences SET state = 'cleaned', tombstone_json = json_remove(tombstone_json, '$.scan', '$.rebuild', '$.settle'), updated_at = ?
 			WHERE scope_kind IN ('privacy','session') AND scope_ref IN (`+in+`) AND state = 'cleanup_pending'`, append([]any{now()}, args...)...)
 		return err

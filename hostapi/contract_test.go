@@ -641,6 +641,9 @@ func generateSchema(minor int) map[string]any {
 					if minor < 4 && isV14Field(name, jname) {
 						continue
 					}
+					if minor < 20 && name == "WorkspaceView" && jname == "stateRevision" {
+						continue
+					}
 					if (name == "StartIntentRequest" || name == "AgentDebugStartIntent") && jname == "serviceTier" {
 						if minor >= hostapi.StartServiceTierMinor {
 							props[jname] = map[string]any{"type": "string", "enum": []string{"", "none", "priority"}}

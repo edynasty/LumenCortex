@@ -18216,6 +18216,9 @@
         "stateMode": {
           "type": "string"
         },
+        "stateRevision": {
+          "type": "string"
+        },
         "trusted": {
           "type": "boolean"
         },

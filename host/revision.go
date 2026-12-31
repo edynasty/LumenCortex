@@ -34,12 +34,6 @@ func opaqueRevision(kind string, parts ...string) string {
 // WorkspaceResourceRevision computes the opaque equality token for a WorkspaceView (HP-10/11).
 // Callers must only test equality (== / !=) and never compare revisions by ordering.
 func WorkspaceResourceRevision(v hostapi.WorkspaceView, dbIncarnation string) string {
-	return WorkspaceResourceRevisionWithGate(v, dbIncarnation, "")
-}
-
-// WorkspaceResourceRevisionWithGate keeps the public revision shape stable while
-// allowing the daemon to include a cheap live change gate in its opaque token.
-func WorkspaceResourceRevisionWithGate(v hostapi.WorkspaceView, dbIncarnation, gate string) string {
 	return opaqueRevision("workspace",
 		v.WorkspaceID,
 		v.Path,
@@ -47,7 +41,6 @@ func WorkspaceResourceRevisionWithGate(v hostapi.WorkspaceView, dbIncarnation, g
 		strconv.FormatBool(v.Trusted),
 		v.StateMode,
 		dbIncarnation,
-		gate,
 	)
 }
 

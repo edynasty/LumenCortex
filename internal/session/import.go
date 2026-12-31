@@ -125,5 +125,6 @@ VALUES(?, ?, ?, ?, ?)`,
 		return err
 	}
 	committed = true
+	s.writeSeq.Add(1)
 	return nil
 }

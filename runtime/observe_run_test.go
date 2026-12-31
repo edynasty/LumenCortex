@@ -10,7 +10,92 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/session"
+	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func revisionOf(t *testing.T, s *RunSupervisor) string {
+	t.Helper()
+	v, err := s.StateRevision(t.Context())
+	if err != nil || v == "" {
+		t.Fatalf("state revision %q: %v", v, err)
+	}
+	return v
+}
+
+func TestStateRevisionSeesLocalFenceAndPeerLockRelease(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	e, s := openTaskEngine(t, root)
+	defer e.Close()
+	defer s.Close()
+	peer, ps := openTaskEngine(t, root)
+	defer peer.Close()
+	defer ps.Close()
+	id := newTestSession(t, e, "private").ID
+	other := newTestSession(t, e, "external").ID
+	before := revisionOf(t, s)
+	if _, err := e.store.RevokeSession(ctx, id, "privacy"); err != nil {
+		t.Fatal(err)
+	}
+	fenced := revisionOf(t, s)
+	if before == fenced || fenced != revisionOf(t, s) {
+		t.Fatal("same-connection fence must advance the idle stamp exactly once")
+	}
+	lock, err := peer.acquireRun(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if lock != nil {
+			_ = lock.Release()
+		}
+	}()
+	a, err := peer.store.AdmitRun(ctx, other, "external-run", session.CognitionInherit, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := peer.store.BeginRun(ctx, other, session.RunStart{RunID: a.RunID, Admission: &a}); err != nil {
+		t.Fatal(err)
+	}
+	held := revisionOf(t, s)
+	if held == fenced {
+		t.Fatal("peer WAL commit did not invalidate a known-empty running set")
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	lock = nil // process death: no terminal write, no stop event
+	if held == revisionOf(t, s) {
+		t.Fatal("peer lock loss did not invalidate running snapshot")
+	}
+}
+
+func TestStateRevisionSeesCancelWhileProviderBlocked(t *testing.T) {
+	e, s := openTaskEngine(t, t.TempDir())
+	defer e.Close()
+	defer s.Close()
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	p := &postureProvider{respond: func(n int, _ protocol.ProviderRequest) protocol.ProviderResponse {
+		if n == 0 {
+			close(entered)
+		}
+		<-release
+		return finalResponse("late")
+	}}
+	id := newTestSession(t, e, "blocked").ID
+	ref := bindRef(e, fmt.Sprintf("b%d", boundModels-1), p)
+	if _, _, err := s.StartRun(t.Context(), id, AgentOptions{ModelRef: ref, Policy: "read-only", MaxSteps: 2}); err != nil {
+		t.Fatal(err)
+	}
+	awaitLifecycle(t, entered)
+	before := revisionOf(t, s)
+	if !s.Cancel(id) {
+		t.Fatal("run disappeared")
+	}
+	if active, ok := s.ActiveRun(id); !ok || !active.CancelRequested || revisionOf(t, s) == before {
+		t.Fatalf("cancel must be visible before settlement: %+v", active)
+	}
+}
 
 // teardownRun starts a supervised run that ends by itself. It is a child, because the cleanup hook that
 // runs under the run lock is the one before a parent's stop checkpoint.

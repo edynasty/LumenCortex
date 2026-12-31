@@ -487,7 +487,7 @@ func (s *Store) Delete(ctx context.Context, sessionIDs ...string) error {
 			return ErrNotFound
 		}
 	}
-	return tx.Commit()
+	return s.commitWrite(tx)
 }
 
 func (s *Store) titleLockDir() string { return filepath.Join(filepath.Dir(s.path), "titles") }

@@ -924,15 +924,51 @@ func (e *Engine) Health() Health {
 	}
 }
 
-// WorkspaceRevision returns an opaque, low-cost change gate for Host readers. A
-// caller that observes a different value must perform its full read; this is not
-// an ordering or persistence contract.
-func (e *Engine) WorkspaceRevision(ctx context.Context) (string, error) {
-	storeRevision, err := e.store.WorkspaceRevision(ctx)
+// StateRevision is a describe-only polling hint. Never call it inside a store
+// transaction or a commit guard. An absent hint requires a full read.
+func (s *RunSupervisor) StateRevision(ctx context.Context) (string, error) {
+	if s == nil {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	e := s.engine
+	stamp, err := e.store.ActivityStamp(ctx)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d:%s", e.EventStats().Published, storeRevision), nil
+	s.mu.RLock()
+	generation, idle := s.generation, s.idleStamp == stamp
+	s.mu.RUnlock()
+	base := fmt.Sprintf("%s:%d:%d", stamp, e.EventStats().Published, generation)
+	if idle {
+		return base, nil
+	}
+	// Only a known-empty durable running set is reusable. A peer can die
+	// without writing SQLite or publishing an event; re-probe those locks.
+	rows, more, err := e.store.RunningSessions(ctx, 32)
+	if err != nil || more {
+		return "", err
+	}
+	if len(rows) == 0 {
+		s.mu.Lock()
+		s.idleStamp = stamp
+		s.mu.Unlock()
+		return base, nil
+	}
+	var live strings.Builder
+	live.WriteString(base)
+	for _, r := range rows {
+		obs, err := e.observeIdentity(ctx, s, r.ID, RunIdentity{RunID: r.CurrentRunID, Epoch: r.RunEpoch, Status: "running"})
+		if err != nil {
+			return "", err
+		}
+		// The durable stamp fixes the ordered run identities. Owner changes
+		// from foreign to unknown when the peer loses its OS lock.
+		live.WriteByte(':')
+		live.WriteString(obs.Owner)
+	}
+	return live.String(), nil
 }
 
 // concurrency reads the concurrency limits in force now and applies the process limit to

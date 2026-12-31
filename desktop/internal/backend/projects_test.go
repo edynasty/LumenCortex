@@ -14,11 +14,17 @@ import (
 )
 
 type revisionCountingTransport struct {
-	calls map[string]int
+	calls    map[string]int
+	revision string
+	failOnce string
 }
 
 func (t *revisionCountingTransport) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
 	t.calls[method]++
+	if method == t.failOnce {
+		t.failOnce = ""
+		return nil, hostapi.NewError(hostapi.CodeUnavailable, "transient read failure")
+	}
 	switch method {
 	case hostapi.MethodHandshake:
 		return json.Marshal(hostapi.HandshakeResponse{
@@ -29,14 +35,20 @@ func (t *revisionCountingTransport) Call(_ context.Context, method string, _ jso
 				{Name: hostapi.CapWorkspace, Supported: true, Available: true, Permitted: true},
 				{Name: hostapi.CapSessionsRead, Supported: true, Available: true, Permitted: true},
 				{Name: hostapi.CapActiveRuns, Supported: true, Available: true, Permitted: true},
+				{Name: hostapi.CapWorkflowRead, Supported: true, Available: true, Permitted: true},
+				{Name: hostapi.CapMessageViews, Supported: true, Available: true, Permitted: true},
 			},
 		})
 	case hostapi.MethodDescribeWorkspace:
-		return json.Marshal(hostapi.WorkspaceView{WorkspaceID: "ws", Path: "/tmp/project", ResourceRevision: "r1:stable"})
-	case hostapi.MethodListSessions:
-		return json.Marshal(hostapi.SessionPage{Sessions: []hostapi.SessionView{}})
+		return json.Marshal(hostapi.WorkspaceView{WorkspaceID: "ws", Path: "/tmp/project", ResourceRevision: "r1:stable", StateRevision: t.revision})
+	case hostapi.MethodListSessionRows:
+		return json.Marshal(hostapi.SessionRowPage{Sessions: []hostapi.SessionRow{{Session: hostapi.SessionView{SessionID: "waiting", Status: hostapi.SessionWaitingGate}}}})
+	case hostapi.MethodWorkflowSummary:
+		return json.Marshal(hostapi.WorkflowView{Present: true, SessionID: "waiting", PendingGates: []hostapi.WorkflowGateView{{ID: "gate", Type: "human"}}})
 	case hostapi.MethodActiveRuns:
-		return json.Marshal(hostapi.ActiveRunsView{Runs: []hostapi.ObservedRun{}})
+		return json.Marshal(hostapi.ActiveRunsView{Runs: []hostapi.ObservedRun{{SessionID: "active"}}})
+	case hostapi.MethodMessageViews:
+		return json.Marshal(hostapi.MessageViewsPage{Messages: []hostapi.MessageViewEntry{{ToolCalls: []hostapi.MessageToolCallView{{ID: "call", Name: "read_file"}}}}})
 	default:
 		return []byte(`{}`), nil
 	}
@@ -46,14 +58,20 @@ func (*revisionCountingTransport) Stream(context.Context, string, json.RawMessag
 	return nil, nil
 }
 
-func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
-	tr := &revisionCountingTransport{calls: make(map[string]int)}
+func revisionProject(t *testing.T) (*Project, *revisionCountingTransport) {
+	t.Helper()
+	tr := &revisionCountingTransport{calls: make(map[string]int), revision: "s1"}
 	client, err := hostclient.Dial(t.Context(), tr, "revision-test", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &hostAdapter{client: client, apiVersion: hostapi.APIVersion, apiMinor: 20}
-	if _, err := h.state(t.Context(), projectSessionRows); err != nil {
+	return &Project{host: h}, tr
+}
+
+func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
+	p, tr := revisionProject(t)
+	if _, err := p.readState(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	fullReads := tr.calls[hostapi.MethodListSessionRows] + tr.calls[hostapi.MethodActiveRuns]
@@ -61,8 +79,7 @@ func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
 		t.Fatalf("baseline full reads=%d, want 2", fullReads)
 	}
 	tr.calls = make(map[string]int)
-	previous := ProjectState{State: WorkspaceState{ResourceRevision: "r1:stable"}}
-	if _, err := h.stateCached(t.Context(), projectSessionRows, previous, false); err != nil {
+	if _, err := p.readState(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := tr.calls[hostapi.MethodDescribeWorkspace]; got != 1 {
@@ -70,6 +87,41 @@ func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
 	}
 	if got := tr.calls[hostapi.MethodListSessionRows] + tr.calls[hostapi.MethodActiveRuns]; got != 0 {
 		t.Fatalf("unchanged revision issued %d full reads", got)
+	}
+	for i, rev := range []string{"s2", "", ""} {
+		tr.revision = rev
+		if _, err := p.readState(t.Context(), false); err != nil || tr.calls[hostapi.MethodActiveRuns] != i+1 {
+			t.Fatalf("changed or unavailable revision %q skipped a read: %v %v", rev, tr.calls, err)
+		}
+	}
+}
+
+func TestProjectStateRevisionRetriesIncompleteReads(t *testing.T) {
+	for _, method := range []string{hostapi.MethodWorkflowSummary, hostapi.MethodMessageViews, hostapi.MethodListSessionRows, hostapi.MethodActiveRuns} {
+		t.Run(method, func(t *testing.T) {
+			p, tr := revisionProject(t)
+			if _, err := p.readState(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			tr.failOnce = method
+			partial, err := p.readState(t.Context(), true)
+			if method == hostapi.MethodWorkflowSummary && (err != nil || partial.Gates["waiting"].ID != "" || p.waiting["waiting"] != nil) {
+				t.Fatalf("failed gate still actionable: %+v %v", partial, err)
+			}
+			if tr.failOnce != "" {
+				t.Fatal("asked read did not reach failure")
+			}
+			tr.calls = make(map[string]int)
+			for range 2 {
+				got, err := p.readState(t.Context(), false)
+				if err != nil || got.Gates["waiting"].ID != "gate" || got.Doing["active"].Tool != "read_file" || p.waiting["waiting"] == nil {
+					t.Fatalf("approval or step not recovered: %+v %v", got, err)
+				}
+			}
+			if tr.calls[method] != 1 {
+				t.Fatalf("want one retry then reuse: %v", tr.calls)
+			}
+		})
 	}
 }
 

@@ -49,7 +49,8 @@ func (s *RunSupervisor) StopHostRun(target HostStopTarget) string {
 		return HostStopEnded
 	}
 	stop := func(r *managedRun) {
-		r.cancelRequested, r.hostCancelled = true, true
+		s.requestCancelLocked(r)
+		r.hostCancelled = true
 		r.stop(agent.ErrUserStopped)
 	}
 	stop(run)
@@ -123,7 +124,8 @@ func (s *RunSupervisor) ApplyHostSubtree(preview []HostStopView, selected []Host
 				case run.runID != target.RunID || run.epoch != target.Epoch:
 					state = HostStopStale
 				default:
-					run.cancelRequested, run.hostCancelled = true, true
+					s.requestCancelLocked(run)
+					run.hostCancelled = true
 					run.stop(agent.ErrUserStopped)
 					state = HostStopRequested
 				}

@@ -260,7 +260,7 @@ func (s *Store) AppendMessageTaskState(ctx context.Context, sessionID, role stri
 			return 0, 0, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitWrite(tx); err != nil {
 		return 0, 0, err
 	}
 	return seq, version, nil
@@ -305,7 +305,7 @@ func (s *Store) QueueEdit(ctx context.Context, sessionID string, raw json.RawMes
 	if err != nil {
 		return 0, err
 	}
-	return seq, tx.Commit()
+	return seq, s.commitWrite(tx)
 }
 
 // InboxEdits returns the session's queued edits in order.

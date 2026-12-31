@@ -5075,7 +5075,8 @@
         "displayName string",
         "trusted bool",
         "stateMode string ,omitempty",
-        "resourceRevision string ,omitempty"
+        "resourceRevision string ,omitempty",
+        "stateRevision string ,omitempty"
       ]
     },
     "core/internal/agent.DebugBreakpoint": {

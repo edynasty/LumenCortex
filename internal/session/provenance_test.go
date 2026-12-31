@@ -61,6 +61,44 @@ func assistant(text string) protocol.Message {
 	return protocol.Message{Role: "assistant", Content: text}
 }
 
+func TestActivityStampNeverReusesAnIdleConnectionGeneration(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	s, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	peer, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	// Force two pristine physical connections either side of a peer write.
+	// They start with identical data_version and total_changes, unlike a
+	// connection which also performed the schema migrations.
+	fresh := func() string {
+		t.Helper()
+		s.db.SetMaxIdleConns(0)
+		s.db.SetMaxIdleConns(1)
+		stamp, err := s.ActivityStamp(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := s.ActivityStamp(ctx); err != nil || stamp != again {
+			t.Fatalf("unstable on one connection: %q -> %q (%v)", stamp, again, err)
+		}
+		return stamp
+	}
+	before := fresh()
+	if err := peer.Create(ctx, Session{ID: "new", Goal: "peer write", Status: "created"}); err != nil {
+		t.Fatal(err)
+	}
+	if fresh() == before {
+		t.Fatal("replacement connection certified an obsolete workspace snapshot")
+	}
+}
+
 func addFence(t *testing.T, store *Store, scopeKind, scopeRef string) {
 	t.Helper()
 	if _, err := store.db.Exec(`INSERT INTO source_fences(scope_kind, scope_ref, epoch, reason, state, created_at, updated_at) VALUES(?, ?, 3, 'revoked', 'active', 't', 't')`, scopeKind, scopeRef); err != nil {

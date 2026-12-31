@@ -781,6 +781,21 @@ func TestTaskStateAndReadOnlyViewsMatchCore(t *testing.T) {
 	}
 }
 
+func TestDescribeActivityDoesNotChangeWorkspaceAuthority(t *testing.T) {
+	h := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapWorkspace, hostapi.CapSessionsRead, hostapi.CapSessionsWrite, hostapi.CapActiveRuns}})
+	ctx := t.Context()
+	before := must[hostapi.WorkspaceView](t)(h.client.DescribeWorkspace(ctx))
+	must[hostapi.SessionView](t)(h.client.CreateSession(ctx, hostapi.CreateSessionRequest{Scope: h.client.Workspace(), Goal: "changed"}))
+	after := must[hostapi.WorkspaceView](t)(h.client.DescribeWorkspace(ctx))
+	if before.ResourceRevision == "" || before.ResourceRevision != after.ResourceRevision || before.StateRevision == "" || after.StateRevision == "" || before.StateRevision == after.StateRevision {
+		t.Fatalf("authority and polling tokens not independent: %+v -> %+v", before, after)
+	}
+	limited := newHarness(t, nil, harnessOptions{grants: []string{hostapi.CapWorkspace}})
+	if view := must[hostapi.WorkspaceView](t)(limited.client.DescribeWorkspace(ctx)); view.StateRevision != "" {
+		t.Fatal("activity leaked to a workspace-only principal")
+	}
+}
+
 // Trust is Core's reading of the configuration; the adapter only reports it, and an untrusted
 // workspace stays untrusted whatever a client sends (strict decoding has no trust field).
 func TestWorkspaceTrustIsReportedNotGranted(t *testing.T) {

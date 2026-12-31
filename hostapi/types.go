@@ -73,6 +73,9 @@ type WorkspaceView struct {
 	StateMode   string `json:"stateMode,omitempty"`
 	// ResourceRevision (Host API 1.4) is an opaque equality/CAS token; never compare by ordering.
 	ResourceRevision string `json:"resourceRevision,omitempty"`
+	// StateRevision (1.20) is a describe-only polling hint, never a CAS token.
+	// Missing means re-read. Compare only against a complete read on this attachment.
+	StateRevision string `json:"stateRevision,omitempty"`
 }
 
 // DescribeWorkspaceRequest reads the workspace view.
