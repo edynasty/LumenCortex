@@ -55,8 +55,8 @@ Choose the smallest row that covers the **behavior and its consumers**, not the 
 
 | Workflow | Trigger | Responsibility |
 |---|---|---|
-| `go-runtime.yml` | push/PR to `main` (ignores docs-only / `bench/`) | Root module test, vet, build, Linux shell ownership `-race`; Windows process checks manual-only |
-| `desktop-ci.yml` | `desktop/`, Host/runtime paths, `go.*` (excludes `*.md`-only) | Frontend, visual-qa, backend (against real `lcx`), macOS universal build |
+| `go-runtime.yml` | `impact.yml` selects Core inputs (not Desktop, docs-only or `bench/`; includes embedded schemas and presets) | Root module test, vet, build, Linux shell ownership `-race`; Windows process checks manual-only |
+| `desktop-ci.yml` | `impact.yml` selects Desktop and all Core inputs; frontend-only changes skip backend tests | Frontend, visual-qa, backend (against real `lcx`), macOS universal build |
 | `release.yml` | tag `vX.Y.Z` | Runs `scripts/release-check.sh --mode release` and publishes Core |
 | `desktop-release.yml` | tag `desktop/vX.Y.Z` | Ad-hoc signs Universal bundle and publishes Desktop |
 

@@ -3,30 +3,8 @@ name: Desktop CI
 on:
   push:
     branches: [main]
-    paths:
-      - 'desktop/**'
-      - 'host/**'
-      - 'hostapi/**'
-      - 'hostclient/**'
-      - 'cmd/lcx/**'
-      - 'internal/daemon/**'
-      - 'runtime/**'
-      - 'go.*'
-      - '.github/workflows/desktop-ci.yml'
-      - '!**.md'
   pull_request:
     branches: [main]
-    paths:
-      - 'desktop/**'
-      - 'host/**'
-      - 'hostapi/**'
-      - 'hostclient/**'
-      - 'cmd/lcx/**'
-      - 'internal/daemon/**'
-      - 'runtime/**'
-      - 'go.*'
-      - '.github/workflows/desktop-ci.yml'
-      - '!**.md'
   workflow_dispatch:
     inputs:
       run_visual_qa:
@@ -55,7 +33,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  impact:
+    uses: ./.github/workflows/impact.yml
   frontend:
+    needs: impact
+    if: needs.impact.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -74,7 +56,8 @@ jobs:
         run: npm ci && npm audit --audit-level=high && npm test && npm run build
 
   visual-qa:
-    if: github.event_name != 'workflow_dispatch' || inputs.run_visual_qa
+    needs: impact
+    if: needs.impact.outputs.desktop == 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_visual_qa)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -98,6 +81,8 @@ jobs:
           retention-days: 14
 
   backend:
+    needs: impact
+    if: needs.impact.outputs.backend == 'true'
     env:
       GOWORK: "off"
       LCX_COGNITION: "0"
@@ -135,7 +120,8 @@ jobs:
       - run: go test -race -count=1 -timeout=15m ./internal/backend .
 
   macos-build:
-    if: github.event_name != 'workflow_dispatch' || inputs.run_macos_build
+    needs: impact
+    if: needs.impact.outputs.desktop == 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_macos_build)
     runs-on: macos-latest
     timeout-minutes: 30
     env:

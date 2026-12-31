@@ -1,0 +1,55 @@
+name: CI impact
+
+# A complete local diff avoids Actions' 300-path filter limit. The Desktop
+# embeds the frontend and ships cmd/lcx; unknown Core paths affect both.
+on:
+  workflow_call:
+    outputs:
+      core:
+        value: ${{ jobs.select.outputs.core }}
+      desktop:
+        value: ${{ jobs.select.outputs.desktop }}
+      backend:
+        value: ${{ jobs.select.outputs.backend }}
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.diff.outputs.core }}
+      desktop: ${{ steps.diff.outputs.desktop }}
+      backend: ${{ steps.diff.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          core=false desktop=false backend=false
+          # PR HEAD is the synthetic merge. Count both sides of renames, and
+          # fail open for manual runs, new branches and unreachable old tips.
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/paths"; then
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/*.go|docs/lumencortex.schema.json) core=true desktop=true backend=true ;;
+                docs/*|bench/*|desktop/docs/*.md) ;;
+                desktop/frontend/*) desktop=true ;;
+                desktop/*|.github/workflows/desktop-*.yml) desktop=true backend=true ;;
+                */*) core=true desktop=true backend=true ;;
+                *.md) ;;
+                *) core=true desktop=true backend=true ;;
+              esac
+            done < "$RUNNER_TEMP/paths"
+          else
+            core=true desktop=true backend=true
+          fi
+          printf 'core=%s\ndesktop=%s\nbackend=%s\n' "$core" "$desktop" "$backend" >> "$GITHUB_OUTPUT"

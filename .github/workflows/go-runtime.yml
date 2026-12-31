@@ -3,16 +3,8 @@ name: go-runtime
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - 'docs/**/*.md'
-      - 'bench/**'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - '*.md'
-      - 'docs/**/*.md'
-      - 'bench/**'
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -38,7 +30,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  impact:
+    uses: ./.github/workflows/impact.yml
   test:
+    needs: impact
+    if: needs.impact.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
