@@ -80,6 +80,14 @@ type IslandLabels struct {
 	Now            string `json:"now"`
 	Minutes        string `json:"minutes"`
 	Hours          string `json:"hours"`
+	Empty          string `json:"empty"`
+	EmptyHint      string `json:"emptyHint"`
+	NewChat        string `json:"newChat"`
+	OpenApp        string `json:"openApp"`
+	UpdateBadge    string `json:"updateBadge"`
+	UpdateTitle    string `json:"updateTitle"`
+	UpdateHint     string `json:"updateHint"`
+	Idle           string `json:"idle"`
 }
 
 // islandMark is the state a thread is shown in. The panel draws one glyph for each.
@@ -139,6 +147,7 @@ type islandState struct {
 	config    IslandConfig
 	noProject string // the folder of conversations that belong to no project
 	projects  map[string]*islandProject
+	listed    int // -1 before the first ListProjects; zero is a confirmed empty list
 	attempts  map[islandKey]islandAttempt
 
 	desk     islandDesk
@@ -158,11 +167,16 @@ type islandState struct {
 	noticeAt time.Time   // set while the notice is shown
 	noticeTo time.Time
 
+	// A staged update gets one short announcement, never ahead of a thread.
+	readyVersion string
+	announced    bool
+	updateTo     time.Time
+
 	lookAt time.Time // when to ask for the displays again
 }
 
 func newIslandState() islandState {
-	return islandState{projects: map[string]*islandProject{}, attempts: map[islandKey]islandAttempt{}, appFront: true}
+	return islandState{projects: map[string]*islandProject{}, attempts: map[islandKey]islandAttempt{}, listed: -1, appFront: true}
 }
 
 // project takes over what was read of a project and says what is news in it.
@@ -325,7 +339,7 @@ func (s *islandState) silence() {
 
 // approve marks the approval as on its way and reports whether it is to be sent.
 func (s *islandState) approve(key islandKey, gate string, now time.Time) bool {
-	if now.Before(s.heldTo) {
+	if !s.open || now.Before(s.heldTo) || !slices.Contains(s.order[:min(len(s.order), maxIslandRows)], key) {
 		return false
 	}
 	for _, t := range s.threads(now) {
@@ -351,18 +365,29 @@ func (s *islandState) approved(key islandKey, gate string, result backend.GateAp
 	s.notice(key, now)
 }
 
+// A missing project snapshot is not evidence that nothing is running.
+func (s *islandState) canShowIdle() bool {
+	if len(s.projects) != s.listed {
+		return false
+	}
+	for _, p := range s.projects {
+		if !p.read || p.unreadable || len(p.runs) > 0 || len(p.state.Gates) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // advance applies what time alone changed since the last call.
 func (s *islandState) advance(now time.Time) {
 	threads := s.threads(now)
-	if !s.config.Enabled || s.appFront || s.asleep || len(threads) == 0 || len(s.desk.Screens) == 0 {
-		s.open, s.inside = false, false
-		s.openAt, s.closeAt, s.lookAt = time.Time{}, time.Time{}, time.Time{}
-		s.silence()
-		s.place = nil
+	if !s.config.Enabled || s.appFront || s.asleep || len(s.desk.Screens) == 0 || len(threads) == 0 && s.readyVersion == "" && !s.canShowIdle() {
+		s.lookAt = time.Time{}
+		s.hide()
 		return
 	}
 	if due(s.openAt, now) {
-		if !s.noticeAt.IsZero() {
+		if !s.noticeAt.IsZero() || !s.updateTo.IsZero() {
 			s.heldTo = now.Add(islandHold)
 		}
 		s.expand()
@@ -370,12 +395,42 @@ func (s *islandState) advance(now time.Time) {
 	if due(s.closeAt, now) {
 		s.open, s.closeAt = false, time.Time{}
 	}
+	if s.open || len(threads) > 0 || due(s.updateTo, now) {
+		s.updateTo = time.Time{}
+	}
 	if due(s.gatherTo, now) {
 		s.gatherTo, s.noticeAt = time.Time{}, now
 		s.noticeTo = now.Add(s.noticeFor(now))
 	}
 	if !s.noticeAt.IsZero() && (len(s.noticed(threads)) == 0 || !s.inside && due(s.noticeTo, now)) {
 		s.silence()
+	}
+	if len(s.desk.Screens) < 2 || s.config.Display == "main" || !slices.ContainsFunc(s.desk.Screens, islandScreen.hasNotch) {
+		s.lookAt = time.Time{}
+	} else if s.lookAt.IsZero() {
+		s.lookAt = now.Add(islandFollow)
+	}
+	// Pin from pointer entry, not just after dwell. Never transfer an open
+	// approval or a pending hover when the pinned screen is disconnected.
+	screen := s.desk.choose(s.config.Display)
+	if s.place != nil && (s.open || !s.openAt.IsZero() || !s.noticeAt.IsZero() || !s.updateTo.IsZero()) {
+		if current, ok := s.desk.screen(s.place.Screen); ok && current.hasNotch() {
+			screen = current
+		} else {
+			s.hide()
+		}
+	}
+	if !screen.hasNotch() {
+		s.hide()
+		return
+	}
+	place := placeIsland(screen)
+	s.place = &place
+	if s.readyVersion != "" && !s.announced && (s.open || len(threads) == 0) {
+		s.announced = true
+		if !s.open {
+			s.updateTo = now.Add(islandTroubleNotice)
+		}
 	}
 	if s.open {
 		s.arrange(threads)
@@ -386,20 +441,13 @@ func (s *islandState) advance(now time.Time) {
 	} else {
 		s.order = nil
 	}
-	// An island that is read or used stays where it is, as long as its display does.
-	screen := s.desk.choose(s.config.Display)
-	if s.place != nil && (s.open || !s.noticeAt.IsZero()) {
-		if current, ok := s.desk.screen(s.place.Screen); ok {
-			screen = current
-		}
-	}
-	place := placeIsland(screen)
-	s.place = &place
-	if len(s.desk.Screens) < 2 || s.config.Display == "main" {
-		s.lookAt = time.Time{}
-	} else if s.lookAt.IsZero() {
-		s.lookAt = now.Add(islandFollow)
-	}
+}
+
+func (s *islandState) hide() {
+	s.place, s.order = nil, nil
+	s.open, s.inside = false, false
+	s.openAt, s.closeAt, s.updateTo, s.heldTo = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+	s.silence()
 }
 
 // look reports whether the displays are to be read again.
@@ -415,9 +463,9 @@ func (s *islandState) look(now time.Time) bool {
 // island must have advanced to now.
 func (s *islandState) next(now time.Time) time.Time {
 	if s.place == nil {
-		return time.Time{}
+		return s.lookAt
 	}
-	next := earliest(s.openAt, s.closeAt, s.gatherTo, s.lookAt)
+	next := earliest(s.openAt, s.closeAt, s.gatherTo, s.lookAt, s.updateTo)
 	if !s.inside {
 		next = earliest(next, s.noticeTo)
 	}
@@ -430,7 +478,7 @@ func (s *islandState) next(now time.Time) time.Time {
 			next = earliest(next, t.since.Add(islandWaitingFor))
 		}
 	}
-	if s.open {
+	if s.open && len(threads) > 0 {
 		// Rows count seconds while something runs, else minutes.
 		step := time.Minute
 		for _, t := range threads {
@@ -458,8 +506,12 @@ func (s *islandState) threads(now time.Time) []islandThread {
 			name = s.config.Labels.NoProject
 		}
 		for _, row := range p.state.State.Sessions {
-			t := islandThread{islandKey: islandKey{path, row.ID}, project: name, title: firstLine(cmp.Or(row.Title, row.Goal))}
+			t := islandThread{islandKey: islandKey{path, row.ID}, project: name}
 			if !row.Archived && s.describe(&t, p, row, now) {
+				t.title = firstLine(row.Title)
+				if t.title == "" {
+					t.title = firstLine(row.Goal)
+				}
 				out = append(out, t)
 			}
 		}
@@ -600,7 +652,7 @@ func firstLine(text string) string {
 	return ""
 }
 
-// islandView is all the panel draws. An empty Mode hides it.
+// islandView is all the panel draws. An empty Mode hides it; with a Place it still responds to a hover.
 type islandView struct {
 	Mode    string         `json:"mode"`
 	Still   bool           `json:"still,omitempty"` // hide at once: nobody sees it leave
@@ -608,6 +660,7 @@ type islandView struct {
 	Compact *islandCompact `json:"compact,omitempty"`
 	Notice  *islandRow     `json:"notice,omitempty"`
 	Open    *islandOpen    `json:"open,omitempty"`
+	Update  *islandUpdate  `json:"update,omitempty"`
 }
 
 // islandCompact is the closed island: a mark with a count on one side, a word or what waits on the other.
@@ -618,11 +671,21 @@ type islandCompact struct {
 	Alert string     `json:"alert,omitempty"` // how many threads wait beside the runs
 }
 
+type islandUpdate struct {
+	Badge string `json:"badge"`
+	Title string `json:"title"`
+	Hint  string `json:"hint"`
+}
+
 type islandOpen struct {
-	Left  string      `json:"left,omitempty"`
-	Right string      `json:"right,omitempty"`
-	Rows  []islandRow `json:"rows"`
-	More  string      `json:"more,omitempty"`
+	Left    string      `json:"left,omitempty"`
+	Right   string      `json:"right,omitempty"`
+	Rows    []islandRow `json:"rows,omitempty"`
+	Idle    string      `json:"idle,omitempty"`
+	Hint    string      `json:"hint,omitempty"`
+	More    string      `json:"more,omitempty"`
+	NewChat string      `json:"newChat"`
+	OpenApp string      `json:"openApp"`
 }
 
 type islandRow struct {
@@ -648,9 +711,19 @@ func (s *islandState) view(now time.Time) islandView {
 	}
 	threads := s.threads(now)
 	switch {
-	case s.open:
-		s.arrange(threads)
-		return islandView{Mode: "open", Place: s.place, Open: s.openView(threads, now)}
+	case s.open || !s.updateTo.IsZero():
+		view := islandView{Mode: "update", Place: s.place}
+		if s.readyVersion != "" {
+			labels := s.config.Labels
+			view.Update = &islandUpdate{Badge: labels.UpdateBadge, Title: strings.ReplaceAll(labels.UpdateTitle, "{version}", s.readyVersion), Hint: labels.UpdateHint}
+		}
+		if s.open {
+			s.arrange(threads)
+			view.Mode, view.Open = "open", s.openView(threads, now)
+		}
+		return view
+	case len(threads) == 0:
+		return islandView{Place: s.place}
 	case !s.noticeAt.IsZero():
 		noticed := s.noticed(threads)
 		row := s.row(noticed[0], now)
@@ -709,7 +782,19 @@ func tally(threads []islandThread) (waiting, running, ended int) {
 
 func (s *islandState) openView(threads []islandThread, now time.Time) *islandOpen {
 	labels := &s.config.Labels
-	out := &islandOpen{}
+	out := &islandOpen{NewChat: labels.NewChat, OpenApp: labels.OpenApp}
+	if len(threads) == 0 {
+		if s.readyVersion == "" {
+			out.Left, out.Idle, out.Hint = "LumenCortex", labels.Empty, labels.EmptyHint
+			for _, p := range s.projects {
+				if slices.ContainsFunc(p.state.State.Sessions, func(row backend.Session) bool { return !row.Archived }) {
+					out.Idle = labels.Idle
+					break
+				}
+			}
+		}
+		return out
+	}
 	waiting, running, ended := tally(threads)
 	var sums []string
 	for _, sum := range []struct {
@@ -759,6 +844,7 @@ func (s *islandState) row(t islandThread, now time.Time) islandRow {
 	default:
 		row.Time = s.ago(now.Sub(t.since))
 	}
+	row.Title = cmp.Or(row.Title, row.Word)
 	return row
 }
 
@@ -790,8 +876,6 @@ type islandScreen struct {
 	Y  float64 `json:"y"`
 	W  float64 `json:"w"`
 	H  float64 `json:"h"`
-	// Visible is the top of the area below the menu bar; it is the display's own top while the bar hides.
-	Visible float64 `json:"visible"`
 	// A display with a notch has a top safe area, with menu-bar space left and right of the cutout.
 	Safe  float64 `json:"safe"`
 	Left  float64 `json:"left"`
@@ -830,45 +914,28 @@ func (d islandDesk) choose(display string) islandScreen {
 }
 
 // islandPlace is where the island hangs: X is its middle, Top its upper edge. Band is the height of the
-// closed island. Notch is the width of the cutout it grows from, 0 on a display without one, where it
-// floats. Tight asks for its narrowest form, so it stays off the status items.
+// closed island. Tight asks for its narrowest form, so it stays off the status items.
 type islandPlace struct {
 	Screen uint32  `json:"screen"`
 	X      float64 `json:"x"`
 	Top    float64 `json:"top"`
 	Band   float64 `json:"band"`
-	Notch  float64 `json:"notch,omitempty"`
+	Notch  float64 `json:"notch"`
 	Tight  bool    `json:"tight,omitempty"`
 }
 
-const (
-	// islandWing is the room beside a notch the closed island needs for a word.
-	islandWing = 100
-	// islandHalfPill is half of the widest closed island on a display without a notch.
-	islandHalfPill = 90
-	// islandMenuReach is how far from the left an app's menus commonly go. macOS tells it to no other app,
-	// so on a display whose middle is nearer the island hangs below the menu bar.
-	islandMenuReach = 620
-	islandPillBand  = 26
-	islandPillGap   = 6
-)
+func (s islandScreen) hasNotch() bool {
+	return s.Safe > 0 && s.Left > 0 && s.Right > 0 && s.W > s.Left+s.Right
+}
 
+// Only called for a confirmed cutout, never for a free stretch of menu bar.
 func placeIsland(s islandScreen) islandPlace {
-	top := s.Y + s.H
-	if cutout := s.W - s.Left - s.Right; s.Safe > 0 && s.Left > 0 && s.Right > 0 && cutout > 0 {
-		place := islandPlace{Screen: s.ID, X: s.X + s.Left + cutout/2, Top: top, Band: s.Safe, Notch: cutout}
-		place.Tight = s.Status != 0 && s.Status-(s.X+s.Left+cutout) < islandWing
-		return place
+	const islandWing = 100
+	cutout := s.W - s.Left - s.Right
+	return islandPlace{
+		Screen: s.ID, X: s.X + s.Left + cutout/2, Top: s.Y + s.H, Band: s.Safe, Notch: cutout,
+		Tight: s.Status != 0 && s.Status-(s.X+s.Left+cutout) < islandWing,
 	}
-	place := islandPlace{Screen: s.ID, X: s.X + s.W/2, Top: s.Visible - islandPillGap, Band: islandPillBand}
-	bar := top - s.Visible
-	// Only a menu bar known to be free there carries it. Else it would cover items nobody can move.
-	free := s.W/2-islandHalfPill >= islandMenuReach && s.Status != 0 && s.Status >= place.X+islandHalfPill
-	if bar >= 20 && free {
-		place.Band = min(bar-2, islandPillBand)
-		place.Top = top - (bar-place.Band)/2
-	}
-	return place
 }
 
 func due(at, now time.Time) bool { return !at.IsZero() && !now.Before(at) }

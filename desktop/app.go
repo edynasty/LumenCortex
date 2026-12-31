@@ -88,6 +88,7 @@ func NewApp() *App {
 	app := &App{backend: backend.New()}
 	app.life, app.stopLife = context.WithCancel(context.Background())
 	app.updates = update.New(appVersion, updatePublicKey, updateDaemon{app}, func(state update.State) {
+		app.island.softwareUpdate(state)
 		wailsruntime.EventsEmit(app.ctx, updateEventName, state)
 	}, func() { wailsruntime.Quit(app.ctx) })
 	app.terminals = newTerminalManager(app.emitTerminal)

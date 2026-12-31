@@ -1,6 +1,6 @@
 /*
  * The words of the Dynamic Island, which the app draws natively at the top of the screen (island.go).
- * Go holds no copy: the window sends these with ConfigureIsland and "{n}" is filled in there.
+ * Go holds no copy: the window sends these with ConfigureIsland and Go fills in "{n}" and "{version}".
  */
 import { copy, type Locale } from "./app-copy";
 import { kindLabel } from "../session-status";
@@ -9,6 +9,14 @@ import type { IslandConfig } from "../../types";
 
 const LABELS: Record<Locale, IslandConfig["labels"]> = {
   "zh-CN": {
+    empty: "还没有会话",
+    emptyHint: "在 LumenCortex 开始新会话，进度会显示在这里。",
+    newChat: "新会话",
+    openApp: "打开 LumenCortex",
+    updateBadge: "可以更新",
+    updateTitle: "LumenCortex {version} 已就绪",
+    updateHint: "打开软件更新，安装并重启。",
+    idle: "暂无活跃会话",
     running: "运行中",
     waiting: "等你批准",
     needs: "需要你批准才能继续",
@@ -31,6 +39,14 @@ const LABELS: Record<Locale, IslandConfig["labels"]> = {
     hours: "{n} 小时",
   },
   en: {
+    empty: "No sessions yet",
+    emptyHint: "Start a chat in LumenCortex to see its progress here.",
+    newChat: "New chat",
+    openApp: "Open LumenCortex",
+    updateBadge: "Update available",
+    updateTitle: "LumenCortex {version} is ready",
+    updateHint: "Open Software Update to install and restart.",
+    idle: "No active sessions",
     running: "Running",
     waiting: "Needs you",
     needs: "Needs your approval to go on",

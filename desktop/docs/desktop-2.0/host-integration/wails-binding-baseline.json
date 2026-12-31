@@ -7238,14 +7238,23 @@
         "more string",
         "now string",
         "minutes string",
-        "hours string"
+        "hours string",
+        "empty string",
+        "emptyHint string",
+        "newChat string",
+        "openApp string",
+        "updateBadge string",
+        "updateTitle string",
+        "updateHint string",
+        "idle string"
       ]
     },
     "desktop/main.IslandTarget": {
       "kind": "struct",
       "fields": [
         "path string",
-        "sessionId string"
+        "sessionId string",
+        "action string ,omitempty"
       ]
     },
     "desktop/main.RecoveryAuthorizeCommandResult": {

@@ -12,7 +12,8 @@ import (
 
 var (
 	islandStart = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	notchScreen = islandScreen{ID: 1, W: 1800, H: 1169, Visible: 1130, Safe: 38, Left: 790, Right: 790}
+	notchScreen = islandScreen{ID: 1, W: 1800, H: 1169, Safe: 38, Left: 790, Right: 790}
+	plainScreen = islandScreen{ID: 2, X: 1800, W: 1920, H: 1080}
 )
 
 func testIslandConfig() IslandConfig {
@@ -23,6 +24,8 @@ func testIslandConfig() IslandConfig {
 			Writing: "writing", Approve: "Approve", Approving: "Approving", View: "View", ApproveFailed: "approve failed", ContinueFailed: "not continued",
 			NoProject: "no project", RunningCount: "{n} running", WaitingCount: "{n} waiting", EndedCount: "{n} ended", More: "{n} more",
 			Now: "now", Minutes: "{n} min", Hours: "{n} h",
+			Idle: "No active sessions", Empty: "No sessions yet", EmptyHint: "Start a chat", NewChat: "New chat", OpenApp: "Open LumenCortex",
+			UpdateBadge: "Update available", UpdateTitle: "LumenCortex {version} is ready", UpdateHint: "Install and restart",
 		},
 		Verbs:  map[string]string{"edit_file": "Edit", "": "Call"},
 		Causes: map[string]string{"provider:auth": "key refused"},
@@ -40,6 +43,7 @@ type islandClock struct {
 func playIsland(t *testing.T) *islandClock {
 	c := &islandClock{t: t, s: newIslandState(), now: islandStart, p: backend.ProjectState{Path: "/w/shop", Doing: map[string]backend.RunStep{}, Gates: map[string]backend.PendingGate{}}}
 	c.s.config, c.s.noProject = testIslandConfig(), "/none"
+	c.s.listed = 1
 	c.s.desk = islandDesk{Screens: []islandScreen{notchScreen}}
 	c.read()
 	c.s.appFront = false
@@ -437,69 +441,155 @@ func TestIslandShowsHowAnApprovalEnded(t *testing.T) {
 	})
 }
 
-func TestIslandDisplay(t *testing.T) {
-	wide := islandScreen{ID: 2, X: 1800, Y: 100, W: 2560, H: 1440, Visible: 1515}
+func TestIslandIdleDwellPinsDisplayUntilLeave(t *testing.T) {
 	c := playIsland(t)
-	c.s.desk = islandDesk{Screens: []islandScreen{notchScreen, wide}, Front: 2, Pointer: 1}
-	c.runs("a")
+	c.s.desk = islandDesk{Screens: []islandScreen{notchScreen, plainScreen}, Front: 1, Pointer: 1}
 	c.read()
-	on := func(display string) uint32 {
-		c.s.config.Display = display
-		c.s.advance(c.now)
-		return c.view().Place.Screen
+	c.mode("")
+	c.s.enter(c.now)
+	c.pass(islandDwell / 2)
+	c.s.desk.Front = 2
+	c.s.advance(c.now)
+	if got := c.mode("").Place.Screen; got != 1 {
+		t.Fatalf("changed display during idle dwell: %d", got)
 	}
-	if a, b, m := on("front"), on("pointer"), on("main"); a != 2 || b != 1 || m != 1 {
-		t.Fatalf("front on %d, pointer on %d, main on %d", a, b, m)
+	c.pass(islandDwell / 2)
+	if v := c.mode("open"); v.Place.Screen != 1 || v.Open.Idle != "No sessions yet" {
+		t.Fatalf("idle display %d, summary %q", v.Place.Screen, v.Open.Idle)
 	}
-	if on("main"); !c.s.lookAt.IsZero() {
-		t.Fatal("the main display needs no looking after")
+	c.unhover()
+	if c.mode("").Place != nil {
+		t.Fatal("left a hover target on the unnotched display")
 	}
-	// An open island stays where it is read, and moves when its display is unplugged.
-	on("front")
-	c.hover()
 	c.s.desk.Front = 1
 	c.s.advance(c.now)
-	if got := c.view().Place.Screen; got != 2 {
-		t.Fatalf("an open island jumped to %d", got)
-	}
-	c.s.desk = islandDesk{Screens: []islandScreen{notchScreen}, Front: 2}
+	// Losing the idle zone before the deadline must cancel the pending open.
+	c.s.enter(c.now)
+	c.pass(islandDwell / 2)
+	c.s.leave(c.now)
+	c.s.desk.Front = 1
 	c.s.advance(c.now)
-	if got := c.mode("open").Place.Screen; got != 1 {
-		t.Fatalf("on display %d after its own went", got)
+	c.pass(islandDwell)
+	if got := c.mode("").Place.Screen; got != 1 {
+		t.Fatalf("cancelled hover kept display %d", got)
 	}
-	c.s.desk = islandDesk{}
+}
+
+func TestIslandEmptyListAndIdleHistory(t *testing.T) {
+	c := playIsland(t)
+	c.s.drop(c.p.Path)
 	c.s.advance(c.now)
+	if c.view().Place != nil {
+		t.Fatal("missing project snapshot advertised an empty inbox")
+	}
+	c.s.listed = 0
+	c.s.advance(c.now)
+	if c.mode("").Place == nil {
+		t.Fatal("the first conversation has no hover target")
+	}
+	c.hover()
+	if o := c.mode("open").Open; o.Idle != "No sessions yet" || o.Hint != "Start a chat" || o.NewChat != "New chat" || o.OpenApp != "Open LumenCortex" {
+		t.Fatalf("empty panel: %+v", o)
+	}
+	c.s.listed = 1
+	c.row("history", "completed")
+	c.read()
+	if o := c.mode("open").Open; o.Idle != "No active sessions" || len(o.Rows) != 0 {
+		t.Fatalf("idle with history: %+v", o)
+	}
+	c.s.project(backend.ProjectState{Path: c.p.Path, Error: "offline"}, c.now)
+	c.s.advance(c.now)
+	if c.view().Place != nil {
+		t.Fatal("lost access while open but still advertising idle")
+	}
+}
+
+func TestIslandUpdateNeverObscuresAThread(t *testing.T) {
+	c := playIsland(t)
+	c.s.readyVersion = "1.2.3"
+	c.runs("a")
+	c.read()
+	c.mode("compact")
+	c.hover()
+	if v := c.mode("open"); v.Update == nil || v.Update.Title != "LumenCortex 1.2.3 is ready" || sessions(v.Open.Rows) != "a" {
+		t.Fatalf("update replaced active thread: %+v", v)
+	}
+	c.unhover()
+	c.settle("a")
+	c.read()
+	c.mode("") // already shown beside thread; do not announce twice
+
+	c = playIsland(t)
+	c.s.readyVersion = "1.2.4"
+	c.read()
+	c.mode("update")
+	if wakes := c.pass(time.Minute); wakes != 1 {
+		t.Fatalf("announcement re-armed %d times", wakes)
+	}
 	c.mode("")
+	c.hover()
+	if v := c.mode("open"); v.Update == nil || v.Open.Idle != "" {
+		t.Fatal("a verified update should remain accessible on hover")
+	}
+}
+
+func TestIslandDisplay(t *testing.T) {
+	c := playIsland(t)
+	c.s.desk = islandDesk{Screens: []islandScreen{plainScreen, notchScreen}, Front: 2, Pointer: 1}
+	c.runs("a")
+	c.read()
+	if c.mode("").Place != nil || c.pass(islandFollow) != 1 {
+		t.Fatal("follow the front window without drawing on its unnotched display")
+	}
+	c.s.config.Display = "main"
+	c.s.advance(c.now)
+	if c.mode("").Place != nil || !c.s.next(c.now).IsZero() {
+		t.Fatal("main display has no notch; do not redirect or poll")
+	}
+	c.s.config.Display = "pointer"
+	c.s.advance(c.now)
+	if c.mode("compact").Place.Screen != 1 {
+		t.Fatal("not following pointer to the notch")
+	}
+	c.hover()
+	c.s.desk.Pointer = 2
+	c.s.advance(c.now)
+	if c.mode("open").Place.Screen != 1 {
+		t.Fatal("an open island jumped displays")
+	}
+	c.s.desk.Screens = []islandScreen{plainScreen}
+	c.s.advance(c.now)
+	if c.mode("").Place != nil || c.s.inside || c.s.open || !c.s.next(c.now).IsZero() {
+		t.Fatal("unplugging the notched display left a panel, stale pointer or timer")
+	}
+	c.s.readyVersion = "1.2.3"
+	c.settle("a")
+	c.read()
+	if c.mode("").Place != nil || c.s.announced {
+		t.Fatal("update leaked onto a plain display")
+	}
+	c.s.desk = islandDesk{Screens: []islandScreen{notchScreen}, Pointer: 1}
+	c.s.advance(c.now)
+	c.mode("update")
 }
 
 func TestPlaceIsland(t *testing.T) {
-	plain := islandScreen{ID: 3, X: -2560, Y: 100, W: 2560, H: 1440, Visible: 1515}
-	wide := islandScreen{ID: 2, X: 1800, Y: 100, W: 2560, H: 1440, Visible: 1515}
-	with := func(s islandScreen, change func(*islandScreen)) islandScreen { change(&s); return s }
-	for name, tc := range map[string]struct {
-		screen islandScreen
-		want   islandPlace
-	}{
-		"notch": {notchScreen, islandPlace{Screen: 1, X: 900, Top: 1169, Band: 38, Notch: 220}},
-		"status items by the notch": {
-			with(notchScreen, func(s *islandScreen) { s.Status = 1060 }),
-			islandPlace{Screen: 1, X: 900, Top: 1169, Band: 38, Notch: 220, Tight: true},
-		},
-		"in a free menu bar":           {with(wide, func(s *islandScreen) { s.Status = 3500 }), islandPlace{Screen: 2, X: 3080, Top: 1539, Band: 23}},
-		"items macOS does not tell of": {plain, islandPlace{Screen: 3, X: -1280, Top: 1509, Band: 26}},
-		"a hidden menu bar":            {with(plain, func(s *islandScreen) { s.Visible = 1540 }), islandPlace{Screen: 3, X: -1280, Top: 1534, Band: 26}},
-		"status items in the middle": {
-			with(plain, func(s *islandScreen) { s.Status = -1250 }),
-			islandPlace{Screen: 3, X: -1280, Top: 1509, Band: 26},
-		},
-		"no room for the menus": {
-			islandScreen{ID: 4, W: 1280, H: 800, Visible: 776},
-			islandPlace{Screen: 4, X: 640, Top: 770, Band: 26},
-		},
+	for _, screen := range []islandScreen{
+		plainScreen, {W: 2500, Safe: 30}, {W: 1800, Left: 790, Right: 790},
+		{W: 1800, Safe: 38, Left: 900, Right: 900}, {W: 1800, Safe: 38, Left: 790},
 	} {
-		if got := placeIsland(tc.screen); got != tc.want {
-			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		if screen.hasNotch() {
+			t.Fatalf("not a camera cutout: %+v", screen)
 		}
+	}
+	s := notchScreen
+	want := islandPlace{Screen: 1, X: 900, Top: 1169, Band: 38, Notch: 220}
+	if !s.hasNotch() || placeIsland(s) != want {
+		t.Fatalf("bad notch placement: %+v", placeIsland(s))
+	}
+	s.Status, want.Tight = 1060, true
+	if placeIsland(s) != want {
+		t.Fatalf("did not avoid status items: %+v", placeIsland(s))
 	}
 }
 

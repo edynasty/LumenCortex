@@ -11,6 +11,7 @@ package main
 import "C"
 
 import (
+	_ "embed"
 	"sync"
 	"unsafe"
 )
@@ -22,13 +23,16 @@ var islandReport struct {
 	to func(islandEvent)
 }
 
+//go:embed frontend/src/components/brand/a1-flat.svg
+var islandBrand []byte
+
 type nativeIsland struct{}
 
 func openIslandPanel(report func(islandEvent)) islandPanel {
 	islandReport.Lock()
 	islandReport.to = report
 	islandReport.Unlock()
-	C.lcxIslandStart()
+	C.lcxIslandStart(unsafe.Pointer(&islandBrand[0]), C.size_t(len(islandBrand)))
 	return nativeIsland{}
 }
 

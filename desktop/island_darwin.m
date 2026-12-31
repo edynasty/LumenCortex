@@ -24,13 +24,15 @@ static const CGFloat kWingMax = 104;
 static const CGFloat kOpenWidth = 460;
 static const CGFloat kNoticeWidth = 380;
 static const CGFloat kHeaderSide = 140; // beside the notch, for a state in words
-static const CGFloat kPillHeader = 36;
 static const CGFloat kRowHeight = 48;
 static const CGFloat kRowInset = 8;
 static const CGFloat kButtonHeight = 26;
 static const CGFloat kMoreHeight = 26;
 static const CGFloat kMark = 14;
 static const CGFloat kCanvasHeight = 440;
+static const CGFloat kIdleWidth = 404;
+static const CGFloat kFooterHeight = 40;
+static CGImageRef brandMark; // main thread only; shared by all layers until stopIsland
 
 // A critically damped spring that has arrived after about 0.3 s.
 static const CGFloat kStiffness = 480;
@@ -81,6 +83,20 @@ static void report(NSDictionary *event) {
 }
 
 static NSNumber *screenID(NSScreen *screen) { return [screen deviceDescription][@"NSScreenNumber"]; }
+
+// A queued draw may outlive a hot-unplug. AppKit moves an existing panel to
+// a surviving screen on its own; never let that become a floating island.
+static NSScreen *notchedScreen(NSDictionary *place) {
+	if (real(place, @"notch") <= 0) return nil;
+	if (@available(macOS 12.0, *)) {
+		for (NSScreen *s in [NSScreen screens]) {
+			if (![screenID(s) isEqual:place[@"screen"]]) continue;
+			CGFloat left = NSWidth(s.auxiliaryTopLeftArea), right = NSWidth(s.auxiliaryTopRightArea);
+			if (s.safeAreaInsets.top > 0 && left > 0 && right > 0 && NSWidth(s.frame) > left + right) return s;
+		}
+	}
+	return nil;
+}
 
 #pragma mark - Layers
 
@@ -336,6 +352,7 @@ static CALayer *markLayer(NSString *mark) {
 }
 
 - (BOOL)isFlipped { return YES; }
+- (BOOL)pointerInside { return _inside; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 
 // The curve by which the island leaves the screen's edge, beside its upper corner. It reaches a point
@@ -491,6 +508,20 @@ static CALayer *markLayer(NSString *mark) {
 	return element;
 }
 
+- (void)brandIn:(CALayer *)content x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width {
+	CALayer *logo = [CALayer layer];
+	logo.contents = (id)brandMark;
+	logo.bounds = CGRectMake(0, 0, width, width * 163 / 188);
+	[self put:logo in:content x:x y:y];
+}
+
+- (void)dividerIn:(CALayer *)content width:(CGFloat)width y:(CGFloat)y {
+	CALayer *line = [CALayer layer];
+	line.frame = CGRectMake(-width / 2 + kPadding, y, width - 2 * kPadding, 1 / _scale);
+	line.backgroundColor = [[NSColor colorWithWhite:1 alpha:0.1] CGColor];
+	[content addSublayer:line];
+}
+
 // The closed island: beside the notch both sides are as wide as the wider one needs, and they grow but
 // do not shrink while the words change, so it does not twitch with every step.
 - (CGSize)drawCompact:(NSDictionary *)compact place:(NSDictionary *)place in:(CALayer *)content {
@@ -511,19 +542,10 @@ static CALayer *markLayer(NSString *mark) {
 	CGFloat leftWidth = kMark + (count ? 4 + count.bounds.size.width : 0);
 	CGFloat rightWidth = right ? dot + right.bounds.size.width : 0;
 	BOOL sameMark = [_mode isEqualToString:@"compact"] && [_mark isEqualToString:mark];
-	CGFloat left, end, width;
-	if (notch > 0) {
-		CGFloat wing = MAX(kWingMin, MAX(leftWidth, rightWidth) + kPadding + 8);
-		if (sameMark && !tight) wing = MAX(wing, _wing);
-		_wing = wing;
-		width = notch + 2 * wing;
-	} else {
-		width = leftWidth + (right ? 8 + rightWidth : 0) + 2 * 9;
-		if (sameMark) width = MAX(width, _wing);
-		_wing = width;
-	}
-	left = -width / 2 + (notch > 0 ? kPadding : 9);
-	end = width / 2 - (notch > 0 ? kPadding : 10);
+	CGFloat wing = MAX(kWingMin, MAX(leftWidth, rightWidth) + kPadding + 8);
+	if (sameMark && !tight) wing = MAX(wing, _wing);
+	_wing = wing;
+	CGFloat width = notch + 2 * wing, left = -width / 2 + kPadding, end = width / 2 - kPadding;
 	[self putMark:mark in:content x:left y:y];
 	[self put:count in:content x:left + kMark + 4 y:y];
 	if (dot > 0) {
@@ -545,16 +567,14 @@ static CALayer *markLayer(NSString *mark) {
 	return CGSizeMake(width, band);
 }
 
-- (CGFloat)headerOf:(NSDictionary *)place { return real(place, @"notch") > 0 ? real(place, @"band") : kPillHeader; }
-
 // What a header may use on each side: all but the notch.
 - (CGFloat)sideOf:(CGFloat)width place:(NSDictionary *)place {
 	CGFloat notch = real(place, @"notch");
-	return (width - notch) / 2 - 18 - (notch > 0 ? 8 : 4);
+	return (width - notch) / 2 - 26;
 }
 
 - (CGSize)drawNotice:(NSDictionary *)row place:(NSDictionary *)place in:(CALayer *)content {
-	CGFloat notch = real(place, @"notch"), header = [self headerOf:place], y = header / 2 + (notch > 0 ? 0 : 2);
+	CGFloat notch = real(place, @"notch"), header = real(place, @"band"), y = header / 2;
 	CGFloat width = MAX(kNoticeWidth, notch + 2 * kHeaderSide), side = [self sideOf:width place:place];
 	CGFloat left = -width / 2 + 18, end = width / 2 - 18;
 	NSString *mark = text(row, @"mark");
@@ -573,18 +593,19 @@ static CALayer *markLayer(NSString *mark) {
 	return size;
 }
 
-// A button that ends at right, and where it begins. Without an event it only says something.
-- (CGFloat)button:(NSString *)label event:(NSDictionary *)event primary:(BOOL)primary right:(CGFloat)right y:(CGFloat)y in:(CALayer *)content elements:(NSMutableArray *)elements {
-	if ([label length] == 0) return right;
-	NSColor *color = event ? (primary ? [NSColor whiteColor] : foreground()) : tertiary();
-	CALayer *title = [self line:label font:font(12, primary && event ? NSFontWeightSemibold : NSFontWeightMedium) color:color width:120];
+// The new conversation button grows to the right. Other actions end at the given edge.
+- (CGFloat)button:(NSString *)label event:(NSDictionary *)event primary:(BOOL)primary edge:(CGFloat)edge y:(CGFloat)y in:(CALayer *)content elements:(NSMutableArray *)elements {
+	if ([label length] == 0) return edge;
+	BOOL leading = [event[@"kind"] isEqual:@"new"], link = [event[@"kind"] isEqual:@"app"];
+	NSColor *color = link ? secondary() : event ? (primary ? [NSColor whiteColor] : foreground()) : tertiary();
+	CALayer *title = [self line:label font:font(12, primary && event ? NSFontWeightSemibold : NSFontWeightMedium) color:color width:link ? 148 : 120];
 	CGFloat width = title.bounds.size.width + 2 * (event ? 11 : 4);
-	CGRect frame = CGRectMake(right - width, y - kButtonHeight / 2, width, kButtonHeight);
+	CGRect frame = CGRectMake(leading ? edge : edge - width, y - kButtonHeight / 2, width, kButtonHeight);
 	if (event) {
 		CALayer *ground = [CALayer layer];
 		ground.frame = frame;
 		ground.cornerRadius = 8;
-		ground.backgroundColor = primary ? [accentFill() CGColor] : [[NSColor colorWithWhite:1 alpha:0.12] CGColor];
+		if (!link) ground.backgroundColor = primary ? [accentFill() CGColor] : [[NSColor colorWithWhite:1 alpha:0.1] CGColor];
 		CALayer *glow = [CALayer layer];
 		glow.frame = ground.bounds;
 		glow.cornerRadius = 8;
@@ -600,19 +621,70 @@ static CALayer *markLayer(NSString *mark) {
 	return frame.origin.x;
 }
 
-- (CGSize)drawOpen:(NSDictionary *)open place:(NSDictionary *)place in:(CALayer *)content {
-	CGFloat notch = real(place, @"notch"), header = [self headerOf:place], y = header / 2 + (notch > 0 ? 0 : 2);
-	CGFloat width = MAX(kOpenWidth, notch + 2 * kHeaderSide), side = [self sideOf:width place:place];
-	CGFloat left = -width / 2, right = width / 2;
-	[self put:[self line:text(open, @"left") font:font(12, NSFontWeightMedium) color:secondary() width:side] in:content x:left + 17 y:y];
-	CALayer *sum = [self line:text(open, @"right") font:font(12, NSFontWeightRegular) color:tertiary() width:side];
-	[self put:sum in:content x:right - 17 - sum.bounds.size.width y:y];
+// A ready package only links to Software Update. Installing still needs the window's confirmation.
+- (void)updateBadge:(NSDictionary *)update right:(CGFloat)right y:(CGFloat)y in:(CALayer *)content hit:(CGRect)hit elements:(NSMutableArray *)elements {
+	CALayer *title = [self line:text(update, @"badge") font:font(12, NSFontWeightSemibold) color:accent() width:110];
+	CGFloat width = title.bounds.size.width + 30;
+	CALayer *badge = [CALayer layer];
+	badge.frame = CGRectMake(right - width, y - 12, width, 24);
+	badge.cornerRadius = 12;
+	badge.backgroundColor = [[accent() colorWithAlphaComponent:0.16] CGColor];
+	[content addSublayer:badge];
+	[self put:dotLayer(6, accent()) in:badge x:9 y:12];
+	[self put:title in:badge x:20 y:12];
+	NSDictionary *event = @{@"kind": @"update"};
+	if (CGRectIsEmpty(hit)) hit = badge.frame;
+	CALayer *glow = [CALayer layer];
+	glow.frame = badge.bounds;
+	glow.cornerRadius = 12;
+	glow.backgroundColor = [[accent() colorWithAlphaComponent:0.18] CGColor];
+	glow.opacity = 0;
+	[badge addSublayer:glow];
+	[self target:event frame:hit glow:glow row:NO];
+	NSString *label = [@[text(update, @"badge"), text(update, @"title"), text(update, @"hint")] componentsJoinedByString:@", "];
+	[elements addObject:[self element:event label:label frame:hit]];
+}
+
+- (CGSize)drawOpen:(NSDictionary *)view place:(NSDictionary *)place in:(CALayer *)content {
+	NSDictionary *open = view[@"open"], *update = view[@"update"];
+	BOOL hasRows = [open[@"rows"] count] > 0;
+	CGFloat notch = real(place, @"notch"), header = real(place, @"band"), y = header / 2;
+	CGFloat width = MAX(hasRows ? kOpenWidth : kIdleWidth, notch + 2 * (hasRows ? kHeaderSide : 126));
+	CGFloat side = [self sideOf:width place:place], left = -width / 2, right = width / 2;
 	NSMutableArray *elements = [NSMutableArray array];
 	NSMutableSet<NSString *> *rows = [NSMutableSet set];
 	CGFloat top = header;
+	if (update && !hasRows) {
+		top += 58;
+		[self brandIn:content x:left + 17 y:y width:22];
+		[self updateBadge:update right:right - 14 y:y in:content hit:CGRectMake(left, 0, width, top) elements:elements];
+		[self put:[self line:text(update, @"title") font:font(14, NSFontWeightSemibold) color:foreground() width:width - 36] in:content x:left + 17 y:header + 15];
+		[self put:[self line:text(update, @"hint") font:font(12.5, NSFontWeightRegular) color:secondary() width:width - 36] in:content x:left + 17 y:header + 36];
+	} else {
+		[self brandIn:content x:left + 14 y:y width:16];
+		[self put:[self line:text(open, @"left") font:font(11.5, NSFontWeightSemibold) color:foreground() width:side - 18] in:content x:left + 35 y:y];
+		CALayer *sum = [self line:text(open, @"right") font:font(12, NSFontWeightRegular) color:tertiary() width:side];
+		[self put:sum in:content x:right - 17 - sum.bounds.size.width y:y];
+		[self dividerIn:content width:width y:header];
+	}
+	if (!hasRows && !update) {
+		NSString *idle = text(open, @"idle"), *hint = text(open, @"hint");
+		[self brandIn:content x:-15 y:top + 32 width:30];
+		CALayer *title = [self line:idle font:font(13, NSFontWeightSemibold) color:foreground() width:width - 36];
+		CALayer *detail = [self line:hint font:font(12, NSFontWeightRegular) color:tertiary() width:width - 36];
+		[self put:title in:content x:-title.bounds.size.width / 2 y:top + 61];
+		[self put:detail in:content x:-detail.bounds.size.width / 2 y:top + 82];
+		[elements addObject:[NSAccessibilityElement accessibilityElementWithRole:NSAccessibilityStaticTextRole
+			frame:[self.window convertRectToScreen:[self convertRect:[self viewRect:CGRectMake(left, top, width, 106)] toView:nil]]
+			label:[@[text(open, @"left"), idle, hint] componentsJoinedByString:@", "] parent:self]];
+		top += 106;
+	}
 	for (NSDictionary *row in open[@"rows"]) {
 		CGRect frame = CGRectMake(left + kRowInset, top, width - 2 * kRowInset, kRowHeight);
 		CALayer *holder = [CALayer layer];
+		// Keep row drawing and hit testing in body coordinates, with a real compositing extent.
+		holder.bounds = frame;
+		holder.frame = frame;
 		[content addSublayer:holder];
 		NSString *mark = text(row, @"mark"), *path = text(row, @"path"), *session = text(row, @"session");
 		NSDictionary *event = @{@"kind": @"open", @"path": path, @"session": session};
@@ -625,9 +697,9 @@ static CALayer *markLayer(NSString *mark) {
 		x += kMark + 11;
 		BOOL buttons = [text(row, @"view") length] > 0;
 		if (buttons) {
-			end = [self button:text(row, @"view") event:event primary:NO right:end y:middle in:holder elements:elements];
+			end = [self button:text(row, @"view") event:event primary:NO edge:end y:middle in:holder elements:elements];
 			NSDictionary *approve = flag(row, @"busy") ? nil : @{@"kind": @"approve", @"path": path, @"session": session, @"gate": text(row, @"gate")};
-			end = [self button:text(row, @"approve") event:approve primary:YES right:end - 6 y:middle in:holder elements:elements] - 10;
+			end = [self button:text(row, @"approve") event:approve primary:YES edge:end - 6 y:middle in:holder elements:elements] - 10;
 		}
 		CALayer *time = [self line:text(row, @"time") font:font(11, NSFontWeightRegular) color:tertiary() width:70];
 		[self put:time in:holder x:end - time.bounds.size.width y:middle - 9];
@@ -655,8 +727,16 @@ static CALayer *markLayer(NSString *mark) {
 		[self put:more in:content x:left + kRowInset + 10 + kMark + 11 y:top + kMoreHeight / 2];
 		top += kMoreHeight;
 	}
+	if (open) {
+		[self dividerIn:content width:width y:top];
+		CGFloat middle = top + kFooterHeight / 2;
+		[self button:[@"+ " stringByAppendingString:text(open, @"newChat")] event:@{@"kind": @"new"} primary:NO edge:left + kPadding y:middle in:content elements:elements];
+		if (update && hasRows) [self updateBadge:update right:44 y:middle in:content hit:CGRectZero elements:elements];
+		[self button:[text(open, @"openApp") stringByAppendingString:@" ↗"] event:@{@"kind": @"app"} primary:NO edge:right - 5 y:middle in:content elements:elements];
+		top += kFooterHeight;
+	}
 	[self setAccessibilityChildren:elements];
-	return CGSizeMake(width, top + kRowInset);
+	return CGSizeMake(width, top);
 }
 
 // Shows the view on its place. fresh says that nothing was on screen there before.
@@ -672,30 +752,28 @@ static CALayer *markLayer(NSString *mark) {
 	if (fresh) {
 		_wing = 0;
 		_body.position = CGPointMake(middle, 0);
-		_leftEar.hidden = _rightEar.hidden = notch <= 0;
-		_body.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner | (notch > 0 ? 0 : kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
-		// A floating island needs an edge to stand out from a dark app; one on the notch is part of it.
-		_body.borderWidth = notch > 0 ? 0 : 1;
-		_body.borderColor = [[NSColor colorWithWhite:1 alpha:0.14] CGColor];
-		[self resize:CGSizeMake(notch > 0 ? notch : band, band) radius:[self closedRadius:band notch:notch] ears:NO moving:NO];
-		if (notch <= 0 || still) [self fade:_root from:0 to:1 over:0.18 after:0];
+		_body.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+		[self resize:CGSizeMake(notch, band) radius:MIN(12, band / 3) ears:NO moving:NO];
+		if (still) [self fade:_root from:0 to:1 over:0.18 after:0];
 	}
 	[_targets removeAllObjects];
 	[self removeAllToolTips];
 	[_tips removeAllObjects];
 	CALayer *content = [CALayer layer];
 	CGSize size;
-	CGFloat radius = notch > 0 ? 22 : 20;
-	if ([mode isEqualToString:@"open"]) {
-		size = [self drawOpen:view[@"open"] place:place in:content];
+	CGFloat radius = 22;
+	if ([mode isEqualToString:@"open"] || [mode isEqualToString:@"update"]) {
+		size = [self drawOpen:view place:place in:content];
 	} else if ([mode isEqualToString:@"notice"]) {
 		size = [self drawNotice:view[@"notice"] place:place in:content];
 	} else {
 		size = [self drawCompact:view[@"compact"] place:place in:content];
-		radius = [self closedRadius:band notch:notch];
+		radius = MIN(12, band / 3);
 	}
 	[_mode release];
 	_mode = [mode copy];
+	content.anchorPoint = CGPointMake(0.5, 0);
+	content.bounds = CGRectMake(-size.width / 2, 0, size.width, size.height);
 	[self replaceContent:content changed:changed];
 	[self resize:size radius:radius ears:YES moving:!still];
 	if (still && changed && !fresh) [self fade:_body from:0.4 to:1 over:0.18 after:0];
@@ -703,9 +781,7 @@ static CALayer *markLayer(NSString *mark) {
 	[CATransaction commit];
 }
 
-- (CGFloat)closedRadius:(CGFloat)band notch:(CGFloat)notch { return notch > 0 ? MIN(12, band / 3) : band / 2; }
-
-// Draws the island back into the notch, or away, and calls done when it is gone.
+// Draws the island back into the notch and calls done when it is gone.
 - (void)leaveFrom:(NSDictionary *)place done:(void (^)(void))done {
 	CGFloat band = real(place, @"band"), notch = real(place, @"notch");
 	BOOL still = reduceMotion();
@@ -716,8 +792,8 @@ static CALayer *markLayer(NSString *mark) {
 	[self removeAllToolTips];
 	[self setAccessibilityChildren:@[]];
 	[self replaceContent:nil changed:YES];
-	if (!still) [self resize:CGSizeMake(notch > 0 ? notch : band, band) radius:[self closedRadius:band notch:notch] ears:NO moving:YES];
-	if (notch <= 0 || still) [self fade:_root from:_root.opacity to:0 over:0.16 after:0];
+	if (!still) [self resize:CGSizeMake(notch, band) radius:MIN(12, band / 3) ears:NO moving:YES];
+	else [self fade:_root from:_root.opacity to:0 over:0.16 after:0];
 	_shape = CGRectZero;
 	[_mode release];
 	_mode = nil;
@@ -737,8 +813,11 @@ static CALayer *markLayer(NSString *mark) {
 	_content = nil;
 	_root.opacity = 1;
 	_highlight.opacity = 0;
+	[_pressed release];
+	_pressed = nil;
 	[_targets removeAllObjects];
 	[self removeAllToolTips];
+	[self setAccessibilityChildren:@[]];
 	[_mode release];
 	_mode = nil;
 	_shape = CGRectZero;
@@ -758,7 +837,7 @@ static CALayer *markLayer(NSString *mark) {
 	[_hovered release];
 	_hovered = nil;
 	if (!CGRectIsEmpty(_shape)) {
-		_tracking = [[NSTrackingArea alloc] initWithRect:NSRectFromCGRect(_shape)
+		_tracking = [[NSTrackingArea alloc] initWithRect:NSRectFromCGRect(CGRectInset(_shape, -1, -1))
 		                                         options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways
 		                                           owner:self
 		                                        userInfo:nil];
@@ -868,6 +947,9 @@ static CALayer *markLayer(NSString *mark) {
 	NSData *_shown;
 	NSUInteger _turn; // counts what was shown, so a panel that comes back is not ordered out by its last exit
 	BOOL _front, _locked, _dark, _away, _reported, _asleep;
+	id _idleMonitor;
+	NSRect _idleZone;
+	BOOL _overIdle;
 }
 @end
 
@@ -903,6 +985,7 @@ static CALayer *markLayer(NSString *mark) {
 }
 
 - (void)stop {
+	[self watchIdle:nil];
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 	[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
 	[[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
@@ -927,7 +1010,14 @@ static CALayer *markLayer(NSString *mark) {
 
 - (void)frontChanged:(NSNotification *)note { [self reportFront]; }
 
-- (void)deskChanged:(NSNotification *)note { [self look]; }
+- (void)deskChanged:(NSNotification *)note {
+	if ([_panel isVisible] && !notchedScreen(_place)) {
+		_turn++;
+		[_panel orderOut:nil];
+		[_view clear];
+	}
+	[self look];
+}
 
 - (void)motionChanged:(NSNotification *)note {
 	if (_shown && [_panel isVisible]) [self show:[[_shown retain] autorelease]];
@@ -947,6 +1037,7 @@ static CALayer *markLayer(NSString *mark) {
 
 - (void)reportSession {
 	_asleep = _locked || _dark || _away;
+	if (_asleep) [self watchIdle:nil];
 	report(@{@"kind": @"asleep", @"on": @(_asleep)});
 }
 
@@ -962,6 +1053,7 @@ static CALayer *markLayer(NSString *mark) {
 	if (_reported && front == _front) return;
 	_reported = YES;
 	_front = front;
+	if (_front) [self watchIdle:nil];
 	report(@{@"kind": @"front", @"on": @(front)});
 }
 
@@ -1004,7 +1096,7 @@ static CALayer *markLayer(NSString *mark) {
 		}
 		[out addObject:@{
 			@"id": screenID(screen), @"x": @(NSMinX(frame)), @"y": @(NSMinY(frame)), @"w": @(NSWidth(frame)), @"h": @(NSHeight(frame)),
-			@"visible": @(NSMaxY([screen visibleFrame])), @"safe": @(safe), @"left": @(left), @"right": @(right), @"status": @(status),
+			@"safe": @(safe), @"left": @(left), @"right": @(right), @"status": @(status),
 		}];
 		NSRect shared = NSIntersectionRect(frame, frontFrame);
 		if (NSWidth(shared) * NSHeight(shared) > most) {
@@ -1041,6 +1133,36 @@ static CALayer *markLayer(NSString *mark) {
 	_panel.contentView = _view;
 }
 
+// While idle there is no window to receive mouseEntered. Observe movement only, never clicks or keys,
+// and only report crossings of the physical camera cutout to Go.
+- (void)idlePointerMoved {
+	BOOL inside = NSMouseInRect([NSEvent mouseLocation], _idleZone, NO);
+	if (_overIdle == inside) return;
+	_overIdle = inside;
+	report(@{@"kind": @"pointer", @"on": @(inside)});
+}
+
+- (void)watchIdle:(NSDictionary *)place {
+	if (_idleMonitor) {
+		[NSEvent removeMonitor:_idleMonitor];
+		_idleMonitor = nil;
+	}
+	// Keep the previous crossing until the replacement zone or the drawn view
+	// has sampled the pointer. Re-arming the same zone must not restart dwell.
+	if (!place || _front || _asleep || !notchedScreen(place)) {
+		BOOL overIdle = _overIdle;
+		_overIdle = NO;
+		if (overIdle && (_front || _asleep || ![_view pointerInside])) report(@{@"kind": @"pointer", @"on": @NO});
+		return;
+	}
+	CGFloat width = real(place, @"notch"), band = real(place, @"band");
+	_idleZone = NSMakeRect(real(place, @"x") - width / 2, real(place, @"top") - band, width, band + 1);
+	_idleMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskMouseMoved handler:^(NSEvent *event) {
+		[self idlePointerMoved];
+	}];
+	[self idlePointerMoved];
+}
+
 - (void)show:(NSData *)json {
 	NSDictionary *view = [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL];
 	if (![view isKindOfClass:[NSDictionary class]]) return;
@@ -1051,30 +1173,38 @@ static CALayer *markLayer(NSString *mark) {
 			[_shown release];
 			_shown = nil;
 		}
-		if (![_panel isVisible]) return;
-		if (flag(view, @"still")) {
-			[_panel orderOut:nil];
-			[_view clear];
+		if (![_panel isVisible]) {
+			[self watchIdle:place];
 			return;
 		}
-		[_view leaveFrom:_place done:^{
-			if (turn != self->_turn) return;
-			[self->_panel orderOut:nil];
-			[self->_view clear];
-		}];
+		if (!place || flag(view, @"still") || !notchedScreen(_place)) {
+			[_panel orderOut:nil];
+			[_view clear];
+		} else {
+			[_view leaveFrom:_place done:^{
+				if (turn != self->_turn) return;
+				[self->_panel orderOut:nil];
+				[self->_view clear];
+				[self watchIdle:place];
+			}];
+		}
+		[self watchIdle:nil];
 		return;
 	}
+	NSScreen *screen = notchedScreen(place);
+	if (!screen) {
+		[_panel orderOut:nil];
+		[_view clear];
+		[self watchIdle:nil];
+		return;
+	}
+	if (!_panel) [self makePanel];
+	// Dismissal clears _shown before ordering out. A new draw must cancel its fade as well.
+	BOOL fresh = !_shown || ![_panel isVisible] || ![place isEqual:_place];
 	if (json != _shown) {
 		[_shown release];
 		_shown = [json retain];
 	}
-	NSScreen *screen = nil;
-	for (NSScreen *candidate in [NSScreen screens]) {
-		if ([screenID(candidate) isEqual:place[@"screen"]]) screen = candidate;
-	}
-	if (!screen) return; // Unplugged since; the desk that says so is on its way.
-	if (!_panel) [self makePanel];
-	BOOL fresh = ![_panel isVisible] || ![place isEqual:_place];
 	if (fresh) {
 		[_view clear];
 		CGFloat width = ceil(MAX(kOpenWidth, real(place, @"notch") + 2 * kHeaderSide) / 2) * 2 + 4 * kEar;
@@ -1085,6 +1215,8 @@ static CALayer *markLayer(NSString *mark) {
 		[_panel orderFrontRegardless];
 	}
 	[_view draw:view fresh:fresh middle:real(place, @"x") - NSMinX([_panel frame]) scale:[screen backingScaleFactor]];
+	// The pointer can leave between the dwell timer firing and this main-thread draw.
+	[self watchIdle:nil];
 }
 
 @end
@@ -1093,13 +1225,17 @@ static CALayer *markLayer(NSString *mark) {
 
 static LCXIsland *island; // only touched on the main thread
 
-void lcxIslandStart(void) {
-	// Never at once: the caller holds the lock that the first report takes.
+void lcxIslandStart(const void *brand, size_t length) {
+	// Copy before returning to Go. Rasterize the bundled vector once, on the main thread.
+	NSData *data = [[NSData alloc] initWithBytes:brand length:length];
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (island) return;
+		NSImage *logo = [[[NSImage alloc] initWithData:data] autorelease];
+		brandMark = CGImageRetain([logo CGImageForProposedRect:NULL context:nil hints:nil]);
 		island = [[LCXIsland alloc] init];
 		[island start];
 	});
+	[data release];
 }
 
 void lcxIslandLook(void) {
@@ -1117,6 +1253,8 @@ static void stopIsland(void) {
 	[island stop];
 	[island release];
 	island = nil;
+	CGImageRelease(brandMark);
+	brandMark = NULL;
 }
 
 void lcxIslandStop(void) {

@@ -4,24 +4,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/update"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// islandEventName is the Wails event a thread opened from the island is sent on, once the window is in
-// front.
+// islandEventName routes an explicit island action once the window is in front.
 const islandEventName = "island:open"
 
 // errNoRunConfig refuses an approval before ConfigureIsland: the run could not go on after it.
 var errNoRunConfig = errors.New("the window has not sent its run settings yet")
 
-// IslandTarget is the thread the user opened from the island.
+// IslandTarget opens a thread or navigates to the composer or software update settings.
 type IslandTarget struct {
 	Path      string `json:"path"`
 	SessionID string `json:"sessionId"`
+	Action    string `json:"action,omitempty"`
 }
 
 // islandPanel is the native side. Its methods only queue work for the main thread, so they are called
@@ -51,7 +53,7 @@ type island struct {
 	// start makes the native side, which reports to the function it is given. Nil where there is none.
 	start func(report func(islandEvent)) islandPanel
 	// open brings the window to the front and shows the thread, approve approves its gate.
-	open    func(islandKey)
+	open    func(IslandTarget)
 	approve func(key islandKey, gate string) (backend.GateApproval, error)
 
 	mu         sync.Mutex
@@ -61,6 +63,7 @@ type island struct {
 	panel      islandPanel
 	drawn      []byte
 	timer      *time.Timer
+	updateRev  uint64
 }
 
 // startIsland connects the island to the app. It shows nothing before ConfigureIsland.
@@ -85,14 +88,34 @@ func (a *App) ConfigureIsland(config IslandConfig) error {
 	return nil
 }
 
-func (a *App) openFromIsland(key islandKey) {
+func (a *App) openFromIsland(target IslandTarget) {
 	if a.ctx == nil || a.isClosed() {
 		return
 	}
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
 	wailsruntime.WindowShow(a.ctx)
-	wailsruntime.EventsEmit(a.ctx, islandEventName, IslandTarget{Path: key.path, SessionID: key.session})
+	if target != (IslandTarget{}) { // Just bringing the app forward must not change the selection.
+		wailsruntime.EventsEmit(a.ctx, islandEventName, target)
+	}
+}
+
+// Progress can arrive out of order. Only transitions into or out of verified readiness redraw the panel.
+func (i *island) softwareUpdate(state update.State) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || state.Revision <= i.updateRev {
+		return
+	}
+	i.updateRev = state.Revision
+	var version string
+	if state.Phase == "ready" {
+		version = state.Version
+	}
+	if i.state.readyVersion != version {
+		i.state.readyVersion, i.state.announced, i.state.updateTo = version, false, time.Time{}
+		i.refreshLocked(time.Now())
+	}
 }
 
 func (i *island) configure(config IslandConfig, noProject string) {
@@ -160,11 +183,23 @@ func (i *island) report(event islandEvent) {
 			}
 		case "click":
 			if target, ok := s.click(now); ok {
-				go i.open(target)
+				go i.open(IslandTarget{Path: target.path, SessionID: target.session})
 			}
 		case "open":
-			if !now.Before(s.heldTo) {
-				go i.open(key)
+			if s.open && !now.Before(s.heldTo) && slices.Contains(s.order[:min(len(s.order), maxIslandRows)], key) {
+				go i.open(IslandTarget{Path: key.path, SessionID: key.session})
+			}
+		case "new", "app":
+			if s.open && !now.Before(s.heldTo) {
+				var target IslandTarget
+				if event.Kind == "new" {
+					target.Action = "new"
+				}
+				go i.open(target)
+			}
+		case "update":
+			if s.readyVersion != "" && (s.open || !s.updateTo.IsZero()) {
+				go i.open(IslandTarget{Action: "update"})
 			}
 		case "approve":
 			if s.approve(key, event.Gate, now) {
@@ -226,5 +261,6 @@ func (i *island) stop() {
 // decodeIslandEvent reads what the native side sent.
 func decodeIslandEvent(raw []byte) (islandEvent, bool) {
 	var event islandEvent
-	return event, json.Unmarshal(raw, &event) == nil && event.Kind != ""
+	err := json.Unmarshal(raw, &event)
+	return event, err == nil && event.Kind != ""
 }

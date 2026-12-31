@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/desktop/internal/backend"
+	"github.com/edynasty/LumenCortex/desktop/internal/update"
 	lcx "github.com/edynasty/LumenCortex/runtime"
 )
 
@@ -101,12 +102,53 @@ func (p *fakePanel) last() islandView {
 	return p.views[len(p.views)-1]
 }
 
+func TestIslandOnlyRoutesVerifiedUpdatesAndVisibleActions(t *testing.T) {
+	panel := &fakePanel{}
+	opened := make(chan IslandTarget, 4)
+	i := &island{state: newIslandState(), open: func(target IslandTarget) { opened <- target }}
+	i.state.listed = 0
+	i.start = func(report func(islandEvent)) islandPanel { panel.report = report; return panel }
+	i.configure(testIslandConfig(), "/none")
+	defer i.stop()
+	panel.report(islandEvent{Kind: "desk", Desk: &islandDesk{Screens: []islandScreen{notchScreen}}})
+	panel.report(islandEvent{Kind: "front"})
+	i.softwareUpdate(update.State{Phase: "verifying", Version: "1.2.3", Revision: 3})
+	if panel.last().Mode != "" {
+		t.Fatal("announced before verification")
+	}
+	i.softwareUpdate(update.State{Phase: "ready", Version: "1.2.3", Revision: 4})
+	if v := panel.last(); v.Mode != "update" || v.Update == nil || v.Update.Title != "LumenCortex 1.2.3 is ready" {
+		t.Fatalf("missing update: %+v", v)
+	}
+	route := func(kind string, want IslandTarget) {
+		t.Helper()
+		panel.report(islandEvent{Kind: kind})
+		select {
+		case got := <-opened:
+			if got != want {
+				t.Fatalf("%s routed to %+v", kind, got)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no route for %s", kind)
+		}
+	}
+	route("update", IslandTarget{Action: "update"})
+	i.softwareUpdate(update.State{Phase: "error", Revision: 5})
+	i.softwareUpdate(update.State{Phase: "ready", Version: "1.2.3", Revision: 4})
+	if panel.last().Mode != "" {
+		t.Fatal("late update resurrected a discarded package")
+	}
+	panel.report(islandEvent{Kind: "click"})
+	route("new", IslandTarget{Action: "new"})
+	route("app", IslandTarget{})
+}
+
 // The island over its real clock and lock: an approval runs beside the main thread, its failure reaches
 // the row, a row opens its thread, and nothing is drawn or timed after the island is off.
 func TestIslandCarriesActionsOutAndLetsGo(t *testing.T) {
 	panel := &fakePanel{}
-	opened, answer := make(chan islandKey, 1), make(chan error)
-	i := &island{state: newIslandState(), open: func(key islandKey) { opened <- key }}
+	opened, answer := make(chan IslandTarget, 1), make(chan error)
+	i := &island{state: newIslandState(), open: func(target IslandTarget) { opened <- target }}
 	i.start = func(report func(islandEvent)) islandPanel { panel.report = report; return panel }
 	i.approve = func(islandKey, string) (backend.GateApproval, error) { return backend.GateApproval{}, <-answer }
 	i.configure(testIslandConfig(), "/none")
@@ -134,7 +176,7 @@ func TestIslandCarriesActionsOutAndLetsGo(t *testing.T) {
 		return row.Bad && !row.Busy && row.Line == "approve failed" && row.Detail == "the daemon is gone" && row.Gate == "ship"
 	})
 	panel.report(islandEvent{Kind: "open", Path: "/p", Session: "a"})
-	if key := <-opened; key != (islandKey{"/p", "a"}) {
+	if key := <-opened; key != (IslandTarget{Path: "/p", SessionID: "a"}) {
 		t.Fatalf("opened %+v", key)
 	}
 

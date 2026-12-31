@@ -229,6 +229,7 @@ func (a *App) ListProjects(paths []string) error {
 		default:
 		}
 	}
+	a.island.update(func(s *islandState, _ time.Time) { s.listed = len(p.listed) })
 	return nil
 }
 

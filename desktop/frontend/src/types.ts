@@ -728,7 +728,8 @@ export type IslandConfig = {
   display: "front" | "main" | "pointer";
   labels: Record<
     | "running" | "waiting" | "needs" | "done" | "failed" | "stopped" | "writing" | "approve" | "approving" | "view" | "approveFailed"
-    | "continueFailed" | "noProject" | "runningCount" | "waitingCount" | "endedCount" | "more" | "now" | "minutes" | "hours",
+    | "continueFailed" | "noProject" | "runningCount" | "waitingCount" | "endedCount" | "more" | "now" | "minutes" | "hours"
+    | "empty" | "emptyHint" | "newChat" | "openApp" | "updateBadge" | "updateTitle" | "updateHint" | "idle",
     string
   >;
   verbs: Record<string, string>;

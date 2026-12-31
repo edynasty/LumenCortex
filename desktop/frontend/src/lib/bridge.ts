@@ -751,8 +751,10 @@ export function onProjectState(callback: (state: ProjectState) => void): () => v
   return subscribe("project:state", callback);
 }
 
-/** A thread the user opened from the native island; the window is in front by then. */
-export function onIslandOpen(callback: (target: { path: string; sessionId: string }) => void): () => void {
+/** The window is already in front. Only a thread supplies a nonempty path and sessionId. */
+export type IslandOpenTarget = { path: string; sessionId: string; action?: "new" | "update" };
+
+export function onIslandOpen(callback: (target: IslandOpenTarget) => void): () => void {
   return subscribe("island:open", callback);
 }
 

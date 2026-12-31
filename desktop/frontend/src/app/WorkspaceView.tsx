@@ -10,6 +10,7 @@ import type { CommandId } from "../workbench/commands/default-keybindings";
 import { usePluginCatalog } from "../components/plugins/usePluginCatalog";
 import { useIdeController } from "./hooks/useIdeController";
 import { useIdeNavigate } from "./hooks/useIdeNavigate";
+import { useIsland } from "./hooks/useIsland";
 import { IdeSwitchDialog } from "./IdeSwitchDialog";
 import type { EditorSelectionQuote } from "./hooks/useEditorSelectionQuotes";
 import { useWorkspaceDebug } from "./hooks/useWorkspaceDebug";
@@ -95,6 +96,7 @@ export function WorkspaceView(props: Props) {
     go();
   };
   const openProviders = () => openSettings("models");
+  useIsland(props, { openSettings, closeSettings, closeQuickOpen: ide.quickOpen.onClose, closeAuxiliary, inAgents });
 
   const overlays = (
     <WorkspaceLayers

@@ -11,9 +11,7 @@ import { useStorageHealth } from "./app/hooks/useStorageHealth";
 import { eventsOf, useRuntimeEvents } from "./app/hooks/useRuntimeEvents";
 import { useInspectorSubject } from "./app/hooks/useInspectorSubject";
 import { useSessionMaintenanceActions } from "./app/hooks/useSessionMaintenanceActions";
-import { useIsland } from "./app/hooks/useIsland";
 import { useNoProjectDirectory, useProjects, type Arrival } from "./app/hooks/useProjects";
-import { INSPECTOR_DOCK_MIN } from "./components/app-shell/AppShell";
 import { useComposerDrafts } from "./app/hooks/useComposerDraft";
 import { closeSessionTabs, useWorkbenchRoute } from "./app/hooks/useWorkbenchRoute";
 import { currentWorkspaceGeneration, useOmpImportSheet, useWorkspaceController } from "./app/hooks/useWorkspaceController";
@@ -205,13 +203,6 @@ export default function App() {
       setNotice(null);
     },
   });
-
-  useIsland({ locale, policy, maxSteps, onOpen: (path, sessionId) => {
-    setPaletteOpen(false);
-    setSidebarDrawerOpen(false);
-    if (window.innerWidth < INSPECTOR_DOCK_MIN) setAuxiliary((prev) => ({ ...prev, open: false }));
-    void projects.go(path, { kind: "thread", sessionId, view: "conversation" });
-  } });
 
   function newTask() {
     conversation.resetComposer();
