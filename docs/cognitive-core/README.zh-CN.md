@@ -24,7 +24,7 @@ Cognitive Core 的目标，是让 Agent 不只完成当前任务，还能利用�
 
 本候选补齐范围/时间/证据、正常 SQLite 原生 Graph 与 Experience、普通 Agent 学习工具、证据评估、依赖修订、保留归并及恢复。**候选代码不能算作 main 或 Release 已有能力。**是否合并以提交记录为准。
 
-Experience 是受验程序化宏；原生 belief/negative/abstraction 写入和 Governor 生命周期仍需宿主 SDK 调用。Start 只提示维护候选，不包含 Experience。保留 V-D1 共享 owner 撤回及 V-002/V-003 失败关闭限制。
+Experience 是受验程序化宏；原生 belief/negative/abstraction 写入和 Governor 生命周期仍需宿主 SDK 调用。维护候选和 Experience 都需显式读取。保留 V-D1 共享 owner 撤回及 V-002/V-003 失败关闭限制。
 
 两记录族共用证据、来源、隐私权威，但生命周期与读取路径不同。Cognitive Core 和 Context Space 保持正交，位于同一 Go Module，仅由 `runtime` 组装。
 

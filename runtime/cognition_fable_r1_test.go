@@ -44,7 +44,7 @@ func (f *cognitionFixture) dedupeRows(t *testing.T, sourceID string) []string {
 // FABLE-01: unverified model output never changes what host-supported knowledge is to a reader. A
 // candidate is contested only by a candidate with at least its level of host evidence: a fact whose
 // bound check passed freshly for the reader stays current whatever unverified claims say about its
-// subject, and the Start index and read_knowledge agree on it. The unverified claims read as a conflict.
+// subject. The unverified claims read as a conflict.
 // Once the fact's own check fails it is stale and contests nothing: the correction can be adopted.
 func TestFableVerifiedFactIsNotContestedByUnverifiedClaims(t *testing.T) {
 	t.Run("a claim whose bound check failed", func(t *testing.T) {
@@ -59,13 +59,10 @@ func TestFableVerifiedFactIsNotContestedByUnverifiedClaims(t *testing.T) {
 		verified, unverified := good.Inserted[0], bad.Inserted[0]
 		p := scripted(readStep("r1", verified), readStep("r2", unverified))
 		f.run(t, "use the service port from project cognition", p)
-		index := startApplicability(p.request(t, 0), verified)
+		assertNoCognitionNotice(t, p.request(t, 0), verified, unverified)
 		view := viewIn(t, p.request(t, 1), "r1")
-		if index != knowledge.Current || view.Applicability != knowledge.Current || view.Claim != portFact("8080").Render() {
-			t.Errorf("the verified fact: index %s, read %s (%s) %q", index, view.Applicability, view.Reason, view.Claim)
-		}
-		if strings.Contains(indexRow(p.request(t, 0)), unverified) {
-			t.Errorf("the index names an unverified candidate: %q", indexRow(p.request(t, 0)))
+		if view.Applicability != knowledge.Current || view.Claim != portFact("8080").Render() {
+			t.Errorf("the verified fact: %s (%s) %q", view.Applicability, view.Reason, view.Claim)
 		}
 		if v := viewIn(t, p.request(t, 2), "r2"); v.Applicability != knowledge.Conflict || v.Status != knowledge.StatusCandidateOnly {
 			t.Errorf("the unverified contrary claim reads %s (%s)", v.Applicability, v.Reason)
@@ -98,9 +95,7 @@ func TestFableVerifiedFactIsNotContestedByUnverifiedClaims(t *testing.T) {
 		}
 		r := scripted(readStep("r1", corrected.Inserted[0]), readStep("r2", verified))
 		f.run(t, "use the corrected service port", r)
-		if index := startApplicability(r.request(t, 0), corrected.Inserted[0]); index != knowledge.Current {
-			t.Errorf("the corrected fact in the index: %s (%q)", index, indexRow(r.request(t, 0)))
-		}
+		assertNoCognitionNotice(t, r.request(t, 0), corrected.Inserted[0])
 		if v := viewIn(t, r.request(t, 1), "r1"); v.Applicability != knowledge.Current || v.Claim != portFact("9090").Render() {
 			t.Errorf("the corrected fact %s (%s) %q", v.Applicability, v.Reason, v.Claim)
 		}
@@ -133,9 +128,9 @@ func TestFableVerifiedFactIsNotContestedByUnverifiedClaims(t *testing.T) {
 		verified := good.Inserted[0]
 		p := scripted(readStep("r1", verified), readStep("r2", bad.Inserted[0]), readStep("r3", bad.Inserted[1]))
 		f.run(t, "use the service port from project cognition", p)
-		index := startApplicability(p.request(t, 0), verified)
-		if view := viewIn(t, p.request(t, 1), "r1"); index != knowledge.Current || view.Applicability != knowledge.Current {
-			t.Errorf("the verified fact: index %s, read %s (%s)", index, view.Applicability, view.Reason)
+		assertNoCognitionNotice(t, p.request(t, 0), verified)
+		if view := viewIn(t, p.request(t, 1), "r1"); view.Applicability != knowledge.Current {
+			t.Errorf("the verified fact: %s (%s)", view.Applicability, view.Reason)
 		}
 		for i, call := range []string{"r2", "r3"} {
 			if v := viewIn(t, p.request(t, i+2), call); v.Applicability != knowledge.Conflict {

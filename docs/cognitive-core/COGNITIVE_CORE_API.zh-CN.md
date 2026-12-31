@@ -20,16 +20,20 @@
 
 已启用认知的非维护 Run 提供此工具；permission=read、capability=context.read。
 
-- 参数 `{"ref":"kc_…"}`；省略 ref 则列举。
+- `{}` 列出最近的候选；`{"query":"service port"}` 查找最多 6 条匹配的 qualified 候选；`{"ref":"kc_…"}` 按 ID 打开。`query` 与 `ref` 互斥，匹配不等于证据。
 - `KnowledgeList{context,candidates,truncated}` 最多 20 个 live 定位，只有 ID、枚举和路径；带内容的定位包含维护会话来源。已撤回定位不带路径、检查 ID 或来源依赖。
 - `KnowledgeView` 返回 context、id、status、applicability、reason、claimType、subject、claim、assertion、bindingDigest、rationale、sources（ref/sessionId/withdrawn/missing/changed）、citedPaths（path/blob/state）、checks（id/freshness/atCurrent/observations）、maintenanceSessionId、createdAt。观察包含 outcome、purpose、current、episodeId、at。已撤回/清理候选不返回正文；拒绝或未知 ID 返回 no candidate。
 - 有断言的 subject/claim 由 Core 确定性生成，rationale 为空。模型文字保留在私有维护审计记录中并受隐私清理，不冒充已验证内容。
 - `KnowledgeFraming` 明确：候选是模型输出，current 仅表示宿主绑定到该精确断言的检查对当前读者新鲜通过，工作区事实优先。
-- 单条和带内容列表的来源/维护会话进入读取 Run 的 `derived_origins`。Start 同事务记录 Notice 来源；提交时重查 Fence，撤回前取得的定位不能在撤回后写入。删除也覆盖只看过列表或 Notice 的读者。
+- 详情关联来源及维护会话；带路径的列表条目和按主题命中的条目都关联维护会话，即使没有打开正文。提交工具结果时同事务核验 `source_fences` 并写入 `derived_origins`。撤回覆盖只看过列表的读者，不波及未读取的会话。
 
-## 3. Start Notice — `origin=knowledge`
+## 3. 按需定位与复验
 
-顶层 Start 在 qualified 候选与目标/输入有正相关时追加 `protocol.OriginKnowledge` 用户行。最多 6 条、2048 字节；相关性筛选先于预算，保留匹配冲突/未知信息，不含 subject/claim/rationale。子会话和维护 Run 不注入。写入前最多重验 2 个绑定检查、15 秒；检索排名不产生证据或权限。**此索引不包含 Experience。**
+普通 Start 和宿主 Prepare 不检索候选、不为候选执行检查、不向首轮模型窗口追加内容。历史 `origin=knowledge` 行继续受投影、撤回和删除规则约束。正常任务约束和维护流程不受影响。
+
+顶层 Run 的 `read_knowledge` 可以复验当前主题或列表选中的条目。`knowledgeReader.revalidate` 让整个 Run 共享最多 2 项不同检查，每项至多尝试一次。剩余秒数为 15 减去历次 `runChecks.Decide` 实际耗时之和，耗尽即停止复验。未完成的检查不提供支持，取消会终止读取。显式宿主 API `Engine.ReadKnowledge` 和子会话不会执行候选检查，也不借用其他 Run 的进程结果。
+
+`matchingKnowledge` 在最近 200 条 qualified 记录中检索。`cognitiveRelevance` 计算查询与候选（声明类型、断言渲染文本和引用路径）经 `threadctx.Tokens` 去重后的共同词元数。只保留正分，按 conflict、unknown、current、stale 排序，同类按得分降序，同分保留新近顺序。最多返回 6 条定位，无匹配时返回空列表且不执行检查。按 ID 读取时单独比较同一主题，不依赖该检索窗口。
 
 ## 4. Maintainer 输入 / 输出
 
@@ -66,11 +70,11 @@
 
 证据/候选：`QualifiedResult`、`CognitionResults`、`AppendObservation`、`Candidates`、`Candidate`、`Observations`、`SessionPurpose`、`SourceVersion`、`CreateDerivedSession`，复用 `ActiveConstraintBindings`、`BeginPrivacyDeletion`/`PurgeStep`。CognitionResults 在一个快照选择当前/关联证据及后来的失败；rowid 只用于该语句内顺序，持久身份仍是 `(session_id,seq)`。删除先停派生运行，再清实际依赖，最后重建/截断 WAL。
 
-内部错误：`ErrMaintenanceOff`、`ErrNothingPending`、`ErrMaintenanceLeaseHeld`、`ErrStaleLease`、`ErrSourceChanged`、`ErrNotQualified`、`ErrCandidateNotFound`。Hub 的 `ErrLeaseHeld` 仍表示任务 Lease 冲突。`Evaluator.InRun(seq)` 只暴露本 Evaluator 闭合且未受后续修改/环境变化影响的结果；Start 重验后重新读取绑定，撤销不能混入 current 索引。
+内部错误：`ErrMaintenanceOff`、`ErrNothingPending`、`ErrMaintenanceLeaseHeld`、`ErrStaleLease`、`ErrSourceChanged`、`ErrNotQualified`、`ErrCandidateNotFound`。Hub 的 `ErrLeaseHeld` 仍表示任务 Lease 冲突。`Evaluator.InRun(seq)` 只暴露本 Evaluator 闭合且未受后续修改/环境变化影响的结果；工具复验后重新读取绑定，撤销的绑定不能返回 current。
 
 ## 7. Runtime 事件
 
-`cognition.maintained`、`cognition.inherited`、`cognition.read`、`cognition.revalidation.failed`、`cognition.inheritance.failed` 仅通知，dirty 状态不依赖事件交付。
+`cognition.maintained`、`cognition.read`、`cognition.revalidation.failed` 仅通知，dirty 状态不依赖事件交付。
 
 ## 8. Experience 读取与隐私
 
@@ -124,7 +128,7 @@ AssessCognition 词法查询只检索原生 belief 的标题/正文/标签/断�
 
 - 外部宿主导入 runtime，不导入 internal 包；reader/session ID 是可信宿主参数，不是对不可信网络客户端的认证。
 - EnableCognition 启用追踪和工具；Auto 另行选择有界模型维护，不启用自主 Governor 或隐藏学习后台。
-- Start 只提示维护候选；Experience 需明确召回/应用。存在前提后，提案终态处理、应用检查、反馈和重启恢复由 Framework 自动执行。
+- 维护候选需显式调用 `read_knowledge`；Experience 需明确召回/应用。存在前提后，提案终态处理、应用检查、反馈和重启恢复由 Framework 自动执行。
 - 原生 belief/negative/abstraction 创建/验证、Governor Apply、archive/restore/revoke、容量维护必须由宿主明确调用。SDK 可用不等于生产自动调用。
 - 两记录族共用断言、检查、来源、隐私，但没有合并生命周期、自动桥接或跨族冲突视图。
 - Experience 是 **Verified Procedural Macro（受验程序化宏）**：精确已观察动作、终身八次 Uses、64 KiB Node，反馈/生命周期预留可能提前限制容量。success 表示重现动作并符合回执上的合格结果；预存结果也可能满足，不证明因果收益。Utility 保持 causal_benefit_unmeasured。

@@ -997,20 +997,26 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 		t.Fatal(err)
 	}
 
-	// 3. Session B (Consumer 1): receives OriginKnowledge index, recalls, adopts, applies exact action -> Feedback=1 (success).
+	// 3. Session B explicitly pulls knowledge, recalls, adopts and applies the exact action.
 	baseReqCount := len(srv.requests())
 	var expID string
 	var expVer int64
-	var sawIndex bool
 	srv.setHandler(func(globalStep int, body map[string]any) sseReply {
 		switch globalStep - baseReqCount {
 		case 0:
-			sawIndex = wireHasCognitionIndex(body)
+			if wireHasCognitionIndex(body) {
+				return sseReply{StatusCode: http.StatusBadRequest, ErrorBody: "unsolicited cognition index"}
+			}
 			return sseReply{ToolCalls: []sseToolCall{
 				{ID: "rk1", Name: "read_knowledge", Args: map[string]any{}},
 				{ID: "rec1", Name: "recall_experiences", Args: map[string]any{"query": "build marker procedure"}},
 			}}
 		case 1:
+			var list lcx.KnowledgeList
+			knowledge := wireToolOutputByID(body, "rk1")
+			if err := json.Unmarshal([]byte(knowledge), &list); err != nil || len(list.Candidates) != 1 || list.Candidates[0].Applicability != "current" {
+				return sseReply{StatusCode: http.StatusBadRequest, ErrorBody: "knowledge pull failed: " + knowledge}
+			}
 			var recalled struct {
 				Matches []lcx.ExperienceMatch `json:"matches"`
 			}
@@ -1053,9 +1059,6 @@ func TestCLICognitionCrossSessionClosedLoopNegativeLearningIsolationAndRecovery(
 	consOut, errOut, err := runCLISubprocess(t, ws, nil, "agent", "reuse build marker for service port")
 	if err != nil {
 		t.Fatalf("consumer agent: %v\nout=%s\nstderr=%s", err, consOut, errOut)
-	}
-	if !sawIndex {
-		t.Fatalf("Session B expected [runtime] Project cognition index in prompt")
 	}
 	var consRes lcx.AgentResult
 	if err := json.Unmarshal([]byte(consOut), &consRes); err != nil {

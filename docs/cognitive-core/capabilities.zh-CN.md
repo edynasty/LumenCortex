@@ -6,7 +6,7 @@
 |---|---|---|---|
 | 工作/情景记忆 | 已有 Task State、Notes、Session | 复用，不新增记忆系统 | 持久化、恢复和来源回归；隐藏推理不进入记忆。 |
 | Scope/Time/Evidence | 已有 Harness 边界 | 统一 `Scope`、`Times`、`Evidence` 和原生 Graph | 范围、历史收窄、CAS、证据/隐私回归；只有五类结构化断言。 |
-| 任务相关注意力 | 已有 Light 与 Thread Recall | 任务知识索引、分词经验召回 | 相关定位与警告优先；相似不等于适用，未测通用召回质量。 |
+| 任务相关注意力 | 已有 Light 与 Thread Recall | 显式知识查询、分词经验召回 | 相关定位与警告优先；相似不等于适用，未测通用召回质量。 |
 | 证据判断 | 模型加 Work Unit 约束 | `AssessCognition`、工具、固定前提和冲突命题 | CC-005 红绿及真实决策工具/撤销回归；不是通用因果推理。 |
 | 经验提取 | 不含扩展候选 | Run 内提案、终态提取与验证 | `TestCompletionLearningThroughOrdinaryTools`；不接受模型自填执行证据。 |
 | 独立采纳与应用 | 不含扩展候选 | adopt/apply 工具复用普通执行 | 匹配原操作、重查条件、策略/Hook/预算和 SQLite 回执；不做参数化重放。 |
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | 工作 / 情景记忆 | Session、Task State、Notes、执行与检查 | 既有 Agent Loop 和持久终态 | 不保存私有推理。 |
 | 语义候选维护 | `EnableCognition`、`MaintainCognition`、`CognitionOptions.Auto` | 显式批次；`CognitionOptions.Auto` 是长期运行 Engine 的 SDK 可选后台批次（顶层运行结束后触发）；CLI `LCX_COGNITION_AUTO` 在关闭前同步运行一次有界批次 | `cognition_candidates` 不自动转为原生 Graph。Auto 可调用配置模型，本轮未启用付费测试。 |
-| 候选启动注意力 | `ReadKnowledge` 诊断 | 顶层 `knowledgeIndexRow` 与 `BeginRun(Notices, NoticeSources)` | 最多 6 条 / 2048 字节，不包含 Experience。 |
+| 候选发现 | `ReadKnowledge` 诊断 | 模型选择 `read_knowledge` | 列出最近 20 条或按主题查找最多 6 条 qualified 候选。Start 和宿主 Prepare 不查找、不复验候选。 |
 | 经验发现 | `RecallExperiences`、`ReadExperience` | 模型选择 `recall_experiences` 或 `read_thread` | 没有自动开局索引，不保证模型一定调用。 |
 | 经验提案 / 提取 | `ExtractExperience`、`ValidateExperience` | 模型调用 `propose_experience`；含子会话在内的合格 Run 结束后自动结算 | 必须有完整真实来源和获准检查，不能只学一段总结。 |
 | 采纳 / 实际复用 | `AdoptExperience` | 模型调用 `adopt_experience`，再经普通 Callback 调用 `apply_experience` | 精确步骤/参数；无宿主重放 API；终身八次 Uses 及字节限制。 |

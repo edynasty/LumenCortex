@@ -85,7 +85,7 @@ func TestCognitionCurrentReadReflectsBindingRevocation(t *testing.T) {
 	}
 }
 
-func TestCognitionStartIndexRechecksRevokedBinding(t *testing.T) {
+func TestCognitionExplicitReadRechecksRevokedBinding(t *testing.T) {
 	f := newCognitionFixture(t, true)
 	ext := t.TempDir()
 	started, release := filepath.Join(ext, "started"), filepath.Join(ext, "release")
@@ -141,9 +141,7 @@ func TestCognitionStartIndexRechecksRevokedBinding(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if app := startApplicability(p.request(t, 0), r.Inserted[0]); app == knowledge.Current {
-		t.Fatalf("start inherited revoked support as current: %s", app)
-	}
+	assertNoCognitionNotice(t, p.request(t, 0), r.Inserted[0])
 	if view := viewIn(t, p.request(t, 1), "read"); view.Applicability != knowledge.CandidateOnly {
 		t.Fatalf("reader ignored binding revocation: %+v", view)
 	}

@@ -476,11 +476,10 @@ func insertNoticeSources(ctx context.Context, conn *sql.Conn, id string, seq int
 	return insertEdges(ctx, conn, id, "", "", edges)
 }
 
-// FinalizeAdmittedSetup applies decisions that required executing approved checks. Publish only
-// while the same Run still owns the session and no source or consumer fence prevents the write.
-func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state *TaskStateWrite, notice protocol.Message, sources []string) (int64, error) {
-	seq := int64(-1)
-	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+// FinalizeAdmittedSetup commits approved constraint decisions only if the admitted
+// Run still owns the session and the consumer is not fenced.
+func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state TaskStateWrite) error {
+	return s.writeTx(ctx, func(conn *sql.Conn) error {
 		if err := requireNoticeOwner(ctx, conn, owner); err != nil {
 			return err
 		}
@@ -489,37 +488,11 @@ func (s *Store) FinalizeAdmittedSetup(ctx context.Context, owner RunOwner, state
 		} else if fenced {
 			return ErrFenced
 		}
-		if state != nil {
-			version, err := putTaskState(ctx, conn, owner.SessionID, *state)
-			if err != nil {
-				return err
-			}
-			if _, err := conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=? WHERE id=?`, version, owner.SessionID); err != nil {
-				return err
-			}
-		}
-		if notice.Origin == "" {
-			return nil
-		}
-		for _, source := range sources {
-			if err := sessionExists(ctx, conn, source); err != nil {
-				return err
-			}
-			if _, fenced, err := sessionFence(ctx, conn, source); err != nil {
-				return err
-			} else if fenced {
-				return ErrFenced
-			}
-		}
-		raw, err := json.Marshal(notice)
+		version, err := putTaskState(ctx, conn, owner.SessionID, state)
 		if err != nil {
 			return err
 		}
-		seq, err = appendMessageRow(ctx, conn, owner.SessionID, notice.Role, raw, "")
-		if err != nil {
-			return err
-		}
-		return insertNoticeSources(ctx, conn, owner.SessionID, seq, sources)
+		_, err = conn.ExecContext(ctx, `UPDATE sessions SET context_base_version=? WHERE id=?`, version, owner.SessionID)
+		return err
 	})
-	return seq, err
 }

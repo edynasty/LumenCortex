@@ -53,7 +53,9 @@ Workflow 的共享 `EffectiveAllowlist` 保留 nil/空列表区别：nil 表示�
 - **ICRA-004 / V-003，治理：**快照投影 canonicalNodeId/storageTier，重复组排除已归档或规范化别名。预校验拒绝既有/同批别名链及 archived/invalid 规范目标；实际写入仍由 CAS 事务决定，不自动后台执行。
 - **继承的 Fable 修复：**反馈要求原动作的完整重现与应用结束时观察，结算不改用后来的结果；仅 Uses 并发或来源后来推进不会丢失既有结果。子 Run 终态结算；失败动作不能验证为正例。稳定 Experience owner 防止删除后的旧身份重新出现；容量预留保障反馈和生命周期写入。精确 Finding/提交/测试对应见 [Ledger](finding-ledger.md)。
 
-两记录族仍不同：维护候选服务 read_knowledge/Start，原生 Node 服务 assessment/Governor/Experience。它们共用来源/检查/Fence，但不自动桥接生命周期或做跨族冲突检测。belief/negative/abstraction 创建与保留属于显式宿主 SDK；Experience 没有自动开局索引。本轮不实施 Context Space/window、不新增生产包；同一 Go Module 仅由 runtime 组装两正交平面。
+两记录族仍不同：维护候选服务 `read_knowledge`，原生 Node 服务 assessment/Governor/Experience。它们共用来源/检查/Fence，但不自动桥接生命周期或做跨族冲突检测。belief/negative/abstraction 创建与保留属于显式宿主 SDK。两类记录均无自动开局索引。本轮不实施 Context Space/window、不新增生产包；同一 Go Module 仅由 runtime 组装两正交平面。
+
+普通 Start 和宿主 Prepare 不检索候选或追加定位行。`read_knowledge` 可列出最近的候选、按主题检索或按 ID 打开；列表在最近 200 条内评估（主题检索只看 qualified），普通列表最多 20 条，主题检索最多 6 条，详情单独比较同一主题。顶层读者共用 `knowledgeReader.revalidate` 的预算：每项绑定检查至多一次，最多 2 项，剩余时间为 15 秒减去历次 `runChecks.Decide` 实际耗时之和，耗尽后仅评估已有证据。复验后重新读取作用域和绑定，仅追加合格观察。工具结果提交时记录来源并核验围栏，历史定位行仍受投影与清理保护。
 
 接受 V-D1：任一已有 Use 的消费者撤回后共享 owner 被 fence，整条经验不可用；仅依赖 origin 的会话不被连带 fence，但前提 stale。V-002 仍有 tier 改动失效与采纳 CAS 失败；V-003 仍有部分提交时才拒绝。这些限制不允许弱化检查。Experience 是受验程序化宏，结果匹配（含预存结果）不测量因果收益，保持 causal_benefit_unmeasured。
 

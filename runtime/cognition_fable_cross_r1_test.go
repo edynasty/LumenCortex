@@ -64,9 +64,7 @@ func TestFableConcurrentRunsDoNotOutliveANewerFailure(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("run X did not reach its second step")
 	}
-	if app := startApplicability(x.request(t, 0), id); app != knowledge.Current {
-		t.Fatalf("X's index %s: %q", app, indexRow(x.request(t, 0)))
-	}
+	assertNoCognitionNotice(t, x.request(t, 0), id)
 	if v := viewIn(t, x.request(t, 1), "r1"); v.Applicability != knowledge.Current {
 		t.Fatalf("X's first read %+v", v)
 	}
@@ -77,9 +75,7 @@ func TestFableConcurrentRunsDoNotOutliveANewerFailure(t *testing.T) {
 	writeFile(t, external, "9090\n")
 	y := scripted(readStep("r1", id))
 	ySession := f.run(t, "use the service port after the change", y)
-	if app := startApplicability(y.request(t, 0), id); app != knowledge.Stale {
-		t.Fatalf("Y's index %s: Y reused the PASS of the concurrent run X (%q)", app, indexRow(y.request(t, 0)))
-	}
+	assertNoCognitionNotice(t, y.request(t, 0), id)
 	if v := viewIn(t, y.request(t, 1), "r1"); v.Applicability != knowledge.Stale {
 		t.Fatalf("Y's read %+v", v)
 	}
@@ -118,9 +114,7 @@ func TestFableConcurrentRunsDoNotOutliveANewerFailure(t *testing.T) {
 	writeFile(t, external, "8080\n")
 	z := scripted(readStep("r1", id))
 	f.run(t, "use the service port after the restore", z)
-	if app := startApplicability(z.request(t, 0), id); app != knowledge.Current {
-		t.Fatalf("after the restore the index says %s", app)
-	}
+	assertNoCognitionNotice(t, z.request(t, 0), id)
 	if v := viewIn(t, z.request(t, 1), "r1"); v.Applicability != knowledge.Current {
 		t.Fatalf("after the restore %+v", v)
 	}

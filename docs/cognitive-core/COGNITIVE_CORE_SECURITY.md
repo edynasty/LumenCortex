@@ -48,29 +48,29 @@ Status: isolated Cognitive Core v1.0 integration, input `8c30f75`, 2026-11-16; [
 
 | Event | Applicability | Test |
 |---|---|---|
-| Unrelated file change | `unknown` until a Start reruns the bound check for its run → `current` for that run | `TestCognitionVerticalSlice` |
+| Unrelated file change | `unknown` until an explicit pull reruns the bound check → `current` for that run | `TestCognitionVerticalSlice` |
 | Indirect dependency change (file the check reads, not cited) | `unknown` → rerun fails → `stale`; history keeps both passes | same |
 | External environment / network / clock dependency | A process PASS is never reused by another run or a host read. An inherited process-environment change or side-effect tool ends same-run reuse immediately; a newer non-passing result of the same check at the same state, recorded by a concurrent run, ends it too (`unknown`); other unobservable dynamic dependencies retain the bounded 5-minute same-run window | `TestIndependentFreshAtUse`, `TestCognitionRunEnvironmentChangeRevokesPass`, `TestFableConcurrentRunsDoNotOutliveANewerFailure` |
 | Source session corrected (new run, new answer) | old candidate `stale` (`sources[].changed`); the new version is maintained again; a batch whose source changed mid-pass is refused (`ErrSourceChanged`) | `TestIndependentSourceVersion`, `TestCommitRefusesASourceChangedAfterItsBatchWasRead` |
 | Cited file changed / deleted | `stale` / `source_missing`; restored file → `current` | `TestCognitionSourceMissingAndCitedChange` |
-| Source session row gone | `source_missing`, not indexed | same |
+| Source session row gone | `source_missing`, excluded from focused search | same |
 | Source deleted via Engine / revoked (`RevokeSource`) | fence reaches maintenance session and every run that read the candidate → `withdrawn`, text no longer served | same + `TestCognitionConflictAndWithdrawal` |
 | Two candidates disagree on a subject | Decided by host evidence (`knowledge.EvidenceLevel`): a candidate is `conflict` only against a different claim with at least its own level. Equal levels are both `conflict`, Core does not pick; an unsupported (`candidate_only`) claim reads `conflict` and never moves a host-supported fact off `current`/`unknown` | `TestCognitionConflictAndWithdrawal`, `TestFableVerifiedFactIsNotContestedByUnverifiedClaims`, `TestCognitionFiveAssertionSupportBoundaries` |
 | Private (privacy-fenced) source | recorded `sensitivity=private`; `fixBatch` skips it and `Validate` refuses a private ref | unit: `TestValidateKeepsOnlyReferencesCoreIssued` |
 | Privacy deletion of a source a maintainer already read | Core cancels derived runs, acquires their cross-process run locks, blanks candidate text/paths/identities, purges maintenance content and runtime events, rewrites inherited copies, VACUUMs and truncates WAL. Pending means not completed; repeated Open resumes safely | `TestIndependentPrivacyDeletion`, `TestCognitionPrivacy*`, `TestCognitionPurgeVacuumFailureRetainsPendingAndRetries` |
 | A reader restated, in its own answer, a candidate derived from a session deleted later | The copies Core made (tool results, events) are rewritten. The reader's own model output is not; from the deletion on the reader is withdrawn as a source, is in no maintenance batch, `read_thread`/recall return none of it, its thread cannot be continued and a host page marks every row withheld. Removing that text needs a deletion of the reader | `TestFableRestatingReaderIsIsolatedByPrivacyDeletion` |
 | Schema dependency outside the approved regular-file input set | Error, never version-bound support; network/external/symlink dependencies cannot inherit a workspace PASS | `TestCognitionSchemaCannotPromoteExternalUnversionedDependency`, `TestSchemaRejectsDependencyOutsideApprovedInputSet` |
-| Binding revoked while a maintainer or revalidation check runs | Commit rechecks active exact support transactionally; Start rebuilds binding authority before producing its index | `TestCognitionCommitRefusesRevokedSupportAtomically`, `TestCognitionStartIndexRechecksRevokedBinding` |
+| Binding revoked while a maintainer or revalidation check runs | Commit rechecks active exact support transactionally; the explicit reader rebuilds binding authority before returning | `TestCognitionCommitRefusesRevokedSupportAtomically`, `TestCognitionExplicitReadRechecksRevokedBinding` |
 
 ## 5. Availability
 
-Maintenance failure never blocks a main run: the background trigger runs after main-run finalization, so its source version includes delivery Task State. A main run started while the maintainer is blocked completes (`TestCognitionBackgroundMaintenance`). A failed pass leaves `pending_state=failed` and the cursor unchanged. Inheritance errors are published as `cognition.inheritance.failed`; the run starts without the index.
+Maintenance failure never blocks a main run: the background trigger runs after main-run finalization, so its source version includes delivery Task State. A main run started while the maintainer is blocked completes (`TestCognitionBackgroundMaintenance`). A failed pass leaves `pending_state=failed` and the cursor unchanged. Candidate lookup errors belong to the explicit read, never to Start or Host Prepare.
 
 ## 6. Residual risks (not mitigated here)
 
 - A bound check proves only what it verifies; the host's binding decides that the check verifies the assertion. A host binding a weak check to an assertion is trusted as given. No semantic verification of free text exists; free text never becomes `current`.
 - Structured assertions are displayed only as Core's exact subject/claim rendering, with no model rationale. Free-text `candidate_only` content remains untrusted data, not verified instructions.
-- Start indexes are task-relevance ranked and bounded to 6 locators without claim text; selection is not correctness. Large Experience-domain scans remain a performance limitation, not permission to add another database.
+- Focused searches return up to 6 matching locators without claim text and with maintenance provenance. Selection is not correctness. Large Experience-domain scans remain a performance limitation, not permission to add another database.
 - Secrets copied into a claim by the maintainer are not detected (instruction only).
 - Same-UID local processes can still write the SQLite file (existing SECURITY-003 boundary, unchanged).
 - Privacy guarantees cover Core-managed live/recoverable SQLite files and normal read paths, not SSD forensic erasure, backups or copies outside Core's ownership.

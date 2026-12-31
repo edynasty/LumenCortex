@@ -8,7 +8,6 @@ import (
 	"github.com/edynasty/LumenCortex/internal/agent"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/taskstate"
-	"github.com/edynasty/LumenCortex/protocol"
 )
 
 // HostRunAdmission identifies the durable Start accepted by the supervisor.
@@ -102,40 +101,20 @@ func hostPreparation(start *hostRunStart, prepare func(context.Context, *agent.O
 	return prepare
 }
 
-func (e *Engine) prepareAdmittedHost(ctx context.Context, owner session.RunOwner, query, workspace string, checks runChecks, inherit bool) error {
+func (e *Engine) prepareAdmittedHost(ctx context.Context, owner session.RunOwner, checks runChecks) error {
 	state, err := e.loadTaskState(ctx, owner.SessionID)
 	if err != nil {
 		return err
 	}
-	var update *session.TaskStateWrite
-	if len(state.Constraints) != 0 {
-		if err := e.decideConstraints(ctx, owner.RunID, &state, checks); err != nil {
-			return err
-		}
-		raw, err := state.Encode()
-		if err != nil {
-			return err
-		}
-		update = &session.TaskStateWrite{Base: state.Version, Reason: taskstate.ReasonStart, JSON: raw}
-	}
-	var notice protocol.Message
-	var sources []string
-	if inherit {
-		var err error
-		notice, sources, _, err = e.knowledgeIndexRow(ctx, owner.SessionID, owner.RunID, workspace, query, checks)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			e.events.publish("cognition.inheritance.failed", owner.SessionID, map[string]any{"runId": owner.RunID, "error": err.Error()})
-		}
-	}
-	if update == nil && notice.Origin == "" {
+	if len(state.Constraints) == 0 {
 		return ctx.Err()
 	}
-	seq, err := e.store.FinalizeAdmittedSetup(ctx, owner, update, notice, sources)
-	if err == nil && seq >= 0 {
-		e.events.publish("session.message", owner.SessionID, map[string]any{"runId": owner.RunID, "seq": seq, "role": notice.Role, "origin": notice.Origin})
+	if err := e.decideConstraints(ctx, owner.RunID, &state, checks); err != nil {
+		return err
 	}
-	return err
+	raw, err := state.Encode()
+	if err != nil {
+		return err
+	}
+	return e.store.FinalizeAdmittedSetup(ctx, owner, session.TaskStateWrite{Base: state.Version, Reason: taskstate.ReasonStart, JSON: raw})
 }

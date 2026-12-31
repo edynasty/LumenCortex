@@ -22,7 +22,7 @@ flowchart LR
 | Domain | Problem and implementation | Shared output / boundary |
 |---|---|---|
 | Memory | Task State and bounded context hold working memory; Sessions/executions/checks are episodes; `cognition_candidates` and native graph beliefs are semantic records; typed Experience is procedural memory. | Source-preserving immutable revisions in the same store. No second memory database. |
-| Attention | Existing Notes/thread recall and Context Graph remain the retrieval foundation. `knowledgeIndexRow` ranks task-relevant locators; `RecallExperiences` uses `threadctx.Tokens` and prioritizes matching warnings. | A score selects attention, never truth. Limits and required dependencies remain explicit. |
+| Attention | Existing Notes/thread recall and Context Graph remain the retrieval foundation. Explicit `read_knowledge` queries rank matching locators; `RecallExperiences` uses `threadctx.Tokens` and prioritizes matching warnings. | A score selects attention, never truth. Limits and required dependencies remain explicit. |
 | Reasoning | The model interprets the task and proposes action. `AssessCognition`/`assess_cognition` evaluates exact assertions, pinned premises, freshness and contradictory peers. | `fact`, `inference`, `hypothesis`, `decision`, `unknown`, `experience`; `current`, `candidate_only`, `unknown`, `stale`, `conflict` applicability. Framework does not implement a universal proof engine. |
 | Learning | `propose_experience` queues bounded structure. Terminal finalization extracts from the real episode and runs host-bound checks. Recall/adopt/apply connect that result to later Agent actions. | Adoption is not execution. Application receipts and independently checked feedback determine success/failure/unknown. |
 | Belief Revision | Native revisions pin dependencies. Uses-only Experience revisions preserve a premise; changed definitions, validation, state, scope or lifecycle invalidate it. Counterexamples require an explicit new definition before revalidation. | History, outcome, reason and source identity remain. An unavailable premise yields stale without disclosing its content. No model self-approval. |
@@ -43,7 +43,7 @@ flowchart LR
 ## Data and execution flow
 
 1. Host enables cognition and approves exact assertions/checks. These are separate permissions.
-2. A normal run gets bounded relevant locators, reads Notes/knowledge/Experience as untrusted context and records evidence-aware decisions. A requested `continue` is not endorsed if prerequisites remain unknown, stale, incomplete or conflicting. Ask/defer/stop are explicit proposals, not hidden autonomous work.
+2. A normal run can request bounded relevant locators, reads Notes/knowledge/Experience as untrusted context and records evidence-aware decisions. A requested `continue` is not endorsed if prerequisites remain unknown, stale, incomplete or conflicting. Ask/defer/stop are explicit proposals, not hidden autonomous work.
 3. The model may propose a structured conditional lesson during the run. It cannot provide source IDs, execution success, evidence or authority as self-certification.
 4. The existing terminal boundary extracts the proposal against actual run/task/execution/check records. Complete failed episodes and negative outcomes are retained; an answer-only or incomplete episode cannot validate a procedure.
 5. A later independent consumer checks every condition before adoption, then explicitly submits the same observed action sequence for application. `apply_experience` matches tool names/canonical argument digests; existing callback dispatch enforces ordinary policy, allowlists, workflow, budget and hooks. No commands are auto-replayed from stored prose.
@@ -57,7 +57,7 @@ Semantic extraction through `MaintainCognition` remains the existing optional, b
 
 `runtime` is the sole composition point. Cognitive packages do not import `internal/window` or a Context Space package; window code does not import cognition. Both stay in the same Go module. This integration does not implement ProjectPrefix, a Reference Directory, safepoint compaction or a second manager.
 
-Existing `BeginRun(Notices, NoticeSources)` and tool-result provenance transactions remain the disclosure boundaries. The Start index automatically advertises maintenance candidates, **not Experience**. Experience recall/proposal/application tools require the model to select them; terminal settlement and recovery are framework-driven. Belief/negative/abstraction creation, Governor lifecycle and capacity maintenance remain host SDK actions, not automatic production learning. [The capability matrix](capabilities.md) identifies each entrypoint.
+Start and Host Prepare do not inspect or inject maintenance candidates. The `read_knowledge` tool commits source dependencies with its results; historical notices retain their original fences. Experience recall/proposal/application tools require the model to select them; terminal settlement and recovery are framework-driven. Belief/negative/abstraction creation, Governor lifecycle and capacity maintenance remain host SDK actions, not automatic production learning. [The capability matrix](capabilities.md) identifies each entrypoint.
 
 
 ## Boundaries and trade-offs

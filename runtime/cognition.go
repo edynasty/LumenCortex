@@ -32,10 +32,8 @@ import (
 // assertion to a check (the ConstraintBinding approvals of ADR-0017). Core, never the maintainer, picks
 // the check; the bound checks run in one closed episode; only a pass of the check bound to a candidate's
 // own assertion qualifies it. Candidates, observations, dedupe records and the cursor commit in one
-// transaction under the lease, and only if every source is still the version the maintainer read. A
-// later top-level Start receives a bounded index of the adopted candidates that apply to its scope,
-// never their text, after it established fresh support for at most MaxRevalidations of them;
-// read_knowledge pulls a candidate.
+// transaction under the lease, and only if every source is still the version the maintainer read.
+// Later runs discover candidates and establish fresh support only on explicit read_knowledge calls.
 
 // CognitionOptions say how this Engine maintains a project's cognition. Cognition is enabled per project
 // with EnableCognition, which is durable; without it these options do nothing.
@@ -61,11 +59,9 @@ const (
 	// maxSourceProjectionBytes bounds one source's projection in a batch; a larger one is handed over as
 	// an incomplete locator the maintainer opens with read_thread.
 	maxSourceProjectionBytes = 8 << 10
-	// maxKnowledgeIndexBytes bounds the cognition index row of a Start.
-	maxKnowledgeIndexBytes = 2048
 	// maxKnowledgeList bounds the candidates read_knowledge lists.
 	maxKnowledgeList = 20
-	// maxAssessedCandidates bounds the candidates a Start or a listing assesses.
+	// maxAssessedCandidates bounds the candidates a listing or subject comparison assesses.
 	maxAssessedCandidates = 200
 )
 

@@ -26,6 +26,14 @@ before preparation pending the session launch contract.
 
 The imported `91af861` candidate has scoped evidence, native graph revisions, privacy fences and conditional Experience APIs. Ordinary Agent runs did not traverse the Experience lifecycle; unrelated successful tools could be mistaken for strategy reuse. Graph retention, pinned dependencies and evidence-aware decisions needed a shared execution/state boundary.
 
+### Candidate discovery is pull-only
+
+Enabling cognition offers tools; it does not request a search. Neither ordinary Start nor admitted Host preparation may read candidate records, fingerprint files for cognition, execute candidate checks or insert locators in the transcript, system prompt or Task State. Existing Task State constraints, terminal maintenance, recovery and the fences on historical `origin=knowledge` messages are independent of this rule.
+
+An explicit `read_knowledge` lists candidates, searches by topic or opens an ID. Only a top-level tool reader can rerun approved checks. Across its calls, `knowledgeReader.revalidate` attempts each bound check at most once, at most `MaxRevalidations` (2) distinct checks in total. Its remaining check time starts at `RevalidationBudget` (15 s) and decreases by the elapsed wall time of each `runChecks.Decide` call; no further checks run at or below zero. A timeout is not evidence. Caller cancellation propagates. The reader reloads scope and support after an attempt. `Engine.ReadKnowledge` is a read-only host diagnostic, not a run. Tool results commit their source dependencies under `source_fences` before disclosure; a non-reader acquires no candidate edge.
+
+For a focused query, `matchingKnowledge` uses `cognitiveRelevance`: the score is the cardinality of the intersection of distinct `threadctx.Tokens` from the query and from the claim type, rendered assertion and cited paths. Discard zero matches. Order by conflict, unknown, current, stale; within a class use descending score, retaining newest-first order on ties. Return up to 6 matches among the newest 200 qualified records. This ranking is not authority; a match itself carries maintenance provenance.
+
 ## Decision
 
 1. Reuse one Engine, Agent Loop, SQLite Store, evaluator, source graph, Governor and existing maintenance lease. No new service, database, scheduler or autonomous Agent.

@@ -303,6 +303,38 @@ func freshnessEpisodeGate(t *testing.T) (string, <-chan struct{}, chan<- struct{
 	return server.URL, entered, release
 }
 
+// Cancelling the reader while its approved command is blocked must cancel the
+// check, not publish an observation or turn the interrupted run into success.
+func TestCognitionExplicitReadCancellation(t *testing.T) {
+	url, entered, _ := freshnessEpisodeGate(t)
+	t.Setenv("LC_PULL_BLOCK", "no")
+	command := `if test "$LC_PULL_BLOCK" = yes; then curl --noproxy '*' -fsS '` + url + `'; fi`
+	f, id := workUnitFreshnessChecks(t, fmt.Sprintf(`{"port":{"kind":"test","command":%q,"required":false}}`, command))
+	t.Setenv("LC_PULL_BLOCK", "yes")
+	r := startFreshnessRun(t, f.engine)
+	r.send(t, cogCall("read_knowledge", `{"ref":"`+id+`"}`))
+	select {
+	case <-entered:
+	case <-r.done:
+		t.Fatalf("reader stopped before the check: %v", r.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("explicit read never reached its check")
+	}
+	r.cancel()
+	select {
+	case <-r.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled reader waited for the revalidation budget")
+	}
+	row, err := f.engine.store.Get(t.Context(), r.id)
+	if err != nil || row.Status != "interrupted" {
+		t.Fatalf("cancelled reader status %s: %v", row.Status, err)
+	}
+	if obs := f.observations(t, id); len(obs) != 1 || obs[0].Purpose != session.ObservationAdoption {
+		t.Fatalf("cancelled check left an observation: %+v", obs)
+	}
+}
+
 // Reads straddle the real CloseEpisode transaction. Open/cancelled/changed
 // episodes are not failures; a stable close makes the very next read unknown.
 func TestCognitionWorkUnitFailureEpisodeInterleaving(t *testing.T) {
@@ -315,10 +347,13 @@ func TestCognitionWorkUnitFailureEpisodeInterleaving(t *testing.T) {
 			checks := fmt.Sprintf(`{"port":{"kind":"test","command":%q,"required":false},"gate":{"kind":"test","command":%q,"required":false}}`, command, "curl --noproxy '*' -fsS '"+url+"'")
 			f, id := workUnitFreshnessChecks(t, checks)
 			x := startFreshnessRun(t, f.engine)
+			if x.read(t, id).Applicability != knowledge.Current {
+				t.Fatal("X never established current")
+			}
 			old := f.observations(t, id)[0]
 			y := startFreshnessRun(t, f.engine)
-			if x.read(t, id).Applicability != knowledge.Current || y.read(t, id).Applicability != knowledge.Current {
-				t.Fatal("both runs must establish their own PASS")
+			if y.read(t, id).Applicability != knowledge.Current {
+				t.Fatal("Y never established current")
 			}
 			writeFile(t, external, "9090\n")
 			prepareFreshnessUnit(t, y, "gated", "port", "gate")
@@ -541,6 +576,9 @@ func TestCognitionWorkUnitFailureDefinitionAndApprovalIsolation(t *testing.T) {
 			id := adopted.Inserted[0]
 			f.answer = func([]string) string { return `{"candidates":[]}` }
 			x := startFreshnessRun(t, f.engine)
+			if x.read(t, id).Applicability != knowledge.Current {
+				t.Fatal("X never established current before the old-definition failure")
+			}
 			y := startFreshnessRun(t, f.engine)
 			writeFile(t, external, "9090\n")
 			failed := workUnitPortCheck(t, f.engine, y, "old-definition", evaluator.StatusFailed)

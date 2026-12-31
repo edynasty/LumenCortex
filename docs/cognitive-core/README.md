@@ -36,7 +36,7 @@ The workspace evidence directory is not automatically part of the Core Git repos
 - This candidate adds Scope/Time/Evidence, normal SQLite native graph and Experience, ordinary Agent learning tools, evidence assessment, dependency revisions, governed retention/consolidation and recovery. None is a new main/release claim.
 - Final Astra/Fable/Gemini review candidates and their fixes must not be described as merged or released merely because their local branches have test evidence.
 - Current implementation is not proof of general intelligence, autonomous learning, universal reasoning, or measured improvement on future tasks.
-- Experience is a Verified Procedural Macro; native belief/negative/abstraction writers and Governor lifecycle remain host SDK capabilities. Start advertises maintenance candidates, not Experience. V-D1 shared-owner withdrawal and V-002/V-003 fail-closed limits remain accepted.
+- Experience is a Verified Procedural Macro; native belief/negative/abstraction writers and Governor lifecycle remain host SDK capabilities. Candidate discovery and Experience recall both require explicit reads. V-D1 shared-owner withdrawal and V-002/V-003 fail-closed limits remain accepted.
 - The two record families share evidence/source/privacy authority but retain different lifecycles and read paths. Cognitive Core and Context Space remain orthogonal, within one Go module and composed only by `runtime`.
 
 ## Design invariant

@@ -49,10 +49,10 @@ const (
 	MaxCitedPaths = 4
 	// MaxSourceRefs bounds the sources one candidate cites.
 	MaxSourceRefs = 8
-	// MaxLocators bounds the cognition index a Start receives.
+	// MaxLocators bounds a focused read_knowledge query.
 	MaxLocators = 6
-	// MaxRevalidations and RevalidationBudget bound the checks a Start runs to establish fresh support
-	// for the candidates it inherits.
+	// MaxRevalidations and RevalidationBudget bound the checks a top-level run may
+	// execute across all explicit read_knowledge calls to establish fresh support.
 	MaxRevalidations   = 2
 	RevalidationBudget = 15 * time.Second
 	// RunReuseWindow bounds how long a run reuses a run-bound observation it made itself (FreshnessRun).

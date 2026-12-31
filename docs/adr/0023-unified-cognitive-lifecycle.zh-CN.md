@@ -9,6 +9,14 @@
 
 `91af861` 已有范围、证据、原生 Graph、Fence 和 Experience API，但普通 Agent 没有经过完整学习链；无关成功工具可能被计为策略复用。保留、固定依赖和证据判断也缺少统一执行边界。
 
+### 候选知识只按需读取
+
+启用认知只提供工具，不代表请求检索。普通 Start 和宿主准入后的 Prepare 都不读取候选记录、不为认知计算文件指纹或执行候选检查，也不把定位信息写入对话、系统提示或 Task State。既有 Task State 约束、终态维护、恢复和历史 `origin=knowledge` 消息的来源围栏继续生效。
+
+显式调用 `read_knowledge` 才会列举候选、按主题检索或按 ID 打开。只有顶层工具读者可执行获批复验。整个 Run 共享 `knowledgeReader.revalidate` 预算：同一绑定检查至多尝试一次，合计不超过 `MaxRevalidations`（2 项）。剩余检查时间初值为 `RevalidationBudget`（15 秒），每次扣除 `runChecks.Decide` 的实际耗时，剩余时间不大于零时不再执行。超时不构成证据，调用方取消向上传播，尝试后重新核对作用域和支持依据。宿主 `Engine.ReadKnowledge` 只做诊断，不冒充 Run。工具结果在暴露前按 `source_fences` 校验并提交来源依赖；未读取的会话不产生候选依赖边。
+
+按主题检索时，`matchingKnowledge` 使用 `cognitiveRelevance`：分数是查询与候选（声明类型、断言渲染文本、引用路径）分别经 `threadctx.Tokens` 去重后所得词元集合的交集大小。零分不返回。按 conflict、unknown、current、stale 排序，同类按分数降序，同分保留新近顺序。从最近 200 条 qualified 记录中返回最多 6 条命中。排序不授予权威，命中本身也关联维护会话来源。
+
 ## 决定
 
 1. 复用一个 Engine、Agent Loop、SQLite Store、Evaluator、来源图、Governor 和既有 Maintenance Lease，不新建服务、数据库、调度器或自主 Agent。

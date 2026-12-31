@@ -821,7 +821,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		policy: policy, trusted: plan.trusted, cognition: &cognitionOn, maintenance: maintenance,
 		subagents: opts.subagents, tasks: opts.tasks != nil, spawnAgents: plan.spawnAgents,
 		allow: opts.ToolAllowlist, deny: opts.ToolDenylist, skills: newSkillReader(prompt.Skills.Eligible),
-		eval: opts.EvalEnabled, registry: mcpRegistry, clientMCP: clientMCP, ev: ev,
+		eval: opts.EvalEnabled, registry: mcpRegistry, clientMCP: clientMCP, checks: checks,
 	})
 	if err != nil {
 		return nil, err
@@ -1070,24 +1070,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		}
 	}
 
-	// A top-level Start inherits the project's cognition as one bounded index row of locators, after a
-	// bounded revalidation in this session's scope (runtime/knowledge.go). It never holds a claim's
-	// text. Cognition that cannot be read is reported and left out: the run starts without it.
-	var knowledgeNotice *protocol.Message
-	var knowledgeSources []string
-	inheritKnowledge := cognitionOn && !maintenance && opts.parentSessionID == ""
-	if inheritKnowledge && opts.hostStart == nil {
-		notice, sources, ok, err := e.knowledgeIndexRow(ctx, sessionID, runID, agentWorkspace, row.Goal+" "+opts.Input, checks)
-		switch {
-		case err != nil && ctx.Err() != nil:
-			return nil, ctx.Err()
-		case err != nil:
-			e.events.publish("cognition.inheritance.failed", sessionID, map[string]any{"runId": runID, "error": err.Error()})
-		case ok:
-			knowledgeNotice = &notice
-			knowledgeSources = sources
-		}
-	}
 	// Execution Start atomically binds the admission, Input, identity and Task
 	// State to the running transition. The earlier body-free admission alone is
 	// never a started/source Run.
@@ -1129,10 +1111,6 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		return nil, err
 	} else if row, ok := jobsIndexRow(open); ok {
 		start.Notices = append(start.Notices, row)
-	}
-	if knowledgeNotice != nil {
-		start.Notices = append(start.Notices, *knowledgeNotice)
-		start.NoticeSources = knowledgeSources
 	}
 	if agent.WritesModelRef(plan.rule) {
 		ref := string(plan.session)
@@ -1263,7 +1241,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		loop: agent.Loop{
 			Models: plan.models,
 			Prepare: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
-				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, row.Goal+" "+opts.Input, agentWorkspace, checks, inheritKnowledge)
+				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, checks)
 			}),
 			FirstRequestErr: firstRequestErr,
 			DiscoverTools:   discoverTools,

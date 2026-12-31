@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -62,19 +61,6 @@ func (f *cognitionFixture) candidate(t *testing.T, id string) session.CandidateR
 	return rec
 }
 
-var indexEntry = regexp.MustCompile(`(kc_[0-9a-f]+) \((\w+), (\w+)`)
-
-// startApplicability is the applicability the cognition index of req gives candidate id, "" when the
-// index does not name it.
-func startApplicability(req protocol.ProviderRequest, id string) knowledge.Applicability {
-	for _, m := range indexEntry.FindAllStringSubmatch(indexRow(req), -1) {
-		if m[1] == id {
-			return knowledge.Applicability(m[3])
-		}
-	}
-	return ""
-}
-
 // scripted answers request n with steps[n], then with a final answer.
 func scripted(steps ...func(protocol.ProviderRequest) protocol.ProviderResponse) *cognitionProvider {
 	return &cognitionProvider{respond: func(n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
@@ -109,7 +95,7 @@ const freshChecks = `{"port": {"kind": "test", "command": ". ./config.env && tes
 
 // P1-01: a qualified observation is fresh only for the reader its freshness class allows. A process
 // check may read anything (here an environment variable) its fingerprint does not cover, so its PASS is
-// fresh only for the run that made it: every new run establishes its own within the Start budget, an
+// fresh only for the run that made it: each reader establishes its own within the pull budget, an
 // unrun or failed revalidation is unknown or stale, and an old PASS is never current elsewhere.
 func TestIndependentFreshAtUse(t *testing.T) {
 	ctx := context.Background()
@@ -138,9 +124,7 @@ func TestIndependentFreshAtUse(t *testing.T) {
 	t.Run("a new run revalidates and succeeds", func(t *testing.T) {
 		p := scripted(readStep("r1", id))
 		sid := f.run(t, "use the service port", p)
-		if app := startApplicability(p.request(t, 0), id); app != knowledge.Current {
-			t.Fatalf("index %s: %q", app, indexRow(p.request(t, 0)))
-		}
+		assertNoCognitionNotice(t, p.request(t, 0), id)
 		if v := viewIn(t, p.request(t, 1), "r1"); v.Applicability != knowledge.Current {
 			t.Fatalf("view in the run %+v", v)
 		}
@@ -159,9 +143,7 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		t.Setenv("LC_R1_PORT", "9090")
 		p := scripted(readStep("r1", id))
 		f.run(t, "use the service port after the change", p)
-		if app := startApplicability(p.request(t, 0), id); app != knowledge.Stale {
-			t.Fatalf("index %s: %q", app, indexRow(p.request(t, 0)))
-		}
+		assertNoCognitionNotice(t, p.request(t, 0), id)
 		if v := viewIn(t, p.request(t, 1), "r1"); v.Applicability != knowledge.Stale {
 			t.Fatalf("view in the run %+v", v)
 		}
@@ -178,9 +160,7 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		before := len(f.observations(t, id))
 		p := scripted(readStep("r1", id))
 		f.run(t, "use the service port without a revalidation", p)
-		if app := startApplicability(p.request(t, 0), id); app != knowledge.Unknown {
-			t.Fatalf("index %s", app)
-		}
+		assertNoCognitionNotice(t, p.request(t, 0), id)
 		if v := viewIn(t, p.request(t, 1), "r1"); v.Applicability != knowledge.Unknown {
 			t.Fatalf("view %+v", v)
 		}
@@ -193,16 +173,14 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		before := len(f.observations(t, id))
 		p := scripted(readStep("r1", id), readStep("r2", id))
 		f.run(t, "use the service port twice", p)
-		if app := startApplicability(p.request(t, 0), id); app != knowledge.Current {
-			t.Fatalf("index %s", app)
-		}
+		assertNoCognitionNotice(t, p.request(t, 0), id)
 		for i, call := range []string{"r1", "r2"} {
 			if v := viewIn(t, p.request(t, i+1), call); v.Applicability != knowledge.Current {
 				t.Fatalf("read %s %+v", call, v)
 			}
 		}
 		if n := len(f.observations(t, id)); n != before+1 {
-			t.Fatalf("observations %d -> %d: a read appended or the Start did not", before, n)
+			t.Fatalf("observations %d -> %d: expected one revalidation across both reads", before, n)
 		}
 	})
 
@@ -271,7 +249,7 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		}
 	})
 
-	t.Run("a Start runs at most MaxRevalidations checks", func(t *testing.T) {
+	t.Run("explicit reads share MaxRevalidations across the run", func(t *testing.T) {
 		g := newCognitionFixture(t, true)
 		services := []string{"alpha", "beta", "gamma"}
 		var checks []string
@@ -292,20 +270,29 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		for _, id := range r.Inserted {
 			before += len(g.observations(t, id))
 		}
-		p := scripted()
+		p := scripted(readStep("first", ""), readStep("again", ""))
 		g.run(t, "use the ports of alpha, beta and gamma", p)
-		counts := map[knowledge.Applicability]int{}
+		assertNoCognitionNotice(t, p.request(t, 0), r.Inserted...)
+		for i, call := range []string{"first", "again"} {
+			list := listedKnowledge(t, p.request(t, i+1), call)
+			counts := map[knowledge.Applicability]int{}
+			for _, id := range r.Inserted {
+				counts[listedApplicability(list, id)]++
+			}
+			if counts[knowledge.Current] != knowledge.MaxRevalidations || counts[knowledge.Unknown] != 1 {
+				t.Fatalf("%s: %+v", call, list)
+			}
+		}
 		after := 0
 		for _, id := range r.Inserted {
-			counts[startApplicability(p.request(t, 0), id)]++
 			after += len(g.observations(t, id))
 		}
-		if after-before != knowledge.MaxRevalidations || counts[knowledge.Current] != knowledge.MaxRevalidations || counts[knowledge.Unknown] != 1 {
-			t.Fatalf("revalidations %d, index %v: %q", after-before, counts, indexRow(p.request(t, 0)))
+		if after-before != knowledge.MaxRevalidations {
+			t.Fatalf("revalidations %d", after-before)
 		}
 	})
 
-	t.Run("a Start never waits past its budget", func(t *testing.T) {
+	t.Run("an explicit read never waits past its budget", func(t *testing.T) {
 		g := newCognitionFixture(t, true)
 		g.setChecks(t, `{"port": {"kind": "test", "command": "sleep 3; test \"$LC_R1_PORT\" = 8080", "required": false}}`,
 			map[string]knowledge.Assertion{"port": portFact("8080")})
@@ -317,14 +304,14 @@ func TestIndependentFreshAtUse(t *testing.T) {
 		old := revalidationBudget
 		revalidationBudget = 300 * time.Millisecond
 		t.Cleanup(func() { revalidationBudget = old })
-		p := scripted()
+		p := scripted(readStep("slow", r.Inserted[0]))
 		began := time.Now()
 		g.run(t, "use the slow service", p)
 		if took := time.Since(began); took >= 3*time.Second {
 			t.Fatalf("the run waited %v for a revalidation over its budget", took)
 		}
-		if app := startApplicability(p.request(t, 0), r.Inserted[0]); app != knowledge.Unknown {
-			t.Fatalf("index %s", app)
+		if view := viewIn(t, p.request(t, 1), "slow"); view.Applicability != knowledge.Unknown {
+			t.Fatalf("timed out read: %+v", view)
 		}
 	})
 }
@@ -818,9 +805,7 @@ func TestIndependentSourceVersion(t *testing.T) {
 		if v := viewIn(t, p.request(t, 1), "r1"); v.Applicability != knowledge.Stale {
 			t.Fatalf("reader view after the source changed %+v", v)
 		}
-		if got := startApplicability(p.request(t, 0), id); got == knowledge.Current {
-			t.Fatalf("the Start index calls the old candidate current")
-		}
+		assertNoCognitionNotice(t, p.request(t, 0), id)
 		f.propose(func(refs []string) []string {
 			return []string{candidateJSON("decision", "selected port", "The user selected port 9090.", refOf(t, refs, a), nil)}
 		})
@@ -977,7 +962,7 @@ func TestIndependentDedupeAfterWithdrawal(t *testing.T) {
 		obs[0].Outcome != evaluator.StatusPassed || obs[0].SessionID != second.MaintenanceSessionID {
 		t.Fatalf("the new support's observation %+v", obs)
 	}
-	// A run revalidates the new candidate's run-bound check in its Start and reads it current.
+	// A direct read revalidates the new candidate's run-bound check.
 	p := scripted(readStep("r1", second.Inserted[0]), readStep("r2", old.ID))
 	f.run(t, "use the port", p)
 	if v := viewIn(t, p.request(t, 1), "r1"); v.Applicability != knowledge.Current {

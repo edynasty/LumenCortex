@@ -35,4 +35,4 @@ Harness Evolution 的本地候选、测试通过和 Desktop 联调，都不等�
 
 每个应用 Callback 复用同一 Workflow 观察与转换 Hook，执行结果和 Task State/来源边原子提交，下一步重算权限；拒绝后台提交，不能跨人工 Gate。执行结果来自调度器的确切身份，不相信模型文字或查询“最近同参数记录”。内嵌检索保留普通来源撤销边界，不改变 Desktop 契约。
 
-`BeginRun` 同事务记录 `agent.start{runId}`，请求准入前失败也保留正确 Run 身份。`Notices + NoticeSources` 与工具结果来源提交仍是跨会话内容暴露边界。认知包和 `internal/window` 在同一 Go Module 中彼此独立，仅由 `runtime` 组装。本轮不实现 ProjectPrefix、Reference Directory 或 Safepoint Compaction。Start 只提示维护候选，不含 Experience。[认知矩阵](../cognitive-core/capabilities.zh-CN.md)区分宿主 SDK、模型选用工具与自动结算。
+`BeginRun` 同事务记录 `agent.start{runId}`，请求准入前失败也保留正确 Run 身份。历史提示与新工具结果保留各自的来源依赖。认知包和 `internal/window` 在同一 Go Module 中彼此独立，仅由 `runtime` 组装。本轮不实现 ProjectPrefix、Reference Directory 或 Safepoint Compaction。Start 和宿主 Prepare 不查找或注入候选，模型需主动调用 `read_knowledge`。[认知矩阵](../cognitive-core/capabilities.zh-CN.md)区分宿主 SDK、模型选用工具与自动结算。

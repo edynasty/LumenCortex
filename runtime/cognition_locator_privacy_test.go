@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edynasty/LumenCortex/internal/knowledge"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/protocol"
 )
@@ -35,20 +36,18 @@ func locatorPrivacyFixture(t *testing.T, qualified bool) (*cognitionFixture, str
 }
 
 func TestCognitionLocatorPrivacyIsolatesRestatingReaders(t *testing.T) {
-	for _, exit := range []string{"index", "list"} {
+	for _, exit := range []string{"query", "list"} {
 		t.Run(exit, func(t *testing.T) {
-			f, source, _, path := locatorPrivacyFixture(t, exit == "index")
+			f, source, id, path := locatorPrivacyFixture(t, exit == "query")
 			p := &cognitionProvider{respond: func(n int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
-				if exit == "list" && n == 0 {
-					if strings.Contains(indexRow(req), path) {
-						t.Error("candidate-only fixture unexpectedly inherited an index")
+				if n == 0 {
+					assertNoCognitionNotice(t, req, path, id)
+					if exit == "query" {
+						return cogCall("read_knowledge", `{"query":"service port"}`), nil
 					}
 					return cogCall("read_knowledge", `{}`), nil
 				}
-				visible := indexRow(req)
-				if exit == "list" {
-					visible = cogToolResult(t, req)
-				}
+				visible := cogToolResult(t, req)
 				if !strings.Contains(visible, path) {
 					t.Errorf("%s did not expose the locator path: %q", exit, visible)
 				}
@@ -86,9 +85,9 @@ func TestCognitionLocatorPrivacyHidesWithdrawnPaths(t *testing.T) {
 	}
 }
 
-func TestCognitionLocatorPrivacyRefusesRevokedStartNotice(t *testing.T) {
-	f, source, _, path := locatorPrivacyFixture(t, true)
-	h, err := f.engine.NewSession(context.Background(), SessionOptions{Goal: "read project index"})
+func TestCognitionUnusedLocatorDoesNotFenceStart(t *testing.T) {
+	f, source, id, path := locatorPrivacyFixture(t, true)
+	h, err := f.engine.NewSession(context.Background(), SessionOptions{Goal: "use the service port"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,11 +99,56 @@ func TestCognitionLocatorPrivacyRefusesRevokedStartNotice(t *testing.T) {
 	t.Cleanup(func() { testHookBeforeBeginRun = nil })
 	p := cogAnswer("done")
 	_, err = f.engine.runAgentWith(context.Background(), h.ID, p, AgentOptions{MaxSteps: 2})
-	if !errors.Is(err, session.ErrFenced) || len(p.requests) != 0 {
-		t.Fatalf("Start accepted a revoked locator: err=%v requests=%d", err, len(p.requests))
+	if err != nil || len(p.requests) != 1 {
+		t.Fatalf("unrequested locator blocked Start: err=%v requests=%d", err, len(p.requests))
 	}
+	assertNoCognitionNotice(t, p.request(t, 0), path, id)
 	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id=? AND instr(json,?)>0`, h.ID, path); n != 0 {
-		t.Fatalf("refused Start persisted %d revoked notices", n)
+		t.Fatalf("Start persisted %d revoked notices", n)
+	}
+	if obs := f.observations(t, id); len(obs) != 1 || obs[0].Purpose != session.ObservationAdoption {
+		t.Fatalf("unrequested revalidation: %+v", obs)
+	}
+}
+
+func TestCognitionHostPreparationOnlyPullsOnRequest(t *testing.T) {
+	f, source, id, path := locatorPrivacyFixture(t, true)
+	maintainer := f.candidate(t, id).MaintenanceSessionID
+	idle := newTestSession(t, f.engine, "use the service port").ID
+	_, requests := hostToolRequests(t, f.engine, idle)
+	assertNoCognitionNotice(t, requests[0], path, id, maintainer)
+	if view := f.hostView(t, id); view.Applicability != knowledge.Unknown {
+		t.Fatalf("diagnostic read borrowed a run's check: %+v", view)
+	}
+	if obs := f.observations(t, id); len(obs) != 1 || obs[0].Purpose != session.ObservationAdoption {
+		t.Fatalf("host preparation or diagnostic read ran a check: %+v", obs)
+	}
+	const deps = `SELECT count(*) FROM derived_origins WHERE session_id=? AND source_kind='session' AND source_ref=?`
+	if n := countRows(t, f.engine, deps, idle, maintainer); n != 0 {
+		t.Fatalf("non-reader acquired %d dependencies", n)
+	}
+	active := newTestSession(t, f.engine, "use the service port").ID
+	run, requests := hostToolRequests(t, f.engine, active, cogCall("read_knowledge", `{}`))
+	assertNoCognitionNotice(t, requests[0], path, id, maintainer)
+	list := listedKnowledge(t, requests[1], "call_1")
+	if listedApplicability(list, id) != knowledge.Current || !strings.Contains(cogToolResult(t, requests[1]), path) {
+		t.Fatalf("hosted pull: %+v", list)
+	}
+	if obs := f.observations(t, id); len(obs) != 2 || obs[0].SessionID != active || obs[0].RunID != run.RunID || obs[0].Purpose != session.ObservationRevalidation {
+		t.Fatalf("hosted revalidation: %+v", obs)
+	}
+	if n := countRows(t, f.engine, deps, active, maintainer); n == 0 {
+		t.Fatal("list-only reader lost its dependency on the maintenance session")
+	}
+	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id IN (?,?) AND json_extract(json,'$.origin')='knowledge'`, active, idle); n != 0 {
+		t.Fatalf("host preparation persisted %d notices", n)
+	}
+	if _, err := f.engine.RevokeSource(t.Context(), SourceSession, source, "withdraw"); err != nil {
+		t.Fatal(err)
+	}
+	const fenced = `SELECT count(*) FROM source_fences WHERE scope_kind='session' AND scope_ref=? AND state='active'`
+	if countRows(t, f.engine, fenced, active) == 0 || countRows(t, f.engine, fenced, idle) != 0 {
+		t.Fatal("source fences did not distinguish the explicit reader from the non-reader")
 	}
 }
 

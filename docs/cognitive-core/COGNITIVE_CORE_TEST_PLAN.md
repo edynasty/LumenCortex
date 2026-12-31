@@ -50,13 +50,13 @@ The ILR-001 closure additionally requires explicit-empty next-stage `allowedTool
 | 1 Agent A does a task | A's scripted run reads `config.env` and `defaults.env` and answers the port; dirty=1, cursor=0 |
 | 2–3 Candidate via the Agent Loop | `MaintainCognition` runs the maintainer as an Agent Run offered only `read_thread`; the batch carries A's answer |
 | 4–5 Host check → qualified observation | the host binds `port_value(service)=8080` to check `port`; the maintainer proposes that assertion (no check id); Core runs the bound check in a closed episode; one `adoption` observation `passed`; cursor=1; a second pass does nothing (no recursion) |
-| 6–8 Agent B inherits and uses it | B's first request carries the index row with the locator and no claim text; B calls `read_knowledge`, gets `current`, writes `client.env` = 8080 **without** re-deriving from files |
-| — | B's write moves the fingerprint, and a host read never reuses a process (`run`-class) check → host view `unknown`; the next Start reruns the check for its run → `current`; a `revalidation` observation is appended, the adoption stays |
+| 6–8 Agent B discovers and uses it | B starts without a locator, queries `read_knowledge`, opens the returned ID, gets `current`, records source dependencies and writes `client.env` = 8080 **without** re-deriving from files |
+| — | B's write moves the fingerprint; the host diagnostic cannot reuse a process check → `unknown`. The next explicit list runs the check → `current`; a `revalidation` observation is appended, the adoption stays |
 | 9–10 Indirect dependency change | `defaults.env` (not cited, read by the check) changes → `unknown`, cited path still `unchanged` |
-| 11 Rerun | Agent C's Start reruns `port`, it fails → `stale`; C ignores it and derives 9090 from the files; observations = failed, passed, passed (history kept) |
+| 11 Rerun | Agent C's query reruns `port`, it fails → `stale`; C derives 9090 from the files; the failed observation and three prior passes remain |
 | 12 Correction | maintenance of C's run yields a corrected candidate (assertion 9090, bound by the host to check `port9090`); Agent D gets it `current` ahead of the `stale` one and writes 9090 without re-deriving |
 
-The worker's behaviour is a pure function of what Core returned (index row, `read_knowledge` view, files), so the different `client.env` outcomes are caused by inheritance, not scripted per agent.
+The worker decides from the explicit query, detail result and files, not a preassigned ID or per-agent outcome.
 
 ## 3. §10.2 negative tests
 
@@ -68,7 +68,7 @@ The worker's behaviour is a pure function of what Core returned (index row, `rea
 | Stale candidate | `TestCognitionVerticalSlice`, `TestCognitionSourceMissingAndCitedChange` |
 | Source revoked | `TestCognitionConflictAndWithdrawal`, `TestCognitionSourceMissingAndCitedChange` (Engine delete fences) |
 | Source missing | `TestCognitionSourceMissingAndCitedChange` (cited file deleted, session row gone) |
-| Unrelated knowledge | `TestCognitionUnrelatedKnowledgeStaysOutOfTheWay` (16 qualified candidates → 6 locators, no claim/subject text) |
+| Unrequested knowledge | `TestCognitionUnrelatedKnowledgeStaysOutOfTheWay` (no notice; explicit query bounded to 6), `TestCognitionHostPreparationOnlyPullsOnRequest` (no checks or edges for non-readers; withdrawal reaches the list reader), `TestCognitionUnusedLocatorDoesNotFenceStart` |
 | Conflicting knowledge | `TestCognitionConflictAndWithdrawal`; conflict resolved by rerun in `TestCognitionVerticalSlice` |
 | Forged check id | `TestCognitionRejectsUntrustedProposals`, `TestAuditFalseClaimPassingUnrelatedCheck` (any `checkIds` field → rejected) |
 | Unapproved check | `TestCognitionRejectsUntrustedProposals` (bound check configured after approval, `touch` side effect absent, no observation); `TestAuditFalseClaimPassingUnrelatedCheck` (unapproved set, older definition) |
@@ -103,7 +103,7 @@ The review's original probes (`bench/evidence/cognitive-core-sol-independent-rev
 |---|---|
 | Freshness | Same-run inherited environment mutation, concurrent readers, process crash, real 15-second bound, unapproved schema dependency and approved local static reuse (`cognition_freshness_r2_test.go`, `schema_r2_test.go`) |
 | Source/version | Delivery finalization and host edits requeue the latest terminal source; old version/lease cannot commit (`cognition_source_r2_test.go`) |
-| Exact support | Commit-time revoked binding, policy change/reapproval, Start-index revocation, deterministic public prose and all five assertion kinds (`cognition_binding_r2_test.go`, `cognition_support_r2_test.go`) |
+| Exact support | Commit-time revoked binding, policy change/reapproval, revocation during explicit reads, deterministic public prose and all five assertion kinds (`cognition_binding_r2_test.go`, `cognition_support_r2_test.go`) |
 | Privacy | Late finalization, cross-process held maintainer, SIGKILL after rows/rebuild/blocked checkpoint, repeated VACUUM failure, inherited paths/events, unrelated data preservation (`cognition_privacy*_test.go`, `cognition_purge*_test.go`) |
 | Byte budget | 32768 accepted / 32769 refused with Unicode, metadata, scope and JSON escapes; failed split retries retain cursor/sources (`cognition_batch_r2_test.go`) |
 | Combined/state | A correction, B→C independent support, same-version dedupe, external failure, privacy, bounded backlog; immutable observations and forbidden withdrawn/candidate-only promotion (`cognition_cross_r2_test.go`, `cognition_state_r2_test.go`) |
@@ -117,7 +117,7 @@ Ubuntu ARM64 remains **BLOCKED**: the existing VM's SSH endpoint refused connect
 
 | ID | Test (subtests) | What fails on `f98ea7c` |
 |---|---|---|
-| FABLE-01 binding × conflict | `TestFableVerifiedFactIsNotContestedByUnverifiedClaims` (2): a contrary assertion whose own bound check failed, then the fact going stale and its correction being adopted; an unbound contrary value and a free-text claim on the same subject. Start index, run read and host read are asserted; the unsupported claims read `conflict` | the verified fact reads `conflict` for every reader |
+| FABLE-01 binding × conflict | `TestFableVerifiedFactIsNotContestedByUnverifiedClaims` (2): a contrary assertion whose own bound check failed, then the fact going stale and its correction being adopted; an unbound contrary value and a free-text claim on the same subject. No unsolicited notice, run read and host read are asserted; unsupported contrary claims read `conflict` | the verified fact reads `conflict` for every reader |
 | FABLE-02 withdrawal × dedupe × cursor | `TestFableCoBatchedSourceRecoversAfterWithdrawal` (5: a revoked source; a source changed since the batch is maintained at its new version only; a reader of a withdrawn candidate stays withdrawn while its batch neighbour recovers; a privacy deletion; an interrupted privacy deletion queues the source once); `TestFableProcessingKeysFollowFencedPasses` | 4 of 5 subtests: the co-batched source is never maintained again (backlog 0), its knowledge stays withdrawn for good; the changed-source subtest is a control and passes |
 | FABLE-03 privacy × inheritance (boundary) | `TestFableRestatingReaderIsIsolatedByPrivacyDeletion` | passes on `f98ea7c`; pins the stated boundary |
 | FABLE-04 freshness × concurrent runs | `TestFableConcurrentRunsDoNotOutliveANewerFailure` | run X reads `current` after run Y recorded a failure at the same state |
@@ -172,7 +172,7 @@ Owner explicitly authorized Astra after the Gemini route was changed. This is no
 
 Measured once with a throwaway harness (deleted after use) over the same fixture; results in `PERFORMANCE_RESULTS.json` of each evidence directory. Scripted providers make model latency ≈0, so the numbers measure Core overhead (SQLite, git blob/fingerprint, check processes), not real maintenance cost.
 
-Remediation R1 (macOS arm64; run times are medians of 7, the rest single samples): a top-level run takes ≈160 ms with cognition off or with no candidates, ≈530 ms with one qualified candidate bound to a process check, because P1-01 makes every Start rerun such a check for its own run (one `revalidation` observation per run). A maintenance pass over 8 sources ≈435 ms; ten sources with ≈9 KB answers each (`largeBacklog`) drain in 3 passes with serialized inputs of at most 29 987 B (cap 32 768); a privacy deletion with four derived candidates, two derived maintenance sessions and a reader copy ≈32 ms.
+Historical Remediation R1, before pull-only discovery (macOS arm64; run times are medians of 7, the rest single samples): a top-level run took ≈160 ms with cognition off or with no candidates, ≈530 ms with one qualified candidate bound to a process check, because Start then reran the check. Those timings do not describe current startup. A maintenance pass over 8 sources ≈435 ms; ten sources with ≈9 KB answers each (`largeBacklog`) drain in 3 passes with serialized inputs of at most 29 987 B (cap 32 768); a privacy deletion with four derived candidates, two derived maintenance sessions and a reader copy ≈32 ms.
 
 ## 5. What the gate does not prove
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/knowledge"
+	"github.com/edynasty/LumenCortex/protocol"
 )
 
 func TestCompletionAttentionSelectsTaskBeforeLocatorBudget(t *testing.T) {
@@ -14,15 +15,25 @@ func TestCompletionAttentionSelectsTaskBeforeLocatorBudget(t *testing.T) {
 	if adopted.Qualified != 1 {
 		t.Fatalf("origin not qualified: %+v", adopted)
 	}
-	unrelated := cogAnswer("unrelated variable renamed")
-	f.run(t, "rename a symbol in an unrelated module", unrelated)
-	if row := indexRow(unrelated.request(t, 0)); row != "" {
-		t.Fatalf("unrelated knowledge selected: %q", row)
+	id := adopted.Inserted[0]
+	p := scripted(func(protocol.ProviderRequest) protocol.ProviderResponse {
+		return cogStep("miss", "read_knowledge", `{"query":"encryption policy"}`)
+	}, func(protocol.ProviderRequest) protocol.ProviderResponse {
+		if obs := f.observations(t, id); len(obs) != 1 {
+			t.Errorf("no-match query or Start ran a check: %+v", obs)
+		}
+		return cogStep("hit", "read_knowledge", `{"query":"service port"}`)
+	})
+	consumer := f.run(t, "use the service port", p)
+	assertNoCognitionNotice(t, p.request(t, 0), id)
+	if list := listedKnowledge(t, p.request(t, 1), "miss"); len(list) != 0 {
+		t.Fatalf("unrelated knowledge selected: %+v", list)
 	}
-	related := cogAnswer("service port available")
-	f.run(t, "use the service port", related)
-	if got := startApplicability(related.request(t, 0), adopted.Inserted[0]); got != knowledge.Current {
+	if got := listedApplicability(listedKnowledge(t, p.request(t, 2), "hit"), id); got != knowledge.Current {
 		t.Fatalf("relevant checked knowledge missing: %s", got)
+	}
+	if n := countRows(t, f.engine, `SELECT count(*) FROM derived_origins WHERE session_id=? AND source_ref=?`, consumer, adopted.MaintenanceSessionID); n == 0 {
+		t.Fatal("a search match without a cited path still depends on the maintenance session")
 	}
 	// The same principle applies to explicit Experience recall. Shared tokens
 	// select the observed procedure without requiring its whole original title.

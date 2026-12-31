@@ -70,4 +70,4 @@ Node 64 KiB；来源最多 8、依赖最多 16、依赖深度最多 32。评估�
 
 大型 Experience 集合与整图 Governor 仍需扫描选择域；没有引入 ANN/Embedding 数据库或自动破坏性 GC。来源推进可能使旧经验失效，需要真实新经历重新提取。隐私只覆盖 Core 受管状态，不覆盖外部备份或物理磁盘取证擦除；长期学习收益尚未测量。
 
-维护候选和原生 Graph 共用证据与隐私权威，不共用一个记录生命周期。自动 Start 提示只覆盖前者，Experience 需要显式召回。宿主创建 belief/negative/abstraction、请求保留维护属于 SDK 能力；没有新增自动写入方或后台 Governor。详见[生产入口](capabilities.zh-CN.md)与 [v1.1 路线](roadmap.zh-CN.md)。
+维护候选和原生 Graph 共用证据与隐私权威，不共用一个记录生命周期。候选发现和 Experience 召回都需要显式读取。宿主创建 belief/negative/abstraction、请求保留维护属于 SDK 能力；没有新增自动写入方或后台 Governor。详见[生产入口](capabilities.zh-CN.md)与 [v1.1 路线](roadmap.zh-CN.md)。

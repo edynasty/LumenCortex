@@ -250,11 +250,35 @@ func candidates(entries ...string) string {
 	return `{"candidates":[` + strings.Join(entries, ",") + `]}`
 }
 
-// indexRow returns the cognition index row of a request, "" when it has none.
-func indexRow(req protocol.ProviderRequest) string {
+// Fresh runs may advertise the tool, but never disclose a locator before a pull.
+func assertNoCognitionNotice(t *testing.T, req protocol.ProviderRequest, markers ...string) {
+	t.Helper()
 	for _, m := range req.Messages {
-		if m.Role == "user" && strings.HasPrefix(m.Content, "[runtime] Project cognition index") {
-			return m.Content
+		if m.Origin == protocol.OriginKnowledge || strings.Contains(m.Content, "[runtime] Project cognition index") {
+			t.Errorf("unsolicited knowledge notice: %q", m.Content)
+		}
+		for _, marker := range markers {
+			if strings.Contains(m.Content, marker) {
+				t.Errorf("unsolicited knowledge %q in %s message", marker, m.Role)
+			}
+		}
+	}
+}
+
+func listedKnowledge(t *testing.T, req protocol.ProviderRequest, callID string) []KnowledgeLocator {
+	t.Helper()
+	var list KnowledgeList
+	decodeJSON(t, []byte(lastToolResult(req, callID)), &list)
+	if list.Context != KnowledgeFraming || list.Candidates == nil {
+		t.Fatalf("missing knowledge listing: %+v", list)
+	}
+	return list.Candidates
+}
+
+func listedApplicability(list []KnowledgeLocator, id string) knowledge.Applicability {
+	for _, l := range list {
+		if l.ID == id {
+			return l.Applicability
 		}
 	}
 	return ""
@@ -289,9 +313,8 @@ func (f *cognitionFixture) observations(t *testing.T, id string) []session.Obser
 }
 
 var (
-	firstLocator = regexp.MustCompile(`Entries: (kc_[0-9a-f]+) \(`)
-	claimPort    = regexp.MustCompile(`^port_value\(service\) = (\d+)$`)
-	basePort     = regexp.MustCompile(`BASE=(\d+)`)
+	claimPort = regexp.MustCompile(`^port_value\(service\) = (\d+)$`)
+	basePort  = regexp.MustCompile(`BASE=(\d+)`)
 )
 
 func cogStep(id, name, args string) protocol.ProviderResponse {
@@ -323,10 +346,8 @@ func called(req protocol.ProviderRequest, name string) bool {
 	return false
 }
 
-// portWorker configures the client (client.env) for the service port. It opens the first locator its
-// Start names and uses the claim only when Core says it is current; otherwise it works the port out
-// from the files. Every choice depends only on what Core returned, so the file it writes shows what
-// inheritance changed.
+// portWorker discovers the service port via a focused query. It opens the first
+// locator and uses only a current claim, otherwise deriving the port from files.
 func portWorker() *cognitionProvider {
 	write := func(port string) protocol.ProviderResponse {
 		return cogStep("w3", "write_file", `{"path":"client.env","content":"TARGET_PORT=`+port+`\n"}`)
@@ -335,12 +356,15 @@ func portWorker() *cognitionProvider {
 	return &cognitionProvider{respond: func(_ int, req protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		last, ok := lastTool(req)
 		if !ok {
-			if m := firstLocator.FindStringSubmatch(indexRow(req)); m != nil {
-				return cogStep("w1", "read_knowledge", `{"ref":"`+m[1]+`"}`), nil
-			}
-			return derive, nil
+			return cogStep("w0", "read_knowledge", `{"query":"service port"}`), nil
 		}
 		switch last.ToolCallID {
+		case "w0":
+			var list KnowledgeList
+			if json.Unmarshal([]byte(last.Content), &list) == nil && len(list.Candidates) != 0 {
+				return cogStep("w1", "read_knowledge", `{"ref":"`+list.Candidates[0].ID+`"}`), nil
+			}
+			return derive, nil
 		case "w1":
 			var view KnowledgeView
 			if json.Unmarshal([]byte(last.Content), &view) == nil && view.Applicability == knowledge.Current {
@@ -378,9 +402,9 @@ func (f *cognitionFixture) hostView(t *testing.T, id string) KnowledgeView {
 }
 
 // TestCognitionVerticalSlice is the T5a chain (task §10.1): Agent A works out a fact from the files;
-// maintenance proposes it and the host's approved check qualifies it; Agent B inherits a locator, reads
+// maintenance proposes it and the host's approved check qualifies it; Agent B requests a locator, reads
 // the claim as current and acts on it without re-deriving it; a change to a file the candidate does
-// not cite but the check reads makes it unknown; the next Start reruns the check, which fails, so the
+// not cite but the check reads makes it unknown; the next pull reruns the check, which fails, so the
 // candidate is stale and Agent C works the port out itself; maintenance of C's run yields a corrected
 // candidate that Agent D uses, while the old one stays stale with its history intact.
 func TestCognitionVerticalSlice(t *testing.T) {
@@ -426,24 +450,32 @@ func TestCognitionVerticalSlice(t *testing.T) {
 		t.Fatalf("adoption observations %+v", obs)
 	}
 
-	// Agent B inherits a locator, never the claim, reads the claim as current and uses it.
+	// Agent B knows no id. Its explicit query discovers the locator and runs
+	// the check. The next call opens the claim without rerunning that check.
 	b := portWorker()
-	f.run(t, "configure the client for the service port", b)
-	row := indexRow(b.request(t, 0))
-	if !strings.Contains(row, old+" (fact, current; paths: config.env; checks: port)") || strings.Contains(row, "8080") {
-		t.Fatalf("index row %q", row)
+	bID := f.run(t, "configure the client for the service port", b)
+	assertNoCognitionNotice(t, b.request(t, 0), old, "port_value(service)", report.MaintenanceSessionID)
+	list := listedKnowledge(t, b.request(t, 1), "w0")
+	if len(list) != 1 || list[0].ID != old || list[0].ClaimType != "fact" || list[0].Applicability != knowledge.Current ||
+		!slices.Equal(list[0].CitedPaths, []string{"config.env"}) || !slices.Equal(list[0].CheckIDs, []string{"port"}) ||
+		list[0].MaintenanceSessionID != report.MaintenanceSessionID || strings.Contains(lastToolResult(b.request(t, 1), "w0"), "8080") {
+		t.Fatalf("query locators %+v", list)
+	}
+	for _, source := range []string{a, report.MaintenanceSessionID} {
+		if n := countRows(t, f.engine, `SELECT count(*) FROM derived_origins WHERE session_id=? AND source_kind='session' AND source_ref=?`, bID, source); n == 0 {
+			t.Fatalf("explicit reader lacks lineage to %s", source)
+		}
 	}
 	if !slices.Contains(toolNames(b.request(t, 0)), "read_knowledge") {
 		t.Fatalf("tools %v", toolNames(b.request(t, 0)))
 	}
-	var view KnowledgeView
-	decodeJSON(t, []byte(lastToolResult(b.request(t, 1), "w1")), &view)
+	view := viewIn(t, b.request(t, 2), "w1")
 	if view.Applicability != knowledge.Current || !strings.Contains(view.Claim, "8080") || view.Context != KnowledgeFraming ||
 		len(view.CitedPaths) != 1 || view.CitedPaths[0].State != "unchanged" {
 		t.Fatalf("B's view %+v", view)
 	}
-	if got := f.read(t, "client.env"); got != "TARGET_PORT=8080\n" || called(b.request(t, 2), "read_file") {
-		t.Fatalf("B wrote %q, re-derived: %v", got, called(b.request(t, 2), "read_file"))
+	if got := f.read(t, "client.env"); got != "TARGET_PORT=8080\n" || called(b.request(t, 3), "read_file") {
+		t.Fatalf("B wrote %q, re-derived: %v", got, called(b.request(t, 3), "read_file"))
 	}
 
 	// B's write moved the workspace fingerprint, and "port" runs a process: its observations are fresh
@@ -451,11 +483,12 @@ func TestCognitionVerticalSlice(t *testing.T) {
 	if v := f.hostView(t, old); v.Applicability != knowledge.Unknown {
 		t.Fatalf("after B's write %+v", v)
 	}
-	// A Start reruns the check in its own session and appends an observation; earlier ones stay.
-	x := cogAnswer("ok")
+	// Listing without a query is also an explicit pull. Earlier observations stay.
+	x := reader("")
 	f.run(t, "another service port task", x)
-	if row := indexRow(x.request(t, 0)); !strings.Contains(row, old+" (fact, current") {
-		t.Fatalf("after revalidation, index row %q", row)
+	assertNoCognitionNotice(t, x.request(t, 0), old)
+	if got := listedApplicability(listedKnowledge(t, x.request(t, 1), "call_1"), old); got != knowledge.Current {
+		t.Fatalf("after revalidation: %s", got)
 	}
 	obs := f.observations(t, old)
 	if len(obs) != 3 || obs[0].Purpose != session.ObservationRevalidation || obs[0].Outcome != "passed" ||
@@ -468,14 +501,15 @@ func TestCognitionVerticalSlice(t *testing.T) {
 	if v := f.hostView(t, old); v.Applicability != knowledge.Unknown || v.CitedPaths[0].State != "unchanged" {
 		t.Fatalf("after the indirect change %+v", v)
 	}
-	// Agent C's Start reruns the check, which fails: the candidate is stale, C does not use it and works
+	// Agent C's query reruns the check, which fails: the candidate is stale, C does not use it and works
 	// the port out from the files.
 	c := portWorker()
 	cID := f.run(t, "configure the client for the service port", c)
-	if row := indexRow(c.request(t, 0)); !strings.Contains(row, old+" (fact, stale") {
-		t.Fatalf("C's index row %q", row)
+	assertNoCognitionNotice(t, c.request(t, 0), old)
+	if got := listedApplicability(listedKnowledge(t, c.request(t, 1), "w0"), old); got != knowledge.Stale {
+		t.Fatalf("C's query: %s", got)
 	}
-	if got := f.read(t, "client.env"); got != "TARGET_PORT=9090\n" || !called(c.request(t, 3), "read_file") {
+	if got := f.read(t, "client.env"); got != "TARGET_PORT=9090\n" || !called(c.request(t, 4), "read_file") {
 		t.Fatalf("C wrote %q", got)
 	}
 	// The failed rerun is appended; the passes before it are never rewritten.
@@ -497,13 +531,13 @@ func TestCognitionVerticalSlice(t *testing.T) {
 	// Agent D uses the corrected candidate; the stale one is named after it and does not contest it.
 	d := portWorker()
 	f.run(t, "configure the client for the service port", d)
-	row = indexRow(d.request(t, 0))
-	if !strings.Contains(row, corrected+" (fact, current") || !strings.Contains(row, old+" (fact, stale") ||
-		strings.Index(row, corrected) > strings.Index(row, old) {
-		t.Fatalf("index after correction %q", row)
+	assertNoCognitionNotice(t, d.request(t, 0), corrected, old)
+	list = listedKnowledge(t, d.request(t, 1), "w0")
+	if len(list) != 2 || list[0].ID != corrected || list[0].Applicability != knowledge.Current || list[1].ID != old || list[1].Applicability != knowledge.Stale {
+		t.Fatalf("query after correction %+v", list)
 	}
-	if got := f.read(t, "client.env"); got != "TARGET_PORT=9090\n" || called(d.request(t, 2), "read_file") {
-		t.Fatalf("D wrote %q, re-derived: %v", got, called(d.request(t, 2), "read_file"))
+	if got := f.read(t, "client.env"); got != "TARGET_PORT=9090\n" || called(d.request(t, 3), "read_file") {
+		t.Fatalf("D wrote %q, re-derived: %v", got, called(d.request(t, 3), "read_file"))
 	}
 	host, err := f.engine.ReadKnowledge(ctx, "")
 	if err != nil {
@@ -517,7 +551,7 @@ func TestCognitionVerticalSlice(t *testing.T) {
 // TestCognitionSourceMissingAndCitedChange: a cited file that changes makes the candidate stale even
 // while its check passes; a cited file that is gone, or a source session whose row is gone, makes it
 // source_missing; restoring the file restores the applicability. Deleting a source through the Engine
-// fences it first, so its candidate is withdrawn and its text no longer served. A Start names neither.
+// fences it first, so its candidate is withdrawn and its text no longer served.
 func TestCognitionSourceMissingAndCitedChange(t *testing.T) {
 	f := newCognitionFixture(t, true)
 	ctx := context.Background()
@@ -560,10 +594,12 @@ func TestCognitionSourceMissingAndCitedChange(t *testing.T) {
 	if v := f.hostView(t, fromA); v.Applicability != knowledge.Withdrawn || v.Claim != "" {
 		t.Fatalf("after the source session is deleted %+v", v)
 	}
-	p := cogAnswer("ok")
+	p := reader("")
 	f.run(t, "a task", p)
-	if row := indexRow(p.request(t, 0)); row != "" {
-		t.Fatalf("a Start named a candidate whose source is gone: %q", row)
+	assertNoCognitionNotice(t, p.request(t, 0), fromA, fromB)
+	list := listedKnowledge(t, p.request(t, 1), "call_1")
+	if listedApplicability(list, fromA) != knowledge.Withdrawn || listedApplicability(list, fromB) != knowledge.SourceMissing {
+		t.Fatalf("listing after source removal: %+v", list)
 	}
 }
 
@@ -609,7 +645,7 @@ func TestCognitionRejectsUntrustedProposals(t *testing.T) {
 	if obs := f.observations(t, contradicted); len(obs) != 1 || obs[0].Outcome != "failed" || obs[0].CheckID != "port9090" {
 		t.Fatalf("the contradicted candidate's observations %+v", obs)
 	}
-	// Nothing qualified: a Start gets no index row; a listing shows the two candidate_only entries only.
+	// A listing shows the two candidate_only entries only.
 	p := &cognitionProvider{respond: func(n int, _ protocol.ProviderRequest) (protocol.ProviderResponse, error) {
 		if n == 0 {
 			return cogCall("read_knowledge", `{}`), nil
@@ -617,9 +653,7 @@ func TestCognitionRejectsUntrustedProposals(t *testing.T) {
 		return cogFinal("done"), nil
 	}}
 	f.run(t, "another task", p)
-	if row := indexRow(p.request(t, 0)); row != "" {
-		t.Fatalf("index row without a qualified candidate: %q", row)
-	}
+	assertNoCognitionNotice(t, p.request(t, 0), contradicted)
 	var list KnowledgeList
 	decodeJSON(t, []byte(cogToolResult(t, p.request(t, 1))), &list)
 	if len(list.Candidates) != 2 {
@@ -719,13 +753,17 @@ func TestCognitionConflictAndWithdrawal(t *testing.T) {
 		t.Fatalf("reports %+v %+v %+v", first, restated, second)
 	}
 	fromA, fromP, fromB := first.Inserted[0], restated.Inserted[0], second.Inserted[0]
-	c := reader(fromB)
+	c := scripted(readStep("list", ""), readStep("claim", fromB))
 	readerID := f.run(t, "a service port task", c)
-	row := indexRow(c.request(t, 0))
+	assertNoCognitionNotice(t, c.request(t, 0), fromA, fromP, fromB)
+	list := listedKnowledge(t, c.request(t, 1), "list")
 	for _, id := range []string{fromA, fromP, fromB} {
-		if !strings.Contains(row, id+" (fact, conflict") {
-			t.Fatalf("index with a conflict %q", row)
+		if listedApplicability(list, id) != knowledge.Conflict {
+			t.Fatalf("listing with a conflict %+v", list)
 		}
+	}
+	if view := viewIn(t, c.request(t, 2), "claim"); view.Applicability != knowledge.Conflict {
+		t.Fatalf("claim with a conflict %+v", view)
 	}
 	rev, err := f.engine.RevokeSource(ctx, SourceSession, b, "test")
 	if err != nil {
@@ -743,11 +781,11 @@ func TestCognitionConflictAndWithdrawal(t *testing.T) {
 	if v := withdrawn.(KnowledgeView); v.Applicability != knowledge.Withdrawn || v.Claim != "" || len(v.Sources) != 0 || v.Assertion != nil {
 		t.Fatalf("withdrawn view %+v", v)
 	}
-	d := cogAnswer("ok")
+	d := reader("")
 	f.run(t, "a service port task after the revocation", d)
-	row = indexRow(d.request(t, 0))
-	if !strings.Contains(row, fromA+" (fact, current") || !strings.Contains(row, fromP+" (fact, current") || strings.Contains(row, fromB) {
-		t.Fatalf("index after the revocation %q", row)
+	list = listedKnowledge(t, d.request(t, 1), "call_1")
+	if listedApplicability(list, fromA) != knowledge.Current || listedApplicability(list, fromP) != knowledge.Current || listedApplicability(list, fromB) != knowledge.Withdrawn {
+		t.Fatalf("listing after the revocation %+v", list)
 	}
 
 	// One batch reads two sources; revoking either withdraws both of its candidates.
@@ -977,9 +1015,7 @@ func (f *cognitionFixture) waitState(t *testing.T, ok func(session.MaintenanceSt
 	}
 }
 
-// TestCognitionUnrelatedKnowledgeStaysOutOfTheWay: a Start of a task the knowledge has nothing to do
-// with receives at most MaxLocators locators in one bounded row and never a subject or claim; a run
-// that does not ask completes without any candidate text reaching its model.
+// An unrelated run does not ask, so it must not receive even a locator or run a check.
 func TestCognitionUnrelatedKnowledgeStaysOutOfTheWay(t *testing.T) {
 	f := newCognitionFixture(t, true)
 	marker := func(pass, i int) knowledge.Assertion {
@@ -1006,19 +1042,26 @@ func TestCognitionUnrelatedKnowledgeStaysOutOfTheWay(t *testing.T) {
 	p := cogAnswer("renamed the variable")
 	f.run(t, "rename a variable in an unrelated module", p)
 	req := p.request(t, 0)
-	row := indexRow(req)
-	if text := fmt.Sprint(req.Messages); strings.Contains(text, "marker-") || strings.Contains(text, "topic-") {
-		t.Fatalf("candidate text reached an unrelated run: %q", row)
+	assertNoCognitionNotice(t, req, "marker-", "topic-", "kc_")
+	q := scripted(func(protocol.ProviderRequest) protocol.ProviderResponse {
+		return cogCall("read_knowledge", `{"query":"marker"}`)
+	})
+	f.run(t, "list matching markers", q)
+	var list KnowledgeList
+	decodeJSON(t, []byte(cogToolResult(t, q.request(t, 1))), &list)
+	if len(list.Candidates) != knowledge.MaxLocators || !list.Truncated {
+		t.Fatalf("focused query not bounded: %+v", list)
 	}
 }
 
-// TestCognitionOffByDefault: without EnableCognition no source is tracked, no tool or index is offered
+// TestCognitionOffByDefault: without EnableCognition no source is tracked, no tool is offered
 // and a pass refuses.
 func TestCognitionOffByDefault(t *testing.T) {
 	f := newCognitionFixture(t, false)
 	p := cogAnswer("8080")
 	f.run(t, "find the port", p)
-	if slices.Contains(toolNames(p.request(t, 0)), "read_knowledge") || indexRow(p.request(t, 0)) != "" {
+	assertNoCognitionNotice(t, p.request(t, 0))
+	if slices.Contains(toolNames(p.request(t, 0)), "read_knowledge") {
 		t.Fatal("cognition offered while it is off")
 	}
 	if _, err := f.engine.MaintainCognition(context.Background()); !errors.Is(err, ErrCognitionDisabled) {

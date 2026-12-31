@@ -109,8 +109,14 @@ func TestCognitionPrivacyPurgesInheritedCitedPaths(t *testing.T) {
 	if view := viewIn(t, p.request(t, 1), "read"); view.Applicability != knowledge.Current {
 		t.Fatalf("reader: %+v", view)
 	}
-	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id=? AND role='user' AND json_extract(json,'$.origin')='knowledge' AND instr(json,?)>0`, readerID, sentinel); n != 1 {
-		t.Fatalf("fixture missing inherited private path: %d", n)
+	assertNoCognitionNotice(t, p.request(t, 0), sentinel, r.Inserted[0])
+	if n := countRows(t, f.engine, `SELECT count(*) FROM session_messages WHERE session_id=? AND role='tool' AND instr(json,?)>0`, readerID, sentinel); n != 1 {
+		t.Fatalf("fixture missing explicitly read private path: %d", n)
+	}
+	// Databases predating pull-only discovery can also contain this path in a
+	// knowledge notice. Purge must still cover that copy under the reader's edge.
+	if _, err := f.engine.store.AppendMessage(t.Context(), readerID, "user", protocol.Message{Role: "user", Origin: protocol.OriginKnowledge, Content: r.Inserted[0] + " (fact, current; paths: " + path + ")"}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.engine.DeleteSession(context.Background(), a, WorktreeCleanup{}); err != nil {
 		t.Fatal(err)

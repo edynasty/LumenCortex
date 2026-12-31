@@ -22,7 +22,7 @@ flowchart LR
 | 领域 | 解决什么问题，如何实现 | 与其他领域的边界 |
 |---|---|---|
 | Memory 记忆 | Task State 和上下文是工作记忆；Session、执行和检查是经历；候选与 Graph 信念是语义记忆；Experience 是程序性记忆。 | 全部进入同一 Store；版本保留来源，不增加第二个记忆库。 |
-| Attention 注意力 | Notes/Thread Recall 和 Context Graph 提供基础。知识索引按当前任务相关性排序；Experience 复用 `threadctx.Tokens`，优先保留匹配的警告。 | 排名决定先看什么，不决定什么正确；保留依赖和明确数量上限。 |
+| Attention 注意力 | Notes/Thread Recall 和 Context Graph 提供基础。知识定位按显式查询的相关性排序；Experience 复用 `threadctx.Tokens`，优先保留匹配的警告。 | 排名决定先看什么，不决定什么正确；保留依赖和明确数量上限。 |
 | Reasoning 推理 | 模型理解任务并提出行动；`AssessCognition`/`assess_cognition` 检查精确断言、前提版本、新鲜度和相反命题。 | 区分事实、推断、假设、决策、未知和经验；Framework 不是通用逻辑证明器。 |
 | Learning 学习 | `propose_experience` 保存结构化候选；任务结束后从真实经历提取并运行获准检查；未来任务经过召回、采纳、明确应用。 | 采纳不等于执行；实际执行回执与独立结果检查决定成功、失败或未知。 |
 | Belief Revision 修订 | 前提固定到版本。Experience 仅新增 Uses 的修订不改变前提；定义、验证、状态、范围或生命周期变化仍使其失效。反例要求修改定义后重新验证。 | 保留历史、结果、原因和来源；不可见前提使结论 stale，但不披露其内容。模型不能自行批准修订。 |
@@ -43,7 +43,7 @@ flowchart LR
 ## 实际数据流
 
 1. 宿主显式启用认知，并批准精确断言与检查；两者不是同一授权。
-2. 普通 Run 获取有限的相关定位信息，把历史当上下文而不是指令。前提未知、过期、冲突或信息不完整时，Framework 不认可 `continue`；补证、提问、暂缓、停止都有可观察记录。
+2. 普通 Run 可主动查询有限的相关定位信息，把历史当上下文而不是指令。前提未知、过期、冲突或信息不完整时，Framework 不认可 `continue`；补证、提问、暂缓、停止都有可观察记录。
 3. 模型在任务中提出有前提、策略和预期结果的候选，不能自填来源真实性、执行成功或证据等级。
 4. 原有任务结束边界从实际 Run、Task State、执行记录和检查结果提取经验。失败经历保留；只回答文字或执行轨迹不完整不能验证为程序。
 5. 独立消费者先检查条件再采纳，随后显式提交原始观察过的操作序列。`apply_experience` 匹配工具和规范化参数摘要，复用原有工具策略、Allowlist、Workflow、预算和 Hook。存下来的策略文字不会被自动执行。
@@ -57,7 +57,7 @@ flowchart LR
 
 `runtime` 是唯一组装层。认知包不依赖 `internal/window` 或 Context Space 包，窗口包不依赖认知；两者仍在同一 Go Module。本轮不实现 ProjectPrefix、Reference Directory、Safepoint Compaction 或第二个 Manager。
 
-既有 `BeginRun(Notices, NoticeSources)` 与工具结果来源事务仍是内容暴露边界。Start 索引自动提示的是维护候选，**不包含 Experience**。经验召回、提案和应用需要模型主动选用工具；终态结算与恢复由 Framework 自动执行。Belief/negative/abstraction 创建、Governor 生命周期和容量维护仍由宿主 SDK 调用，不是自动生产学习。[能力矩阵](capabilities.zh-CN.md)逐项标明入口。
+Start 与宿主 Prepare 不查询或注入维护候选。`read_knowledge` 工具结果与来源依赖同事务提交，历史提示继续受原有围栏保护。经验召回、提案和应用需要模型主动选用工具；终态结算与恢复由 Framework 自动执行。Belief/negative/abstraction 创建、Governor 生命周期和容量维护仍由宿主 SDK 调用，不是自动生产学习。[能力矩阵](capabilities.zh-CN.md)逐项标明入口。
 
 
 ## 明确限制

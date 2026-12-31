@@ -20,16 +20,20 @@ Status: Cognitive Core v1.0 integration, input `8c30f75`, protected main `00344b
 
 Offered to every run of a cognition-enabled project except the maintainer's (`internal/toolset/threads.go`, permission `read`, capability `context.read`).
 
-- Arguments: `{"ref": "kc_…"}`; omit `ref` to list.
+- Arguments: `{}` lists recent candidates, `{"query":"service port"}` finds up to 6 matching qualified candidates, and `{"ref":"kc_…"}` opens a result by ID. `query` and `ref` are mutually exclusive. A match is not evidence.
 - List: `KnowledgeList{context, candidates[KnowledgeLocator], truncated}` — at most 20 live candidates, ids/enums/paths only. A content-bearing locator includes `maintenanceSessionId` for provenance; a withdrawn locator has no paths, check ids or source dependency.
 - One: `KnowledgeView{context, id, status, applicability, reason, claimType, subject, claim, assertion, bindingDigest, rationale, sources[{ref, sessionId, withdrawn, missing, changed}], citedPaths[{path, blob, state}], checks[{id, freshness, atCurrent, observations[{outcome, purpose, current, episodeId, at}]}], maintenanceSessionId, createdAt}`. A withdrawn or purged candidate returns no text. A rejected or unknown id is “no candidate”.
 - An assertion candidate's public `subject` and `claim` are Core's deterministic renderings; `rationale` is empty. Model prose stays in the private maintenance audit record, subject to privacy purge, never displayed as supported content.
 - Every result carries `context` = `KnowledgeFraming`: candidates are model output; `current` means the check the host bound to the candidate's structured assertion passed freshly for this reader, nothing more; the workspace wins.
-- Provenance: single-result sources and maintenance session, and every content-bearing list locator's maintenance session, become derived edges of the reading run. Start notices record equivalent source edges atomically with their transcript row. Source fences are rechecked inside each write transaction, so pre-withdrawal locators cannot commit afterwards. Deletion reaches notice/list-only readers as well as claim readers.
+- Provenance: a detail result cites its sources and maintenance session. Each path-bearing locator and each focused match cites its maintenance session, even if no claim is opened. `derived_origins` commits with the tool result after rechecking `source_fences`; withdrawal can reach a list-only reader but not an unrelated non-reader.
 
-## 3. Start notice — `origin=knowledge`
+## 3. Pull-only discovery and revalidation
 
-`protocol.OriginKnowledge` user row appended to a top-level Start when scoped qualified candidates have positive relevance to its goal/input. At most 6 locators and 2048 bytes; task relevance precedes budget selection and matching conflict/unknown information is retained. Never subject, claim or rationale. Child/maintenance runs receive none. Before writing it, Start reruns at most 2 bound checks within 15 seconds; retrieval rank never grants evidence or authority.
+Ordinary Start and Host Prepare do not query candidates, perform checks for them or add anything to the initial model window. Historical `origin=knowledge` rows retain their projection, withdrawal and deletion rules. This does not disable normal task constraints or maintenance.
+
+Top-level `read_knowledge` calls may revalidate the requested subject or selected list entries. `knowledgeReader.revalidate` shares a maximum of 2 distinct checks per run, each attempted once. Remaining time in seconds is 15 minus the sum of elapsed `runChecks.Decide` times; no checks run when exhausted. Unfinished checks leave support unknown; cancellation stops the read. The explicit host API `Engine.ReadKnowledge` and child readers do not execute checks or borrow another run's process result.
+
+`matchingKnowledge` examines the newest 200 qualified records. `cognitiveRelevance` counts distinct `threadctx.Tokens` shared by the query and the claim type, rendered assertion and cited paths. Keep positive matches only; rank conflict, unknown, current, then stale. Within each class, more shared tokens come first and ties keep newest-first order. Return at most 6 locators; no match returns an empty list and runs no check. An ID read compares contenders within that subject independently of this window.
 
 ## 4. Maintainer input and output contract
 
@@ -64,11 +68,11 @@ The cognition packages import no DAP, LSP, MCP or Eval package. DAP/LSP/MCP/Eval
 
 `EnsureMaintenanceState`, `ReadMaintenanceState`, `AcquireMaintenanceLease`, `RenewMaintenanceLease`, `MaintenanceSources`, `ProcessingKeys`, `CommitMaintenance` (source CAS and commit-time active exact support), `FailMaintenance`, `QualifiedResult`, `CognitionResults`, `AppendObservation`, `Candidates`, `Candidate`, `Observations`, `SessionPurpose`, `SourceVersion`, `CreateDerivedSession`; reused: `ActiveConstraintBindings`, `BeginPrivacyDeletion`/`PurgeStep`. `CognitionResults` selects qualified own/linked evidence and later same-state failures in one read snapshot. Append order uses `rowid` only inside that statement; durable identities remain `(session_id, seq)`. Privacy deletion stops derived runs, purges actual dependencies, then rebuilds/checkpoints SQLite. Errors: `ErrMaintenanceOff`, `ErrNothingPending`, `ErrMaintenanceLeaseHeld`, `ErrStaleLease`, `ErrSourceChanged`, `ErrNotQualified`, `ErrCandidateNotFound`. Hub's unrelated `ErrLeaseHeld` still means a work-unit Task Lease conflict.
 
-`internal/evaluator`: `(*Evaluator).InRun(seq)` exposes in-run reuse (closed by this evaluator, no mutation or environment change since). Start re-reads binding authority after revalidation; a revoked binding cannot appear `current` in the index.
+`internal/evaluator`: `(*Evaluator).InRun(seq)` exposes in-run reuse (closed by this evaluator, no mutation or environment change since). After revalidation the tool re-reads binding authority; a revoked binding cannot appear `current`.
 
 ## 7. Runtime events (notifications only)
 
-`cognition.maintained`, `cognition.inherited`, `cognition.read`, `cognition.revalidation.failed`, `cognition.inheritance.failed`. Dirty tracking never depends on them.
+`cognition.maintained`, `cognition.read`, `cognition.revalidation.failed`. Dirty tracking never depends on them.
 
 ## 8. Experience read and privacy boundary
 
@@ -122,7 +126,7 @@ The outcome of an application is the observation on its receipt, made when its l
 
 - Import the public `runtime` package, not `internal/*`. The host owns reader/session identity; these SDK arguments are not an authentication mechanism for an untrusted network client.
 - `EnableCognition` enables tracking and ordinary tools; `CognitionOptions.Auto` separately opts into bounded model maintenance. No automatic model Governor or hidden background learner is enabled.
-- Start advertises maintenance candidates only. Experience needs explicit `recall_experiences` / `read_thread`; applying stored procedures is never automatic. Proposal finalization, application outcome recording, terminal settlement and restart recovery are automatic once their prerequisites exist.
+- Candidate discovery requires `read_knowledge`; Experience needs explicit `recall_experiences` / `read_thread`. Applying stored procedures is never automatic. Proposal finalization, application outcome recording, terminal settlement and restart recovery are automatic once their prerequisites exist.
 - Native belief/negative/abstraction creation and verification, Governor Apply, archive/restore/revoke and memory capacity maintenance require explicit host calls. SDK availability is not automatic production use.
 - `cognition_candidates` and `cognition_nodes` share assertion/check/source/privacy contracts, but not a merged lifecycle, automatic bridge or cross-family conflict view.
 - Experience is a **Verified Procedural Macro**: exact observed actions, at most eight lifetime Uses and 64 KiB per node, often less because feedback/lifecycle room is reserved. `success` means reproduced actions plus the receipt's qualified outcome; a pre-existing outcome can satisfy it. `causal_benefit_unmeasured` remains unchanged.

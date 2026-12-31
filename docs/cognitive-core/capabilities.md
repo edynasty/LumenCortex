@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Working/episodic memory | Existing Task State, Notes and Sessions | Reused, no second memory system | Durable context, restart and provenance regressions; hidden reasoning is not memory. |
 | Scope/time/evidence | Existing harness boundary | `knowledge.Scope`, `Times`, `Evidence`, native graph | Scope, narrowed history, CAS, current evidence and privacy regressions. Five structured assertion families only. |
-| Task-relevant attention | Existing lexical/symbol Light and thread recall | `knowledgeIndexRow`, tokenized `RecallExperiences` | Relevant locators and warning priority; similarity is not applicability or broad retrieval-quality evidence. |
+| Task-relevant attention | Existing lexical/symbol Light and thread recall | Explicit `read_knowledge` queries, tokenized `RecallExperiences` | Relevant locators and warning priority; similarity is not applicability or broad retrieval-quality evidence. |
 | Evidence-based decisions | Model + Work Unit framework | `AssessCognition`, `assess_cognition`, pinned premises and conflicting peers | CC-005 red/green and actual decision-tool/withdrawal regression. Not general causal reasoning. |
 | Experience extraction | Not the expanded candidate | Active-run proposal + terminal `ExtractExperience`/validation | `TestCompletionLearningThroughOrdinaryTools`; no self-assigned execution/evidence. |
 | Independent adoption/application | Not the expanded candidate | `adopt_experience`, `apply_experience`, normal dispatch | Exact origin action sequence, fresh conditions, permission/hook/budget and SQLite receipt. No parameterized replay. |
@@ -28,7 +28,7 @@
 |---|---|---|---|
 | Working / episodic memory | Session, Task State, Notes, executions and checks | Existing Agent loop and durable terminal state | Does not retain private reasoning. |
 | Semantic candidate maintenance | `EnableCognition`, `MaintainCognition`, `CognitionOptions.Auto` | Explicit pass; `CognitionOptions.Auto` is an opt-in SDK background pass after top-level completion for a long-lived Engine; the CLI `LCX_COGNITION_AUTO` runs a bounded pass synchronously before close | `cognition_candidates` is not automatically converted into native graph. Auto may call the configured model; it was not enabled for paid testing here. |
-| Candidate Start attention | `ReadKnowledge` diagnostics | Top-level `knowledgeIndexRow` and `BeginRun(Notices, NoticeSources)` | Up to 6 locators / 2048 bytes; excludes Experience. |
+| Candidate discovery | `ReadKnowledge` diagnostics | Model-selected `read_knowledge` | List up to 20 recent candidates or search for up to 6 qualified matches. Neither Start nor Host Prepare looks up or checks candidates. |
 | Experience discovery | `RecallExperiences`, `ReadExperience` | Model-selected `recall_experiences` or `read_thread` | No automatic opening index or guaranteed model selection. |
 | Experience proposal / extraction | `ExtractExperience`, `ValidateExperience` | Model `propose_experience`; framework finalizes after any eligible run, including children | Complete observed origin plus approved checks required; not prose-only learning. |
 | Adoption / actual reuse | `AdoptExperience` | Model `adopt_experience`, then `apply_experience` through normal callback | Exact actions/arguments; no host replay API; eight lifetime Uses and byte budget. |
