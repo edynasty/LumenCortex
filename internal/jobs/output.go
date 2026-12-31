@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,22 +249,28 @@ func (o *jobOutput) Close() error {
 func readStream(dir, name string, maxBytes int, total int64, truncated bool) (Stream, error) {
 	headLimit := maxBytes / 4
 	tailLimit := maxBytes - headLimit
-	// A queued or never-started job may have no files. A nonempty stream
-	// cannot be acknowledged when retention is missing or unreadable.
-	head, err := os.ReadFile(filepath.Join(dir, name+".head"))
-	if err != nil && !(total == 0 && errors.Is(err, os.ErrNotExist)) {
+	read := func(ext string, limit int) ([]byte, error) {
+		f, err := os.Open(filepath.Join(dir, name+ext))
+		// A queued or never-started job may have no files. A nonempty stream
+		// cannot be acknowledged when retention is missing or unreadable.
+		if total == 0 && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return readStreamRange(f, limit, ext == ".tail")
+	}
+	head, err := read(".head", headLimit)
+	if err != nil {
 		return Stream{}, errors.New("retained job output is unavailable")
 	}
-	tail, err := os.ReadFile(filepath.Join(dir, name+".tail"))
-	if err != nil && !(total == 0 && errors.Is(err, os.ErrNotExist)) {
+	tail, err := read(".tail", tailLimit)
+	if err != nil {
 		return Stream{}, errors.New("retained job output is unavailable")
 	}
-	if len(head) > headLimit {
-		head = head[:headLimit]
-	}
-	if len(tail) > tailLimit {
-		tail = tail[len(tail)-tailLimit:]
-	}
+	// Match the live reader byte for byte, even when a cut splits a UTF-8 rune.
 	return Stream{
 		Head:      string(head),
 		Tail:      string(tail),
@@ -271,4 +278,29 @@ func readStream(dir, name string, maxBytes int, total int64, truncated bool) (St
 		Truncated: truncated || total > int64(len(head)+len(tail)),
 		Omitted:   max(0, total-int64(len(head)+len(tail))),
 	}, nil
+}
+
+// flushTail replaces the path atomically. Derive the offset from the same
+// open generation we read, even if a peer publishes a different-sized tail.
+func readStreamRange(f *os.File, limit int, tail bool) ([]byte, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, os.ErrInvalid
+	}
+	size := info.Size()
+	if size == 0 || limit == 0 {
+		return nil, nil
+	}
+	if !tail {
+		return io.ReadAll(io.LimitReader(f, int64(limit)))
+	}
+	offset := max(0, size-int64(limit))
+	buf := make([]byte, size-offset)
+	if _, err := f.ReadAt(buf, offset); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }

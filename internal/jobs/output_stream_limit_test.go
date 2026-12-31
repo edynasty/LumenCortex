@@ -4,10 +4,32 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
+
+func BenchmarkReadStreamLargeTailPreview(b *testing.B) {
+	const retained, preview = 4 << 20, 1024
+	dir := b.TempDir()
+	out, err := newJobOutput(dir, retained)
+	if err != nil {
+		b.Fatal(err)
+	}
+	_, _ = out.stdout.Write(bytes.Repeat([]byte("abcdefgh"), retained/8))
+	if err := out.Close(); err != nil {
+		b.Fatal(err)
+	}
+	want, _ := out.Read(preview)
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := readStream(dir, "stdout", preview, retained, true)
+		if err != nil || got != want {
+			b.Fatalf("read preview: got %+v, err=%v", got, err)
+		}
+	}
+}
 
 // Terminal publication can precede removal from Manager.active. A smaller
 // reader budget must describe the same gap on either side of that handoff.
@@ -27,6 +49,79 @@ func TestOutputReadBudgetAcrossTerminalHandoff(t *testing.T) {
 	disk, err := readStream(dir, "stdout", budget, int64(len(data)), false)
 	if err != nil || active != disk || !active.Truncated || active.Omitted != int64(len(data)-budget) {
 		t.Fatalf("live gap %d (%t), disk gap %d (%t), err=%v", active.Omitted, active.Truncated, disk.Omitted, disk.Truncated, err)
+	}
+}
+
+func TestOutputPreviewByteBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	out, err := newJobOutput(dir, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "前缀中间末尾"
+	_, _ = out.stderr.Write([]byte(text))
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Include a zero head, cuts inside both UTF-8 boundaries, overlap and a
+	// budget larger than both files. The disk view must match the live bytes.
+	for _, budget := range []int{1, 6, 11, 12, 20, 1024} {
+		_, live := out.Read(budget)
+		got, err := readStream(dir, "stderr", budget, int64(len(text)), false)
+		if err != nil || got != live || got.Omitted != int64(max(0, len(text)-budget)) {
+			t.Fatalf("budget=%d disk=%+v live=%+v err=%v", budget, got, live, err)
+		}
+	}
+}
+
+func TestOutputPreviewUnavailableRetention(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := readStream(dir, "stdout", 1, 0, false); err != nil || got != (Stream{}) {
+		t.Fatalf("never started: %+v, %v", got, err)
+	}
+	if got, err := readStream(dir, "stdout", 1, 1, false); err == nil || got != (Stream{}) {
+		t.Fatalf("missing nonempty stream: %+v, %v", got, err)
+	}
+	// Even a zero-byte prefix budget cannot turn a directory into a valid head.
+	if err := os.Mkdir(filepath.Join(dir, "stdout.head"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readStream(dir, "stdout", 1, 0, false); err == nil || got != (Stream{}) {
+		t.Fatalf("unreadable head: %+v, %v", got, err)
+	}
+}
+
+func TestOutputPreviewAcrossTailReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an open handle can prevent tail replacement on Windows")
+	}
+	dir := t.TempDir()
+	out, err := newJobOutput(dir, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	_, _ = out.stdout.Write([]byte("old"))
+	if err := out.stdout.flushTail(); err != nil {
+		t.Fatal(err)
+	}
+	// Deterministically interleave a peer's Open and Stat with a replacement
+	// of a different length. A path-based size would put the read beyond EOF.
+	peer, err := os.Open(out.stdout.tailPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	_, _ = out.stdout.Write([]byte("-new"))
+	if err := out.stdout.flushTail(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readStreamRange(peer, 3, true); err != nil || string(got) != "old" {
+		t.Fatalf("open generation: %q, %v", got, err)
+	}
+	got, err := readStream(dir, "stdout", 4, 7, false)
+	if err != nil || got != (Stream{Head: "o", Tail: "new", Total: 7, Truncated: true, Omitted: 3}) {
+		t.Fatalf("new generation: %+v, %v", got, err)
 	}
 }
 
