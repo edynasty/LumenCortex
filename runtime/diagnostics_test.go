@@ -678,6 +678,52 @@ func TestEventBusDropsAreExposedAndLogged(t *testing.T) {
 	}
 }
 
+func BenchmarkLogEventDebugDisabled(b *testing.B) {
+	engine := &Engine{log: discardLogger()}
+	event := Event{Type: "tool.output", SessionID: "session", RunID: "run",
+		Data: json.RawMessage(`{"step":1,"toolCallId":"call","stream":"stdout","chunk":"` + strings.Repeat("x", 64<<10) + `"}`)}
+	for b.Loop() {
+		engine.logEvent(event)
+	}
+}
+
+func TestLogEventDebugFilterPreservesWarningsAndRunCleanup(t *testing.T) {
+	var output strings.Builder
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelWarn)
+	engine := &Engine{
+		log:    slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: level})),
+		events: newEventBus(), bridge: &diagBridge{},
+	}
+	engine.noteRunStarted("session", "run")
+	for _, tc := range []struct{ kind, payload, field string }{
+		{"tool.end", `{"ok":false}`, `"ok":false`},
+		{"tool.end", `{`, `"decode_error"`},
+		{"job.state", `{"state":"failed"}`, `"state":"failed"`},
+		{"run.stopped", `{"error":"failed"}`, `"error":"failed"`},
+	} {
+		output.Reset()
+		engine.logEvent(Event{Type: tc.kind, SessionID: "session", RunID: "run", Data: json.RawMessage(tc.payload)})
+		if got := output.String(); !strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, tc.field) {
+			t.Errorf("%s %s: expected warning with %s, got %s", tc.kind, tc.payload, tc.field, got)
+		}
+	}
+	if id := engine.runFor("session"); id != "" {
+		t.Fatalf("stopped run %q still bound", id)
+	}
+	output.Reset()
+	bad := Event{Type: "tool.output", Data: json.RawMessage(`{`)}
+	engine.logEvent(bad)
+	if output.Len() != 0 {
+		t.Fatalf("debug record at warn level: %s", output.String())
+	}
+	level.Set(slog.LevelDebug)
+	engine.logEvent(bad)
+	if !strings.Contains(output.String(), `"decode_error"`) {
+		t.Fatalf("enabled debug log lost malformed payload diagnostic: %s", output.String())
+	}
+}
+
 func TestEventLevelMapping(t *testing.T) {
 	cases := []struct {
 		event string

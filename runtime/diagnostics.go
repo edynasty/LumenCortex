@@ -244,6 +244,12 @@ func (e *Engine) logEvent(event Event) {
 	if e.log == nil {
 		return
 	}
+	ctx := context.Background()
+	// Only skip log-only debug events. Payload-dependent levels (tool.end, job.state,
+	// run.stopped) are at least info even with nil data, so they still decode and clean up.
+	if !e.log.Enabled(ctx, slog.LevelDebug) && eventLevel(event.Type, nil) == slog.LevelDebug {
+		return
+	}
 	data := map[string]any{}
 	if len(event.Data) > 0 {
 		if err := json.Unmarshal(event.Data, &data); err != nil {
@@ -286,7 +292,7 @@ func (e *Engine) logEvent(event Event) {
 	if len(data) > 0 {
 		args = append(args, "data", data)
 	}
-	e.log.Log(context.Background(), level, event.Type, args...)
+	e.log.Log(ctx, level, event.Type, args...)
 	if event.Type == "run.stopped" {
 		// Drop the trace binding only when it still names the run that stopped: a successor's
 		// binding is not this event's to clear (HP1-F11).

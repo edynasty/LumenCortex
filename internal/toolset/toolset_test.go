@@ -4,12 +4,106 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
+ 	"runtime"
+ 	"strconv"
+ 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/protocol"
 )
+
+func BenchmarkValidateToolArgs(b *testing.B) {
+	for _, mode := range []string{"hit", "churn"} {
+		b.Run(mode, func(b *testing.B) {
+			previous := toolSchemaCache
+			toolSchemaCache = newToolSchemaCache()
+			b.Cleanup(func() { toolSchemaCache = previous })
+			spec := protocol.ToolSpec{Name: "lookup", Parameters: map[string]any{
+				"type": "object", "required": []string{"query"},
+				"properties": map[string]any{"query": map[string]any{"type": "string"}},
+			}}
+			args := map[string]any{"query": "text"}
+			if mode == "hit" {
+				if err := ValidateToolArgs(spec, args); err != nil {
+					b.Fatal(err)
+				}
+			}
+			i := 0
+			for b.Loop() {
+				if mode == "churn" {
+					spec.Parameters["description"] = strconv.Itoa(i)
+					i++
+				}
+				if err := ValidateToolArgs(spec, args); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(toolSchemaCache.byKey)), "retained-schemas")
+		})
+	}
+}
+
+func TestToolSchemaCacheEviction(t *testing.T) {
+	cache := newToolSchemaCache()
+	cold := []byte(`{"required":["cold"]}`)
+	hot := []byte(`{"required":["hot"]}`)
+	inFlight, err := cache.compiled("lookup", cold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frequent, err := cache.compiled("lookup", hot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 * maxToolSchemas {
+		if _, err := cache.compiled("lookup", []byte(`{"required":["field`+strconv.Itoa(i)+`"]}`)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cache.compiled("lookup", hot); err != nil || got != frequent {
+			t.Fatalf("frequently used schema evicted on insert %d: %v", i, err)
+		}
+		if want := min(i+3, maxToolSchemas); len(cache.byKey) != want || cache.recent.Len() != want {
+			t.Fatalf("insert %d retained %d keys, %d entries; want %d", i, len(cache.byKey), cache.recent.Len(), want)
+		}
+	}
+	if replacement, err := cache.compiled("lookup", cold); err != nil || replacement == inFlight {
+		t.Fatalf("expected the cold schema to be recompiled: %v", err)
+	}
+	if inFlight.Validate(map[string]any{"cold": true}) != nil || inFlight.Validate(map[string]any{"hot": true}) == nil {
+		t.Fatal("eviction changed an in-flight validator")
+	}
+}
+
+func TestToolSchemaCacheConcurrentValidation(t *testing.T) {
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Go(func() {
+			for i := range 128 {
+				field := strconv.Itoa(i*8 + worker)
+				for _, required := range []string{field, "shared"} {
+					spec := protocol.ToolSpec{Name: "lookup", Parameters: map[string]any{"required": []string{required}}}
+					if err := ValidateToolArgs(spec, map[string]any{required: true}); err != nil {
+						t.Errorf("required %s: %v", required, err)
+						return
+					}
+					if err := ValidateToolArgs(spec, map[string]any{}); err == nil {
+						t.Errorf("accepted missing %s", required)
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got := len(toolSchemaCache.byKey); got > maxToolSchemas {
+		t.Fatalf("cache retained %d schemas after concurrent churn", got)
+	}
+	invalid := protocol.ToolSpec{Name: "lookup", Parameters: map[string]any{"type": "invalid"}}
+	if err := ValidateToolArgs(invalid, map[string]any{}); err == nil || !strings.Contains(err.Error(), "tool schema is invalid") {
+		t.Fatalf("invalid schema must fail closed: %v", err)
+	}
+}
 
 func TestReadOnlyPolicyHidesMutationTools(t *testing.T) {
 	set, err := New(Options{Workspace: t.TempDir(), Policy: PolicyReadOnly})
