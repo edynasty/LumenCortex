@@ -254,6 +254,50 @@ func TestRoutineGrantRevokedBeforeLateSettlement(t *testing.T) {
 	}
 }
 
+func TestRoutineWatchSourceFencePreservesLiveSettlement(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	p := routineSpecForTest()
+	p.Mode = "watch"
+	p.Trigger = RoutineTrigger{Kind: "runtime_event", Source: "private", EventType: "run.stopped"}
+	r := doRoutine(t, s, doRoutine(t, s, routineProposal(t, s, botIntent(t, s), p), "approve"), "enable")
+	g, err := s.Goal(ctx, r.GoalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, page := watchEventForTest(t, s, g)
+	if err := s.IngestWatchPage(ctx, w, s.DBIncarnation(), page, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	g, err = s.Goal(ctx, r.GoalID)
+	if err != nil || g.State != "ready" {
+		t.Fatal(g, err)
+	}
+	a := campaignRun(t, s, g)
+	if _, err := s.RevokeSession(ctx, p.Trigger.Source, "privacy"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Goal(ctx, g.ID); err != nil || got.Desired != "cancelled" || got.State != "cancelling" || got.ActiveAttempt != a.ID {
+		t.Fatal(got, err)
+	}
+	if count(t, s, `SELECT count(*) FROM goal_events WHERE state='assigned'`) != 1 {
+		t.Fatal("manual watch trigger settled a live routine's event")
+	}
+	owner := RunOwner{SessionID: a.SessionID, RunID: a.RunID, Epoch: a.Epoch}
+	status := "completed"
+	if err := s.Update(ctx, a.SessionID, Patch{Owner: &owner, Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordRunOutcome(ctx, owner, status, verify.Report{}, "", true, -1); !errors.Is(err, ErrFenced) {
+		t.Fatal("accepted evidence after source revocation", err)
+	}
+	if err := s.SettleGoal(ctx, a.Lease(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Goal(ctx, g.ID); err != nil || got.State != "cancelled" || got.ActiveAttempt != "" {
+		t.Fatal(got, err)
+	}
+}
+
 func TestRoutineRecoveryUsesTerminalTimeAndCurrentAuthority(t *testing.T) {
 	for _, phase := range []string{"before_deadline", "at_deadline", "revoked"} {
 		t.Run(phase, func(t *testing.T) {
