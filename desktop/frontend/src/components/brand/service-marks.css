@@ -25,3 +25,8 @@ svg[data-brand="antseed"] { color: #74d963; }
 :root[data-theme="light"] svg[data-brand="meta"] { color: #0969dd; }
 :root[data-theme="light"] svg[data-brand="ollama"] { color: #8548ba; }
 :root[data-theme="light"] svg[data-brand="antseed"] { color: #388225; }
+
+/* Marks with their own ink need the light ground's contrast (>= 3:1) written into that ink. */
+:root[data-theme="light"] svg[data-brand="junie"] > path { fill: #1f8a3d; }
+:root[data-theme="light"] svg[data-brand="omp"] stop:first-of-type { stop-color: #c0339f; }
+:root[data-theme="light"] svg[data-brand="omp"] stop:last-of-type { stop-color: #00727a; }

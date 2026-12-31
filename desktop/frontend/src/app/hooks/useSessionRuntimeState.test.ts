@@ -113,6 +113,62 @@ describe("useSessionRuntimeState", () => {
     expect(mocks.sessionCheckpoints).toHaveBeenCalledWith("session-1", 20);
   });
 
+  it("keeps this thread's checkpoints through repeated read failures and heals on the next event", async () => {
+    const saved = [{ id: "saved" }];
+    mocks.sessionCheckpoints.mockResolvedValueOnce(saved);
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.checkpoints).toEqual(saved));
+    const refresh = (seq: number) => act(async () => {
+      result.current.handleRuntimeEvent({ seq, type: "subagent.event", sessionId: "session-1", at: "2026-09-22T03:00:00Z", data: {} });
+    });
+    for (const seq of [1, 2]) {
+      mocks.sessionCheckpoints.mockRejectedValueOnce(new Error("temporarily unavailable"));
+      await refresh(seq);
+      expect(result.current.sliceStatus.checkpoints).toBe("error");
+      expect(result.current.checkpoints).toEqual(saved);
+    }
+    await refresh(3);
+    expect(result.current.sliceStatus.checkpoints).toBe("ready");
+    expect(result.current.checkpoints).toEqual([]);
+  });
+
+  it.each(["NOT_FOUND: missing", new Error("PERMISSION_DENIED: revoked"), { code: "PRECONDITION_FAILED" }])(
+    "forgets an old checkpoint when access is refused: %s", async (reason) => {
+      mocks.sessionCheckpoints.mockResolvedValueOnce([{ id: "private" }]);
+      const { result } = renderHook(() => useSessionRuntimeState({
+        selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+      }));
+      await waitFor(() => expect(result.current.checkpoints).toHaveLength(1));
+      mocks.sessionCheckpoints.mockRejectedValueOnce(reason);
+      await act(async () => {
+        result.current.handleRuntimeEvent({
+          seq: 1, type: "subagent.event", sessionId: "session-1", at: "2026-09-22T03:00:00Z", data: {},
+        });
+      });
+      expect(result.current.sliceStatus.checkpoints).toBe("error");
+      expect(result.current.checkpoints).toEqual([]);
+    },
+  );
+
+  it("does not send a dirty trailing checkpoint read after unmount", async () => {
+    const pending = deferred<[]>();
+    const { result, unmount } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.sliceStatus.checkpoints).toBe("ready"));
+    mocks.sessionCheckpoints.mockClear().mockReturnValueOnce(pending.promise);
+    act(() => {
+      for (const seq of [1, 2]) result.current.handleRuntimeEvent({
+        seq, type: "subagent.event", sessionId: "session-1", at: "2026-09-22T03:00:00Z", data: {},
+      });
+    });
+    unmount();
+    await act(async () => pending.resolve([]));
+    expect(mocks.sessionCheckpoints).toHaveBeenCalledTimes(1);
+  });
+
   it("coalesces subagent refresh events and performs one trailing pass", async () => {
     const pending = deferred<{ nodes: []; incomplete: boolean }>();
     const { result } = renderHook(() => useSessionRuntimeState({

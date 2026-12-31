@@ -16,6 +16,16 @@ const NO_MESSAGES: Message[] = [];
 const NO_SUBAGENTS: SubagentTreeView = { nodes: [], incomplete: false };
 const NO_CHECKPOINTS: SessionCheckpoint[] = [];
 
+// The Wails bridge rejects with "CODE: detail". Network errors may retain a
+// same-owner snapshot, but a refusal ends the right to display it.
+function checkpointReadRefused(reason: unknown): boolean {
+  const code = typeof reason === "object" && reason !== null && "code" in reason
+    ? reason.code : /^(?:Error:\s*)?([A-Z_]+):/.exec(String(reason))?.[1];
+  return code === "NOT_FOUND" || code === "PERMISSION_DENIED" || code === "NOT_AUTHENTICATED"
+    || code === "WORKSPACE_UNTRUSTED" || code === "PRECONDITION_FAILED" || code === "STALE_EPOCH"
+    || code === "CONNECTION_CHANGED" || code === "CURSOR_SCOPE_MISMATCH";
+}
+
 export type SliceStatus = "idle" | "ready" | "error";
 
 export type ThreadDomainOwner = {
@@ -141,7 +151,11 @@ export function useSessionRuntimeState({
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      // A coalesced refresh belongs to the unmounted tree; drop it so no trailing pass survives.
+      domainRefreshRef.current = { subagents: undefined, checkpoints: undefined };
+    };
   }, []);
 
   // Commit helper: each domain commits strictly when still owned by reqOwner and monotonic in seq.
@@ -206,11 +220,12 @@ export function useSessionRuntimeState({
     });
   }, []);
 
-  const failCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number) => {
+  const failCheckpoints = useCallback((reqOwner: ThreadDomainOwner, seq: number, reason: unknown) => {
     if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
     setCheckpointsSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-      return { owner: reqOwner, status: "error", value: NO_CHECKPOINTS, seq };
+      const keepOwn = ownerMatches(prev.owner, reqOwner) && !checkpointReadRefused(reason);
+      return { owner: reqOwner, status: "error", value: keepOwn ? prev.value : NO_CHECKPOINTS, seq };
     });
   }, []);
 
@@ -245,7 +260,7 @@ export function useSessionRuntimeState({
       else failSubagents(reqOwner, seq);
 
       if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
-      else failCheckpoints(reqOwner, seq);
+      else failCheckpoints(reqOwner, seq, checkpointsRes.reason);
     });
 
     return () => {
@@ -306,7 +321,7 @@ export function useSessionRuntimeState({
       else failSubagents(reqOwner, seq);
 
       if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
-      else failCheckpoints(reqOwner, seq);
+      else failCheckpoints(reqOwner, seq, checkpointsRes.reason);
     }
     if (sessionRes.status === "fulfilled" && sameWorkspaceOwner(activeOwnerRef.current, reqOwner)) {
       const session = sessionRes.value;
@@ -428,14 +443,18 @@ export function useSessionRuntimeState({
             if (domain === "subagents") commitSubagents(reqOwner, seq, value as SubagentTreeView);
             else commitCheckpoints(reqOwner, seq, value as SessionCheckpoint[]);
           }
-        }, () => {
+        }, (reason) => {
           if (ownerMatches(activeOwnerRef.current, reqOwner)) {
             if (domain === "subagents") failSubagents(reqOwner, seq);
-            else failCheckpoints(reqOwner, seq);
+            else failCheckpoints(reqOwner, seq, reason);
           }
         }).finally(() => {
           if (domainRefreshRef.current[domain] !== refresh) return;
-          if (refresh.dirty && ownerMatches(activeOwnerRef.current, reqOwner)) {
+          if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) {
+            domainRefreshRef.current[domain] = undefined;
+            return;
+          }
+          if (refresh.dirty) {
             refresh.dirty = false;
             refresh.inFlight = false;
             refreshDomain(domain);
@@ -476,7 +495,8 @@ export function useSessionRuntimeState({
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
-  const ownCheckpoints = ownerMatches(checkpointsSlice.owner, activeOwner) && checkpointsSlice.status === "ready";
+  // A failed background refresh keeps the list already read, so the owned value is shown whatever the status.
+  const currentCheckpoints = ownerMatches(checkpointsSlice.owner, activeOwner) ? checkpointsSlice.value : NO_CHECKPOINTS;
 
   return {
     messages: currentMessages,
@@ -485,7 +505,7 @@ export function useSessionRuntimeState({
     workflowSummary: ownWorkflow ? workflowSlice.value : null,
     subagents: (ownSubagents ? subagentsSlice.value : NO_SUBAGENTS).nodes,
     subagentsIncomplete: ownerMatches(subagentsSlice.owner, activeOwner) && (subagentsSlice.value.incomplete || subagentsSlice.status === "error"),
-    checkpoints: ownCheckpoints ? checkpointsSlice.value : NO_CHECKPOINTS,
+    checkpoints: currentCheckpoints,
     sliceStatus: {
       messages: ownerMatches(messagesSlice.owner, activeOwner) ? messagesSlice.status : "idle",
       workflow: ownerMatches(workflowSlice.owner, activeOwner) ? workflowSlice.status : "idle",

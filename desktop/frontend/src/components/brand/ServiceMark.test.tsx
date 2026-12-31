@@ -1,6 +1,32 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { BrandMark } from "./A1Mark";
 import { expect, it } from "vitest";
 import { ModelMark, ProviderMark } from "./ServiceMark";
+
+it("rebinds both gradient brushes on theme, palette and custom ink changes", async () => {
+  const root = document.documentElement;
+  const saved = ["data-theme", "data-palette", "style"].map(name => [name, root.getAttribute(name)] as const);
+  root.dataset.theme = "dark";
+  root.dataset.palette = "jade";
+  const { container, unmount } = render(<BrandMark variant="glass" />);
+  const brushes = () => Array.from(container.querySelectorAll("linearGradient"), el => el.id);
+  try {
+    for (const change of [() => root.dataset.theme = "light", () => root.dataset.palette = "custom",
+      () => root.style.setProperty("--p-day", "#10796c")]) {
+      const before = brushes();
+      change();
+      await waitFor(() => expect(brushes()).not.toEqual(before));
+      expect(brushes()).toHaveLength(2);
+      for (const id of brushes()) expect(container.querySelector(`path[fill="url(#${id})"]`)).not.toBeNull();
+    }
+  } finally {
+    unmount();
+    for (const [name, value] of saved) {
+      if (value == null) root.removeAttribute(name);
+      else root.setAttribute(name, value);
+    }
+  }
+});
 
 it("uses the model's own mark before the executor and uses a known executor for opaque peer IDs", () => {
   render(<>
