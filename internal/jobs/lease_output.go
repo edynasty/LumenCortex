@@ -38,8 +38,7 @@ func (rj *runningJob) observe(s LeaseSnapshot) LeaseSnapshot {
 func (s *outStream) activity(now time.Time) (string, int64, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tail := s.tail[max(0, len(s.tail)-leaseTailBytes):]
-	return strings.ToValidUTF8(string(tail), ""), s.recent.Recent(now), s.total
+	return strings.ToValidUTF8(s.tailText(leaseTailBytes), ""), s.recent.Recent(now), s.total
 }
 
 // A prompt is evidence for the judge, not a reason to stop a command. Avoid

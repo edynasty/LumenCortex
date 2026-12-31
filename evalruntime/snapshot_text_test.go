@@ -15,10 +15,14 @@ func TestSnapshotTextHoldsTheOutputOnce(t *testing.T) {
 		"0123456789abcdefghij":   "0123456789abcdefghij",
 		"0123456789abcdefghijkl": "0123456789ab\n... [truncated 2 bytes] ...\nefghijkl",
 	} {
-		b := streambuf.New(12, 8)
-		_, _ = b.Write([]byte(in))
-		if got, cut := snapshotText(b); got != want || cut != (len(in) > 20) {
-			t.Errorf("%q: %q cut=%v, want %q", in, got, cut, want)
+		for _, chunk := range []int{max(1, len(in)), 3} {
+			b := streambuf.New(12, 8)
+			for pos := 0; pos < len(in); pos += chunk {
+				_, _ = b.Write([]byte(in[pos:min(pos+chunk, len(in))]))
+			}
+			if got, cut := snapshotText(b); got != want || cut != (len(in) > 20) {
+				t.Errorf("%q chunk=%d: %q cut=%v, want %q", in, chunk, got, cut, want)
+			}
 		}
 	}
 }

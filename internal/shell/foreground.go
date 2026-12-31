@@ -119,26 +119,20 @@ func (p *Foreground) Redirect(stdout, stderr io.Writer, seed func(streambuf.Snap
 	defer p.stdout.mu.Unlock()
 	p.stderr.mu.Lock()
 	defer p.stderr.mu.Unlock()
-	preOut, preErr := p.stdout.buf.Snapshot(), p.stderr.buf.Snapshot()
-	if err := seed(preOut, preErr); err != nil {
+	if err := seed(p.stdout.buf.Snapshot(), p.stderr.buf.Snapshot()); err != nil {
 		return err
 	}
-	// Seed may retain these slices as writable job buffers. The inline receipt
-	// must not alias a suffix the background writer can overwrite.
-	p.partialOut, p.partialErr = p.inline(preOut), p.inline(preErr)
-	p.partialOut.Tail = slices.Clone(p.partialOut.Tail)
-	p.partialErr.Tail = slices.Clone(p.partialErr.Tail)
+	// Seed owns both writable snapshots. Export the receipt independently
+	// from the frozen streams, before either writer changes hands.
+	p.partialOut, p.partialErr = p.inline(p.stdout.buf), p.inline(p.stderr.buf)
 	p.stdout.buf, p.stderr.buf = nil, nil
 	p.stdout.dest, p.stderr.dest = stdout, stderr
 	p.stdout.notify, p.stderr.notify = nil, nil
 	return nil
 }
 
-func (p *Foreground) inline(s streambuf.Snapshot) streambuf.Snapshot {
-	s.Head = s.Head[:min(len(s.Head), p.headLimit)]
-	s.Tail = s.Tail[max(0, len(s.Tail)-p.tailLimit):]
-	s.Truncated = s.Total > int64(len(s.Head)+len(s.Tail))
-	return s
+func (p *Foreground) inline(buf *streambuf.HeadTail) streambuf.Snapshot {
+	return buf.SnapshotLimit(p.headLimit, p.tailLimit)
 }
 
 // Wait joins the already running OS waiter, then releases the pinned group.
@@ -274,7 +268,7 @@ func (r *Runner) RunForeground(ctx context.Context, command string, timeout, yie
 	}
 	err = p.wait(r.Reap || stop)
 	result.Duration = time.Since(p.StartedAt)
-	result.Stdout, result.Stderr = p.inline(p.stdout.buf.Snapshot()), p.inline(p.stderr.buf.Snapshot())
+	result.Stdout, result.Stderr = p.inline(p.stdout.buf), p.inline(p.stderr.buf)
 	if errors.Is(err, ErrCleanup) {
 		result.CleanupError = err.Error()
 	}

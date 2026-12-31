@@ -7,9 +7,8 @@ import "sync"
 type HeadTail struct {
 	mu        sync.Mutex
 	headLimit int
-	tailLimit int
 	head      []byte
-	tail      []byte
+	tail      Tail
 	total     int64
 }
 
@@ -21,60 +20,49 @@ type Snapshot struct {
 }
 
 func New(headLimit, tailLimit int) *HeadTail {
-	if headLimit < 0 {
-		headLimit = 0
-	}
-	if tailLimit < 0 {
-		tailLimit = 0
-	}
-	return &HeadTail{headLimit: headLimit, tailLimit: tailLimit}
+	return &HeadTail{headLimit: max(0, headLimit), tail: NewTail(tailLimit, nil)}
 }
 
 func (b *HeadTail) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	n := len(p)
-	b.total += int64(n)
-
-	if missing := b.headLimit - len(b.head); missing > 0 {
-		take := missing
-		if take > len(p) {
-			take = len(p)
-		}
-		b.head = append(b.head, p[:take]...)
+	b.total += int64(len(p))
+	// Store each byte once. While the ends overlap, the prefix already
+	// contains the older part of the suffix.
+	take := min(b.headLimit-len(b.head), len(p))
+	if take != 0 {
+		b.head = appendBounded(b.head, p[:take], b.headLimit)
 	}
-
-	if b.tailLimit == 0 || len(p) == 0 {
-		return n, nil
-	}
-
-	if len(p) >= b.tailLimit {
-		b.tail = append(b.tail[:0], p[len(p)-b.tailLimit:]...)
-		return n, nil
-	}
-
-	combined := len(b.tail) + len(p)
-	if combined > b.tailLimit {
-		drop := combined - b.tailLimit
-		copy(b.tail, b.tail[drop:])
-		b.tail = b.tail[:len(b.tail)-drop]
-	}
-	b.tail = append(b.tail, p...)
-	return n, nil
+	b.tail.Append(p[take:])
+	return len(p), nil
 }
 
 func (b *HeadTail) Snapshot() Snapshot {
+	return b.SnapshotLimit(b.headLimit, b.tail.Limit())
+}
+
+// SnapshotLimit copies only the requested ends, capped independently by the
+// capture limits. Like Snapshot, both ends include any overlap and are owned
+// by the caller. Empty ends remain nil on the wire.
+func (b *HeadTail) SnapshotLimit(headLimit, tailLimit int) Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	head := append([]byte(nil), b.head...)
-	tail := append([]byte(nil), b.tail...)
-	retained := int64(len(head) + len(tail))
-	return Snapshot{
-		Head:      head,
-		Tail:      tail,
-		Total:     b.total,
-		Truncated: b.total > retained,
+	h := min(max(0, headLimit), len(b.head))
+	t := min(max(0, tailLimit), b.tail.Limit(), len(b.head)+b.tail.Len())
+	s := Snapshot{Total: b.total, Truncated: b.total > int64(h)+int64(t)}
+	if h > 0 {
+		s.Head = make([]byte, h)
+		copy(s.Head, b.head)
 	}
+	if t > 0 {
+		s.Tail = make([]byte, t)
+		first, second := b.tail.Segments(t)
+		overlap := t - len(first) - len(second)
+		copy(s.Tail, b.head[len(b.head)-overlap:])
+		copy(s.Tail[overlap:], first)
+		copy(s.Tail[overlap+len(first):], second)
+	}
+	return s
 }

@@ -33,7 +33,8 @@ type Output struct {
 }
 
 // jobOutput writes one job's stdout and stderr to <dir>/stdout.head, stdout.tail, stderr.head and
-// stderr.tail, bounded per stream by headLimit+tailLimit bytes on disk and by the same in memory. The
+// stderr.tail. Each stream retains at most headLimit+tailLimit bytes in memory and on disk;
+// publishing a replacement briefly needs space for one more tail in the same directory. The
 // head is flushed on every write and the tail whenever flushEvery more bytes arrive, so another reader
 // sees progress while the job runs. Writes never block the command on a slow reader: the buffers are
 // fixed size and the middle of a stream is dropped once they are full.
@@ -47,14 +48,13 @@ type jobOutput struct {
 type outStream struct {
 	mu        sync.Mutex
 	headLimit int
-	tailLimit int
 	head      []byte
-	tail      []byte
+	tail      streambuf.Tail
 	total     int64
 	recent    *shell.OutputActivity
 	pending   int
 	headFile  *os.File
-	tailFile  *os.File
+	tailPath  string
 	truncated bool
 }
 
@@ -77,13 +77,13 @@ func newJobOutput(dir string, limit int) (*jobOutput, error) {
 			out.Close()
 			return nil, err
 		}
-		tailFile, err := os.OpenFile(filepath.Join(dir, name+".tail"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
+		tailPath := filepath.Join(dir, name+".tail")
+		if err := os.WriteFile(tailPath, nil, 0o600); err != nil {
 			_ = headFile.Close()
 			out.Close()
 			return nil, err
 		}
-		s := &outStream{headLimit: head, tailLimit: tail, headFile: headFile, tailFile: tailFile}
+		s := &outStream{headLimit: head, tail: streambuf.NewTail(tail, nil), headFile: headFile, tailPath: tailPath}
 		if i == 0 {
 			out.stdout = s
 		} else {
@@ -103,15 +103,19 @@ func (s *outStream) seed(pre streambuf.Snapshot) error {
 		overlap := len(head) + len(tail) - int(pre.Total)
 		head = append(head, tail[overlap:overlap+n]...)
 	}
-	if !pre.Truncated && len(tail) < min(int(pre.Total), s.tailLimit) {
-		n := min(int(pre.Total), s.tailLimit) - len(tail)
+	if !pre.Truncated && len(tail) < min(int(pre.Total), s.tail.Limit()) {
+		n := min(int(pre.Total), s.tail.Limit()) - len(tail)
 		end := int(pre.Total) - len(tail)
 		tail = append(slices.Clone(head[end-n:end]), tail...)
 	}
-	s.head = head[:min(len(head), s.headLimit)]
-	s.tail = tail[max(0, len(tail)-s.tailLimit):]
+	if len(head) > s.headLimit {
+		head = slices.Clone(head[:s.headLimit])
+	}
+	s.head = head
+	s.tail = streambuf.NewTail(s.tail.Limit(), tail)
+	s.pending = s.tail.Len()
 	s.total = pre.Total
-	s.truncated = s.total > int64(len(s.head)+len(s.tail))
+	s.truncated = s.total > int64(len(s.head)+s.tail.Len())
 	if s.truncated {
 		s.headLimit = len(s.head)
 	} // no subsequent bytes belong in a prefix with a gap
@@ -138,22 +142,13 @@ func (s *outStream) Write(p []byte) (int, error) {
 		}
 		s.head = append(s.head, p[:take]...)
 	}
-	if s.tailLimit == 0 || len(p) == 0 {
+	if s.tail.Limit() == 0 || n == 0 {
 		return n, nil
 	}
-	if len(p) >= s.tailLimit {
-		s.tail = append(s.tail[:0], p[len(p)-s.tailLimit:]...)
+	if n >= s.tail.Limit() || n > s.tail.Limit()-s.tail.Len() {
 		s.truncated = true
-	} else {
-		combined := len(s.tail) + len(p)
-		if combined > s.tailLimit {
-			drop := combined - s.tailLimit
-			copy(s.tail, s.tail[drop:])
-			s.tail = s.tail[:len(s.tail)-drop]
-			s.truncated = true
-		}
-		s.tail = append(s.tail, p...)
 	}
+	s.tail.Append(p)
 	s.pending += n
 	if s.pending >= flushEvery {
 		if err := s.flushTail(); err != nil {
@@ -163,17 +158,28 @@ func (s *outStream) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// flushTail rewrites the tail file with the retained tail. The file is small (one budget's tail), so a
-// rewrite is cheaper than tracking overwritten offsets.
+// A peer Engine reads by path without s.mu. Publish both segments together
+// so even a reader spanning a flush keeps one complete generation.
 func (s *outStream) flushTail() error {
-	if _, err := s.tailFile.Seek(0, 0); err != nil {
+	if s.pending == 0 {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(s.tailPath), ".tail-*")
+	if err != nil {
 		return err
 	}
-	if err := s.tailFile.Truncate(0); err != nil {
-		return err
+	first, second := s.tail.Segments(s.tail.Limit())
+	if _, err = f.Write(first); err == nil && len(second) > 0 {
+		_, err = f.Write(second)
 	}
-	if _, err := s.tailFile.Write(s.tail); err != nil {
-		return err
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), s.tailPath)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
 	}
 	s.pending = 0
 	return nil
@@ -193,17 +199,20 @@ func (s *outStream) read(maxBytes int) Stream {
 	if len(head) > headLimit {
 		head = head[:headLimit]
 	}
-	tail := s.tail
-	if len(tail) > tailLimit {
-		tail = tail[len(tail)-tailLimit:]
-	}
+	tail := s.tailText(tailLimit)
 	return Stream{
 		Head:      string(head),
-		Tail:      string(tail),
+		Tail:      tail,
 		Total:     s.total,
 		Truncated: s.truncated || s.total > int64(len(head)+len(tail)),
 		Omitted:   max(0, s.total-int64(len(head)+len(tail))),
 	}
+}
+
+// Caller holds s.mu until both borrowed segments have been copied.
+func (s *outStream) tailText(limit int) string {
+	first, second := s.tail.Segments(limit)
+	return string(first) + string(second)
 }
 
 // Totals returns the byte totals of both streams and whether either lost its middle.
@@ -225,12 +234,8 @@ func (o *jobOutput) Close() error {
 				continue
 			}
 			s.mu.Lock()
-			if s.tailFile != nil {
-				o.closeErr = errors.Join(o.closeErr, s.flushTail(), s.tailFile.Close())
-				s.tailFile = nil
-			}
 			if s.headFile != nil {
-				o.closeErr = errors.Join(o.closeErr, s.headFile.Close())
+				o.closeErr = errors.Join(o.closeErr, s.flushTail(), s.headFile.Close())
 				s.headFile = nil
 			}
 			s.mu.Unlock()
@@ -239,7 +244,7 @@ func (o *jobOutput) Close() error {
 	return o.closeErr
 }
 
-// readStream reads a finished job's output files, bounded by maxBytes per stream.
+// readStream reads a finished or peer-owned job's files, bounded by maxBytes per stream.
 func readStream(dir, name string, maxBytes int, total int64, truncated bool) (Stream, error) {
 	headLimit := maxBytes / 4
 	tailLimit := maxBytes - headLimit

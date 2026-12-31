@@ -16,6 +16,7 @@ import (
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/internal/streambuf"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -507,7 +508,8 @@ func TestLeaseOutputTailAndPrompts(t *testing.T) {
 	if looksInteractive("Password: \ncompleted\n") || looksInteractive("job: executing") {
 		t.Fatal("historical prompt or ordinary log classified as blocked")
 	}
-	s := &outStream{tail: []byte(strings.Repeat("x", 2000) + "end"), recent: &shell.OutputActivity{}}
+	s := &outStream{tail: streambuf.NewTail(2000, []byte(strings.Repeat("x", 2000))), recent: &shell.OutputActivity{}}
+	s.tail.Append([]byte("end"))
 	now := time.Now()
 	s.recent.Add(now.Add(-2*time.Minute), 9000)
 	s.recent.Add(now, 3)

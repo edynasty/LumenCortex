@@ -3,7 +3,9 @@
 package shell
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +13,77 @@ import (
 
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
+
+// A promotable command that filled the job budget but exited in the foreground.
+func BenchmarkForegroundInlineSnapshot(b *testing.B) {
+	p := Foreground{headLimit: DefaultHeadBytes, tailLimit: DefaultTailBytes}
+	p.stdout.buf = streambuf.New(4<<20, 12<<20)
+	_, _ = p.stdout.buf.Write(make([]byte, 16<<20))
+	_, _ = p.stdout.buf.Write(make([]byte, 4<<10))
+	b.ReportAllocs()
+	for b.Loop() {
+		result := p.inline(p.stdout.buf)
+		if !result.Truncated || len(result.Head)+len(result.Tail) != DefaultInlineBytes {
+			b.Fatal("wrong inline output budget")
+		}
+	}
+}
+
+func TestRedirectFreezesIndependentInlineReceipt(t *testing.T) {
+	p := Foreground{headLimit: 2, tailLimit: 5}
+	p.stdout.buf, p.stderr.buf = streambuf.New(8, 24), streambuf.New(8, 24)
+	pre := "0123456789abcdefghijklmnopqrstuvwxyz"
+	_, _ = io.WriteString(&p.stdout, pre[:32])
+	_, _ = io.WriteString(&p.stderr, "err")
+	// A failed seed must not consume or redirect either stream.
+	err := p.Redirect(io.Discard, io.Discard, func(out, stderr streambuf.Snapshot) error {
+		clear(out.Tail)
+		clear(stderr.Head)
+		return io.ErrClosedPipe
+	})
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("failed promotion: %v", err)
+	}
+	_, _ = io.WriteString(&p.stdout, pre[32:])
+	_, _ = io.WriteString(&p.stderr, "or")
+	var stdout, stderr bytes.Buffer
+	started, finished := make(chan struct{}, 2), make(chan struct{}, 2)
+	err = p.Redirect(&stdout, &stderr, func(out, other streambuf.Snapshot) error {
+		if out.Total != int64(len(pre)) || !out.Truncated || string(out.Head) != pre[:8] || string(out.Tail) != pre[len(pre)-24:] ||
+			other.Total != 5 || other.Truncated || string(other.Head) != "error" || string(other.Tail) != "error" {
+			t.Fatalf("job seed: %+v %+v", out, other)
+		}
+		// Job storage owns the seed; it can reuse both buffers immediately.
+		clear(out.Head)
+		clear(out.Tail)
+		clear(other.Head)
+		clear(other.Tail)
+		for _, stream := range []*foregroundStream{&p.stdout, &p.stderr} {
+			go func() {
+				started <- struct{}{}
+				_, _ = io.WriteString(stream, "post")
+				finished <- struct{}{}
+			}()
+		}
+		<-started
+		<-started
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-finished
+	<-finished
+	if stdout.String() != "post" || stderr.String() != "post" {
+		t.Fatalf("handoff lost or repeated output: %q %q", stdout.String(), stderr.String())
+	}
+	if s := p.partialOut; !s.Truncated || s.Total != int64(len(pre)) || string(s.Head) != "01" || string(s.Tail) != "vwxyz" || cap(s.Head)+cap(s.Tail) != 7 {
+		t.Fatalf("large receipt retained the wrong bytes or backing storage: %+v", s)
+	}
+	if s := p.partialErr; s.Truncated || s.Total != 5 || string(s.Head) != "er" || string(s.Tail) != "error" {
+		t.Fatalf("overlapping receipt: %+v", s)
+	}
+}
 
 func TestOutputActivityAgesAndReusesBuckets(t *testing.T) {
 	start := time.Unix(120, 0)
