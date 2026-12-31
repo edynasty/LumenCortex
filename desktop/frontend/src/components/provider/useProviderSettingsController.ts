@@ -146,7 +146,8 @@ type Options = {
 type CatalogFiles = { global: ProviderCatalogDocument; workspace?: ProviderCatalogDocument };
 type CatalogSource = {
   files?: CatalogFiles;
-  effectiveTiers?: ReadonlyMap<string, string>;
+  modelsByRef: ReadonlyMap<string, ConfigState["models"][number]>;
+  tiersCurrent: boolean;
   failed: boolean;
   retry: () => void;
   saving: boolean;
@@ -171,10 +172,8 @@ function useCatalogFiles({ workspace, config, onConfigChanged, onError }: Option
     ? loaded.files : undefined;
   // Core knows the effective tiers after trust and inheritance. A receipt or conflict reload
   // supersedes the old picker snapshot until onConfigChanged delivers a fresh one.
-  const effectiveTiers = useMemo(() => {
-    if (!files || files.global.digest !== config.globalDigest || loaded?.beforeRefresh === config.models) return;
-    return new Map((config.models ?? []).map((row) => [row.ref, row.serviceTier ?? ""]));
-  }, [files, loaded?.beforeRefresh, config.globalDigest, config.models]);
+  const modelsByRef = useMemo(() => new Map((config.models ?? []).map((row) => [row.ref, row])), [config.models]);
+  const tiersCurrent = files?.global.digest === config.globalDigest && loaded?.beforeRefresh !== config.models;
   useEffect(() => {
     // A different pane (or the CLI) may have changed the catalog. Our own save receipt
     // already carries the new digest; avoid unmounting the focused control just to reread it.
@@ -226,7 +225,7 @@ function useCatalogFiles({ workspace, config, onConfigChanged, onError }: Option
       setSaving(false);
     }
   }
-  return { files, effectiveTiers, saving, save, reload, failed: failedRead === identity, retry: () => setAttempt((value) => value + 1) };
+  return { files, modelsByRef, tiersCurrent, saving, save, reload, failed: failedRead === identity, retry: () => setAttempt((value) => value + 1) };
 }
 
 export type ModelFastState = {
@@ -253,10 +252,14 @@ function modelFastState(options: Options, source: CatalogSource, scope: Provider
   const override = project?.models?.[modelId]?.serviceTier;
   const pkg = project?.package || global?.package;
   const ref = `${providerId}/${modelId}`;
+  const effective = source.modelsByRef.get(ref);
   // The picker has no project digest. A just-saved project override must win even when
   // the user changes panes before the picker refresh completes.
   const tier = override || global?.models?.[modelId]?.serviceTier || project?.settings?.serviceTier ||
-    source.effectiveTiers?.get(ref) || global?.settings?.serviceTier || "";
+    (source.tiersCurrent && effective?.serviceTier) || global?.settings?.serviceTier || "";
+  // A protocol can encode priority without this model being allowed to use it.
+  // Keep a way to switch off an existing override, never offer to switch it on speculatively.
+  if (!effective?.supportsFast && tier !== "priority") return;
   const blocked = scope === "workspace" && !options.config.trusted ? t.fastTrust
     : scope === "global" && override ? t.fastProjectOverride
     : !tierChoices(pkg).includes("priority") ? t.fastUnsupported

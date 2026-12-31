@@ -34,7 +34,8 @@ const config: ConfigState = {
   trusted: false,
   model: "",
   failover: [],
-  models: [],
+  models: ["a", "b"].map(id => ({ ref: `p/${id}`, modelID: id, providerName: "p", modelName: id,
+    context: 8192, output: 1024, apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true, supportsFast: true })),
   warnings: [],
   globalPath: "/home/.config/lumencortex/lumencortex.json",
   globalDigest: "sha256:g",
@@ -238,8 +239,8 @@ describe("ProviderSettingsPanel", () => {
     const edits = await screen.findAllByRole("button", { name: "Edit" });
     await user.click(edits[0]);
     await user.click(screen.getByRole("button", { name: "Service tier" }));
-    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(["Inherit", "Standard (omit)", "Fast (priority)"]);
-    await user.click(screen.getByRole("option", { name: "Fast (priority)" }));
+    expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(["Inherit", "Standard (omit)", "Priority"]);
+    await user.click(screen.getByRole("option", { name: "Priority" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p).toMatchObject({
       settings: { serviceTier: "priority" }, models: { a: { serviceTier: "none" } },
@@ -314,9 +315,9 @@ describe("ProviderSettingsPanel", () => {
     mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "v2" }));
     renderPanel({ onConfigChanged });
     await user.click(await screen.findByRole("button", { name: /^p .*2 models/ }));
-    const toggle = screen.getByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = screen.getByRole("switch", { name: /Priority.*p\/a/ });
     expect(toggle).toBeChecked();
-    expect(screen.getByRole("switch", { name: /Fast.*p\/b/ })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: /Priority.*p\/b/ })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: /Role routing/ }));
     await user.click(toggle);
     expect(toggle).not.toBeChecked();
@@ -341,13 +342,12 @@ describe("ProviderSettingsPanel", () => {
     const user = userEvent.setup();
     const onConfigChanged = vi.fn();
     let current = fileDoc(config.globalDigest, { p: { settings: { serviceTier: "priority", promptCache: "5m" }, models: { a: {}, b: {} } } });
-    const active = { ...config, model: "p/a", models: [{ ref: "p/a", modelID: "a", providerName: "p", modelName: "a",
-      context: 8192, output: 1024, apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true, serviceTier: "priority" }] };
+    const active = { ...config, model: "p/a", models: [{ ...config.models[0], serviceTier: "priority" }, config.models[1]] };
     mocks.providerCatalogScope.mockImplementation(async () => current);
     const receipt = Promise.withResolvers<ProviderCatalogDocument>();
     mocks.saveProviderCatalogScope.mockReturnValueOnce(receipt.promise);
     const view = render(<DefaultModelFast locale="en" workspace="" config={active} onConfigChanged={onConfigChanged} onError={vi.fn()} />);
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     expect(toggle).toBeChecked();
     await user.click(toggle);
     expect(toggle).toBeDisabled();
@@ -359,8 +359,8 @@ describe("ProviderSettingsPanel", () => {
     expect(onConfigChanged).toHaveBeenCalledTimes(1);
     view.unmount();
     renderPanel({ config: active });
-    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: /Fast.*p\/b/ })).toBeChecked();
+    expect(await screen.findByRole("switch", { name: /Priority.*p\/a/ })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: /Priority.*p\/b/ })).toBeChecked();
     expect(mocks.providerCatalogScope).not.toHaveBeenCalledWith("workspace");
   });
 
@@ -370,13 +370,12 @@ describe("ProviderSettingsPanel", () => {
     global.catalog.roles = { default: ["p/a:high", "p/b"] };
     let project: ProviderCatalogDocument = { ...fileDoc("w", { p: { models: { a: { promptCache: "5m" } } } }),
       scope: "workspace", path: "/demo/lumencortex.yaml" };
-    const info = { ref: "p/a", modelID: "a", providerName: "p", modelName: "a", context: 8192, output: 1024,
-      apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true, serviceTier: "priority" };
+    const info = { ...config.models[0], serviceTier: "priority" };
     const active = { ...config, workspace: "/demo", trusted: true, model: "@default", models: [info] };
     mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : global);
     mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => (project = { ...doc, digest: "w2" }));
     const view = render(<DefaultModelFast locale="en" workspace="/demo" config={active} onConfigChanged={vi.fn()} onError={vi.fn()} />);
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     expect(toggle).toBeChecked();
     await user.click(toggle);
     expect(mocks.saveProviderCatalogScope).toHaveBeenCalledWith("workspace", {
@@ -385,11 +384,11 @@ describe("ProviderSettingsPanel", () => {
     expect(toggle).not.toBeChecked();
     view.unmount();
     renderPanel({ workspace: "/demo", config: active });
-    const shadowed = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const shadowed = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     expect(shadowed).toBeDisabled();
     expect(shadowed).not.toBeChecked();
     await user.click(screen.getByRole("radio", { name: "Project" }));
-    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeEnabled();
+    expect(await screen.findByRole("switch", { name: /Priority.*p\/a/ })).toBeEnabled();
   });
 
   it("fences Fast while a new project-only override changes its write target", async () => {
@@ -398,10 +397,7 @@ describe("ProviderSettingsPanel", () => {
     const next = Promise.withResolvers<ProviderCatalogDocument>();
     let changed = false;
     mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "global" ? global : changed ? next.promise : project);
-    const active = { ...config, workspace: "/demo", trusted: true, globalDigest: "g", model: "p/a", models: [{
-      ref: "p/a", modelID: "a", providerName: "p", modelName: "a", context: 8192, output: 1024, apiKeySet: true,
-      inputModalities: ["text"], reasoningFormat: "", toolCalling: true,
-    }] };
+    const active = { ...config, workspace: "/demo", trusted: true, globalDigest: "g", model: "p/a" };
     const props = { locale: "en" as const, workspace: "/demo", onConfigChanged: vi.fn(), onError: vi.fn() };
     const view = render(<DefaultModelFast {...props} config={{ ...active, workspaceDigest: "w" }} />);
     expect(await screen.findByRole("switch")).not.toBeChecked();
@@ -416,16 +412,30 @@ describe("ProviderSettingsPanel", () => {
     expect(mocks.saveProviderCatalogScope).toHaveBeenCalledExactlyOnceWith("workspace", expect.objectContaining({ digest: "w2" }));
   });
 
+  it("offers priority only to an eligible model and permits clearing a stale override", async () => {
+    const user = userEvent.setup();
+    const file = fileDoc("v1", { p: { package: "openai-responses", models: { a: {}, b: {}, retired: { serviceTier: "priority" } } } });
+    mocks.providerCatalogScope.mockResolvedValue(file);
+    mocks.saveProviderCatalogScope.mockImplementation(async (_, doc) => ({ ...doc, digest: "v2" }));
+    renderPanel({ config: { ...config, models: [config.models[0], { ...config.models[1], supportsFast: false }] } });
+    expect(await screen.findByRole("switch", { name: /Priority.*p\/a/ })).not.toBeChecked();
+    expect(screen.queryByRole("switch", { name: /Priority.*p\/b/ })).toBeNull();
+    const stale = screen.getByRole("switch", { name: /Priority.*retired/ });
+    expect(stale).toBeChecked();
+    await user.click(stale);
+    await waitFor(() => expect(screen.queryByRole("switch", { name: /Priority.*retired/ })).toBeNull());
+    expect(mocks.saveProviderCatalogScope.mock.calls[0][1].catalog.providers.p.models.retired.serviceTier).toBe("none");
+  });
   it("disables Fast for an unsupported protocol and never lets an untrusted project write a tier", async () => {
     const user = userEvent.setup();
     const unknown = { ...fileDoc("v1"), catalog: { providers: { p: { package: "unsupported", models: { a: {} } } } } };
     const project = { ...fileDoc("w", { p: { package: "openai-compatible", models: { a: { serviceTier: "priority" } } } }), scope: "workspace" };
     mocks.providerCatalogScope.mockImplementation(async (scope) => scope === "workspace" ? project : unknown);
     renderPanel({ workspace: "/demo" });
-    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeDisabled();
-    expect(screen.getByText(/protocol does not support Fast/)).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: /Priority.*p\/a/ })).toBeDisabled();
+    expect(screen.getByText(/protocol does not support priority processing/)).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: "Project" }));
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     expect(toggle).not.toBeChecked();
     expect(toggle).toBeDisabled();
     expect(screen.getByText(/Trust this project to enable/)).toBeInTheDocument();
@@ -444,7 +454,7 @@ describe("ProviderSettingsPanel", () => {
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("project unreadable"));
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     expect(toggle).toBeChecked();
     expect(toggle).toBeDisabled();
   });
@@ -456,7 +466,7 @@ describe("ProviderSettingsPanel", () => {
     mocks.providerCatalogScope.mockResolvedValue(file);
     mocks.saveProviderCatalogScope.mockRejectedValueOnce(new Error("write refused"));
     const view = renderPanel({ onError });
-    const toggle = await screen.findByRole("switch", { name: /Fast.*p\/a/ });
+    const toggle = await screen.findByRole("switch", { name: /Priority.*p\/a/ });
     await user.click(toggle);
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("write refused"));
     expect(toggle).not.toBeChecked();
@@ -465,10 +475,9 @@ describe("ProviderSettingsPanel", () => {
     await user.type(screen.getByLabelText("Display name"), "unsaved");
     expect(toggle).toBeDisabled();
     view.unmount();
-    const active = { ...config, model: "p/a", models: [{ ref: "p/a", modelID: "a", providerName: "p", modelName: "a",
-      context: 8192, output: 1024, apiKeySet: true, inputModalities: ["text"], reasoningFormat: "", toolCalling: true }] };
+    const active = { ...config, model: "p/a" };
     render(<DefaultModelFast locale="zh-CN" workspace="" config={active} onConfigChanged={vi.fn()} onError={onError} />);
-    expect(await screen.findByRole("switch", { name: /Fast.*p\/a/ })).toBeDisabled();
+    expect(await screen.findByRole("switch", { name: /优先响应.*p\/a/ })).toBeDisabled();
     expect(draftStore.get("", "model")?.value).toMatchObject({ name: "unsaved" });
     expect(mocks.saveProviderCatalogScope).toHaveBeenCalledTimes(1);
   });

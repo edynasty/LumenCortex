@@ -15,6 +15,7 @@ import { AnchoredPopover } from "../primitives/AnchoredPopover";
 import { Icon } from "../primitives/Icon";
 import type { IconName } from "../primitives/icons";
 import "./composer.css";
+import { filterPickerOptions, pickerEntries, pickerGroups } from "./picker-groups";
 
 /** One pickable value; `group` draws a provider label above its rows. */
 export type PickerOption = {
@@ -33,53 +34,6 @@ export type PickerOption = {
   disabledReason?: string;
 };
 
-/** The search matches the name, the provider/model ref and the metadata line (upstream model id). */
-export function filterPickerOptions(options: PickerOption[], query: string): PickerOption[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return options;
-  return options.filter((option) =>
-    `${option.label} ${option.value} ${option.group ?? ""} ${option.description ?? ""} ${option.source?.harness ?? ""}`.toLowerCase().includes(q),
-  );
-}
-
-/** Consecutive options sharing a `group` fold under one header, preserving the catalog's order. */
-export function groupPickerOptions(options: PickerOption[]): { group?: string; options: PickerOption[] }[] {
-  const byGroup: { group?: string; options: PickerOption[] }[] = [];
-  for (const option of options) {
-    const last = byGroup[byGroup.length - 1];
-    if (last && last.group === option.group) last.options.push(option);
-    else byGroup.push({ group: option.group, options: [option] });
-  }
-  return byGroup;
-}
-
-// The picker's flat, navigable rows: a Recent group first (bounded, most recent first, only options
-// the filter still shows), then the provider groups.
-export type PickerGroup = { key: string; label?: string; options: PickerOption[] };
-
-export function pickerGroups(
-  filtered: PickerOption[],
-  recentRefs: string[],
-  recentLabel: string,
-): PickerGroup[] {
-  const recent = recentRefs
-    .map((ref) => filtered.find((option) => !option.source && option.value === ref))
-    .filter((option): option is PickerOption => Boolean(option));
-  const groups: PickerGroup[] = recent.length
-    ? [{ key: "recent", label: recentLabel, options: recent }]
-    : [];
-  // A provider label can head more than one run (catalog order is kept), so the key carries the
-  // label's run count; the digits end at the first ":", so no label can forge another run's key.
-  const runs = new Map<string, number>();
-  for (const { group, options } of groupPickerOptions(filtered)) {
-    const label = group ?? "";
-    const repeat = runs.get(label) ?? 0;
-    runs.set(label, repeat + 1);
-    groups.push({ key: `group:${repeat}:${label}`, label: group, options });
-  }
-  return groups;
-}
-
 type PickerProps = {
   ariaLabel: string;
   value: string;
@@ -87,20 +41,6 @@ type PickerProps = {
   disabled?: boolean;
   onChange: (value: string, source?: PickerOption["source"]) => void;
 };
-
-/** One row per group with a stable DOM id for aria-activedescendant and keyboard navigation. */
-function pickerEntries(groups: PickerGroup[], listId: string) {
-  const entries: { id: string; option: PickerOption; key: string }[] = [];
-  const groupStarts = groups.map((group, groupIndex) => {
-    const start = entries.length;
-    group.options.forEach((option, optionIndex) => entries.push({
-      id: `${listId}-${groupIndex}-${optionIndex}`, option,
-      key: JSON.stringify([group.key === "recent", option.source?.harness, option.source?.selector, option.value]),
-    }));
-    return start;
-  });
-  return { entries, groupStarts };
-}
 
 export type ModelPickerHandle = { open: () => void };
 
@@ -126,7 +66,12 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   recentRefs: string[];
   pagination?: { previous: string; next: string };
   pendingLabel?: string;
-  route?: (close: () => void) => ReactNode;
+  route?: {
+    nativeLabel: string;
+    rail?: (source: string | undefined, browse: (id: string) => void) => ReactNode;
+    header: (source: string | undefined, close: () => void) => ReactNode;
+    empty: (source: string, close: () => void) => ReactNode;
+  };
   peer?: { harness: string; selector?: string; label: string };
   onOpen?: () => void;
   /** Optional footer row (e.g. "Manage providers"); rendered inside the popover. */
@@ -154,6 +99,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 ) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState<string>();
   const [page, setPage] = useState(0);
   // A refresh can insert rows above the keyboard cursor. Never move it to another executor.
   const [activeKey, setActiveKey] = useState<string>();
@@ -163,7 +109,13 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
 
   const selected = options.find((option) => option.value === value && option.source?.harness === peer?.harness &&
     option.source?.selector === peer?.selector);
-  const filtered = useMemo(() => filterPickerOptions(options, query), [options, query]);
+  // Browsing is local to this opening. A search spans all available sources, clearing it returns
+  // to the preview. The chip and checkmark always describe the committed executor and model.
+  const scope = route?.rail && !query.trim() ? preview ?? peer?.harness ?? "lcx" : undefined;
+  const nativeLabel = route?.rail ? route.nativeLabel : undefined;
+  const filtered = useMemo(() => scope
+    ? options.filter((option) => (option.source?.harness ?? "lcx") === scope)
+    : filterPickerOptions(options, query, nativeLabel), [options, query, scope, nativeLabel]);
   // Keep the DOM and keyboard index bounded, but search the whole catalog, not just this page.
   const pages = pagination ? Math.ceil(filtered.length / PAGE_SIZE) : 1;
   const currentPage = Math.max(0, Math.min(page, pages - 1));
@@ -191,6 +143,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
   // Reset in the same update as opening, so focus never exposes a previous query or active row.
   const openPicker = useCallback(() => {
     if (disabled) return;
+    setPreview(undefined);
     setQuery("");
     setPage(0);
     setActiveKey(undefined);
@@ -216,11 +169,17 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
     else onChange(option.value);
   };
 
-  const movePage = (delta: number) => {
-    setPage(currentPage + delta);
+  const moveToPage = (next: number) => {
+    setPage(next);
     setActiveKey(undefined);
     document.getElementById(listId)?.scrollTo?.(0, 0);
     searchRef.current?.focus();
+  };
+
+  const browse = (id: string) => {
+    setPreview(id);
+    setQuery("");
+    moveToPage(0);
   };
 
   const moveActive = (delta: number) => {
@@ -236,6 +195,10 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
       event.preventDefault();
       // From the input (no active row) ArrowDown lands on the first enabled row.
       moveActive(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "PageDown" || event.key === "PageUp") {
+      event.preventDefault();
+      const next = currentPage + (event.key === "PageDown" ? 1 : -1);
+      if (next >= 0 && next < pages) moveToPage(next);
     } else if (event.key === "Home") {
       event.preventDefault();
       if (enabledIndexes.length) setActiveKey(entries[enabledIndexes[0]].key);
@@ -270,8 +233,10 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
         {pendingLabel && <span className="tag is-pending">{pendingLabel}</span>}
         <Icon name="collapse" size={12} className="chip-caret" />
       </button>
-      <AnchoredPopover open={open} onClose={() => setOpen(false)} placement="above-end" label={ariaLabel} className="model-popover">
-        {open && route?.(() => setOpen(false))}
+      <AnchoredPopover open={open} onClose={() => setOpen(false)} placement="above-end" label={ariaLabel}
+        className={route?.rail ? "model-popover has-sources" : "model-popover"}>
+        {route?.rail?.(scope, browse)}
+        {route?.header(scope, () => setOpen(false))}
         <div className="search-field model-search">
           <Icon name="search" size={14} />
           <input
@@ -279,8 +244,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
-              setPage(0);
-              setActiveKey(undefined);
+              moveToPage(0);
             }}
             onKeyDown={onSearchKeyDown}
             placeholder={searchLabel}
@@ -290,17 +254,20 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
             aria-activedescendant={entries[enabledIndexes[activeIndex] ?? -1]?.id}
           />
         </div>
-        <div className="model-list" role="listbox" aria-label={ariaLabel} id={listId}>
-          {groups.length === 0 && <p className="popover-empty">{emptyLabel}</p>}
-          {groups.map((group, groupIndex) => (
-            <div key={group.key} className="model-group" role={group.label ? "group" : undefined} aria-label={group.label}>
-              {group.label && (
+        <div className="model-list" role={groups.length ? "listbox" : undefined} aria-label={ariaLabel} id={listId}>
+          {open && !groups.length && (scope && route ? route.empty(scope, () => setOpen(false)) : <p className="popover-empty" role="status">{emptyLabel}</p>)}
+          {groups.map((group, groupIndex) => {
+            const source = group.options[0].source;
+            const label = nativeLabel && !scope && !source && group.key !== "recent"
+              ? [nativeLabel, group.label].filter(Boolean).join(" · ") : group.label;
+            return <div key={group.key} className="model-group" role={label ? "group" : undefined} aria-label={label}>
+              {label && !(scope && source) && (
                 <div className="menu-label">
                   {group.key !== "recent" && <ProviderMark
-                    provider={group.options[0].source?.harness ?? group.options[0].value.split("/", 1)[0]}
+                    provider={source?.harness ?? group.options[0].value.split("/", 1)[0]}
                     name={group.label} size={13}
                   />}
-                  {group.label}
+                  {label}
                 </div>
               )}
               {group.options.map((option, optionIndex) => {
@@ -312,6 +279,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
                     id={entries[index]?.id}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={option === selected}
                     aria-disabled={option.disabled || undefined}
                     className={`model-row ${option === selected ? "is-selected" : ""} ${isActive ? "is-active" : ""}`}
@@ -322,7 +290,7 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
                     <OptionMark option={option} size={16} />
                     <span className="model-row-main">
                       <span className="model-row-name">
-                        {option.label}
+                        <span>{option.label}</span>
                         {option.badge && <span className={`tag ${option.badgeTone === "warning" ? "is-warn" : ""}`}>{option.badge}</span>}
                       </span>
                       {(option.description || option.value) !== option.label && option.value !== "auto" && (
@@ -336,13 +304,17 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
                   </button>
                 );
               })}
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
         {pagination && pages > 1 && <div className="model-pages">
-          <button type="button" className="btn btn-sm btn-ghost" disabled={!currentPage} onClick={() => movePage(-1)}>{pagination.previous}</button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={!currentPage} onClick={() => moveToPage(currentPage - 1)}>
+            <Icon name="back" size={13} /><span>{pagination.previous}</span>
+          </button>
           <span role="status">{currentPage + 1} / {pages}</span>
-          <button type="button" className="btn btn-sm btn-ghost" disabled={currentPage + 1 === pages} onClick={() => movePage(1)}>{pagination.next}</button>
+          <button type="button" className="btn btn-sm btn-ghost" disabled={currentPage + 1 === pages} onClick={() => moveToPage(currentPage + 1)}>
+            <span>{pagination.next}</span><Icon name="forward" size={13} />
+          </button>
         </div>}
         {footer && (
           <button
@@ -353,8 +325,9 @@ export const ModelPicker = forwardRef<ModelPickerHandle, PickerProps & {
               footer.onSelect();
             }}
           >
-            <Icon name="tune" size={14} />
+            <Icon name="settings" size={14} />
             {footer.label}
+            <Icon name="expand" size={13} />
           </button>
         )}
       </AnchoredPopover>

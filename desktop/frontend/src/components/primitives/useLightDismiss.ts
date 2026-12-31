@@ -15,15 +15,31 @@ export function useLightDismiss(open: boolean, inside: (node: Node) => boolean, 
 
   useEffect(() => {
     if (!open) return;
-    const onOutside = (event: Event) => {
-      if (event.target instanceof Node && insideRef.current(event.target)) return;
-      dismissRef.current();
+    let pressed: Node | null = null;
+    const release = () => { pressed = null; };
+    const onPress = (event: PointerEvent) => {
+      pressed = event.target instanceof Node && insideRef.current(event.target) ? event.target : null;
+      if (!pressed) dismissRef.current();
     };
-    document.addEventListener("pointerdown", onOutside);
-    document.addEventListener("focusin", onOutside);
+    const onFocus = (event: FocusEvent) => {
+      const target = event.target;
+      // WebKit focuses the nearest focusable ancestor (e.g. the main pane) on
+      // mouse-down over a button. Dismissing at that point loses the pending click.
+      const ancestor = pressed && target instanceof HTMLElement && target.tabIndex < 0 && target.contains(pressed);
+      release();
+      if (!ancestor && !(target instanceof Node && insideRef.current(target))) dismissRef.current();
+    };
+    document.addEventListener("pointerdown", onPress);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", release, true);
+    document.addEventListener("focusin", onFocus);
+    window.addEventListener("blur", release);
     return () => {
-      document.removeEventListener("pointerdown", onOutside);
-      document.removeEventListener("focusin", onOutside);
+      document.removeEventListener("pointerdown", onPress);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", release, true);
+      document.removeEventListener("focusin", onFocus);
+      window.removeEventListener("blur", release);
     };
   }, [open]);
 }

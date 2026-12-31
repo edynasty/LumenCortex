@@ -30,7 +30,7 @@ export function Welcome({ labels, recentProjects, missingProjects, onRemoveRecen
             {labels.openProjectEllipsis}
           </Button>
           <Button variant="secondary" disabled={busy || !onNoProject} onClick={onNoProject}>{labels.welcomeNoProject}</Button>
-          <Button icon={<Icon name="subagent" size={15} />} disabled={busy} onClick={onMuse}>Muse</Button>
+          <Button icon={<Icon name="subagent" size={15} />} disabled={busy} onClick={onMuse}>{labels.botPage}</Button>
         </div>
         {recentProjects.length > 0 && (
           <div className="welcome-recent">

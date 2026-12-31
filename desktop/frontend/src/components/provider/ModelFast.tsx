@@ -1,5 +1,6 @@
 import { copy } from "../../lib/i18n/app-copy";
 import type { ConfigState } from "../../types";
+import { Icon } from "../primitives/Icon";
 import { ScopeTag } from "../settings/ScopeTag";
 import { SettingRow, SettingSwitch } from "../settings/SettingRow";
 import { providerCopy, type ProviderLocale } from "./provider-copy";
@@ -13,13 +14,13 @@ export function ModelFast({ locale, state }: { locale: ProviderLocale; state?: M
   const current = !tier || tier === "none" ? t.fastStandard : tier === "priority" ? t.fastLabel : tier;
   return (
     <span className="model-fast" title={blocked ?? t.fastHint}>
-      {t.fast}
+      <Icon name="fast" size={14} />
       {current !== t.fastStandard && current !== t.fastLabel && <span className="setting-quiet">{current}</span>}
       <button
         className="switch"
         type="button"
         role="switch"
-        aria-label={`${t.fast} · ${state.ref}`}
+        aria-label={`${t.fastLabel} · ${state.ref}`}
         aria-description={blocked ?? t.fastHint}
         aria-checked={tier === "priority"}
         disabled={Boolean(blocked) || saving}
@@ -51,7 +52,7 @@ export function DefaultModelFast(props: {
       <ScopeTag scope={state.scope === "global" ? "global" : "project"} labels={copy[locale]} where={{ workspace, globalPath: config.globalPath }} />
       <SettingSwitch
         checked={state.tier === "priority"}
-        label={`${t.fast} · ${state.ref}`}
+        label={`${t.fastLabel} · ${state.ref}`}
         title={state.blocked ?? t.fastHint}
         disabled={Boolean(state.blocked) || state.saving}
         onChange={() => void state.toggle()}

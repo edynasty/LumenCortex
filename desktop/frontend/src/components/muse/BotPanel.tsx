@@ -16,8 +16,8 @@ export function CreateBot({ empty, done }: { empty: boolean; done: (id: string) 
     if (b) done(b.botId);
   }}>
     <h2>{t.newBot}</h2>{empty && <p>{t.noBot}</p>}
-    <Field title={t.botId}><input name="id" defaultValue={empty ? "muse" : ""} required /></Field>
-    <Field title={t.displayName}><input name="name" defaultValue={empty ? "Muse" : ""} required /></Field>
+    <Field title={t.botId}><input name="id" defaultValue={empty ? "bot" : ""} required /></Field>
+    <Field title={t.displayName}><input name="name" defaultValue={empty ? t.bot : ""} required /></Field>
     {m.missing("BotCreate") && <p className="muse-note">{t.missing + m.missing("BotCreate")}</p>}
     <Button type="submit" variant="primary" disabled={m.busy || !!m.pending || !!m.missing("BotCreate")}>{t.create}</Button>
   </form>;

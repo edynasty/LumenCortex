@@ -253,8 +253,8 @@ export function Composer({
           pending={modelPending} disabled={busy} onChange={onModelChange} onSettings={() => onOpenSettings("models")} />
         {!harness?.external && <>
           <EffortControl copy={copy} value={effort} options={effortOptions} disabled={busy} onChange={onEffortChange} />
-          <FastSwitch copy={copy} disabled={busy} fixed={!effortOptions.length} />
-          <ContextMeter labels={copy} />
+          <FastSwitch copy={copy} disabled={busy} />
+          <ContextMeter labels={copy} nextEffort={effortOptions.length ? effort ?? "" : undefined} />
         </>}
         <SendButton
           running={Boolean(running)}

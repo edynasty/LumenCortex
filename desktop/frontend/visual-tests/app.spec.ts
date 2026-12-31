@@ -533,6 +533,13 @@ test.describe("window shell", () => {
     expect(await openCalls(page)).toBe(3);
   });
 
+  test("the Bot label is shared by navigation, open tabs, and the page", async ({ page }) => {
+    await open(page);
+    await goToPage(page, /^Bot$/);
+    await expect(page.locator('.toolbar [role="tab"][aria-selected="true"]')).toContainText("Bot");
+    await expect(page.getByRole("heading", { name: "Bot", exact: true })).toBeVisible();
+  });
+
   test("welcome shows the A1 mark and opens a project", async ({ page }) => {
     await open(page, "project=none");
     const welcome = page.locator(".welcome-card");
@@ -1061,31 +1068,53 @@ test.describe("Core-backed interactions", () => {
     expect(sent?.policy).toBeTruthy();
   });
 
-  test("Fast follows the effort presentation and sends the selected tier; the meter reports the live window", async ({ page }) => {
+  test("the bucket pins session statistics and separates session totals from recent receipts", async ({ page }) => {
+    await open(page, "", 1180);
+    await openThread(page, "Provider settings refactor");
+    await page.getByRole("button", { name: "50% of the usable window occupied" }).click();
+    const details = page.getByRole("dialog", { name: "Session statistics" });
+    await page.mouse.move(20, 20);
+    await expect(details).toContainText("25.8k");
+    await expect(details).toContainText("Next effort");
+    await expect(details).toContainText("66.7 tok/s");
+    await expect(details).toContainText("90%");
+    await expect(details.getByRole("img", { name: /Cache hit rate/ })).toHaveAccessibleName(/50%, 90%/);
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await openThread(page, "Improve review diff rendering");
+    await page.getByRole("button", { name: "50% of the usable window occupied" }).hover();
+    await expect(details).toContainText("No usage recorded yet");
+    await expect(details).not.toContainText("25.8k");
+  });
+
+  test("effort switches in place without changing priority; the meter reports the live window", async ({ page }) => {
     await open(page, "", 1180);
     await openThread(page, "Improve review diff rendering");
     const meter = page.getByRole("button", { name: "50% of the usable window occupied" });
-    const details = page.getByRole("dialog", { name: /context window/ });
+    const details = page.getByRole("dialog", { name: "Session statistics" });
     await meter.hover();
     await expect(details).toContainText("50%");
     await details.hover();
     await expect(details).toBeVisible();
+    await details.getByText("Context usage").click();
+    await expect(details).toContainText("50% of the usable window occupied");
     await page.keyboard.press("Escape");
     await expect(details).toBeHidden();
     const bar = page.locator(".composer-bar");
     const chip = bar.getByRole("button", { name: /^Effort:/ });
-    const fast = bar.getByRole("switch", { name: "Fast mode" });
+    const fast = bar.getByRole("switch", { name: "Priority processing" });
+    await expect(fast).toHaveText("");
     await expect(fast).not.toBeChecked();
     await fast.click();
     await chip.click();
-    await page.getByRole("menuitem", { name: /Slider/ }).click();
-    await expect(fast).toHaveCount(0);
-    await chip.click();
+    await bar.getByRole("radio", { name: "Slider" }).click();
+    await expect(fast).toBeChecked();
     const slider = bar.getByRole("slider", { name: "Effort" });
     await slider.press("End");
     await expect(slider).toHaveAttribute("aria-valuetext", "High");
-    await expect(bar.getByRole("dialog").getByRole("switch")).toBeChecked();
-    await bar.getByRole("button", { name: /Dropdown/ }).click();
+    await bar.getByRole("radio", { name: "List" }).click();
+    await expect(bar.getByRole("menuitemradio", { name: "High" })).toBeChecked();
+    await page.keyboard.press("Escape");
     await expect(fast).toBeChecked();
     await expect(chip).toHaveAccessibleName("Effort: High");
     const sent = page.waitForEvent("console", (message) => message.text().startsWith("effort-tier:"));
@@ -1149,6 +1178,7 @@ test.describe("Core-backed interactions", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: /^Effort:/ })).toBeDisabled();
     await expect(page.getByRole("button", { name: /^Effort:/ })).toHaveAccessibleName("Effort: Effort fixed");
+    await expect(page.getByRole("switch", { name: "Priority processing" })).toHaveCount(0);
   });
 
   test("a saved summary toggles separately from the assistant answer", async ({ page }) => {
@@ -1297,12 +1327,28 @@ test.describe("Core-backed interactions", () => {
     await expect(strip.getByRole("button", { name: /^Run in:/ })).toHaveCount(0);
   });
 
+  test("switching to a shorter model list does not move the picker across the trigger", async ({ page }) => {
+    await open(page, "harness=live", 1440);
+    const chip = page.locator(".composer-bar > .model-anchor .model-chip");
+    await chip.click();
+    const routes = page.locator(".model-routes");
+    const side = () => routes.evaluate(rail => rail.getBoundingClientRect().top < rail.closest(".model-anchor")!.getBoundingClientRect().top);
+    const initial = await side();
+    await routes.getByRole("button", { name: "OMP", exact: true }).click();
+    await expect(page.getByRole("option", { name: "demo/fast" })).toBeVisible();
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await side()).toBe(initial);
+  });
+
   test("the external executor's model menu stays usable near the top of a scrolling home page", async ({ page }) => {
     await open(page, "harness=live", 820);
     await page.setViewportSize({ width: 820, height: 510 });
     await page.getByRole("button", { name: /^Model:/ }).click();
-    await page.getByRole("button", { name: /^OMP/ }).click();
+    await page.getByRole("button", { name: "OMP", exact: true }).click();
     const chip = page.locator(".composer-bar > .model-anchor .model-chip");
+    await expect(chip).not.toContainText("OMP");
+    await page.getByRole("listbox").getByRole("option").first().click();
+    await expect(chip).toContainText("OMP");
     await expect(chip).toBeEnabled();
     await chip.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await chip.click();

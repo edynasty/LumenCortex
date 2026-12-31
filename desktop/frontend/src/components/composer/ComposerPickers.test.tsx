@@ -3,13 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { composerModelOptions, pickerModelOptions } from "../../app/model-selection";
 import { copy, type AppCopy } from "../../lib/i18n/app-copy";
-import {
-  filterPickerOptions,
-  groupPickerOptions,
-  pickerGroups,
-  type PickerOption,
-} from "./ComposerPickers";
-import { ModelPicker } from "./ComposerPickers";
+import { ModelPicker, type PickerOption } from "./ComposerPickers";
+import { filterPickerOptions, groupPickerOptions, pickerGroups } from "./picker-groups";
 import { MenuPicker } from "./MenuPicker";
 
 const t = copy.en;
@@ -274,6 +269,37 @@ describe("ModelPicker keyboard flow", () => {
     fireEvent.keyDown(search, { key: "ArrowDown" });
     fireEvent.keyDown(search, { key: "Enter" });
     expect(onChange).toHaveBeenCalledExactlyOnceWith(base.value);
+  });
+
+  it("keeps pagination and the settings action reachable without committing a model", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onSelect = vi.fn();
+    const rows = Array.from({ length: 129 }, (_, index) => ({ value: `demo/${index}`, label: `Choice ${index}` }));
+    render(<ModelPicker ariaLabel={t.modelSelect} value="demo/0" options={rows} placeholder={t.noModels}
+      searchLabel={t.modelSearch} emptyLabel={t.noModelMatches} recentLabel={t.recentModels} recentRefs={[]}
+      onChange={onChange} pagination={{ previous: t.harnessPrevious, next: t.harnessNext }}
+      footer={{ label: t.providerSettings, onSelect }} />);
+    await user.click(screen.getByRole("button", { name: "Model: Choice 0" }));
+    const search = screen.getByRole("textbox", { name: t.modelSearch });
+    await user.keyboard("{ArrowDown}");
+    await user.click(screen.getByRole("button", { name: t.harnessNext }));
+    expect(search).toHaveFocus();
+    expect(search).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.getByRole("option")).toHaveTextContent("Choice 128");
+    await user.keyboard("{PageUp}");
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Choice 0");
+    await user.keyboard("{PageDown}");
+    await user.click(screen.getByRole("button", { name: t.harnessPrevious }));
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Choice 0");
+    await user.tab();
+    expect(screen.getByRole("button", { name: t.harnessNext })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: t.providerSettings })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows an empty state when nothing matches", async () => {

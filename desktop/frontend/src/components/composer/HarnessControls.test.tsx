@@ -1,5 +1,6 @@
 import { StrictMode, useContext } from "react";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copy } from "../../lib/i18n/app-copy";
 import type { HarnessCatalogEntry, HarnessDescriptor, HarnessView, Session } from "../../types";
@@ -13,10 +14,12 @@ import { HarnessTerminalContext } from "../terminal/harness-login";
 import { HarnessContext, useHarness, useLiveAnswerCommitted } from "../../app/hooks/useHarness";
 import { HarnessTurn, LiveHarness, LiveHarnessContext } from "../thread/LiveHarness";
 import { Composer } from "./Composer";
+import { ComposerStatus } from "./ContextMeter";
 import { EnvironmentStrip } from "./EnvironmentStrip";
 
 const rpc = vi.hoisted(() => ({
   listHarnesses: vi.fn(), harnessCatalog: vi.fn(), probeHarness: vi.fn(), harnessState: vi.fn(), answerHarnessPermission: vi.fn(),
+  sessionContextWindow: vi.fn(),
   agents: vi.fn(), createHarnessSession: vi.fn(), createSessionWithRuntime: vi.fn(), startAgent: vi.fn(), state: vi.fn(),
 }));
 vi.mock("../../lib/bridge", () => ({ bridge: rpc }));
@@ -49,7 +52,7 @@ const agy: HarnessCatalogEntry = {
 };
 
 // Real composer -> conversation -> create/start bridge contract, with no daemon or model calls.
-function ConversationDraft({ rememberModel }: { rememberModel: (ref: string) => void }) {
+function ConversationDraft({ rememberModel, missingKey = false }: { rememberModel: (ref: string) => void; missingKey?: boolean }) {
   const workspace = "/repo";
   const limit = { maxAgents: 2, maxChildrenPerParent: 1 };
   const c = useConversation({
@@ -57,7 +60,7 @@ function ConversationDraft({ rememberModel }: { rememberModel: (ref: string) => 
     catalog: useAgentCatalog({ workspace }), drafts: useComposerDrafts(), quoteStore: useComposerQuotes(),
     config: { workspace, trusted: true, model: "demo/fast", failover: [], warnings: [], globalPath: "", globalDigest: "",
       models: [{ ref: "demo/fast", providerName: "Demo", modelName: "Fast", modelID: "fast", context: 1000, output: 100,
-        toolCalling: true, inputModalities: ["text"], reasoningFormat: "", apiKeySet: true }],
+        toolCalling: true, inputModalities: ["text"], reasoningFormat: "", apiKeyEnv: "DEMO_KEY", apiKeySet: !missingKey }],
       concurrency: { current: limit, default: limit, max: limit } },
     policy: "read-only", rememberModel, maxSteps: 24, labels, busy: false, setBusy: vi.fn(), setWorkspaceState: vi.fn(),
     setError: vi.fn(), onNotice: vi.fn(), onCreated: vi.fn(), onReviewSent: vi.fn(),
@@ -82,6 +85,12 @@ function Draft({ send, row, opening = false, trusted = true }: { send: () => voi
       environment={<EnvironmentStrip variant="new" place={{ path: "/repo", name: "repo", loose: false }} copy={labels}
         runtime="local" disabled={opening} onRuntimeChange={vi.fn()} />} />
   </HarnessContext.Provider>;
+}
+
+async function useUnlistedSource(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+  expect(rpc.probeHarness).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: `Use ${name}` })); });
 }
 
 function LiveContent() {
@@ -126,7 +135,12 @@ describe("external executor", () => {
     expect(screen.getByText(labels.harnessLoadingModels)).toBeVisible();
     expect(screen.queryByText(/Absent/)).toBeNull();
     const list = within(screen.getByRole("listbox"));
-    expect(list.getByRole("group", { name: "LumenCortex · Demo" })).toBeVisible();
+    expect(list.getByRole("group", { name: "Demo" })).toBeVisible();
+    expect(list.queryByRole("group", { name: "OMP" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "OMP" }));
+    expect(list.queryByRole("group", { name: "Demo" })).toBeNull();
+    expect(list.queryByRole("option", { selected: true })).toBeNull();
+    expect(chip).not.toHaveTextContent("OMP");
     fireEvent.click(within(list.getByRole("group", { name: "OMP" })).getByRole("option", { name: /Fast/ }));
     expect(chip).toHaveTextContent("OMP");
     expect(rememberModel).not.toHaveBeenCalled();
@@ -159,6 +173,60 @@ describe("external executor", () => {
     }
   });
 
+  it("can return from a peer without selecting an ineligible native model", async () => {
+    localStorage.clear();
+    rpc.harnessCatalog.mockResolvedValue([cached]);
+    rpc.agents.mockResolvedValue({ agents: builtinAgents(), limits: AGENT_LIMITS, globalPath: "", globalDigest: "" });
+    const rememberModel = vi.fn();
+    const user = userEvent.setup();
+    render(<ConversationDraft rememberModel={rememberModel} missingKey />);
+    const chip = await screen.findByRole("button", { name: /^Model:/ });
+    await user.click(chip);
+    await user.click(await screen.findByRole("button", { name: "OMP" }));
+    await user.click(await screen.findByRole("option", { name: /Peer only/ }));
+    expect(chip).toHaveTextContent("OMP");
+    await user.click(chip);
+    await user.click(screen.getByRole("button", { name: "LumenCortex" }));
+    expect(screen.getByRole("option", { name: /Fast/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Use LumenCortex" }));
+    expect(chip).not.toHaveTextContent("OMP");
+    expect(rememberModel).not.toHaveBeenCalled();
+    expect(rpc.startAgent).not.toHaveBeenCalled();
+  });
+
+  it("browses sources, searches across them and dismisses without committing an executor or losing the draft", async () => {
+    const user = userEvent.setup();
+    rpc.harnessCatalog.mockResolvedValue([cached, agy]);
+    const send = vi.fn();
+    render(<Draft send={send} />);
+    const chip = screen.getByRole("button", { name: /^Model:/ });
+    await user.click(chip);
+    const search = screen.getByRole("textbox", { name: labels.modelSearch });
+    const omp = await screen.findByRole("button", { name: "OMP" });
+    await user.click(omp);
+    expect(omp).toHaveAttribute("aria-pressed", "true");
+    expect(search).toHaveFocus();
+    expect(screen.getByRole("option", { name: /Peer only/ })).toBeEnabled();
+    await user.keyboard("other{ArrowDown}");
+    expect(screen.getByText(labels.harnessAllSources)).toBeVisible();
+    expect(screen.getAllByRole("option", { name: /Peer only/ })).toHaveLength(2);
+    await user.clear(search);
+    expect(screen.getByRole("group", { name: "OMP" })).toBeVisible();
+    await user.keyboard("other{ArrowDown}");
+    await user.click(screen.getByRole("button", { name: "Antigravity" }));
+    expect(search).toHaveValue("");
+    expect(search).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.getByRole("group", { name: /Antigravity/ })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(chip).toHaveFocus();
+    await user.click(chip);
+    expect(screen.getByRole("button", { name: "LumenCortex" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(screen.getByRole("textbox", { name: labels.composerPlaceholder })).toHaveValue("check");
+    expect(rpc.probeHarness).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("starts the model displayed after selecting a cached executor without adopting its permission mode", async () => {
     const [model, mode] = cached.configOptions!;
     rpc.harnessCatalog.mockResolvedValue([{ ...cached, configOptions: [{ ...model, currentValue: "demo/other" }, mode] }]);
@@ -171,7 +239,8 @@ describe("external executor", () => {
     await act(async () => undefined);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "check" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Model:/ })); });
-    fireEvent.click(screen.getByRole("button", { name: /^OMP/ }));
+    fireEvent.click(screen.getByRole("button", { name: "OMP" }));
+    fireEvent.click(screen.getByRole("option", { name: /Peer only/ }));
     expect(screen.getByRole("button", { name: "Model: Peer only" })).toBeVisible();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.start })); });
     expect(rpc.probeHarness).not.toHaveBeenCalled();
@@ -289,6 +358,16 @@ describe("external executor", () => {
     expect(screen.queryByText(labels.harnessCatalogFailed)).toBeNull();
   });
 
+  it("does not offer native context or query the window for a pinned external thread", async () => {
+    rpc.harnessState.mockResolvedValue(config);
+    render(<ComposerStatus.Provider value={{ session, events: [], configKey: "v1", fast: undefined, onOpenContext: vi.fn() }}>
+      <Draft send={vi.fn()} row={session} />
+    </ComposerStatus.Provider>);
+    await screen.findByRole("button", { name: /^Model:/ });
+    expect(screen.queryByRole("button", { name: labels.ctxWindowOccupancyUnknown })).toBeNull();
+    expect(rpc.sessionContextWindow).not.toHaveBeenCalled();
+  });
+
   it.each(["lcx", "omp"])("never opens another executor's catalog on a thread pinned to %s", async (harness) => {
     rpc.harnessCatalog.mockResolvedValue([cached, agy]);
     rpc.harnessState.mockResolvedValue(config);
@@ -303,6 +382,27 @@ describe("external executor", () => {
     expect(rpc.probeHarness).not.toHaveBeenCalled();
   });
 
+  it("lets an executor with no model selector be chosen explicitly, then return to the native draft", async () => {
+    rpc.harnessCatalog.mockResolvedValue([{ ...cached, configOptions: [] }]);
+    const user = userEvent.setup();
+    const send = vi.fn();
+    render(<Draft send={send} />);
+    const chip = screen.getByRole("button", { name: /^Model:/ });
+    await user.click(chip);
+    await user.click(screen.getByRole("button", { name: "OMP" }));
+    expect(screen.getByText(labels.harnessNoModels)).toBeVisible();
+    expect(screen.getByRole("button", { name: labels.start })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Use OMP" }));
+    expect(screen.getByRole("button", { name: labels.start })).toBeEnabled();
+    await user.click(chip);
+    await user.click(screen.getByRole("button", { name: "LumenCortex" }));
+    expect(screen.getByRole("button", { name: labels.start })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Use LumenCortex" }));
+    expect(screen.getByRole("button", { name: labels.start })).toBeDisabled();
+    expect(rpc.probeHarness).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("does not probe on mount, blocks both sends until negotiation, then works without a native agent or model", async () => {
     const first = Promise.withResolvers<HarnessView>();
     rpc.probeHarness.mockReturnValueOnce(first.promise);
@@ -310,7 +410,7 @@ describe("external executor", () => {
     render(<Draft send={send} />);
     expect(rpc.probeHarness).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^OMP/ }));
+    await useUnlistedSource("OMP");
     expect(screen.getByRole("button", { name: labels.start })).toBeDisabled();
     const input = screen.getByRole("textbox");
     fireEvent.keyDown(input, { key: "Enter" });
@@ -344,8 +444,7 @@ describe("external executor", () => {
     rpc.probeHarness.mockResolvedValue(config);
     const { rerender } = render(<Draft send={send} />);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    const omp = await screen.findByRole("button", { name: /^OMP/ });
-    await act(async () => { fireEvent.click(omp); });
+    await useUnlistedSource("OMP");
     rerender(<Draft send={send} opening />);
     expect(screen.getByRole("button", { name: /^Model:/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: labels.harnessRefresh })).toBeDisabled();
@@ -358,8 +457,7 @@ describe("external executor", () => {
       .mockResolvedValueOnce({ harness: "agy", status: "auth_required" }).mockResolvedValueOnce({ ...config, harness: "agy" });
     render(<Draft send={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    const agy = await screen.findByRole("button", { name: /^Antigravity/ });
-    await act(async () => { fireEvent.click(agy); });
+    await useUnlistedSource("Antigravity");
     expect(screen.getByText(labels.harnessProtocol)).toBeVisible();
     expect(screen.queryByText(/stderr secret marker/)).toBeNull();
     const refresh = screen.getByRole("button", { name: labels.harnessRefresh });
@@ -516,7 +614,7 @@ describe("external executor", () => {
     const send = vi.fn();
     const { unmount } = render(<Draft trusted={false} send={send} />);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^OpenCode/ }));
+    await useUnlistedSource("OpenCode");
     expect(screen.getByText(labels.harnessTrust)).toBeVisible();
     expect(screen.queryByRole("button", { name: labels.harnessRefresh })).toBeNull();
     expect(rpc.harnessCatalog).not.toHaveBeenCalled();
@@ -528,7 +626,6 @@ describe("external executor", () => {
     expect(await screen.findByText(labels.harnessRegistryUnavailable)).toBeVisible();
     expect(screen.queryByRole("button", { name: /^OpenCode/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.harnessRegistryUnavailable }));
-    fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
     expect(await screen.findByRole("button", { name: /^OpenCode/ })).toBeVisible();
     expect(rpc.probeHarness).not.toHaveBeenCalled();
   });
@@ -555,10 +652,16 @@ describe("external executor", () => {
 
   it("uses only the selected host descriptor's login command, and only on click", async () => {
     const terminal = { open: vi.fn(), consume: vi.fn() };
+    rpc.harnessCatalog.mockResolvedValue([{ ...cached, harness: "test-agent", label: "Review Agent", status: "auth_required" }]);
     rpc.probeHarness.mockResolvedValue({ harness: "test-agent", status: "auth_required", loginCommand: "agent-proposed auth" });
     render(<HarnessTerminalContext.Provider value={terminal}><Draft send={vi.fn()} /></HarnessTerminalContext.Provider>);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Review Agent/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review Agent" }));
+    expect(await screen.findByText(labels.harnessAuth)).toBeVisible();
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(rpc.probeHarness).not.toHaveBeenCalled();
+    expect(terminal.open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use Review Agent" }));
     const login = await screen.findByRole("button", { name: `${labels.harnessLogin}: review-cli auth --interactive` });
     expect(terminal.open).not.toHaveBeenCalled();
     expect(screen.queryByText("agent-proposed auth")).toBeNull();
@@ -572,7 +675,7 @@ describe("external executor", () => {
     rpc.probeHarness.mockResolvedValue({ harness: "test-agent", status: "auth_required", loginCommand: "agent-proposed auth" });
     render(<HarnessTerminalContext.Provider value={terminal}><Draft send={vi.fn()} /></HarnessTerminalContext.Provider>);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Review Agent/ }));
+    await useUnlistedSource("Review Agent");
     expect(await screen.findByText(labels.harnessAuth)).toBeVisible();
     expect(screen.queryByRole("button", { name: /Sign in using/ })).toBeNull();
     expect(terminal.open).not.toHaveBeenCalled();
@@ -584,9 +687,7 @@ describe("external executor", () => {
     ] });
     render(<Draft send={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    const route = await screen.findByRole("button", { name: "OMP" });
-    route.focus();
-    await act(async () => { fireEvent.click(route); });
+    await useUnlistedSource("OMP");
     const trigger = screen.getByRole("button", { name: "Model: Foo" });
     expect(trigger).toHaveFocus();
     fireEvent.click(trigger);
@@ -606,7 +707,7 @@ describe("external executor", () => {
     ] });
     render(<Draft send={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^OpenCode/ }));
+    await useUnlistedSource("OpenCode");
     fireEvent.click(await screen.findByRole("button", { name: `${labels.harnessThought}: Low` }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^High/ }));
     expect(screen.getByRole("button", { name: `${labels.harnessThought}: High` })).toBeEnabled();

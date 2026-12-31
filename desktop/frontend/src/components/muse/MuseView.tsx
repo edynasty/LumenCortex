@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Bot, RefreshCw, ShieldCheck } from "lucide-react";
 import { MuseContext, useMuse, useMuseConnection, useMuseController, useMuseQuery } from "../../app/hooks/useMuse";
 import type { MuseAccess } from "../../lib/muse-types";
@@ -16,7 +16,10 @@ import "./muse.css";
 type Tab = keyof typeof t.tabs;
 type Destination = { tab: Tab; id?: string; objective?: string };
 
-export function MuseView({ onBack, initialObjective, onObjectiveConsumed }: {
+const PageTitle = createContext<string>(t.bot);
+
+export function MuseView({ title = t.bot, onBack, initialObjective, onObjectiveConsumed }: {
+  title?: string;
   onBack?: () => void; initialObjective?: string; onObjectiveConsumed?: () => void;
 }) {
   const { access, offline, connect } = useMuseConnection();
@@ -32,10 +35,10 @@ export function MuseView({ onBack, initialObjective, onObjectiveConsumed }: {
     setEntry({ tab: "goals" });
     onObjectiveConsumed?.();
   }, [access, entry, initialObjective, onObjectiveConsumed]);
-  return <section className="muse-surface" aria-label="Muse">
+  return <section className="muse-surface" aria-label={title}>
     {onBack && <div className="muse-back"><Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={onBack}>{t.back}</Button></div>}
-    {access ? <Connected key={access.generation} access={access} connect={connect} entry={entry} /> : (
-      <div className="muse-empty"><Bot size={30} /><h1>Muse</h1><p role="status">{offline ? t.offline : t.connection}</p>
+    {access ? <PageTitle.Provider value={title}><Connected key={access.generation} access={access} connect={connect} entry={entry} /></PageTitle.Provider> : (
+      <div className="muse-empty"><Bot size={30} /><h1>{title}</h1><p role="status">{offline ? t.offline : t.connection}</p>
         {offline && <Button onClick={connect} icon={<RefreshCw size={15} />}>{t.refresh}</Button>}
       </div>
     )}
@@ -49,12 +52,13 @@ function Connected({ access, connect, entry }: { access: MuseAccess; connect: ()
 
 function Header({ status }: { status?: string }) {
   const { access, busy, pending, reconcile, error, notice, changed, reload } = useMuse();
+  const title = useContext(PageTitle);
   const [permissions, showPermissions] = useState(false);
   const blocked = !!access.missing.BotList;
   const grants = [...new Set(Object.values(access.missing).flat())];
   return <>
     <header className="muse-header">
-      <Bot size={23} /><h1>Muse</h1>
+      <Bot size={23} /><h1>{title}</h1>
       {status ? <div role="status" className="muse-state">{status}</div> : <span>{t.global}</span>}
       <div className="muse-actions">
         <Button variant="ghost" size="sm" icon={<ShieldCheck size={15} />} aria-expanded={permissions} onClick={() => showPermissions(!permissions)}>{t.access}</Button>

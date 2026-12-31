@@ -35,6 +35,34 @@ describe("useLightDismiss", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves a WebKit button press when the enclosing pane receives focus, but not a subsequent keyboard exit", () => {
+    const onDismiss = vi.fn();
+    render(<div tabIndex={-1} role="main"><Surface open onDismiss={onDismiss} /></div>);
+    const button = screen.getByRole("button", { name: "Inside" });
+    const pane = screen.getByRole("main");
+    act(() => button.focus());
+    fireEvent.pointerDown(button);
+    act(() => pane.focus());
+    fireEvent.pointerUp(button);
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => button.focus());
+    act(() => pane.focus());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("still closes on a real focus transfer during a press or after pointer cancellation", () => {
+    const onDismiss = vi.fn();
+    render(<div tabIndex={-1} role="main"><Surface open onDismiss={onDismiss} /></div>);
+    const button = screen.getByRole("button", { name: "Inside" });
+    fireEvent.pointerDown(button);
+    act(() => screen.getByRole("button", { name: "Outside" }).focus());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(button);
+    fireEvent.pointerCancel(button);
+    act(() => screen.getByRole("main").focus());
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
   it("does nothing while closed", () => {
     const onDismiss = vi.fn();
     render(<Surface open={false} onDismiss={onDismiss} />);

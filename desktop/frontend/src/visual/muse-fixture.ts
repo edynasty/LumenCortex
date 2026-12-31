@@ -3,7 +3,7 @@ import type { BotView, CardView, DispatchView, GoalView, RoutineView } from "../
 
 // Visual QA data only. Production builds do not import the visual entry.
 export function museFixture(): Pick<AppAPI, "GetMuseAccess" | "MuseCall"> {
-  const bot: BotView = { botId: "muse", enabled: true, displayName: "Muse · 界面测试", state: "ready", agent: "default", revision: 2 };
+  const bot: BotView = { botId: "muse", enabled: true, displayName: "机器人 · 界面测试", state: "ready", agent: "default", revision: 2 };
   const deadlineMs = Date.now() + 3600000;
   const acceptance = { requiredKeys: ["summary"] };
   const limits = { maxAttempts: 3, maxRequests: 12, maxTools: 8, maxActiveMs: 300000, deadlineMs };

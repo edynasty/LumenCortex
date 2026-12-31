@@ -1,0 +1,27 @@
+/* Brand inks for single-colour artwork. Scope to the mark, not its trigger or fallback. */
+svg[data-brand="openai"] { color: #29c99e; }
+svg[data-brand="anthropic"] { color: #ed936e; }
+svg[data-brand="openrouter"] { color: #99a2ff; }
+svg[data-brand="kimi"] { color: #70b9ff; }
+svg[data-brand="qwen"] { color: #a493ff; }
+svg[data-brand="zai"] { color: #6f9dff; }
+svg[data-brand="cursor"] { color: #90b4ee; }
+svg[data-brand="opencode"] { color: #53d6bd; }
+svg[data-brand="grok"] { color: #66cafb; }
+svg[data-brand="meta"] { color: #589fff; }
+svg[data-brand="ollama"] { color: #d0a4ff; }
+svg[data-brand="antseed"] { color: #74d963; }
+:root:not([data-theme="light"]) svg[data-brand="deepseek"] > path { fill: #7897ff; }
+
+:root[data-theme="light"] svg[data-brand="openai"] { color: #008365; }
+:root[data-theme="light"] svg[data-brand="anthropic"] { color: #b9542c; }
+:root[data-theme="light"] svg[data-brand="openrouter"] { color: #525acb; }
+:root[data-theme="light"] svg[data-brand="kimi"] { color: #1868c5; }
+:root[data-theme="light"] svg[data-brand="qwen"] { color: #6245df; }
+:root[data-theme="light"] svg[data-brand="zai"] { color: #325dd6; }
+:root[data-theme="light"] svg[data-brand="cursor"] { color: #3b5c9d; }
+:root[data-theme="light"] svg[data-brand="opencode"] { color: #087e76; }
+:root[data-theme="light"] svg[data-brand="grok"] { color: #077aa7; }
+:root[data-theme="light"] svg[data-brand="meta"] { color: #0969dd; }
+:root[data-theme="light"] svg[data-brand="ollama"] { color: #8548ba; }
+:root[data-theme="light"] svg[data-brand="antseed"] { color: #388225; }

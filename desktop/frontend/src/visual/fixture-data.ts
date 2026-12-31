@@ -247,6 +247,7 @@ export const session: Session = {
   modelRef: "openai/gpt-5.6",
   runtime: { kind: "worktree", branch: runtime.branch },
   title: "Provider settings refactor",
+  usage: { requests: 2, promptTokens: 25000, completionTokens: 800, totalTokens: 25800, completeInputs: 2, completeOutputs: 2 },
 };
 
 export const messages: Message[] = [
@@ -414,12 +415,18 @@ export const visualEvents: RuntimeEvent[] = ([
   { seq: 9, at: "2026-09-22T01:50:09Z", type: "llm.complete", sessionId: taskSession.id, data: { step: 1, modelRef: "deepseek/deepseek-v4" } },
   { seq: 10, at: "2026-09-22T01:10:00Z", type: "run.started", sessionId: session.id, runId: run2, data: {} },
   { seq: 11, at: "2026-09-22T01:10:01Z", type: "llm.request", sessionId: session.id, runId: run2, data: { step: 1, provider: "openai", model: "gpt-5.6", messages: 8 } },
-  { seq: 12, at: "2026-09-22T01:10:09Z", type: "llm.complete", sessionId: session.id, runId: run2, data: { step: 1, model: "gpt-5.6", elapsedMs: 8200 } },
+  { seq: 12, at: "2026-09-22T01:10:09Z", type: "llm.complete", sessionId: session.id, runId: run2, data: {
+    step: 1, model: "gpt-5.6", modelRef: session.modelRef, elapsedMs: 8200, sessionRequests: 1,
+    usage: { promptTokens: 10000, completionTokens: 340, inputUsage: { completeInputs: 1, completeOutputs: 1, cacheRead: { known: 1, tokens: 5000 } } },
+  } },
   { seq: 13, at: "2026-09-22T01:11:00Z", type: "subagent.spawned", sessionId: session.id, runId: run2, data: { agent: "reviewer", childSessionId: "subagent-1" } },
   { seq: 14, at: "2026-09-22T01:15:30Z", type: "tool.start", sessionId: session.id, runId: run2, data: { toolCallId: "call_2", name: "shell", step: 2 } },
   { seq: 15, at: "2026-09-22T01:16:12Z", type: "tool.end", sessionId: session.id, runId: run2, data: { toolCallId: "call_2", name: "shell", ok: false, step: 2 } },
-  { seq: 16, at: "2026-09-22T01:16:13Z", type: "llm.request", sessionId: session.id, runId: run2, data: { step: 3, provider: "openai", model: "gpt-5.6", messages: 12 } },
-  { seq: 17, at: "2026-09-22T01:16:20Z", type: "llm.complete", sessionId: session.id, runId: run2, data: { step: 3, model: "gpt-5.6", elapsedMs: 6900 } },
+  { seq: 16, at: "2026-09-22T01:16:13Z", type: "llm.request", sessionId: session.id, runId: run2, data: { step: 3, provider: "openai", model: "gpt-5.6", messages: 12, requestId: "req3" } },
+  { seq: 17, at: "2026-09-22T01:16:20Z", type: "llm.complete", sessionId: session.id, runId: run2, data: {
+    step: 3, model: "gpt-5.6", modelRef: session.modelRef, elapsedMs: 6900, requestId: "req3", sessionRequests: 2,
+    usage: { promptTokens: 15000, completionTokens: 460, inputUsage: { completeInputs: 1, completeOutputs: 1, cacheRead: { known: 1, tokens: 13500 } } },
+  } },
   { seq: 18, at: "2026-09-22T01:16:21Z", type: "tool.start", sessionId: session.id, runId: run2, data: { toolCallId: "call_3", name: "edit_file", step: 3 } },
   { seq: 19, at: "2026-09-22T01:16:22Z", type: "tool.end", sessionId: session.id, runId: run2, data: { toolCallId: "call_3", name: "edit_file", ok: true, step: 3 } },
   { seq: 20, at: "2026-09-22T01:17:00Z", type: "agent.steer.queued", sessionId: session.id, runId: run2, data: { commandId: "steer-1", steerSeq: 1 } },

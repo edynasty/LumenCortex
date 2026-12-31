@@ -155,7 +155,7 @@ export function WorkspaceView(props: Props) {
     if (route.kind === "muse") return (
       <div className="lc-window is-welcome">
         <header className="toolbar drag-region"><div className="toolbar-lead" /></header>
-        <MuseView onBack={() => props.onSetRoute({ kind: "new-task" })} />
+        <MuseView title={labels.botPage} onBack={() => props.onSetRoute({ kind: "new-task" })} />
         {overlays}
       </div>
     );
@@ -293,7 +293,7 @@ export function WorkspaceView(props: Props) {
       onStartAgent={() => void c.start()}
     >
       <WorkspaceRouteContent
-        pageContent={route.kind === "muse" ? <MuseView initialObjective={route.initialObjective} onObjectiveConsumed={route.onObjectiveConsumed} /> : page.content}
+        pageContent={route.kind === "muse" ? <MuseView title={labels.botPage} initialObjective={route.initialObjective} onObjectiveConsumed={route.onObjectiveConsumed} /> : page.content}
         homeSections={home && (
           <HomeSections
             model={home}

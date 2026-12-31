@@ -29,6 +29,10 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
     const anchor = panel?.parentElement;
     const pane = anchor?.closest(".new-thread, .thread-view");
     if (!open || !panel || !anchor || !pane?.clientHeight || !anchor.closest(".composer")) return;
+    // Once a menu has moved to the roomier side, shorter search results must not
+    // move its controls across the trigger. Reconsider when the anchor moves.
+    let needed = 0;
+    let previousRoom: number | undefined;
     const fit = () => {
       const edge = pane.getBoundingClientRect();
       const chip = anchor.getBoundingClientRect();
@@ -40,7 +44,9 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
       const below = Math.min(edge.bottom, window.innerHeight) - chip.bottom - 16;
       const preferAbove = placement.startsWith("above");
       const room = preferAbove ? above : below;
-      const flip = room < panel.offsetHeight && room < (preferAbove ? below : above);
+      needed = Math.max(previousRoom === room ? needed : 0, panel.scrollHeight, panel.offsetHeight);
+      previousRoom = room;
+      const flip = room < needed && room < (preferAbove ? below : above);
       setFlipped(flip);
       panel.style.setProperty("--popover-room", `${Math.max(0, flip ? Math.max(above, below) : room)}px`);
     };
@@ -48,6 +54,8 @@ export function AnchoredPopover({ open, onClose, placement = "below-start", labe
     const resize = new ResizeObserver(fit);
     resize.observe(pane);
     resize.observe(anchor);
+    // Switching between the effort list and slider, or loading statistics, changes the panel alone.
+    resize.observe(panel);
     pane.addEventListener("scroll", fit);
     return () => {
       resize.disconnect();

@@ -1,6 +1,7 @@
 import { useContext, useMemo, type Ref } from "react";
 import { HarnessContext, harnessName, harnessOptionKind, type HarnessControls } from "../../app/hooks/useHarness";
 import type { AppCopy } from "../../lib/i18n/app-copy";
+import { fill } from "../../lib/i18n/fill";
 import { ProviderMark } from "../brand/ServiceMark";
 import { Icon } from "../primitives/Icon";
 import { HarnessTerminalContext, loginCommand } from "../terminal/harness-login";
@@ -13,29 +14,69 @@ function primaryModel(control: HarnessControls) {
   return control.options.find((option) => harnessOptionKind(option.id, option.category) === "model");
 }
 
-/** Direct executor selection remains available for peers without a model list or needing setup. */
-function ProviderChoices({ copy, control, close }: { copy: AppCopy; control: HarnessControls & { busy: boolean }; close: () => void }) {
+type RouteProps = { copy: AppCopy; control: HarnessControls & { busy: boolean }; source?: string };
+
+function ProviderChoices({ copy, control, source, browse }: RouteProps & { browse: (id: string) => void }) {
+  // Catalog rows may arrive before the registry. Registered peers without a catalog are still
+  // browsable, but only an explicit choice in the right pane may start discovery.
+  const sources = new Map([["lcx", harnessName("lcx")]]);
+  for (const { id, label } of control.registry) sources.set(id, label || id);
+  for (const { harness, label, status } of control.directory.entries) {
+    if (status === "ready" && !sources.has(harness)) sources.set(harness, label || harness);
+  }
+  return <div className="model-routes" role="group" aria-label={copy.modelRoute}>
+    {Array.from(sources, ([id, label]) => (
+      <button key={id} type="button" className="icon-btn" aria-label={label} aria-pressed={id === source} disabled={control.busy}
+        title={`${label} · ${id === "lcx" ? copy.harnessNative : `${id} · ${copy.harnessExternal}`}`}
+        onClick={() => browse(id)}>
+        <ProviderMark provider={id} name={label} size={17} fallback={<Icon name={id === "lcx" ? "agents" : "shell"} size={17} />} />
+      </button>
+    ))}
+  </div>;
+}
+
+function SourceHeading({ copy, control, source, returnToNative }: RouteProps & { returnToNative?: () => void }) {
   if (control.pinned) return <div className="provider-fixed">
     <Icon name="lock" size={12} /><bdi>{harnessName(control.id, control.registry)}</bdi><span>{copy.harnessPinned}</span>
   </div>;
-  return <div className="model-routes" role="group" aria-label={copy.modelRoute}>
-    {control.canInteract && <button type="button" aria-label={copy.harnessRefreshModels} title={copy.harnessRefreshModels}
-      disabled={control.busy || control.directory.refreshing === "all"} onClick={() => control.refreshCatalog("all")}>
-      <Icon name="refresh" size={14} />
-    </button>}
-    {["lcx", ...control.registry.map(({ id }) => id)].map((id) => (
-      <button key={id} type="button" aria-pressed={id === control.id} disabled={control.busy}
-        title={id === "lcx" ? copy.harnessNative : `${id} · ${copy.harnessExternal}`}
-        onClick={() => { close(); if (control.id !== id) control.select(id); }}>
-        <ProviderMark provider={id} size={13} fallback={<Icon name={id === "lcx" ? "agents" : "shell"} size={13} />} />
-        <bdi>{harnessName(id, control.registry)}</bdi>
-      </button>
-    ))}
-    {control.registryFailed && <button type="button" onClick={() => { close(); control.reloadRegistry(); }}>
+  const { refreshing, failed, entries } = control.directory;
+  const name = source ? entries.find((entry) => entry.harness === source)?.label || harnessName(source, control.registry) : copy.harnessAllSources;
+  const status = refreshing ? copy.harnessLoadingModels : failed ? copy.harnessCatalogFailed : undefined;
+  return <div className="model-source-heading">
+    <div>
+      <bdi title={name}>{name}</bdi>
+      {returnToNative && <button type="button" className="btn btn-sm btn-secondary" disabled={control.busy} onClick={returnToNative}>
+        {fill(copy.harnessUse, { name: harnessName("lcx") })}
+      </button>}
+      {control.canInteract && status && <span role="status" title={status}>{status}</span>}
+      {control.canInteract && <button type="button" className="icon-btn" aria-label={copy.harnessRefreshModels} title={copy.harnessRefreshModels}
+        disabled={control.busy || refreshing === "all"} onClick={() => control.refreshCatalog("all")}>
+        <Icon name="refresh" size={14} />
+      </button>}
+    </div>
+    {control.registryFailed && <button type="button" className="link-btn" disabled={control.busy} onClick={control.reloadRegistry}>
       <Icon name="refresh" size={13} />{copy.harnessRegistryUnavailable}
     </button>}
-    {control.canInteract && (control.directory.refreshing || control.directory.failed) &&
-      <span role="status">{control.directory.refreshing ? copy.harnessLoadingModels : copy.harnessCatalogFailed}</span>}
+  </div>;
+}
+
+/** A peer need not publish a model selector. Preserve its explicit setup/login path, even when
+ * the shared catalog is unavailable. Never use a directory default as a permission choice. */
+function EmptySource({ copy, control, source, close }: RouteProps & { source: string; close: () => void }) {
+  const native = source === "lcx";
+  const selected = source === control.id;
+  const status = !control.canInteract ? "untrusted" : selected ? control.status
+    : control.directory.entries.find((entry) => entry.harness === source)?.status;
+  const reason = native ? copy.noModels : status === "auth_required" ? copy.harnessAuth : status === "setup_required" ? copy.harnessSetup
+    : status === "missing" ? copy.harnessMissing : status === "untrusted" ? copy.harnessTrust : status === "checking" ? copy.harnessChecking
+    : status === "protocol_error" ? copy.harnessProtocol : copy.harnessNoModels;
+  const available = native || control.registry.some(({ id }) => id === source);
+  return <div className="popover-empty model-empty">
+    <p role="status">{reason}</p>
+    {!selected && available && <button type="button" className="btn btn-sm btn-secondary" disabled={control.busy}
+      onClick={() => { close(); control.select(source); }}>
+      {fill(copy.harnessUse, { name: harnessName(source, control.registry) })}
+    </button>}
   </div>;
 }
 
@@ -64,17 +105,22 @@ export function RoutedModel({ copy, pickerRef, models, value, recent, pending, d
       const group = label.toLowerCase() === harness ? label : `${label} · ${harness}`;
       for (const { name, value } of model.options) rows.push({ value, label: name || value, group, source });
     }
-    if (!rows.length) return models;
-    const native = models.map((item) => ({ ...item, group: item.group ? `LumenCortex · ${item.group}` : "LumenCortex" }));
-    return [...native, ...rows];
+    return rows.length ? models.concat(rows) : models;
   }, [models, entries, control?.canInteract, fixedPeer, model?.id, model?.options, peer?.ready]);
   return <ModelPicker ref={pickerRef} ariaLabel={copy.modelSelect}
     peer={peer ? { harness: peer.id, selector: model?.id, label: name || peer.id } : undefined}
-    route={control ? (close) => <ProviderChoices control={control} copy={copy} close={close} /> : undefined}
+    route={control ? {
+      nativeLabel: harnessName("lcx"),
+      rail: control.pinned ? undefined : (source, browse) => <ProviderChoices control={control} copy={copy} source={source} browse={browse} />,
+      header: (source, close) => <SourceHeading control={control} copy={copy} source={source}
+        returnToNative={source === "lcx" && peer && models.length > 0 && models.every(m => m.disabled)
+          ? () => { close(); peer.select("lcx"); } : undefined} />,
+      empty: (source, close) => <EmptySource control={control} copy={copy} source={source} close={close} />,
+    } : undefined}
     onOpen={() => control?.refreshCatalog("stale")}
     value={peer ? model?.currentValue ?? "" : value} options={choices}
     placeholder={model?.currentValue || name || copy.noModels} searchLabel={copy.modelSearch}
-    emptyLabel={peer && !choices.length ? peer.status === "checking" ? copy.harnessChecking : copy.harnessDiscover : copy.noModelMatches}
+    emptyLabel={fixedPeer && !choices.length ? peer?.status === "checking" ? copy.harnessChecking : copy.harnessDiscover : copy.noModelMatches}
     recentLabel={copy.recentModels} recentRefs={fixedPeer ? noRecent : recent}
     pagination={{ previous: copy.harnessPrevious, next: copy.harnessNext }}
     pendingLabel={!peer && pending ? copy.modelPending : undefined} disabled={disabled}

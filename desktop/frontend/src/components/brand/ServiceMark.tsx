@@ -1,11 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { Icon } from "../primitives/Icon";
 import { serviceArtwork } from "./service-artwork";
+import "./service-marks.css";
 
 type Brand = keyof typeof serviceArtwork;
 
 // Match identities, never wire protocols: any gateway can speak OpenAI Compatible.
 const services: Record<string, Brand> = {
+  lumencortex: "lcx", "cursor-agent": "cursor", "jetbrains junie": "junie", "junie-cli": "junie",
   "openai-responses": "openai", "openai responses": "openai", "api.openai.com": "openai",
   "api.anthropic.com": "anthropic", "claude-code": "claude",
   "api.deepseek.com": "deepseek", "deepseek-ai": "deepseek", "openrouter.ai": "openrouter",
@@ -61,6 +63,6 @@ export function ModelMark({ modelRef, modelID, harness, size }: {
   modelRef: string; modelID?: string; harness?: string; size: number;
 }) {
   const slash = modelRef.indexOf("/");
-  const brand = modelBrand(modelID || modelRef) ?? (slash > 0 ? serviceBrand(modelRef.slice(0, slash)) : undefined);
+  const brand = modelBrand(modelID || modelRef) ?? (slash > 0 ? serviceBrand(modelRef.slice(0, slash)) : undefined) ?? serviceBrand(harness);
   return brand ? <Mark brand={brand} size={size} /> : <Icon name={harness ? "shell" : "model"} size={size} />;
 }
