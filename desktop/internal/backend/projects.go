@@ -77,6 +77,9 @@ type Project struct {
 	lost *hostapi.IPCCommandMeta
 	// waiting are the workflows ProjectState.Gates was made of: an approval names the state it was shown in.
 	waiting map[string]*WorkflowSummary
+	// state is the last authoritative read. Idle reads use its opaque Host
+	// revision as a change gate; asked reads always bypass it.
+	state ProjectState
 }
 
 // Project answers the project at path. It is attached by its first Read and let go by Release.
@@ -104,31 +107,41 @@ func (p *Project) Read(ctx context.Context, asked bool) (ProjectState, error) {
 	if err := p.attach(ctx, asked); err != nil {
 		return out, err
 	}
-	state, err := p.host.state(ctx, projectSessionRows)
+	state, err := p.host.stateCached(ctx, projectSessionRows, p.state, asked)
 	if isHostCode(err, hostapi.CodeNotFound) {
 		// Another client closed it in the daemon, and this attachment with it.
 		p.host = nil
 		if err = p.attach(ctx, asked); err == nil {
-			state, err = p.host.state(ctx, projectSessionRows)
+			state, err = p.host.stateCached(ctx, projectSessionRows, p.state, asked)
 		}
 	}
 	if err != nil {
 		return out, err
 	}
 	out.State = state
-	for i, run := range state.ActiveRuns {
-		if i == maxDoingRuns {
-			break
-		}
-		if step, ok := p.host.runStep(ctx, run.SessionID); ok {
-			if out.Doing == nil {
-				out.Doing = make(map[string]RunStep)
+	changed := projectStateChanged(p.state.State.ResourceRevision, state.ResourceRevision, asked)
+	if changed {
+		for i, run := range state.ActiveRuns {
+			if i == maxDoingRuns {
+				break
 			}
-			out.Doing[run.SessionID] = step
+			if step, ok := p.host.runStep(ctx, run.SessionID); ok {
+				if out.Doing == nil {
+					out.Doing = make(map[string]RunStep)
+				}
+				out.Doing[run.SessionID] = step
+			}
 		}
+		out.Gates = p.readGates(ctx, state)
+	} else {
+		out.Doing, out.Gates = p.state.Doing, p.state.Gates
 	}
-	out.Gates = p.readGates(ctx, state)
+	p.state = out
 	return out, nil
+}
+
+func projectStateChanged(previous, current string, asked bool) bool {
+	return asked || previous == "" || current == "" || previous != current
 }
 
 // readGates reads what the threads stopped at a gate wait for. One whose workflow cannot be read has no

@@ -924,7 +924,18 @@ func (e *Engine) Health() Health {
 	}
 }
 
-// concurrency reads the concurrency limits in force now and applies the process limit to the
+// WorkspaceRevision returns an opaque, low-cost change gate for Host readers. A
+// caller that observes a different value must perform its full read; this is not
+// an ordering or persistence contract.
+func (e *Engine) WorkspaceRevision(ctx context.Context) (string, error) {
+	storeRevision, err := e.store.WorkspaceRevision(ctx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d:%s", e.EventStats().Published, storeRevision), nil
+}
+
+// concurrency reads the concurrency limits in force now and applies the process limit to
 // resource manager, so a saved change takes effect at the next run start without reopening the
 // Engine. A host-fixed Budget.MaxAgents wins over the configuration.
 func (e *Engine) concurrency() (config.Concurrency, error) {

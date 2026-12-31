@@ -139,6 +139,7 @@ type WorkspaceState struct {
 	ActiveRunsTruncated        bool        `json:"activeRunsTruncated,omitempty"`
 	HostAPI                    string      `json:"hostApi,omitempty"`
 	SchedulerActivationUnknown bool        `json:"schedulerActivationUnknown,omitempty"`
+	ResourceRevision           string      `json:"resourceRevision,omitempty"`
 }
 
 // ActiveRun is a run the Host observes: its session, run id and session epoch, and whether a stop was
@@ -297,6 +298,27 @@ func (h *hostAdapter) state(ctx context.Context, rows int) (WorkspaceState, erro
 	if err != nil {
 		return WorkspaceState{}, err
 	}
+	return h.stateFromView(ctx, rows, view)
+}
+
+func (h *hostAdapter) stateCached(ctx context.Context, rows int, previous ProjectState, asked bool) (WorkspaceState, error) {
+	if asked || previous.State.ResourceRevision == "" || h.apiMinor < 4 {
+		return h.state(ctx, rows)
+	}
+	if err := h.supported(hostapi.CapWorkspace); err != nil {
+		return WorkspaceState{}, err
+	}
+	view, err := h.client.DescribeWorkspace(ctx)
+	if err != nil {
+		return WorkspaceState{}, err
+	}
+	if view.ResourceRevision != "" && view.ResourceRevision == previous.State.ResourceRevision {
+		return previous.State, nil
+	}
+	return h.stateFromView(ctx, rows, view)
+}
+
+func (h *hostAdapter) stateFromView(ctx context.Context, rows int, view hostapi.WorkspaceView) (WorkspaceState, error) {
 	page, err := h.sessionPage(ctx, rows, "")
 	if err != nil {
 		return WorkspaceState{}, err
@@ -319,6 +341,7 @@ func (h *hostAdapter) state(ctx context.Context, rows int) (WorkspaceState, erro
 		ActiveRuns:          runs,
 		ActiveRunsTruncated: observed.Truncated,
 		HostAPI:             h.apiVersion,
+		ResourceRevision:    view.ResourceRevision,
 	}, nil
 }
 

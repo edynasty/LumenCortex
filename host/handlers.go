@@ -198,19 +198,26 @@ func (h *callEnv) capabilitiesAt(minor int) []hostapi.CapabilityStatus {
 }
 
 func (f *WorkspaceFacade) workspaceView() (hostapi.WorkspaceView, error) {
-	// Trust is read now, as a Start does (ADR-0013); a configuration that does not load is untrusted, so
-	// the view never claims more than Core would grant.
+	return f.workspaceViewContext(context.Background())
+}
+
+func (f *WorkspaceFacade) workspaceViewContext(ctx context.Context) (hostapi.WorkspaceView, error) {
+	// Trust is read now, as a Start does (ADR-0013); the view never claims more than Core would grant.
 	cfg, err := config.Load(f.workspacePath)
 	trusted := err == nil && cfg.Effective().Trusted
 	v := hostapi.WorkspaceView{
 		WorkspaceID: f.workspaceID, Path: f.workspacePath, DisplayName: filepath.Base(f.workspacePath),
 		Trusted: trusted, StateMode: string(f.engine.StateInfo().Mode),
 	}
-	v.ResourceRevision = WorkspaceResourceRevision(v, f.engine.StateInfo().DBIncarnation)
+	gate, err := f.engine.WorkspaceRevision(ctx)
+	if err != nil {
+		return hostapi.WorkspaceView{}, err
+	}
+	v.ResourceRevision = WorkspaceResourceRevisionWithGate(v, f.engine.StateInfo().DBIncarnation, gate)
 	return v, nil
 }
 
-func handleDescribeWorkspace(_ context.Context, h *callEnv, raw json.RawMessage) (any, error) {
+func handleDescribeWorkspace(ctx context.Context, h *callEnv, raw json.RawMessage) (any, error) {
 	var req hostapi.DescribeWorkspaceRequest
 	if err := decode(raw, &req); err != nil {
 		return nil, err
@@ -218,7 +225,7 @@ func handleDescribeWorkspace(_ context.Context, h *callEnv, raw json.RawMessage)
 	if err := h.scope(req.Scope, false); err != nil {
 		return nil, err
 	}
-	return h.workspaceView()
+	return h.workspaceViewContext(ctx)
 }
 
 // ---- sessions ----

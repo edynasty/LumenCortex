@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -116,6 +117,24 @@ func (s *Store) Path() string { return s.path }
 // DBIncarnation returns this workspace database's immutable incarnation identifier stored in
 // metadata['db_incarnation'].
 func (s *Store) DBIncarnation() string { return s.dbIncarnation }
+
+// WorkspaceRevision is a cheap change gate for read-only consumers. It is not
+// an ordering token: callers compare the opaque value and must re-read on a
+// miss. It combines SQLite's connection-visible data version with the session
+// cardinality and newest update timestamp, which also catches writes made by
+// this store's single pooled connection.
+func (s *Store) WorkspaceRevision(ctx context.Context) (string, error) {
+	var dataVersion int64
+	var count int64
+	var newest sql.NullString
+	if err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&dataVersion); err != nil {
+		return "", err
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*), max(updated_at) FROM sessions`).Scan(&count, &newest); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d:%d:%s", dataVersion, count, newest.String), nil
+}
 
 // Close closes the database and releases the shared schema lock.
 func (s *Store) Close() error { return s.ws.Close() }

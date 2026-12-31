@@ -13,6 +13,66 @@ import (
 	"github.com/edynasty/LumenCortex/hostclient"
 )
 
+type revisionCountingTransport struct {
+	calls map[string]int
+}
+
+func (t *revisionCountingTransport) Call(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+	t.calls[method]++
+	switch method {
+	case hostapi.MethodHandshake:
+		return json.Marshal(hostapi.HandshakeResponse{
+			HostAPI:   hostapi.APIVersion,
+			Transport: hostapi.TransportDaemon,
+			Workspace: hostapi.WorkspaceView{WorkspaceID: "ws", Path: "/tmp/project"},
+			Capabilities: []hostapi.CapabilityStatus{
+				{Name: hostapi.CapWorkspace, Supported: true, Available: true, Permitted: true},
+				{Name: hostapi.CapSessionsRead, Supported: true, Available: true, Permitted: true},
+				{Name: hostapi.CapActiveRuns, Supported: true, Available: true, Permitted: true},
+			},
+		})
+	case hostapi.MethodDescribeWorkspace:
+		return json.Marshal(hostapi.WorkspaceView{WorkspaceID: "ws", Path: "/tmp/project", ResourceRevision: "r1:stable"})
+	case hostapi.MethodListSessions:
+		return json.Marshal(hostapi.SessionPage{Sessions: []hostapi.SessionView{}})
+	case hostapi.MethodActiveRuns:
+		return json.Marshal(hostapi.ActiveRunsView{Runs: []hostapi.ObservedRun{}})
+	default:
+		return []byte(`{}`), nil
+	}
+}
+
+func (*revisionCountingTransport) Stream(context.Context, string, json.RawMessage) (hostapi.Stream, error) {
+	return nil, nil
+}
+
+func TestProjectStateRevisionSkipsUnchangedFullReads(t *testing.T) {
+	tr := &revisionCountingTransport{calls: make(map[string]int)}
+	client, err := hostclient.Dial(t.Context(), tr, "revision-test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &hostAdapter{client: client, apiVersion: hostapi.APIVersion, apiMinor: 20}
+	if _, err := h.state(t.Context(), projectSessionRows); err != nil {
+		t.Fatal(err)
+	}
+	fullReads := tr.calls[hostapi.MethodListSessionRows] + tr.calls[hostapi.MethodActiveRuns]
+	if fullReads != 2 {
+		t.Fatalf("baseline full reads=%d, want 2", fullReads)
+	}
+	tr.calls = make(map[string]int)
+	previous := ProjectState{State: WorkspaceState{ResourceRevision: "r1:stable"}}
+	if _, err := h.stateCached(t.Context(), projectSessionRows, previous, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.calls[hostapi.MethodDescribeWorkspace]; got != 1 {
+		t.Fatalf("change gate calls=%d, want 1", got)
+	}
+	if got := tr.calls[hostapi.MethodListSessionRows] + tr.calls[hostapi.MethodActiveRuns]; got != 0 {
+		t.Fatalf("unchanged revision issued %d full reads", got)
+	}
+}
+
 func (f *daemonFixture) folder(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(f.root, name)

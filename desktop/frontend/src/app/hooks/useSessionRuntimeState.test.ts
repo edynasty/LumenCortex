@@ -113,6 +113,26 @@ describe("useSessionRuntimeState", () => {
     expect(mocks.sessionCheckpoints).toHaveBeenCalledWith("session-1", 20);
   });
 
+  it("coalesces subagent refresh events and performs one trailing pass", async () => {
+    const pending = deferred<{ nodes: []; incomplete: boolean }>();
+    const { result } = renderHook(() => useSessionRuntimeState({
+      selectedSessionId: "session-1", setWorkspaceState: vi.fn(), setError: vi.fn(),
+    }));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    mocks.subagentTree.mockClear();
+    mocks.sessionCheckpoints.mockClear();
+    mocks.subagentTree.mockReturnValueOnce(pending.promise).mockResolvedValue({ nodes: [], incomplete: false });
+    act(() => {
+      for (const seq of [1, 2, 3]) result.current.handleRuntimeEvent({
+        seq, type: "subagent.event", sessionId: "session-1", at: "2026-09-22T03:00:00Z", data: {},
+      });
+    });
+    expect(mocks.subagentTree).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve({ nodes: [], incomplete: false }));
+    await waitFor(() => expect(mocks.subagentTree).toHaveBeenCalledTimes(2));
+    expect(mocks.sessionCheckpoints).toHaveBeenCalledTimes(2);
+  });
+
   it("shows no messages of the previous thread while the newly selected one loads", async () => {
     const pageB = { messages: [{ sessionId: "session-2", seq: 9, role: "assistant", json: { content: "thread B" } }] };
     let resolveB: (value: typeof pageB) => void = () => undefined;

@@ -130,6 +130,13 @@ export function useSessionRuntimeState({
   const [checkpointsSlice, setCheckpointsSlice] = useState(emptyCheckpointsSlice);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
+  type RefreshDomain = "subagents" | "checkpoints";
+  type DomainRefresh = { owner: ThreadDomainOwner; inFlight: boolean; dirty: boolean };
+  const domainRefreshRef = useRef<Record<RefreshDomain, DomainRefresh | undefined>>({
+    subagents: undefined,
+    checkpoints: undefined,
+  });
+
   const opSeqRef = useRef(0);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -154,15 +161,8 @@ export function useSessionRuntimeState({
     if (!mountedRef.current || !ownerMatches(activeOwnerRef.current, reqOwner)) return;
     setMessagesSlice((prev) => {
       if (ownerMatches(prev.owner, reqOwner) && seq < prev.seq) return prev;
-      // Preserve previously confirmed messages of the EXACT same owner as stale/error if already loaded,
-      // but NEVER retain or reveal another thread's / workspace's messages.
       const keepOwn = ownerMatches(prev.owner, reqOwner) && prev.status === "ready";
-      return {
-        owner: reqOwner,
-        status: "error",
-        value: keepOwn ? prev.value : { messages: NO_MESSAGES, atLatest: true },
-        seq,
-      };
+      return { owner: reqOwner, status: "error", value: keepOwn ? prev.value : { messages: NO_MESSAGES, atLatest: true }, seq };
     });
   }, []);
 
@@ -411,16 +411,41 @@ export function useSessionRuntimeState({
       event.type === "subagent.event" ||
       event.type === "subagent.stopped")
     ) {
-      const seq = ++opSeqRef.current;
-      void Promise.allSettled([
-        bridge.subagentTree(reqOwner.sessionId),
-        bridge.sessionCheckpoints(reqOwner.sessionId, 20),
-      ]).then(([subagentsRes, checkpointsRes]) => {
-        if (!ownerMatches(activeOwnerRef.current, reqOwner)) return;
-        if (subagentsRes.status === "fulfilled") commitSubagents(reqOwner, seq, subagentsRes.value);
-        else failSubagents(reqOwner, seq);
-        if (checkpointsRes.status === "fulfilled") commitCheckpoints(reqOwner, seq, checkpointsRes.value);
-      });
+      const refreshDomain = (domain: RefreshDomain) => {
+        const current = domainRefreshRef.current[domain];
+        if (current && ownerMatches(current.owner, reqOwner) && current.inFlight) {
+          current.dirty = true;
+          return;
+        }
+        const refresh: DomainRefresh = { owner: reqOwner, inFlight: true, dirty: false };
+        domainRefreshRef.current[domain] = refresh;
+        const seq = ++opSeqRef.current;
+        const read = domain === "subagents"
+          ? bridge.subagentTree(reqOwner.sessionId)
+          : bridge.sessionCheckpoints(reqOwner.sessionId, 20);
+        void read.then((value) => {
+          if (ownerMatches(activeOwnerRef.current, reqOwner)) {
+            if (domain === "subagents") commitSubagents(reqOwner, seq, value as SubagentTreeView);
+            else commitCheckpoints(reqOwner, seq, value as SessionCheckpoint[]);
+          }
+        }, () => {
+          if (ownerMatches(activeOwnerRef.current, reqOwner)) {
+            if (domain === "subagents") failSubagents(reqOwner, seq);
+            else failCheckpoints(reqOwner, seq);
+          }
+        }).finally(() => {
+          if (domainRefreshRef.current[domain] !== refresh) return;
+          if (refresh.dirty && ownerMatches(activeOwnerRef.current, reqOwner)) {
+            refresh.dirty = false;
+            refresh.inFlight = false;
+            refreshDomain(domain);
+          } else {
+            domainRefreshRef.current[domain] = undefined;
+          }
+        });
+      };
+      refreshDomain("subagents");
+      refreshDomain("checkpoints");
     }
 
     if (
@@ -447,7 +472,7 @@ export function useSessionRuntimeState({
         }
       });
     }
-  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failSubagents, mergeNewest]);
+  }, [commitCheckpoints, commitSubagents, commitWorkflow, currentAtLatest, external, failCheckpoints, failSubagents, mergeNewest]);
 
   const ownWorkflow = ownerMatches(workflowSlice.owner, activeOwner) && workflowSlice.status === "ready";
   const ownSubagents = ownerMatches(subagentsSlice.owner, activeOwner) && subagentsSlice.status === "ready";
