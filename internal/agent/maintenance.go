@@ -153,7 +153,7 @@ methods:
 		}
 	}
 	in.Hold = &window.Hold{Start: plan.start, Floor: floor}
-	trimmed, err := window.Build(in, budget)
+	trimmed, err := window.BuildGrouped(in, budget, groups, fixed)
 	return trimmed, action, err
 }
 

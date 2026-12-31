@@ -13,6 +13,84 @@ import (
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
+// Charge admission, the selected candidate and its receipt to the same step.
+// Only the immutable catalog and the run's already-priced history outlive it.
+func BenchmarkStepProjection(b *testing.B) {
+	_, m := epochModel(128000)
+	opts := Options{Session: m.Ref, Failover: []config.ModelRef{"test/second", "test/third"}}
+	l := Loop{Health: NewHealth(nil), Models: map[config.ModelRef]Model{m.Ref: m, opts.Failover[0]: m, opts.Failover[1]: m}}
+	seed := canonicalStepInput{SystemPrompt: strings.Repeat("project instructions\n", 400), State: protocol.Message{Role: "user", Content: strings.Repeat("task item\n", 200)}}
+	for i := range 32 {
+		spec := probeSpec()
+		spec.Name = fmt.Sprint("tool_", i)
+		seed.IncludedTools = append(seed.IncludedTools, StepTool{Spec: spec, Source: "builtin", Included: true})
+	}
+	r := &run{}
+	for i := range 128 {
+		id := fmt.Sprint(i)
+		r.appendRow(int64(2*i), protocol.Message{Role: "assistant", ToolCalls: []protocol.ToolCall{call(id, "tool_0", `{}`)}})
+		r.appendRow(int64(2*i+1), protocol.Message{Role: "tool", ToolCallID: id, Content: "result"})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		c := seed
+		c.prefix = c.stepPrefix()
+		cands, _ := l.candidatesByStaticPrefix(opts, c)
+		p, _, err := projectCandidateForSend(r, cands[0], m, opts, c, r.transcript, noRepair, -1, -1, false)
+		if err != nil || p.contextBudget(false, 0, 0) == nil {
+			b.Fatalf("projection: %v", err)
+		}
+	}
+}
+
+func TestStepProjectionPricesFollowPresentationAndState(t *testing.T) {
+	_, large := epochModel(128000)
+	_, small := epochModel(8000)
+	small.Ref = "test/small"
+	short := large
+	short.Ref, short.Presentation.ToolDescriptions = "test/short", config.ProfileCompact
+	opts := Options{Session: small.Ref, Failover: []config.ModelRef{large.Ref, short.Ref}}
+	l := Loop{Health: NewHealth(nil), Models: map[config.ModelRef]Model{small.Ref: small, large.Ref: large, short.Ref: short}}
+	c := canonicalStepInput{
+		Layers:        []SystemLayer{{Text: "full project rules", CompactText: "rules"}},
+		State:         protocol.Message{Role: "user", Content: "state"},
+		retiredSteers: []protocol.Message{{Role: "user", Origin: protocol.OriginSteer, Content: "pinned"}},
+		IncludedTools: []StepTool{
+			{Spec: protocol.ToolSpec{Name: "read_file", Description: strings.Repeat("read ", 4200)}},
+			{Spec: protocol.ToolSpec{Name: "mcp__ops__list", Permission: "read", Description: "List.\n### Example:\n```json\n{\"namespace\":\"prod\"}\n```\nReturns pod names. (MCP server: ops)"}},
+		},
+	}
+	c.prefix = c.stepPrefix()
+	cands, decision := l.candidatesByStaticPrefix(opts, c)
+	var inputs candidatesInputs
+	if err := json.Unmarshal(decision.Inputs, &inputs); err != nil || len(cands) != 3 || cands[0].Ref != small.Ref || cands[1].Ref != large.Ref || cands[2].Ref != short.Ref {
+		t.Fatalf("admission: %v, %v", cands, err)
+	}
+	r := &run{}
+	r.appendRow(0, protocol.Message{Role: "user", Content: "goal"})
+	for _, cand := range cands {
+		pref, mode := config.ProfileCompact, ModeCompact
+		if cand.Ref == large.Ref {
+			pref, mode = "", ModeFull
+		}
+		compactSystem := buildSystemMessages("", projectLayers(c.Layers, ModeCompact), "")
+		compact := window.Input{System: compactSystem, State: c.State, Pinned: c.retiredSteers, ToolTokens: window.Estimate(presentStepTools(c.IncludedTools, pref, ModeCompact))}
+		if got, want := inputs.CompactFixedByModel[cand.Ref], window.Fixed(compact); got != want {
+			t.Fatalf("%s admission cost %d, want %d", cand.Ref, got, want)
+		}
+		updated := c
+		updated.State.Content += strings.Repeat(" inbox edit", 20)
+		p, d, err := projectCandidate(r, cand, l.Models[cand.Ref], opts, updated, r.transcript, noRepair, -1)
+		if err != nil || p.Mode != mode || ReplayDecision(d) != nil {
+			t.Fatalf("%s mode %s, error %v", cand.Ref, p.Mode, err)
+		}
+		b := p.contextBudget(false, 0, 0)
+		if b == nil || b.Tools != window.Estimate(presentStepTools(c.IncludedTools, pref, mode)) || b.System != window.Estimate(p.System[0])+window.Estimate(p.System[1]) || b.State != window.Estimate(updated.State) || b.History != window.Estimate(c.retiredSteers[0])+window.GroupTokens(r.transcript) || b.System+b.Tools+b.State+b.History != p.Window.Tokens {
+			t.Fatalf("%s budget does not describe the projection: %+v", cand.Ref, b)
+		}
+	}
+}
+
 func TestWorkingTokensProjection(t *testing.T) {
 	cand, m := epochModel(1000000)
 	c := canonicalStepInput{State: protocol.Message{Role: "user", Content: "task"}, IncludedTools: []StepTool{{Spec: protocol.ToolSpec{Name: "read_file"}}}}

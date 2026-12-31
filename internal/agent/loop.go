@@ -510,6 +510,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		if err != nil {
 			return l.exit(ctx, state, usage, exitFor(protocol.ClassBadRequest, err))
 		}
+		canonical.prefix = canonical.stepPrefix()
 		cands, candidatesDecision := l.candidatesByStaticPrefix(candidateOpts, canonical)
 		stepDecisions := append(append([]Decision(nil), opts.Decisions...), candidatesDecision)
 		if len(cands) == 0 {

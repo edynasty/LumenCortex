@@ -109,7 +109,7 @@ func PlanMaintenance(ctx context.Context, store Store, id string, state *tasksta
 			budget.Margin = budget.Context - budget.Output - usable
 			in := window.Input{State: stateMessage(*state), ToolTokens: prefix.Tokens, Transcript: rows, Pinned: r.retiredSteers,
 				Hold: &window.Hold{Start: start, Floor: need}}
-			built, err := window.Build(in, budget)
+			built, err := window.BuildGrouped(in, budget, groups, fixed)
 			if err != nil {
 				return out, err
 			}

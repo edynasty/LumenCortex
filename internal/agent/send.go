@@ -110,6 +110,7 @@ type canonicalStepInput struct {
 	StateRefs       []string
 	retiredSteers   []protocol.Message
 	IncludedTools   []StepTool
+	prefix          *stepPrefix // shared only within one synchronous step, after tool filtering
 	cacheToolPrefix int
 	epochSeq        int64 // first row the state needs beside it + 1; zero when the state alone is current
 	pinEpoch        bool  // last resort after current-state overflow; not an elastic repair floor
@@ -132,6 +133,9 @@ type candidateProjection struct {
 	System                 []protocol.Message
 	Tools                  []protocol.ToolSpec
 	ToolTokens             int
+	systemTokens           int
+	stateTokens            int
+	pinnedTokens           int
 	FullFixed              int
 	CompactFixed           int
 	Fixed                  int
@@ -161,17 +165,8 @@ func (p candidateProjection) contextBudget(defaultContext bool, floor, shakeBefo
 	if len(p.Window.Messages) < len(p.System)+1 {
 		return nil
 	}
-	system := 0
-	for _, msg := range p.Window.Messages[:len(p.System)] {
-		system += window.Estimate(msg)
-	}
-	state := window.Estimate(p.Window.Messages[len(p.System)])
-	pinned := 0
-	for i := len(p.System) + 1; i < len(p.Window.Seqs) && p.Window.Seqs[i] < 0; i++ {
-		pinned += window.Estimate(p.Window.Messages[i])
-	}
-	history := p.Window.Tokens - p.Fixed + p.view.tokens + pinned
-	if history < 0 || system+state+p.ToolTokens+pinned != p.Fixed {
+	history := p.Window.Tokens - p.Fixed + p.view.tokens + p.pinnedTokens
+	if history < 0 || p.systemTokens+p.stateTokens+p.ToolTokens+p.pinnedTokens != p.Fixed {
 		return nil // never persist a fabricated residual
 	}
 	source := "configured"
@@ -182,7 +177,7 @@ func (p candidateProjection) contextBudget(defaultContext bool, floor, shakeBefo
 		Version: 1, ContextLimit: p.Budget.Context, LimitSource: source,
 		OutputReserve: p.Budget.Output, EffectiveMargin: p.Budget.Margin, UsableLimit: p.UsableInput,
 		WindowStartSeq: floor, ShakeBeforeSeq: shakeBeforeSeq,
-		System: system, State: state, Tools: p.ToolTokens, History: history,
+		System: p.systemTokens, State: p.stateTokens, Tools: p.ToolTokens, History: history,
 	}
 }
 
@@ -240,33 +235,76 @@ func buildSystemMessages(systemPrompt string, layers []SystemLayer, instructions
 	return system
 }
 
-// compactToolPrefForCandidate returns the tool description variant used for ModeCompact on cand.
-// Models >=16K keep built-in tool descriptions verbatim unless ProfileCompact was configured; small
-// windows (e.g. 8K under Policy "full") whose verbatim built-in schemas would fail static admission
-// automatically fall back to the REV-F06 safety-preserving built-in compact descriptions (F-06).
-func compactToolPrefForCandidate(
-	cand Candidate,
-	guard, outBudget int,
-	compactSystem []protocol.Message,
-	state protocol.Message,
-	pinned []protocol.Message,
-	included []StepTool,
-	toolPref string,
-) string {
-	if toolPref == config.ProfileCompact {
-		return config.ProfileCompact
+// A step freezes the ordered tool grant, system layers and retired inputs.
+// State, gate feedback, transcript and Echo can all change within the step.
+// Never memoize a candidate's admission, selected mode or window here.
+type stepPrefix struct {
+	full, compact                 pricedSystem
+	verbatim, folded, abbreviated pricedTools
+	included                      []StepTool
+	pinned                        int
+}
+
+type pricedSystem struct {
+	layers   []SystemLayer
+	messages []protocol.Message
+	tokens   int
+}
+
+type pricedTools struct {
+	specs  []protocol.ToolSpec
+	tokens int
+}
+
+func (c canonicalStepInput) stepPrefix() *stepPrefix {
+	if c.prefix != nil {
+		return c.prefix
 	}
-	verbatimTools := presentStepTools(included, toolPref, ModeCompact)
-	verbatimFixed := window.Fixed(window.Input{
-		System:     compactSystem,
-		State:      state,
-		Pinned:     pinned,
-		ToolTokens: window.Estimate(verbatimTools),
-	})
-	if cand.Context < verbatimFixed+guard+outBudget {
-		return config.ProfileCompact
+	system := func(mode ProjectionMode) pricedSystem {
+		layers := projectLayers(c.Layers, mode)
+		messages := buildSystemMessages(c.SystemPrompt, layers, c.Instructions)
+		return pricedSystem{layers, messages, window.MessageTokens(messages)}
 	}
-	return toolPref
+	full := system(ModeFull)
+	p := &stepPrefix{full: full, compact: full, included: c.IncludedTools, pinned: window.MessageTokens(c.retiredSteers)}
+	for _, layer := range c.Layers {
+		if strings.TrimSpace(layer.CompactText) != "" && layer.CompactText != layer.Text {
+			p.compact = system(ModeCompact)
+			break
+		}
+	}
+	return p
+}
+
+// presentStepTools has three distinct presentations. Only read-only external
+// tools can differ between the two non-profile variants.
+func (p *stepPrefix) tools(pref string, mode ProjectionMode) pricedTools {
+	slot := &p.verbatim
+	if pref == config.ProfileCompact {
+		slot = &p.abbreviated
+	} else if mode == ModeCompact {
+		slot = &p.folded
+		if slot.specs == nil && !slices.ContainsFunc(p.included, func(entry StepTool) bool {
+			return isExternalStepTool(entry.Source, entry.Spec.Name) && entry.presentationSpec().Permission == "read"
+		}) {
+			*slot = p.tools(pref, ModeFull)
+		}
+	}
+	if slot.specs == nil {
+		slot.specs = presentStepTools(p.included, pref, mode)
+		slot.tokens = window.Estimate(slot.specs)
+	}
+	return *slot
+}
+
+// Small windows whose ordinary compact presentation fails static admission
+// fall back to the safety-preserving compact descriptions (ADR-0024 F-06).
+func (p *stepPrefix) compactTools(pref string, state, available int) pricedTools {
+	tools := p.tools(pref, ModeCompact)
+	if pref != config.ProfileCompact && available < p.compact.tokens+state+p.pinned+tools.tokens {
+		return p.tools(config.ProfileCompact, ModeCompact)
+	}
+	return tools
 }
 
 func formatCausalEvidenceSummary(ref CausalEvidenceRef) string {
@@ -379,11 +417,7 @@ func appendPinnedGateAndRelaxationNotice(stateText string, repair repairContext,
 	return b.String()
 }
 
-func sliceTranscriptAfterSeq(transcript []window.Entry, afterSeq int64) ([]window.Entry, int, error) {
-	groups, err := window.Groups(transcript)
-	if err != nil {
-		return nil, 0, err
-	}
+func sliceTranscriptAfterSeq(transcript []window.Entry, groups [][]window.Entry, afterSeq int64) ([]window.Entry, int) {
 	cutGroups := 0
 	cutEntries := 0
 	for _, g := range groups {
@@ -394,7 +428,7 @@ func sliceTranscriptAfterSeq(transcript []window.Entry, afterSeq int64) ([]windo
 		}
 		break
 	}
-	return transcript[cutEntries:], cutGroups, nil
+	return transcript[cutEntries:], cutGroups
 }
 
 // projectCandidateForSend runs strict projectCandidate first; only when allowFloorRelaxation is true
@@ -489,10 +523,7 @@ func projectCandidateForSend(
 	// Stages R2 & R3: [BlockSeq .. LastSeq] overflowed (or BlockSeq was trimmed past maxContext).
 	// Pin Gate State + Causal Repair Ledger in State and project strictly over Seq > BlockSeq so
 	// OriginCompletionBlocked never appears in both State and Messages.
-	afterBlock, preSlicedGroups, sliceErr := sliceTranscriptAfterSeq(transcript, repair.BlockSeq)
-	if sliceErr != nil {
-		return candidateProjection{}, Decision{}, sliceErr
-	}
+	afterBlock, preSlicedGroups := sliceTranscriptAfterSeq(transcript, txGroups, repair.BlockSeq)
 	if len(afterBlock) == 0 {
 		return candidateProjection{}, Decision{}, err
 	}
@@ -614,6 +645,55 @@ func projectWithEcho(
 	repair repairContext,
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
+	// Echo trials change only row costs. Price the two candidate prefixes once,
+	// but decide between them again on every trial, including the bare one.
+	prefix := canonical.stepPrefix()
+	toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
+	outBudget := OutputBudget(opts.MaxTokens, cand)
+	guard := GuardTokens(cand.Context, m.ProviderPkg, len(canonical.IncludedTools))
+	fullState, compactState := canonical.State, canonical.State
+	if repair.PinGateInState {
+		strictMin := repair.OriginalMinRequiredSeq
+		if strictMin < 0 {
+			strictMin = minRequiredSeq
+		}
+		latestStep := latestAtomicStepSeq(transcript)
+		state := func(mode ProjectionMode) protocol.Message {
+			gate := presentFeedback(repair.GateFeedback, effectiveFeedbackVariant(m, opts.Presentation, mode))
+			return protocol.Message{
+				Role:    canonical.State.Role,
+				Origin:  canonical.State.Origin,
+				Content: appendPinnedGateAndRelaxationNotice(canonical.State.Content, repair, strictMin, gate, minRequiredSeq, latestStep),
+			}
+		}
+		fullState, compactState = state(ModeFull), state(ModeCompact)
+	}
+	fullStateTokens := window.Estimate(fullState)
+	compactStateTokens := fullStateTokens
+	if repair.PinGateInState && compactState.Content != fullState.Content {
+		compactStateTokens = window.Estimate(compactState)
+	}
+	prices := candidatePrices{
+		full:    candidatePrefix{prefix.full, fullState, fullStateTokens, prefix.tools(toolPref, ModeFull)},
+		compact: candidatePrefix{prefix.compact, compactState, compactStateTokens, prefix.compactTools(toolPref, compactStateTokens, cand.Context-guard-outBudget)},
+		pinned:  prefix.pinned, toolPref: toolPref, guard: guard, output: outBudget,
+	}
+	groups, err := window.Groups(transcript)
+	if err != nil {
+		return candidateProjection{}, Decision{}, err
+	}
+	project := func(rows []window.Entry) (candidateProjection, Decision, error) {
+		// clearEcho clones only to change EchoTokens. Rebind the validated
+		// group boundaries to that trial's rows; never reuse its costs.
+		if len(rows) > 0 && &groups[0][0] != &rows[0] {
+			start := 0
+			for i, g := range groups {
+				groups[i] = rows[start : start+len(g)]
+				start += len(g)
+			}
+		}
+		return prices.projectRows(r, cand, m, opts, canonical, rows, groups, repair, minRequiredSeq)
+	}
 	for _, first := range r.boundEchoStarts(transcript) {
 		kept, _ := clearEcho(transcript, func(seq int64) bool {
 			start, bound := r.boundEcho(seq)
@@ -621,7 +701,7 @@ func projectWithEcho(
 		})
 		// Each pass clears the echo of at least one row, so this ends.
 		for {
-			proj, prefixDec, err := projectRows(r, cand, m, opts, canonical, kept, repair, minRequiredSeq)
+			proj, prefixDec, err := project(kept)
 			if err != nil && !errors.Is(err, window.ErrOverflow) {
 				return proj, prefixDec, err
 			}
@@ -639,62 +719,38 @@ func projectWithEcho(
 		_, bound := r.boundEcho(seq)
 		return bound
 	})
-	return projectRows(r, cand, m, opts, canonical, bare, repair, minRequiredSeq)
+	return project(bare)
 }
 
-// projectRows executes the 7-step stateless acyclic projection (ADR-0024 §4.3) of transcript, whose
-// entries count the echo the window is to carry with them.
-func projectRows(
+type candidatePrefix struct {
+	system      pricedSystem
+	state       protocol.Message
+	stateTokens int
+	tools       pricedTools
+}
+
+type candidatePrices struct {
+	full, compact         candidatePrefix
+	pinned, guard, output int
+	toolPref              string
+}
+
+// projectRows completes ADR-0024 §4.3 with the Echo actually charged to these rows.
+func (prices *candidatePrices) projectRows(
 	r *run,
 	cand Candidate,
 	m Model,
 	opts Options,
 	canonical canonicalStepInput,
 	transcript []window.Entry,
+	txGroups [][]window.Entry,
 	repair repairContext,
 	minRequiredSeq int64,
 ) (candidateProjection, Decision, error) {
-	// Step 1: Full and Compact static prefixes (fresh allocations, zero mutation of canonical).
-	toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
-	outBudget := OutputBudget(opts.MaxTokens, cand)
-	guard := GuardTokens(cand.Context, m.ProviderPkg, len(canonical.IncludedTools))
-
-	fullState := canonical.State
-	compactState := canonical.State
-	if repair.PinGateInState {
-		fullGate := presentFeedback(repair.GateFeedback, effectiveFeedbackVariant(m, opts.Presentation, ModeFull))
-		compactGate := presentFeedback(repair.GateFeedback, effectiveFeedbackVariant(m, opts.Presentation, ModeCompact))
-		strictMin := repair.OriginalMinRequiredSeq
-		if strictMin < 0 {
-			strictMin = minRequiredSeq
-		}
-		latestStep := latestAtomicStepSeq(transcript)
-		fullState = protocol.Message{
-			Role:    canonical.State.Role,
-			Origin:  canonical.State.Origin,
-			Content: appendPinnedGateAndRelaxationNotice(canonical.State.Content, repair, strictMin, fullGate, minRequiredSeq, latestStep),
-		}
-		compactState = protocol.Message{
-			Role:    canonical.State.Role,
-			Origin:  canonical.State.Origin,
-			Content: appendPinnedGateAndRelaxationNotice(canonical.State.Content, repair, strictMin, compactGate, minRequiredSeq, latestStep),
-		}
-	}
-
-	fullLayers := projectLayers(canonical.Layers, ModeFull)
-	fullSystem := buildSystemMessages(canonical.SystemPrompt, fullLayers, canonical.Instructions)
-	fullTools := presentStepTools(canonical.IncludedTools, toolPref, ModeFull)
-
-	compactLayers := projectLayers(canonical.Layers, ModeCompact)
-	compactSystem := buildSystemMessages(canonical.SystemPrompt, compactLayers, canonical.Instructions)
-	compactToolPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, compactState, canonical.retiredSteers, canonical.IncludedTools, toolPref)
-	compactTools := presentStepTools(canonical.IncludedTools, compactToolPref, ModeCompact)
-
-	// Step 2: Fixed prefixes, candidate base pool, and required transcript suffix tokens.
-	fullToolTokens := window.Estimate(fullTools)
-	compactToolTokens := window.Estimate(compactTools)
-	fullFixed := window.Fixed(window.Input{System: fullSystem, State: fullState, Pinned: canonical.retiredSteers, ToolTokens: fullToolTokens})
-	compactFixed := window.Fixed(window.Input{System: compactSystem, State: compactState, Pinned: canonical.retiredSteers, ToolTokens: compactToolTokens})
+	full, compact := &prices.full, &prices.compact
+	guard, outBudget := prices.guard, prices.output
+	fullFixed := full.system.tokens + full.stateTokens + full.tools.tokens + prices.pinned
+	compactFixed := compact.system.tokens + compact.stateTokens + compact.tools.tokens + prices.pinned
 
 	var cal window.Calibration
 	var aperture int
@@ -704,10 +760,6 @@ func projectRows(
 	}
 	poolBeforeSlack := cal.Limit(cand.Context - outBudget - guard)
 
-	txGroups, err := window.Groups(transcript)
-	if err != nil {
-		return candidateProjection{}, Decision{}, err
-	}
 	// An old note receipt can require a different Task State expression,
 	// never extra working capacity. Price only actual progress and unread rows.
 	unread := unreadSeq(transcript)
@@ -772,25 +824,17 @@ func projectRows(
 	}
 
 	// Step 6: Stateless binary mode selection.
-	mode, reason, prefixDec := WindowPrefixDecision(cand.Ref, toolPref, usableFull, usableCompact, fullFixed, compactFixed, requiredTranscript)
+	mode, reason, prefixDec := WindowPrefixDecision(cand.Ref, prices.toolPref, usableFull, usableCompact, fullFixed, compactFixed, requiredTranscript)
 
 	// Step 7: Build window and echo strictly from the selected mode's projection, enforcing minRequiredSeq.
-	sentLayers := fullLayers
-	sentSystem := fullSystem
-	sentState := fullState
-	sentTools := fullTools
-	sentToolTokens := fullToolTokens
+	sent := full
 	candFixed := fullFixed
 	baseSlack := baseSlackFull
 	effSlack := effSlackFull
 	usableInput := usableFull
 	selectedMargin := marginFull
 	if mode == ModeCompact {
-		sentLayers = compactLayers
-		sentSystem = compactSystem
-		sentState = compactState
-		sentTools = compactTools
-		sentToolTokens = compactToolTokens
+		sent = compact
 		candFixed = compactFixed
 		baseSlack = baseSlackCompact
 		effSlack = effSlackCompact
@@ -800,16 +844,16 @@ func projectRows(
 
 	candBudget := window.Budget{Context: cand.Context, Output: outBudget, Margin: selectedMargin}
 	candIn := window.Input{
-		System:     sentSystem,
-		State:      sentState,
+		System:     sent.system.messages,
+		State:      sent.state,
 		Pinned:     canonical.retiredSteers,
 		Transcript: transcript,
-		ToolTokens: sentToolTokens,
+		ToolTokens: sent.tools.tokens,
 	}
 	if !canonical.relaxed {
 		// Required rows older than the held start move it back. A cut also keeps the rows no model has
 		// read and those the Task State needs beside it.
-		start := r.heldStart(cand.Ref, sentTools, sentSystem)
+		start := r.heldStart(cand.Ref, sent.tools.specs, sent.system.messages)
 		if start >= 0 {
 			start = minPositiveSeq(start, minRequiredSeq)
 		}
@@ -818,7 +862,7 @@ func projectRows(
 			Floor: minPositiveSeq(unread, minPositiveSeq(minRequiredSeq, canonical.epochSeq-1)),
 		}
 	}
-	built, err := window.Build(candIn, candBudget)
+	built, err := window.BuildGrouped(candIn, candBudget, txGroups, candFixed)
 	if err != nil {
 		return candidateProjection{}, Decision{}, err
 	}
@@ -841,7 +885,7 @@ func projectRows(
 				view = view.withoutLight()
 			}
 		}
-		echo, staleEcho = r.requestEchoFrom(transcript, built, sentTools, cand.Ref, view)
+		echo, staleEcho = r.requestEchoFrom(transcript, built, sent.tools.specs, cand.Ref, view)
 	}
 	if minRequiredSeq >= 0 && (built.FirstSeq < 0 || built.FirstSeq > minRequiredSeq) {
 		return candidateProjection{}, Decision{}, fmt.Errorf(
@@ -859,10 +903,13 @@ func projectRows(
 		Reason:             reason,
 		ReceiptNotes:       canonical.receiptNotes,
 		StateRefs:          canonical.StateRefs,
-		SentLayers:         sentLayers,
-		System:             sentSystem,
-		Tools:              sentTools,
-		ToolTokens:         sentToolTokens,
+		SentLayers:         sent.system.layers,
+		System:             sent.system.messages,
+		Tools:              sent.tools.specs,
+		ToolTokens:         sent.tools.tokens,
+		systemTokens:       sent.system.tokens,
+		stateTokens:        sent.stateTokens,
+		pinnedTokens:       prices.pinned,
 		FullFixed:          fullFixed,
 		CompactFixed:       compactFixed,
 		Fixed:              candFixed,
@@ -891,13 +938,10 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 	models := map[config.ModelRef]Candidate{}
 	compactFixed := map[config.ModelRef]int{}
 	guards := map[config.ModelRef]int{}
-	compactLayers := projectLayers(canonical.Layers, ModeCompact)
-	compactSystem := buildSystemMessages(canonical.SystemPrompt, compactLayers, canonical.Instructions)
-	state := canonical.State
+	prefix := canonical.stepPrefix()
+	state := window.Estimate(canonical.State)
 	if canonical.epochSeq > 0 {
-		if current := epochFallback(canonical).State; window.Estimate(current) < window.Estimate(state) {
-			state = current
-		}
+		state = min(state, window.Estimate(epochFallback(canonical).State))
 	}
 	for _, ref := range refs {
 		m, ok := l.Models[ref]
@@ -909,14 +953,8 @@ func (l *Loop) candidatesByStaticPrefix(opts Options, canonical canonicalStepInp
 		guard := GuardTokens(m.Context, m.ProviderPkg, len(canonical.IncludedTools))
 		outBudget := OutputBudget(opts.MaxTokens, cand)
 		toolPref := effectiveVariant(m.Presentation.ToolDescriptions, opts.Presentation.ToolDescriptions)
-		compactPref := compactToolPrefForCandidate(cand, guard, outBudget, compactSystem, state, canonical.retiredSteers, canonical.IncludedTools, toolPref)
-		compactTools := presentStepTools(canonical.IncludedTools, compactPref, ModeCompact)
-		compactFixed[ref] = window.Fixed(window.Input{
-			System:     compactSystem,
-			State:      state,
-			Pinned:     canonical.retiredSteers,
-			ToolTokens: window.Estimate(compactTools),
-		})
+		tools := prefix.compactTools(toolPref, state, cand.Context-guard-outBudget)
+		compactFixed[ref] = prefix.compact.tokens + state + prefix.pinned + tools.tokens
 		guards[ref] = guard
 	}
 	var cooldownMs map[config.ModelRef]int64
@@ -1568,7 +1606,7 @@ candidateLoop:
 			*decisions = append(*decisions, effortDecision)
 			messages, echo := proj.view.wire(built, proj.Echo)
 			req = protocol.ProviderRequest{
-				Messages: messages, Tools: proj.Tools, ToolChoice: "auto", Temperature: opts.Temperature,
+				Messages: messages, Tools: slices.Clone(proj.Tools), ToolChoice: "auto", Temperature: opts.Temperature,
 				MaxTokens: reserved, ReasoningEffort: string(sent), Echo: echo, ServiceTier: m.ServiceTier,
 			}
 			req.DisablePromptCache = m.CacheTTL == "off" || (opts.Budget.CostLimitUSD > 0 &&

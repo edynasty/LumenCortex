@@ -143,8 +143,15 @@ var (
 // immediately preceding assistant message, a duplicate answer, or an
 // unanswered call is ErrUnpaired.
 func Groups(t []Entry) ([][]Entry, error) {
+	if len(t) == 0 {
+		return nil, nil
+	}
+	n := 0
 	for i := range t {
 		e := &t[i]
+		if e.Msg.Role != "tool" {
+			n++
+		}
 		if e.Seq < 0 || i > 0 && e.Seq-1 != t[i-1].Last() {
 			return nil, fmt.Errorf("window: invalid transcript coverage at seq %d", e.Seq)
 		}
@@ -154,7 +161,7 @@ func Groups(t []Entry) ([][]Entry, error) {
 			}
 		}
 	}
-	var groups [][]Entry
+	groups := make([][]Entry, 0, n)
 	for i := 0; i < len(t); {
 		e := t[i]
 		switch e.Msg.Role {
@@ -199,14 +206,16 @@ func Groups(t []Entry) ([][]Entry, error) {
 
 // Fixed is the part of every request outside the transcript budget, including pinned inputs.
 func Fixed(in Input) int {
-	fixed := in.ToolTokens + Estimate(in.State)
-	for _, m := range in.System {
-		fixed += Estimate(m)
+	return in.ToolTokens + Estimate(in.State) + MessageTokens(in.System) + MessageTokens(in.Pinned)
+}
+
+// MessageTokens charges each prefix message separately, not as a JSON array.
+func MessageTokens(messages []protocol.Message) int {
+	total := 0
+	for _, m := range messages {
+		total += Estimate(m)
 	}
-	for _, m := range in.Pinned {
-		fixed += Estimate(m)
-	}
-	return fixed
+	return total
 }
 
 // GroupTokens is the token cost of one group: its rows and their run-memory echo.
@@ -287,7 +296,12 @@ func Build(in Input, b Budget) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	fixed := Fixed(in)
+	return BuildGrouped(in, b, groups, Fixed(in))
+}
+
+// BuildGrouped reuses Groups(in.Transcript) and Fixed(in) from the same
+// projection. Only Hold and the budget may change without redoing that work.
+func BuildGrouped(in Input, b Budget, groups [][]Entry, fixed int) (Result, error) {
 	available := b.Context - b.Output - b.Margin - fixed
 	if available < 0 {
 		return Result{}, fmt.Errorf("%w: fixed prefix %d tokens exceeds budget by %d", ErrOverflow, fixed, -available)

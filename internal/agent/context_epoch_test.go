@@ -295,7 +295,7 @@ func TestBoundEchoNeverDecidesWhatFits(t *testing.T) {
 			}
 		}
 		kept := slices.Clone(r.transcript)
-		want, _, wantErr := projectRows(r, cand, m, Options{}, state, bare, repairContext{MinRequiredSeq: -1}, floor)
+		want, _, wantErr := projectWithEcho(r, cand, m, Options{}, state, bare, repairContext{MinRequiredSeq: -1}, floor)
 		got, _, err := projectCandidate(r, cand, m, Options{}, state, r.transcript, repairContext{MinRequiredSeq: -1}, floor)
 		if (err == nil) != (wantErr == nil) {
 			t.Fatalf("seed %d: err=%v, rows alone %v", seed, err, wantErr)
