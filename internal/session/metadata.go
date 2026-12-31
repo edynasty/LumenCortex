@@ -60,6 +60,17 @@ func CheckHostMetadata(raw json.RawMessage) error {
 	return nil
 }
 
+// RuntimeBinding extracts the core-owned binding from an already loaded row.
+func (v *Session) RuntimeBinding() (json.RawMessage, error) {
+	var metadata map[string]json.RawMessage
+	if len(v.Metadata) > 0 {
+		if err := json.Unmarshal(v.Metadata, &metadata); err != nil {
+			return nil, err
+		}
+	}
+	return metadata[MetadataKeyRuntime], nil
+}
+
 // RuntimeBindingBounded reads just the core binding. Bound the JSON input before extraction;
 // the goal, response, error and usage columns are not inputs to a workspace observation.
 func (s *Store) RuntimeBindingBounded(ctx context.Context, id string, limit int) (json.RawMessage, bool, error) {

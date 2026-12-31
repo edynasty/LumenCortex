@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/resource"
@@ -443,6 +444,78 @@ func TestTopLevelAgentGetsSpawnToolButChildCannotRecurse(t *testing.T) {
 	if provider.childSawSpawn {
 		t.Fatal("child unexpectedly received recursive spawn tool")
 	}
+}
+
+func TestWaitSubagentLocalStopAndPeerFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Keep the pool in the same clock domain as its waiters, with no
+		// background engine schedulers racing to check out a connection.
+		store, err := session.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		const root, child = "root", "child"
+		for _, id := range []string{root, child} {
+			if err := store.Create(t.Context(), session.Session{ID: id, Status: "created"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.AddRelation(t.Context(), session.Relation{ParentSessionID: root, ChildSessionID: child, Kind: RelationSubagent}); err != nil {
+			t.Fatal(err)
+		}
+		s := newRunSupervisor(&Engine{store: store, events: newEventBus()})
+		c := subagentController{supervisor: s, parentID: root}
+		// Model a successor taking the slot between removal and close(done).
+		// Neither a stale wake nor a locally running successor is terminal.
+		first := &managedRun{done: make(chan struct{})}
+		next := &managedRun{done: make(chan struct{})}
+		s.runs[child] = first
+		result := make(chan any, 1)
+		wait := func() {
+			v, err := c.Wait(t.Context(), child, time.Second)
+			if err != nil {
+				v = err
+			}
+			result <- v
+		}
+		start := time.Now()
+		go wait()
+		synctest.Wait()
+		s.mu.Lock()
+		s.runs[child] = next
+		s.mu.Unlock()
+		close(first.done)
+		synctest.Wait()
+		select {
+		case v := <-result:
+			t.Fatalf("stale stop ended the wait: %+v", v)
+		default:
+		}
+		s.mu.Lock()
+		delete(s.runs, child)
+		s.mu.Unlock()
+		close(next.done)
+		v := <-result
+		if r, ok := v.(SubagentWaitResult); !ok || r.TimedOut || r.Node.Active || time.Since(start) != 0 {
+			t.Fatalf("local stop waited for polling: %+v after %v", v, time.Since(start))
+		}
+
+		// A durable peer changes state without a local event or done channel.
+		running, completed := "running", "completed"
+		if err := store.Update(t.Context(), child, session.Patch{Status: &running}); err != nil {
+			t.Fatal(err)
+		}
+		go wait()
+		synctest.Wait()
+		if err := store.Update(t.Context(), child, session.Patch{Status: &completed}); err != nil {
+			t.Fatal(err)
+		}
+		v = <-result
+		if r, ok := v.(SubagentWaitResult); !ok || r.TimedOut || r.Node.Active || r.Node.Status != completed || time.Since(start) != 250*time.Millisecond {
+			t.Fatalf("peer probe: %+v after %v", v, time.Since(start))
+		}
+	})
 }
 
 func TestWaitSubagentReturnsCompletedResult(t *testing.T) {

@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	MaxSubagentTreeDepth = 4
-	MaxSubagentTreeNodes = 100
+	MaxSubagentTreeDepth = session.MaxSubagentTreeDepth
+	MaxSubagentTreeNodes = session.MaxSubagentTreeNodes
 )
 
 var ErrSubagentLimitExceeded = errors.New("subagent concurrency limit exceeded for parent session")
@@ -66,7 +66,7 @@ func (s *RunSupervisor) subagentNode(ctx context.Context, childID, parentID, kin
 	if err != nil {
 		return SubagentNode{}, err
 	}
-	identity, err := s.engine.recordedRuntime(ctx, value.ID)
+	identity, err := s.engine.runtimeFromSession(&value)
 	if err != nil {
 		return SubagentNode{}, err
 	}
@@ -74,6 +74,17 @@ func (s *RunSupervisor) subagentNode(ctx context.Context, childID, parentID, kin
 	if err != nil {
 		return SubagentNode{}, err
 	}
+	var state taskstate.State
+	if !withdrawn {
+		state, err = s.engine.loadTaskState(ctx, value.ID)
+		if err != nil {
+			return SubagentNode{}, err
+		}
+	}
+	return s.describeSubagent(&value, parentID, kind, identity, withdrawn, state.DeliveryResult, state.Verification), nil
+}
+
+func (s *RunSupervisor) describeSubagent(value *session.Session, parentID, kind string, identity SessionRuntime, withdrawn bool, delivery *taskstate.DeliveryResult, verification *taskstate.VerificationRecord) SubagentNode {
 	node := SubagentNode{
 		SessionID: value.ID, ParentSessionID: parentID, Kind: kind, Agent: value.AgentID, Status: value.Status,
 		Withdrawn: withdrawn, Active: s.Active(value.ID) || value.Status == agent.StatusRunning, CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt, Runtime: identity,
@@ -83,26 +94,21 @@ func (s *RunSupervisor) subagentNode(ctx context.Context, childID, parentID, kin
 		if value.Status == agent.StatusRunning {
 			node.RunID = value.CurrentRunID
 		}
-		state, err := s.engine.loadTaskState(ctx, value.ID)
-		if err != nil {
-			return SubagentNode{}, err
-		}
-		node.Delivery = state.DeliveryResult
+		node.Delivery = delivery
 		node.Goal = value.Goal
 		if value.Final != nil {
 			node.Final = *value.Final
 		}
-		node.Verification = ""
-		if state.Verification != nil {
-			node.Verification = state.Verification.Status
-			if review := state.Verification.Review; review != nil {
+		if verification != nil {
+			node.Verification = verification.Status
+			if review := verification.Review; review != nil {
 				node.Review = &ReviewView{Passed: review.Passed, Findings: review.Findings,
 					Source: review.Source, Model: review.Model, RequestID: review.RequestID, At: review.At}
 			}
 		}
-		node.Completion = subagentCompletion(value.Status, state.DeliveryResult, state.Verification)
+		node.Completion = subagentCompletion(value.Status, delivery, verification)
 	}
-	return node, nil
+	return node
 }
 
 // subagentCompletion is a child's completion check, independent of its parent's task: a child that
@@ -310,7 +316,7 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 
 	waitCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	ticker := time.NewTicker(25 * time.Millisecond)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
 	// Subscribe before inspecting durable state. The event is only a hint: it
@@ -319,29 +325,27 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 	root := cmp.Or(c.parentOpts.parentSessionID, c.parentID)
 	var runID string
 	if owner := c.parentOpts.ownerRun; owner != nil {
-		c.supervisor.mu.Lock()
+		c.supervisor.mu.RLock()
 		runID = owner.runID
-		c.supervisor.mu.Unlock()
+		c.supervisor.mu.RUnlock()
 	}
 	messages, _, unsubscribe := c.supervisor.engine.events.subscribeSessionInternal(1, root, "worker.message.sent", false)
 	defer unsubscribe()
-	var nextProbe time.Time
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		active, err := c.supervisor.observesRun(ctx, childSessionID)
-		if err != nil {
-			return nil, err
-		}
-		pending := false
-		if active && waitCtx.Err() == nil && !time.Now().Before(nextProbe) {
-			pending, err = c.supervisor.engine.store.HasPendingWorkerMessage(waitCtx, root, c.parentID, runID)
+		var stopped <-chan struct{}
+		var active, pending bool
+		if waitCtx.Err() == nil {
+			active, stopped, err = c.supervisor.observeRunStop(waitCtx, childSessionID)
+			if active && err == nil {
+				pending, err = c.supervisor.engine.store.HasPendingWorkerMessage(waitCtx, root, c.parentID, runID)
+			}
 			if err != nil && waitCtx.Err() == nil {
 				return nil, err
 			}
-			nextProbe = time.Now().Add(250 * time.Millisecond)
 		}
 		if !active || pending || waitCtx.Err() != nil {
 			node, err := c.summary(ctx, childSessionID)
@@ -362,11 +366,10 @@ func (c *subagentController) Wait(ctx context.Context, childSessionID string, ti
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-waitCtx.Done():
+		case <-stopped:
 		case _, ok := <-messages:
 			if !ok {
 				messages = nil
-			} else {
-				nextProbe = time.Time{}
 			}
 		case <-ticker.C:
 		}
@@ -432,11 +435,22 @@ func (c *subagentController) summary(ctx context.Context, childID string) (Subag
 // observesRun reports whether a child is locally executing or durably running. Local execution is what this supervisor
 // owns; the durable row is aggregate observation only, so a foreign or stale run is seen but never controlled here.
 func (s *RunSupervisor) observesRun(ctx context.Context, id string) (bool, error) {
-	if s.Active(id) {
-		return true, nil
+	active, _, err := s.observeRunStop(ctx, id)
+	return active, err
+}
+
+// Take the immutable done channel with the membership observation. It closes
+// after removal, even on failed admission. A successor has a different channel;
+// a peer has none. In either case a wake is a hint, never a terminal verdict.
+func (s *RunSupervisor) observeRunStop(ctx context.Context, id string) (bool, <-chan struct{}, error) {
+	s.mu.RLock()
+	run := s.runs[id]
+	s.mu.RUnlock()
+	if run != nil {
+		return true, run.done, nil
 	}
 	status, err := s.engine.store.RunStatus(ctx, id)
-	return status == agent.StatusRunning, err
+	return status == agent.StatusRunning, nil, err
 }
 
 func (s *RunSupervisor) HasActiveSubagents(ctx context.Context, parentSessionID string) (bool, error) {
@@ -465,44 +479,44 @@ func (s *RunSupervisor) HasActiveSubagents(ctx context.Context, parentSessionID 
 // SubagentTree lists a session's children, read-only subagents and execution tasks (Kind), with their
 // own children, bounded by MaxSubagentTreeDepth and MaxSubagentTreeNodes.
 func (s *RunSupervisor) SubagentTree(ctx context.Context, parentSessionID string) ([]SubagentNode, error) {
-	if s == nil || s.engine == nil {
-		return nil, ErrRunSupervisorClosed
-	}
-	remaining := MaxSubagentTreeNodes
-	return s.subagentChildren(ctx, parentSessionID, 0, &remaining)
+	nodes, _, err := s.subagentTree(ctx, parentSessionID, 0)
+	return nodes, err
 }
 
-func (s *RunSupervisor) subagentChildren(ctx context.Context, parentSessionID string, depth int, remaining *int) ([]SubagentNode, error) {
-	if depth >= MaxSubagentTreeDepth || *remaining <= 0 {
-		return []SubagentNode{}, nil
+func (s *RunSupervisor) subagentTree(ctx context.Context, root string, hostLimit int) ([]SubagentNode, bool, error) {
+	if s == nil || s.engine == nil {
+		return nil, false, ErrRunSupervisorClosed
 	}
-	relations, err := s.engine.store.ChildRelations(ctx, parentSessionID, 100)
+	rows, incomplete, err := s.engine.store.SubagentTree(ctx, root, hostLimit)
 	if err != nil {
-		return nil, err
+		return nil, incomplete, err
 	}
-	out := make([]SubagentNode, 0, len(relations))
-	for _, relation := range relations {
-		if (relation.Kind != RelationSubagent && relation.Kind != RelationExecution) || *remaining <= 0 {
-			continue
+	out := []SubagentNode{}
+	// In preorder only the current ancestor path can receive another child.
+	var branch [MaxSubagentTreeDepth + 1]*[]SubagentNode
+	branch[0] = &out
+	for i := range rows {
+		row := &rows[i]
+		if row.TooLarge {
+			return nil, incomplete, ErrContextProjectionTooLarge
 		}
-		node, err := s.subagentNode(ctx, relation.ChildSessionID, parentSessionID, relation.Kind)
-		if err != nil {
-			return nil, err
+		node := SubagentNode{SessionID: row.Session.ID, ParentSessionID: row.ParentID, Kind: row.Kind, Withdrawn: row.Withdrawn}
+		if hostLimit == 0 || !row.Withdrawn {
+			identity, err := s.engine.decodeRuntime(row.Binding)
+			if err != nil {
+				return nil, incomplete, err
+			}
+			node = s.describeSubagent(&row.Session, row.ParentID, row.Kind, identity, row.Withdrawn, row.Delivery, row.Verification)
+			node.Mode = row.Mode
+			if hostLimit == 0 || (row.Depth < MaxSubagentTreeDepth && i+1 < MaxSubagentTreeNodes) {
+				node.Children = []SubagentNode{}
+			}
 		}
-		var relationMeta struct {
-			Mode string `json:"mode"`
-		}
-		_ = json.Unmarshal(relation.Metadata, &relationMeta)
-		node.Mode = relationMeta.Mode
-		(*remaining)--
-		children, err := s.subagentChildren(ctx, node.SessionID, depth+1, remaining)
-		if err != nil {
-			return nil, err
-		}
-		node.Children = children
-		out = append(out, node)
+		level := branch[row.Depth-1]
+		*level = append(*level, node)
+		branch[row.Depth] = &(*level)[len(*level)-1].Children
 	}
-	return out, nil
+	return out, incomplete, nil
 }
 
 func (e *Engine) SessionCheckpoints(ctx context.Context, sessionID string, limit int) ([]SessionCheckpoint, error) {

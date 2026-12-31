@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -67,74 +66,7 @@ func (e *Engine) WP8SessionAccess(ctx context.Context, id string) error {
 // WP8SubagentTree preserves the original tree limits while marking every
 // exhaustion of a bounded source, including skipped relations and fenced branches.
 func (s *RunSupervisor) WP8SubagentTree(ctx context.Context, id string) ([]SubagentNode, bool, error) {
-	if s == nil || s.engine == nil {
-		return nil, false, ErrRunSupervisorClosed
-	}
-	if _, err := s.engine.store.Get(ctx, id); err != nil {
-		return nil, false, err
-	}
-	if err := s.engine.HostSessionAccess(ctx, id); err != nil {
-		return nil, false, err
-	}
-	ctx, _ = withWP8Read(ctx)
-	remaining, incomplete := MaxSubagentTreeNodes, false
-	var visit func(string, int) ([]SubagentNode, error)
-	visit = func(parent string, depth int) ([]SubagentNode, error) {
-		if depth >= MaxSubagentTreeDepth || remaining == 0 {
-			hit, err := s.engine.store.ChildRelations(ctx, parent, 1)
-			incomplete = incomplete || len(hit) > 0
-			return nil, err
-		}
-		relations, err := s.engine.store.ChildRelations(ctx, parent, MaxSubagentTreeNodes)
-		if err != nil {
-			return nil, err
-		}
-		if len(relations) == MaxSubagentTreeNodes {
-			incomplete = true
-		}
-		nodes := make([]SubagentNode, 0, len(relations))
-		for _, rel := range relations {
-			if rel.Kind != RelationSubagent && rel.Kind != RelationExecution {
-				continue
-			}
-			if remaining == 0 {
-				incomplete = true
-				break
-			}
-			if err := s.engine.HostSessionAccess(ctx, rel.ChildSessionID); errors.Is(err, session.ErrFenced) {
-				incomplete = true
-				nodes = append(nodes, SubagentNode{SessionID: rel.ChildSessionID, ParentSessionID: parent, Kind: rel.Kind, Withdrawn: true})
-				remaining--
-				continue
-			} else if err != nil {
-				return nil, err
-			}
-			node, err := s.subagentNode(ctx, rel.ChildSessionID, parent, rel.Kind)
-			if errors.Is(err, session.ErrNotFound) {
-				incomplete = true
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			var meta struct{ Mode string }
-			_ = json.Unmarshal(rel.Metadata, &meta)
-			node.Mode = meta.Mode
-			remaining--
-			if !node.Withdrawn {
-				node.Children, err = visit(node.SessionID, depth+1)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				incomplete = true
-			}
-			nodes = append(nodes, node)
-		}
-		return nodes, nil
-	}
-	nodes, err := visit(id, 0)
-	return nodes, incomplete, err
+	return s.subagentTree(ctx, id, MaxHostTaskStateBytes)
 }
 
 // WP8SubagentRole reuses the read-only binding classification; the caller

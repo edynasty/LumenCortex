@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -91,6 +92,34 @@ func TestRelationsAndCheckpointsPersistAndCascade(t *testing.T) {
 	}
 }
 
+func TestSubagentTreeMissingRelationTarget(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	for _, id := range []string{"parent", "next"} {
+		if err := s.Create(ctx, Session{ID: id, Status: "completed"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate an older, inconsistent database. A missing row doesn't spend
+	// the Host's node budget and doesn't turn into an invented session.
+	if _, err := s.db.Exec(`PRAGMA foreign_keys=OFF;
+		INSERT INTO session_relations VALUES ('missing','parent','subagent','1','{}'), ('next','parent','execution','2','{}');
+		PRAGMA foreign_keys=ON`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SubagentTree(ctx, "parent", 0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ordinary tree: %v", err)
+	}
+	tree, incomplete, err := s.SubagentTree(ctx, "parent", 4096)
+	if err != nil || !incomplete || len(tree) != 1 || tree[0].Session.ID != "next" {
+		t.Fatalf("Host tree: %+v, incomplete=%t, err=%v", tree, incomplete, err)
+	}
+}
+
 func TestRelationRejectsSelfReference(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {
@@ -108,7 +137,6 @@ func TestRelationRejectsSelfReference(t *testing.T) {
 		t.Fatal("expected self relation rejection")
 	}
 }
-
 
 func TestCheckpointRetentionIsBounded(t *testing.T) {
 	store, err := Open(t.TempDir())

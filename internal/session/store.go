@@ -208,20 +208,8 @@ FROM sessions WHERE id = ?
 	if err != nil {
 		return Session{}, err
 	}
-	if paths != nil {
-		if err := json.Unmarshal(paths, &v.Executor.Paths); err != nil {
-			return Session{}, err
-		}
-	}
-	if settings != nil {
-		decoder := json.NewDecoder(bytes.NewReader(settings))
-		decoder.DisallowUnknownFields()
-		if !utf8.Valid(settings) || decoder.Decode(&v.Executor.Settings) != nil || len(v.Executor.Settings) == 0 {
-			return Session{}, ErrInvalid
-		}
-	}
-	if !v.Executor.valid() {
-		return Session{}, ErrInvalid
+	if err := v.decodeContracts(paths, settings, retry); err != nil {
+		return Session{}, err
 	}
 	v.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	v.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
@@ -239,14 +227,34 @@ FROM sessions WHERE id = ?
 	if errJSON.Valid {
 		v.Error = json.RawMessage(errJSON.String)
 	}
+	return v, nil
+}
+
+// Batch observations fail closed on the same malformed contracts as Get.
+func (v *Session) decodeContracts(paths, settings []byte, retry sql.NullString) error {
+	if paths != nil {
+		if err := json.Unmarshal(paths, &v.Executor.Paths); err != nil {
+			return err
+		}
+	}
+	if settings != nil {
+		decoder := json.NewDecoder(bytes.NewReader(settings))
+		decoder.DisallowUnknownFields()
+		if !utf8.Valid(settings) || decoder.Decode(&v.Executor.Settings) != nil || len(v.Executor.Settings) == 0 {
+			return ErrInvalid
+		}
+	}
+	if !v.Executor.valid() {
+		return ErrInvalid
+	}
 	if retry.Valid {
 		contract, err := decodeRetryContract(retry.String)
 		if err != nil {
-			return Session{}, err
+			return err
 		}
 		v.Retry = contract
 	}
-	return v, nil
+	return nil
 }
 
 func (s *Store) List(ctx context.Context, limit, offset int) ([]Session, error) {
