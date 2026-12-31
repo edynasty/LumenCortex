@@ -187,6 +187,10 @@ func TestSentinelRoutineRevokesExactBoundRun(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("routine never reached request")
 			}
+			page := botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, hostapi.BotChatListRequest{BotID: b.id}, "")
+			if page.Busy == nil || !*page.Busy || page.RunningChat != nil || len(page.Chats) != 1 || page.Chats[0].TurnID != "" {
+				t.Fatal("routine must hold the slot without disclosing its target", page)
+			}
 			refs := func() int {
 				d.workspaces.mu.Lock()
 				defer d.workspaces.mu.Unlock()

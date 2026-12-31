@@ -8,6 +8,7 @@ Core 不应假定模型可以直接访问宿主资源；所有外部能力都必
 
 - `lcx bot soul get BOT` / `update BOT --file PATH --expect-digest DIGEST` 管理 `SOUL.md`（8 KiB）。`lcx bot skill list BOT`、`get BOT NAME`、`put BOT NAME --file PATH (--create | --expect-digest DIGEST)`、`delete BOT NAME --expect-digest DIGEST` 只管理 Home 内的 `skills/NAME/SKILL.md`（128 KiB）。`bot.soul.get/update` 与 `bot.skill.list/get/put/delete` 沿用 `bot.memory.read.v1` / `bot.memory.write.v1`。新建技能用显式空摘要；更新和删除必须匹配当前 SHA-256。内容是私有文本，不授予工具、脚本或工作区权限，后台不会替用户写入身份和记忆。
 - `bot.chat.list/history/create/send/archive/delete` 需要 `bot.interact.v1` 与 `bot.memory.read.v1`；删除还需 `bot.manage.v1`。主对话 `main` 首次发言时建立，不可归档或删除。侧聊在创建时固定可选绑定；先归档，再按最新版本删除，清理遵守 Session 隐私围栏。历史只提供可见对话与公开工具摘要，卡片与例行任务链接受各自的读取权限约束。
+- `bot.chat.list` 每页均用 `busy` 表示 Home 的唯一执行槽是否被占用，包括待准入回合和已预留的目标或例行任务尝试。仅显式 `false` 表示空闲，旧版 1.20 daemon 缺少该字段时忙闲未知。只有已准入且可见的持久对话才返回 `runningChat`，不受当前分页限制；其他工作只报告忙闲。等待答卡本身不占 Home 执行槽，发送仍需通过当前对话的准入检查。
 - 保留 1.15 单轮接口。长回合断线后用原命令地址核对回执，再读对话历史；不要换命令 ID 重发。持续任务先创建草稿，复核契约后由所有者显式开启持续模式并授权。通知中心沿用 1.17，Webhook 只接收 `LCX_NOTIFY_*` 环境变量名，密钥留在 daemon。
 
 ## 受管 Goal 控制（仅 daemon，Host 1.16）

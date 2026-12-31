@@ -99,6 +99,14 @@ func TestGoalConcurrentClaimAndAtomicRun(t *testing.T) {
 		t.Fatalf("%d owners", len(winners))
 	}
 	a := <-winners
+	checkSlot := func(store *Store) {
+		t.Helper()
+		page, err := store.BotChats(ctx, g.BotID, g.AuthorityRevision, "", 1, nil)
+		if err != nil || !page.Busy || page.TurnID != "" || page.Running != (BotChat{}) {
+			t.Fatal("unsettled goal must hold the slot anonymously", page, err)
+		}
+	}
+	checkSlot(s) // reserved, before BeginRun
 	manual := BotTurn{ID: "manual", OperationID: "op", IntentDigest: "hmac-" + sha("a"), BotID: g.BotID, AuthorityRevision: g.AuthorityRevision, LeaseUntil: time.Now().Add(time.Minute)}
 	if _, err := s.ClaimBotTurn(ctx, manual); !errors.Is(err, ErrBotBusy) {
 		t.Fatal(err)
@@ -139,4 +147,5 @@ func TestGoalConcurrentClaimAndAtomicRun(t *testing.T) {
 	if live.State != "cancelling" {
 		t.Fatal(live)
 	}
+	checkSlot(reopen) // cancellation is not settlement
 }

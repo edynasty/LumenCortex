@@ -330,6 +330,36 @@ func TestBotChatDeleteAllowedAfterBindingRevoked(t *testing.T) {
 	}
 }
 
+func TestBotChatRunnerAcrossPagesAndWorkspaceScopes(t *testing.T) {
+	p := &blockingProvider{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(p.release)
+	df := dispatchHome(t, p, "ready_only")
+	f, b := df.botFixture, df.bot
+	side := botRPC[hostapi.BotChatResult](t, f, hostapi.MethodBotChatCreate, hostapi.BotChatCreateRequest{BotID: b.id, Title: "Private project", BindingID: df.start.BindingID}, "new")
+	turn := botRPC[hostapi.BotTurnResult](t, f, hostapi.MethodBotChatSend, hostapi.BotChatSendRequest{BotID: b.id, ChatID: side.ChatID, Input: "private"}, "send")
+	first := hostapi.BotChatListRequest{BotID: b.id, Limit: 1}
+	page := botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, first, "")
+	if page.Busy == nil || !*page.Busy || page.RunningChat == nil || page.RunningChat.ChatID != side.ChatID || page.RunningChat.TurnID != turn.TurnID || page.RunningChat.State != "running" || page.Next != "main" || len(page.Chats) != 1 || page.Chats[0].State != "" {
+		t.Fatal("off-page runner missing or attributed to the main chat", page)
+	}
+	second := botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, hostapi.BotChatListRequest{BotID: b.id, After: page.Next}, "")
+	if second.Busy == nil || !*second.Busy || len(second.Chats) != 1 || second.Chats[0] != *page.RunningChat || second.RunningChat == nil || *second.RunningChat != second.Chats[0] {
+		t.Fatal("inconsistent on-page runner", second)
+	}
+	// A second reader's scope must not change the issuer's grant or stop the Run.
+	reader, err := f.d.clients.Authenticate(f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.WorkspaceScopes = []string{"ws_other"}
+	b.mu.Lock()
+	hidden, err := b.listChats(t.Context(), reader, &first)
+	b.mu.Unlock()
+	if err != nil || hidden.Busy == nil || !*hidden.Busy || hidden.RunningChat != nil || hidden.Next != "" || len(hidden.Chats) != 1 || hidden.Chats[0] != page.Chats[0] {
+		t.Fatal("restricted reader learned more than occupancy", hidden, err)
+	}
+}
+
 func TestBotChatIPCContinuationRestartAndIsolation(t *testing.T) {
 	p := &sentinelProvider{tool: "show_card", args: `{"kind":"confirm","title":"Use concise replies?"}`, resumed: make(chan struct{})}
 	f, b, restart := sentinelHome(t, p)
@@ -351,6 +381,9 @@ func TestBotChatIPCContinuationRestartAndIsolation(t *testing.T) {
 	h := history("main")
 	if h.Chat.TurnID != original.TurnID || h.Chat.State != "awaiting_card" || len(p.calls()) != 1 || len(h.Messages) != 2 || h.Messages[0].Text != send.Input || h.Messages[1].Tool != "show_card" || h.Messages[1].CardID != card.ID || strings.Contains(h.Messages[1].Text, card.Spec.Title) {
 		t.Fatalf("wrong chat after restart: %+v", h)
+	}
+	if v := list(""); v.Busy == nil || *v.Busy || v.RunningChat != nil {
+		t.Fatal("awaiting a decision occupied the entire Home", v)
 	}
 	answer := hostapi.CardAnswerRequest{BotID: b.id, CardID: card.ID, ChoiceID: "confirm", ExpectedRevision: card.Revision, ExpectedDecisionDigest: card.Digest}
 	botRPC[hostapi.SentinelResult](t, f, hostapi.MethodCardAnswer, answer, "answer")
@@ -540,6 +573,12 @@ func TestBotTurnDisconnectRestartAndCrashGap(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no provider call")
 	}
+	list := func() hostapi.BotChatListView {
+		return botRPC[hostapi.BotChatListView](t, f, hostapi.MethodBotChatList, hostapi.BotChatListRequest{BotID: b.id}, "")
+	}
+	if v := list(); v.Busy == nil || !*v.Busy || v.RunningChat != nil || len(v.Chats) != 1 || v.Chats[0].TurnID != "" {
+		t.Fatal("single turn must hold the slot anonymously", v)
+	}
 	duplicate, he, _ := callDaemonRPC[hostapi.BotTurnResult](t, f.cli, f.token, hostapi.MethodBotTurnStart, ask, ref)
 	if he != nil || duplicate != turn || turn.TurnID == "" || p.calls.Load() != 1 {
 		t.Fatalf("duplicate start: %v", he)
@@ -559,6 +598,9 @@ func TestBotTurnDisconnectRestartAndCrashGap(t *testing.T) {
 	}
 	close(p.live.release)
 	waitBotSettlement(t, b)
+	if v := list(); v.Busy == nil || *v.Busy || v.RunningChat != nil {
+		t.Fatal("settled turn still holds the slot", v)
+	}
 	query := hostapi.BotTurnGetRequest{BotID: "muse", TurnID: turn.TurnID}
 	before := botRPC[hostapi.BotTurnView](t, f, hostapi.MethodBotTurnGet, query, "")
 	if before.State != "completed" || before.Text != "done" || before.Epoch == 0 || before.RunID == "" {
@@ -596,9 +638,9 @@ func TestBotTurnDisconnectRestartAndCrashGap(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Shutdown(context.Background()) })
 	f.d = reopened
 	f.cli = newDurableUnixClient(reopened.Endpoint().SocketPath)
-	list := botRPC[hostapi.BotListView](t, f, hostapi.MethodBotList, hostapi.BotListRequest{}, "")
-	if len(list.Bots) != 2 || list.Bots[0].State != "faulted" || list.Bots[1].State != "ready" {
-		t.Fatalf("fault isolation: %+v", list)
+	bots := botRPC[hostapi.BotListView](t, f, hostapi.MethodBotList, hostapi.BotListRequest{}, "")
+	if len(bots.Bots) != 2 || bots.Bots[0].State != "faulted" || bots.Bots[1].State != "ready" {
+		t.Fatalf("fault isolation: %+v", bots)
 	}
 	live, _ := reopened.bots.lookup("muse")
 	if live.engine.StateInfo().DBIncarnation != inc {

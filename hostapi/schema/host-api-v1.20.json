@@ -896,6 +896,9 @@
     },
     "BotChatListView": {
       "properties": {
+        "busy": {
+          "type": "boolean"
+        },
         "chats": {
           "items": {
             "$ref": "#/$defs/BotChatView"
@@ -904,6 +907,9 @@
         },
         "next": {
           "type": "string"
+        },
+        "runningChat": {
+          "$ref": "#/$defs/BotChatView"
         }
       },
       "required": [

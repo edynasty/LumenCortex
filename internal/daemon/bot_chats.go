@@ -123,7 +123,7 @@ func (b *managedBot) visibleChat(ctx context.Context, c *AuthenticatedClient, id
 	return chat, b.engine.HostSessionAccess(ctx, chat.SessionID)
 }
 
-func (b *managedBot) chatView(chat session.BotChat) hostapi.BotChatView {
+func chatView(chat session.BotChat) hostapi.BotChatView {
 	v := hostapi.BotChatView{ChatID: chat.ID, Title: chat.Title, BindingID: chat.BindingID, Revision: chat.Revision, Archived: chat.Archived}
 	if chat.BindingBlocked {
 		v.BindingState = "blocked"
@@ -131,9 +131,6 @@ func (b *managedBot) chatView(chat session.BotChat) hostapi.BotChatView {
 	}
 	if chat.BindingID != "" {
 		v.BindingState = "active"
-	}
-	if r := b.active; r != nil && chat.SessionID != "" && r.sessionID == chat.SessionID {
-		v.TurnID, v.State = r.id, "running"
 	}
 	return v
 }
@@ -147,7 +144,7 @@ func (b *managedBot) listChats(ctx context.Context, c *AuthenticatedClient, r *h
 			return out, err
 		}
 		if err == nil {
-			out.Chats = append(out.Chats, b.chatView(main))
+			out.Chats = append(out.Chats, chatView(main))
 		}
 		after = hostapi.BotChatMain
 	}
@@ -164,23 +161,30 @@ func (b *managedBot) listChats(ctx context.Context, c *AuthenticatedClient, r *h
 			ids = append(ids, binding.ID)
 		}
 	}
-	chats, err := b.engine.BotStore().BotChats(ctx, b.id, b.authority.Revision, after, limit+1, ids)
+	page, err := b.engine.BotStore().BotChats(ctx, b.id, b.authority.Revision, after, limit+1, ids)
 	if err != nil {
 		return out, err
 	}
-	for i, v := range chats {
+	busy := page.Busy
+	out.Busy = &busy
+	for i, v := range page.Chats {
 		if i == limit {
 			out.Next = after
 			break
 		}
 		after = v.ID
-		if err := b.engine.HostSessionAccess(ctx, v.SessionID); err != nil {
-			if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrFenced) {
-				continue
+		out.Chats = append(out.Chats, chatView(v))
+	}
+	if page.TurnID != "" {
+		running := chatView(page.Running)
+		running.TurnID, running.State = page.TurnID, "running"
+		out.RunningChat = &running
+		for i := range out.Chats {
+			if out.Chats[i].ChatID == running.ChatID {
+				out.Chats[i] = running
+				break
 			}
-			return out, err
 		}
-		out.Chats = append(out.Chats, b.chatView(v))
 	}
 	return out, nil
 }
@@ -194,7 +198,7 @@ func chatTool(name string) string {
 }
 
 func (b *managedBot) chatHistory(ctx context.Context, c *AuthenticatedClient, chat session.BotChat, r *hostapi.BotChatHistoryRequest) (hostapi.BotChatHistoryView, error) {
-	out := hostapi.BotChatHistoryView{Chat: b.chatView(chat), Messages: []hostapi.BotChatMessage{}}
+	out := hostapi.BotChatHistoryView{Chat: chatView(chat), Messages: []hostapi.BotChatMessage{}}
 	if chat.SessionID == "" || chat.BindingBlocked {
 		return out, nil
 	}

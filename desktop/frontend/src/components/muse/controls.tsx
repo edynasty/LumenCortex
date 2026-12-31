@@ -10,9 +10,10 @@ export function Result({ query, empty }: { query: { loading: boolean; error?: st
   return null;
 }
 
-export function ActionButton<K extends Action>({ op, body, children, confirm, primary, danger, disabled, done }: {
+export function ActionButton<K extends Action>({ op, body, children, confirm, primary, danger, disabled, done, committed }: {
   op: K; body: MuseAPI[K][0]; children: ReactNode; confirm?: string; primary?: boolean; danger?: boolean; disabled?: boolean;
   done?: (data: MuseAPI[K][1]) => void;
+  committed?: () => void; // Also runs when only the original receipt confirms success.
 }) {
   const m = useMuse();
   const missing = m.missing(op);
@@ -20,8 +21,8 @@ export function ActionButton<K extends Action>({ op, body, children, confirm, pr
     disabled={disabled || m.busy || (!!m.pending && op !== "DispatchAnswerPermission") || !!missing}
     onClick={async () => {
       if (confirm && !window.confirm(confirm)) return;
-      const result = await m.act(op, body);
-      if (result) done?.(result);
+      const result = await m.act(op, body, committed);
+      if (result) { committed?.(); done?.(result); }
     }}>{children}</Button>;
 }
 

@@ -23,7 +23,7 @@ export function museFixture(): Pick<AppAPI, "GetMuseAccess" | "MuseCall"> {
     MuseCall: async request => {
       switch (request.operation) {
         case "BotList": return { data: { bots: [bot] } };
-        case "BotChatList": return { data: { chats: [{ chatId: "main", title: "Main", revision: 1, archived: false }, blockedChat] } };
+        case "BotChatList": return { data: { busy: false, chats: [{ chatId: "main", title: "Main", revision: 1, archived: false }, blockedChat] } };
         case "BotChatHistory": return request.body.chatId === blockedChat.chatId ? { data: { chat: blockedChat, messages: [] } } : { data: { chat: { chatId: "main", title: "Main", revision: 1, archived: false, state: "awaiting_card" }, messages: [
           { seq: 1, role: "user", text: "整理一份发布前的检查报告。" },
           { seq: 2, role: "assistant", text: "先确认检查范围，再汇总需要复核的文件。", tool: "show_card", cardId: card.id },

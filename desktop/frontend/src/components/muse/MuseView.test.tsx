@@ -6,7 +6,7 @@ import { MuseView } from "./MuseView";
 import { museCopy as t } from "./copy";
 
 const access: MuseAccess = { generation: "one", namespace: "owner-A", version: "1.18", missing: {} };
-const bot = { botId: "muse", displayName: "Private Home", enabled: true, state: "ready" };
+const bot = { botId: "muse", displayName: "Private Home", enabled: true, revision: 2, state: "ready" };
 const card: CardView = { botId: "muse", id: "card-a", sessionId: "s", revision: 7, digest: "approved-digest", state: "pending", expiresMs: Date.UTC(2099, 0),
   spec: { kind: "choice", title: "review target", options: [{ id: "repo", label: "Only the current project" }], expiresInSeconds: 60 } };
 
@@ -17,7 +17,7 @@ function mount(overrides: (q: MuseRequest) => Promise<MuseResponse> | undefined,
     if (custom) return custom;
     switch (q.operation) {
       case "BotList": return { data: { bots: [bot] } };
-      case "BotChatList": return { data: { chats: [main] } };
+      case "BotChatList": return { data: { busy: false, chats: [main] } };
       case "BotChatHistory": return { data: { chat: main, messages: [] } };
       case "GoalList": return { data: { goals: [] } };
       case "CardList": return { data: { cards: [card] } };
@@ -32,7 +32,7 @@ function mount(overrides: (q: MuseRequest) => Promise<MuseResponse> | undefined,
   return { call, connect, consumed, rerender };
 }
 
-afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
 const main = { chatId: "main", revision: 1, title: "Main", archived: false };
 
@@ -40,7 +40,7 @@ it("keeps a blocked side chat available only for archiving and private deletion"
   let side = { ...main, chatId: "side", bindingId: "bound", bindingState: "blocked", title: "Private project" };
   let deleted = false;
   const { call } = mount(q => {
-    if (q.operation === "BotChatList") return Promise.resolve({ data: { chats: deleted ? [main] : [main, side] } });
+    if (q.operation === "BotChatList") return Promise.resolve({ data: { busy: false, chats: deleted ? [main] : [main, side] } });
     if (q.operation === "BotChatHistory" && (q.body as { chatId: string }).chatId === "side") return Promise.resolve({ data: { chat: side, messages: [] } });
     if (q.operation === "BotChatArchive") {
       side = { ...side, archived: true, revision: 2 };
@@ -71,6 +71,7 @@ it("reconciles a lost chat send against the Home and its original receipt, not a
   const { call } = mount(q => {
     if (q.operation === "BotChatSend") { sent = true; return Promise.reject(new Error("disconnected")); }
     if (q.operation === "Receipt") return Promise.resolve({ data: { phase: "settled", outcome: "succeeded" } });
+    if (sent && q.operation === "BotChatList") return Promise.resolve({ data: { busy: true, chats: [main], runningChat: { ...main, state: "running", turnId: "real-turn" } } });
     if (sent && q.operation === "BotChatHistory") return Promise.resolve({ data: { chat: { ...main, state: "running", turnId: "real-turn" }, step: 3, tool: "read_skill",
       messages: [{ seq: 1, role: "user", text: "long private task" }, { seq: 2, role: "assistant", text: "working" }] } });
   });
@@ -79,6 +80,7 @@ it("reconciles a lost chat send against the Home and its original receipt, not a
   fireEvent.click(await screen.findByRole("button", { name: t.reconcile }));
   await screen.findByText("working");
   expect(screen.getByText(`${t.executing} · ${t.step(3)} · read_skill`)).toBeVisible();
+  expect(screen.getByLabelText(t.compose)).toHaveValue("");
   expect(screen.getByRole("button", { name: t.send })).toBeDisabled();
   expect(screen.queryByLabelText(t.turnId)).toBeNull();
   const sends = call.mock.calls.filter(([r]) => r.operation === "BotChatSend");
@@ -183,7 +185,7 @@ it("keeps side chats separate, confirms privacy deletion and uses the archived r
   let side = { chatId: "side_one", title: "review", archived: false, revision: 1 };
   let created = false;
   const { call } = mount(q => {
-    if (q.operation === "BotChatList" && created) return Promise.resolve({ data: { chats: [main, side] } });
+    if (q.operation === "BotChatList" && created) return Promise.resolve({ data: { busy: false, chats: [main, side] } });
     if (q.operation === "BotChatCreate") { created = true; return Promise.resolve({ data: { chatId: side.chatId, revision: 1 } }); }
     if (q.operation === "BotChatHistory" && "chatId" in q.body && q.body.chatId === side.chatId) return Promise.resolve({ data: { chat: side, messages: [{ seq: 1, role: "user", text: "only here" }] } });
     if (q.operation === "BotChatArchive") { side = { ...side, archived: true, revision: 2 }; return Promise.resolve({ data: side }); }
@@ -195,6 +197,10 @@ it("keeps side chats separate, confirms privacy deletion and uses the archived r
   fireEvent.click(screen.getByRole("button", { name: t.confirm }));
   await screen.findByText("only here");
   expect(screen.getByLabelText(t.compose)).toHaveValue("");
+  fireEvent.change(screen.getByLabelText(t.compose), { target: { value: "private side draft" } });
+  fireEvent.click(screen.getByRole("button", { name: t.tabs.notifications }));
+  fireEvent.click(screen.getByRole("button", { name: t.tabs.bot }));
+  expect(await screen.findByLabelText(t.compose)).toHaveValue("private side draft");
   fireEvent.click(screen.getByRole("button", { name: t.archive }));
   const remove = await screen.findByRole("button", { name: t.purge });
   expect(screen.queryByLabelText(t.compose)).toBeNull();
@@ -229,10 +235,11 @@ it("sends one exact card decision and reconciles a lost response by its original
 
 it("does not report idle or offer a send on the last page while an earlier chat is running", async () => {
   const side = { ...main, chatId: "side_last", title: "Research" };
-  mount(q => {
+  const runningChat = { ...main, state: "running", turnId: "turn-main" };
+  const { call } = mount(q => {
     if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
     if (q.operation === "BotChatList") return Promise.resolve({ data: q.body.after
-      ? { chats: [side] } : { chats: [{ ...main, state: "running" }], next: "main" } });
+      ? { busy: true, runningChat, chats: [side] } : { busy: true, runningChat, chats: [runningChat], next: "main" } });
     if (q.operation === "BotChatHistory") return Promise.resolve({ data: { chat: q.body.chatId === "main" ? { ...main, state: "running" } : side, messages: [] } });
   });
   fireEvent.click(await screen.findByRole("button", { name: t.next }));
@@ -241,6 +248,245 @@ it("does not report idle or offer a send on the last page while an earlier chat 
   fireEvent.change(await screen.findByLabelText(t.compose), { target: { value: "wait for previous work" } });
   expect(await screen.findByText(`${t.executing} · ${t.main}`)).toBeVisible();
   expect(screen.getByRole("button", { name: t.send })).toBeDisabled();
+  const pages = call.mock.calls.flatMap(([q]) => q.operation === "BotChatList" ? [q.body.after] : []);
+  expect(pages.filter(cursor => cursor !== "")).toEqual(["main"]);
+  expect(pages.at(-1)).toBe("main");
+});
+
+it.each([
+  { goals: { goals: [] }, cards: { cards: [] }, expected: t.idle },
+  { goals: { goals: [], next: "more" }, cards: { cards: [] }, expected: t.statusUnknown },
+  { goals: { goals: [] }, cards: { cards: [], next: "more" }, expected: t.statusUnknown },
+  { goals: null, cards: { cards: [] }, expected: t.statusUnknown },
+  { goals: { goals: [] }, cards: null, expected: t.statusUnknown },
+  { goals: { goals: [{ goalId: "waiting", state: "waiting_dispatch" }], next: "more" }, cards: { cards: [] }, expected: t.dispatchPending },
+  { goals: { goals: [{ goalId: "waiting", state: "waiting_dispatch" }] }, cards: { cards: [card], next: "more" }, expected: t.decisionPending },
+])("reports $expected for Home goals=$goals and cards=$cards", async ({ goals, cards, expected }) => {
+  mount(q => {
+    if (q.operation === "GoalList") return Promise.resolve(goals ? { data: goals } : { code: "UNAVAILABLE" });
+    if (q.operation === "CardList") return Promise.resolve(cards ? { data: cards } : { code: "UNAVAILABLE" });
+  });
+  await screen.findByLabelText(t.compose);
+  expect(screen.getByText(expected)).toBeVisible();
+});
+
+it.each(["BotChatList", "BotChatHistory"])("keeps %s usable on focus but never lets focus bypass a forced reload", async operation => {
+  const focus = Promise.withResolvers<MuseResponse>();
+  const reload = Promise.withResolvers<MuseResponse>();
+  const latest = Promise.withResolvers<MuseResponse>();
+  let pending: Promise<MuseResponse> | undefined;
+  mount(q => {
+    if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
+    if (q.operation === operation) return pending;
+  });
+  fireEvent.change(await screen.findByLabelText(t.compose), { target: { value: "keep typing" } });
+  const send = screen.getByRole("button", { name: t.send });
+  pending = focus.promise;
+  await act(async () => { fireEvent.focus(window); });
+  expect(screen.getByText(t.idle)).toBeVisible();
+  expect(send).toBeEnabled();
+  pending = reload.promise;
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.refresh })); });
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  expect(send).toBeDisabled();
+  pending = latest.promise;
+  await act(async () => { fireEvent.focus(window); });
+  const idle = { data: operation === "BotChatList" ? { busy: false, chats: [main] } : { chat: main, messages: [] } };
+  await act(async () => { reload.resolve(idle); focus.resolve(idle); });
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  expect(send).toBeDisabled();
+  await act(async () => { latest.resolve(idle); });
+  expect(screen.getByText(t.idle)).toBeVisible();
+  expect(send).toBeEnabled();
+  expect(screen.getByLabelText(t.compose)).toHaveValue("keep typing");
+});
+
+it("keeps an old draft fenced until a forced reload confirms the Bot revision", async () => {
+  const bots = Promise.withResolvers<MuseResponse>();
+  let refreshing = false;
+  mount(q => {
+    if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
+    if (refreshing && q.operation === "BotList") return bots.promise;
+  });
+  fireEvent.change(await screen.findByLabelText(t.compose), { target: { value: "only for this main" } });
+  refreshing = true;
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.refresh })); });
+  expect(screen.getByRole("button", { name: t.send })).toBeDisabled();
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  await act(async () => { bots.resolve({ data: { bots: [{ ...bot, revision: bot.revision + 2 }] } }); });
+  expect(screen.getByLabelText(t.compose)).toHaveValue("");
+  expect(screen.getByText(t.idle)).toBeVisible();
+});
+
+it.each(["CardList", "GoalList"])("does not use an invalidated %s to infer idle", async operation => {
+  const page = Promise.withResolvers<MuseResponse>();
+  let refreshing = false;
+  mount(q => {
+    if (refreshing && q.operation === operation) return page.promise;
+    if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
+  });
+  await screen.findByText(t.idle);
+  refreshing = true;
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.refresh })); });
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  const decision = operation === "CardList";
+  await act(async () => { page.resolve({ data: decision ? { cards: [card] } : { goals: [{ goalId: "wait", state: "waiting_dispatch" }] } }); });
+  expect(screen.getByText(decision ? t.decisionPending : t.dispatchPending)).toBeVisible();
+});
+it("waits for the post-send slot and fails closed if focus revalidation loses it", async () => {
+  const slot = Promise.withResolvers<MuseResponse>();
+  let pending: Promise<MuseResponse> | undefined;
+  mount(q => {
+    if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
+    if (q.operation === "BotChatList") return pending;
+    if (q.operation === "BotChatSend") return Promise.resolve({ data: { turnId: "accepted", state: "admitted" } });
+  });
+  const input = await screen.findByLabelText(t.compose);
+  const send = screen.getByRole("button", { name: t.send });
+  fireEvent.change(input, { target: { value: "first" } });
+  pending = slot.promise;
+  fireEvent.click(send);
+  await waitFor(() => expect(input).toHaveValue(""));
+  fireEvent.change(input, { target: { value: "second" } });
+  expect(send).toBeDisabled();
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  await act(async () => { slot.resolve({ data: { busy: false, chats: [main] } }); });
+  expect(send).toBeEnabled();
+  pending = Promise.resolve({ code: "UNAVAILABLE" });
+  await act(async () => { fireEvent.focus(window); });
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  expect(send).toBeDisabled();
+  expect(input).toHaveValue("second");
+});
+
+it("polls only the current window and follows the slot, not a stale goal or a later runner's selection", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const side = { ...main, chatId: "side_remote", title: "Research", turnId: "remote", state: "running" };
+  let slot: { busy: boolean; runningChat?: typeof side } = { busy: false };
+  const { call } = mount(q => {
+    if (q.operation === "BotChatList") return Promise.resolve({ data: { chats: [main], next: "main", ...slot } });
+    if (q.operation === "CardList") return Promise.resolve({ data: { cards: [] } });
+    if (q.operation === "GoalList") return Promise.resolve({ data: { goals: [{ goalId: "previous-goal", state: "running" }], next: "older" } });
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const compose = screen.getByLabelText(t.compose);
+  const send = screen.getByRole("button", { name: t.send });
+  // StrictMode replays mount effects. No initial request may follow a cursor.
+  const pages = () => call.mock.calls.flatMap(([q]) => q.operation === "BotChatList" ? [q.body.after] : []);
+  expect(pages().every(cursor => cursor === "")).toBe(true);
+  call.mockClear();
+  fireEvent.change(compose, { target: { value: "not sent" } });
+  const tick = async () => act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  await tick();
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  expect(send).toBeEnabled();
+  slot = { busy: true };
+  await tick();
+  expect(screen.getByText(t.executing)).toBeVisible();
+  expect(screen.queryByText(/previous-goal/)).toBeNull();
+  expect(send).toBeDisabled();
+  slot = { busy: true, runningChat: side };
+  await tick();
+  expect(screen.getByText(`${t.executing} · ${side.title}`)).toBeVisible();
+  expect(send).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: t.talk })).toHaveValue("main");
+  expect(compose).toHaveValue("not sent");
+  slot = { busy: false };
+  await tick();
+  expect(send).toBeEnabled();
+  expect(pages()).toEqual(["", "", "", ""]);
+});
+
+it("opens an off-page runner on entry and never attaches a different turn's tool to it", async () => {
+  const runningChat = { ...main, chatId: "side_next", title: "Deep dive", turnId: "new", state: "running" };
+  const { call } = mount(q => {
+    if (q.operation === "BotChatList") return Promise.resolve({ data: { busy: true, runningChat, chats: [main], next: "main" } });
+    if (q.operation === "BotChatHistory") return Promise.resolve({ data: { chat: { ...runningChat, turnId: "old" }, messages: [], step: 5, tool: "show_card" } });
+  });
+  await screen.findByLabelText(t.compose);
+  expect(screen.getByText(`${t.executing} · ${runningChat.title}`)).toBeVisible();
+  expect(screen.queryByText(/show_card/)).toBeNull();
+  expect(call.mock.calls.flatMap(([q]) => q.operation === "BotChatHistory" ? [q.body.chatId] : [])).toEqual([runningChat.chatId]);
+});
+
+it("retains unsent text across every Muse tab but not across sends, Bots, generations or leaving Muse", async () => {
+  const other = { ...bot, botId: "other", displayName: "Other" };
+  const { connect, call, rerender } = mount(q => {
+    if (q.operation === "BotList") return Promise.resolve({ data: { bots: [bot, other] } });
+    if (q.operation === "BotChatSend") return Promise.resolve({ data: { turnId: "accepted", state: "admitted" } });
+  });
+  const type = (value: string) => fireEvent.change(screen.getByLabelText(t.compose), { target: { value } });
+  await screen.findByLabelText(t.compose);
+  type("private unsent text");
+  for (const tab of [t.tabs.goals, t.tabs.cards, t.tabs.routines, t.tabs.notifications, t.tabs.dispatch]) {
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${tab}`) }));
+    expect(screen.queryByLabelText(t.compose)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t.tabs.bot }));
+    expect(screen.getByLabelText(t.compose)).toHaveValue("private unsent text");
+  }
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain("private unsent text");
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+  await waitFor(() => expect(screen.getByLabelText(t.compose)).toHaveValue(""));
+  expect(call.mock.calls.filter(([q]) => q.operation === "BotChatSend")).toHaveLength(1);
+  type("only muse");
+  for (const id of [other.botId, bot.botId]) {
+    fireEvent.change(screen.getByRole("combobox", { name: t.bot }), { target: { value: id } });
+    expect(await screen.findByLabelText(t.compose)).toHaveValue("");
+  }
+  type("old generation");
+  connect.mockResolvedValue({ ...access, generation: "second" });
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.getByLabelText(t.compose)).toHaveValue(""));
+  type("leaving");
+  rerender(<></>);
+  rerender(<MuseView />);
+  expect(await screen.findByLabelText(t.compose)).toHaveValue("");
+});
+
+it("drops the old main draft and history when another client re-enables the same Bot between polls", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let revision = bot.revision;
+  mount(q => {
+    if (q.operation === "BotList") return Promise.resolve({ data: { bots: [{ ...bot, revision }] } });
+    if (q.operation === "BotChatHistory") return Promise.resolve({ data: { chat: main, messages: [{ seq: 1, role: "user", text: `revision ${revision}` }] } });
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  fireEvent.change(screen.getByLabelText(t.compose), { target: { value: "previous private draft" } });
+  fireEvent.click(screen.getByRole("button", { name: t.tabs.notifications }));
+  revision += 2;
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  fireEvent.click(screen.getByRole("button", { name: t.tabs.bot }));
+  expect(screen.getByText(`revision ${revision}`)).toBeVisible();
+  expect(screen.getByLabelText(t.compose)).toHaveValue("");
+  expect(screen.getByRole("button", { name: t.send })).toBeDisabled();
+});
+
+it("does not assume idle or start scanning when an early 1.20 response lacks the slot", async () => {
+  const { call } = mount(q => {
+    if (q.operation === "BotChatList") return Promise.resolve({ data: { chats: [main], next: "main" } });
+  });
+  fireEvent.change(await screen.findByLabelText(t.compose), { target: { value: "keep this draft" } });
+  expect(screen.getByText(t.statusUnknown)).toBeVisible();
+  expect(screen.getByRole("button", { name: t.send })).toBeDisabled();
+  expect(call.mock.calls.some(([q]) => q.operation === "BotChatList" && q.body.after !== "")).toBe(false);
+});
+
+it("does not erase edits made while reconciling a previous send", async () => {
+  mount(q => {
+    if (q.operation === "BotChatSend") return Promise.resolve({ unconfirmed: true });
+    if (q.operation === "Receipt") return Promise.resolve({ data: { phase: "settled", outcome: "succeeded" } });
+  });
+  const input = await screen.findByLabelText(t.compose);
+  fireEvent.change(input, { target: { value: "first" } });
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+  const reconcile = await screen.findByRole("button", { name: t.reconcile });
+  expect(input).toHaveValue("first");
+  fireEvent.change(input, { target: { value: "next" } });
+  fireEvent.click(reconcile);
+  await screen.findByText(t.receipt + t.state("succeeded"));
+  expect(input).toHaveValue("next");
 });
 
 it("discards delayed private data when focus returns with a different authority generation", async () => {

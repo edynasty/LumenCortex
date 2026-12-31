@@ -149,6 +149,32 @@ func TestBotPersonalSDKVersionAndMinimumGrants(t *testing.T) {
 	}
 }
 
+func TestBotChatListPreservesUnknownSlotFromEarlierDaemon(t *testing.T) {
+	tr := &p3cSDKTransport{result: json.RawMessage(`{"chats":[],"next":"main"}`)}
+	c := p3cSDKClient(tr, "1.20", hostapi.TransportDaemon, hostapi.CapBotMemoryRead, hostapi.CapBotInteract)
+	read := func() map[string]any {
+		t.Helper()
+		page, err := c.BotChatList(t.Context(), hostapi.BotChatListRequest{BotID: "muse"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Desktop re-encodes the typed SDK response before handing it to React.
+		data, err := json.Marshal(page)
+		var out map[string]any
+		if err != nil || json.Unmarshal(data, &out) != nil {
+			t.Fatal("invalid chat list response", err)
+		}
+		return out
+	}
+	if _, ok := read()["busy"]; ok {
+		t.Fatal("an older daemon's missing slot became an explicit answer")
+	}
+	tr.result = json.RawMessage(`{"chats":[],"busy":false}`)
+	if read()["busy"] != false {
+		t.Fatal("explicit idle omitted from the bridge response")
+	}
+}
+
 func TestBotPersonalSDKPreservesCASAndReconcilesChat(t *testing.T) {
 	ctx := t.Context()
 	ref := hostapi.IPCCommandMeta{CommandNamespace: "issued", CommandID: "create-skill"}

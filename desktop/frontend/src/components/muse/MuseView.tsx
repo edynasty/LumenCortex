@@ -73,7 +73,7 @@ function Header({ status }: { status?: string }) {
   </>;
 }
 
-function Inventory({ entry }: { entry: Destination }) {
+function useInventory(entry: Destination) {
   const m = useMuse();
   const bots = useMuseQuery("BotList", {}, 15000);
   const [selected, select] = useState("");
@@ -99,17 +99,32 @@ function Inventory({ entry }: { entry: Destination }) {
     // GoalPanel now owns the draft. A bot refresh or remount must not seed it again.
     if (active === "goals" && !creating && route.objective !== undefined) go({ tab: "goals" });
   }, [active, creating, route.objective]);
-  const chat = useChat(ready);
+  const choose = (id: string) => { select(id); create(false); go({ tab: "bot" }); };
+  return { bots, all, bot, ready, active, route, go, handoff, creating, create, choose };
+}
+
+function Inventory({ entry }: { entry: Destination }) {
+  const home = useInventory(entry);
+  const { bots, bot, ready } = home;
+  const m = useMuse();
+  if (!bots.data) return <><Header />{!m.missing("BotList") && <Result query={bots} />}</>;
+  // The same botId can acquire a different main Session between two polls.
+  // Keep the route above this boundary, but never reuse drafts or query results.
+  return <Home key={`${bot?.botId}:${bot?.revision}:${!!ready}`} {...home} />;
+}
+
+function Home({ bots, all, bot, ready, active, route, go, handoff, creating, create, choose }: ReturnType<typeof useInventory>) {
+  const m = useMuse();
+  const chat = useChat(ready, bots.invalidated);
   const cards = useMuseQuery("CardList", ready ? { botId: ready, limit: 50 } : null, 5000);
   const goals = useMuseQuery("GoalList", ready ? { botId: ready, limit: 50 } : null, 6000);
-  const pending = cards.data?.cards.filter(c => c.state === "pending" && c.expiresMs > Date.now()).length ?? 0;
-  const waiting = goals.data?.goals.find(g => g.state === "waiting_dispatch");
-  const running = goals.data?.goals.find(g => g.state === "running");
-  const partial = !goals.data || goals.data.next || !cards.data || cards.data.next || chat.incomplete || !chat.history.data;
-  const status = chat.activity || (pending ? t.decisionPending : waiting ? t.dispatchPending : running ? `${t.executing} · ${running.goalId}` : partial ? t.statusUnknown : t.idle);
-  const choose = (id: string) => { select(id); create(false); go({ tab: "bot" }); chat.reset(); };
+  const currentCards = cards.invalidated ? undefined : cards.data;
+  const currentGoals = goals.invalidated ? undefined : goals.data;
+  const pending = currentCards?.cards.filter(c => c.state === "pending" && c.expiresMs > Date.now()).length ?? 0;
+  const waiting = currentGoals?.goals.find(g => g.state === "waiting_dispatch");
+  const partial = !currentGoals || !!currentGoals.next || !currentCards || !!currentCards.next;
+  const status = chat.activity || (pending ? t.decisionPending : waiting ? t.dispatchPending : partial ? t.statusUnknown : t.idle);
   const onCard = (id: string) => go({ tab: "cards", id });
-  if (!bots.data) return <><Header />{!m.missing("BotList") && <Result query={bots} />}</>;
   return <>
     <Header status={ready && !creating ? status : undefined} />
     <div className="muse-nav">
@@ -118,12 +133,12 @@ function Inventory({ entry }: { entry: Destination }) {
       </select>}
       {bot && <nav aria-label={t.global}>{(Object.keys(t.tabs) as Tab[]).map(key => (
         <Button size="sm" variant="ghost" key={key} aria-current={!creating && active === key ? "page" : undefined} disabled={m.busy || (key !== "bot" && !ready)} onClick={() => { go({ tab: key }); create(false); }}>
-          {t.tabs[key]}{key === "cards" && pending > 0 && <span className="muse-count">{pending}{cards.data?.next && "+"}</span>}
+          {t.tabs[key]}{key === "cards" && pending > 0 && <span className="muse-count">{pending}{currentCards?.next && "+"}</span>}
         </Button>
       ))}</nav>}
       {bot && <Button size="sm" disabled={m.busy || !!m.missing("BotCreate")} onClick={() => create(true)}>{t.newBot}</Button>}
     </div>
-    <div className="muse-body" key={bot?.botId}>
+    <div className="muse-body">
       {creating || !bot ? <CreateBot empty={!bot} done={choose} />
         : active === "bot" ? <BotPanel bot={bot} chat={chat} onCard={onCard} onRoutine={id => go({ tab: "routines", id })}
           onGoal={objective => go({ tab: "goals", objective })} waiting={waiting?.goalId} onWaiting={id => go({ tab: "goals", id })} />

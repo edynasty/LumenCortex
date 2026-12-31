@@ -61,7 +61,7 @@ func TestBotChatAdmissionAndPrivacy(t *testing.T) {
 	if err != nil || side.SessionID != side.ID || side.Revision != 1 {
 		t.Fatal(side, err)
 	}
-	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "main", 101, nil); err != nil || len(page) != 1 || page[0] != side {
+	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "main", 101, nil); err != nil || page.Busy || len(page.Chats) != 1 || page.Chats[0] != side {
 		t.Fatal("wrong cursor page", page, err)
 	}
 	if err := s.CheckBotChatDelete(ctx, side); !errors.Is(err, ErrInvalidTransition) {
@@ -76,6 +76,9 @@ func TestBotChatAdmissionAndPrivacy(t *testing.T) {
 	}
 	intent.ChatID = side.ID
 	claim := claimBot(t, s, intent)
+	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, side.ID, 1, nil); err != nil || !page.Busy || page.TurnID != "" || page.Running.ID != "" || len(page.Chats) != 0 {
+		t.Fatal("pending claim must hold the slot without an admitted chat", page, err)
+	}
 	if _, err := s.SetBotChatArchived(ctx, side, true); !errors.Is(err, ErrBotBusy) {
 		t.Fatal("archived a pending claim", err)
 	}
@@ -118,8 +121,37 @@ func TestBotChatAdmissionAndPrivacy(t *testing.T) {
 	if _, err := s.BotChat(ctx, side.BotID, side.AuthorityRevision, side.ID); !errors.Is(err, ErrFenced) || count(t, s, `SELECT count(*) FROM bot_chats WHERE title='private title'`) != 0 {
 		t.Fatal("title visible during pending purge", err)
 	}
-	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "", 2, nil); err != nil || len(page) != 1 || page[0] != main {
+	if page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "", 2, nil); err != nil || page.Busy || len(page.Chats) != 1 || page.Chats[0] != main {
 		t.Fatal("private title leaked in list", page, err)
+	}
+}
+
+func TestBotChatFencesBeforeLimitAndRunnerDisclosure(t *testing.T) {
+	ctx, s := t.Context(), provStore(t)
+	intent := botIntent(t, s)
+	create := func(id string) BotChat {
+		t.Helper()
+		chat, err := s.CreateBotChat(ctx, BotChat{ID: id, BotID: intent.BotID, AuthorityRevision: intent.AuthorityRevision, Title: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chat
+	}
+	a, b, c := create("side_a"), create("side_b"), create("side_c")
+	intent.ChatID = a.ID
+	claim := claimBot(t, s, intent)
+	if _, _, err := s.BeginRun(ctx, a.SessionID, RunStart{RunID: "run", BotTurn: &claim, BotChat: &a,
+		Input: &protocol.Message{Role: "user", Content: "private"}, BotRequestLimit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	addFence(t, s, "session", a.SessionID)
+	// The fence itself must suffice even if a non-null title survives cleanup.
+	if _, err := s.db.ExecContext(ctx, `UPDATE bot_chats SET title='stale' WHERE session_id=?`, a.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.BotChats(ctx, intent.BotID, intent.AuthorityRevision, "main", 2, nil)
+	if err != nil || !page.Busy || page.Running.ID != "" || page.TurnID != "" || len(page.Chats) != 2 || page.Chats[0] != b || page.Chats[1] != c {
+		t.Fatal("withdrawn chat disclosed or counted against page size", page, err)
 	}
 }
 
@@ -160,7 +192,7 @@ func TestBotChatAuthorityAndBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rev := range []int64{a.Revision, old.AuthorityRevision} {
-		if page, err := s.BotChats(ctx, main.BotID, rev, "", 2, nil); err != nil || len(page) != 0 {
+		if page, err := s.BotChats(ctx, main.BotID, rev, "", 2, nil); err != nil || len(page.Chats) != 0 {
 			t.Fatal("authority replacement disclosed old titles", page, err)
 		}
 	}
@@ -223,11 +255,17 @@ func TestBotChatContinuationBudgetAcrossRestart(t *testing.T) {
 	if err != nil || left != 1 {
 		t.Fatal("incorrect chain allowance", left, err)
 	}
+	if page, err := db.BotChats(ctx, chat.BotID, chat.AuthorityRevision, "", 1, nil); err != nil || !page.Busy || page.TurnID != "" {
+		t.Fatal("admitting continuation did not hold the slot", page, err)
+	}
 	if _, err := db.SetBotChatArchived(ctx, chat, true); !errors.Is(err, ErrBotBusy) {
 		t.Fatal("archived admitting decision", err)
 	}
 	if _, _, err := db.BeginRun(ctx, chat.SessionID, RunStart{RunID: "resume", BotTurn: &claimed, BotRequestLimit: 8, BotToolLimit: 8}); err != nil {
 		t.Fatal(err)
+	}
+	if page, err := db.BotChats(ctx, chat.BotID, chat.AuthorityRevision, chat.ID, 1, nil); err != nil || !page.Busy || page.TurnID != claimed.ID || page.Running != chat || len(page.Chats) != 0 {
+		t.Fatal("resumed chat was not located by admitted session", page, err)
 	}
 	if spent, tools, left, toolLeft, err := db.BotTurnRemainder(ctx, chat.SessionID); err != nil || spent != 1 || tools != 1 || left != 1 || toolLeft != 0 {
 		t.Fatal("card or restart replenished the budget", spent, tools, left, toolLeft, err)

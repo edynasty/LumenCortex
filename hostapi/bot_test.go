@@ -81,7 +81,7 @@ var v120WireSamples = map[string]string{
 	"BotSkillDeleteRequest": `{"botId":"muse","name":"review.notes","expectedDigest":` + botDigestWire + `}`,
 	"BotSkillResult":        `{"digest":` + botDigestWire + `}`,
 	"BotChatListRequest":    `{"botId":"muse","after":"main","limit":20}`,
-	"BotChatListView":       `{"chats":[` + botChatWire + `],"next":"side-1"}`,
+	"BotChatListView":       `{"chats":[` + botChatWire + `],"next":"side-1","busy":true,"runningChat":` + botChatWire + `}`,
 	"BotChatView":           botChatWire,
 	"BotChatCreateRequest":  `{"botId":"muse","title":"Review","bindingId":"b1"}`,
 	"BotChatArchiveRequest": `{"botId":"muse","chatId":"side-1","expectedRevision":2,"archived":false}`,

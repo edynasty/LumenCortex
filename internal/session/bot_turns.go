@@ -86,6 +86,12 @@ func (t BotTurn) sameIntent(other BotTurn) bool {
 		t.OperationID == other.OperationID && t.IntentDigest == other.IntentDigest && t.ChatID == other.ChatID
 }
 
+// Shared by chat admission and the list projection. Each arm is covered by
+// its single-runner partial index. A reservation counts before BeginRun, but
+// only a committed direct Turn can identify a conversation.
+const botRunner = `SELECT turn_id,coalesce(session_id,'') FROM bot_turns WHERE bot_id=? AND state IN ('pending','running')
+ UNION ALL SELECT '','' FROM goal_attempts WHERE state!='settled'`
+
 // ClaimBotTurn reserves the Home's single runner before any preparation. Replay
 // returns the original ID and fence, not a renewal or permission to dispatch it.
 // Even a past-due runner holds the slot until positively reconciled on reopen.
@@ -114,8 +120,7 @@ func (s *Store) ClaimBotTurn(ctx context.Context, t BotTurn) (BotTurn, error) {
 			return ErrBotAuthority
 		}
 		var busy, reused bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_turns WHERE bot_id=? AND state IN ('pending','running'))
-			OR EXISTS(SELECT 1 FROM goal_attempts WHERE state!='settled'),
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(`+botRunner+`),
 			EXISTS(SELECT 1 FROM bot_turns WHERE turn_id=?)`, t.BotID, t.ID).Scan(&busy, &reused); err != nil {
 			return err
 		}

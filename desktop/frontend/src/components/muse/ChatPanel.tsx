@@ -11,37 +11,53 @@ const encoder = new TextEncoder();
 export interface ChatState {
   page: MuseQuery<BotChatListView>;
   history: MuseQuery<BotChatHistoryView>;
-  chatId: string; after: string; before: number; activity: string; running?: BotChatView; incomplete: boolean;
-  move(after: string): void; older(before: number): void; select(id: string): void; reset(): void;
+  chatId: string; after: string; before: number; activity: string; idle: boolean;
+  move(after: string): void; older(before: number): void; select(id: string): void;
+  draft: string; edit(text: string): void; sent(): void; deleted(): void;
 }
 
-const isRunning = (c: BotChatView) => c.state === "running";
-const nextForRunner = (p: BotChatListView) => p.next && !p.chats.some(isRunning) ? { after: p.next } : undefined;
-
-// Keep the cursor while following a link. Never persist titles, messages or
-// drafts in browser storage. After a disconnect the Home is authoritative.
-export function useChat(botId: string): ChatState {
-  const [after, move] = useState("");
-  const [before, older] = useState(0);
-  const [selected, choose] = useState("");
+type Draft = { text: string; version: symbol };
+// Home survives Muse tab changes, but not a Bot or generation change.
+export function useChat(botId: string, botInvalidated: boolean): ChatState {
+  const [local, set] = useState({ after: "", before: 0, selected: "", drafts: {} as Record<string, Draft> });
+  const { after, before, selected, drafts } = local;
   const page = useMuseQuery("BotChatList", botId ? { botId, after, limit: 50 } : null, 5000);
-  // The Home admits one runner across all chats. A last page is not a
-  // complete snapshot if we got there via a cursor. Do not infer idle from it.
-  const visible = page.data?.chats.find(isRunning);
-  const scan = !!(botId && !visible && (after || page.data?.next));
-  const inventory = useMuseQuery("BotChatList", scan ? { botId, limit: 100 } : null, 5000, nextForRunner);
-  const running = visible ?? inventory.data?.chats.find(isRunning);
-  const incomplete = !page.data || (scan && !inventory.data);
+  // The slot can resolve before BotList confirms the revision that owns these drafts.
+  const slot = botInvalidated || page.invalidated ? undefined : page.data;
+  const running = slot?.runningChat;
   const chatId = selected || running?.chatId || "main";
-  // Pin the initial selection once. A background turn must not redirect a draft.
-  if (!selected && page.data) choose(chatId);
+  if (!selected && page.data) set({ ...local, selected: chatId }); // Pin once; background work must not redirect a draft.
   const history = useMuseQuery("BotChatHistory", botId && (selected || page.data) ? { botId, chatId, before, limit: 40 } : null, 3000);
-  const h = history.data;
-  const activity = h?.chat.state === "running" ? [t.executing, h.step ? t.step(h.step) : "", h.tool].filter(Boolean).join(" · ")
-    : running ? `${t.executing} · ${titleOf(running)}` : h?.chat.state === "awaiting_card" ? t.decisionPending : "";
-  const select = (id: string) => { older(0); choose(id); };
-  const reset = () => { move(""); select(""); };
-  return { page, after, move, before, older, history, chatId, select, reset, activity, running, incomplete };
+  const h = history.invalidated ? undefined : history.data;
+  // Never attribute a previous Turn's step or tool to an anonymous reservation.
+  const sameTurn = running && running.chatId === chatId && running.turnId && running.turnId === h?.chat.turnId && h.chat.state === "running";
+  const idle = slot?.busy === false && !!h && h.chat.state !== "running";
+  const activity = slot?.busy
+    ? sameTurn ? [t.executing, h.step ? t.step(h.step) : "", h.tool].filter(Boolean).join(" · ")
+      : running ? `${t.executing} · ${titleOf(running)}` : t.executing
+    : !idle ? t.statusUnknown : h.chat.state === "awaiting_card" ? t.decisionPending : "";
+
+  const version = drafts[chatId]?.version;
+  const edit = (text: string) => set(prev => {
+    const next = { ...prev.drafts };
+    if (text) next[chatId] = { text, version: Symbol() };
+    else delete next[chatId];
+    return { ...prev, drafts: next };
+  });
+  // A delayed receipt can arrive after another edit or a change of conversation.
+  const clear = (deleted: boolean) => set(prev => {
+    if (!deleted && prev.drafts[chatId]?.version !== version) return prev;
+    const next = { ...prev.drafts };
+    delete next[chatId];
+    const reset = deleted && prev.selected === chatId;
+    return reset ? { after: "", before: 0, selected: "main", drafts: next } : { ...prev, drafts: next };
+  });
+  return {
+    page, after, before, history, chatId, activity, idle,
+    move: after => set(prev => ({ ...prev, after })), older: before => set(prev => ({ ...prev, before })),
+    select: selected => set(prev => ({ ...prev, selected, before: 0 })),
+    draft: drafts[chatId]?.text ?? "", edit, sent: () => clear(false), deleted: () => clear(true),
+  };
 }
 
 export type ChatProps = {
@@ -62,16 +78,15 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
   const [creating, create] = useState(false);
   const [topic, name] = useState("");
   const [binding, bind] = useState("");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draft = drafts[chatId] ?? "";
+  const { draft, edit } = chat;
   const oversized = draft.length > 2048 && encoder.encode(draft).length > 8192;
   const longTopic = topic.length > 40 && encoder.encode(topic.trim()).length > 160;
-  const edit = (input: string) => setDrafts(prev => ({ ...prev, [chatId]: input }));
   const h = history.data;
   const current = h?.chat;
   const blocked = current?.bindingState === "blocked" || page.data?.chats.some(c => c.chatId === chatId && c.bindingState === "blocked");
   const running = current?.state === "running";
-  const locked = running || current?.state === "awaiting_card" || history.refreshing;
+  const awaitingCard = current?.state === "awaiting_card";
+  const locked = running || awaitingCard || history.refreshing;
   const control = { botId, chatId, expectedRevision: current?.revision ?? 0 };
   const thread = useRef<HTMLDivElement>(null);
   const tail = h?.messages.at(-1)?.seq;
@@ -89,7 +104,7 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
       <Button icon={<MessageSquarePlus size={15} />} size="sm" disabled={m.busy || !!m.missing("BotChatCreate")} aria-expanded={creating} onClick={() => create(!creating)}>{t.side}</Button>
       {current && chatId !== "main" && <>
         <ActionButton op="BotChatArchive" body={{ ...control, archived: !current.archived }} disabled={locked || (blocked && current.archived)}>{current.archived ? t.restore : t.archive}</ActionButton>
-        {current.archived && <ActionButton danger op="BotChatDelete" body={control} disabled={locked} confirm={t.purgeHint} done={() => { edit(""); chat.move(""); select("main"); }}>{t.purge}</ActionButton>}
+        {current.archived && <ActionButton danger op="BotChatDelete" body={control} disabled={locked} confirm={t.purgeHint} committed={chat.deleted}>{t.purge}</ActionButton>}
       </>}
     </div>
     <Result query={page} />
@@ -132,7 +147,7 @@ export function ChatPanel({ bot, bindings, project, chat, onCard, onRoutine, onG
         <textarea rows={3} aria-label={t.compose} placeholder={t.compose} value={draft} disabled={m.busy || blocked} onChange={e => edit(e.target.value)} />
         {oversized && <p className="muse-error" role="alert">{t.chatSize}</p>}
         <div className="muse-actions">
-          <ActionButton op="BotChatSend" body={{ botId, chatId, input: draft }} disabled={locked || blocked || chat.incomplete || !!chat.running || !draft.trim() || oversized} done={() => edit("")} primary>{t.send}</ActionButton>
+          <ActionButton op="BotChatSend" body={{ botId, chatId, input: draft }} disabled={awaitingCard || blocked || !chat.idle || !draft.trim() || oversized} committed={chat.sent} primary>{t.send}</ActionButton>
           <Button size="sm" disabled={m.busy || !!m.missing("GoalCreate")} onClick={() => onGoal(draft.trim())}>{t.goalLink}</Button>
         </div>
       </>}

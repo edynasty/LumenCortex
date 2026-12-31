@@ -91,31 +91,65 @@ func (s *Store) BotChat(ctx context.Context, botID string, authorityRevision int
 	return readBotChat(ctx, s.db, botID, authorityRevision, id)
 }
 
-// Filter by the caller's scoped bindings before LIMIT, so even a pagination
-// cursor cannot reveal an out-of-scope chat ID. No IDs means Home-only.
-func (s *Store) BotChats(ctx context.Context, botID string, authorityRevision int64, after string, limit int, bindingIDs []string) ([]BotChat, error) {
+// BotChatPage never identifies a runner outside the caller's chat scope.
+type BotChatPage struct {
+	Chats   []BotChat
+	Busy    bool
+	Running BotChat
+	TurnID  string
+}
+
+// Filter both the page and the independent runner lookup before disclosure.
+// A projected or cleaned source fence still withdraws the Session (ADR-0018).
+const visibleBotChats = botChatSelect + `AND b.bot_id=? AND b.authority_revision=? AND b.title IS NOT NULL
+ AND (b.binding_id IS NULL OR b.binding_id IN (SELECT value FROM json_each(?)))
+ AND NOT EXISTS(SELECT 1 FROM source_fences f WHERE f.scope_kind IN ('session','privacy') AND f.scope_ref=b.session_id) `
+
+func (s *Store) BotChats(ctx context.Context, botID string, authorityRevision int64, after string, limit int, bindingIDs []string) (BotChatPage, error) {
+	var page BotChatPage
 	if limit < 1 || limit > 101 {
-		return nil, ErrInvalid
+		return page, ErrInvalid
 	}
 	allowed, err := json.Marshal(bindingIDs)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
-	rows, err := s.db.QueryContext(ctx, botChatSelect+`AND b.bot_id=? AND b.authority_revision=? AND b.title IS NOT NULL AND b.chat_id>?
- AND (b.binding_id IS NULL OR b.binding_id IN (SELECT value FROM json_each(?))) ORDER BY b.chat_id LIMIT ?`, botID, authorityRevision, after, string(allowed), limit)
+	// Settlement need not hold the daemon's lifecycle lock. Read the slot,
+	// scoped conversation and cursor window from one SQLite snapshot.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return page, err
+	}
+	defer tx.Rollback()
+	var turnID, sid string
+	err = tx.QueryRowContext(ctx, botRunner, botID).Scan(&turnID, &sid)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return page, err
+	}
+	page.Busy = err == nil
+	scope := string(allowed)
+	if sid != "" {
+		chat, err := scanBotChat(tx.QueryRowContext(ctx, visibleBotChats+`AND b.session_id=?`, botID, authorityRevision, scope, sid))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return BotChatPage{}, err
+		}
+		if err == nil && !chat.BindingBlocked {
+			page.Running, page.TurnID = chat, turnID
+		}
+	}
+	rows, err := tx.QueryContext(ctx, visibleBotChats+`AND b.chat_id>? ORDER BY b.chat_id LIMIT ?`, botID, authorityRevision, scope, after, limit)
+	if err != nil {
+		return BotChatPage{}, err
 	}
 	defer rows.Close()
-	var chats []BotChat
 	for rows.Next() {
 		b, err := scanBotChat(rows)
 		if err != nil {
-			return nil, err
+			return BotChatPage{}, err
 		}
-		chats = append(chats, b)
+		page.Chats = append(page.Chats, b)
 	}
-	return chats, rows.Err()
+	return page, rows.Err()
 }
 
 // A ready decision owns the next Run even before a worker claims it. An

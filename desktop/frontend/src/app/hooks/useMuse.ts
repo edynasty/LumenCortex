@@ -50,9 +50,10 @@ export function useMuseConnection() {
 export interface MuseController {
   access: MuseAccess;
   revision: number;
+  focusRevision: number;
   changed(): void;
   reload(): void;
-  act<K extends Action>(operation: K, body: Input<K>): Promise<Output<K> | undefined>;
+  act<K extends Action>(operation: K, body: Input<K>, onReconciled?: () => void): Promise<Output<K> | undefined>;
   missing(operation: Operation): string;
   busy: boolean;
   pending: Identity | null;
@@ -63,22 +64,28 @@ export interface MuseController {
 
 export function useMuseController(access: MuseAccess, connect: () => Promise<void>): MuseController {
   const [revision, refresh] = useState(0);
+  // Focus revalidates the same snapshot. Only a reload or write invalidates it.
+  const [focusRevision, revalidate] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(pendingReceipt);
+  // At most one durable command can be outstanding. Keep its local UI cleanup
+  // in this generation only, never in the persisted receipt address.
+  const onSuccess = useRef<() => void>();
   const lock = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    const focus = () => refresh(x => x + 1);
+    const focus = () => revalidate(x => x + 1);
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
   }, []);
   const changed = useCallback(() => { void connect(); }, [connect]);
   const reload = useCallback(() => { refresh(x => x + 1); }, []);
   const missing = (op: Operation) => access.missing[op]?.join(", ") ?? "";
-  const remember = (id: Identity | null) => {
+  const remember = (id: Identity | null, onReconciled?: () => void) => {
+    onSuccess.current = onReconciled;
     if (id) sessionStorage.setItem(pendingKey, JSON.stringify(id));
     else sessionStorage.removeItem(pendingKey);
     setPending(id);
@@ -92,19 +99,20 @@ export function useMuseController(access: MuseAccess, connect: () => Promise<voi
       if (r.code) { setError(t.failure(r.code)); return; }
       const rec = r.data as Output<"Receipt">;
       if (rec.phase === "rejected" || (rec.phase === "settled" && rec.outcome)) {
-        remember(null); setError(rec.outcome === "outcome_unknown" ? t.inspectFirst : "");
+        const confirmed = rec.phase === "settled" && rec.outcome === "succeeded" ? onSuccess.current : undefined;
+        remember(null); confirmed?.(); setError(rec.outcome === "outcome_unknown" ? t.inspectFirst : "");
         setNotice(t.receipt + t.state(rec.outcome || rec.phase)); reload();
       } else setError(t.uncertain);
     } catch { setError(t.uncertain); }
     finally { lock.current = false; setBusy(false); }
   };
-  async function act<K extends Action>(operation: K, body: Input<K>): Promise<Output<K> | undefined> {
+  async function act<K extends Action>(operation: K, body: Input<K>, onReconciled?: () => void): Promise<Output<K> | undefined> {
     const live = operation === "DispatchAnswerPermission";
     if (lock.current || (pending && !live) || missing(operation)) return;
     lock.current = true; setBusy(true); setError(""); setNotice("");
     try {
       const commandId = live ? undefined : crypto.randomUUID();
-      if (commandId) remember({ namespace: access.namespace, id: commandId });
+      if (commandId) remember({ namespace: access.namespace, id: commandId }, onReconciled);
       const request = { generation: access.generation, operation, body, commandId } as MuseRequest;
       const result = await bridge.museCall(request);
       if (!mounted.current) return;
@@ -119,7 +127,7 @@ export function useMuseController(access: MuseAccess, connect: () => Promise<voi
     } catch { setError(live ? t.liveLost : t.uncertain); }
     finally { lock.current = false; setBusy(false); }
   }
-  return { access, revision, changed, reload, act, missing, busy, pending, reconcile, error, notice };
+  return { access, revision, focusRevision, changed, reload, act, missing, busy, pending, reconcile, error, notice };
 }
 
 export const MuseContext = createContext<MuseController | null>(null);
@@ -130,15 +138,15 @@ export function useMuse() {
 }
 
 type ReadOp = Exclude<Query, "DispatchAnswerPermission">;
-export type MuseQuery<T> = { data?: T; error?: string; loading: boolean; refreshing: boolean };
+export type MuseQuery<T> = { data?: T; error?: string; loading: boolean; refreshing: boolean; invalidated: boolean };
 // The request key includes principal generation, record and page. Never render
 // data from a previous key while waiting for the effect's cleanup to run.
 export function useMuseQuery<K extends ReadOp>(operation: K, body: Input<K> | null, poll = 0,
   follow?: (page: Output<K>) => { after: string } | { cursor: string } | undefined): MuseQuery<Output<K>> {
-  const { access, revision, changed, missing } = useMuse();
+  const { access, revision, focusRevision, changed, missing } = useMuse();
   const blocked = missing(operation);
   const key = body && !blocked ? JSON.stringify({ generation: access.generation, operation, body }) : "";
-  const [state, set] = useState<{ key: string; revision?: number; data?: Output<K>; error?: string }>({ key: "" });
+  const [state, set] = useState<{ key: string; revision?: number; focusRevision?: number; data?: Output<K>; error?: string }>({ key: "" });
   useEffect(() => {
     if (!key) { set({ key }); return; }
     let active = true;
@@ -165,26 +173,27 @@ export function useMuseQuery<K extends ReadOp>(operation: K, body: Input<K> | nu
         if (!active) return;
         if (r.code) {
           last = undefined;
-          set({ key, revision, error: t.failure(r.code) });
+          set({ key, revision, focusRevision, error: t.failure(r.code) });
           if (r.code === "CONNECTION_CHANGED" || r.code === "PERMISSION_DENIED") changed();
           if (poll && ["UNAVAILABLE", "INTERNAL", "CONNECTION_CHANGED"].includes(r.code)) timer = window.setTimeout(load, Math.max(5000, poll));
           return;
         }
         const serialized = poll ? JSON.stringify(r.data) : undefined;
-        if (!poll || serialized !== last) set({ key, revision, data: r.data as Output<K> });
+        if (!poll || serialized !== last) set({ key, revision, focusRevision, data: r.data as Output<K> });
         last = serialized;
         if (poll) timer = window.setTimeout(load, document.hasFocus() ? poll : Math.max(poll, 30000));
       } catch {
         if (!active) return;
         last = undefined;
-        set({ key, revision, error: t.offline }); changed();
+        set({ key, revision, focusRevision, error: t.offline }); changed();
         if (poll) timer = window.setTimeout(load, Math.max(5000, poll));
       }
     };
     void load();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [key, revision, changed, poll, follow]);
+  }, [key, revision, focusRevision, changed, poll, follow]);
   const current = key && state.key === key ? state : undefined;
+  const invalidated = !!current && current.revision !== revision;
   return { data: current?.data, error: body && blocked ? t.missing + blocked : current?.error, loading: !!key && !current,
-    refreshing: !!key && !!current && current.revision !== revision };
+    invalidated, refreshing: invalidated || (!!current && current.focusRevision !== focusRevision) };
 }

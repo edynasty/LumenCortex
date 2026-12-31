@@ -110,9 +110,15 @@ type BotChatListRequest struct {
 	Limit int    `json:"limit,omitempty"`
 }
 
+// Busy covers the entire Home, including reservations before Run admission.
+// A missing field from an earlier 1.20 daemon means unknown, not idle.
+// RunningChat is independent of pagination and only identifies a visible,
+// admitted conversation. Other work holds the slot without disclosing its owner.
 type BotChatListView struct {
-	Chats []BotChatView `json:"chats"`
-	Next  string        `json:"next,omitempty"`
+	Chats       []BotChatView `json:"chats"`
+	Next        string        `json:"next,omitempty"`
+	Busy        *bool         `json:"busy,omitempty"`
+	RunningChat *BotChatView  `json:"runningChat,omitempty"`
 }
 
 type BotChatView struct {
