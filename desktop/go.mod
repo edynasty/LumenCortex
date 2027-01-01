@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/creack/pty v1.1.24
-	github.com/edynasty/LumenCortex v0.3.0
+	github.com/edynasty/LumenCortex v0.4.1
 	github.com/mattn/go-sqlite3 v1.14.49
 	github.com/wailsapp/wails/v2 v2.16.0
 	golang.org/x/mod v0.38.0
@@ -43,5 +43,3 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
-
-replace github.com/edynasty/LumenCortex => ../
