@@ -9,6 +9,10 @@ import { GoalPanel } from "./GoalPanel";
 import { SentinelInbox, RoutinePanel } from "./SentinelInbox";
 import { DispatchPanel } from "./DispatchPanel";
 import { NotificationsPanel } from "./NotificationsPanel";
+import { DeliveryPanel } from "./DeliveryPanel";
+import { supports } from "./delivery-copy";
+import { TargetPanel } from "./TargetPanel";
+import { TargetContext, useDeliveryTarget } from "../../app/hooks/useDeliveryTarget";
 import { Result } from "./controls";
 import { museCopy as t } from "./copy";
 import "./muse.css";
@@ -18,10 +22,12 @@ type Destination = { tab: Tab; id?: string; objective?: string };
 
 const PageTitle = createContext<string>(t.bot);
 
-export function MuseView({ title = t.bot, onBack, initialObjective, onObjectiveConsumed }: {
+export function MuseView({ title = t.bot, workspace, workspaceGeneration, onBack, initialObjective, onObjectiveConsumed }: {
+  workspace?: string; workspaceGeneration?: number;
   title?: string;
   onBack?: () => void; initialObjective?: string; onObjectiveConsumed?: () => void;
 }) {
+  const target = useDeliveryTarget(workspace ?? "", workspaceGeneration);
   const { access, offline, connect } = useMuseConnection();
   // A new handoff may arrive on the already active tab. Only the first connected
   // inventory can take its text; reconnecting can reopen the tab, not the draft.
@@ -37,11 +43,14 @@ export function MuseView({ title = t.bot, onBack, initialObjective, onObjectiveC
   }, [access, entry, initialObjective, onObjectiveConsumed]);
   return <section className="muse-surface" aria-label={title}>
     {onBack && <div className="muse-back"><Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={onBack}>{t.back}</Button></div>}
+    <TargetContext.Provider value={target}>
+    {workspace && <TargetPanel target={target} />}
     {access ? <PageTitle.Provider value={title}><Connected key={access.generation} access={access} connect={connect} entry={entry} /></PageTitle.Provider> : (
       <div className="muse-empty"><Bot size={30} /><h1>{title}</h1><p role="status">{offline ? t.offline : t.connection}</p>
         {offline && <Button onClick={connect} icon={<RefreshCw size={15} />}>{t.refresh}</Button>}
       </div>
     )}
+    </TargetContext.Provider>
   </section>;
 }
 
@@ -135,7 +144,7 @@ function Home({ bots, all, bot, ready, active, route, go, handoff, creating, cre
       {bot && <select aria-label={t.bot} value={bot.botId} disabled={m.busy} onChange={e => choose(e.target.value)}>
         {all.map(b => <option key={b.botId} value={b.botId}>{b.displayName} · {b.botId}</option>)}
       </select>}
-      {bot && <nav aria-label={t.global}>{(Object.keys(t.tabs) as Tab[]).map(key => (
+      {bot && <nav aria-label={t.global}>{(Object.keys(t.tabs) as Tab[]).filter(key => key !== "delivery" || supports(m.access.version, 21) && (!m.missing("GoalGetV2") || !m.missing("RosterList") && supports(m.access.version, 25))).map(key => (
         <Button size="sm" variant="ghost" key={key} aria-current={!creating && active === key ? "page" : undefined} disabled={m.busy || (key !== "bot" && !ready)} onClick={() => { go({ tab: key }); create(false); }}>
           {t.tabs[key]}{key === "cards" && pending > 0 && <span className="muse-count">{pending}{currentCards?.next && "+"}</span>}
         </Button>
@@ -149,6 +158,7 @@ function Home({ bots, all, bot, ready, active, route, go, handoff, creating, cre
         : active === "goals" ? <GoalPanel key={route.id ?? handoff} botId={bot.botId} initialObjective={route.objective} initialGoalId={route.id} onCard={onCard} onDispatch={id => go({ tab: "dispatch", id })} />
         : active === "cards" ? <SentinelInbox key={route.id} botId={bot.botId} initialCardId={route.id} />
         : active === "routines" ? <RoutinePanel key={route.id} botId={bot.botId} initialRoutineId={route.id} />
+        : active === "delivery" ? <DeliveryPanel botId={bot.botId} onDispatch={id => go({ tab: "dispatch", id })} />
         : active === "notifications" ? <NotificationsPanel botId={bot.botId} />
         : <DispatchPanel key={route.id} botId={bot.botId} initialDispatchId={route.id} />}
     </div>

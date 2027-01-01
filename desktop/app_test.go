@@ -190,6 +190,7 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"GitCommitDetail":          reflect.TypeOf(backend.GitCommitDetail{}),
 		// The bridge accepts no attachment ID or scope from the page.
 		"WorktreeVerifyApplyRequest": reflect.TypeOf(backend.WorktreeVerifyApplyRequest{}),
+		"DeliveryAccess":             reflect.TypeOf(backend.DeliveryAccess{}),
 		"DispatchHoldQuery":          reflect.TypeOf(backend.DispatchHoldQuery{}),
 		"DispatchHoldResolution":     reflect.TypeOf(backend.DispatchHoldResolution{}),
 		"HubRespawnDriftedRequest":   reflect.TypeOf(backend.HubRespawnDriftedRequest{}),

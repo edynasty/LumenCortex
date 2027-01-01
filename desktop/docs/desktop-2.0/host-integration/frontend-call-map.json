@@ -265,6 +265,15 @@
       ]
     },
     {
+      "method": "DeliveryAccess",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 0,
+      "callers": [
+        "app/hooks/useDeliveryTarget.ts"
+      ]
+    },
+    {
       "method": "DetachManagedTerminal",
       "domain": "execution",
       "target": "host",
@@ -296,7 +305,9 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": 2,
-      "callers": []
+      "callers": [
+        "components/muse/TargetPanel.tsx"
+      ]
     },
     {
       "method": "DrainDaemon",
@@ -550,6 +561,7 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
+        "components/composer/useSessionReceipts.ts",
         "components/timeline/useAgentHub.ts",
         "components/timeline/useTimelineEvents.ts",
         "components/worktree/WorktreeCleanupDialog.tsx",
@@ -578,6 +590,7 @@
       "target": "host",
       "coreTypes": 7,
       "callers": [
+        "components/agents/QueenBee.tsx",
         "components/ide/debug/usePausedAgents.ts",
         "components/thread/useThreadSignals.ts",
         "components/timeline/useAgentHub.ts"
@@ -780,6 +793,7 @@
       "coreTypes": 0,
       "callers": [
         "app/hooks/useAgentActions.ts",
+        "app/hooks/useDeliveryTarget.ts",
         "app/hooks/useSessionMaintenanceActions.ts",
         "app/hooks/useWorkspaceController.ts",
         "components/sessions/useGateApprovals.ts"
@@ -801,6 +815,7 @@
       "target": "host",
       "coreTypes": 2,
       "callers": [
+        "components/agents/QueenBee.tsx",
         "components/context/useContextPage.tsx",
         "components/inspector/useTaskState.ts",
         "components/review/useDeliveryReads.ts"
@@ -885,6 +900,7 @@
       "target": "host",
       "coreTypes": 3,
       "callers": [
+        "components/muse/TargetPanel.tsx",
         "components/scm/GitLog.tsx"
       ]
     },
@@ -1099,6 +1115,7 @@
       "target": "host",
       "coreTypes": 0,
       "callers": [
+        "components/agents/QueenBee.tsx",
         "components/sessions/useAllSessions.ts"
       ]
     },
@@ -1171,6 +1188,16 @@
       "coreTypes": 0,
       "callers": [
         "app/hooks/useWorkspaceController.ts"
+      ]
+    },
+    {
+      "method": "PendingWorktreeApply",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 1,
+      "callers": [
+        "app/hooks/useDeliveryTarget.ts",
+        "components/muse/TargetPanel.tsx"
       ]
     },
     {
@@ -1469,7 +1496,9 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": 2,
-      "callers": []
+      "callers": [
+        "components/muse/TargetPanel.tsx"
+      ]
     },
     {
       "method": "ResolveThread",
@@ -1485,14 +1514,18 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": 2,
-      "callers": []
+      "callers": [
+        "components/muse/TargetPanel.tsx"
+      ]
     },
     {
       "method": "RespawnDriftedHubTask",
       "domain": "task",
       "target": "host",
       "coreTypes": 6,
-      "callers": []
+      "callers": [
+        "components/agents/QueenBee.tsx"
+      ]
     },
     {
       "method": "RestartEvalKernel",
@@ -2068,7 +2101,9 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": 2,
-      "callers": []
+      "callers": [
+        "components/muse/TargetPanel.tsx"
+      ]
     },
     {
       "method": "WatchAgentDebug",

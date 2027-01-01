@@ -4,6 +4,7 @@ import App from "./App";
 import { DesktopUpdateProvider } from "./components/settings/SoftwareUpdate";
 import type { UpdateState } from "./types";
 import { applyThemePreference, initialThemePreference } from "./lib/theme";
+import { deliveryFixture } from "./visual/delivery-fixture";
 import { visualApp } from "./visual/app-stub";
 import { pausedDebugging } from "./visual/debug-fixture";
 import { visualBuildInfo, visualEvents } from "./visual/fixture-data";
@@ -34,6 +35,7 @@ localStorage.setItem("lcx-recent-projects", JSON.stringify(params.get("project")
 // ?harness=live|permission|large|legacy|missing|auth_required|setup_required|untrusted|protocol_error: pick an executor in a new thread.
 // ?live=1: the running thread writes an answer (visual/live-fixture.ts).
 const app = visualApp(params.get("project") !== "none", params.get("sessions") !== "none", params.get("harness") ?? "", params.get("live") === "1");
+if (params.has("delivery")) Object.assign(app, deliveryFixture());
 // Read-only layout fixtures: no network, installer or daemon actions in the visual harness.
 const update = params.get("update");
 if (update === "available" || update === "downloading" || update === "ready" || update === "error") {

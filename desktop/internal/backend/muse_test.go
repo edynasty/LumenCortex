@@ -229,3 +229,44 @@ func TestRosterBridge(t *testing.T) {
 		}
 	}
 }
+
+func TestMuseCandidateReadBackAndCAS(t *testing.T) {
+	c, tr := deliveryClient(t, "1.21")
+	tr.result = json.RawMessage(`{"botId":"b","orderId":"o","revision":7,"digest":"proof","spec":{"specVersion":2,"candidate":{"targetBranch":"refs/heads/main"}}}`)
+	got, err := museOperations["DispatchWorkOrderV2"].invoke(t.Context(), c, MuseRequest{Body: json.RawMessage(`{"botId":"b","orderId":"o"}`)})
+	order, ok := got.(hostapi.WorkOrderV2)
+	if err != nil || !ok || order.Revision != 7 || order.Spec.Candidate.TargetBranch != "refs/heads/main" || !slices.Equal(tr.calls, []string{hostapi.MethodDispatchWorkOrderV2}) {
+		t.Fatalf("order proof missing: %v %v %v", got, err, tr.calls)
+	}
+	for _, name := range []string{"DispatchAuthorizeV2", "DispatchRevokeV2", "DispatchStartV2"} {
+		for _, body := range []string{`{"expectedRevision":7}`, `{"expectedRevision":null,"expectedDigest":"proof"}`, `{"expectedRevision":7,"expectedDigest":"proof","scope":{}}`} {
+			_, err = museOperations[name].invoke(t.Context(), c, MuseRequest{CommandID: "command", Body: json.RawMessage(body)})
+			if !isHostCode(err, hostapi.CodeInvalidArgument) || len(tr.calls) != 1 {
+				t.Fatalf("%s sent incomplete authority: %v %v", name, tr.calls, err)
+			}
+		}
+	}
+}
+
+func TestDeliveryAttachedAccess(t *testing.T) {
+	c, _ := deliveryClient(t, "1.21")
+	if v := deliveryAccess(c); v.Apply || v.Holds || v.Respawn || v.Pending {
+		t.Fatalf("old client got delivery writes: %+v", v)
+	}
+	c, _ = deliveryClient(t, "1.22")
+	if v := deliveryAccess(c); !v.Pending || !v.Apply || !v.ResolveApply || v.Holds || v.Respawn || v.CommandNamespace != "current" || v.WorkspaceID != "target" {
+		t.Fatal(v)
+	}
+	c, _ = deliveryClient(t, "1.25", hostapi.CapGitWrite, hostapi.CapExecutionIntent)
+	if v := deliveryAccess(c); v.Apply || v.Pending || v.Respawn || !v.Holds || !v.ResolveHold {
+		t.Fatalf("hold unlock needs no git or intent grants: %+v", v)
+	}
+	c, _ = deliveryClient(t, "1.25", hostapi.CapDispatchResolve)
+	if v := deliveryAccess(c); !v.Holds || v.ResolveHold || !v.Respawn || !v.Hub {
+		t.Fatal(v)
+	}
+	c, _ = deliveryClient(t, "1.21", hostapi.CapDispatchExecute, hostapi.CapExecutionIntent)
+	if len(museMissing(c, museOperations["DispatchRevokeV2"])) != 0 || len(museMissing(c, museOperations["DispatchAuthorizeV2"])) == 0 {
+		t.Fatal("emergency revoke coupled to execution")
+	}
+}

@@ -17,7 +17,7 @@ const failures: Record<string, string> = {
   STALE_EPOCH: "执行身份已变化，原操作未生效。", IDEMPOTENCY_CONFLICT: "此命令标识已用于不同的请求。",
 };
 export const museCopy = {
-  tabs: { bot: "对话", goals: "目标", cards: "待办", routines: "例行任务", dispatch: "派活", notifications: "通知" },
+  tabs: { bot: "对话", goals: "目标", cards: "待办", routines: "例行任务", dispatch: "派活", delivery: "交付", notifications: "通知" },
   inspectFirst: "原命令已结算但副作用未知。请检查目标状态，不要重发。", cardRef: "待办 ID", dispatchRef: "派活 ID", session: "控制会话", allowance: "可用额度未知，请先核对副作用。", recent: "最近执行", noHistory: "暂无执行记录", reviewDigest: "配置摘要", executionScope: "实际范围符合约定", thresholds: "变更未超限", badge: "待答复", acknowledged: "已记录放弃，未释放未核对的额度。",
   back: "返回欢迎页", refresh: "刷新", global: "全局工作台", connection: "连接本机服务", client: "客户端", access: "查看权限",
   offline: "未连接本机服务。请检查服务和客户端身份后重试。", loading: "正在读取…", empty: "暂无记录", first: "回到首页", next: "下一页",

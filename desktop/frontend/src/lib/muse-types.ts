@@ -189,7 +189,7 @@ export type EnvelopeSpec = {
   protectedPaths?: string[];
   allowedHarnesses: string[];
   allowedProfiles: string[];
-  candidate: Omit<DeliveryCandidate, "mode"> & { mode: "checks" | "report_keys" | "final_sha256" };
+  candidate: Candidate;
   maxPerOrderLimits: DispatchLimitsV2;
   externalFallback: boolean;
   maxPublishVerifyMs: number;
@@ -248,7 +248,35 @@ export type EnvelopePage = {
   items: EnvelopeView[];
   nextCursor?: string;
 };
+export type Candidate = Omit<DeliveryCandidate, "mode"> & { mode: "checks" | "report_keys" | "final_sha256" };
+export type WorkOrderSpecV2 = {
+  specVersion: 2; goalId: string; bindingId: string; harness: string; activation: string;
+  objective: string; paths: string[]; finalSha256?: string; candidate: Candidate; limits: DispatchLimitsV2;
+};
+export type PrepareOrderRequestV2 = { botId: string; spec: WorkOrderSpecV2 };
+export type OrderQueryV2 = { botId: string; orderId: string };
+export type OrderCASV2 = OrderQueryV2 & { expectedRevision: number; expectedDigest: string };
+type OrderIdentity = OrderQueryV2 & { revision: number; digest: string; state: string; noBusinessAcceptanceCriterion?: boolean };
+export type OrderReceiptV2 = OrderIdentity & { baselineStatus?: string };
+export type WorkOrderV2 = OrderIdentity & {
+  configDigest: string; workspaceId: string; incarnation: string; grantRevision: number;
+  spec: WorkOrderSpecV2; baselineAcceptance?: BaselineAcceptance;
+};
+export type VerificationCertificate = {
+  subjectOid: string; treeOid: string; baseOid: string; checkSetDigest: string;
+  approvalEpoch: number; passedBitmap: number; verificationId: string; evidenceDigest: string;
+};
+export type EvidenceV2 = DispatchEvidenceView & {
+  verifyMsUsed: number; certificate?: VerificationCertificate; acceptanceCertificate?: VerificationCertificate; matchedKeyBitmap?: number;
+};
 export type MuseAPI = {
+  GoalCreateV2: [GoalCreateRequestV2, GoalResult, true];
+  DispatchPrepareOrderV2: [PrepareOrderRequestV2, OrderReceiptV2, true];
+  DispatchWorkOrderV2: [OrderQueryV2, WorkOrderV2, false];
+  DispatchAuthorizeV2: [OrderCASV2, OrderReceiptV2, true];
+  DispatchRevokeV2: [OrderCASV2, OrderReceiptV2, true];
+  DispatchStartV2: [OrderCASV2, DispatchResult, true];
+  DispatchEvidenceV2: [DispatchGetRequest, EvidenceV2, false];
   GoalBudgetUpdateV2: [GoalBudgetUpdateRequestV2, GoalResult, true];
   DelegationPrepare: [PrepareEnvelopeRequest, EnvelopeResult, true];
   DelegationAuthorize: [EnvelopeCAS, EnvelopeResult, true];
@@ -355,6 +383,6 @@ export type MuseAPI = {
 export type Operation = keyof MuseAPI;
 export type Query = { [K in Operation]: MuseAPI[K][2] extends false ? K : never }[Operation];
 export type Command = Exclude<Operation, Query>;
-export type MuseAccess = { generation: string; namespace: string; clientId?: string; version: string; missing: Partial<Record<Operation, string[]>> };
+export type MuseAccess = { external?: boolean; generation: string; namespace: string; clientId?: string; version: string; missing: Partial<Record<Operation, string[]>> };
 export type MuseRequest = { [K in Operation]: { generation: string; operation: K; body: MuseAPI[K][0] } & (MuseAPI[K][2] extends true ? {commandId: string} : {commandId?: never}) }[Operation];
 export type MuseResponse = { code?: string; unconfirmed?: boolean; data?: unknown };

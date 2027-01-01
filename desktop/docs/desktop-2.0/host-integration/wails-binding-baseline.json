@@ -488,6 +488,19 @@
       "coreTypes": []
     },
     {
+      "method": "DeliveryAccess",
+      "params": [
+        "uint64"
+      ],
+      "results": [
+        "desktop/backend.DeliveryAccess",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": []
+    },
+    {
       "method": "DetachManagedTerminal",
       "params": [
         "string",
@@ -2000,6 +2013,21 @@
       "domain": "workspace",
       "target": "host",
       "coreTypes": []
+    },
+    {
+      "method": "PendingWorktreeApply",
+      "params": [
+        "uint64"
+      ],
+      "results": [
+        "*core/hostapi.WorktreesVerifyApplyView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.WorktreesVerifyApplyView"
+      ]
     },
     {
       "method": "PickContextDirectory",
@@ -6253,6 +6281,22 @@
         "refusal *desktop/backend.WorktreeRefusal ,omitempty"
       ]
     },
+    "desktop/backend.DeliveryAccess": {
+      "kind": "struct",
+      "fields": [
+        "workspaceId string",
+        "commandNamespace string",
+        "version string",
+        "pending bool",
+        "apply bool",
+        "resolveApply bool",
+        "holds bool",
+        "resolveHold bool",
+        "hub bool",
+        "respawn bool",
+        "history bool"
+      ]
+    },
     "desktop/backend.DispatchHoldQuery": {
       "kind": "struct",
       "fields": [
@@ -6662,6 +6706,7 @@
     "desktop/backend.MuseAccess": {
       "kind": "struct",
       "fields": [
+        "external bool ,omitempty",
         "generation string",
         "namespace string",
         "clientId string ,omitempty",

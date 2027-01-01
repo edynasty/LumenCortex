@@ -19,6 +19,7 @@ import { settingsCopy } from "../settings/settings-copy";
 import { agentTierPackage } from "./agent-tier";
 import { AgentEditor, type AgentPromptContext } from "./AgentEditor";
 import type { AgentModelOption } from "./AgentModelList";
+import { QueenBee } from "./QueenBee";
 import { AgentPresetPicker } from "./AgentPresetPicker";
 import { AgentDeleteDialog, AgentRow } from "./AgentRow";
 import { tierChoices } from "../provider/catalog-draft";
@@ -46,13 +47,8 @@ const NEW = "";
 /** A switch whose target is not known in advance: with any draft, the save bar asks first. */
 const CHANGED = "\u0000";
 
-/**
- * Agents page: Core's merged catalog, including disabled definitions. YAML edits are global
- * overrides, never inline definitions. Workspace definitions are read-only because this page writes the
- * global file. A row opens to its agent's editor, which is a draft over the catalog entry
- * (docs/desktop-2.0/module-1-shell/DESIGN.md §7.3): it outlives the page, and opening another agent with
- * unsaved edits asks first in the save bar.
- */
+// Workspace definitions are read-only. Global overrides live in a catalog-keyed draft
+// across page changes; switching agents with unsaved edits goes through the save bar (§7.3).
 export function AgentsPage({ locale, labels, agents, models, defaultModel, staleMessage, recentModelRefs, effortOptions, onOpenProviders, prompt, onError }: Props) {
   const workspace = prompt.workspace;
   const routing = useAgentTierRouting(workspace, prompt.trusted, agents.agents, onError);
@@ -283,13 +279,13 @@ export function AgentsPage({ locale, labels, agents, models, defaultModel, stale
 
   return (
     <div className="pane agents-page">
+      {workspace && <QueenBee key={JSON.stringify([workspace,prompt.sessionId])} workspace={workspace} sessionId={prompt.sessionId} locale={locale} />}
       {agents.loadError && (
         <div className="config-notice" role="alert">
           <Icon name="failed" size={15} />
           <div>{labels.agentsWarning}{presentError(labels, agents.loadError)}</div>
         </div>
       )}
-
       {builtins.length > 0 && (
         <SettingSection
           title={labels.agentsBuiltin}
