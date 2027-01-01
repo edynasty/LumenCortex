@@ -1134,6 +1134,11 @@ func validateIPCCommandMeta(method string, req hostapi.IPCRequest, client *Authe
 		Harness              string   `json:"harness"`
 	}
 	_ = json.Unmarshal(req.Params, &embedded)
+	// resolveApply identifies an *earlier* command in its body. Only the
+	// envelope carries the resolution ID; neither can stand in for the other.
+	if method == hostapi.MethodWorktreesResolveApply {
+		embedded.CommandID, embedded.CommandNamespace = "", ""
+	}
 	// StartIntent predates P4. A caller need not name its implicit external
 	// grant; check it here, before resolving even an unknown workspace.
 	if method == hostapi.MethodStartIntent && embedded.Harness != "" && embedded.Harness != "lcx" {

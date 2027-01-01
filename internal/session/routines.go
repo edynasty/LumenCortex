@@ -60,6 +60,7 @@ type Routine struct {
 	incarnation                                                             string
 	scopeGeneration, nextMS                                                 int64
 	grantValid                                                              bool
+	effective                                                               BudgetLimits
 }
 
 const routineTimerSource = "routine:timer"
@@ -219,15 +220,21 @@ func stageProposal(ctx context.Context, c *sql.Conn, stage *SentinelStage, owner
 }
 
 const routineSQL = `SELECT r.routine_id,r.bot_id,coalesce(r.binding_id,''),coalesce(r.goal_id,''),r.session_id,r.state,r.digest,coalesce(a.grant_id,''),r.reason,
- r.revision,r.authority_revision,coalesce(a.revision,0),r.spec,r.incarnation,r.scope_generation,coalesce(r.next_ms,0),
+ r.revision,r.authority_revision,coalesce(a.revision,0),r.spec,r.incarnation,r.scope_generation,coalesce(r.next_ms,0),r.contract_version,
  coalesce(a.state='active' AND a.digest=r.digest AND a.revision=1 AND b.revision=r.authority_revision AND b.revoked=0
  AND a.client_id=b.client_id AND a.generation=b.generation,0)
  FROM routines r LEFT JOIN routine_grants a ON a.routine_id=r.routine_id JOIN bot_authority b ON b.bot_id=r.bot_id `
 
-func readRoutine(ctx context.Context, q rowQuerier, where, id string) (Routine, error) {
+type routineReader interface {
+	rowQuerier
+	rowsQuerier
+}
+
+func readRoutine(ctx context.Context, q routineReader, where, id string) (Routine, error) {
 	var r Routine
 	var spec string
-	err := q.QueryRowContext(ctx, routineSQL+where, id).Scan(&r.ID, &r.BotID, &r.BindingID, &r.GoalID, &r.SessionID, &r.State, &r.Digest, &r.GrantID, &r.Reason, &r.Revision, &r.AuthorityRevision, &r.GrantRevision, &spec, &r.incarnation, &r.scopeGeneration, &r.nextMS, &r.grantValid)
+	var version int
+	err := q.QueryRowContext(ctx, routineSQL+where, id).Scan(&r.ID, &r.BotID, &r.BindingID, &r.GoalID, &r.SessionID, &r.State, &r.Digest, &r.GrantID, &r.Reason, &r.Revision, &r.AuthorityRevision, &r.GrantRevision, &spec, &r.incarnation, &r.scopeGeneration, &r.nextMS, &version, &r.grantValid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Routine{}, ErrNotFound
 	}
@@ -240,6 +247,17 @@ func readRoutine(ctx context.Context, q rowQuerier, where, id string) (Routine, 
 	}
 	if r.contractDigest(spec) != r.Digest || json.Unmarshal([]byte(spec), &r.Spec) != nil || r.Spec.RequestedTools == nil || r.Spec.BindingID != r.BindingID {
 		return Routine{}, ErrBotConflict
+	}
+	r.effective.CampaignLimits = r.Spec.Limits
+	if version == 2 && r.grantValid {
+		g, err := readGoal(ctx, q, r.GoalID)
+		if err != nil {
+			return Routine{}, err
+		}
+		r.effective, err = effectiveBudget(ctx, q, g, r)
+		if err != nil {
+			return Routine{}, err
+		}
 	}
 	return r, nil
 }

@@ -39,10 +39,35 @@ For each dimension, `dispatchCapacity` admits one more attempt only if $S_a<L_a$
 
 `CaptureDispatchBaseline` and `MeasureDispatchChanges` compare HEAD, index and disk (including ignored paths). For each distinct changed path $p\in P$, $s_p$ is the maximum old plus new image size over changed layers (absent = 0). File count $|P|$, change bytes $\sum s_p$ and framed patch bytes $\sum (17+|p|_{bytes}+s_p)$ must each fit their limit. The frame has two 64-bit lengths and a NUL-terminated path; this is not textual diff size. Every path must match an approved path or descendant. A changed HEAD, incomplete witness or exceeded limit cannot pass. Post-run accounting is not sandboxing.
 
-**Planned, not current behavior** ([ADR-0030 §§2–4](adr/0030-verifiable-delegation-seats-and-merge-gates.md)). A proves each literal path, mode and Blob change. `SealCandidateTree` constructs commit C first; `VerifyCommit` checks independent clean read-only copies of C. B publishes only similarly verified integration commits; checkout apply requires separate authority. C–E share these rules in `session.AvailableBudget`, `settleDispatchBudget`, `ReconcileFrozenDispatch` and `ReduceGoal`:
+**Implemented: Slice A (0051, Host 1.21).** [ADR-0030 §2.1](adr/0030-verifiable-delegation-seats-and-merge-gates.md) separates physical accounting from delivery. `repository.MeasureDispatchWitness` classifies changes against the approved base $H_0$ and the final checkout. `repository.SealCandidateTree` uses an isolated index to construct commit $C$ and requires exact equality of literal paths, modes and blob IDs, including deletions:
 
 $$
-\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
+$$
+
+`evaluator.CandidateVerification.VerifyCandidate` runs each check against a private, read-only Git subject with pinned dependencies and its own scratch space. Before approval, `Engine.DetermineBaselineAcceptance` runs only the business checks on $H_0$ without a Worker or verification charge. The result never rejects a dispatch. After approval, only Guards run at preflight; red Guards or unavailable isolation stop execution. All Guards must also pass on $C$. For a Goal to complete, nonempty terminal Acceptance must pass in full and `dispatch.Candidate.AcceptsGoal` must see a matching `not_green` baseline or explicit `allowPrePassingAcceptance`. An order with no Acceptance checks can pin $C$ without a business certificate.
+
+`session.Store.ClaimDispatch` and `settleDispatchBudget` use frozen `bot_dispatch_reservations`, keyed by dispatch and Episode. Worker `maxWallMs` starts at `BeginRun` and includes cleanup. Guard preflight and final verification share `limits.verifyMs` (1–86,400,000 ms for checks, zero without checks); in-run feedback uses Worker time. Verification does not consume campaign active time.
+
+$$
+V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+`session.Store.ReserveVerification` reads remaining $V_i$ and UTC start $t_i$ inside the write transaction. $D$ is the earliest order, Goal or execution-grant deadline (UTC milliseconds). No positive interval means `verify_timeout` before launch. The transaction debits $b_i$ in `dispatch_tickets.verify_remaining_ms` and records `verify_step`. `session.Store.CloseVerification` measures $e_i$ in monotonic milliseconds. Only the issuing Store can close the same debit once. Reopening seals an abandoned interval as `unknown` without refund; a live Run keeps its reservation. Terminal `verify_timeout` and Worker `budget_deadline` are distinct; neither issues a certificate.
+
+**Implemented: Slice B (0052, Host 1.22).** A delivery Goal waits at `paused / waiting_publish` without a model turn. `bot.dispatch.merge` signs a separate decision. `session.Store.MergeCommand` writes `manual_approval_id = operation_id` and the decision together. The publication deadline (Unix milliseconds) is $D_p=\min(D_{goal},D_{approval},D_{authority})$; an absent parent deadline is $+\infty$. The spent Worker clock is not an input. Explicit withdrawal stops unissued work.
+
+`runtime.Engine.VerifyAndPublishDeliveryRef` takes the physical ref lease. For $H_k=H_0$ and a valid single-parent candidate, `repository.DeliveryLease.Synthesize` returns $H_{int}=C$. Proof reuse requires the exact OID, tree, approvals, checks and policy. Otherwise verify again; for a moved base verify the synthesized commit with ordered parents $(H_k,C)$. Reuse costs zero; `session.Store.ReserveMergeVerification` pre-debits $b=\min(V,D_p-t)$ ms only if $b>0$. `CloseMergeVerification` refunds only unused time from the live interval under its fence; a crash refunds zero. `IssueMerge` commits `issuing` before ref CAS. `FinishMerge` records the observation; only an applied result with valid Acceptance can complete the Goal. Unproven history stays `outcome_unknown`, not a retry or synthetic cancellation.
+
+`runtime.Engine.VerifyAndApply` separately records branch, HEAD, index tree and disk evidence in `host_command_receipts`. For $U=\{\text{issuing},\text{partial},\text{outcome_unknown}\}$, `apply_state` in $U$ forbids generic ACK, recycling and downgrade. A partial checkout is never automatically repaired.
+
+**Implemented: Slice C (0053, Host 1.23).** `session.Store.EnvelopeCommand` rotates at most one active envelope per Goal. `session.verifyDerivedOrderAgainstEnvelope` binds the actual issuer, authorization generation, workspace incarnation, scope, approved checks and expiry. The first control turn can derive an order with no order preloaded. An eligible last candidate can publish without a further model request; exactly one manual approval or active envelope must authorize issuance.
+
+`session.AvailableBudget` and `dispatchCapacity` check every applicable limit. On handoff the attempt is charged once, and promotion excludes only the conditional row it replaces. `dispatchAccount.withEvidence`, `settleDispatchBudget` and `session.Store.ReconcileFrozenDispatch` use the original reservation and UTC window:
+
+$$
+A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
 \sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
 $$
 
@@ -53,14 +78,25 @@ $$
 
 For scope $x$ and dimension $d$ (counts or milliseconds), deduct settled, unknown and live reservations including control turns, excluding only the exact replaced members of $B$. Settlement uses this row's prior contribution only. $u$ means known usage; zero start sets $E=0,u=1$. Clamp only billed time and isolate unconfirmed cleanup separately. Completion requires all $1..62$ current criteria, no live writer, pending publication or unresolved effects; never accumulate passes across commits.
 
-**Planned timing and requests (ADR-0030 v2.2).** A's `ClaimDispatch` and `settleDispatchBudget` read frozen `bot_dispatch_reservations` by `dispatch_id` and Episode, not erasable order text. `VerifyCommit` uses a private repository, read-only dependencies and private caches. Baseline, warmup and final checks share `limits.verifyMs`, 1..86,400,000 milliseconds for engineering work, zero without checks. B separately approves publication, using direct CAS for unchanged base and valid proof of the same C. Verification does not consume `maxWallMs`; `observed_wall_ms` covers Worker and cleanup only.
+For $L=10,S=2,U=0,R=6$, 2 remain, not 8. A known bill with unconfirmed effects freezes the row, not unused quota; unknown usage retains $Q-E$ even after cleanup. Counts over the cap are protocol faults. For nonnegative elapsed time, `overrun_ms` is the excess over billed time. `session.ReduceGoal` separates `waiting_dispatch`, `waiting_publish` and `waiting_reconcile` (stored as paused without a due time). Only a current, complete acceptance bitmap can close the Goal. `session.Store.UpdateGoalBudgetV2` checks old caps, revisions and the exhaustion reason; it preserves the signed digest and does not invent an Episode for an idle watch.
+
+The Target distinguishes executor exit from checkout cleanup. Cancellation alone proves neither. `session.Store.ResolveDispatchHold` fences the old owner and settles a local command; only proven non-start permits a missing zero-use cancellation receipt. `report_contract_drift` stops a managed worker without certifying its output. `runtime.RunSupervisor.RespawnDriftedTask` reuses the parent work unit; a second drifting revision needs human review.
+
+**Implemented: Slice D (0054, Host 1.24).** `session.startGroup` admits 1–8 distinct slots from one Goal, Episode, Target and base. Count members, not the largest ordinal. `session.settleStagedDispatch` checks the entire original call, even when its ID contains `#`. `session.revalidateGroup` uses `session.AvailableBudget` at promotion. For each dimension (counts or milliseconds):
 
 $$
-V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
-V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+Q_{B,d}=\sum_{i\in B}Q_{i,d}\le L_d-S_d-U_d-R_{\neg B,d}.
 $$
 
-For `VerifyCommit`, $V$ is remaining verification milliseconds per approval, $b_i$ the tranche reserved in advance, $t_i$ UTC start milliseconds and $e_i$ elapsed monotonic milliseconds. Take the earliest absolute deadline $D$ per operation: order, Goal and execution grant for dispatch; Goal, current publication approval or envelope and applicable parent authorities for independent publication. **Do not inherit a naturally expired execution window.** Freeze the upper bound in `bot_dispatch_merges.publish_deadline_ms` at approval; current authority may only tighten it at each tranche and before issue. Explicit withdrawal still stops unissued operations. Never start without positive time. Persist the debit first. Refund unused time at most once by tranche ID on closure, never on ambiguous crash. Recover debit and balance from `verify_step` and `verify_remaining_ms`. B–D `ReduceGoal` separates `paused / waiting_dispatch`, `waiting_publish` and `waiting_reconcile`. Recompute after last-slot withdrawal, human decision and reconciliation; none means `blocked`. Target distinguishes executor exit from checkout cleanup; `cancelled` does not prove exit. With proven non-start, cleanup and no result, atomically seal a cancellation receipt for Home settlement. E uses one `PurposeVision` per fallback image plus one primary request:
+Exclude only the original conditional rows being replaced. Failure releases the whole staged group; after promotion, settle each slot once. `session.Store.ClaimMerge` serializes each delivery ref by eligible enqueue time, ordinal and insertion order. An unresolved issue fences the ref. Never rewind an applied sibling to compensate for a conflict.
+
+`session.appendDispatchNotices` takes the longest contiguous prefix fitting 4,096 bytes, up to the claim snapshot. `session.consumeDispatchPage` advances only on safe settlement of a main request carrying that page: $C_{old}\le D\le O\le R$, $C_{new}=D$ on proof, otherwise $C_{new}=C_{old}$ (`consumed_seq`, `delivered_seq`, `observed_seq`, `result_seq`, in episode sequence numbers). `session.projectBatches` counts stalls once per closed decision, not per worker or wake. A scheduler revision is not an authority epoch.
+
+**Implemented: Slice E (0055, Host 1.25).** `checkSeatCapacity` evaluates lifetime limits against the reservation ledger (zero means unlimited). One seat holds at most one live dispatch across Goals. `dispatchCognitionTools` intersects the project switch with the order mask; there is no implicit recall. Until the reviewer submits a complete verdict, only parent messages are visible. `SendWorkerFact` admits up to four calls per sender and Run, at most eight recipients each, after coalescing queued revisions. It leaves 32 of 1,000 root rows for direct traffic. `applyWorkerMessages` bounds the fact suffix by 1,024 local units and remaining view capacity. Only selected sequence numbers are acknowledged.
+
+`suggestSlots` / `slotHint` use up to 31 recent applied publications for the same Goal with positive measured durations. For worker active time $T_w$ and serial verification debit $C_m$ (medians in milliseconds), the suggestion is $\min(8,\max(1,\lfloor T_w/C_m\rfloor))$; absent samples or $C_m\le0$ give 1. Reused certificates provide no timing sample. This is not a grant. `SendWorkerFact` requires $N_{root}+N_{new}-N_{coalesced}\le 1000-32$ rows; `applyWorkerMessages` uses $\min(1024,\mathrm{ViewCap}-V_{used})$ local units per step, including a second drain after a pause. `llm.complete` reports page units separately from measured usage and known cache reads.
+
+With a trusted `@vision` role and no direct image route, `prepareVision` checks the group before the first send:
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

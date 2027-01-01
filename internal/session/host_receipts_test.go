@@ -65,6 +65,120 @@ func TestHostRecoveryAuthorizationReceiptRetainedUntilNativeDebit(t *testing.T) 
 	}
 }
 
+func TestApplyReceiptMaintenanceAndRecovery(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns, err := store.EnsureActiveHostNamespace(ctx, "principal", "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := HostCommandReceipt{Namespace: ns.Namespace, PrincipalID: ns.PrincipalID, WorkspaceID: ns.WorkspaceID,
+		CommandID: "apply", Method: "worktrees.verifyAndApply", IntentDigest: "sha256:apply"}
+	if _, created, err := store.ReserveHostReceipt(ctx, rec); !created || err != nil {
+		t.Fatal(created, err)
+	}
+	if _, err := store.db.Exec(`UPDATE host_command_receipts SET phase='admitted', disposition='cleanup_pending',
+		apply_checkout='checkout', apply_state='issuing', apply_proof='{"branch":"main"}' WHERE command_id='apply'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if n, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil || n != 0 {
+		t.Fatalf("generic startup consumed no-Run apply: %d %v", n, err)
+	}
+	if n := retryInt(t, store, `SELECT count(*) FROM host_command_receipts WHERE phase='admitted' AND run_id IS NULL AND apply_state='issuing' AND apply_proof='{"branch":"main"}'`); n != 1 {
+		t.Fatal("startup lost the original checkout proof")
+	}
+	if _, err := store.db.Exec(`UPDATE host_command_receipts SET session_id='gone',run_id='run',run_epoch=1 WHERE command_id='apply'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SettleRunReceipt(ctx, "gone", "run", 1, "succeeded", ""); err != nil {
+		t.Fatalf("run settlement tried to overwrite checkout state: %v", err)
+	}
+	if n, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil || n != 0 {
+		t.Fatalf("generic startup consumed Run-bound apply: %d %v", n, err)
+	}
+	if _, err := store.db.Exec(`UPDATE host_command_receipts SET phase='settled',disposition='outcome_unknown',outcome='outcome_unknown',
+		result_json='{"state":"partial"}',apply_state='partial' WHERE command_id='apply'`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		clean := rec
+		clean.CommandID, clean.Method = fmt.Sprintf("clean-%d", i), "session.create"
+		clean.Phase, clean.Outcome, clean.ResultJSON = HostReceiptSettled, "succeeded", `{"ok":true}`
+		if err := store.CommitHostReceipt(ctx, clean); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, err := store.RotateHostNamespace(ctx, ns.PrincipalID, ns.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AcknowledgeHostReceiptOutcomeUnknown(ctx, rec.Namespace, rec.CommandID, rec.PrincipalID, rec.WorkspaceID); !errors.Is(err, ErrHostReceiptNotAcknowledgeable) {
+		t.Fatalf("generic ACK must refuse partial apply before SQL mutation: %v", err)
+	}
+	if n, err := store.CompactRetiredHostReceipts(ctx, 0); err != nil || n != 4 {
+		t.Fatalf("compact four clean rows alongside hold: %d %v", n, err)
+	}
+	policy := DefaultHostReceiptRetentionPolicy()
+	policy.MaxRetiredReceipts, policy.MaxRetiredNamespaces = 0, 0
+	policy.MaxTotalReceipts, policy.MaxUnresolvedPerPrincipal, policy.MaxUnresolvedTotal = 1, 1, 2
+	store.SetHostReceiptRetentionPolicy(policy)
+	if res, err := store.MaintainHostReceipts(ctx); err != nil || res.DeletedRetiredReceipts != 4 {
+		t.Fatalf("GC failed to reclaim exactly four clean rows: %+v %v", res, err)
+	}
+	if stats, err := store.HostReceiptStats(ctx); err != nil || stats.TotalReceipts != 1 || stats.ProtectedReceipts != 1 || stats.RetiredReceipts != 1 {
+		t.Fatalf("partial counted incorrectly: %+v %v", stats, err)
+	}
+	fresh := rec
+	fresh.Namespace, fresh.CommandID = active.Namespace, "new"
+	for _, tc := range []struct {
+		principal, total int
+		want             error
+	}{{1, 2, ErrHostUnresolvedCapacityExceeded}, {2, 1, ErrHostUnresolvedCapacityExceeded}, {2, 2, ErrHostStoreCapacityExceeded}} {
+		policy.MaxUnresolvedPerPrincipal, policy.MaxUnresolvedTotal = tc.principal, tc.total
+		store.SetHostReceiptRetentionPolicy(policy)
+		if _, created, err := store.ReserveHostReceipt(ctx, fresh); !errors.Is(err, tc.want) || created {
+			t.Fatalf("capacity %d/%d: created=%v err=%v", tc.principal, tc.total, created, err)
+		}
+	}
+	if replay, created, err := store.ReserveHostReceipt(ctx, rec); err != nil || created || replay == nil || replay.ResultJSON != `{"state":"partial"}` || replay.Disposition != HostDispositionOutcomeUnknown {
+		t.Fatalf("lost original replay at capacity: %+v %v %v", replay, created, err)
+	}
+	// Resolution in another active namespace must not lose its command fence
+	// just because the original execution namespace was retired first.
+	if _, err := store.db.Exec(`UPDATE host_command_receipts SET apply_state='resolved',disposition='',
+		result_json=json_set(result_json,'$.resolution',json_object('namespace',?,'commandId','resolve','actor','principal','intentDigest','digest','result',json('{}'))) WHERE command_id='apply'`, active.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.CompactRetiredHostReceipts(ctx, 0); n != 0 || err != nil {
+		t.Fatalf("compacted a live resolution: %d %v", n, err)
+	}
+	if _, err := store.MaintainHostReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh.CommandID = "resolve"
+	if got, err := store.GetHostReceipt(ctx, fresh.Namespace, fresh.CommandID, fresh.PrincipalID, fresh.WorkspaceID); err != nil || got.Method != "worktrees.resolveApply" || got.IntentDigest != "digest" || got.Phase != HostReceiptSettled || got.Outcome != "succeeded" {
+		t.Fatalf("inline resolution not replayable through command.receipt: %+v %v", got, err)
+	}
+	if _, created, err := store.ReserveHostReceipt(ctx, fresh); created || !errors.Is(err, ErrHostReceiptConflict) {
+		t.Fatalf("reused live resolution id: %v %v", created, err)
+	}
+	fresh.CommandID = "next"
+	if _, created, err := store.ReserveHostReceipt(ctx, fresh); created || !errors.Is(err, ErrHostNamespaceRotatedByReclaim) {
+		t.Fatalf("resolved receipt stranded the last store slot: %v %v", created, err)
+	}
+}
+
 func TestDBIncarnationPersistsAcrossReopenAndChangesOnRebuild(t *testing.T) {
 	dir1 := t.TempDir()
 	s1, err := Open(dir1)

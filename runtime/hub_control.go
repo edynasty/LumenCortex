@@ -697,15 +697,14 @@ func (e *Engine) SteerAgent(ctx context.Context, sessionID, runID, text, command
 // SteerMessage is one queued free-text instruction.
 type SteerMessage = session.SteerMessage
 
-// AckWorkerMessages acknowledges a recipient's pushed messages up to and including through, so an
-// unacked redelivery stops. A message stays readable with worker_inbox.
-func (e *Engine) AckWorkerMessages(ctx context.Context, root, recipient string, through int64) (int, error) {
+// AckWorkerMessages selects a single delivered message, never a cumulative watermark.
+func (e *Engine) AckWorkerMessages(ctx context.Context, root, recipient string, seq int64) (int, error) {
 	if err := e.runtimeEventAccess(ctx, root); err != nil {
 		return 0, err
 	}
-	n, err := e.store.AckWorkerMessages(ctx, root, recipient, through)
+	n, err := e.store.AckWorkerMessages(ctx, root, recipient, seq)
 	if err == nil {
-		e.events.publish("worker.message.acked", root, map[string]any{"workerId": recipient, "through": through, "count": n})
+		e.events.publish("worker.message.acked", root, map[string]any{"workerId": recipient, "seq": seq, "count": n})
 	}
 	return n, err
 }

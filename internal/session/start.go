@@ -195,6 +195,15 @@ func (s *Store) BeginRun(ctx context.Context, sessionID string, start RunStart) 
 			return Session{}, nil, err
 		}
 	}
+	if admission.ParentID != "" {
+		var blocked bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_relations WHERE child_session_id=? AND kind='execution' AND json_extract(metadata_json,'$.reason')='contract_drift')`, sessionID).Scan(&blocked); err != nil {
+			return Session{}, nil, err
+		}
+		if blocked {
+			return Session{}, nil, ErrRunAdmission
+		}
+	}
 	if err := commitChildAdmission(ctx, conn, admission, start); err != nil {
 		return Session{}, nil, err
 	}

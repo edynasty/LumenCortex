@@ -292,6 +292,13 @@
       ]
     },
     {
+      "method": "DispatchHolds",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
       "method": "DrainDaemon",
       "domain": "workspace",
       "target": "host",
@@ -1458,6 +1465,13 @@
       ]
     },
     {
+      "method": "ResolveDispatchHold",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
       "method": "ResolveThread",
       "domain": "task",
       "target": "host",
@@ -1465,6 +1479,20 @@
       "callers": [
         "components/inspector/useTaskState.ts"
       ]
+    },
+    {
+      "method": "ResolveWorktreeApply",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
+      "method": "RespawnDriftedHubTask",
+      "domain": "task",
+      "target": "host",
+      "coreTypes": 6,
+      "callers": []
     },
     {
       "method": "RestartEvalKernel",
@@ -2034,6 +2062,13 @@
         "app/hooks/useAgentActions.ts",
         "app/hooks/useSessionMaintenanceActions.ts"
       ]
+    },
+    {
+      "method": "VerifyAndApplySessionWorktree",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
     },
     {
       "method": "WatchAgentDebug",

@@ -337,6 +337,15 @@ type eventStream struct {
 	release func()
 }
 
+func (s *eventStream) permitsCheckoutNotice() bool {
+	for _, cap := range hostapi.V17RequiredCapabilities(hostapi.MethodWorktreesPendingApply, false, "") {
+		if !s.gate.Permitted(cap) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, hostapi.NewError(hostapi.CodeCancelled, "")
@@ -377,6 +386,13 @@ func (s *eventStream) Recv(ctx context.Context) (json.RawMessage, error) {
 					return nil, hostapi.NewError(hostapi.CodeCancelled, "")
 				}
 				return nil, hostapi.NewError(hostapi.CodeUnavailable, "the stream ended; re-read state and history")
+			}
+			if e.SessionID == "" && e.Type == "worktree.reconciliation_required" {
+				if s.minor < 22 || !s.permitsCheckoutNotice() {
+					continue
+				}
+				e.SessionID = s.sessionID
+				e.Data = nil
 			}
 			release, err := s.gate.HoldGeneration(ctx, s.capability, s.generation)
 			if err != nil {

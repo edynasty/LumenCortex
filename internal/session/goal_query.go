@@ -67,7 +67,7 @@ func (s *Store) IncreaseGoalBudget(ctx context.Context, id string, rev int64, li
 		if g.Revision != rev {
 			return ErrBotConflict
 		}
-		if g.State != "paused" && g.State != "budget_exhausted" {
+		if g.AcceptanceVersion != 1 || g.State != "paused" && g.State != "budget_exhausted" {
 			return ErrInvalidTransition
 		}
 		if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {

@@ -34,35 +34,41 @@ func v17RouteFor[T any](s v17Scope, valid func(any) bool, call func(context.Cont
 }
 
 var v17Routes = map[string]v17Route{
-	hostapi.MethodGitStage:                 v17RouteFor[hostapi.GitStageRequest](sessionOptional, validV17A, handleV17A),
-	hostapi.MethodGitUnstage:               v17RouteFor[hostapi.GitUnstageRequest](sessionOptional, validV17A, handleV17A),
-	hostapi.MethodGitRevert:                v17RouteFor[hostapi.GitRevertRequest](sessionOptional, validV17A, handleV17A),
-	hostapi.MethodGitCommit:                v17RouteFor[hostapi.GitCommitRequest](sessionOptional, validV17A, handleV17A),
-	hostapi.MethodGitPush:                  v17RouteFor[hostapi.GitPushRequest](sessionOptional, validV17A, handleV17A),
-	hostapi.MethodWorktreesPreflight:       v17RouteFor[hostapi.WorktreesPreflightRequest](workspaceOnly, validV17B, handleV17B),
-	hostapi.MethodSessionCreateWithContext: v17RouteFor[hostapi.SessionCreateWithContextRequest](workspaceOnly, validV17B, handleV17B),
-	hostapi.MethodWorktreesAttach:          v17RouteFor[hostapi.WorktreesAttachRequest](sessionRequired, validV17B, handleV17B),
-	hostapi.MethodWorktreesApply:           v17RouteFor[hostapi.WorktreesApplyRequest](sessionRequired, validV17B, handleV17B),
-	hostapi.MethodWorktreesRemove:          v17RouteFor[hostapi.WorktreesRemoveRequest](sessionRequired, validV17B, handleV17B),
-	hostapi.MethodFilesLocalTarget:         v17RouteFor[hostapi.FilesLocalTargetRequest](sessionOptional, validV17B, handleV17B),
-	hostapi.MethodTaskStateEdit:            v17RouteFor[hostapi.TaskStateEditRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodTaskThreadNotes:          v17RouteFor[hostapi.TaskThreadNotesRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodTaskThreadResolve:        v17RouteFor[hostapi.TaskThreadResolveRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodTaskContextReset:         v17RouteFor[hostapi.TaskContextResetRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodChecksResultsList:        v17RouteFor[hostapi.ChecksResultsListRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodChecksArtifactGet:        v17RouteFor[hostapi.ChecksArtifactGetRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodSessionCheckpointsList:   v17RouteFor[hostapi.SessionCheckpointsListRequest](sessionRequired, validV17C, handleV17C),
-	hostapi.MethodAgentEffectivePrompt:     v17RouteFor[hostapi.AgentEffectivePromptRequest](sessionOptional, validV17C, handleV17C),
-	hostapi.MethodHubConfigure:             v17RouteFor[hostapi.HubConfigureRequest](sessionRequired, validV17D, handleV17D),
-	hostapi.MethodHubControl:               v17RouteFor[hostapi.HubControlRequest](sessionRequired, validV17D, handleV17D),
-	hostapi.MethodHubMessagesSend:          v17RouteFor[hostapi.HubMessagesSendRequest](sessionRequired, validV17D, handleV17D),
-	hostapi.MethodTaskProposedStart:        v17RouteFor[hostapi.TaskProposedStartRequest](sessionRequired, validV17D, handleV17D),
-	hostapi.MethodExecutionRunShell:        v17RouteFor[hostapi.ExecutionRunShellRequest](sessionRequired, validV17E, handleV17E),
-	hostapi.MethodFilesWriteLeasesList:     v17RouteFor[hostapi.FilesWriteLeasesListRequest](workspaceOnly, validV17E, handleV17E),
-	hostapi.MethodSessionToolOutputs:       v17RouteFor[hostapi.SessionToolOutputsRequest](sessionRequired, validV17E, handleV17E),
-	hostapi.MethodSkillsSave:               v17RouteFor[hostapi.SkillsSaveRequest](workspaceOnly, validV17E, handleV17E),
-	hostapi.MethodSkillsDelete:             v17RouteFor[hostapi.SkillsDeleteRequest](workspaceOnly, validV17E, handleV17E),
-	hostapi.MethodSkillsSetEnabled:         v17RouteFor[hostapi.SkillsSetEnabledRequest](workspaceOnly, validV17E, handleV17E),
+	hostapi.MethodGitStage:                     v17RouteFor[hostapi.GitStageRequest](sessionOptional, validV17A, handleV17A),
+	hostapi.MethodGitUnstage:                   v17RouteFor[hostapi.GitUnstageRequest](sessionOptional, validV17A, handleV17A),
+	hostapi.MethodGitRevert:                    v17RouteFor[hostapi.GitRevertRequest](sessionOptional, validV17A, handleV17A),
+	hostapi.MethodGitCommit:                    v17RouteFor[hostapi.GitCommitRequest](sessionOptional, validV17A, handleV17A),
+	hostapi.MethodGitPush:                      v17RouteFor[hostapi.GitPushRequest](sessionOptional, validV17A, handleV17A),
+	hostapi.MethodWorktreesPreflight:           v17RouteFor[hostapi.WorktreesPreflightRequest](workspaceOnly, validV17B, handleV17B),
+	hostapi.MethodWorktreesDispatchHolds:       v17RouteFor[hostapi.DispatchHoldQuery](workspaceOnly, validDelegation, handleDelegation),
+	hostapi.MethodWorktreesResolveDispatchHold: v17RouteFor[hostapi.DispatchHoldResolution](workspaceOnly, validDelegation, handleDelegation),
+	hostapi.MethodHubRespawnDriftedTask:        v17RouteFor[hostapi.HubRespawnDriftedRequest](sessionRequired, validDelegation, handleDelegation),
+	hostapi.MethodWorktreesPendingApply:        v17RouteFor[hostapi.WorktreesPendingApplyRequest](workspaceOnly, validApply, handleApply),
+	hostapi.MethodWorktreesVerifyAndApply:      v17RouteFor[hostapi.WorktreesVerifyApplyRequest](workspaceOnly, validApply, handleApply),
+	hostapi.MethodWorktreesResolveApply:        v17RouteFor[hostapi.ApplyResolution](workspaceOnly, validApply, handleApply),
+	hostapi.MethodSessionCreateWithContext:     v17RouteFor[hostapi.SessionCreateWithContextRequest](workspaceOnly, validV17B, handleV17B),
+	hostapi.MethodWorktreesAttach:              v17RouteFor[hostapi.WorktreesAttachRequest](sessionRequired, validV17B, handleV17B),
+	hostapi.MethodWorktreesApply:               v17RouteFor[hostapi.WorktreesApplyRequest](sessionRequired, validV17B, handleV17B),
+	hostapi.MethodWorktreesRemove:              v17RouteFor[hostapi.WorktreesRemoveRequest](sessionRequired, validV17B, handleV17B),
+	hostapi.MethodFilesLocalTarget:             v17RouteFor[hostapi.FilesLocalTargetRequest](sessionOptional, validV17B, handleV17B),
+	hostapi.MethodTaskStateEdit:                v17RouteFor[hostapi.TaskStateEditRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodTaskThreadNotes:              v17RouteFor[hostapi.TaskThreadNotesRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodTaskThreadResolve:            v17RouteFor[hostapi.TaskThreadResolveRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodTaskContextReset:             v17RouteFor[hostapi.TaskContextResetRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodChecksResultsList:            v17RouteFor[hostapi.ChecksResultsListRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodChecksArtifactGet:            v17RouteFor[hostapi.ChecksArtifactGetRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodSessionCheckpointsList:       v17RouteFor[hostapi.SessionCheckpointsListRequest](sessionRequired, validV17C, handleV17C),
+	hostapi.MethodAgentEffectivePrompt:         v17RouteFor[hostapi.AgentEffectivePromptRequest](sessionOptional, validV17C, handleV17C),
+	hostapi.MethodHubConfigure:                 v17RouteFor[hostapi.HubConfigureRequest](sessionRequired, validV17D, handleV17D),
+	hostapi.MethodHubControl:                   v17RouteFor[hostapi.HubControlRequest](sessionRequired, validV17D, handleV17D),
+	hostapi.MethodHubMessagesSend:              v17RouteFor[hostapi.HubMessagesSendRequest](sessionRequired, validV17D, handleV17D),
+	hostapi.MethodTaskProposedStart:            v17RouteFor[hostapi.TaskProposedStartRequest](sessionRequired, validV17D, handleV17D),
+	hostapi.MethodExecutionRunShell:            v17RouteFor[hostapi.ExecutionRunShellRequest](sessionRequired, validV17E, handleV17E),
+	hostapi.MethodFilesWriteLeasesList:         v17RouteFor[hostapi.FilesWriteLeasesListRequest](workspaceOnly, validV17E, handleV17E),
+	hostapi.MethodSessionToolOutputs:           v17RouteFor[hostapi.SessionToolOutputsRequest](sessionRequired, validV17E, handleV17E),
+	hostapi.MethodSkillsSave:                   v17RouteFor[hostapi.SkillsSaveRequest](workspaceOnly, validV17E, handleV17E),
+	hostapi.MethodSkillsDelete:                 v17RouteFor[hostapi.SkillsDeleteRequest](workspaceOnly, validV17E, handleV17E),
+	hostapi.MethodSkillsSetEnabled:             v17RouteFor[hostapi.SkillsSetEnabledRequest](workspaceOnly, validV17E, handleV17E),
 }
 
 type v17Admission struct {
@@ -118,7 +124,7 @@ func GlobalSkillRequest(ctx context.Context) bool {
 }
 func requiresV17Trust(method string) bool {
 	switch method {
-	case hostapi.MethodGitStage, hostapi.MethodGitUnstage, hostapi.MethodGitRevert, hostapi.MethodGitCommit, hostapi.MethodGitPush, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodHubConfigure, hostapi.MethodHubControl, hostapi.MethodTaskProposedStart, hostapi.MethodExecutionRunShell:
+	case hostapi.MethodGitStage, hostapi.MethodGitUnstage, hostapi.MethodGitRevert, hostapi.MethodGitCommit, hostapi.MethodGitPush, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodWorktreesVerifyAndApply, hostapi.MethodHubConfigure, hostapi.MethodHubControl, hostapi.MethodTaskProposedStart, hostapi.MethodHubRespawnDriftedTask, hostapi.MethodExecutionRunShell:
 		return true
 	}
 	return false

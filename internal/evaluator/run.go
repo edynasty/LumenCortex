@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
@@ -70,6 +71,7 @@ type Store interface {
 // the run may reuse (Satisfies), and forgets them all once a side-effect tool completes (Mutated). An
 // Evaluator built for a host read remembers nothing, so only a person's acceptance satisfies there.
 type Evaluator struct {
+	sandbox   *sandboxCheck
 	Store     Store
 	SessionID string
 	Workspace string
@@ -191,6 +193,9 @@ func (e *Evaluator) Decide(ctx context.Context, specs []Spec, workUnitID string,
 	if err != nil {
 		return nil, err
 	}
+	if e.sandbox != nil {
+		e.sandbox.episode = episode
+	}
 	out := make([]Verdict, 0, len(specs))
 	fresh := map[int64]int{} // seq of a fresh result -> its index in out
 	for _, spec := range specs {
@@ -205,7 +210,7 @@ func (e *Evaluator) Decide(ctx context.Context, specs []Spec, workUnitID string,
 		current := Fingerprint(pre.env, spec)
 		var stored *Result
 		var inRun bool
-		if current != "" && Approved(spec) {
+		if e.sandbox == nil && current != "" && Approved(spec) {
 			row, err := e.Store.DecidingEvalResult(ctx, e.SessionID, spec.ID, current, SpecDigest(spec), spec.ApprovalEpoch)
 			if err != nil {
 				return nil, e.interrupt(ctx, episode, fresh, storeErr(ctx, err))
@@ -523,25 +528,26 @@ func fromRow(row session.EvalRow) Result {
 		Artifacts: artifacts, At: row.At}
 }
 
+// executeCheck runs the approved predicate. Only run persists session evidence;
+// Prepare can observe the baseline without opening a Worker or an episode.
+func (e *Evaluator) executeCheck(ctx context.Context, spec Spec) (string, []byte, *int, error) {
+	switch spec.Kind {
+	case KindTest, KindBuild, KindSemantic:
+		return e.runCommand(ctx, spec)
+	case KindSchema:
+		status, log := e.runSchema(spec)
+		return status, log, nil, nil
+	default:
+		return StatusError, []byte(fmt.Sprintf("unknown check kind %q\n", spec.Kind)), nil, nil
+	}
+}
+
 // run executes spec once as part of episode and stores its runtime result open in it, with its log
 // and, unless it passed, the diff its fingerprint covers.
 func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID string, snap snapshot, episode string) (Result, string, error) {
-	var (
-		status   string
-		log      []byte
-		exitCode *int
-	)
-	switch spec.Kind {
-	case KindTest, KindBuild, KindSemantic:
-		var err error
-		status, log, exitCode, err = e.runCommand(ctx, spec)
-		if err != nil {
-			return Result{}, "", err
-		}
-	case KindSchema:
-		status, log = e.runSchema(spec)
-	default:
-		status, log = StatusError, []byte(fmt.Sprintf("unknown check kind %q\n", spec.Kind))
+	status, log, exitCode, err := e.executeCheck(ctx, spec)
+	if err != nil {
+		return Result{}, "", err
 	}
 	at := time.Now().UTC()
 	logArtifact, err := e.putArtifact(ctx, ArtifactLog, log, at)
@@ -573,6 +579,9 @@ func (e *Evaluator) run(ctx context.Context, spec Spec, fingerprint, workUnitID 
 func (e *Evaluator) runCommand(ctx context.Context, spec Spec) (string, []byte, *int, error) {
 	if strings.TrimSpace(spec.Command) == "" {
 		return StatusError, []byte("check has no command\n"), nil, nil
+	}
+	if e.sandbox != nil {
+		return e.sandbox.execute(ctx, spec)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
@@ -750,6 +759,15 @@ type snapshot struct {
 // instead: the environment then has no Head and no fingerprint, but its digest still moves when the
 // workspace content does.
 func (e *Evaluator) snapshot(ctx context.Context, wantDiff bool) (snapshot, error) {
+	if e.sandbox != nil {
+		// Only the private subject and its frozen dependencies belong to this
+		// scope. Scratch is never part of the working tree or the fingerprint.
+		b, err := repository.CaptureDispatchBaseline(ctx, e.Workspace)
+		if err != nil || b.Head() != e.sandbox.oid {
+			return snapshot{}, ErrSpecUnapproved
+		}
+		return snapshot{env: Env{Head: b.Head(), DirtyHash: b.Digest(), WorktreeID: e.WorktreeID}}, nil
+	}
 	return e.readSnapshot(ctx, wantDiff, false)
 }
 

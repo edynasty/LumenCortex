@@ -1,10 +1,10 @@
 # ADR-0030：可验证工程交付内核、委托授权信封、正交作用域账本与 CAS 交付引用合流（v2.2）
 
-> **提议，未实现。** [English](0030-verifiable-delegation-seats-and-merge-gates.md)。v2.2 的决策是：检查和发布都认同一个不可变提交，用户检出另行授权；控制回合与派活只从同一份余额分配。§4.2 是按版本拆开的设计 SQL，既不是已合入迁移，也不是对未来运行时的验证声明。§6 逐片规定上线前必须通过的反例。
+> **已接受并实现（Core 内核切片 A–E；Desktop UI 延后至独立切片）。** [English](0030-verifiable-delegation-seats-and-merge-gates.md)。v2.2 的决策是：检查和发布都认同一个不可变提交，用户检出另行授权；控制回合与派活只从同一份余额分配。§4.2 按版本拆开的 SQL 已对应落地为迁移 `0051`–`0055`（Host API `1.21`–`1.25`）；§6 逐片规定上线前必须通过的反例。
 
 ## 基本信息
 
-- **状态**：Proposed（v2.2；垂直切片 `Slice A`–`Slice E` 均为**计划中**）
+- **状态**：Accepted / Implemented（v2.2；Core 内核垂直切片 `Slice A`–`Slice E` 均已按 SQLite Schema `0051`–`0055` 与 Host API `1.21`–`1.25` **实现**；Desktop UI 延后至独立切片）
 - **日期**：2027-01-01
 - **负责人**：LumenCortex Owner（`tangxingpeng`）与 Core 维护者
 - **核验代码基线**：`main @ 47c5579918fc5ccce6287f53865acfaf187d2e54`（SQLite Schema `0050`，Host API `1.20`）
@@ -62,14 +62,14 @@ Owner → Home: frozen contract + grant → reservation → dispatch
 
 **签署对象。** A 只接受人工批准的原生 `lcx` V2 工单。准备时解析并冻结工作区及 incarnation、目标分支、`BaseOID`、路径、检查、截止、预算、工具权限和执行配置摘要。审批必须能在重开客户端后完整复读。V1 的 `OrderDigest`、Evidence 编码和旧回执解码逐字节不动。V2 独立固定字段编码；摘要输入为 UTF-8 `v2:` 加规范 JSON，输出仍为 `sha256:<64hex>`，不在外部加 `v2:`（`host/dispatch_preflight.go:73`、`internal/session/dispatch_target.go:59`）。拒绝重复键、未知版本及未获批准的变动；列表按明确顺序编码，集合先排序去重，禁止浮点预算。授权绑定版本、修订与摘要，非审批字段不参与重算。`SpecVersion` 和 `acceptance_version` 持久化，绝不由零值猜版本。
 
-- `GuardChecks` 必须覆盖每个封口/集成的精确提交（§2.4 同一 C 可沿用有效证明），`AcceptanceChecks` 只判定母 Goal 在指定终态快照上的业务结果，`AllowedChecks` 是所有自主执行检查的上限。每组 `0..32` 项，按 `(ID,SpecDigest,ApprovalEpoch)` 精确比较。`checks` 写单至少一个 Guard；空 Guard 不能产出工程通过证明。创建 Goal 记录基线；已全绿时须 Owner 显式 `allowPrePassingAcceptance`。A 的终态快照是人工指定的单张工单提交 C；B 起是已发布的精确交付 OID，不能拿子单 Guard 代替。`run_pinned_checks` 只给反馈，不能代替终验。
+- `GuardChecks` 必须覆盖每个封口/集成的精确提交（§2.4 同一 C 可沿用有效证明），`AcceptanceChecks` 只判定母 Goal 在指定终态快照上的业务结果，`AllowedChecks` 是所有自主执行检查的上限。每组 `0..32` 项，按 `(ID,SpecDigest,ApprovalEpoch)` 精确比较。`checks` 写单至少一个 Guard；空 Guard 不能产出工程通过证明。`checks` 工单的 Acceptance 可为 0 项，此时审批须明确提示「无业务验收判据」，不能仅凭 Guard 通过签发业务验收证书。创建 Goal 记录基线；已全绿时须 Owner 显式 `allowPrePassingAcceptance`。A 的终态快照是人工指定的单张工单提交 C；B 起是已发布的精确交付 OID，不能拿子单 Guard 代替。`run_pinned_checks` 只给反馈，不能代替终验。
 - 默认保护 `.git/**`、`.lumencortex/**`、`PinnedContracts`、`evaluator.ResolveInputs` 及 `config.Check.Files` 解析的脚本与判据、任意深度的 `scripts/**`、`.github/**`，以及按任意层级文件名匹配的 `.gitattributes`、`vitest.config.*`、`vite.config.*`、`pnpm-lock.yaml`、`Makefile`、`GNUmakefile`、`Justfile`、`Taskfile.yml`、`package.json`、`pnpm-workspace.yaml`、`go.mod`、`go.sum`、`Cargo.toml`、`pyproject.toml`。`AllowProtectedEditPaths` 只接受 Owner 对可改配置逐项批准，不能放行 Git 元数据、执行中的判据或冻结契约；改变判据须另行审批。V2 开放 `search_text`、`find_files` 时仍受同一有效读范围限制。
 
 #### 1.21 审批：验证时钟与依赖也是合同
 
 `PrepareOrderRequestV2` 和 `workOrderV2` 同时收录 `limits.verifyMs` 与每项 `PinnedCheck.readOnlyDeps[] = {mount,artifactDigest,toolchainDigest}`。`config.Check` 的同版可选声明经 Target 审核和解析，合同只引用受管快照、规范相对挂载点及内容摘要，绝不接受模型给出的宿主目录。把依赖、锁文件、工具链、沙箱策略和缓存策略纳入检查定义摘要。拒绝链接逃逸、遮蔽跟踪内容或判据、可变共享目录及摘要不符。没有声明不等于可借用用户的 `node_modules`。
 
-人工批准后、任何模型请求和 Worker 启动前，在同一隔离策略下预检 $H_0$ 的全部 Guard；缺依赖、基线不绿或能力不足返回具名拒执，释放未用预留。基线 Acceptance 只决定是否需要 `allowPrePassingAcceptance`，不能用其失败拦截派单。Core 可从已核验基线预热**编译依赖**，冻结为只读快照；每项用独立副本或写时复制层，未命中则冷启动。只信已批准、按基线/工具链/依赖/平台隔离的内容寻址编译缓存，不复用测试通过记录（Go 用 `-count=1`）、脚本输出或其他候选的缓存。
+人工批准后、任何模型请求和 Worker 启动前，在同一隔离策略下预检 $H_0$ 的全部 Guard；缺依赖、基线不绿或能力不足返回具名拒执，释放未用预留。基线 Acceptance 只决定是否需要 `allowPrePassingAcceptance`，不能用其失败拦截派单。基线 Acceptance 在 Owner 批准前的 Prepare 阶段判定，作为审批材料按 `(BaseOID, CheckSetDigest, ApprovalEpoch)` 绑定缓存，不扣 `verifyMs`、不拦截派单；结论未知或过期时，即使终验 Acceptance 全绿，未经 Owner 显式批准 `allowPrePassingAcceptance` 也不得自动完结 Goal。Core 可从已核验基线预热**编译依赖**，冻结为只读快照；每项用独立副本或写时复制层，未命中则冷启动。只信已批准、按基线/工具链/依赖/平台隔离的内容寻址编译缓存，不复用测试通过记录（Go 用 `-count=1`）、脚本输出或其他候选的缓存。
 
 `verifyMs` 为独立的本地检查时限，工程单须为 `1..86400000` 整数毫秒，无检查为 0。一次派单的基线预检、预热和终验共用一份，B 的发布操作由人工或信封另批一份，均受绝对截止限制；重启与重试不续期。`run_pinned_checks` 是 Worker 内的反馈工具，只用 Worker 时间，不能花终验余额。
 
@@ -1215,8 +1215,10 @@ HoldCAS  = HoldRead + CapReceiptsDurable + CapDispatchResolve
 | 1.21 A | `goal.getV2 / goal.budget.getV2` | `CapGoalInspect` | `GoalQuery → GoalViewV2 / GoalBudgetViewV2` |
 | 1.21 A | `bot.dispatch.prepareOrderV2 / authorizeV2 / startV2 / revokeV2` | `Exec / Exec / Exec / Control` | `PrepareOrderRequestV2 / OrderCASV2 → OrderReceiptV2 / DispatchReceiptV2` |
 | 1.21 A | `bot.dispatch.workOrderV2 / evidenceV2` | `Detail` | `OrderQueryV2 / DispatchQueryV2 → WorkOrderV2 / EvidenceV2` |
+| 1.22 B | `goal.createDelivery` | `CapGoalManage + CapGoalAuthorize` | `GoalCreateRequestV2 → GoalResult` |
 | 1.22 B | `bot.dispatch.merge / merges / cancelMerge / resolveMerge` | `Exec / Detail / Control / Resolve` | `DispatchMergeRequest / MergeQuery / MergeDecision / MergeResolution → DispatchMergeView / MergePage` |
 | 1.22 B | `worktrees.verifyAndApply / worktrees.resolveApply` | `Attached + CapWorktreesManage + CapGitWrite` | `WorktreesVerifyApplyRequest / ApplyResolution → WorktreesVerifyApplyView` |
+| 1.22 B | `worktrees.pendingApply` | `Attached + CapWorktreesManage + CapGitWrite` | `WorktreesPendingApplyRequest → WorktreesVerifyApplyView` |
 | 1.23 C | `goal.budget.updateV2` | `CapGoalManage + CapGoalAuthorize` | `GoalBudgetUpdateRequestV2 → GoalResult` |
 | 1.23 C | `bot.delegation.prepare / authorize / revoke / list` | `Exec / Exec / Control / Detail` | `PrepareEnvelopeRequest / EnvelopeCAS / EnvelopeQuery → EnvelopeResult / EnvelopePage` |
 | 1.23 C | `worktrees.dispatchHolds / worktrees.resolveDispatchHold` | `HoldRead / HoldCAS` | `DispatchHoldQuery / DispatchHoldResolution → DispatchHoldPage / DispatchHoldReceipt` |

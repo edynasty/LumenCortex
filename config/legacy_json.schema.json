@@ -88,6 +88,18 @@
           "description": "Workspace-relative path of the JSON Schema used by a schema check.",
           "type": "string"
         },
+        "readOnlyDeps": {
+          "type": "array", "maxItems": 32, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["mount", "artifactDigest", "toolchainDigest"],
+            "properties": {
+              "mount": {"type":"string", "minLength":1, "maxLength":512},
+              "artifactDigest": {"type":"string", "pattern":"^sha256:[0-9a-f]{64}$"},
+              "toolchainDigest": {"type":"string", "pattern":"^sha256:[0-9a-f]{64}$"}
+            }
+          }
+        },
         "files": {
           "description": "Workspace-relative files the definition depends on, approved by content. A schema check lists the files it validates. A semantic check MUST name the expected-truth files its command reads (a committed oracle, a fixture, a data table), including one the program opens from inside itself; the runtime never infers an oracle from the command text, and a semantic check that does not declare them decides nothing. A semantic command that carries its own expectation (grep -q '42' answer.txt, an inline script with the expected values) declares the self-contained mode explicitly as \"files\": [].",
           "type": "array",

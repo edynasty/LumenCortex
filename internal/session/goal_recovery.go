@@ -18,13 +18,15 @@ func (s *Store) recoverGoals(ctx context.Context, botID string, now func() time.
 	return s.writeTx(ctx, func(c *sql.Conn) error {
 		var l GoalLease
 		err := c.QueryRowContext(ctx, `SELECT a.attempt_id,a.owner,a.fence FROM goal_attempts a JOIN goals g ON g.goal_id=a.goal_id WHERE g.bot_id=? AND a.state!='settled'`, botID).Scan(&l.ID, &l.Owner, &l.Fence)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		ms := now().UnixMilli()
+		if err == nil {
+			if err := finishGoal(ctx, c, l, "", true, ms); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		return finishGoal(ctx, c, l, "", true, now().UnixMilli())
+		return recoverPublicationWaits(ctx, c, botID, ms)
 	})
 }
 
@@ -98,7 +100,7 @@ func (s *Store) goalInspection(ctx context.Context, id string, revision int64, c
 		if g.Revision != revision {
 			return ErrBotConflict
 		}
-		if g.State != "blocked" || g.Reason == "session_fenced" || g.Fence == 0 {
+		if g.State != "blocked" && !(g.AcceptanceVersion == 2 && g.State == "waiting_reconcile") || g.Reason == "session_fenced" || g.Fence == 0 {
 			return ErrInvalidTransition
 		}
 		if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
@@ -127,8 +129,17 @@ func (s *Store) goalInspection(ctx context.Context, id string, revision int64, c
 				g.State, g.Reason = "failed", "owner_abandoned"
 			}
 		}
-		if _, err = c.ExecContext(ctx, `UPDATE goals SET state=?,reason=?,revision=revision+1 WHERE goal_id=?`, g.State, g.Reason, id); err != nil {
+		state := g.State
+		if dispatchWait(state) {
+			state = "paused"
+		}
+		if _, err = c.ExecContext(ctx, `UPDATE goals SET state=?,reason=?,revision=revision+1 WHERE goal_id=?`, state, g.Reason, id); err != nil {
 			return err
+		}
+		if g.AcceptanceVersion == 2 {
+			if err = reduceAfterFact(ctx, c, id, time.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		out, err = readGoal(ctx, c, id)
 		return err

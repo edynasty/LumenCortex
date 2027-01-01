@@ -37,10 +37,35 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 `CaptureDispatchBaseline` / `MeasureDispatchChanges` 对比 HEAD、索引和磁盘（含忽略文件）。变化路径去重为 $P$，每个 $p$ 取发生变化的各层中旧、新镜像大小之和的最大值 $s_p$（缺失按零）。文件数 $|P|$、变更字节 $\sum s_p$、带帧补丁字节 $\sum (17+|p|_{bytes}+s_p)$ 分别不得超过上限。帧含两个 64 位长度和以 NUL 结尾的路径，不是文本 diff 大小。各路径必须命中批准路径或其子路径。HEAD 改变、证据不完整或超限均不能通过。事后计量并非沙箱。
 
-**计划中，非当前实现**（[ADR-0030 §2–§4](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)）。A 以字面路径、模式和 Blob 逐项证明交付差异，`SealCandidateTree` 先构造提交 C，`VerifyCommit` 对各自干净的只读 C 执行检查。B 只发布经同样验证的集成提交，用户检出另行授权。C–E 的 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 与 `ReduceGoal` 共用以下口径：
+**已实现：Slice A（0051、Host 1.21）。** [ADR-0030 §2.1](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) 将物理计量与交付分开。`repository.MeasureDispatchWitness` 对照已批准基线 $H_0$ 和最终检出分类变更。`repository.SealCandidateTree` 用隔离索引构造提交 $C$，逐项核对字面路径、模式和 Blob ID（含删除），要求交付差异完全相等：
 
 $$
-\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
+$$
+
+`evaluator.CandidateVerification.VerifyCandidate` 为每项检查创建独立只读 Git 检出，使用固定依赖和私有临时目录。批准前，`Engine.DetermineBaselineAcceptance` 在 $H_0$ 上只判定业务检查，不启动 Worker、不扣验证预算，结果不拦截派单。批准后仅预检 Guard；Guard 失败或沙箱不可用则拒执。$C$ 上的 Guard 也必须全绿。只有非空终验 Acceptance 全绿，且 `dispatch.Candidate.AcceptsGoal` 确认基线为同一判据下的 `not_green` 或有显式 `allowPrePassingAcceptance`，Goal 才能完结。无 Acceptance 的工单可锚定 $C$，但没有业务验收证书。
+
+`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。Guard 预检和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
+
+$$
+V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+`session.Store.ReserveVerification` 在写事务内读取余额 $V_i$ 和 UTC 起始时刻 $t_i$。$D$ 为订单、Goal、执行授权中最早的绝对截止时刻（UTC 毫秒）。无正区间则在启动前返回 `verify_timeout`。同一事务从 `dispatch_tickets.verify_remaining_ms` 扣减 $b_i$ 并写 `verify_step`。`session.Store.CloseVerification` 以单调时钟计量实际毫秒数 $e_i$，仅原 Store 可闭合同一笔预扣一次。重开库将失主的预扣封存为 `unknown`，不退款；尚有活跃 Run 的预扣不动。终验 `verify_timeout` 与 Worker `budget_deadline` 分开记录，均不签证。
+
+**已实现：Slice B（0052、Host 1.22）。** 交付 Goal 在 `paused / waiting_publish` 等待，不启动模型回合。`bot.dispatch.merge` 单独批准发布。`session.Store.MergeCommand` 同事务写入决策与 `manual_approval_id = operation_id`。发布截止时间（Unix 毫秒）为 $D_p=\min(D_{goal},D_{approval},D_{authority})$；未设置上级期限视为 $+\infty$。不继承已用完的 Worker 时钟；显式撤权阻止未发操作。
+
+`runtime.Engine.VerifyAndPublishDeliveryRef` 持物理引用租约。当 $H_k=H_0$ 且候选是合法单父提交时，`repository.DeliveryLease.Synthesize` 返回 $H_{int}=C$。仅 OID、树、审批、检查及策略完全匹配时复用证明。否则重新验证；换基后验证有序父为 $(H_k,C)$ 的合成提交。复用不扣时；`session.Store.ReserveMergeVerification` 仅在 $b=\min(V,D_p-t)>0$ 时预扣 $b$ 毫秒。`CloseMergeVerification` 仅在当前 fence 下退还本次活区间的剩余时间；崩溃不退。`IssueMerge` 在引用 CAS 前提交 `issuing`，`FinishMerge` 记录实际观察。只有已发布且 Acceptance 成立才能完成 Goal。历史无法证明则保留 `outcome_unknown`，不得重试或伪造取消。
+
+`runtime.Engine.VerifyAndApply` 另在 `host_command_receipts` 记录分支、HEAD、索引树和磁盘证据。令 $U=\{\text{issuing},\text{partial},\text{outcome_unknown}\}$，当 `apply_state` 属于 $U$ 时，禁止通用 ACK、回收和降级。半应用现场绝不自动修复。
+
+**已实现：Slice C（0053、Host 1.23）。** `session.Store.EnvelopeCommand` 原子轮换，每个 Goal 至多一份活跃信封。`session.verifyDerivedOrderAgainstEnvelope` 核对真实签发人、授权代次、工作区实例、范围、检查与期限。无需预置订单即可在首轮派生。末单耗尽模型请求后仍可发布，但签发时人工批准与活跃信封必须恰有一种。
+
+`session.AvailableBudget` 与 `dispatchCapacity` 逐作用域检查。交棒回合只结算一次，提升预留仅排除被替换的那一行。`dispatchAccount.withEvidence`、`settleDispatchBudget` 与 `session.Store.ReconcileFrozenDispatch` 按原预留及 UTC 窗归属结算：
+
+$$
+A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
 \sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
 $$
 
@@ -51,14 +76,25 @@ $$
 
 准入按作用域 $x$、次数或毫秒维度 $d$，从上限扣已结算、未知和活动预留，仅排除本次替换的 $B$ 自身；包含控制回合。核销式的旧值仅指该行，$u$ 表示用量已知，零启动令 $E=0,u=1$；只钳位计费时长，清理未证独立隔离。完结须当前快照通过全部 $1..62$ 项且无在途写者、待发布或未决副作用，不能累加旧提交的通过位。
 
-**计划中的时限与请求数（ADR-0030 v2.2）。** A 的 `ClaimDispatch` 与 `settleDispatchBudget` 按 `dispatch_id` 和 Episode 读冻结 `bot_dispatch_reservations`，不从可擦除的订单正文恢复额度。`VerifyCommit` 独立仓库、只读依赖、私有缓存。基线、预热、终验共用 `limits.verifyMs`，工程单 1..86,400,000 毫秒，无检查为 0；B 发布另批一次，原基线未动且同一提交 C 的证书全部有效时直接 CAS。验证不挤占 `maxWallMs`；`observed_wall_ms` 只算 Worker 和清理。
+$L=10,S=2,U=0,R=6$ 时仅剩 2。用量已知、效果未确认时冻结该行，不冻结未用余额；用量未知时即使已清理，也保留 $Q-E$。次数超限为协议错误，非负实耗超过计费时长的部分记 `overrun_ms`。`session.ReduceGoal` 分开处理 `waiting_dispatch`、`waiting_publish` 和 `waiting_reconcile`（落库均为暂停且无到期时间）。仅当前完整验收位图可完结。`session.Store.UpdateGoalBudgetV2` 比较旧上限、修订与耗尽原因，保留签约摘要；空闲 watch 不凭空创建 Episode。
+
+Target 将执行者退出和检出清理分开；取消不证明任一事实。`session.Store.ResolveDispatchHold` 封住旧 owner 并在本地结算命令；只有已证未启动才能补签缺失的零用量取消回执。`report_contract_drift` 停止受管 Worker，不认证其输出。`runtime.RunSupervisor.RespawnDriftedTask` 沿用父级工作单元；第二个版本仍漂移须转人工。
+
+**已实现：Slice D（0054、Host 1.24）。** `session.startGroup` 接受同一 Goal、Episode、Target、基线下 1–8 个不同槽位。成员数不等于最大槽号。`session.settleStagedDispatch` 按完整原始调用核对，包括 ID 内的 `#`。提升时 `session.revalidateGroup` 调用 `session.AvailableBudget`，计数或毫秒逐维满足：
 
 $$
-V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
-V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+Q_{B,d}=\sum_{i\in B}Q_{i,d}\le L_d-S_d-U_d-R_{\neg B,d}.
 $$
 
-`VerifyCommit` 的 $V$ 是单次批准剩余验证毫秒，$b_i$ 为本段预扣，$t_i$ 为 UTC 开始毫秒，$e_i$ 为单调时钟实耗。$D$ 按操作取最早绝对截止：派单取订单、Goal 与执行授权；独立发布取 Goal、当前发布批准或信封及仍适用的上级授权，**不继承自然到期的执行窗口**。批准时冻结上限 `bot_dispatch_merges.publish_deadline_ms`，各段及发出前只可按现行权限收紧。显式撤回仍阻断未发操作。没有正余额或已到期不得开始；先持久化扣款，结束按段 ID 最多退一次差额，崩溃不明不退。 预扣和余额在 `verify_step`、`verify_remaining_ms` 恢复。B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
+只排除本批将被替换的原条件预留。提升失败整批释放；提升后逐槽结算一次。`session.Store.ClaimMerge` 对同一交付引用按可运行操作的入队时间、槽号、插入顺序串行仲裁。未核销的签发阻断该引用；冲突补偿不倒退兄弟已发布的提交。
+
+`session.appendDispatchNotices` 在 Claim 快照内取 4,096 字节能容纳的最长连续前缀。`session.consumeDispatchPage` 只在携带该页的主请求安全结算时推进：$C_{old}\le D\le O\le R$，有凭证时 $C_{new}=D$，否则 $C_{new}=C_{old}$（依次为 `consumed_seq`、`delivered_seq`、`observed_seq`、`result_seq`，单位为 Episode 内序号）。`session.projectBatches` 按已结决策计停滞，不按 Worker 数或唤醒次数计。调度修订不等于授权代次。
+
+**已实现：Slice E（0055、Host 1.25）。** `checkSeatCapacity` 从预留账本核算终身上限，零表示不限。跨 Goal 同一工位最多一张活单。`dispatchCognitionTools` 取项目开关与工单掩码的交集，不自动召回。审查员提交完整判决前只能看到父消息。`SendWorkerFact` 每发送者每 Run 最多 4 次、每次最多 8 人；先折叠排队中的旧修订，根下 1,000 行给直达消息预留 32 行。`applyWorkerMessages` 的事实后缀受 1,024 本地单位与剩余视图容量限制，仅确认选中的序号。
+
+`suggestSlots` / `slotHint` 取同一 Goal 最近至多 31 个已发布且有正耗时的样本。以 Worker 活跃时长 $T_w$ 与串行验证扣时 $C_m$ 的中位数（毫秒）计算 $\min(8,\max(1,\lfloor T_w/C_m\rfloor))$，无样本或 $C_m\le0$ 取 1。证书复用不计时，建议值不授权。`SendWorkerFact` 要求根下行数 $N_{root}+N_{new}-N_{coalesced}\le 1000-32$；`applyWorkerMessages` 每步最多注入 $\min(1024,\mathrm{ViewCap}-V_{used})$ 个本地单位，暂停后第二次收件共享该额度。`llm.complete` 分列本页注入量、实际 Usage 与已知缓存读取量。
+
+没有直送路由且显式授权 `@vision` 时，`prepareVision` 在首次发送前检查整组请求数：
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

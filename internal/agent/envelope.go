@@ -551,7 +551,7 @@ func (l *Loop) admit(
 	adm := session.RequestAdmission{
 		RequestID: id, SessionID: sessionID, RunID: opts.RunID, Step: int(step), Attempt: attempt,
 		Purpose: session.PurposeMain, FirstSeq: &first, LastSeq: &last,
-		Refs: refs, Notices: basis, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
+		Refs: refs, Attachments: proj.attachments, Notices: basis, ValidityFence: fence, FoldRevisions: proj.Window.FoldRevisions,
 		WithdrawnFolds: proj.Window.WithdrawnFolds, Shaken: proj.Window.Shaken, Withheld: opts.Withheld,
 		ToolSpecsDigest:   projection.ToolsDigest,
 		Prefix:            &shape,

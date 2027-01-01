@@ -116,7 +116,17 @@ func openStore(ctx context.Context, repositoryDir string, hooks ...migrate.StepH
 	if err != nil {
 		return nil, errors.Join(err, ws.Close())
 	}
-	return &Store{db: ws.DB, ws: ws, path: filepath.Join(repositoryDir, "lumencortex.db"), dbIncarnation: inc}, nil
+	s := &Store{db: ws.DB, ws: ws, path: filepath.Join(repositoryDir, "lumencortex.db"), dbIncarnation: inc}
+	if err := s.recoverDispatchHolds(ctx); err != nil {
+		return nil, errors.Join(err, ws.Close())
+	}
+	if err := s.BackfillCampaignUncertainty(ctx); err != nil {
+		return nil, errors.Join(err, ws.Close())
+	}
+	if err := s.sealInterruptedVerification(ctx); err != nil {
+		return nil, errors.Join(err, ws.Close())
+	}
+	return s, nil
 }
 
 func (s *Store) Path() string { return s.path }

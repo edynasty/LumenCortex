@@ -230,7 +230,7 @@ func (s *Store) SessionWithdrawn(ctx context.Context, sessionID string) (bool, e
 func (s *Store) Revocation(ctx context.Context, epoch int64) (Revocation, error) {
 	var raw string
 	err := s.db.QueryRowContext(ctx, `SELECT tombstone_json FROM source_fences
-		WHERE scope_kind = 'session' AND epoch = ? AND json_extract(tombstone_json, '$.epoch') = ? AND json_type(tombstone_json, '$.sessions') = 'array'`,
+		WHERE (scope_kind = 'session' OR (scope_kind='source' AND scope_ref GLOB 'attachment:*')) AND epoch = ? AND json_extract(tombstone_json, '$.epoch') = ? AND json_type(tombstone_json, '$.sessions') = 'array'`,
 		epoch, epoch).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Revocation{}, ErrNoRevocation

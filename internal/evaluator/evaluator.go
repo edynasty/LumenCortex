@@ -47,13 +47,14 @@ const (
 // Spec is one configured check. Work units and the completion gate refer to checks by ID; neither can
 // define a command.
 type Spec struct {
-	ID       string        `json:"id"`
-	Kind     string        `json:"kind"`
-	Command  string        `json:"command,omitempty"`
-	Schema   string        `json:"schema,omitempty"`
-	Files    []string      `json:"files,omitempty"`
-	Timeout  time.Duration `json:"timeout"`
-	Required bool          `json:"required"`
+	ReadOnlyDeps []config.ReadOnlyDep `json:"readOnlyDeps,omitempty"`
+	ID           string               `json:"id"`
+	Kind         string               `json:"kind"`
+	Command      string               `json:"command,omitempty"`
+	Schema       string               `json:"schema,omitempty"`
+	Files        []string             `json:"files,omitempty"`
+	Timeout      time.Duration        `json:"timeout"`
+	Required     bool                 `json:"required"`
 	// Source is the configuration file the check came from: global, or workspace (present only when
 	// the workspace is trusted; config drops an untrusted workspace's checks).
 	Source string `json:"source"`
@@ -73,16 +74,17 @@ type Spec struct {
 // specCanon is the canonical form a definition's digest covers: every field that changes what the
 // check runs or whether it is required, in a fixed order, and the content of its inputs.
 type specCanon struct {
-	ID            string   `json:"id"`
-	Kind          string   `json:"kind"`
-	Command       string   `json:"command"`
-	Schema        string   `json:"schema"`
-	Files         []string `json:"files"`
-	TimeoutMS     int64    `json:"timeoutMs"`
-	Required      bool     `json:"required"`
-	Source        string   `json:"source"`
-	Inputs        []Input  `json:"inputs,omitempty"`
-	FilesDeclared bool     `json:"filesDeclared,omitempty"`
+	ReadOnlyDeps  []config.ReadOnlyDep `json:"readOnlyDeps,omitempty"`
+	ID            string               `json:"id"`
+	Kind          string               `json:"kind"`
+	Command       string               `json:"command"`
+	Schema        string               `json:"schema"`
+	Files         []string             `json:"files"`
+	TimeoutMS     int64                `json:"timeoutMs"`
+	Required      bool                 `json:"required"`
+	Source        string               `json:"source"`
+	Inputs        []Input              `json:"inputs,omitempty"`
+	FilesDeclared bool                 `json:"filesDeclared,omitempty"`
 }
 
 func canon(s Spec) specCanon {
@@ -90,7 +92,7 @@ func canon(s Spec) specCanon {
 	if files == nil {
 		files = []string{}
 	}
-	return specCanon{ID: s.ID, Kind: s.Kind, Command: s.Command, Schema: s.Schema, Files: files,
+	return specCanon{ReadOnlyDeps: s.ReadOnlyDeps, ID: s.ID, Kind: s.Kind, Command: s.Command, Schema: s.Schema, Files: files,
 		TimeoutMS: s.Timeout.Milliseconds(), Required: s.Required, Source: s.Source, Inputs: s.Inputs,
 		FilesDeclared: s.FilesDeclared}
 }
@@ -130,7 +132,7 @@ func Specs(checks map[string]config.Check) []Spec {
 			timeout = config.DefaultCheckTimeout
 		}
 		out = append(out, Spec{
-			ID: id, Kind: c.Kind, Command: c.Command, Schema: c.Schema, Files: slices.Clone(c.Files),
+			ID: id, ReadOnlyDeps: slices.Clone(c.ReadOnlyDeps), Kind: c.Kind, Command: c.Command, Schema: c.Schema, Files: slices.Clone(c.Files),
 			// "files": [] is a declaration ("the command carries its own expectation"); an absent
 			// files key is not. slices.Clone keeps nil for absent.
 			FilesDeclared: c.Files != nil,

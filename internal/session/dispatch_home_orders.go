@@ -15,23 +15,34 @@ func insertDispatchOrder(ctx context.Context, c *sql.Conn, o *dispatch.Order, te
 	if err != nil {
 		return err
 	}
-	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,config_digest,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.ConfigDigest, o.Digest)
+	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,spec_version,config_digest,digest,envelope_id,work_unit_id,contract_rev) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.Version(), o.ConfigDigest, o.Digest, nullString(o.EnvelopeID), o.WorkUnitID, o.ContractRev)
 	return err
 }
 
 func prepareDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms int64) (dispatch.Receipt, error) {
 	var empty dispatch.Receipt
-	if dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
+	if cmd.Spec.EnvelopeID != "" || (cmd.Spec.SpecVersion == 2) != (cmd.ContractMinor == 21) || dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
 		return empty, ErrInvalid
 	}
 	g, err := readGoal(ctx, c, cmd.Spec.GoalID)
 	if err != nil {
 		return empty, err
 	}
+	if cmd.Spec.Version() != g.AcceptanceVersion {
+		return empty, ErrInvalid
+	}
+	if cmd.Spec.SpecVersion == 2 {
+		cmd.Spec = dispatch.CanonicalSpec(cmd.Spec)
+		if err := checkCandidateOrder(ctx, c, cmd.Spec, g); err != nil {
+			return empty, err
+		}
+	} else if cmd.Spec.Delivery {
+		return empty, ErrInvalid
+	}
 	if g.BotID != cmd.BotID || g.AuthorityRevision != cmd.AuthorityRevision || g.Mode != "watch" && g.BindingID != "" && g.BindingID != cmd.Spec.BindingID {
 		return empty, ErrBotAuthority
 	}
-	if !g.Enabled || g.Desired != "active" || g.State != "draft" && g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "awaiting_card" {
+	if !g.Enabled || g.Desired != "active" || g.Reason == "reduce_pending" || g.State != "draft" && g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "awaiting_card" {
 		return empty, ErrInvalidTransition
 	}
 	if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
@@ -56,12 +67,60 @@ func prepareDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms 
 	return dispatchReceipt(o), nil
 }
 
+// Preparing, granting and starting all bind to the same managed head. An
+// already-prepared order cannot silently cross a later publication.
+func checkCandidateOrder(ctx context.Context, c *sql.Conn, spec dispatch.Spec, g Goal) error {
+	if g.Acceptance.Candidate == nil || spec.Delivery != g.Acceptance.Delivery || spec.FinalSHA256 != g.Acceptance.FinalSHA256 {
+		return ErrBotConflict
+	}
+	want := *g.Acceptance.Candidate
+	if spec.Delivery {
+		if err := c.QueryRowContext(ctx, `SELECT coalesce((SELECT candidate_oid FROM bot_dispatch_merges WHERE goal_id=? AND state='applied' ORDER BY (result_seq IS NOT NULL) DESC,settled_ms DESC,result_seq DESC,rowid DESC LIMIT 1),?)`, g.ID, want.BaseOID).Scan(&want.BaseOID); err != nil {
+			return err
+		}
+	}
+	if !spec.Candidate.MatchesGoal(&want) {
+		return ErrBotConflict
+	}
+	return nil
+}
+
+// The base is immutable at admission. A sibling may later advance the
+// delivery head; only the publisher rebases and verifies the integrated tree.
+func checkAdmittedCandidate(spec dispatch.Spec, g Goal) error {
+	if g.Acceptance.Candidate == nil || spec.Candidate == nil || spec.Delivery != g.Acceptance.Delivery || spec.FinalSHA256 != g.Acceptance.FinalSHA256 {
+		return ErrBotConflict
+	}
+	want := *g.Acceptance.Candidate
+	if spec.Delivery {
+		want.BaseOID = spec.Candidate.BaseOID
+	}
+	if !spec.Candidate.MatchesGoal(&want) {
+		return ErrBotConflict
+	}
+	return nil
+}
+
 func checkDispatchOrder(ctx context.Context, c *sql.Conn, o dispatch.Order, g Goal, ms int64) (Routine, error) {
 	if g.ID != o.GoalID || o.BotID != g.BotID || o.AuthorityRevision != g.AuthorityRevision || !g.Enabled || g.Desired != "active" || o.EpisodeID != "" && o.EpisodeID != g.EpisodeID || ms >= g.Limits.DeadlineMS || ms >= o.Limits.DeadlineMS || dispatch.OrderDigest(o) != o.Digest {
 		return Routine{}, ErrBotAuthority
 	}
 	if err := requireBotAuthority(ctx, c, g.BotID, g.AuthorityRevision, g.BindingID); err != nil {
 		return Routine{}, err
+	}
+	if err := checkEnvelopeForOrder(ctx, c, o, ms); err != nil {
+		return Routine{}, err
+	}
+	if o.SpecVersion == 2 && g.Acceptance.Delivery {
+		var err error
+		if o.State == "consumed" {
+			err = checkAdmittedCandidate(o.Spec, g)
+		} else {
+			err = checkCandidateOrder(ctx, c, o.Spec, g)
+		}
+		if err != nil {
+			return Routine{}, err
+		}
 	}
 	r, err := admittedRoutine(ctx, c, g, ms)
 	if err != nil {
@@ -94,6 +153,9 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 	if err != nil {
 		return empty, err
 	}
+	if o.EnvelopeID != "" && cmd.Action != "revoke" || (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && cmd.Digest != o.Digest {
+		return empty, ErrBotConflict
+	}
 	if cmd.Revision != o.Revision || cmd.Digest != "" && cmd.Digest != o.Digest {
 		return empty, ErrBotConflict
 	}
@@ -108,6 +170,11 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 			return empty, err
 		}
 		o.State = "revoked"
+		if o.SpecVersion == 2 {
+			if err := reduceAfterFact(ctx, c, o.GoalID, ms); err != nil {
+				return empty, err
+			}
+		}
 		return dispatchReceipt(o), nil
 	}
 	if cmd.Digest != o.Digest || cmd.ConfigDigest != "" && cmd.ConfigDigest != o.ConfigDigest {
@@ -120,7 +187,7 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 	if err != nil {
 		return empty, err
 	}
-	if g.State != "draft" && g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "awaiting_card" {
+	if g.Reason == "reduce_pending" || g.State != "draft" && g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "awaiting_card" {
 		return empty, ErrInvalidTransition
 	}
 	if _, err := checkDispatchOrder(ctx, c, o, g, ms); err != nil {
@@ -168,7 +235,7 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 func materializeDispatchOrder(ctx context.Context, c *sql.Conn, goalID, episodeID string) error {
 	var template string
 	err := c.QueryRowContext(ctx, `SELECT o.order_id FROM bot_work_orders o JOIN bot_execution_grants a USING(order_id)
- JOIN routines r ON r.routine_id=o.routine_id WHERE o.goal_id=? AND r.state='enabled' AND a.state='active'
+ JOIN routines r ON r.routine_id=o.routine_id WHERE o.goal_id=? AND o.envelope_id IS NULL AND r.state='enabled' AND a.state='active'
  AND a.expires_ms>CAST(unixepoch('subsec')*1000 AS INTEGER) AND NOT EXISTS(SELECT 1 FROM bot_work_orders d WHERE d.template_id=o.order_id AND d.episode_id=?)`, goalID, episodeID).Scan(&template)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

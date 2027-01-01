@@ -54,14 +54,14 @@ func admitDispatchTool(ctx context.Context, c *sql.Conn, a ExecutionAdmission) e
 	if !answered {
 		return ErrRunAdmission
 	}
-	return admitDispatchUnit(ctx, c, a.SessionID, a.RunID, true)
+	return admitDispatchUnit(ctx, c, a.SessionID, a.RunID, true, 0)
 }
 
 // The unit and its envelope/execution commit together. Unknown sends are not
 // retries; only a proven pre-send failure releases request capacity. The
 // counters survive a privacy purge so removed receipts cannot masquerade as
 // unused reservations. All offered tools, including reads, have executions.
-func admitDispatchUnit(ctx context.Context, c *sql.Conn, id, run string, tool bool) error {
+func admitDispatchUnit(ctx context.Context, c *sql.Conn, id, run string, tool bool, remaining int) error {
 	t, ok := ctx.Value(dispatchTargetKey{}).(dispatch.Ticket)
 	if !ok || t.Target.SessionID != id || t.Harness != dispatch.Native || run == "" {
 		return ErrRunAdmission
@@ -90,11 +90,11 @@ func admitDispatchUnit(ctx context.Context, c *sql.Conn, id, run string, tool bo
 	if unavailable {
 		return ErrGoalBudget
 	}
-	query := `UPDATE dispatch_tickets SET requests=requests+1 WHERE session_id=?1 AND requests<request_limit`
+	query := `UPDATE dispatch_tickets SET requests=requests+1 WHERE session_id=?1 AND requests+?2<request_limit`
 	if tool {
-		query = `UPDATE dispatch_tickets SET tools=tools+1 WHERE session_id=?1 AND tools<tool_limit`
+		query = `UPDATE dispatch_tickets SET tools=tools+1 WHERE session_id=?1 AND tools+?2<tool_limit`
 	}
-	res, err := c.ExecContext(ctx, query, id)
+	res, err := c.ExecContext(ctx, query, id, remaining)
 	if err != nil {
 		return err
 	}

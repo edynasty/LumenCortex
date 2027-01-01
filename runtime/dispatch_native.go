@@ -28,10 +28,43 @@ func (e *Engine) DispatchAssessment(ctx context.Context, spec dispatch.Spec) (di
 	return assessment, err
 }
 
+// DispatchProfile resolves posture only. Model/credential selection always
+// remains the signed native route, never a project agent's model override.
+func (e *Engine) DispatchProfile(id string) (config.AgentInfo, error) {
+	if id == "" || id == "default" {
+		return config.AgentInfo{}, nil
+	}
+	cfg, err := e.runConfig("")
+	if err != nil {
+		return config.AgentInfo{}, err
+	}
+	eff := cfg.Effective()
+	a, ok := eff.Agent(id)
+	if !eff.Trusted || !ok || !a.ForDelegation() || a.Digest == "" {
+		return config.AgentInfo{}, dispatch.ErrContract
+	}
+	return a, nil
+}
+func dispatchCognitionTools(mode string, enabled bool) []string {
+	if !enabled {
+		return nil
+	}
+	switch mode {
+	case "read_only":
+		return []string{"recall_experiences", "assess_cognition"}
+	case "read_propose":
+		return []string{"recall_experiences", "assess_cognition", "adopt_experience", "propose_experience"}
+	}
+	return nil
+}
+
 type nativeDispatch struct {
-	plan   *modelPlan
-	budget config.Budget
-	allow  []string
+	cfg     *config.Config
+	profile config.AgentInfo
+	denied  []string
+	plan    *modelPlan
+	budget  config.Budget
+	allow   []string
 }
 
 func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch.Assessment, *nativeDispatch, error) {
@@ -69,6 +102,10 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 	if len(spec.Paths) > 0 && spec.Limits.Tools > 0 && spec.Limits.Files > 0 {
 		policy = toolset.PolicyWorkspace
 	}
+	profile, err := e.DispatchProfile(spec.ProfileID)
+	if err != nil || profile.Digest != spec.ProfileDigest || profile.Policy == config.PolicyReadOnly && policy != toolset.PolicyReadOnly {
+		return a, nil, dispatch.ErrContract
+	}
 	plan, err := resolveModelPlan(cfg, startRequest{defaultAgent: config.AgentDefault, grant: agent.AgentGrant{Policy: policy}})
 	if err != nil {
 		return a, nil, ErrUnknownModel
@@ -90,7 +127,17 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 		if plan.grant.Policy == toolset.PolicyWorkspace {
 			allow = append(allow, "write_file", "replace_in_file", "edit_lines")
 		}
+		if spec.SpecVersion == 2 {
+			allow = append(allow, "search_text", "find_files", "run_pinned_checks", toolset.ToolReportContractDrift)
+			allow = slices.DeleteFunc(allow, func(name string) bool { return !slices.Contains(spec.Candidate.Tools, name) })
+			if len(allow) != len(spec.Candidate.Tools) {
+				return a, nil, dispatch.ErrContract
+			}
+		}
 		allow = slices.DeleteFunc(allow, func(name string) bool { return slices.Contains(denied, name) })
+		if spec.SpecVersion == 2 && len(allow) != len(spec.Candidate.Tools) {
+			return a, nil, dispatch.ErrContract
+		}
 	}
 	budget := runBudget(plan.resolved.Profile, effective.Execution.Budget, nil)
 	route, err := plan.childRouteDigest(childRouteVersion)
@@ -106,9 +153,21 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 	if err != nil {
 		return a, nil, err
 	}
+	if spec.SpecVersion == 2 {
+		pin = append(pin, []byte("\x00v2:private-subject:offline:cold:"+dispatch.CheckSetDigest(spec.Candidate.AllowedChecks))...)
+	}
+	if chain := cfg.AuxiliaryCandidates("@vision"); len(chain) > 0 && spec.SpecVersion == 2 {
+		for _, candidate := range chain {
+			m, err := cfg.Resolve(candidate.Model)
+			if err != nil {
+				return a, nil, err
+			}
+			pin = append(pin, []byte("\x00vision:"+modelRouteDigest(m))...)
+		}
+	}
 	a.ConfigDigest, a.Model, a.Mode = config.Digest(pin), string(plan.session), plan.grant.Policy
 	a.Confirmed, a.Admissible, a.Steer = true, true, true
-	return a, &nativeDispatch{plan: plan, budget: budget, allow: allow}, nil
+	return a, &nativeDispatch{cfg: cfg, plan: plan, budget: budget, allow: allow, profile: profile, denied: denied}, nil
 }
 
 // Reads are promoted to durable execution admissions by RecordExperienceActions.
@@ -126,10 +185,23 @@ type dispatchTools struct {
 	set          *toolset.Set
 	root         string
 	allow, paths []string
+	candidate    *dispatch.Candidate
+	feedback     func(context.Context) (protocol.ToolResult, error)
 }
 
+func (d dispatchTools) SentinelSpecs() []protocol.ToolSpec {
+	if slices.Contains(d.allow, toolset.ToolReportContractDrift) {
+		return []protocol.ToolSpec{toolset.ContractDriftSpec()}
+	}
+	return nil
+}
 func (d dispatchTools) Specs(allow []string) []protocol.ToolSpec {
-	return d.set.Specs(boundChildTools(allow, d.allow))
+	names := boundChildTools(allow, d.allow)
+	specs := d.set.Specs(names)
+	if slices.Contains(names, "run_pinned_checks") {
+		specs = append(specs, protocol.ToolSpec{Name: "run_pinned_checks", Permission: "read", Description: "Check the current files against the approved checks in isolation. Feedback only; not a final verification.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}})
+	}
+	return specs
 }
 
 func (d dispatchTools) WorkUnitToolsEnabled() bool { return false }
@@ -137,10 +209,25 @@ func (d dispatchTools) WorkUnitToolsEnabled() bool { return false }
 func (d dispatchTools) Execute(ctx context.Context, name string, args map[string]any, output func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	allowed := slices.Contains(d.allow, name)
 	switch name {
-	case "read_file", "list_dir":
+	case "recall_experiences", "assess_cognition", "adopt_experience", "propose_experience":
+	// Only the four explicitly masked tools; never replay an experience.
+	case "run_pinned_checks":
+		if allowed && len(args) == 0 && d.feedback != nil {
+			return d.feedback(ctx)
+		}
+		allowed = false
+	case "read_file", "list_dir", "search_text", "find_files":
+		if d.candidate != nil {
+			p, _ := args["path"].(string)
+			if p == "" {
+				p = "."
+			}
+			_, batch := args["files"]
+			allowed = allowed && !batch && (dispatch.InScope(p, d.paths) || dispatch.InScope(p, d.candidate.ReadDeps)) && d.literalPath(p)
+		}
 	case "write_file", "replace_in_file", "edit_lines":
 		path, _ := args["path"].(string)
-		allowed = allowed && d.permitsWrite(path)
+		allowed = allowed && d.permitsWrite(path) && (d.candidate == nil || !d.candidate.Protected(path))
 	default:
 		allowed = false
 	}
@@ -159,8 +246,17 @@ func (d dispatchTools) permitsWrite(path string) bool {
 	}) {
 		return false
 	}
+	return d.literalPath(path)
+}
+func (d dispatchTools) literalPath(path string) bool {
+	if !fs.ValidPath(path) || strings.ContainsAny(path, `\:`) {
+		return false
+	}
 	current := d.root
 	for part := range strings.SplitSeq(path, "/") {
+		if d.candidate != nil && (strings.EqualFold(part, ".git") || strings.EqualFold(part, ".lumencortex")) {
+			return false
+		}
 		current = filepath.Join(current, part)
 		entry, err := os.Lstat(current)
 		if errors.Is(err, os.ErrNotExist) {
@@ -176,12 +272,21 @@ func (d dispatchTools) permitsWrite(path string) bool {
 // Build only capabilities the dispatch owns, never the ambient project's
 // interactive tool graph. The actual native loop, terminal transaction, usage
 // admissions and run outcome recorder are shared with ordinary native runs.
-func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, job dispatch.Job, hooks dispatch.Hooks, root string, start *session.RunStart) (*preparedRun, error) {
+func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, job dispatch.Job, hooks dispatch.Hooks, root string, baseline repository.DispatchBaseline, start *session.RunStart) (*preparedRun, error) {
 	plan := d.plan
 	protected := e.protected
 	protected.WP8 = true
 	id := start.Dispatch.Target.SessionID
-	set, err := toolset.New(toolset.Options{Workspace: root, SessionID: id, Policy: plan.grant.Policy, Protected: protected,
+	var access toolset.CognitiveAccess
+	if job.Order.Limits.Tools > 0 {
+		for _, name := range dispatchCognitionTools(job.Order.Cognition(), start.Admission.Enabled) {
+			if !slices.Contains(d.denied, name) {
+				d.allow = append(d.allow, name)
+				access = cognitiveAccess{engine: e, sessionID: id, runID: start.RunID}
+			}
+		}
+	}
+	set, err := toolset.New(toolset.Options{Workspace: root, SessionID: id, Policy: plan.grant.Policy, Protected: protected, Cognitive: access,
 		NoBashPipeProbe: true, NoRecall: true, NoWorkUnits: true, SingleReadFile: true})
 	if err != nil {
 		return nil, err
@@ -205,11 +310,49 @@ func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, j
 	opts := agent.Options{RunID: start.RunID, Session: plan.session, EffortDefault: plan.effort, Budget: budget,
 		Deadline: time.UnixMilli(job.DeadlineMS), Decisions: []agent.Decision{plan.agentDecision, plan.decision},
 		ToolAllowlist: d.allow, SystemPrompt: agent.SystemPrompt(false, authority), RecordExperienceActions: true}
+	if d.profile.ID != "" {
+		start.AgentID = &d.profile.ID
+		opts.SystemPrompt += "\n" + d.profile.Instructions
+	}
 	if p := plan.resolved.Profile; p != nil {
 		opts.MaxSteps, opts.MaxToolCallsPerStep = p.MaxSteps, p.MaxToolCallsPerStep
 	}
+	tools := dispatchTools{set: set, root: root, allow: d.allow, paths: job.Order.Paths, candidate: job.Order.Candidate}
+	if slices.Contains(d.allow, "run_pinned_checks") {
+		// Feedback uses the worker's request guard and deadline, never the
+		// terminal verification ledger, candidate ref or final certificate.
+		tools.feedback = func(ctx context.Context) (protocol.ToolResult, error) {
+			if err := hooks.Guard(ctx, ctx.Err); err != nil {
+				return protocol.ToolResult{}, err
+			}
+			w, err := repository.MeasureDispatchWitness(ctx, baseline, job.Order.Spec)
+			if err != nil {
+				return protocol.ToolResult{Content: `{"error":"candidate outside approved scope"}`, Denied: true}, nil
+			}
+			t := *start.Dispatch
+			created, _, _, err := e.store.VerificationClock(ctx, t)
+			if err != nil {
+				return protocol.ToolResult{}, err
+			}
+			sealed, err := repository.SealCandidateTree(ctx, w, t.ID, created)
+			if err != nil {
+				return protocol.ToolResult{}, err
+			}
+			c := job.Order.Candidate
+			cert, err := e.verifyGroup(ctx, t, c.BaseOID, sealed.CommitOID, c.AllowedChecks)
+			if err != nil {
+				return protocol.ToolResult{}, err
+			}
+			passed := make(map[string]bool, len(c.AllowedChecks))
+			for i, p := range c.AllowedChecks {
+				passed[p.ID] = cert.PassedBitmap&(1<<i) != 0
+			}
+			raw, err := json.Marshal(passed)
+			return protocol.ToolResult{OK: err == nil, Content: string(raw)}, err
+		}
+	}
 	return &preparedRun{engine: e, sessionID: id, runID: start.RunID, admission: *start.Admission, loopOpts: opts,
-		loop: agent.Loop{Models: plan.models, Snapshots: snapshots, Tools: dispatchTools{set: set, root: root, allow: d.allow, paths: job.Order.Paths},
+		loop: agent.Loop{Models: plan.models, Vision: e.visionRoute(d.cfg, plan.models), Snapshots: snapshots, Tools: tools,
 			Emit: func(event agent.Event) { e.events.publish(event.Type, event.SessionID, event.Data) },
 		}}, nil
 }

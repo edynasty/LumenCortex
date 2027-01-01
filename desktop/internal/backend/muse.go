@@ -58,6 +58,16 @@ func museDecode[T any](raw json.RawMessage) (T, error) {
 		fields = []string{"archived"}
 	case hostapi.NotificationChannelPutRequest:
 		fields = []string{"expectedRevision"}
+	case hostapi.MergeDecision:
+		fields = []string{"expectedRevision", "expectedFence"}
+	case hostapi.PrepareEnvelopeRequest:
+		fields = []string{"expectedRevision", "spec"}
+	case hostapi.EnvelopeCAS:
+		fields = []string{"expectedRevision", "expectedDigest", "external"}
+	case hostapi.GoalBudgetUpdateRequestV2:
+		fields = []string{"expectedRevision", "expectedDigest", "before", "after"}
+	case hostapi.MergeResolution:
+		fields = []string{"expectedFence"}
 	}
 	if fields != nil {
 		var p map[string]json.RawMessage
@@ -99,6 +109,14 @@ func museWrite[P, R any](method string, call func(*hostclient.Client, context.Co
 }
 
 var museOperations = map[string]museOperation{
+	"GoalBudgetUpdateV2":  museWrite(hostapi.MethodGoalBudgetUpdateV2, (*hostclient.Client).GoalBudgetUpdateV2),
+	"DelegationPrepare":   museWrite(hostapi.MethodDelegationPrepare, (*hostclient.Client).DelegationPrepare),
+	"DelegationAuthorize": museWrite(hostapi.MethodDelegationAuthorize, (*hostclient.Client).DelegationAuthorize),
+	"DelegationRevoke":    museWrite(hostapi.MethodDelegationRevoke, (*hostclient.Client).DelegationRevoke),
+	"DelegationList":      museRead(hostapi.MethodDelegationList, (*hostclient.Client).DelegationList),
+	"GoalGetV2":           museRead(hostapi.MethodGoalGetV2, (*hostclient.Client).GoalGetV2),
+	"GoalBudgetGetV2":     museRead(hostapi.MethodGoalBudgetGetV2, (*hostclient.Client).GoalBudgetGetV2),
+
 	"BotSoulGet":                 museRead(hostapi.MethodBotSoulGet, (*hostclient.Client).BotSoulGet),
 	"BotSoulUpdate":              museWrite(hostapi.MethodBotSoulUpdate, (*hostclient.Client).BotSoulUpdate),
 	"BotSkillList":               museRead(hostapi.MethodBotSkillList, (*hostclient.Client).BotSkillList),
@@ -131,6 +149,7 @@ var museOperations = map[string]museOperation{
 	"BotBindingPut":              museWrite(hostapi.MethodBotBindingPut, (*hostclient.Client).BotBindingPut),
 	"BotBindingRevoke":           museWrite(hostapi.MethodBotBindingRevoke, (*hostclient.Client).BotBindingRevoke),
 	"GoalCreate":                 museWrite(hostapi.MethodGoalCreate, (*hostclient.Client).GoalCreate),
+	"GoalCreateDelivery":         museWrite(hostapi.MethodGoalCreateDelivery, (*hostclient.Client).GoalCreateDelivery),
 	"GoalAuthorize":              museWrite(hostapi.MethodGoalAuthorize, (*hostclient.Client).GoalAuthorize),
 	"GoalPause":                  museWrite(hostapi.MethodGoalPause, (*hostclient.Client).GoalPause),
 	"GoalResume":                 museWrite(hostapi.MethodGoalResume, (*hostclient.Client).GoalResume),
@@ -176,10 +195,20 @@ var museOperations = map[string]museOperation{
 	"DispatchRevoke":             museWrite(hostapi.MethodDispatchRevoke, (*hostclient.Client).DispatchRevoke),
 	"DispatchInstruction":        museWrite(hostapi.MethodDispatchInstruction, (*hostclient.Client).DispatchInstruction),
 	"DispatchProbe":              museWrite(hostapi.MethodDispatchProbe, (*hostclient.Client).DispatchProbe),
+	"RosterAppoint":              museWrite(hostapi.MethodRosterAppoint, (*hostclient.Client).RosterAppoint),
+	"RosterClone":                museWrite(hostapi.MethodRosterClone, (*hostclient.Client).RosterClone),
+	"RosterUpdate":               museWrite(hostapi.MethodRosterUpdate, (*hostclient.Client).RosterUpdate),
+	"RosterArchive":              museWrite(hostapi.MethodRosterArchive, (*hostclient.Client).RosterArchive),
+	"RosterList":                 museRead(hostapi.MethodRosterList, (*hostclient.Client).RosterList),
+	"DispatchStartBatch":         museWrite(hostapi.MethodDispatchStartBatch, (*hostclient.Client).DispatchStartBatch),
 	"DispatchStart":              museWrite(hostapi.MethodDispatchStart, (*hostclient.Client).DispatchStart),
 	"DispatchSteer":              museWrite(hostapi.MethodDispatchSteer, (*hostclient.Client).DispatchSteer),
 	"DispatchCancel":             museWrite(hostapi.MethodDispatchCancel, (*hostclient.Client).DispatchCancel),
 	"DispatchEffectResolve":      museWrite(hostapi.MethodDispatchEffectResolve, (*hostclient.Client).DispatchEffectResolve),
+	"DispatchMerge":              museWrite(hostapi.MethodDispatchMerge, (*hostclient.Client).DispatchMerge),
+	"DispatchMerges":             museRead(hostapi.MethodDispatchMerges, (*hostclient.Client).DispatchMerges),
+	"DispatchCancelMerge":        museWrite(hostapi.MethodDispatchCancelMerge, (*hostclient.Client).DispatchCancelMerge),
+	"DispatchResolveMerge":       museWrite(hostapi.MethodDispatchResolveMerge, (*hostclient.Client).DispatchResolveMerge),
 	"DispatchAnswerPermission":   museRead(hostapi.MethodDispatchAnswerPermission, (*hostclient.Client).DispatchAnswerPermission),
 	"Workspaces":                 museRead(hostapi.MethodWorkspaceList, museWorkspaces),
 	"Receipt":                    museRead(hostapi.MethodCommandReceipt, museReceipt),
@@ -242,6 +271,8 @@ func museMissing(c *hostclient.Client, op museOperation) []string {
 		caps = append(caps, hostapi.CapBotMemoryRead)
 	case hostapi.MethodGoalCreate:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead)
+	case hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2:
+		caps = append(caps, hostapi.CapGoalAuthorize)
 	case hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
 		caps = append(caps, hostapi.CapBotInteract, hostapi.CapBotMemoryRead, hostapi.CapGoalManage, hostapi.CapGoalAuthorize)
 	}

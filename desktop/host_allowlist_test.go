@@ -360,12 +360,27 @@ func TestHostDirectAllowlist(t *testing.T) {
 	if len(muse.CoreCalls) != 0 {
 		t.Errorf("MuseCall: operation table bypasses the Host: %v", muse.CoreCalls)
 	}
-	for _, method := range []string{"BotSoulGet", "BotChatSend", "NotificationChannelTest", "CommandReceipt", "WorkspaceList"} {
+	for _, method := range []string{
+		"BotSoulGet", "BotChatSend", "NotificationChannelTest", "CommandReceipt", "WorkspaceList",
+		"GoalGetV2", "GoalBudgetGetV2", "GoalBudgetUpdateV2", "DelegationPrepare", "DelegationAuthorize", "DelegationRevoke", "DelegationList",
+		"GoalCreateDelivery", "DispatchMerge", "DispatchMerges", "DispatchCancelMerge", "DispatchResolveMerge",
+	} {
 		if !contains(muse.HostCalls, "(*hostclient.Client)."+method) {
 			t.Errorf("MuseCall: operation table no longer reaches hostclient.Client.%s", method)
 		}
 	}
 
+	for binding, method := range map[string]string{
+		"DispatchHolds": "WorktreesDispatchHolds", "ResolveDispatchHold": "WorktreesResolveDispatchHold", "RespawnDriftedHubTask": "HubRespawnDriftedTask",
+		"VerifyAndApplySessionWorktree": "WorktreesVerifyAndApply",
+		"ResolveWorktreeApply":          "WorktreesResolveApply",
+	} {
+		e := computed[binding]
+		sdk := "(*hostclient.Client)." + method
+		if len(e.CoreCalls) != 0 || !contains(e.HostCalls, sdk) || contains(muse.HostCalls, sdk) {
+			t.Errorf("%s must use its attached SDK command outside MuseCall: core=%v host=%v", binding, e.CoreCalls, e.HostCalls)
+		}
+	}
 	raw, err := os.ReadFile(hostAllowlistPath)
 	if err != nil && !*updateHostAllowlist {
 		t.Fatal(err)

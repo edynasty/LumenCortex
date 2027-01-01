@@ -25,6 +25,7 @@ type mutationEffect struct {
 	committed   bool
 	sessionID   string
 	disposition string
+	apply       *session.HostCommandReceipt
 }
 
 func (h *callEnv) markEffectInProgress() {
@@ -193,7 +194,14 @@ func canonicalIntentPreimage(method string, raw json.RawMessage, requiredCaps []
 	}
 	if err == nil && obj != nil {
 		delete(obj, "commandNamespace")
-		delete(obj, "commandId")
+		if method != hostapi.MethodWorktreesResolveApply {
+			delete(obj, "commandId") // resolveApply's commandId is the original obligation
+		}
+		if method == hostapi.MethodWorktreesVerifyAndApply || method == hostapi.MethodWorktreesResolveApply {
+			// Reconnection rotates the attachment. P4 checks the current one and
+			// the original physical checkout separately from the durable intent.
+			delete(obj, "attachmentId")
+		}
 		if method == hostapi.MethodRecoveryChildAuthorize || method == hostapi.MethodRecoveryChildRecover {
 			if v, ok := obj["confirmWorktreeDigest"]; ok && v == "" {
 				delete(obj, "confirmWorktreeDigest")
@@ -1029,6 +1037,11 @@ func (h *callEnv) durableLookupReceipt(ctx context.Context, req hostapi.ReceiptR
 		return hostapi.CommandReceipt{}, hostapi.NewError(hostapi.CodeNotFound, "no command with this id was received for this session")
 	}
 	out := durableToPublicReceipt(rec)
+	if rec.Method == hostapi.MethodWorktreesVerifyAndApply && rec.Disposition == session.HostDispositionOutcomeUnknown && h.outboundReceiptProof != nil {
+		if v, ok := pendingApplyView(*h.outboundReceiptProof); ok {
+			out.DispositionRef = hostapi.MethodWorktreesResolveApply + ":" + v.State + ":" + v.ProofDigest
+		}
+	}
 	// Receipt lookup is not an opt-in request for the command's structured refusal details.
 	if out.Error != nil && len(out.Error.Details) > 0 && (rec.Method == hostapi.MethodStartIntent || rec.Method == hostapi.MethodStartExecution || rec.Method == hostapi.MethodDeleteSession || strings.HasPrefix(rec.Method, "recovery.child.")) {
 		cp := *out.Error
@@ -1277,6 +1290,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		}
 		baseRec.ResultJSON = meta
 	}
+	if m.Name == hostapi.MethodWorktreesVerifyAndApply || m.Name == hostapi.MethodWorktreesResolveApply {
+		return env.callApply(ctx, baseRec, write)
+	}
 	existing, created, err := f.reserveWithContinuity(ctx, env.cc, baseRec)
 	if err != nil {
 		return err
@@ -1293,6 +1309,9 @@ func (f *WorkspaceFacade) callDurableWorkspaceMutation(
 		return f.deliverReplayedMutation(ctx, env, m.Capability, grant, reqCaps, *existing, write)
 	}
 
+	if m.Name == hostapi.MethodWorktreesResolveDispatchHold {
+		return env.resolveTargetHold(ctx, baseRec, write)
+	}
 	env.effect = &mutationEffect{}
 	var resp any
 	var execErr error

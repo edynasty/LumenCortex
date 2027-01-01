@@ -251,8 +251,9 @@ type ExecutionResult struct {
 // ToolCommit is one tool result: the transcript row, the Task State version it caused, the execution
 // post record of an admitted tool and the derived edges, committed together.
 type ToolCommit struct {
-	SessionID string
-	RunID     string
+	ToolImageDigests []string `json:"-"`
+	SessionID        string
+	RunID            string
 	// Message is the tool row (role tool).
 	Message protocol.Message
 	// OK is the tool's reported result, independent of execution provenance. Nil means unknown.
@@ -285,7 +286,7 @@ func (c ToolCommit) validate() error {
 			c.Message.Origin != "" || c.OK == nil || !*c.OK || c.Execution == nil || c.Execution.Outcome != OutcomeComplete {
 			return invalid("Sentinel requires the successful tool execution")
 		}
-	} else if (c.Message.Name == "show_card" || c.Message.Name == "propose_routine" || IsWorkspaceTool(c.Message.Name)) &&
+	} else if (c.Message.Name == "show_card" || c.Message.Name == "propose_routine" || c.Message.Name == "report_contract_drift" || IsWorkspaceTool(c.Message.Name)) &&
 		(c.OK != nil && *c.OK || c.Execution != nil && c.Execution.Outcome == OutcomeComplete) {
 		return invalid("successful Sentinel execution requires its domain record")
 	}
@@ -382,7 +383,7 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 			if outcome != OutcomeAdmitted {
 				return fmt.Errorf("%w: execution %s is %s", ErrInvalidTransition, x.ExecutionID, outcome)
 			}
-			if (tool == "probe" || tool == "show_card" || tool == "propose_routine" || IsWorkspaceTool(tool)) && c.Message.Name != tool {
+			if (tool == "probe" || tool == "show_card" || tool == "propose_routine" || tool == "report_contract_drift" || IsWorkspaceTool(tool)) && c.Message.Name != tool {
 				return invalid("%s execution requires a matching result", tool)
 			}
 			preUnavailable = pre == 1
@@ -422,6 +423,11 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		}
 		if seq, err = appendMessageRow(ctx, conn, c.SessionID, "tool", raw, ""); err != nil {
 			return err
+		}
+		if len(c.ToolImageDigests) > 0 {
+			if err := freezeToolImages(ctx, conn, c, seq); err != nil {
+				return err
+			}
 		}
 		if taskState != nil {
 			if version, err = putTaskState(ctx, conn, c.SessionID, *taskState); err != nil {

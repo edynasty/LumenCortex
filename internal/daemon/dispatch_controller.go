@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -31,12 +32,24 @@ func dispatchCapsAllowed(c *AuthenticatedClient, external bool) bool {
 	}
 	return true
 }
-func dispatchToolsFor(c *AuthenticatedClient, orders []dispatch.Order) []string {
+func dispatchToolsFor(c *AuthenticatedClient, orders []dispatch.Order, env dispatch.Envelope) []string {
+	if env.ID != "" && env.ClientID == c.ClientID && env.ExpiresMS > time.Now().UnixMilli() {
+		caps := append(executionCaps(slices.Contains(env.AllowedHarnesses, dispatch.OMP)), hostapi.CapDispatchInspect, hostapi.CapGoalInspect)
+		for _, cap := range caps {
+			if !c.Gate.Permitted(cap) {
+				return nil
+			}
+		}
+		if c.Gate.Permitted(hostapi.CapDispatchControl) {
+			caps = append(caps, hostapi.CapDispatchControl)
+		}
+		return caps
+	}
 	var granted, external bool
 	for _, o := range orders {
 		// Consumption changes available data, not the tool schema of this
 		// authorized Goal. A second Start is still refused by the ledger.
-		if o.State == "authorized" || o.State == "consumed" {
+		if o.SpecVersion != 2 && (o.State == "authorized" || o.State == "consumed") {
 			granted = true
 			external = external || o.Harness == dispatch.OMP
 		}
@@ -75,6 +88,21 @@ type dispatchWorker struct {
 	err             error // read only after done
 }
 
+// registerDispatch keeps every live worker joinable. A timed-out publisher
+// can still be unwinding when its successor takes the lease. Use the new
+// fence in the retired key; the publication's job fence need not change.
+// Called under b.mu for both worker kinds.
+func (b *managedBot) registerDispatch(id string, fence int64, w *dispatchWorker) {
+	if b.dispatches == nil {
+		b.dispatches = make(map[string]*dispatchWorker)
+	}
+	if old := b.dispatches[id]; old != nil {
+		old.cancel()
+		b.dispatches[id+"#"+strconv.FormatInt(fence, 10)] = old
+	}
+	b.dispatches[id] = w
+}
+
 func (b *managedBot) stopDispatches(binding string) {
 	for _, w := range b.dispatches {
 		if binding == "" || w.binding.ID == binding || w.source.ID == binding {
@@ -93,6 +121,49 @@ func (b *managedBot) stopGoalDispatches(goalID string) {
 
 // Dispatch work pins its own resources. No worker takes the lifecycle mutex:
 // disabling a Home is allowed to wait here for every Target and finalizer.
+// A frozen balance is a durable read obligation, not a retry of the worker.
+// Claim one at a time; the store moves its retry timestamp before Target I/O.
+func (d *goalSource) reconcileFrozen(ctx context.Context, pool *WorkspaceManager) error {
+	s, b := d.engine.BotStore(), d.bot
+	j, err := s.NextFrozenDispatch(ctx)
+	if errors.Is(err, session.ErrNotFound) || errors.Is(err, session.ErrBotConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	issuer, ok := b.currentIssuer()
+	if !ok || issuer.ClientID != j.Order.Issuer {
+		return nil
+	}
+	client := &AuthenticatedClient{ClientID: issuer.ClientID, WorkspaceScopes: issuer.WorkspaceScopes, Gate: b.manager.daemon.clients.Gate(issuer.ClientID)}
+	ref, err := pool.acquireReference(client, j.Order.WorkspaceID, j.Order.Incarnation, j.ID)
+	if err != nil {
+		return nil
+	}
+	defer ref.release()
+	target := ref.entry.engine
+	if e, err := target.FrozenDispatchEvidence(ctx, j); err == nil {
+		if err = s.ReconcileFrozenDispatch(ctx, j, e); err != nil {
+			return err
+		}
+		if e.CleanupConfirmed {
+			return nil
+		}
+	} else if !errors.Is(err, session.ErrNotFound) {
+		return err
+	}
+	// A separate Target resolution is never a usage proof.
+	clean, err := target.FrozenDispatchClean(ctx, j)
+	if errors.Is(err, session.ErrNotFound) {
+		return nil
+	}
+	if err != nil || !clean {
+		return err
+	}
+	return s.ConfirmFrozenDispatchCleanup(ctx, j)
+}
+
 func (d *goalSource) dispatchDue(ctx context.Context) error {
 	b := d.bot
 	for id, w := range b.dispatches {
@@ -105,28 +176,51 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		default:
 		}
 	}
-	if len(b.dispatches) != 0 { // idx_dispatch_worker permits one live Home claim
+	s := d.engine.BotStore()
+	if exp, err := s.NextDelegationDue(ctx); err != nil {
+		return err
+	} else if !exp.IsZero() && !time.Now().Before(exp) {
+		if err = s.ExpireDelegation(ctx, time.Now()); err != nil {
+			return err
+		}
+	}
+	if len(b.dispatches) >= session.MaxDispatchWorkers {
 		return nil
 	}
-	s := d.engine.BotStore()
+	if _, err := d.publishDue(ctx); err != nil {
+		return err
+	}
+	if len(b.dispatches) >= session.MaxDispatchWorkers {
+		return nil
+	}
 	due, err := s.NextDispatchDue(ctx)
 	if err != nil || due.IsZero() || due.After(time.Now()) {
 		return err
 	}
 	pool := b.manager.daemon.workspaces
+	if err = d.reconcileFrozen(ctx, pool); err != nil {
+		return err
+	}
 	if j, err := s.NextDispatchAck(ctx); err == nil {
 		// A lost ACK may only borrow an already-open, exact Target. A
 		// receipt delivery must not cold-open or re-execute an order.
-		if j.Evidence == nil {
-			return session.ErrBotConflict
-		}
-		if j.Evidence.ResultID == "result_"+j.ID {
+		if j.Evidence != nil && j.Evidence.ResultID == "result_"+j.ID && j.Evidence.Target.SessionID == "" {
 			return s.AckDispatch(ctx, j.ID, j.Evidence.ResultID)
 		}
 		if issuer, ok := b.currentIssuer(); ok && issuer.ClientID == j.Order.Issuer {
 			client := &AuthenticatedClient{ClientID: issuer.ClientID, WorkspaceScopes: issuer.WorkspaceScopes, Gate: b.manager.daemon.clients.Gate(issuer.ClientID)}
 			if ref, err := pool.acquireReference(client, j.Order.WorkspaceID, j.Order.Incarnation, j.ID); err == nil {
 				defer ref.release()
+				if j.Evidence == nil {
+					e, err := ref.entry.engine.FrozenDispatchEvidence(ctx, j)
+					if err != nil {
+						return err
+					}
+					if err = s.ReconcileFrozenDispatch(ctx, j, e); err != nil {
+						return err
+					}
+					j.Evidence = &e
+				}
 				if err := ref.entry.supervisor.AckDispatch(ctx, j, *j.Evidence); err != nil {
 					return err
 				}
@@ -147,11 +241,8 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		}
 		return err
 	}
-	if b.dispatches == nil {
-		b.dispatches = make(map[string]*dispatchWorker)
-	}
 	w := &dispatchWorker{job: job, home: d.engine, done: make(chan struct{}), control: make(chan struct{}, 1)}
-	b.dispatches[job.ID] = w
+	b.registerDispatch(job.ID, job.Fence, w)
 	// A reconciliation lease can outlive the original execution deadline,
 	// but only the first claim is permitted to start a target.
 	deadline := time.UnixMilli(job.DeadlineMS)
@@ -171,6 +262,12 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 			w.err = w.finish(nil, w.refusal(job.Reason, true))
 			return
 		}
+		// A revoked grant is not permission to issue. An already accessible
+		// Target still owes a final accounting for its previous execution.
+		if prepareErr != nil && job.Order.SpecVersion == 2 && job.State != "admitting" && w.client != nil && w.binding.WorkspaceID == job.Order.WorkspaceID && w.binding.DBIncarnation == job.Order.Incarnation {
+			w.err = w.execute(work, pool)
+			return
+		}
 		if prepareErr != nil {
 			w.err = w.finish(nil, w.refusal("authority_revoked", job.State == "admitting"))
 			return
@@ -183,7 +280,7 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 func (w *dispatchWorker) authorize(ctx context.Context, b *managedBot, deadline time.Time) error {
 	o, j := w.job.Order, w.job
 	issuer, ok := b.currentIssuer()
-	if !ok || o.BotID != b.id || o.Issuer != issuer.ClientID || o.AuthorityRevision != b.authority.Revision || o.ScopeGeneration != issuer.scopeGeneration || j.Home != w.home.BotStore().DBIncarnation() || o.Digest == "" || o.Digest != dispatch.OrderDigest(o) {
+	if !ok || o.BotID != b.id || o.Issuer != issuer.ClientID || o.AuthorityRevision != b.authority.Revision || o.ScopeGeneration != issuer.scopeGeneration || j.Home != w.home.BotStore().DBIncarnation() || o.Digest == "" || (j.State == "admitting" || o.SpecVersion != 2 || o.Objective != "") && o.Digest != dispatch.OrderDigest(o) {
 		return session.ErrBotAuthority
 	}
 	gate := b.manager.daemon.clients.Gate(issuer.ClientID)
@@ -196,11 +293,17 @@ func (w *dispatchWorker) authorize(ctx context.Context, b *managedBot, deadline 
 	if err != nil || w.binding.State != "active" || w.binding.WorkspaceID != o.WorkspaceID || w.binding.DBIncarnation != o.Incarnation || w.binding.ScopeGeneration != o.ScopeGeneration || w.binding.AuthorityRevision != o.AuthorityRevision {
 		return session.ErrBotAuthority
 	}
+	if j.State == "cancelling" && o.SpecVersion == 2 && o.Objective == "" {
+		return nil
+	}
 	w.goal, err = b.visibleGoal(ctx, w.client, o.GoalID)
 	if err != nil {
 		return err
 	}
 	required := executionCaps(o.Harness == dispatch.OMP)
+	if o.SpecVersion == 2 {
+		required = append(required, hostapi.CapGoalInspect, hostapi.CapDispatchInspect)
+	}
 	if o.RoutineID != "" {
 		required = append(required, hostapi.CapRoutineApprove, hostapi.CapRoutineManage)
 	}
@@ -235,7 +338,7 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return w.finish(nil, w.refusal("authority_revoked", true))
 		}
 	}
-	t, err := pool.dispatchTarget(ctx, w.client, w.binding, j.ID, j.Order.Activation == "managed")
+	t, err := pool.dispatchTarget(ctx, w.client, w.binding, j.ID, w.guard != nil && j.Order.Activation == "managed")
 	if err != nil {
 		if !when {
 			return nil
@@ -244,21 +347,8 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 	}
 	defer func() { retErr = errors.Join(retErr, t.release()) }()
 	sup := t.supervisor
-	if !when {
-		if j.State == "cancelling" {
-			if err := sup.CancelDispatch(ctx, j); err != nil {
-				return w.finish(nil, w.refusal("effect_unknown", false))
-			}
-		}
-		e, err := sup.ReconcileDispatch(ctx, j)
-		if err != nil {
-			absent := errors.Is(err, session.ErrNotFound) && j.Target.RunID == ""
-			return w.finish(nil, w.refusal("effect_unknown", absent))
-		}
-		return w.finish(t, e)
-	}
 	var source *runtime.Engine
-	if w.goal.Mode == "watch" && w.source.ID != "" {
+	if when && w.goal.Mode == "watch" && w.source.ID != "" {
 		if w.source.ID == w.binding.ID {
 			source = t.engine
 		} else {
@@ -281,7 +371,14 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return session.ErrBotAuthority
 		default:
 		}
-		if err := s.CheckDispatch(step, j.Lease); err != nil {
+		if w.guard == nil {
+			return session.ErrBotAuthority
+		}
+		check := s.CheckDispatch
+		if !when {
+			check = s.CheckCandidateRecovery
+		}
+		if err := check(step, j.Lease); err != nil {
 			return err
 		}
 		if source != nil {
@@ -300,6 +397,21 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return commit()
 		})
 	}
+	if !when {
+		if j.State == "cancelling" {
+			if err := sup.CancelDispatch(ctx, j); err != nil {
+				return w.finish(nil, w.refusal("effect_unknown", false))
+			}
+		}
+		e, err := sup.ReconcileDispatch(ctx, j, guard)
+		if err != nil {
+			if errors.Is(err, runtime.ErrCandidateSettlementPending) {
+				return err
+			}
+			return w.finish(nil, w.refusal("effect_unknown", false))
+		}
+		return w.finish(t, e)
+	}
 	if err := guard(ctx, ctx.Err); err != nil {
 		return w.finish(nil, w.refusal("admission_refused", true))
 	}
@@ -313,9 +425,12 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 		check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		// An ambiguous return is an inspection point, never a Start retry.
-		e, err = sup.ReconcileDispatch(check, j)
+		e, err = sup.ReconcileDispatch(check, j, guard)
+		if errors.Is(err, runtime.ErrCandidateSettlementPending) {
+			return err
+		}
 		if err != nil {
-			return w.finish(nil, w.refusal("effect_unknown", errors.Is(err, session.ErrNotFound)))
+			return w.finish(nil, w.refusal("effect_unknown", false))
 		}
 	}
 	return w.finish(t, e)
@@ -382,6 +497,9 @@ func (w *dispatchWorker) refusal(reason string, clean bool) dispatch.Evidence {
 	j := w.job
 	e := dispatch.Evidence{ResultID: "result_" + j.ID, DispatchID: j.ID, OrderDigest: j.Order.Digest, Harness: j.Order.Harness,
 		Target: j.Target, State: "blocked", Reason: reason, CleanupConfirmed: clean, UsageKnown: clean, WallMS: max(0, time.Now().UnixMilli()-j.StartedMS)}
+	if j.Order.SpecVersion == 2 && clean {
+		e.WallMS = 0
+	}
 	if clean && j.State == "cancelling" {
 		e.State = "cancelled"
 	}
@@ -406,11 +524,17 @@ func (w *dispatchWorker) finish(t *dispatchTarget, e dispatch.Evidence) error {
 			e.CleanupConfirmed = false
 			e.Digest = dispatch.EvidenceDigest(e)
 		}
-	} else if e.State == "succeeded" && w.guard(ctx, ctx.Err) == nil {
+	} else if e.State == "succeeded" && w.guard != nil && w.guard(ctx, ctx.Err) == nil {
 		a, err := t.engine.DispatchAssessment(ctx, w.job.Order.Spec)
 		allowSuccess = err == nil && a.Registered && a.ConfigDigest == w.job.Order.ConfigDigest
 	}
-	if err := s.FinishDispatch(ctx, w.job.Lease, e, allowSuccess); err != nil {
+	var err error
+	if t == nil && !e.UsageKnown {
+		err = s.FinishDisconnectedDispatch(ctx, w.job.Lease, e)
+	} else {
+		err = s.FinishDispatch(ctx, w.job.Lease, e, allowSuccess)
+	}
+	if err != nil {
 		return err
 	}
 	if t != nil {

@@ -85,8 +85,8 @@ func executionTierOf(name string, specs []protocol.ToolSpec) executionTier {
 		// records no workspace pre/post snapshot. Its spec still reports MutatesWorkspace, which the
 		// loop uses to reopen the thread and to retire a closed check episode.
 		return tierNone
-	case toolProbe, "notebook_update", "job_extend", toolset.ToolShowCard, toolset.ToolProposeRoutine,
-		toolset.ToolWorkspaceList, toolset.ToolWorkspaceDispatch, toolset.ToolWorkspaceSteer, toolset.ToolWorkspaceCancel:
+	case toolProbe, "run_pinned_checks", "notebook_update", "job_extend", toolset.ToolShowCard, toolset.ToolProposeRoutine,
+		toolset.ToolWorkspaceList, toolset.ToolWorkspaceOrderDerive, toolset.ToolWorkspaceDispatch, toolset.ToolWorkspaceSteer, toolset.ToolWorkspaceCancel, toolset.ToolReportContractDrift:
 		// A durable state change or a live process lease must not be retried
 		// after an interrupted result commit. Neither writes workspace files.
 		return tierAdmit

@@ -102,7 +102,12 @@ func (e *Engine) snapshotChildLaunch(ctx context.Context, r session.Relation, ag
 		return nil, err
 	}
 	names := make([]string, 0)
-	for _, st := range agent.IncludedStepTools(tools, agent.StepToolsInput{
+	// Freeze the same relation-scoped catalog that will be mounted at Start.
+	var catalog agent.Tools = tools
+	if contractOf(r).Unit != "" {
+		catalog = contractTools{tools}
+	}
+	for _, st := range agent.IncludedStepTools(catalog, agent.StepToolsInput{
 		Allowlist: allow, Denylist: deny, Context: agent.ToolContext(plan.models, plan.session, plan.failover),
 	}) {
 		names = append(names, st.Spec.Name)

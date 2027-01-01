@@ -541,6 +541,23 @@
       ]
     },
     {
+      "method": "DispatchHolds",
+      "params": [
+        "uint64",
+        "desktop/backend.DispatchHoldQuery"
+      ],
+      "results": [
+        "core/hostapi.DispatchHoldPage",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.DispatchHoldPage",
+        "core/hostapi.DispatchHoldView"
+      ]
+    },
+    {
       "method": "DrainDaemon",
       "params": [
         "string",
@@ -2562,6 +2579,24 @@
       "coreTypes": []
     },
     {
+      "method": "ResolveDispatchHold",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.DispatchHoldResolution"
+      ],
+      "results": [
+        "core/hostapi.DispatchHoldReceipt",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.DispatchHoldReceipt",
+        "core/hostapi.RecoveryCommandRef"
+      ]
+    },
+    {
       "method": "ResolveThread",
       "params": [
         "string",
@@ -2576,6 +2611,46 @@
       "coreTypes": [
         "core/hostapi.TaskNotificationView",
         "core/hostapi.WP8TaskReference"
+      ]
+    },
+    {
+      "method": "ResolveWorktreeApply",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.WorktreeApplyResolution"
+      ],
+      "results": [
+        "core/hostapi.WorktreesVerifyApplyView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.RecoveryCommandRef",
+        "core/hostapi.WorktreesVerifyApplyView"
+      ]
+    },
+    {
+      "method": "RespawnDriftedHubTask",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.HubRespawnDriftedRequest"
+      ],
+      "results": [
+        "desktop/backend.HubCommandOutcome",
+        "error"
+      ],
+      "domain": "task",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.RecoveryCommandRef",
+        "core/hostapi.WP8HubJob",
+        "core/internal/session.TaskLease",
+        "core/protocol.InputUsage",
+        "core/protocol.TokenBucket",
+        "core/runtime.HubSpend"
       ]
     },
     {
@@ -3531,6 +3606,24 @@
       ]
     },
     {
+      "method": "VerifyAndApplySessionWorktree",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.WorktreeVerifyApplyRequest"
+      ],
+      "results": [
+        "core/hostapi.WorktreesVerifyApplyView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.RecoveryCommandRef",
+        "core/hostapi.WorktreesVerifyApplyView"
+      ]
+    },
+    {
       "method": "WatchAgentDebug",
       "params": [
         "string",
@@ -4033,6 +4126,39 @@
         "serverInstanceId string",
         "debugId string",
         "controlEpoch string"
+      ]
+    },
+    "core/hostapi.DispatchHoldPage": {
+      "kind": "struct",
+      "fields": [
+        "items []core/hostapi.DispatchHoldView",
+        "nextCursor int64 ,omitempty"
+      ]
+    },
+    "core/hostapi.DispatchHoldReceipt": {
+      "kind": "struct",
+      "fields": [
+        "home string",
+        "dispatchId string",
+        "fence int64",
+        "state string",
+        "proofDigest string"
+      ]
+    },
+    "core/hostapi.DispatchHoldView": {
+      "kind": "struct",
+      "fields": [
+        "home string",
+        "dispatchId string",
+        "incarnation string",
+        "checkoutId string",
+        "harness string",
+        "state string",
+        "fence int64",
+        "untilMs int64",
+        "digest string",
+        "executorUnconfirmed bool",
+        "effectUnconfirmed bool"
       ]
     },
     "core/hostapi.EffectiveIntent": {
@@ -5080,6 +5206,17 @@
         "stateRevision string ,omitempty"
       ]
     },
+    "core/hostapi.WorktreesVerifyApplyView": {
+      "kind": "struct",
+      "fields": [
+        "namespace string ,omitempty",
+        "commandId string ,omitempty",
+        "state string",
+        "reason string ,omitempty",
+        "deliveryOid string",
+        "proofDigest string"
+      ]
+    },
     "core/internal/agent.DebugBreakpoint": {
       "kind": "struct",
       "fields": [
@@ -6116,6 +6253,27 @@
         "refusal *desktop/backend.WorktreeRefusal ,omitempty"
       ]
     },
+    "desktop/backend.DispatchHoldQuery": {
+      "kind": "struct",
+      "fields": [
+        "after int64",
+        "limit int"
+      ]
+    },
+    "desktop/backend.DispatchHoldResolution": {
+      "kind": "struct",
+      "fields": [
+        "home string",
+        "dispatchId string",
+        "incarnation string",
+        "checkoutId string",
+        "expectedFence int64",
+        "digest string",
+        "processTreeStopped bool",
+        "checkoutClean bool",
+        "externalSessionClosed bool"
+      ]
+    },
     "desktop/backend.EffectivePrompt": {
       "kind": "struct",
       "fields": [
@@ -6339,6 +6497,17 @@
         "end string ,omitempty",
         "reset bool ,omitempty",
         "error string ,omitempty"
+      ]
+    },
+    "desktop/backend.HubRespawnDriftedRequest": {
+      "kind": "struct",
+      "fields": [
+        "parentSessionId string",
+        "taskId string",
+        "childSessionId string",
+        "workUnitId string",
+        "expectedContractRev int64",
+        "expectedRevision int64"
       ]
     },
     "desktop/backend.HubView": {
@@ -7143,6 +7312,15 @@
         "schedulerActivationUnknown bool ,omitempty"
       ]
     },
+    "desktop/backend.WorktreeApplyResolution": {
+      "kind": "struct",
+      "fields": [
+        "namespace string",
+        "commandId string",
+        "expectedState string",
+        "proofDigest string"
+      ]
+    },
     "desktop/backend.WorktreeCleanup": {
       "kind": "struct",
       "fields": [
@@ -7189,6 +7367,15 @@
         "message string",
         "inspection *desktop/backend.WorktreeInspection ,omitempty",
         "dependents []core/runtime.SessionDependent ,omitempty"
+      ]
+    },
+    "desktop/backend.WorktreeVerifyApplyRequest": {
+      "kind": "struct",
+      "fields": [
+        "goalId string",
+        "deliveryOid string",
+        "targetBranch string",
+        "expectedHead string"
       ]
     },
     "desktop/main.HostEventsHistoryRefusal": {

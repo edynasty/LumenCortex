@@ -23,9 +23,9 @@ var (
 // actually enforce. In particular a native counter cannot be silently treated
 // as an estimate by an external process.
 func ValidateSpec(p Spec, nowMS int64) error {
-	if !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) ||
+	if !p.validPosture() || !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) ||
 		strings.TrimSpace(p.Objective) == "" || len(p.Objective) > 8192 || !bot.SafeText(p.Objective) ||
-		!digestPattern.MatchString(p.FinalSHA256) || p.Activation != "ready_only" && p.Activation != "managed" || len(p.Paths) > 32 {
+		!p.validAcceptance() || p.Activation != "ready_only" && p.Activation != "managed" || len(p.Paths) > 32 {
 		return ErrContract
 	}
 	for i, path := range p.Paths {
@@ -71,6 +71,10 @@ func digest(v any) string {
 
 func OrderDigest(o Order) string {
 	o.Digest, o.State, o.GrantID, o.GrantRevision, o.EpisodeID = "", "", "", 0, ""
+	if o.SpecVersion == 2 {
+		o.Spec = CanonicalSpec(o.Spec)
+		return versionedDigest(o)
+	}
 	return digest(o)
 }
 
@@ -85,6 +89,9 @@ func Evaluate(j Job, e Evidence) (string, string) {
 	o, r := j.Order, e.Target
 	if e.DispatchID != j.ID || e.OrderDigest != o.Digest || e.Harness != o.Harness || e.ResultID == "" ||
 		e.Digest == "" || e.Digest != EvidenceDigest(e) || j.Target.RunID != "" && j.Target != r {
+		return "blocked", "evidence_mismatch"
+	}
+	if d := e.Drift; d != nil && (o.SpecVersion != 2 || !idPattern.MatchString(d.WorkUnitID) || d.WorkUnitID != o.WorkUnitID || d.ContractRev != o.ContractRev || d.ContractRev < 1 || len(d.ReasonCode) > 64 || !idPattern.MatchString(d.ReasonCode) || d.ArtifactSeq < 1 || !digestPattern.MatchString(d.PathsDigest) || e.State != "blocked" || e.Reason != "contract_drift" || e.Verified || e.Certificate != nil || e.AcceptanceCertificate != nil) {
 		return "blocked", "evidence_mismatch"
 	}
 	if !e.CleanupConfirmed {
@@ -117,6 +124,12 @@ func Evaluate(j Job, e Evidence) (string, string) {
 		}
 	default:
 		return "blocked", "unsupported_harness"
+	}
+	if o.SpecVersion == 2 {
+		if !o.Accepts(e) {
+			return "failed", "acceptance_failed"
+		}
+		return "succeeded", ""
 	}
 	if !e.Verified || e.FinalSHA256 == "" || e.FinalSHA256 != o.FinalSHA256 {
 		return "failed", "acceptance_failed"

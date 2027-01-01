@@ -4,6 +4,26 @@
 
 This document separates architecture claims from evidence. The [Go runtime evidence map](go-runtime-evidence.md) names current implementation and test anchors. History is not an acceptance receipt for another tree.
 
+## Slice A validation (0051, Host 1.21)
+
+`TestV51MinimalMigrationAndLegacyDigest` checks migration round-trip, downgrade refusal and the V1 digest. `TestSealCandidateCrashAfterRefBeforeTicket` interrupts real Git and SQLite settlement and checks both ref windows, conflict, revocation, metering and replay. `TestVerificationBudgetSurvivesRestart` covers closure, lost reservations and expiry. `TestVerificationBudgetWorkerClock` and `TestVerifyCandidatePreflightArtifact` separate phase deadlines and baseline behavior. `TestDispatchCandidateNative` and `TestV2UnknownBaselineCannotComplete` cover pre-approval observations, stale predicates, explicit opt-in and Guard-only orders. `TestVerifyCandidateHostIsolation` and `TestVerifyCandidateExitCodes` distinguish OS isolation from business failures. These are deterministic breakpoints, not an exhaustive process-kill matrix or evidence for planned Slices C–E.
+
+## Slice B validation (0052, Host 1.22)
+
+`TestV52PublicationRoundTrip`, `TestV52DeliveryGuards` and `TestV52ApplyDowngradeGuard` cover migration, corruption and outstanding obligations. `TestDispatchCandidateNative/delivery` exercises the manual wait, lost global acknowledgement, fast CAS, dirty checkout, moved base, re-verification and revoked issuance with and without trustworthy history. `TestPublicationInheritedLockFencesOrphanGit` and `TestPublicationRetentionAndExplicitPush` cover late writers and local refs. `TestApplyCheckoutRefLockAndBranchRace`, `TestApplyRestartAfterGitBeforeSettlement` and `TestApplyResolutionRetiredFullExactIdentity` check partial writes, recovery without replay and resolution at capacity.
+
+## Slice E validation (0055, Host 1.25)
+
+Exercise `TestV55RosterRoundTrip`, `TestV55SeatRace`, `TestSeatDispatchPauseAndPublication`, `TestBlindReviewVisibility`, `TestWorkerFactRootCapacityAndCoalescing`, `TestVisionAttachmentClosure`, `TestVisionFallbackGroup` and `TestRosterSDKGrants`. The cold-start capacity cutoff reserves two foreground workspace slots.
+
+## Slice D validation (0054, Host 1.24)
+
+`TestV54BatchRoundTrip` preserves 0053 data and rejects destructive downgrade. `TestDispatchBatchAtomicHandoff`, `TestDispatchBatchFairRecoveryAndCancel`, `TestDispatchBatchPublicationContention` and `TestDispatchBatchWakeAndSiblingRevoke` cover admission, expiry, cancellation, contested publication, late duplicates and charges. `TestDispatchBatchContinuousNoticePrefix` proves page delivery is not consumption. `TestDispatchCandidateNative/batch` recovers a lost outer receipt. `TestDispatchBatchSDKAuthority` and `TestDispatchBatchBridge` check grants and minor negotiation.
+
+## Slice C validation (0053, Host 1.23)
+
+`TestV53LosslessRollback`, `TestV53DownBounds`, `TestV53SchemaGuards` and `TestV53FrozenUsage` distinguish reversible migration from loss of new obligations. `TestAvailableBudgetHandoffUTC`, `TestDelegationReceiptCrossProduct`, `TestDispatchAccountingLateNegative` and `TestBudgetUpdateWatchPreservesApproval` exercise the ledger. `TestDispatchCandidateNative/delivery_envelope` loses the global receipt, derives from zero orders and publishes on the last authorized request. `TestDispatchTargetCancellationFence`, `TestDispatchHoldZeroStartAtomic`, `TestContractDriftParentCASAndStop` and `TestDelegationSDKMinimumAuthority` cover isolation, transactional recovery, parent-only respawn and per-capability denial.
+
 ## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
 
 - **Go toolchain alignment (E8-09):** `go.mod` specifies minimum module version `go 1.23.0`; governed Hosted CI (`.github/workflows/go-runtime.yml`, `.github/workflows/release.yml`) validates with Go `1.27.x` and `CGO_ENABLED=1` for SQLite.

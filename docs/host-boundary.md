@@ -6,6 +6,34 @@ A report is an observation, not an authority token. Every enabled cell admission
 
 `AssertEvalBoundary` is an owner/session-authorized host API. No arbitrary PID query or DAP target is accepted. Non-Linux platforms return UNKNOWN rather than claiming equivalent controls. Explicit local development without this production gate preserves the existing contained Eval path; that path is not independent-UID isolation.
 
+## Verified native orders (daemon only, Host 1.21)
+
+Slice A is implemented with schema 0051. Use `goal.createV2`, `goal.getV2`, `goal.budget.getV2` and `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`. Re-read the frozen order, then approve its revision and digest. Execution requires execution intent; revocation requires dispatch control, not execution authority. Result inspection or receipt replay cannot start a Worker. A candidate ref is not permission to publish or modify the main checkout.
+
+## Manual delivery and explicit checkout (Host 1.22)
+
+`goal.createDelivery` selects delivery at creation using the checks-mode 1.21 request. `goal.createV2` retains its original meaning. A `waiting_publish` Goal exposes the pending commit and current expected tip via `bot.dispatch.merges` (detail). Approve with `bot.dispatch.merge` (execution plus intent), stop with `bot.dispatch.cancelMerge` (control), or reconcile a specific fence and evidence digest with `bot.dispatch.resolveMerge` (resolve). Neither stop nor reconciliation needs execution authority. Publication does not write the main checkout.
+
+A live `worktree.reconciliation_required` invalidation carries no proof. On reconnect, use the read-only `worktrees.pendingApply` to recover your own outstanding namespace, command ID, state, delivery OID and proof digest without repeating the write. The original namespace must pass history verification.
+
+`worktrees.pendingApply`, `worktrees.verifyAndApply` and `worktrees.resolveApply` require the current attachment, worktree management and Git write permissions. Approve the exact delivery OID, branch and old HEAD. On `partial` or `outcome_unknown`, inspect the original checkout. Resolve using the original namespace, command ID, state and proof digest plus a distinct resolution command ID. Resolution never runs Git or consumes a new receipt slot.
+
+## Single-slot delegation (Host 1.23)
+
+`bot.delegation.prepare / list / authorize / revoke` use Exec, Detail, Exec and Control respectively. Review the exact revision and digest, including the baseline and external route. A live envelope lets a 1.23 client authorize a continuous V2 Goal with `goal.authorize`; it does not itself start a run. Pausing stops admission. Explicit `goal.resume` at 1.23 revalidates the envelope before resuming the same episode. `goal.budget.updateV2` needs both Goal management and authorization, the signed digest and exact before/after caps. Query the current revision again after a conflict.
+
+`worktrees.dispatchHolds` needs an attached workspace, daemon detach, execution read and worktree management. `worktrees.resolveDispatchHold` additionally needs durable receipts and dispatch resolution, not Git write or execution intent. Verify the stopped tree, clean checkout and closed external session before submitting the listed fence and digest. `hub.respawnDriftedTask` requires the parent session, Hub control/view, session read/write and start authority in addition to the attached command grant. It compares the parent Task State version, child, unit and contract revision.
+
+## Dispatch batches (Host 1.24)
+
+`bot.dispatch.startBatch` is a global Exec command with a command ID. `DispatchStartBatchRequest` binds `botId`, `bindingId` and 1–8 distinct `slots` (`slotNo` 1–8, `orderId`, `expectedRevision`, `expectedDigest`). Set `external` for OMP; the daemon checks the actual harness and external permissions. `DispatchBatchResult` replays the original queued `batchId` and slot-to-dispatch mapping, not fresh execution results. Use the existing dispatch controls for one slot and Goal or envelope revocation for group-wide withdrawal. Older clients retain single-order dispatch.
+
+## Roster (Host 1.25)
+
+`bot.roster.appoint`, `clone`, `update` and `archive` require Exec and a durable command ID. Retry with the original ID for the recorded receipt. `clone` copies configuration, not history or authority. Mutations of an existing seat compare `expectedRevision`. `bot.roster.list` requires Detail and pages a single authorized binding. Only 1.25 clients can approve seat management or a non-disabled cognition ceiling.
+
+For `checks`, show the Owner `OrderReceiptV2.baselineStatus` and the full `WorkOrderV2.baselineAcceptance` observation (`green`, `not_green`, or `unknown`, with `baseOid`, `checkSetDigest`, `approvalEpoch`). These are response fields, not client assertions. When `noBusinessAcceptanceCriterion` is true, display **no business acceptance criterion** instead: there is no baseline or Acceptance certificate.
+
 ## Private assistant and conversations (daemon only, Host 1.20)
 
 - `lcx bot soul get BOT` / `update BOT --file PATH --expect-digest DIGEST` manage `SOUL.md` (8 KiB). `lcx bot skill list BOT`, `get BOT NAME`, `put BOT NAME --file PATH (--create | --expect-digest DIGEST)` and `delete BOT NAME --expect-digest DIGEST` address only `skills/NAME/SKILL.md` (128 KiB) inside the Home. `bot.soul.get/update` and `bot.skill.list/get/put/delete` reuse `bot.memory.read.v1` / `bot.memory.write.v1`. Creation uses an explicit empty digest; updates and deletes must match the current SHA-256. Private text grants no tool, script or workspace permissions. Background work never edits identity or memory on the user's behalf.

@@ -560,7 +560,7 @@ func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
 	// Check the negotiated 1.14 surface, not the size of a newer server's catalog.
 	v17, available := 0, 0
 	for _, m := range hostapi.Catalog() {
-		if hostapi.IsV17Method(m.Name) {
+		if hostapi.IsV17Method(m.Name) && hostapi.MethodAvailableAt(m, 7) {
 			v17++
 		}
 		if hostapi.MethodAvailableAt(m, 14) {
@@ -572,6 +572,22 @@ func TestHostHarnessCatalogAndExplicitGrants(t *testing.T) {
 	}
 	if v17 != 29 {
 		t.Fatalf("%d 1.7 methods, want 29", v17)
+	}
+	for _, name := range []string{hostapi.MethodGoalBudgetUpdateV2, hostapi.MethodDelegationPrepare, hostapi.MethodDelegationAuthorize, hostapi.MethodDelegationRevoke, hostapi.MethodDelegationList, hostapi.MethodWorktreesDispatchHolds, hostapi.MethodWorktreesResolveDispatchHold, hostapi.MethodHubRespawnDriftedTask} {
+		m, ok := hostapi.LookupMethod(name)
+		if !ok || hostapi.MethodAvailableAt(m, 22) || !hostapi.MethodAvailableAt(m, 23) {
+			t.Fatalf("%s must first be available at Host API 1.23", name)
+		}
+	}
+	for _, name := range []string{
+		hostapi.MethodGoalCreateDelivery, hostapi.MethodDispatchMerge, hostapi.MethodDispatchMerges,
+		hostapi.MethodDispatchCancelMerge, hostapi.MethodDispatchResolveMerge,
+		hostapi.MethodWorktreesVerifyAndApply, hostapi.MethodWorktreesResolveApply,
+	} {
+		m, ok := hostapi.LookupMethod(name)
+		if !ok || hostapi.MethodAvailableAt(m, 21) || !hostapi.MethodAvailableAt(m, 22) || hostapi.APIMinor < 22 {
+			t.Fatalf("%s must first be available at Host API 1.22 (client %s)", name, hostapi.APIVersion)
+		}
 	}
 	granted := map[string]bool{}
 	for _, c := range strings.Split(daemonGrants(), ",") {

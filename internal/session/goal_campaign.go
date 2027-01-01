@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"time"
 )
 
 type goalLeaseKey struct{}
@@ -43,12 +44,12 @@ func admitCampaignUnit(ctx context.Context, c *sql.Conn, lease GoalLease, reques
 	}
 	// A single native Run has no concurrent provider work. Never retry
 	// around a missing settlement, even if more request slots remain.
-	if units.unknown != 0 {
+	if units.unknown != 0 || units.unknownTools != 0 {
 		return ErrGoalBudget
 	}
 	var kind, id, state string
 	if request != nil {
-		if units.requests >= a.RequestLimit {
+		if units.requests+int64(request.VisionRemaining) >= a.RequestLimit {
 			return ErrGoalBudget
 		}
 		kind, id, state = "request", request.RequestID, "reserved"
@@ -63,7 +64,7 @@ func admitCampaignUnit(ctx context.Context, c *sql.Conn, lease GoalLease, reques
 }
 
 type campaignCounts struct {
-	requests, tools, unknown int64
+	requests, tools, unknown, unknownTools int64
 }
 
 // Only the exact envelope proves delivery or non-transmission. Do not use
@@ -84,8 +85,9 @@ func campaignUnits(ctx context.Context, c *sql.Conn, a GoalAttempt, closing bool
 		return n, err
 	}
 	err = c.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE kind='request' AND state='spent'),
-		count(*) FILTER (WHERE kind='tool'), count(*) FILTER (WHERE state IN ('reserved','unknown'))
-		FROM campaign_ledger WHERE attempt_id=?`, a.ID).Scan(&n.requests, &n.tools, &n.unknown)
+		count(*) FILTER (WHERE kind='tool' AND state='spent'),count(*) FILTER (WHERE kind='request' AND state IN ('reserved','unknown')),
+		count(*) FILTER (WHERE kind='tool' AND state IN ('reserved','unknown'))
+		FROM campaign_ledger WHERE attempt_id=?`, a.ID).Scan(&n.requests, &n.tools, &n.unknown, &n.unknownTools)
 	return n, err
 }
 
@@ -106,6 +108,7 @@ func settleCampaign(ctx context.Context, c *sql.Conn, g Goal, a GoalAttempt, end
 	b.Requests += units.requests
 	b.Tools += units.tools
 	b.UnknownRequests += units.unknown
+	b.UnknownTools += units.unknownTools
 	if end < a.StartedMS {
 		// No trustworthy end (including a clock rollback): freeze the
 		// entire reservation, never charge daemon downtime as known work.
@@ -113,14 +116,55 @@ func settleCampaign(ctx context.Context, c *sql.Conn, g Goal, a GoalAttempt, end
 	} else {
 		b.ActiveMS += min(end, a.DeadlineMS) - a.StartedMS
 	}
-	err = updateOne(ctx, c, `UPDATE campaign_budgets SET attempts=?,requests=?,tools=?,active_ms=?,unknown_requests=?,unknown_ms=? WHERE goal_id=?`,
-		[]any{b.Attempts, b.Requests, b.Tools, b.ActiveMS, b.UnknownRequests, b.UnknownMS, g.ID})
+	err = updateOne(ctx, c, `UPDATE campaign_budgets SET attempts=?,requests=?,tools=?,active_ms=?,unknown_requests=?,unknown_ms=?,unknown_tools=? WHERE goal_id=?`,
+		[]any{b.Attempts, b.Requests, b.Tools, b.ActiveMS, b.UnknownRequests, b.UnknownMS, b.UnknownTools, g.ID})
 	if err != nil {
 		return CampaignBudget{}, err
 	}
 	// Only scoped grants have a reservation here. Its immutable key, not the
 	// current (possibly revoked or redacted) grant or clock, owns the charge.
-	_, err = c.ExecContext(ctx, `UPDATE routine_usage SET attempts=1,requests=?,tools=?,active_ms=?,unknown_requests=?,unknown_ms=? WHERE attempt_id=? AND attempts=0`,
-		units.requests, units.tools, b.ActiveMS-g.Budget.ActiveMS, units.unknown, b.UnknownMS-g.Budget.UnknownMS, a.ID)
+	_, err = c.ExecContext(ctx, `UPDATE routine_usage SET attempts=1,requests=?,tools=?,active_ms=?,unknown_requests=?,unknown_ms=?,unknown_tools=? WHERE attempt_id=? AND attempts=0`,
+		units.requests, units.tools, b.ActiveMS-g.Budget.ActiveMS, units.unknown, b.UnknownMS-g.Budget.UnknownMS, units.unknownTools, a.ID)
 	return b, err
+}
+
+// BackfillCampaignUncertainty runs before admitting work on an upgraded Home.
+// A live attempt already reserves its full vector and is settled by its fenced
+// owner. For closed attempts only, map unknown ledger keys by kind, keeping
+// each scoped charge in its original grant and UTC window. Dispatch charges
+// already in the campaign are separate from these control contributions.
+func (s *Store) BackfillCampaignUncertainty(ctx context.Context) error {
+	return s.writeTx(ctx, func(c *sql.Conn) error {
+		ids, err := selectStrings(ctx, c, `SELECT DISTINCT a.goal_id FROM campaign_ledger l JOIN goal_attempts a USING(attempt_id)
+		 WHERE a.state='settled' AND l.state IN ('unknown','reserved')`)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			// The ledger primary key identifies one distinct unit. Never assign
+			// an unknown unit to another attempt based on aggregate usage.
+			if _, err := c.ExecContext(ctx, `WITH charges AS (
+			 SELECT a.attempt_id,count(*) FILTER(WHERE l.kind='request') req,count(*) FILTER(WHERE l.kind='tool') tool
+			 FROM campaign_ledger l JOIN goal_attempts a USING(attempt_id)
+			 WHERE a.goal_id=? AND a.state='settled' AND l.state IN ('unknown','reserved') GROUP BY a.attempt_id)
+			 UPDATE routine_usage AS u SET unknown_requests=max(u.unknown_requests,x.req),unknown_tools=max(u.unknown_tools,x.tool)
+			 FROM charges x WHERE u.attempt_id=x.attempt_id AND (u.unknown_requests<x.req OR u.unknown_tools<x.tool)`, id); err != nil {
+				return err
+			}
+			if _, err := c.ExecContext(ctx, `WITH charges AS (
+			 SELECT count(*) FILTER(WHERE l.kind='request') req,count(*) FILTER(WHERE l.kind='tool') tool
+			 FROM campaign_ledger l JOIN goal_attempts a USING(attempt_id)
+			 WHERE a.goal_id=?1 AND a.state='settled' AND l.state IN ('unknown','reserved')
+			 UNION ALL SELECT r.unknown_requests,r.unknown_tools FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id)
+			 WHERE d.goal_id=?1 AND r.state='frozen'), totals AS (SELECT sum(req) req,sum(tool) tool FROM charges)
+			 UPDATE campaign_budgets AS b SET unknown_requests=max(b.unknown_requests,x.req),unknown_tools=max(b.unknown_tools,x.tool)
+			 FROM totals x WHERE b.goal_id=?1 AND (b.unknown_requests<x.req OR b.unknown_tools<x.tool)`, id); err != nil {
+				return err
+			}
+			if err := reduceAfterFact(ctx, c, id, time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

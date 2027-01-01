@@ -62,6 +62,9 @@ var ErrEpisodeInvalid = errors.New("invalid check episode")
 // PutArtifact stores a blob under its hash. The same hash is the same content, so storing it again
 // writes nothing.
 func (s *Store) PutArtifact(ctx context.Context, sessionID string, a Artifact) error {
+	if a.Kind == "vision_caption" {
+		return ErrInvalid
+	}
 	created := a.CreatedAt
 	if created.IsZero() {
 		created = time.Now().UTC()
@@ -85,7 +88,7 @@ func (s *Store) Artifact(ctx context.Context, sessionID, hash string) (Artifact,
 		created   string
 		truncated int
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT hash, kind, size, truncated, created_at, data FROM artifacts WHERE session_id = ? AND hash = ?`,
+	err := s.db.QueryRowContext(ctx, `SELECT hash, kind, size, truncated, created_at, data FROM artifacts WHERE session_id = ? AND hash = ? AND kind IN ('log','diff')`,
 		sessionID, hash).Scan(&a.Hash, &a.Kind, &a.Size, &truncated, &created, &a.Data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, ErrArtifactNotFound
@@ -137,7 +140,7 @@ func (s *Store) AppendEvalResult(ctx context.Context, sessionID string, row Eval
 		return 0, err
 	}
 	for _, hash := range artifacts {
-		if err := conn.QueryRowContext(ctx, `SELECT 1 FROM artifacts WHERE session_id = ? AND hash = ?`, sessionID, hash).Scan(&exists); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT 1 FROM artifacts WHERE session_id = ? AND hash = ? AND kind IN ('log','diff')`, sessionID, hash).Scan(&exists); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return 0, fmt.Errorf("%w: eval result names %s", ErrArtifactNotFound, hash)
 			}

@@ -53,8 +53,11 @@ const (
 // RequestAdmission is what the caller knows before it sends a request: the identity of the request,
 // the visible parts it is made of, and nothing of their text.
 type RequestAdmission struct {
-	RequestID string
-	SessionID string
+	Attachments     []AttachmentProof `json:"-"`
+	VisionRemaining int               `json:"-"` // outstanding captions including this request
+	VisionOwner     RunOwner          `json:"-"`
+	RequestID       string
+	SessionID       string
 	// RunID is the in-memory run identity (runtime prepareRun); "" is stored as NULL.
 	RunID   string
 	Step    int
@@ -234,6 +237,28 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 	if err := a.validate(); err != nil {
 		return RequestEnvelope{}, err
 	}
+	// Reserved provenance, derived only from a physical, unmodified notice.
+	for _, ref := range a.Refs {
+		if strings.HasPrefix(ref, "att:") || strings.HasPrefix(ref, "caption:") || strings.HasPrefix(ref, "dispatch:") {
+			return RequestEnvelope{}, ErrRunAdmission
+		}
+	}
+	if l, ok := ctx.Value(goalLeaseKey{}).(GoalLease); ok && a.Purpose == PurposeMain && a.Notices.Epoch > 0 {
+		for _, n := range a.Notices.Visible {
+			if strings.HasPrefix(n.Content, dispatchPageHeader(l.ID)) {
+				if len(a.Refs) >= MaxEnvelopeRefs {
+					return RequestEnvelope{}, ErrRunAdmission
+				}
+				a.Refs = append(a.Refs[:len(a.Refs):len(a.Refs)], "dispatch:"+l.ID)
+				break
+			}
+		}
+	}
+	if a.Purpose == PurposeVision || a.VisionRemaining != 0 || len(a.Attachments) > 0 {
+		if err := addAttachmentRefs(&a); err != nil {
+			return RequestEnvelope{}, err
+		}
+	}
 	refs, complete := a.Refs, a.LineageComplete
 	if len(refs) > MaxEnvelopeRefs {
 		refs, complete = refs[:MaxEnvelopeRefs], false
@@ -285,12 +310,28 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		lease, leased := ctx.Value(goalLeaseKey{}).(GoalLease)
 		_, claimed := ctx.Value(botLeaseKey{}).(botLease)
 		_, dispatched := ctx.Value(dispatchTargetKey{}).(dispatch.Ticket)
-		if managed != leased || manual != claimed || target != dispatched || (manual || target) && a.Purpose != PurposeMain {
+		if managed != leased || manual != claimed || target != dispatched || (manual || target) && a.Purpose != PurposeMain && a.Purpose != PurposeVision {
 			return ErrRunAdmission
+		}
+		if a.Purpose == PurposeVision {
+			if err := requireOutcomeOwner(ctx, conn, a.VisionOwner, "running"); err != nil {
+				return err
+			}
 		}
 		if manual {
 			if err := liveBotTurn(ctx, conn, a.SessionID, a.RunID); err != nil {
 				return err
+			}
+			if a.Purpose == PurposeVision {
+				_, _, left, _, err := turnRemainder(ctx, conn, a.SessionID)
+				// One-off bot turns have only a Run limit. Bound chat continuations
+				// additionally share the original explicit turn's persisted limits.
+				if err == nil && left < a.VisionRemaining+1 {
+					return ErrGoalBudget
+				}
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
 			}
 		}
 		epoch, fenced, err := consumerFence(ctx, conn, a.SessionID)
@@ -301,6 +342,11 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		// Projecting a later run must never make that source eligible again.
 		if a.Purpose == PurposeTitle && epoch != 0 {
 			fenced = true
+		}
+		if !fenced && len(a.Attachments) > 0 {
+			if err = checkAttachments(ctx, conn, a); err != nil {
+				return err
+			}
 		}
 		refusal := ErrFenced
 		if !fenced && len(a.FoldRevisions) != 0 {
@@ -378,7 +424,7 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 			prefix = string(encoded)
 		}
 		if target && !fenced {
-			if err := admitDispatchUnit(ctx, conn, a.SessionID, a.RunID, false); err != nil {
+			if err := admitDispatchUnit(ctx, conn, a.SessionID, a.RunID, false, a.VisionRemaining); err != nil {
 				return err
 			}
 		}
@@ -399,6 +445,11 @@ func (s *Store) AdmitRequest(ctx context.Context, a RequestAdmission) (RequestEn
 		}
 		if fenced {
 			return commitThen{refusal}
+		}
+		for _, p := range a.Attachments {
+			if err := recordAttachmentUse(ctx, conn, a, p); err != nil {
+				return err
+			}
 		}
 		return admitNoticeBasis(ctx, conn, a, env.Refs)
 	})
@@ -424,7 +475,8 @@ func rawSourcesFenced(ctx context.Context, conn *sql.Conn, a RequestAdmission) (
 		SELECT r.answered_seq,1 FROM source_fences f CROSS JOIN request_envelopes r
 		WHERE f.scope_kind='source' AND f.scope_ref GLOB 'request:*'
 		AND r.request_id=substr(f.scope_ref,length('request:')+1) AND r.session_id=?1 AND r.answered_seq BETWEEN ?2 AND ?3
-		UNION ALL SELECT t.seq,t.role='assistant' FROM source_fences f CROSS JOIN session_messages t
+		UNION ALL SELECT r.answered_seq,1 FROM request_envelopes r WHERE r.session_id=?1 AND r.answered_seq BETWEEN ?2 AND ?3 AND `+invalidImageProof+`
+ UNION ALL SELECT t.seq,t.role='assistant' FROM source_fences f CROSS JOIN session_messages t
 		WHERE f.scope_kind='source' AND f.scope_ref GLOB 'message:*'
 		AND t.session_id=?1 AND t.seq=substr(f.scope_ref,length(?4)+1) AND f.scope_ref=?4||t.seq
 		AND t.seq BETWEEN ?2 AND ?3)
@@ -524,6 +576,11 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 			return err
 		}
 		if !fenced {
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM source_fences WHERE scope_kind='source' AND scope_ref='request:'||?)`, requestID).Scan(&fenced); err != nil {
+				return err
+			}
+		}
+		if !fenced {
 			if err := checkDispatchOwner(ctx, conn, sessionID, owner); errors.Is(err, ErrFenced) {
 				fenced = true
 			} else if err != nil {
@@ -548,6 +605,13 @@ func (s *Store) appendAnswered(ctx context.Context, sessionID, requestID string,
 		}
 		if err := requireOne(res, requestID); err != nil {
 			return err
+		}
+		if len(m.ToolCalls) == 0 {
+			if role := verdictRole(m.Content); role != "" {
+				if _, err = conn.ExecContext(ctx, `UPDATE sessions SET first_review_verdict_seq=? WHERE id=? AND agent_id=? AND first_review_verdict_seq IS NULL`, seq, sessionID, role); err != nil {
+					return err
+				}
+			}
 		}
 		// Only the accepted envelope's suffix and explicitly pinned inputs count.
 		if _, err := conn.ExecContext(ctx, `UPDATE steer_messages AS s SET observed_seq=?
@@ -685,6 +749,9 @@ func (s *Store) SettleRequest(ctx context.Context, requestID string, st Settleme
 		}
 		if state != RequestAdmitted || st.To == RequestAdmitted {
 			return transitionError(state, st.To)
+		}
+		if st.To == RequestAnswered && purpose == PurposeVision {
+			return ErrInvalidTransition
 		}
 		if st.To == RequestAnswered && purpose == PurposeMain {
 			return fmt.Errorf("%w: a main request is answered by AppendAnswered", ErrInvalidTransition)

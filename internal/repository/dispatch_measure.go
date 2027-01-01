@@ -35,15 +35,16 @@ var errDispatchWitness = errors.New("dispatch checkout cannot be measured")
 func dispatchRead(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "GIT_NO_REPLACE_OBJECTS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
 	args = append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "protocol.allow=never"}, args...)
-	data, overflow, err := runBoundedExactEnv(ctx, dir, 32<<20, env, "git", args...)
+	data, overflow, err := runBoundedExactEnv(ctx, dir, 32<<20, env, snapshotGit(), args...)
 	if err != nil || overflow {
 		return nil, errDispatchWitness
 	}
 	return data, nil
 }
 
-func dispatchGitFiles(ctx context.Context, root string, index bool, known map[string]dispatchFile) (map[string]dispatchFile, error) {
-	args := []string{"ls-tree", "-rlz", "HEAD"}
+func dispatchGitFiles(ctx context.Context, root, tree string, known map[string]dispatchFile) (map[string]dispatchFile, error) {
+	index := tree == ""
+	args := []string{"ls-tree", "-rlz", tree}
 	if index {
 		args = []string{"ls-files", "--stage", "-z"}
 	}
@@ -192,12 +193,12 @@ func dispatchSnapshot(ctx context.Context, root string, base *DispatchBaseline) 
 	if base != nil && b.head == base.head {
 		b.tree = base.tree
 	} else {
-		b.tree, err = dispatchGitFiles(ctx, root, false, nil)
+		b.tree, err = dispatchGitFiles(ctx, root, b.head, nil)
 		if err != nil {
 			return b, err
 		}
 	}
-	b.index, err = dispatchGitFiles(ctx, root, true, b.tree)
+	b.index, err = dispatchGitFiles(ctx, root, "", b.tree)
 	if err != nil {
 		return b, err
 	}
@@ -232,6 +233,11 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 	if err != nil {
 		return out, err
 	}
+	return dispatchChanges(base, now, spec), nil
+}
+
+func dispatchChanges(base, now DispatchBaseline, spec dispatch.Spec) dispatch.Changes {
+	out := dispatch.Changes{Baseline: base.digest}
 	out.Complete, out.WithinScope, out.Digest = true, true, now.digest
 	// A changed HEAD is never an authorized implicit commit. Retain the
 	// changed paths as evidence even when the working copy was then restored.
@@ -263,7 +269,7 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 				break
 			}
 		}
-		out.WithinScope = out.WithinScope && allowed
+		out.WithinScope = out.WithinScope && allowed && (spec.Candidate == nil || !spec.Candidate.Protected(path))
 		out.Bytes += size
 		// Framed full-image patch budget: two uint64 lengths, the NUL-
 		// terminated path and both file images. No truncated diff proves fit.
@@ -271,5 +277,5 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 	}
 	l := spec.Limits
 	out.WithinLimits = out.Files <= l.Files && out.Bytes <= l.Bytes && out.PatchBytes <= l.PatchBytes
-	return out, nil
+	return out
 }

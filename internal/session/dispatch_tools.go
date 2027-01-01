@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/edynasty/LumenCortex/internal/dispatch"
@@ -34,7 +35,7 @@ const activeOrderFrom = ` FROM bot_work_orders o JOIN bot_execution_grants a ON 
  JOIN bot_authority x ON x.bot_id=b.bot_id AND x.revision=o.authority_revision AND x.client_id=o.issuer AND x.generation=a.generation AND x.revoked=0
  JOIN goals g ON g.goal_id=o.goal_id AND g.authority_revision=o.authority_revision
  JOIN session_goal_policy p ON p.session_id=g.control_session_id AND p.enabled=1
- WHERE a.state='active' AND a.expires_ms>?1 AND (o.episode_id IS NULL OR o.episode_id=g.episode_id) AND (o.routine_id IS NULL OR o.template_id IS NOT NULL)
+ WHERE (o.spec_version=1 OR EXISTS (SELECT 1 FROM bot_delegation_envelopes env WHERE env.envelope_id=o.envelope_id AND env.state='active' AND env.expires_ms>?1)) AND a.state='active' AND a.expires_ms>?1 AND (o.episode_id IS NULL OR o.episode_id=g.episode_id) AND (o.routine_id IS NULL OR o.template_id IS NOT NULL OR o.envelope_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM bot_dispatches d WHERE d.order_id=o.order_id)`
 
 // Distinct summary only. Do not materialize private work orders to render a
@@ -42,7 +43,9 @@ const activeOrderFrom = ` FROM bot_work_orders o JOIN bot_execution_grants a ON 
 func (s *Store) AvailableDispatchHarnesses(ctx context.Context, botID, issuer string, write bool) (map[string][]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT o.binding_id,json_extract(o.spec,'$.harness') AS harness`+activeOrderFrom+`
  AND o.bot_id=?2 AND o.issuer=?3 AND b.state='active' AND g.desired='active'
- AND (?4 OR (json_extract(o.spec,'$.harness')='lcx' AND json_array_length(o.spec,'$.paths')=0)) ORDER BY o.binding_id,harness`, time.Now().UnixMilli(), botID, issuer, write)
+ AND (?4 OR (json_extract(o.spec,'$.harness')='lcx' AND json_array_length(o.spec,'$.paths')=0))
+ UNION SELECT e.binding_id,h.value AS harness FROM (SELECT e.binding_id,e.spec `+liveEnvelopeFrom+` AND e.bot_id=?2 AND e.client_id=?3) e, json_each(e.spec,'$.allowedHarnesses') h
+ WHERE ?4 OR (h.value='lcx' AND json_array_length(e.spec,'$.allowedPaths')=0) ORDER BY 1,2`, time.Now().UnixMilli(), botID, issuer, write)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +63,7 @@ func (s *Store) AvailableDispatchHarnesses(ctx context.Context, botID, issuer st
 
 func IsWorkspaceTool(tool string) bool {
 	switch tool {
-	case "workspace_list", "workspace_dispatch", "workspace_steer", "workspace_cancel":
+	case "workspace_list", "workspace_order_derive", "workspace_dispatch", "workspace_steer", "workspace_cancel":
 		return true
 	}
 	return false
@@ -82,7 +85,21 @@ func parseWorkspace(tool string, raw json.RawMessage) (dispatch.Command, workspa
 			return cmd, page, ErrInvalid
 		}
 		cmd.Action = "list"
+	case "workspace_order_derive":
+		var d dispatch.Derivation
+		if decodeSentinel(raw, &d) != nil || !idRE.MatchString(d.EnvelopeID) || d.Revision <= 0 || len(d.Objective) == 0 || len(d.Objective) > 8192 || len(d.Paths) > 32 || len(d.GuardChecks) > 32 || d.Harness != dispatch.Native && d.Harness != dispatch.OMP {
+			return cmd, page, ErrInvalid
+		}
+		cmd.Action, cmd.Derivation = "derive", d
 	case "workspace_dispatch":
+		var batch struct {
+			BindingID string               `json:"bindingId"`
+			Slots     []dispatch.BatchSlot `json:"slots"`
+		}
+		if decodeSentinel(raw, &batch) == nil && idRE.MatchString(batch.BindingID) && validBatch(batch.Slots) {
+			cmd.Action, cmd.BindingID, cmd.Slots = "batch", batch.BindingID, batch.Slots
+			break
+		}
 		var p struct {
 			BindingID string `json:"bindingId"`
 			OrderID   string `json:"workOrderRef"`
@@ -119,6 +136,17 @@ func parseWorkspace(tool string, raw json.RawMessage) (dispatch.Command, workspa
 	return cmd, page, nil
 }
 
+type workspaceEnvelope struct {
+	SuggestedSlots int          `json:"suggestedSlots,omitempty"`
+	Seats          []seatOption `json:"seats,omitempty"`
+	Cognition      string       `json:"maxCognitionMode,omitempty"`
+	ID             string       `json:"envelopeId"`
+	BindingID      string       `json:"bindingId"`
+	Revision       int64        `json:"expectedRevision"`
+	Harnesses      []string     `json:"harnesses"`
+	ExpiresMS      int64        `json:"expiresMs"`
+}
+
 type workspaceItem struct {
 	BindingID   string `json:"bindingId"`
 	WorkspaceID string `json:"workspaceId"`
@@ -146,6 +174,38 @@ func (s *Store) WorkspaceReceipt(ctx context.Context, l GoalLease, stage *Sentin
 	}
 	if err := liveGoal(ctx, c, a, l); err != nil {
 		return "", err
+	}
+	if cmd.Action == "derive" {
+		env, err := activeEnvelope(ctx, c, a.GoalID, time.Now().UnixMilli())
+		if err != nil {
+			return "", err
+		}
+		d := cmd.Derivation
+		if d.EnvelopeID != env.ID || d.Revision != env.Revision {
+			return "", ErrBotConflict
+		}
+		r := workspaceItem{BindingID: env.BindingID, WorkspaceID: env.WorkspaceID, State: "authorized", OrderID: stage.ID, Revision: 1, Harness: d.Harness}
+		body, err := json.Marshal(r)
+		if err != nil || len(body) > 2048 {
+			return "", ErrInvalid
+		}
+		return string(body), nil
+	}
+	if cmd.Action == "batch" {
+		for _, v := range cmd.Slots {
+			o, err := readDispatchOrder(ctx, c, v.OrderID)
+			if err != nil {
+				return "", err
+			}
+			if o.GoalID != a.GoalID || o.EpisodeID != a.EpisodeID || o.BindingID != cmd.BindingID || o.EnvelopeID == "" || o.State != "authorized" || o.Revision != v.Revision || v.Digest != "" && o.Digest != v.Digest {
+				return "", ErrBotConflict
+			}
+		}
+		body, err := json.Marshal(batchReceipt(stage.ID, "staged", cmd.Slots))
+		if err != nil || len(body) > 2048 {
+			return "", ErrInvalid
+		}
+		return string(body), nil
 	}
 	if cmd.Action == "list" {
 		return workspaceList(ctx, c, a, p)
@@ -196,11 +256,34 @@ func workspaceList(ctx context.Context, c *sql.Conn, a GoalAttempt, p workspaceL
 	}
 	defer rows.Close()
 	page := struct {
-		Items  []workspaceItem `json:"items"`
-		Cursor string          `json:"nextCursor,omitempty"`
+		Items    []workspaceItem    `json:"items"`
+		Envelope *workspaceEnvelope `json:"envelope,omitempty"`
+		Cursor   string             `json:"nextCursor,omitempty"`
 	}{Items: []workspaceItem{}}
 	// Reserve space for the cursor; never truncate a JSON value.
 	remaining := (16 << 10) - 512
+	if p.Cursor == "" {
+		e, err := activeEnvelope(ctx, c, a.GoalID, time.Now().UnixMilli())
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return "", err
+		}
+		if err == nil {
+			seats, err := seatOptions(ctx, c, e)
+			if err != nil {
+				return "", err
+			}
+			suggested, err := suggestSlots(ctx, c, e)
+			if err != nil {
+				return "", err
+			}
+			page.Envelope = &workspaceEnvelope{SuggestedSlots: suggested, ID: e.ID, BindingID: e.BindingID, Revision: e.Revision, Harnesses: e.AllowedHarnesses, ExpiresMS: e.ExpiresMS, Seats: seats, Cognition: e.MaxCognitionMode}
+			encoded, err := json.Marshal(page.Envelope)
+			if err != nil {
+				return "", err
+			}
+			remaining -= len(encoded)
+		}
+	}
 	for rows.Next() {
 		var v workspaceItem
 		if err := rows.Scan(&v.BindingID, &v.WorkspaceID, &v.State, &v.OrderID, &v.Revision, &v.Harness); err != nil {

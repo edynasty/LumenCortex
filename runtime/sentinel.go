@@ -12,13 +12,19 @@ import (
 )
 
 type botToolsKey struct{}
-type botGrant struct{ card, proposal, routine, workspace bool }
+type botGrant struct{ card, proposal, routine, workspace, derive, control bool }
+
+func WithDelegationTools(ctx context.Context, control bool) context.Context {
+	grant, _ := ctx.Value(botToolsKey{}).(botGrant)
+	grant.workspace, grant.derive, grant.control = true, true, control
+	return context.WithValue(ctx, botToolsKey{}, grant)
+}
 
 // WithDispatchTools enables the fixed surface for an explicitly granted Goal.
 // No workspace, order, or active execution is embedded in the schema.
 func WithDispatchTools(ctx context.Context) context.Context {
 	grant, _ := ctx.Value(botToolsKey{}).(botGrant)
-	grant.workspace = true
+	grant.workspace, grant.control = true, true
 	return context.WithValue(ctx, botToolsKey{}, grant)
 }
 
@@ -50,7 +56,13 @@ func botAllowlist(ctx context.Context) []string {
 		allow = append(allow, toolset.ToolProposeRoutine)
 	}
 	if grant.workspace {
-		allow = append(allow, toolset.ToolWorkspaceList, toolset.ToolWorkspaceDispatch, toolset.ToolWorkspaceSteer, toolset.ToolWorkspaceCancel)
+		allow = append(allow, toolset.ToolWorkspaceList, toolset.ToolWorkspaceDispatch)
+		if grant.derive {
+			allow = append(allow, toolset.ToolWorkspaceOrderDerive)
+		}
+		if grant.control {
+			allow = append(allow, toolset.ToolWorkspaceSteer, toolset.ToolWorkspaceCancel)
+		}
 	}
 	return allow
 }
@@ -61,7 +73,14 @@ func privateTools(set *toolset.Set, store *session.Store, opts AgentOptions, lea
 	allow := opts.ToolAllowlist
 	specs := toolset.SentinelSpecs(slices.Contains(allow, toolset.ToolShowCard), slices.Contains(allow, toolset.ToolProposeRoutine))
 	if lease != nil && slices.Contains(allow, toolset.ToolWorkspaceDispatch) {
-		specs = append(specs, toolset.WorkspaceSpecs()...)
+		for _, spec := range toolset.WorkspaceSpecs() {
+			if slices.Contains(allow, spec.Name) {
+				specs = append(specs, spec)
+			}
+		}
+		if slices.Contains(allow, toolset.ToolWorkspaceOrderDerive) {
+			specs = append(specs, toolset.DeriveOrderSpec())
+		}
 	}
 	return &botTools{Set: set, store: store, lease: lease, guard: opts.hostStart.guard, stop: opts.ownerRun.stop,
 		skills:   slices.Contains(allow, "read_skill"),

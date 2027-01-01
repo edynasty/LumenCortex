@@ -1239,7 +1239,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		experienceTools: cognitionOn && !maintenance,
 		evalEnabled:     opts.EvalEnabled,
 		loop: agent.Loop{
-			Models: plan.models,
+			Models: plan.models, Vision: e.visionRoute(cfg, plan.models),
 			Prepare: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
 				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, checks)
 			}),
@@ -1308,6 +1308,14 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		loop.Snapshots, loop.Evidence, loop.ObserveValidity = nil, nil, nil
 		loop.Checks, loop.Cite, loop.ReviewEvidence, loop.Hooks = nil, nil, nil, nil
 		loop.Tools = privateTools(tools, e.store, opts, start.GoalLease)
+	} else if opts.sessionTask && opts.parentSessionID != "" {
+		relation, err := e.store.ParentRelation(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if c := contractOf(relation); c.Unit != "" && relation.ParentSessionID == opts.parentSessionID {
+			prepared.loop.Tools = contractTools{tools}
+		}
 	}
 	return prepared, nil
 }
@@ -1479,12 +1487,12 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 	if testHookBeforeToolCommit != nil {
 		testHookBeforeToolCommit()
 	}
-	commit := session.ToolCommit{
+	commit := session.ToolCommit{ToolImageDigests: c.ToolImageDigests,
 		Owner: s.owner, Context: c.Context, Sentinel: c.Sentinel,
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: write, Execution: c.Execution, Edges: c.Edges,
 	}
 	var seq, version int64
-	if c.Sentinel != nil {
+	if c.Sentinel != nil && c.Sentinel.Tool != toolset.ToolReportContractDrift {
 		err = s.guardSentinel(ctx, c.Message.ToolCallID, func(ctx context.Context) error {
 			var commitErr error
 			seq, version, commitErr = s.store.CommitToolResult(ctx, commit)
@@ -1527,6 +1535,9 @@ func (s agentStore) ListAnsweredExecutions(ctx context.Context, sessionID string
 }
 
 func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
+	if a.Purpose == session.PurposeVision {
+		a.VisionOwner = s.owner
+	}
 	var env session.RequestEnvelope
 	var err error
 	if s.requestGuard != nil {

@@ -15,11 +15,41 @@ import (
 
 func dispatchBotID(req any) string {
 	switch p := req.(type) {
+	case *hostapi.RosterSeatAppointRequest:
+		return p.BotID
+	case *hostapi.SeatCAS:
+		return p.BotID
+	case *hostapi.SeatQuery:
+		return p.BotID
+	case *hostapi.DispatchStartBatchRequest:
+		return p.BotID
+	case *hostapi.PrepareEnvelopeRequest:
+		return p.BotID
+	case *hostapi.EnvelopeCAS:
+		return p.BotID
+	case *hostapi.EnvelopeQuery:
+		return p.BotID
+	case *hostapi.DispatchMergeRequest:
+		return p.BotID
+	case *hostapi.MergeQuery:
+		return p.BotID
+	case *hostapi.MergeDecision:
+		return p.BotID
+	case *hostapi.MergeResolution:
+		return p.BotID
 	case *hostapi.DispatchPageRequest:
 		return p.BotID
 	case *hostapi.DispatchGetRequest:
 		return p.BotID
 	case *hostapi.DispatchHarnessRequest:
+		return p.BotID
+	case *hostapi.PrepareOrderRequestV2:
+		return p.BotID
+	case *hostapi.OrderQueryV2:
+		return p.BotID
+	case *hostapi.OrderCASV2:
+		return p.BotID
+	case *hostapi.DispatchQueryV2:
 		return p.BotID
 	case *hostapi.WorkOrderRequest:
 		return p.BotID
@@ -47,7 +77,7 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, err
 	}
 	name := method.Name
-	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke {
+	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDelegationRevoke && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 && name != hostapi.MethodDispatchCancelMerge && name != hostapi.MethodDispatchResolveMerge {
 		if err := m.daemon.workspaces.beginBotWork(); err != nil {
 			return nil, err
 		}
@@ -63,6 +93,18 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, session.ErrBotAuthority
 	}
 	caps := slices.Concat(required, hostapi.DispatchRequired(name))
+	external := false
+	switch q := p.(type) {
+	case *hostapi.DispatchStartBatchRequest:
+		external = q.External
+	case *hostapi.PrepareEnvelopeRequest:
+		external = q.Spec.ExternalFallback
+	case *hostapi.EnvelopeCAS:
+		external = q.External && name == hostapi.MethodDelegationAuthorize
+	}
+	if external {
+		caps = append(caps, hostapi.CapDispatchExternal, hostapi.CapExternalHarness, hostapi.CapDaemonDetach)
+	}
 	for _, cap := range append(caps, method.Capability) {
 		if !slices.Contains(issuer.Grants, cap) {
 			return nil, session.ErrBotAuthority
@@ -74,6 +116,15 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	}
 	defer release()
 	s := b.engine.BotStore()
+	if hostapi.IsRosterMethod(name) {
+		return b.handleRoster(ctx, c, name, p, effect)
+	}
+	if strings.HasPrefix(name, "bot.delegation.") {
+		return b.handleEnvelope(ctx, c, method, p, effect, caps, release)
+	}
+	if publicationMethod(name) {
+		return b.executePublication(ctx, c, name, p, effect)
+	}
 	switch r := p.(type) {
 	case *hostapi.DispatchPageRequest:
 		if name == hostapi.MethodBotWorkspaceList {
@@ -97,6 +148,35 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 			page.Items = append(page.Items, b.dispatchView(c, j))
 		}
 		return page, nil
+	case *hostapi.OrderQueryV2:
+		o, err := s.DispatchOrder(ctx, r.OrderID)
+		if err != nil {
+			return nil, err
+		}
+		if err = b.visibleDispatch(ctx, c, o); err != nil {
+			return nil, err
+		}
+		if o.SpecVersion != 2 || o.Candidate == nil || o.State == "revoked" || o.Objective == "" || o.Digest != dispatch.OrderDigest(o) {
+			return nil, session.ErrFenced
+		}
+		binding, err := b.binding(ctx, c, o.BindingID)
+		if err != nil || binding.State != "active" || binding.WorkspaceID != o.WorkspaceID || binding.DBIncarnation != o.Incarnation || binding.ScopeGeneration != o.ScopeGeneration {
+			return nil, session.ErrBotAuthority
+		}
+		return hostapi.WorkOrderV2{BotID: b.id, OrderID: o.ID, State: o.State, Digest: o.Digest, Revision: o.Revision, ConfigDigest: o.ConfigDigest, WorkspaceID: o.WorkspaceID, Incarnation: o.Incarnation, GrantRevision: o.GrantRevision, Spec: host.WorkOrderViewV2(o.Spec),
+			BaselineAcceptance: (*hostapi.BaselineAcceptance)(o.BaselineReview()), NoBusinessAcceptanceCriterion: o.NoBusinessAcceptanceCriterion()}, nil
+	case *hostapi.DispatchQueryV2:
+		j, err := s.Dispatch(ctx, r.DispatchID)
+		if err != nil {
+			return nil, err
+		}
+		if err = b.visibleDispatch(ctx, c, j.Order); err != nil {
+			return nil, err
+		}
+		if j.Order.SpecVersion != 2 || j.Evidence == nil {
+			return nil, session.ErrNotFound
+		}
+		return candidateEvidence(*j.Evidence), nil
 	case *hostapi.WorkOrderRequest:
 		return b.orderPage(ctx, c, *r)
 	case *hostapi.DispatchHarnessRequest:
@@ -150,8 +230,29 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, session.ErrInvalid
 	}
 	cmd := dispatch.Command{Action: strings.TrimPrefix(name, "bot.dispatch."), BotID: b.id, Actor: c.ClientID, AuthorityRevision: b.authority.Revision, OperationID: session.NativeCommandID(effect.base, s.DBIncarnation()), IntentDigest: effect.base.IntentDigest}
+	if req, ok := p.(*hostapi.DispatchStartBatchRequest); ok {
+		return m.startDispatchBatch(ctx, b, c, cmd, *req)
+	}
+	if strings.HasSuffix(name, "V2") {
+		cmd.ContractMinor = 21
+		cmd.Action = strings.TrimSuffix(cmd.Action, "V2")
+		if old, err := s.CandidateOperation(ctx, cmd.OperationID, cmd.Actor, cmd.IntentDigest, cmd.Action); !errors.Is(err, session.ErrNotFound) {
+			return candidateResult(b.id, cmd.Action, old), err
+		}
+	}
 	var spec dispatch.Spec
+	var prepareGoal session.Goal
 	switch r := p.(type) {
+	case *hostapi.PrepareOrderRequestV2:
+		cmd.Spec = dispatch.CanonicalSpec(host.DispatchSpecV2(r.Spec))
+		prepareGoal, err = b.visibleGoal(ctx, c, cmd.Spec.GoalID)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Spec.Delivery = prepareGoal.Acceptance.Delivery
+		spec = cmd.Spec
+	case *hostapi.OrderCASV2:
+		cmd.OrderID, cmd.Digest, cmd.Revision = r.OrderID, r.ExpectedDigest, r.ExpectedRevision
 	case *hostapi.PrepareOrderRequest:
 		cmd.Spec = host.DispatchSpec(r.Spec)
 		spec = cmd.Spec
@@ -182,6 +283,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		}
 		if err := b.visibleDispatch(ctx, c, o); err != nil {
 			return nil, err
+		}
+		if (cmd.ContractMinor == 21) != (o.SpecVersion == 2) {
+			return nil, session.ErrBotConflict
 		}
 		spec, grantID = o.Spec, o.GrantID
 		if o.State != "consumed" && cmd.Action != "revoke" {
@@ -226,6 +330,26 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 					return nil, err
 				}
 				defer ref.release()
+				if cmd.ContractMinor == 21 {
+					if spec.Delivery && cmd.Action == "prepareOrder" {
+						initial := prepareGoal.Acceptance.Candidate
+						if initial == nil || prepareGoal.BindingID != binding.ID || spec.Candidate == nil || spec.Candidate.TargetBranch != initial.TargetBranch {
+							return nil, session.ErrBotConflict
+						}
+						head, err := ref.entry.engine.DeliveryHead(ctx, spec.GoalID, initial)
+						if err != nil || head != spec.Candidate.BaseOID {
+							return nil, session.ErrBotConflict
+						}
+					}
+					resolved, err := ref.entry.engine.ResolveCandidate(ctx, spec)
+					if err != nil {
+						return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "candidate definition changed")
+					}
+					if cmd.Action == "prepareOrder" {
+						cmd.Spec = resolved
+						spec = resolved
+					}
+				}
 				a, err := ref.entry.engine.DispatchAssessment(ctx, spec)
 				if err != nil || !a.Registered || a.ConfigDigest == "" || spec.Harness == dispatch.Native && !a.Admissible {
 					return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "harness is not configured for this contract")
@@ -234,6 +358,59 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 					return nil, session.ErrBotConflict
 				}
 				cmd.ConfigDigest = a.ConfigDigest
+				if cmd.Action == "prepareOrder" && spec.Candidate != nil && len(spec.Candidate.AcceptanceChecks) != 0 {
+					goal := prepareGoal
+					predicate := goal.Acceptance.Candidate
+					if spec.Delivery {
+						// Only the managed base advances. No client may substitute a
+						// branch, criterion or pre-passing opt-in on the next order.
+						current := *predicate
+						current.BaseOID = spec.Candidate.BaseOID
+						predicate = &current
+					}
+					if !spec.Candidate.MatchesGoal(predicate) || goal.BindingID != "" && goal.BindingID != binding.ID {
+						return nil, session.ErrBotConflict
+					}
+					baseline, err := s.CachedBaselineAcceptance(ctx, cmd, binding)
+					if err != nil {
+						return nil, err
+					}
+					if baseline == nil {
+						generation, changed, err := c.Gate.CaptureWatch(method.Capability)
+						if err != nil || generation != ctx.Value(botGenerationKey{}).(uint64) {
+							return nil, session.ErrBotAuthority
+						}
+						// Hold only the workspace lifetime across untrusted commands. Re-admit
+						// the Home write under the original authority and binding afterward.
+						release()
+						baseline = b.observeBaseline(ctx, ref, changed, spec)
+						commit, err := c.Gate.HoldGeneration(ctx, method.Capability, generation, caps...)
+						if err != nil {
+							return nil, err
+						}
+						defer commit()
+						if b.engine == nil || b.engine.BotStore() != s || b.state != "ready" || b.authority.ClientID != c.ClientID || b.authority.Revision != cmd.AuthorityRevision {
+							return nil, session.ErrBotAuthority
+						}
+						current, ok := b.currentIssuer()
+						if !ok || !m.daemon.clients.snapshotCurrent() || !b.sameProfile() || !slices.Equal(current.Grants, issuer.Grants) {
+							return nil, session.ErrBotAuthority
+						}
+						now, err := b.binding(ctx, c, binding.ID)
+						if err != nil || now.State != "active" || b.bindingReason(now, current) != "" || now.WorkspaceID != binding.WorkspaceID || now.DBIncarnation != binding.DBIncarnation || now.ScopeGeneration != binding.ScopeGeneration {
+							return nil, session.ErrBotAuthority
+						}
+						select {
+						case <-ref.revoked:
+							return nil, session.ErrBotAuthority
+						default:
+						}
+						if _, err := b.visibleGoal(ctx, c, spec.GoalID); err != nil {
+							return nil, err
+						}
+					}
+					cmd.Spec.BaselineAcceptance = baseline
+				}
 			}
 		}
 	}
@@ -259,9 +436,43 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		}
 	}
 	b.engine.WakeGoals()
+	if cmd.ContractMinor == 21 {
+		return candidateResult(b.id, cmd.Action, result), nil
+	}
 	return dispatchResult(b.id, result), nil
 }
 
+// observeBaseline is advisory and cannot spend the order's verification budget.
+// Bound it like the harness probe, leaving time for the durable Prepare receipt.
+// Called and returned with b.mu held; no Home state is used while unlocked.
+func (b *managedBot) observeBaseline(ctx context.Context, ref *engineReference, changed <-chan struct{}, spec dispatch.Spec) *dispatch.BaselineAcceptance {
+	b.mu.Unlock()
+	defer b.mu.Lock()
+	until := time.UnixMilli(spec.Limits.DeadlineMS)
+	if d, ok := ctx.Deadline(); ok && d.Before(until) {
+		until = d
+	}
+	probe, cancel := context.WithTimeout(ctx, min(15*time.Second, time.Until(until)/2))
+	defer cancel()
+	go func() {
+		select {
+		case <-ref.revoked:
+		case <-changed:
+		case <-probe.Done():
+			return
+		}
+		cancel()
+	}()
+	return ref.entry.engine.DetermineBaselineAcceptance(probe, spec.Candidate)
+}
+
+func candidateResult(id, action string, r dispatch.Receipt) any {
+	if action == "start" {
+		return hostapi.DispatchReceiptV2(dispatchResult(id, r))
+	}
+	return hostapi.OrderReceiptV2{BotID: id, OrderID: r.OrderID, Revision: r.Revision, Digest: r.Digest, State: r.State,
+		BaselineStatus: r.BaselineStatus, NoBusinessAcceptanceCriterion: r.NoBusinessAcceptanceCriterion}
+}
 func dispatchResult(botID string, r dispatch.Receipt) hostapi.DispatchResult {
 	return hostapi.DispatchResult{BotID: botID, OrderID: r.OrderID, DispatchID: r.DispatchID, InstructionID: r.InstructionID, State: r.State, Harness: r.Harness, Digest: r.Digest, Revision: r.Revision, ControlRevision: r.ControlRevision}
 }

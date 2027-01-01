@@ -61,8 +61,8 @@ var ErrNoDownMigration = errors.New("no down migration")
 // cleaned (a committed revocation or an unfinished privacy cleanup).
 var ErrLiveFences = errors.New("database holds revocation or privacy fences that a downgrade would discard")
 
-// ErrActiveCommandReceipts means a downgrade below schema 31 would drop host_command_receipts while
-// it holds an active (reserved/admitted) or unresolved (outcome_unknown) durable command receipt.
+// ErrActiveCommandReceipts protects active or unresolved command receipts when a downgrade
+// would remove checkout evidence (0052) or the receipt store itself (0031).
 var ErrActiveCommandReceipts = errors.New("database holds active or unresolved host command receipts that a downgrade would discard")
 
 // fencesVersion is the schema version that adds source_fences (0006).
@@ -70,6 +70,14 @@ const fencesVersion = 6
 
 // receiptsVersion is the schema version that adds host_command_receipts (0031).
 const receiptsVersion = 31
+
+// publicationVersion adds workspace-only checkout evidence to host_command_receipts.
+const publicationVersion = 52
+
+// delegationVersion replaces the manual-only publication guard with an exclusive choice.
+const delegationVersion = 53
+const batchesVersion = 54
+const rosterVersion = 55
 
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
@@ -321,6 +329,17 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('session_id','run_id','run_epoch','task_completed','verification_passed','delivery_succeeded','coverage','facts_json'))=8
 		AND EXISTS(SELECT 1 FROM pragma_index_list('steer_messages') WHERE name='idx_steer_unobserved' AND partial=1)
 		AND EXISTS(SELECT 1 FROM pragma_index_list('derived_origins') WHERE name='idx_execution_unsettled' AND partial=1)))
+		AND (?1 < 51 OR (
+		EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='acceptance_version' AND dflt_value='1')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='spec_version' AND dflt_value='1')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_commands') WHERE name='contract_minor')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_reservations') WHERE name='max_verify_ms')
+		AND (SELECT count(*) FROM pragma_table_info('dispatch_tickets') WHERE name IN
+		('spec_version','acceptance_mode','base_oid','created_ms','candidate_tree','candidate_oid','seal_state','certificate','acceptance_certificate','worker_started_ms','verify_remaining_ms','verify_step'))=12
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='dispatch_private_delete'
+		 AND instr(sql,'acceptance_version=2')>0 AND instr(sql,'session_fenced')>0 AND instr(sql,'$.limits.verifyMs')>0)
+		AND (?1>=54 OR (EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_live' AND sql LIKE '%ON bot_dispatches(goal_id) WHERE state NOT IN (''cancelled'',''blocked'',''failed'',''succeeded'')')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_worker' AND sql LIKE '%ON bot_dispatches((1)) WHERE owner<>''''')))))
 		AND (?1 < 50 OR EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='bot_watch_source_fenced'
 		AND instr(sql,'FROM routines r WHERE r.goal_id=goals.goal_id')>0 AND instr(sql,'FROM routines r WHERE r.goal_id=g.goal_id')>0))
 		AND (?1 < 49 OR (SELECT count(*) FROM pragma_index_list('task_state_inbox') WHERE partial=1
@@ -338,7 +357,12 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		AND (?1 < 46 OR ((SELECT count(*) FROM pragma_table_list WHERE type='table' AND strict=1 AND name IN
 		('bot_work_orders','bot_execution_grants','bot_dispatches','bot_dispatch_waits','bot_dispatch_instructions','bot_dispatch_commands','bot_dispatch_events','bot_dispatch_outbox','bot_dispatch_reservations'))=9
 		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='view' AND name='routine_campaign_usage')
-		AND (SELECT count(*) FROM pragma_index_list('bot_dispatches') WHERE name IN ('idx_dispatch_live','idx_dispatch_worker') AND "unique"=1 AND partial=1)=2
+		AND ((?1<54 AND (SELECT count(*) FROM pragma_index_list('bot_dispatches')
+		 WHERE name IN ('idx_dispatch_live','idx_dispatch_worker') AND "unique"=1 AND partial=1)=2)
+		 OR (?1>=54 AND (SELECT count(*) FROM pragma_index_list('bot_dispatches')
+		 WHERE name IN ('idx_dispatch_goal_slot','idx_dispatch_batch') AND "unique"=1 AND partial=1)=2
+		 AND EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name='idx_dispatch_owner' AND "unique"=0 AND partial=1)
+		 AND NOT EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name IN ('idx_dispatch_live','idx_dispatch_worker'))))
 		AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('dispatch_created','dispatch_transition','dispatch_grant_stop','dispatch_goal_stop','dispatch_authority_stop','dispatch_binding_stop','dispatch_private_delete'))=7))
 		AND (?1 < 45 OR (EXISTS(SELECT 1 FROM pragma_table_list WHERE type='table' AND name='routine_usage' AND strict=1)
 		AND (SELECT count(*) FROM pragma_table_info('routine_usage') WHERE name IN ('attempt_id','grant_id','episode_id','window_ms','attempts','requests','tools','active_ms','unknown_requests','unknown_ms'))=10
@@ -395,7 +419,145 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45, dispatch 46–47, manual watch 50, candidate verification 51; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+	}
+	if version >= publicationVersion {
+		// SQLite stores each CREATE INDEX/TRIGGER statement without its final
+		// semicolon. Match the full definitions against the migration, not just
+		// names: a missing state or changed key silently weakens exclusivity.
+		err := q.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM pragma_table_list WHERE name='bot_dispatch_merges' AND type='table' AND strict=1)
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_merges') WHERE name IN (
+			 'merge_id','operation_id','goal_id','episode_id','dispatch_id','binding_id','manual_approval_id',
+			 'target_ref','source_commit','source_tree','expected_old_oid','candidate_oid','candidate_tree','state',
+			 'reason','certificate','acceptance_certificate','owner','fence','lease_ms','created_ms','settled_ms',
+			 'publish_deadline_ms','verify_remaining_ms','verify_step'))=25
+			AND (SELECT count(*) FROM pragma_table_info('host_command_receipts') WHERE name IN
+			 ('apply_checkout','apply_state','apply_proof') AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)=3
+			AND (SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger') AND name IN (
+			 'idx_dispatch_merge_active','idx_merge_ref_owner','idx_dispatch_merge_goal','idx_apply_unresolved',
+			 'merge_approval_identity','merge_approval_immutable','merge_terminal_wake',
+			 'dispatch_grant_stop','apply_keep_proof','apply_keep_unresolved','merge_goal_stop','merge_grant_stop',
+			 'merge_private_stop') AND instr(?1,char(10)||sql||';')>0)=13
+			AND (?2>=53 OR EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='merge_manual_required'
+			 AND instr(?1,char(10)||sql||';')>0))`, set.up[publicationVersion-1].sql, version).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected publication and checkout guards (0052)", ErrSchemaMismatch, version)
+		}
+	}
+	if version >= delegationVersion {
+		// As in 0052, compare the complete definitions. In particular, checking
+		// only the key or name of a partial index cannot prove its predicate.
+		err := q.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_delegation_envelopes' AND instr(?1,sql||';')=1)
+			AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='merge_manual_required')
+			AND (SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger','view') AND name IN (
+			 'idx_delegation_active_goal','idx_delegation_envelope_goal','idx_work_order_envelope','idx_work_order_unit','idx_target_omp_hold',
+			 'merge_envelope_binding','merge_envelope_immutable','target_hold_init','target_hold_admit','target_hold_issue',
+			 'routine_campaign_usage','notification_goal','notification_reconcile','delegation_envelope_stop','envelope_private_stop',
+			 'envelope_goal_stop','envelope_authority_stop','envelope_binding_stop') AND instr(?1,char(10)||sql||';')>0)=18
+			AND (?3>=54 OR (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('idx_dispatch_live','idx_dispatch_worker')
+			 AND instr(?2,char(10)||sql||';')>0)=2)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='envelope_id' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='work_unit_id' AND type='TEXT' AND "notnull"=1 AND dflt_value='''''')
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='contract_rev' AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')
+			AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_work_orders') WHERE "from"='envelope_id' AND "table"='bot_delegation_envelopes')
+			AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_dispatch_merges') WHERE "from"='envelope_id' AND "table"='bot_delegation_envelopes')
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_merges'
+			 AND instr(sql,'CHECK((manual_approval_id IS NOT NULL) <> (envelope_id IS NOT NULL))')>0)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='reconcile_event_revision' AND type='INTEGER' AND "notnull"=0)
+			AND EXISTS(SELECT 1 FROM pragma_table_info('routines') WHERE name='contract_version' AND type='INTEGER' AND "notnull"=1 AND dflt_value='1')
+			AND (SELECT count(*) FROM pragma_table_info('campaign_budgets') WHERE name IN
+			 ('unknown_tools','unknown_attempts','max_ext_dispatches','max_ext_wall_ms','ext_dispatches','ext_wall_ms','unknown_ext_ms','unknown_ext_dispatches')
+			 AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=8
+			AND EXISTS(SELECT 1 FROM pragma_table_info('routine_usage') WHERE name='unknown_tools' AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_reservations') WHERE name IN
+			 ('usage_known','effect_confirmed') AND type='INTEGER' AND "notnull"=1 AND dflt_value='1')=2
+			AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_reservations') WHERE name='reconciled_from_result_id' AND type='TEXT' AND "notnull"=0)
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_reservations') WHERE name IN
+			 ('provisional_ms','overrun_ms','unknown_attempts','max_ext_dispatches','max_ext_ms','ext_dispatches','unknown_ext_dispatches','ext_wall_ms','unknown_ext_ms')
+			 AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=9
+			AND (SELECT count(*) FROM pragma_table_info('dispatch_tickets') WHERE name IN
+			 ('contract_rev','effect_unconfirmed','executor_unconfirmed') AND type='INTEGER' AND "notnull"=1 AND dflt_value='0')=3
+			AND EXISTS(SELECT 1 FROM pragma_table_info('dispatch_tickets') WHERE name='effect_resolution' AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dispatch_tickets'
+			 AND instr(sql,'CHECK(executor_unconfirmed IN (0,1) AND (executor_unconfirmed=0 OR (session_id IS NOT NULL AND effect_unconfirmed=1)))')>0
+			 AND instr(sql,'CHECK(effect_unconfirmed IN (0,1))')>0
+			 AND instr(sql,'CHECK(effect_resolution IS NULL OR
+ (json_valid(effect_resolution) AND json_type(effect_resolution)=''object'' AND length(CAST(effect_resolution AS BLOB))<=2048))')>0)`,
+			set.up[delegationVersion-1].sql, set.up[46-1].sql, version).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected delegation, accounting and Target holds (0053)", ErrSchemaMismatch, version)
+		}
+	}
+	if version >= batchesVersion {
+		err := q.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger') AND name IN (
+			 'idx_dispatch_goal_slot','idx_dispatch_owner','idx_dispatch_batch','idx_dispatch_notice','idx_merge_notice',
+			 'dispatch_notice','merge_notice','batch_aborted','dispatch_epoch_stop','dispatch_goal_stop',
+			 'dispatch_authority_stop','dispatch_binding_stop','target_paths_private','target_paths_clear')
+			 AND instr(?1,char(10)||sql||';')>0)=14
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goals' AND instr(sql,'authority_epoch INTEGER NOT NULL DEFAULT 1 CHECK(authority_epoch>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goal_episodes' AND instr(sql,'result_seq INTEGER NOT NULL DEFAULT 0 CHECK(result_seq>=0)')>0
+			 AND instr(sql,'consumed_seq INTEGER NOT NULL DEFAULT 0 CHECK(consumed_seq>=0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='goal_attempts' AND instr(sql,'observed_seq INTEGER NOT NULL DEFAULT 0 CHECK(observed_seq>=0)')>0
+			 AND instr(sql,'delivered_seq INTEGER NOT NULL DEFAULT 0 CHECK(delivered_seq>=0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatches' AND instr(sql,'batch_id TEXT NOT NULL DEFAULT ''''')>0
+			 AND instr(sql,'batch_size INTEGER NOT NULL DEFAULT 1 CHECK(batch_size BETWEEN 1 AND 8)')>0
+			 AND instr(sql,'slot_no INTEGER NOT NULL DEFAULT 1 CHECK(slot_no BETWEEN 1 AND 8)')>0
+			 AND instr(sql,'result_seq INTEGER CHECK(result_seq>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_merges' AND instr(sql,'result_seq INTEGER CHECK(result_seq>0)')>0
+			 AND instr(sql,'ordinal INTEGER NOT NULL DEFAULT 1 CHECK(ordinal BETWEEN 1 AND 8)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bot_dispatch_waits' AND instr(sql,'authority_epoch INTEGER NOT NULL DEFAULT 1 CHECK(authority_epoch>0)')>0)
+			AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='dispatch_tickets' AND instr(sql,'write_paths TEXT CHECK(write_paths IS NULL OR (json_valid(write_paths) AND json_type(write_paths)=''array''))')>0)`, set.up[batchesVersion-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected dispatch batch fences and result cursors (0054)", ErrSchemaMismatch, version)
+		}
+	}
+	if version >= rosterVersion {
+		err := q.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM sqlite_schema WHERE name IN ('bot_roster_seats','idx_roster_seat_bot','idx_roster_seat_binding','idx_dispatch_seat_live','idx_worker_messages_facts','delegation_seat_archive_guard','seat_authority_stop','seat_binding_stop','seat_private_stop','artifacts') AND instr(char(10)||?1,char(10)||sql||';')>0)=10
+ AND EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name='idx_dispatch_seat_live' AND "unique"=1 AND partial=1)
+ AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_dispatches') WHERE "from"='seat_id' AND "table"='bot_roster_seats')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='first_review_verdict_seq')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('session_messages') WHERE name='tool_image_digests')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('dispatch_tickets') WHERE name='cognition_mode' AND dflt_value='''disabled''')
+ AND (SELECT count(*) FROM pragma_table_info('worker_messages') WHERE name IN ('msg_kind','anchor_path','anchor_rev'))=3`, set.up[rosterVersion-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: roster, review or vision schema (0055)", ErrSchemaMismatch, version)
+		}
+	}
+	return nil
+}
+
+// The rebuilt table, index and WAL coexist with the original bytes. A
+// preflight is not a reservation: SQLite still rolls back a later ENOSPC.
+func artifactCopySpace(ctx context.Context, c *sql.Conn, dir string) error {
+	var n uint64
+	if err := c.QueryRowContext(ctx, `SELECT coalesce(sum(length(data)+length(CAST(session_id AS BLOB))*2+512),0) FROM artifacts`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	free, err := migrationSpace(dir)
+	if err != nil {
+		return err
+	}
+	if free/2 < n {
+		return errors.New("insufficient space for transactional artifact copy")
 	}
 	return nil
 }
@@ -429,8 +591,8 @@ func refuseLiveFences(ctx context.Context, path string, v int) error {
 	return nil
 }
 
-// refuseActiveReceipts returns ErrActiveCommandReceipts when the database at version v holds a
-// reserved, admitted, or outcome_unknown host command receipt that a downgrade below 31 would drop.
+// refuseActiveReceipts runs before the backup, under the exclusive schema lock. Only
+// workspace schemas from 0052 onward can contain an unresolved checkout.
 func refuseActiveReceipts(ctx context.Context, path string, v int) error {
 	db, err := sql.Open("sqlite3", readOnlySource(path))
 	if err != nil {
@@ -439,11 +601,42 @@ func refuseActiveReceipts(ctx context.Context, path string, v int) error {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM host_command_receipts WHERE phase IN ('reserved', 'admitted') OR disposition = 'outcome_unknown'`).Scan(&n); err != nil {
+	query := `SELECT count(*) FROM host_command_receipts WHERE phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown','cleanup_pending')`
+	if v >= publicationVersion {
+		query += ` OR apply_state IN ('issuing','partial','outcome_unknown')`
+	}
+	if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
 		return fmt.Errorf("read host command receipts: %w", err)
 	}
 	if n > 0 {
 		return fmt.Errorf("%w: %d active or unresolved receipts remain; database stays at version %d", ErrActiveCommandReceipts, n, v)
+	}
+	return nil
+}
+
+// keep_53 guards the columns being dropped. It cannot by itself guarantee
+// that 0052 can still interpret the facts in the columns it keeps: its usage
+// view omits unknown balances, and its V2 contracts only support native jobs.
+// Run this check under the same BEGIN IMMEDIATE as the literal DOWN body.
+func refuseDelegationHistory(ctx context.Context, conn *sql.Conn) error {
+	var reason string
+	err := conn.QueryRowContext(ctx, `SELECT CASE
+	 WHEN EXISTS(SELECT 1 FROM campaign_budgets WHERE unknown_requests<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM routine_usage WHERE unknown_requests<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM bot_dispatch_reservations WHERE unknown_requests<>0 OR unknown_tools<>0 OR unknown_ms<>0)
+	   OR EXISTS(SELECT 1 FROM campaign_ledger WHERE state='unknown') THEN 'unresolved usage'
+	 WHEN EXISTS(SELECT 1 FROM dispatch_tickets WHERE spec_version=2 AND harness='omp')
+	   OR EXISTS(SELECT 1 FROM bot_work_orders WHERE spec_version=2 AND json_extract(spec,'$.harness')='omp') THEN 'external V2 contract'
+	 WHEN EXISTS(SELECT 1 FROM notification_events e JOIN notification_deliveries d USING(event_id)
+	   WHERE e.event_type='goal.reconciliation_required' AND d.state IN ('queued','retry_wait','delivering','delivery_unknown')) THEN 'pending reconciliation notification'
+	 WHEN EXISTS(SELECT 1 FROM host_command_receipts WHERE method IN
+	   ('goal.budget.updateV2','bot.delegation.prepare','bot.delegation.authorize','bot.delegation.revoke')) THEN 'delegation command receipt'
+	 ELSE '' END`).Scan(&reason)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return fmt.Errorf("0052 cannot preserve %s", reason)
 	}
 	return nil
 }
@@ -527,6 +720,11 @@ func upgradeLocked(ctx context.Context, path, stateDir string, set *Set, hooks .
 		}
 	}()
 	for _, m := range set.up[v:] {
+		if m.version == rosterVersion && m.name == "0055_roster_and_review.sql" {
+			if err := artifactCopySpace(ctx, conn, stateDir); err != nil {
+				return v, cur, err
+			}
+		}
 		if err := runStep(ctx, conn, m.sql, m.name, m.version, hooks); err != nil {
 			return v, cur, err
 		}
@@ -674,7 +872,7 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 			return v, v, err
 		}
 	}
-	if v >= receiptsVersion && to < receiptsVersion {
+	if (v >= receiptsVersion && to < receiptsVersion) || (v >= publicationVersion && to < publicationVersion) {
 		if err := refuseActiveReceipts(ctx, path, v); err != nil {
 			return v, v, err
 		}
@@ -715,6 +913,18 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 		return v, v, err
 	}
 	for i := v; i > to; i-- {
+		if i == rosterVersion && set.up[i-1].name == "0055_roster_and_review.sql" {
+			if err := artifactCopySpace(ctx, conn, stateDir); err != nil {
+				rollback(conn)
+				return v, v, err
+			}
+		}
+		if i == delegationVersion && set.up[i-1].name == "0053_delegation_accounting.sql" {
+			if err := refuseDelegationHistory(ctx, conn); err != nil {
+				rollback(conn)
+				return v, v, fmt.Errorf("down migration %s: %w", set.down[i].name, err)
+			}
+		}
 		if _, err := conn.ExecContext(ctx, set.down[i].sql); err != nil {
 			rollback(conn)
 			return v, v, fmt.Errorf("down migration %s: %w", set.down[i].name, err)

@@ -14,6 +14,10 @@ import (
 // Negative evidence is legal after revocation, even for a failed preparation
 // with no Run. It cannot change a previously observed result or restore a lease.
 func (s *Store) RecordDispatchResult(ctx context.Context, t dispatch.Ticket, e dispatch.Evidence) error {
+	return s.writeTx(ctx, func(c *sql.Conn) error { return recordDispatchResult(ctx, c, t, e) })
+}
+
+func recordDispatchResult(ctx context.Context, c *sql.Conn, t dispatch.Ticket, e dispatch.Evidence) error {
 	if !idRE.MatchString(e.ResultID) || e.DispatchID != t.ID || e.OrderDigest != t.Digest || e.Harness != t.Harness || e.Target != t.Target ||
 		e.Digest != dispatch.EvidenceDigest(e) || e.Requests < 0 || e.Tools < 0 || e.WallMS < 0 || e.Reason != "" && !reasonRE.MatchString(e.Reason) || e.StopReason != "" && !idRE.MatchString(e.StopReason) ||
 		e.FinalSHA256 != "" && !digestRE.MatchString(e.FinalSHA256) {
@@ -24,52 +28,80 @@ func (s *Store) RecordDispatchResult(ctx context.Context, t dispatch.Ticket, e d
 	default:
 		return ErrInvalidTransition
 	}
-	return s.writeTx(ctx, func(c *sql.Conn) error {
-		current, err := matchTargetTicket(ctx, c, t)
+
+	current, err := matchTargetTicket(ctx, c, t)
+	if err != nil {
+		return err
+	}
+	if current.State == "settled" {
+		previous, err := readDispatchResult(ctx, c, t)
 		if err != nil {
 			return err
 		}
-		if current.State == "settled" {
-			previous, err := readDispatchResult(ctx, c, t)
-			if err != nil {
-				return err
-			}
-			if previous.Digest != e.Digest {
-				return ErrBotConflict
-			}
-			return nil
+		if previous.Digest != e.Digest {
+			return ErrBotConflict
 		}
-		if t.Harness == dispatch.Native {
-			requests, tools, known, err := targetUsage(ctx, c, t)
-			if err != nil {
-				return err
-			}
-			if requests != e.Requests || tools != e.Tools || e.UsageKnown && !known {
-				return ErrBotConflict
-			}
-		}
-		if e.State == "succeeded" {
-			if err := proveDispatchSuccess(ctx, c, current, e); err != nil {
-				return err
-			}
-		}
-		raw, err := json.Marshal(e)
+		return nil
+	}
+	if t.Harness == dispatch.Native {
+		requests, tools, known, err := targetUsage(ctx, c, t)
 		if err != nil {
 			return err
 		}
-		if _, err = c.ExecContext(ctx, `INSERT INTO dispatch_results(home,dispatch_id,result_id,digest,evidence,created_ms) VALUES(?,?,?,?,?,?)`,
-			t.Home, t.ID, e.ResultID, e.Digest, string(raw), time.Now().UnixMilli()); err != nil {
+		if requests != e.Requests || tools != e.Tools || e.UsageKnown && !known {
+			return ErrBotConflict
+		}
+	}
+	var version int
+	var mode string
+	if err := c.QueryRowContext(ctx, `SELECT spec_version,acceptance_mode FROM dispatch_tickets WHERE home=? AND dispatch_id=?`, t.Home, t.ID).Scan(&version, &mode); err != nil {
+		return err
+	}
+	if e.State == "succeeded" {
+		if version == 2 {
+			if err := candidateSource(ctx, c, t.Target.SessionID); err != nil {
+				return err
+			}
+		}
+		if version == 2 && mode == "checks" {
+			if err := confirmCandidate(ctx, c, current, e); err != nil {
+				return err
+			}
+		} else if !liveTarget(current) || e.Certificate != nil || e.AcceptanceCertificate != nil || mode == "report_keys" && e.MatchedKeyBitmap == 0 {
+			return ErrRunAdmission
+		}
+		if err := proveDispatchSuccess(ctx, c, current, e); err != nil {
 			return err
 		}
-		return updateOne(ctx, c, `UPDATE dispatch_tickets SET state='settled' WHERE home=? AND dispatch_id=? AND state=?`, []any{t.Home, t.ID, current.State})
-	})
+	} else if version == 2 && mode == "checks" {
+		if _, err := c.ExecContext(ctx, `UPDATE dispatch_tickets SET
+   verify_step=CASE WHEN json_extract(verify_step,'$.closed')=0 THEN json_set(verify_step,'$.closed','unknown') ELSE verify_step END,
+   seal_state=CASE WHEN seal_state='verified' AND ?='outcome_unknown' THEN 'outcome_unknown' ELSE 'blocked' END WHERE home=? AND dispatch_id=?`, e.Reason, t.Home, t.ID); err != nil {
+			return err
+		}
+	}
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if version == 2 && len(raw) >= 4096 {
+		return ErrInvalid
+	}
+	if _, err = c.ExecContext(ctx, `INSERT INTO dispatch_results(home,dispatch_id,result_id,digest,evidence,created_ms) VALUES(?,?,?,?,?,?)`,
+		t.Home, t.ID, e.ResultID, e.Digest, string(raw), time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if err = updateOne(ctx, c, `UPDATE dispatch_tickets SET state='settled' WHERE home=? AND dispatch_id=? AND state=?`, []any{t.Home, t.ID, current.State}); err != nil {
+		return err
+	}
+	return releaseDispatchHolds(ctx, c, t, e, false)
 }
 
 // Never derive success from the presence of a draft, output stream, lock
 // release or an interrupted session. Use the exact terminal owner, without
 // selecting any display reasoning, prompt or command body.
 func proveDispatchSuccess(ctx context.Context, c *sql.Conn, t dispatch.Ticket, e dispatch.Evidence) error {
-	if t.State != "running" || !liveTarget(t) || !e.CleanupConfirmed || e.Forced || !e.UsageKnown || !e.Verified || !e.SettingsConfirmed {
+	if t.State != "running" || !e.CleanupConfirmed || e.Forced || !e.UsageKnown || !e.Verified || !e.SettingsConfirmed {
 		return ErrRunAdmission
 	}
 	r := t.Target
@@ -83,7 +115,7 @@ func proveDispatchSuccess(ctx context.Context, c *sql.Conn, t dispatch.Ticket, e
 	 AND json_extract(facts_json,'$.clean')=1 AND json_extract(facts_json,'$.status')='completed')
 	 ELSE harness_remote_id IS NOT NULL AND (SELECT count(*) FROM dispatch_effects WHERE home=?4 AND dispatch_id=?5
 	 AND effect IN ('acp_launch','acp_session','acp_prompt') AND stage='confirmed')=3 END
-	 FROM sessions WHERE id=?1 AND harness=?6 AND EXISTS(SELECT 1 FROM dispatch_tickets WHERE home=?4 AND dispatch_id=?5 AND final_digest=?7)`, r.SessionID, r.RunID, r.Epoch, t.Home, t.ID, t.Harness, e.FinalSHA256).Scan(&final, &proven)
+	 FROM sessions WHERE id=?1 AND harness=?6 AND EXISTS(SELECT 1 FROM dispatch_tickets WHERE home=?4 AND dispatch_id=?5 AND (final_digest=?7 OR (spec_version=2 AND acceptance_mode<>'final_sha256' AND final_digest='')))`, r.SessionID, r.RunID, r.Epoch, t.Home, t.ID, t.Harness, e.FinalSHA256).Scan(&final, &proven)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRunAdmission
 	}

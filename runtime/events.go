@@ -552,7 +552,10 @@ func (b *eventBus) publishLocked(eventType, sessionID string, payload any) Event
 	}
 	b.published.Add(1)
 	for _, s := range b.subs {
-		if s.sessionID != "" && s.sessionID != sessionID {
+		// A workspace checkout invalidation is live and carries no command or
+		// proof. Host checks the stream generation and the attached grants before
+		// forwarding it. Never broaden subscriptions for ordinary workspace events.
+		if s.sessionID != "" && s.sessionID != sessionID && !(sessionID == "" && eventType == "worktree.reconciliation_required") {
 			continue
 		}
 		// Match before queueing. Loss controls are generated per subscriber, outside this loop.

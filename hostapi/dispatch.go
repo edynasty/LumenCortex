@@ -49,6 +49,15 @@ var v118Catalog = []Method{
 }
 
 func IsDispatchMethod(name string) bool {
+	if IsRosterMethod(name) {
+		return true
+	}
+	switch name {
+	case MethodDispatchStartBatch, MethodDelegationPrepare, MethodDelegationAuthorize, MethodDelegationList, MethodDelegationRevoke, MethodDispatchMerge, MethodDispatchMerges, MethodDispatchCancelMerge, MethodDispatchResolveMerge:
+		return true
+	case MethodDispatchPrepareOrderV2, MethodDispatchWorkOrderV2, MethodDispatchAuthorizeV2, MethodDispatchStartV2, MethodDispatchRevokeV2, MethodDispatchEvidenceV2:
+		return true
+	}
 	for _, m := range v118Catalog {
 		if m.Name == name {
 			return true
@@ -70,13 +79,15 @@ func DispatchRequired(method string) []string {
 	}
 	caps := []string{CapBotInspect, CapBotBindingManage, CapDispatchInspect}
 	switch method {
+	case MethodRosterAppoint, MethodRosterClone, MethodRosterUpdate, MethodRosterArchive, MethodDispatchStartBatch, MethodDelegationPrepare, MethodDelegationAuthorize, MethodDispatchPrepareOrderV2, MethodDispatchAuthorizeV2, MethodDispatchStartV2, MethodDispatchMerge:
+		return append(caps, CapBotInteract, CapBotMemoryRead, CapGoalInspect, CapBotManage, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent)
 	case MethodDispatchPrepareOrder, MethodDispatchAuthorize, MethodDispatchStart:
 		return append(caps, CapBotManage, CapBotInteract, CapBotMemoryRead, CapGoalManage, CapGoalAuthorize, CapWorkspace, CapExecutionIntent)
 	case MethodDispatchProbe, MethodDispatchAnswerPermission:
 		return append(caps, CapBotManage, CapDispatchExecute, CapExternalHarness, CapExecutionIntent, CapWorkspace, CapDaemonDetach)
-	case MethodDispatchEffectResolve, MethodDispatchRevoke:
+	case MethodDelegationRevoke, MethodDispatchEffectResolve, MethodDispatchRevoke, MethodDispatchRevokeV2, MethodDispatchCancelMerge, MethodDispatchResolveMerge:
 		return append(caps, CapBotManage, CapGoalAuthorize)
-	case MethodDispatchWorkOrder, MethodDispatchInstruction, MethodDispatchSteer:
+	case MethodRosterList, MethodDelegationList, MethodDispatchWorkOrder, MethodDispatchInstruction, MethodDispatchSteer, MethodDispatchWorkOrderV2, MethodDispatchEvidenceV2, MethodDispatchMerges:
 		return append(caps, CapBotInteract, CapBotMemoryRead, CapGoalInspect)
 	}
 	return caps

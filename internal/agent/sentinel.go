@@ -35,10 +35,13 @@ var sentinelCallID = regexp.MustCompile(`^[A-Za-z0-9_.:|@+-]{1,160}$`)
 func prepareSentinelBatch(tools Tools, specs []protocol.ToolSpec, response *protocol.ProviderResponse) (*session.SentinelStage, string) {
 	calls := response.Message.ToolCalls
 	for _, call := range calls {
-		if call.Name != toolset.ToolShowCard && call.Name != toolset.ToolProposeRoutine && !session.IsWorkspaceTool(call.Name) {
+		if call.Name != toolset.ToolShowCard && call.Name != toolset.ToolProposeRoutine && call.Name != toolset.ToolReportContractDrift && !session.IsWorkspaceTool(call.Name) {
 			continue
 		}
 		if len(calls) != 1 {
+			if call.Name == toolset.ToolReportContractDrift {
+				return nil, "not executed: report contract drift alone"
+			}
 			if session.IsWorkspaceTool(call.Name) {
 				return nil, "not executed: send a workspace operation alone"
 			}
@@ -105,6 +108,9 @@ func prepareSentinelPatch(name string, args map[string]any) (*session.SentinelSt
 }
 
 func sentinelReceipt(ctx context.Context, tools Tools, stage *session.SentinelStage, args map[string]any, share int) protocol.ToolResult {
+	if stage.Tool == toolset.ToolReportContractDrift {
+		return protocol.ToolResult{OK: true, Content: `{"state":"blocked","reason":"contract_drift"}`}
+	}
 	if session.IsWorkspaceTool(stage.Tool) {
 		if t, ok := tools.(workspaceReceipts); ok {
 			if content, err := t.WorkspaceReceipt(ctx, stage); err == nil && window.Estimate(content) <= share {

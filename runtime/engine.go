@@ -592,6 +592,10 @@ func openWorkspaceEngine(ctx context.Context, opts Options, resolve catalogDeplo
 	// Reconcile orphaned durable host command receipts AFTER reconcileRunning & resumeDeletions so
 	// runs interrupted by SIGKILL and resumed privacy deletions settle their receipts durably before
 	// this Engine serves new Host traffic (HP-P2 / P2-ENG-02).
+	if err := engine.reconcileApplies(ctx); err != nil {
+		_ = engine.Close()
+		return nil, fmt.Errorf("reconcile checkout application receipts: %w", err)
+	}
 	if _, err := store.ReconcileOrphanedHostReceipts(ctx); err != nil {
 		_ = engine.Close()
 		return nil, fmt.Errorf("reconcile host command receipts: %w", err)

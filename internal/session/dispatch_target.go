@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,20 +16,22 @@ import (
 // inspect, stop and acknowledge the original execution, never take it over.
 const targetTicketSQL = `SELECT home,dispatch_id,owner,fence,until_ms,order_id,digest,harness,state,
  workspace_id,incarnation,coalesce(session_id,''),coalesce(checkout_id,''),coalesce(run_id,''),coalesce(run_epoch,0),
- deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id FROM dispatch_tickets WHERE home=? AND dispatch_id=?`
+ deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,contract_rev,executor_unconfirmed,effect_unconfirmed,cognition_mode FROM dispatch_tickets WHERE home=? AND dispatch_id=?`
 
 type targetTicket struct {
 	dispatch.Ticket
-	grantID       string
-	grantRevision int64
-	episodeID     string
+	grantID, cognition                     string
+	grantRevision                          int64
+	episodeID                              string
+	contractRev                            int64
+	executorUnconfirmed, effectUnconfirmed bool
 }
 
 func readTargetTicket(ctx context.Context, q rowQuerier, l dispatch.Lease) (targetTicket, error) {
 	var t targetTicket
 	r := &t.Target
 	err := q.QueryRowContext(ctx, targetTicketSQL, l.Home, l.ID).Scan(&t.Home, &t.ID, &t.Owner, &t.Fence, &t.UntilMS, &t.OrderID, &t.Digest, &t.Harness, &t.State,
-		&r.WorkspaceID, &r.Incarnation, &r.SessionID, &r.CheckoutID, &r.RunID, &r.Epoch, &t.DeadlineMS, &t.RequestLimit, &t.ToolLimit, &t.grantID, &t.grantRevision, &t.episodeID)
+		&r.WorkspaceID, &r.Incarnation, &r.SessionID, &r.CheckoutID, &r.RunID, &r.Epoch, &t.DeadlineMS, &t.RequestLimit, &t.ToolLimit, &t.grantID, &t.grantRevision, &t.episodeID, &t.contractRev, &t.executorUnconfirmed, &t.effectUnconfirmed, &t.cognition)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -42,7 +45,7 @@ func targetForJob(ctx context.Context, q rowQuerier, j dispatch.Job) (dispatch.T
 	}
 	o := j.Order
 	if t.OrderID != o.ID || t.Digest != o.Digest || t.Harness != o.Harness || t.Target.WorkspaceID != o.WorkspaceID || t.Target.Incarnation != o.Incarnation ||
-		t.grantID != o.GrantID || t.grantRevision != o.GrantRevision || t.episodeID != o.EpisodeID || (j.Target.RunID != "" && j.Target != t.Target) {
+		t.grantID != o.GrantID || t.grantRevision != o.GrantRevision || t.episodeID != o.EpisodeID || t.contractRev != o.ContractRev || t.cognition != o.Cognition() || (j.Target.RunID != "" && j.Target != t.Target) {
 		return dispatch.Ticket{}, ErrBotConflict
 	}
 	return t.Ticket, nil
@@ -64,10 +67,26 @@ func (s *Store) checkTargetJob(j dispatch.Job) error {
 
 func insertTargetTicket(ctx context.Context, c *sql.Conn, j dispatch.Job, sessionID, checkoutID, state string) error {
 	o := j.Order
+	var created int64
+	var base string
+	if o.SpecVersion == 2 {
+		created = time.Now().UnixMilli()
+		if o.Candidate != nil {
+			base = o.Candidate.BaseOID
+		}
+	}
+	var scope any
+	if state == "preparing" {
+		raw, err := json.Marshal(append([]string{}, o.Paths...))
+		if err != nil {
+			return err
+		}
+		scope = string(raw)
+	}
 	_, err := c.ExecContext(ctx, `INSERT INTO dispatch_tickets(home,dispatch_id,owner,fence,until_ms,order_id,digest,harness,state,
-	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
-		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256)
+	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest, spec_version,acceptance_mode,base_oid,created_ms,verify_remaining_ms,contract_rev,write_paths,cognition_mode)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
+		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256, o.Version(), o.AcceptanceMode(), base, created, o.Limits.VerifyMS, o.ContractRev, scope, o.Cognition())
 	return err
 }
 
@@ -98,7 +117,7 @@ func (s *Store) PrepareDispatchTarget(ctx context.Context, j dispatch.Job, sessi
 		}
 		ms := time.Now().UnixMilli()
 		if !idRE.MatchString(sessionID) || checkoutID == "" || j.State != "admitting" || j.Target.RunID != "" || j.StartedMS <= 0 || j.StartedMS > ms ||
-			j.UntilMS <= ms || j.DeadlineMS <= ms || j.DeadlineMS > j.Order.Limits.DeadlineMS || j.DeadlineMS-j.StartedMS > j.Order.Limits.WallMS ||
+			j.UntilMS <= ms || j.DeadlineMS <= ms || j.DeadlineMS > j.Order.Limits.DeadlineMS || j.Order.Version() == 1 && j.DeadlineMS-j.StartedMS > j.Order.Limits.WallMS ||
 			dispatch.ValidateSpec(j.Order.Spec, ms) != nil {
 			return ErrRunAdmission
 		}
@@ -106,6 +125,18 @@ func (s *Store) PrepareDispatchTarget(ctx context.Context, j dispatch.Job, sessi
 			if err == nil {
 				return ErrExists
 			}
+			return err
+		}
+		// A checkout with outstanding cleanup is not a new empty workspace. A
+		// new incarnation must never launder a stale execution or effect.
+		var held bool
+		if err = c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatch_tickets WHERE (incarnation<>? OR checkout_id=?) AND (executor_unconfirmed OR effect_unconfirmed OR state IN ('preparing','running')))`, s.DBIncarnation(), checkoutID).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return ErrFenced
+		}
+		if err := checkWriteScope(ctx, c, j.Order.Paths, `SELECT write_paths FROM dispatch_tickets WHERE workspace_id=? AND state IN ('preparing','running')`, j.Order.WorkspaceID); err != nil {
 			return err
 		}
 		if err := insertTargetTicket(ctx, c, j, sessionID, checkoutID, "preparing"); err != nil {
@@ -244,8 +275,8 @@ func bindDispatchTarget(ctx context.Context, c *sql.Conn, t dispatch.Ticket, row
 	if !liveTarget(current) || current.State != "preparing" || t.Target.SessionID != row.ID || t.Harness != row.Executor.Harness || row.RunEpoch != 1 || row.CurrentRunID == "" {
 		return ErrRunAdmission
 	}
-	err = updateOne(ctx, c, `UPDATE dispatch_tickets SET state='running',run_id=?3,run_epoch=?4 WHERE home=?1 AND dispatch_id=?2 AND state='preparing' AND objective_digest=?5
-	 AND (SELECT count(*) FROM dispatch_effects WHERE home=?1 AND dispatch_id=?2 AND effect IN ('session','checkout') AND stage='confirmed')=2`, []any{t.Home, t.ID, row.CurrentRunID, row.RunEpoch, dispatchTextDigest(input)})
+	err = updateOne(ctx, c, `UPDATE dispatch_tickets SET state='running',run_id=?3,run_epoch=?4,worker_started_ms=CASE WHEN spec_version=2 THEN ?6 ELSE 0 END WHERE home=?1 AND dispatch_id=?2 AND state='preparing' AND objective_digest=?5
+	 AND (SELECT count(*) FROM dispatch_effects WHERE home=?1 AND dispatch_id=?2 AND effect IN ('session','checkout') AND stage='confirmed')=2`, []any{t.Home, t.ID, row.CurrentRunID, row.RunEpoch, dispatchTextDigest(input), time.Now().UnixMilli()})
 	if errors.Is(err, ErrNotFound) {
 		return ErrRunAdmission
 	}

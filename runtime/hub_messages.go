@@ -33,6 +33,12 @@ type runMessenger struct {
 	root, sender string
 }
 
+func (r runMessenger) Fact(ctx context.Context, req, call string, to []string, kind, path, rev, body string) error {
+	if err := r.life.Err(); err != nil {
+		return err
+	}
+	return r.engine.store.SendWorkerFact(ctx, r.root, r.sender, req, call, to, kind, path, rev, body)
+}
 func (r runMessenger) Send(ctx context.Context, recipient, id, body string) (any, error) {
 	if err := r.life.Err(); err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +18,86 @@ import (
 	"github.com/edynasty/LumenCortex/provider"
 	"github.com/edynasty/LumenCortex/runtime"
 )
+
+func TestDispatchBatchSupersededPublishersRemainJoinable(t *testing.T) {
+	var b managedBot
+	var done []<-chan struct{}
+	for fence := int64(1); fence <= 3; fence++ {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done = append(done, ctx.Done())
+		b.registerDispatch("merge", fence, &dispatchWorker{cancel: cancel})
+	}
+	if len(b.dispatches) != 3 {
+		t.Fatal("lost a live publisher on repeated takeover")
+	}
+	for i, ch := range done {
+		select {
+		case <-ch:
+			if i == 2 {
+				t.Fatal("cancelled current publisher")
+			}
+		default:
+			if i != 2 {
+				t.Fatal("old publisher not stopped")
+			}
+		}
+	}
+}
+
+func TestDispatchBatchSharedColdTarget(t *testing.T) {
+	ctx := t.Context()
+	f := dispatchHome(t, &goalProvider{}, "managed")
+	pool := f.d.workspaces
+	client, err := f.d.clients.Authenticate(f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := f.bot.binding(ctx, client, f.start.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Close(ctx, client, f.workspace, true, func(*runtime.Engine) error { return nil }, func(*runtime.Engine) {}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := pool.dispatchTarget(ctx, client, binding, "a", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.release()
+	limited, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	second, err := pool.dispatchTarget(limited, client, binding, "b", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.release()
+	if first.engine != second.engine || first.supervisor != second.supervisor || pool.Engines()[f.workspace] != nil {
+		t.Fatal("cold engine duplicated or leaked")
+	}
+	if err = first.release(); err != nil {
+		t.Fatal(err)
+	}
+	third, err := pool.dispatchTarget(limited, client, binding, "c", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer third.release()
+	if third.engine != second.engine {
+		t.Fatal("first peer tore down target")
+	}
+	if err = second.release(); err != nil {
+		t.Fatal(err)
+	}
+	if err = third.release(); err != nil {
+		t.Fatal(err)
+	}
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.byID[f.workspace] != nil {
+		t.Fatal("last holder failed to drain")
+	}
+}
 
 func TestDispatchManagedColdAndOrphanReceipt(t *testing.T) {
 	p := &goalProvider{replies: []string{"accepted"}}
@@ -207,5 +288,54 @@ func TestDispatchGoalWirePrefixAcrossRuns(t *testing.T) {
 		if i == 2 && (!bytes.Contains(body, []byte("Dispatch result")) || !bytes.Contains(body, []byte("staged")) || len(body) > 6<<10) {
 			t.Fatal("handoff receipt or bounded result missing")
 		}
+	}
+}
+
+func TestRosterReceiptRecovery(t *testing.T) {
+	ctx := t.Context()
+	f := dispatchHome(t, &goalProvider{}, "ready_only")
+	db := f.d.globalReceipts.db
+	p := hostapi.RosterSeatAppointRequest{BotID: f.bot.id, Spec: hostapi.RosterSeatSpec{BindingID: f.start.BindingID, DisplayName: "reviewer", ProfileID: "default", Paths: []string{"src"}}}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER lose_roster BEFORE UPDATE ON host_command_receipts WHEN NEW.command_id='lost' AND NEW.phase='settled' BEGIN SELECT RAISE(ABORT,'lost receipt'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, he, _ := callDaemonRPC[hostapi.SeatReceipt](t, f.cli, f.token, hostapi.MethodRosterAppoint, p, f.meta("lost")); he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatal("expected lost receipt", he)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER lose_roster`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.recoverGlobalReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterAppoint, p, "lost")
+	q := hostapi.SeatQuery{BotID: f.bot.id, BindingID: p.Spec.BindingID, Limit: 1}
+	read := func(q hostapi.SeatQuery) hostapi.SeatPage {
+		return botRPC[hostapi.SeatPage](t, f.botFixture, hostapi.MethodRosterList, q, "")
+	}
+	page := read(q)
+	if len(page.Items) != 1 || page.Items[0].Receipt != r || page.NextCursor != "" || r.Revision != 1 || r.State != "active" {
+		t.Fatal("duplicate appointment", r, page)
+	}
+	cas := hostapi.SeatCAS{BotID: f.bot.id, SeatID: r.SeatID, BindingID: q.BindingID, ExpectedRevision: 1}
+	clone := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterClone, cas, "clone")
+	if clone.SeatID == r.SeatID || clone.Revision != 1 {
+		t.Fatal("clone inherited identity")
+	}
+	page = read(q)
+	q.Cursor = page.NextCursor
+	if q.Cursor == "" || read(q).Items[0].Receipt == page.Items[0].Receipt {
+		t.Fatal("overlapping pages")
+	}
+	cas.State = "paused"
+	cas.Spec = &p.Spec
+	paused := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterUpdate, cas, "pause")
+	if paused.State != "paused" || paused.Revision != 2 {
+		t.Fatal(paused)
+	}
+	cas.State, cas.Spec, cas.ExpectedRevision = "", nil, 2
+	archived := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterArchive, cas, "archive")
+	if archived.State != "archived" || archived.Revision != 3 {
+		t.Fatal(archived)
 	}
 }
