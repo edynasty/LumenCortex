@@ -67,3 +67,4 @@ Use [0000-template.md](0000-template.md) as the starting point.
 - [0014 — Per-call approval for a tool call above the run's ceiling](0014-per-call-approval-above-the-ceiling.md)
 - [0019 — Execution runtime: tool timeouts, run deadlines, background jobs, timers, diagnostics](0019-execution-runtime.md)
 - [0020 — The agent's working notebook](0020-agent-notebook.md)
+- [0030 — Verifiable engineering delivery, delivery-ref CAS publication vs. explicit checkout application, delegated budgets and multi-slot collaboration](0030-verifiable-delegation-seats-and-merge-gates.md) (v2.2, Proposed amendment to 0019/0029; A–E all Planned, each with its own Schema `0051`–`0055` and Host API Minor `1.21`–`1.25`)

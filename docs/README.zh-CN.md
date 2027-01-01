@@ -41,6 +41,7 @@ LumenCortex 是 Go 实现的认知型编程 Agent。Go 是唯一正式生产 Run
 - [Context 与 Evidence](context-evidence.zh-CN.md)
 - [数据模型](data-model.zh-CN.md)
 - [架构决策记录 ADR](adr/README.zh-CN.md) · [English](adr/README.md)
+- [产品与架构设计推理语料](design-reasoning/README.zh-CN.md) · [English](design-reasoning/README.md)（含 [DR-0001：从 Agent/Bot/Role 概念消歧到受托主体、有限工单与可验证合流架构](design-reasoning/0001-bot-harness-swarm-continuum.zh-CN.md) 及 [`0001.forks.jsonl`](design-reasoning/0001.forks.jsonl)）
 - [LumenCortex 实现原则](implementation-principles.zh-CN.md) · [English](implementation-principles.md)
 - [实施与审查报告目录](reports/README.zh-CN.md) · [English](reports/README.md)
 

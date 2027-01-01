@@ -3,8 +3,8 @@
 - **状态：** Accepted（接受架构契约，各切片另行验收）
 - **日期：** 2026-12-29
 - **负责人：** LumenCortex Owner 与 Core 维护者
-- **取代 / 被取代：** 无
-- **相关决策：** ADR-0013、0016、0018、0019、0021、0025、0026、0028
+- **取代 / 被取代：** 无（增量修订草案见 [ADR-0030](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)，切片 5–6 **计划中**）
+- **相关决策：** ADR-0013、0016、0017、0018、0019、0021、0023、0025、0026、0027、0028、0030
 - **英文原文：** [Managed Bot Homes, durable Goals and continuous execution](0029-managed-bots-and-continuous-goals.md)
 
 ## 背景与决策
@@ -96,6 +96,19 @@ Host 仅增量新增 daemon 专用 Minor，显式授权、查询重新鉴权、�
 | 1. Home 与租约 | 私有创建、CAS 竞争、迁移、并发启用、CLI / IPC 原生 Turn、断连、重启不重放、回收与关闭竞态、精确撤销、排空、旧版隔离 |
 | 2. Goal | 跨 Run 验收、累计预算、熔断、Watch 空闲零消耗、去重、过期 Fence、未知副作用恢复和实际请求前缀稳定 |
 | 3. Sentinel | 待决卡片重启、并发回答、过期、独立批准、撤销 Routine 和通知去重 |
-| 4. 派活与 Desktop | 授权原生及 OMP ACP 执行、不支持的插话、墙钟和 diff 上限、精确取消、独立验收与 DT-08 |
+| 4. 派活与 Desktop（已实现、已验证） | 授权原生及 OMP ACP 执行、不支持的插话、墙钟和 diff 上限、精确取消、独立验收与 DT-08 |
+| 5. 单工单验证、交付发布及委托预算（**计划中**，A–C） | 重开审批后核对原合同；证明检查对象即交付对象；连续派活继承最新交付；发布后独立应用；验证授权、双向交接、核销与增补后的下一次真实调度。 |
+| 6. 多槽与工位协作（**计划中**，D–E） | 兄弟槽独立存活与撤权、并发结果不漏读、跨 Goal 工位互斥、全根事实限流、首轮盲审、逐图撤回与 Desktop `0 coreCalls`。 |
+
+## 计划中增量修订摘要（切片 5–6）
+
+切片 1–4 沿用 `47c5579918fc` 的基线，不把新增验收条件追溯为已有能力。[ADR-0030 v2.2](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) 仍为 **Proposed**；A–E 均计划中。§2.1–2.6（D1–D6）定义决策，§3 给出方程，§4.1 规定 Goal 归约顺序，§4.2 按切片升级 Schema `0051`–`0055`（共三张新增业务表），Host API 逐片新增 Minor `1.21`–`1.25`；路线与验收以 §6 为准。
+
+1. **A · 人工授权的原生单工单。** 保留 V1 摘要，V2 支持重查完整待批合同。`AllowedChecks` 限制可执行集合，`GuardChecks` 守住工程不变量，`AcceptanceChecks` 判断 Goal 验收。花费模型预算前用冻结的只读依赖预检基线 Guard。`verifyMs` 不占 Worker 的 `maxWallMs`，仍受父截止时间硬限。撤回后按 reservation 冻结的额度清理、结算。Target 精确封树，隔离验证确定提交 `C`，再创建候选引用。跨库只传有界、无路径的 `VerificationCertificate` 作为验证凭证。执行边界见 [ADR-0019](0019-execution-runtime.zh-CN.md)。
+2. **B · 发布不等于应用。** 每批 `H0` 取最新交付 OID，`VerifyAndPublishDeliveryRef` 在 Target 按引用持 `mergeQueueLeaseID` 串行执行。`H_k = H0` 且证明有效时直接 CAS 到同一 `C`，否则在隔离 Git 配置下合成并验证实际 `H_int` 后再 CAS。两条路径均先在 Home 的 `bot_dispatch_merges` 记录 `issuing`，不在此表记录检出应用。人工发布依据当前独立批准，不要求原执行 grant 仍有效。只换 OID 不算树进展。无人值守交付不写用户检出；Target 的 `worktrees.verifyAndApply` 另取人类授权。GC 保留未决应用回执，核销前禁止同检出重试，支持显式人工核销。
+3. **B–C · 等待不等于终止。** `waiting_dispatch`、`waiting_publish` 和 `waiting_reconcile` 均为 `paused` 原因，不走终止性的 `blocked`。等待人工发布不调用模型。`ReduceGoal` 区分暂占与耗尽，先处理获授权的零模型发布和核销；解除暂占后重新归约 Goal。待核销事实未解时，常规 Goal 状态变化不得压掉 `goal.reconciliation_required` 告警。
+4. **C · 委托与预算。** `bot_delegation_envelopes` 保留真实 `client_id`，无预置单也可按信封派生。`ClaimGoal` 与派活共用 `AvailableBudget`，双向扣除对方占用；同事务把当前 Attempt 从预留转为结算，提升时只排除本批自身预留。`usage_known × effect_confirmed` 正交：未知用量按上界留账，不冻结无关健康槽。Home 从 `frozen` 主动核对订单摘要与重算的证据摘要，覆盖取消、准备拒执和正常结果。Routine 增补是绑定原批准摘要的新授权，不改原 Spec，须能通过下一次 Timer/Event、创建 Episode 并成功 Claim。
+5. **C · 物理隔离由 Target 负责。** OMP 在 `issuing` 同事务中跨 Home 锁定共享工作区，原生检出未确认只锁自身 `checkout_id`。升级时补查历史未决操作。即使原 Home 不可用，Target 也可凭本地票据与结果证明清理已完成，或由工作区 Owner 核实后显式核销。解除物理锁不等于结清未知用量。
+6. **D–E · 调度与工位。** D 在完整批次上原子准入或释放，跨轮互斥写路径；`authority_epoch` 与调度 `revision` 分离。逐条编号终态事实，`consumed_seq` 只推进到实际消费的连续前缀；撤销末槽或取消合流后，即使没有 Worker 也须唤醒归约。E 在同一 PM Home 内引入跨 Goal 互斥的 `bot_roster_seats`，不复制账本或建立子 Home；按整个 `RootID` 限制事件数和扇出投递量，盲审只确认已注入消息，认知访问受授权约束。受管 `@vision` 预检每图一次请求加一次主请求，撤回沿附件血缘传递至派生产物。全局重放须凭业务变更同事务保存的原操作回执，不能以当前 Goal 状态推断原结果。
 
 待定：池上限之外的常驻配额、独立工作区 Goal、Watch 续期窗口、来源遗忘、无桌面通知适配和各引擎计量。未决不表示授权。随各切片交付同步 Host 契约、CLI 帮助及对应参考资料。

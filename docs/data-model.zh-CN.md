@@ -19,7 +19,36 @@ Core 使用 SQLite 保存 Agent 执行状态和认知数据。数据库位于工
 `dispatchCapacity` 仅在 $S_a<L_a$ 且各维度 $Q_d\le L_d-S_d$ 时准入下一次尝试。$S$ 为已结算量，$L$ 为批准上限，$Q$ 为工单最大值，$a$ 表示尝试次数，$d$ 为逻辑请求次数、工具次数、活跃毫秒。Routine 的单次和窗口额度分别检查，新 Episode 还须符合窗口次数上限。Home 结算后复核唯一交接，条件预留和正式持有不重复扣减。`Store.ClaimDispatch` 取 Unix 毫秒截止 $D=\min(D_{goal},D_{order},D_{authority},start+Q_{ms})$，无授权截止时省去该项。`settleDispatchBudget` 只加一次实测量 $E_d$；用量或清理不明时冻结 $U_d=\max(0,Q_d-E_d)$，即使差额为零也阻止新准入。无副作用的未执行准入不消耗尝试。OMP 必须显式同意外部降级，两个次数上限为零不代表实际用量为零，也不限制上游计费。
 
 `CaptureDispatchBaseline` / `MeasureDispatchChanges` 对比 HEAD、索引和磁盘（含忽略文件）。变化路径去重为 $P$，每个 $p$ 取发生变化的各层中旧、新镜像大小之和的最大值 $s_p$（缺失按零）。文件数 $|P|$、变更字节 $\sum s_p$、带帧补丁字节 $\sum (17+|p|_{bytes}+s_p)$ 分别不得超过上限。帧含两个 64 位长度和以 NUL 结尾的路径，不是文本 diff 大小。各路径必须命中批准路径或其子路径。HEAD 改变、证据不完整或超限均不能通过。事后计量并非沙箱。
+
+**计划中，非当前实现**（[ADR-0030 §2–§4](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)）。A 以字面路径、模式和 Blob 逐项证明交付差异，`SealCandidateTree` 先构造提交 C，`VerifyCommit` 对各自干净的只读 C 执行检查。B 只发布经同样验证的集成提交，用户检出另行授权。C–E 的 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 与 `ReduceGoal` 共用以下口径：
+
+$$
+\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+\sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
+$$
+
+$$
+E_{ms}=\min(Q_{ms},\max(0,observed\_wall\_ms)),\quad U'_d=(1-u)(Q_d-E_d),\quad
+(\Delta S_d,\Delta U_d)=(E_d-S_d,U'_d-U_d),\quad W(DeliveryOID,ContractRev,ApprovalEpoch)=2^K-1.
+$$
+
+准入按作用域 $x$、次数或毫秒维度 $d$，从上限扣已结算、未知和活动预留，仅排除本次替换的 $B$ 自身；包含控制回合。核销式的旧值仅指该行，$u$ 表示用量已知，零启动令 $E=0,u=1$；只钳位计费时长，清理未证独立隔离。完结须当前快照通过全部 $1..62$ 项且无在途写者、待发布或未决副作用，不能累加旧提交的通过位。
 ## 主要数据
+
+**计划中的时限与请求数（ADR-0030 v2.2）。** A 的 `ClaimDispatch` 与 `settleDispatchBudget` 按 `dispatch_id` 和 Episode 读冻结 `bot_dispatch_reservations`，不从可擦除的订单正文恢复额度。`VerifyCommit` 独立仓库、只读依赖、私有缓存。基线、预热、终验共用 `limits.verifyMs`，工程单 1..86,400,000 毫秒，无检查为 0；B 发布另批一次，原基线未动且同一提交 C 的证书全部有效时直接 CAS。验证不挤占 `maxWallMs`；`observed_wall_ms` 只算 Worker 和清理。
+
+$$
+V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+`VerifyCommit` 的 $V$ 是单次批准剩余验证毫秒，$b_i$ 为本段预扣，$t_i$ 为 UTC 开始毫秒，$e_i$ 为单调时钟实耗。$D$ 按操作取最早绝对截止：派单取订单、Goal 与执行授权；独立发布取 Goal、当前发布批准或信封及仍适用的上级授权，**不继承自然到期的执行窗口**。批准时冻结上限 `bot_dispatch_merges.publish_deadline_ms`，各段及发出前只可按现行权限收紧。显式撤回仍阻断未发操作。没有正余额或已到期不得开始；先持久化扣款，结束按段 ID 最多退一次差额，崩溃不明不退。 预扣和余额在 `verify_step`、`verify_remaining_ms` 恢复。B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
+
+$$
+N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.
+$$
+
+`AdmitRequest` 先按当前 Run 和原租约检查可用请求次数 $R_{req}^{free}$。$n$ 是实际需要回退的图片数，另留一次 `PurposeMain`；原生多模态直送或无图时 $n=0$。不足则在发送前整组拒绝，不先消费部分图片。串行逐请求记账，不重复预扣，未知停止。工具消息同事务冻结 `session_messages.tool_image_digests`，像素只存于 Run。主请求按实际投影保留直送图 `att:` 与代述 `caption:` 引用。`SettleVisionCaption` 用 `artifacts.kind='vision_caption'` 和附件来源边；`rawSourcesFenced` 与折叠读取都查传递撤回。`window.Estimate(visionReq.Messages)` 为本地单位，非实际计费 Token。
 
 | 数据 | 用途 |
 |---|---|

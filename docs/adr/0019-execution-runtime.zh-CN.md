@@ -52,3 +52,14 @@
 使用受管理进程启动器、持久化 Job 表、状态 CAS、取消信号和有限清理时间。进程死亡后无法确认结果时标记 `outcome_unknown`，不能假装成功。
 
 另存的输出放在状态目录的 `outputs/` 下，文件名就是索引，不需要新表或迁移。每个流保存前 8 MiB，每个 Session 最多 64 MiB、64 个文件，整个目录最多 512 个文件，保留天数沿用 `execution.jobRetentionDays`。达到上限或写盘失败只会让保存的内容变短，不影响命令的退出码和状态。
+
+## 计划中增量修订：验证、发布与显式应用（ADR-0030 v2.2）
+
+[ADR-0030 v2.2](0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) 为 **Proposed**，A–E 均计划中，不改变上文现行行为。人类交互、Personal 管家与 Company PM 共享验证原语，不共享授权生命周期。以下仅列执行边界；决策见 §2.1–2.6（D1–D6），方程见 §3，分片迁移见 §4.2，路线与验收见 §6。
+
+- **A · 验证独立计时。** 人工授权的原生单工单使用独立的 `verifyMs`，不挤占 Worker 的 `maxWallMs`；两者仍受父截止时间硬限。冻结只读依赖，花费模型预算前先在验证沙箱对基线预跑 Guard，每项检查各取一份预热缓存副本。撤回后按 reservation 冻结的额度清理、结算，不依赖可擦除的工单正文。
+- **A · 验证实际候选提交。** Target 本地 `DispatchWitness` 统一计量 HEAD、索引和磁盘变化。任意深度的构建配置与 `.gitattributes` 均受保护。按 `H0` 的 ignore 规则选取交付集：新增 ignored 只计量不交付，已跟踪变更不漏交。`SealCandidateTree` 在隔离索引仅对选中的字面路径执行 `git add -f --`（`GIT_LITERAL_PATHSPECS=1`），逐项核对树差异的路径、模式和对象，含删除。先构造确定提交 `C`；每项[获批检查](0017-approved-checks-and-closed-episodes.zh-CN.md)都在 Git 元数据独立的仓库从干净的 detached `HEAD=C` 开始，OS 沙箱强制输入只读、scratch 独立。只认本次新执行且闭合的判决，无法隔离则拒绝。候选引用仅允许创建（create-only CAS），同 OID 可恢复，异值不可覆盖。跨库只传有界、无路径的 `VerificationCertificate` 作为验证凭证。
+- **B · 发布到交付引用。** 每批从最新交付 OID 固定共享 `H0`。`Engine.VerifyAndPublishDeliveryRef` 由 Target 按引用持 `mergeQueueLeaseID` 串行执行。若 `H_k = H0` 且证明仍有效，直接发布同一 `C`；否则在隔离 Git 配置下用 `git merge-tree --write-tree` 合成，复核路径、保护区和全树 `PinnedContracts`，先构造 `H_int`，再按 A 在真实 detached `HEAD=H_int` 上逐项重验。人工发布凭当前独立批准，不要求原执行 grant 仍有效。复核授权和租约后，Home 的 `bot_dispatch_merges` 记录 `issuing`，再 CAS 更新 `refs/lcx/delivery/<goalId>`，不写用户检出。恢复按预定 OID（`C` 或 `H_int`）判断：已包含则补记，仍为 `H_k` 才可复核后重试，基线已被取代则按 `superseded_base` 重新合成、验证。只换 OID 不清停滞。
+- **B · 应用到工作区。** `worktrees.verifyAndApply` 是独立 Target 操作。按当前人类授权（`CapWorktreesManage` + `CapGitWrite`）绑定交付 OID、目标分支、旧 HEAD 和原索引树；主线推进须重新合成并验证。检查分支、索引、磁盘和 ignored 冲突，禁钩子并用 `--no-overwrite-ignore`。即使使用 `--ff-only` 也不保证外部进程下的原子性；事后核对现场，`partial` / `outcome_unknown` 未核销前阻止同检出再次应用。GC 保留未决应用回执，不阻塞其他到期回执清理。支持显式人工核销，不自动重置用户文件。
+- **C–D · 授权与退出。** 控制回合与工单共用 `AvailableBudget`。Target 在 OMP 的 `issuing` 同事务中锁定共享工作区；原生检出未确认只锁自身。违反共享契约时 `report_contract_drift` 以 `blocked_contract_drift` 退出、释放 `ChildSlot`，仅回传绑定 Core `work_unit_id`、`contract_rev` 的有界事实。多槽调度区分授权代际与调度修订，只确认实际消费的连续前缀；撤销末槽或取消合流都不得丢失唤醒。暂停原因、账本与恢复边界见 [ADR-0029 的计划修订](0029-managed-bots-and-continuous-goals.zh-CN.md)。
+- **E · 事实、盲审与辅助路由。** 同根 `worker_messages` 对事件数和扇出投递总量均设全 `RootID` 上限，跨独立派活由 PM 中继。`reviewer` / `security-reviewer` 首次判决前隔离同伴消息，只按实际注入的 `seq IN (...)` 确认。无硬预算时的 `@commit` 辅助路由（15 秒超时，回退 `@smol`）不同于受管 `@vision`：后者以 `window.Estimate(visionReq.Messages)` 估算输入并对整批做有界预检。`N` 张图对应 `N` 次 vision 加一次 main，当前 Run 逐请求准入、结算各一次。撤回 `attachment_ref` 时，`source_fences` 沿派生血缘传递到描述和下游产物。

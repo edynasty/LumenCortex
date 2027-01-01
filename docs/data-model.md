@@ -20,6 +20,35 @@ For each dimension, `dispatchCapacity` admits one more attempt only if $S_a<L_a$
 
 `CaptureDispatchBaseline` and `MeasureDispatchChanges` compare HEAD, index and disk (including ignored paths). For each distinct changed path $p\in P$, $s_p$ is the maximum old plus new image size over changed layers (absent = 0). File count $|P|$, change bytes $\sum s_p$ and framed patch bytes $\sum (17+|p|_{bytes}+s_p)$ must each fit their limit. The frame has two 64-bit lengths and a NUL-terminated path; this is not textual diff size. Every path must match an approved path or descendant. A changed HEAD, incomplete witness or exceeded limit cannot pass. Post-run accounting is not sandboxing.
 
+**Planned, not current behavior** ([ADR-0030 §§2–4](adr/0030-verifiable-delegation-seats-and-merge-gates.md)). A proves each literal path, mode and Blob change. `SealCandidateTree` constructs commit C first; `VerifyCommit` checks independent clean read-only copies of C. B publishes only similarly verified integration commits; checkout apply requires separate authority. C–E share these rules in `session.AvailableBudget`, `settleDispatchBudget`, `ReconcileFrozenDispatch` and `ReduceGoal`:
+
+$$
+\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+\sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
+$$
+
+$$
+E_{ms}=\min(Q_{ms},\max(0,observed\_wall\_ms)),\quad U'_d=(1-u)(Q_d-E_d),\quad
+(\Delta S_d,\Delta U_d)=(E_d-S_d,U'_d-U_d),\quad W(DeliveryOID,ContractRev,ApprovalEpoch)=2^K-1.
+$$
+
+For scope $x$ and dimension $d$ (counts or milliseconds), deduct settled, unknown and live reservations including control turns, excluding only the exact replaced members of $B$. Settlement uses this row's prior contribution only. $u$ means known usage; zero start sets $E=0,u=1$. Clamp only billed time and isolate unconfirmed cleanup separately. Completion requires all $1..62$ current criteria, no live writer, pending publication or unresolved effects; never accumulate passes across commits.
+
+**Planned timing and requests (ADR-0030 v2.2).** A's `ClaimDispatch` and `settleDispatchBudget` read frozen `bot_dispatch_reservations` by `dispatch_id` and Episode, not erasable order text. `VerifyCommit` uses a private repository, read-only dependencies and private caches. Baseline, warmup and final checks share `limits.verifyMs`, 1..86,400,000 milliseconds for engineering work, zero without checks. B separately approves publication, using direct CAS for unchanged base and valid proof of the same C. Verification does not consume `maxWallMs`; `observed_wall_ms` covers Worker and cleanup only.
+
+$$
+V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+For `VerifyCommit`, $V$ is remaining verification milliseconds per approval, $b_i$ the tranche reserved in advance, $t_i$ UTC start milliseconds and $e_i$ elapsed monotonic milliseconds. Take the earliest absolute deadline $D$ per operation: order, Goal and execution grant for dispatch; Goal, current publication approval or envelope and applicable parent authorities for independent publication. **Do not inherit a naturally expired execution window.** Freeze the upper bound in `bot_dispatch_merges.publish_deadline_ms` at approval; current authority may only tighten it at each tranche and before issue. Explicit withdrawal still stops unissued operations. Never start without positive time. Persist the debit first. Refund unused time at most once by tranche ID on closure, never on ambiguous crash. Recover debit and balance from `verify_step` and `verify_remaining_ms`. B–D `ReduceGoal` separates `paused / waiting_dispatch`, `waiting_publish` and `waiting_reconcile`. Recompute after last-slot withdrawal, human decision and reconciliation; none means `blocked`. Target distinguishes executor exit from checkout cleanup; `cancelled` does not prove exit. With proven non-start, cleanup and no result, atomically seal a cancellation receipt for Home settlement. E uses one `PurposeVision` per fallback image plus one primary request:
+
+$$
+N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.
+$$
+
+`AdmitRequest` first checks available request count $R_{req}^{free}$ for the current Run and lease. $n$ counts images requiring fallback, plus one `PurposeMain`; direct multimodal or no image gives $n=0$. Reject an unaffordable group before sending any image. Account serially without double reservation; stop on uncertainty. Freeze `session_messages.tool_image_digests` with the tool message; pixels stay in Run memory. Main records `att:` for direct images and `caption:` for descriptions actually sent. `SettleVisionCaption` uses `artifacts.kind='vision_caption'` and attachment origins. `rawSourcesFenced` and fold readers check transitive withdrawal. `window.Estimate(visionReq.Messages)` is in local units, not billed tokens.
+
 ## State domains
 
 LumenCortex deliberately separates:

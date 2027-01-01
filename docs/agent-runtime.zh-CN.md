@@ -37,6 +37,35 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 `CaptureDispatchBaseline` / `MeasureDispatchChanges` 对比 HEAD、索引和磁盘（含忽略文件）。变化路径去重为 $P$，每个 $p$ 取发生变化的各层中旧、新镜像大小之和的最大值 $s_p$（缺失按零）。文件数 $|P|$、变更字节 $\sum s_p$、带帧补丁字节 $\sum (17+|p|_{bytes}+s_p)$ 分别不得超过上限。帧含两个 64 位长度和以 NUL 结尾的路径，不是文本 diff 大小。各路径必须命中批准路径或其子路径。HEAD 改变、证据不完整或超限均不能通过。事后计量并非沙箱。
 
+**计划中，非当前实现**（[ADR-0030 §2–§4](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)）。A 以字面路径、模式和 Blob 逐项证明交付差异，`SealCandidateTree` 先构造提交 C，`VerifyCommit` 对各自干净的只读 C 执行检查。B 只发布经同样验证的集成提交，用户检出另行授权。C–E 的 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 与 `ReduceGoal` 共用以下口径：
+
+$$
+\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+\sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
+$$
+
+$$
+E_{ms}=\min(Q_{ms},\max(0,observed\_wall\_ms)),\quad U'_d=(1-u)(Q_d-E_d),\quad
+(\Delta S_d,\Delta U_d)=(E_d-S_d,U'_d-U_d),\quad W(DeliveryOID,ContractRev,ApprovalEpoch)=2^K-1.
+$$
+
+准入按作用域 $x$、次数或毫秒维度 $d$，从上限扣已结算、未知和活动预留，仅排除本次替换的 $B$ 自身；包含控制回合。核销式的旧值仅指该行，$u$ 表示用量已知，零启动令 $E=0,u=1$；只钳位计费时长，清理未证独立隔离。完结须当前快照通过全部 $1..62$ 项且无在途写者、待发布或未决副作用，不能累加旧提交的通过位。
+
+**计划中的时限与请求数（ADR-0030 v2.2）。** A 的 `ClaimDispatch` 与 `settleDispatchBudget` 按 `dispatch_id` 和 Episode 读冻结 `bot_dispatch_reservations`，不从可擦除的订单正文恢复额度。`VerifyCommit` 独立仓库、只读依赖、私有缓存。基线、预热、终验共用 `limits.verifyMs`，工程单 1..86,400,000 毫秒，无检查为 0；B 发布另批一次，原基线未动且同一提交 C 的证书全部有效时直接 CAS。验证不挤占 `maxWallMs`；`observed_wall_ms` 只算 Worker 和清理。
+
+$$
+V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+`VerifyCommit` 的 $V$ 是单次批准剩余验证毫秒，$b_i$ 为本段预扣，$t_i$ 为 UTC 开始毫秒，$e_i$ 为单调时钟实耗。$D$ 按操作取最早绝对截止：派单取订单、Goal 与执行授权；独立发布取 Goal、当前发布批准或信封及仍适用的上级授权，**不继承自然到期的执行窗口**。批准时冻结上限 `bot_dispatch_merges.publish_deadline_ms`，各段及发出前只可按现行权限收紧。显式撤回仍阻断未发操作。没有正余额或已到期不得开始；先持久化扣款，结束按段 ID 最多退一次差额，崩溃不明不退。 预扣和余额在 `verify_step`、`verify_remaining_ms` 恢复。B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
+
+$$
+N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.
+$$
+
+`AdmitRequest` 先按当前 Run 和原租约检查可用请求次数 $R_{req}^{free}$。$n$ 是实际需要回退的图片数，另留一次 `PurposeMain`；原生多模态直送或无图时 $n=0$。不足则在发送前整组拒绝，不先消费部分图片。串行逐请求记账，不重复预扣，未知停止。工具消息同事务冻结 `session_messages.tool_image_digests`，像素只存于 Run。主请求按实际投影保留直送图 `att:` 与代述 `caption:` 引用。`SettleVisionCaption` 用 `artifacts.kind='vision_caption'` 和附件来源边；`rawSourcesFenced` 与折叠读取都查传递撤回。`window.Estimate(visionReq.Messages)` 为本地单位，非实际计费 Token。
+
 ## stdio ACP 服务
 
 把外部 Agent 命令设为 `lcx acp`。stdin/stdout 每行一个 JSON-RPC 2.0 对象（输入帧上限 64 MiB），诊断只写 stderr。`initialize` 协商 Agent Client Protocol v1。`lcx --version` 和 `lcx -v` 单行显示产品版本及可用的 Git 信息。`lcx version --json` 返回完整提交号、提交时间、工作树修改标志、Go 工具链、平台和可执行文件路径。ACP 和这些版本探测都不会把启动目录当作工作区。
@@ -308,7 +337,8 @@ $U$ 为上文的候选校准可用输入。$V$ 和 $L$ 分别是 `window.Estimat
 
 `BeforeVerification`、`AfterVerification`、`Stop` 和 `Completion` 钩子若按失败关闭策略报错，运行以 `interrupted/hook_denied` 中断，不让模型空转。安全钩子明确驳回时可在限额内纠正，超限仍拒绝并中断；普通非安全驳回保留原放行上限。新一次运行重新计算限额。
 
-- 默认没有隐式步数上限。
+- Desktop 默认不指定步数上限。在「运行 → 最大步数」中填入正整数可设置上限，清空则跟随模型配置；模型未配置时不限步数。
+- 原生交互会话中，如果同一组 1–4 步的工具调用、参数和结果连续出现三轮，且下一次请求的上下文和预算有余量，系统会提醒模型复用结果或换个方法。模型回复后，提示会出现在对话中。持续重复期间最多提醒一次。新指令、工作区变更或等待未完成的任务会打断计数。提醒不会中断运行、跳过检查或取代显式预算。
 - `MaxSteps=0` 表示未指定；`-1` 表示不限制；正数由 Host 设置上限。
 - `agent` 和 `resume` 的 `LCX_MAX_STEPS` 沿用上述取值。`LCX_MAX_TOKENS` 接受非负整数，`0` 沿用默认值。`LCX_MAX_TOOL_CALLS_PER_STEP` 可设正整数上限，`0` 和 `-1` 均保留模型配置中的上限。格式错误、越界或整数溢出时拒绝启动本次运行，不静默取消限制。
 - 一轮模型响应和工具执行算一个 Step，HTTP 重试不额外消耗 Step。

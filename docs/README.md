@@ -41,6 +41,7 @@ LumenCortex is a Go-based cognitive coding-agent system. **Go is the sole produc
 - [Context and Evidence (English)](context-evidence.md) · [中文](context-evidence.zh-CN.md)
 - [Data model (English)](data-model.md) · [中文](data-model.zh-CN.md)
 - [Architecture Decision Records](adr/README.md) · [中文](adr/README.zh-CN.md)
+- [Open Product Design Reasoning Corpus](design-reasoning/README.md) · [中文](design-reasoning/README.zh-CN.md) (including [DR-0001: From Agent/Bot/Role Disambiguation to Trusted Principals, Bounded Work Orders, and Verifiable Merge Gates](design-reasoning/0001-bot-harness-swarm-continuum.md) and [`0001.forks.jsonl`](design-reasoning/0001.forks.jsonl))
 - [Implementation principles](implementation-principles.md) · [中文](implementation-principles.zh-CN.md)
 - [Implementation/review reports](reports/README.md) · [中文](reports/README.zh-CN.md)
 
