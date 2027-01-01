@@ -91,34 +91,28 @@ func (e *Engine) verifyDispatch(ctx context.Context, t dispatch.Ticket, o dispat
 	if pre {
 		step = "baseline"
 	}
-	_, remaining, _, err := e.store.VerificationClock(ctx, t)
+	reservation, err := e.store.ReserveVerification(ctx, t, step)
 	if err != nil {
-		return "verification_fenced"
+		return verificationStop(ctx, t, err, "verification_fenced")
 	}
-	ms := min(remaining, t.DeadlineMS-time.Now().UnixMilli()-1)
-	if ms <= 0 {
-		return "verify_timeout"
-	}
-	if err = e.store.ReserveVerification(ctx, t, step, ms); err != nil {
-		return "verification_fenced"
-	}
-	begin := time.Now()
-	verify, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
+	verify, cancel := context.WithDeadline(ctx, reservation.Deadline())
 	defer cancel()
 	guard, err := e.verifyGroup(verify, t, c.BaseOID, subject, c.GuardChecks)
 	var acceptance *dispatch.VerificationCertificate
-	if err == nil && guard.AllPassed(len(c.GuardChecks)) {
+	if err == nil && guard.AllPassed(len(c.GuardChecks)) && (!pre || !c.AllowPrePassingAcceptance) {
 		acceptance, err = e.verifyGroup(verify, t, c.BaseOID, subject, c.AcceptanceChecks)
+		// Baseline Acceptance is a pre-passing detector, not a second Guard.
+		// An absent build output or a check-local error is not a green baseline.
+		if pre && err != nil && !errors.Is(err, evaluator.ErrSandboxUnavailable) && verify.Err() == nil {
+			acceptance, err = nil, nil
+		}
 	}
-	elapsed := time.Since(begin).Milliseconds()
-	if errors.Is(verify.Err(), context.DeadlineExceeded) || elapsed >= ms {
-		ev.VerifyMSUsed = o.Limits.VerifyMS - remaining + ms
-		return "verify_timeout"
+	if stop := verificationStop(verify, t, err, ""); stop != "" {
+		return stop
 	}
-	if errClose := e.store.CloseVerification(ctx, t, step, elapsed); errClose != nil {
-		return "verification_fenced"
+	if closeErr := e.store.CloseVerification(ctx, reservation); closeErr != nil {
+		return verificationStop(verify, t, closeErr, "verification_fenced")
 	}
-	ev.VerifyMSUsed = o.Limits.VerifyMS - remaining + elapsed
 	if err != nil {
 		if errors.Is(err, evaluator.ErrSandboxUnavailable) {
 			return "sandbox_unavailable"
@@ -135,7 +129,7 @@ func (e *Engine) verifyDispatch(ctx context.Context, t dispatch.Ticket, o dispat
 		return "guard_failed"
 	}
 	if pre {
-		if acceptance.AllPassed(len(c.AcceptanceChecks)) && !c.AllowPrePassingAcceptance {
+		if acceptance != nil && acceptance.AllPassed(len(c.AcceptanceChecks)) {
 			return "acceptance_prepassed"
 		}
 		return ""
@@ -143,17 +137,27 @@ func (e *Engine) verifyDispatch(ctx context.Context, t dispatch.Ticket, o dispat
 	ev.Certificate, ev.AcceptanceCertificate, ev.Verified = guard, acceptance, true
 	return ""
 }
+
+// Preserve the phase that actually hit its limit even if the surrounding
+// dispatch deadline fires while the process tree is being joined.
+func verificationStop(ctx context.Context, t dispatch.Ticket, err error, otherwise string) string {
+	if errors.Is(err, session.ErrVerificationTimeout) || errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || time.Now().UnixMilli() >= t.DeadlineMS {
+		return "verify_timeout"
+	}
+	return otherwise
+}
+
 func (e *Engine) sealDispatch(ctx context.Context, t dispatch.Ticket, o dispatch.Order, w repository.DispatchWitness, ev *dispatch.Evidence) string {
 	created, _, _, err := e.store.VerificationClock(ctx, t)
 	if err != nil {
-		return "verification_fenced"
+		return verificationStop(ctx, t, err, "verification_fenced")
 	}
 	sealed, err := repository.SealCandidateTree(ctx, w, t.ID, created)
 	if err != nil {
-		return "candidate_rejected"
+		return verificationStop(ctx, t, err, "candidate_rejected")
 	}
 	if err = e.store.PrepareCandidate(ctx, t, w.BaseOID, sealed.TreeOID, sealed.CommitOID); err != nil {
-		return "verification_fenced"
+		return verificationStop(ctx, t, err, "verification_fenced")
 	}
 	return e.verifyDispatch(ctx, t, o, sealed.CommitOID, ev)
 }
@@ -166,20 +170,82 @@ func (e *Engine) recordCandidate(ctx context.Context, t dispatch.Ticket, o dispa
 	}
 	return e.store.RecordDispatchResult(ctx, t, ev)
 }
-func (e *Engine) recoverCandidate(ctx context.Context, t dispatch.Ticket, o dispatch.Order) (dispatch.Evidence, error) {
+
+// ErrCandidateSettlementPending means issuance is already durable but a
+// Target write failed. Leave the Home claim retryable rather than manufacture
+// an effect_unknown receipt for an operation whose spend is known.
+var ErrCandidateSettlementPending = errors.New("candidate settlement pending")
+
+func (e *Engine) recoverCandidate(ctx context.Context, t dispatch.Ticket, j dispatch.Job, guard dispatchGuard) (dispatch.Evidence, error) {
 	ev, err := e.store.PendingCandidate(ctx, t)
-	if err != nil || o.Digest != dispatch.OrderDigest(o) || !o.Accepts(ev) {
+	if errors.Is(err, session.ErrNotFound) {
+		// A concurrent delivery may already have consumed the pending row.
+		if result, readErr := e.store.DispatchResult(ctx, j); readErr == nil {
+			return result, nil
+		}
 		return dispatch.Evidence{}, errDispatchUnconfirmed
 	}
-	ok, err := repository.CandidatePinned(ctx, e.workspace, t.ID, ev.Certificate.SubjectOID)
-	if err != nil || !ok {
-		return dispatch.Evidence{}, errDispatchUnconfirmed
+	if err != nil && !errors.Is(err, session.ErrRunAdmission) {
+		return dispatch.Evidence{}, errors.Join(ErrCandidateSettlementPending, err)
+	}
+	failed := func(reason string) (dispatch.Evidence, error) {
+		if ev.ResultID == "" {
+			ev = dispatch.Evidence{ResultID: "result_" + t.Target.RunID, DispatchID: t.ID, Harness: t.Harness, OrderDigest: t.Digest, Target: t.Target}
+		}
+		ev.State, ev.Reason, ev.Verified = "blocked", reason, false
+		ev.Certificate, ev.AcceptanceCertificate = nil, nil
+		ev.Requests, ev.Tools, ev.UsageKnown, err = e.store.DispatchUsage(ctx, t)
+		if err == nil {
+			ev.Digest = dispatch.EvidenceDigest(ev)
+			err = e.store.RecordDispatchResult(ctx, t, ev)
+		}
+		if err == nil {
+			return ev, nil
+		}
+		if stored, readErr := e.store.DispatchResult(ctx, j); readErr == nil {
+			return stored, nil
+		}
+		return dispatch.Evidence{}, errors.Join(ErrCandidateSettlementPending, err)
+	}
+	if err != nil || j.Order.Digest != dispatch.OrderDigest(j.Order) || !j.Order.Accepts(ev) {
+		return failed("candidate_proof_invalid")
+	}
+	oid := ev.Certificate.SubjectOID
+	pinned, err := repository.CandidatePinned(ctx, e.workspace, t.ID, oid)
+	if err != nil {
+		return failed("outcome_unknown")
+	}
+	if !pinned {
+		if guard == nil || t.State != "running" || j.State == "cancelling" || time.Now().UnixMilli() >= min(t.DeadlineMS, j.DeadlineMS) || verifyTargetContract(ctx, e, j.Order) != nil {
+			return failed("settlement_fenced")
+		}
+		err = guard(ctx, func() error {
+			return e.store.ResumeCandidatePin(ctx, j, t, ev, func(bounded context.Context) error {
+				return repository.PinCandidate(bounded, e.workspace, t.ID, oid)
+			})
+		})
+		// The CAS may have crossed the process or transaction boundary before
+		// returning an error. Only the observed direct ref can prove publication.
+		pinned, probe := repository.CandidatePinned(ctx, e.workspace, t.ID, oid)
+		if probe != nil {
+			return failed("outcome_unknown")
+		}
+		if !pinned {
+			if errors.Is(err, session.ErrRunAdmission) {
+				return failed("candidate_proof_invalid")
+			}
+			return failed("settlement_fenced")
+		}
 	}
 	if err = e.store.RecordDispatchResult(ctx, t, ev); err != nil {
-		return dispatch.Evidence{}, err
+		if errors.Is(err, session.ErrRunAdmission) || errors.Is(err, session.ErrFenced) || errors.Is(err, session.ErrRunSuperseded) || errors.Is(err, session.ErrBotConflict) {
+			return failed("candidate_proof_invalid")
+		}
+		return dispatch.Evidence{}, errors.Join(ErrCandidateSettlementPending, err)
 	}
 	return ev, nil
 }
+
 func compactCandidateReceipt(ev *dispatch.Evidence) {
 	raw, err := json.Marshal(ev)
 	if err != nil || len(raw) >= 4096 {

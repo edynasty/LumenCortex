@@ -171,6 +171,12 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 			w.err = w.finish(nil, w.refusal(job.Reason, true))
 			return
 		}
+		// A revoked grant is not permission to issue. An already accessible
+		// Target still owes a final accounting for its previous execution.
+		if prepareErr != nil && job.Order.SpecVersion == 2 && job.State != "admitting" && w.client != nil && w.binding.WorkspaceID == job.Order.WorkspaceID && w.binding.DBIncarnation == job.Order.Incarnation {
+			w.err = w.execute(work, pool)
+			return
+		}
 		if prepareErr != nil {
 			w.err = w.finish(nil, w.refusal("authority_revoked", job.State == "admitting"))
 			return
@@ -241,7 +247,7 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return w.finish(nil, w.refusal("authority_revoked", true))
 		}
 	}
-	t, err := pool.dispatchTarget(ctx, w.client, w.binding, j.ID, j.Order.Activation == "managed")
+	t, err := pool.dispatchTarget(ctx, w.client, w.binding, j.ID, w.guard != nil && j.Order.Activation == "managed")
 	if err != nil {
 		if !when {
 			return nil
@@ -250,21 +256,8 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 	}
 	defer func() { retErr = errors.Join(retErr, t.release()) }()
 	sup := t.supervisor
-	if !when {
-		if j.State == "cancelling" {
-			if err := sup.CancelDispatch(ctx, j); err != nil {
-				return w.finish(nil, w.refusal("effect_unknown", false))
-			}
-		}
-		e, err := sup.ReconcileDispatch(ctx, j)
-		if err != nil {
-			absent := errors.Is(err, session.ErrNotFound) && j.Target.RunID == ""
-			return w.finish(nil, w.refusal("effect_unknown", absent))
-		}
-		return w.finish(t, e)
-	}
 	var source *runtime.Engine
-	if w.goal.Mode == "watch" && w.source.ID != "" {
+	if when && w.goal.Mode == "watch" && w.source.ID != "" {
 		if w.source.ID == w.binding.ID {
 			source = t.engine
 		} else {
@@ -287,7 +280,14 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return session.ErrBotAuthority
 		default:
 		}
-		if err := s.CheckDispatch(step, j.Lease); err != nil {
+		if w.guard == nil {
+			return session.ErrBotAuthority
+		}
+		check := s.CheckDispatch
+		if !when {
+			check = s.CheckCandidateRecovery
+		}
+		if err := check(step, j.Lease); err != nil {
 			return err
 		}
 		if source != nil {
@@ -306,6 +306,22 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 			return commit()
 		})
 	}
+	if !when {
+		if j.State == "cancelling" {
+			if err := sup.CancelDispatch(ctx, j); err != nil {
+				return w.finish(nil, w.refusal("effect_unknown", false))
+			}
+		}
+		e, err := sup.ReconcileDispatch(ctx, j, guard)
+		if err != nil {
+			if errors.Is(err, runtime.ErrCandidateSettlementPending) {
+				return err
+			}
+			absent := errors.Is(err, session.ErrNotFound) && j.Target.RunID == ""
+			return w.finish(nil, w.refusal("effect_unknown", absent))
+		}
+		return w.finish(t, e)
+	}
 	if err := guard(ctx, ctx.Err); err != nil {
 		return w.finish(nil, w.refusal("admission_refused", true))
 	}
@@ -319,7 +335,10 @@ func (w *dispatchWorker) execute(ctx context.Context, pool *WorkspaceManager) (r
 		check, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		// An ambiguous return is an inspection point, never a Start retry.
-		e, err = sup.ReconcileDispatch(check, j)
+		e, err = sup.ReconcileDispatch(check, j, guard)
+		if errors.Is(err, runtime.ErrCandidateSettlementPending) {
+			return err
+		}
 		if err != nil {
 			return w.finish(nil, w.refusal("effect_unknown", errors.Is(err, session.ErrNotFound)))
 		}

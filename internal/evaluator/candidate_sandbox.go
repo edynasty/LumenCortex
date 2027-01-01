@@ -23,7 +23,7 @@ import (
 
 var ErrSandboxUnavailable = errors.New("candidate sandbox unavailable")
 
-const sandboxPolicy = "lcx.private-subject.v1:ro:offline:cold"
+const sandboxPolicy = "lcx.private-subject.v2:ro:offline:cold"
 
 // Never resolve Git via the macOS shim inside the sandbox. xcrun writes a
 // shared cache even when TMPDIR is private. Resolve the actual binary first.
@@ -160,6 +160,44 @@ type sandboxCheck struct {
 	args, env                  []string
 }
 
+// macOS evaluates symbolic links as well as their resolved destinations.
+// Ancestors permit traversal, never directory listing or sibling metadata.
+// No Mach bootstrap, XPC, POSIX IPC, network or host HOME grants.
+func seatbeltProfile(root, scratch string) string {
+	var b strings.Builder
+	// macOS launches dyld via the root itself and /bin/sh consults the
+	// system shell selector. These are literals, not recursive read grants.
+	b.WriteString(`(version 1)
+(deny default)
+(deny mach-lookup mach-register ipc*)
+(allow process-fork sysctl-read)
+(allow signal (target self))
+(allow file-read* (literal "/") (literal "/private/var/select/sh") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal "/private/etc/localtime"))
+(allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share"))
+(allow file-read-metadata (literal "/bin") (literal "/usr/bin") `)
+	roots := []string{root, scratch, "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer", "/usr/local/go", "/opt/homebrew/bin", "/opt/homebrew/Cellar"}
+	seen := map[string]bool{}
+	for _, path := range roots {
+		for parent := filepath.Dir(path); !seen[parent]; parent = filepath.Dir(parent) {
+			seen[parent] = true
+			fmt.Fprintf(&b, "(literal %s) ", strconv.Quote(parent))
+		}
+	}
+	b.WriteString(`) (allow file-read* process-exec file-map-executable `)
+	// Some OS administration utilities can talk to an inherited launchd
+	// port without a mach-lookup. Do not expose the whole system command tree.
+	const utilities = `/bin/bash /bin/cat /bin/chmod /bin/cp /bin/dash /bin/date /bin/dd /bin/echo /bin/expr /bin/ln /bin/ls /bin/mkdir /bin/mv /bin/pwd /bin/rm /bin/rmdir /bin/sh /bin/sleep /bin/test /bin/uname /bin/zsh
+ /usr/bin/awk /usr/bin/basename /usr/bin/cmp /usr/bin/cut /usr/bin/diff /usr/bin/dirname /usr/bin/env /usr/bin/false /usr/bin/file /usr/bin/find /usr/bin/grep /usr/bin/head /usr/bin/make /usr/bin/mktemp /usr/bin/printf /usr/bin/readlink /usr/bin/sed /usr/bin/sort /usr/bin/stat /usr/bin/tail /usr/bin/tar /usr/bin/tee /usr/bin/touch /usr/bin/tr /usr/bin/true /usr/bin/uniq /usr/bin/wc /usr/bin/xargs`
+	for _, path := range strings.Fields(utilities) {
+		fmt.Fprintf(&b, "(literal %s) ", strconv.Quote(path))
+	}
+	for _, path := range roots {
+		fmt.Fprintf(&b, "(subpath %s) ", strconv.Quote(path))
+	}
+	fmt.Fprintf(&b, `) (allow file-write* (subpath %s) (literal "/dev/null"))`, strconv.Quote(scratch))
+	return b.String()
+}
+
 func candidateSandbox(platform, root, scratch, oid string) (*sandboxCheck, error) {
 	git, err := candidateGit()
 	if err != nil {
@@ -170,24 +208,7 @@ func candidateSandbox(platform, root, scratch, oid string) (*sandboxCheck, error
 	s.env = []string{"PATH=" + path, "HOME=" + scratch, "TMPDIR=" + scratch, "GOCACHE=" + scratch + "/go-cache", "GOPATH=" + scratch + "/go", "GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=-count=1", "GOTELEMETRY=off", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
 	switch platform {
 	case "darwin":
-		var profile strings.Builder
-		profile.WriteString(`(version 1) (allow default) (deny network*) (deny file-write*) (deny file-read-data) (deny process-exec) (deny signal) (allow signal (target self)) (allow file-read-data `)
-		for dir := filepath.Dir(root); ; dir = filepath.Dir(dir) {
-			fmt.Fprintf(&profile, "(literal %s) ", strconv.Quote(dir))
-			if dir == filepath.Dir(dir) {
-				break
-			}
-		}
-		paths := []string{"/System", "/usr/bin", "/usr/lib", "/usr/share", "/bin", "/Library/Developer", "/Applications/Xcode.app/Contents/Developer", "/private/etc", "/opt/homebrew/Cellar", "/usr/local/go", root, scratch}
-		for _, p := range paths {
-			fmt.Fprintf(&profile, "(subpath %s) ", strconv.Quote(p))
-		}
-		profile.WriteString(`(literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom")) (allow process-exec `)
-		for _, p := range paths {
-			fmt.Fprintf(&profile, "(subpath %s) ", strconv.Quote(p))
-		}
-		fmt.Fprintf(&profile, `) (allow file-write* (subpath %s) (literal "/dev/null"))`, strconv.Quote(scratch))
-		s.args = []string{"/usr/bin/sandbox-exec", "-p", profile.String(), "/bin/sh", "-c"}
+		s.args = []string{"/usr/bin/sandbox-exec", "-p", seatbeltProfile(root, scratch), "/bin/sh", "-c"}
 	case "linux":
 		exe, err := exec.LookPath("bwrap")
 		if err != nil {
@@ -243,7 +264,7 @@ func (s *sandboxCheck) execute(ctx context.Context, spec Spec) (string, []byte, 
 	if err != nil {
 		return StatusError, nil, nil, err
 	}
-	if code == 126 || code == 127 || bytes.Contains(diag, []byte("xcrun_db")) {
+	if bytes.Contains(diag, []byte("xcrun_db")) {
 		return StatusError, nil, nil, ErrSandboxUnavailable
 	}
 	status := StatusPassed

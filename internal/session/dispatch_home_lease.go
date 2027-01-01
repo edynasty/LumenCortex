@@ -245,6 +245,23 @@ func dispatchBusiness(ctx context.Context, c *sql.Conn, l dispatch.Lease) (dispa
 	}
 	return j, nil
 }
+
+// CheckCandidateRecovery permits only completion of a fenced issuance.
+// Do not expand dispatchBusiness: a recovery claim must never start a Run.
+func (s *Store) CheckCandidateRecovery(ctx context.Context, l dispatch.Lease) error {
+	return s.writeTx(ctx, func(c *sql.Conn) error {
+		ms := time.Now().UnixMilli()
+		j, err := liveDispatch(ctx, c, l, ms)
+		if err != nil {
+			return err
+		}
+		if j.State != "reconciling" || j.Order.SpecVersion != 2 || j.Order.AcceptanceMode() != "checks" {
+			return ErrBotConflict
+		}
+		return dispatchAuthorized(ctx, c, j, ms)
+	})
+}
+
 func (s *Store) CheckDispatch(ctx context.Context, l dispatch.Lease) error {
 	return s.writeTx(ctx, func(c *sql.Conn) error { _, err := dispatchBusiness(ctx, c, l); return err })
 }

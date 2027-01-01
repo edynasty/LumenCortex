@@ -40,9 +40,6 @@ func expectCandidate(t *testing.T, c CandidateVerification, want uint32, checks 
 	t.Helper()
 	cert, err := c.VerifyCandidate(t.Context(), checks)
 	if err != nil {
-		if runtime.GOOS == "linux" && err == ErrSandboxUnavailable {
-			t.Skip("no usable Linux user namespace")
-		}
 		t.Fatal(err)
 	}
 	if cert.SubjectOID != c.SubjectOID || cert.PassedBitmap != want {
@@ -138,9 +135,6 @@ func TestGuardPreflightRequiresPinnedDeps(t *testing.T) {
 	}
 	spec.ReadOnlyDeps = []config.ReadOnlyDep{pin}
 	if err := c.VerifyGuards(t.Context(), []Spec{spec}); err != nil {
-		if runtime.GOOS == "linux" && err == ErrSandboxUnavailable {
-			t.Skip("no usable Linux user namespace")
-		}
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0"), 0755); err != nil {
@@ -151,5 +145,45 @@ func TestGuardPreflightRequiresPinnedDeps(t *testing.T) {
 	}
 	if err := c.VerifyGuards(t.Context(), []Spec{cSpec("baseline", "false")}); err == nil {
 		t.Fatal("red baseline")
+	}
+}
+
+func TestVerifyCandidateExitCodes(t *testing.T) {
+	_, c := subjectFixture(t)
+	for _, command := range []string{"exit 126", "./not-built-yet"} {
+		t.Run(command, func(t *testing.T) {
+			cert, err := c.VerifyCandidate(t.Context(), []Spec{cSpec("artifact", command)})
+			if err != nil || cert == nil || cert.PassedBitmap != 0 {
+				t.Fatalf("business failure must produce a failed check: %v, %v", cert, err)
+			}
+		})
+	}
+}
+
+func TestVerifyCandidateHostIsolation(t *testing.T) {
+	f, c := subjectFixture(t)
+	link := filepath.Join(f.dir, "host-link")
+	if err := os.Symlink("status.txt", link); err != nil {
+		t.Fatal(err)
+	}
+	probes := []Spec{cSpec("stat", `test -e .git/HEAD && ! test -e '`+f.dir+`/.git/HEAD'`), cSpec("readlink", `ln -s local "$TMPDIR/link" && test "$(readlink "$TMPDIR/link")" = local && ! readlink '`+link+`'`)}
+	if runtime.GOOS == "darwin" {
+		probes = append(probes, cSpec("mach", `! /bin/launchctl print system >/dev/null`))
+		// Exercise an actual binary via both the installation link and its resolved path.
+		if goBin, err := exec.LookPath("go"); err == nil && strings.HasPrefix(goBin, "/opt/homebrew/") {
+			real, err := filepath.EvalSymlinks(goBin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probes = append(probes, cSpec("brew", `go version && '`+real+`' version && git rev-parse HEAD && test -s status.txt && echo ok > "$TMPDIR/ok"`))
+		}
+	}
+	for _, p := range probes {
+		t.Run(p.ID, func(t *testing.T) {
+			cert, err := c.VerifyCandidate(t.Context(), []Spec{p})
+			if err != nil || cert.PassedBitmap != 1 {
+				t.Fatalf("%s: %+v %v", p.ID, cert, err)
+			}
+		})
 	}
 }

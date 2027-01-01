@@ -4,6 +4,10 @@
 
 This document separates architecture claims from evidence. The [Go runtime evidence map](go-runtime-evidence.md) names current implementation and test anchors. History is not an acceptance receipt for another tree.
 
+## Slice A validation (0051, Host 1.21)
+
+`TestV51MinimalMigrationAndLegacyDigest` checks migration round-trip, downgrade refusal and the V1 digest. `TestSealCandidateCrashAfterRefBeforeTicket` interrupts real Git and SQLite settlement and checks both ref windows, conflict, revocation, metering and replay. `TestVerificationBudgetSurvivesRestart` covers closure, lost reservations and expiry. `TestVerificationBudgetWorkerClock` and `TestVerifyCandidatePreflightArtifact` separate phase deadlines and baseline behavior. `TestVerifyCandidateHostIsolation` and `TestVerifyCandidateExitCodes` distinguish OS isolation from business failures. These are deterministic breakpoints, not an exhaustive process-kill matrix or evidence for planned Slices B–E.
+
 ## Current Go Core 2.0 validation standard (`lc-testing` & Toolchain)
 
 - **Go toolchain alignment (E8-09):** `go.mod` specifies minimum module version `go 1.23.0`; governed Hosted CI (`.github/workflows/go-runtime.yml`, `.github/workflows/release.yml`) validates with Go `1.27.x` and `CGO_ENABLED=1` for SQLite.

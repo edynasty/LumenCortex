@@ -37,10 +37,27 @@ Agent Runtime 负责一次任务从启动到结束的全过程：准备上下文
 
 `CaptureDispatchBaseline` / `MeasureDispatchChanges` 对比 HEAD、索引和磁盘（含忽略文件）。变化路径去重为 $P$，每个 $p$ 取发生变化的各层中旧、新镜像大小之和的最大值 $s_p$（缺失按零）。文件数 $|P|$、变更字节 $\sum s_p$、带帧补丁字节 $\sum (17+|p|_{bytes}+s_p)$ 分别不得超过上限。帧含两个 64 位长度和以 NUL 结尾的路径，不是文本 diff 大小。各路径必须命中批准路径或其子路径。HEAD 改变、证据不完整或超限均不能通过。事后计量并非沙箱。
 
-**计划中，非当前实现**（[ADR-0030 §2–§4](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md)）。A 以字面路径、模式和 Blob 逐项证明交付差异，`SealCandidateTree` 先构造提交 C，`VerifyCommit` 对各自干净的只读 C 执行检查。B 只发布经同样验证的集成提交，用户检出另行授权。C–E 的 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 与 `ReduceGoal` 共用以下口径：
+**已实现：Slice A（0051、Host 1.21）。** [ADR-0030 §2.1](adr/0030-verifiable-delegation-seats-and-merge-gates.zh-CN.md) 将物理计量与交付分开。`repository.MeasureDispatchWitness` 对照已批准基线 $H_0$ 和最终检出分类变更。`repository.SealCandidateTree` 用隔离索引构造提交 $C$，逐项核对字面路径、模式和 Blob ID（含删除），要求交付差异完全相等：
 
 $$
-\Delta(H_0,Tree(C))=\Delta_{deliverable},\qquad A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
+T=\operatorname{Tree}(C),\qquad \Delta(H_0,T)=\Delta_{\mathrm{deliverable}}.
+$$
+
+`evaluator.CandidateVerification.VerifyCandidate` 为每项检查创建独立只读 Git 检出，使用固定依赖和私有临时目录。基线 Guard 必须全绿。`allowPrePassingAcceptance` 为真时跳过基线 Acceptance；否则仅在基线已全绿时以无需交付为由拒单，缺少待交付产物不等于 Guard 失败。沙箱不可用则拒执。候选须通过全部 Guard；Acceptance 部分通过时可锚定，但不完结 Goal。
+
+`session.Store.ClaimDispatch` 和 `settleDispatchBudget` 按派单与 Episode 读取冻结的 `bot_dispatch_reservations`。Worker `maxWallMs` 从 `BeginRun` 起算，包含清理。基线和终验共用 `limits.verifyMs`（工程检查 1–86,400,000 毫秒，无检查为 0）；运行中反馈使用 Worker 时间。验证不计入 Campaign 活跃时长。
+
+$$
+V_0=\mathrm{verifyMs},\quad b_i=\min(V_i,D-t_i)>0,\qquad
+V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
+$$
+
+`session.Store.ReserveVerification` 在写事务内读取余额 $V_i$ 和 UTC 起始时刻 $t_i$。$D$ 为订单、Goal、执行授权中最早的绝对截止时刻（UTC 毫秒）。无正区间则在启动前返回 `verify_timeout`。同一事务从 `dispatch_tickets.verify_remaining_ms` 扣减 $b_i$ 并写 `verify_step`。`session.Store.CloseVerification` 以单调时钟计量实际毫秒数 $e_i$，仅原 Store 可闭合同一笔预扣一次。重开库将失主的预扣封存为 `unknown`，不退款；尚有活跃 Run 的预扣不动。终验 `verify_timeout` 与 Worker `budget_deadline` 分开记录，均不签证。
+
+**计划中：Slices B–E。** B 将集成发布与应用到用户检出分开授权。原基线未变且同一 $C$ 的证书有效时可直接 CAS。独立发布按 Goal、发布批准或信封及仍适用的上级授权冻结 `bot_dispatch_merges.publish_deadline_ms`，不继承自然到期的执行窗口；后续只能收紧上限，显式撤权阻止未发操作。C–E 计划由 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 和 `ReduceGoal` 按以下规则准入和核销：
+
+$$
+A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad
 \sum_{j\in B\cap x}Q_{j,d}\le A_{x,d}^{\neg B}.
 $$
 
@@ -51,14 +68,7 @@ $$
 
 准入按作用域 $x$、次数或毫秒维度 $d$，从上限扣已结算、未知和活动预留，仅排除本次替换的 $B$ 自身；包含控制回合。核销式的旧值仅指该行，$u$ 表示用量已知，零启动令 $E=0,u=1$；只钳位计费时长，清理未证独立隔离。完结须当前快照通过全部 $1..62$ 项且无在途写者、待发布或未决副作用，不能累加旧提交的通过位。
 
-**计划中的时限与请求数（ADR-0030 v2.2）。** A 的 `ClaimDispatch` 与 `settleDispatchBudget` 按 `dispatch_id` 和 Episode 读冻结 `bot_dispatch_reservations`，不从可擦除的订单正文恢复额度。`VerifyCommit` 独立仓库、只读依赖、私有缓存。基线、预热、终验共用 `limits.verifyMs`，工程单 1..86,400,000 毫秒，无检查为 0；B 发布另批一次，原基线未动且同一提交 C 的证书全部有效时直接 CAS。验证不挤占 `maxWallMs`；`observed_wall_ms` 只算 Worker 和清理。
-
-$$
-V_0=\mathrm{verifyMs},\quad 0<b_i\le\min(V_i,D-t_i),\qquad
-V_{i+1}=V_i-b_i+\begin{cases} b_i-\min(b_i,\max(0,e_i)) & \text{closed}\\ 0 & \text{unknown}\end{cases}.
-$$
-
-`VerifyCommit` 的 $V$ 是单次批准剩余验证毫秒，$b_i$ 为本段预扣，$t_i$ 为 UTC 开始毫秒，$e_i$ 为单调时钟实耗。$D$ 按操作取最早绝对截止：派单取订单、Goal 与执行授权；独立发布取 Goal、当前发布批准或信封及仍适用的上级授权，**不继承自然到期的执行窗口**。批准时冻结上限 `bot_dispatch_merges.publish_deadline_ms`，各段及发出前只可按现行权限收紧。显式撤回仍阻断未发操作。没有正余额或已到期不得开始；先持久化扣款，结束按段 ID 最多退一次差额，崩溃不明不退。 预扣和余额在 `verify_step`、`verify_remaining_ms` 恢复。B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
+B–D 的 `ReduceGoal` 区分 `paused / waiting_dispatch`、`waiting_publish`、`waiting_reconcile`，在末单撤销、人工决定和核销后重算；三者都不等同于 `blocked`。Target 将执行者退出证明与检出清理分开；`cancelled` 不证明已退出。已证零启动且已清理却无结果时，原子补签取消回执供 Home 核销。E 的 `PurposeVision` 每图一次，主请求一次：
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

@@ -2,12 +2,14 @@ package session
 
 import (
 	"encoding/json"
-	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/edynasty/LumenCortex/internal/dispatch"
+	"github.com/edynasty/LumenCortex/internal/runlock"
 )
 
 func v2Order(t *testing.T) (*Store, Goal, dispatch.Command) {
@@ -128,7 +130,7 @@ func TestVerificationBudgetSurvivesRestart(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	ck := []dispatch.PinnedCheck{{ID: "a", SpecDigest: sha("c"), ApprovalEpoch: 1}}
-	j := dispatch.Job{Lease: dispatch.Lease{Home: "home", ID: "order", Owner: "worker", Fence: 1, UntilMS: now + 100000}, State: "admitting", StartedMS: now, DeadlineMS: now + 120000, Order: dispatch.Order{ID: "o", GrantID: "grant", GrantRevision: 1, WorkspaceID: "w", Incarnation: s.DBIncarnation(), Spec: dispatch.Spec{GoalID: "g", BindingID: "b", Activation: "ready_only", Harness: "lcx", Objective: "task", SpecVersion: 2, Limits: dispatch.Limits{Requests: 2, WallMS: 20000, VerifyMS: 10000, DeadlineMS: now + 120000}, Candidate: &dispatch.Candidate{Mode: "checks", BaseOID: strings.Repeat("a", 40), TargetBranch: "refs/heads/main", GuardChecks: ck, AcceptanceChecks: ck, AllowedChecks: ck, AllowPrePassingAcceptance: true}}}}
+	j := dispatch.Job{Lease: dispatch.Lease{Home: "home", ID: "order", Owner: "worker", Fence: 1, UntilMS: now + 100000}, State: "admitting", StartedMS: now, DeadlineMS: now + 120000, Order: dispatch.Order{ID: "o", GrantID: "grant", GrantRevision: 1, WorkspaceID: "w", Incarnation: s.DBIncarnation(), Spec: dispatch.Spec{GoalID: "g", BindingID: "b", Activation: "ready_only", Harness: "lcx", Objective: "task", SpecVersion: 2, Limits: dispatch.Limits{Requests: 2, WallMS: 20000, VerifyMS: 4000, DeadlineMS: now + 120000}, Candidate: &dispatch.Candidate{Mode: "checks", BaseOID: strings.Repeat("a", 40), TargetBranch: "refs/heads/main", GuardChecks: ck, AcceptanceChecks: ck, AllowedChecks: ck, AllowPrePassingAcceptance: true}}}}
 	j.Order.Digest = dispatch.OrderDigest(j.Order)
 	ticket, fresh, err := s.PrepareDispatchTarget(ctx, j, "subject", "checkout")
 	if err != nil || !fresh {
@@ -143,40 +145,147 @@ func TestVerificationBudgetSurvivesRestart(t *testing.T) {
 	if _, err = s.db.Exec(`INSERT INTO source_fences(scope_kind,scope_ref,epoch,reason,state,created_at,updated_at)VALUES('privacy','hidden',1,'removed','active','t','t')`); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ReserveVerification(ctx, otherTicket, "baseline", 4000); err != ErrFenced {
+	if _, err = s.ReserveVerification(ctx, otherTicket, "baseline"); err != ErrFenced {
 		t.Fatalf("fenced target bought checks: %v", err)
 	}
-	if err = s.ReserveVerification(ctx, ticket, "baseline", 4000); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = Open(dir)
+	interrupted, err := s.ReserveVerification(ctx, ticket, "baseline")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One in-flight reservation must not turn into a refundable interval on a
+	// different Store, including the second recovery pass.
+	for restart := 1; restart <= 2; restart++ {
+		if err = s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s, err = Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.CloseVerification(ctx, interrupted); err == nil {
+			t.Errorf("reopen %d refunded an interrupted segment", restart)
+		}
+		_, left, worker, err := s.VerificationClock(ctx, ticket)
+		if err != nil || left != 0 || worker != 0 {
+			t.Errorf("reopen %d: balance=%d worker=%d err=%v", restart, left, worker, err)
+		}
+		if count(t, s, `SELECT count(*) FROM dispatch_tickets WHERE dispatch_id='order' AND json_extract(verify_step,'$.closed')='unknown' AND json_extract(verify_step,'$.reserved')=4000`) != 1 {
+			t.Errorf("interrupted charge not sealed on reopen %d", restart)
+		}
+	}
 	defer s.Close()
-	if err = s.CloseVerification(ctx, ticket, "baseline", 700); err != nil {
+	if _, err = s.ReserveVerification(ctx, ticket, "terminal"); err != ErrVerificationTimeout {
+		t.Error("started without remaining verification budget")
+	}
+	j.ID = "expired"
+	expired, ok, err := s.PrepareDispatchTarget(ctx, j, "late", "late-checkout")
+	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	if err = s.CloseVerification(ctx, ticket, "baseline", 0); err == nil {
-		t.Fatal("double refund")
-	}
-	if err = s.ReserveVerification(ctx, ticket, "final", 9301); err == nil {
-		t.Fatal("refilled on reopen")
-	}
-	if err = s.ReserveVerification(ctx, ticket, "final", 9300); err != nil {
+	if _, err = s.db.Exec(`UPDATE dispatch_tickets SET deadline_ms=1 WHERE dispatch_id='expired'`); err != nil {
 		t.Fatal(err)
 	}
-	if count(t, s, `SELECT count(*) FROM dispatch_tickets WHERE verify_remaining_ms=0 AND worker_started_ms=0 AND deadline_ms=?`, j.DeadlineMS) != 1 {
-		t.Fatal("worker clock debited")
+	expired.DeadlineMS = 1
+	if _, err = s.ReserveVerification(ctx, expired, "baseline"); err != ErrVerificationTimeout {
+		t.Errorf("expected verification timeout before starting after D, got %v", err)
 	}
-	if _, err = s.db.Exec(`UPDATE dispatch_tickets SET deadline_ms=1`); err != nil {
+	// D, not the original quota, limits this segment. Hold the only writer
+	// while it is requested, so that a pre-lock sample cannot buy time.
+	j.ID = "waiter"
+	j.DeadlineMS = time.Now().Add(2500 * time.Millisecond).UnixMilli()
+	waited, ok, err := s.PrepareDispatchTarget(ctx, j, "waiter-session", "waiter-checkout")
+	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	ticket.DeadlineMS = 1
-	if err = s.CloseVerification(ctx, ticket, "final", 0); err == nil {
-		t.Fatal("expired tranche refunded")
+	lock, err := runlock.TryAcquire(filepath.Join(dir, "runs"), waited.Target.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type reservationResult struct {
+		r   *VerificationReservation
+		err error
+	}
+	pending := make(chan reservationResult, 1)
+	go func() { r, err := s.ReserveVerification(ctx, waited, "baseline"); pending <- reservationResult{r, err} }()
+	release := time.Now().Add(20 * time.Millisecond)
+	<-time.After(time.Until(release))
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-pending
+	if got.err != nil || got.r.start.Before(release) || got.r.reserved != j.DeadlineMS-got.r.start.UnixMilli() {
+		t.Fatalf("wrong lock-delayed interval: %+v", got)
+	}
+	peer, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err = peer.CloseVerification(ctx, got.r); err != ErrFenced {
+		t.Fatalf("another Store could close: %v", err)
+	}
+	if err = s.CloseVerification(ctx, got.r); err != nil {
+		t.Fatalf("peer interfered with active owner: %v", err)
+	}
+	_, closed, _, err := s.VerificationClock(ctx, waited)
+	if err != nil || closed <= 4000-got.r.reserved || closed > 4000 {
+		t.Fatal(closed, err)
+	}
+	if err = s.CloseVerification(ctx, got.r); err == nil {
+		t.Fatal("second refund")
+	}
+	if err = lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if _, after, _, err := again.VerificationClock(ctx, waited); err != nil || after != closed {
+		t.Fatal("closed balance changed", after, err)
+	}
+
+}
+
+func TestV2ReclaimedLeaseOnlyCompletesPin(t *testing.T) {
+	ctx := t.Context()
+	s, _, cmd := v2Order(t)
+	for _, a := range []string{"authorize", "start"} {
+		cmd.Action, cmd.OperationID = a, a
+		if _, err := s.DispatchCommand(ctx, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.ClaimDispatch(ctx, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CheckCandidateRecovery(ctx, first.Lease); err == nil {
+		t.Fatal("admitting lease was treated as a recovery claim")
+	}
+	if _, err = s.db.Exec(`UPDATE bot_dispatches SET lease_ms=1 WHERE dispatch_id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.ClaimDispatch(ctx, "next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CheckCandidateRecovery(ctx, next.Lease); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckDispatch(ctx, next.Lease) == nil || s.CheckCandidateRecovery(ctx, first.Lease) == nil {
+		t.Fatal("recovery permitted Start or stale claim")
+	}
+	if _, err = s.db.Exec(`UPDATE bot_execution_grants SET state='revoked' WHERE grant_id=?`, next.Order.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckCandidateRecovery(ctx, next.Lease) == nil {
+		t.Fatal("recovery after revocation")
 	}
 }

@@ -6,6 +6,10 @@ A report is an observation, not an authority token. Every enabled cell admission
 
 `AssertEvalBoundary` is an owner/session-authorized host API. No arbitrary PID query or DAP target is accepted. Non-Linux platforms return UNKNOWN rather than claiming equivalent controls. Explicit local development without this production gate preserves the existing contained Eval path; that path is not independent-UID isolation.
 
+## Verified native orders (daemon only, Host 1.21)
+
+Slice A is implemented with schema 0051. Use `goal.createV2`, `goal.getV2`, `goal.budget.getV2` and `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`. Re-read the frozen order, then approve its revision and digest. Execution requires execution intent; revocation requires dispatch control, not execution authority. Result inspection or receipt replay cannot start a Worker. A candidate ref is not permission to publish or modify the main checkout. Slices B–E remain planned.
+
 ## Private assistant and conversations (daemon only, Host 1.20)
 
 - `lcx bot soul get BOT` / `update BOT --file PATH --expect-digest DIGEST` manage `SOUL.md` (8 KiB). `lcx bot skill list BOT`, `get BOT NAME`, `put BOT NAME --file PATH (--create | --expect-digest DIGEST)` and `delete BOT NAME --expect-digest DIGEST` address only `skills/NAME/SKILL.md` (128 KiB) inside the Home. `bot.soul.get/update` and `bot.skill.list/get/put/delete` reuse `bot.memory.read.v1` / `bot.memory.write.v1`. Creation uses an explicit empty digest; updates and deletes must match the current SHA-256. Private text grants no tool, script or workspace permissions. Background work never edits identity or memory on the user's behalf.

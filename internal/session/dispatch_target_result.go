@@ -70,7 +70,9 @@ func (s *Store) RecordDispatchResult(ctx context.Context, t dispatch.Ticket, e d
 				return err
 			}
 		} else if version == 2 && mode == "checks" {
-			if _, err := c.ExecContext(ctx, `UPDATE dispatch_tickets SET seal_state=CASE WHEN seal_state='verified' THEN 'outcome_unknown' ELSE 'blocked' END WHERE home=? AND dispatch_id=? AND seal_state IN ('verified','prepared')`, t.Home, t.ID); err != nil {
+			if _, err := c.ExecContext(ctx, `UPDATE dispatch_tickets SET
+   verify_step=CASE WHEN json_extract(verify_step,'$.closed')=0 THEN json_set(verify_step,'$.closed','unknown') ELSE verify_step END,
+   seal_state=CASE WHEN seal_state='verified' AND ?='outcome_unknown' THEN 'outcome_unknown' ELSE 'blocked' END WHERE home=? AND dispatch_id=?`, e.Reason, t.Home, t.ID); err != nil {
 				return err
 			}
 		}

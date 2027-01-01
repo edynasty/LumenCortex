@@ -157,7 +157,7 @@ func TestProtectNestedCheckInputs(t *testing.T) {
 		}
 	}
 }
-func TestSealCandidateCrashAfterRefBeforeTicket(t *testing.T) {
+func TestSealCandidatePinIdempotence(t *testing.T) {
 	r := candidateFixture(t)
 	r.put("src/i.ts", "one")
 	v := r.seal()

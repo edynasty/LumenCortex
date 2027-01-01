@@ -6,6 +6,10 @@ This is a mixed-era inventory. [Go runtime evidence](go-runtime-evidence.md) map
 
 A feature being present in source code is not enough. Readiness claims require an automated or real-model proof that exercises the same execution path.
 
+## Native candidate readiness (Slice A)
+
+Schema 0051 and Host 1.21 support one manually approved native order. Checks require an available OS sandbox and pinned dependencies. On macOS, Seatbelt denies access by default. Linux requires a working `bwrap`, user namespaces and private checkout/scratch mounts visible after the `/tmp` tmpfs mount; verify these on Linux CI before merge. No unsandboxed fallback. A verified candidate is a local Git ref, not a delivery or main-checkout update. Slices B–E remain planned.
+
 ## Readiness matrix by evidence scope
 
 | Area | Implementation | Validation | Readiness note |

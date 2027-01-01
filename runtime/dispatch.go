@@ -107,7 +107,7 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 		return dispatch.Evidence{}, err
 	}
 	if !fresh {
-		return s.ReconcileDispatch(ctx, job)
+		return s.ReconcileDispatch(ctx, job, hooks.Guard)
 	}
 	// A cancelled coordinator may no longer have business credentials. Its
 	// cleanup still has to persist a tombstone and stop the exact live owner.
@@ -143,7 +143,8 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	s.generation++
 	cancelled := run.cancelRequested
 	s.mu.Unlock()
-	if ctx.Err() != nil || cancelled || !time.Now().Before(deadline) {
+	phaseTimeout := job.Order.SpecVersion == 2 && (ev.Reason == "verify_timeout" || ev.Reason == "budget_deadline")
+	if !phaseTimeout && (ctx.Err() != nil || cancelled || !time.Now().Before(deadline)) {
 		ev.State, ev.Reason = "cancelled", "cancelled"
 		switch {
 		case errors.Is(context.Cause(ctx), errDispatchChange):
@@ -185,12 +186,10 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 		}
 		if ev.Certificate != nil {
 			if errors.Is(err, repository.ErrCandidateRef) {
-				ev.State, ev.Reason, ev.Verified = "blocked", "outcome_unknown", false
-				ev.Digest = dispatch.EvidenceDigest(ev)
-				return ev, e.store.RecordDispatchResult(cleanup, t, ev)
+				return s.ReconcileDispatch(cleanup, job, hooks.Guard)
 			}
 			if _, pending := e.store.PendingCandidate(cleanup, t); pending == nil {
-				return s.ReconcileDispatch(cleanup, job)
+				return s.ReconcileDispatch(cleanup, job, hooks.Guard)
 			}
 		}
 		// Never publish a positive result after losing the final admission.
@@ -354,7 +353,7 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		}
 		if job.Order.AcceptanceMode() == "checks" && ev.State == "succeeded" && ev.Changes.Complete && ev.Changes.WithinScope && ev.Changes.WithinLimits && ev.CleanupConfirmed {
 			if err := hooks.Guard(outer, outer.Err); err != nil {
-				ev.State, ev.Reason = "blocked", "verification_fenced"
+				ev.State, ev.Reason = "blocked", verificationStop(outer, *t, err, "verification_fenced")
 				return
 			}
 			if reason := e.sealDispatch(outer, *t, job.Order, witness, ev); reason != "" {

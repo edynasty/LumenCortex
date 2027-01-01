@@ -66,9 +66,11 @@ func (s *RunSupervisor) watchDispatch(ctx context.Context, run *managedRun, job 
 	}
 }
 
-// Reconciliation can deliver an existing result, never prepare a replacement
+type dispatchGuard func(context.Context, func() error) error
+
+// Reconciliation may finish an already verified issuance, never prepare a replacement
 // Session or turn. Only absence of the ticket itself proves no admission.
-func (s *RunSupervisor) ReconcileDispatch(ctx context.Context, job dispatch.Job) (dispatch.Evidence, error) {
+func (s *RunSupervisor) ReconcileDispatch(ctx context.Context, job dispatch.Job, guard dispatchGuard) (dispatch.Evidence, error) {
 	if !s.engine.dispatchIdentity(job) {
 		return dispatch.Evidence{}, session.ErrRunAdmission
 	}
@@ -76,8 +78,8 @@ func (s *RunSupervisor) ReconcileDispatch(ctx context.Context, job dispatch.Job)
 	if err != nil {
 		return dispatch.Evidence{}, err
 	}
-	if t.State == "running" && job.Order.AcceptanceMode() == "checks" {
-		return s.engine.recoverCandidate(ctx, t, job.Order)
+	if (t.State == "running" || t.State == "cancelled") && t.Target.RunID != "" && job.Order.SpecVersion == 2 {
+		return s.engine.recoverCandidate(ctx, t, job, guard)
 	}
 	if t.State != "settled" {
 		return dispatch.Evidence{}, errDispatchUnconfirmed
