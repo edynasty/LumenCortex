@@ -352,3 +352,19 @@ func TestV2UnknownBaselineCannotComplete(t *testing.T) {
 		t.Fatal("extraneous business certificate accepted without a predicate")
 	}
 }
+
+func TestDeliveryCreationDoesNotRewriteExistingGoals(t *testing.T) {
+	s, g, _ := v2Order(t)
+	p := g.GoalSpec
+	p.Acceptance.Delivery = true
+	manual, err := s.CreateGoal(t.Context(), p)
+	if err != nil {
+		t.Fatal("manual publication unavailable", err)
+	}
+	for id, want := range map[string]bool{manual.ID: true, g.ID: false} {
+		stored, err := s.Goal(t.Context(), id)
+		if err != nil || stored.Acceptance.Delivery != want {
+			t.Fatalf("mutated order completion mode %s: %v %v", id, stored.Acceptance.Delivery, err)
+		}
+	}
+}

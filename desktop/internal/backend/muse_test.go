@@ -1,14 +1,106 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/hostclient"
 )
+
+type deliveryTransport struct {
+	refusal error
+	hostapi.Transport
+	handshake hostapi.HandshakeResponse
+	calls     []string
+	body      json.RawMessage
+	receipt   *hostapi.CommandReceipt
+	result    json.RawMessage
+}
+
+func (tr *deliveryTransport) Call(_ context.Context, method string, body json.RawMessage) (json.RawMessage, error) {
+	if method == hostapi.MethodHandshake {
+		return json.Marshal(tr.handshake)
+	}
+	tr.calls = append(tr.calls, method)
+	tr.body = body
+	return tr.result, tr.refusal
+}
+
+func (tr *deliveryTransport) CallWithReceipt(ctx context.Context, method string, body json.RawMessage) (json.RawMessage, *hostapi.CommandReceipt, error) {
+	result, err := tr.Call(ctx, method, body)
+	return result, tr.receipt, err
+}
+
+func deliveryClient(t *testing.T, version string, denied ...string) (*hostclient.Client, *deliveryTransport) {
+	t.Helper()
+	tr := &deliveryTransport{handshake: hostapi.HandshakeResponse{
+		HostAPI: version, Transport: hostapi.TransportDaemon, CommandNamespace: "current",
+		Workspace: hostapi.WorkspaceView{WorkspaceID: "target"},
+	}}
+	for _, name := range hostapi.SupportedCapabilities() {
+		tr.handshake.Capabilities = append(tr.handshake.Capabilities, hostapi.CapabilityStatus{
+			Name: name, Supported: true, Available: true, Permitted: !slices.Contains(denied, name),
+		})
+	}
+	client, err := hostclient.Dial(t.Context(), tr, hostClientName, HostClientVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, tr
+}
+
+func TestDeliveryMuseNegotiation(t *testing.T) {
+	legacy, _ := deliveryClient(t, "1.21")
+	current, tr := deliveryClient(t, hostapi.APIVersion)
+	limited, _ := deliveryClient(t, "1.22", hostapi.CapDispatchExecute, hostapi.CapExecutionIntent, hostapi.CapBotMemoryRead)
+	unauthorized, _ := deliveryClient(t, "1.22", hostapi.CapGoalAuthorize)
+	for _, name := range []string{"GoalCreateDelivery", "DispatchMerge", "DispatchMerges", "DispatchCancelMerge", "DispatchResolveMerge"} {
+		op, ok := museOperations[name]
+		if !ok || op.durable != (name != "DispatchMerges") {
+			t.Fatalf("%s: missing or wrong command identity policy", name)
+		}
+		if old, now := museMissing(legacy, op), museMissing(current, op); !slices.Equal(old, []string{"Host 1.22"}) || len(now) != 0 {
+			t.Fatalf("%s: missing at 1.21=%v, %s=%v", name, old, hostapi.APIVersion, now)
+		}
+	}
+	if !slices.Contains(museMissing(unauthorized, museOperations["GoalCreateDelivery"]), hostapi.CapGoalAuthorize) {
+		t.Fatal("creation available without authorization")
+	}
+	for _, name := range []string{"DispatchCancelMerge", "DispatchResolveMerge"} {
+		if missing := museMissing(limited, museOperations[name]); len(missing) != 0 {
+			t.Fatalf("%s requires execution or private body grants: %v", name, missing)
+		}
+	}
+	if !slices.Contains(museMissing(limited, museOperations["DispatchMerge"]), hostapi.CapDispatchExecute) {
+		t.Fatal("merge available without execution")
+	}
+	for _, name := range []string{"WorktreesVerifyAndApply", "WorktreesResolveApply"} {
+		if _, ok := museOperations[name]; ok {
+			t.Fatalf("%s accessible without an attachment", name)
+		}
+	}
+	// Rejecting an unqueued candidate requires an explicit zero fence. A missing
+	// or null value must not become zero during typed decoding and re-encoding.
+	for _, body := range []string{`{"expectedRevision":1}`, `{"expectedRevision":1,"expectedFence":null}`, `{"expectedRevision":1,"expectedFence":0,"scope":{}}`} {
+		_, err := museOperations["DispatchCancelMerge"].invoke(t.Context(), current, MuseRequest{CommandID: "cancel", Body: json.RawMessage(body)})
+		if !isHostCode(err, hostapi.CodeInvalidArgument) || len(tr.calls) != 0 {
+			t.Fatalf("invalid decision reached Host: calls=%v err=%v", tr.calls, err)
+		}
+	}
+	tr.result = json.RawMessage(`{"items":[{"dispatchId":"d","state":"pending"}],"nextCursor":"next"}`)
+	data, err := museOperations["DispatchMerges"].invoke(t.Context(), current, MuseRequest{Body: json.RawMessage(`{"botId":"b","goalId":"g","cursor":"after","limit":1}`)})
+	page, ok := data.(hostapi.MergePage)
+	if err != nil || !ok || page.NextCursor != "next" || len(page.Items) != 1 || page.Items[0].DispatchID != "d" ||
+		!slices.Equal(tr.calls, []string{"bot.dispatch.merges"}) || !strings.Contains(string(tr.body), `"cursor":"after"`) {
+		t.Fatalf("pending page: calls=%v body=%s page=%+v err=%v", tr.calls, tr.body, data, err)
+	}
+}
 
 func TestMuseGlobalAccessAndReceipts(t *testing.T) {
 	f := newDaemonFixture(t)

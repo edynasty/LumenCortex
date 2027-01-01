@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edynasty/LumenCortex/config"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"github.com/edynasty/LumenCortex/internal/shell"
 	"github.com/edynasty/LumenCortex/internal/streambuf"
 )
@@ -151,6 +152,29 @@ func dependency(ctx context.Context, source, mount, dst string) (config.ReadOnly
 	}
 	return config.ReadOnlyDep{Mount: mount, ArtifactDigest: fmt.Sprintf("sha256:%x", h.Sum(nil)), ToolchainDigest: tool}, nil
 }
+
+// DeliveryPolicy verifies the actual immutable dependency inputs, not just the
+// declarations. A certificate is reusable only under the same sandbox and tools.
+func DeliveryPolicy(ctx context.Context, root string, pins []dispatch.PinnedCheck) (string, error) {
+	var seen map[config.ReadOnlyDep]bool
+	for _, p := range pins {
+		for _, want := range p.ReadOnlyDeps {
+			if seen[want] {
+				continue
+			}
+			got, err := dependency(ctx, root, want.Mount, "")
+			if err != nil || got != want {
+				return "", ErrSpecUnapproved
+			}
+			if seen == nil {
+				seen = make(map[config.ReadOnlyDep]bool)
+			}
+			seen[want] = true
+		}
+	}
+	return toolchainDigest()
+}
+
 func PinDependency(root, mount string) (config.ReadOnlyDep, error) {
 	return dependency(context.Background(), root, mount, "")
 }

@@ -15,6 +15,14 @@ import (
 
 func dispatchBotID(req any) string {
 	switch p := req.(type) {
+	case *hostapi.DispatchMergeRequest:
+		return p.BotID
+	case *hostapi.MergeQuery:
+		return p.BotID
+	case *hostapi.MergeDecision:
+		return p.BotID
+	case *hostapi.MergeResolution:
+		return p.BotID
 	case *hostapi.DispatchPageRequest:
 		return p.BotID
 	case *hostapi.DispatchGetRequest:
@@ -55,7 +63,7 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, err
 	}
 	name := method.Name
-	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 {
+	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 && name != hostapi.MethodDispatchCancelMerge && name != hostapi.MethodDispatchResolveMerge {
 		if err := m.daemon.workspaces.beginBotWork(); err != nil {
 			return nil, err
 		}
@@ -82,6 +90,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	}
 	defer release()
 	s := b.engine.BotStore()
+	if publicationMethod(name) {
+		return b.executePublication(ctx, c, name, p, effect)
+	}
 	switch r := p.(type) {
 	case *hostapi.DispatchPageRequest:
 		if name == hostapi.MethodBotWorkspaceList {
@@ -195,13 +206,16 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		}
 	}
 	var spec dispatch.Spec
+	var prepareGoal session.Goal
 	switch r := p.(type) {
 	case *hostapi.PrepareOrderRequestV2:
 		cmd.Spec = dispatch.CanonicalSpec(host.DispatchSpecV2(r.Spec))
-		spec = cmd.Spec
-		if _, err := b.visibleGoal(ctx, c, spec.GoalID); err != nil {
+		prepareGoal, err = b.visibleGoal(ctx, c, cmd.Spec.GoalID)
+		if err != nil {
 			return nil, err
 		}
+		cmd.Spec.Delivery = prepareGoal.Acceptance.Delivery
+		spec = cmd.Spec
 	case *hostapi.OrderCASV2:
 		cmd.OrderID, cmd.Digest, cmd.Revision = r.OrderID, r.ExpectedDigest, r.ExpectedRevision
 	case *hostapi.PrepareOrderRequest:
@@ -282,6 +296,16 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 				}
 				defer ref.release()
 				if cmd.ContractMinor == 21 {
+					if spec.Delivery && cmd.Action == "prepareOrder" {
+						initial := prepareGoal.Acceptance.Candidate
+						if initial == nil || prepareGoal.BindingID != binding.ID || spec.Candidate == nil || spec.Candidate.TargetBranch != initial.TargetBranch {
+							return nil, session.ErrBotConflict
+						}
+						head, err := ref.entry.engine.DeliveryHead(ctx, spec.GoalID, initial)
+						if err != nil || head != spec.Candidate.BaseOID {
+							return nil, session.ErrBotConflict
+						}
+					}
 					resolved, err := ref.entry.engine.ResolveCandidate(ctx, spec)
 					if err != nil {
 						return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "candidate definition changed")
@@ -300,11 +324,16 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 				}
 				cmd.ConfigDigest = a.ConfigDigest
 				if cmd.Action == "prepareOrder" && spec.Candidate != nil && len(spec.Candidate.AcceptanceChecks) != 0 {
-					goal, err := b.visibleGoal(ctx, c, spec.GoalID)
-					if err != nil {
-						return nil, err
+					goal := prepareGoal
+					predicate := goal.Acceptance.Candidate
+					if spec.Delivery {
+						// Only the managed base advances. No client may substitute a
+						// branch, criterion or pre-passing opt-in on the next order.
+						current := *predicate
+						current.BaseOID = spec.Candidate.BaseOID
+						predicate = &current
 					}
-					if !spec.Candidate.MatchesGoal(goal.Acceptance.Candidate) || goal.BindingID != "" && goal.BindingID != binding.ID {
+					if !spec.Candidate.MatchesGoal(predicate) || goal.BindingID != "" && goal.BindingID != binding.ID {
 						return nil, session.ErrBotConflict
 					}
 					baseline, err := s.CachedBaselineAcceptance(ctx, cmd, binding)

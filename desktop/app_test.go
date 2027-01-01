@@ -188,6 +188,10 @@ func TestWireTypesMatchGoDTOs(t *testing.T) {
 		"ProviderProbeFailure":     reflect.TypeOf(hostapi.ProviderProbeFailure{}),
 		"GitHistory":               reflect.TypeOf(backend.GitHistory{}),
 		"GitCommitDetail":          reflect.TypeOf(backend.GitCommitDetail{}),
+		// The bridge accepts no attachment ID or scope from the page.
+		"WorktreeVerifyApplyRequest": reflect.TypeOf(backend.WorktreeVerifyApplyRequest{}),
+		"WorktreeApplyResolution":    reflect.TypeOf(backend.WorktreeApplyResolution{}),
+		"WorktreesVerifyApplyView":   reflect.TypeOf(hostapi.WorktreesVerifyApplyView{}),
 		// DT04-CR-04: the redacted plugin catalog the Host answers, as the page reads it.
 		"PluginCatalog":       reflect.TypeOf(backend.PluginCatalog{}),
 		"PluginInfo":          reflect.TypeOf(backend.PluginInfo{}),

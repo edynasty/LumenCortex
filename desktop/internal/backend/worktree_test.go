@@ -2,13 +2,93 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
+
+func TestDeliveryAttachedApply(t *testing.T) {
+	ctx := t.Context()
+	ref := hostapi.RecoveryCommandRef{CommandNamespace: "current", CommandID: "apply"}
+	req := WorktreeVerifyApplyRequest{
+		GoalID: "goal", DeliveryOID: strings.Repeat("a", 40),
+		TargetBranch: "refs/heads/main", ExpectedHead: strings.Repeat("b", 40),
+	}
+	proof := "sha256:" + strings.Repeat("c", 64)
+	resolution := WorktreeApplyResolution{Namespace: "retired", CommandID: "original", ExpectedState: "partial", ProofDigest: proof}
+	for _, tc := range []struct {
+		version string
+		denied  string
+		code    hostapi.Code
+	}{
+		{"1.21", "", hostapi.CodeNotSupported},
+		{"1.22", hostapi.CapGitWrite, hostapi.CodePermissionDenied},
+		{"1.22", hostapi.CapWorktreesManage, hostapi.CodePermissionDenied},
+	} {
+		c, tr := deliveryClient(t, tc.version, tc.denied)
+		r := &Runtime{host: &hostAdapter{client: c}, generation: 3, attachment: daemonAttachment{AttachmentID: "attached"}}
+		_, applyErr := r.VerifyAndApplySessionWorktree(ctx, 3, ref, req)
+		_, resolveErr := r.ResolveWorktreeApply(ctx, 3, ref, resolution)
+		if !isHostCode(applyErr, tc.code) || !isHostCode(resolveErr, tc.code) || len(tr.calls) != 0 {
+			t.Fatalf("%+v: apply=%v resolve=%v sent=%v", tc, applyErr, resolveErr, tr.calls)
+		}
+	}
+	c, tr := deliveryClient(t, "1.22")
+	r := &Runtime{host: &hostAdapter{client: c}, generation: 3, attachment: daemonAttachment{AttachmentID: "attached"}}
+	if _, err := r.VerifyAndApplySessionWorktree(ctx, 2, ref, req); !errors.Is(err, ErrWorkspaceChanged) {
+		t.Fatalf("stale workspace: %v", err)
+	}
+	if _, err := r.ResolveWorktreeApply(ctx, 3, hostapi.RecoveryCommandRef{CommandNamespace: "retired", CommandID: "resolve"}, resolution); !isHostCode(err, hostapi.CodeStaleEpoch) || len(tr.calls) != 0 {
+		t.Fatalf("stale command namespace: %v sent=%v", err, tr.calls)
+	}
+	tr.receipt = &hostapi.CommandReceipt{CommandNamespace: "current", CommandID: "apply", Durability: hostapi.ReceiptDurabilityDurable, Phase: hostapi.PhaseSettled, Outcome: hostapi.OutcomeUnknown}
+	tr.result, _ = json.Marshal(hostapi.WorktreesVerifyApplyView{State: "partial", DeliveryOID: req.DeliveryOID, ProofDigest: proof})
+	got, err := r.VerifyAndApplySessionWorktree(ctx, 3, ref, req)
+	var apply hostapi.WorktreesVerifyApplyRequest
+	wantApply := hostapi.WorktreesVerifyApplyRequest{
+		Scope: c.Workspace(), AttachmentID: "attached", GoalID: req.GoalID,
+		DeliveryOID: req.DeliveryOID, TargetBranch: req.TargetBranch, ExpectedHead: req.ExpectedHead,
+	}
+	if err != nil || got.State != "partial" || got.ProofDigest != proof || json.Unmarshal(tr.body, &apply) != nil || apply != wantApply {
+		t.Fatalf("partial result lost or retargeted: %+v %v body=%s", got, err, tr.body)
+	}
+	ref.CommandID = "resolve"
+	tr.receipt.CommandID, tr.receipt.Outcome = "resolve", hostapi.OutcomeSucceeded
+	tr.result = json.RawMessage(`{"state":"resolved"}`)
+	got, err = r.ResolveWorktreeApply(ctx, 3, ref, resolution)
+	var settled hostapi.ApplyResolution
+	wantResolution := hostapi.ApplyResolution{
+		Scope: c.Workspace(), AttachmentID: "attached", Namespace: "retired",
+		CommandID: "original", ExpectedState: "partial", ProofDigest: proof,
+	}
+	if err != nil || got.State != "resolved" || json.Unmarshal(tr.body, &settled) != nil || settled != wantResolution {
+		t.Fatalf("resolution changed original identity or proof: %+v %v body=%s", got, err, tr.body)
+	}
+	ref.CommandID = "lost"
+	tr.receipt = nil
+	wantCalls := []string{"worktrees.verifyAndApply", "worktrees.resolveApply", "worktrees.verifyAndApply"}
+	if _, err := r.VerifyAndApplySessionWorktree(ctx, 3, ref, req); !isHostCode(err, hostapi.CodeOutcomeUnknown) || !slices.Equal(tr.calls, wantCalls) {
+		t.Fatalf("lost receipt must not succeed or be retried: %v calls=%v", err, tr.calls)
+	}
+	tr.refusal = hostapi.NewError(hostapi.CodeCapacityExceeded, "pending").WithDetails(map[string]string{"reason": "reconciliation_required", "namespace": "retired", "commandId": "original", "expectedState": "partial", "proofDigest": proof, "deliveryOid": req.DeliveryOID})
+	got, err = r.VerifyAndApplySessionWorktree(ctx, 3, ref, req)
+	raw, _ := json.Marshal(got)
+	var hint struct {
+		Namespace string
+		CommandID string
+	}
+	_ = json.Unmarshal(raw, &hint)
+	if err != nil || hint.Namespace != "retired" || hint.CommandID != "original" || got.State != "partial" || got.ProofDigest != proof {
+		t.Fatalf("lost recovery identity: %s %v", raw, err)
+	}
+}
 
 func setupGitWorkspace(t *testing.T) string {
 	t.Helper()

@@ -184,12 +184,12 @@ func (t *IPCTransport) CallWithReceipt(ctx context.Context, method string, reque
 	spec, hasSpec := hostapi.LookupIPCMethod(method)
 	isMutation := hasSpec && spec.RequiresCommandID
 	version, namespace := t.negotiatedState()
-	if hostapi.IsBotMethod(method) {
+	if hostapi.IsBotMethod(method) || method == hostapi.MethodWorktreesPendingApply || method == hostapi.MethodWorktreesVerifyAndApply || method == hostapi.MethodWorktreesResolveApply {
 		meta, supplied := ctx.Value(commandMetaKey{}).(hostapi.IPCCommandMeta)
 		if supplied != isMutation || isMutation && (!hostapi.ValidP4ID(meta.CommandNamespace) || !hostapi.ValidP4ID(meta.CommandID)) {
-			return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "bot commands require explicit command identity; queries must omit it")
+			return nil, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "commands require explicit command identity; queries must omit it")
 		}
-		if _, err := negotiatedBotMethod(version, method); err != nil {
+		if _, err := negotiatedDaemonMethod(version, method); err != nil {
 			return nil, nil, err
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/edynasty/LumenCortex/hostapi"
 )
 
-func negotiatedBotMethod(version, method string) (hostapi.Method, error) {
+func negotiatedDaemonMethod(version, method string) (hostapi.Method, error) {
 	major, minor, err := hostapi.ParseVersion(version)
 	m, ok := hostapi.LookupMethod(method)
 	if !ok || err != nil || major != hostapi.APIMajor || !hostapi.MethodAvailableAt(m, minor) {
@@ -20,7 +20,7 @@ func (c *Client) requireBot(method string) error {
 	if c.handshake.Transport != hostapi.TransportDaemon {
 		return hostapi.NewError(hostapi.CodeNotSupported, "Bot Home operations require a local daemon")
 	}
-	m, err := negotiatedBotMethod(c.handshake.HostAPI, method)
+	m, err := negotiatedDaemonMethod(c.handshake.HostAPI, method)
 	if err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (c *Client) requireBot(method string) error {
 	switch method {
 	case hostapi.MethodBotTurnStart, hostapi.MethodBotTurnGet:
 		return c.require(hostapi.CapBotMemoryRead)
-	case hostapi.MethodGoalCreateV2:
+	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
 		return c.require(hostapi.CapGoalAuthorize)
 	case hostapi.MethodGoalCreate, hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
 		if err := c.require(hostapi.CapBotInteract); err != nil {

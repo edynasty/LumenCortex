@@ -44,7 +44,7 @@ func (d *goalSource) NextDue(ctx context.Context) (time.Time, error) {
 			due = d.poll
 		}
 	}
-	for _, next := range []func(context.Context) (time.Time, error){store.NextCardDue, store.NextRoutineDue, store.NextNotificationDue, store.NextDispatchDue} {
+	for _, next := range []func(context.Context) (time.Time, error){store.NextCardDue, store.NextRoutineDue, store.NextNotificationDue, store.NextDispatchDue, store.NextMergeDue} {
 		at, err := next(ctx)
 		if err != nil {
 			return time.Time{}, err

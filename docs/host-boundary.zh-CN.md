@@ -6,7 +6,15 @@ Core 不应假定模型可以直接访问宿主资源；所有外部能力都必
 
 ## 可验证的原生工单（仅 daemon，Host 1.21）
 
-Slice A 已随 0051 实现。入口为 `goal.createV2`、`goal.getV2`、`goal.budget.getV2` 和 `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`。复读冻结工单后按修订号和摘要批准。执行要求执行意图；撤权要求派活控制权，不要求执行权。查看结果或回放回执不能启动 Worker。候选引用不代表可以发布或改动主检出。Slices B–E 仍为计划。
+Slice A 已随 0051 实现。入口为 `goal.createV2`、`goal.getV2`、`goal.budget.getV2` 和 `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`。复读冻结工单后按修订号和摘要批准。执行要求执行意图；撤权要求派活控制权，不要求执行权。查看结果或回放回执不能启动 Worker。候选引用不代表可以发布或改动主检出。
+
+## 人工交付与显式应用（Host 1.22）
+
+创建时用 `goal.createDelivery` 选择交付模式，复用 1.21 的 checks 请求；`goal.createV2` 原义不变。Goal 处于 `waiting_publish` 时，用 `bot.dispatch.merges`（详情）查看待批提交与当前预期引用值。`bot.dispatch.merge`（执行及意图）批准，`bot.dispatch.cancelMerge`（控制）止损，`bot.dispatch.resolveMerge`（核销）按指定 fence 和证据摘要核实结果。止损、核销都不要求执行权。发布不写主检出。
+
+实时 `worktree.reconciliation_required` 仅通知刷新，不携带证明。重连后用只读 `worktrees.pendingApply` 找回本主体未决的 namespace、命令 ID、状态、交付 OID 和证明摘要，不重试写操作。原 namespace 必须通过历史连续性验证。
+
+`worktrees.pendingApply`、`worktrees.verifyAndApply` 与 `worktrees.resolveApply` 均要求当前附着、工作树管理和 Git 写权限。逐次确认确切交付 OID、分支与旧 HEAD。遇 `partial` 或 `outcome_unknown` 先检查原检出。核销使用原 namespace、命令 ID、状态、证明摘要及不同的核销命令 ID，不执行 Git、不占用新回执名额。Slices C–E 仍为计划。
 
 `checks` 审批向 Owner 展示 `OrderReceiptV2.baselineStatus` 和 `WorkOrderV2.baselineAcceptance` 完整判定（`green`、`not_green` 或 `unknown`，附 `baseOid`、`checkSetDigest`、`approvalEpoch`）。这些是返回字段，不能由客户端自报。`noBusinessAcceptanceCriterion` 为真时改为明确提示**无业务验收判据**，此时没有基线判定，也没有 Acceptance 证书。
 

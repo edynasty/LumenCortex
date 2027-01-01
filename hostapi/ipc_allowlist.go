@@ -47,6 +47,15 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	MethodGoalCreateDelivery:      {MethodGoalCreateDelivery, ExposureIPC, MutationGlobalControl, true, "create a delivery goal"},
+	MethodDispatchMerge:           {MethodDispatchMerge, ExposureIPC, MutationGlobalControl, true, "approve publication"},
+	MethodDispatchMerges:          {MethodDispatchMerges, ExposureIPC, MutationNone, false, "review pending and published candidates"},
+	MethodDispatchCancelMerge:     {MethodDispatchCancelMerge, ExposureIPC, MutationGlobalControl, true, "decline or cancel publication"},
+	MethodDispatchResolveMerge:    {MethodDispatchResolveMerge, ExposureIPC, MutationGlobalControl, true, "reconcile publication"},
+	MethodWorktreesPendingApply:   {MethodWorktreesPendingApply, ExposureIPC, MutationNone, false, "inspect outstanding checkout duty"},
+	MethodWorktreesVerifyAndApply: {MethodWorktreesVerifyAndApply, ExposureIPC, MutationDurableReceipt, true, "apply verified delivery to checkout"},
+	MethodWorktreesResolveApply:   {MethodWorktreesResolveApply, ExposureIPC, MutationDurableReceipt, true, "resolve an existing checkout duty"},
+
 	MethodGoalCreateV2:           {MethodGoalCreateV2, ExposureIPC, MutationGlobalControl, true, "goal.createV2"},
 	MethodGoalGetV2:              {MethodGoalGetV2, ExposureIPC, MutationNone, false, "goal.getV2"},
 	MethodGoalBudgetGetV2:        {MethodGoalBudgetGetV2, ExposureIPC, MutationNone, false, "goal.budget.getV2"},

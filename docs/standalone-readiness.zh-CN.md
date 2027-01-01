@@ -4,7 +4,9 @@
 
 ## 原生候选就绪范围（Slice A）
 
-0051 和 Host 1.21 支持单槽人工批准的原生工单。检查要求可用的 OS 沙箱与固定依赖。macOS 的 Seatbelt 默认拒绝访问。Linux 要求可用的 `bwrap`、用户命名空间，且挂载 `/tmp` 的 tmpfs 后私有检出与临时目录仍须可见；合并前须在 Linux CI 验证。不允许无沙箱降级。已验证候选是本地 Git 引用，不是交付或主检出更新。Slices B–E 仍为计划。
+0051 和 Host 1.21 支持单槽人工批准的原生工单。检查要求可用的 OS 沙箱与固定依赖。macOS 的 Seatbelt 默认拒绝访问。Linux 要求可用的 `bwrap`、用户命名空间，且挂载 `/tmp` 的 tmpfs 后私有检出与临时目录仍须可见；合并前须在 Linux CI 验证。不允许无沙箱降级。已验证候选是本地 Git 引用，不是交付或主检出更新。
+
+0052 和 Host 1.22 增加对非检出引用的人工发布。三路合成要求 Git ≥ 2.38 且支持 `merge-tree --write-tree`，拒绝外部驱动。主检出脏不阻塞发布；应用另需明确确认、检出干净且无 ignored 重名。`refs/lcx/*` 仅限本地使用，不是保密边界：Core 只推送指定分支，外部 `git push --mirror` 仍可外传。默认保留引用。`runtime.Engine.CollectDeliveryRefs` 要求显式保留期、Goal 已完成、已记录应用且无未决义务，不执行 Git GC，也不擦除历史。Slices C–E 仍为计划。
 
 ## 判断口径
 

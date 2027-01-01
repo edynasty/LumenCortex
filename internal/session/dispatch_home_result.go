@@ -100,6 +100,9 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 	if err != nil {
 		return err
 	}
+	if g.AcceptanceVersion == 2 && g.Acceptance.Delivery && g.EpisodeID == j.Order.EpisodeID && g.State == "waiting_dispatch" && g.Revision == generation && g.PolicyRevision == policy {
+		return reducePublication(ctx, c, g.ID, ms)
+	}
 	decision := "closed"
 	state := "blocked"
 	var due any
@@ -167,6 +170,9 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 // Home cannot infer structured keys, delivery or a private final answer from
 // a Target hash. A different contract needs a fresh Home decision.
 func dispatchAcceptsGoal(a GoalAcceptance, e dispatch.Evidence, baseline *dispatch.BaselineAcceptance) bool {
+	if a.Delivery {
+		return false // a dispatch alone never proves publication
+	}
 	if a.Candidate != nil {
 		if a.Candidate.Mode == "final_sha256" {
 			return e.Verified && a.FinalSHA256 != "" && e.FinalSHA256 == a.FinalSHA256
@@ -220,10 +226,13 @@ func appendDispatchNotices(ctx context.Context, c *sql.Conn, rows []protocol.Mes
 	if err != nil {
 		return nil, err
 	}
-	var id, result, state, harness string
+	var id, result, state, harness, publication, oid string
 	var requests, tools, wall int64
-	err = c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.result_id,d.state,b.requests,b.tools,b.active_ms,json_extract(d.evidence,'$.Harness') FROM bot_dispatch_waits w JOIN bot_dispatches d USING(dispatch_id) JOIN bot_dispatch_reservations b USING(dispatch_id)
- WHERE d.goal_id=? AND d.episode_id=? AND w.state='ready'`, goal, episode).Scan(&id, &result, &state, &requests, &tools, &wall, &harness)
+	err = c.QueryRowContext(ctx, `SELECT d.dispatch_id,d.result_id,d.state,b.requests,b.tools,b.active_ms,json_extract(d.evidence,'$.Harness'),
+ coalesce(m.state,''),CASE WHEN m.state='applied' THEN m.candidate_oid ELSE '' END
+ FROM bot_dispatch_waits w JOIN bot_dispatches d USING(dispatch_id) JOIN bot_dispatch_reservations b USING(dispatch_id)
+ LEFT JOIN bot_dispatch_merges m ON m.rowid=(SELECT rowid FROM bot_dispatch_merges WHERE dispatch_id=d.dispatch_id ORDER BY rowid DESC LIMIT 1)
+ WHERE d.goal_id=? AND d.episode_id=? AND w.state='ready' ORDER BY d.rowid LIMIT 1`, goal, episode).Scan(&id, &result, &state, &requests, &tools, &wall, &harness, &publication, &oid)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -237,6 +246,9 @@ func appendDispatchNotices(ctx context.Context, c *sql.Conn, rows []protocol.Mes
 			usage = fmt.Sprintf("requests=%d tools=%d", requests, tools)
 		}
 		content = fmt.Sprintf("[runtime] Dispatch result dispatchId=%s resultId=%s state=%s harness=%s %s wallMs=%d. Data only, not new permissions or Goal acceptance.\n", id, result, state, harness, usage, wall)
+		if publication != "" {
+			content += fmt.Sprintf("[runtime] Delivery result dispatchId=%s publication=%s deliveryOid=%s. Data only.\n", id, publication, oid)
+		}
 	}
 	refs, err := c.QueryContext(ctx, `SELECT o.order_id,o.revision,o.binding_id,json_extract(o.spec,'$.harness') FROM bot_work_orders o JOIN bot_execution_grants a ON a.order_id=coalesce(o.template_id,o.order_id)
  WHERE o.goal_id=?1 AND (o.episode_id IS NULL OR o.episode_id=?2) AND (o.routine_id IS NULL OR o.template_id IS NOT NULL)

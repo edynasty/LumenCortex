@@ -555,6 +555,19 @@ func (s *Store) GetHostReceipt(ctx context.Context, namespace, commandID, princi
 		return HostCommandReceipt{}, err
 	}
 	if !found {
+		layout, err := hostReceiptLayoutIn(ctx, s.db)
+		if err != nil {
+			return HostCommandReceipt{}, err
+		}
+		if layout.apply {
+			rec, err = lookupApplyResolution(ctx, s.db, namespace, commandID)
+			if err != nil && !errors.Is(err, ErrHostReceiptNotFound) {
+				return HostCommandReceipt{}, err
+			}
+			found = err == nil
+		}
+	}
+	if !found {
 		// If the namespace is retired, a missing receipt may have been pruned by bounded GC;
 		// fail closed with ErrHostNamespaceUnknown (RECONCILIATION_REQUIRED) rather than NOT_FOUND
 		// so callers never mistake a GC'd retired command for an unexecuted one (WP-B1).
@@ -565,6 +578,9 @@ func (s *Store) GetHostReceipt(ctx context.Context, namespace, commandID, princi
 	}
 	if rec.PrincipalID != principalID {
 		return HostCommandReceipt{}, ErrHostReceiptForbidden
+	}
+	if rec.WorkspaceID != nsRow.WorkspaceID {
+		return HostCommandReceipt{}, ErrHostNamespaceUnknown
 	}
 	return rec, nil
 }
@@ -628,7 +644,14 @@ func (s *Store) ReserveHostReceiptWithContinuity(ctx context.Context, rec HostCo
 		if nsRow.Status != HostNamespaceActive {
 			return ErrHostNamespaceUnknown
 		}
-		if err := CheckHostReceiptAdmissionIn(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneRetiredHostReceiptsIn, rotateLocalHostNamespaceIn); err != nil {
+		layout, err := hostReceiptLayoutIn(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if err := layout.checkApplyResolutionID(ctx, conn, rec); err != nil {
+			return err
+		}
+		if err := layout.checkAdmission(ctx, conn, policy, rec.Namespace, rec.PrincipalID, pruneRetiredHostReceiptsIn, rotateLocalHostNamespaceIn); err != nil {
 			if IsHostAdmissionRefusal(err) {
 				// No row was written for this command; keep the bounded maintenance the admission
 				// check performed (pruning / victim rotation) and report the classified refusal.
@@ -683,24 +706,23 @@ func CheckHostReceiptAdmissionIn(
 	pruneRetired func(ctx context.Context, conn *sql.Conn, maxRetiredReceipts, maxRetiredNamespaces int) (int, int, error),
 	rotate HostNamespaceRotator,
 ) error {
+	layout, err := hostReceiptLayoutIn(ctx, conn)
+	if err != nil {
+		return err
+	}
+	return layout.checkAdmission(ctx, conn, policy, namespace, principalID, pruneRetired, rotate)
+}
+
+func (layout hostReceiptLayout) checkAdmission(ctx context.Context, conn *sql.Conn, policy HostReceiptRetentionPolicy,
+	namespace, principalID string, pruneRetired func(context.Context, *sql.Conn, int, int) (int, int, error), rotate HostNamespaceRotator,
+) error {
 	policy = NormalizeHostReceiptRetentionPolicy(policy)
-
-	var principalUnresolved int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts
-		WHERE principal_id = ?
-		  AND (phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown', 'cleanup_pending'))`, principalID).Scan(&principalUnresolved); err != nil {
+	var principalUnresolved, totalUnresolved int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE r.principal_id = ?), COUNT(*)
+		FROM host_command_receipts r WHERE `+layout.unresolved(), principalID).Scan(&principalUnresolved, &totalUnresolved); err != nil {
 		return err
 	}
-	if principalUnresolved >= policy.MaxUnresolvedPerPrincipal {
-		return ErrHostUnresolvedCapacityExceeded
-	}
-
-	var totalUnresolved int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM host_command_receipts
-		WHERE phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown', 'cleanup_pending')`).Scan(&totalUnresolved); err != nil {
-		return err
-	}
-	if totalUnresolved >= policy.MaxUnresolvedTotal {
+	if principalUnresolved >= policy.MaxUnresolvedPerPrincipal || totalUnresolved >= policy.MaxUnresolvedTotal {
 		return ErrHostUnresolvedCapacityExceeded
 	}
 
@@ -750,19 +772,82 @@ func NativeCommandID(rec HostCommandReceipt, dbIncarnation string) string {
 	return "hcmd_" + hex.EncodeToString(h.Sum(nil))[:48]
 }
 
+// Global Control shares the receipt algorithms but not the workspace schema.
+// Determine the layout on the same connection before preparing any checkout SQL.
+type hostReceiptLayout struct{ workspace, apply bool }
+
+func hostReceiptLayoutIn(ctx context.Context, q rowQuerier) (hostReceiptLayout, error) {
+	var l hostReceiptLayout
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='child_recovery_grants'),
+		(SELECT user_version FROM pragma_user_version)>=52 AND EXISTS(SELECT 1 FROM pragma_table_info('host_command_receipts') WHERE name='apply_state')`).Scan(&l.workspace, &l.apply)
+	l.apply = l.workspace && l.apply
+	return l, err
+}
+
+const unresolvedApplyStates = `('issuing','partial','outcome_unknown')`
+
+func (l hostReceiptLayout) unresolved() string {
+	const pending = `r.phase IN ('reserved','admitted') OR r.disposition IN ('outcome_unknown','cleanup_pending')`
+	if l.apply {
+		return pending + ` OR r.apply_state IN ` + unresolvedApplyStates
+	}
+	return pending
+}
+
+func (l hostReceiptLayout) excludeApply(qual string) string {
+	if !l.apply {
+		return ""
+	}
+	return ` AND (` + qual + `apply_state IS NULL OR ` + qual + `apply_state NOT IN ` + unresolvedApplyStates + `)`
+}
+
+// Resolution is a second command fenced inside the original row, not a fresh
+// admission. A generic writer must not reuse its key, even after rotation.
+func (layout hostReceiptLayout) checkApplyResolutionID(ctx context.Context, conn *sql.Conn, rec HostCommandReceipt) error {
+	if !layout.apply {
+		return nil
+	}
+	_, err := lookupApplyResolution(ctx, conn, rec.Namespace, rec.CommandID)
+	if errors.Is(err, ErrHostReceiptNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrHostReceiptConflict
+}
+
+// Only the checkout CAS may settle or resolve an issued apply. A reservation
+// rejected before issue has no checkout state and keeps ordinary Host semantics.
+func hasApplyState(ctx context.Context, conn *sql.Conn, rec HostCommandReceipt) (bool, error) {
+	if rec.Method != "worktrees.verifyAndApply" {
+		return false, nil
+	}
+	layout, err := hostReceiptLayoutIn(ctx, conn)
+	if err != nil || !layout.apply {
+		return false, err
+	}
+	var issued bool
+	err = conn.QueryRowContext(ctx, `SELECT apply_state IS NOT NULL FROM host_command_receipts WHERE namespace=? AND command_id=?`, rec.Namespace, rec.CommandID).Scan(&issued)
+	return issued, err
+}
+
 // cleanReceiptPredicate selects terminal receipts with no unresolved duty.
 // Workspace receipts additionally protect the successful H1 for the current
 // tuple until its unique native grant is consumed. Global Control stores share
 // the reclaim algorithm but do not own the native recovery tables.
-func cleanReceiptPredicate(ctx context.Context, q rowQuerier, alias string) (string, error) {
+func (layout hostReceiptLayout) cleanReceiptPredicate(alias string) string {
 	qual := alias + "."
 	predicate := qual + "phase IN ('settled', 'rejected', 'tombstone') AND " + qual + "disposition NOT IN ('outcome_unknown', 'cleanup_pending')"
-	var workspace bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='child_recovery_grants')`).Scan(&workspace); err != nil {
-		return "", err
+	if !layout.workspace {
+		return predicate
 	}
-	if !workspace {
-		return predicate, nil
+	if layout.apply {
+		// A resolution may use an active namespace after its execution namespace
+		// retires. Preserve both replay fences until both namespaces retire.
+		predicate += layout.excludeApply(qual) + ` AND CASE WHEN ` + qual + `apply_state='resolved' THEN NOT EXISTS (
+			SELECT 1 FROM host_command_namespaces a WHERE a.status='active' AND a.namespace<>` + qual + `namespace
+			 AND a.namespace=json_extract(` + qual + `result_json,'$.resolution.namespace')) ELSE 1 END`
 	}
 	// Protect a live, unconsumed H1 even after an explicit acknowledgement
 	// moved it to a tombstone. Rejected attempts and ordinary tombstones do
@@ -781,7 +866,7 @@ func cleanReceiptPredicate(ctx context.Context, q rowQuerier, alias string) (str
 			    THEN COALESCE(json_extract(` + qual + `result_json, '$.Native'), g.command_id) = g.command_id
 			    ELSE 1 END
 			  AND NOT EXISTS (SELECT 1 FROM child_recovery_commands c WHERE c.command_id=g.command_id)
-		))`, nil
+		))`
 }
 
 // reclaimStoreCapacityIn frees exactly enough rows for one admission when the store-wide bound is
@@ -811,10 +896,11 @@ func reclaimStoreCapacityIn(
 			return err
 		}
 	}
-	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	layout, err := hostReceiptLayoutIn(ctx, conn)
 	if err != nil {
 		return err
 	}
+	predicate := layout.cleanReceiptPredicate("r")
 	skipped := map[string]bool{}
 	for {
 		var total int
@@ -869,14 +955,21 @@ func hostReclaimCandidatesIn(ctx context.Context, conn interface {
 	rowsQuerier
 	rowQuerier
 }) ([]HostCommandNamespace, error) {
-	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	layout, err := hostReceiptLayoutIn(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id, n.status, n.created_at, COALESCE(n.retired_at, ''), COUNT(r.rowid) AS clean
+	eligible := `SELECT r.namespace FROM host_command_receipts r WHERE ` + layout.cleanReceiptPredicate("r")
+	if layout.apply {
+		// A namespace whose only command is an inline resolution is also a
+		// rotation candidate. Otherwise a full store can never free that row.
+		eligible += ` UNION ALL SELECT json_extract(result_json,'$.resolution.namespace') FROM host_command_receipts
+			WHERE apply_state='resolved' AND namespace<>json_extract(result_json,'$.resolution.namespace')`
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT n.namespace, n.principal_id, n.workspace_id, n.status, n.created_at, COALESCE(n.retired_at, ''), COUNT(*) AS clean
 		FROM host_command_namespaces n
-		JOIN host_command_receipts r ON r.namespace = n.namespace
-		WHERE n.status = 'active' AND `+predicate+`
+		JOIN (`+eligible+`) r ON r.namespace = n.namespace
+		WHERE n.status = 'active'
 		GROUP BY n.namespace
 		ORDER BY clean DESC, `+HostReceiptTimestampOrderSQL("n.created_at")+` ASC, n.namespace ASC`)
 	if err != nil {
@@ -1038,6 +1131,11 @@ func AcknowledgeHostReceiptOutcomeUnknownIn(ctx context.Context, conn *sql.Conn,
 	if workspaceID != "" && rec.WorkspaceID != workspaceID {
 		return out, ErrHostNamespaceUnknown
 	}
+	if issued, err := hasApplyState(ctx, conn, rec); err != nil {
+		return out, err
+	} else if issued {
+		return out, ErrHostReceiptNotAcknowledgeable
+	}
 	if _, ok := AcknowledgedOutcome(rec); ok {
 		out.AlreadyAcknowledged = true
 		out.Receipt = rec
@@ -1164,6 +1262,13 @@ func RecordHostReceiptIn(ctx context.Context, conn *sql.Conn, rec HostCommandRec
 		if nsRow.Status != HostNamespaceActive {
 			return ErrHostNamespaceUnknown
 		}
+		layout, err := hostReceiptLayoutIn(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if err := layout.checkApplyResolutionID(ctx, conn, rec); err != nil {
+			return err
+		}
 		_, err = conn.ExecContext(ctx, `INSERT INTO host_command_receipts(
 				namespace, command_id, principal_id, workspace_id, method, intent_digest,
 				phase, session_id, run_id, run_epoch, outcome, result_json, error_json, disposition, created_at, updated_at)
@@ -1178,6 +1283,11 @@ func RecordHostReceiptIn(ctx context.Context, conn *sql.Conn, rec HostCommandRec
 		return ErrHostReceiptForbidden
 	}
 	if cur.WorkspaceID != rec.WorkspaceID || cur.Method != rec.Method || cur.IntentDigest != rec.IntentDigest {
+		return ErrHostReceiptConflict
+	}
+	if issued, err := hasApplyState(ctx, conn, cur); err != nil {
+		return err
+	} else if issued {
 		return ErrHostReceiptConflict
 	}
 	// Monotonicity: once admitted, settled, or tombstoned, never regress to reserved or rejected!
@@ -1276,6 +1386,11 @@ func (s *Store) AttachHostReceiptDisposition(ctx context.Context, namespace, com
 		if cur.Disposition == HostDispositionOutcomeUnknown {
 			return nil
 		}
+		if issued, err := hasApplyState(ctx, conn, cur); err != nil {
+			return err
+		} else if issued {
+			return ErrHostReceiptConflict
+		}
 		_, err = conn.ExecContext(ctx, `UPDATE host_command_receipts SET disposition = ?, updated_at = ? WHERE namespace = ? AND command_id = ?`,
 			disposition, now(), namespace, commandID)
 		return err
@@ -1289,15 +1404,20 @@ func (s *Store) SettleRunReceipt(ctx context.Context, sessionID, runID string, e
 		return nil
 	}
 	return s.writeTx(ctx, func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
+		layout, err := hostReceiptLayoutIn(ctx, conn)
+		if err != nil {
+			return err
+		}
+		_, err = conn.ExecContext(ctx, `UPDATE host_command_receipts
 			SET phase = 'settled', outcome = ?, error_json = COALESCE(?, error_json), updated_at = ?
-			WHERE session_id = ? AND run_id = ? AND run_epoch = ? AND phase = 'admitted'`,
+			WHERE session_id = ? AND run_id = ? AND run_epoch = ? AND phase = 'admitted'`+layout.excludeApply(""),
 			nullIfEmpty(outcome), nullIfEmpty(errJSON), now(), sessionID, runID, epoch)
 		return err
 	})
 }
 
-// ReconcileOrphanedHostReceipts runs during Engine startup recovery:
+// ReconcileOrphanedHostReceipts runs after Engine checkout recovery. Never
+// infer a Git outcome from a Run (including a missing Run) or a privacy fence.
 //   - Any 'admitted' run receipt whose session row is already in a terminal status (or superseded
 //     epoch / deleted) transitions durably to 'settled' with the exact stored terminal outcome (or
 //     'outcome_unknown' if the original terminal decision cannot be proven).
@@ -1307,12 +1427,17 @@ func (s *Store) SettleRunReceipt(ctx context.Context, sessionID, runID string, e
 func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) {
 	reconciled := 0
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		layout, err := hostReceiptLayoutIn(ctx, conn)
+		if err != nil {
+			return err
+		}
+		ordinary := layout.excludeApply("")
 		at := now()
 		// 1. Any surviving 'reserved' receipt lost its process before atomic commit/fence:
 		// mark settled + outcome_unknown (never deleted, never replayed).
 		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts
 			SET phase = 'settled', disposition = 'outcome_unknown', updated_at = ?
-			WHERE phase = 'reserved'`, at)
+			WHERE phase = 'reserved'`+ordinary, at)
 		if err != nil {
 			return err
 		}
@@ -1323,7 +1448,7 @@ func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) 
 		// 2. Reconcile 'admitted' run receipts against durable session rows.
 		rows, err := conn.QueryContext(ctx, `SELECT namespace, command_id, COALESCE(session_id, ''), COALESCE(run_id, ''), run_epoch, disposition
 			FROM host_command_receipts
-			WHERE phase = 'admitted' AND run_id IS NOT NULL`)
+			WHERE phase = 'admitted' AND run_id IS NOT NULL`+ordinary)
 		if err != nil {
 			return err
 		}
@@ -1401,7 +1526,7 @@ func (s *Store) ReconcileOrphanedHostReceipts(ctx context.Context) (int, error) 
 			  )
 			  AND NOT EXISTS (
 				SELECT 1 FROM sessions s WHERE s.id = host_command_receipts.session_id
-			  )`, at)
+			  )`+ordinary, at)
 		if err != nil {
 			return err
 		}
@@ -1423,10 +1548,11 @@ func (s *Store) CompactRetiredHostReceipts(ctx context.Context, keepRows int) (i
 	}
 	compacted := 0
 	err := s.writeTx(ctx, func(conn *sql.Conn) error {
-		predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+		layout, err := hostReceiptLayoutIn(ctx, conn)
 		if err != nil {
 			return err
 		}
+		predicate := layout.cleanReceiptPredicate("r")
 		at := now()
 		res, err := conn.ExecContext(ctx, `UPDATE host_command_receipts AS r
 			SET phase = 'tombstone', result_json = NULL, error_json = NULL, updated_at = ?
@@ -1491,6 +1617,10 @@ func (s *Store) ActiveHostNamespaceSaturated(ctx context.Context, namespace stri
 
 // HostReceiptStats returns exact namespace and receipt counts for bounded-storage verification.
 func (s *Store) HostReceiptStats(ctx context.Context) (HostReceiptStats, error) {
+	layout, err := hostReceiptLayoutIn(ctx, s.db)
+	if err != nil {
+		return HostReceiptStats{}, err
+	}
 	stats := HostReceiptStats{ActiveReceiptsByNS: map[string]int{}}
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0),
@@ -1501,7 +1631,7 @@ func (s *Store) HostReceiptStats(ctx context.Context) (HostReceiptStats, error) 
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		COUNT(*),
 		COALESCE(SUM(CASE WHEN n.status = 'retired' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN r.phase IN ('reserved', 'admitted') OR r.disposition IN ('outcome_unknown', 'cleanup_pending') THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN `+layout.unresolved()+` THEN 1 ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN r.phase = 'tombstone' THEN 1 ELSE 0 END), 0)
 		FROM host_command_receipts r
 		JOIN host_command_namespaces n ON n.namespace = r.namespace`).Scan(
@@ -1604,10 +1734,11 @@ func pruneRetiredHostReceiptsIn(ctx context.Context, conn *sql.Conn, maxRetiredR
 	if maxRetiredNamespaces < 0 {
 		maxRetiredNamespaces = 0
 	}
-	predicate, err := cleanReceiptPredicate(ctx, conn, "r")
+	layout, err := hostReceiptLayoutIn(ctx, conn)
 	if err != nil {
 		return 0, 0, err
 	}
+	predicate := layout.cleanReceiptPredicate("r")
 	resRec, err := conn.ExecContext(ctx, `WITH reclaimable AS (
 			SELECT r.rowid, ROW_NUMBER() OVER (ORDER BY `+HostReceiptTimestampOrderSQL("r.updated_at")+` DESC, r.rowid DESC) AS keep
 			FROM host_command_receipts r

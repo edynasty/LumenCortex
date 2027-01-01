@@ -40,6 +40,9 @@ var v17Routes = map[string]v17Route{
 	hostapi.MethodGitCommit:                v17RouteFor[hostapi.GitCommitRequest](sessionOptional, validV17A, handleV17A),
 	hostapi.MethodGitPush:                  v17RouteFor[hostapi.GitPushRequest](sessionOptional, validV17A, handleV17A),
 	hostapi.MethodWorktreesPreflight:       v17RouteFor[hostapi.WorktreesPreflightRequest](workspaceOnly, validV17B, handleV17B),
+	hostapi.MethodWorktreesPendingApply:    v17RouteFor[hostapi.WorktreesPendingApplyRequest](workspaceOnly, validApply, handleApply),
+	hostapi.MethodWorktreesVerifyAndApply:  v17RouteFor[hostapi.WorktreesVerifyApplyRequest](workspaceOnly, validApply, handleApply),
+	hostapi.MethodWorktreesResolveApply:    v17RouteFor[hostapi.ApplyResolution](workspaceOnly, validApply, handleApply),
 	hostapi.MethodSessionCreateWithContext: v17RouteFor[hostapi.SessionCreateWithContextRequest](workspaceOnly, validV17B, handleV17B),
 	hostapi.MethodWorktreesAttach:          v17RouteFor[hostapi.WorktreesAttachRequest](sessionRequired, validV17B, handleV17B),
 	hostapi.MethodWorktreesApply:           v17RouteFor[hostapi.WorktreesApplyRequest](sessionRequired, validV17B, handleV17B),
@@ -118,7 +121,7 @@ func GlobalSkillRequest(ctx context.Context) bool {
 }
 func requiresV17Trust(method string) bool {
 	switch method {
-	case hostapi.MethodGitStage, hostapi.MethodGitUnstage, hostapi.MethodGitRevert, hostapi.MethodGitCommit, hostapi.MethodGitPush, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodHubConfigure, hostapi.MethodHubControl, hostapi.MethodTaskProposedStart, hostapi.MethodExecutionRunShell:
+	case hostapi.MethodGitStage, hostapi.MethodGitUnstage, hostapi.MethodGitRevert, hostapi.MethodGitCommit, hostapi.MethodGitPush, hostapi.MethodWorktreesAttach, hostapi.MethodWorktreesApply, hostapi.MethodWorktreesVerifyAndApply, hostapi.MethodHubConfigure, hostapi.MethodHubControl, hostapi.MethodTaskProposedStart, hostapi.MethodExecutionRunShell:
 		return true
 	}
 	return false

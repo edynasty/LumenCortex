@@ -1168,6 +1168,7 @@
         "(*hostclient.Client).DispatchAnswerPermission",
         "(*hostclient.Client).DispatchAuthorize",
         "(*hostclient.Client).DispatchCancel",
+        "(*hostclient.Client).DispatchCancelMerge",
         "(*hostclient.Client).DispatchEffectResolve",
         "(*hostclient.Client).DispatchEffects",
         "(*hostclient.Client).DispatchEvidence",
@@ -1176,8 +1177,11 @@
         "(*hostclient.Client).DispatchHistory",
         "(*hostclient.Client).DispatchInstruction",
         "(*hostclient.Client).DispatchList",
+        "(*hostclient.Client).DispatchMerge",
+        "(*hostclient.Client).DispatchMerges",
         "(*hostclient.Client).DispatchPrepareOrder",
         "(*hostclient.Client).DispatchProbe",
+        "(*hostclient.Client).DispatchResolveMerge",
         "(*hostclient.Client).DispatchRevoke",
         "(*hostclient.Client).DispatchStart",
         "(*hostclient.Client).DispatchSteer",
@@ -1188,6 +1192,7 @@
         "(*hostclient.Client).GoalBudgetUpdate",
         "(*hostclient.Client).GoalCancel",
         "(*hostclient.Client).GoalCreate",
+        "(*hostclient.Client).GoalCreateDelivery",
         "(*hostclient.Client).GoalDecisions",
         "(*hostclient.Client).GoalEffectInspect",
         "(*hostclient.Client).GoalEffectResolve",
@@ -1226,7 +1231,7 @@
       ],
       "reason": "Global authenticated daemon handshake and effective Muse permissions; never a workspace attachment.",
       "embeddedOnly": false,
-      "targetPhase": "Host API 1.18",
+      "targetPhase": "Host API 1.22",
       "retireSlice": "Muse global control (done)"
     },
     {
@@ -2129,6 +2134,7 @@
         "(*hostclient.Client).DispatchAnswerPermission",
         "(*hostclient.Client).DispatchAuthorize",
         "(*hostclient.Client).DispatchCancel",
+        "(*hostclient.Client).DispatchCancelMerge",
         "(*hostclient.Client).DispatchEffectResolve",
         "(*hostclient.Client).DispatchEffects",
         "(*hostclient.Client).DispatchEvidence",
@@ -2137,8 +2143,11 @@
         "(*hostclient.Client).DispatchHistory",
         "(*hostclient.Client).DispatchInstruction",
         "(*hostclient.Client).DispatchList",
+        "(*hostclient.Client).DispatchMerge",
+        "(*hostclient.Client).DispatchMerges",
         "(*hostclient.Client).DispatchPrepareOrder",
         "(*hostclient.Client).DispatchProbe",
+        "(*hostclient.Client).DispatchResolveMerge",
         "(*hostclient.Client).DispatchRevoke",
         "(*hostclient.Client).DispatchStart",
         "(*hostclient.Client).DispatchSteer",
@@ -2149,6 +2158,7 @@
         "(*hostclient.Client).GoalBudgetUpdate",
         "(*hostclient.Client).GoalCancel",
         "(*hostclient.Client).GoalCreate",
+        "(*hostclient.Client).GoalCreateDelivery",
         "(*hostclient.Client).GoalDecisions",
         "(*hostclient.Client).GoalEffectInspect",
         "(*hostclient.Client).GoalEffectResolve",
@@ -2184,7 +2194,7 @@
       ],
       "reason": "Closed SDK operation table for Bot, Goal, Sentinel and dispatch; commands retain their original identity.",
       "embeddedOnly": false,
-      "targetPhase": "Host API 1.18",
+      "targetPhase": "Host API 1.22",
       "retireSlice": "Muse global control (done)"
     },
     {
@@ -2725,6 +2735,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P4 (Host API 1.7 / CORE-P4-GAP)",
       "retireSlice": "DESK-W3-SubWP3"
+    },
+    {
+      "binding": "ResolveWorktreeApply",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesResolveApply"
+      ],
+      "reason": "An attached owner resolves a specific checkout receipt and proof through hostclient, retaining the original namespace separately from the resolution command.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.22",
+      "retireSlice": "Delivery checkout (done)"
     },
     {
       "binding": "RestartEvalKernel",
@@ -3798,6 +3823,21 @@
       "embeddedOnly": false,
       "targetPhase": "HP-P1C (v1.2)",
       "retireSlice": "DT-04 CR-02 (done); delegation write with Core V12-01"
+    },
+    {
+      "binding": "VerifyAndApplySessionWorktree",
+      "classification": "MIGRATED_HOST",
+      "domain": "workspace",
+      "coreCalls": [],
+      "hostCalls": [
+        "(*hostclient.Client).Handshake",
+        "(*hostclient.Client).Workspace",
+        "(*hostclient.Client).WorktreesVerifyAndApply"
+      ],
+      "reason": "Apply the exact delivery OID through the attached daemon with a pinned branch and HEAD; return unresolved proofs without retrying or invoking Git locally.",
+      "embeddedOnly": false,
+      "targetPhase": "Host API 1.22",
+      "retireSlice": "Delivery checkout (done)"
     },
     {
       "binding": "WatchAgentDebug",

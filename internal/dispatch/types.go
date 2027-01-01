@@ -38,6 +38,8 @@ type Spec struct {
 	Activation         string              `json:"activation"`
 	Limits             Limits              `json:"limits"`
 	BaselineAcceptance *BaselineAcceptance `json:"baselineAcceptance,omitempty"`
+	Delivery           bool                `json:"delivery,omitempty"`
+	DeliveryPolicy     string              `json:"deliveryPolicy,omitempty"`
 }
 
 type Order struct {

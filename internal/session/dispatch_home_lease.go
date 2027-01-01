@@ -112,7 +112,8 @@ func (s *Store) DispatchReservation(ctx context.Context, g Goal) (RoutineQuota, 
 
 func waitAvailable(ctx context.Context, c *sql.Conn, goalID string) error {
 	var pending bool
-	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id) WHERE d.goal_id=? AND r.state IN ('conditional','held','frozen'))`, goalID).Scan(&pending)
+	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bot_dispatch_reservations r JOIN bot_dispatches d USING(dispatch_id) WHERE d.goal_id=?1 AND r.state IN ('conditional','held','frozen'))
+ OR EXISTS(SELECT 1 FROM bot_dispatch_merges WHERE goal_id=?1 AND settled_ms IS NULL)`, goalID).Scan(&pending)
 	if err != nil {
 		return err
 	}

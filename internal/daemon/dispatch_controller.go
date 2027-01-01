@@ -109,6 +109,9 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 		return nil
 	}
 	s := d.engine.BotStore()
+	if launched, err := d.publishDue(ctx); launched || err != nil {
+		return err
+	}
 	due, err := s.NextDispatchDue(ctx)
 	if err != nil || due.IsZero() || due.After(time.Now()) {
 		return err

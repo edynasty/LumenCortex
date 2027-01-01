@@ -72,7 +72,7 @@ func bindingClassification() map[string]bindingClass {
 			"GitPush", "SessionGitPush",
 			"GetSessionRuntime", "InspectSessionWorktree", "RemoveSessionWorktree", "WorktreeConflicts",
 			"ListWorktreeVault", "InspectWorktreeVault",
-			"WorktreeHandoffPlan", "ApplySessionWorktree",
+			"WorktreeHandoffPlan", "ApplySessionWorktree", "VerifyAndApplySessionWorktree", "ResolveWorktreeApply",
 			"WriteLeases", "ReleaseWriteLease", "GetFileRevision", "GetEditDiff",
 			"StartLSP", "StopLSP", "GetLSPStatus", "GetLSPDiagnosticsStatus",
 			"GetDaemonStatus", "DrainDaemon"),

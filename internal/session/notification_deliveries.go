@@ -69,7 +69,8 @@ func (w notificationWork) eligible(ctx context.Context, c *sql.Conn, ms int64) (
     WHERE r.goal_id=g.goal_id AND r.state NOT IN ('enabled','blocked','completed'))))))
  AND CASE e.source_kind
  WHEN 'test' THEN e.test_channel_id=ch.channel_id AND e.source_revision=ch.revision
- WHEN 'goal' THEN EXISTS(SELECT 1 FROM goals WHERE goal_id=e.source_id AND revision=e.source_revision AND state IN ('completed','blocked','budget_exhausted'))
+ WHEN 'goal' THEN EXISTS(SELECT 1 FROM goals WHERE goal_id=e.source_id AND revision=e.source_revision AND (state IN ('completed','blocked','budget_exhausted')
+  OR (e.event_type='goal.reconciliation_required' AND state='paused' AND reason='waiting_reconcile' AND desired='active')))
  WHEN 'routine' THEN EXISTS(SELECT 1 FROM routines WHERE routine_id=e.source_id AND revision=e.source_revision AND reason!='session_fenced'
   AND 'routine.'||state=e.event_type AND (state NOT IN ('enabled','proposed') OR deadline_ms>?4))
  WHEN 'card' THEN EXISTS(SELECT 1 FROM sentinel_cards s WHERE s.card_id=e.source_id AND s.revision=e.source_revision

@@ -8,7 +8,9 @@ A feature being present in source code is not enough. Readiness claims require a
 
 ## Native candidate readiness (Slice A)
 
-Schema 0051 and Host 1.21 support one manually approved native order. Checks require an available OS sandbox and pinned dependencies. On macOS, Seatbelt denies access by default. Linux requires a working `bwrap`, user namespaces and private checkout/scratch mounts visible after the `/tmp` tmpfs mount; verify these on Linux CI before merge. No unsandboxed fallback. A verified candidate is a local Git ref, not a delivery or main-checkout update. Slices B–E remain planned.
+Schema 0051 and Host 1.21 support one manually approved native order. Checks require an available OS sandbox and pinned dependencies. On macOS, Seatbelt denies access by default. Linux requires a working `bwrap`, user namespaces and private checkout/scratch mounts visible after the `/tmp` tmpfs mount; verify these on Linux CI before merge. No unsandboxed fallback. A verified candidate is a local Git ref, not a delivery or main-checkout update.
+
+Schema 0052 and Host 1.22 add manual publication to a non-checked-out ref. Three-way synthesis requires Git ≥ 2.38 with `merge-tree --write-tree`; external drivers are refused. A dirty main checkout does not block publication. Applying needs a separate confirmation, clean checkout and no ignored-name collisions. `refs/lcx/*` are local, not confidential: Core pushes only an explicit branch; an external `git push --mirror` can export them. Retain refs by default. `runtime.Engine.CollectDeliveryRefs` requires an explicit retention interval, completed Goal, recorded application and no unresolved obligation. It does not run Git GC or erase history. Slices C–E remain planned.
 
 ## Readiness matrix by evidence scope
 

@@ -63,6 +63,14 @@ func (s *Store) claimGoal(ctx context.Context, id string, revision int64, owner 
 		if g.Revision != revision {
 			return ErrBotConflict
 		}
+		if g.State == "ready" && g.Reason == "reduce_pending" {
+			if err := reducePublication(ctx, c, id, ms); err != nil {
+				return err
+			}
+			// The caller must refetch the reduced revision. A SQL wake-up
+			// never authorizes a turn, even when the campaign can afford it.
+			return commitThen{ErrBotConflict}
+		}
 		if g.State != "ready" || g.Desired != "active" || !g.Enabled || g.ActiveAttempt != "" || g.DueMS > ms {
 			return ErrInvalidTransition
 		}

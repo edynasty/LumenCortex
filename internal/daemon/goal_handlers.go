@@ -43,7 +43,7 @@ func goalTarget(p any) (botID, goalID string) {
 // be dropped by omitting optional requiredCapabilities on a request.
 func goalRequired(method string) []string {
 	switch method {
-	case hostapi.MethodGoalCreateV2:
+	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
 		return []string{hostapi.CapGoalAuthorize}
 	case hostapi.MethodGoalCreate:
 		return []string{hostapi.CapBotInteract, hostapi.CapBotMemoryRead}
@@ -100,7 +100,15 @@ func (m *botManager) executeGoal(ctx context.Context, c *AuthenticatedClient, me
 		}
 		op := session.NativeCommandID(effect.base, s.DBIncarnation())
 		intent := effect.base.IntentDigest
-		if old, err := s.GoalCreation(ctx, op, c.ClientID, intent); !errors.Is(err, session.ErrNotFound) {
+		delivery := method.Name == hostapi.MethodGoalCreateDelivery
+		creation := s.GoalCreation
+		if delivery {
+			if r.Acceptance.Mode != "checks" {
+				return nil, session.ErrInvalid
+			}
+			creation = s.DeliveryGoalCreation
+		}
+		if old, err := creation(ctx, op, c.ClientID, intent); !errors.Is(err, session.ErrNotFound) {
 			return hostapi.GoalResult(old), err
 		}
 		target, err := b.binding(ctx, c, r.BindingID)
@@ -116,7 +124,7 @@ func (m *botManager) executeGoal(ctx context.Context, c *AuthenticatedClient, me
 		if err != nil {
 			return nil, session.ErrInvalid
 		}
-		spec := session.GoalSpec{BotID: b.id, BindingID: r.BindingID, Mode: r.Mode, Objective: r.Objective, AuthorityRevision: b.authority.Revision, Limits: session.CampaignLimits(r.Limits), Acceptance: session.GoalAcceptance{FinalSHA256: r.FinalSHA256, Candidate: resolved.Candidate}}
+		spec := session.GoalSpec{BotID: b.id, BindingID: r.BindingID, Mode: r.Mode, Objective: r.Objective, AuthorityRevision: b.authority.Revision, Limits: session.CampaignLimits(r.Limits), Acceptance: session.GoalAcceptance{FinalSHA256: r.FinalSHA256, Candidate: resolved.Candidate, Delivery: delivery}}
 		receipt, err := s.CreateCandidateGoal(ctx, spec, op, c.ClientID, intent)
 		return hostapi.GoalResult(receipt), err
 	}

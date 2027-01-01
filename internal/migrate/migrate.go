@@ -61,8 +61,8 @@ var ErrNoDownMigration = errors.New("no down migration")
 // cleaned (a committed revocation or an unfinished privacy cleanup).
 var ErrLiveFences = errors.New("database holds revocation or privacy fences that a downgrade would discard")
 
-// ErrActiveCommandReceipts means a downgrade below schema 31 would drop host_command_receipts while
-// it holds an active (reserved/admitted) or unresolved (outcome_unknown) durable command receipt.
+// ErrActiveCommandReceipts protects active or unresolved command receipts when a downgrade
+// would remove checkout evidence (0052) or the receipt store itself (0031).
 var ErrActiveCommandReceipts = errors.New("database holds active or unresolved host command receipts that a downgrade would discard")
 
 // fencesVersion is the schema version that adds source_fences (0006).
@@ -70,6 +70,9 @@ const fencesVersion = 6
 
 // receiptsVersion is the schema version that adds host_command_receipts (0031).
 const receiptsVersion = 31
+
+// publicationVersion adds workspace-only checkout evidence to host_command_receipts.
+const publicationVersion = 52
 
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
@@ -408,6 +411,31 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 	if !valid {
 		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45, dispatch 46–47, manual watch 50, candidate verification 51; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
+	if version >= publicationVersion {
+		// SQLite stores each CREATE INDEX/TRIGGER statement without its final
+		// semicolon. Match the full definitions against the migration, not just
+		// names: a missing state or changed key silently weakens exclusivity.
+		err := q.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM pragma_table_list WHERE name='bot_dispatch_merges' AND type='table' AND strict=1)
+			AND (SELECT count(*) FROM pragma_table_info('bot_dispatch_merges') WHERE name IN (
+			 'merge_id','operation_id','goal_id','episode_id','dispatch_id','binding_id','manual_approval_id',
+			 'target_ref','source_commit','source_tree','expected_old_oid','candidate_oid','candidate_tree','state',
+			 'reason','certificate','acceptance_certificate','owner','fence','lease_ms','created_ms','settled_ms',
+			 'publish_deadline_ms','verify_remaining_ms','verify_step'))=25
+			AND (SELECT count(*) FROM pragma_table_info('host_command_receipts') WHERE name IN
+			 ('apply_checkout','apply_state','apply_proof') AND type='TEXT' AND "notnull"=0 AND dflt_value IS NULL)=3
+			AND (SELECT count(*) FROM sqlite_schema WHERE type IN ('index','trigger') AND name IN (
+			 'idx_dispatch_merge_active','idx_merge_ref_owner','idx_dispatch_merge_goal','idx_apply_unresolved',
+			 'merge_manual_required','merge_approval_identity','merge_approval_immutable','merge_terminal_wake',
+			 'dispatch_grant_stop','apply_keep_proof','apply_keep_unresolved','merge_goal_stop','merge_grant_stop',
+			 'merge_private_stop') AND instr(?1,char(10)||sql||';')>0)=14`, set.up[publicationVersion-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: expected publication and checkout guards (0052)", ErrSchemaMismatch, version)
+		}
+	}
 	return nil
 }
 
@@ -440,8 +468,8 @@ func refuseLiveFences(ctx context.Context, path string, v int) error {
 	return nil
 }
 
-// refuseActiveReceipts returns ErrActiveCommandReceipts when the database at version v holds a
-// reserved, admitted, or outcome_unknown host command receipt that a downgrade below 31 would drop.
+// refuseActiveReceipts runs before the backup, under the exclusive schema lock. Only
+// workspace schemas from 0052 onward can contain an unresolved checkout.
 func refuseActiveReceipts(ctx context.Context, path string, v int) error {
 	db, err := sql.Open("sqlite3", readOnlySource(path))
 	if err != nil {
@@ -450,7 +478,11 @@ func refuseActiveReceipts(ctx context.Context, path string, v int) error {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM host_command_receipts WHERE phase IN ('reserved', 'admitted') OR disposition = 'outcome_unknown'`).Scan(&n); err != nil {
+	query := `SELECT count(*) FROM host_command_receipts WHERE phase IN ('reserved', 'admitted') OR disposition IN ('outcome_unknown','cleanup_pending')`
+	if v >= publicationVersion {
+		query += ` OR apply_state IN ('issuing','partial','outcome_unknown')`
+	}
+	if err := db.QueryRowContext(ctx, query).Scan(&n); err != nil {
 		return fmt.Errorf("read host command receipts: %w", err)
 	}
 	if n > 0 {
@@ -685,7 +717,7 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 			return v, v, err
 		}
 	}
-	if v >= receiptsVersion && to < receiptsVersion {
+	if (v >= receiptsVersion && to < receiptsVersion) || (v >= publicationVersion && to < publicationVersion) {
 		if err := refuseActiveReceipts(ctx, path, v); err != nil {
 			return v, v, err
 		}

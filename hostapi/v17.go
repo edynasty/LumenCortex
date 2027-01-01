@@ -78,9 +78,11 @@ var v17Catalog = []Method{
 }
 
 var v17Methods = func() map[string]Method {
-	out := make(map[string]Method, len(v17Catalog))
-	for _, m := range v17Catalog {
-		out[m.Name] = m
+	out := make(map[string]Method, len(v17Catalog)+len(v122AttachedCatalog))
+	for _, methods := range [][]Method{v17Catalog, v122AttachedCatalog} {
+		for _, m := range methods {
+			out[m.Name] = m
+		}
 	}
 	return out
 }()
@@ -128,6 +130,10 @@ func V17RequiredCapabilities(method string, session bool, verb string) []string 
 		caps = append(caps, CapReceiptsDurable, CapExecutionRead)
 	}
 	switch method {
+	case MethodWorktreesPendingApply:
+		caps = append(caps, CapReceiptsDurable, CapExecutionRead, CapGitWrite, CapExecutionIntent)
+	case MethodWorktreesVerifyAndApply, MethodWorktreesResolveApply:
+		caps = append(caps, CapGitWrite, CapExecutionIntent)
 	case MethodGitPush, MethodWorktreesApply:
 		caps = append(caps, CapGitWrite)
 	case MethodWorktreesAttach:

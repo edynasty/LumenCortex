@@ -294,6 +294,30 @@ export type WorktreeHandoffPlan = {
   blockedReason?: string;
 };
 
+export type WorktreeVerifyApplyRequest = {
+  goalId: string;
+  deliveryOid: string;
+  targetBranch: string;
+  expectedHead: string;
+};
+
+export type WorktreeApplyResolution = {
+  namespace: string;
+  commandId: string;
+  expectedState: "partial" | "outcome_unknown";
+  proofDigest: string;
+};
+
+/** Only applied confirms a checkout update. Partial and unknown require manual resolution. */
+export type WorktreesVerifyApplyView = {
+  namespace?: string;
+  commandId?: string;
+  state: "applied" | "unchanged" | "partial" | "outcome_unknown" | "resolved";
+  reason?: string;
+  deliveryOid: string;
+  proofDigest: string;
+};
+
 export type WorktreeApplyResult = {
   plan: WorktreeHandoffPlan;
   action: GitActionResult;

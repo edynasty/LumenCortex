@@ -293,7 +293,29 @@ func (s *Service) GitCommit(ctx context.Context, message string) (GitActionResul
 }
 
 func (s *Service) GitPush(ctx context.Context) (GitActionResult, error) {
-	return s.gitMutation(ctx, "push")
+	// Always select a single local branch. In particular, never let a
+	// configured wildcard refspec, mirror or push.followTags export local
+	// dispatch and delivery refs. Detached checkouts have no branch to push.
+	raw, err := DispatchGit(ctx, s.workspace, "symbolic-ref", "--quiet", "HEAD").Output()
+	ref := strings.TrimSuffix(string(raw), "\n")
+	if err != nil || !strings.HasPrefix(ref, "refs/heads/") || DispatchGit(ctx, s.workspace, "check-ref-format", ref).Run() != nil {
+		return GitActionResult{}, errors.New("push requires a checked-out local branch")
+	}
+	branch := "branch." + strings.TrimPrefix(ref, "refs/heads/")
+	remote := "origin"
+	for _, key := range []string{branch + ".pushRemote", "remote.pushDefault", branch + ".remote"} {
+		out, err := DispatchGit(ctx, s.workspace, "config", "--get", key).Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			continue
+		}
+		remote = strings.TrimSuffix(string(out), "\n")
+		if err != nil || remote == "" || strings.ContainsAny(remote, "\n\r") {
+			return GitActionResult{}, errors.New("invalid push remote")
+		}
+		break
+	}
+	return s.gitMutation(ctx, "-c", "remote."+remote+".mirror=false", "push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, ref+":"+ref)
 }
 
 // A read may stop at its output limit; a mutation must drain to completion and

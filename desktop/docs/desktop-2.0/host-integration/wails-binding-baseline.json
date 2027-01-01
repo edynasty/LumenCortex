@@ -2579,6 +2579,24 @@
       ]
     },
     {
+      "method": "ResolveWorktreeApply",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.WorktreeApplyResolution"
+      ],
+      "results": [
+        "core/hostapi.WorktreesVerifyApplyView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.RecoveryCommandRef",
+        "core/hostapi.WorktreesVerifyApplyView"
+      ]
+    },
+    {
       "method": "RestartEvalKernel",
       "params": [
         "string",
@@ -3527,6 +3545,24 @@
       "target": "host",
       "coreTypes": [
         "core/runtime.SessionUIPatch"
+      ]
+    },
+    {
+      "method": "VerifyAndApplySessionWorktree",
+      "params": [
+        "uint64",
+        "core/hostapi.RecoveryCommandRef",
+        "desktop/backend.WorktreeVerifyApplyRequest"
+      ],
+      "results": [
+        "core/hostapi.WorktreesVerifyApplyView",
+        "error"
+      ],
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": [
+        "core/hostapi.RecoveryCommandRef",
+        "core/hostapi.WorktreesVerifyApplyView"
       ]
     },
     {
@@ -5077,6 +5113,17 @@
         "stateMode string ,omitempty",
         "resourceRevision string ,omitempty",
         "stateRevision string ,omitempty"
+      ]
+    },
+    "core/hostapi.WorktreesVerifyApplyView": {
+      "kind": "struct",
+      "fields": [
+        "namespace string ,omitempty",
+        "commandId string ,omitempty",
+        "state string",
+        "reason string ,omitempty",
+        "deliveryOid string",
+        "proofDigest string"
       ]
     },
     "core/internal/agent.DebugBreakpoint": {
@@ -7142,6 +7189,15 @@
         "schedulerActivationUnknown bool ,omitempty"
       ]
     },
+    "desktop/backend.WorktreeApplyResolution": {
+      "kind": "struct",
+      "fields": [
+        "namespace string",
+        "commandId string",
+        "expectedState string",
+        "proofDigest string"
+      ]
+    },
     "desktop/backend.WorktreeCleanup": {
       "kind": "struct",
       "fields": [
@@ -7188,6 +7244,15 @@
         "message string",
         "inspection *desktop/backend.WorktreeInspection ,omitempty",
         "dependents []core/runtime.SessionDependent ,omitempty"
+      ]
+    },
+    "desktop/backend.WorktreeVerifyApplyRequest": {
+      "kind": "struct",
+      "fields": [
+        "goalId string",
+        "deliveryOid string",
+        "targetBranch string",
+        "expectedHead string"
       ]
     },
     "desktop/main.HostEventsHistoryRefusal": {

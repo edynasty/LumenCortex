@@ -35,15 +35,16 @@ var errDispatchWitness = errors.New("dispatch checkout cannot be measured")
 func dispatchRead(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	env := []string{"PATH=" + os.Getenv("PATH"), "GIT_NO_REPLACE_OBJECTS=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"}
 	args = append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "protocol.allow=never"}, args...)
-	data, overflow, err := runBoundedExactEnv(ctx, dir, 32<<20, env, "git", args...)
+	data, overflow, err := runBoundedExactEnv(ctx, dir, 32<<20, env, snapshotGit(), args...)
 	if err != nil || overflow {
 		return nil, errDispatchWitness
 	}
 	return data, nil
 }
 
-func dispatchGitFiles(ctx context.Context, root string, index bool, known map[string]dispatchFile) (map[string]dispatchFile, error) {
-	args := []string{"ls-tree", "-rlz", "HEAD"}
+func dispatchGitFiles(ctx context.Context, root, tree string, known map[string]dispatchFile) (map[string]dispatchFile, error) {
+	index := tree == ""
+	args := []string{"ls-tree", "-rlz", tree}
 	if index {
 		args = []string{"ls-files", "--stage", "-z"}
 	}
@@ -192,12 +193,12 @@ func dispatchSnapshot(ctx context.Context, root string, base *DispatchBaseline) 
 	if base != nil && b.head == base.head {
 		b.tree = base.tree
 	} else {
-		b.tree, err = dispatchGitFiles(ctx, root, false, nil)
+		b.tree, err = dispatchGitFiles(ctx, root, b.head, nil)
 		if err != nil {
 			return b, err
 		}
 	}
-	b.index, err = dispatchGitFiles(ctx, root, true, b.tree)
+	b.index, err = dispatchGitFiles(ctx, root, "", b.tree)
 	if err != nil {
 		return b, err
 	}

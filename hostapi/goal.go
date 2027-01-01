@@ -54,7 +54,7 @@ var v116Catalog = []Method{
 
 func IsGoalMethod(name string) bool {
 	switch name {
-	case MethodGoalCreateV2, MethodGoalGetV2, MethodGoalBudgetGetV2:
+	case MethodGoalCreateV2, MethodGoalGetV2, MethodGoalBudgetGetV2, MethodGoalCreateDelivery:
 		return true
 	}
 	for _, m := range v116Catalog {

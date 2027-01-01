@@ -54,7 +54,13 @@ $$
 
 `session.Store.ReserveVerification` 在写事务内读取余额 $V_i$ 和 UTC 起始时刻 $t_i$。$D$ 为订单、Goal、执行授权中最早的绝对截止时刻（UTC 毫秒）。无正区间则在启动前返回 `verify_timeout`。同一事务从 `dispatch_tickets.verify_remaining_ms` 扣减 $b_i$ 并写 `verify_step`。`session.Store.CloseVerification` 以单调时钟计量实际毫秒数 $e_i$，仅原 Store 可闭合同一笔预扣一次。重开库将失主的预扣封存为 `unknown`，不退款；尚有活跃 Run 的预扣不动。终验 `verify_timeout` 与 Worker `budget_deadline` 分开记录，均不签证。
 
-**计划中：Slices B–E。** B 将集成发布与应用到用户检出分开授权。原基线未变且同一 $C$ 的证书有效时可直接 CAS。独立发布按 Goal、发布批准或信封及仍适用的上级授权冻结 `bot_dispatch_merges.publish_deadline_ms`，不继承自然到期的执行窗口；后续只能收紧上限，显式撤权阻止未发操作。C–E 计划由 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 和 `ReduceGoal` 按以下规则准入和核销：
+**已实现：Slice B（0052、Host 1.22）。** 交付 Goal 在 `paused / waiting_publish` 等待，不启动模型回合。`bot.dispatch.merge` 单独批准发布。`session.Store.MergeCommand` 同事务写入决策与 `manual_approval_id = operation_id`。发布截止时间（Unix 毫秒）为 $D_p=\min(D_{goal},D_{approval},D_{authority})$；未设置上级期限视为 $+\infty$。不继承已用完的 Worker 时钟；显式撤权阻止未发操作。
+
+`runtime.Engine.VerifyAndPublishDeliveryRef` 持物理引用租约。当 $H_k=H_0$ 且候选是合法单父提交时，`repository.DeliveryLease.Synthesize` 返回 $H_{int}=C$。仅 OID、树、审批、检查及策略完全匹配时复用证明。否则重新验证；换基后验证有序父为 $(H_k,C)$ 的合成提交。复用不扣时；`session.Store.ReserveMergeVerification` 仅在 $b=\min(V,D_p-t)>0$ 时预扣 $b$ 毫秒。`CloseMergeVerification` 仅在当前 fence 下退还本次活区间的剩余时间；崩溃不退。`IssueMerge` 在引用 CAS 前提交 `issuing`，`FinishMerge` 记录实际观察。只有已发布且 Acceptance 成立才能完成 Goal。历史无法证明则保留 `outcome_unknown`，不得重试或伪造取消。
+
+`runtime.Engine.VerifyAndApply` 另在 `host_command_receipts` 记录分支、HEAD、索引树和磁盘证据。令 $U=\{\text{issuing},\text{partial},\text{outcome_unknown}\}$，当 `apply_state` 属于 $U$ 时，禁止通用 ACK、回收和降级。半应用现场绝不自动修复。
+
+**计划中：Slices C–E。** C–E 计划由 `session.AvailableBudget`、`settleDispatchBudget`、`ReconcileFrozenDispatch` 和 `ReduceGoal` 按以下规则准入和核销：
 
 $$
 A_{x,d}^{\neg B}=L_{x,d}-S_{x,d}-U_{x,d}-R_{x,d}^{\neg B},\qquad

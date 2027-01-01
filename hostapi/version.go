@@ -9,7 +9,7 @@ import (
 // The Host API version this package defines. APIMinor grows with additive, negotiated changes only.
 const (
 	APIMajor = 1
-	APIMinor = 21
+	APIMinor = 22
 )
 
 // APIVersion is "<major>.<minor>" of this package.
@@ -87,6 +87,9 @@ const SchemaV120ID = "lc.hostapi.v1.20"
 
 // SchemaV121ID adds native candidate approvals; IPC framing remains 1.0.
 const SchemaV121ID = "lc.hostapi.v1.21"
+
+// SchemaV122ID adds manual delivery and checkout application; IPC framing remains 1.0.
+const SchemaV122ID = "lc.hostapi.v1.22"
 
 // Transport kinds a handshake reports.
 const (

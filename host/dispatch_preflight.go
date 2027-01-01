@@ -26,6 +26,14 @@ func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
 		req = &hostapi.WorkOrderRequest{Limit: 20}
 	case hostapi.MethodDispatchHarnesses, hostapi.MethodDispatchProbe:
 		req = &hostapi.DispatchHarnessRequest{}
+	case hostapi.MethodDispatchMerge:
+		req = &hostapi.DispatchMergeRequest{}
+	case hostapi.MethodDispatchMerges:
+		req = &hostapi.MergeQuery{Limit: 20}
+	case hostapi.MethodDispatchCancelMerge:
+		req = &hostapi.MergeDecision{}
+	case hostapi.MethodDispatchResolveMerge:
+		req = &hostapi.MergeResolution{}
 	case hostapi.MethodDispatchPrepareOrderV2:
 		req = &hostapi.PrepareOrderRequestV2{}
 	case hostapi.MethodDispatchWorkOrderV2:
@@ -72,6 +80,19 @@ func validDispatch(method string, raw json.RawMessage, req any) bool {
 		return id(p.BotID) && page(p.Cursor, p.Limit) && (p.GoalID == "" || id(p.GoalID)) && (p.OrderID == "" || id(p.OrderID) && p.GoalID == "" && p.Cursor == "")
 	case *hostapi.DispatchHarnessRequest:
 		return id(p.BotID) && id(p.BindingID) && len(p.Model) <= 256 && len(p.Mode) <= 256 && bot.SafeText(p.Model) && bot.SafeText(p.Mode) && !strings.ContainsAny(p.Model+p.Mode, "\n") && (method == hostapi.MethodDispatchProbe || omitsSentinelFields(raw, "model", "mode"))
+	case *hostapi.DispatchMergeRequest:
+		return id(p.BotID) && id(p.GoalID) && id(p.DispatchID) && p.ExpectedRevision > 0 &&
+			p.TargetRef == "refs/lcx/delivery/"+p.GoalID && dispatch.ValidOID(p.SourceCommit) &&
+			len(p.ExpectedOldOID) == len(p.SourceCommit) && dispatch.ValidOID(p.ExpectedOldOID) &&
+			p.VerifyMS > 0 && p.VerifyMS <= 86_400_000 && p.ExpiryMS > 0
+	case *hostapi.MergeQuery:
+		return id(p.BotID) && id(p.GoalID) && page(p.Cursor, p.Limit)
+	case *hostapi.MergeDecision:
+		return id(p.BotID) && id(p.GoalID) && id(p.DispatchID) && dispatch.ValidOID(p.SourceCommit) &&
+			p.ExpectedRevision > 0 && p.ExpectedFence >= 0 && (id(p.MergeID) || p.MergeID == "" && p.ExpectedFence == 0)
+	case *hostapi.MergeResolution:
+		return id(p.BotID) && id(p.GoalID) && id(p.MergeID) && p.ExpectedFence > 0 &&
+			dispatch.ValidOID(p.ActualOID) && hostapi.ValidP4Digest(p.EvidenceDigest)
 	case *hostapi.OrderQueryV2:
 		return id(p.BotID) && id(p.OrderID)
 	case *hostapi.DispatchQueryV2:

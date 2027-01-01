@@ -81,7 +81,7 @@ func (p GoalSpec) validContract(ms int64) bool {
 		return false
 	}
 	if a.Candidate != nil {
-		return p.Mode == "continuous" && p.BindingID != "" && !a.Delivery && !a.Verification && len(a.RequiredKeys) == 0 && a.Candidate.Valid(a.FinalSHA256)
+		return p.Mode == "continuous" && p.BindingID != "" && (!a.Delivery || a.Candidate.Mode == "checks") && !a.Verification && len(a.RequiredKeys) == 0 && a.Candidate.Valid(a.FinalSHA256)
 	}
 	if a.FinalSHA256 != "" && !digestRE.MatchString(a.FinalSHA256) || len(a.RequiredKeys) > 32 || a.FinalSHA256 == "" && len(a.RequiredKeys) == 0 && !a.Verification && !a.Delivery {
 		return false
@@ -126,7 +126,7 @@ func readGoal(ctx context.Context, q rowQuerier, id string) (Goal, error) {
 		return Goal{}, ErrNotFound
 	}
 	if err == nil {
-		if g.State == "paused" && (g.Reason == "awaiting_card" || g.Reason == "waiting_dispatch") {
+		if g.State == "paused" && (g.Reason == "awaiting_card" || dispatchWait(g.Reason)) {
 			g.State = g.Reason
 		}
 		b.Limits = *l
@@ -278,15 +278,15 @@ func (s *Store) controlGoal(ctx context.Context, id string, revision int64, acti
 				if _, err := c.ExecContext(ctx, `UPDATE session_goal_policy SET enabled=?,revision=revision+1 WHERE session_id=?`, action == "enable", g.ControlSessionID); err != nil {
 					return err
 				}
-				if action == "enable" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
+				if action == "enable" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && !dispatchWait(g.State) {
 					break
 				}
-			} else if g.Desired != "active" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
+			} else if g.Desired != "active" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && !dispatchWait(g.State) {
 				return ErrInvalidTransition
 			}
 			g.Desired = "paused"
 			if g.ActiveAttempt == "" {
-				if g.State == "waiting_dispatch" {
+				if dispatchWait(g.State) {
 					g.Reason = "paused"
 				}
 				g.State = "paused"

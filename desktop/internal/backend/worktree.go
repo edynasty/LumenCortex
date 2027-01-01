@@ -819,6 +819,71 @@ func hostDeleteRefusal(err error) *WorktreeRefusal {
 	return nil
 }
 
+// Workspace scope and attachment come from one pinned daemon connection, never the page.
+type WorktreeVerifyApplyRequest struct {
+	GoalID       string `json:"goalId"`
+	DeliveryOID  string `json:"deliveryOid"`
+	TargetBranch string `json:"targetBranch"`
+	ExpectedHead string `json:"expectedHead"`
+}
+
+type WorktreeApplyResolution struct {
+	Namespace     string `json:"namespace"`
+	CommandID     string `json:"commandId"`
+	ExpectedState string `json:"expectedState"`
+	ProofDigest   string `json:"proofDigest"`
+}
+
+func (r *Runtime) applyCommand(generation uint64, ref hostapi.RecoveryCommandRef) (workspacePin, hostapi.IPCCommandMeta, error) {
+	pin, err := r.pinWorkspace()
+	if err != nil {
+		return workspacePin{}, hostapi.IPCCommandMeta{}, err
+	}
+	if pin.generation != generation || pin.attachmentID == "" {
+		return workspacePin{}, hostapi.IPCCommandMeta{}, ErrWorkspaceChanged
+	}
+	if ref.CommandNamespace != pin.host.client.Handshake().CommandNamespace {
+		return workspacePin{}, hostapi.IPCCommandMeta{}, hostapi.NewError(hostapi.CodeStaleEpoch, "the daemon command namespace changed")
+	}
+	return pin, hostapi.IPCCommandMeta{CommandNamespace: ref.CommandNamespace, CommandID: ref.CommandID}, nil
+}
+
+func (r *Runtime) VerifyAndApplySessionWorktree(ctx context.Context, generation uint64, ref hostapi.RecoveryCommandRef, req WorktreeVerifyApplyRequest) (hostapi.WorktreesVerifyApplyView, error) {
+	pin, meta, err := r.applyCommand(generation, ref)
+	if err != nil {
+		return hostapi.WorktreesVerifyApplyView{}, err
+	}
+	client := pin.host.client
+	view, _, err := client.WorktreesVerifyAndApply(ctx, meta, hostapi.WorktreesVerifyApplyRequest{
+		Scope: client.Workspace(), AttachmentID: pin.attachmentID, GoalID: req.GoalID,
+		DeliveryOID: req.DeliveryOID, TargetBranch: req.TargetBranch, ExpectedHead: req.ExpectedHead,
+	})
+	// Wails discards the value on error. A validated hint refers to the prior
+	// command, not a successful execution of the current request.
+	if (isHostCode(err, hostapi.CodePreconditionFailed) || isHostCode(err, hostapi.CodeCapacityExceeded)) && view.Reason == "reconciliation_required" && view.Namespace != "" && view.CommandID != "" {
+		return view, nil
+	}
+	if isHostCode(err, hostapi.CodeOutcomeUnknown) && (view.State == "partial" || view.State == "outcome_unknown") ||
+		isHostCode(err, hostapi.CodePreconditionFailed) && view.State == "unchanged" {
+		return view, nil
+	}
+	return view, err
+}
+
+func (r *Runtime) ResolveWorktreeApply(ctx context.Context, generation uint64, ref hostapi.RecoveryCommandRef, req WorktreeApplyResolution) (hostapi.WorktreesVerifyApplyView, error) {
+	pin, meta, err := r.applyCommand(generation, ref)
+	if err != nil {
+		return hostapi.WorktreesVerifyApplyView{}, err
+	}
+	client := pin.host.client
+	// The original execution may belong to a retired namespace, unlike meta.
+	view, _, err := client.WorktreesResolveApply(ctx, meta, hostapi.ApplyResolution{
+		Scope: client.Workspace(), AttachmentID: pin.attachmentID, Namespace: req.Namespace,
+		CommandID: req.CommandID, ExpectedState: req.ExpectedState, ProofDigest: req.ProofDigest,
+	})
+	return view, err
+}
+
 // ApplySessionWorktree cherry-picks the worktree's commits onto the main checkout (worktrees.apply).
 // Core refuses while the session or any borrower runs and serializes Applies on the main checkout. An
 // Apply Core blocked (dirty source or target, no commits, conflicts) applied nothing and is an error

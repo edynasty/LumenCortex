@@ -319,7 +319,7 @@ func (c *Candidate) MatchesGoal(g *Candidate) bool {
 }
 func (p Spec) validAcceptance() bool {
 	if p.SpecVersion == 0 {
-		return p.Candidate == nil && p.BaselineAcceptance == nil && p.Limits.VerifyMS == 0 && digestPattern.MatchString(p.FinalSHA256)
+		return !p.Delivery && p.Candidate == nil && p.BaselineAcceptance == nil && p.Limits.VerifyMS == 0 && digestPattern.MatchString(p.FinalSHA256)
 	}
 	if p.SpecVersion != 2 || p.Harness != Native || !p.Candidate.Valid(p.FinalSHA256) {
 		return false
@@ -335,7 +335,7 @@ func (p Spec) validAcceptance() bool {
 	if p.Candidate.Mode == "checks" {
 		return p.Limits.VerifyMS > 0 && p.Limits.VerifyMS <= 86400000
 	}
-	return p.Limits.VerifyMS == 0 && len(p.Paths) == 0
+	return !p.Delivery && p.Limits.VerifyMS == 0 && len(p.Paths) == 0
 }
 
 // Version returns the storage discriminator. Legacy in-memory orders keep the

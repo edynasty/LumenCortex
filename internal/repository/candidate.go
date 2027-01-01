@@ -25,7 +25,7 @@ import (
 // conditional global includes, credential helpers or an interactive prompt.
 func DispatchGit(ctx context.Context, root string, args ...string) *exec.Cmd {
 	args = append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.attributesFile=" + os.DevNull, "-c", "core.excludesFile=" + os.DevNull, "-c", "submodule.recurse=false", "-c", "protocol.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgSign=false"}, args...)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, snapshotGit(), args...)
 	cmd.Dir = root
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_OPTIONAL_LOCKS=0"}
@@ -77,6 +77,16 @@ func PrivateSubject(ctx context.Context, src, dst, oid string) error {
 	}
 	pack := DispatchGit(ctx, src, "pack-objects", "--stdout", "--no-reuse-delta")
 	pack.Stdin = &list
+	if err := importPack(ctx, dst, pack); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dst, ".git", "shallow"), []byte(oid+"\n"), 0600); err != nil {
+		return err
+	}
+	return DispatchGit(ctx, dst, "checkout", "-q", "--detach", oid).Run()
+}
+
+func importPack(ctx context.Context, dst string, pack *exec.Cmd) error {
 	unpack := DispatchGit(ctx, dst, "unpack-objects", "-q")
 	pipe, err := pack.StdoutPipe()
 	if err != nil {
@@ -89,13 +99,7 @@ func PrivateSubject(ctx context.Context, src, dst, oid string) error {
 	}
 	err = unpack.Run()
 	pipe.Close()
-	if wait := pack.Wait(); err != nil || wait != nil {
-		return errors.Join(err, wait)
-	}
-	if err := os.WriteFile(filepath.Join(dst, ".git", "shallow"), []byte(oid+"\n"), 0600); err != nil {
-		return err
-	}
-	return DispatchGit(ctx, dst, "checkout", "-q", "--detach", oid).Run()
+	return errors.Join(err, pack.Wait())
 }
 
 type DispatchWitness struct {
@@ -398,15 +402,19 @@ func SealCandidateTree(ctx context.Context, w DispatchWitness, id string, create
 		return v, errDispatchWitness
 	}
 	cmd := git("commit-tree", tree, "-p", w.BaseOID, "-m", "lcx(dispatch): "+id)
-	for _, role := range []string{"AUTHOR", "COMMITTER"} {
-		prefix := "GIT_" + role + "_"
-		cmd.Env = append(cmd.Env, prefix+"NAME=LumenCortex", prefix+"EMAIL=dispatch@localhost", fmt.Sprintf("%sDATE=@%d +0000", prefix, createdMS/1000))
-	}
+	dispatchCommitIdentity(cmd, createdMS)
 	raw, err = cmd.Output()
 	if err != nil {
 		return v, err
 	}
 	return CandidateTree{tree, strings.TrimSpace(string(raw))}, nil
+}
+
+func dispatchCommitIdentity(cmd *exec.Cmd, createdMS int64) {
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		prefix := "GIT_" + role + "_"
+		cmd.Env = append(cmd.Env, prefix+"NAME=LumenCortex", prefix+"EMAIL=dispatch@localhost", fmt.Sprintf("%sDATE=@%d +0000", prefix, createdMS/1000))
+	}
 }
 
 var ErrCandidateRef = errors.New("candidate reference identity mismatch")

@@ -85,7 +85,7 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 			return empty, err
 		}
 	} else {
-		if g.ActiveAttempt != "" || g.State != "ready" && !(g.State == "draft" && g.Mode == "continuous") || g.DueMS > ms {
+		if g.ActiveAttempt != "" || g.Reason == "reduce_pending" || g.State != "ready" && !(g.State == "draft" && g.Mode == "continuous") || g.DueMS > ms {
 			return empty, ErrInvalidTransition
 		}
 		if pending, err := hasPendingDecision(ctx, c, g.ID); err != nil {

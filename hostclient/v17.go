@@ -6,9 +6,14 @@ import (
 )
 
 func (c *Client) requireV17(method string, scope hostapi.Scope, verb string) error {
-	major, minor, err := hostapi.ParseVersion(c.handshake.HostAPI)
-	if err != nil || major != hostapi.APIMajor || minor < 7 || c.handshake.Transport != hostapi.TransportDaemon {
-		return hostapi.NewError(hostapi.CodeNotSupported, "this method requires Host API 1.7 on a local daemon")
+	if c.handshake.Transport != hostapi.TransportDaemon {
+		return hostapi.NewError(hostapi.CodeNotSupported, "this method requires a local daemon")
+	}
+	if _, err := negotiatedDaemonMethod(c.handshake.HostAPI, method); err != nil {
+		return err
+	}
+	if (method == hostapi.MethodWorktreesVerifyAndApply || method == hostapi.MethodWorktreesResolveApply) && scope.SessionID != "" {
+		return hostapi.NewError(hostapi.CodeInvalidArgument, "checkout application requires workspace scope")
 	}
 	for _, cap := range hostapi.V17RequiredCapabilities(method, scope.SessionID != "", verb) {
 		if err := c.require(cap); err != nil {

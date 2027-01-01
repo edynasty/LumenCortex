@@ -13,7 +13,7 @@ import (
 func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 	var req any
 	switch method {
-	case hostapi.MethodGoalCreateV2:
+	case hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery:
 		req = &hostapi.GoalCreateRequestV2{}
 	case hostapi.MethodGoalGetV2, hostapi.MethodGoalBudgetGetV2:
 		req = &hostapi.GoalQuery{}
@@ -39,18 +39,21 @@ func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 	if err := decode(params, req); err != nil {
 		return nil, err
 	}
-	if !validGoalRequest(req) {
+	if !validGoalRequest(method, req) {
 		return nil, hostapi.NewError(hostapi.CodeInvalidArgument, "invalid goal request")
 	}
 	return req, nil
 }
 
-func validGoalRequest(req any) bool {
+func validGoalRequest(method string, req any) bool {
 	id := hostapi.ValidGoalID
 	switch p := req.(type) {
 	case *hostapi.GoalQuery:
 		return id(p.BotID) && id(p.GoalID)
 	case *hostapi.GoalCreateRequestV2:
+		if method == hostapi.MethodGoalCreateDelivery && p.Acceptance.Mode != "checks" {
+			return false
+		}
 		return id(p.BotID) && id(p.BindingID) && p.Mode == "continuous" && len(p.Objective) <= 8192 && strings.TrimSpace(p.Objective) != "" && !strings.ContainsRune(p.Objective, 0) && p.Limits.Valid() && CandidateSpec(p.Acceptance).Valid(p.FinalSHA256)
 	case *hostapi.GoalCreateRequest:
 		return p.Valid()

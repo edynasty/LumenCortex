@@ -15,6 +15,7 @@ import (
 
 	"github.com/edynasty/LumenCortex/config"
 	"github.com/edynasty/LumenCortex/internal/dispatch"
+	"github.com/edynasty/LumenCortex/internal/evaluator"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -282,5 +283,69 @@ func TestVerificationBudgetWorkerDeadline(t *testing.T) {
 	ev, err := r.sup.ExecuteDispatch(t.Context(), r.job, r.hooks)
 	if err != nil || r.starts != 1 || ev.State != "failed" || ev.Reason != "budget_deadline" || ev.Certificate != nil {
 		t.Fatalf("starts=%d state=%s reason=%s err=%v", r.starts, ev.State, ev.Reason, err)
+	}
+}
+
+func TestDeliveryCertificateReapproval(t *testing.T) {
+	r := newCandidateRun(t, "true", "true", true, 15*time.Second, time.Minute)
+	ctx := t.Context()
+	policy, err := evaluator.DeliveryPolicy(ctx, r.e.workspace, r.job.Order.Candidate.AllowedChecks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.e.DeliveryHead(ctx, r.job.Order.GoalID, r.job.Order.Candidate); err != nil {
+		t.Fatal(err)
+	}
+	r.job.Order.Delivery, r.job.Order.DeliveryPolicy = true, policy
+	r.job.Order.Digest = dispatch.OrderDigest(r.job.Order)
+	ev, err := r.sup.ExecuteDispatch(ctx, r.job, r.hooks)
+	if err != nil || ev.State != "succeeded" {
+		t.Fatal(ev.State, ev.Reason, err)
+	}
+	r.job.Evidence = &ev
+	r.job.Target = ev.Target
+	r.job.State = ev.State
+	c := r.job.Order.Candidate
+	m := dispatch.Merge{Job: r.job, DispatchID: r.job.ID, GoalID: r.job.Order.GoalID, SourceCommit: ev.Certificate.SubjectOID, SourceTree: ev.Certificate.TreeOID, ExpectedOldOID: c.BaseOID, CandidateOID: ev.Certificate.SubjectOID, CandidateTree: ev.Certificate.TreeOID}
+	runs := 0
+	verify := func(step func(context.Context) error) error { runs++; return step(ctx) }
+	if err := r.e.checkDelivery(ctx, &m, verify); err != nil || runs != 0 || *m.Certificate != *ev.Certificate || *m.AcceptanceCertificate != *ev.AcceptanceCertificate {
+		t.Fatalf("exact C was not reused: %v %d", err, runs)
+	}
+	if _, err := r.e.RevokeApproval(ctx, RevokeApprovalRequest{Kind: RevokeChecks}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.checkDelivery(ctx, &m, verify); err == nil || runs != 0 {
+		t.Fatalf("executed after revoke: %v %d", err, runs)
+	}
+	fresh, err := r.e.ApproveChecks(ctx, ApproveChecksRequest{SetDigest: approvalState(t, r.e).SetDigest, ApprovedBy: ApprovedByUser, Actor: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.checkDelivery(ctx, &m, verify); err != nil || runs != 1 || m.Certificate.ApprovalEpoch != fresh.Epoch || m.Certificate.VerificationID == ev.Certificate.VerificationID || m.AcceptanceCertificate.VerificationID == ev.AcceptanceCertificate.VerificationID {
+		t.Fatalf("reused stale approval: %v %d %+v", err, runs, m.Certificate)
+	}
+	m.TargetRef = "refs/lcx/delivery/" + m.GoalID
+	if _, err = r.e.deliveryProof(ctx, &m); err != nil {
+		t.Fatal("reapproved subject lost proof", err)
+	}
+	stale := m
+	stale.VerificationPolicy = config.Digest([]byte("a different verifier"))
+	if _, err = r.e.deliveryProof(ctx, &stale); err == nil {
+		t.Fatal("borrowed epoch from another verification policy")
+	}
+	// An identical tree at another OID is a different subject.
+	m.CandidateOID = r.git("-c", "user.name=Owner", "-c", "user.email=owner@localhost", "commit-tree", m.CandidateTree, "-p", m.SourceCommit, "-m", "integration")
+	if err := r.e.checkDelivery(ctx, &m, verify); err != nil || runs != 2 || m.Certificate.SubjectOID != m.CandidateOID || m.AcceptanceCertificate.SubjectOID != m.CandidateOID {
+		t.Fatalf("proof borrowed across commits: %v %d", err, runs)
+	}
+	if err := r.e.store.CheckDeliverySource(ctx, r.job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.db.Exec(`INSERT INTO source_fences(scope_kind,scope_ref,epoch,reason,state,created_at,updated_at)VALUES('privacy',?,1,'removed','active','t','t')`, ev.Target.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.store.CheckDeliverySource(ctx, r.job); err == nil {
+		t.Fatal("erased Target still allowed publication")
 	}
 }

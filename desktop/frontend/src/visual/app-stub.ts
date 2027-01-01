@@ -682,6 +682,8 @@ export function visualApp(projectOpen: boolean, withSessions = true, scenario = 
     },
     WorktreeHandoffPlan: async (id) => handoff(id),
     ApplySessionWorktree: async (id) => ({ plan: handoff(id), action: ok("Fast-forwarded main to 98ab42f"), targetHead: "98ab42f" }),
+    VerifyAndApplySessionWorktree: async () => { throw new Error("Visual fixture has no attached delivery checkout"); },
+    ResolveWorktreeApply: async () => { throw new Error("Visual fixture has no attached delivery checkout"); },
     PickContextFiles: async () => ["docs/architecture.md"],
     PickContextDirectory: async () => ["internal/backend"],
     MessagePage: async (id, beforeSeq, limit) => {

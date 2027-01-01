@@ -25,9 +25,21 @@ func (e *Engine) ResolveCandidate(ctx context.Context, p dispatch.Spec) (dispatc
 	if err := repository.DispatchGit(ctx, e.workspace, "check-ref-format", c.TargetBranch).Run(); err != nil {
 		return p, dispatch.ErrContract
 	}
-	oid, err := repository.DispatchGit(ctx, e.workspace, "rev-parse", "--verify", c.TargetBranch+"^{commit}").Output()
-	if err != nil || strings.TrimSpace(string(oid)) != c.BaseOID {
-		return p, dispatch.ErrContract
+	var err error
+	if p.Delivery {
+		if head, err := e.DeliveryHead(ctx, p.GoalID, nil); err != nil || head != c.BaseOID {
+			return p, dispatch.ErrContract
+		}
+		policy, err := evaluator.DeliveryPolicy(ctx, e.workspace, c.AllowedChecks)
+		if err != nil || p.DeliveryPolicy != "" && p.DeliveryPolicy != policy {
+			return p, dispatch.ErrContract
+		}
+		p.DeliveryPolicy = policy
+	} else {
+		oid, err := repository.DispatchGit(ctx, e.workspace, "rev-parse", "--verify", c.TargetBranch+"^{commit}").Output()
+		if err != nil || strings.TrimSpace(string(oid)) != c.BaseOID {
+			return p, dispatch.ErrContract
+		}
 	}
 	if err = repository.CheckPins(ctx, e.workspace, c.BaseOID, c.PinnedContracts); err != nil {
 		return p, err

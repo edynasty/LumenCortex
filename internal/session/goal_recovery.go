@@ -18,13 +18,15 @@ func (s *Store) recoverGoals(ctx context.Context, botID string, now func() time.
 	return s.writeTx(ctx, func(c *sql.Conn) error {
 		var l GoalLease
 		err := c.QueryRowContext(ctx, `SELECT a.attempt_id,a.owner,a.fence FROM goal_attempts a JOIN goals g ON g.goal_id=a.goal_id WHERE g.bot_id=? AND a.state!='settled'`, botID).Scan(&l.ID, &l.Owner, &l.Fence)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		ms := now().UnixMilli()
+		if err == nil {
+			if err := finishGoal(ctx, c, l, "", true, ms); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		return finishGoal(ctx, c, l, "", true, now().UnixMilli())
+		return recoverPublicationWaits(ctx, c, botID, ms)
 	})
 }
 

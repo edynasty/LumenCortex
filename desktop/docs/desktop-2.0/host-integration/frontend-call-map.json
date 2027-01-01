@@ -1467,6 +1467,13 @@
       ]
     },
     {
+      "method": "ResolveWorktreeApply",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
+    },
+    {
       "method": "RestartEvalKernel",
       "domain": "execution",
       "target": "host",
@@ -2034,6 +2041,13 @@
         "app/hooks/useAgentActions.ts",
         "app/hooks/useSessionMaintenanceActions.ts"
       ]
+    },
+    {
+      "method": "VerifyAndApplySessionWorktree",
+      "domain": "workspace",
+      "target": "host",
+      "coreTypes": 2,
+      "callers": []
     },
     {
       "method": "WatchAgentDebug",

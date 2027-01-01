@@ -52,8 +52,10 @@ func commandV16[Resp any](ctx context.Context, c *Client, method string, ref hos
 	return durableP4Command[Resp](ctx, c, method, ref, req)
 }
 
-func durableP4Command[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any) (Resp, *hostapi.CommandReceipt, error) {
-	var out Resp
+// callDurableP4 returns a reply only when it belongs to the caller's durable
+// command. Each operation must still interpret the receipt before using it.
+func callDurableP4(ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any) (json.RawMessage, *hostapi.CommandReceipt, error) {
+	var out json.RawMessage
 	if hostapi.IsV16WP2Method(method) || hostapi.IsV16WP3Method(method) || hostapi.IsV17Method(method) || hostapi.IsBotMethod(method) {
 		if !hostapi.ValidP4ID(ref.CommandNamespace) || !hostapi.ValidP4ID(ref.CommandID) {
 			return out, nil, hostapi.NewError(hostapi.CodeInvalidArgument, "")
@@ -90,6 +92,15 @@ func durableP4Command[Resp any](ctx context.Context, c *Client, method string, r
 	}
 	if receipt.Phase == hostapi.PhaseRejected && receipt.Error != nil {
 		return out, receipt, receipt.Error
+	}
+	return raw, receipt, nil
+}
+
+func durableP4Command[Resp any](ctx context.Context, c *Client, method string, ref hostapi.IPCCommandMeta, req any) (Resp, *hostapi.CommandReceipt, error) {
+	var out Resp
+	raw, receipt, err := callDurableP4(ctx, c, method, ref, req)
+	if err != nil {
+		return out, receipt, err
 	}
 	if receipt.Phase != hostapi.PhaseSettled || receipt.Outcome != hostapi.OutcomeSucceeded || receipt.DispositionRef != "" {
 		return out, receipt, hostapi.NewError(hostapi.CodeOutcomeUnknown, "receipt has no settled successful disposition; reconcile the original command")

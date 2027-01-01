@@ -13,6 +13,9 @@ import (
 // Each bit denotes one Owner-specified criterion, never an observation of
 // activity. Only the current receipt can pass; history is for progress only.
 func goalEvidence(a GoalAcceptance, final string, verified, delivered bool) (int64, bool) {
+	if a.Candidate != nil && a.Delivery {
+		return 0, false // only a durable publication can establish this predicate
+	}
 	var bits, want int64
 	record := func(ok bool) {
 		want = want<<1 | 1

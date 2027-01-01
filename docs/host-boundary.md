@@ -8,7 +8,15 @@ A report is an observation, not an authority token. Every enabled cell admission
 
 ## Verified native orders (daemon only, Host 1.21)
 
-Slice A is implemented with schema 0051. Use `goal.createV2`, `goal.getV2`, `goal.budget.getV2` and `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`. Re-read the frozen order, then approve its revision and digest. Execution requires execution intent; revocation requires dispatch control, not execution authority. Result inspection or receipt replay cannot start a Worker. A candidate ref is not permission to publish or modify the main checkout. Slices B–E remain planned.
+Slice A is implemented with schema 0051. Use `goal.createV2`, `goal.getV2`, `goal.budget.getV2` and `bot.dispatch.{prepareOrderV2,workOrderV2,authorizeV2,startV2,revokeV2,evidenceV2}`. Re-read the frozen order, then approve its revision and digest. Execution requires execution intent; revocation requires dispatch control, not execution authority. Result inspection or receipt replay cannot start a Worker. A candidate ref is not permission to publish or modify the main checkout.
+
+## Manual delivery and explicit checkout (Host 1.22)
+
+`goal.createDelivery` selects delivery at creation using the checks-mode 1.21 request. `goal.createV2` retains its original meaning. A `waiting_publish` Goal exposes the pending commit and current expected tip via `bot.dispatch.merges` (detail). Approve with `bot.dispatch.merge` (execution plus intent), stop with `bot.dispatch.cancelMerge` (control), or reconcile a specific fence and evidence digest with `bot.dispatch.resolveMerge` (resolve). Neither stop nor reconciliation needs execution authority. Publication does not write the main checkout.
+
+A live `worktree.reconciliation_required` invalidation carries no proof. On reconnect, use the read-only `worktrees.pendingApply` to recover your own outstanding namespace, command ID, state, delivery OID and proof digest without repeating the write. The original namespace must pass history verification.
+
+`worktrees.pendingApply`, `worktrees.verifyAndApply` and `worktrees.resolveApply` require the current attachment, worktree management and Git write permissions. Approve the exact delivery OID, branch and old HEAD. On `partial` or `outcome_unknown`, inspect the original checkout. Resolve using the original namespace, command ID, state and proof digest plus a distinct resolution command ID. Resolution never runs Git or consumes a new receipt slot. Slices C–E remain planned.
 
 For `checks`, show the Owner `OrderReceiptV2.baselineStatus` and the full `WorkOrderV2.baselineAcceptance` observation (`green`, `not_green`, or `unknown`, with `baseOid`, `checkSetDigest`, `approvalEpoch`). These are response fields, not client assertions. When `noBusinessAcceptanceCriterion` is true, display **no business acceptance criterion** instead: there is no baseline or Acceptance certificate.
 

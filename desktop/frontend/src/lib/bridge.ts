@@ -115,6 +115,9 @@ import type {
   Health,
   WorkflowSummary,
   WorktreeApplyResult,
+  WorktreeVerifyApplyRequest,
+  WorktreeApplyResolution,
+  WorktreesVerifyApplyView,
   WorktreeCleanup,
   WorktreeCleanupOutcome,
   WorktreeConflictReport,
@@ -223,6 +226,8 @@ export type AppAPI = {
   WorktreeConflicts(): Promise<WorktreeConflictReport>;
   WorktreeHandoffPlan(sessionId: string): Promise<WorktreeHandoffPlan>;
   ApplySessionWorktree(sessionId: string): Promise<WorktreeApplyResult>;
+  VerifyAndApplySessionWorktree(generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest): Promise<WorktreesVerifyApplyView>;
+  ResolveWorktreeApply(generation: number, ref: RecoveryCommandRef, req: WorktreeApplyResolution): Promise<WorktreesVerifyApplyView>;
   PickContextFiles(): Promise<string[]>;
   PickContextDirectory(): Promise<string[]>;
   MessagePage(sessionId: string, beforeSeq: number, limit: number): Promise<MessagePage>;
@@ -516,6 +521,10 @@ export const bridge = {
   worktreeConflicts: () => api().WorktreeConflicts(),
   worktreeHandoffPlan: (sessionId: string) => api().WorktreeHandoffPlan(sessionId),
   applySessionWorktree: (sessionId: string) => api().ApplySessionWorktree(sessionId),
+  verifyAndApplySessionWorktree: (generation: number, ref: RecoveryCommandRef, req: WorktreeVerifyApplyRequest) =>
+    api().VerifyAndApplySessionWorktree(generation, ref, req),
+  resolveWorktreeApply: (generation: number, ref: RecoveryCommandRef, req: WorktreeApplyResolution) =>
+    api().ResolveWorktreeApply(generation, ref, req),
   pickContextFiles: () => api().PickContextFiles(),
   pickContextDirectory: () => api().PickContextDirectory(),
   messagePage: (sessionId: string, beforeSeq = -1, limit = 100) => api().MessagePage(sessionId, beforeSeq, limit),
