@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,10 +92,11 @@ func dependency(ctx context.Context, source, mount, dst string) (config.ReadOnly
 	h := sha256.New()
 	var total int64
 	entries := 0
-	err = fs.WalkDir(src.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	// Walk via src.Lstat/src.Open rather than src.FS() + entry.Info(): Go 1.25's
+	// Root.OpenRoot stores a relative name on the child Root, so ReadDir entries
+	// fall back to an unconfined process-CWD Lstat instead of fstatat inside src.
+	var walk func(name string) error
+	walk = func(name string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -102,15 +104,45 @@ func dependency(ctx context.Context, source, mount, dst string) (config.ReadOnly
 		if entries > 200000 {
 			return ErrSpecUnapproved
 		}
-		st, err := entry.Info()
+		relName := filepath.FromSlash(name)
+		st, err := src.Lstat(relName)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(h, "%s\x00%o\x00", name, st.Mode())
-		p := filepath.Join(dst, filepath.FromSlash(name))
-		if entry.IsDir() {
+		p := filepath.Join(dst, relName)
+		if st.IsDir() {
 			if dst != "" {
-				return os.Mkdir(p, 0700)
+				if err := os.Mkdir(p, 0700); err != nil {
+					return err
+				}
+			}
+			dir, err := src.Open(relName)
+			if err != nil {
+				return err
+			}
+			actual, err := dir.Stat()
+			if err != nil || !os.SameFile(st, actual) {
+				dir.Close()
+				return ErrSpecUnapproved
+			}
+			names, err := dir.Readdirnames(-1)
+			dir.Close()
+			if err != nil {
+				return err
+			}
+			slices.Sort(names)
+			for _, child := range names {
+				next := child
+				if name != "." {
+					next = name + "/" + child
+				}
+				if !fs.ValidPath(next) {
+					return ErrSpecUnapproved
+				}
+				if err := walk(next); err != nil {
+					return err
+				}
 			}
 			return nil
 		}
@@ -119,7 +151,7 @@ func dependency(ctx context.Context, source, mount, dst string) (config.ReadOnly
 		}
 		total += st.Size()
 		fmt.Fprintf(h, "%d\x00", st.Size())
-		f, err := src.Open(filepath.FromSlash(name))
+		f, err := src.Open(relName)
 		if err != nil {
 			return err
 		}
@@ -142,7 +174,8 @@ func dependency(ctx context.Context, source, mount, dst string) (config.ReadOnly
 			return ErrSpecUnapproved
 		}
 		return nil
-	})
+	}
+	err = walk(".")
 	if err != nil {
 		return pin, err
 	}

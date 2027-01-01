@@ -146,6 +146,16 @@ func TestGuardPreflightRequiresPinnedDeps(t *testing.T) {
 	if err := c.VerifyGuards(t.Context(), []Spec{cSpec("baseline", "false")}); err == nil {
 		t.Fatal("red baseline")
 	}
+	escape := filepath.Join(dep, ".bin", "escape")
+	if err := os.Symlink(filepath.Join(f.dir, "status.txt"), escape); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PinDependency(f.dir, "node_modules"); err == nil {
+		t.Fatal("symlink inside pinned dependency accepted")
+	}
+	if err := os.Remove(escape); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestVerifyCandidateExitCodes(t *testing.T) {
