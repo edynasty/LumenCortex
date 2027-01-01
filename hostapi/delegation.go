@@ -47,25 +47,26 @@ type GoalBudgetUpdateRequestV2 struct {
 }
 
 type EnvelopeSpec struct {
-	GoalID             string           `json:"goalId"`
-	BindingID          string           `json:"bindingId"`
-	TargetRef          string           `json:"targetRef"`
-	AllowedPaths       []string         `json:"allowedPaths"`
-	ReadOnlyPaths      []string         `json:"readOnlyPaths,omitempty"`
-	ProtectedPaths     []string         `json:"protectedPaths,omitempty"`
-	AllowedHarnesses   []string         `json:"allowedHarnesses"`
-	AllowedProfiles    []string         `json:"allowedProfiles"`
-	Candidate          Candidate        `json:"candidate"`
-	MaxPerOrderLimits  DispatchLimitsV2 `json:"maxPerOrderLimits"`
-	ExternalFallback   bool             `json:"externalFallback"`
-	MaxPublishVerifyMS int64            `json:"maxPublishVerifyMs"`
-	AllowAutoMerge     bool             `json:"allowAutoMerge"`
-	Activation         string           `json:"activation"`
-	Model              string           `json:"model,omitempty"`
-	Mode               string           `json:"mode,omitempty"`
-	MaxCognitionMode   string           `json:"maxCognitionMode"`
-	NetworkPolicy      string           `json:"networkPolicy"`
-	ExpiresMS          int64            `json:"expiresMs"`
+	GoalID              string           `json:"goalId"`
+	BindingID           string           `json:"bindingId"`
+	TargetRef           string           `json:"targetRef"`
+	AllowedPaths        []string         `json:"allowedPaths"`
+	ReadOnlyPaths       []string         `json:"readOnlyPaths,omitempty"`
+	ProtectedPaths      []string         `json:"protectedPaths,omitempty"`
+	AllowedHarnesses    []string         `json:"allowedHarnesses"`
+	AllowedProfiles     []string         `json:"allowedProfiles"`
+	Candidate           Candidate        `json:"candidate"`
+	MaxPerOrderLimits   DispatchLimitsV2 `json:"maxPerOrderLimits"`
+	ExternalFallback    bool             `json:"externalFallback"`
+	MaxPublishVerifyMS  int64            `json:"maxPublishVerifyMs"`
+	AllowSeatManagement bool             `json:"allowSeatManagement,omitempty"`
+	AllowAutoMerge      bool             `json:"allowAutoMerge"`
+	Activation          string           `json:"activation"`
+	Model               string           `json:"model,omitempty"`
+	Mode                string           `json:"mode,omitempty"`
+	MaxCognitionMode    string           `json:"maxCognitionMode"`
+	NetworkPolicy       string           `json:"networkPolicy"`
+	ExpiresMS           int64            `json:"expiresMs"`
 }
 
 type PrepareEnvelopeRequest struct {

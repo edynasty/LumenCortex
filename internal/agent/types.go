@@ -99,15 +99,16 @@ type Store interface {
 // ToolResultCommit is one tool result as the loop commits it: the tool row, the Task State change it
 // caused (nil for none), the execution's post record when the tool was admitted, and the edges.
 type ToolResultCommit struct {
-	SessionID string
-	RunID     string
-	Message   protocol.Message
-	OK        *bool // storage-only outcome; not part of the model transcript
-	Change    *TaskStateChange
-	Context   *session.ContextChange
-	Sentinel  *session.SentinelStage
-	Execution *session.ExecutionResult
-	Edges     []session.DerivedEdge
+	ToolImageDigests []string `json:"-"`
+	SessionID        string
+	RunID            string
+	Message          protocol.Message
+	OK               *bool // storage-only outcome; not part of the model transcript
+	Change           *TaskStateChange
+	Context          *session.ContextChange
+	Sentinel         *session.SentinelStage
+	Execution        *session.ExecutionResult
+	Edges            []session.DerivedEdge
 }
 
 type CheckpointStore interface {

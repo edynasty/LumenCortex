@@ -15,6 +15,12 @@ import (
 
 func dispatchBotID(req any) string {
 	switch p := req.(type) {
+	case *hostapi.RosterSeatAppointRequest:
+		return p.BotID
+	case *hostapi.SeatCAS:
+		return p.BotID
+	case *hostapi.SeatQuery:
+		return p.BotID
 	case *hostapi.DispatchStartBatchRequest:
 		return p.BotID
 	case *hostapi.PrepareEnvelopeRequest:
@@ -110,6 +116,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 	}
 	defer release()
 	s := b.engine.BotStore()
+	if hostapi.IsRosterMethod(name) {
+		return b.handleRoster(ctx, c, name, p, effect)
+	}
 	if strings.HasPrefix(name, "bot.delegation.") {
 		return b.handleEnvelope(ctx, c, method, p, effect, caps, release)
 	}

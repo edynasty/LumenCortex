@@ -26,7 +26,11 @@ A live `worktree.reconciliation_required` invalidation carries no proof. On reco
 
 ## Dispatch batches (Host 1.24)
 
-`bot.dispatch.startBatch` is a global Exec command with a command ID. `DispatchStartBatchRequest` binds `botId`, `bindingId` and 1–8 distinct `slots` (`slotNo` 1–8, `orderId`, `expectedRevision`, `expectedDigest`). Set `external` for OMP; the daemon checks the actual harness and external permissions. `DispatchBatchResult` replays the original queued `batchId` and slot-to-dispatch mapping, not fresh execution results. Use the existing dispatch controls for one slot and Goal or envelope revocation for group-wide withdrawal. Older clients retain single-order dispatch. Slice E remains planned.
+`bot.dispatch.startBatch` is a global Exec command with a command ID. `DispatchStartBatchRequest` binds `botId`, `bindingId` and 1–8 distinct `slots` (`slotNo` 1–8, `orderId`, `expectedRevision`, `expectedDigest`). Set `external` for OMP; the daemon checks the actual harness and external permissions. `DispatchBatchResult` replays the original queued `batchId` and slot-to-dispatch mapping, not fresh execution results. Use the existing dispatch controls for one slot and Goal or envelope revocation for group-wide withdrawal. Older clients retain single-order dispatch.
+
+## Roster (Host 1.25)
+
+`bot.roster.appoint`, `clone`, `update` and `archive` require Exec and a durable command ID. Retry with the original ID for the recorded receipt. `clone` copies configuration, not history or authority. Mutations of an existing seat compare `expectedRevision`. `bot.roster.list` requires Detail and pages a single authorized binding. Only 1.25 clients can approve seat management or a non-disabled cognition ceiling.
 
 For `checks`, show the Owner `OrderReceiptV2.baselineStatus` and the full `WorkOrderV2.baselineAcceptance` observation (`green`, `not_green`, or `unknown`, with `baseOid`, `checkSetDigest`, `approvalEpoch`). These are response fields, not client assertions. When `noBusinessAcceptanceCriterion` is true, display **no business acceptance criterion** instead: there is no baseline or Acceptance certificate.
 

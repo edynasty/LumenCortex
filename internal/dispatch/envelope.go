@@ -8,6 +8,7 @@ import (
 // EnvelopeSpec is the sealed upper bound, not a mutable order template. The
 // Target supplies configuration and verification proofs at approval time.
 type EnvelopeSpec struct {
+	ProfileDigests      map[string]string   `json:"profileDigests,omitempty"`
 	NetworkPolicy       string              `json:"networkPolicy"`
 	GoalID              string              `json:"goalId"`
 	BindingID           string              `json:"bindingId"`
@@ -57,13 +58,17 @@ type EnvelopeReceipt struct {
 // The control model can select less work, never an issuer, work unit,
 // branch, routing policy, approval epoch or a different business criterion.
 type Derivation struct {
-	EnvelopeID  string   `json:"envelopeId"`
-	Revision    int64    `json:"expectedRevision"`
-	Objective   string   `json:"objective"`
-	Harness     string   `json:"harness"`
-	Paths       []string `json:"paths"`
-	GuardChecks []string `json:"guardChecks,omitempty"`
-	Limits      *Limits  `json:"limits,omitempty"`
+	SeatID        string   `json:"seatId,omitempty"`
+	SeatRevision  int64    `json:"seatRevision,omitempty"`
+	CognitionMode string   `json:"cognitionMode,omitempty"`
+	ProfileID     string   `json:"-"`
+	EnvelopeID    string   `json:"envelopeId"`
+	Revision      int64    `json:"expectedRevision"`
+	Objective     string   `json:"objective"`
+	Harness       string   `json:"harness"`
+	Paths         []string `json:"paths"`
+	GuardChecks   []string `json:"guardChecks,omitempty"`
+	Limits        *Limits  `json:"limits,omitempty"`
 }
 
 func (e Envelope) ApprovalDigest() string {
@@ -82,7 +87,7 @@ func (p EnvelopeSpec) Canonical() EnvelopeSpec {
 }
 
 func (p EnvelopeSpec) Valid(ms int64) bool {
-	if p.NetworkPolicy != "disabled" || p.TargetRef != "refs/lcx/delivery/"+p.GoalID || !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) || p.ExpiresMS <= ms || p.ExpiresMS-ms > 365*86400000 || p.MaxPerOrderLimits.DeadlineMS > p.ExpiresMS || p.MaxPerOrderLimits.DeadlineMS <= ms || p.MaxPublishVerifyMS < 0 || p.MaxPublishVerifyMS > 86400000 || p.AllowAutoMerge && (!p.Delivery || p.MaxPublishVerifyMS == 0) || p.AllowSeatManagement || p.MaxCognitionMode != "disabled" || !slices.Equal(p.AllowedProfiles, []string{"default"}) || !p.Candidate.Valid(p.FinalSHA256) || p.Delivery && (p.Candidate.Mode != "checks" || !digestPattern.MatchString(p.DeliveryPolicy)) {
+	if p.NetworkPolicy != "disabled" || p.TargetRef != "refs/lcx/delivery/"+p.GoalID || !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) || p.ExpiresMS <= ms || p.ExpiresMS-ms > 365*86400000 || p.MaxPerOrderLimits.DeadlineMS > p.ExpiresMS || p.MaxPerOrderLimits.DeadlineMS <= ms || p.MaxPublishVerifyMS < 0 || p.MaxPublishVerifyMS > 86400000 || p.AllowAutoMerge && (!p.Delivery || p.MaxPublishVerifyMS == 0) || !p.validProfiles() || !p.Candidate.Valid(p.FinalSHA256) || p.Delivery && (p.Candidate.Mode != "checks" || !digestPattern.MatchString(p.DeliveryPolicy)) {
 		return false
 	}
 	if len(p.AllowedHarnesses) == 0 || len(p.AllowedHarnesses) > 2 || len(p.AllowedPaths) > 32 || len(p.ReadOnlyPaths) > 256 || len(p.ProtectedPaths) > 256 {
@@ -144,7 +149,15 @@ func (p EnvelopeSpec) Covers(s Spec) bool {
 	if s.Candidate == nil || !slices.Contains(p.AllowedHarnesses, s.Harness) {
 		return false
 	}
+	profile := s.ProfileID
+	if profile == "" {
+		profile = "default"
+	}
+	if !s.validPosture() || s.SeatID != "" && !p.AllowSeatManagement || !slices.Contains(p.AllowedProfiles, profile) || s.ProfileDigest != p.ProfileDigests[s.ProfileID] || CognitionRank(s.CognitionMode) > CognitionRank(p.MaxCognitionMode) {
+		return false
+	}
 	max := p.Template(s.Harness, s.Candidate.BaseOID)
+	max.SeatID, max.SeatRevision, max.ProfileID, max.ProfileDigest, max.CognitionMode = s.SeatID, s.SeatRevision, s.ProfileID, s.ProfileDigest, s.CognitionMode
 	l, q := s.Limits, max.Limits
 	if l.WallMS > q.WallMS || l.Requests > q.Requests || l.Tools > q.Tools || l.Files > q.Files || l.Bytes > q.Bytes || l.PatchBytes > q.PatchBytes || l.VerifyMS > q.VerifyMS || l.DeadlineMS > q.DeadlineMS || l.ExternalFallback != q.ExternalFallback {
 		return false
@@ -177,6 +190,7 @@ func (e Envelope) Derive(d Derivation, id, unit, base string, ms int64) (Order, 
 	s := e.Template(d.Harness, base)
 	s.EnvelopeID, s.WorkUnitID, s.ContractRev = e.ID, unit, 1
 	s.Objective, s.Paths = d.Objective, d.Paths
+	s.SeatID, s.SeatRevision, s.CognitionMode, s.ProfileID, s.ProfileDigest = d.SeatID, d.SeatRevision, d.CognitionMode, d.ProfileID, e.ProfileDigests[d.ProfileID]
 	if d.Limits != nil {
 		s.Limits = *d.Limits
 	}

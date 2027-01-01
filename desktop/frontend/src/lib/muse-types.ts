@@ -127,6 +127,12 @@ export type OrderDecisionRequest = { botId: string; orderId: string; expectedOrd
 export type DispatchInstructionRequest = { botId: string; dispatchId: string; expectedControlRevision: number; instruction: string };
 export type DispatchHarnessView = { harness: string; configDigest?: string; reason?: string; model?: string; mode?: string; registered: boolean; probed: boolean; confirmed: boolean; admissible: boolean; steer: boolean; probedMs?: number };
 export type DispatchBatchSlot = { slotNo: number; orderId: string; expectedRevision: number; expectedDigest: string };
+export type RosterSeatSpec = { bindingId: string; originSessionId?: string; displayName: string; profileId: string; paths: string[]; maxRequests: number; maxTools: number; maxActiveMs: number; maxExtDispatches: number; maxExtWallMs: number };
+export type RosterSeatAppointRequest = { botId: string; spec: RosterSeatSpec };
+export type SeatCAS = { botId: string; bindingId: string; seatId: string; expectedRevision: number; state?: "active" | "paused"; spec?: RosterSeatSpec };
+export type SeatQuery = { botId: string; bindingId: string; cursor?: string; limit: number };
+export type SeatReceipt = { botId: string; seatId: string; revision: number; state: "active" | "paused" | "archived" };
+export type SeatPage = { items: { receipt: SeatReceipt; spec: RosterSeatSpec }[]; nextCursor?: string };
 export type DispatchStartBatchRequest = { botId: string; bindingId: string; slots: DispatchBatchSlot[]; external?: boolean };
 export type DispatchBatchResult = { botId: string; batchId: string; state: string; slots: { slotNo: number; dispatchId: string }[] };
 export type DispatchStartRequest = { botId: string; bindingId: string; workOrderRef: string; expectedOrderRevision: number; harness?: string };
@@ -191,7 +197,8 @@ export type EnvelopeSpec = {
   activation: string;
   model?: string;
   mode?: string;
-  maxCognitionMode: "disabled";
+  allowSeatManagement?: boolean;
+  maxCognitionMode: "disabled" | "read_only" | "read_propose";
   networkPolicy: "disabled";
   expiresMs: number;
 };
@@ -328,6 +335,11 @@ export type MuseAPI = {
   DispatchInstruction: [DispatchInstructionRequest, DispatchResult, true];
   DispatchProbe: [DispatchHarnessRequest, DispatchHarnessView, true];
   DispatchStart: [DispatchStartRequest, DispatchResult, true];
+  RosterAppoint: [RosterSeatAppointRequest, SeatReceipt, true];
+  RosterClone: [SeatCAS, SeatReceipt, true];
+  RosterUpdate: [SeatCAS, SeatReceipt, true];
+  RosterArchive: [SeatCAS, SeatReceipt, true];
+  RosterList: [SeatQuery, SeatPage, false];
   DispatchStartBatch: [DispatchStartBatchRequest, DispatchBatchResult, true];
   DispatchSteer: [DispatchSteerRequest, DispatchResult, true];
   DispatchCancel: [DispatchStopRequest, DispatchResult, true];

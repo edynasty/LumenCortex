@@ -191,8 +191,8 @@ func startMember(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a *Goal
 		}
 		a.DeadlineMS = deadline
 	}
-	if err := updateOne(ctx, c, `INSERT INTO bot_dispatches(dispatch_id,home,order_id,goal_id,episode_id,attempt_id,execution_id,call_ref,grant_id,state,created_ms,deadline_ms,batch_id,batch_size,slot_no)
- SELECT ?,value,?,?,?,?,?,?,?,?,?,?,?,?,? FROM metadata WHERE key=?`, []any{id, o.ID, g.ID, g.EpisodeID, nullString(a.ID), nullString(stage.ExecutionID), nullString(callRef), o.GrantID, state, ms, expiry, group.id, group.size, group.slot, DBIncarnationKey}); err != nil {
+	if err := updateOne(ctx, c, `INSERT INTO bot_dispatches(dispatch_id,home,order_id,goal_id,episode_id,attempt_id,execution_id,call_ref,grant_id,state,created_ms,deadline_ms,batch_id,batch_size,slot_no,seat_id)
+ SELECT ?,value,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM metadata WHERE key=?`, []any{id, o.ID, g.ID, g.EpisodeID, nullString(a.ID), nullString(stage.ExecutionID), nullString(callRef), o.GrantID, state, ms, expiry, group.id, group.size, group.slot, nullString(o.SeatID), DBIncarnationKey}); err != nil {
 		return empty, err
 	}
 	window, err := dispatchCapacity(ctx, c, g, r, o, ms)
@@ -319,6 +319,9 @@ func revalidateGroup(ctx context.Context, c *sql.Conn, g Goal, ids []string, ms 
 			return err
 		}
 		if err = homeDispatchScope(ctx, c, o, id); err != nil {
+			return err
+		}
+		if err = checkSeatCapacity(ctx, c, o, id); err != nil {
 			return err
 		}
 		account, err := readDispatchAccount(ctx, c, j)

@@ -180,6 +180,9 @@ func (b *BudgetAvailability) applyGrant(ctx context.Context, q rowQuerier, grant
 }
 
 func dispatchCapacity(ctx context.Context, c *sql.Conn, g Goal, r Routine, o dispatch.Order, ms int64, exclude ...string) (sql.NullInt64, error) {
+	if err := checkSeatCapacity(ctx, c, o, ""); err != nil {
+		return sql.NullInt64{}, err
+	}
 	b, err := AvailableBudget(ctx, c, g, r, ms, exclude...)
 	if err != nil {
 		return sql.NullInt64{}, err

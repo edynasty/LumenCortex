@@ -18,6 +18,12 @@ func DispatchSpec(p hostapi.WorkOrderSpec) dispatch.Spec {
 func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
 	var req any
 	switch method {
+	case hostapi.MethodRosterAppoint:
+		req = &hostapi.RosterSeatAppointRequest{}
+	case hostapi.MethodRosterClone, hostapi.MethodRosterUpdate, hostapi.MethodRosterArchive:
+		req = &hostapi.SeatCAS{}
+	case hostapi.MethodRosterList:
+		req = &hostapi.SeatQuery{Limit: 20}
 	case hostapi.MethodBotWorkspaceList, hostapi.MethodDispatchList:
 		req = &hostapi.DispatchPageRequest{Limit: 20}
 	case hostapi.MethodDispatchGet, hostapi.MethodDispatchHistory, hostapi.MethodDispatchEvidence, hostapi.MethodDispatchEffects:
@@ -80,9 +86,21 @@ func validDispatch(method string, raw json.RawMessage, req any) bool {
 	id := hostapi.ValidGoalID
 	page := func(cursor string, limit int) bool { return (cursor == "" || id(cursor)) && limit > 0 && limit <= 50 }
 	switch p := req.(type) {
+	case *hostapi.RosterSeatAppointRequest:
+		return id(p.BotID) && p.Spec.Paths != nil && dispatch.SeatSpec(p.Spec).Valid()
+	case *hostapi.SeatCAS:
+		if !id(p.BotID) || !id(p.BindingID) || !id(p.SeatID) || p.ExpectedRevision < 1 {
+			return false
+		}
+		if method == hostapi.MethodRosterUpdate {
+			return p.Spec != nil && p.Spec.Paths != nil && p.Spec.BindingID == p.BindingID && (p.State == "active" || p.State == "paused") && dispatch.SeatSpec(*p.Spec).Valid()
+		}
+		return p.Spec == nil && p.State == ""
+	case *hostapi.SeatQuery:
+		return id(p.BotID) && id(p.BindingID) && page(p.Cursor, p.Limit)
 	case *hostapi.PrepareEnvelopeRequest:
 		s := p.Spec
-		return id(p.BotID) && id(s.GoalID) && id(s.BindingID) && p.ExpectedRevision > 0 && s.TargetRef == "refs/lcx/delivery/"+s.GoalID && s.NetworkPolicy == "disabled" && s.MaxCognitionMode == "disabled" && s.ExpiresMS > 0 && s.MaxPerOrderLimits.DeadlineMS > 0 && len(s.AllowedHarnesses) > 0 && len(s.AllowedHarnesses) <= 2 && len(s.AllowedPaths) <= 32 && len(s.Model) <= 256 && len(s.Mode) <= 256 && bot.SafeText(s.Mode) && bot.SafeText(s.Model) && !strings.ContainsAny(s.Model+s.Mode, "\n")
+		return id(p.BotID) && id(s.GoalID) && id(s.BindingID) && p.ExpectedRevision > 0 && s.TargetRef == "refs/lcx/delivery/"+s.GoalID && s.NetworkPolicy == "disabled" && s.MaxCognitionMode != "" && dispatch.CognitionRank(s.MaxCognitionMode) >= 0 && s.ExpiresMS > 0 && s.MaxPerOrderLimits.DeadlineMS > 0 && len(s.AllowedHarnesses) > 0 && len(s.AllowedHarnesses) <= 2 && len(s.AllowedPaths) <= 32 && len(s.Model) <= 256 && len(s.Mode) <= 256 && bot.SafeText(s.Mode) && bot.SafeText(s.Model) && !strings.ContainsAny(s.Model+s.Mode, "\n")
 	case *hostapi.EnvelopeCAS:
 		return id(p.BotID) && id(p.EnvelopeID) && hostapi.ValidP4Digest(p.ExpectedDigest) && p.ExpectedRevision > 0
 	case *hostapi.EnvelopeQuery:

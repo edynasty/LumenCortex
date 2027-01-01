@@ -72,6 +72,7 @@ const (
 // Request purposes. The set is checked here and not by a CHECK so that a later purpose does not need a
 // table rebuild.
 const (
+	PurposeVision     = "vision"
 	PurposeMain       = "main"
 	PurposeAutoEffort = "auto_effort"
 	PurposeReview     = "review"
@@ -80,7 +81,7 @@ const (
 	PurposeTitle      = "title"
 )
 
-var knownPurposes = map[string]bool{PurposeMain: true, PurposeAutoEffort: true, PurposeReview: true, PurposeWatchdog: true, PurposeCompaction: true, PurposeTitle: true}
+var knownPurposes = map[string]bool{PurposeVision: true, PurposeMain: true, PurposeAutoEffort: true, PurposeReview: true, PurposeWatchdog: true, PurposeCompaction: true, PurposeTitle: true}
 
 // Origin classes (DATA_AND_FAILURES §3) plus the class of an execution row.
 const (
@@ -97,15 +98,16 @@ var knownOriginClasses = map[string]bool{
 
 // Source kinds of the cited side of an edge or an execution row.
 const (
-	SourceRequest = "request"
-	SourceSession = "session"
-	SourceFile    = "file"
-	SourceCheck   = "check"
+	SourceAttachment = "attachment"
+	SourceRequest    = "request"
+	SourceSession    = "session"
+	SourceFile       = "file"
+	SourceCheck      = "check"
 	// SourceMessage names an entry or row of the same session, such as a Task State entry ref.
 	SourceMessage = "message"
 )
 
-var knownSourceKinds = map[string]bool{SourceRequest: true, SourceSession: true, SourceFile: true, SourceCheck: true, SourceMessage: true, "artifact": true, "execution": true}
+var knownSourceKinds = map[string]bool{SourceAttachment: true, SourceRequest: true, SourceSession: true, SourceFile: true, SourceCheck: true, SourceMessage: true, "artifact": true, "execution": true}
 
 var (
 	idRE     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)

@@ -48,17 +48,17 @@ var ErrFoldFenced = fmt.Errorf("context certificate withdrawn: %w", ErrFenced)
 // A session-only dependency has no narrower coordinates (NULL bounds).
 // Local reads can have neither an execution nor a derived edge, so also
 // check answered requests and physical messages directly.
-const contextEvidenceFenced = `EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND (
+const contextEvidenceFenced = `(EXISTS (SELECT 1 FROM request_envelopes r WHERE r.session_id=z.id AND r.answered_seq IS NOT NULL AND (z.lo IS NULL OR r.answered_seq BETWEEN z.lo AND z.hi) AND ` + invalidImageProof + `) OR EXISTS (SELECT 1 FROM source_fences f WHERE f.scope_kind='source' AND (
 	f.scope_ref='session:'||z.id
-	OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=z.id
-		AND (f.scope_ref=d.source_kind||':'||d.source_ref OR (f.scope_ref=d.kind||':'||d.target_ref
+	OR EXISTS (SELECT 1 FROM derived_origins d WHERE d.session_id=z.id AND d.origin_class NOT IN ('vision_caption','attachment_projection','tool_image')
+  AND (f.scope_ref=d.source_kind||':'||d.source_ref OR (f.scope_ref=d.kind||':'||d.target_ref
 		AND (z.lo IS NULL OR d.source_kind<>'request' OR EXISTS (
 			SELECT 1 FROM request_envelopes r WHERE r.session_id=z.id AND r.request_id=d.source_ref
 			AND r.answered_seq BETWEEN z.lo AND z.hi)))))
 	OR EXISTS (SELECT 1 FROM request_envelopes r WHERE r.session_id=z.id AND f.scope_ref='request:'||r.request_id
 		AND (z.lo IS NULL OR r.answered_seq BETWEEN z.lo AND z.hi))
 	OR EXISTS (SELECT 1 FROM session_messages t WHERE t.session_id=z.id AND f.scope_ref='message:'||z.id||':'||t.seq
-		AND (z.lo IS NULL OR t.seq BETWEEN z.lo AND z.hi))))`
+		AND (z.lo IS NULL OR t.seq BETWEEN z.lo AND z.hi)))))`
 
 // The working snapshot can differ from both the execution and HEAD. A
 // deletion may leave the HEAD blob as the only remaining file identity.

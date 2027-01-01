@@ -18,8 +18,24 @@ import (
 // the original call reference must survive the entire promotion transaction.
 func stageBatchFixture(t *testing.T, n int) (*Store, Goal, GoalAttempt) {
 	t.Helper()
+	return stageWithSeats(t, n, nil)
+}
+func stageWithSeats(t *testing.T, n int, seats []dispatch.SeatReceipt) (*Store, Goal, GoalAttempt) {
+	t.Helper()
 	ctx := t.Context()
-	s, g, source := signedEnvelopeFixture(t, true, n)
+	s, g, source := signedEnvelopeFixture(t, true, n, func(p *dispatch.EnvelopeSpec) {
+		if seats != nil {
+			p.AllowSeatManagement = true
+			p.MaxCognitionMode = "read_only"
+		}
+	})
+	for i := range seats {
+		var err error
+		seats[i], err = s.SeatCommand(ctx, dispatch.SeatCommand{Action: "bot.roster.appoint", BotID: g.BotID, AuthorityRevision: g.AuthorityRevision, Actor: source.Actor, OperationID: fmt.Sprintf("seat%d", i), IntentDigest: source.IntentDigest, Spec: dispatch.SeatSpec{BindingID: g.BindingID, OriginSessionID: g.ControlSessionID, DisplayName: "review", Paths: []string{"src"}, MaxRequests: 3}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := s.EnvelopeCommand(ctx, source); err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +56,11 @@ func stageBatchFixture(t *testing.T, n int) (*Store, Goal, GoalAttempt) {
 	if _, err = s.AppendAnsweredForRun(ctx, owner, "req", assistant("batch"), "", nil); err != nil {
 		t.Fatal(err)
 	}
-	stageOrders(t, s, g, a, env, "req", "handoff", "", 0, n)
+	stageOrders(t, s, g, a, env, "req", "handoff", "", 0, n, seats...)
 	return s, g, a
 }
 
-func stageOrders(t *testing.T, s *Store, g Goal, a GoalAttempt, env dispatch.Envelope, request, execution, prefix string, offset, n int) {
+func stageOrders(t *testing.T, s *Store, g Goal, a GoalAttempt, env dispatch.Envelope, request, execution, prefix string, offset, n int, seats ...dispatch.SeatReceipt) {
 	t.Helper()
 	ctx := t.Context()
 	if err := s.AdmitGoalTool(ctx, a.Lease()); err != nil {
@@ -57,6 +73,9 @@ func stageOrders(t *testing.T, s *Store, g Goal, a GoalAttempt, env dispatch.Env
 	err := s.writeTx(ctx, func(c *sql.Conn) error {
 		for i := 1; i <= n; i++ {
 			d := dispatch.Derivation{EnvelopeID: env.ID, Revision: env.Revision, Harness: dispatch.Native, Objective: "edit", Paths: []string{fmt.Sprintf("src/%sfile%d", prefix, i)}}
+			if i <= len(seats) {
+				d.SeatID, d.SeatRevision, d.CognitionMode = seats[i-1].ID, seats[i-1].Revision, "read_only"
+			}
 			o, err := deriveGrantedOrder(ctx, c, g, env, d, fmt.Sprintf("%sorder%d", prefix, i), time.Now().UnixMilli())
 			if err != nil {
 				return err

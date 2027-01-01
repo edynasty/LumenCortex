@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
@@ -14,7 +15,7 @@ import (
 func (d *Daemon) recoverGlobalReceipts(ctx context.Context) error {
 	g := d.globalReceipts
 	rows, err := g.db.QueryContext(ctx, `SELECT namespace, command_id, principal_id, intent_digest, method
-		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.dispatch.%' OR method LIKE 'bot.delegation.%' OR method IN (?,?,?))`, GlobalControlWorkspace,
+		FROM host_command_receipts WHERE phase='reserved' AND workspace_id=? AND (method IN (?,?,?,?,?,?,?,?,?,?,?) OR method LIKE 'bot.roster.%' OR method LIKE 'bot.dispatch.%' OR method LIKE 'bot.delegation.%' OR method IN (?,?,?))`, GlobalControlWorkspace,
 		hostapi.MethodBotTurnStart, hostapi.MethodBotChatSend, hostapi.MethodCardAnswer, hostapi.MethodCardCancel, hostapi.MethodRoutineApprove, hostapi.MethodRoutineReject,
 		hostapi.MethodRoutineEnable, hostapi.MethodRoutinePause, hostapi.MethodRoutineDisable, hostapi.MethodRoutineRevoke, hostapi.MethodNotificationChannelTest, hostapi.MethodGoalCreateV2, hostapi.MethodGoalCreateDelivery, hostapi.MethodGoalBudgetUpdateV2)
 	if err != nil {
@@ -88,6 +89,13 @@ func (b *managedBot) recoverCommand(ctx context.Context, rec session.HostCommand
 		return nil
 	}
 	if hostapi.IsDispatchMethod(rec.Method) {
+		if hostapi.IsRosterMethod(rec.Method) {
+			r, err := s.SeatOperation(ctx, dispatch.SeatCommand{OperationID: session.NativeCommandID(rec, s.DBIncarnation()), Actor: rec.PrincipalID, IntentDigest: rec.IntentDigest, Action: rec.Method})
+			if err != nil {
+				return nil
+			}
+			return seatReceipt(b.id, r)
+		}
 		if rec.Method == hostapi.MethodDispatchStartBatch {
 			r, err := s.BatchOperation(ctx, session.NativeCommandID(rec, s.DBIncarnation()), rec.PrincipalID, rec.IntentDigest)
 			if err != nil {

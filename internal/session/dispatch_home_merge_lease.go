@@ -24,6 +24,9 @@ func publicationAuthority(ctx context.Context, c *sql.Conn, m dispatch.Merge, j 
 		dispatch.OrderDigest(o) != o.Digest || j.Evidence == nil || j.Evidence.Certificate == nil || j.Evidence.Certificate.SubjectOID != m.SourceCommit || j.Evidence.Certificate.TreeOID != m.SourceTree {
 		return ErrBotAuthority
 	}
+	if err := checkSeatOrder(ctx, c, o); err != nil {
+		return err
+	}
 	if err := checkAdmittedCandidate(o.Spec, g); err != nil {
 		return err
 	}

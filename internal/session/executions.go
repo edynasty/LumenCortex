@@ -251,8 +251,9 @@ type ExecutionResult struct {
 // ToolCommit is one tool result: the transcript row, the Task State version it caused, the execution
 // post record of an admitted tool and the derived edges, committed together.
 type ToolCommit struct {
-	SessionID string
-	RunID     string
+	ToolImageDigests []string `json:"-"`
+	SessionID        string
+	RunID            string
 	// Message is the tool row (role tool).
 	Message protocol.Message
 	// OK is the tool's reported result, independent of execution provenance. Nil means unknown.
@@ -422,6 +423,11 @@ func (s *Store) CommitToolResult(ctx context.Context, c ToolCommit) (int64, int6
 		}
 		if seq, err = appendMessageRow(ctx, conn, c.SessionID, "tool", raw, ""); err != nil {
 			return err
+		}
+		if len(c.ToolImageDigests) > 0 {
+			if err := freezeToolImages(ctx, conn, c, seq); err != nil {
+				return err
+			}
 		}
 		if taskState != nil {
 			if version, err = putTaskState(ctx, conn, c.SessionID, *taskState); err != nil {

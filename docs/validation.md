@@ -12,6 +12,10 @@ This document separates architecture claims from evidence. The [Go runtime evide
 
 `TestV52PublicationRoundTrip`, `TestV52DeliveryGuards` and `TestV52ApplyDowngradeGuard` cover migration, corruption and outstanding obligations. `TestDispatchCandidateNative/delivery` exercises the manual wait, lost global acknowledgement, fast CAS, dirty checkout, moved base, re-verification and revoked issuance with and without trustworthy history. `TestPublicationInheritedLockFencesOrphanGit` and `TestPublicationRetentionAndExplicitPush` cover late writers and local refs. `TestApplyCheckoutRefLockAndBranchRace`, `TestApplyRestartAfterGitBeforeSettlement` and `TestApplyResolutionRetiredFullExactIdentity` check partial writes, recovery without replay and resolution at capacity.
 
+## Slice E validation (0055, Host 1.25)
+
+Exercise `TestV55RosterRoundTrip`, `TestV55SeatRace`, `TestSeatDispatchPauseAndPublication`, `TestBlindReviewVisibility`, `TestWorkerFactRootCapacityAndCoalescing`, `TestVisionAttachmentClosure`, `TestVisionFallbackGroup` and `TestRosterSDKGrants`. The cold-start capacity cutoff reserves two foreground workspace slots.
+
 ## Slice D validation (0054, Host 1.24)
 
 `TestV54BatchRoundTrip` preserves 0053 data and rejects destructive downgrade. `TestDispatchBatchAtomicHandoff`, `TestDispatchBatchFairRecoveryAndCancel`, `TestDispatchBatchPublicationContention` and `TestDispatchBatchWakeAndSiblingRevoke` cover admission, expiry, cancellation, contested publication, late duplicates and charges. `TestDispatchBatchContinuousNoticePrefix` proves page delivery is not consumption. `TestDispatchCandidateNative/batch` recovers a lost outer receipt. `TestDispatchBatchSDKAuthority` and `TestDispatchBatchBridge` check grants and minor negotiation.

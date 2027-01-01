@@ -125,6 +125,7 @@ type canonicalStepInput struct {
 // candidateProjection is the deterministic output of the 7-step acyclic projectCandidate pipeline
 // for one candidate attempt (ADR-0024 §4.2, §4.3).
 type candidateProjection struct {
+	attachments            []session.AttachmentProof
 	Mode                   ProjectionMode
 	Reason                 string
 	StateRefs              []string // items the sent Task State expresses
@@ -1646,6 +1647,11 @@ candidateLoop:
 					return attempt{}, &ExitCause{Status: StatusFailed, Kind: KindConfig, Err: fmt.Errorf("model %s no longer represents the admitted child effort", cand.Ref)}
 				}
 			}
+			proofs, proofErr := r.imageProofs(sessionID, proj.Window)
+			if proofErr != nil {
+				return attempt{}, storeExit(proofErr)
+			}
+			proj.attachments = proofs
 			projection, lineage, cause = l.admit(ctx, sessionID, step, attempts, &opts, &m, receipt, taskStateVersion, r.epoch, &proj, &req, r.notices)
 			if cause == nil {
 				break
@@ -1824,6 +1830,13 @@ candidateLoop:
 				"step": step, "modelRef": cand.Ref, "provider": m.ProviderID, "model": m.ModelID,
 				"elapsedMs": elapsed.Milliseconds(), "candidateIndex": i, "usage": response.Usage,
 				"sessionRequests": usage.Requests, "spend": *r.spend,
+			}
+			r.viewUsable = proj.UsableInput
+			if r.factUnits > 0 {
+				completed["factUnits"] = r.factUnits
+				if in := response.Usage.InputUsage; in != nil && in.Read.Known > 0 {
+					completed["cacheReadTokens"] = in.Read.Tokens
+				}
 			}
 			if discard != "" {
 				stream.reset()

@@ -133,25 +133,40 @@ func (l *Loop) applyWorkerMessages(ctx context.Context, sessionID string, opts O
 	if err != nil || len(pending) == 0 {
 		return false, err
 	}
+	// Before the first projection, only the minimum ViewCap is known.
+	room := min(1024, ViewCap(r.viewUsable)-r.view.tokens) - r.factUnits
+	units := 0
 	delivered := make([]session.DeliveredWorkerMessage, 0, len(pending))
 	for _, m := range pending {
 		body := m.Body
+
 		if m.Withdrawn {
 			body = "[withdrawn: the sender's content is no longer readable]"
 		}
 		row := protocol.Message{Role: "user", Origin: protocol.OriginWorkerMessage,
 			Content: fmt.Sprintf("%s From %s, message %s:\n%s", protocol.WorkerMessageHeader, m.SenderID, m.ID, body)}
+		if m.IsFact() {
+			cost := window.Estimate([]protocol.Message{row})
+			if cost > room-units {
+				continue
+			}
+			units += cost
+		}
 		seq, _, err := l.Store.AppendMessage(ctx, sessionID, row, nil)
 		if err != nil {
 			return false, err
 		}
 		r.appendRow(seq, row)
-		delivered = append(delivered, session.DeliveredWorkerMessage{Seq: m.Seq, TranscriptSeq: seq})
+		delivered = append(delivered, session.DeliveredWorkerMessage{Seq: m.DeliveryRow(), TranscriptSeq: seq})
+	}
+	if len(delivered) == 0 {
+		return false, nil
 	}
 	if err := store.MarkWorkerMessagesDelivered(ctx, opts.WorkerRoot, sessionID, opts.RunID, delivered); err != nil {
 		// The rows are in the transcript; a failed mark would deliver them again, so the run stops.
 		return false, fmt.Errorf("record %d worker messages delivered: %w", len(delivered), err)
 	}
-	l.emit("worker.message.delivered", sessionID, map[string]any{"count": len(delivered), "rootId": opts.WorkerRoot})
+	r.factUnits += units
+	l.emit("worker.message.delivered", sessionID, map[string]any{"count": len(delivered), "factUnits": units, "rootId": opts.WorkerRoot})
 	return true, nil
 }

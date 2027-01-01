@@ -92,7 +92,11 @@ Exclude only the original conditional rows being replaced. Failure releases the 
 
 `session.appendDispatchNotices` takes the longest contiguous prefix fitting 4,096 bytes, up to the claim snapshot. `session.consumeDispatchPage` advances only on safe settlement of a main request carrying that page: $C_{old}\le D\le O\le R$, $C_{new}=D$ on proof, otherwise $C_{new}=C_{old}$ (`consumed_seq`, `delivered_seq`, `observed_seq`, `result_seq`, in episode sequence numbers). `session.projectBatches` counts stalls once per closed decision, not per worker or wake. A scheduler revision is not an authority epoch.
 
-**Planned: Slice E.** Per-image `PurposeVision` fallback is not enabled. The proposed request count is:
+**Implemented: Slice E (0055, Host 1.25).** `checkSeatCapacity` evaluates lifetime limits against the reservation ledger (zero means unlimited). One seat holds at most one live dispatch across Goals. `dispatchCognitionTools` intersects the project switch with the order mask; there is no implicit recall. Until the reviewer submits a complete verdict, only parent messages are visible. `SendWorkerFact` admits up to four calls per sender and Run, at most eight recipients each, after coalescing queued revisions. It leaves 32 of 1,000 root rows for direct traffic. `applyWorkerMessages` bounds the fact suffix by 1,024 local units and remaining view capacity. Only selected sequence numbers are acknowledged.
+
+`suggestSlots` / `slotHint` use up to 31 recent applied publications for the same Goal with positive measured durations. For worker active time $T_w$ and serial verification debit $C_m$ (medians in milliseconds), the suggestion is $\min(8,\max(1,\lfloor T_w/C_m\rfloor))$; absent samples or $C_m\le0$ give 1. Reused certificates provide no timing sample. This is not a grant. `SendWorkerFact` requires $N_{root}+N_{new}-N_{coalesced}\le 1000-32$ rows; `applyWorkerMessages` uses $\min(1024,\mathrm{ViewCap}-V_{used})$ local units per step, including a second drain after a pause. `llm.complete` reports page units separately from measured usage and known cache reads.
+
+With a trusted `@vision` role and no direct image route, `prepareVision` checks the group before the first send:
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.

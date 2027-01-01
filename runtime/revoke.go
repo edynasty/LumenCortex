@@ -9,14 +9,15 @@ import (
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
-// ErrUnsupportedSource reports a revocation of a source kind R1a does not revoke: the unit of
-// revocation is a session (DATA_AND_FAILURES §5).
-var ErrUnsupportedSource = errors.New("only a session can be revoked")
+// ErrUnsupportedSource rejects unsupported source granularities.
+var ErrUnsupportedSource = errors.New("only sessions and attachments can be revoked")
 
 // ErrNoRevocation reports an epoch no revocation was committed with.
 var ErrNoRevocation = session.ErrNoRevocation
 
-// SourceSession is the source kind RevokeSource accepts.
+const SourceAttachment = session.SourceAttachment
+
+// SourceSession revokes a whole session.
 const SourceSession = session.SourceSession
 
 // ExposureReport is a revocation's report: what it fenced and the exposure it found at its commit
@@ -38,6 +39,19 @@ type ExposureReport struct {
 // error after the commit means the fence stands, and some cleanup is not confirmed; it is not a
 // rollback of the revocation.
 func (e *Engine) RevokeSource(ctx context.Context, kind, ref, reason string) (ExposureReport, error) {
+	if kind == SourceAttachment {
+		rev, err := e.store.RevokeAttachment(ctx, ref, reason)
+		if err != nil {
+			return ExposureReport{}, err
+		}
+		if len(rev.Sessions) != 1 {
+			return ExposureReport{}, session.ErrFenced
+		}
+		id := rev.Sessions[0]
+		err = errors.Join(e.cancelRuns(ctx, func(s string) bool { return s == id }), e.forgetHarness(id))
+		report, readErr := e.ExposureReport(ctx, rev.Epoch)
+		return report, errors.Join(err, readErr)
+	}
 	if kind != SourceSession {
 		return ExposureReport{}, fmt.Errorf("%w: %q", ErrUnsupportedSource, kind)
 	}

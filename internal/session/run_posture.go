@@ -216,6 +216,17 @@ func bindPosture(ctx context.Context, conn rowQuerier, a *RunAdmission, parent *
 		}
 		a.Enabled, a.Requested, err = resumeCognition(ctx, conn, mode, *previous)
 	} else {
+		// A dispatch mask may narrow persistent activation, but never turn it on.
+		if mode == CognitionDisabled {
+			var masked bool
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatch_tickets WHERE session_id=? AND state='preparing' AND cognition_mode='disabled')`, id).Scan(&masked); err != nil {
+				return err
+			}
+			if masked {
+				a.Enabled = false
+				return nil
+			}
+		}
 		a.Enabled, err = resolveCognition(ctx, conn, mode)
 	}
 	return err

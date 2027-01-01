@@ -53,6 +53,7 @@ func SystemPrompt(interactive bool, authority string) string {
 }
 
 type Loop struct {
+	Vision func() (Model, error)
 	// Models holds the catalog models the run may use, keyed by reference: the session model and
 	// every failover reference that has tool calling, each with the client built for it.
 	Models map[config.ModelRef]Model
@@ -112,6 +113,9 @@ type Loop struct {
 //
 // It also holds the window's source, see transcript.go.
 type run struct {
+	captions              map[int64][]captionProjection
+	restoredImages        bool
+	factUnits, viewUsable int
 	// recoveryUsed includes dispatches by earlier runs of this execution contract.
 	recoveryUsed   int
 	resumeRecovery bool
@@ -367,6 +371,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusInterrupted, Kind: KindCancelled, Err: err})
 		}
 		step := startStep + int64(turn)
+		r.factUnits = 0
 		// Settling a human pause takes no step. In particular, a gate reached
 		// by the last allowed tool batch keeps its jobs and consumes no inbox.
 		if r.wf != nil && r.wf.Status == "waiting_gate" {
@@ -483,6 +488,11 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		renderedState, err := l.epochInput(ctx, sessionID, state.Goal, r, currentState)
 		if err != nil {
 			return l.exit(ctx, state, usage, ExitCause{Status: StatusFailed, Kind: KindStorage, Err: err})
+		}
+		if l.Vision != nil {
+			if cause := l.prepareVision(ctx, sessionID, step, opts, r, &usage); cause != nil {
+				return l.exit(ctx, state, usage, *cause)
+			}
 		}
 		groups, err := r.groups(l.maxContext())
 		if err != nil {
@@ -825,7 +835,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 		}
 		remaining = min(remaining, limit)
 		imageSlots := 0
-		if answered.Model.acceptsImages() {
+		if answered.Model.acceptsImages() || l.Vision != nil {
 			imageSlots = protocol.MaxImages
 		}
 		for _, call := range calls {
@@ -1280,7 +1290,7 @@ func (l *Loop) Run(ctx context.Context, sessionID string, opts Options) (result 
 			if stage != nil && !notStarted && toolResult.OK && !workflowDenied {
 				effect = stage
 			}
-			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, marks, effect, r)
+			messageSeq, err := l.persistOriginToolResult(ctx, sessionID, opts.RunID, wireCall, toolResult, origin, change, post, edges, marks, effect, r, images...)
 			if err != nil {
 				cause := storeExit(err)
 				if effect != nil {
@@ -1493,9 +1503,17 @@ func takeToolImages(call protocol.ToolCall, result *protocol.ToolResult, toolErr
 
 // persistOriginToolResult commits a tool row with the given origin: OriginToolNotStarted only for a call a pre-dispatch branch
 // refused, and empty for every row a tool produced, including one that reported itself denied after running.
-func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, stage *session.SentinelStage, r *run) (int64, error) {
+func (l *Loop) persistOriginToolResult(ctx context.Context, sessionID, runID string, call protocol.ToolCall, result protocol.ToolResult, origin string, change *TaskStateChange, post *session.ExecutionResult, edges []session.DerivedEdge, marks *session.ContextChange, stage *session.SentinelStage, r *run, images ...protocol.Image) (int64, error) {
 	row := protocol.Message{Role: "tool", ToolCallID: call.ID, Name: call.Name, Content: result.Content, Origin: origin}
-	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{SessionID: sessionID, RunID: runID, Message: row, OK: &result.OK, Change: change, Context: marks, Sentinel: stage, Execution: post, Edges: edges})
+	var digests []string
+	for _, img := range images {
+		d, err := session.ImageDigest(img)
+		if err != nil {
+			return 0, err
+		}
+		digests = append(digests, d)
+	}
+	seq, version, err := l.Store.CommitToolResult(ctx, ToolResultCommit{ToolImageDigests: digests, SessionID: sessionID, RunID: runID, Message: row, OK: &result.OK, Change: change, Context: marks, Sentinel: stage, Execution: post, Edges: edges})
 	if err != nil {
 		return 0, err
 	}

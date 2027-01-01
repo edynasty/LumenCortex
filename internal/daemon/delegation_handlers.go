@@ -21,7 +21,7 @@ func envelopeView(e dispatch.Envelope) hostapi.EnvelopeView {
 	source := host.WorkOrderViewV2(dispatch.Spec{Candidate: e.Candidate, Limits: e.MaxPerOrderLimits})
 	return hostapi.EnvelopeView{Receipt: hostapi.EnvelopeResult{BotID: e.BotID, GoalID: e.GoalID, EnvelopeID: e.ID, Revision: e.Revision, Digest: e.Digest, State: e.State, ExpiresMS: e.ExpiresMS},
 		WorkspaceID: e.WorkspaceID, Incarnation: e.Incarnation, ScopeGeneration: e.ScopeGeneration, AuthorityRevision: e.AuthorityRevision, ClientID: e.ClientID, Generation: e.Generation,
-		Spec:         hostapi.EnvelopeSpec{GoalID: e.GoalID, BindingID: e.BindingID, TargetRef: e.TargetRef, AllowedPaths: e.AllowedPaths, ReadOnlyPaths: e.ReadOnlyPaths, ProtectedPaths: e.ProtectedPaths, AllowedHarnesses: e.AllowedHarnesses, AllowedProfiles: e.AllowedProfiles, Candidate: source.Candidate, MaxPerOrderLimits: source.Limits, ExternalFallback: e.MaxPerOrderLimits.ExternalFallback, MaxPublishVerifyMS: e.MaxPublishVerifyMS, AllowAutoMerge: e.AllowAutoMerge, Activation: e.Activation, Model: e.Model, Mode: e.Mode, MaxCognitionMode: e.MaxCognitionMode, NetworkPolicy: e.NetworkPolicy, ExpiresMS: e.ExpiresMS},
+		Spec:         hostapi.EnvelopeSpec{GoalID: e.GoalID, BindingID: e.BindingID, TargetRef: e.TargetRef, AllowedPaths: e.AllowedPaths, ReadOnlyPaths: e.ReadOnlyPaths, ProtectedPaths: e.ProtectedPaths, AllowedHarnesses: e.AllowedHarnesses, AllowedProfiles: e.AllowedProfiles, Candidate: source.Candidate, MaxPerOrderLimits: source.Limits, ExternalFallback: e.MaxPerOrderLimits.ExternalFallback, MaxPublishVerifyMS: e.MaxPublishVerifyMS, AllowSeatManagement: e.AllowSeatManagement, AllowAutoMerge: e.AllowAutoMerge, Activation: e.Activation, Model: e.Model, Mode: e.Mode, MaxCognitionMode: e.MaxCognitionMode, NetworkPolicy: e.NetworkPolicy, ExpiresMS: e.ExpiresMS},
 		ConfigDigest: e.ConfigDigest, ExternalDigest: e.ExternalDigest, DeliveryPolicy: e.DeliveryPolicy, BaselineAcceptance: (*hostapi.BaselineAcceptance)(e.BaselineAcceptance), NoBusinessAcceptanceCriterion: e.Candidate.Mode == "checks" && len(e.Candidate.AcceptanceChecks) == 0}
 }
 
@@ -46,6 +46,9 @@ func (b *managedBot) handleEnvelope(ctx context.Context, c *AuthenticatedClient,
 			}
 			binding, err := b.binding(ctx, c, row.BindingID)
 			if err != nil || binding.WorkspaceID != row.WorkspaceID || binding.DBIncarnation != row.Incarnation || binding.ScopeGeneration != row.ScopeGeneration {
+				continue
+			}
+			if effectiveIPCMinor(ctx) < 25 && (row.AllowSeatManagement || row.MaxCognitionMode != "disabled") {
 				continue
 			}
 			page.Items = append(page.Items, envelopeView(row))
@@ -75,7 +78,7 @@ func (b *managedBot) handleEnvelope(ctx context.Context, c *AuthenticatedClient,
 			return nil, session.ErrInvalid
 		}
 		cmd.GoalRevision = g.Revision
-		cmd.Spec = dispatch.EnvelopeSpec{GoalID: g.ID, BindingID: p.BindingID, TargetRef: p.TargetRef, AllowedPaths: p.AllowedPaths, ReadOnlyPaths: p.ReadOnlyPaths, ProtectedPaths: p.ProtectedPaths, AllowedHarnesses: p.AllowedHarnesses, AllowedProfiles: p.AllowedProfiles, Candidate: host.CandidateSpec(p.Candidate), MaxPerOrderLimits: l, MaxPublishVerifyMS: p.MaxPublishVerifyMS, AllowAutoMerge: p.AllowAutoMerge, Activation: p.Activation, Model: p.Model, Mode: p.Mode, MaxCognitionMode: p.MaxCognitionMode, NetworkPolicy: p.NetworkPolicy, ExpiresMS: p.ExpiresMS, Delivery: g.Acceptance.Delivery, FinalSHA256: g.Acceptance.FinalSHA256}.Canonical()
+		cmd.Spec = dispatch.EnvelopeSpec{GoalID: g.ID, BindingID: p.BindingID, TargetRef: p.TargetRef, AllowedPaths: p.AllowedPaths, ReadOnlyPaths: p.ReadOnlyPaths, ProtectedPaths: p.ProtectedPaths, AllowedHarnesses: p.AllowedHarnesses, AllowedProfiles: p.AllowedProfiles, Candidate: host.CandidateSpec(p.Candidate), MaxPerOrderLimits: l, MaxPublishVerifyMS: p.MaxPublishVerifyMS, AllowSeatManagement: p.AllowSeatManagement, AllowAutoMerge: p.AllowAutoMerge, Activation: p.Activation, Model: p.Model, Mode: p.Mode, MaxCognitionMode: p.MaxCognitionMode, NetworkPolicy: p.NetworkPolicy, ExpiresMS: p.ExpiresMS, Delivery: g.Acceptance.Delivery, FinalSHA256: g.Acceptance.FinalSHA256}.Canonical()
 	case *hostapi.EnvelopeCAS:
 		cmd.ID, cmd.Revision, cmd.Digest = q.EnvelopeID, q.ExpectedRevision, q.ExpectedDigest
 		if cmd.Action == "authorize" {
@@ -94,6 +97,9 @@ func (b *managedBot) handleEnvelope(ctx context.Context, c *AuthenticatedClient,
 	// Revoke deliberately does not open the workspace or require execution rights.
 	if cmd.Action != "revoke" {
 		p := &cmd.Spec
+		if effectiveIPCMinor(ctx) < 25 && (p.AllowSeatManagement || p.MaxCognitionMode != "disabled") {
+			return nil, hostapi.NewError(hostapi.CodeNotSupported, "delegation requires Host 1.25")
+		}
 		g, err := b.visibleGoal(ctx, c, p.GoalID)
 		if err != nil {
 			return nil, err
@@ -129,6 +135,19 @@ func (b *managedBot) handleEnvelope(ctx context.Context, c *AuthenticatedClient,
 			return nil, session.ErrBotConflict
 		}
 		p.Candidate, p.DeliveryPolicy = resolved.Candidate, resolved.DeliveryPolicy
+		for _, id := range p.AllowedProfiles {
+			if id == "default" {
+				continue
+			}
+			profile, err := ref.entry.engine.DispatchProfile(id)
+			if err != nil || cmd.Action == "authorize" && profile.Digest != p.ProfileDigests[id] {
+				return nil, session.ErrBotConflict
+			}
+			if p.ProfileDigests == nil {
+				p.ProfileDigests = make(map[string]string)
+			}
+			p.ProfileDigests[id] = profile.Digest
+		}
 		for _, h := range p.AllowedHarnesses {
 			spec := p.Template(h, p.Candidate.BaseOID)
 			if !dispatchPolicy(c, spec) {

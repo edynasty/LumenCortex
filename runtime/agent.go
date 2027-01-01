@@ -1239,7 +1239,7 @@ func (e *Engine) prepareRun(ctx context.Context, sessionID string, opts AgentOpt
 		experienceTools: cognitionOn && !maintenance,
 		evalEnabled:     opts.EvalEnabled,
 		loop: agent.Loop{
-			Models: plan.models,
+			Models: plan.models, Vision: e.visionRoute(cfg, plan.models),
 			Prepare: hostPreparation(opts.hostStart, func(ctx context.Context, loopOpts *agent.Options) error {
 				return e.prepareAdmittedHost(ctx, loopOpts.RecoveryOwner, checks)
 			}),
@@ -1487,7 +1487,7 @@ func (s agentStore) CommitToolResult(ctx context.Context, c agent.ToolResultComm
 	if testHookBeforeToolCommit != nil {
 		testHookBeforeToolCommit()
 	}
-	commit := session.ToolCommit{
+	commit := session.ToolCommit{ToolImageDigests: c.ToolImageDigests,
 		Owner: s.owner, Context: c.Context, Sentinel: c.Sentinel,
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: write, Execution: c.Execution, Edges: c.Edges,
 	}
@@ -1535,6 +1535,9 @@ func (s agentStore) ListAnsweredExecutions(ctx context.Context, sessionID string
 }
 
 func (s agentStore) AdmitRequest(ctx context.Context, a session.RequestAdmission) (session.RequestEnvelope, error) {
+	if a.Purpose == session.PurposeVision {
+		a.VisionOwner = s.owner
+	}
 	var env session.RequestEnvelope
 	var err error
 	if s.requestGuard != nil {

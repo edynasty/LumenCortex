@@ -25,6 +25,11 @@ type Limits struct {
 }
 
 type Spec struct {
+	SeatID             string              `json:"seatId,omitempty"`
+	SeatRevision       int64               `json:"seatRevision,omitempty"`
+	CognitionMode      string              `json:"cognitionMode,omitempty"`
+	ProfileID          string              `json:"profileId,omitempty"`
+	ProfileDigest      string              `json:"profileDigest,omitempty"`
 	EnvelopeID         string              `json:"envelopeId,omitempty"`
 	WorkUnitID         string              `json:"workUnitId,omitempty"`
 	ContractRev        int64               `json:"contractRev,omitempty"`

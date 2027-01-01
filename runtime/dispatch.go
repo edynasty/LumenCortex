@@ -249,7 +249,11 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		}
 	}
 	ctx = session.WithDispatchTarget(ctx, *t)
-	admission, err := e.store.AdmitRun(ctx, id, run.admissionID, session.CognitionDisabled, nil)
+	mode := session.CognitionDisabled
+	if job.Order.Cognition() != "disabled" {
+		mode = session.CognitionInherit
+	}
+	admission, err := e.store.AdmitRun(ctx, id, run.admissionID, mode, nil)
 	if err != nil {
 		return
 	}

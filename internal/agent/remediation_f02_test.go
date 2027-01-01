@@ -106,7 +106,7 @@ func (a realSQLiteAgentStore) CommitToolResult(ctx context.Context, c ToolResult
 	if err != nil {
 		return 0, 0, err
 	}
-	return a.s.CommitToolResult(ctx, session.ToolCommit{
+	return a.s.CommitToolResult(ctx, session.ToolCommit{ToolImageDigests: c.ToolImageDigests,
 		SessionID: c.SessionID, RunID: c.RunID, Message: c.Message, OK: c.OK, TaskState: w, Execution: c.Execution, Edges: c.Edges,
 	})
 }

@@ -32,6 +32,9 @@ func checkEnvelopeForOrder(ctx context.Context, c *sql.Conn, o dispatch.Order, m
 	if o.Digest != dispatch.OrderDigest(o) {
 		return ErrBotConflict
 	}
+	if err = checkSeatOrder(ctx, c, o); err != nil {
+		return err
+	}
 	return verifyDerivedOrderAgainstEnvelope(o, e, ms)
 }
 
@@ -61,6 +64,16 @@ func deriveGrantedOrder(ctx context.Context, c *sql.Conn, g Goal, e dispatch.Env
 	}
 	if drift {
 		return o, ErrInvalidTransition
+	}
+	if d.SeatID != "" {
+		seat, err := readSeat(ctx, c, d.SeatID)
+		if err != nil {
+			return o, err
+		}
+		d.ProfileID = seat.ProfileID
+		if d.ProfileID == "default" {
+			d.ProfileID = ""
+		}
 	}
 	o, err = e.Derive(d, id, newGoalID("work_"), base, ms)
 	if err != nil {

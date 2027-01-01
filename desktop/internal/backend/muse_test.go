@@ -218,3 +218,14 @@ func TestDispatchBatchBridge(t *testing.T) {
 		t.Fatal("batch receipt, version or execution gate missing")
 	}
 }
+
+func TestRosterBridge(t *testing.T) {
+	old, _ := deliveryClient(t, "1.24")
+	current, _ := deliveryClient(t, "1.25")
+	for _, n := range []string{"RosterAppoint", "RosterClone", "RosterUpdate", "RosterArchive", "RosterList"} {
+		op, ok := museOperations[n]
+		if !ok || op.durable == (n == "RosterList") || len(museMissing(current, op)) != 0 || !slices.Equal(museMissing(old, op), []string{"Host 1.25"}) {
+			t.Fatal(n)
+		}
+	}
+}

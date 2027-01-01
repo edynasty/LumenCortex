@@ -14,7 +14,9 @@ Schema 0052 and Host 1.22 add manual publication to a non-checked-out ref. Three
 
 Schema 0053 / Host 1.23 supports a single delegated slot. An OMP worker requires exclusive workspace admission. After a crash, inspect Target holds even if the Home is gone. A cancelled ticket is not exit evidence. A stopped native worker can leave its own checkout quarantined; unresolved OMP effects still exclude new work. Cleanup does not prove usage. Downgrade refuses unresolved holds or new accounting, command or authorization data that would be lost.
 
-Schema 0054 / Host 1.24 admits up to eight members per batch, with up to four concurrent workers per Home. A cold managed Target is shared until the last reference drains; it is never exposed as a foreground attachment. Replay the same command ID after a lost response. Preserve batch history and delivery cursors: DOWN refuses to erase them. Slice E remains planned.
+Schema 0054 / Host 1.24 admits up to eight members per batch, with up to four concurrent workers per Home. A cold managed Target is shared until the last reference drains; it is never exposed as a foreground attachment. Replay the same command ID after a lost response. Preserve batch history and delivery cursors: DOWN refuses to erase them.
+
+Schema 0055 / Host 1.25 adds roster seats, blind review and trusted per-image fallback. Leave temporary disk space for the artifact copy. Downgrade refuses to discard new evidence. An image-free model requires an explicitly trusted `@vision` chain for fallback; missing capacity fails before the first image.
 
 ## Readiness matrix by evidence scope
 

@@ -11,12 +11,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/edynasty/LumenCortex/internal/mcp"
 	"github.com/edynasty/LumenCortex/internal/outputs"
+	"github.com/edynasty/LumenCortex/internal/session"
 	"github.com/edynasty/LumenCortex/internal/shell"
+	"github.com/edynasty/LumenCortex/internal/window"
 	"github.com/edynasty/LumenCortex/protocol"
 )
 
@@ -24,7 +27,7 @@ import (
 // projection and the session-backed output reader together. Both the screenshot
 // and the separately pageable text exceed the former 1 MiB text limit.
 func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
-	canvas := image.NewNRGBA(image.Rect(0, 0, 540, 540))
+	canvas := image.NewNRGBA(image.Rect(0, 0, 512, 512))
 	_, _ = rand.NewChaCha8([32]byte{1}).Read(canvas.Pix)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, canvas); err != nil {
@@ -58,7 +61,7 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result})
 	}))
 	t.Cleanup(srv.Close)
-	cfg := strings.Replace(modelConfig(""), `"modelID": "c"`, `"modelID":"c","modalities":{"input":["text","image"]}`, 1)
+	cfg := strings.Replace(strings.ReplaceAll(modelConfig(`"roles":{"vision":"test/c"}`), `"context": 8000`, `"context": 64000`), `"modelID": "c"`, `"modelID":"c","modalities":{"input":["text","image"]}`, 1)
 	useGlobalConfig(t, cfg)
 	useGlobalMCP(t, map[string]any{"browser": map[string]any{"transport": mcp.TransportHTTP, "url": srv.URL + "/mcp", "protocolMode": mcp.ModeLegacy}})
 	e := openTestEngine(t)
@@ -66,6 +69,40 @@ func TestMCPImageAndPagedTextStayWithIssuingCall(t *testing.T) {
 	if _, err := e.MCPRefreshTools(ctx, "", "browser"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("VisionFallbackTools", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(e.workspace, "picture.png"), buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		h := newTestSession(t, e, "describe both")
+		v := &answering{final: "private caption"}
+		bindRef(e, "c", v)
+		p := (&scriptedTools{}).call("read", "read_file", fixed(`{"path":"picture.png"}`)).call("select", "select_mcp", fixed(`{"query":"snapshot"}`)).call("capture", mcp.AgentToolName("browser", "snapshot"), fixed(`{}`))
+		result, err := e.RunAgent(ctx, h.ID, AgentOptions{ModelRef: bindRef(e, "a", p), Policy: "full", MaxSteps: 5, Input: "inspect"})
+		if err != nil || result.Status != "completed" || v.calls.Load() != 2 || len(p.requests) != 4 {
+			t.Fatal(result.Status, err, v.calls.Load(), len(p.requests))
+		}
+		visionReq := v.last.Load().(protocol.ProviderRequest)
+		if units := window.Estimate(visionReq.Messages); units >= len(data)/100 || units == 0 {
+			t.Fatal("not canvas-priced", units, len(data))
+		}
+		for _, call := range []string{"read", "capture"} {
+			if !strings.Contains(lastToolResult(p.requests[3], call), v.final) {
+				t.Fatal("missing caption", call)
+			}
+		}
+		tools, err := e.store.VisionTools(ctx, h.ID, 0)
+		if err != nil || len(tools) != 2 {
+			t.Fatal("missing frozen identities", err)
+		}
+		if err = e.store.EachMessageFrom(ctx, h.ID, 0, func(row session.Message) error {
+			if bytes.Contains(row.JSON, []byte(data[:64])) || bytes.Contains(row.JSON, []byte(v.final)) {
+				t.Fatal("pixels or caption durable in transcript")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 	owner := newTestSession(t, e, "inspect the page")
 	var receipt struct {
 		OutputID   string `json:"outputId"`

@@ -49,7 +49,7 @@ func admitCampaignUnit(ctx context.Context, c *sql.Conn, lease GoalLease, reques
 	}
 	var kind, id, state string
 	if request != nil {
-		if units.requests >= a.RequestLimit {
+		if units.requests+int64(request.VisionRemaining) >= a.RequestLimit {
 			return ErrGoalBudget
 		}
 		kind, id, state = "request", request.RequestID, "reserved"

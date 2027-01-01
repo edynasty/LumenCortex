@@ -290,3 +290,52 @@ func TestDispatchGoalWirePrefixAcrossRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestRosterReceiptRecovery(t *testing.T) {
+	ctx := t.Context()
+	f := dispatchHome(t, &goalProvider{}, "ready_only")
+	db := f.d.globalReceipts.db
+	p := hostapi.RosterSeatAppointRequest{BotID: f.bot.id, Spec: hostapi.RosterSeatSpec{BindingID: f.start.BindingID, DisplayName: "reviewer", ProfileID: "default", Paths: []string{"src"}}}
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER lose_roster BEFORE UPDATE ON host_command_receipts WHEN NEW.command_id='lost' AND NEW.phase='settled' BEGIN SELECT RAISE(ABORT,'lost receipt'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, he, _ := callDaemonRPC[hostapi.SeatReceipt](t, f.cli, f.token, hostapi.MethodRosterAppoint, p, f.meta("lost")); he == nil || he.Code != hostapi.CodeOutcomeUnknown {
+		t.Fatal("expected lost receipt", he)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER lose_roster`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.recoverGlobalReceipts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterAppoint, p, "lost")
+	q := hostapi.SeatQuery{BotID: f.bot.id, BindingID: p.Spec.BindingID, Limit: 1}
+	read := func(q hostapi.SeatQuery) hostapi.SeatPage {
+		return botRPC[hostapi.SeatPage](t, f.botFixture, hostapi.MethodRosterList, q, "")
+	}
+	page := read(q)
+	if len(page.Items) != 1 || page.Items[0].Receipt != r || page.NextCursor != "" || r.Revision != 1 || r.State != "active" {
+		t.Fatal("duplicate appointment", r, page)
+	}
+	cas := hostapi.SeatCAS{BotID: f.bot.id, SeatID: r.SeatID, BindingID: q.BindingID, ExpectedRevision: 1}
+	clone := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterClone, cas, "clone")
+	if clone.SeatID == r.SeatID || clone.Revision != 1 {
+		t.Fatal("clone inherited identity")
+	}
+	page = read(q)
+	q.Cursor = page.NextCursor
+	if q.Cursor == "" || read(q).Items[0].Receipt == page.Items[0].Receipt {
+		t.Fatal("overlapping pages")
+	}
+	cas.State = "paused"
+	cas.Spec = &p.Spec
+	paused := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterUpdate, cas, "pause")
+	if paused.State != "paused" || paused.Revision != 2 {
+		t.Fatal(paused)
+	}
+	cas.State, cas.Spec, cas.ExpectedRevision = "", nil, 2
+	archived := botRPC[hostapi.SeatReceipt](t, f.botFixture, hostapi.MethodRosterArchive, cas, "archive")
+	if archived.State != "archived" || archived.Revision != 3 {
+		t.Fatal(archived)
+	}
+}

@@ -23,7 +23,7 @@ var (
 // actually enforce. In particular a native counter cannot be silently treated
 // as an estimate by an external process.
 func ValidateSpec(p Spec, nowMS int64) error {
-	if !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) ||
+	if !p.validPosture() || !idPattern.MatchString(p.GoalID) || !idPattern.MatchString(p.BindingID) ||
 		strings.TrimSpace(p.Objective) == "" || len(p.Objective) > 8192 || !bot.SafeText(p.Objective) ||
 		!p.validAcceptance() || p.Activation != "ready_only" && p.Activation != "managed" || len(p.Paths) > 32 {
 		return ErrContract

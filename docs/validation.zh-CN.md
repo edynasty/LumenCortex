@@ -10,6 +10,10 @@
 
 `TestV52PublicationRoundTrip`、`TestV52DeliveryGuards`、`TestV52ApplyDowngradeGuard` 覆盖迁移、损坏和未决义务。`TestDispatchCandidateNative/delivery` 覆盖人工等待、全局确认丢失、原提交 CAS、脏检出、换基重验，以及发出后撤权时历史可信与证据不明两种情况。`TestPublicationInheritedLockFencesOrphanGit`、`TestPublicationRetentionAndExplicitPush` 覆盖迟到写入和本地引用。`TestApplyCheckoutRefLockAndBranchRace`、`TestApplyRestartAfterGitBeforeSettlement`、`TestApplyResolutionRetiredFullExactIdentity` 检查半应用、恢复不重放及满容量核销。
 
+## Slice E 验证（0055、Host 1.25）
+
+执行 `TestV55RosterRoundTrip`、`TestV55SeatRace`、`TestSeatDispatchPauseAndPublication`、`TestBlindReviewVisibility`、`TestWorkerFactRootCapacityAndCoalescing`、`TestVisionAttachmentClosure`、`TestVisionFallbackGroup` 与 `TestRosterSDKGrants`。冷启动容量边界保留两个前台工作区名额。
+
 ## Slice D 验证（0054、Host 1.24）
 
 `TestV54BatchRoundTrip` 验证 0053 数据无损往返及有损降级拒绝。`TestDispatchBatchAtomicHandoff`、`TestDispatchBatchFairRecoveryAndCancel`、`TestDispatchBatchPublicationContention`、`TestDispatchBatchWakeAndSiblingRevoke` 覆盖准入、过期、取消、发布争用、迟到重复与计费。`TestDispatchBatchContinuousNoticePrefix` 证明投递不等于消费。`TestDispatchCandidateNative/batch` 恢复丢失的外层回执。`TestDispatchBatchSDKAuthority`、`TestDispatchBatchBridge` 检查权限与版本协商。

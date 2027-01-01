@@ -33,6 +33,10 @@ func hasMessageID(args map[string]any) bool {
 	return false
 }
 
+type factMessenger interface {
+	Fact(context.Context, string, string, []string, string, string, string, string) error
+}
+
 type WorkerMessenger interface {
 	Send(context.Context, string, string, string) (any, error)
 	Inbox(context.Context, int64, int) (any, error)
@@ -53,14 +57,19 @@ func (s *Set) BindWorkerMessages(m WorkerMessenger) error {
 		Permission:  "read",
 		Parameters: obj(map[string]any{
 			"recipient_id": str(),
-			"message_id":   str(),
-			"body":         map[string]any{"type": "string", "maxLength": 8192},
+			"fact_kind":    map[string]any{"type": "string", "enum": []string{"fact_finding", "fact_blocker", "fact_interface_frozen"}}, "anchor_path": str(), "anchor_rev": str(), "peers": map[string]any{"type": "array", "items": str(), "maxItems": 7},
+			"message_id": str(),
+			"body":       map[string]any{"type": "string", "maxLength": 8192},
 		}, "recipient_id", "body"),
 	}, func(ctx context.Context, args map[string]any, _ func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 		var v struct {
-			Recipient string `json:"recipient_id"`
-			ID        string `json:"message_id"`
-			Body      string `json:"body"`
+			Recipient string   `json:"recipient_id"`
+			Kind      string   `json:"fact_kind"`
+			Path      string   `json:"anchor_path"`
+			Rev       string   `json:"anchor_rev"`
+			Peers     []string `json:"peers"`
+			ID        string   `json:"message_id"`
+			Body      string   `json:"body"`
 		}
 		raw, err := json.Marshal(args)
 		if err != nil {
@@ -70,6 +79,17 @@ func (s *Set) BindWorkerMessages(m WorkerMessenger) error {
 		d.DisallowUnknownFields()
 		if err = d.Decode(&v); err != nil {
 			return protocol.ToolResult{}, err
+		}
+		if v.Kind != "" || v.Path != "" || v.Rev != "" || v.Peers != nil {
+			f, ok := m.(factMessenger)
+			if !ok || hasMessageID(args) {
+				return protocol.ToolResult{}, errors.New("invalid worker fact")
+			}
+			req, _ := ctx.Value(workerRequestKey{}).(string)
+			if err = f.Fact(ctx, req, protocol.ToolCallID(ctx), append([]string{v.Recipient}, v.Peers...), v.Kind, v.Path, v.Rev, v.Body); err != nil {
+				return protocol.ToolResult{}, err
+			}
+			return jsonResult(map[string]bool{"accepted": true})
 		}
 		if !hasMessageID(args) {
 			call := protocol.ToolCallID(ctx)

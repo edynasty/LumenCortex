@@ -24,7 +24,11 @@ Slice A 已随 0051 实现。入口为 `goal.createV2`、`goal.getV2`、`goal.bu
 
 ## 派活批次（Host 1.24）
 
-`bot.dispatch.startBatch` 是要求命令 ID 的全局 Exec 命令。`DispatchStartBatchRequest` 绑定 `botId`、`bindingId` 与 1–8 个互异的 `slots`（`slotNo` 为 1–8，另含 `orderId`、`expectedRevision`、`expectedDigest`）。涉及 OMP 时设置 `external`，守护进程核对实际执行器与外部权限。`DispatchBatchResult` 重放原始入队的 `batchId` 和槽位到派活 ID 的映射，不代表执行结果。单槽止损沿用派活控制；整体撤权沿用 Goal 或信封控制。旧客户端仍可单单派活。Slice E 仍为计划。
+`bot.dispatch.startBatch` 是要求命令 ID 的全局 Exec 命令。`DispatchStartBatchRequest` 绑定 `botId`、`bindingId` 与 1–8 个互异的 `slots`（`slotNo` 为 1–8，另含 `orderId`、`expectedRevision`、`expectedDigest`）。涉及 OMP 时设置 `external`，守护进程核对实际执行器与外部权限。`DispatchBatchResult` 重放原始入队的 `batchId` 和槽位到派活 ID 的映射，不代表执行结果。单槽止损沿用派活控制；整体撤权沿用 Goal 或信封控制。旧客户端仍可单单派活。
+
+## 工位（Host 1.25）
+
+`bot.roster.appoint`、`clone`、`update`、`archive` 需要 Exec 与持久化命令 ID，重试原 ID 返回原回执。克隆只复制配置，不复制历史或授权。涉及既有工位时核对 `expectedRevision`。`bot.roster.list` 需要 Detail，只分页读取获权绑定。仅 1.25 客户端可批准管理工位或非禁用认知上限。
 
 `checks` 审批向 Owner 展示 `OrderReceiptV2.baselineStatus` 和 `WorkOrderV2.baselineAcceptance` 完整判定（`green`、`not_green` 或 `unknown`，附 `baseOid`、`checkSetDigest`、`approvalEpoch`）。这些是返回字段，不能由客户端自报。`noBusinessAcceptanceCriterion` 为真时改为明确提示**无业务验收判据**，此时没有基线判定，也没有 Acceptance 证书。
 

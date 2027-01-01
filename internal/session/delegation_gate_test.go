@@ -109,7 +109,7 @@ func envelopeFixture(t *testing.T, auto bool) (*Store, Goal, dispatch.EnvelopeCo
 	t.Helper()
 	return signedEnvelopeFixture(t, auto, 1)
 }
-func signedEnvelopeFixture(t *testing.T, auto bool, slots int) (*Store, Goal, dispatch.EnvelopeCommand) {
+func signedEnvelopeFixture(t *testing.T, auto bool, slots int, configure ...func(*dispatch.EnvelopeSpec)) (*Store, Goal, dispatch.EnvelopeCommand) {
 	t.Helper()
 	s, p := goalFixture(t)
 	if slots > 1 {
@@ -133,6 +133,9 @@ func signedEnvelopeFixture(t *testing.T, auto bool, slots int) (*Store, Goal, di
 		t.Fatal(err)
 	}
 	spec := dispatch.EnvelopeSpec{NetworkPolicy: "disabled", GoalID: g.ID, BindingID: b.ID, TargetRef: "refs/lcx/delivery/" + g.ID, Delivery: true, AllowedPaths: []string{"src"}, ProtectedPaths: []string{"private-marker"}, AllowedHarnesses: []string{dispatch.Native}, AllowedProfiles: []string{"default"}, MaxCognitionMode: "disabled", Activation: "ready_only", Candidate: cp, ConfigDigest: sha("c"), DeliveryPolicy: sha("f"), MaxPublishVerifyMS: 60000, AllowAutoMerge: auto, ExpiresMS: g.Limits.DeadlineMS, MaxPerOrderLimits: dispatch.Limits{Requests: 3, Tools: 1, WallMS: 50000, VerifyMS: 60000, DeadlineMS: g.Limits.DeadlineMS, Files: 2, Bytes: 1024, PatchBytes: 4096}}
+	for _, configure := range configure {
+		configure(&spec)
+	}
 	cmd := dispatch.EnvelopeCommand{Action: "prepare", Spec: spec, BotID: g.BotID, Actor: issuer, AuthorityRevision: g.AuthorityRevision, OperationID: "prepare1", IntentDigest: "hmac-" + sha("b"), GoalRevision: g.Revision}
 	r, err := s.EnvelopeCommand(ctx, cmd)
 	if err != nil {

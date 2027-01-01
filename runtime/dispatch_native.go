@@ -28,10 +28,43 @@ func (e *Engine) DispatchAssessment(ctx context.Context, spec dispatch.Spec) (di
 	return assessment, err
 }
 
+// DispatchProfile resolves posture only. Model/credential selection always
+// remains the signed native route, never a project agent's model override.
+func (e *Engine) DispatchProfile(id string) (config.AgentInfo, error) {
+	if id == "" || id == "default" {
+		return config.AgentInfo{}, nil
+	}
+	cfg, err := e.runConfig("")
+	if err != nil {
+		return config.AgentInfo{}, err
+	}
+	eff := cfg.Effective()
+	a, ok := eff.Agent(id)
+	if !eff.Trusted || !ok || !a.ForDelegation() || a.Digest == "" {
+		return config.AgentInfo{}, dispatch.ErrContract
+	}
+	return a, nil
+}
+func dispatchCognitionTools(mode string, enabled bool) []string {
+	if !enabled {
+		return nil
+	}
+	switch mode {
+	case "read_only":
+		return []string{"recall_experiences", "assess_cognition"}
+	case "read_propose":
+		return []string{"recall_experiences", "assess_cognition", "adopt_experience", "propose_experience"}
+	}
+	return nil
+}
+
 type nativeDispatch struct {
-	plan   *modelPlan
-	budget config.Budget
-	allow  []string
+	cfg     *config.Config
+	profile config.AgentInfo
+	denied  []string
+	plan    *modelPlan
+	budget  config.Budget
+	allow   []string
 }
 
 func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch.Assessment, *nativeDispatch, error) {
@@ -68,6 +101,10 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 	policy := toolset.PolicyReadOnly
 	if len(spec.Paths) > 0 && spec.Limits.Tools > 0 && spec.Limits.Files > 0 {
 		policy = toolset.PolicyWorkspace
+	}
+	profile, err := e.DispatchProfile(spec.ProfileID)
+	if err != nil || profile.Digest != spec.ProfileDigest || profile.Policy == config.PolicyReadOnly && policy != toolset.PolicyReadOnly {
+		return a, nil, dispatch.ErrContract
 	}
 	plan, err := resolveModelPlan(cfg, startRequest{defaultAgent: config.AgentDefault, grant: agent.AgentGrant{Policy: policy}})
 	if err != nil {
@@ -119,9 +156,18 @@ func (e *Engine) dispatchPlan(ctx context.Context, spec dispatch.Spec) (dispatch
 	if spec.SpecVersion == 2 {
 		pin = append(pin, []byte("\x00v2:private-subject:offline:cold:"+dispatch.CheckSetDigest(spec.Candidate.AllowedChecks))...)
 	}
+	if chain := cfg.AuxiliaryCandidates("@vision"); len(chain) > 0 && spec.SpecVersion == 2 {
+		for _, candidate := range chain {
+			m, err := cfg.Resolve(candidate.Model)
+			if err != nil {
+				return a, nil, err
+			}
+			pin = append(pin, []byte("\x00vision:"+modelRouteDigest(m))...)
+		}
+	}
 	a.ConfigDigest, a.Model, a.Mode = config.Digest(pin), string(plan.session), plan.grant.Policy
 	a.Confirmed, a.Admissible, a.Steer = true, true, true
-	return a, &nativeDispatch{plan: plan, budget: budget, allow: allow}, nil
+	return a, &nativeDispatch{cfg: cfg, plan: plan, budget: budget, allow: allow, profile: profile, denied: denied}, nil
 }
 
 // Reads are promoted to durable execution admissions by RecordExperienceActions.
@@ -163,6 +209,8 @@ func (d dispatchTools) WorkUnitToolsEnabled() bool { return false }
 func (d dispatchTools) Execute(ctx context.Context, name string, args map[string]any, output func(protocol.ToolOutput)) (protocol.ToolResult, error) {
 	allowed := slices.Contains(d.allow, name)
 	switch name {
+	case "recall_experiences", "assess_cognition", "adopt_experience", "propose_experience":
+	// Only the four explicitly masked tools; never replay an experience.
 	case "run_pinned_checks":
 		if allowed && len(args) == 0 && d.feedback != nil {
 			return d.feedback(ctx)
@@ -229,7 +277,16 @@ func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, j
 	protected := e.protected
 	protected.WP8 = true
 	id := start.Dispatch.Target.SessionID
-	set, err := toolset.New(toolset.Options{Workspace: root, SessionID: id, Policy: plan.grant.Policy, Protected: protected,
+	var access toolset.CognitiveAccess
+	if job.Order.Limits.Tools > 0 {
+		for _, name := range dispatchCognitionTools(job.Order.Cognition(), start.Admission.Enabled) {
+			if !slices.Contains(d.denied, name) {
+				d.allow = append(d.allow, name)
+				access = cognitiveAccess{engine: e, sessionID: id, runID: start.RunID}
+			}
+		}
+	}
+	set, err := toolset.New(toolset.Options{Workspace: root, SessionID: id, Policy: plan.grant.Policy, Protected: protected, Cognitive: access,
 		NoBashPipeProbe: true, NoRecall: true, NoWorkUnits: true, SingleReadFile: true})
 	if err != nil {
 		return nil, err
@@ -253,6 +310,10 @@ func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, j
 	opts := agent.Options{RunID: start.RunID, Session: plan.session, EffortDefault: plan.effort, Budget: budget,
 		Deadline: time.UnixMilli(job.DeadlineMS), Decisions: []agent.Decision{plan.agentDecision, plan.decision},
 		ToolAllowlist: d.allow, SystemPrompt: agent.SystemPrompt(false, authority), RecordExperienceActions: true}
+	if d.profile.ID != "" {
+		start.AgentID = &d.profile.ID
+		opts.SystemPrompt += "\n" + d.profile.Instructions
+	}
 	if p := plan.resolved.Profile; p != nil {
 		opts.MaxSteps, opts.MaxToolCallsPerStep = p.MaxSteps, p.MaxToolCallsPerStep
 	}
@@ -291,7 +352,7 @@ func (e *Engine) prepareNativeDispatch(ctx context.Context, d *nativeDispatch, j
 		}
 	}
 	return &preparedRun{engine: e, sessionID: id, runID: start.RunID, admission: *start.Admission, loopOpts: opts,
-		loop: agent.Loop{Models: plan.models, Snapshots: snapshots, Tools: tools,
+		loop: agent.Loop{Models: plan.models, Vision: e.visionRoute(d.cfg, plan.models), Snapshots: snapshots, Tools: tools,
 			Emit: func(event agent.Event) { e.events.publish(event.Type, event.SessionID, event.Data) },
 		}}, nil
 }

@@ -137,11 +137,14 @@ func parseWorkspace(tool string, raw json.RawMessage) (dispatch.Command, workspa
 }
 
 type workspaceEnvelope struct {
-	ID        string   `json:"envelopeId"`
-	BindingID string   `json:"bindingId"`
-	Revision  int64    `json:"expectedRevision"`
-	Harnesses []string `json:"harnesses"`
-	ExpiresMS int64    `json:"expiresMs"`
+	SuggestedSlots int          `json:"suggestedSlots,omitempty"`
+	Seats          []seatOption `json:"seats,omitempty"`
+	Cognition      string       `json:"maxCognitionMode,omitempty"`
+	ID             string       `json:"envelopeId"`
+	BindingID      string       `json:"bindingId"`
+	Revision       int64        `json:"expectedRevision"`
+	Harnesses      []string     `json:"harnesses"`
+	ExpiresMS      int64        `json:"expiresMs"`
 }
 
 type workspaceItem struct {
@@ -265,8 +268,20 @@ func workspaceList(ctx context.Context, c *sql.Conn, a GoalAttempt, p workspaceL
 			return "", err
 		}
 		if err == nil {
-			page.Envelope = &workspaceEnvelope{e.ID, e.BindingID, e.Revision, e.AllowedHarnesses, e.ExpiresMS}
-			remaining -= 1024
+			seats, err := seatOptions(ctx, c, e)
+			if err != nil {
+				return "", err
+			}
+			suggested, err := suggestSlots(ctx, c, e)
+			if err != nil {
+				return "", err
+			}
+			page.Envelope = &workspaceEnvelope{SuggestedSlots: suggested, ID: e.ID, BindingID: e.BindingID, Revision: e.Revision, Harnesses: e.AllowedHarnesses, ExpiresMS: e.ExpiresMS, Seats: seats, Cognition: e.MaxCognitionMode}
+			encoded, err := json.Marshal(page.Envelope)
+			if err != nil {
+				return "", err
+			}
+			remaining -= len(encoded)
 		}
 	}
 	for rows.Next() {

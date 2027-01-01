@@ -77,6 +77,7 @@ const publicationVersion = 52
 // delegationVersion replaces the manual-only publication guard with an exclusive choice.
 const delegationVersion = 53
 const batchesVersion = 54
+const rosterVersion = 55
 
 // LockWait bounds how long Open and Downgrade wait for db.lock. Tests shorten it.
 var LockWait = 30 * time.Second
@@ -522,6 +523,42 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 			return fmt.Errorf("%w at version %d: expected dispatch batch fences and result cursors (0054)", ErrSchemaMismatch, version)
 		}
 	}
+	if version >= rosterVersion {
+		err := q.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM sqlite_schema WHERE name IN ('bot_roster_seats','idx_roster_seat_bot','idx_roster_seat_binding','idx_dispatch_seat_live','idx_worker_messages_facts','delegation_seat_archive_guard','seat_authority_stop','seat_binding_stop','seat_private_stop','artifacts') AND instr(char(10)||?1,char(10)||sql||';')>0)=10
+ AND EXISTS(SELECT 1 FROM pragma_index_list('bot_dispatches') WHERE name='idx_dispatch_seat_live' AND "unique"=1 AND partial=1)
+ AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('bot_dispatches') WHERE "from"='seat_id' AND "table"='bot_roster_seats')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='first_review_verdict_seq')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('session_messages') WHERE name='tool_image_digests')
+ AND EXISTS(SELECT 1 FROM pragma_table_info('dispatch_tickets') WHERE name='cognition_mode' AND dflt_value='''disabled''')
+ AND (SELECT count(*) FROM pragma_table_info('worker_messages') WHERE name IN ('msg_kind','anchor_path','anchor_rev'))=3`, set.up[rosterVersion-1].sql).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w at version %d: roster, review or vision schema (0055)", ErrSchemaMismatch, version)
+		}
+	}
+	return nil
+}
+
+// The rebuilt table, index and WAL coexist with the original bytes. A
+// preflight is not a reservation: SQLite still rolls back a later ENOSPC.
+func artifactCopySpace(ctx context.Context, c *sql.Conn, dir string) error {
+	var n uint64
+	if err := c.QueryRowContext(ctx, `SELECT coalesce(sum(length(data)+length(CAST(session_id AS BLOB))*2+512),0) FROM artifacts`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	free, err := migrationSpace(dir)
+	if err != nil {
+		return err
+	}
+	if free/2 < n {
+		return errors.New("insufficient space for transactional artifact copy")
+	}
 	return nil
 }
 
@@ -683,6 +720,11 @@ func upgradeLocked(ctx context.Context, path, stateDir string, set *Set, hooks .
 		}
 	}()
 	for _, m := range set.up[v:] {
+		if m.version == rosterVersion && m.name == "0055_roster_and_review.sql" {
+			if err := artifactCopySpace(ctx, conn, stateDir); err != nil {
+				return v, cur, err
+			}
+		}
 		if err := runStep(ctx, conn, m.sql, m.name, m.version, hooks); err != nil {
 			return v, cur, err
 		}
@@ -871,6 +913,12 @@ func Downgrade(ctx context.Context, stateDir string, set *Set, to int) (from, no
 		return v, v, err
 	}
 	for i := v; i > to; i-- {
+		if i == rosterVersion && set.up[i-1].name == "0055_roster_and_review.sql" {
+			if err := artifactCopySpace(ctx, conn, stateDir); err != nil {
+				rollback(conn)
+				return v, v, err
+			}
+		}
 		if i == delegationVersion && set.up[i-1].name == "0053_delegation_accounting.sql" {
 			if err := refuseDelegationHistory(ctx, conn); err != nil {
 				rollback(conn)

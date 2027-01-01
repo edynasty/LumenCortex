@@ -90,7 +90,11 @@ $$
 
 `session.appendDispatchNotices` 在 Claim 快照内取 4,096 字节能容纳的最长连续前缀。`session.consumeDispatchPage` 只在携带该页的主请求安全结算时推进：$C_{old}\le D\le O\le R$，有凭证时 $C_{new}=D$，否则 $C_{new}=C_{old}$（依次为 `consumed_seq`、`delivered_seq`、`observed_seq`、`result_seq`，单位为 Episode 内序号）。`session.projectBatches` 按已结决策计停滞，不按 Worker 数或唤醒次数计。调度修订不等于授权代次。
 
-**计划中：Slice E。** 逐图 `PurposeVision` 回退尚未启用。规划请求数如下：
+**已实现：Slice E（0055、Host 1.25）。** `checkSeatCapacity` 从预留账本核算终身上限，零表示不限。跨 Goal 同一工位最多一张活单。`dispatchCognitionTools` 取项目开关与工单掩码的交集，不自动召回。审查员提交完整判决前只能看到父消息。`SendWorkerFact` 每发送者每 Run 最多 4 次、每次最多 8 人；先折叠排队中的旧修订，根下 1,000 行给直达消息预留 32 行。`applyWorkerMessages` 的事实后缀受 1,024 本地单位与剩余视图容量限制，仅确认选中的序号。
+
+`suggestSlots` / `slotHint` 取同一 Goal 最近至多 31 个已发布且有正耗时的样本。以 Worker 活跃时长 $T_w$ 与串行验证扣时 $C_m$ 的中位数（毫秒）计算 $\min(8,\max(1,\lfloor T_w/C_m\rfloor))$，无样本或 $C_m\le0$ 取 1。证书复用不计时，建议值不授权。`SendWorkerFact` 要求根下行数 $N_{root}+N_{new}-N_{coalesced}\le 1000-32$；`applyWorkerMessages` 每步最多注入 $\min(1024,\mathrm{ViewCap}-V_{used})$ 个本地单位，暂停后第二次收件共享该额度。`llm.complete` 分列本页注入量、实际 Usage 与已知缓存读取量。
+
+没有直送路由且显式授权 `@vision` 时，`prepareVision` 在首次发送前检查整组请求数：
 
 $$
 N_{req}=1+n,\quad 0\le n\le4,\qquad N_{req}\le R_{req}^{free}.
