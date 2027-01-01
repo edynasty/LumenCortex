@@ -21,3 +21,6 @@
 ## 指挥规则备忘
 - 给 agent 的指挥提示词一律英文 + Owner 模板（Mandate/Outcome/Autonomy/Evidence/Falsifiable Constraints/Backpressure/Self-Review）；Owner 硬边界（不 push/merge、额度护栏、不动主检出与他人会话、破坏性操作需批准）为 immovable external limit。
 - 分工：astra 主实现（max，不开 fast），carbon 只读审核，neon 轻量明确只读任务。
+
+## 2027-01-01 12:45 追认两项增补契约（Owner 批准）
+Slice B 实现新增 goal.createDelivery 与 worktrees.pendingApply，Host 1.22 方法数 6→8。carbon 裁定机制合理安全、不计 FAIL，但属公开契约面扩展、合入后 host-api-v1.22.json 永久冻结。Owner 追认保留，ADR §4.3 双语回填两行，随 Slice C 首个里程碑提交。理由：两方法为发布流程必要入口（创建交付、查待应用），冻结前补规格优于事后补丁版。

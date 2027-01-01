@@ -1215,8 +1215,10 @@ HoldCAS  = HoldRead + CapReceiptsDurable + CapDispatchResolve
 | 1.21 A | `goal.getV2 / goal.budget.getV2` | `CapGoalInspect` | `GoalQuery → GoalViewV2 / GoalBudgetViewV2` |
 | 1.21 A | `bot.dispatch.prepareOrderV2 / authorizeV2 / startV2 / revokeV2` | `Exec / Exec / Exec / Control` | `PrepareOrderRequestV2 / OrderCASV2 → OrderReceiptV2 / DispatchReceiptV2` |
 | 1.21 A | `bot.dispatch.workOrderV2 / evidenceV2` | `Detail` | `OrderQueryV2 / DispatchQueryV2 → WorkOrderV2 / EvidenceV2` |
+| 1.22 B | `goal.createDelivery` | `CapGoalManage + CapGoalAuthorize` | `GoalCreateRequestV2 → GoalResult` |
 | 1.22 B | `bot.dispatch.merge / merges / cancelMerge / resolveMerge` | `Exec / Detail / Control / Resolve` | `DispatchMergeRequest / MergeQuery / MergeDecision / MergeResolution → DispatchMergeView / MergePage` |
 | 1.22 B | `worktrees.verifyAndApply / worktrees.resolveApply` | `Attached + CapWorktreesManage + CapGitWrite` | `WorktreesVerifyApplyRequest / ApplyResolution → WorktreesVerifyApplyView` |
+| 1.22 B | `worktrees.pendingApply` | `Attached + CapWorktreesManage + CapGitWrite` | `WorktreesPendingApplyRequest → WorktreesVerifyApplyView` |
 | 1.23 C | `goal.budget.updateV2` | `CapGoalManage + CapGoalAuthorize` | `GoalBudgetUpdateRequestV2 → GoalResult` |
 | 1.23 C | `bot.delegation.prepare / authorize / revoke / list` | `Exec / Exec / Control / Detail` | `PrepareEnvelopeRequest / EnvelopeCAS / EnvelopeQuery → EnvelopeResult / EnvelopePage` |
 | 1.23 C | `worktrees.dispatchHolds / worktrees.resolveDispatchHold` | `HoldRead / HoldCAS` | `DispatchHoldQuery / DispatchHoldResolution → DispatchHoldPage / DispatchHoldReceipt` |
