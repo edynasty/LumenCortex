@@ -56,8 +56,23 @@ func dispatchCapacity(ctx context.Context, c *sql.Conn, g Goal, r Routine, o dis
 
 // Preserve known spend even when cleanup failed. Uncertain sends freeze the
 // unproven balance; a complete negative admission releases its request slots.
+func reservationLimits(ctx context.Context, c *sql.Conn, j *dispatch.Job) error {
+	l := &j.Order.Limits
+	return c.QueryRowContext(ctx, `SELECT max_requests,max_tools,max_ms,max_verify_ms FROM bot_dispatch_reservations WHERE dispatch_id=? AND episode_id=? AND state='held'`, j.ID, j.Order.EpisodeID).Scan(&l.Requests, &l.Tools, &l.WallMS, &l.VerifyMS)
+}
+
 func settleDispatchBudget(ctx context.Context, c *sql.Conn, j dispatch.Job, e dispatch.Evidence) (bool, error) {
 	l := j.Order.Limits
+	if j.Order.SpecVersion == 2 {
+		if err := reservationLimits(ctx, c, &j); err != nil {
+			return false, err
+		}
+		l = j.Order.Limits
+		if e.Requests > l.Requests || e.Tools > l.Tools || e.VerifyMSUsed < 0 || e.VerifyMSUsed > l.VerifyMS {
+			return false, ErrInvalid
+		}
+		e.WallMS = min(e.WallMS, l.WallMS)
+	}
 	if e.Requests < 0 || e.Tools < 0 || e.WallMS < 0 || e.Requests > 1000000 || e.Tools > 1000000 || e.WallMS > 365*86400000 {
 		return false, ErrInvalid
 	}
@@ -137,6 +152,11 @@ func (s *Store) ClaimDispatch(ctx context.Context, owner string) (dispatch.Job, 
 		if j.UntilMS > ms {
 			return ErrNotFound
 		}
+		if j.Order.SpecVersion == 2 {
+			if err := reservationLimits(ctx, c, &j); err != nil {
+				return err
+			}
+		}
 		if j.Home != s.DBIncarnation() {
 			return ErrBotConflict
 		}
@@ -147,7 +167,9 @@ func (s *Store) ClaimDispatch(ctx context.Context, owner string) (dispatch.Job, 
 		if j.State == "queued" {
 			state = "admitting"
 			j.StartedMS = ms
-			j.DeadlineMS = min(j.DeadlineMS, ms+j.Order.Limits.WallMS)
+			if j.Order.SpecVersion != 2 {
+				j.DeadlineMS = min(j.DeadlineMS, ms+j.Order.Limits.WallMS)
+			}
 			if err := dispatchAuthorized(ctx, c, j, ms); errors.Is(err, ErrBotAuthority) || errors.Is(err, ErrFenced) || errors.Is(err, ErrBotConflict) {
 				state, reason = "cancelling", "authority_expired"
 			} else if err != nil {
@@ -156,12 +178,17 @@ func (s *Store) ClaimDispatch(ctx context.Context, owner string) (dispatch.Job, 
 		}
 		if j.StartedMS == 0 {
 			j.StartedMS = ms
-			j.DeadlineMS = min(j.DeadlineMS, ms+j.Order.Limits.WallMS)
+			if j.Order.SpecVersion != 2 {
+				j.DeadlineMS = min(j.DeadlineMS, ms+j.Order.Limits.WallMS)
+			}
 		}
 		if err := updateOne(ctx, c, `UPDATE bot_dispatches SET state=?,reason=?,owner=?,fence=fence+1,lease_ms=?,started_ms=?,deadline_ms=?,control_revision=control_revision+? WHERE dispatch_id=? AND fence=? AND state=? AND lease_ms<=?`, []any{state, reason, owner, ms + dispatchLeaseMS, j.StartedMS, j.DeadlineMS, state == "cancelling" && j.State != "cancelling", j.ID, j.Fence, j.State, ms}); err != nil {
 			return err
 		}
 		out, err = readDispatch(ctx, c, j.ID)
+		if err == nil && out.Order.SpecVersion == 2 {
+			out.Order.Limits = j.Order.Limits
+		}
 		return err
 	})
 	if err != nil {

@@ -217,7 +217,8 @@ func buildCatalog() []Method {
 	methods = append(methods, v117Catalog...)
 	methods = append(methods, v118Catalog...)
 	methods = append(methods, v119Catalog...)
-	return append(methods, v120Catalog...)
+	methods = append(methods, v120Catalog...)
+	return append(methods, v121Catalog...)
 }
 
 // Catalog returns a copy of the v1 method catalog, in a stable order.

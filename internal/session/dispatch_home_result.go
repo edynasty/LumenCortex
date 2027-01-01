@@ -40,6 +40,11 @@ func (s *Store) FinishDispatch(ctx context.Context, l dispatch.Lease, e dispatch
 		if j.Target.RunID != "" && j.Target != e.Target || e.Target.WorkspaceID != "" && e.Target.WorkspaceID != j.Order.WorkspaceID || e.Target.Incarnation != "" && e.Target.Incarnation != j.Order.Incarnation {
 			return ErrBotConflict
 		}
+		if j.Order.SpecVersion == 2 {
+			if raw, err := json.Marshal(e); err != nil || len(raw) >= 4096 {
+				return ErrInvalid
+			}
+		}
 		state, reason := dispatch.Evaluate(j, e)
 		if j.State == "cancelling" && e.CleanupConfirmed {
 			state, reason = "cancelled", j.Reason
@@ -109,7 +114,7 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 			reason = "dispatch_revoked"
 		case exhausted == "budget_unknown" || reason == "budget_unknown":
 			reason = "budget_unknown"
-		case draft:
+		case draft && g.AcceptanceVersion == 1:
 			state, reason = "draft", "dispatch_"+outcome
 		case outcome != "succeeded":
 			if reason == "" {
@@ -130,6 +135,8 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 					state, reason = "budget_exhausted", exhausted
 				}
 			}
+		case draft && g.AcceptanceVersion == 2:
+			state, reason = "draft", "acceptance_pending"
 		case exhausted != "":
 			state, reason = "budget_exhausted", exhausted
 		default:
@@ -160,6 +167,12 @@ func decideDispatchResult(ctx context.Context, c *sql.Conn, j dispatch.Job, e di
 // Home cannot infer structured keys, delivery or a private final answer from
 // a Target hash. A different contract needs a fresh Home decision.
 func dispatchAcceptsGoal(a GoalAcceptance, e dispatch.Evidence) bool {
+	if a.Candidate != nil {
+		if a.Candidate.Mode == "final_sha256" {
+			return e.Verified && a.FinalSHA256 != "" && e.FinalSHA256 == a.FinalSHA256
+		}
+		return e.Verified && a.Candidate.AcceptsGoal(e)
+	}
 	return len(a.RequiredKeys) == 0 && !a.Delivery && (!a.Verification || e.Verified) && (a.FinalSHA256 == "" || a.FinalSHA256 == e.FinalSHA256) && (a.Verification || a.FinalSHA256 != "")
 }
 

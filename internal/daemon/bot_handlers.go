@@ -114,7 +114,7 @@ func (m *botManager) execute(ctx context.Context, c *AuthenticatedClient, method
 		return m.executeSentinel(ctx, c, method, p, effect, required)
 	}
 	if hostapi.IsGoalMethod(method.Name) {
-		return m.executeGoal(ctx, c, method, p, required)
+		return m.executeGoal(ctx, c, method, p, effect, required)
 	}
 	var id string
 	switch r := p.(type) {

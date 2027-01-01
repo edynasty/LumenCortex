@@ -12,7 +12,7 @@ import (
 // DispatchSpec projects the complete contract. No field is read from the
 // active workspace, a previous request, or the caller's ambient configuration.
 func DispatchSpec(p hostapi.WorkOrderSpec) dispatch.Spec {
-	return dispatch.Spec{GoalID: p.GoalID, BindingID: p.BindingID, Harness: p.Harness, Objective: p.Objective, Paths: p.Paths, FinalSHA256: p.FinalSHA256, Model: p.Model, Mode: p.Mode, Activation: p.Activation, Limits: dispatch.Limits(p.Limits)}
+	return dispatch.Spec{GoalID: p.GoalID, BindingID: p.BindingID, Harness: p.Harness, Objective: p.Objective, Paths: p.Paths, FinalSHA256: p.FinalSHA256, Model: p.Model, Mode: p.Mode, Activation: p.Activation, Limits: dispatch.Limits{Requests: p.Limits.Requests, Tools: p.Limits.Tools, WallMS: p.Limits.WallMS, DeadlineMS: p.Limits.DeadlineMS, Files: p.Limits.Files, Bytes: p.Limits.Bytes, PatchBytes: p.Limits.PatchBytes, ExternalFallback: p.Limits.ExternalFallback}}
 }
 
 func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
@@ -26,6 +26,14 @@ func DecodeDispatchRequest(method string, params json.RawMessage) (any, error) {
 		req = &hostapi.WorkOrderRequest{Limit: 20}
 	case hostapi.MethodDispatchHarnesses, hostapi.MethodDispatchProbe:
 		req = &hostapi.DispatchHarnessRequest{}
+	case hostapi.MethodDispatchPrepareOrderV2:
+		req = &hostapi.PrepareOrderRequestV2{}
+	case hostapi.MethodDispatchWorkOrderV2:
+		req = &hostapi.OrderQueryV2{}
+	case hostapi.MethodDispatchEvidenceV2:
+		req = &hostapi.DispatchQueryV2{}
+	case hostapi.MethodDispatchAuthorizeV2, hostapi.MethodDispatchStartV2, hostapi.MethodDispatchRevokeV2:
+		req = &hostapi.OrderCASV2{}
 	case hostapi.MethodDispatchPrepareOrder:
 		req = &hostapi.PrepareOrderRequest{}
 	case hostapi.MethodDispatchAuthorize, hostapi.MethodDispatchRevoke:
@@ -64,6 +72,15 @@ func validDispatch(method string, raw json.RawMessage, req any) bool {
 		return id(p.BotID) && page(p.Cursor, p.Limit) && (p.GoalID == "" || id(p.GoalID)) && (p.OrderID == "" || id(p.OrderID) && p.GoalID == "" && p.Cursor == "")
 	case *hostapi.DispatchHarnessRequest:
 		return id(p.BotID) && id(p.BindingID) && len(p.Model) <= 256 && len(p.Mode) <= 256 && bot.SafeText(p.Model) && bot.SafeText(p.Mode) && !strings.ContainsAny(p.Model+p.Mode, "\n") && (method == hostapi.MethodDispatchProbe || omitsSentinelFields(raw, "model", "mode"))
+	case *hostapi.OrderQueryV2:
+		return id(p.BotID) && id(p.OrderID)
+	case *hostapi.DispatchQueryV2:
+		return id(p.BotID) && id(p.DispatchID)
+	case *hostapi.OrderCASV2:
+		return id(p.BotID) && id(p.OrderID) && p.ExpectedRevision > 0 && hostapi.ValidP4Digest(p.ExpectedDigest)
+	case *hostapi.PrepareOrderRequestV2:
+		spec := dispatch.CanonicalSpec(DispatchSpecV2(p.Spec))
+		return id(p.BotID) && spec.SpecVersion == 2 && spec.Limits.DeadlineMS > 0 && dispatch.ValidateSpec(spec, spec.Limits.DeadlineMS-1) == nil
 	case *hostapi.PrepareOrderRequest:
 		spec := DispatchSpec(p.Spec)
 		// Only the ledger checks the *current* deadline. A valid replay must

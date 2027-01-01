@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/edynasty/LumenCortex/hostapi"
 )
@@ -12,6 +13,10 @@ import (
 func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 	var req any
 	switch method {
+	case hostapi.MethodGoalCreateV2:
+		req = &hostapi.GoalCreateRequestV2{}
+	case hostapi.MethodGoalGetV2, hostapi.MethodGoalBudgetGetV2:
+		req = &hostapi.GoalQuery{}
 	case hostapi.MethodGoalCreate:
 		req = &hostapi.GoalCreateRequest{}
 	case hostapi.MethodGoalAuthorize, hostapi.MethodGoalPause, hostapi.MethodGoalResume, hostapi.MethodGoalCancel, hostapi.MethodGoalEffectInspect:
@@ -43,6 +48,10 @@ func DecodeGoalRequest(method string, params json.RawMessage) (any, error) {
 func validGoalRequest(req any) bool {
 	id := hostapi.ValidGoalID
 	switch p := req.(type) {
+	case *hostapi.GoalQuery:
+		return id(p.BotID) && id(p.GoalID)
+	case *hostapi.GoalCreateRequestV2:
+		return id(p.BotID) && id(p.BindingID) && p.Mode == "continuous" && len(p.Objective) <= 8192 && strings.TrimSpace(p.Objective) != "" && !strings.ContainsRune(p.Objective, 0) && p.Limits.Valid() && CandidateSpec(p.Acceptance).Valid(p.FinalSHA256)
 	case *hostapi.GoalCreateRequest:
 		return p.Valid()
 	case *hostapi.GoalControlRequest:

@@ -321,6 +321,17 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		('session_id','run_id','run_epoch','task_completed','verification_passed','delivery_succeeded','coverage','facts_json'))=8
 		AND EXISTS(SELECT 1 FROM pragma_index_list('steer_messages') WHERE name='idx_steer_unobserved' AND partial=1)
 		AND EXISTS(SELECT 1 FROM pragma_index_list('derived_origins') WHERE name='idx_execution_unsettled' AND partial=1)))
+		AND (?1 < 51 OR (
+		EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='acceptance_version' AND dflt_value='1')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_work_orders') WHERE name='spec_version' AND dflt_value='1')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_commands') WHERE name='contract_minor')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('bot_dispatch_reservations') WHERE name='max_verify_ms')
+		AND (SELECT count(*) FROM pragma_table_info('dispatch_tickets') WHERE name IN
+		('spec_version','acceptance_mode','base_oid','created_ms','candidate_tree','candidate_oid','seal_state','certificate','acceptance_certificate','worker_started_ms','verify_remaining_ms','verify_step'))=12
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='dispatch_private_delete'
+		 AND instr(sql,'acceptance_version=2')>0 AND instr(sql,'session_fenced')>0 AND instr(sql,'$.limits.verifyMs')>0)
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_live' AND sql LIKE '%ON bot_dispatches(goal_id) WHERE state NOT IN (''cancelled'',''blocked'',''failed'',''succeeded'')')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE name='idx_dispatch_worker' AND sql LIKE '%ON bot_dispatches((1)) WHERE owner<>''''')))
 		AND (?1 < 50 OR EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='bot_watch_source_fenced'
 		AND instr(sql,'FROM routines r WHERE r.goal_id=goals.goal_id')>0 AND instr(sql,'FROM routines r WHERE r.goal_id=g.goal_id')>0))
 		AND (?1 < 49 OR (SELECT count(*) FROM pragma_index_list('task_state_inbox') WHERE partial=1
@@ -395,7 +406,7 @@ func checkCognitionSchema(ctx context.Context, q querier, version int, set *Set)
 		return err
 	}
 	if !valid {
-		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
+		return fmt.Errorf("%w at version %d: expected Hub 13, cognition 14, support 15, graph 16, completion 17, run epoch 18, request effort 19, retry contract 20, spawn claim 21, child contract 23, inspection witness 24, inspection receipts 25, prefix evidence 26, child recovery 27, task notices 28, recovery grants 29, worktree confirmation 30, child spend uncertainty 33, display thoughts 34, session context marks 35, session harness 36, harness settings 37, run outcomes 38, bot turns 39, goals 40, direct continuations 41, cards 42, routines 43, notifications 44, routine usage 45, dispatch 46–47, manual watch 50, candidate verification 51; preserve this state and use its original branch binary", ErrSchemaMismatch, version)
 	}
 	return nil
 }

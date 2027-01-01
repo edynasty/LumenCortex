@@ -15,18 +15,27 @@ func insertDispatchOrder(ctx context.Context, c *sql.Conn, o *dispatch.Order, te
 	if err != nil {
 		return err
 	}
-	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,config_digest,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.ConfigDigest, o.Digest)
+	_, err = c.ExecContext(ctx, `INSERT INTO bot_work_orders(order_id,revision,bot_id,authority_revision,issuer,goal_id,binding_id,scope_generation,workspace_id,incarnation,routine_id,template_id,episode_id,spec,spec_version,config_digest,digest) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.ID, o.Revision, o.BotID, o.AuthorityRevision, o.Issuer, o.GoalID, o.BindingID, o.ScopeGeneration, o.WorkspaceID, o.Incarnation, nullString(o.RoutineID), nullString(template), nullString(o.EpisodeID), string(spec), o.Version(), o.ConfigDigest, o.Digest)
 	return err
 }
 
 func prepareDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms int64) (dispatch.Receipt, error) {
 	var empty dispatch.Receipt
-	if dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
+	if (cmd.Spec.SpecVersion == 2) != (cmd.ContractMinor == 21) || dispatch.ValidateSpec(cmd.Spec, ms) != nil || !digestRE.MatchString(cmd.ConfigDigest) {
 		return empty, ErrInvalid
 	}
 	g, err := readGoal(ctx, c, cmd.Spec.GoalID)
 	if err != nil {
 		return empty, err
+	}
+	if cmd.Spec.Version() != g.AcceptanceVersion {
+		return empty, ErrInvalid
+	}
+	if cmd.Spec.SpecVersion == 2 {
+		cmd.Spec = dispatch.CanonicalSpec(cmd.Spec)
+		if !cmd.Spec.Candidate.MatchesGoal(g.Acceptance.Candidate) || cmd.Spec.FinalSHA256 != g.Acceptance.FinalSHA256 {
+			return empty, ErrBotConflict
+		}
 	}
 	if g.BotID != cmd.BotID || g.AuthorityRevision != cmd.AuthorityRevision || g.Mode != "watch" && g.BindingID != "" && g.BindingID != cmd.Spec.BindingID {
 		return empty, ErrBotAuthority
@@ -93,6 +102,9 @@ func grantDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, ms in
 	o, err := readDispatchOrder(ctx, c, cmd.OrderID)
 	if err != nil {
 		return empty, err
+	}
+	if (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && cmd.Digest != o.Digest {
+		return empty, ErrBotConflict
 	}
 	if cmd.Revision != o.Revision || cmd.Digest != "" && cmd.Digest != o.Digest {
 		return empty, ErrBotConflict

@@ -45,6 +45,8 @@ func (c *Client) requireBot(method string) error {
 	switch method {
 	case hostapi.MethodBotTurnStart, hostapi.MethodBotTurnGet:
 		return c.require(hostapi.CapBotMemoryRead)
+	case hostapi.MethodGoalCreateV2:
+		return c.require(hostapi.CapGoalAuthorize)
 	case hostapi.MethodGoalCreate, hostapi.MethodGoalAuthorize, hostapi.MethodGoalResume:
 		if err := c.require(hostapi.CapBotInteract); err != nil {
 			return err

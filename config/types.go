@@ -684,9 +684,10 @@ type Modalities struct {
 // Check is an evaluator check (design §4.7); internal/evaluator runs it. Absent TimeoutSeconds means
 // DefaultCheckTimeout, absent Required means true.
 type Check struct {
-	Kind    string `json:"kind"`
-	Command string `json:"command,omitempty"`
-	Schema  string `json:"schema,omitempty"`
+	ReadOnlyDeps []ReadOnlyDep `json:"readOnlyDeps,omitempty"`
+	Kind         string        `json:"kind"`
+	Command      string        `json:"command,omitempty"`
+	Schema       string        `json:"schema,omitempty"`
 	// Files are the workspace files the definition depends on. A schema check names the files it
 	// validates. A semantic check must name the expected-truth files its command reads (a committed
 	// oracle, a fixture, a data table), including one the program opens from inside itself: only the
@@ -699,6 +700,13 @@ type Check struct {
 	// Source is the file the effective check came from, CheckSourceGlobal or CheckSourceWorkspace. Merge
 	// sets it; it is never read from or written to a file.
 	Source string `json:"-"`
+}
+
+// ReadOnlyDep names an owner-approved, content-addressed dependency snapshot.
+type ReadOnlyDep struct {
+	Mount           string `json:"mount"`
+	ArtifactDigest  string `json:"artifactDigest"`
+	ToolchainDigest string `json:"toolchainDigest"`
 }
 
 // MarshalJSON preserves an explicit empty oracle list: missing files means undeclared.

@@ -10,15 +10,18 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/edynasty/LumenCortex/internal/dispatch"
 )
 
 // A Goal is a controller, never a transcript. The immutable contract digest
 // covers the objective, acceptance, target, trigger and original limits.
 type GoalAcceptance struct {
-	FinalSHA256  string   `json:"finalSha256,omitempty"`
-	RequiredKeys []string `json:"requiredKeys,omitempty"`
-	Verification bool     `json:"verification,omitempty"`
-	Delivery     bool     `json:"delivery,omitempty"`
+	Candidate    *dispatch.Candidate `json:"candidate,omitempty"`
+	FinalSHA256  string              `json:"finalSha256,omitempty"`
+	RequiredKeys []string            `json:"requiredKeys,omitempty"`
+	Verification bool                `json:"verification,omitempty"`
+	Delivery     bool                `json:"delivery,omitempty"`
 }
 
 type CampaignLimits struct {
@@ -42,6 +45,7 @@ type GoalSpec struct {
 }
 
 type Goal struct {
+	AcceptanceVersion int
 	GoalSpec
 	ID, ControlSessionID, Digest, Desired, State, Reason, EpisodeID, ActiveAttempt string
 	Revision, Fence, DueMS, PolicyRevision                                         int64
@@ -76,6 +80,9 @@ func (p GoalSpec) validContract(ms int64) bool {
 	if !p.Limits.valid(ms) || p.BindingID != "" && !idRE.MatchString(p.BindingID) || strings.TrimSpace(p.Objective) == "" || len(p.Objective) > 8192 || !utf8.ValidString(p.Objective) || strings.ContainsRune(p.Objective, 0) {
 		return false
 	}
+	if a.Candidate != nil {
+		return p.Mode == "continuous" && p.BindingID != "" && !a.Delivery && !a.Verification && len(a.RequiredKeys) == 0 && a.Candidate.Valid(a.FinalSHA256)
+	}
 	if a.FinalSHA256 != "" && !digestRE.MatchString(a.FinalSHA256) || len(a.RequiredKeys) > 32 || a.FinalSHA256 == "" && len(a.RequiredKeys) == 0 && !a.Verification && !a.Delivery {
 		return false
 	}
@@ -102,7 +109,7 @@ func (p GoalSpec) valid(ms int64) bool {
 	return false
 }
 
-const goalSQL = `SELECT g.goal_id,g.bot_id,coalesce(g.binding_id,''),g.authority_revision,g.control_session_id,g.mode,g.objective,g.acceptance,g.spec_digest,
+const goalSQL = `SELECT g.goal_id,g.bot_id,coalesce(g.binding_id,''),g.authority_revision,g.control_session_id,g.mode,g.objective,g.acceptance,g.acceptance_version,g.spec_digest,
  g.revision,g.desired,g.state,g.reason,coalesce(g.episode_id,''),coalesce(g.active_attempt,''),g.fence,coalesce(g.due_ms,0),p.enabled,p.revision,
  b.max_attempts,b.max_requests,b.max_tools,b.max_active_ms,b.deadline_ms,b.attempts,b.requests,b.tools,b.active_ms,b.unknown_requests,b.unknown_ms,
  coalesce(t.source,''),coalesce(t.incarnation,''),coalesce(t.event_type,'') FROM goals g JOIN session_goal_policy p ON p.session_id=g.control_session_id
@@ -112,18 +119,21 @@ func readGoal(ctx context.Context, q rowQuerier, id string) (Goal, error) {
 	var g Goal
 	var a string
 	b, l := &g.Budget, &g.Limits
-	err := q.QueryRowContext(ctx, goalSQL+`WHERE g.goal_id=?`, id).Scan(&g.ID, &g.BotID, &g.BindingID, &g.AuthorityRevision, &g.ControlSessionID, &g.Mode, &g.Objective, &a, &g.Digest,
+	err := q.QueryRowContext(ctx, goalSQL+`WHERE g.goal_id=?`, id).Scan(&g.ID, &g.BotID, &g.BindingID, &g.AuthorityRevision, &g.ControlSessionID, &g.Mode, &g.Objective, &a, &g.AcceptanceVersion, &g.Digest,
 		&g.Revision, &g.Desired, &g.State, &g.Reason, &g.EpisodeID, &g.ActiveAttempt, &g.Fence, &g.DueMS, &g.Enabled, &g.PolicyRevision,
 		&l.Attempts, &l.Requests, &l.Tools, &l.ActiveMS, &l.DeadlineMS, &b.Attempts, &b.Requests, &b.Tools, &b.ActiveMS, &b.UnknownRequests, &b.UnknownMS, &g.Source, &g.Incarnation, &g.EventType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Goal{}, ErrNotFound
 	}
 	if err == nil {
- 		if g.State == "paused" && (g.Reason == "awaiting_card" || g.Reason == "waiting_dispatch") {
- 			g.State = g.Reason
- 		}
+		if g.State == "paused" && (g.Reason == "awaiting_card" || g.Reason == "waiting_dispatch") {
+			g.State = g.Reason
+		}
 		b.Limits = *l
 		err = json.Unmarshal([]byte(a), &g.Acceptance)
+		if err == nil && g.Reason != "session_fenced" && (g.AcceptanceVersion == 2) != (g.Acceptance.Candidate != nil) {
+			return Goal{}, ErrInvalid
+		}
 	}
 	return g, err
 }
@@ -165,7 +175,11 @@ func insertGoal(ctx context.Context, c *sql.Conn, p GoalSpec, ms int64) (Goal, e
 	if _, err := c.ExecContext(ctx, `INSERT INTO session_goal_policy(session_id) VALUES(?)`, sid); err != nil {
 		return Goal{}, err
 	}
-	if _, err := c.ExecContext(ctx, `INSERT INTO goals(goal_id,bot_id,binding_id,authority_revision,control_session_id,mode,objective,acceptance,spec_digest,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, p.BotID, nullString(p.BindingID), p.AuthorityRevision, sid, p.Mode, p.Objective, string(a), "sha256:"+sha256SumHex(string(spec)), ms); err != nil {
+	version := 1
+	if p.Acceptance.Candidate != nil {
+		version = 2
+	}
+	if _, err := c.ExecContext(ctx, `INSERT INTO goals(goal_id,bot_id,binding_id,authority_revision,control_session_id,mode,objective,acceptance,acceptance_version,spec_digest,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, p.BotID, nullString(p.BindingID), p.AuthorityRevision, sid, p.Mode, p.Objective, string(a), version, "sha256:"+sha256SumHex(string(spec)), ms); err != nil {
 		return Goal{}, err
 	}
 	l := p.Limits
@@ -189,10 +203,10 @@ func newEpisode(ctx context.Context, c *sql.Conn, g Goal, key string) (string, e
 		}
 	}
 	id := newGoalID("ep_")
- 	if _, err := c.ExecContext(ctx, `INSERT INTO goal_episodes(episode_id,goal_id,episode_key,session_id,state) VALUES(?,?,?,?,'active')`, id, g.ID, key, sid); err != nil {
- 		return "", err
- 	}
- 	return id, materializeDispatchOrder(ctx,c,g.ID,id)
+	if _, err := c.ExecContext(ctx, `INSERT INTO goal_episodes(episode_id,goal_id,episode_key,session_id,state) VALUES(?,?,?,?,'active')`, id, g.ID, key, sid); err != nil {
+		return "", err
+	}
+	return id, materializeDispatchOrder(ctx, c, g.ID, id)
 }
 
 // GoalControl always compares the observable business revision. A pause or
@@ -238,8 +252,10 @@ func (s *Store) controlGoal(ctx context.Context, id string, revision int64, acti
 					return err
 				}
 			}
- 			if err:=waitAvailable(ctx,c,g.ID);err!=nil{return err}
- 			if action == "authorize" && g.Mode == "continuous" && g.EpisodeID=="" {
+			if err := waitAvailable(ctx, c, g.ID); err != nil {
+				return err
+			}
+			if action == "authorize" && g.Mode == "continuous" && g.EpisodeID == "" {
 				g.EpisodeID, err = newEpisode(ctx, c, g, "initial")
 				if err != nil {
 					return err
@@ -262,17 +278,19 @@ func (s *Store) controlGoal(ctx context.Context, id string, revision int64, acti
 				if _, err := c.ExecContext(ctx, `UPDATE session_goal_policy SET enabled=?,revision=revision+1 WHERE session_id=?`, action == "enable", g.ControlSessionID); err != nil {
 					return err
 				}
- 				if action == "enable" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
+				if action == "enable" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
 					break
 				}
- 			} else if g.Desired != "active" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
+			} else if g.Desired != "active" || g.State != "ready" && g.State != "waiting_event" && g.State != "running" && g.State != "waiting_dispatch" {
 				return ErrInvalidTransition
 			}
- 			g.Desired = "paused"
- 			if g.ActiveAttempt == "" {
- 				if g.State=="waiting_dispatch"{g.Reason="paused"}
- 				g.State = "paused"
- 			}
+			g.Desired = "paused"
+			if g.ActiveAttempt == "" {
+				if g.State == "waiting_dispatch" {
+					g.Reason = "paused"
+				}
+				g.State = "paused"
+			}
 		case "cancel":
 			g.Desired, g.State, g.Reason = "cancelled", "cancelling", "cancelled"
 			if g.ActiveAttempt == "" {

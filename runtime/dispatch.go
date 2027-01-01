@@ -52,7 +52,11 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	if err != nil {
 		return dispatch.Evidence{}, err
 	}
-	planned, err := e.plannedWorktree(id, "HEAD")
+	base := "HEAD"
+	if job.Order.SpecVersion == 2 {
+		base = job.Order.Candidate.BaseOID
+	}
+	planned, err := e.plannedWorktree(id, base)
 	if err != nil {
 		return dispatch.Evidence{}, ErrWorktreeMissing
 	}
@@ -158,13 +162,36 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 	}
 	// Include cold activation and preparation already charged by Home. Use a
 	// monotonic duration locally; a backwards wall clock cannot refill time.
-	ev.WallMS = max(0, now.UnixMilli()-job.StartedMS) + time.Since(now).Milliseconds()
+	if job.Order.Version() == 1 {
+		ev.WallMS = max(0, now.UnixMilli()-job.StartedMS) + time.Since(now).Milliseconds()
+	} else if _, remaining, _, clockErr := e.store.VerificationClock(cleanup, t); clockErr == nil {
+		ev.VerifyMSUsed = job.Order.Limits.VerifyMS - remaining
+	}
 	ev.Digest = dispatch.EvidenceDigest(ev)
 	ev.State, ev.Reason = dispatch.Evaluate(job, ev)
 	ev.Digest = dispatch.EvidenceDigest(ev)
+	if job.Order.SpecVersion == 2 {
+		compactCandidateReceipt(&ev)
+	}
 	if ev.State == "succeeded" {
-		if err := hooks.Guard(ctx, func() error { return e.store.RecordDispatchResult(ctx, t, ev) }); err == nil {
+		err := hooks.Guard(ctx, func() error {
+			if job.Order.AcceptanceMode() == "checks" {
+				return e.recordCandidate(ctx, t, job.Order, ev)
+			}
+			return e.store.RecordDispatchResult(ctx, t, ev)
+		})
+		if err == nil {
 			return ev, nil
+		}
+		if ev.Certificate != nil {
+			if errors.Is(err, repository.ErrCandidateRef) {
+				ev.State, ev.Reason, ev.Verified = "blocked", "outcome_unknown", false
+				ev.Digest = dispatch.EvidenceDigest(ev)
+				return ev, e.store.RecordDispatchResult(cleanup, t, ev)
+			}
+			if _, pending := e.store.PendingCandidate(cleanup, t); pending == nil {
+				return s.ReconcileDispatch(cleanup, job)
+			}
 		}
 		// Never publish a positive result after losing the final admission.
 		ev.State, ev.Reason, ev.Verified = "blocked", "settlement_fenced", false
@@ -179,6 +206,10 @@ func (s *RunSupervisor) ExecuteDispatch(ctx context.Context, job dispatch.Job, h
 func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRun, job dispatch.Job, hooks dispatch.Hooks, planned SessionRuntime, native *nativeDispatch, t *dispatch.Ticket, ev *dispatch.Evidence) {
 	e := s.engine
 	id := t.Target.SessionID
+	if job.Order.SpecVersion == 2 && verifyTargetContract(ctx, e, job.Order) != nil {
+		ev.Reason = "candidate_contract_changed"
+		return
+	}
 	if err := e.dispatchEffect(ctx, hooks, *t, "session", func() error {
 		return e.createDispatchSession(ctx, *t, planned)
 	}); err != nil {
@@ -205,6 +236,18 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		ev.Reason = "measurement_incomplete"
 		return
 	}
+	if job.Order.SpecVersion == 2 {
+		if err := baseline.Clean(ctx, job.Order.Candidate.BaseOID); err != nil {
+			ev.Reason = "baseline_dirty"
+			return
+		}
+		if job.Order.AcceptanceMode() == "checks" {
+			if reason := e.verifyDispatch(ctx, *t, job.Order, baseline.Head(), ev); reason != "" {
+				ev.Reason = reason
+				return
+			}
+		}
+	}
 	ctx = session.WithDispatchTarget(ctx, *t)
 	admission, err := e.store.AdmitRun(ctx, id, run.admissionID, session.CognitionDisabled, nil)
 	if err != nil {
@@ -214,7 +257,7 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		Input: &protocol.Message{Role: "user", Content: job.Order.Objective}}
 	var prepared *preparedRun
 	if native != nil {
-		prepared, err = e.prepareNativeDispatch(ctx, native, job, hooks, checkout.Path, &start)
+		prepared, err = e.prepareNativeDispatch(ctx, native, job, hooks, checkout.Path, baseline, &start)
 		if err != nil {
 			return
 		}
@@ -239,6 +282,20 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 	e.events.publish("run.started", id, map[string]any{"startedAt": run.startedAt, "runId": run.runID})
 	owner := session.RunOwner{SessionID: id, RunID: run.runID, Epoch: run.epoch}
 	ctx = session.WithDispatchTarget(ctx, *t)
+	outer := ctx
+	workerStart := time.Now()
+	if job.Order.SpecVersion == 2 {
+		_, _, startedMS, clockErr := e.store.VerificationClock(ctx, *t)
+		if clockErr != nil || startedMS <= 0 {
+			startedMS = 1
+		}
+		deadline := time.UnixMilli(min(job.DeadlineMS, startedMS+job.Order.Limits.WallMS))
+		var stopWorker context.CancelFunc
+		ctx, stopWorker = context.WithDeadlineCause(ctx, deadline, agent.ErrRunDeadline)
+		defer stopWorker()
+		prepared.loopOpts.Deadline = deadline
+		ev.WallMS = max(int64(0), workerStart.UnixMilli()-startedMS)
+	}
 	started := hooks.Started(ctx, t.Target)
 	// After BeginRun, even a refused handoff must drive the exact owner to a
 	// terminal write. The native loop handles an aborted prepare without a send.
@@ -257,6 +314,11 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 			ev.State, ev.Reason = "succeeded", ""
 			ev.FinalSHA256 = config.Digest([]byte(result.Final))
 			ev.Verified = ev.FinalSHA256 == job.Order.FinalSHA256
+			if job.Order.AcceptanceMode() == "report_keys" {
+				keys := job.Order.Candidate.RequiredKeys
+				ev.MatchedKeyBitmap = session.GoalReportBitmap(result.Final, keys)
+				ev.Verified = ev.MatchedKeyBitmap == dispatch.Mask(len(keys))
+			}
 		}
 	} else {
 		e.runOMPDispatch(ctx, job, *t, hooks, checkout.Path, owner, started, ev)
@@ -265,7 +327,13 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 	// Cleanup and the last witness still run after a cancellation or deadline.
 	inspect, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
-	ev.Changes, err = repository.MeasureDispatchChanges(inspect, baseline, job.Order.Spec)
+	var witness repository.DispatchWitness
+	if job.Order.AcceptanceMode() == "checks" {
+		witness, err = repository.MeasureDispatchWitness(inspect, baseline, job.Order.Spec)
+		ev.Changes = witness.Changes
+	} else {
+		ev.Changes, err = repository.MeasureDispatchChanges(inspect, baseline, job.Order.Spec)
+	}
 	if err != nil || !ev.Changes.Complete {
 		ev.Changes.Complete = false
 		ev.State, ev.Reason = "blocked", "measurement_incomplete"
@@ -277,6 +345,22 @@ func (s *RunSupervisor) executeDispatchOwner(ctx context.Context, run *managedRu
 		ev.Changes.Complete = ev.Changes.Complete && peak.Complete
 		ev.Changes.WithinScope = ev.Changes.WithinScope && peak.WithinScope
 		ev.Changes.WithinLimits = ev.Changes.WithinLimits && peak.WithinLimits
+	}
+	if job.Order.SpecVersion == 2 {
+		ev.WallMS += time.Since(workerStart).Milliseconds()
+		if errors.Is(context.Cause(ctx), agent.ErrRunDeadline) || ev.WallMS > job.Order.Limits.WallMS {
+			ev.State, ev.Reason = "failed", "budget_deadline"
+			return
+		}
+		if job.Order.AcceptanceMode() == "checks" && ev.State == "succeeded" && ev.Changes.Complete && ev.Changes.WithinScope && ev.Changes.WithinLimits && ev.CleanupConfirmed {
+			if err := hooks.Guard(outer, outer.Err); err != nil {
+				ev.State, ev.Reason = "blocked", "verification_fenced"
+				return
+			}
+			if reason := e.sealDispatch(outer, *t, job.Order, witness, ev); reason != "" {
+				ev.State, ev.Reason = "blocked", reason
+			}
+		}
 	}
 }
 

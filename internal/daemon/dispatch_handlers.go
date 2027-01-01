@@ -21,6 +21,14 @@ func dispatchBotID(req any) string {
 		return p.BotID
 	case *hostapi.DispatchHarnessRequest:
 		return p.BotID
+	case *hostapi.PrepareOrderRequestV2:
+		return p.BotID
+	case *hostapi.OrderQueryV2:
+		return p.BotID
+	case *hostapi.OrderCASV2:
+		return p.BotID
+	case *hostapi.DispatchQueryV2:
+		return p.BotID
 	case *hostapi.WorkOrderRequest:
 		return p.BotID
 	case *hostapi.PrepareOrderRequest:
@@ -47,7 +55,7 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, err
 	}
 	name := method.Name
-	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke {
+	if method.Kind == hostapi.KindCommand && name != hostapi.MethodDispatchCancel && name != hostapi.MethodDispatchRevoke && name != hostapi.MethodDispatchRevokeV2 {
 		if err := m.daemon.workspaces.beginBotWork(); err != nil {
 			return nil, err
 		}
@@ -97,6 +105,34 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 			page.Items = append(page.Items, b.dispatchView(c, j))
 		}
 		return page, nil
+	case *hostapi.OrderQueryV2:
+		o, err := s.DispatchOrder(ctx, r.OrderID)
+		if err != nil {
+			return nil, err
+		}
+		if err = b.visibleDispatch(ctx, c, o); err != nil {
+			return nil, err
+		}
+		if o.SpecVersion != 2 || o.Candidate == nil || o.State == "revoked" || o.Objective == "" || o.Digest != dispatch.OrderDigest(o) {
+			return nil, session.ErrFenced
+		}
+		binding, err := b.binding(ctx, c, o.BindingID)
+		if err != nil || binding.State != "active" || binding.WorkspaceID != o.WorkspaceID || binding.DBIncarnation != o.Incarnation || binding.ScopeGeneration != o.ScopeGeneration {
+			return nil, session.ErrBotAuthority
+		}
+		return hostapi.WorkOrderV2{BotID: b.id, OrderID: o.ID, State: o.State, Digest: o.Digest, Revision: o.Revision, ConfigDigest: o.ConfigDigest, WorkspaceID: o.WorkspaceID, Incarnation: o.Incarnation, GrantRevision: o.GrantRevision, Spec: host.WorkOrderViewV2(o.Spec)}, nil
+	case *hostapi.DispatchQueryV2:
+		j, err := s.Dispatch(ctx, r.DispatchID)
+		if err != nil {
+			return nil, err
+		}
+		if err = b.visibleDispatch(ctx, c, j.Order); err != nil {
+			return nil, err
+		}
+		if j.Order.SpecVersion != 2 || j.Evidence == nil {
+			return nil, session.ErrNotFound
+		}
+		return candidateEvidence(*j.Evidence), nil
 	case *hostapi.WorkOrderRequest:
 		return b.orderPage(ctx, c, *r)
 	case *hostapi.DispatchHarnessRequest:
@@ -150,8 +186,23 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		return nil, session.ErrInvalid
 	}
 	cmd := dispatch.Command{Action: strings.TrimPrefix(name, "bot.dispatch."), BotID: b.id, Actor: c.ClientID, AuthorityRevision: b.authority.Revision, OperationID: session.NativeCommandID(effect.base, s.DBIncarnation()), IntentDigest: effect.base.IntentDigest}
+	if strings.HasSuffix(name, "V2") {
+		cmd.ContractMinor = 21
+		cmd.Action = strings.TrimSuffix(cmd.Action, "V2")
+		if old, err := s.CandidateOperation(ctx, cmd.OperationID, cmd.Actor, cmd.IntentDigest, cmd.Action); !errors.Is(err, session.ErrNotFound) {
+			return candidateResult(b.id, cmd.Action, old), err
+		}
+	}
 	var spec dispatch.Spec
 	switch r := p.(type) {
+	case *hostapi.PrepareOrderRequestV2:
+		cmd.Spec = dispatch.CanonicalSpec(host.DispatchSpecV2(r.Spec))
+		spec = cmd.Spec
+		if _, err := b.visibleGoal(ctx, c, spec.GoalID); err != nil {
+			return nil, err
+		}
+	case *hostapi.OrderCASV2:
+		cmd.OrderID, cmd.Digest, cmd.Revision = r.OrderID, r.ExpectedDigest, r.ExpectedRevision
 	case *hostapi.PrepareOrderRequest:
 		cmd.Spec = host.DispatchSpec(r.Spec)
 		spec = cmd.Spec
@@ -182,6 +233,9 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		}
 		if err := b.visibleDispatch(ctx, c, o); err != nil {
 			return nil, err
+		}
+		if (cmd.ContractMinor == 21) != (o.SpecVersion == 2) {
+			return nil, session.ErrBotConflict
 		}
 		spec, grantID = o.Spec, o.GrantID
 		if o.State != "consumed" && cmd.Action != "revoke" {
@@ -226,6 +280,16 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 					return nil, err
 				}
 				defer ref.release()
+				if cmd.ContractMinor == 21 {
+					resolved, err := ref.entry.engine.ResolveCandidate(ctx, spec)
+					if err != nil {
+						return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "candidate definition changed")
+					}
+					if cmd.Action == "prepareOrder" {
+						cmd.Spec = resolved
+						spec = resolved
+					}
+				}
 				a, err := ref.entry.engine.DispatchAssessment(ctx, spec)
 				if err != nil || !a.Registered || a.ConfigDigest == "" || spec.Harness == dispatch.Native && !a.Admissible {
 					return nil, hostapi.NewError(hostapi.CodePreconditionFailed, "harness is not configured for this contract")
@@ -259,9 +323,18 @@ func (m *botManager) executeDispatch(ctx context.Context, c *AuthenticatedClient
 		}
 	}
 	b.engine.WakeGoals()
+	if cmd.ContractMinor == 21 {
+		return candidateResult(b.id, cmd.Action, result), nil
+	}
 	return dispatchResult(b.id, result), nil
 }
 
+func candidateResult(id, action string, r dispatch.Receipt) any {
+	if action == "start" {
+		return hostapi.DispatchReceiptV2(dispatchResult(id, r))
+	}
+	return hostapi.OrderReceiptV2{BotID: id, OrderID: r.OrderID, Revision: r.Revision, Digest: r.Digest, State: r.State}
+}
 func dispatchResult(botID string, r dispatch.Receipt) hostapi.DispatchResult {
 	return hostapi.DispatchResult{BotID: botID, OrderID: r.OrderID, DispatchID: r.DispatchID, InstructionID: r.InstructionID, State: r.State, Harness: r.Harness, Digest: r.Digest, Revision: r.Revision, ControlRevision: r.ControlRevision}
 }

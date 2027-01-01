@@ -94,7 +94,11 @@ func (f *dispatchFixture) authorize(t *testing.T) {
 }
 func (f *dispatchFixture) wait(t *testing.T, id string) dispatch.Job {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	return f.waitWithin(t, id, 8*time.Second)
+}
+func (f *dispatchFixture) waitWithin(t *testing.T, id string, bound time.Duration) dispatch.Job {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	defer cancel()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()

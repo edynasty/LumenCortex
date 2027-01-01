@@ -38,6 +38,9 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 	if err != nil {
 		return empty, err
 	}
+	if (o.SpecVersion == 2) != (cmd.ContractMinor == 21) || o.SpecVersion == 2 && (a.ID != "" || cmd.Digest != o.Digest) {
+		return empty, ErrBotConflict
+	}
 	if o.BotID != cmd.BotID || o.AuthorityRevision != cmd.AuthorityRevision || a.ID != "" && a.GoalID != o.GoalID {
 		return empty, ErrBotAuthority
 	}
@@ -137,7 +140,7 @@ func startDispatch(ctx context.Context, c *sql.Conn, cmd dispatch.Command, a Goa
 	if err != nil {
 		return empty, err
 	}
-	if _, err = c.ExecContext(ctx, `INSERT INTO bot_dispatch_reservations(dispatch_id,state,grant_id,episode_id,window_ms,max_requests,max_tools,max_ms) VALUES(?,?,?,?,?,?,?,?)`, id, reservation, nullString(r.GrantID), g.EpisodeID, window, o.Limits.Requests, o.Limits.Tools, o.Limits.WallMS); err != nil {
+	if _, err = c.ExecContext(ctx, `INSERT INTO bot_dispatch_reservations(dispatch_id,state,grant_id,episode_id,window_ms,max_requests,max_tools,max_ms,max_verify_ms) VALUES(?,?,?,?,?,?,?,?,?)`, id, reservation, nullString(r.GrantID), g.EpisodeID, window, o.Limits.Requests, o.Limits.Tools, o.Limits.WallMS, o.Limits.VerifyMS); err != nil {
 		return empty, err
 	}
 	if !staged {

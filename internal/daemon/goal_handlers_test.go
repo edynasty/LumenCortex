@@ -13,7 +13,7 @@ import (
 func TestGoalIPCContractAndContinuity(t *testing.T) {
 	p := &goalProvider{replies: []string{"not complete", `{"result":"private result"}`}}
 	f, b, spec := goalHome(t, p)
-	create := hostapi.GoalCreateRequest{BotID: b.id, Mode: spec.Mode, Objective: spec.Objective, Acceptance: hostapi.GoalAcceptance(spec.Acceptance), Limits: hostapi.CampaignLimits(spec.Limits)}
+	create := hostapi.GoalCreateRequest{BotID: b.id, Mode: spec.Mode, Objective: spec.Objective, Acceptance: goalAcceptanceV1(spec.Acceptance), Limits: hostapi.CampaignLimits(spec.Limits)}
 	for _, cap := range daemonHandshakeCapabilities(f.d.clients.Gate("owner"), 15) {
 		if hostapi.IsGoalCapability(cap.Name) {
 			t.Fatalf("1.15 advertised %s", cap.Name)
@@ -84,7 +84,7 @@ func TestGoalIPCWatchControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := botRPC[hostapi.GoalResult](t, f, hostapi.MethodGoalCreate, hostapi.GoalCreateRequest{BotID: b.id, Mode: "watch", Source: src.ControlSessionID, EventType: "run.stopped", Objective: spec.Objective, Acceptance: hostapi.GoalAcceptance(spec.Acceptance), Limits: hostapi.CampaignLimits(spec.Limits)}, "watch")
+	r := botRPC[hostapi.GoalResult](t, f, hostapi.MethodGoalCreate, hostapi.GoalCreateRequest{BotID: b.id, Mode: "watch", Source: src.ControlSessionID, EventType: "run.stopped", Objective: spec.Objective, Acceptance: goalAcceptanceV1(spec.Acceptance), Limits: hostapi.CampaignLimits(spec.Limits)}, "watch")
 	for _, step := range []struct{ method, state string }{{hostapi.MethodGoalAuthorize, "waiting_event"}, {hostapi.MethodGoalPause, "paused"}, {hostapi.MethodGoalResume, "waiting_event"}, {hostapi.MethodGoalCancel, "cancelled"}} {
 		old := hostapi.GoalControlRequest{BotID: b.id, GoalID: r.GoalID, Revision: r.Revision}
 		r = botRPC[hostapi.GoalResult](t, f, step.method, old, step.method)

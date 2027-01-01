@@ -76,6 +76,9 @@ func (s *RunSupervisor) ReconcileDispatch(ctx context.Context, job dispatch.Job)
 	if err != nil {
 		return dispatch.Evidence{}, err
 	}
+	if t.State == "running" && job.Order.AcceptanceMode() == "checks" {
+		return s.engine.recoverCandidate(ctx, t, job.Order)
+	}
 	if t.State != "settled" {
 		return dispatch.Evidence{}, errDispatchUnconfirmed
 	}

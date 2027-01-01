@@ -48,14 +48,38 @@ func (s *Store) RecordDispatchResult(ctx context.Context, t dispatch.Ticket, e d
 				return ErrBotConflict
 			}
 		}
+		var version int
+		var mode string
+		if err := c.QueryRowContext(ctx, `SELECT spec_version,acceptance_mode FROM dispatch_tickets WHERE home=? AND dispatch_id=?`, t.Home, t.ID).Scan(&version, &mode); err != nil {
+			return err
+		}
 		if e.State == "succeeded" {
+			if version == 2 {
+				if err := candidateSource(ctx, c, t.Target.SessionID); err != nil {
+					return err
+				}
+			}
+			if version == 2 && mode == "checks" {
+				if err := confirmCandidate(ctx, c, current, e); err != nil {
+					return err
+				}
+			} else if !liveTarget(current) || e.Certificate != nil || e.AcceptanceCertificate != nil || mode == "report_keys" && e.MatchedKeyBitmap == 0 {
+				return ErrRunAdmission
+			}
 			if err := proveDispatchSuccess(ctx, c, current, e); err != nil {
+				return err
+			}
+		} else if version == 2 && mode == "checks" {
+			if _, err := c.ExecContext(ctx, `UPDATE dispatch_tickets SET seal_state=CASE WHEN seal_state='verified' THEN 'outcome_unknown' ELSE 'blocked' END WHERE home=? AND dispatch_id=? AND seal_state IN ('verified','prepared')`, t.Home, t.ID); err != nil {
 				return err
 			}
 		}
 		raw, err := json.Marshal(e)
 		if err != nil {
 			return err
+		}
+		if version == 2 && len(raw) >= 4096 {
+			return ErrInvalid
 		}
 		if _, err = c.ExecContext(ctx, `INSERT INTO dispatch_results(home,dispatch_id,result_id,digest,evidence,created_ms) VALUES(?,?,?,?,?,?)`,
 			t.Home, t.ID, e.ResultID, e.Digest, string(raw), time.Now().UnixMilli()); err != nil {
@@ -69,7 +93,7 @@ func (s *Store) RecordDispatchResult(ctx context.Context, t dispatch.Ticket, e d
 // release or an interrupted session. Use the exact terminal owner, without
 // selecting any display reasoning, prompt or command body.
 func proveDispatchSuccess(ctx context.Context, c *sql.Conn, t dispatch.Ticket, e dispatch.Evidence) error {
-	if t.State != "running" || !liveTarget(t) || !e.CleanupConfirmed || e.Forced || !e.UsageKnown || !e.Verified || !e.SettingsConfirmed {
+	if t.State != "running" || !e.CleanupConfirmed || e.Forced || !e.UsageKnown || !e.Verified || !e.SettingsConfirmed {
 		return ErrRunAdmission
 	}
 	r := t.Target
@@ -83,7 +107,7 @@ func proveDispatchSuccess(ctx context.Context, c *sql.Conn, t dispatch.Ticket, e
 	 AND json_extract(facts_json,'$.clean')=1 AND json_extract(facts_json,'$.status')='completed')
 	 ELSE harness_remote_id IS NOT NULL AND (SELECT count(*) FROM dispatch_effects WHERE home=?4 AND dispatch_id=?5
 	 AND effect IN ('acp_launch','acp_session','acp_prompt') AND stage='confirmed')=3 END
-	 FROM sessions WHERE id=?1 AND harness=?6 AND EXISTS(SELECT 1 FROM dispatch_tickets WHERE home=?4 AND dispatch_id=?5 AND final_digest=?7)`, r.SessionID, r.RunID, r.Epoch, t.Home, t.ID, t.Harness, e.FinalSHA256).Scan(&final, &proven)
+	 FROM sessions WHERE id=?1 AND harness=?6 AND EXISTS(SELECT 1 FROM dispatch_tickets WHERE home=?4 AND dispatch_id=?5 AND (final_digest=?7 OR (spec_version=2 AND acceptance_mode<>'final_sha256' AND final_digest='')))`, r.SessionID, r.RunID, r.Epoch, t.Home, t.ID, t.Harness, e.FinalSHA256).Scan(&final, &proven)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrRunAdmission
 	}

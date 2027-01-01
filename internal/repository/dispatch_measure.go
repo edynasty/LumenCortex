@@ -232,6 +232,11 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 	if err != nil {
 		return out, err
 	}
+	return dispatchChanges(base, now, spec), nil
+}
+
+func dispatchChanges(base, now DispatchBaseline, spec dispatch.Spec) dispatch.Changes {
+	out := dispatch.Changes{Baseline: base.digest}
 	out.Complete, out.WithinScope, out.Digest = true, true, now.digest
 	// A changed HEAD is never an authorized implicit commit. Retain the
 	// changed paths as evidence even when the working copy was then restored.
@@ -263,7 +268,7 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 				break
 			}
 		}
-		out.WithinScope = out.WithinScope && allowed
+		out.WithinScope = out.WithinScope && allowed && (spec.Candidate == nil || !spec.Candidate.Protected(path))
 		out.Bytes += size
 		// Framed full-image patch budget: two uint64 lengths, the NUL-
 		// terminated path and both file images. No truncated diff proves fit.
@@ -271,5 +276,5 @@ func MeasureDispatchChanges(ctx context.Context, base DispatchBaseline, spec dis
 	}
 	l := spec.Limits
 	out.WithinLimits = out.Files <= l.Files && out.Bytes <= l.Bytes && out.PatchBytes <= l.PatchBytes
-	return out, nil
+	return out
 }

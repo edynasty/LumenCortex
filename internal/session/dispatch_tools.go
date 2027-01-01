@@ -34,7 +34,7 @@ const activeOrderFrom = ` FROM bot_work_orders o JOIN bot_execution_grants a ON 
  JOIN bot_authority x ON x.bot_id=b.bot_id AND x.revision=o.authority_revision AND x.client_id=o.issuer AND x.generation=a.generation AND x.revoked=0
  JOIN goals g ON g.goal_id=o.goal_id AND g.authority_revision=o.authority_revision
  JOIN session_goal_policy p ON p.session_id=g.control_session_id AND p.enabled=1
- WHERE a.state='active' AND a.expires_ms>?1 AND (o.episode_id IS NULL OR o.episode_id=g.episode_id) AND (o.routine_id IS NULL OR o.template_id IS NOT NULL)
+ WHERE o.spec_version=1 AND a.state='active' AND a.expires_ms>?1 AND (o.episode_id IS NULL OR o.episode_id=g.episode_id) AND (o.routine_id IS NULL OR o.template_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM bot_dispatches d WHERE d.order_id=o.order_id)`
 
 // Distinct summary only. Do not materialize private work orders to render a

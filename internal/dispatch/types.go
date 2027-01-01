@@ -13,6 +13,7 @@ const (
 // capacity; zero tools means no tools. OMP can only accept the explicit
 // external fallback with both counters absent (zero).
 type Limits struct {
+	VerifyMS         int64 `json:"verifyMs,omitempty"`
 	Requests         int64 `json:"maxRequests"`
 	Tools            int64 `json:"maxTools"`
 	WallMS           int64 `json:"maxWallMs"`
@@ -24,16 +25,18 @@ type Limits struct {
 }
 
 type Spec struct {
-	GoalID      string   `json:"goalId"`
-	BindingID   string   `json:"bindingId"`
-	Harness     string   `json:"harness"`
-	Objective   string   `json:"objective"`
-	Paths       []string `json:"paths"`
-	FinalSHA256 string   `json:"finalSha256"`
-	Model       string   `json:"model,omitempty"`
-	Mode        string   `json:"mode,omitempty"`
-	Activation  string   `json:"activation"`
-	Limits      Limits   `json:"limits"`
+	SpecVersion int        `json:"specVersion,omitempty"`
+	Candidate   *Candidate `json:"candidate,omitempty"`
+	GoalID      string     `json:"goalId"`
+	BindingID   string     `json:"bindingId"`
+	Harness     string     `json:"harness"`
+	Objective   string     `json:"objective"`
+	Paths       []string   `json:"paths"`
+	FinalSHA256 string     `json:"finalSha256"`
+	Model       string     `json:"model,omitempty"`
+	Mode        string     `json:"mode,omitempty"`
+	Activation  string     `json:"activation"`
+	Limits      Limits     `json:"limits"`
 }
 
 type Order struct {
@@ -43,6 +46,7 @@ type Order struct {
 }
 
 type Command struct {
+	ContractMinor                                                                                     int
 	Action, BotID, Actor, OperationID, IntentDigest                                                   string
 	OrderID, DispatchID, BindingID, Harness, Digest, InstructionID, Instruction, Reason, ConfigDigest string
 	AuthorityRevision, Revision                                                                       int64
@@ -92,6 +96,10 @@ type Changes struct {
 }
 
 type Evidence struct {
+	VerifyMSUsed                                                                               int64                    `json:"verifyMsUsed,omitempty"`
+	Certificate                                                                                *VerificationCertificate `json:"certificate,omitempty"`
+	AcceptanceCertificate                                                                      *VerificationCertificate `json:"acceptanceCertificate,omitempty"`
+	MatchedKeyBitmap                                                                           uint32                   `json:"matchedKeyBitmap,omitempty"`
 	ResultID, DispatchID, OrderDigest, Harness, State, Reason, StopReason, FinalSHA256, Digest string
 	Target                                                                                     RunRef
 	Requests, Tools, WallMS                                                                    int64

@@ -47,6 +47,16 @@ type IPCMethodSpec struct {
 // ipcAllowlist explicitly classifies EVERY method in Catalog(). TestIPCAllowlistCoversEntireCatalog
 // fails if any catalog method is missing an IPC classification.
 var ipcAllowlist = map[string]IPCMethodSpec{
+	MethodGoalCreateV2:           {MethodGoalCreateV2, ExposureIPC, MutationGlobalControl, true, "goal.createV2"},
+	MethodGoalGetV2:              {MethodGoalGetV2, ExposureIPC, MutationNone, false, "goal.getV2"},
+	MethodGoalBudgetGetV2:        {MethodGoalBudgetGetV2, ExposureIPC, MutationNone, false, "goal.budget.getV2"},
+	MethodDispatchPrepareOrderV2: {MethodDispatchPrepareOrderV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.prepareOrderV2"},
+	MethodDispatchWorkOrderV2:    {MethodDispatchWorkOrderV2, ExposureIPC, MutationNone, false, "bot.dispatch.workOrderV2"},
+	MethodDispatchAuthorizeV2:    {MethodDispatchAuthorizeV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.authorizeV2"},
+	MethodDispatchStartV2:        {MethodDispatchStartV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.startV2"},
+	MethodDispatchRevokeV2:       {MethodDispatchRevokeV2, ExposureIPC, MutationGlobalControl, true, "bot.dispatch.revokeV2"},
+	MethodDispatchEvidenceV2:     {MethodDispatchEvidenceV2, ExposureIPC, MutationNone, false, "bot.dispatch.evidenceV2"},
+
 	MethodBotWorkspaceList:         {MethodBotWorkspaceList, ExposureIPC, MutationNone, false, "bot.workspace.list"},
 	MethodDispatchHarnesses:        {MethodDispatchHarnesses, ExposureIPC, MutationNone, false, "bot.dispatch.harnesses"},
 	MethodDispatchGet:              {MethodDispatchGet, ExposureIPC, MutationNone, false, "bot.dispatch.get"},

@@ -652,6 +652,7 @@ func cloneChecks(in map[string]Check) map[string]Check {
 
 func cloneCheck(c Check) Check {
 	c.Files = slices.Clone(c.Files)
+	c.ReadOnlyDeps = slices.Clone(c.ReadOnlyDeps)
 	if c.Required != nil {
 		v := *c.Required
 		c.Required = &v

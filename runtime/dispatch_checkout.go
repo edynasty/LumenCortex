@@ -6,43 +6,23 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edynasty/LumenCortex/internal/dispatch"
+	"github.com/edynasty/LumenCortex/internal/repository"
 	"github.com/edynasty/LumenCortex/internal/session"
 )
 
-// Unlike interactive AttachWorktree, an unattended checkout has no authority
-// to inherit Git's process environment, run hooks, contact a promisor remote,
-// or execute configured filters. Reject rather than silently skipping a filter.
-func dispatchGit(ctx context.Context, root string, args ...string) *exec.Cmd {
-	args = append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false",
-		"-c", "core.attributesFile=" + os.DevNull, "-c", "submodule.recurse=false",
-		"-c", "protocol.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
-	cmd.WaitDelay = 2 * time.Second
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull,
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1"}
-	return cmd
-}
-
 func (e *Engine) createDispatchCheckout(ctx context.Context, planned SessionRuntime) (SessionRuntime, error) {
-	root, err := dispatchGit(ctx, e.workspace, "rev-parse", "--show-toplevel").Output()
+	root, err := repository.DispatchGit(ctx, e.workspace, "rev-parse", "--show-toplevel").Output()
 	if err != nil || !sameDirectory(strings.TrimSuffix(string(root), "\n"), e.workspace) {
 		return SessionRuntime{}, ErrWorktreeMissing
 	}
-	// Both filter.process and the one-shot forms can execute arbitrary code.
-	// Include the effective local/worktree config, including includeIf files.
-	err = dispatchGit(ctx, e.workspace, "config", "--name-only", "--get-regexp", `^(filter\..*\.(clean|smudge|process)|extensions\.worktreeconfig|core\.sparsecheckout|core\.worktree|core\.alternaterefscommand)$`).Run()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+	if err := repository.CheckDispatchGit(ctx, e.workspace); err != nil {
 		return SessionRuntime{}, ErrHostIntentUnsupported
 	}
-	head, err := dispatchGit(ctx, e.workspace, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	head, err := repository.DispatchGit(ctx, e.workspace, "rev-parse", "--verify", planned.Base+"^{commit}").Output()
 	if err != nil {
 		return SessionRuntime{}, ErrWorktreeMissing
 	}
@@ -55,13 +35,16 @@ func (e *Engine) createDispatchCheckout(ctx context.Context, planned SessionRunt
 	if _, err := os.Lstat(planned.Path); !errors.Is(err, os.ErrNotExist) {
 		return SessionRuntime{}, ErrWorktreeBusy
 	}
+	if planned.Base != "HEAD" && planned.Base != strings.TrimSpace(string(head)) {
+		return SessionRuntime{}, ErrWorktreeMissing
+	}
 	planned.Head = strings.TrimSpace(string(head))
-	if err := dispatchGit(ctx, e.workspace, "worktree", "add", "-b", planned.Branch, "--", planned.Path, planned.Head).Run(); err != nil {
+	if err := repository.DispatchGit(ctx, e.workspace, "worktree", "add", "-b", planned.Branch, "--", planned.Path, planned.Head).Run(); err != nil {
 		return SessionRuntime{}, err
 	}
 	// Never remove a checkout on a partial or ambiguous return. The planned
 	// identity remains attached to the ticket and session for inspection.
-	actual, err := dispatchGit(ctx, planned.Path, "rev-parse", "--verify", "HEAD^{commit}").Output()
+	actual, err := repository.DispatchGit(ctx, planned.Path, "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil || !bytes.Equal(head, actual) || filepath.Dir(planned.Path) != e.worktreeRoot {
 		return SessionRuntime{}, ErrWorktreeMissing
 	}

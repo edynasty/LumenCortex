@@ -64,10 +64,18 @@ func (s *Store) checkTargetJob(j dispatch.Job) error {
 
 func insertTargetTicket(ctx context.Context, c *sql.Conn, j dispatch.Job, sessionID, checkoutID, state string) error {
 	o := j.Order
+	var created int64
+	var base string
+	if o.SpecVersion == 2 {
+		created = time.Now().UnixMilli()
+		if o.Candidate != nil {
+			base = o.Candidate.BaseOID
+		}
+	}
 	_, err := c.ExecContext(ctx, `INSERT INTO dispatch_tickets(home,dispatch_id,owner,fence,until_ms,order_id,digest,harness,state,
-	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest)
-	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
-		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256)
+	 workspace_id,incarnation,session_id,checkout_id,deadline_ms,request_limit,tool_limit,grant_id,grant_revision,episode_id,objective_digest,final_digest, spec_version,acceptance_mode,base_oid,created_ms,verify_remaining_ms)
+	 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, j.Home, j.ID, j.Owner, j.Fence, j.UntilMS, o.ID, o.Digest, o.Harness, state,
+		o.WorkspaceID, o.Incarnation, nullString(sessionID), nullString(checkoutID), j.DeadlineMS, o.Limits.Requests, o.Limits.Tools, o.GrantID, o.GrantRevision, o.EpisodeID, dispatchTextDigest(o.Objective), o.FinalSHA256, o.Version(), o.AcceptanceMode(), base, created, o.Limits.VerifyMS)
 	return err
 }
 
@@ -98,7 +106,7 @@ func (s *Store) PrepareDispatchTarget(ctx context.Context, j dispatch.Job, sessi
 		}
 		ms := time.Now().UnixMilli()
 		if !idRE.MatchString(sessionID) || checkoutID == "" || j.State != "admitting" || j.Target.RunID != "" || j.StartedMS <= 0 || j.StartedMS > ms ||
-			j.UntilMS <= ms || j.DeadlineMS <= ms || j.DeadlineMS > j.Order.Limits.DeadlineMS || j.DeadlineMS-j.StartedMS > j.Order.Limits.WallMS ||
+			j.UntilMS <= ms || j.DeadlineMS <= ms || j.DeadlineMS > j.Order.Limits.DeadlineMS || j.Order.Version() == 1 && j.DeadlineMS-j.StartedMS > j.Order.Limits.WallMS ||
 			dispatch.ValidateSpec(j.Order.Spec, ms) != nil {
 			return ErrRunAdmission
 		}
@@ -244,8 +252,8 @@ func bindDispatchTarget(ctx context.Context, c *sql.Conn, t dispatch.Ticket, row
 	if !liveTarget(current) || current.State != "preparing" || t.Target.SessionID != row.ID || t.Harness != row.Executor.Harness || row.RunEpoch != 1 || row.CurrentRunID == "" {
 		return ErrRunAdmission
 	}
-	err = updateOne(ctx, c, `UPDATE dispatch_tickets SET state='running',run_id=?3,run_epoch=?4 WHERE home=?1 AND dispatch_id=?2 AND state='preparing' AND objective_digest=?5
-	 AND (SELECT count(*) FROM dispatch_effects WHERE home=?1 AND dispatch_id=?2 AND effect IN ('session','checkout') AND stage='confirmed')=2`, []any{t.Home, t.ID, row.CurrentRunID, row.RunEpoch, dispatchTextDigest(input)})
+	err = updateOne(ctx, c, `UPDATE dispatch_tickets SET state='running',run_id=?3,run_epoch=?4,worker_started_ms=CASE WHEN spec_version=2 THEN ?6 ELSE 0 END WHERE home=?1 AND dispatch_id=?2 AND state='preparing' AND objective_digest=?5
+	 AND (SELECT count(*) FROM dispatch_effects WHERE home=?1 AND dispatch_id=?2 AND effect IN ('session','checkout') AND stage='confirmed')=2`, []any{t.Home, t.ID, row.CurrentRunID, row.RunEpoch, dispatchTextDigest(input), time.Now().UnixMilli()})
 	if errors.Is(err, ErrNotFound) {
 		return ErrRunAdmission
 	}

@@ -362,7 +362,7 @@ func projectCard(v session.Card) hostapi.CardView {
 }
 func projectRoutine(v session.Routine) hostapi.RoutineView {
 	s, t := v.Spec, v.Spec.Trigger
-	p := hostapi.RoutineSpec{Title: s.Title, Objective: s.Objective, Mode: s.Mode, BindingID: s.BindingID, Acceptance: hostapi.GoalAcceptance(s.Acceptance), Limits: hostapi.CampaignLimits(s.Limits), RequestedTools: s.RequestedTools, Discovery: s.Discovery, Trigger: hostapi.RoutineTrigger{Kind: t.Kind, Source: t.Source, EventType: t.EventType, At: t.At, Timezone: t.Timezone, IntervalSeconds: t.IntervalSeconds}}
+	p := hostapi.RoutineSpec{Title: s.Title, Objective: s.Objective, Mode: s.Mode, BindingID: s.BindingID, Acceptance: goalAcceptanceV1(s.Acceptance), Limits: hostapi.CampaignLimits(s.Limits), RequestedTools: s.RequestedTools, Discovery: s.Discovery, Trigger: hostapi.RoutineTrigger{Kind: t.Kind, Source: t.Source, EventType: t.EventType, At: t.At, Timezone: t.Timezone, IntervalSeconds: t.IntervalSeconds}}
 	p.MaxItemsPerScan = s.MaxItemsPerScan
 	if w := s.Window; w != nil {
 		p.Window = &hostapi.RoutineWindow{Period: w.Period, MaxEpisodes: w.MaxEpisodes, Limits: hostapi.RoutineQuota(w.Limits)}

@@ -37,7 +37,7 @@ func TestExecutionTierIsTheFrozenTable(t *testing.T) {
 		"mcp__s__exec":   tierWorkspace, "mcp__s__blank": tierWorkspace, "mcp__s__gone": tierWorkspace,
 		"mcp__s__read": tierAdmit, "mcp__s__write": tierAdmit,
 		"start_task": tierAdmit, "spawn_subagent": tierAdmit,
-		"notebook_update": tierAdmit, "job_extend": tierAdmit,
+		"notebook_update": tierAdmit, "job_extend": tierAdmit, "run_pinned_checks": tierAdmit,
 		"notebook_read": tierNone, "notebook_list": tierNone,
 		"read_file": tierNone, "search_text": tierNone, "find_files": tierNone, "list_dir": tierNone,
 		"read_skill":  tierNone,

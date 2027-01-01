@@ -36,7 +36,7 @@ func dispatchToolsFor(c *AuthenticatedClient, orders []dispatch.Order) []string 
 	for _, o := range orders {
 		// Consumption changes available data, not the tool schema of this
 		// authorized Goal. A second Start is still refused by the ledger.
-		if o.State == "authorized" || o.State == "consumed" {
+		if o.SpecVersion != 2 && (o.State == "authorized" || o.State == "consumed") {
 			granted = true
 			external = external || o.Harness == dispatch.OMP
 		}
@@ -183,7 +183,7 @@ func (d *goalSource) dispatchDue(ctx context.Context) error {
 func (w *dispatchWorker) authorize(ctx context.Context, b *managedBot, deadline time.Time) error {
 	o, j := w.job.Order, w.job
 	issuer, ok := b.currentIssuer()
-	if !ok || o.BotID != b.id || o.Issuer != issuer.ClientID || o.AuthorityRevision != b.authority.Revision || o.ScopeGeneration != issuer.scopeGeneration || j.Home != w.home.BotStore().DBIncarnation() || o.Digest == "" || o.Digest != dispatch.OrderDigest(o) {
+	if !ok || o.BotID != b.id || o.Issuer != issuer.ClientID || o.AuthorityRevision != b.authority.Revision || o.ScopeGeneration != issuer.scopeGeneration || j.Home != w.home.BotStore().DBIncarnation() || o.Digest == "" || (j.State == "admitting" || o.SpecVersion != 2 || o.Objective != "") && o.Digest != dispatch.OrderDigest(o) {
 		return session.ErrBotAuthority
 	}
 	gate := b.manager.daemon.clients.Gate(issuer.ClientID)
@@ -196,11 +196,17 @@ func (w *dispatchWorker) authorize(ctx context.Context, b *managedBot, deadline 
 	if err != nil || w.binding.State != "active" || w.binding.WorkspaceID != o.WorkspaceID || w.binding.DBIncarnation != o.Incarnation || w.binding.ScopeGeneration != o.ScopeGeneration || w.binding.AuthorityRevision != o.AuthorityRevision {
 		return session.ErrBotAuthority
 	}
+	if j.State == "cancelling" && o.SpecVersion == 2 && o.Objective == "" {
+		return nil
+	}
 	w.goal, err = b.visibleGoal(ctx, w.client, o.GoalID)
 	if err != nil {
 		return err
 	}
 	required := executionCaps(o.Harness == dispatch.OMP)
+	if o.SpecVersion == 2 {
+		required = append(required, hostapi.CapGoalInspect, hostapi.CapDispatchInspect)
+	}
 	if o.RoutineID != "" {
 		required = append(required, hostapi.CapRoutineApprove, hostapi.CapRoutineManage)
 	}
@@ -382,6 +388,9 @@ func (w *dispatchWorker) refusal(reason string, clean bool) dispatch.Evidence {
 	j := w.job
 	e := dispatch.Evidence{ResultID: "result_" + j.ID, DispatchID: j.ID, OrderDigest: j.Order.Digest, Harness: j.Order.Harness,
 		Target: j.Target, State: "blocked", Reason: reason, CleanupConfirmed: clean, UsageKnown: clean, WallMS: max(0, time.Now().UnixMilli()-j.StartedMS)}
+	if j.Order.SpecVersion == 2 {
+		e.WallMS = 0
+	}
 	if clean && j.State == "cancelling" {
 		e.State = "cancelled"
 	}
@@ -406,7 +415,7 @@ func (w *dispatchWorker) finish(t *dispatchTarget, e dispatch.Evidence) error {
 			e.CleanupConfirmed = false
 			e.Digest = dispatch.EvidenceDigest(e)
 		}
-	} else if e.State == "succeeded" && w.guard(ctx, ctx.Err) == nil {
+	} else if e.State == "succeeded" && w.guard != nil && w.guard(ctx, ctx.Err) == nil {
 		a, err := t.engine.DispatchAssessment(ctx, w.job.Order.Spec)
 		allowSuccess = err == nil && a.Registered && a.ConfigDigest == w.job.Order.ConfigDigest
 	}
